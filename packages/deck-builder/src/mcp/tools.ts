@@ -1,3 +1,4 @@
+import { listPrintings, type Allocation } from "../printings.ts";
 import { MAX_COPIES } from "../deck/quantity.ts";
 import { withReadContext } from "../read-context.ts";
 import { requireWritable, spendAction } from "../safety.ts";
@@ -105,6 +106,9 @@ const deckRef = z
   .describe(
     'A deck: its id (a number from the roster), its exact name, or "focus" for the current or last-viewed deck context.',
   );
+const allocations = z.array(z.strictObject({
+  set: z.string(), number: z.string(), finish: z.enum(["nonfoil", "foil", "etched"]), quantity: z.int().positive(),
+})).describe("Replace the explicit copies. Remaining copies use default art. Send [] to reset.");
 const cardRef = z
   .string()
   .describe("A card: its exact name as a tool returned it, or its oracle_id. Never a guess.");
@@ -166,7 +170,9 @@ const documentChange = z.strictObject({
   target: PowerTargetSchema.nullable().optional(), reason: z.string().trim().min(1),
 });
 const proposalItem = z.strictObject({
-  action: z.enum(["add", "cut"]), card: cardRef, reason: z.string().trim().min(1),
+  action: z.enum(["add", "cut", "printing"]),
+  printings: allocations.optional().describe("Required for printing. Only for cards already in the deck."),
+  card: cardRef, reason: z.string().trim().min(1),
   slot: z.string().optional(), secondary_slots: z.array(z.string()).optional(),
   to_maybe: z.boolean().optional(), group: z.string().optional(),
 });
@@ -408,6 +414,23 @@ export const TOOLS: ToolDef[] = [
       renderCompare(compareDecks(db, actor, deckId(db, actor, a.deck), a.other === undefined ? undefined : deckOrShared(db, actor, a.other))),
   },
   {
+    name: "list_printings",
+    title: "Look up paper printings",
+    readOnly: true,
+    prices: true,
+    description: "Available sets, collector numbers, art, finishes and prices for one card. Prices in cents, null when unknown.",
+    input: { card: cardRef, set: z.string().optional(), offset: z.int().nonnegative().optional(), limit: z.int().min(1).max(50).optional() },
+    run: ({ db, actor }, a) => {
+      const card = resolveCard(db, a.card);
+      const { currency } = priceResolver(db, actor);
+      const all = listPrintings(db, card.oracle_id, currency).filter(p => !a.set || p.set === a.set.toUpperCase());
+      const offset = a.offset ?? 0;
+      const prints = all.slice(offset, offset + (a.limit ?? 20)).map(({ image_normal, image_back, image_art_crop, ...facts }) => facts);
+      const result = { oracle_id: card.oracle_id, currency, total: all.length, offset, printings: prints };
+      return { text: JSON.stringify(result), structuredContent: result };
+    },
+  },
+  {
     name: "search_cards",
     prices: true,
     title: "Search cards",
@@ -579,15 +602,16 @@ export const TOOLS: ToolDef[] = [
     title: "Export a deck as text",
     readOnly: true,
     description:
-      "The deck as plain text that Archidekt and most other sites import: one line per card, " +
-      '"1 Card Name [Category]", command zone first. The maybe list is not included.',
+      "Export deck text, command zone first. Explicit printings get separate lines with set, number and finish. " +
+      "Use printings=false for names and counts. Omits the maybe list.",
     input: {
       deck: deckRef,
+      printings: z.boolean().optional().describe("Include chosen printings (default true)."),
       categories: z.boolean().optional().describe("Include [Category] from slots (default true)."),
     },
     run: ({ db, actor }, a) => {
       const r = exportDeck(db, actor, deckId(db, actor, a.deck), {
-        categories: a.categories,
+        printings: a.printings, categories: a.categories,
       });
       return `${r.card_count} card(s) at revision ${r.revision}:\n\n${r.text}`;
     },
@@ -748,6 +772,7 @@ export const TOOLS: ToolDef[] = [
           "Replace the command zone with exactly these cards (added if not in the deck). A former " +
             "commander stays in the deck as an ordinary card unless you also remove it.",
         ),
+      printings: z.array(z.strictObject({ card: cardRef, copies: allocations })).optional(),
       note: z.string().optional().describe("One line for the log saying what this edit was."),
     },
     run: ({ db, actor }, a) => {
@@ -795,15 +820,18 @@ export const TOOLS: ToolDef[] = [
 
       let logId: number | null = null;
       withTransaction(db, () => {
-        if (changes.length)
-          logId = applyChanges(db, actor, deck, changes, { kind: "edit", summary: a.note?.trim() || undefined });
+        const printings = new Map<string, Allocation[]>();
+        for (const p of a.printings ?? []) printings.set(resolveCard(db, p.card).oracle_id, p.copies);
+        if (changes.length || printings.size)
+          logId = applyChanges(db, actor, deck, changes, { kind: "edit", printings, summary: a.note?.trim() || undefined });
       });
       const did = [
         adds.length ? `added ${adds.length}` : null,
         removes.length ? `removed ${removes.length}` : null,
         commanders ? "set commanders" : null,
+        a.printings?.length ? "set printings" : null,
       ].filter(Boolean);
-      if (!did.length) throw new ServiceError("Nothing to do: give cards to add or remove, or commanders");
+      if (!did.length) throw new ServiceError("Nothing to do: give cards to add or remove, commanders, or printings");
 
       return done(`Done (${did.join(", ")}).\n${afterWrite(db, actor, deck)}`, { log_id: logId });
     },
@@ -1044,7 +1072,8 @@ export const TOOLS: ToolDef[] = [
       items: z
         .array(
           z.strictObject({
-            action: z.enum(["add", "cut"]),
+            action: z.enum(["add", "cut", "printing"]),
+            printings: allocations.optional().describe("Required for printing. Only for cards already in the deck."),
             card: cardRef,
             reason: z.string().describe("Why. The owner reads this when deciding."),
             slot: z.string().optional().describe("For an add: an existing primary purpose slot."),
@@ -1061,7 +1090,8 @@ export const TOOLS: ToolDef[] = [
     run: ({ db, actor }, a) => {
       const deck = deckId(db, actor, a.deck, true);
       const items = a.items as Array<{
-        action: "add" | "cut";
+        action: "add" | "cut" | "printing";
+        printings?: Allocation[];
         card: string;
         reason: string;
         slot?: string;
@@ -1074,7 +1104,7 @@ export const TOOLS: ToolDef[] = [
         summary: a.summary,
         expected_revision: a.expected_revision,
         items: items.map((i, n) => ({
-          action: i.action,
+          action: i.action, printings: i.printings,
           oracle_id: cards[n].oracle_id,
           reason: i.reason,
           slot_id: i.slot ? requireSlotByName(db, actor, deck, i.slot).id : undefined,

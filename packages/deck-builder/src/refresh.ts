@@ -1,3 +1,4 @@
+import { stageCatalog } from "./printings.ts";
 // Refreshing card data (contract §4.1, §4.4): the cards themselves, then what
 // each costs. One operation, because the owner means one thing by it — "make
 // the app's card data current" — whether they run the command or press the
@@ -26,7 +27,7 @@ export async function refreshCardData(
   const cards = (await ingestFromFile(db, await ensureBulkFile(opts.force))).inserted;
 
   const entry = await bulkEntry("default_cards");
-  const current = !opts.force && !!db.prepare("SELECT 1 FROM meta WHERE key = 'price_stores_version' AND value = ?").get(PRICE_STORES_VERSION) && pricesAsOf(db) === entry.updated_at && tokenStatus(db).ready && tokenStatus(db).as_of === entry.updated_at;
+  const current = !opts.force && !!db.prepare("SELECT 1 FROM printing_catalog LIMIT 1").get() && !!db.prepare("SELECT 1 FROM meta WHERE key = 'price_stores_version' AND value = ?").get(PRICE_STORES_VERSION) && pricesAsOf(db) === entry.updated_at && tokenStatus(db).ready && tokenStatus(db).as_of === entry.updated_at;
   if (current) {
     console.log(`Prices are current (Scryfall's are from ${entry.updated_at}); skipping download.`);
   } else {
@@ -50,12 +51,14 @@ export async function stagePrintings(
   asOf: string,
 ) {
   const staging = stageTokenCatalog(db);
+  const catalog = stageCatalog(db);
   try {
     async function* observedPrintings() {
-      for await (const card of printings) { staging.add(card); yield card; }
+      for await (const card of printings) { staging.add(card); catalog.add(card); yield card; }
     }
     const prices = await cheapestPrintings(observedPrintings());
     for await (const card of related(staging.missingPrintingIds())) staging.add(card);
+    await catalog.publish();
     return withTransaction(db, () => {
       const tokens = staging.finish(asOf);
       return { ...ingestPrices(db, prices, asOf), ...tokens };

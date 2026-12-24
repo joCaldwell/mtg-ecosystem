@@ -22,10 +22,12 @@ pub mod declare;
 mod pick_search;
 pub use pick_search::{first_legal_pick, greedy, pick_feasible, pick_permits};
 mod pay_options;
+mod pay_reads;
 mod pay_split;
 mod pay_staged;
 mod payment_choices;
 pub use pay_options::equivalent_payments;
+pub use pay_reads::SpentWish;
 pub use pay_split::ManaRun;
 pub use pay_staged::{
     Around, AskedMana, Debt, FundedSource, MadeMana, ManaFrom, ManaUses, PaidMana, PaymentProgress,

@@ -40,7 +40,7 @@ fn lower(
     }
     let slot = counter::bind_stack_target(cx, what)?;
     Ok(cx.act(Verb::RetargetStackObject {
-        what: Ref::Target { slot },
+        what: Ref::Target { slot, member: None },
         mode,
     }))
 }

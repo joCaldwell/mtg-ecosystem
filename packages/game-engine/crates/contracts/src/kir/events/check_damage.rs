@@ -1,7 +1,7 @@
 //! Admission checks for damage, damage-prevention, and spared-permanent events.
 use crate::kir::KirError;
 
-use super::check::{EventSource, ObjectReads, event_pred};
+use super::check::{EventSource, ObjectReads, told};
 use super::{EventGroupBy, EventPattern};
 
 pub(super) fn check_shape(
@@ -66,9 +66,8 @@ pub(super) fn check_permanent_recipient(
         ..
     } = pattern
     {
-        event_pred(
+        told(
             recipient,
-            0,
             ObjectReads {
                 commander: source.attachment,
                 taken: source.taken,

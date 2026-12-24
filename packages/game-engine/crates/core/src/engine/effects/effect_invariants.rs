@@ -441,19 +441,20 @@ fn valid_set_effect_targets(txn: &RulesTxn, effect: &ResolvedEffect, targets: &[
             .all(|object| txn.state.rules.cards.contains_key(&object.card))
 }
 
-/// CR 601.2c: `Targets{[0]}` read at the effect's own kernel instruction of
-/// a program with a variable target count, whose sole slot holds every
-/// announced member.
-fn variable_occurrence(txn: &RulesTxn, effect: &ResolvedEffect, slots: &[u32]) -> bool {
-    slots == [0]
-        && txn.origin_programs(&effect.origin).is_ok_and(|programs| {
-            programs.iter().any(|program| {
-                program.variable_target_count().is_some()
-                    && matches!(
-                        program.instructions.get(effect.origin.cursor as usize),
-                        Some(Instruction::Kernel { source_block, .. })
-                            if *source_block == effect.origin.source_block
-                    )
-            })
+/// CR 601.2c: whether one of `slots`, read at the effect's own kernel
+/// instruction, may hold several targets.
+fn names_several(txn: &RulesTxn, effect: &ResolvedEffect, slots: &[u32]) -> bool {
+    txn.origin_programs(&effect.origin).is_ok_and(|programs| {
+        programs.iter().any(|program| {
+            (slots
+                .iter()
+                .filter_map(|slot| program.targets.get(*slot as usize)))
+            .any(|spec| spec.number.is_several())
+                && matches!(
+                    program.instructions.get(effect.origin.cursor as usize),
+                    Some(Instruction::Kernel { source_block, .. })
+                        if *source_block == effect.origin.source_block
+                )
         })
+    })
 }

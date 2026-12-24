@@ -132,7 +132,7 @@ pub(super) fn redirect(
             kir::Ref::controller(cx.context)
         }
         ast::AmountCounterCountOn::ObjectRef(what) => match any_target(cx, what)? {
-            Some(slot) => kir::Ref::Target { slot },
+            Some(slot) => kir::Ref::Target { slot, member: None },
             None => object(cx, what, &reject)?,
         },
         _ => return Err(reject("destination")),
@@ -173,7 +173,7 @@ fn any_target(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<u32>,
         cx.program,
         cx.slots,
         target.selection_id.as_deref().unwrap_or_default(),
-        TargetDomain::AnyDamageTarget,
+        kir::TargetKind::any_target(),
     )
     .map(Some)
 }
@@ -242,6 +242,7 @@ fn source(
             return match &**what {
                 ast::ObjectRef::Target(_) => Ok(Scope::one(kir::Ref::Target {
                     slot: printed_target(cx, what, TargetRequirement::AdmittedCreature)?,
+                    member: None,
                 })),
                 what => objects(cx, what, reject),
             };
@@ -298,7 +299,9 @@ pub(super) fn recipients(
     if let [ast::AmountCounterCountOn::ObjectRef(what)] = to {
         let slot = match &**what {
             ast::ObjectRef::Target(target) => {
-                let requirement = if target.filter.or_player == Some(true) {
+                let requirement = if target.filter.or_player == Some(true)
+                    || target.filter.or_opponent == Some(true)
+                {
                     TargetRequirement::DamageRecipient
                 } else {
                     TargetRequirement::Permanent
@@ -308,14 +311,10 @@ pub(super) fn recipients(
             what => any_target(cx, what)?,
         };
         if let Some(slot) = slot {
-            let domain = &cx
-                .program
-                .targets
-                .iter()
-                .find(|spec| spec.slot == slot)
-                .ok_or_else(|| reject("to"))?
-                .domain;
-            return Ok(EventRecipients::target(slot, domain));
+            return Ok(EventRecipients::target(
+                slot,
+                &cx.program.targets[slot as usize],
+            ));
         }
     }
     let mut out = EventRecipients {

@@ -13,6 +13,14 @@ pub fn target_slots(node: &Node) -> BTreeSet<u32> {
     walk.out.target_slots
 }
 
+/// The picks and whole groups of targets a node names ([`target_slots`]).
+pub fn target_uses(node: &Node) -> BTreeSet<TargetUse> {
+    let env = scan_env();
+    let mut walk = Walk::scan(&env, None);
+    let _ = walk.node(node, false);
+    walk.out.target_uses
+}
+
 /// CR 607.1, 607.3: whether a body is one of its card's linked abilities:
 /// it exiles cards for another to read, or reads such cards, the source's
 /// entry choice (CR 607.2d) or a cost paid for it (CR 702.33f).
@@ -48,28 +56,28 @@ pub(crate) fn reads_linked_cards(node: &Node) -> bool {
 /// CR 608.2b: a missing object may suppress a whole instruction only if
 /// every action in it needs that object. Several operands can be jointly
 /// necessary (both fighters), even when only one of them is optional.
-pub(crate) fn requires_target(node: &Node, slot: u32) -> bool {
+pub(crate) fn requires_target(node: &Node, target: TargetUse) -> bool {
     match node.unnamed() {
         Node::Do(_) => {
             let env = scan_env();
             let mut walk = Walk::scan(&env, None);
-            walk.required_target = Some(slot);
-            walk.node(node, false).is_ok() && walk.out.target_slots.contains(&slot)
+            walk.required_target = Some(target);
+            walk.node(node, false).is_ok() && walk.out.target_uses.contains(&target)
         }
         // CR 701.65a: a permission on what an earlier step moved needs what
         // that step needs.
         Node::Seq(steps) => steps.iter().enumerate().all(|(index, step)| {
-            requires_target(step, slot)
+            requires_target(step, target)
                 || matches!(step.verb(), Some(Verb::GrantPlay { what, .. })
                     if what.kept_id().and_then(|id| kept_step(&steps[..index], id))
-                        .is_some_and(|moved| requires_target(moved, slot)))
+                        .is_some_and(|moved| requires_target(moved, target)))
         }),
         Node::If {
             then,
             otherwise: None,
             ..
-        } => requires_target(then, slot),
-        Node::Optional { node, .. } | Node::Attempt { node, .. } => requires_target(node, slot),
+        } => requires_target(then, target),
+        Node::Optional { node, .. } | Node::Attempt { node, .. } => requires_target(node, target),
         // A payment, choice, alternative or iteration can have work of
         // its own even if a contained action requires the missing target.
         _ => false,
@@ -79,10 +87,10 @@ pub(crate) fn requires_target(node: &Node, slot: u32) -> bool {
 /// CR 608.2b, 118.12a: whether an instruction does nothing without this
 /// target: every action in it needs the object, and no payment is asked to
 /// prevent an action that can't happen.
-pub fn needs_target(node: &Node, slot: u32) -> bool {
+pub fn needs_target(node: &Node, target: TargetUse) -> bool {
     match node.unnamed() {
-        Node::UnlessPays { node, .. } => requires_target(node, slot),
-        node => requires_target(node, slot),
+        Node::UnlessPays { node, .. } => requires_target(node, target),
+        node => requires_target(node, target),
     }
 }
 
@@ -141,6 +149,23 @@ pub fn amount_reads_past(amount: &Amount) -> bool {
     let mut walk = Walk::scan(&env, None);
     Walk::amount(&mut walk, amount).is_err()
         || (walk.past_reads.iter()).any(|of| of.kept_id().is_some())
+}
+
+/// CR 601.2c, 603.3d: whether an amount reads only what is known as targets
+/// are announced: the game, its source and its controller. An operand the
+/// scan cannot inspect has no such proof.
+pub(crate) fn announced_read(amount: &Amount) -> bool {
+    let env = scan_env();
+    let mut walk = Walk::scan(&env, None);
+    Walk::amount(&mut walk, amount).is_ok()
+        && !walk.reads_links
+        && walk.out.target_uses.is_empty()
+        && walk.reads.iter().all(|reference| {
+            matches!(
+                reference,
+                Ref::Source | Ref::Controller { .. } | Ref::ActivePlayer
+            )
+        })
 }
 
 /// The bound variables a node reads, nested ones included, whether or not

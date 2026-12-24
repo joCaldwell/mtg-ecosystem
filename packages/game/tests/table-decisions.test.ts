@@ -122,6 +122,19 @@ test('a tap draft can go over the required power and unmark a contributor', () =
   assert.deepEqual(click(request, pick, over, 'b-c'), short);
 });
 
+test('a group with a total cap says how much of it is used', () => {
+  const request: Decision = {
+    token: 't', player: 0, reason: { reason: 'targets', specs: [] } as unknown as Decision['reason'],
+    candidates: labels.map(({handle}) => ({ candidate: 'object', object: handle })),
+    shape: { shape: 'pick', slots: [{ role: { role: 'target', spec: 0 }, subject: null, allowed: [0, 1, 2], min: 0, max: 3, repeat: false }],
+      rules: [{ rule: 'weight_at_least', weights: ['-3', '-2', '-6'], min: '-8' }] },
+  };
+  const pick = tablePick(request, labels, null)!;
+  const both = click(request, pick, click(request, pick, emptyTableDraft(request), 'h-a')!, 'h-b')!;
+  assert.equal(tableProgress(request, both), '2 chosen · total 5 of 8');
+  assert.equal(click(request, pick, both, 'b-c'), null);
+});
+
 test('a cost counts its picks and refuses one more object the outer payment still needs', () => {
   const request: Decision = {
     token: 'tap', player: 0, reason: { reason: 'chosen_object_cost', action: 'tap' },
@@ -570,7 +583,9 @@ test('stop presets, yields and rules the client keeps, and what the host gets', 
 });
 
 test('a yield passes the triggers aimed at the viewer that were there when it was chosen, and stops at new ones', () => {
-  const entry = (handle: string, player_targets: number[], current: string[] = []) => ({ handle, spell: null, targets: current.map((c) => ({ announced: c, current: c })), player_targets }) as never;
+  const entry = (handle: string, players: number[], objects: string[] = []) => ({ handle, spell: null, targets: [
+    ...players.map((player) => ({ entity: 'player', player })), ...objects.map((c) => ({ entity: 'object', object: { announced: c, current: c, legal: true } })),
+  ] }) as never;
   const held = { kind: 'stack', covers: ['s1', 's2'], seen: stackAims([entry('s1', [0], ['mine']), entry('s2', [2])]) } as const;
   const stops = (top: string, player: boolean, objects: string[] = []) => !sawAim(held, top, { player, objects }, 0);
   assert.deepEqual([stops('s1', true), stops('s1', true, ['mine'])], [false, false]);
@@ -643,7 +658,7 @@ test('auto-pay starts only from advice for the open decision and ends when the h
   type View = Observation['view'];
   const cost = { generic: '3', colored: ['G'] } satisfies Extract<Decision['shape'], { shape: 'pay' }>['cost'];
   const pool = (mana: Record<string, string>) => Object.entries(mana).map(([key, amount]) => ({ key, color: key as 'G', amount }));
-  const view = (complete = false): View => ({ viewer: 0, stack: [{ handle: 'stack-1', spell: 'spell-1', controller: 0, cast_complete: complete, targets: [], player_targets: [] }] }) as unknown as View;
+  const view = (complete = false): View => ({ viewer: 0, stack: [{ handle: 'stack-1', spell: 'spell-1', controller: 0, cast_complete: complete, targets: [] }] }) as unknown as View;
   const stack = { anchor: 'stack', stack: 'stack-1' } as const, door = { anchor: 'object', object: 'door-1' } as const;
   const produce = (token: string, mana: Record<string, string>, objects = ['land-a', 'lotus'], anchor: PaymentAnchor = stack): Decision => ({
     player: 0, token, reason: { reason: 'mana', source: null },

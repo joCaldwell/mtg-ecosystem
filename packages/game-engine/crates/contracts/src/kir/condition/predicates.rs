@@ -1,7 +1,7 @@
 //! Object satisfaction (`Satisfies`) and derived-facts, card, and permanent predicate admission.
 use crate::kir::{
-    Amount, Atom, Cmp, CounterKind, EventObjectRole, EventPattern, KirError, ObjectDesignation,
-    PlayerExpr, Pred, Ref, SetExpr, Stat, ZoneExpr,
+    Amount, Atom, Cmp, CounterKind, EventObjectRole, EventPattern, KirError, PlayerExpr, Pred, Ref,
+    SetExpr, Stat, ZoneExpr,
 };
 use crate::{KeywordAbility, Quantity};
 
@@ -13,7 +13,7 @@ impl Checker<'_> {
         require(!filter.0.is_empty(), "satisfies")?;
         match (self.site, object) {
             // CR 717.2a: the bar and its grant read only the source's level.
-            (CondSite::Static | CondSite::Activation { source: true }, Ref::Source)
+            (CondSite::Static { .. } | CondSite::Activation { source: true }, Ref::Source)
                 if matches!(
                     filter.0.as_slice(),
                     [Atom::ClassLevel {
@@ -24,20 +24,11 @@ impl Checker<'_> {
             {
                 Ok(false)
             }
-            // CR 701.37b, 110.5: a persistent marker or the tap status,
-            // independent of continuous layers.
-            (CondSite::Static, Ref::Source)
-                if filter.0.iter().all(|atom| {
-                    matches!(
-                        atom,
-                        Atom::Designated {
-                            designation: ObjectDesignation::Monstrous
-                        } | Atom::Tapped
-                            | Atom::Untapped
-                    )
-                }) =>
-            {
-                Ok(false)
+            // CR 604.1, 611.3a: the source itself, or what it is attached to
+            // (CR 301.5, 303.4), which it may not be.
+            (CondSite::Static { moment }, Ref::Source | Ref::AttachedTo) => {
+                require(self.static_site(moment).answers(filter), "static_filter")?;
+                Ok(*object == Ref::AttachedTo)
             }
             // CR 506.4, 110.5, 208.1: the source's own facts. At a trigger's
             // match the source may have left the battlefield.
@@ -256,11 +247,8 @@ pub(super) fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool 
             Atom::ClassLevel { .. } => false,
             Atom::Type { .. }
             | Atom::NotType { .. }
-            | Atom::Legendary
-            | Atom::NotLegendary
-            | Atom::Basic
-            | Atom::NotBasic
-            | Atom::Snow
+            | Atom::Supertype { .. }
+            | Atom::NotSupertype { .. }
             | Atom::ManaCostX {}
             | Atom::Color { .. }
             | Atom::NotColor { .. } => true,
@@ -268,6 +256,7 @@ pub(super) fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool 
             Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => {
                 crate::cast_subtype::subtype_spelling(subtype)
             }
+            atom if atom.reads_base() && subject != Subject::Board => false,
             Atom::Power { value, .. } | Atom::Toughness { value, .. }
                 if subject == Subject::EventObject =>
             {
@@ -302,12 +291,21 @@ pub(super) fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool 
                 false
             }
             atom if atom.unreadable_attack() => false,
+            // Bound by `attachment_hosts`.
+            Atom::AttachedTo { .. } => {
+                depth == 0 && matches!(subject, Subject::DurationBoard { .. })
+            }
+            atom if atom.relation().is_some() => false,
+            Atom::Equipped | Atom::Enchanted | Atom::BackFaceUp => {
+                matches!(subject, Subject::Board | Subject::Source)
+            }
             Atom::Designated { .. }
             | Atom::Tapped
             | Atom::Untapped
             | Atom::Attacking { .. }
             | Atom::Unblocked
-            | Atom::Blocking
+            | Atom::Blocking { .. }
+            | Atom::Blocked { .. }
             | Atom::Token
             | Atom::NotToken
             | Atom::Keyword { .. }
@@ -337,19 +335,16 @@ pub(super) fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool 
                 matches!(subject, Subject::DurationBoard { source: true, .. })
                     && *object == Ref::Source
             }
-            // Bound by `attachment_hosts`.
-            Atom::AttachedTo { .. } => {
-                depth == 0 && matches!(subject, Subject::DurationBoard { .. })
-            }
             Atom::OwnedBy { .. }
             | Atom::SharesValue { .. }
             | Atom::Counters { .. }
-            | Atom::Equipped
             | Atom::Modified
             | Atom::SourceChosenColor {}
             | Atom::SourceChosenCreatureType {}
             | Atom::ChosenValue { .. }
-            | Atom::History { .. } => false,
+            | Atom::History { .. }
+            | Atom::Targets { .. }
+            | Atom::From { .. } => false,
         })
 }
 
@@ -360,31 +355,15 @@ pub(super) fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool 
 pub(crate) fn object_facts_pred(filter: &Pred) -> bool {
     fn combat(filter: &Pred) -> bool {
         filter.0.iter().any(|atom| match atom {
-            Atom::Attacking { .. } | Atom::Unblocked | Atom::Blocking => true,
+            Atom::Attacking { .. }
+            | Atom::Unblocked
+            | Atom::Blocking { .. }
+            | Atom::Blocked { .. } => true,
             Atom::AnyOf { alternatives } => alternatives.iter().any(combat),
             _ => false,
         })
     }
     !filter.0.is_empty() && !combat(filter) && facts_pred(filter, 0, Subject::Source)
-}
-
-/// CR 404.2: a graveyard card's types and subtypes.
-pub(super) fn card_pred(filter: &Pred) -> bool {
-    filter.0.iter().all(|atom| match atom {
-        Atom::Type { .. }
-        | Atom::NotType { .. }
-        | Atom::AnyType { .. }
-        | Atom::Subtype { .. }
-        | Atom::Legendary
-        | Atom::NotLegendary
-        // CR 201.2: a graveyard card's names (CR 709.4a, 712.6a).
-        | Atom::Named { .. }
-        | Atom::NotNamed { .. } => true,
-        Atom::AnyOf { alternatives } => {
-            alternatives.len() >= 2 && alternatives.iter().all(|p| !p.0.is_empty() && card_pred(p))
-        }
-        _ => false,
-    })
 }
 
 /// The characteristic and status atoms the activation measures read with
@@ -396,11 +375,8 @@ pub(super) fn permanent_atom(atom: &Atom) -> bool {
         | Atom::AnyType { .. }
         | Atom::Subtype { .. }
         | Atom::NotSubtype { .. }
-        | Atom::Legendary
-        | Atom::NotLegendary
-        | Atom::Basic
-        | Atom::NotBasic
-        | Atom::Snow
+        | Atom::Supertype { .. }
+        | Atom::NotSupertype { .. }
         | Atom::ManaCostX {}
         | Atom::Named { .. }
         | Atom::NotNamed { .. }

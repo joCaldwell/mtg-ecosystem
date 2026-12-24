@@ -16,7 +16,7 @@ use crate::protocol::{
     RulesResult,
 };
 use crate::recent::{Page, Recent};
-use crate::start::MatchStart;
+use crate::start::{CardLooks, MatchStart};
 use crate::store::{DurableRecord, ExecutionUpdate, Head, MatchStore};
 use mtg_contracts::{Catalog, canonical};
 use mtg_core::{
@@ -26,6 +26,7 @@ use mtg_core::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeMap,
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -501,11 +502,13 @@ fn observe_rules(game: &Game, seat: u8) -> Result<Observation, String> {
         QueryResult::Incomplete { .. } => Err("query resource bound".into()),
     }
 }
-/// `forecasts` is the game's `combat_forecasts`, run once for all seats.
+/// What `seat` is sent. `forecasts` is the game's `combat_forecasts`, run once
+/// for all seats, and `looks` the match's.
 fn observe_committed(
     game: &Game,
     seat: u8,
     forecasts: &[Vec<CombatForecast>; 4],
+    looks: &CardLooks,
 ) -> Result<CommittedObservation, String> {
     let budget = Budget::new(QUANTUM * QUERY_LIMIT);
     let mut view = match game.observe_committed_view(PlayerId(seat), budget) {
@@ -515,6 +518,13 @@ fn observe_committed(
     };
     view.combat_forecast
         .clone_from(&forecasts[usize::from(seat)]);
+    if !looks.is_empty() {
+        let rows = game.printed_rows(&view).into_iter();
+        view.card_looks = rows
+            .filter_map(|(handle, card)| Some((handle, looks.get(&card)?.clone())))
+            .collect::<BTreeMap<_, _>>()
+            .into();
+    }
     Ok(view)
 }
 /// Deterministic command ID for seat autopilot answers, shared by live
@@ -676,7 +686,12 @@ impl Worker {
         {
             return Ok(committed.clone());
         }
-        observe_committed(&self.game, seat, &self.game.combat_forecasts())
+        observe_committed(
+            &self.game,
+            seat,
+            &self.game.combat_forecasts(),
+            self.recent.looks(),
+        )
     }
     fn observe_seat(&self, seat: u8) -> Result<Observation, String> {
         if let Some((seq, ready)) = &self.cached_ready
@@ -695,7 +710,7 @@ impl Worker {
             let Some(previous) = self.recent.view(usize::from(seat)) else {
                 return false;
             };
-            observe_committed(&self.game, seat, &forecasts)
+            observe_committed(&self.game, seat, &forecasts, self.recent.looks())
                 .is_ok_and(|committed| previous == &committed)
         })
     }

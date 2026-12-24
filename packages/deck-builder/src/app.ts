@@ -83,6 +83,7 @@ import {
   reviseMemory,
   setBudgets,
 } from "./memory.ts";
+import { listPrintings } from "./printings.ts";
 import { priceStatus, priceResolver, getPriceSource, setPriceSource } from "./prices.ts";
 import type { Jobs } from "./jobs.ts";
 import { MAX_RESULTS, SEARCH_SORTS, SearchError, search } from "./search/index.ts";
@@ -400,12 +401,16 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     return { deck: publicDeckState(db, viewer, slug) };
   });
   publicRoute(/^\/api\/public\/decks\/([0-9A-Za-z]+)\/export$/, (viewer, [slug], _b, url) =>
-    exportPublicDeck(db, viewer, slug, { categories: url.searchParams.get("categories") !== "off", includeMaybe: url.searchParams.get("include_maybe") === "on" }));
+    exportPublicDeck(db, viewer, slug, { printings: url.searchParams.get("printings") !== "off", categories: url.searchParams.get("categories") !== "off", includeMaybe: url.searchParams.get("include_maybe") === "on" }));
   publicRoute(/^\/api\/public\/users\/([a-z0-9_-]+)$/i, (viewer, [handle]) => ({ profile: publicProfile(db, viewer, handle) }));
   route("POST", /^\/api\/public\/decks\/([0-9A-Za-z]+)\/fork$/, (actor, [slug], body) => (spend(actor, "deck"), {
     state: state(actor, forkDeck(db, actor, { slug }, String(body.name ?? ""))),
   }));
 
+  publicRoute(/^\/api\/cards\/([0-9a-z-]+)\/paper-printings$/, (viewer, [id]) => {
+    const { currency } = priceResolver(db, viewer);
+    return { currency, printings: listPrintings(db, id, currency) };
+  });
   publicRoute(/^\/api\/cards\/([0-9a-z-]+)\/table$/, (viewer, [id]) => ({ card: tokenSource(db, viewer, id) }));
   // Owner's private solo table: capability-layer permissions and validation.
   // History comes as steps; a write answers lean when it can.
@@ -671,7 +676,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   // ---------- Archidekt interop (contract §12) ----------
   route("GET", /^\/api\/decks\/(\d+)\/export$/, (actor, [id], _b, url) =>
     exportDeck(db, actor, num(id), {
-      categories: url.searchParams.get("categories") !== "off",
+      printings: url.searchParams.get("printings") !== "off", categories: url.searchParams.get("categories") !== "off",
       oracleIds: url.searchParams.has("oracle_ids") ? url.searchParams.get("oracle_ids")!.split(",").filter(Boolean) : undefined,
       includeMaybe: url.searchParams.get("include_maybe") === "on",
     }),

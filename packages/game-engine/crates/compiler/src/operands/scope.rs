@@ -90,6 +90,21 @@ impl EventRoles {
         self.objects & (1 << role as u32) != 0
     }
 
+    /// The one object the event is about, for "with lesser power".
+    pub(crate) fn subject(self) -> Option<kir::EventObjectRole> {
+        use kir::EventObjectRole as Role;
+        [
+            Role::Entered,
+            Role::Died,
+            Role::Sacrificed,
+            Role::Attacked,
+            Role::DealtDamage,
+            Role::CastSpell,
+        ]
+        .into_iter()
+        .find(|&role| self.supplies_object(role))
+    }
+
     pub(crate) fn supplies_battlefield_object(self, role: kir::EventObjectRole) -> bool {
         self.battlefield_objects & (1 << role as u32) != 0
     }

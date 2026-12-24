@@ -1036,6 +1036,57 @@ fn piles_load_by_their_top_and_only_as_a_game_makes_them() {
     loaded_as_sent(&cards, &out.board);
 }
 
+/// The cards whose own printing `seat`'s rows show, by id.
+fn printed(game: &Game, seat: u8) -> Vec<u32> {
+    let seen = game.observe_committed_view(PlayerId(seat), Budget::new(1 << 20));
+    let rows = game.printed_rows(&seen.unwrap().unwrap());
+    rows.into_iter().map(|(_, card)| card.0).collect()
+}
+
+/// CR 707.2, 708.5, 731.2a: a row shows its card's own printing unless it is a
+/// token or a copy, a pile its top card's, and only to who may see that card.
+#[test]
+fn a_row_shows_its_cards_own_printing_only_while_it_is_no_copy() {
+    let places = "2B Dreamtail Heron; 2B Clone; 2B Fleecemane Lion; 2B Grizzly Bears; \
+                  2H Clone; 2H Murder; libs Island*2";
+    let (cards, mut board) = on_board(&[HERON, CLONE, LION, MURDER], places);
+    cover(&mut board, 0);
+    board.battlefield[1].kind = copy_of(
+        oracle_id(&cards, "Grizzly Bears"),
+        Some(oracle_id(&cards, "Clone")),
+    );
+    board.battlefield[2].face_down = Some(BoardFaceDown::Manifest);
+    add_token(&mut board, ("Devil", Color::R), Some(1), "", &[]);
+    board.battlefield.last_mut().unwrap().merged.clear();
+    player(&mut board, 2).mana = [Color::U, Color::B].map(|c| (c, 20.into())).into();
+    let mut g = start(&cards, &board);
+    let one = |name| id(&g, &cards, 2, name);
+    let (heron, lion, murder) = (
+        one("Dreamtail Heron"),
+        one("Fleecemane Lion"),
+        one("Murder"),
+    );
+    let [copying, held] = ids(&g, &cards, 2, "Clone")[..] else {
+        panic!("not two Clones");
+    };
+    let sorted = |mut ids: Vec<u32>| {
+        ids.sort_unstable();
+        ids
+    };
+    assert_eq!(
+        sorted(printed(&g, 2)),
+        sorted(vec![heron, lion, held, murder])
+    );
+    assert_eq!(printed(&g, 0), [heron]);
+    // Scripts name a pile by its bottom card. A copy of it is no pile; the first copy is a Clone again once dead.
+    let script = format!(
+        "cast {held}; finish; choice; pickc [Grizzly Bears]; settle_stack; \
+         cast [Murder]; t {copying}; finish; settle_stack"
+    );
+    run(&mut g, &cards, &script);
+    assert_eq!(sorted(printed(&g, 0)), sorted(vec![heron, copying, murder]));
+}
+
 /// Start `board` and see that it exports as it was sent.
 #[track_caller]
 fn loaded_as_sent(cards: &Catalog, board: &BoardStart) -> Game {

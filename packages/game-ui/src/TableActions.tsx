@@ -436,7 +436,12 @@ export function useClickKeepsNoFocus(scope: RefObject<Element | null>) {
       const control = target.closest('button, [role="button"]');
       // An open list closes as its combobox loses focus.
       if (!control || control.closest('[role="menu"], [role="dialog"], dialog, [role="combobox"]')) return;
-      setTimeout(() => { if (owner!.activeElement === control) (control as HTMLElement).blur(); });
+      // A card name inside the control takes focus for its keyboard preview.
+      const reference = target.closest<HTMLElement>('[data-card-reference]');
+      setTimeout(() => {
+        if (owner!.activeElement === control) (control as HTMLElement).blur();
+        else if (reference && owner!.activeElement === reference) reference.blur();
+      });
     }
     owner.addEventListener('click', click);
     return () => owner.removeEventListener('click', click);

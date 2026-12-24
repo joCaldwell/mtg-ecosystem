@@ -9,7 +9,7 @@ import type { PrintedSource, View } from '../../presentation/live-printings.ts';
 import type { PassOffer } from './LiveBar.tsx';
 import { liveThumb } from './live-media.tsx';
 import { emptyLook, libraryCards } from '../../decisions/library-view.ts';
-import { canonical, nothingToChoose, sourceName, type Move, type TableRules } from './live-table-model.ts';
+import { canonical, nothingToChoose, paymentOf, sourceName, spendsItself, type Move, type TableRules } from './live-table-model.ts';
 import { useCtrlHeld } from './your-move.ts';
 
 /** How long presses on the stops pause before the host lets go of one taken away. */
@@ -176,8 +176,12 @@ export function useLiveAutopilot({
   // once and shows no step. Core still asks every seat about opening-hand
   // actions (CR 103.6) so no seat learns who holds one.
   // A look that took in cards waits, though none may be taken: they are seen.
-  const forced = !hostPass && !!request && request.player === view.viewer && nothingToChoose(request)
-    && !(emptyLook(request) && libraryCards(view, (id) => !!cardAt(id)).length);
+  // The Pay the player last said: the payment and the step it was said at.
+  const [saidPay, setSaidPay] = useState<{ readonly payment: string; readonly token: string } | null>(null);
+  const spending = saidPay && request && request.player === view.viewer ? spendsItself(request, saidPay.payment) : null;
+  const sayPay = (at: DecisionRequest | null) => setSaidPay(at && { payment: paymentOf(at), token: at.token });
+  const forced = !hostPass && !!request && request.player === view.viewer && (!!spending || (nothingToChoose(request)
+    && !(emptyLook(request) && libraryCards(view, (id) => !!cardAt(id)).length)));
   // A search that finds nothing says so for a moment before it is answered.
   const fruitless = forced && request.reason.reason === 'search_library';
   const [read, setRead] = useState('');
@@ -266,7 +270,7 @@ export function useLiveAutopilot({
     if (step !== 'send' || (fruitless && read !== requestKey) || waiting || !asked || passKey !== requestKey || sent.current.has(passKey)) return;
     sent.current.add(passKey);
     sendingPass.current = true;
-    respond(tableAnswer(asked, emptyTableDraft(asked)));
+    respond(spending ? { answer: 'pay', pay: spending } : tableAnswer(asked, emptyTableDraft(asked)));
     sendingPass.current = false;
   });
   const saveRule = (rule: PassRule, keep: 'game' | 'every') => onRulesChange?.({
@@ -308,7 +312,7 @@ export function useLiveAutopilot({
 
   return {
     yields, setYields, ruleList, full, fullTurn, setFullTurn, unchecked, hostStops, hostKey, hostSent, resend, exchange, waiting, pushStops, settleStops, flushStops, paying,
-    pilotStatus, verdict, askState, passIndex, step, forcing, fruitless, passing, skipping,
+    pilotStatus, verdict, askState, passIndex, step, forcing, fruitless, passing, skipping, saidPay, spending, sayPay,
     topEntry, topId, topCard, topSource, stackIds, stackKeys, ruleName,
     warn, dialog, keepMana, emptying, clearWarn: () => setWarning(null), passNow, saveRule, removeRule, takeYield, offers, canYield,
   };

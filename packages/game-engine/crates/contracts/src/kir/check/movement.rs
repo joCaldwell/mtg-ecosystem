@@ -94,16 +94,15 @@ fn pred_names(pred: &Pred, named: Ref) -> bool {
             *object == named
         }
         Atom::AnyOf { alternatives } => alternatives.iter().any(|pred| pred_names(pred, named)),
+        Atom::Targets { things, .. } => things.iter().any(|kind| pred_names(&kind.is, named)),
+        Atom::From { source } => pred_names(source, named),
         Atom::Type { .. }
         | Atom::NotType { .. }
         | Atom::AnyType { .. }
         | Atom::Subtype { .. }
         | Atom::NotSubtype { .. }
-        | Atom::Legendary
-        | Atom::NotLegendary
-        | Atom::Basic
-        | Atom::NotBasic
-        | Atom::Snow
+        | Atom::Supertype { .. }
+        | Atom::NotSupertype { .. }
         | Atom::ManaCostX {}
         | Atom::Named { .. }
         | Atom::NotNamed { .. }
@@ -121,13 +120,16 @@ fn pred_names(pred: &Pred, named: Ref) -> bool {
         | Atom::FaceDown
         | Atom::Attacking { .. }
         | Atom::Unblocked
-        | Atom::Blocking
+        | Atom::Blocking { .. }
+        | Atom::Blocked { .. }
         | Atom::Token
         | Atom::NotToken
         | Atom::Keyword { .. }
         | Atom::NotKeyword { .. }
         | Atom::Counters { .. }
         | Atom::Equipped
+        | Atom::Enchanted
+        | Atom::BackFaceUp
         | Atom::Modified => false,
     })
 }

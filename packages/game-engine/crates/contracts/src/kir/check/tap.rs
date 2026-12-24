@@ -113,10 +113,7 @@ impl VerbDesc for Status {
 impl Walk<'_, '_> {
     pub(super) fn battlefield_target_set(&self, slots: &[u32]) -> Result<(), KirError> {
         for slot in slots {
-            if !matches!(
-                self.domain(*slot)?,
-                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
-            ) {
+            if !self.permanent_target(*slot)? {
                 return unaudited("simultaneous battlefield target domain");
             }
         }
@@ -142,7 +139,7 @@ impl Walk<'_, '_> {
                     object: Ref::AttachedTo,
                 } => true,
                 SetExpr::One {
-                    object: Ref::Target { slot },
+                    object: Ref::Target { slot, .. },
                 } => self
                     .battlefield_target_set(std::slice::from_ref(slot))
                     .is_ok(),
@@ -167,14 +164,14 @@ impl Walk<'_, '_> {
                 object: Ref::Source | Ref::AttachedTo,
             } => Ok(()),
             SetExpr::One {
-                object: Ref::Target { slot },
+                object: Ref::Target { slot, .. },
             } => self.battlefield_target_set(std::slice::from_ref(slot)),
             SetExpr::Targets { slots } => self.battlefield_target_set(slots),
             _ if self.chosen_permanents(what) || self.counted_permanents(what) => Ok(()),
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
-            } => self.resolving_board_filter(&self.battlefield_set_history(filter)?, false, &[]),
+            } => self.reads(&ZoneExpr::Battlefield, filter),
             _ => unaudited("tap status needs a battlefield permanent set"),
         }
     }

@@ -91,10 +91,12 @@ test('the Effects tab groups ongoing effects, lights what each touches and shows
   await page.mouse.move(2, 2);
   const pump = page.locator('[data-effect-id="fx-pump"]');
   await expect(pump).toContainText('+2/+2, gains flying');
-  await expect(pump).toContainText('Yargle and Multani → Isamaru, Hound of Konda');
+  await expect(pump).toContainText('Yargle and Multani');
+  await pump.getByText('Isamaru, Hound of Konda', { exact: true }).hover();
+  await expect(page.locator('[data-play-popup][aria-hidden="true"]')).toContainText('Isamaru, Hound of Konda');
   await expect(page.locator('[data-effect-id="fx-unpreventable"]')).toContainText('Damage can’t be prevented');
   await expect(page.locator('[data-effect-id="fx-pacify"]')).toContainText('Can’t block');
-  await expect(page.locator('[data-effect-id="fx-life"]')).toContainText('Can’t gain life Isamaru, Hound of Konda → Seat 2, Seat 3, Seat 4');
+  await expect(page.locator('[data-effect-id="fx-life"]')).toContainText('Can’t gain life → Seat 2, Seat 3, Seat 4');
   // A group folds under its row and opens again.
   const combat = page.getByRole('button', { name: /^This combat/ });
   await combat.click();
@@ -112,7 +114,9 @@ test('the Effects tab groups ongoing effects, lights what each touches and shows
   await shoot(page, info, 'effects-tab-hovered');
 
   // Clicking an effect whose card is on another board shows that board.
-  await page.locator('[data-effect-id="fx-pacify"]').click();
+  const pacify = page.locator('[data-effect-id="fx-pacify"]');
+  await pacify.locator('[data-card-reference]').first().click();
+  await expect(pacify.locator(':focus')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Show Seat 2\'s board' })).toHaveAttribute('aria-pressed', 'true');
 
   // Leaving the list clears the lighting.
@@ -124,7 +128,11 @@ test('the Effects tab groups ongoing effects, lights what each touches and shows
 });
 test('a card attached to a player marks and lights that player, from the card and from its Effects line', async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await host(page, false, (view) => { view.objects.find((o) => o.handle === 'v0-o1')!.attached_player = 2; });
+  await host(page, false, (view) => {
+    view.objects.find((o) => o.handle === 'v0-o1')!.attached_player = 2;
+    view.objects.find((o) => o.handle === 'v0-o8')!.attached_player = 0;
+  });
+  await expect(page.locator('[data-effect-id="attached:v0-o8"]')).toContainText('Seat 2');
   const plains = page.locator('[data-play-card][data-play-id="v0-o1"]'), lit = page.locator('[data-play-seat][data-lit]');
   await expect(page.locator('[data-play-slot]', { has: plains }).locator('[data-attached]')).toHaveText('3');
   await plains.hover();
@@ -134,7 +142,7 @@ test('a card attached to a player marks and lights that player, from the card an
   await expect(preview).toContainText('Attached to Seat 3');
   await expect(preview).not.toContainText('while attached');
   const line = page.locator('[data-effect-id="attached:v0-o1"]');
-  await expect(line).toContainText('Attached Plains → Seat 3');
+  await expect(line).toContainText('Attached → Seat 3');
   await line.hover();
   await expect(plains).toHaveAttribute('data-lit', 'source');
   await expect(lit).toHaveAttribute('data-play-seat', 'seat:2');

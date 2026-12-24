@@ -9,9 +9,9 @@ use mtg_contracts::{
 
 use super::{CopyAdditions, EntryCopy, EntryModifiers, ProspectiveEntry, ProspectiveEntryState};
 use crate::engine::{
-    Characteristics, CopiedValues, CopyEnd, FaceDown, Object, ObjectId, PlayerId, Quantity,
-    ResolvedChange, ResolvedEffectKind, RuleError, RulesTxn, StackInstance, TargetEntity, Zone,
-    condition, copiable_identity, history_query, kir, replacement, spell_gifts, tokens,
+    CopiedValues, CopyEnd, FaceDown, Object, ObjectId, PlayerId, Quantity, ResolvedChange,
+    ResolvedEffectKind, RuleError, RulesTxn, StackInstance, TargetEntity, Zone, condition,
+    copiable_identity, history_query, kir, replacement, spell_gifts, tokens,
 };
 use crate::query::GrantedRef;
 
@@ -91,7 +91,7 @@ impl RulesTxn {
         &self,
         object: ObjectId,
         controller: PlayerId,
-    ) -> Result<Characteristics, String> {
+    ) -> Result<mtg_contracts::Characteristics, String> {
         prospective_characteristics(self, object, controller)
     }
 }
@@ -716,7 +716,7 @@ fn prospective_characteristics(
     txn: &RulesTxn,
     object: ObjectId,
     controller: PlayerId,
-) -> Result<Characteristics, String> {
+) -> Result<mtg_contracts::Characteristics, String> {
     let current = txn.current(object)?;
     let entrant = txn.entry_draft(
         object,

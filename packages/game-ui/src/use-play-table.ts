@@ -205,7 +205,7 @@ export function useTableHover({ root, model, settings, setShown, timer, showing,
 
   useLayoutEffect(() => {
     const t = target.current;
-    const holds = t && (t.element.dataset.playId ?? t.element.closest<HTMLElement>('[data-open] [data-stage-card]')?.dataset.stageCard);
+    const holds = t && (t.element.dataset.previewId ?? t.element.dataset.playId ?? t.element.closest<HTMLElement>('[data-open] [data-stage-card]')?.dataset.stageCard);
     if (t && (!t.element.isConnected || holds !== t.id)) {
       target.current = waiting.current = null;
       if (timer.current) clearTimeout(timer.current);

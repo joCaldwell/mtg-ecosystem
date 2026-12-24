@@ -428,8 +428,10 @@ pub(super) fn history_matches(
         atom.matches_characteristics(characteristics) == Some(true)
     };
     let holds = |filter: &Pred, object: Option<ObjectId>, characteristics: &Characteristics| {
-        triggers::predicate_holds(filter, object.map(same_incarnation), &identity, &|atom| {
-            characteristic(atom, characteristics)
+        let object = object.map(same_incarnation);
+        triggers::all_hold(filter, &|atom| {
+            triggers::names(atom, object, &identity)
+                .unwrap_or_else(|| characteristic(atom, characteristics).into())
         })
     };
     let appearance_holds = |filter: &Pred, appearance: &HistoryAppearance| {
@@ -458,18 +460,18 @@ pub(super) fn history_matches(
         ) => {
             zone_matches(*from, *prior, actor)
                 && zone_matches(*to, *current, actor)
-                && triggers::predicate_holds(
-                    object,
-                    appearance.object.map(same_incarnation),
-                    &identity,
+                && triggers::all_hold(object, &|atom| match atom {
                     // CR 111.1, 111.7: a token that left is still known as one.
-                    &|atom| match atom {
-                        Atom::NotToken => {
-                            !(appearance.token || txn.is_token_card(appearance.components()))
-                        }
-                        atom => characteristic(atom, &appearance.characteristics),
-                    },
-                )
+                    Atom::NotToken => {
+                        (!(appearance.token || txn.is_token_card(appearance.components()))).into()
+                    }
+                    atom => {
+                        triggers::names(atom, appearance.object.map(same_incarnation), &identity)
+                            .unwrap_or_else(|| {
+                                characteristic(atom, &appearance.characteristics).into()
+                            })
+                    }
+                })
         }
         (
             HistoryEvent::CombatDeclaration {
@@ -529,24 +531,22 @@ pub(super) fn history_matches(
             },
         ) => {
             (!combat || *actual_combat)
-                && triggers::predicate_holds(
-                    source,
-                    facts.object.map(same_incarnation),
-                    &identity,
-                    // CR 702.76a, 702.173a: as it dealt the damage.
-                    &|atom| match atom {
-                        Atom::ControlledBy { .. } => facts.controller == context.controller,
-                        Atom::CommanderOf { .. } => {
-                            facts.commander || txn.commander_of(facts.components()).is_some()
-                        }
-                        Atom::SharesValue { .. } => context.spell.is_some_and(|spell| {
+                // CR 702.76a, 702.173a: as it dealt the damage.
+                && triggers::all_hold(source, &|atom| match atom {
+                    Atom::ControlledBy { .. } => (facts.controller == context.controller).into(),
+                    Atom::CommanderOf { .. } => {
+                        (facts.commander || txn.commander_of(facts.components()).is_some()).into()
+                    }
+                    Atom::SharesValue { .. } => (context.spell)
+                        .is_some_and(|spell| {
                             let mut types = triggers::CreatureTypeSet::default();
                             types.add(spell);
                             types.shared_by(&facts.characteristics)
-                        }),
-                        atom => characteristic(atom, &facts.characteristics),
-                    },
-                )
+                        })
+                        .into(),
+                    atom => triggers::names(atom, facts.object.map(same_incarnation), &identity)
+                        .unwrap_or_else(|| characteristic(atom, &facts.characteristics).into()),
+                })
         }
         (HistoryEvent::Life { gain }, HistoryFact::Life { gain: actual, .. }) => gain == actual,
         (HistoryEvent::Draw {}, HistoryFact::Drew {})

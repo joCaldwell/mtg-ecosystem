@@ -27,12 +27,18 @@ export function decisionReason(reason: unknown): string {
 export interface LogCardInput {
   oracle_id: string;
   card_name: string;
-  action: "add" | "cut" | "role";
+  action: "add" | "cut" | "role" | "printing";
   quantity?: number;
   item_id?: number | null;
   reason?: string;
   /** Undo payload; see deck/membership.ts. */
   before?: unknown;
+}
+
+/** An add or cut already describes its accompanying allocation change. Keep the undo row in storage. */
+export function summaryCards<T extends Pick<LogCardInput, "oracle_id" | "action" | "item_id">>(cards: T[]): T[] {
+  const moved = new Set(cards.filter(c => c.action === "add" || c.action === "cut").map(c => c.oracle_id));
+  return cards.filter(c => c.action !== "printing" || c.item_id != null || !moved.has(c.oracle_id));
 }
 
 export interface LogInput {
@@ -124,7 +130,7 @@ export function writeLog(
 export interface LogCard {
   oracle_id: string;
   card_name: string;
-  action: "add" | "cut" | "role";
+  action: "add" | "cut" | "role" | "printing";
   quantity: number;
   item_id: number | null;
   reason: string;
@@ -241,7 +247,7 @@ export function getLogEntry(db: Database, actor: Actor, logId: number): LogEntry
 export interface CardDecision {
   log_id: number;
   kind: LogKind;
-  action: "add" | "cut" | "role";
+  action: "add" | "cut" | "role" | "printing";
   revision: number;
   /** The proposer's reason for the item, if it came from a proposal. */
   reason: string;

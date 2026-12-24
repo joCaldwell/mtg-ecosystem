@@ -115,7 +115,9 @@ impl<'a> Reader<'a> {
                 (.., Some(trigger)) => trigger.source.as_ref()?.current.as_ref(),
                 _ => None,
             },
-            Ref::Target { slot } => entry.targets.get(*slot as usize)?.current.as_ref(),
+            Ref::Target { slot, member } => super::scoring::group_picks(self.program, entry, *slot)
+                .get(member.unwrap_or(0) as usize)?
+                .current_object(),
             Ref::EventObject { role } => {
                 let (key, ..) = mtg_core::event_object_role_display(*role);
                 let mut named = entry.event_reads.iter().filter_map(|read| match read {

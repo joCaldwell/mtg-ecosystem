@@ -1,3 +1,5 @@
+import { Suspense, useState } from "react";
+import { Picker } from "../deck/index.ts";
 import type { ReactNode } from "react";
 import type { ImportChoices, ImportDiff } from "../../api/client.ts";
 import { primaryType, quantityOf, TYPE_GROUPS } from "../../domain/cards.ts";
@@ -19,11 +21,23 @@ interface ResultProps {
 
 /** What the list makes, as the owner's approval of it (contract §12). */
 export function ImportResult(props: ResultProps) {
+  const [fix, setFix] = useState<NonNullable<ImportDiff["printing_misses"]>[number]>();
   return <>
     <Commanders {...props} />
     {/* Focusable, so the keyboard can scroll it. */}
     <div className={styles.scroll} role="region" aria-label="Import result" tabIndex={0}>
       <Names {...props} />
+      {props.diff.printing_misses && <section className={styles.misses}>
+        <b>These copies will use default art</b>
+        {props.diff.printing_misses.map(m => <div key={m.line_no}>
+          <span>{m.raw}</span><Button size="sm" onClick={() => setFix(m)}>Fix printing</Button>
+        </div>)}
+      </section>}
+      {fix && <Suspense fallback={null}><Picker repair name={fix.name} oracleId={fix.oracle_id} onClose={() => setFix(undefined)}
+        save={async ([{ set, number, finish }]) => {
+          props.onChoose({ ...props.choices, printings: { ...props.choices.printings, [fix.line_no]: { set, number, finish } } });
+          return true;
+        }} /></Suspense>}
       {props.fresh ? <NewDeck diff={props.diff} /> : <Changes diff={props.diff} />}
       {props.diff.set_aside.length > 0 && <Rows title="Maybe list" rows={props.diff.set_aside.map(c => ({ ...c, detail: c.category }))} />}
     </div>

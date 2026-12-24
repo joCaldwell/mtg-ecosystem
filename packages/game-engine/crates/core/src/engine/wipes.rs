@@ -74,42 +74,35 @@ fn spell_x_on_stack(txn: &RulesTxn, object: ObjectId) -> Option<&Quantity> {
         .and_then(|entry| entry.declaration.x.as_ref())
 }
 fn x_target_selection_minimum(txn: &RulesTxn) -> Result<Quantity, String> {
-    let program = txn.program()?;
-    let Some(spec) = program
-        .targets
-        .first()
-        .filter(|spec| !program.has_optional_targets() && spec.announced_x_mana_value().is_some())
-    else {
-        return Ok(Quantity::zero());
-    };
     let entry = txn.top()?;
-    // With no qualifying card, target announcement rejects the cast.
-    let mut least: Option<Quantity> = None;
-    for object in txn.state.rules.objects.values() {
-        if txn.object_target_legal_before_x(entry, object.id, spec)?
-            && let Some(value) = txn.graveyard_mana_value(object.id)
-        {
-            least = Some(least.map_or(value.clone(), |l| l.min(value)));
+    let by = targets::Targeting::entry(txn, entry).before_x();
+    let mut minimum = Quantity::zero();
+    for spec in &txn.program()?.targets {
+        if spec.number.is_optional() || spec.announced_x_mana_value().is_none() {
+            continue;
         }
+        // With no qualifying card, target announcement rejects the cast.
+        let least = (txn.legal_targets(&by, spec, None)?.into_iter())
+            .filter_map(|target| match target {
+                Candidate::Object { object } => txn.graveyard_mana_value(object),
+                _ => None,
+            })
+            .min();
+        minimum = minimum.max(least.unwrap_or_else(Quantity::zero));
     }
-    Ok(least.unwrap_or_else(Quantity::zero))
+    Ok(minimum)
 }
 fn x_target_selection_limit(txn: &RulesTxn) -> Result<Option<Quantity>, String> {
-    let program = txn.program()?;
-    // Exactly X targets: a required X slot.
-    if program.variable_target_count() != Some(&mtg_contracts::kir::VariableTargetCount::X)
-        || program.has_optional_targets()
-    {
-        return Ok(None);
-    }
     let entry = txn.top()?;
-    let spec = &program.targets[0];
-    let eligible = actions::entry_occurrence_members(txn, entry, spec)?;
-    Ok(Some(
-        i64::try_from(eligible)
-            .map_err(|_| "target choice limit")?
-            .into(),
-    ))
+    let mut limit = None;
+    // Exactly X targets: a required group of X.
+    for spec in &txn.program()?.targets {
+        if spec.number.is_x() && !spec.number.is_optional() {
+            let eligible = Quantity::from(i64::from(txn.count_legal_targets(entry, spec)?));
+            limit = limit.into_iter().chain([eligible]).min();
+        }
+    }
+    Ok(limit)
 }
 fn bind_x(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
     let input = txn.rules_mut().pending.take().ok_or("missing X input")?;

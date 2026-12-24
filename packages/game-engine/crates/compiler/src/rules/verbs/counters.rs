@@ -199,7 +199,7 @@ pub(super) fn lower(
     ) {
         // CR 608.2c: the one permanent the pronoun names.
         match referent::permanent(cx, on)? {
-            Ref::Target { slot } => SetExpr::target(slot),
+            Ref::Target { slot, .. } => SetExpr::target(slot),
             object => SetExpr::One { object },
         }
     } else {
@@ -259,7 +259,7 @@ pub(super) fn remove(
         } else if matches!(from, ast::ObjectRef::Target(_)) {
             let slot = printed_target(cx, from, TargetRequirement::Permanent)?;
             SetExpr::One {
-                object: kir::Ref::Target { slot },
+                object: kir::Ref::Target { slot, member: None },
             }
         } else {
             return Err(reject());
@@ -282,7 +282,7 @@ pub(super) fn remove(
         kir::Ref::Source
     } else if matches!(from, ast::ObjectRef::Target(_)) {
         let slot = printed_target(cx, from, TargetRequirement::Permanent)?;
-        kir::Ref::Target { slot }
+        kir::Ref::Target { slot, member: None }
     } else {
         return Err(reject());
     };
@@ -313,6 +313,7 @@ pub(super) fn transfer(
     } else if matches!(&*e.from, ast::ObjectRef::Target(_)) {
         Ref::Target {
             slot: printed_target(cx, &e.from, TargetRequirement::Permanent)?,
+            member: None,
         }
     } else {
         return Err(step("move-counters", "from"));
@@ -324,6 +325,7 @@ pub(super) fn transfer(
     } else {
         Ref::Target {
             slot: printed_target(cx, &e.to, TargetRequirement::Permanent)?,
+            member: None,
         }
     };
     match &*e.counter {

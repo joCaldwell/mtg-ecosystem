@@ -7,8 +7,8 @@ use mtg_contracts::kir::{
     CombatSays, CombatScope, Cond, ControllerRole, DamageAssignment, DamageKindFilter, Destination,
     EventChange, EventObjectRole, EventPattern, HandSizeChange, HistoryZone, LibraryPlace,
     NamedTurn, Node, PlayAction, PlayHolder, PlayZone, PlayerAction, PlayerExpr, Pred, Ref,
-    ReplacedEvent, ReplacementUses, Scope, SetExpr, SpendAs, SubtypeFamily, Supertype, TokenChange,
-    Verb, Waits, ZoneExpr,
+    ReplacedEvent, ReplacementUses, Scope, SetExpr, SpendAs, SubtypeFamily, TokenChange, Verb,
+    Waits, ZoneExpr,
 };
 use mtg_contracts::{ManaPurchase, ManaSpendEffect, mana_spend::CostMark};
 use mtg_view::{
@@ -322,8 +322,7 @@ pub(in crate::engine) fn noun_phrase(
                 Atom::Type { .. }
                     | Atom::Subtype { .. }
                     | Atom::NotSubtype { .. }
-                    | Atom::Basic
-                    | Atom::Legendary
+                    | Atom::Supertype { .. }
                     | Atom::AnyOf { .. }
             )
         {
@@ -358,18 +357,19 @@ pub(in crate::engine) fn noun_phrase(
             Atom::NotType { kind } => before.push(format!("non{}", kind_word(*kind))),
             Atom::Subtype { subtype } => subtypes.push(subtype.clone()),
             Atom::NotSubtype { subtype } => before.push(format!("non-{subtype}")),
-            Atom::Legendary => before.push("legendary".into()),
-            Atom::Basic => before.push("basic".into()),
+            Atom::Supertype { supertype } => before.push(supertype.word().into()),
+            Atom::NotSupertype { supertype } => before.push(format!("non{}", supertype.word())),
             Atom::Tapped => before.push("tapped".into()),
             Atom::Untapped => before.push("untapped".into()),
             Atom::FaceUp => before.push("face-up".into()),
             Atom::FaceDown => before.push("face-down".into()),
             Atom::Attacking { .. } => before.push("attacking".into()),
-            Atom::Blocking => before.push("blocking".into()),
+            Atom::Blocking { attacker: None } => before.push("blocking".into()),
+            Atom::Blocked { by: None } => before.push("blocked".into()),
+            Atom::Equipped => before.push("equipped".into()),
+            Atom::Enchanted => before.push("enchanted".into()),
+            Atom::BackFaceUp => before.push("transformed".into()),
             Atom::Modified => before.push("modified".into()),
-            Atom::NotLegendary => before.push("nonlegendary".into()),
-            Atom::NotBasic => before.push("nonbasic".into()),
-            Atom::Snow => before.push("snow".into()),
             Atom::Color { color } => before.push(color.word().into()),
             Atom::NotColor { color } => {
                 if *color == Color::C {
@@ -908,7 +908,7 @@ fn prevention_followup(
 fn ref_name(r: &Ref, source: &str, recipient: Option<&str>) -> Option<String> {
     match r {
         Ref::Source => Some(source.to_owned()),
-        Ref::Target { slot: 0 } | Ref::Recipient => recipient.map(str::to_owned),
+        Ref::Target { slot: 0, .. } | Ref::Recipient => recipient.map(str::to_owned),
         _ => None,
     }
 }
@@ -946,7 +946,7 @@ pub(in crate::engine) fn format_condition(
                     Atom::FaceUp => states.push("face-up"),
                     Atom::FaceDown => states.push("face-down"),
                     Atom::Attacking { .. } => states.push("attacking"),
-                    Atom::Blocking => states.push("blocking"),
+                    Atom::Blocking { attacker: None } => states.push("blocking"),
                     Atom::ControlledBy { player } if filter.0.len() == 1 => {
                         let who = controller_of(player, controller)?;
                         return Some(format!("{} {obj}", controls(viewer, who)));
@@ -1215,15 +1215,13 @@ fn change_text(
 fn type_text(change: &Change, plural: bool) -> Option<String> {
     let verb = |singular: &'static str, many: &'static str| if plural { many } else { singular };
     match change {
-        Change::AddSupertype { supertype } => Some(format!(
-            "{} {}",
-            verb("is", "are"),
-            supertype_word(*supertype)
-        )),
+        Change::AddSupertype { supertype } => {
+            Some(format!("{} {}", verb("is", "are"), supertype.word()))
+        }
         Change::RemoveSupertype { supertype } => Some(format!(
             "{} {}",
             verb("isn\u{2019}t", "aren\u{2019}t"),
-            supertype_word(*supertype)
+            supertype.word()
         )),
         Change::RemoveCardTypes { kinds } => {
             let words: Vec<String> = kinds.iter().map(|&k| kind_word(k).into()).collect();
@@ -1237,14 +1235,6 @@ fn type_text(change: &Change, plural: bool) -> Option<String> {
             .then(|| format!("{} all creature types", verb("loses", "lose"))),
         Change::AllCreatureTypes => Some(format!("{} all creature types", verb("has", "have"))),
         _ => None,
-    }
-}
-
-fn supertype_word(supertype: Supertype) -> &'static str {
-    match supertype {
-        Supertype::Basic => "basic",
-        Supertype::Legendary => "legendary",
-        Supertype::Snow => "snow",
     }
 }
 

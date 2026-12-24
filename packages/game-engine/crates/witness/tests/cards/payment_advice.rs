@@ -50,6 +50,16 @@ fn answer(g: &mut Game, view: &Observation, ans: Answer) {
     g.submit(rcpt).unwrap();
 }
 
+fn step(source: ObjectHandle, option: u32, output: Option<u32>) -> PlannedMana {
+    PlannedMana {
+        source,
+        option,
+        output,
+        hybrid: vec![],
+        pays: None,
+    }
+}
+
 fn staged(
     g: &Game,
     view: &Observation,
@@ -956,13 +966,6 @@ fn payment_advice_pays_what_it_names() {
     }
     // After a land is staged by hand, the fill first drops a second payment of
     // life, then the creature, then a Forest.
-    let step = |source, option, output| PlannedMana {
-        source,
-        option,
-        output,
-        hybrid: vec![],
-        pays: None,
-    };
     for (other, kept) in [("Forest", 2), ("Mana Confluence", 1)] {
         let mut g = setup(
             &[confluence],
@@ -1006,17 +1009,87 @@ fn payment_advice_pays_what_it_names() {
         record!(witness_only "0cd28580-d718-4d0b-96e3-a836c2911c27"),
     ];
     let stone = [
-        record!("d4c13349-2faa-46ec-bd8e-80a4e59ef407"),
+        record!("b5cd9c55-34ad-4e1f-92b2-527c9babc4d4"),
         record!("c97361b5-af16-4a7b-af85-a429dbaf4ad2"),
         asked[3],
     ];
+    // Dawn's Reflection: "an additional two mana in any combination of colors".
+    let reflected = [flare, record!("362b7838-3b70-4a00-8c26-1c8b8a3b6acf")];
+    let filtered = [
+        brass,
+        record!("514179c0-a50b-4565-8e71-9dad256edd85"),
+        record!("b473e293-59e3-4e04-acf2-622604aeb25f"),
+        record!("861fa80d-99e0-4332-a2b8-5aa959fd41a4"),
+        record!("42bf259d-4bb9-49c3-b4ec-223dca62f4d6"),
+        record!("1861e642-21d5-4232-89f3-b5557f2946c1"),
+        record!("f413a83d-a40d-434c-b20a-4c707c0527fa"),
+        record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
+    ];
+    let adamant = [record!("d4c13349-2faa-46ec-bd8e-80a4e59ef407"), stone[1]];
+    let nethroi = [record!("16da72a3-d980-4dd8-99f2-8191cce00978"), stone[0]];
+    let strider = [
+        record!("9bdd68e7-7787-4579-a128-09e78fdbf0e2"),
+        record!("5b2460a5-6ae5-4cad-ba94-1a9e98e6e4c0"),
+        stone[0],
+    ];
+    let mirrored = [
+        stone[1],
+        record!("08aaafc7-5fc0-4c28-a361-2a22536ec080"),
+        record!("05d24b0c-904a-46b6-b42a-96a4d91a0dd4"),
+        signet,
+    ];
+    let truths = &[record!("58a2d15f-1b4b-4303-b524-8cc0d1b3e7d2")][..];
+    let dead = &[record!("03259490-a789-4f96-8c5b-b410425bdd02")][..];
     for (cards, board, steps, tapped) in [
+        // CR 106.1a: a split names each of its mana, for generic and colored.
+        (
+            &reflected[..],
+            "0H Dawn's Reflection; 0H Mana Flare; 0B Forest*5",
+            "cast 0; t 2; pay 3..=6; settle; cast 1",
+            Some((&[2][..], false)),
+        ),
+        // CR 106.6: Path of Ancestry's mana, though it carries a rider, takes the
+        // color that the others leave, so City of Brass deals no damage.
+        (
+            &filtered[..],
+            "0C! Zedruu the Greathearted; 0B Path of Ancestry; 0B Mountain; 0B Swamp; 0B City of Brass; \
+             0B Fetid Heath",
+            "cast 0",
+            Some((&[1, 2, 3, 5], false)),
+        ),
+        // CR 107.4h: a filter land makes the black that X takes, so no Petal goes.
+        (
+            &filtered[..],
+            "0H Consume Spirit; 0B Fetid Heath; 0B Phyrexian Tower; 0B Swamp*2; 0B Temple Garden; 0B Lotus Petal",
+            "cast 0; x 3; t p1",
+            Some((&[1, 2, 3, 4, 5], false)),
+        ),
+        // The Swamp must pay for the filter land, not for X itself.
+        (
+            &filtered[..],
+            "0H Consume Spirit; 0B Fetid Heath; 0B Phyrexian Tower; 0B Swamp; 0B Lotus Petal",
+            "cast 0; x 1; t p1",
+            Some((&[1, 2, 3], false)),
+        ),
+        (
+            &filtered[..],
+            "0H Consume Spirit; 0B Fetid Heath; 0B Phyrexian Tower; 0B Swamp",
+            "cast 0; x 1; t p1",
+            Some((&[1, 2, 3], false)),
+        ),
+        // CR 611.3a: what a source always does to itself is no change.
+        (
+            &[record!("782c47c5-b108-415c-9b70-a033ac52956f")],
+            "0H Grizzly Bears; 0B Stonework Packbeast; 0B Forest*2",
+            "cast 0",
+            Some((&[2, 3], false)),
+        ),
         // Any color pays the generic mana that the Mountain leaves.
         (
             &enchanted[..],
             "0H Mana Flare; 0B Forest*2; 0B Mountain",
             grow,
-            Some((&[2, 4][..], false)),
+            Some((&[2, 4], false)),
         ),
         // Only red pays.
         (
@@ -1077,15 +1150,69 @@ fn payment_advice_pays_what_it_names() {
         // Generic mana takes {C} first, unless the hand asks for {C}.
         (
             &stone[..],
-            "0H Henge Walker; 0B Island*3; 0B Mind Stone",
+            "0H Steel Golem; 0B Island*3; 0B Mind Stone",
             "cast 0; req",
             Some((&[1, 2, 4], false)),
         ),
         (
             &stone[..],
-            "0H Henge Walker; 0H Matter Reshaper; 0B Island*3; 0B Mind Stone",
+            "0H Steel Golem; 0H Matter Reshaper; 0B Island*3; 0B Mind Stone",
             "cast 0; req",
             Some((&[2, 3, 4], false)),
+        ),
+        // CR 601.2h, 702.44a: the mana that the spell's own text asks about:
+        // three of one color, {G} and {W}, snow, and each color.
+        (
+            &adamant[..],
+            "0H Henge Walker; 0B Island*3; 0B Mind Stone",
+            "cast 0; req",
+            Some((&[1, 2, 3], false)),
+        ),
+        (
+            &nethroi[..],
+            "0H Mythos of Nethroi; 0B Swamp*3; 0B Forest; 0B Plains; 1B Steel Golem",
+            "cast 0; t 6; req",
+            Some((&[1, 4, 5], false)),
+        ),
+        (
+            &strider[..],
+            "0H Berg Strider; 0B Island*5; 0B Snow-Covered Island; 1B Steel Golem",
+            "cast 0; req",
+            Some((&[1, 2, 3, 4, 6], false)),
+        ),
+        (
+            truths,
+            "0H Painful Truths; 0B Swamp*3; 0B Island; 0B Plains",
+            "cast 0; req",
+            Some((&[1, 4, 5], false)),
+        ),
+        // CR 106.4: not at the price of losing the mana that floats.
+        (
+            &adamant[..],
+            "0H Henge Walker; 0B Forest*2; 0B Island*3",
+            "mana 1; mana 2; cast 0; req",
+            Some((&[3], false)),
+        ),
+        // CR 605.3a: only the Signet makes the colored mana that saves it.
+        (
+            &mirrored[..],
+            "0H Mind Stone; 1B Void Mirror; 0B Wastes*2; 0B Izzet Signet",
+            "cast 0; req",
+            Some((&[2, 4], false)),
+        ),
+        // CR 119.3: three colors would be the last three life.
+        (
+            truths,
+            "life 0=3; 0H Painful Truths; 0B Swamp*3; 0B Island; 0B Plains",
+            "cast 0; req",
+            Some((&[1, 2, 3], false)),
+        ),
+        // CR 113.6: the other Haunted Dead's ability wants {B} too.
+        (
+            dead,
+            "0G Haunted Dead*2; 0H Forest*4; 0B Swamp*2; 0B Island*2",
+            "act 0; req",
+            Some((&[6, 8], false)),
         ),
         // Mana Flare gives {G} or {U} for the Chamber's {G}{U}.
         (
@@ -1482,6 +1609,9 @@ fn mana_hints_match_the_payment_that_follows() {
         record!("043f869d-b11c-4c0d-9591-2bf0df7bde55"),
         record!("7e64b1dc-a238-4bff-98ff-2bea44340568"),
         record!("4245ee98-2d4c-49d1-8d07-80760cae2bf9"),
+        record!("8d02b297-97c4-4379-9862-0a462400f66f"),
+        record!("de6fd93e-16d8-4855-a655-1cc0755c5d15"),
+        record!("de75e5dd-8a52-406c-b55c-96d686885500"),
         GLORIOUS_ANTHEM,
         COUNTED_SIZES[0],
         COUNTED_SIZES[1],
@@ -1630,6 +1760,21 @@ fn mana_hints_match_the_payment_that_follows() {
             false,
         ),
         (&format!("{own_ban}; 0B Swamp*2"), "", "cast 0", true),
+        // CR 118.3: the Altar takes each creature once.
+        (
+            "0H Sweltering Suns; 0B Phyrexian Altar; 0B Grizzly Bears; 0B Mountain",
+            "",
+            "cast 0",
+            true,
+        ),
+        // CR 106.6: what only artifacts take may pay for the Castle's mana, which
+        // only creatures take.
+        (
+            "0H Endless Ranks of the Dead; 0B Battery Bearer; 0B Castle Garenbrig; 0B Swamp*2",
+            "",
+            "cast 0",
+            true,
+        ),
         (
             &format!("{their_ban}; 0B Phyrexian Tower"),
             "",
@@ -1730,6 +1875,48 @@ fn mana_hints_match_the_payment_that_follows() {
         let insufficient = short.then_some(ManaHint::Insufficient);
         assert_eq!(hint, insufficient, "{board}");
         assert_recoverable((&g).into());
+    }
+}
+
+/// CR 602.2h, 603.4: an offer names what its use costs as the board stands: a
+/// condition that holds for a trigger on the tap, or for the source's own sacrifice.
+#[test]
+fn an_offer_names_what_its_use_costs_now() {
+    use serde_json::json;
+    let cards = [
+        record!("b1ee0503-be92-4a06-89cd-5dfa937930d3"),
+        record!("bd7accec-ca8a-49c7-9ae4-fe97d99b4a34"),
+        record!("0c828f10-4775-492f-9224-1e2814ad2cad"),
+    ];
+    let hurt = "0H Llanowar Elves; 0B Forest; 0B Overabundance; 0B Barbflare Gremlin";
+    let mine = "0H Llanowar Elves; 0H Gemstone Mine";
+    let damage = |amount| json!({"effect": "damage", "amount": amount});
+    let counters = json!({"effect": "remove_counters"});
+    let sacrifice = json!({"effect": "sacrifice", "source": true});
+    let used = "mana 1; col B; req; to_main 0";
+    for (board, steps, effects) in [
+        (hurt, "", json!([damage("1")])),
+        (hurt, "atk 3->1; to PostcombatMain", json!([damage("2")])),
+        (mine, "land 1; req", json!([counters])),
+        (
+            mine,
+            &format!("land 1; req; {used}; {used}"),
+            json!([counters, sacrifice]),
+        ),
+    ] {
+        let mut g = setup(&cards, &format!("any; {board}"));
+        exec(&mut g, steps);
+        exec(&mut g, "cast 0");
+        let view = read(&mut g, 0);
+        let Shape::Pay {
+            step: PayStep::Produce { sources, .. },
+            ..
+        } = &view.decision.as_ref().unwrap().shape
+        else {
+            panic!("expected a payment")
+        };
+        let named = serde_json::to_value(&sources[0].options[0].effects).unwrap();
+        assert_eq!(named, effects, "{board}: {steps}");
     }
 }
 
@@ -1946,6 +2133,36 @@ fn a_source_a_card_asks_about_is_picked_and_pays() {
     assert_eq!(kinds.len(), 2);
 }
 
+/// CR 601.2h, 603.2: floating mana that pays alone keeps an opponent's Void
+/// Mirror from countering the spell, and a pick that doesn't is named.
+#[test]
+fn mana_that_another_permanent_reads_is_spent_or_named() {
+    let cards = [
+        record!("08aaafc7-5fc0-4c28-a361-2a22536ec080"),
+        record!("6ad8011d-3471-4369-9d68-b264cc027487"),
+        record!("05d24b0c-904a-46b6-b42a-96a4d91a0dd4"),
+    ];
+    let board = "any; 0H Sol Ring; 1B Void Mirror; 0B Wastes; 0B Mountain";
+    let mut g = setup(&cards, board);
+    exec(&mut g, "cast 0");
+    let view = read(&mut g, 0);
+    let wastes = step(g.handle_for(PlayerId(0), g.obj(2)).unwrap(), 0, Some(0));
+    let left_out = staged(&g, &view, &[wastes], &[], &[]).left_out;
+    let mirror = g.handle_for(PlayerId(0), g.obj(1)).unwrap();
+    assert!(matches!(&left_out[..], [wish] if wish.by == mirror && wish.read.saves));
+
+    let mut g = setup(&cards, board);
+    exec(&mut g, "mana 2; mana 3; cast 0");
+    for _ in 0..2 {
+        let view = read(&mut g, 0);
+        let Some(PaymentAdvice::Answer { answer: pay, .. }) = advice(&g, &view) else {
+            panic!("floating mana pays")
+        };
+        answer(&mut g, &view, pay);
+    }
+    exec(&mut g, "settle_stack; chk zone 0=B");
+}
+
 /// CR 106.6, 601.2h: of two kinds of restricted mana, a part is paid by the
 /// one the seat picked for it, though the other was made first.
 #[test]
@@ -1995,13 +2212,7 @@ fn two_picks_for_one_source_pay_together() {
     let made = surely_made(&g.prepared.catalog, &view);
     let decision = view.decision.unwrap();
     let source = g.handle_for(PlayerId(0), g.obj(1)).unwrap();
-    let plan = [PlannedMana {
-        source: source.clone(),
-        option: 0,
-        output: Some(0),
-        hybrid: vec![],
-        pays: None,
-    }];
+    let plan = [step(source.clone(), 0, Some(0))];
     let mut picks = vec![mtg_core::ReservePick {
         group: 0,
         pays: mtg_core::ReserveUse::Source {
@@ -2096,13 +2307,7 @@ fn a_source_that_costs_life_is_picked_by_hand_and_again() {
     exec(&mut g, "cast 1; req");
     assert_no_advice(&g, PlayerId(0));
     let view = read(&mut g, 0);
-    let ogre = PlannedMana {
-        source: g.handle_for(PlayerId(0), g.obj(0)).unwrap(),
-        option: 0,
-        output: Some(0),
-        hybrid: vec![],
-        pays: None,
-    };
+    let ogre = step(g.handle_for(PlayerId(0), g.obj(0)).unwrap(), 0, Some(0));
     let once = staged(&g, &view, std::slice::from_ref(&ogre), &[], &[]);
     assert!(!once.paid.covered && once.uses.iter().any(|open| !open.pays.is_empty()));
     let twice = staged(&g, &view, &[ogre.clone(), ogre], &[], &[]);

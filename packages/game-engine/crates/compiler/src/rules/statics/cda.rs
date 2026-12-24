@@ -264,41 +264,26 @@ pub(in crate::rules) fn cda_value(value: &ast::Amount) -> Result<Amount, Failure
     })
 }
 
-/// CR 301.5a, 303.4b: a count may name one attachment host at its top,
-/// "each Aura attached to it": the source, or the permanent the source is
-/// attached to, as the block account resolves the host. Any other host
-/// (a player, a target, a recipient, an unresolved "it") keeps
-/// `cda-pt:filter:attached_to`.
+/// What a static count counts: "each Aura attached to it".
 pub(super) fn count_set(filter: &ast::ObjectFilter) -> Result<SetExpr, Failure> {
-    // The account's table is keyed by the printed node, so the host is
+    // The account's table is keyed by the printed node, so another object is
     // read from `filter` itself, not from the copy without it.
-    let Some(host) = filter.attached_to.as_deref() else {
+    let related = relations(filter, standing_object).map_err(|_| gap("cda-pt:filter:relation"))?;
+    if related.is_empty() {
         return cda_set(filter);
-    };
+    }
     let mut terms = filter.clone();
-    terms.attached_to = None;
-    // A quoted static's source is its holder, a host no count binds.
-    let host = match host {
-        ast::DamageHistoryPredicateSourceTo::ObjectRef(node) if !crate::references::in_quoted() => {
-            if crate::references::names_source(node) {
-                kir::Ref::Source
-            } else if crate::references::names_attached_host(node) {
-                kir::Ref::AttachedTo
-            } else {
-                return Err(gap("cda-pt:filter:attached_to"));
-            }
-        }
-        _ => return Err(gap("cda-pt:filter:attached_to")),
-    };
+    take_relations(&mut terms);
     match cda_set(&terms)? {
+        // A quoted static's source is its holder, which no count binds.
         SetExpr::Matching {
             zone: ZoneExpr::Battlefield,
             mut filter,
-        } => {
-            filter.0.push(kir::Atom::AttachedTo { host });
+        } if !crate::references::in_quoted() => {
+            filter.0.extend(related);
             Ok(SetExpr::battlefield(filter))
         }
-        _ => Err(gap("cda-pt:filter:attached_to")),
+        _ => Err(gap("cda-pt:filter:relation")),
     }
 }
 
@@ -339,18 +324,23 @@ fn cda_set(filter: &ast::ObjectFilter) -> Result<SetExpr, Failure> {
         }
         Some(_) => return Err(gap("cda-pt:zone")),
     };
-    if zone != ZoneExpr::Battlefield && terms.cls == Some(ast::ObjectFilterCls::Card) {
-        terms.cls = None;
+    let mut permanent = None;
+    if zone != ZoneExpr::Battlefield {
+        if terms.cls == Some(ast::ObjectFilterCls::Card) {
+            terms.cls = None;
+        }
+        permanent = terms.permanent.take().map(|_| kir::Atom::permanent_card());
     }
     // A filter term outside the static tables (snow, face-down, ...)
     // rejects in the CDA family.
-    let filter = lower_static_filter(&terms).map_err(|e| {
+    let mut filter = lower_static_filter(&terms).map_err(|e| {
         let term = e
             .reason
             .strip_prefix("operand:filter:")
             .unwrap_or(&e.reason);
         gap(&format!("cda-pt:filter:{term}"))
     })?;
+    filter.0.extend(permanent);
     if matches!(zone, ZoneExpr::Hand { .. }) && !filter.0.is_empty() {
         return Err(gap("cda-pt:filtered-hand"));
     }

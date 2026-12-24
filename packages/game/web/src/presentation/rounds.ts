@@ -19,7 +19,7 @@ export function sampleRound(log: LiveLog, cursor: string, view: View, events: Lo
         if (e.kind === 'life_changed' && e.player === seat) totals.gained += Math.max(0, Number(e.current) - Number(e.previous));
         if (e.kind === 'drawn' && e.player === seat) totals.drawn += Number(e.count);
       }
-      for (const { entry } of lines) if (entry.player === seat) totals.spells += entry.counts?.spells ?? 0;
+      for (const { entry } of lines) if (entry.player === seat && entry.cast !== undefined) totals.spells++;
     }
     return { seat, life: Number(p.life), out: p.status === 'left', ...(p.lost ? { reason: p.lost } : {}),
       ...(totals && Object.values(totals).every(Number.isSafeInteger) ? { totals } : {}) };

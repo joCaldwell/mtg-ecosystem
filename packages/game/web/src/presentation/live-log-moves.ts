@@ -210,14 +210,14 @@ export function accountHidden(lines: Lines, before: View, view: View, moves: rea
       const put = new Map(toHand.map((o) => [o, eventAt(events, (e) => e.kind === 'moved' && e.successor === o.handle)]));
       toHand.sort((a, b) => Number(put.get(a) !== undefined) - Number(put.get(b) !== undefined)).forEach((o, i) => {
         // Core never says which of your cards came with which of several draws, so draws in two turns name none.
-        if (i < drawing) { if (!crosses) lines.group(viewer, 'Drew', o, { drawn: true, turn: lines.latest(), what: 'drew', flat: apart }); return; }
+        if (i < drawing) { if (!crosses) lines.group(viewer, 'Drew', o, { turn: lines.latest(), what: 'drew', flat: apart }); return; }
         lines.at = put.get(o) ?? drawnAt;
         lines.group(viewer, 'Put', o, { after: [FROM_LIBRARY], turn: lines.latest(), what: 'hand' });
       });
       if (crosses) { unnamed(); continue; }
       lines.at = drawnAt;
       // Draws no longer in hand (drawn, then put back or cast) still count.
-      for (const o of passed) lines.group(viewer, 'Drew', o, { drawn: true, turn: lines.latest(), what: 'drew', flat: apart });
+      for (const o of passed) lines.group(viewer, 'Drew', o, { turn: lines.latest(), what: 'drew', flat: apart });
       drew(lines, viewer, drawing - passed.length - Math.min(drawing, toHand.length));
       continue;
     }
@@ -366,11 +366,14 @@ export function emitMoves(lines: Lines, before: View, view: View, was: ReadonlyM
         break;
       }
       case 'battlefield':
-        if (source === 'stack') lines.add(to.controller, ['Resolved ', ...entering(to)]);
+        if (source === 'stack') {
+          const entry = from && spellEntry(before, from.handle);
+          lines.add(to.controller, ['Resolved ', ...entering(to)], { resolved: entry?.handle ?? from?.handle });
+        }
         else if (to.token && !from) tokens.push(to);
         // CR 305.1: a land played from hand, or from another zone a permission names (CR 305.2a).
         else if (source && landDrop(to) && (source === 'hand' || elsewhere-- > 0)) {
-          lines.add(to.controller, ['Played ', ...entering(to), ...(source !== 'hand' && words ? [words] : [])], { counts: { lands: 1 }, played: to });
+          lines.add(to.controller, ['Played ', ...entering(to), ...(source !== 'hand' && words ? [words] : [])]);
         }
         else {
           const exiled = through.has(to);
@@ -393,6 +396,11 @@ export function emitMoves(lines: Lines, before: View, view: View, was: ReadonlyM
         else leads(to.owner, 'graveyard', to, ` went to the graveyard${words}`, ...why);
         break;
       case 'exile':
+        // CR 702.170a: plotting is a special action, so only this move says it; an effect that plots is `designated`'s.
+        if (source === 'hand' && to.exile_permission?.designation === 'plotted' && !events.some((e) => e.kind === 'object_designated' && e.object === to.handle)) {
+          lines.add(to.owner, ['Plotted ', { object: to }], { did: { what: 'keyword', cards: [to], phrase: ['plotted ', { object: to }] } });
+          break;
+        }
         // CR 406.3: a face-down card reads by its name to a seat core lets look at it.
         if (source === 'library' && !why.length) lines.group(to.owner, 'Exiled', to.face_down && to.oracle_id ? { oracle_id: to.oracle_id, shows: 'front' } : to, { after: [' from the library'], what: 'exiled' });
         else lines.group(to.owner, ` was exiled${source && source !== 'battlefield' ? words : ''}`, to, { after: why, subject: true, what: 'exiled' });

@@ -2,7 +2,7 @@
 //! are menu labels only; an optional question keeps its own words.
 
 use super::{PROMPT_LIMIT, choices, colour, counter_name, nouns, offers, title};
-use crate::engine::{CreatureRestriction, Quantity, TargetDomain, TargetSpec};
+use crate::engine::{CreatureRestriction, Quantity, TargetSpec};
 use mtg_contracts::kir::{
     Amount, Atom, CardPick, Change, ChoiceDomain, ClearedStatus, Cmp, ColorsValue, CombatAct,
     CombatObstacle, CombatOther, CombatRule, CombatSays, Cond, CounterKind, DayNight, Domain,
@@ -139,7 +139,7 @@ fn set_size(
             object: Ref::Source,
         } => Some(format!("Become {becomes}")).filter(fits),
         SetExpr::One {
-            object: Ref::Target { slot },
+            object: Ref::Target { slot, .. },
         } => {
             let named = nouns::target_noun(targets.get(*slot as usize)?)
                 .map(|noun| title(&format!("{} becomes {becomes}", noun.target())));
@@ -190,15 +190,10 @@ fn player_action(
             who: Ref::AttachedPlayer,
         } => "Enchanted player",
         PlayerExpr::Is {
-            who: Ref::Target { slot },
+            who: Ref::Target { slot, .. },
         } => {
             let target = targets.get(*slot as usize)?;
-            if target.announcement.optional
-                || !matches!(
-                    target.domain,
-                    TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer
-                )
-            {
+            if !target.number.is_one() || !target.is_player() {
                 return None;
             }
             let noun = nouns::target_noun(target)?;
@@ -274,7 +269,7 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
     };
     let named = |action: &str, what: &SetExpr| match what {
         SetExpr::One {
-            object: Ref::Target { slot },
+            object: Ref::Target { slot, .. },
         } => target(action, *slot),
         SetExpr::Targets { slots } if slots.len() == 1 => target(action, slots[0]),
         SetExpr::Matching { zone, filter } => {
@@ -413,14 +408,14 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         Verb::AddMana { .. } => "Add mana".into(),
         Verb::Search { .. } => "Search library".into(),
         Verb::Counter { what } => match what {
-            Ref::Target { slot } => target("Counter", *slot),
+            Ref::Target { slot, .. } => target("Counter", *slot),
             _ => None,
         }
         .unwrap_or_else(|| "Counter".into()),
         Verb::AdditionalLandPlays { .. } => "Play extra lands".into(),
         Verb::Attach { what, to } => match (what, to) {
-            (Ref::Target { slot }, _) => target("Attach", *slot),
-            (_, Ref::Target { slot }) => target("Attach to", *slot),
+            (Ref::Target { slot, .. }, _) => target("Attach", *slot),
+            (_, Ref::Target { slot, .. }) => target("Attach to", *slot),
             _ => None,
         }
         .unwrap_or_else(|| "Attach".into()),
@@ -437,7 +432,7 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
             ) = (what, changes.first())
             {
                 let copied = match of {
-                    Ref::Target { slot } => target("Become a copy of", *slot),
+                    Ref::Target { slot, .. } => target("Become a copy of", *slot),
                     _ => None,
                 };
                 return Some(copied.unwrap_or_else(|| "Become a copy".into()));

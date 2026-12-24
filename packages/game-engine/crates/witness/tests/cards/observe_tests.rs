@@ -134,6 +134,7 @@ fn restricted_mana_leaves_intrinsic_supply_incomplete() {
     }))
     .unwrap();
     let obs = mtg_core::Observation {
+        card_looks: Default::default(),
         combat_forecast: vec![],
         observation_version: mtg_core::formats::OBSERVATION_VERSION,
         view,

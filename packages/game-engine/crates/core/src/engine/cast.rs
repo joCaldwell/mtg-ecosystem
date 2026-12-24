@@ -146,14 +146,6 @@ pub struct Declaration {
     pub x: Option<Quantity>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub hybrid: Vec<HybridPayment>,
-    /// CR 601.2d, 608.2d: the announced share of each bound target, in
-    /// slot order.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub divided: Vec<Quantity>,
-    /// CR 601.2c: a per-player pick's player for each `targets` member, in
-    /// turn order from the controller; empty for every other program.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub target_players: Vec<PlayerId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) counter_removal: Option<CounterRemoval>,
     /// CR 601.2h: the chosen objects the cost was paid with.
@@ -343,15 +335,7 @@ impl StackInstance {
         let declared = &mut self.declaration;
         declared.x = None;
         declared.hybrid.clear();
-        declared.divided.clear();
-        declared.target_players.clear();
         self.targets.clear();
-        self.player_targets.clear();
-        self.stack_targets.clear();
-        self.entity_targets.clear();
-        self.announced_targets.iter_mut().for_each(Vec::clear);
-        self.announced_stack_targets.clear();
-        self.announced_entity_targets.clear();
         self.target_triggers.clear();
     }
 

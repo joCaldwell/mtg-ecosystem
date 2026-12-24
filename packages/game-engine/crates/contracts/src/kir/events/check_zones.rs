@@ -2,7 +2,7 @@
 use crate::kir::{Atom, HistoryZone, KirError, Pred, Ref};
 
 use super::EventPattern;
-use super::check::{ObjectReads, any_atom, event_players, event_pred, mentions};
+use super::check::{event_players, mentions};
 
 pub(super) fn check_shape(pattern: &EventPattern) -> Result<(), KirError> {
     match pattern {
@@ -110,20 +110,6 @@ pub(super) fn check_shape(pattern: &EventPattern) -> Result<(), KirError> {
     Ok(())
 }
 
-pub(super) fn check_cast_target(pattern: &EventPattern) -> Result<(), KirError> {
-    // CR 601.2c: a cast spell's targeted permanent is read as the spell
-    // becomes cast; "this permanent" is `targets_source`.
-    if let EventPattern::Cast { target, .. } = pattern
-        && !target.is_empty()
-    {
-        event_pred(target, 0, ObjectReads::default())?;
-        if mentions(target, Ref::Source) || mentions(target, Ref::AttachedTo) {
-            return Err(KirError::Unaudited("cast target identity".into()));
-        }
-    }
-    Ok(())
-}
-
 pub(super) fn check_cast_identity(pattern: &EventPattern, object: &Pred) -> Result<(), KirError> {
     // CR 601.2i: a spell is never this permanent or its host.
     if matches!(
@@ -149,7 +135,7 @@ pub(super) fn check_card_atoms(pattern: &EventPattern, object: &Pred) -> Result<
             pattern,
             EventPattern::Moves { .. } | EventPattern::Mills { .. }
         ) && !pattern.puts_source_card())
-        && any_atom(object, &|a| {
+        && object.has(&|a| {
             if matches!(pattern, EventPattern::Moves { .. })
                 && matches!(a, Atom::NotToken | Atom::OwnedBy { .. })
             {
@@ -164,11 +150,8 @@ pub(super) fn check_card_atoms(pattern: &EventPattern, object: &Pred) -> Result<
                     | Atom::NotSubtype { .. }
                     | Atom::Color { .. }
                     | Atom::NotColor { .. }
-                    | Atom::Legendary
-                    | Atom::NotLegendary
-                    | Atom::Basic
-                    | Atom::NotBasic
-                    | Atom::Snow
+                    | Atom::Supertype { .. }
+                    | Atom::NotSupertype { .. }
                     | Atom::ManaCostX {}
                     | Atom::ManaValue { .. }
                     | Atom::AnyOf { .. }

@@ -367,20 +367,20 @@ fn target_payments(
         return Ok(None);
     }
     let program = txn.program_for(entry)?;
-    let Some(mtg_contracts::kir::VariableTargetCount::Computed { count }) =
-        program.variable_target_count()
-    else {
-        return Ok(None);
-    };
-    let Some(count) = count
-        .per_payment()
-        .filter(|count| key.is_any(count.options) && !program.has_optional_targets())
-    else {
-        return Ok(None);
-    };
-    let members = actions::entry_occurrence_members(txn, entry, &program.targets[0])?;
-    let members = u32::try_from(members).unwrap_or(u32::MAX);
-    Ok(members.saturating_sub(count.base).checked_div(count.each))
+    let mut limit: Option<u32> = None;
+    for spec in &program.targets {
+        let Some(count) = (spec.number.computed_count())
+            .filter(|_| !spec.number.is_optional())
+            .and_then(|count| count.per_payment())
+            .filter(|count| key.is_any(count.options))
+        else {
+            continue;
+        };
+        let members = txn.count_legal_targets(entry, spec)?;
+        let most = members.saturating_sub(count.base).checked_div(count.each);
+        limit = limit.into_iter().chain(most).min();
+    }
+    Ok(limit)
 }
 
 /// CR 601.2h, 702.157a: the most payments of each repeatable declaration the

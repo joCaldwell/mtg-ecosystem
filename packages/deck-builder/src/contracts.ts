@@ -37,3 +37,4 @@ export type { listBlocked, moderationQueue, relations, ModerationAction, ReportK
 export type { FeedItem, JoinState, myPlaygroups, playgroupPage, playgroupInbox, previewLink, createLink } from "./playgroups.ts";
 export type { CommentRefusal, commentInbox, deckComments } from "./comments.ts";
 export type { GuestAction, GuestSnapshot } from "./guest.ts";
+export type { Allocation, ChosenPrinting, Printing } from "./printings.ts";

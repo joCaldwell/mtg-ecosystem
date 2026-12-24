@@ -157,7 +157,7 @@ fn lacks(atom: &kir::Atom) -> Option<kir::Atom> {
         Atom::Type { kind } => Atom::NotType { kind },
         Atom::Subtype { subtype } => Atom::NotSubtype { subtype },
         Atom::Color { color } => Atom::NotColor { color },
-        Atom::Legendary => Atom::NotLegendary,
+        Atom::Supertype { supertype } => Atom::NotSupertype { supertype },
         Atom::Keyword { keyword } => Atom::NotKeyword { keyword },
         _ => return None,
     })

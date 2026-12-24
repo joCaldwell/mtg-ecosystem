@@ -176,6 +176,19 @@ impl Walk<'_, '_> {
                 }
                 Ok(())
             }
+            // CR 202.3e, 608.2h: a spell's on the stack, or as it last was
+            // there. An ability has none.
+            Amount::StatOf {
+                object: object @ Ref::Target { .. },
+                stat: Stat::ManaValue | Stat::Power,
+            } if !self.scan
+                && self
+                    .stack_operand_place(object)?
+                    .is_some_and(|place| place.spells && !place.abilities()) =>
+            {
+                self.expect(object, &[RefKind::StackObject], "measured spell")
+                    .map(drop)
+            }
             Amount::StatOf { object, .. } | Amount::CountersOn { object, .. } => {
                 self.sided(object, true)?;
                 self.expect(object, &[RefKind::Object], "measured object")
@@ -351,13 +364,12 @@ impl Walk<'_, '_> {
             })
             .collect::<Result<Vec<_>, KirError>>()?;
         let only_target = match self.env.targets {
-            [only] if !only.announcement.optional => Some(only.slot),
+            [only] if only.number.is_one() => Some(only.slot),
             _ => None,
         };
         for read in reads.iter().flatten() {
             let shared = reads.iter().all(|part| part.contains(read));
-            let only =
-                matches!(read, AbsentRead::Ref(Ref::Target { slot }) if Some(*slot) == only_target);
+            let only = matches!(read, AbsentRead::Ref(Ref::Target { slot, .. }) if Some(*slot) == only_target);
             if !shared && !only {
                 return kind("part amounts that differ in a read that can be absent (CR 608.2b)");
             }
@@ -411,7 +423,7 @@ impl Walk<'_, '_> {
                     _,
                 )) = greatest.greatest_stat() =>
             {
-                Self::audited_filter(zone, filter)
+                self.reads(zone, filter)
             }
             // CR 208.1: "the total power of attacking creatures".
             Amount::Total {
@@ -421,7 +433,7 @@ impl Walk<'_, '_> {
                         filter,
                     },
                 stat: Stat::Power,
-            } => Self::audited_filter(zone, filter),
+            } => self.reads(zone, filter),
             Amount::Devotion { player, colors }
                 if player.is_you() && !colors.is_empty() && !colors.contains(&Color::C) =>
             {
