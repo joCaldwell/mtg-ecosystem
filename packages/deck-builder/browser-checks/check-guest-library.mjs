@@ -41,23 +41,23 @@ try {
     await tab.getByText("Sol Ring", { exact: true }).first().waitFor();
   }
 
-  // A card added in another tab after the list was read is shown before it is cut.
+  // A card saved by another tab after the list was read is shown before it is cut.
   await page.goto(url);
   await button(page, "More").click();
-  await page.getByRole("menuitem", { name: /^Import/ }).click();
+  await page.getByText("Import", { exact: true }).click();
   const list = page.getByRole("dialog");
   await list.locator("textarea").fill("1 Sol Ring\n59 Forest");
   await list.getByRole("button", { name: "Import", exact: true }).click();
   await list.getByText("Cut 1 card?").waitFor();
   await other.goto(url);
   const adding = other.getByPlaceholder("Card name or query…");
-  await adding.fill('!"Lightning Bolt"');
+  await adding.fill('!"Ornithopter"');
   await other.getByRole("option").first().waitFor();
   await adding.press("Enter");
-  await page.getByText("61 / 100 cards").or(page.getByText("Lightning Bolt", { exact: true })).first().waitFor({ state: "attached" });
+  await other.getByText("Ornithopter", { exact: true }).first().waitFor();
   await list.getByRole("button", { name: "Import", exact: true }).click();
   await list.getByText(/^This deck changed/).waitFor();
-  await list.getByText("Lightning Bolt", { exact: true }).waitFor();
+  await list.getByText("Ornithopter", { exact: true }).waitFor();
   await list.getByRole("button", { name: "Import", exact: true }).click();
   await list.getByText("Cut 2 cards?").waitFor();
   await list.getByRole("button", { name: "Go back" }).click();
