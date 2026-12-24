@@ -152,9 +152,23 @@ export function deleteAccount(db: Database, actor: Actor, handle: string): void 
     }
     // Other users' forks keep their lineage (§18.4), but no longer name the
     // deleted account or its deck; their link already answers 404.
+    const forks = `SELECT id FROM decks WHERE user_id!=? AND (parent_owner_handle=? COLLATE NOCASE
+      OR parent_slug IN (SELECT slug FROM decks WHERE user_id=? AND slug IS NOT NULL))`;
+    const source = [actor.user_id, info.handle, actor.user_id] as const;
+    db.prepare(`UPDATE log SET summary='Forked from a deleted deck'
+      WHERE deck_id IN (${forks}) AND kind='edit' AND revision=0
+        AND summary=(SELECT 'Forked from ' || parent_owner_handle || '/' || parent_name FROM decks WHERE id=log.deck_id)`).run(...source);
+    // Old command responses can contain both the byline and the original log.
+    // Keep the retry key so a replay cannot accidentally create another fork.
+    db.prepare(`WITH copies AS (SELECT id, user_id, parent_owner_handle FROM decks WHERE id IN (${forks}))
+      UPDATE command_receipts SET result_json=NULL
+      WHERE user_id IN (SELECT user_id FROM copies) AND result_json IS NOT NULL AND EXISTS (
+        SELECT 1 FROM json_each(result_json, '$.command.deck_ids') affected
+        JOIN copies d ON d.id = affected.value AND d.user_id = command_receipts.user_id
+        WHERE instr(result_json, d.parent_owner_handle) > 0
+      )`).run(...source);
     db.prepare(`UPDATE decks SET parent_owner_handle='deleted_account', parent_name='a deleted deck'
-      WHERE user_id!=? AND (parent_owner_handle=? COLLATE NOCASE
-        OR parent_slug IN (SELECT slug FROM decks WHERE user_id=? AND slug IS NOT NULL))`).run(actor.user_id, info.handle, actor.user_id);
+      WHERE id IN (${forks})`).run(...source);
     // Remove referencing rows before parents, handling self references through
     // deferred FK checking inside this transaction. Never disable FK checks.
     db.exec("PRAGMA defer_foreign_keys=ON");

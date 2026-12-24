@@ -177,7 +177,7 @@ pub(super) fn step_object_pick_answer(
     }
     let pending = txn.rules_mut().pending.take();
     if !txn.is_live(chooser) {
-        return skip_pick(txn, task);
+        return departed_choice(txn, task);
     }
     let Node::Choose { var, .. } = node else {
         return Err("missing choose node".into());
@@ -250,7 +250,7 @@ pub(super) fn step_value_answer(
 ) -> Result<(), String> {
     let input = txn.rules_mut().pending.take();
     if !txn.is_live(chooser) {
-        return txn.return_kernel(task.resume);
+        return departed_choice(txn, task);
     }
     if let Node::Choose {
         domain: ChoiceDomain::Instructions { options },
@@ -380,9 +380,8 @@ pub(super) fn step_pick_inspected_answer(
         return Err("missing inspected choice".into());
     };
     let input = txn.rules_mut().pending.take();
-    // CR 800.4a: a chooser who has left the game makes no choice.
     if !txn.is_live(chooser) {
-        return txn.return_kernel(task.resume);
+        return departed_choice(txn, task);
     }
     // CR 800.4a: when every inspected card has left the game, nothing
     // is asked and nothing is chosen.
@@ -642,6 +641,42 @@ pub(super) fn step_player_choice(
         minimum,
         maximum,
     });
+    txn.install_kernel(task);
+    Ok(())
+}
+
+/// CR 800.4g: the choice `task` asks of a player who has left the game. When the
+/// controller chose that player from their opponents, and something is still
+/// there to choose from, the controller chooses again among those left and that
+/// one is asked. Any other choice is skipped: nearly always it is about what was
+/// the player's own and left with them (CR 800.4a).
+fn departed_choice(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
+    let Some(depth) = task.path().len().checked_sub(2) else {
+        return skip_pick(txn, task);
+    };
+    let naming = queries::node_at_path(txn, &task.path()[..depth])?.0;
+    let Some((chosen, member)) = naming.chosen_opponent_vars() else {
+        return skip_pick(txn, task);
+    };
+    let offers = match txn.node_at(&task)?.0 {
+        Node::Choose {
+            domain: ChoiceDomain::Objects { set, .. },
+            ..
+        } => !txn.control_objects(&task, set)?.is_empty(),
+        Node::Choose {
+            domain: ChoiceDomain::Instructions { options },
+            ..
+        } => !txn.possible_options(&task, options)?.is_empty(),
+        _ => true,
+    };
+    if !offers {
+        return skip_pick(txn, task);
+    }
+    task.path.truncate(depth);
+    task.iterations.pop();
+    task.bindings.remove(&member);
+    task.bindings.remove(&chosen);
+    task.stage = Stage::Run;
     txn.install_kernel(task);
     Ok(())
 }
