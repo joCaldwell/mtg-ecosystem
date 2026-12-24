@@ -67,7 +67,7 @@ export function playerRules(effects: readonly VisibleEffect[], names: EffectName
 }
 
 /** Keywords core gives together with the ability each stands for (compose/keywords/recipes.rs). */
-const CARRIES = /\b(?:afflict|afterlife|annihilator|battle cry|bushido|cumulative upkeep|decayed|dethrone|echo|evolve|exalted|extort|fabricate|flanking|frenzy|graft|increment|ingest|melee|mentor|mobilize|modular|myriad|persist|poisonous|provoke|prowess|rampage|soulshift|training|undying|ward)\b/gi;
+const CARRIES = /\b(?:afflict|afterlife|annihilator|battle cry|bushido|cumulative upkeep|decayed|dethrone|echo|evolve|exalted|extort|fabricate|firebending|flanking|frenzy|graft|increment|ingest|melee|mentor|mobilize|modular|myriad|persist|poisonous|provoke|prowess|rampage|soulshift|training|undying|ward)\b/gi;
 /** Core's words for an effect, without the "gains an ability" that only repeats a keyword just named. */
 export function effectWords({ text }: Pick<VisibleEffect, 'text'>): string {
   let said = 0;
