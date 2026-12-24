@@ -7,6 +7,7 @@ import { useGameServers } from "../../api/useGameServers.ts";
 import { href, navigate } from "../../app/routes.ts";
 import { cancelDeckImagePrefetch, prefetchDeckImages } from "../../app/deck-image-cache.ts";
 import { gameBrowserHost, preloadLiveGameModule } from "../../app/game-host.ts";
+import { deckRecords } from "../../domain/gameHistory.ts";
 import { DeckArt } from "../../mtg/index.ts";
 import { Button, ButtonLink, IconButton, Dot, EmptyState, ErrorLine, Loading, Page, PageHeader, Icon, Select, type SelectOption } from "../../ui/index.ts";
 import { OpenGame, openGame } from "./GameLaunch.tsx";
@@ -58,6 +59,8 @@ export function PlayPage({ deckId: requested, server }: { deckId?: number; serve
   const playable = useMemo(() => listedDecks.data && new Set(listedDecks.data.deck_ids), [listedDecks.data]);
   const [suggested, setSuggested] = useState<number>();
   const deckId = requested ?? suggested;
+  const history = useQuery(() => games.data ? api.gameHistory() : Promise.resolve({ games: [] }), [games.data], { resources: [] });
+  const records = useMemo(() => deckRecords(history.data?.games ?? []), [history.data]);
   // Keep the suggestion stable across library updates. A specific URL always wins.
   useEffect(() => {
     if (deckId !== undefined || listedDecks.loading || !decks.data?.length) return;
@@ -120,7 +123,7 @@ export function PlayPage({ deckId: requested, server }: { deckId?: number; serve
       {decks.error && !decks.data ? <ErrorLine action={{ label: "Try again", onAction: decks.reload }}>Couldn't load your decks.</ErrorLine> : decks.loading ? <Loading /> : decks.data && (decks.data.length === 0
         ? <EmptyState icon="decks" title={deckId ? "Deck unavailable" : "You have no decks to play yet"} action={<ButtonLink variant="primary" href={href({ page: "decks" })}>Start a deck</ButtonLink>} />
         : <>
-          <Lobby deckId={deckId} decks={decks.data} playable={listedDecks.loading ? undefined : playable} host={games.loading ? null : runOn}
+          <Lobby deckId={deckId} decks={decks.data} playable={listedDecks.loading ? undefined : playable} blocked={listedDecks.data?.blocked} records={records} host={games.loading ? null : runOn}
             gameOpen={!!open} onConflict={games.reload}
             onLaunching={on => {
               if (on) void preloadLiveGameModule();
@@ -128,7 +131,7 @@ export function PlayPage({ deckId: requested, server }: { deckId?: number; serve
             }}
             onDeck={selectDeck} onImport={() => setImporting(true)} />
         </>)}
-      <SavedGames query={games} />
+      <SavedGames query={games} history={history} records={records} />
       {open && renaming && <RenameGame item={open} onSave={games.reload} onClose={() => setRenaming(false)} />}
       {importing && <ImportDialog onClose={() => setImporting(false)} onCreated={id => { decks.reload(); selectDeck(id); }} />}
     </div>

@@ -38,8 +38,7 @@ for (const [name, engine] of browsers) {
       await page.waitForFunction(() => document.title === 'New game · Multiverse' && document.activeElement?.tagName === 'H1');
       const select = page.getByRole('button', { name: /^Your deck:/ });
       await select.click();
-      await page.getByRole('dialog').locator('button[aria-pressed]').first().click();
-      await page.getByRole('button', { name: 'Use this deck' }).click();
+      await page.getByRole('dialog').getByRole('button', { name: /^Colour identity/ }).first().click();
       assert.equal(await select.evaluate(node => node === document.activeElement), true, 'Changing selected deck is not page navigation');
       await page.getByRole('link', { name: 'Edit deck', exact: true }).click();
       await page.waitForFunction(() => document.activeElement?.tagName === 'H1' && document.title === `${document.activeElement.textContent.trim()} · Multiverse`);

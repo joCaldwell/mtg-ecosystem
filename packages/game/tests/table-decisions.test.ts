@@ -667,6 +667,7 @@ test('auto-pay starts only from advice for the open decision and ends when the h
   assert.deepEqual(sources.map((s) => [s.index, s.handle]), [[0, 'land-a'], [1, 'lotus']]);
   assert.deepEqual(paymentAnchor(first, view(true)), stack);
   assert.equal(costText({ ...cost, parts: [{ amount: '2', by: { from: 'snow' } }] }), '{3}{S}{S}{G}');
+  assert.equal(costText({ ...cost, parts: [{ amount: '1000000000', by: { colors: ['B'] } }] }), '{3}{1000000000}{G}');
   assert.equal(poolText(pool({ G: '9007199254740993' })), '9007199254740993 G');
 });
 

@@ -1,15 +1,13 @@
 .setup { container-type: inline-size; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-6); padding-block: var(--s-4) var(--s-7); }
-.controls, .bottom, .filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); }
+.controls, .bottom { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); }
 .controls > strong { font-size: var(--text-lg); margin-right: var(--s-3); }
 .controls > [role="combobox"] { max-width: min(16rem, 60vw); }
 .deckActions { display: flex; gap: var(--s-3); }
 .deckActions, .shuffle { margin-left: auto; }
-.strip, .search { display: flex; align-items: center; gap: var(--s-5); }
+.strip { display: flex; align-items: center; gap: var(--s-5); }
 .strip h2 { font-size: var(--text-lg); margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .strip { margin-top: var(--s-4); }
 .views { align-self: stretch; }
-.search > :first-child { flex: 1; min-width: 0; }
-.importPick { margin-right: auto; }
 .options:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-6); padding-block: var(--s-4); }
 .options input, .options [role="group"] { display: flex; margin-top: var(--s-3); min-height: var(--h-button); }
 .options button { flex: 1; }
@@ -23,7 +21,7 @@
 .dot { width: 8px; height: 8px; }
 
 .gallery, .list { display: grid; gap: var(--s-5); grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.seat, .results button { display: flex; align-items: center; gap: var(--s-5); text-align: left; color: var(--text); border-radius: var(--r-lg); padding: var(--s-5); min-width: 0; }
+.seat { display: flex; align-items: center; gap: var(--s-5); text-align: left; color: var(--text); border-radius: var(--r-lg); padding: var(--s-5); min-width: 0; }
 .place { position: relative; min-width: 0; }
 .seat { background: var(--surface); width: 100%; height: 100%; }
 .gallery .lock, .gallery .badge {
@@ -36,7 +34,7 @@
 }
 .gallery .badge { margin: 0 0 auto; min-height: var(--h-md); padding-inline: var(--s-4); }
 .gallery .match { position: absolute; top: calc(var(--tap) + var(--s-6)); left: var(--s-5); background: var(--glass); padding: var(--s-2) var(--s-4); border-radius: var(--r-md); color: var(--text); }
-.seat:hover:enabled, .results button:hover { background-color: var(--raised); }
+.seat:hover:enabled { background-color: var(--raised); }
 .badge, .match, .credit { display: inline-flex; align-items: center; gap: var(--s-2); font-size: var(--text-sm); white-space: nowrap; }
 .badge { font-weight: 600; }
 .details { flex: 1; min-width: 0; display: grid; gap: var(--s-1); }
@@ -77,14 +75,6 @@
 .thumb { flex: none; display: grid; place-items: center; background: var(--surface); width: 4.5rem; height: 3.25rem; border-radius: var(--r-md); overflow: hidden; }
 .thumb .crop { width: 100%; height: 100%; border-radius: 0; }
 .list .thumb { width: 6rem; height: 4rem; }
-.picker { display: flex; flex-direction: column; gap: var(--s-5); }
-.filters { justify-content: space-between; }
-.results { min-height: 0; height: min(42dvh, 24rem); overflow: auto; overscroll-behavior: contain; }
-.results button { width: 100%; padding: var(--s-3); }
-.results button[aria-pressed="true"] { background: var(--line-strong); }
-.results button:focus-visible { outline-offset: -2px; }
-.results button > :last-child:not(.details) { min-width: 1rem; }
-.results p { color: var(--muted); }
 
 @container (max-width: 45rem) {
   .gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -110,12 +100,3 @@
   .list .place:first-child { padding-right: calc(var(--tap) + var(--s-4)); }
   .options button { padding-inline: var(--s-3); }
 }
-@media (max-width: 719px) {
-  .picker { padding-inline: var(--s-5); }
-  .results button { gap: var(--s-3); }
-  .results .thumb { width: 2.5rem; height: 2.5rem; }
-  .search button span { display: none; }
-  .importPick { padding-inline: var(--s-3); }
-}
-.details .filed { color: var(--faint); }
-.filed svg { vertical-align: middle; }

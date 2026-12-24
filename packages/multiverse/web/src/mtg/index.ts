@@ -2,7 +2,7 @@ export { Backdrop } from "./Backdrop.tsx";
 export { Avatar } from "./Avatar.tsx";
 export type { CardInfo } from "./CardInfo.ts";
 export { DeckArt } from "./DeckArt.tsx";
-export { COLOR_NAMES } from "./manaSymbols.ts";
+export { COLOR_NAMES, WUBRG } from "./manaSymbols.ts";
 export { ManaSymbol } from "./ManaSymbol.tsx";
 export { ManaCost } from "./ManaCost.tsx";
 export { CardResult, type CardResultProps } from "./CardResult.tsx";
