@@ -241,6 +241,16 @@ fn changed_prices() {
             "zone 3=E; zone 5=E; dmg 7=4",
         ),
         (
+            "whether evidence is asked for tells nothing of a hand that could be discarded",
+            &[
+                record!("ba95f24d-42da-48ce-bcf1-1b7c4b3c45b5"),
+                record!("22a33139-a730-4792-9dd5-2c0f99f96855"),
+            ],
+            "any; 0B Skirge Familiar; 0H Vitu-Ghazi Inspector; 0H Forest; 0B Forest*4; libs Forest*9",
+            "cast 1; req; chk reason=AdditionalCosts; add_cost -; pay 3..=6; settle_stack",
+            "zone 1=B; hand 0=1",
+        ),
+        (
             "a spell that targets the creature costs more",
             &[
                 record!("68a2e371-ccf0-4c2a-aeef-c66852811e1a"),

@@ -269,12 +269,14 @@ impl SpellPayer {
         let pool = |cost: &Things| {
             let now = self.eligible(txn, cost)?;
             if to_come {
-                reach::with_objects_to_come(txn, self.player, cost, now, Some(self.spell))
+                reach::with_objects_to_come(txn, self.player, cost, now, Some(self.spell), hand)
             } else {
-                Ok(now)
+                Ok(Some(now))
             }
         };
-        let own = pool(cost)?;
+        let Some(own) = pool(cost)? else {
+            return Ok(None);
+        };
         if let Some(total) = cost.total() {
             let reached = !total_choices(txn, &own, total, None)?.is_empty();
             return Ok(Some(u32::from(reached)));
@@ -282,7 +284,10 @@ impl SpellPayer {
         let most = own.len() / least;
         let mut groups = vec![];
         for rival in beside.iter().filter(|c| judged(c) && rivals(cost, c)) {
-            groups.push((pool(rival)?, rival.least_count()));
+            let Some(objects) = pool(rival)? else {
+                return Ok(None);
+            };
+            groups.push((objects, rival.least_count()));
         }
         let payments = if groups.is_empty() {
             most

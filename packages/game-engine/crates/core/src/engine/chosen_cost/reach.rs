@@ -18,18 +18,21 @@ pub(in crate::engine) fn count_in_reach(
     // A total power is short of creatures to tap, and no cost brings those.
     Ok(cost.together.is_none()
         && now.len() < least
-        && with_objects_to_come(txn, player, cost, now, kept)?.len() >= least)
+        && with_objects_to_come(txn, player, cost, now, kept, true)?
+            .is_some_and(|pool| pool.len() >= least))
 }
 
 /// The objects `now` where `cost` takes them from, and the cards that the
-/// costs of `player`'s mana abilities would put there.
+/// costs of `player`'s mana abilities would put there. `None`, unless `hand`
+/// may be read: which cards those are would tell something of it (CR 402.3).
 pub(super) fn with_objects_to_come(
     txn: &RulesTxn,
     player: PlayerId,
     cost: &Things,
     now: Vec<ObjectId>,
     kept: Option<ObjectId>,
-) -> Result<Vec<ObjectId>, String> {
+    hand: bool,
+) -> Result<Option<Vec<ObjectId>>, String> {
     // No cost puts a permanent onto the battlefield or untaps one.
     let brings = |action| {
         (cost.any_of.iter()).any(|part| match part.zone {
@@ -52,12 +55,20 @@ pub(super) fn with_objects_to_come(
                 },
         )
     };
+    let holds_more = (txn.state.rules.objects.values()).any(|object| {
+        object.zone == Zone::Hand { owner: player }
+            && kept.is_none_or(|kept| kept.card != object.id.card)
+    });
     let mut pool: BTreeSet<_> = now.into_iter().collect();
     for object in txn.state.rules.objects.values() {
         if !object.present_on_battlefield() || object.controller != player {
             continue;
         }
         for (slot, ability) in txn.current_mana_abilities(object.id)? {
+            let of_hand = |own: &Things| own.takes_hand_cards() && brings(own.act);
+            if !hand && holds_more && ability.cost().terms.all_things().any(of_hand) {
+                return Ok(None);
+            }
             // How many objects each term takes in the whole payment, and which.
             let mut taken = vec![];
             for term in &ability.cost().terms {
@@ -105,5 +116,5 @@ pub(super) fn with_objects_to_come(
             }
         }
     }
-    Ok(pool.into_iter().collect())
+    Ok(Some(pool.into_iter().collect()))
 }
