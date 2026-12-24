@@ -75,11 +75,20 @@ export function updateBrief(
   db: Database,
   actor: Actor,
   deckId: number,
-  patch: { thesis?: string; constraints_md?: string },
+  patch: Partial<Pick<BriefView, "thesis" | "constraints_md">>,
+  expected?: Partial<Pick<BriefView, "thesis" | "constraints_md">>,
 ): void {
   requireEditableDeck(db, actor, deckId);
   requireUi(actor, "edit a deck brief directly (use propose_brief_edit)");
   const current = getBrief(db, actor, deckId);
+  // An editor can stay open across live updates. Compare only the fields
+  // being saved, inside the command's transaction.
+  for (const field of ["thesis", "constraints_md"] as const) {
+    if (patch[field] === undefined) continue;
+    if (typeof patch[field] !== "string") throw new ServiceError("Enter text for the brief.");
+    if (expected && expected[field] !== current[field])
+      throw new ServiceError("Someone edited this text while you were writing. Copy your draft, then reopen the editor to see the saved text.", 409);
+  }
   db.prepare(
     `INSERT INTO briefs (deck_id, thesis, constraints_md, updated_at)
      VALUES (?, ?, ?, datetime('now'))

@@ -1,0 +1,53 @@
+.picker { display: flex; flex-direction: column; gap: var(--s-6); overflow: hidden; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); }
+.search { position: relative; flex: 1 1 var(--toolbar-search-w); min-width: 0; color: var(--muted); }
+.search > svg { position: absolute; top: 50%; left: var(--s-5); transform: translateY(-50%); pointer-events: none; }
+.search input { width: 100%; padding-left: var(--h-button); color: var(--text); }
+.colors { display: flex; gap: var(--s-2); }
+.colors button { --sym-size: var(--text-xl); display: grid; place-items: center; width: var(--h-button); height: var(--h-button); border-radius: var(--r-md); background: var(--button-bg); }
+.colors button:hover { background: var(--button-bg-hover); }
+.colors button[aria-pressed="true"] { background: var(--on); }
+
+/* The scroller's padding leaves room for the ring round the current deck. Tiles
+   clip their art, so only max-content rows keep their height once it scrolls. */
+.grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(13rem, 100%), 1fr)); grid-auto-rows: max-content; gap: var(--s-5); align-content: start;
+  min-height: 0; max-height: var(--sheet-content-h); overflow: auto; overscroll-behavior: contain;
+  margin: calc(-1 * var(--s-3)); padding: var(--s-3);
+}
+.grid > :not(.tile) { grid-column: 1 / -1; color: var(--muted); }
+.tile {
+  position: relative; isolation: isolate; display: flex; align-items: end; width: 100%; min-width: 0; aspect-ratio: 4 / 3;
+  overflow: hidden; border-radius: var(--r-lg); background: var(--bg); color: var(--text); text-align: left; line-height: var(--leading);
+}
+.tile .art { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; border-radius: 0; }
+.tile::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: linear-gradient(to top, var(--art-overlay-text), color-mix(in srgb, var(--bg) 70%, transparent) 30%, transparent 68%);
+}
+.tile[data-blocked] .art { opacity: 0.4; }
+.tile[aria-current] { outline: var(--focus-width) solid var(--sel); outline-offset: var(--focus-width); }
+.tile:focus-visible { outline: calc(var(--focus-width) + 1px) solid var(--sel); outline-offset: 1px; }
+.identity { position: absolute; top: var(--s-4); left: var(--s-4); padding: var(--s-2) var(--s-3); border-radius: var(--r-pill); background: var(--glass-solid); --identity-pip: var(--text-md); }
+.identity > * { display: flex; }
+.caption { display: grid; gap: var(--s-1); width: 100%; min-width: 0; padding: var(--s-5); padding-top: var(--s-8); }
+.caption strong {
+  overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  font: 600 1.3rem/1.15 var(--font-heading); padding-bottom: 0.1em;
+}
+.facts, .note { color: var(--text-soft); font-size: var(--text-sm); }
+.facts { display: flex; justify-content: space-between; gap: var(--s-4); min-width: 0; font-variant-numeric: tabular-nums; }
+.facts > * { flex: none; }
+.facts > :first-child { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.facts .reason { color: var(--warn); }
+.mirror { position: absolute; inset: 0 0 35%; display: grid; place-items: center; color: var(--muted); }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .tile .art img { transition: transform var(--base); }
+  .tile:hover .art img { transform: scale(1.04); }
+}
+@media (max-width: 719px) {
+  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .search { flex-basis: 100%; }
+  .caption { padding: var(--s-4); }
+  .caption strong { font-size: var(--text-xl); }
+}

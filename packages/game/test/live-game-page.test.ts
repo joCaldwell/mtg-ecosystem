@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
 
-import { admissionMessage, refusalMessage, resumeMessage } from "../web/src/hosted/admission.ts";
+import * as admission from "../web/src/hosted/admission.ts";
 import { opened, openGame, REPORT_NOTE_MAX, reportable, starting } from "../shared/open-game.ts";
 
 // Execute the actual component/effect with deterministic hooks and deferred API
@@ -91,7 +91,7 @@ function rig(boot = true, final: unknown = null, host: Record<string, unknown> =
     require(name: string) {
       if (name === "react") return hooks;
       if (name === "./LiveGamePage.module.css" || name === "./GameLaunch.module.css") return { default: {} };
-      if (name === "./admission.ts") return { admissionMessage, refusalMessage, resumeMessage };
+      if (name === "./admission.ts") return admission;
       if (name === "../../../shared/open-game.ts") return { opened, openGame, REPORT_NOTE_MAX, reportable, starting };
       if (name === "react/jsx-runtime") return { jsx, jsxs: jsx };
       if (name === "../app/session.ts") return { GameSession: "GameSession", LiveTableShell: "LiveTableShell", ReportForm: "ReportForm", useReport: () => ({ form: null }), FinalGameTable: "FinalGameTable",
@@ -239,11 +239,13 @@ test("GameLaunch removes manual check, debounces and fences stale admission, and
     calls[0]!.d.resolve({ admission: { state: "supported", launch_ready: true, identity: {} } }); await flush();
     assert.equal(elements(render("srv-b", 2)).find(n => n.type === "Button")!.props.disabled, true);
     r.nextPoll();
-    calls[1]!.d.resolve({ admission: { state: "unsupported", code: "deck", seat: 0, unplayable: [{ oracle_id: "o1", name: "Bad Card", reasons: ["unparsed"] }] } }); await flush();
+    const card = { oracle_id: "o1", name: "Dimir Doppelganger", reasons: ["unsupported_commander_type"] };
+    calls[1]!.d.resolve({ admission: { state: "unsupported", code: "deck", seat: 0, unplayable: [card] } }); await flush();
     const refused = render("srv-b", 2);
     assert.equal(elements(refused).find(n => n.type === "Button")!.props.disabled, true);
     assert.equal(elements(refused).some(n => n.type === "ErrorLine"), false);
-    assert.match(text(refused), /1 card is not playable yet.*Bad Card/);
+    assert.ok(text(refused).includes(card.name));
+    assert.ok(card.reasons.every(code => !text(refused).includes(code)));
     render("srv-b", 3); r.nextPoll();
     calls[2]!.d.resolve({ admission: { state: "supported", launch_ready: true, identity: {} } }); await flush();
     assert.equal(elements(render("srv-b", 3)).find(n => n.type === "Button")!.props.disabled, false);

@@ -202,7 +202,7 @@ try {
     const rulesDeck = 5, cards = { unlimited: 'Relentless Rats', capped: 'Seven Dwarves', searchesThree: 'Squadron Hawk', searchesAny: 'Battalion Foot Soldier' };
     const found = {};
     for (const [key, card] of Object.entries(cards)) {
-      const results = await api('/api/search?filter=off&q=' + encodeURIComponent(`!"${card}"`));
+      const { cards: results } = await api('/api/search?filter=off&q=' + encodeURIComponent(`!"${card}"`));
       found[key] = results.find(item => item.name === card)?.oracle_id;
       assert(found[key], `${card} resolves in the card database`);
       await api(`/api/decks/${rulesDeck}/cards`, { method: 'POST', body: JSON.stringify({ oracle_id: found[key] }) });

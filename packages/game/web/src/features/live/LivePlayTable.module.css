@@ -117,6 +117,9 @@ button.short[data-tone="quiet"] { color: var(--game-muted); opacity: .7; }
 .standIn { display: grid; }
 .standIn > * { grid-area: 1 / 1; }
 .standIn > [data-hold]::before { content: attr(data-hold); visibility: hidden; }
+/* The seconds a Go on has worked, in room the bar keeps for them. */
+.elapsed { display: block; color: var(--game-text); font-variant-numeric: tabular-nums; }
+.elapsed:not([data-on]) { visibility: hidden; }
 /* A limit's main button: the top bar's ivory, as approved, not the row's green. */
 .ivory { --game-action-go: var(--game-accent); --game-action-go-hover: var(--game-text); --game-action-go-ink: var(--game-ink); }
 /* A button with a small second line. */

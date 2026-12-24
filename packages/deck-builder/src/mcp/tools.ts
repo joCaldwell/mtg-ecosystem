@@ -442,13 +442,15 @@ export const TOOLS: ToolDef[] = [
     run: ({ db, actor }, a) => {
       const deck = a.deck === undefined ? undefined : deckId(db, actor, a.deck);
       const limit = a.limit ?? 20;
-      let results: CardRow[];
+      let shown: CardRow[], total: number;
       try {
-        results = search(db, actor, a.query, {
+        const page = search(db, actor, a.query, {
           deckId: deck,
           filterByDeckIdentity: !a.ignore_identity,
-          limit: limit + 1,
-        }) as unknown as CardRow[];
+          limit,
+        });
+        shown = page.cards as unknown as CardRow[];
+        total = page.total;
       } catch (e) {
         if (e instanceof SearchError)
           throw new ServiceError(
@@ -457,8 +459,6 @@ export const TOOLS: ToolDef[] = [
           );
         throw e;
       }
-      const more = results.length > limit;
-      const shown = results.slice(0, limit);
       if (!shown.length)
         return (
           `No cards match "${a.query}"` +
@@ -469,7 +469,7 @@ export const TOOLS: ToolDef[] = [
       const ctx = contextFor(db, actor, shown, deck, !!a.include_my_decks);
       return [
         `${shown.length} result(s) for "${a.query}"${deck !== undefined ? ` in the context of deck ${deck}` : ""}` +
-          (more ? ` — there are more; narrow the query to see them.` : "."),
+          (total > shown.length ? ` — ${total} match in all; narrow the query to see the rest.` : "."),
         ...shown.map((c) => cardWithContext(c, ctx(c))),
       ].join("\n");
     },

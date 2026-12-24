@@ -20,6 +20,23 @@ export type Node =
 
 export class SearchError extends AppError {}
 
+/** Rank by a required exact name before bare words. An exact term can match
+ * both a whole card and a face of another card. */
+export function nameText(node: Node): string {
+  const words: string[] = [];
+  function collect(term: Node): string | undefined {
+    if (term.kind === "exact") return term.value.trim();
+    if (term.kind === "name") words.push(term.value.trim());
+    if (term.kind === "and") {
+      for (const child of term.children) {
+        const exact = collect(child);
+        if (exact) return exact;
+      }
+    }
+  }
+  return collect(node) ?? words.join(" ");
+}
+
 type Token =
   | { t: "(" }
   | { t: ")" }

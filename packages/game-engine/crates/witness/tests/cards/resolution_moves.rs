@@ -2,7 +2,7 @@
 //! attachment, and seeded random selection (rejecting forged player choices).
 //! CR 110.2, 115.10, 303.4f, 400.7, 401.2, 402.3, 608.2c-d, 903.9b.
 use mtg_core::testkit::*;
-use mtg_witness::{check, exec, record, setup};
+use mtg_witness::{check, exec, record, run_cases, setup};
 
 const GROWTH_SPIRAL: &str = record!("34bcc217-dd91-45a0-90d7-a94d02f1f317");
 const GRAPPLE_WITH_THE_PAST: &str = record!("d14c633d-977a-4f78-85c2-88582b3c3670");
@@ -260,4 +260,25 @@ fn questions_and_buttons_name_what_they_do() {
     let labels = g.observe_seat(0).decision_context.unwrap().candidates;
     let both = |text: &str| text.contains("Destroy") && text.contains("damage");
     assert!(labels.iter().any(|label| both(&label.text)));
+}
+
+/// CR 400.7j, 608.2c: cards an earlier step moved are found where it put them.
+#[test]
+fn cards_an_earlier_step_moved_move_again() {
+    run_cases(&[
+        (
+            "every Elf card among the milled ones goes to the hand, and no other Elf",
+            &[record!("77c97dad-17cc-4a28-a48b-907c044d9034")],
+            "empty; 0H Cantankerous Keepers; 0B Forest*6; 0G Llanowar Elves; 0L Grizzly Bears; 0L Llanowar Elves*2; 0L Forest; 0L Llanowar Elves",
+            "cast 0; pay 1..=6; settle",
+            "zone 7=G0; zone 8=G0; zone 9=H0; zone 10=H0; zone 11=G0; zone 12=L0",
+        ),
+        (
+            "a land card an opponent discarded enters under your control",
+            &[record!("5d32dbf3-c157-4543-8813-da88f463de0e")],
+            "empty; 0H Mind Roots; 0B Forest*2; 0B Swamp; 1H Forest; 1H Grizzly Bears",
+            "cast 0; t p1; pay 1..=3; choice; chk offer_objs=4; pickc 4; settle",
+            "zone 4=B; ctrl 4=0; tap 4=y; zone 5=G1",
+        ),
+    ]);
 }

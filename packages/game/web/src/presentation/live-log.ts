@@ -1,6 +1,6 @@
 import { sampleRound } from './rounds.ts';
 import type { Observation, VisibleTableEvent } from '@multiverse/game-server-sdk';
-import { aimsOf, fileLines, missed, type Aimed, type OpenResolution } from './live-log-details.ts';
+import { aimsOf, fileLines, missed, retargets, type Aimed, type OpenResolution } from './live-log-details.ts';
 import { Lines, turnOf, type Offer, type ZoneName } from './live-log-drafts.ts';
 import { answered, attached, chosen, combat, copied, counted, damaged, designated, kept, keyworded, manaAdded, opening, phased, scheduled, piled, placed, players, prevented, revealed, rolls, searched, stayed, tapped, topped, turned } from './live-log-events.ts';
 import { accountHidden, emitMoves, pairMoves } from './live-log-moves.ts';
@@ -180,6 +180,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   players(lines, before, view, events);
   topped(lines, view, events);
   searched(lines, view, events, offer);
+  for (const { player, parts } of retargets(before, view, (row, at) => lines.called.get(row.handle ?? '') ?? rowName(row, at))) lines.add(player, parts);
   attached(lines, before, was, now, events);
   lines.at = undefined;
   return casting;

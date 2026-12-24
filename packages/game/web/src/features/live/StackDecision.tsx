@@ -128,8 +128,15 @@ export function useStackDecision({ identity, current, ordering, choosing, replac
       return { options: [option], card: { ...card, id: `effect:${option.index}`,
         onStack: { ability: true, tone: 0, controller: player, source: option.hit ? option.hit.source : option.handle, lines } } satisfies PlayCard }; })
     : null;
+  // For one target, triggers and copies that read alike, with the very same
+  // targets, are one card with their number, which takes the topmost.
+  const alikeKey = ({ onStack: info }: PlayCard) => info?.run ? JSON.stringify([info.run, info.targets?.map((t) => [t.card, t.seat, t.stack])]) : '';
+  const alike = new Map<string, string[]>();
+  for (const card of [...stack].reverse()) if (choosing?.single && card.onStack?.run && offers.some((option) => option.handle === card.id))
+    alike.set(alikeKey(card), [...alike.get(alikeKey(card)) ?? [], card.id]);
+  const kin = (card: PlayCard) => alike.get(alikeKey(card)) ?? [card.id];
   const aimed = !effects && open && offers.every((option) => option.handle && onStack.has(option.handle))
-    ? [...stack].reverse().flatMap((card) => {
+    ? [...stack].reverse().filter((card) => kin(card)[0] === card.id).flatMap((card) => {
       // One card per candidate: a stack object offered twice shows each, by its label.
       const mine = offers.filter((option) => option.handle === card.id), indexes = [...new Set(mine.map((option) => option.index))];
       return indexes.map((index) => ({ options: mine.filter((option) => option.index === index), card: indexes.length === 1 ? card
@@ -148,7 +155,8 @@ export function useStackDecision({ identity, current, ordering, choosing, replac
       rows={[ORDER_ROW]} placement={{ [ORDER_ROW.id]: [...piles.keys()] }}
       copies={(id) => piles.get(id)?.length ?? 1} onSplit={(id) => setSplit({ identity, piles: new Set([...apart, piles.get(id)![0]!]) })}
       onChange={(placement) => setTriggerOrder({ identity, order: (placement[ORDER_ROW.id] ?? []).flatMap((id) => piles.get(id) ?? []) })} />
-    : <CenterStage key={identity} title={title} source={source} stacked busy={!current} card={(id) => choices.get(id)!.card}
+    : <CenterStage key={identity} title={title} source={source} stacked owners={!!aimed} busy={!current} card={(id) => choices.get(id)!.card}
+      copies={(id) => aimed ? kin(choices.get(id)!.card).length : 1}
       choose={{ ids, rests, max: choosing!.single ? 1 : ids.length, chosen,
         onChoose: (next) => { const id = [...next, ...chosen].find((x) => next.includes(x) !== chosen.includes(x)); if (id) onTake(choices.get(id)!.options); } }} />;
   return { order, shown, stage: { open: !hidden, onToggle, content },

@@ -23,6 +23,8 @@ import {
   requireEditableDeck,
   requireDirectCardEdit,
   organizeCard,
+  shortlistCard,
+  unshortlistCard,
   validateSlotAssignments,
 } from "./service.ts";
 
@@ -46,6 +48,8 @@ export type Change =
       quantity?: number | "all";
       /** Move the card to the maybe list instead of out of the deck. */
       park?: boolean;
+      /** Undoing a promotion: how the card sat on the maybe list. */
+      restore?: MaybeBefore;
       item_id?: number;
       reason?: string;
     }
@@ -57,6 +61,16 @@ export interface ChangeEntry {
   decision_reason?: string;
   proposal_id?: number;
   undo_of?: number;
+  /** Cards for the maybe list, as part of the same act. One already held stays as it is. */
+  shortlist?: Array<{ oracle_id: string; note: string }>;
+}
+
+// How a promoted card sat on the maybe list. The slots are kept only when the
+// promotion filed it anew, so undo leaves later filing alone.
+interface MaybeBefore {
+  maybe_note?: string;
+  slot_id?: number | null;
+  secondary_slot_ids?: number[];
 }
 
 // What a cut removed, so undo can put it back as it was.
@@ -78,6 +92,15 @@ function tagIdsOf(db: Database, actor: Actor, deckId: number, oracleId: string):
 
 function slotExists(db: Database, actor: Actor, deckId: number, slotId: number): boolean {
   return !!db.prepare("SELECT 1 FROM slots WHERE id = ? AND deck_id = ?").get(slotId, deckId);
+}
+
+/** A card's earlier slots, without any deleted since. */
+function liveSlots(db: Database, actor: Actor, deckId: number, before: Pick<MaybeBefore, "slot_id" | "secondary_slot_ids">) {
+  const live = (id: number) => slotExists(db, actor, deckId, id);
+  return {
+    slotId: before.slot_id != null && live(before.slot_id) ? before.slot_id : null,
+    secondarySlotIds: (before.secondary_slot_ids ?? []).filter(id => live(id) && id !== before.slot_id),
+  };
 }
 
 function assertRoleCapacity(db: Database, actor: Actor, deckId: number, role: "commander" | "companion") {
@@ -116,10 +139,8 @@ function applyAdd(
   const primary = c.slot_id !== undefined ? c.slot_id : existing?.slot_id ?? null;
   const secondary = c.secondary_slot_ids !== undefined ? c.secondary_slot_ids : (existing?.secondary_slot_ids ?? []).filter(id => id !== primary);
   validateSlotAssignments(db, actor, deckId, primary, secondary);
-  let wasMaybe = false;
   if (existing?.maybe) {
     // Promoting a shortlisted card keeps the slot and tags it was parked with.
-    wasMaybe = true;
     db.prepare(
       "UPDATE deck_cards SET maybe = 0, maybe_note = '', quantity = ? WHERE deck_id = ? AND oracle_id = ?",
     ).run(quantity, deckId, c.oracle_id);
@@ -165,7 +186,9 @@ function applyAdd(
     quantity,
     item_id: c.item_id ?? null,
     reason: c.reason ?? "",
-    before: { was_maybe: wasMaybe },
+    before: existing?.maybe ? { was_maybe: true, maybe_note: existing.maybe_note,
+      ...(c.slot_id === undefined && c.secondary_slot_ids === undefined ? {}
+        : { slot_id: existing.slot_id, secondary_slot_ids: existing.secondary_slot_ids }) } : { was_maybe: false },
   };
 }
 
@@ -194,9 +217,11 @@ function applyCut(
 
   if (c.park) {
     db.prepare(
-      `UPDATE deck_cards SET maybe = 1, quantity = 1, role = 'card'
+      `UPDATE deck_cards SET maybe = 1, quantity = 1, role = 'card', maybe_note = ?
        WHERE deck_id = ? AND oracle_id = ?`,
-    ).run(deckId, c.oracle_id);
+    ).run(c.restore?.maybe_note ?? "", deckId, c.oracle_id);
+    if (c.restore?.slot_id !== undefined)
+      organizeCard(db, actor, deckId, c.oracle_id, liveSlots(db, actor, deckId, c.restore));
   } else if (quantity >= row.quantity) {
     db.prepare("DELETE FROM deck_cards WHERE deck_id = ? AND oracle_id = ?").run(
       deckId,
@@ -267,11 +292,16 @@ export function applyChanges(
               : applyRole(db, actor, deckId, c);
         if (row) logged.push(row);
       }
-      if (!logged.length) return null;
+      const shortlisted = (entry.shortlist ?? []).filter(c => !findDeckCard(db, actor, deckId, c.oracle_id));
+      for (const c of shortlisted) shortlistCard(db, actor, deckId, c.oracle_id, c.note);
+      if (!logged.length && !shortlisted.length) return null;
 
-      // Any of these can move a card into or out of the command zone.
-      recomputeIdentity(db, actor, deckId);
-      db.prepare("UPDATE decks SET revision = revision + 1 WHERE id = ?").run(deckId);
+      // The maybe list is outside the deck, so it alone makes no new revision.
+      if (logged.length) {
+        // Any of these can move a card into or out of the command zone.
+        recomputeIdentity(db, actor, deckId);
+        db.prepare("UPDATE decks SET revision = revision + 1 WHERE id = ?").run(deckId);
+      }
       return writeLog(
         db,
         actor,
@@ -282,6 +312,7 @@ export function applyChanges(
           decision_reason: entry.decision_reason,
           proposal_id: entry.proposal_id,
           undo_of: entry.undo_of,
+          shortlisted: shortlisted.map(c => c.oracle_id),
         },
         logged,
       );
@@ -339,7 +370,9 @@ export function undo(db: Database, actor: Actor, logId: number, options: { parti
     quantity: number;
     before_json: string | null;
   }>;
-  if (!rows.length) throw new ServiceError("This entry changed no cards, so there is nothing to undo");
+  const { shortlisted } = db.prepare("SELECT shortlisted FROM log WHERE id = ?").get(logId) as { shortlisted: string };
+  const added = JSON.parse(shortlisted) as string[];
+  if (!rows.length && !added.length) throw new ServiceError("This entry changed no cards, so there is nothing to undo");
 
   const inverse: Change[] = [];
   const skipped: string[] = [];
@@ -358,7 +391,7 @@ export function undo(db: Database, actor: Actor, logId: number, options: { parti
       }
       inverse.push(
         before.was_maybe
-          ? { action: "cut", oracle_id: r.oracle_id, park: true }
+          ? { action: "cut", oracle_id: r.oracle_id, park: true, restore: before }
           : { action: "cut", oracle_id: r.oracle_id, quantity: r.quantity },
       );
     } else if (r.action === "cut") {
@@ -374,12 +407,13 @@ export function undo(db: Database, actor: Actor, logId: number, options: { parti
         if (b.role && b.role !== "card")
           roles.push({ action: "role", oracle_id: r.oracle_id, role: b.role });
       } else {
+        const slots = liveSlots(db, actor, deckId, b);
         inverse.push({
           action: "add",
           oracle_id: r.oracle_id,
           quantity: r.quantity,
-          slot_id: b.slot_id != null && slotExists(db, actor, deckId, b.slot_id) ? b.slot_id : null,
-          secondary_slot_ids: (b.secondary_slot_ids ?? []).filter(id => slotExists(db, actor, deckId, id) && id !== b.slot_id),
+          slot_id: slots.slotId,
+          secondary_slot_ids: slots.secondarySlotIds,
           tag_ids: b.tag_ids ?? [],
         });
         if (b.role && b.role !== "card")
@@ -394,6 +428,13 @@ export function undo(db: Database, actor: Actor, logId: number, options: { parti
     }
   }
 
+  const unlist = added.filter((id) => {
+    const current = findDeckCard(db, actor, deckId, id);
+    if (current?.maybe) return true;
+    skipped.push(`${requireCardById(db, id).name} is ${current ? "now in the deck" : "no longer on the maybe list"}`);
+    return false;
+  });
+
   // Demotions before promotions, so a swapped commander frees its seat first.
   roles.sort(
     (a, b) =>
@@ -402,8 +443,9 @@ export function undo(db: Database, actor: Actor, logId: number, options: { parti
 
   return withTransaction(db, () => {
     const log = { deck_id: deckId, kind: "undo" as const, summary: `Undo of #${logId}: ${entry.summary}`, undo_of: logId };
+    for (const id of unlist) unshortlistCard(db, actor, deckId, id);
     const undoId = applyChanges(db, actor, deckId, [...inverse, ...roles], log)
-      ?? (options.partial ? writeLog(db, actor, log) : null);
+      ?? (options.partial || unlist.length ? writeLog(db, actor, log) : null);
     if (undoId == null)
       throw new ServiceError(
         `Nothing left to undo: ${skipped.join("; ") || "the deck already matches"}`,

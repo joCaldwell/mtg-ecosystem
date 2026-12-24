@@ -3,7 +3,8 @@ import test from 'node:test';
 import type { Decision, DecisionContext, Observation } from '@multiverse/game-server-sdk';
 import { costText } from '../web/src/mana/cost.ts';
 import { adviceAt, autoPayState, loadAdvice, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor, planEffects, productions } from '../web/src/decisions/payment.ts';
-import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
+import { lateSpace } from '../web/src/decisions/late-space.ts';
+import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, sawAim, stackAims, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, unmarkTitle } from '../web/src/presentation/your-move.ts';
 import { admitsTablePick, cardOffers, pickProgress, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, castCosts, costCuts, hasLeft, noneLabel, modeSlotNames, namedSlots, choiceNote, openingTableDraft, pilePrompt, noneOf, offeredPass, onTableHandles, ownTablePicks, playOffers, promptTableOptions, saysName, seatHandle, shortCasts, stepProgress, tableAnswer, tableDraftComplete, tiedTo, tablePick, tableProgress, triggerNames, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { handByName, pairChoose, undeclared, withFights, withPairs, withReasons } from '../web/src/features/live/live-table-model.ts';
@@ -557,6 +558,17 @@ test('stop presets, yields and rules the client keeps, and what the host gets', 
     rules: [{ key, whose: 'mine', stop_if_targeted: true }] });
 });
 
+test('a yield passes the triggers aimed at the viewer that were there when it was chosen, and stops at new ones', () => {
+  const entry = (handle: string, player_targets: number[], current: string[] = []) => ({ handle, spell: null, targets: current.map((c) => ({ announced: c, current: c })), player_targets }) as never;
+  const held = { kind: 'stack', covers: ['s1', 's2'], seen: stackAims([entry('s1', [0], ['mine']), entry('s2', [2])]) } as const;
+  const stops = (top: string, player: boolean, objects: string[] = []) => !sawAim(held, top, { player, objects }, 0);
+  assert.deepEqual([stops('s1', true), stops('s1', true, ['mine'])], [false, false]);
+  // A new one; one since aimed at the viewer; one since aimed at another of their permanents.
+  assert.deepEqual([stops('s3', true), stops('s2', true), stops('s1', true, ['other'])], [true, true, true]);
+  // The host gets the yield alone.
+  assert.deepEqual(hostPassStops(MINIMAL, [held], [], false).yields, [{ until: { kind: 'stack', covers: ['s1', 's2'] } }]);
+});
+
 test('one-shot auto-pass, strict stop parsing, v1 migration and per-account persistence', () => {
   const sent = new Set<string>();
   assert.equal(autoPassStep('0:t1', sent, { ready: true, settled: null }), 'send');
@@ -667,6 +679,7 @@ test('auto-pay starts only from advice for the open decision and ends when the h
   assert.deepEqual(sources.map((s) => [s.index, s.handle]), [[0, 'land-a'], [1, 'lotus']]);
   assert.deepEqual(paymentAnchor(first, view(true)), stack);
   assert.equal(costText({ ...cost, parts: [{ amount: '2', by: { from: 'snow' } }] }), '{3}{S}{S}{G}');
+  assert.equal(costText({ ...cost, parts: [{ amount: '1000000000', by: { colors: ['B'] } }] }), '{3}{1000000000}{G}');
   assert.equal(poolText(pool({ G: '9007199254740993' })), '9007199254740993 G');
 });
 
@@ -692,4 +705,22 @@ test('Pay totals the damage and the life its sources name, apart', () => {
   assert.deepEqual(planEffects([source(damage), source(life), source(damage, { effect: 'sacrifice', source: true }), source(life), source(damage)]), ['3 damage', '2 life', 'sacrifice Treasure']);
   const gone = source({ effect: 'sacrifice', source: true });
   assert.deepEqual(planEffects([gone, gone, gone]), ['sacrifice Treasure ×3']);
+});
+
+test('a Space late for what the table did by itself does nothing: one for a payment, any on the attack it opened', () => {
+  const late = lateSpace();
+  for (const [at, taken] of [[300, true], [1500, false]] as const) {
+    late.payBegan('stack:a'); late.payDone(0);
+    assert.deepEqual([late.takes(null, null, at), late.takes(null, null, at + 100)], [taken, false], `${at} ms`);
+  }
+  late.payBegan('stack:a'); late.payDone(0);
+  assert.equal(late.takes('stack:b', null, 300), false, 'another payment open keeps its own Space');
+  late.payBegan('stack:a'); late.payDone(0); late.acted(null);
+  assert.equal(late.takes(null, null, 300), false, 'the player has moved on');
+
+  late.attackShown('0:t1', 5, 0, false);
+  assert.deepEqual([late.takes(null, '0:t1', 300), late.takes(null, '0:t1', 600), late.takes(null, null, 600), late.takes(null, '0:t1', 1500)],
+    [true, true, false, false], 'only what gives the attack up, and only at first');
+  late.acted(6); late.acted(); late.attackShown('0:t2', 6, 0, false);
+  assert.equal(late.takes(null, '0:t2', 300), false, 'the player passed to get here');
 });
