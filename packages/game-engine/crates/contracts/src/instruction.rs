@@ -233,6 +233,29 @@ pub struct StaticAbility {
     pub effect: StaticEffect,
 }
 
+impl StaticAbility {
+    /// CR 611.3a: "During your turn, this creature has first strike": the
+    /// keywords it gives its own holder, and while what is so.
+    pub fn held_keywords(&self) -> Option<(&[crate::Keyword], &kir::Cond)> {
+        match &self.effect {
+            StaticEffect::Continuous(kir::Lasting {
+                hold:
+                    kir::Open {
+                        scope: kir::Scope::Source,
+                        condition: Some(condition),
+                    },
+                changes,
+            }) if self.functioning_zone == FunctioningZone::Battlefield => {
+                match changes.as_slice() {
+                    [kir::Change::AddKeywords { keywords }] => Some((keywords, condition)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+}
+
 /// CR 113.10a, 611.2a: an ability a resolving instruction grants: a quoted
 /// one of a continuous change, or the cast trigger a spell rule gives.
 #[derive(Clone, Copy, Debug)]

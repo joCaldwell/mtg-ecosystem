@@ -5,6 +5,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use battlefield_entry::{CopyAdditions, EntryCopy, EntryModifiers};
+use mtg_contracts::StaticAbility;
+use mtg_contracts::kir::CounterKind;
 
 /// An entry whose gift has been given, until the entry itself applies.
 #[derive(Clone)]
@@ -15,6 +17,8 @@ pub struct SettledEntry {
     entrant: Object,
     copied: Option<CopyAdditions>,
     given: Vec<ObjectId>,
+    /// CR 702.82a: the counters it enters with for what was given.
+    counters: Option<(CounterKind, Quantity)>,
     /// What gives them, until it is committed.
     gift: Vec<ProposedEvent>,
     /// `false`: too little was given, so it goes to the graveyard.
@@ -22,15 +26,19 @@ pub struct SettledEntry {
 }
 
 impl SettledEntry {
-    /// Gives `entering` the copied values it settled with.
-    pub(in crate::engine) fn enter(self, entering: &mut Object) -> Option<CopyAdditions> {
+    /// Gives `entering` the copied values it settled with, and says which
+    /// counters it enters with.
+    pub(in crate::engine) fn enter(
+        self,
+        entering: &mut Object,
+    ) -> (Option<CopyAdditions>, Option<(CounterKind, Quantity)>) {
         entering.copy = self.entrant.copy;
         entering.copy_ends = self.entrant.copy_ends;
         if self.entrant.attached_to != entering.attached_to {
             entering.attached_to = self.entrant.attached_to;
             entering.attachment_timestamp = entering.battlefield_entry_timestamp;
         }
-        self.copied
+        (self.copied, self.counters)
     }
 }
 
@@ -44,12 +52,14 @@ pub(in crate::engine) fn take(txn: &mut RulesTxn, object: ObjectId) -> Option<Se
 /// Whether a permanent with these values may be asked for a gift as it
 /// enters, also by what it enters as a copy of.
 pub(in crate::engine) fn may_ask(definition: &Definition) -> bool {
-    definition.static_abilities.iter().any(|ability| {
-        matches!(
-            ability.effect,
-            StaticEffect::GiveToEnter { .. } | StaticEffect::EnterAsCopy { .. }
-        )
-    })
+    definition.static_abilities.iter().any(asks)
+}
+
+pub(in crate::engine) fn asks(ability: &StaticAbility) -> bool {
+    matches!(
+        ability.effect,
+        StaticEffect::GiveToEnter { .. } | StaticEffect::EnterAsCopy { .. }
+    )
 }
 
 /// Settles `entrant`, already the copy it enters as: what it is given, if it
@@ -68,16 +78,21 @@ pub(in crate::engine) fn settle(
         entrant: entrant.clone(),
         copied,
         given: vec![],
+        counters: None,
         gift: vec![],
         paid: true,
     };
     let definition = battlefield_entry::entry_definition(txn, entrant, token)?;
-    let Some((cost, optional)) =
+    let Some((cost, optional, each)) =
         definition
             .static_abilities
             .iter()
             .find_map(|ability| match &ability.effect {
-                StaticEffect::GiveToEnter { cost, optional } => Some((cost, *optional)),
+                StaticEffect::GiveToEnter {
+                    cost,
+                    optional,
+                    each,
+                } => Some((cost, *optional, each)),
                 _ => None,
             })
     else {
@@ -91,9 +106,10 @@ pub(in crate::engine) fn settle(
     {
         return Ok(settled);
     }
-    let required = cost
-        .fixed_count()
-        .ok_or("an entry gift has a fixed count")? as usize;
+    let required = match cost.picked_count() {
+        true => 0,
+        false => cost.locked_count()? as usize,
+    };
     let mut objects = txn.eligible_cost_objects(player, entrant.id, cost, false, true)?;
     objects.retain(|id| {
         id.card != object.card
@@ -117,7 +133,14 @@ pub(in crate::engine) fn settle(
             _ => return Err("expected an entry gift".into()),
         }
     };
-    settled.paid = settled.given.len() == required;
+    settled.paid = each.is_some() || settled.given.len() == required;
+    if let Some(each) = each
+        && !settled.given.is_empty()
+    {
+        let mut count = (each.amount.as_fixed().cloned()).ok_or("an entry gift's fixed count")?;
+        count.multiply(&Quantity::from(settled.given.len() as i64));
+        settled.counters = Some((each.counter.clone(), count));
+    }
     settled.gift = settled
         .given
         .iter()
@@ -224,6 +247,7 @@ pub(super) fn entry_terms<'a>(
     let modifiers = EntryModifiers {
         tapped: entry.tapped || sneaked.is_some(),
         counters: entry.counters,
+        given: None,
         accepted: entry.accepted,
         attached_to: entry.attached_to,
         resolving_spell,

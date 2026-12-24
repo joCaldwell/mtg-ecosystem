@@ -14,7 +14,7 @@ pub(super) fn bound(txn: &RulesTxn, object: ObjectId) -> Result<Option<KeywordAb
     }
     let printed = &txn.copiable_definition(object)?.keywords;
     for keyword in [KeywordAbility::Daybound, KeywordAbility::Nightbound] {
-        if printed.contains(&keyword) && txn.has_keyword(object, keyword)? {
+        if printed.has(keyword) && txn.has_keyword(object, keyword)? {
             return Ok(Some(keyword));
         }
     }
@@ -33,7 +33,7 @@ pub(super) fn enters_turned(txn: &RulesTxn, card: CardId) -> Result<bool, String
 /// Whether `card` enters with its back face up at night, although it was cast
 /// as its front.
 pub(super) fn may_enter_turned(card: &Definition) -> bool {
-    card.keywords.contains(&KeywordAbility::Daybound)
+    card.keywords.has(KeywordAbility::Daybound)
 }
 
 /// CR 732.1: it becomes day or night. Nothing happens if it already is.

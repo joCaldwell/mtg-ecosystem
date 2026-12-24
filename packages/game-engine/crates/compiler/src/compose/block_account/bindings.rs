@@ -121,14 +121,19 @@ impl Walker<'_> {
                 step_result("/trigger".to_owned(), StepResultRole::Quantity),
             );
         }
+        // CR 702.54b: bloodthirst defines its own X.
+        let defined = tree.nodes(path).any(|node| {
+            matches!(node, AbilityNode::Keyword(keyword) if keyword.keyword == "bloodthirst")
+        });
         let amount_x = matches!(amount, Some(ast::Amount::X(_)))
-            || tree.nodes(&format!("{path}/amount")).any(|node| {
-                matches!(
-                    node,
-                    AbilityNode::KeywordAmount(ast::KeywordInstanceAmount::X)
-                        | AbilityNode::LoyaltyCostAmount(ast::AbilityLoyaltyCostAmount::X)
-                )
-            });
+            || !defined
+                && tree.nodes(&format!("{path}/amount")).any(|node| {
+                    matches!(
+                        node,
+                        AbilityNode::KeywordAmount(ast::KeywordInstanceAmount::X)
+                            | AbilityNode::LoyaltyCostAmount(ast::AbilityLoyaltyCostAmount::X)
+                    )
+                });
         if amount_x {
             let entry = match (&self.bound_x, self.x_announced, &self.result_x) {
                 (Some(id), false, None) => bound_var(id),
@@ -273,8 +278,10 @@ impl Walker<'_> {
             }
         }
         // Effects whose unprinted creator or recipient is the controller.
-        // CR 118.8: each cost a spell or ability chooses from names its payer.
-        let chosen_from = matches!(cost, Some(ast::Cost::Choice(_))) && path.starts_with("/costs/");
+        // CR 118.8: each cost a spell, ability or keyword chooses from names
+        // its payer.
+        let chosen_from = matches!(cost, Some(ast::Cost::Choice(_)))
+            && (path.starts_with("/costs/") || path.starts_with("/keywords/"));
         if tree.word(index, "cost").is_some() && !chosen_from {
             if matches!(
                 cost,

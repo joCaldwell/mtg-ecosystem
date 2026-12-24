@@ -69,6 +69,8 @@ pub(super) struct EntryModifiers<'a> {
     pub(super) tapped: bool,
     /// CR 122.6: counters the effect gives the entrant.
     pub(super) counters: &'a [(CounterKind, Quantity)],
+    /// CR 702.82a: counters for what was given to the entrant.
+    pub(super) given: Option<(CounterKind, Quantity)>,
     pub(super) accepted: Option<bool>,
     pub(super) attached_to: Option<AttachmentHost>,
     pub(super) resolving_spell: Option<StackId>,

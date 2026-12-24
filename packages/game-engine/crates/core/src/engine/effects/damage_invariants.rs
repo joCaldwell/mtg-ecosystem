@@ -460,13 +460,9 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                 //
                 // "The kept keywords hold it" is "printed and not lost" only
                 // because protection from everything is never granted,
-                // removed or forbidden: no static grant (`statics.rs`
-                // static keyword grants), static removal or ban
-                // (`removable_keywords`), temporary grant
-                // (`supported_temporary_keywords`) or resolved removal
-                // executor admits it, and `current_keywords` starts empty
-                // when printed abilities are lost. Admitting any of those
-                // must revisit this check.
+                // removed or forbidden (`KeywordAbility::facts`), and
+                // `current_keywords` starts empty when printed abilities are
+                // lost. Admitting any of those must revisit this check.
                 let qualification = a
                     .qualification
                     .as_deref()
@@ -478,10 +474,10 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                     || !txn
                         .fact_definition(protector)?
                         .keywords
-                        .contains(&KeywordAbility::ProtectionFromEverything)
+                        .has(KeywordAbility::ProtectionFromEverything)
                     || !protector
                         .keywords
-                        .contains(&KeywordAbility::ProtectionFromEverything)
+                        .has(KeywordAbility::ProtectionFromEverything)
                 {
                     return Err("invalid intrinsic prevention prefix".into());
                 }
@@ -522,7 +518,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                     || !protector
                         .keywords
                         .iter()
-                        .any(|k| k.fixed_protection_color() == Some(*color))
+                        .any(|k| k.name.fixed_protection_color() == Some(*color))
                     || !qualification
                         .damage_source
                         .characteristics

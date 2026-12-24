@@ -17,7 +17,7 @@ pub(super) struct GrantedRow {
 pub(super) struct ObjectCore {
     pub(super) faces: Option<VisibleFaces>,
     pub(super) face_down_abilities: Vec<mtg_view::VisibleAbilityLine>,
-    pub(super) keywords: Vec<String>,
+    pub(super) keywords: Vec<mtg_view::VisibleKeyword>,
     pub(super) protection_qualities: Vec<String>,
     pub(super) keyword_changes: Option<mtg_view::VisibleKeywordChanges>,
     pub(super) printed_abilities_lost: bool,
@@ -32,6 +32,7 @@ pub(super) struct ObjectCore {
     pub(super) copy_exceptions: Option<mtg_view::VisibleCopyExceptions>,
     pub(super) gained: Vec<mtg_view::VisibleGainedAbility>,
     pub(super) mana_ability_used: Option<bool>,
+    pub(super) limited_abilities: Vec<mtg_view::VisibleLimitedAbility>,
     pub(super) characteristics: mtg_view::VisibleCharacteristics,
     pub(super) names: Vec<String>,
     pub(super) designations: mtg_view::ObjectDesignations,
@@ -296,16 +297,24 @@ fn visible_faces(txn: &RulesTxn, object: &Object) -> Result<Option<VisibleFaces>
             .then(|| object.face().into()),
     }))
 }
-/// CR 613.1f, 707.2: compare membership without disturbing the layer order.
-fn keyword_difference(left: &[KeywordAbility], right: &[KeywordAbility]) -> Vec<KeywordAbility> {
-    let mut difference: Vec<_> = left
-        .iter()
-        .copied()
-        .filter(|k| !right.contains(k))
-        .collect();
-    difference.sort_unstable();
-    difference.dedup();
+/// CR 613.1f, 707.2: `left`'s keywords absent from `right`, by name. Of a
+/// keyword whose instances add up, each one more than `right` has.
+fn keyword_difference(left: &[Keyword], right: &[Keyword]) -> Vec<mtg_view::VisibleKeyword> {
+    let mut rest: Vec<&Keyword> = right.iter().collect();
+    let mut difference: Vec<&Keyword> = vec![];
+    for keyword in left {
+        match rest.iter().position(|k| *k == keyword) {
+            Some(held) if keyword.name.facts().adds_up => drop(rest.swap_remove(held)),
+            Some(_) => {}
+            None if keyword.joins(difference.iter().copied()) => difference.push(keyword),
+            None => {}
+        }
+    }
+    difference.sort_by_key(|k| k.name);
     difference
+        .into_iter()
+        .filter_map(mtg_view::VisibleKeyword::shown)
+        .collect()
 }
 
 /// CR 702.16a, 613.1f, 707.2: `left`'s qualities absent from `right`, in
@@ -365,8 +374,7 @@ fn object_core(
                 .generated_definition()?
                 .keywords
                 .iter()
-                .copied()
-                .map(mtg_view::keyword_wire)
+                .filter_map(mtg_view::VisibleKeyword::shown)
                 .collect(),
             predefined: if printed_active
                 && recipe
@@ -407,7 +415,7 @@ fn object_core(
     // CR 708.2a, 707.9a: both reads use the face-down values or the
     // copied face with its exceptions, even for a viewer who knows the card.
     let (keywords, protection_qualities, keyword_changes) = if object.zone == Zone::Battlefield {
-        let held = attachments::current_abilities(txn, object.id, static_sources)?;
+        let held = attachments::current_abilities::<Keyword>(txn, object.id, static_sources)?;
         let current = held.keywords;
         let copiable = txn.copiable_keywords(object.id)?;
         // CR 702.16a, 708.2: a face-down permanent shows no quality.
@@ -426,14 +434,8 @@ fn object_core(
                 .collect()
         };
         let changes = mtg_view::VisibleKeywordChanges {
-            gained: keyword_difference(&current, &copiable)
-                .into_iter()
-                .map(mtg_view::keyword_wire)
-                .collect(),
-            lost: keyword_difference(&copiable, &current)
-                .into_iter()
-                .map(mtg_view::keyword_wire)
-                .collect(),
+            gained: keyword_difference(&current, &copiable),
+            lost: keyword_difference(&copiable, &current),
             gained_qualities: fmt_q(&quality_difference(&qualities, printed)),
             lost_qualities: fmt_q(&quality_difference(printed, &qualities)),
         };
@@ -442,7 +444,9 @@ fn object_core(
             && changes.gained_qualities.is_empty()
             && changes.lost_qualities.is_empty());
         (
-            current.into_iter().map(mtg_view::keyword_wire).collect(),
+            (current.iter())
+                .filter_map(mtg_view::VisibleKeyword::shown)
+                .collect(),
             fmt_q(&qualities),
             changed.then_some(changes),
         )
@@ -574,13 +578,96 @@ fn object_core(
         } else {
             vec![]
         },
+        limited_abilities: if printed_active && object.zone == Zone::Battlefield {
+            limited_abilities(txn, object, definition)?
+        } else {
+            vec![]
+        },
         mana_ability_used: definition
             .mana_abilities
             .first()
-            .and_then(|a| a.restriction.map(|_| txn.mana_ability_used(object.id))),
+            .and_then(|a| a.limit.map(|_| txn.mana_ability_used(object.id))),
         characteristics: txn
             .characteristics_with_sources(object.id, static_sources)?
             .into(),
         designations: txn.object_designations_with_sources(object, static_sources)?,
     })
+}
+
+/// CR 602.5b: the object's abilities that can be used only once while it is
+/// this object, used or not, and those it can't use again this turn. The
+/// caller has made sure that the object has its printed abilities.
+fn limited_abilities(
+    txn: &RulesTxn,
+    object: &Object,
+    definition: &Definition,
+) -> Result<Vec<mtg_view::VisibleLimitedAbility>, String> {
+    use mtg_view::{LimitedAbilityId as Id, VisibleLimitedAbility};
+    let gained = txn.gained_abilities(object);
+    let activated = (0..)
+        .zip(&definition.activated)
+        .filter(|(_, a)| a.limit().is_some())
+        .map(|(index, _)| Id::Activated { index });
+    let copied = (0..gained.len() as u32).map(|index| Id::Gained { index });
+    let mana = (0..)
+        .zip(&definition.mana_abilities)
+        .filter(|(_, a)| a.limit.is_some())
+        .map(|(index, _)| Id::Mana { index });
+    let mut rows = vec![];
+    for ability in activated.chain(copied).chain(mana) {
+        let (key, at, limit, used) = match ability {
+            Id::Mana { index } => {
+                let slot = mana_permanents::ManaSlot::Printed(index);
+                let row = txn.mana_use_key(object.id, slot)?;
+                let used = txn.mana_slot_used(object.id, slot);
+                (row.key, row.index, txn.mana_limit(&row), used)
+            }
+            Id::Activated { index } | Id::Gained { index } => {
+                let named = match ability {
+                    Id::Gained { .. } => ActivatedAbilityIdentity::Gained { index },
+                    _ => ActivatedAbilityIdentity::Printed { index },
+                };
+                if matches!(ability, Id::Gained { .. })
+                    && !matches!(
+                        gained[index as usize].resolve(txn)?,
+                        copiable_identity::Gained::Activated(_)
+                    )
+                {
+                    continue;
+                }
+                let (key, origin) = txn.activated_origin(object.id, named)?;
+                let Some(at) = origin.printed_index() else {
+                    continue;
+                };
+                let limit = txn.activation_limit(key, at)?;
+                let used = limit.is_some_and(|limit| {
+                    txn.activation_use_count(object.id, key, at) >= limit.uses()
+                });
+                (key, at, limit, used)
+            }
+        };
+        let once = limit == Some(Limit::Once {});
+        if !once && !used {
+            continue;
+        }
+        let text = (txn.face_definition(key)?.source_labels.as_ref()).and_then(|labels| {
+            let blocks = match ability {
+                Id::Mana { .. } => &labels.mana,
+                _ => &labels.activated,
+            };
+            let line = decision_context::block_line(labels, None, *blocks.get(at as usize)?)?;
+            // CR 207.2: reminder text has no effect on play.
+            let bare = line
+                .strip_suffix(')')
+                .and_then(|line| line.rsplit_once(" ("));
+            Some(bare.map_or(line, |(line, _)| line).to_owned())
+        });
+        rows.push(VisibleLimitedAbility {
+            ability,
+            once,
+            used,
+            text,
+        });
+    }
+    Ok(rows)
 }

@@ -22,6 +22,20 @@ pub enum Color {
     C,
 }
 
+impl Color {
+    /// CR 105.1: its name in rules text.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::W => "white",
+            Self::U => "blue",
+            Self::B => "black",
+            Self::R => "red",
+            Self::G => "green",
+            Self::C => "colorless",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ManaCost {

@@ -298,7 +298,7 @@ fn permanent_meets(
         holder,
         &before.restored_object(),
         &before.characteristics,
-        &before.keywords,
+        &before.keyword_names(),
     )
 }
 

@@ -10,8 +10,10 @@ import { combatForecast, type CombatForecast } from '../web/src/presentation/com
 import { faceOf, facesOf } from '../web/src/presentation/live-faces.ts';
 import { goingOnWords, limitWords } from '../web/src/presentation/limit-stop.ts';
 import { livePlayModel } from '../web/src/presentation/live-play.ts';
-import { decisionImage, departedSource, ownOriginImages, printedCards, printedSources, type NamedSource } from '../web/src/presentation/live-printings.ts';
+import { decisionImage, departedSource, ownOriginImages, printedCards, printedSources, type NamedSource, type VisibleKeyword } from '../web/src/presentation/live-printings.ts';
 import { askedBy, stackAliases } from '../web/src/presentation/live-stack.ts';
+
+const kw = (name: string) => ({ name, text: name }) as VisibleKeyword;
 
 const resume = opening.resume as SeatResume;
 const metadata = presentation as PresentationArtifact;
@@ -201,8 +203,8 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
     added_types: ['artifact'], removed_supertypes: ['legendary'], added_keywords: ['haste'], no_mana_cost: true, recolored: ['B'] } });
   obj.gained_abilities = [{ oracle_id: obj.oracle_id, location: { kind: 'printed', index: 0 } }];
   fd.state.observation.view.objects.push({ ...obj, handle: 'linked', zone: { zone: 'exile' }, exiled_by: obj.handle, face_down: true, gained_abilities: [] });
-  obj.keywords = ['haste', 'first strike'];
-  obj.keyword_changes = { gained: ['first strike'], lost: ['flying'], gained_qualities: ['artifacts'],
+  obj.keywords = [kw('haste'), kw('first strike')];
+  obj.keyword_changes = { gained: [kw('first strike')], lost: [kw('flying')], gained_qualities: ['artifacts'],
     lost_qualities: ['Demons', 'Dragons'] };
   const linked = livePlayModel(fd, metadata, route)!, source = findCard(linked), copy = source.face;
   assert.deepEqual(source.facts?.filter(f => /^(Gained|Lost|Keywords now):/.test(f)), ['Gained: First strike, protection from artifacts']);
@@ -227,13 +229,13 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.equal(copy.manaCost, null, 'CR 202.3a: a copy with no mana cost shows none');
   assert.deepEqual(copy.colors, ['B'], 'CR 702.128a: a colour the exception sets shows as an indicator');
   // A token from a recipe reads its keywords as text; a phased-out one is a ghost (CR 702.26b).
-  Object.assign(obj, { oracle_id: '', copied_oracle_id: null, token: { name: 'Spirit', keywords: ['flying', 'first_strike'] }, keywords: ['flying', 'first_strike', 'haste'], phased_out: true });
+  Object.assign(obj, { oracle_id: '', copied_oracle_id: null, token: { name: 'Spirit', keywords: [kw('flying'), kw('first strike')] }, keywords: [kw('flying'), kw('first strike'), kw('haste')], phased_out: true });
   const spirit = findCard(livePlayModel(fd, metadata, route)!);
   assert.deepEqual([spirit.face.name, spirit.face.text, spirit.phasedOut], ['Spirit', 'Flying, first strike', true]);
   // Emmara's Soldier under Glorious Anthem still shows the printed 1/1's art.
   const creator = 'c65ba242-3369-48a9-864f-1b1f85238f67', art = '/api/card-images/private/grid/front/1774c68a-3d76-4fe1-b741-e6acf6b9214c@1783916674';
   const soldier = { oracle_id: 'a5ab7f2d-a434-4342-a178-754bdd0181b6', name: 'Soldier', type_line: 'Token Creature — Soldier', oracle_text: 'Lifelink', power: '1', toughness: '1', colors: 'W', keywords: ['Lifelink'], image_normal: art };
-  Object.assign(obj, { token: { name: 'Soldier Token', keywords: ['lifelink'], creator_oracle_id: creator }, keywords: ['lifelink'], copy_exceptions: null, phased_out: false,
+  Object.assign(obj, { token: { name: 'Soldier Token', keywords: [kw('lifelink')], creator_oracle_id: creator }, keywords: [kw('lifelink')], copy_exceptions: null, phased_out: false,
     characteristics: { kind: 'creature', subtypes: ['Soldier'], power: '2', toughness: '2' } });
   const made = findCard(livePlayModel(fd, metadata, route, new Map([[creator, [soldier]]]))!).face;
   assert.deepEqual([made.name, made.image, made.text, made.stats], ['Soldier Token', art, 'Lifelink', '2/2']);
@@ -266,9 +268,9 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
     { ...wurm, oracle_id: '1b9ccdd7-4935-45e2-bb16-b09870dd965d', keywords: ['Lifelink'], oracle_text: 'Lifelink', image_normal: lifelink },
     { ...wurm, oracle_id: '5e3f41f7-9b42-437a-a9f9-f09250b083db', keywords: ['Deathtouch'], oracle_text: 'Deathtouch', image_normal: deathtouch },
   ]]]));
-  Object.assign(obj, { keywords: ['deathtouch', 'lifelink'], characteristics: { kind: 'creature', subtypes: ['Phyrexian', 'Wurm'], colors: [], power: '4', toughness: '4' } });
+  Object.assign(obj, { keywords: [kw('deathtouch'), kw('lifelink')], characteristics: { kind: 'creature', subtypes: ['Phyrexian', 'Wurm'], colors: [], power: '4', toughness: '4' } });
   assert.deepEqual((['deathtouch', 'lifelink'] as const).map((keyword) => facesOf({ ...obj,
-    token: { name: 'Phyrexian Wurm Token', keywords: [keyword], creator_oracle_id: engine } }, prints, route).face.image), [deathtouch, lifelink]);
+    token: { name: 'Phyrexian Wurm Token', keywords: [kw(keyword)], creator_oracle_id: engine } }, prints, route).face.image), [deathtouch, lifelink]);
 
   // Stack targets, X, repeated modes, flashback, back face, monarch trigger, aura attachment
   const st = structuredClone(resume);

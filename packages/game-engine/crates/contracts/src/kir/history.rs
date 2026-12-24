@@ -480,6 +480,29 @@ impl HistoryQuery {
         }
     }
 
+    /// CR 702.54a-b: damage from any source dealt to your opponents this turn.
+    pub fn damage_to_opponents(aggregate: HistoryAggregate) -> Self {
+        Self {
+            aggregate,
+            ..Self::count(
+                HistoryWindow::Turn,
+                HistoryEvent::Damage {
+                    source: Pred::default(),
+                    combat: false,
+                },
+                HistoryPlayer::Opponents,
+            )
+        }
+    }
+
+    /// CR 614.12: damage a permanent reads as it enters.
+    pub fn entry_damage(&self) -> bool {
+        self.window == HistoryWindow::Turn
+            && self.player == HistoryPlayer::Opponents
+            && matches!(self.event, HistoryEvent::Damage { .. })
+            && self.check().is_ok()
+    }
+
     /// CR 611.3a, 903.8: a history a static reads continuously: its
     /// controller's commander casts from the command zone, or its
     /// controller's occurrences this turn that the sampled world keeps.

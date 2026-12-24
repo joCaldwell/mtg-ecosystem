@@ -88,6 +88,10 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::DistributeCounters(_)
         | E::Regenerate(_)
         | E::PreventDamage(_)
+        | E::Airbend(_)
+        | E::Endure(_)
+        | E::Recruit(_)
+        | E::Blight(_)
         | E::RedirectDamage(_) => Some(EffectFamily::CombatAndCounters),
         E::BecomeStatus(e) if e.status == ast::EffectBecomeStatusStatus::Plotted => {
             Some(EffectFamily::CombatAndCounters)
@@ -99,6 +103,7 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
             if matches!(
                 e.effect,
                 ast::EffectVariant76Effect::Monstrosity
+                    | ast::EffectVariant76Effect::Adapt
                     | ast::EffectVariant76Effect::Support
                     | ast::EffectVariant76Effect::Bolster
             ) =>
@@ -157,17 +162,13 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::CollectEvidence(_)
         | E::Venture(_)
         | E::Earthbend(_)
-        | E::Airbend(_)
         | E::UnlockDoor(_)
         | E::LockOrUnlockDoor(_)
-        | E::Endure(_)
         | E::EmpowerJace(_)
         | E::Clash(_)
         | E::Vote(_)
         | E::SecretChoiceDamage(_)
         | E::CreateRole(_)
-        | E::Recruit(_)
-        | E::Blight(_)
         | E::Amass(_)
         | E::Variant76(_)
         | E::ShufflePile(_)
@@ -655,6 +656,29 @@ fn dispatch_combat_and_counters(
         E::Variant76(e) if e.effect == ast::EffectVariant76Effect::Monstrosity => {
             reads_only(s, &["amount"])?;
             keyword_actions::monstrosity(cx, &e.amount)
+        }
+        E::Variant76(e) if e.effect == ast::EffectVariant76Effect::Adapt => {
+            reads_only(s, &["amount"])?;
+            keyword_actions::adapt(cx, &e.amount)
+        }
+        E::Endure(e) => {
+            reads_only(s, &["what", "amount"])?;
+            keyword_actions::endure(cx, &e.what, &e.amount)
+        }
+        E::Blight(e) => {
+            reads_only(s, &["who", "amount"])?;
+            keyword_actions::blight(cx, &e.who, &e.amount)
+        }
+        E::Recruit(e) => {
+            reads_only(s, &["action", "who"])?;
+            keyword_actions::lower(cx, "recruit", &e.who, None, keyword_actions::recruit)
+        }
+        E::Airbend(e) => {
+            reads_only(s, &["who", "what"])?;
+            if !matches!(&*e.who, ast::PlayerRef::You(_)) {
+                return Err(step(name, "who"));
+            }
+            keyword_actions::airbend(cx, &e.what)
         }
         E::Explore(e) => {
             reads_only(s, &["what", "times"])?;

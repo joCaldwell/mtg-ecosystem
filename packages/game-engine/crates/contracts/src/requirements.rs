@@ -2,8 +2,8 @@ use crate::{
     Capability, CardKind, CastZone, ChosenCostAction, CostTerm, Definition, FaceLayout,
     FunctioningZone, HandExiled, HybridPayment, Instruction, ObjectCost, OpeningHandAction,
     PermanentFilter, SpellProgram, StackTargetClass, StaticEffect, TargetDomain, TargetSpec,
-    TriggeredAbility, activated_artifact_draw_ability, cast_subtype, fixed,
-    intrinsic_keyword_capability, kernel, kir, target_object,
+    TriggeredAbility, activated_artifact_draw_ability, cast_subtype, fixed, kernel, kir,
+    target_object,
 };
 use kir::{Context, PlayerExpr, Verb};
 use std::collections::BTreeSet;
@@ -274,7 +274,7 @@ impl Definition {
             set.insert(Capability::QualityProtectionV1);
         }
         for keyword in &self.keywords {
-            set.extend(intrinsic_keyword_capability(*keyword));
+            set.extend(keyword.name.facts().capability);
         }
         for ability in self.static_abilities.iter().chain(self.emblem_statics()) {
             set.insert(ability.effect.capability(self.characteristics.kind));

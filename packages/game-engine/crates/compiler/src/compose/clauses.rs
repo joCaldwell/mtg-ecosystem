@@ -237,34 +237,45 @@ pub(super) fn token_quotes(site: &QuotedSite<'_>) -> Option<TokenQuotes> {
     Some(TokenQuotes { block, texts })
 }
 
-/// The labels of the token whose quoted abilities are `grants`: a block per
-/// quote, which every ability it lowered to names. Its programs keep the
-/// creator's block index, so each block up to that one holds the token's
-/// whole quoted text, never the creator's line.
+/// The labels of the token made of `parts`: a block per quote and per
+/// keyword that gave an ability, which each of those abilities names. Its
+/// programs keep the creator's block index, so each block up to that one
+/// holds the token's whole text, never the creator's line.
 pub(super) fn token_labels(
-    quotes: &TokenQuotes,
-    grants: &[ast::GainedAbility],
+    quotes: Option<&TokenQuotes>,
+    parts: &[(TokenText<'_>, [usize; 4])],
 ) -> Option<SourceLabels> {
+    let creator = quotes.map_or(0, |quotes| quotes.block);
     let mut labels = SourceLabels::default();
     let mut texts = vec![];
-    for ability in super::quoted_abilities(grants) {
-        let (_, text) = quotes.texts.iter().find(|(quote, _)| quote == ability)?;
-        let block = (quotes.block + 1 + texts.len()) as u32;
-        match resolving_quoted(ability).ok()? {
-            QuotedAbility::Mana(_) => labels.mana.push(block),
-            QuotedAbility::Activated(_) => labels.activated.push(block),
-            QuotedAbility::Triggered(_) => labels.triggered.push(block),
-            QuotedAbility::Static(lowered) => {
-                labels.statics.extend(lowered.iter().map(|_| block));
+    for (part, [mana, activated, triggered, statics]) in parts {
+        let text = match part {
+            TokenText::Keyword(keyword) => {
+                let phrase = printed_keywords::phrase(keyword)?;
+                let mut letters = phrase.chars();
+                (letters.next()?.to_uppercase().chain(letters)).collect()
             }
+            TokenText::Quote(ability) => {
+                let mut quotes = quotes?.texts.iter();
+                quotes.find(|(quote, _)| quote == *ability)?.1.clone()
+            }
+        };
+        let block = (creator + 1 + texts.len()) as u32;
+        for (list, count) in [
+            (&mut labels.mana, mana),
+            (&mut labels.activated, activated),
+            (&mut labels.triggered, triggered),
+            (&mut labels.statics, statics),
+        ] {
+            list.extend(std::iter::repeat_n(block, *count));
         }
-        texts.push(text.clone());
+        texts.push(text);
     }
     if texts.is_empty() {
         return None;
     }
     labels.text = texts.join("\n");
-    labels.blocks = vec![labels.text.clone(); quotes.block + 1];
+    labels.blocks = vec![labels.text.clone(); creator + 1];
     labels.blocks.extend(texts);
     Some(labels)
 }
