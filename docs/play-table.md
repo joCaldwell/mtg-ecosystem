@@ -106,9 +106,10 @@ format-1 sessions migrate or restart explicitly, never misread).
    symbol: bright chosen or paid, dim owed, grey unpayable. Equivalent payments run immediately.
    Otherwise the cost strip preselects dotted advice. By hand, one owed symbol is
    always next (click another to change it, and sources that can't pay it go dark);
-   a click on a source or reserve mana pays it. The strip shows only what is owed,
-   each used card the one symbol it pays, and reserve mana is spent only when
-   clicked. All of it is core's count, never the client's. Auto fills the rest and
+   a click on a source or reserve mana pays it. A source with a mana
+   cost asks for it first, in the same strip: used mana moves there on a click,
+   and a thin line joins the two. The strip shows only what is owed, each used
+   card the mana it makes; reserve mana is spent only when clicked. All of it is core's count. Auto fills the rest and
    is off when it wouldn't cover the cost; Undo and Esc work until Pay (Space).
    Side effects, and taps of creatures without mana of their own, are labelled
    before commitment; Auto-pay lays such a plan out before it pays. The board holds still through

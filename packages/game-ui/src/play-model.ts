@@ -495,6 +495,14 @@ export interface PlayTableModel {
   /** Who blocks whom, chosen or declared, until damage is dealt: a line for
    * each pair whose two cards are on screen. */
   readonly blocks?: readonly PlayBlock[];
+  /** Whose mana pays another source's own cost: a thin line for each pair. */
+  readonly funds?: readonly PlayFunding[];
+}
+
+/** A mana source and the source whose cost its mana pays, by card id. */
+export interface PlayFunding {
+  readonly from: string;
+  readonly to: string;
 }
 
 /** One blocker and one attacker it blocks, by card id. */

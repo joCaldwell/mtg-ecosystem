@@ -65,14 +65,16 @@ export interface PlayCandidate {
   /** Lit, but its stack does not split for it, such as a mana source while
    * a cost is paid: a click takes any offered copy. */
   readonly grouped?: boolean;
-  /** The parts of a cost the host's suggestion would use it for, as symbols
-   * (a number for generic): a dotted outline and each symbol, over its whole
+  /** The mana the host's suggestion would have it add, as symbols (a number
+   * for generic it would pay by tapping): a dotted outline and each symbol, over its whole
    * stack. Only a suggestion, not a pick. */
   readonly suggest?: readonly string[];
-  /** Used for a cost being paid: the symbol of the part it pays (a number for
-   * generic), or null when it pays none. A click on the symbol takes that
-   * copy of a stack back. */
-  readonly pays?: string | null;
+  /** Used for a cost being paid: the symbols it adds (a number for generic it
+   * pays by tapping), or null when none is known. A click on them chooses that
+   * copy of a stack: it is taken back, or lit it moves to what is `asking`. */
+  readonly pays?: readonly string[] | null;
+  /** Its own cost is asked for before it can be used, `now` or once what it waits for is paid. */
+  readonly asking?: 'now' | 'later';
   /** Offered, but not for the part of the cost chosen: it goes dark and a
    * click does nothing. `label` says why. */
   readonly dark?: boolean;

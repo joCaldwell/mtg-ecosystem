@@ -11,7 +11,7 @@ import { PlayCastsView, type PlayCasts } from './PlayCasts.tsx';
 import { TableVoid } from './TableVoid.tsx';
 import { PlaySeatView } from './PlaySeat.tsx';
 import { PlayHorizon } from './PlayHorizon.tsx';
-import { PlayBlockLines } from './PlayBlockLines.tsx';
+import { PlayBlockLines, PlayFundLines } from './PlayBlockLines.tsx';
 import { PlayStackArrows, type PlayStackDot, type PlayStackOrder } from './PlayStack.tsx';
 import { FIT } from './play-fit.ts';
 import { PlayAnswer } from './PlayAnswer.tsx';
@@ -279,6 +279,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         counters={counters} counterCard={counterCard} setCounters={setCounters} adapter={adapter} model={model}
         alternate={alternate} hold={hold} setFrameHeight={setFrameHeight} />
       {!opening && <PlayBlockLines table={root} blocks={model.blocks ?? NO_BLOCKS} />}
+      {!opening && model.funds && <PlayFundLines table={root} funds={model.funds} />}
       {answer && <PlayAnswer key={answer.id} table={root} layout={layout} zone={stack!} card={answer} lines={!peek}
         onClose={() => setAway([...away, answer.id])} onOpen={() => setListOpen(true)} />}
       {peek && stack && <PlayStackArrows table={root} source={peek.source} cards={[...stack.cards, ...stackOrder?.cards ?? []]} shown={[peek.shown]} />}

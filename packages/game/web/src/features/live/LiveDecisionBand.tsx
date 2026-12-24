@@ -101,7 +101,9 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
   // It comes with core's answer: above the bar, where it moves none of its buttons.
   const autoNote = payment.unplanned && !stage.browsed && <TableActionNote key="auto"><span role="status">Auto can't plan this. Tap your mana yourself</span></TableActionNote>;
   const staysNote = payment.stays && <TableActionNote key="stays"><span role="status"><PlayManaText text={payment.stays} /></span></TableActionNote>;
-  const notes = yieldNote || status || refusalNote || autoNote || staysNote ? <>{yieldNote}{status}{refusalNote}{autoNote}{staysNote}</> : null;
+  // COR-278: the payment is good, but a card that reads the mana may get less from it than from another.
+  const lessNote = payment.leftOut && !stage.browsed && <TableActionNote key="less"><span role="status">{payment.leftOut}</span></TableActionNote>;
+  const notes = yieldNote || status || refusalNote || autoNote || staysNote || lessNote ? <>{yieldNote}{status}{refusalNote}{autoNote}{staysNote}{lessNote}</> : null;
   // R: the row's secondaries, Cancel when core allows it, the primary last.
   const commits = row ? [...row.commits.filter((action) => action.id !== row.primary),
     ...(request && asked?.cancel && explanation?.cancel ? [{ id: 'cancel', label: explanation.cancel, disabled: !payment.ready, onSelect: payment.cancel }] : []),
