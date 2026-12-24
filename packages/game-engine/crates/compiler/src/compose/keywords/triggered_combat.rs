@@ -388,6 +388,20 @@ pub(super) fn combat_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                 attacker: Pred::source(),
             }
         }
+        // CR 702.189a: "Whenever this creature attacks, add N {R}. Until end
+        // of combat, you don't lose this mana as steps and phases end."
+        "firebending" => {
+            program.instructions.push(kernel(
+                Node::Do(Verb::AddMana {
+                    player: PlayerExpr::you(Context::Triggered),
+                    production: ManaProduction::repeated([Color::R], i.number()?),
+                    spend_restriction: None,
+                    until: ManaUntil::Combat,
+                }),
+                block,
+            ));
+            this_attacks()
+        }
         // CR 702.70a: "Whenever this creature deals combat damage to a
         // player, that player gets N poison counters." CR 702.115a: "...,
         // that player exiles the top card of their library."
