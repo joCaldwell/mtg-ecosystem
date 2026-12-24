@@ -27,7 +27,7 @@ export function combatForecast({ blocks, result }: CombatForecast, commanders: R
     label: `${damage} combat damage${open}: life ${life}${poisoned ? `, poison ${poison}` : ''}` };
 }
 
-/** The rows by seat handle. */
+/** The players' rows by seat handle, without those of attacked planeswalkers. */
 export function seatForecasts(rows: readonly CombatForecast[] | undefined, commanders: ReadonlyMap<string, string>): ReadonlyMap<string, PlayForecast> {
-  return new Map((rows ?? []).flatMap((row) => { const said = combatForecast(row, commanders); return said ? [[seatHandle(row.player), said] as const] : []; }));
+  return new Map((rows ?? []).flatMap((row) => { const said = row.permanent ? undefined : combatForecast(row, commanders); return said ? [[seatHandle(row.player), said] as const] : []; }));
 }

@@ -42,7 +42,7 @@ fn mana_split(
             .into_iter()
             .map(|color| Candidate::Color { color })
             .collect(),
-        Shape::distribution(total, buckets, vec![]),
+        Shape::distribution(total, buckets, vec![], &[]),
     )
 }
 
