@@ -57,6 +57,13 @@ fn bots_take_what_is_free_and_split_piles_evenly() {
             "cast 0; pay 1,2,3",
             "chk hand 0=0; chk hand 1=3; chk hand 2=1; chk hand 3=0",
         ),
+        // CR 118.12a: they pay {3} rather than lose their own spell.
+        (
+            &[record!("c61fe162-2202-4e56-9ba0-393547f9875f")],
+            "any; 0H Grizzly Bears; 0B Forest*5; 1H Mana Leak; 1B Island*2".into(),
+            "cast 0; pay 1,2; pass; cast 6; t s0; pay 7,8",
+            "chk zone 0=B",
+        ),
         // Each player's own lands (CR 101.4).
         (
             &[

@@ -132,7 +132,7 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                         .zip(&all)
                         .find_map(|(id, (own, _))| (own == key).then_some(id))
                         .unwrap_or_default(),
-                    label: decision_context::option_offer(option)
+                    label: decision_context::option_offer(txn, entry, key, option)
                         .unwrap_or_else(|| "Cast cost".into()),
                     mana: decision_context::plain_mana(option),
                     instead: option.alternative(),
