@@ -262,7 +262,8 @@ fn settle_entry_attack(
         // CR 508.4a, 506.3c: a specified defender that left the game or
         // battlefield, or stopped being a defending player's planeswalker.
         EntryAttack::Defender { defender } => defenders.contains(&defender).then_some(defender),
-        EntryAttack::Chosen { .. } if defenders.is_empty() => None,
+        // One defender to choose from is no choice.
+        EntryAttack::Chosen { .. } if defenders.len() < 2 => defenders.pop(),
         EntryAttack::Chosen { .. } => {
             let question = kir::EntryQuestion::Attack {
                 entrant: entrant.id,
