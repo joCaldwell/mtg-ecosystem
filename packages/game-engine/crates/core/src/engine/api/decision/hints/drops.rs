@@ -175,7 +175,7 @@ impl<'t> Reach<'t> {
             }
             ReturnToHand
             | Exile {
-                from: CostCardZone::Battlefield,
+                from: CostCardZone::Battlefield | CostCardZone::BattlefieldOrGraveyard,
             } => self.leaving.extend(taken),
             Exile { .. } | Reveal | Tap => {}
         }
@@ -216,7 +216,7 @@ impl<'t> Reach<'t> {
     fn sinks(&self) -> Option<bool> {
         for object in self.txn.state.rules.objects.values() {
             if object.present_on_battlefield() {
-                let values = self.txn.derived_characteristics(object.id).ok()?;
+                let values = self.txn.characteristics(object.id).ok()?;
                 if values.power.is_some_and(|power| power.is_negative()) {
                     return Some(true);
                 }
@@ -342,7 +342,7 @@ impl<'t> Reach<'t> {
                 cost: ObjectCost::Chosen(cost),
             } => match cost.action {
                 ChosenCostAction::Exile {
-                    from: CostCardZone::Graveyard,
+                    from: CostCardZone::Graveyard | CostCardZone::BattlefieldOrGraveyard,
                 } => self.ripples || !self.buried.is_empty(),
                 ChosenCostAction::Discard
                 | ChosenCostAction::Reveal
@@ -491,6 +491,14 @@ impl<'t> Reach<'t> {
         let mut cut = OpenCut::None;
         for own in &ability.cost_changes {
             let condition = own.condition.as_ref();
+            if condition.is_none_or(|c| self.settled(c))
+                && own.multiplier.as_ref().is_none_or(|n| self.keeps(n))
+            {
+                continue;
+            }
+            if own.own_mana_cost {
+                return Some(OpenCut::Any);
+            }
             let when = (condition, self.txn.condition_holds(source, condition).ok()?);
             let change = self.change(source, &own.change, own.multiplier.as_ref(), when)?;
             cut = both(cut, change);
