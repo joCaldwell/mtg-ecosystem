@@ -23,7 +23,9 @@ import { useDraftCheck } from '../decisions/useDraftCheck.ts';
 import { useDecisionMats, usePanorama } from './use-panorama.ts';
 import { useBoardFocus, useDecisionBoard } from './board-focus.ts';
 import { LIVE_HOTKEYS, REPLAY_HOTKEYS } from './live-hotkeys.ts';
-import { LiveBar, type LiveBack } from './LiveBar.tsx';
+import { liveThumb } from './live-media.tsx';
+import { LiveBar, type LiveBack, type PassOffer } from './LiveBar.tsx';
+import { muteOffers } from './ability-mutes.ts';
 import { useLiveDecisionBand } from './LiveDecisionBand.tsx';
 import { clickable, handByName, MOVES, NO_CARDS, NO_RULES, partnerBoard, sourceName, tableCards, withHandOrder, type BrowseState, type DraftState, type DraftStep, type LiveBeats, type Move, type TableRules } from './live-table-model.ts';
 import { useStackDecision } from './StackDecision.tsx';
@@ -51,6 +53,7 @@ const NONE: ReadonlySet<string> = new Set();
 const PILED: ReadonlySet<string> = new Set(['library', 'graveyard', 'exile']);
 const NO_PRINTED: ReadonlyMap<string, PrintedSource> = new Map();
 const NO_TRAIL: readonly TrailStep[] = [];
+const NO_OFFERS: readonly PassOffer[] = [];
 
 /** The live game on the shared table under one top bar. Core supplies
  * every choice: the table lights exactly the candidates it offers, a click
@@ -478,10 +481,13 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   const hold = () => { unseen.current = catching; setSpaceHeld(requestKey); };
 
   const barView = beat.playingView?.view ?? view;
+  const muteName = (key: { readonly oracle: string }, handle: string | null) => printed.get(key.oracle)?.name ?? sourceName(handle ? cardAt(handle)?.face.name : undefined) ?? 'Ability';
+  const mutable = current && onRulesChange && asked?.reason.reason === 'priority' && autopilot.verdict?.verdict === 'stop' ? muteOffers(pick?.options ?? [], autopilot.pilotStatus?.abilities ?? [], rules.mutes,
+    muteName, (key, handle) => liveThumb(cardAt, printed, handle, key.oracle), (mutes) => onRulesChange({ ...rules, mutes })) : NO_OFFERS;
   const bar = useLiveBar({
     model, view: barView, request, asked, draft, binding, current, catching, over, requestKey,
     stops, onStopsChange, rules, onRulesChange, printed, passedSource, cardAt, chipNames, seatName,
-    beats, beat, move, declaring: !!declaring, paymentRunning: !!payment.running, autopilot, onHold: hold,
+    beats, beat, move, declaring: !!declaring, paymentRunning: !!payment.running, autopilot, mutable, onHold: hold,
   });
 
   const adapter = useLiveAdapter({
