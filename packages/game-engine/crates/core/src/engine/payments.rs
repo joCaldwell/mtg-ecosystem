@@ -19,12 +19,6 @@ pub(super) fn payment_use(txn: &RulesTxn) -> Result<ManaUse, String> {
             txn.activation_mana_use(activation.player, activation.source)
         }
         Frame::Paying { payment } => payment.mana_use(txn),
-        Frame::SpecialAction { payment } => {
-            face_down::special_action_use(txn, payment.player, payment.kind, payment.object)
-        }
-        Frame::DeclarationPayment { payment } => {
-            declaration_cost::declaration_use(txn, payment.player)
-        }
         _ => Err("missing mana payment frame".into()),
     }
 }

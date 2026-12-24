@@ -129,6 +129,11 @@ impl ManaPrice {
             ..Self::default()
         }
     }
+
+    /// CR 118.5: {0}, with nothing left to say.
+    pub fn is_free(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// CR 107.3: who says what X is. No other part of a cost does.

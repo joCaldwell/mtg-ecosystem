@@ -87,8 +87,6 @@ impl Frame {
                     counter_source: _,
                 }
                 | Frame::Paying { payment: _ }
-                | Frame::SpecialAction { payment: _ }
-                | Frame::DeclarationPayment { payment: _ }
                 | Frame::ManaAbility { activation: _ }
                 | Frame::ManaTrigger { mana: _ }
                 | Frame::Setup

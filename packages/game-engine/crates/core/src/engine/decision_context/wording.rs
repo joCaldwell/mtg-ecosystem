@@ -16,7 +16,7 @@
 use super::{identified_candidate_object, object_candidate_text};
 use crate::engine::{
     Action, Answer, Candidate, CandidateLabel, CardKind, ChoiceGroup, Color, Decision,
-    DecisionContext, Frame, OrderDirection, PlayerId, Reason, Rules, RulesTxn, Shape, Slot,
+    DecisionContext, Frame, OrderDirection, PayFor, PlayerId, Reason, Rules, RulesTxn, Shape, Slot,
     SlotLabel, SlotRole, Viewer, Zone,
 };
 use mtg_contracts::kir::{CounterKind, Declaration, Destination, Node};
@@ -316,13 +316,13 @@ fn cancel_label(txn: &RulesTxn, viewer: PlayerId, frame: &Frame) -> String {
     match (root, root.and_then(Frame::announcement)) {
         (_, Some(cast)) if cast.origin.is_spell() => "Cancel cast",
         (_, Some(_)) => "Cancel ability",
-        (Some(Frame::SpecialAction { .. }), _) => "Cancel action",
-        (Some(Frame::Paying { .. }), _) => "Don't pay",
-        // CR 508.1, 509.1: the active player attacks; others block.
-        (Some(Frame::DeclarationPayment { .. }), _) if txn.state.rules.active == Some(viewer) => {
-            "Cancel attack"
-        }
-        (Some(Frame::DeclarationPayment { .. }), _) => "Cancel block",
+        (Some(Frame::Paying { payment }), _) => match payment.for_ {
+            PayFor::Step { .. } => "Don't pay",
+            PayFor::Action(_) => "Cancel action",
+            // CR 508.1, 509.1: the active player attacks; others block.
+            PayFor::Declaration(_) if txn.state.rules.active == Some(viewer) => "Cancel attack",
+            PayFor::Declaration(_) => "Cancel block",
+        },
         _ => "Cancel mana",
     }
     .into()

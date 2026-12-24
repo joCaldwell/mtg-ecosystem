@@ -606,7 +606,9 @@ pub(in crate::engine) fn answer_words(
         _ => {}
     }
     let rules = &txn.state.rules;
-    if let Frame::Paying { payment } = frame::retained_effect_frame(&rules.frames, &rules.frame) {
+    if let Frame::Paying { payment } = frame::retained_effect_frame(&rules.frames, &rules.frame)
+        && payment.for_.resume().is_some()
+    {
         let bought = txn.bought_at(task).ok()?;
         let (_, yes, no) = payment_offer(payment.cost(), node, bought);
         return Some(if accepted { yes } else { no });

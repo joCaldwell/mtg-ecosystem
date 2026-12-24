@@ -313,13 +313,6 @@ pub(super) fn mana_resume_available(
         && match txn.underlying_mana_frame(resume)? {
             Frame::Priority => txn.state.rules.priority == player,
             Frame::Paying { payment } => payment.producing(player),
-            Frame::SpecialAction { payment } => {
-                payment.player == player && payment.stage == face_down::SpecialStage::Mana
-            }
-            Frame::DeclarationPayment { payment } => {
-                payment.player == player
-                    && payment.stage == declaration_cost::DeclarationPaymentStage::Mana
-            }
             Frame::Mana { cast } => txn
                 .top()
                 .is_ok_and(|top| top.id == cast.stack_id && top.controller == player),
@@ -346,14 +339,6 @@ fn retain_mana_receipts(
         Frame::ManaAbility { activation } => &mut activation.receipts,
         Frame::Mana { cast } => &mut cast.mana_activations,
         Frame::Paying { payment } if payment.stage == PayStage::Mana => &mut payment.receipts,
-        Frame::SpecialAction { payment } if payment.stage == face_down::SpecialStage::Mana => {
-            &mut payment.receipts
-        }
-        Frame::DeclarationPayment { payment }
-            if payment.stage == declaration_cost::DeclarationPaymentStage::Mana =>
-        {
-            &mut payment.receipts
-        }
         Frame::Priority => {
             // CR 117.4: a mana activation interrupts the pass round.
             if !receipts.is_empty() {
@@ -379,8 +364,6 @@ fn resume_mana(
     if matches!(txn.state.rules.frame, Frame::Priority) {
         return Ok(txn.stabilize()?);
     }
-    txn.revalidate_special_action_departure()?;
-    txn.revalidate_declaration_payment_departure()?;
     payment::paying::revalidate_departure(txn)
 }
 

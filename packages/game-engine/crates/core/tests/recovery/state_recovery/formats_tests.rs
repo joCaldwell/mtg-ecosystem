@@ -449,7 +449,7 @@ fn attack_payment_restore_authenticates_declaration_taps() {
     Game::restore(prep.clone(), &raw).unwrap();
     let forge = |rep: Vec<ObjectId>| {
         rehash_json(&raw, |f| {
-            let t = &mut f["state"]["frame"]["payment"]["declaration"]["declaration_taps"];
+            let t = &mut f["state"]["frame"]["payment"]["purpose"]["chosen"]["declaration_taps"];
             assert_eq!(*t, json!([g.obj(0)]));
             *t = json!(rep);
         })
@@ -1575,14 +1575,16 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     out.push(jstr(&moves));
 
     let mut special = base.clone();
-    special["state"]["frame"] = json!({"stage":"special_action","payment":{
-        "kind":{"turn_face_up":{"route":"morph"}},"player":0,"object":obj,"stage":"mana",
-        "cost":{"generic":"1","colored":[]},"look_tops":[[0,obj]]
+    special["state"]["frame"] = json!({"stage":"paying","payment":{
+        "purpose":{"for":"action","kind":{"turn_face_up":{"route":"morph"}},"object":obj,
+            "price":{"mana":{"base":{"generic":"1","colored":[]}}},"look_tops":[[0,obj]]},
+        "payer":0,"stage":"mana","cost":{"mana":{"generic":"1","colored":[]}}
     }});
     chk_fr(&special["state"]["frame"]);
     out.push(jstr(&special));
     // CR 107.4f, 701.40b: an announced Phyrexian symbol on the creature route.
-    special["state"]["frame"]["payment"]["kind"] = json!({"turn_face_up":{"route":"mana_cost"}});
+    special["state"]["frame"]["payment"]["purpose"]["kind"] =
+        json!({"turn_face_up":{"route":"mana_cost"}});
     special["state"]["frame"]["payment"]["hybrid"] = json!(["pay_two_life"]);
     chk_fr(&special["state"]["frame"]);
     out.push(jstr(&special));

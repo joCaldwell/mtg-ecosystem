@@ -62,6 +62,7 @@ use timestamps::TimestampAllocator;
 
 pub mod described;
 pub use counter_placement::*;
+pub(crate) use payment::PayFor;
 #[cfg(feature = "testkit")]
 pub(crate) use payment::paying::validate as validate_paying;
 pub use payment::{PayStage, Paying};

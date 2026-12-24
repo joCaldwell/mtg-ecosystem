@@ -2,24 +2,33 @@
 //! is offered, and whether they can pay it.
 use super::*;
 use crate::engine::kir::Task;
-use mtg_contracts::kir::{Act, Cost, Pay, PlayerCounterKind, Ref};
+use mtg_contracts::kir::{Act, Amount, Cost, PlayerCounterKind, Ref};
 
-/// CR 107.3f, 702.24a: `cost` of `pay` with `x` for its X (0 until it is
-/// known), paid `times` over. `None`: no one can pay so much (CR 118.3).
+/// An amount as the step `task` reads it; a cost no step asks for holds only
+/// numbers.
+pub(super) fn number(
+    txn: &RulesTxn,
+    task: Option<&Task>,
+    amount: &Amount,
+) -> Result<Quantity, String> {
+    match (task, amount) {
+        (Some(task), amount) => txn.control_amount(task, amount),
+        (None, Amount::Fixed { value }) => Ok(value.clone()),
+        _ => Err("a counted number in a cost no effect asks for".into()),
+    }
+}
+
+/// CR 107.3f, 702.24a: `cost` with `x` for its X (0 until it is known), paid
+/// `times` over. `None`: no one can pay so much (CR 118.3).
 pub(super) fn lock(
     txn: &RulesTxn,
-    task: &Task,
-    pay: &Pay,
+    task: Option<&Task>,
     cost: &Cost,
     x: Option<&Quantity>,
     times: Option<&Quantity>,
 ) -> Result<Option<LockedCost>, String> {
     let zero = Quantity::zero();
     let x = x.unwrap_or(&zero);
-    let times = match pay.times {
-        Some(CostN::X) => Some(x),
-        _ => times,
-    };
     let mut locked = LockedCost::default();
     if let Some(price) = &cost.mana {
         let symbols = price.base.colored.len() + price.hybrid.len();
@@ -32,7 +41,7 @@ pub(super) fn lock(
         let mut mana = price.base.clone();
         (0..price.xs).for_each(|_| mana.generic.add(x));
         if let Some(plus) = &price.plus {
-            mana.generic.add(&txn.control_amount(task, plus)?);
+            mana.generic.add(&number(txn, task, plus)?);
         }
         locked.mana = Some(match times {
             Some(times) => mana.times(times)?,
@@ -40,11 +49,11 @@ pub(super) fn lock(
         });
     }
     for term in cost.terms.iter() {
-        let number = match (term.number(), term.things().map(|things| &things.n)) {
+        let n = match (term.number(), term.things().map(|things| &things.n)) {
             (Some(n), _) | (_, Some(n)) => {
                 let mut value = match n {
                     CostN::X => x.clone(),
-                    CostN::Is(amount) => txn.control_amount(task, amount)?,
+                    CostN::Is(amount) => number(txn, task, amount)?,
                     _ => return Err("unsupported number in a price".into()),
                 };
                 if let Some(times) = times {
@@ -55,9 +64,9 @@ pub(super) fn lock(
             _ => Quantity::zero(),
         };
         locked.terms.push(match term {
-            CostTerm::Things(things) => CostTerm::Things(things.clone().number(CostN::of(number))),
-            CostTerm::Life(_) => CostTerm::Life(CostN::Is(number)),
-            term => term.map(|_| number),
+            CostTerm::Things(things) => CostTerm::Things(things.clone().number(CostN::of(n))),
+            CostTerm::Life(_) => CostTerm::Life(CostN::Is(n)),
+            term => term.map(|_| n),
         });
     }
     Ok(Some(locked))
@@ -69,18 +78,18 @@ pub(super) fn lock(
 pub(super) fn can_pay(
     txn: &RulesTxn,
     payer: PlayerId,
+    source: Option<ObjectId>,
     cost: &Cost,
     locked: &LockedCost,
 ) -> Result<bool, String> {
     if let (Some(price), Some(mana)) = (&cost.mana, &locked.mana)
         && !(price.base.colored.is_empty() && price.base.parts.is_empty())
-        && !txn.can_pay_for(payer, mana, mana_use(txn, payer, mana, price.xs > 0)?)?
+        && !txn.can_pay_for(payer, mana, for_step(txn, payer, mana, price.xs > 0)?)?
         && !(txn.state.rules.objects.values())
             .any(|object| txn.validate_mana_activation(payer, object.id).is_ok())
     {
         return Ok(false);
     }
-    let source = txn.entry(txn.kernel_root()?.stack_id)?.source;
     for term in locked.terms.iter() {
         let payable = match term {
             CostTerm::Life(CostN::Is(life)) => txn.can_pay_life(payer, life)?,
@@ -123,9 +132,9 @@ pub(super) fn can_pay(
     Ok(true)
 }
 
-/// CR 106.6, 107.3: mana spent on something other than a spell or ability;
-/// `x` when the printed cost has an {X}.
-pub(super) fn mana_use(
+/// CR 106.6, 107.3: mana spent as an effect resolves, for neither a spell nor
+/// an ability; `x` when the printed cost has an {X}.
+pub(super) fn for_step(
     txn: &RulesTxn,
     payer: PlayerId,
     mana: &ManaCost,

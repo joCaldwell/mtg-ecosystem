@@ -85,10 +85,9 @@ macro_rules! frame_walk {
                 | Frame::Payment { .. } => {},
                 Frame::Paying { payment } => match payment.for_ {
                     payment::PayFor::Step { stack, resume: _ } => visit($Held::Invocation(stack)),
+                    payment::PayFor::Action(_) | payment::PayFor::Declaration(_) => {}
                 },
                 Frame::ManaAbility { activation: _ } | Frame::ManaTrigger { mana: _ } => {}
-                Frame::SpecialAction { payment: _ } => {}
-                Frame::DeclarationPayment { payment: _ } => {}
                 Frame::CounterPlacement { transaction } => visit($Held::Invocation(transaction.frame.stack_id)),
                 Frame::TriggerOrder { placement: _ } => {}
                 Frame::TriggerTargets {
@@ -171,6 +170,7 @@ macro_rules! frame_parent {
         match self {
             Self::Paying { payment } => match &$($mutable)? payment.for_ {
                 payment::PayFor::Step { resume, .. } => Some(resume),
+                payment::PayFor::Action(_) | payment::PayFor::Declaration(_) => None,
             },
             Self::Kernel { task } => Some(&$($mutable)? task.resume),
             Self::Stabilize { resume, .. }
@@ -219,9 +219,7 @@ macro_rules! frame_parent {
 
 
 
-            Self::SpecialAction { .. }
-            | Self::DeclarationPayment { .. }
-            | Self::Setup
+            Self::Setup
             | Self::Attackers
             | Self::Blockers { .. }
             | Self::Damage
@@ -312,8 +310,6 @@ impl Frame {
                 resume: _,
             }
             | Frame::Paying { payment: _ }
-            | Frame::SpecialAction { payment: _ }
-            | Frame::DeclarationPayment { payment: _ }
             | Frame::Kernel { task: _ }
             | Frame::ManaAbility { activation: _ }
             | Frame::ManaTrigger { mana: _ }

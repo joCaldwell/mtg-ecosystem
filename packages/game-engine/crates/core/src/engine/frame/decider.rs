@@ -63,8 +63,6 @@ impl Frame {
             | Frame::HybridCost { .. }
             | Frame::ChosenObjectCost { .. }
             | Frame::Paying { .. }
-            | Frame::SpecialAction { .. }
-            | Frame::DeclarationPayment { .. }
             | Frame::ManaAbility { .. }
             | Frame::ManaTrigger { .. }
             | Frame::Setup
@@ -114,9 +112,7 @@ impl Frame {
             | Frame::Mana { .. }
             | Frame::SpendMana { .. }
             | Frame::Payment { .. }
-            | Frame::ChosenObjectCost { .. }
-            | Frame::SpecialAction { .. }
-            | Frame::DeclarationPayment { .. } => true,
+            | Frame::ChosenObjectCost { .. } => true,
             // CR 601.2b: announcing a cost is not paying it.
             Frame::AdditionalCosts { .. }
             | Frame::ChooseModes { .. }

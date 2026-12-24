@@ -651,7 +651,7 @@ fn direct_frame_provenance(
         }
         // CR 116.2b: a special action uses no stack, so no spell on it is
         // its source.
-        (Frame::SpecialAction { .. }, _) => Some(None),
+        (Frame::Paying { payment }, _) if payment.action().is_some() => Some(None),
         _ => None,
     }
 }
@@ -663,7 +663,7 @@ pub(super) fn provenance(
 ) -> Option<DecisionContext> {
     match &txn.state.rules.frame {
         Frame::Kernel { task } => return kernel_provenance(txn, viewer, task, reason),
-        Frame::Paying { payment } => {
+        Frame::Paying { payment } if payment.for_.resume().is_some() => {
             return kernel_provenance(txn, viewer, payment.task(txn).ok()?, reason);
         }
         _ => {}

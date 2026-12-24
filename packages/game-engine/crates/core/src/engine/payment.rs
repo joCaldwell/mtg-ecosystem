@@ -4,6 +4,7 @@
 //! Child modules:
 //! - `price`: what a price comes to for one payer, and whether they can pay it.
 //! - `paying`: one player asked for a cost that has no announcement of its own.
+//! - `purpose`: what such a payment is for, and what follows it.
 //! - `order`: binding nonmana cost terms into a payment batch and pruning equivalent payment orders.
 //! - `stack`: assembling, stepping, ordering, and completing stack activation and spell payments.
 use super::*;
@@ -15,11 +16,12 @@ use std::borrow::Cow;
 mod order;
 pub(super) mod paying;
 mod price;
+mod purpose;
 mod stack;
 
 pub(super) use order::{BoundCostTerm, BoundPayment, refresh_order, validate_order_representative};
-pub(super) use paying::PayFor;
 pub use paying::{PayStage, Paying};
+pub(crate) use purpose::PayFor;
 
 impl RulesTxn {
     /// CR 107.14, 118.3. Only the live payer's energy can fund this cost.

@@ -25,10 +25,11 @@ use std::borrow::Cow;
 /// payments (an attack, a block, a resolution) have none.
 fn payment_title(txn: &RulesTxn, viewer: PlayerId, frame: &Frame) -> Option<String> {
     let root = txn.underlying_mana_frame(frame).ok()?;
-    let action = if let Frame::SpecialAction { payment } = root {
+    let action = if let Frame::Paying { payment } = root {
         use face_down::SpecialActionKind;
-        let object = txn.handle_for(viewer, payment.object).ok()?;
-        match payment.kind {
+        let action = payment.action()?;
+        let object = txn.handle_for(viewer, action.object).ok()?;
+        match action.kind {
             SpecialActionKind::TurnFaceUp { route } => Action::TurnFaceUp { object, route },
             SpecialActionKind::ExileFromHand => Action::ExileFromHand { card: object },
             SpecialActionKind::Unlock { half } => Action::UnlockDoor {
@@ -215,25 +216,26 @@ pub(super) fn describe(
                 commit = Some("Delve");
             }
             let prompt = match frame {
-                Frame::DeclarationPayment { payment } => {
+                Frame::Paying { payment } if payment.declaration().is_some() => {
                     // Only the committed pool and life count for Finish, never
                     // the client's staged activation (CR 508.1i–j, 509.1e–f).
-                    ctx.production =
-                        payment
-                            .payable(txn)
-                            .ok()
-                            .map(|funded| DeclarationProduction {
-                                activate: "Activate".into(),
-                                finish: if funded { "Choose spend" } else { "Redeclare" }.into(),
-                                exit: !funded,
-                            });
+                    ctx.production = payment
+                        .funded(txn)
+                        .ok()
+                        .map(|funded| DeclarationProduction {
+                            activate: "Activate".into(),
+                            finish: if funded { "Choose spend" } else { "Redeclare" }.into(),
+                            exit: !funded,
+                        });
                     if txn.state.rules.active == Some(viewer) {
                         "Pay the attack cost"
                     } else {
                         "Pay the block cost"
                     }
                 }
-                Frame::SpecialAction { .. } => "Fund this special action",
+                Frame::Paying { payment } if payment.action().is_some() => {
+                    "Fund this special action"
+                }
                 Frame::Paying { .. } => "Pay the resolution cost",
                 Frame::Mana { cast } if cast.origin.is_spell() => "Produce mana for this spell",
                 _ => "Fund this ability",

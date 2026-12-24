@@ -143,15 +143,6 @@ pub enum Frame {
     Paying {
         payment: Box<Paying>,
     },
-    /// CR 116.2b, 702.37e: paying a morph cost to turn a permanent face up.
-    SpecialAction {
-        payment: face_down::SpecialPayment,
-    },
-    /// CR 508.1h–j, 509.1d–f: paying a declaration's locked-in cost.
-    DeclarationPayment {
-        payment: declaration_cost::DeclarationPayment,
-    },
-
     ManaAbility {
         activation: Box<ManaActivation>,
     },

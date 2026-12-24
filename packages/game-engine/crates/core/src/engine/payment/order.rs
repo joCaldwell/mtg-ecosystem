@@ -245,6 +245,8 @@ pub(in crate::engine) struct BoundPayment {
     player: PlayerId,
     cause: BatchCause,
     fixed: Vec<ProposedEvent>,
+    /// What the payer does for the cost, in the same batch.
+    then: Vec<ProposedEvent>,
     pub(super) terms: Vec<BoundCostTerm>,
     observed_tap: Option<ObjectId>,
 }
@@ -272,6 +274,7 @@ impl BoundPayment {
             player,
             cause,
             fixed,
+            then: vec![],
             observed_tap: None,
             terms: terms
                 .into_iter()
@@ -299,6 +302,12 @@ impl BoundPayment {
                 })
                 .collect(),
         }
+    }
+
+    /// CR 116.2, 508.1k, 509.1g: what the payer does right after paying.
+    pub(in crate::engine) fn then(mut self, events: Vec<ProposedEvent>) -> Self {
+        self.then = events;
+        self
     }
 
     /// CR 106.12a: production after payment uses the source's facts
@@ -354,6 +363,21 @@ impl BoundPayment {
             }
             children.push(term.group(txn)?);
             proof.push(Some(term.clone()));
+        }
+        // Only the whole payment is followed by what it is for.
+        if order.len() == self.terms.len() {
+            if let ([], [only]) = (children.as_slice(), self.then.as_slice()) {
+                let group = EventGroup::Occurrence {
+                    proposed: only.clone(),
+                };
+                return txn.commit_batch(self.cause.clone(), group).map(Some);
+            }
+            for proposed in &self.then {
+                children.push(EventGroup::Occurrence {
+                    proposed: proposed.clone(),
+                });
+                proof.push(None);
+            }
         }
         if children.is_empty() {
             return Ok(None);

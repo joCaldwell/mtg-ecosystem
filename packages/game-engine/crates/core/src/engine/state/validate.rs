@@ -687,12 +687,6 @@ fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
     {
         payment::paying::validate(txn, payment)?;
     }
-    if let Frame::SpecialAction { payment } = txn.underlying_mana_frame(&s.rules.frame)? {
-        txn.validate_special_payment(payment)?;
-    }
-    if let Frame::DeclarationPayment { payment } = txn.underlying_mana_frame(&s.rules.frame)? {
-        txn.validate_declaration_payment(payment)?;
-    }
     match txn.underlying_mana_frame(&s.rules.frame)? {
         Frame::ChooseModes { cast }
         | Frame::AdditionalCosts { cast }

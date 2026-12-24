@@ -81,8 +81,6 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
         Frame::SettleBatch { batch } => txn.settle_pending_batch(*batch)?,
 
         Frame::Paying { payment } => payment::paying::step(txn, *payment)?,
-        Frame::SpecialAction { payment } => txn.special_action_step(payment)?,
-        Frame::DeclarationPayment { payment } => txn.declaration_payment_step(payment)?,
         frame @ Frame::LegendRule { .. } => txn.legend_step(frame)?,
         frame @ Frame::RevealAsDrawn { .. } => txn.reveal_as_drawn_step(frame)?,
         Frame::UntapStep { choice } => txn.untap_step_answer(choice)?,

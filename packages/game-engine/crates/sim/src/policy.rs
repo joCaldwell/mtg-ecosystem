@@ -525,11 +525,11 @@ impl Strategy<'_> {
                 let fund = |cost: &ManaCost| {
                     mana_policy::plan_with_reservations(self.catalog, v, cost, None, &[], reserved)
                 };
-                let mut cost = quote.mana;
+                let mut cost = quote.base;
                 let mut plan = fund(&cost)?;
                 let mut choices = Vec::new();
                 let mut life = Quantity::zero();
-                for symbol in quote.hybrid_mana {
+                for symbol in quote.hybrid {
                     let (choice, (due, paid)) =
                         mana_policy::first_announcement(v, &[symbol], |choice| {
                             let mut due = cost.clone();

@@ -388,8 +388,10 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
             };
             if let Some((kind, object)) = special {
                 let cost = txn.special_action_cost(kind, player, object).ok()?;
-                let use_on = face_down::special_action_use(txn, player, kind, object).ok()?;
-                let due = use_on.due(&cost);
+                let mana = cost.mana?;
+                let marks = payments::CostMarks::of(&mana.base).with_x(mana.xs > 0);
+                let use_on = payments::ManaUse::special(txn, player, kind, object, marks).ok()?;
+                let due = use_on.due(&mana.base);
                 let supply = ceiling.for_use(|| Ok(use_on));
                 return short(txn, player, &due, supply.all, 0)?.then_some(i as u32);
             }

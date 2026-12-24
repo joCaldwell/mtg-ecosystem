@@ -729,11 +729,7 @@ fn part_payment_question(txn: &mut RulesTxn) -> Result<Option<replacement::Pendi
     let below = txn.saved_frame(order.resume)?;
     let pays = matches!(
         below,
-        Frame::ManaAbility { .. }
-            | Frame::ManaSourceChoice { .. }
-            | Frame::SpecialAction { .. }
-            | Frame::DeclarationPayment { .. }
-            | Frame::Paying { .. }
+        Frame::ManaAbility { .. } | Frame::ManaSourceChoice { .. } | Frame::Paying { .. }
     ) || below.announcement().is_some();
     if !pays {
         return Ok(None);
@@ -857,8 +853,6 @@ fn revalidate_departed_work(
     payments::revise_taps_after_departure(txn)?;
     txn.revalidate_chosen_cost_departure()?;
     txn.revalidate_payment_order_departure()?;
-    txn.revalidate_special_action_departure()?;
-    txn.revalidate_declaration_payment_departure()?;
     // A departure can invalidate a pending mode, priority cast or mana
     // activation before its rule step. Keep the input journal, discard
     // only the stale proposal, and leave valid pending actions intact.
@@ -866,8 +860,6 @@ fn revalidate_departed_work(
         txn.state.rules.frame,
         Frame::Priority
             | Frame::Paying { .. }
-            | Frame::SpecialAction { .. }
-            | Frame::DeclarationPayment { .. }
             | Frame::Mana { .. }
             | Frame::ChosenObjectCost { .. }
             | Frame::Payment { order: Some(_), .. }

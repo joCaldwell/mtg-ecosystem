@@ -1040,6 +1040,8 @@ fn commit_batch_inner(
         return Err("unbound resolution counter payment".into());
     } else if let BoundBatch::Mana(paid) = bound {
         BatchAuthority::ActivateMana(paid)
+    } else if rooms::unlock_batch(&cause, &events) {
+        BatchAuthority::Unlock
     } else if !payment.is_empty() {
             BatchAuthority::BoundPayment(payment)
         } else if !entry_override.is_empty()
@@ -1051,8 +1053,6 @@ fn commit_batch_inner(
                 land,
                 resolving_spell,
             }
-        } else if rooms::unlock_batch(&cause, &events) {
-            BatchAuthority::Unlock
         } else if events.iter().any(|e|matches!(e,ProposedEvent::DesignateObject{..} | ProposedEvent::SetClassLevel{..})){
             if !txn.designation_batch()?.is_some_and(|(bound,expected)|bound==cause && expected==group){
                 return Err("unbound designation batch".into());
