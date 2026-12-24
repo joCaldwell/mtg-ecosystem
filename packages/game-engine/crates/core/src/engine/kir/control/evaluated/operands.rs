@@ -207,17 +207,48 @@ pub(in crate::engine) fn result_zone(zone: &ZoneExpr) -> Result<Zone, String> {
     }
 }
 
-/// CR 400.7: whether an object may be found where the step put it. With no
-/// zone named (a mill, CR 701.17c), it is found only in a public one, its
-/// owner's graveyard or exile under a replacement (CR 614.1a), never face
-/// down.
-fn in_result_zone(reached: Option<&ZoneExpr>, object: &Object) -> bool {
-    match reached {
-        None => {
-            matches!(object.zone, Zone::Graveyard { .. })
-                || (object.zone == Zone::Exile && object.exiled_face_down.is_none())
+/// CR 400.7: whether an object may be found where a step that names no zone
+/// put it (a mill, CR 701.17c): its owner's graveyard, or exile under a
+/// replacement (CR 614.1a), never face down.
+fn in_public_zone(object: &Object) -> bool {
+    matches!(object.zone, Zone::Graveyard { .. })
+        || (object.zone == Zone::Exile && object.exiled_face_down.is_none())
+}
+
+/// CR 614.6: where a member must have been put to be one of a step's objects
+/// "put into [zone] this way".
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ResultPlace {
+    Graveyards,
+    One(Zone),
+}
+
+impl ResultPlace {
+    pub(super) fn is(self, zone: Zone) -> bool {
+        match self {
+            Self::Graveyards => matches!(zone, Zone::Graveyard { .. }),
+            Self::One(place) => zone == place,
         }
-        Some(fixed) => result_zone(fixed).is_ok_and(|expected| object.zone == expected),
+    }
+}
+
+/// The place `reached` names now, its player read as the step reads it.
+pub(super) fn result_place(
+    txn: &RulesTxn,
+    task: &Task,
+    reached: &ZoneExpr,
+) -> Result<Resolved<ResultPlace>, String> {
+    let owned = |of, zone: fn(PlayerId) -> Zone| {
+        Ok(match txn.measured_player(task, of)? {
+            Resolved::Present(owner) => Resolved::Present(ResultPlace::One(zone(owner))),
+            Resolved::Absent(reason) => Resolved::Absent(reason),
+        })
+    };
+    match reached {
+        ZoneExpr::Graveyards => Ok(Resolved::Present(ResultPlace::Graveyards)),
+        ZoneExpr::Graveyard { of } => owned(of, |owner| Zone::Graveyard { owner }),
+        ZoneExpr::Hand { of } => owned(of, |owner| Zone::Hand { owner }),
+        fixed => Ok(Resolved::Present(ResultPlace::One(result_zone(fixed)?))),
     }
 }
 
@@ -573,13 +604,21 @@ fn live_result(
     let Resolved::Present(is) = binder.bind(txn, filter)? else {
         return Ok(Resolved::Present(vec![]));
     };
+    let reached = match reached
+        .map(|zone| result_place(txn, task, zone))
+        .transpose()?
+    {
+        None => None,
+        Some(Resolved::Present(place)) => Some(place),
+        Some(Resolved::Absent(reason)) => return Ok(Resolved::Absent(reason)),
+    };
     // CR 603.7c: a trigger finds what it took only where it was put, in any
     // zone.
     if let Some(taken) = txn.taken_entry(txn.kernel_root()?, id)? {
         let mut live: Vec<_> = taken.live(txn).collect();
         live.retain(|id| {
             txn.current(*id)
-                .is_ok_and(|object| reached.is_none_or(|zone| in_result_zone(Some(zone), object)))
+                .is_ok_and(|object| reached.is_none_or(|place| place.is(object.zone)))
         });
         return is.among(txn, live).map(Resolved::Present);
     }
@@ -605,11 +644,13 @@ fn live_result(
                         && match reached {
                             None => {
                                 moved.is_none()
-                                    || in_result_zone(None, object)
+                                    || in_public_zone(object)
                                     || object.present_on_battlefield()
                             }
-                            Some(ZoneExpr::Battlefield) => object.present_on_battlefield(),
-                            reached => in_result_zone(reached, object),
+                            Some(ResultPlace::One(Zone::Battlefield)) => {
+                                object.present_on_battlefield()
+                            }
+                            Some(place) => place.is(object.zone),
                         }
                         // CR 111.7: a token that left ceases to exist.
                         && (moved.is_none()

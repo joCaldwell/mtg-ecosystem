@@ -215,6 +215,9 @@ pub(super) fn on_battlefield(cx: &StepCx<'_>, named: &named::Referent) -> Result
 
 /// The one permanent `object` names when a step acts on it.
 pub(super) fn permanent(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Failure> {
+    if references::names_source(object) && cx.context != Context::Spell {
+        return Ok(Ref::Source);
+    }
     let named = named::name(cx, object, named::Want::Act)?
         .ok_or_else(|| operand("object", variant(object)))?;
     on_battlefield(cx, &named)?;
@@ -459,8 +462,14 @@ pub(super) fn live(
         | ResolvedRef::AnnouncedX(_) => return Err(operand("object", "referent")),
     };
     // CR 115.1d, 608.2b: the targets of a group, each while it is legal.
+    let several = match one {
+        Ref::Target { slot, .. } => (cx.program.targets.get(slot as usize))
+            .map(|target| target.number.is_several())
+            .ok_or_else(|| operand("object", "target:unbound"))?,
+        _ => false,
+    };
     if let Ref::Target { slot, .. } = one
-        && cx.program.targets[slot as usize].number.is_several()
+        && several
         && !matches!(object, O::It(_))
     {
         if named::mover(cx, one, cx.program.instructions.len())?.is_some() {

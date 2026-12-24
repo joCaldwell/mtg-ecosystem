@@ -19,6 +19,7 @@ const SCARAB_GOD: &str = record!("c75e55f2-fd6c-4816-9d96-21eeb8369aff");
 const CLEAVER_SKAAB: &str = record!("9fa66e03-7b20-43f6-8c53-1ce18169c382");
 const FELDON: &str = record!("be094704-5232-4b10-beeb-aa9bbfae063d");
 const LEYLINE_OF_THE_VOID: &str = record!("f4e32fc1-1b8d-441e-8e76-71f19f98e925");
+const JACE_BELEREN: &str = record!("cc2b6e58-2d6f-495e-95f3-9496105c4cba");
 const DECREE_OF_PAIN: &str = record!("932668fa-d6e3-41c0-ad0c-8e0a00e68d11");
 const ZERO_POINT_BALLAD: &str = record!(witness_only "835abd35-27ea-45fe-b55d-25081c57bd4a");
 const BLIGHTNING: &str = record!(witness_only "a6496440-dc0c-4d9b-bf37-f537b6f0187b");
@@ -340,7 +341,7 @@ fn later_words_name_what_an_earlier_step_did() {
         ),
         (
             "the controller of a targeted planeswalker discards",
-            &[BLIGHTNING],
+            &[BLIGHTNING, JACE_BELEREN],
             "any; 0H Blightning; 1B Jace Beleren; 1H Island*2; 0H Swamp; 0B Swamp*2; 0B Mountain; libs Swamp*4",
             "cast 0; t 1; pay 5..=7; settle",
             "zone 1=G1; hand 1=0; hand 0=1; life 1=40",
@@ -355,8 +356,8 @@ fn later_words_name_what_an_earlier_step_did() {
         (
             "a spell puts itself under its owner's library after exiling creatures and graveyards",
             &[ULTIMATE_NULLIFICATION],
-            "any; 0H Ultimate Nullification; 0B! Isamaru, Hound of Konda; 1B Grizzly Bears; 1G Forest; 0B Plains*5; libs Forest*4",
-            "cast 0; pay 4..=8; settle",
+            "any; 0H Ultimate Nullification; 0B Isamaru, Hound of Konda; 1B Grizzly Bears; 1G Forest; 0B Plains*5; libs Forest*4",
+            "cast 0; pay 4..=8; pickc 1; settle",
             "zone 0=L0; lib 0=5; zone 2=E; zone 3=E; gy 0=0; gy 1=0",
         ),
     ]);

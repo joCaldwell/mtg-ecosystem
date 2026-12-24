@@ -90,10 +90,13 @@ impl RulesTxn {
     }
 }
 
-/// Only what a group of objects alone names is remembered.
+/// CR 608.2h: whether the group can name an object, whose facts are
+/// remembered ("that player or that planeswalker's controller").
 fn tracks_target_slot(spec: &TargetSpec) -> bool {
-    use mtg_contracts::TargetRoute::{Object, Stack};
-    matches!(spec.route(), Some(Object | Stack))
+    !matches!(
+        spec.route(),
+        None | Some(mtg_contracts::TargetRoute::Player)
+    )
 }
 fn target_information_frame_ref<'a>(
     mut frame: &'a Frame,

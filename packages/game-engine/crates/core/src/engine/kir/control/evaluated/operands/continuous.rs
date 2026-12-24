@@ -7,7 +7,7 @@ use mtg_contracts::kir::{
 };
 
 use super::super::super::{Task, attach};
-use super::{battlefield_result, in_result_zone};
+use super::{battlefield_result, result_zone};
 use crate::engine::{
     InstructionOutcome, ObjectId, ResolvedChange, ResolvedEffectKind, RulesTxn, day_night,
     emptying, replacement, turns,
@@ -216,13 +216,17 @@ fn nested_continuous_targets(
     };
     // CR 400.7, 611.2c, 702.26e: capture the current incarnation in
     // the result zone, otherwise a present permanent or targeted spell.
+    let reached = match what {
+        SetExpr::Past {
+            reached: Some(reached),
+            ..
+        } => Some(result_zone(reached)?),
+        _ => None,
+    };
     targets.retain(|target| {
-        txn.current(*target).is_ok_and(|o| match what {
-            SetExpr::Past {
-                reached: Some(reached),
-                ..
-            } => in_result_zone(Some(reached), o) && o.exiled_face_down.is_none(),
-            _ => {
+        txn.current(*target).is_ok_and(|o| match reached {
+            Some(zone) => o.zone == zone && o.exiled_face_down.is_none(),
+            None => {
                 o.present_on_battlefield()
                     || spell.is_some_and(|spell| spell.source == Some(*target))
             }
