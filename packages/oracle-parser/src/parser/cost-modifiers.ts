@@ -614,6 +614,7 @@ function parseOwnCostModifications(c: Cursor, mode: "activation" | "additional-c
     })) {
       // Several adjustments stated together each apply on their own.
       const split = splitStatedAdjustments(c, mode);
+      const start = c.pos;
       const runs = split ? split.parts.map(part => new Cursor(part)) : [c];
       for (const run of runs) {
         const parsed = parseCostModificationSentence(run, mode)?.effect;
@@ -622,9 +623,12 @@ function parseOwnCostModifications(c: Cursor, mode: "activation" | "additional-c
         const effect = parsed.static === "conditional" ? parsed.effect : parsed;
         if (effect.static !== "cost-modification") return null;
         const { static: _static, scope: _scope, ...adjustment } = effect;
-        modifications.push({ ...adjustment, ...(condition ? { condition } : {}) });
+        modifications.push(c.mark({ ...adjustment, ...(condition ? { condition } : {}) }, start));
       }
-      if (split) c.pos = split.end;
+      if (split) {
+        c.pos = split.end;
+        for (const adjustment of modifications) c.mark(adjustment, start);
+      }
     }
     return modifications.length ? modifications : null;
   });

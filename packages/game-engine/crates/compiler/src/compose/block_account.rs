@@ -342,7 +342,7 @@ fn face_account(
             return Ok(Err(decline));
         }
         let fields = SpanFields::new(typed);
-        let spans = match spans(typed, &fields, &line.text) {
+        let spans = match spans(typed, &fields, line) {
             Ok(spans) => spans,
             Err(decline) => return Ok(Err(decline)),
         };

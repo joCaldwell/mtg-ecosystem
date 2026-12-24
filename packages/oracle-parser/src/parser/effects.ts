@@ -178,7 +178,7 @@ export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null
     const sentences: Sentence[] = [];
     const recorder = new SentenceRecorder(c, sentences, ctx.modalOptions);
     while (!c.done()) {
-      recorder.step();
+      if (!recorder.step()) return c.fail("a sentence that states something of the instruction it completes");
       const lastSentence = sentences.at(-1);
       const clauseStart = c.pos;
       // Outcome clauses of a coin flip (CR 705.2) belong to that flip.
@@ -191,6 +191,8 @@ export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null
       if (lastSentence) {
         const replacement = parseSelfReplacement(c, lastSentence, body => parseSentences(body, { modalOptions: ctx.modalOptions }));
         if (replacement) {
+          // The step prints the instruction it replaces too.
+          c.fold(replacement, recorder.lastStart());
           sentences[sentences.length - 1] = withSelfReplacement(lastSentence, replacement);
           continue;
         }
