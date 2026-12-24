@@ -137,7 +137,8 @@ fn blocker_filters_counts_and_combat_damage_assignment() {
         },
     );
     assert!(matches!(&d.shape, Shape::Distribute { total, .. } if *total == 5.into()));
-    exec(&mut g, "dmg_dist 1=2,2=3; req; chk dmg 0=4");
+    // The offered split kills the Crow, then puts the rest on the last blocker.
+    exec(&mut g, "div =; req; chk zone 1=G1; chk zone 2=G1");
 
     // Siege Behemoth assigns as though unblocked. CR 510.1c-d, 702.19b: in the
     // others, one damage answer is saved while the next question waits.

@@ -227,7 +227,7 @@ fn joint_damage_groups(
     }
     let mut groups = Vec::new();
     let mut blocker_buckets = BTreeMap::<ObjectId, (Vec<u32>, Vec<u32>)>::new();
-    let mut trample_buckets = Vec::new();
+    let mut debtors = Vec::new();
     let mut bucket = 0u32;
     for (attack, total) in variable {
         let source = candidate_index(
@@ -252,6 +252,7 @@ fn joint_damage_groups(
             }
             bucket += 1;
         }
+        let mut player_bucket = None;
         if let Some(defender) = txn.trample_defender(attack.attacker) {
             let candidate = match defender {
                 DamageRecipient::Player { player } => Candidate::Player { player },
@@ -265,23 +266,28 @@ fn joint_damage_groups(
                     lethal.push(bucket);
                 }
             }
-            trample_buckets.push((bucket, attack));
+            player_bucket = Some(bucket);
             bucket += 1;
         }
+        debtors.push((player_bucket, attack));
         groups.push(CombatDistribution {
             source,
             total,
             recipients,
         });
     }
-    let mut lethal = Vec::new();
-    for (player_bucket, attack) in trample_buckets {
+    let (mut lethal, mut others) = (Vec::new(), Vec::new());
+    for (player_bucket, attack) in debtors {
         for &blocker in &attack.blockers {
             let remaining = txn.blocker_damage_remaining(attack.attacker, blocker, false)?;
             // Keep already-met gates so the default can still find the defender.
             let (damage_buckets, deathtouch_buckets) = blocker_buckets[&blocker].clone();
-            lethal.push(CombatLethal {
-                player_bucket,
+            let gates = match player_bucket {
+                Some(_) => &mut lethal,
+                None => &mut others,
+            };
+            gates.push(CombatLethal {
+                player_bucket: player_bucket.unwrap_or(u32::MAX),
                 damage_buckets,
                 deathtouch_buckets,
                 remaining,
@@ -289,7 +295,7 @@ fn joint_damage_groups(
         }
     }
     Ok(Some(crate::engine::Shape::combat_distribution(
-        groups, lethal,
+        groups, lethal, &others,
     )))
 }
 fn validate_split(
