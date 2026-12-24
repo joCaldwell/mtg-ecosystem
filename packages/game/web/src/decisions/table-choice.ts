@@ -207,12 +207,11 @@ export function targetNote(request: Decision, { source, slots }: Pick<DecisionCo
 /** What the line a resolving spell or ability is at says about the choice it asks for: core's `detail`
  * where that settles it, which a look's only does by saying what becomes of the cards left; else the printed
  * line, without the question it opens with. Null for one that only sets an order or places looked-at cards
- * by name (scry), for a line that says no more than the question, and for core's stand-in for one, which
- * gives only a handle (`kernel_provenance`, decision_context/sources.rs). */
+ * by name (scry), and for a line that says no more than the question. */
 function resolvingNote(request: Decision, { prompt, detail, instruction }: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction'>): string | null {
   const { reason: { reason }, shape } = request, line = instruction?.text, asked = askedPrompt(request, { prompt, detail: detail ?? null });
   const said = detailNote({ prompt: asked, detail: detail ?? null });
-  if (!line || /^Choose an option for \S+\.$/.test(line) || shape?.shape === 'order' || reason === 'library_partition') return null;
+  if (!line || shape?.shape === 'order' || reason === 'library_partition') return null;
   if (said && (reason !== 'choose_inspected' || /\b(rest|other)\b/i.test(said))) return said;
   const question = [prompt, asked].find((q) => line.startsWith(`${q}. `));
   if (question) return line.slice(question.length + 2);

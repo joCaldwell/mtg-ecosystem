@@ -20,6 +20,7 @@ pub(super) use announcement::{
 };
 pub(super) use permissions::{
     cast_permissions, casts_face_down, designates, grant_routes, land_permission,
+    land_permission_source,
     permission_mana_payable, permission_oracle_id, route_life_payable,
 };
 

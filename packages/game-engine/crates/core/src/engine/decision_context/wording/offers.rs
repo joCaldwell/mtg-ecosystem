@@ -1,14 +1,15 @@
 //! Resolution selection prompts and optional/yes-no/payment offer wording.
 
 use super::{
-    PROMPT_LIMIT, casting, choices, counter_name, decline, nouns, payment, replacement,
+    PROMPT_LIMIT, casting, choices, counter_name, decline, menu, nouns, payment, replacement,
     source_name, targets,
 };
+use crate::engine::display::capital;
 use crate::engine::decision_context::{
     identified_candidate_object, object_candidate_text, reminders,
 };
 use crate::engine::{
-    Candidate, CardKind, Decision, DecisionContext, Flag, Frame, HybridPayment, ObjectHandle,
+    Action, Candidate, CardKind, Decision, DecisionContext, Flag, Frame, HybridPayment, ObjectHandle,
     ObjectId, PlayerId, Quantity, RulesTxn, Shape, Viewer, Zone, battlefield_entry, kir,
     replacement::ReplacementChoice,
 };
@@ -709,7 +710,8 @@ fn step_words(node: &Node) -> Option<StepWords> {
             if !steps.iter().all(own) {
                 return alone("Skip both", true);
             }
-            // Where the one card ends up is on the button.
+            // Where the one card ends up is on the button, and declining
+            // leaves it where it is.
             if single
                 && steps
                     .iter()
@@ -717,7 +719,7 @@ fn step_words(node: &Node) -> Option<StepWords> {
             {
                 return Some(StepWords {
                     yes: joined(yes, and),
-                    ..alone("Skip both", true)?
+                    ..alone(no, true)?
                 });
             }
             Some(StepWords {
@@ -998,6 +1000,40 @@ fn paid_per_counter(txn: &RulesTxn, node: &Node) -> Option<String> {
     Some(format!("Pay for {words}?")).filter(|words| words.chars().count() <= PROMPT_LIMIT)
 }
 
+/// Whether this resolution has performed a step before `task`'s.
+fn follows_a_step(txn: &RulesTxn, task: &kir::Task) -> bool {
+    txn.kernel_root().is_ok_and(|root| root.cursor > 0) || task.path().iter().any(|&at| at > 0)
+}
+
+/// CR 608.2c-d: the printed line from its first later "may" sentence on.
+fn from_may(line: &str) -> Option<String> {
+    let start = line.match_indices(". ").find_map(|(at, stop)| {
+        let rest = &line[at + stop.len()..];
+        let sentence = rest.split(". ").next()?.to_lowercase();
+        (sentence.starts_with("you may ") || sentence.starts_with("then you may "))
+            .then_some(at + stop.len())
+    })?;
+    let rest = &line[start..];
+    Some(capital(rest.strip_prefix("Then ").unwrap_or(rest)))
+}
+
+/// CR 107.3b: a card cast without paying its mana cost has X 0.
+fn say_x_is_zero(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionContext) {
+    for (candidate, label) in d.candidates.iter().zip(&mut ctx.candidates) {
+        if let Candidate::Action {
+            action: Action::Cast { card },
+        } = candidate
+            && let Ok(id) = txn.resolve_handle(d.player, card)
+            && identified_candidate_object(txn, d.player, id).is_some()
+            && txn
+                .proposal_definition(id, false)
+                .is_ok_and(|definition| definition.announces_x())
+        {
+            label.text.push_str(" with X = 0");
+        }
+    }
+}
+
 /// CR 702.98a, 702.136a: the keyword that offers the counter, and which of
 /// several this one is. Only riot and unleash offer one.
 fn entry_keyword(
@@ -1080,7 +1116,25 @@ pub(super) fn optional(
                     if let PlayCost::Alternative { mana: cost } = cost {
                         mana = Some(cost.clone());
                     }
-                    casting::play_offer(txn, task, d, ctx, *action, *any_number)
+                    if !matches!(cost, PlayCost::Printed) {
+                        say_x_is_zero(txn, d, ctx);
+                    }
+                    let (prompt, yes, no) =
+                        casting::play_offer(txn, task, d, ctx, *action, *any_number);
+                    // What happens to the card it would have cast (CR 701.57a).
+                    let no = match next_step(txn, task).and_then(Node::verb) {
+                        Some(Verb::Move {
+                            what: kept @ SetExpr::Past { .. },
+                            to: Destination::OwnerHand,
+                        }) if node.verb().is_some_and(|verb| {
+                            matches!(verb, Verb::Play { what, .. } if what == kept)
+                        }) =>
+                        {
+                            "Put into hand".into()
+                        }
+                        _ => no,
+                    };
+                    (prompt, yes, no)
                 } else {
                     let (words, decline) = optional_words(txn, task, node);
                     if let (Some((prompt, yes)), Some(no)) = (words, &decline) {
@@ -1126,7 +1180,7 @@ pub(super) fn optional(
                     let words: Vec<_> = otherwise.iter().filter_map(Keyword::words).collect();
                     let no = match words.is_empty() {
                         true => "No counter".into(),
-                        false => crate::engine::display::capital(&words.join(", ")),
+                        false => capital(&words.join(", ")),
                     };
                     offer(
                         &format!("Enter with {counters}?"),
@@ -1138,6 +1192,21 @@ pub(super) fn optional(
             },
         }
     };
+    let mut prompt = prompt;
+    if let Frame::Kernel { task } = frame
+        && let Some(node @ Node::Optional { node: step, .. }) = node
+        && follows_a_step(txn, task)
+        && let Some(open) = (ctx.instruction.as_ref()).and_then(|line| from_may(&line.text))
+    {
+        ctx.detail = Some(open);
+        // The source's name says less than what is left to do.
+        if prompt == use_source(txn, d.player, ctx).0
+            && optional_step(node).is_some()
+            && let Some(words) = menu::action_words(first_step(step), &[], PROMPT_LIMIT - 1)
+        {
+            prompt = words + "?";
+        }
+    }
     let prompt = if prompt == "Pay this cost?"
         && let Some(handle) = &ctx.about
     {

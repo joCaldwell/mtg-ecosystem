@@ -480,11 +480,22 @@ fn chosen_kinds(node: Option<&Node>, min: u32, max: u32, fits: impl Fn(&str) -> 
             Atom::Type { kind } => Some(kind_name(kind)),
             _ => None,
         });
+    // "A creature or planeswalker": one permanent of either type.
+    let either = (filter.into_iter())
+        .flat_map(|filter| &filter.0)
+        .find_map(|atom| match atom {
+            Atom::AnyType { kinds } if kinds.len() == 2 && max <= 1 => Some(format!(
+                "{} or {}",
+                kind_name(&kinds[0]),
+                kind_name(&kinds[1])
+            )),
+            _ => None,
+        });
     let bare = noun;
     let noun = match (kinds.next(), kinds.next()) {
         (Some(kind), None) if noun == "card" => format!("{kind} card"),
         (Some(kind), None) => kind.into(),
-        _ => noun.into(),
+        _ => either.unwrap_or_else(|| noun.into()),
     };
     if max <= 1 {
         return format!("{} {noun}", nouns::article(&noun));
@@ -714,9 +725,17 @@ fn describe_selection(
             } else {
                 player_name(*member)
             };
-            // Everyone chooses their own; only a keep says for whom.
+            // Everyone chooses their own; only a keep for another says for whom.
+            let own = verb == "Choose"
+                || matches!(
+                    node,
+                    Some(Node::Choose {
+                        chooser: ChoiceBy::Each { .. },
+                        ..
+                    })
+                );
             let question = |what: &str| {
-                if *member == d.player && verb == "Choose" {
+                if *member == d.player && own {
                     format!("{verb} {what}")
                 } else {
                     format!("{verb} {what} for {who}")
