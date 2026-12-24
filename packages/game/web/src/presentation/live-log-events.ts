@@ -464,7 +464,7 @@ export function attached(lines: Lines, before: View, was: ReadonlyMap<string, Vi
     const from = (row: View['stack'][number]) => row.ability?.source.announced ?? row.triggered?.source?.announced ?? row.spell;
     const by = events.flatMap((e, at) => {
       const row = e.kind === 'departed' && e.outcome.result === 'resolved' ? before.stack.find((r) => r.handle === e.handle) : undefined;
-      return row && (from(row) === o.handle || row.targets.some((t) => t.announced === o.handle || t.announced === host.handle)) ? [{ at, own: from(row) === o.handle }] : [];
+      return row && (from(row) === o.handle || row.targets.some((t) => t.entity === 'object' && [o.handle, host.handle].includes(t.object.announced))) ? [{ at, own: from(row) === o.handle }] : [];
     });
     const only = by.length === 1 ? by[0]! : null;
     lines.at = only?.at;

@@ -80,7 +80,7 @@ test('a reload keeps the lines this tab read, and the log goes on', () => {
     assert.ok(lines(before).length);
     assert.deepEqual(lines(after), [...lines(before), 'You: Lost 2 life (38)']);
     // A target that was gone while the page was away keeps the name it had.
-    const aim = (current: string | null, ...on: VisibleObject[]) => view({ objects: [...on, card('s', 'bolt', stack)], stack: [spell('s', 0, { handle: 'k', targets: [{ announced: 'b', current }] })] });
+    const aim = (current: string | null, ...on: VisibleObject[]) => view({ objects: [...on, card('s', 'bolt', stack)], stack: [spell('s', 0, { handle: 'k', targets: [{ entity: 'object', object: { announced: 'b', current } }] })] });
     keepLog(read(aim('b', card('b', 'bear', field))));
     const [away, end] = steps(aim(null), view());
     assert.ok(lines(observeLog(takeLog('match'), 'match', [away!, { ...end!, events: [{ kind: 'resolving', handle: 'k', passed: [0, 1] }, ended('k', { outcome: { result: 'fizzled' } })] }])).some((line) => line.endsWith('its target, Bear, is gone')));
@@ -773,7 +773,7 @@ test('day and night read under the turn they came in, whoever it is, or under wh
 });
 
 test('a spell or ability with no target left names what it had, killed before or as it resolved (CR 608.2b); one never seen goes unnamed', () => {
-  const aim = (current: string | null) => ({ stack: [spell('s', 0, { handle: 'k', targets: [{ announced: 'b', current }] })] }), bear = card('b', 'bear', field, 1), zap = card('s', 'bolt', stack);
+  const aim = (current: string | null) => ({ stack: [spell('s', 0, { handle: 'k', targets: [{ entity: 'object', object: { announced: 'b', current } }] })] }), bear = card('b', 'bear', field, 1), zap = card('s', 'bolt', stack);
   const dead = [card('x', 'bear', yard(1), 1), zap], died = { kind: 'moved', from: field, to: yard(1), previous: 'b', successor: 'x' } as Event;
   const fizzled = [{ kind: 'resolving', handle: 'k', passed: [0, 1] } as Event, ended('k', { outcome: { result: 'fizzled' } })], after = view({ objects: [dead[0]!, card('g', 'bolt', yard())] });
   const last = (...of: [View, Event[]][]) => { const at = steps(...of.map(([v]) => v)); return lines(observeLog(null, 'match', at.map((s, i) => ({ ...s, events: of[i]![1] })))).find((line) => line.includes('fizzled')); };
@@ -791,7 +791,7 @@ test('a token made and gone between two views is counted and its end is said', (
   assert.deepEqual(named.slice(2), ['  Created Soldier Token', '  Lost Soldier Token to the graveyard']);
 });
 test('what core sends no event for is still said: a search that finds nothing, what an Equipment went on, and a card drawn and discarded at once', () => {
-  const held = { objects: [card('s', 'bolt', stack), card('r', 'relic', field), card('b', 'bear', field)], stack: [spell('s', 0, { handle: 'k', targets: [{ announced: 'b', current: 'b' }] })] }, after = [card('g', 'bolt', yard())];
+  const held = { objects: [card('s', 'bolt', stack), card('r', 'relic', field), card('b', 'bear', field)], stack: [spell('s', 0, { handle: 'k', targets: [{ entity: 'object', object: { announced: 'b', current: 'b' } }] })] }, after = [card('g', 'bolt', yard())];
   const read = (offer: object, to: View, ...events: Event[]) => { const [p, q] = steps(view(held), to); return lines(observeLog(null, 'match', [{ ...p!, observation: { ...p!.observation, ...offer } }, { ...q!, events: [{ kind: 'resolving', handle: 'k', passed: [0, 1] }, by('resolution'), ...events, ended()] }])); };
   const shuffled = { kind: 'shuffled', player: 0 } as Event, kept = [...after, ...held.objects.slice(1)];
   const search = (min: number, ...candidates: object[]) => ({ decision: { player: 0, reason: { reason: 'search_library' }, candidates, shape: { shape: 'pick', slots: [{ min }] } }, decision_context: { candidates: [] } });
