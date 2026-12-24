@@ -102,7 +102,7 @@ format-1 sessions migrate or restart explicitly, never misread).
    number chosen from it, and one click takes what an exact count still needs, else
    one; Clear only when max ≥ 3. Esc undoes in the order things were done, another
    seat's board opened since the last pick included; Space never declines while a
-   creature waits for its partner, nor casts without targets. Mana is always the real
+   creature waits for its partner, nor gives an attack up, nor casts without targets. Mana is always the real
    symbol: bright chosen or paid, dim owed, grey unpayable. Equivalent payments run immediately.
    Otherwise the cost strip preselects dotted advice. By hand, one owed symbol is
    always next (click another to change it, and sources that can't pay it go dark);

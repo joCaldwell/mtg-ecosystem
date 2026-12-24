@@ -124,13 +124,12 @@ const LEAST = 2 * LIST.head + LIST.gap + 2 * LIST.least;
 function CastList({ ref, groups, layout, onDismiss }: { ref: RefObject<HTMLElement | null>; groups: PlayCasts['groups']; layout: RefObject<HTMLDivElement | null>; onDismiss: (() => void) | undefined }) {
   const play = usePlay();
   // Placed from its first paint: the first row's cards are already on their way to it.
-  const [room, setRoom] = useState(() => layout.current && listRoom(layout.current));
+  const [room, setRoom] = useState(() => layout.current && listRoom(layout.current, null));
   const measure = useRef(() => {});
   measure.current = () => {
     const frame = layout.current;
     if (!frame) return;
-    const next = listRoom(frame);
-    setRoom((was) => JSON.stringify(was) === JSON.stringify(next) ? was : next);
+    setRoom((was) => { const next = listRoom(frame, was); return JSON.stringify(was) === JSON.stringify(next) ? was : next; });
   };
   useLayoutEffect(() => measure.current());
   useLayoutEffect(() => {
@@ -178,20 +177,36 @@ function fitName(full: string, tags: readonly string[], width: number) {
   return { name, size: Math.max(9, Math.min(13, Math.floor(size * 2) / 2)) };
 }
 
+/** The most a hand's fan rises over the hand's own edge, in px (PlayTable.module.css). */
+const RISE = 13;
+
 /** The free column left of the hand, from the table's foot up to the first
- * thing over it; with no width there, the one over the hand or the bar. */
-function listRoom(frame: HTMLElement) {
+ * thing over it; with no width there, the one over the hand or the bar. The
+ * viewer's draw comes while it stands: its first place (`was` null) leaves
+ * room for one more card, so that card moves it nowhere. */
+function listRoom(frame: HTMLElement, was: { readonly width: number; readonly beside: boolean } | null) {
   const outer = frame.getBoundingClientRect(), hand = frame.querySelector('[data-play-hand]');
   const boxes = (root: ParentNode | null | undefined, selector: string) => [...root?.querySelectorAll(selector) ?? []].map((el) => el.getBoundingClientRect()).filter((b) => b.width > 0);
-  const cards = boxes(hand, '[data-play-card]'), left = cards.length ? Math.min(...cards.map((b) => b.left)) - outer.left : outer.width / 2;
-  const beside = left - LIST.side - 12, fits = beside >= LIST.narrow, width = Math.min(LIST.wide, fits ? beside : LIST.wide * .75);
+  const { left, step } = handEdge(hand) ?? { left: outer.left + outer.width / 2, step: 0 };
+  const beside = left - outer.left - LIST.side - 12, drawn = beside - step / 2, fits = (was?.beside ? beside : drawn) >= LIST.narrow;
+  const width = Math.min(LIST.wide, fits ? Math.max(drawn, was?.beside ? Math.min(was.width, beside) : 0) : LIST.wide * .75);
   const over = (selector: string) => boxes(frame, selector).filter((b) => b.left - outer.left < LIST.side + width + 6).map((b) => ({ top: b.top - outer.top - 6, bottom: b.bottom - outer.top + 6 }));
-  const hands = cards.length ? cards : hand ? [hand.getBoundingClientRect()] : [], bars = over('[data-play-prompt] > * > *');
-  const foot = fits ? outer.height - LIST.side : Math.min(outer.height, ...hands.map((b) => b.top - outer.top - 6));
+  const bars = over('[data-play-prompt] > * > *');
+  const foot = fits ? outer.height - LIST.side : Math.min(outer.height, hand ? hand.getBoundingClientRect().top - outer.top - RISE - 6 : outer.height);
   // A bar with no room under it is what the list stands on.
   const floor = Math.min(foot, ...bars.filter((b) => b.bottom > foot - LEAST).map((b) => b.top));
   const top = Math.max(0, ...[...over('[data-play-field] [data-play-card], [data-play-seats]'), ...bars].filter((b) => b.top < floor).map((b) => b.bottom));
   // With no room for a name the one line that says so goes right over the hand.
   const none = floor - top < LEAST;
-  return { width: Math.round(width), height: none ? 0 : Math.round(floor - top), bottom: Math.round(outer.height - (none ? foot : floor)) };
+  return { beside: fits, width: Math.floor(width), height: none ? 0 : Math.round(floor - top), bottom: Math.round(outer.height - (none ? foot : floor)) };
+}
+
+/** The left edge the hand's cards come to rest at, whatever slides now, and how far apart they stand. */
+function handEdge(hand: Element | null) {
+  const slots = [...hand?.querySelectorAll<HTMLElement>(':scope > [data-play-slot]') ?? []].filter((slot) => slot.offsetWidth > 0);
+  if (!hand || !slots.length) return null;
+  const from = hand.getBoundingClientRect().left + hand.clientLeft - hand.scrollLeft;
+  // A turned card reaches past its slot, which never turns; one still on its way to the hand is far from it.
+  const reach = Math.min(0, ...slots.map((slot) => (slot.querySelector('[data-play-card]') ?? slot).getBoundingClientRect().left - slot.getBoundingClientRect().left).filter((past) => past > -.2 * slots[0]!.offsetWidth));
+  return { left: from + slots[0]!.offsetLeft + reach, step: slots[1] ? slots[1].offsetLeft - slots[0]!.offsetLeft : slots[0]!.offsetWidth };
 }
