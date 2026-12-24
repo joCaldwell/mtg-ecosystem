@@ -594,6 +594,13 @@ pub(super) fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                 seen.insert((&record.id, 0))
                     && spell_copy::valid_target_update(txn, *id, record.player, update)?
             }
+            (HistoryId::Targeting(id), HistoryFact::Targeted { objects, .. }) => {
+                id.targeting.0 < rules.next_stack_id
+                    && seen.insert((&record.id, 0))
+                    && !objects.is_empty()
+                    && objects.is_sorted_by(|left, right| left < right)
+                    && (objects.iter()).all(|id| rules.cards.contains_key(&id.card))
+            }
             (HistoryId::Activation(id), HistoryFact::Activated { from, payment }) => {
                 id.0 < rules.next_stack_id
                     && seen.insert((&record.id, 0))

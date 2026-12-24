@@ -2115,6 +2115,7 @@ $.state.history.records[].fact {counterparts,defender,fact,participant,role}
 $.state.history.records[].fact {defender,fact,participant,role}
 $.state.history.records[].fact {fact,from,payment}
 $.state.history.records[].fact {fact,from}
+$.state.history.records[].fact {fact,objects,spell}
 $.state.history.records[].fact {fact,update}
 $.state.history.records[].fact {fact}
 $.state.history.records[].fact.action {action,origin,participant,role}
@@ -2396,6 +2397,9 @@ $.state.history.records[].fact.holder.tapped: bool
 $.state.history.records[].fact.holder.zone {zone}
 $.state.history.records[].fact.holder.zone.zone: string
 $.state.history.records[].fact.holder: null
+$.state.history.records[].fact.objects[] {card,incarnation}
+$.state.history.records[].fact.objects[].card: number
+$.state.history.records[].fact.objects[].incarnation: number
 $.state.history.records[].fact.participant {characteristics,controller,object,zone}
 $.state.history.records[].fact.participant.characteristics {basic,color_identity,colors,kind,legendary,mana_cost,power,subtypes,toughness}
 $.state.history.records[].fact.participant.characteristics.basic: bool
@@ -2523,6 +2527,7 @@ $.state.history.records[].fact.source.object.card: number
 $.state.history.records[].fact.source.object.incarnation: number
 $.state.history.records[].fact.source.zone {zone}
 $.state.history.records[].fact.source.zone.zone: string
+$.state.history.records[].fact.spell: bool
 $.state.history.records[].fact.state_based: bool
 $.state.history.records[].fact.to {owner,zone}
 $.state.history.records[].fact.to {zone}
@@ -2604,6 +2609,7 @@ $.state.history.records[].id {actual}
 $.state.history.records[].id {cast}
 $.state.history.records[].id {declaration}
 $.state.history.records[].id {target_update}
+$.state.history.records[].id {targeting}
 $.state.history.records[].id.activation: number
 $.state.history.records[].id.actual {member,occurrence}
 $.state.history.records[].id.actual.member: number
@@ -2620,6 +2626,8 @@ $.state.history.records[].id.declaration.occurrence.path: []
 $.state.history.records[].id.target_update {cursor,issuer}
 $.state.history.records[].id.target_update.cursor: number
 $.state.history.records[].id.target_update.issuer: number
+$.state.history.records[].id.targeting {targeting}
+$.state.history.records[].id.targeting.targeting: number
 $.state.history.records[].player: number
 $.state.history.records[].turn: number
 $.state.journal: []

@@ -65,7 +65,9 @@ impl ProducedType {
 }
 
 /// CR 115.1: the kind of stack object that announced a target.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum TargetingKind {
     Spell,

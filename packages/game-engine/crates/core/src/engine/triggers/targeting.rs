@@ -4,6 +4,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::collect::observed;
 use super::*;
+use choices::TriggerInstance;
+use condition::TriggerStage;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -319,8 +321,32 @@ pub(in crate::engine) fn publish_updated_targets(
         .is_spell()
         .then(|| entry.source_id())
         .transpose()?;
-    let drafts = collect_target_drafts(txn, actor, spell, newly_targeted)?;
+    let drafts = collect_target_drafts(txn, actor, spell, newly_targeted.clone())?;
+    record_targets(txn, &id, actor, spell.is_some(), &newly_targeted);
     publish_target_drafts(txn, id, drafts)
+}
+
+/// CR 603.2: "for the first time each turn" counts every targeting, also one
+/// that nothing on the battlefield watched.
+fn record_targets(
+    txn: &mut RulesTxn,
+    id: &TargetOccurrenceId,
+    actor: PlayerId,
+    spell: bool,
+    targets: &BTreeSet<TargetEntity>,
+) {
+    let objects: Vec<_> = (targets.iter())
+        .filter_map(|target| match target {
+            TargetEntity::Object { object } => Some(*object),
+            TargetEntity::Player { .. } => None,
+        })
+        .collect();
+    if !objects.is_empty() {
+        let fact = HistoryFact::Targeted { objects, spell };
+        let id = history_query::HistoryId::Targeting(id.clone());
+        let record = txn.history_record(id, actor, fact);
+        txn.rules_mut().history.push(record);
+    }
 }
 
 fn finish_target_triggers(txn: &mut RulesTxn, id: StackId) -> Result<(), String> {
@@ -328,6 +354,13 @@ fn finish_target_triggers(txn: &mut RulesTxn, id: StackId) -> Result<(), String>
     if entry.id != id || !txn.stack_entry_complete(entry) {
         return Err("target occurrence requires a completed announcement".into());
     }
+    let occurrence = TargetOccurrenceId {
+        targeting: id,
+        update: None,
+    };
+    let (actor, spell, targets) = (entry.controller, entry.kind.is_spell(), targeted(entry));
+    record_targets(txn, &occurrence, actor, spell, &targets);
+    let entry = txn.top()?;
     if entry.target_triggers.is_empty() {
         return Ok(());
     }
@@ -339,14 +372,7 @@ fn finish_target_triggers(txn: &mut RulesTxn, id: StackId) -> Result<(), String>
             .ok_or("missing targeting entry")?
             .target_triggers,
     );
-    publish_target_drafts(
-        txn,
-        TargetOccurrenceId {
-            targeting: id,
-            update: None,
-        },
-        drafts,
-    )
+    publish_target_drafts(txn, occurrence, drafts)
 }
 
 fn publish_target_drafts(
@@ -358,8 +384,27 @@ fn publish_target_drafts(
     for draft in drafts {
         if txn.is_live(draft.controller) {
             let mut binding = txn.followup_event_binding(&draft.witness)?;
-            let roles =
-                event_object_handle_roles(&*txn.effective_trigger(draft.key, draft.ability)?);
+            let definition = txn.effective_trigger(draft.key, draft.ability)?;
+            let roles = event_object_handle_roles(&definition);
+            let condition = choices::match_condition(&definition)?;
+            drop(definition);
+            let check = condition
+                .map(|condition| {
+                    let instance = TriggerInstance {
+                        ability: draft.ability,
+                        source: Some(draft.source.object),
+                        key: draft.key,
+                        controller: draft.controller,
+                        source_facts: Some(&draft.source),
+                        witness: &draft.witness,
+                        binding: &binding,
+                    };
+                    txn.check_trigger_condition(&condition, &instance, TriggerStage::Match)
+                })
+                .transpose()?;
+            if check.as_ref().is_some_and(|check| !check.passed) {
+                continue;
+            }
             binding.capture_handles(txn, roles)?;
             txn.enqueue_trigger(
                 (draft.ability, draft.key),
@@ -367,7 +412,7 @@ fn publish_target_drafts(
                 Some(*draft.source),
                 draft.granted_by.map(|granted_by| *granted_by),
                 None,
-                None,
+                check,
                 (
                     TriggerOccurrenceId::Target(id.clone()),
                     draft.witness,

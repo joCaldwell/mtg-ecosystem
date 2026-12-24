@@ -29,7 +29,6 @@ pub(super) fn pattern_holds(
         observers,
         witness,
         enters,
-        dies,
         subject,
         dying,
         ..
@@ -84,16 +83,8 @@ pub(super) fn pattern_holds(
                 }
             }
         }
-        EventPattern::Dies { object: pred } => {
-            dies && dying.is_some_and(|dying| {
-                holds(
-                    pred,
-                    Some(&observers.object_facts(dying)),
-                    players,
-                    dying.id,
-                    &identity,
-                )
-            })
+        EventPattern::Dies { .. } | EventPattern::LeavesBattlefield { .. } => {
+            grouping::departure_holds(observers, pattern, witness, dying, players, &identity)
         }
         EventPattern::BecomesTapped {
             object: pred,
@@ -292,6 +283,7 @@ pub(super) fn pattern_holds(
         }
         EventPattern::Grouped { pattern, by }
             if (enters
+                || witness.leaves()
                 || witness.involves_graveyard()
                 || witness.reaches_exile()
                 || matches!(
@@ -381,23 +373,6 @@ pub(super) fn pattern_holds(
                 if player_in(player, Some(*actor), players)
                     && sacrificed.zone == Zone::Battlefield
                     && holds(pred, Some(&observers.frozen_event_fact(sacrificed)), players, sacrificed.object, &identity))
-        }
-        EventPattern::LeavesBattlefield {
-            object: pred,
-            without_dying,
-            to,
-        } => {
-            witness.leaves_to(*to, players.you)
-                && !(*without_dying && witness.dies())
-                && dying.is_some_and(|leaving| {
-                    holds(
-                        pred,
-                        Some(&observers.object_facts(leaving)),
-                        players,
-                        leaving.id,
-                        &identity,
-                    )
-                })
         }
         // CR 509.3b, 509.3d, 509.3f: one pair, both creatures as
         // they were declared.
@@ -529,7 +504,6 @@ pub(super) fn additional_triggers<'a>(
                 witness,
                 look_back: false,
                 enters: witness.enters(),
-                dies: false,
                 subject: witness.subject(),
                 dying: None,
             };

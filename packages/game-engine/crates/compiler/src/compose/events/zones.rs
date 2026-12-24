@@ -47,6 +47,12 @@ pub(super) fn dies(
     trigger: &ast::Trigger,
     died: &ast::TriggerDies,
 ) -> Result<EventPattern, Failure> {
+    if died.grouping.is_some() {
+        let mut each = died.clone();
+        each.grouping = None;
+        let each = dies(card, &ast::Trigger::Dies(Box::new(each.clone())), &each)?;
+        return Ok(group_if_needed(each, true));
+    }
     let what = Subject::of(&died.what, crate::compose::Shape::Event);
     let typed = match &what {
         Some(what) if plain(what, "creature", ast::ObjectFilterControl::Opponent) => {
@@ -154,6 +160,17 @@ pub(super) fn put_into_graveyard(
                 put.grouping.is_some(),
             )))
         });
+    }
+    // CR 700.4: dying alone or together.
+    if put.grouping.is_some() {
+        let mut each = put.clone();
+        each.grouping = None;
+        let each = put_into_graveyard(
+            card,
+            &ast::Trigger::PutIntoGraveyard(Box::new(each.clone())),
+            &each,
+        )?;
+        return Ok(group_if_needed(each, true));
     }
     tiers(trigger, None, Err(unbound()), || single(card, trigger))
 }
@@ -269,14 +286,15 @@ pub(super) fn leaves(
     leaves: &ast::TriggerLeaves,
 ) -> Result<EventPattern, Failure> {
     tiers(trigger, None, Err(unbound()), || {
-        if !only(trigger, &["what", "withoutDying"]) {
+        if !only(trigger, &["what", "withoutDying", "grouping"]) {
             return Ok(None);
         }
-        Ok(Some(EventPattern::LeavesBattlefield {
+        let event = EventPattern::LeavesBattlefield {
             object: subject(card, &leaves.what)?,
             without_dying: leaves.without_dying.is_some(),
             to: None,
-        }))
+        };
+        Ok(Some(group_if_needed(event, leaves.grouping.is_some())))
     })
 }
 

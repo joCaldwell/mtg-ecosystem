@@ -828,10 +828,11 @@ fn project_sampled_world(
             },
             HistoryFact::CreatedToken {} => ProjectedHistoryFact::CreatedToken {},
             // Sampled worlds restore no live trigger from these receipts, and
-            // a condition reading a counter placement or a sacrifice never
+            // a condition reading a counter placement, sacrifice or target never
             // earns Search (`HistoryEvent::sampled`).
             HistoryFact::CountersPlaced { .. }
             | HistoryFact::Sacrificed { .. }
+            | HistoryFact::Targeted { .. }
             | HistoryFact::TargetUpdate { .. } => continue,
             HistoryFact::Activated { from, .. } => ProjectedHistoryFact::Activated { from: *from },
             HistoryFact::Moved {

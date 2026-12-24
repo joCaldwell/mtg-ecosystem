@@ -411,7 +411,11 @@ impl TriggerEventWitness {
             Self::CardDrawn { member, .. }
             | Self::LifeChanged { member, .. }
             | Self::Discarded { member, .. }
-            | Self::KeywordAction { member, .. } => Some(HistoryId::Actual(member.clone())),
+            | Self::KeywordAction { member, .. }
+            | Self::CounterChanged { member, .. } => Some(HistoryId::Actual(member.clone())),
+            Self::Grouped { members, .. } => {
+                (members.first()).map(|first| HistoryId::Actual(first.id.clone()))
+            }
             _ => None,
         }
     }

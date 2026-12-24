@@ -116,9 +116,8 @@ pub(super) fn activation_header(
 /// the event must occur in. A beginning-of-step event of each player's turn
 /// narrows to opponents' turns instead, as "each opponent's [step]" does. "Your/
 /// their Nth [filtered] spell or card each turn" lowers the event without
-/// the ordinal, then attaches it to the cast, draw, life-gain, cycle or surveil
-/// pattern it counts; any other qualified event, period or count rejects by
-/// name.
+/// the ordinal, then attaches it to the event it counts
+/// ([`kir::HistoryQuery::event_prefix`]); any other rejects by name.
 pub(super) fn trigger(
     card: &Card<'_>,
     event: (&ast::Trigger, Option<FunctioningZone>),
@@ -140,20 +139,25 @@ pub(super) fn trigger(
     };
     let reject =
         |detail: &str| unsupported("compose.block", format!("trigger:occurrence:{detail}"));
-    let occurrence = modifiers
-        .occurrence
-        .as_deref()
-        .map(|occurrence| -> Result<_, Failure> {
-            let ast::TriggerAnyOfOccurrence {
-                ordinal,
-                period: ast::LitTurn::Turn,
-                per,
-            } = occurrence;
-            let nth = u32::try_from(*ordinal)
-                .ok()
-                .filter(|n| (1..=4).contains(n))
-                .ok_or_else(|| reject("ordinal"))?;
-            Ok((nth, matches!(per, Some(ast::LitPlayer::Player))))
+    // "Other than your first" is the second or any later one.
+    let (mut event, mut unqualified) = (event, None);
+    let mut printed = (modifiers.occurrence.as_deref())
+        .map(|nth| (nth.ordinal, nth.per.is_some(), kir::Cmp::Exactly));
+    if let (ast::Trigger::Cast(cast), None) = (event.0, printed)
+        && let Some(first) = &cast.not_occurrence
+    {
+        printed = Some((first.ordinal + 1, first.per.is_some(), kir::Cmp::AtLeast));
+        let mut cast = cast.clone();
+        cast.not_occurrence = None;
+        event.0 = &*unqualified.insert(ast::Trigger::Cast(cast));
+    }
+    let occurrence = printed
+        .map(|(nth, per_player, cmp)| {
+            let nth = u32::try_from(nth).ok().filter(|nth| match cmp {
+                kir::Cmp::AtLeast => *nth == 2,
+                _ => (1..=4).contains(nth),
+            });
+            Ok((nth.ok_or_else(|| reject("ordinal"))?, per_player, cmp))
         })
         .transpose()?;
     let mut ability = trigger_event(card, event, effects, condition, block, vars)?;
@@ -179,7 +183,7 @@ pub(super) fn trigger(
         turn = None;
     }
     *window = turn;
-    let Some((nth, per_player)) = occurrence else {
+    let Some((nth, per_player, cmp)) = occurrence else {
         return Ok(ability);
     };
     if match_if.is_some() {
@@ -187,7 +191,7 @@ pub(super) fn trigger(
     }
     let cast = matches!(pattern, EventPattern::Cast { .. });
     let player = match pattern {
-        EventPattern::Cast { caster, .. } => caster,
+        EventPattern::Cast { caster, .. } => Some(caster),
         EventPattern::Draws { player }
         | EventPattern::GainsLife { player }
         | EventPattern::LosesLife { player }
@@ -195,20 +199,26 @@ pub(super) fn trigger(
         | EventPattern::KeywordAction {
             subject: mtg_contracts::kir::ActionSubject::Player(player),
             ..
-        } => player,
-        other => return Err(reject(other.reporting_key())),
+        } => Some(player),
+        _ => None,
     };
     // "The Nth spell of a turn" includes every caster. Per-player
     // wording names the event player, even when a different seat observes.
-    let selection = match player {
-        _ if per_player => kir::HistoryPlayer::EventPlayer,
-        PlayerExpr::EachPlayer if cast => kir::HistoryPlayer::Any,
-        p if p.is_you() => kir::HistoryPlayer::EventPlayer,
-        _ => return Err(reject("player")),
+    use kir::HistoryPlayer::{Any, Controller, EventPlayer, Opponents};
+    let selections = match player {
+        Some(_) if per_player => vec![EventPlayer],
+        Some(PlayerExpr::EachPlayer) if cast => vec![Any],
+        Some(p) if p.is_you() => vec![EventPlayer],
+        Some(_) => return Err(reject("player")),
+        // The event itself says whose are counted.
+        None => vec![Any, Controller, Opponents],
     };
-    let query = kir::HistoryQuery::event_prefix(pattern, selection)
+    let ordinal = (selections.into_iter())
+        .find_map(|player| kir::HistoryQuery::event_prefix(pattern, player))
+        .map(|query| query.compare(cmp, i64::from(nth).into()))
+        .filter(|ordinal| kir::HistoryQuery::is_ordinal(pattern, ordinal))
         .ok_or_else(|| reject(pattern.reporting_key()))?;
-    *match_if = Some(query.compare(kir::Cmp::Exactly, i64::from(nth).into()));
+    *match_if = Some(ordinal);
     Ok(ability)
 }
 

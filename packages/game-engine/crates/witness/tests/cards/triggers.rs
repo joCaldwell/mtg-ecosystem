@@ -17,6 +17,7 @@ mod discard_events;
 mod enchanted_player;
 mod event_alternatives;
 mod event_gates;
+mod first_each_turn;
 mod grouped_damage_source;
 mod intervening_history;
 mod keyword_triggers;

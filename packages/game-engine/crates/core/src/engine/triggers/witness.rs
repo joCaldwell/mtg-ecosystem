@@ -288,7 +288,6 @@ fn collect_pass(
         witness,
         look_back,
         enters,
-        dies,
         subject,
         dying,
     };
@@ -946,7 +945,6 @@ struct EventSeen<'a> {
     /// CR 603.10a: the observers are the game before the event.
     look_back: bool,
     enters: bool,
-    dies: bool,
     subject: Option<ObjectId>,
     dying: Option<&'a Object>,
 }

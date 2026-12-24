@@ -31,6 +31,7 @@ pub enum HistoryId {
     Cast(StackId),
     Activation(StackId),
     TargetUpdate(spell_copy::TargetUpdateId),
+    Targeting(triggers::TargetOccurrenceId),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,6 +105,12 @@ pub enum HistoryFact {
     TargetUpdate {
         update: Box<spell_copy::TargetUpdate>,
     },
+    /// CR 115.1, 601.2c: what the record's player targeted, once each; for a
+    /// changed target only what is new.
+    Targeted {
+        objects: Vec<ObjectId>,
+        spell: bool,
+    },
     Moved {
         from: Option<Zone>,
         to: Option<Zone>,
@@ -144,7 +151,7 @@ pub enum HistoryFact {
     Drew {},
     Discarded {
         cycled: bool,
-        /// CR 400.7: the object the card became in a graveyard.
+        /// CR 400.7: the object the card became.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         card: Option<ObjectId>,
     },

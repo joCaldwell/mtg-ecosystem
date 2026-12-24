@@ -113,14 +113,7 @@ fn reduce_history<'a>(
         if let Some(Facet::ZoneAction(ZoneAction::Discard { player, cycled })) =
             actual.facet(FacetKind::ZoneAction)
         {
-            let card = match actual.facet(FacetKind::Moved) {
-                Some(Facet::Moved { change, .. })
-                    if matches!(change.destination, Zone::Graveyard { .. }) =>
-                {
-                    Some(change.successor)
-                }
-                _ => None,
-            };
+            let card = actual.zone_change().map(|change| change.successor);
             let cycled = *cycled;
             push(*player, HistoryFact::Discarded { cycled, card });
         }

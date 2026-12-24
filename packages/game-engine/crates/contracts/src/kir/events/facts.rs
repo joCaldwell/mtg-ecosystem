@@ -229,6 +229,7 @@ impl EventPattern {
             },
             Self::Dies { object } => Facts {
                 successor: true,
+                groups: BY_EVENT,
                 ..Facts::of("dies", Role::Died, object)
                     .supplying(Role::LeftBattlefield, object)
                     .back()
@@ -452,6 +453,7 @@ impl EventPattern {
             }
             Self::LeavesBattlefield { object, to, .. } => Facts {
                 successor: *to == Some(HistoryZone::Exile),
+                groups: BY_EVENT,
                 ..Facts::of("leaves_battlefield", Role::LeftBattlefield, object).back()
             },
             Self::Blocks { blocker, .. } => Facts::of("blocks", Role::Subject, blocker).in_combat(),

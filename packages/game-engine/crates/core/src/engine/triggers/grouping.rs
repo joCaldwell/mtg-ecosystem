@@ -87,6 +87,31 @@ pub(super) fn move_witness(
     }))
 }
 
+/// CR 603.6c, 603.10a, 700.4: whether `pattern` sees `leaving` die or leave,
+/// as it last existed on the battlefield.
+pub(super) fn departure_holds(
+    observers: &RulesTxn,
+    pattern: &EventPattern,
+    witness: &TriggerEventWitness,
+    leaving: Option<&Object>,
+    players: PlayerView,
+    identity: &impl Fn(&Ref) -> Option<ObjectId>,
+) -> bool {
+    let object = match pattern {
+        EventPattern::Dies { object } if witness.dies() => object,
+        EventPattern::LeavesBattlefield {
+            object,
+            without_dying,
+            to,
+        } if witness.leaves_to(*to, players.you) && !(*without_dying && witness.dies()) => object,
+        _ => return false,
+    };
+    leaving.is_some_and(|leaving| {
+        let facts = observers.object_facts(leaving);
+        holds(object, Some(&facts), players, leaving.id, identity)
+    })
+}
+
 /// CR 119.2-3, 119.9: whether `pattern` sees `player` gain or lose life.
 pub(super) fn life_holds(
     pattern: &EventPattern,
@@ -356,6 +381,14 @@ fn grouped_primitive(
                 }
             }
             Ok(None)
+        }
+        EventPattern::Dies { .. } | EventPattern::LeavesBattlefield { .. } => {
+            let whole = RulesTxn::actual_witness(member).filter(TriggerEventWitness::leaves);
+            let leaving = (whole.as_ref().and_then(TriggerEventWitness::subject))
+                .and_then(|id| txn.current(id).ok())
+                .filter(|object| object.present_on_battlefield());
+            Ok(whole
+                .filter(|whole| departure_holds(txn, pattern, whole, leaving, players, identity)))
         }
         EventPattern::Enters {
             object: pred,
