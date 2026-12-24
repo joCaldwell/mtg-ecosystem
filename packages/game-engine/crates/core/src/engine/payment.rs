@@ -17,10 +17,10 @@ pub(super) mod paying;
 mod price;
 mod stack;
 
-pub(super) use paying::PayFor;
-pub(super) use price::LockedCost;
-pub use paying::{PayStage, Paying};
 pub(super) use order::{BoundCostTerm, BoundPayment, refresh_order, validate_order_representative};
+pub(super) use paying::PayFor;
+pub use paying::{PayStage, Paying};
+pub(super) use price::LockedCost;
 
 impl RulesTxn {
     /// CR 107.14, 118.3. Only the live payer's energy can fund this cost.
@@ -246,8 +246,7 @@ fn check_cost_term<A: LifeQuote>(
                 }
                 // CR 118.3: exiling it doesn't need control of it.
                 ChosenCostAction::EXILE_FROM_BATTLEFIELD => txn.is_battlefield_object(source),
-                ChosenCostAction::Sacrifice
-                | ChosenCostAction::ReturnToHand => txn
+                ChosenCostAction::Sacrifice | ChosenCostAction::ReturnToHand => txn
                     .current(source)
                     .is_ok_and(|o| o.present_on_battlefield() && o.controller == player),
                 ChosenCostAction::Exile { .. } | ChosenCostAction::Tap => false,

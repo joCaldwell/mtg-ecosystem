@@ -118,9 +118,9 @@ impl BoundCostTerm {
         txn: &'a RulesTxn,
         action: ChosenCostAction,
     ) -> impl Iterator<Item = Result<ProposedEvent, String>> + 'a {
-        self.selected.iter().map(move |&object| {
-            object_cost_event(txn, self.player, object, action, self.source)
-        })
+        self.selected
+            .iter()
+            .map(move |&object| object_cost_event(txn, self.player, object, action, self.source))
     }
 
     /// The one event a non-object term proposes.

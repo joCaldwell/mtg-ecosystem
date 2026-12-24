@@ -3,8 +3,8 @@
 use super::*;
 use crate::engine::kir::Task;
 use mtg_contracts::kir::{
-    Act, Amount, Cost, CostN, CostX, ManaPrice, Node, PaidX, PaidXValue, Part, PlayerCounterKind,
-    PlayerExpr, Price, Ref, ResolutionCost, What, CostTerm as PriceTerm,
+    Act, Amount, Cost, CostN, CostTerm as PriceTerm, CostX, ManaPrice, Node, PaidX, PaidXValue,
+    Part, PlayerCounterKind, PlayerExpr, Price, Ref, ResolutionCost, What,
 };
 use mtg_contracts::{CostCardZone, CostQuantity};
 
@@ -46,7 +46,13 @@ impl PayStep {
                         cost: ObjectCost::Source { .. }
                     }
                 );
-                (payer, payment, *required || source, x.as_ref(), times.as_ref())
+                (
+                    payer,
+                    payment,
+                    *required || source,
+                    x.as_ref(),
+                    times.as_ref(),
+                )
             }
             _ => return None,
         };
@@ -156,7 +162,8 @@ impl PayStep {
     }
 
     pub fn chooses_x(&self) -> bool {
-        self.cost().is_ok_and(|cost| matches!(cost.x, Some(CostX::Chosen { .. })))
+        self.cost()
+            .is_ok_and(|cost| matches!(cost.x, Some(CostX::Chosen { .. })))
     }
 }
 
@@ -173,7 +180,9 @@ pub struct LockedCost {
 
 impl LockedCost {
     /// CR 118.3: which objects each action takes that the payer chooses.
-    pub(in crate::engine) fn picks(&self) -> impl Iterator<Item = &mtg_contracts::ChosenObjectCost> {
+    pub(in crate::engine) fn picks(
+        &self,
+    ) -> impl Iterator<Item = &mtg_contracts::ChosenObjectCost> {
         self.terms.iter().filter_map(CostTerm::chosen_object)
     }
 

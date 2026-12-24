@@ -90,8 +90,7 @@ impl<'t> Reach<'t> {
                         CostTerm::Object {
                             cost: ObjectCost::Chosen(cost),
                         } => {
-                            let own =
-                                txn.eligible_cost_objects(player, object.id, cost, taps);
+                            let own = txn.eligible_cost_objects(player, object.id, cost, taps);
                             (Some(cost.action), own?)
                         }
                         _ => (None, vec![]),

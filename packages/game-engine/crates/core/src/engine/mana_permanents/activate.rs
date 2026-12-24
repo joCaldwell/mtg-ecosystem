@@ -887,9 +887,7 @@ fn pay_other_costs(
     }
     let terms = &a.ability.costs;
     let all = match terms.chosen() {
-        Some(cost) => {
-            txn.eligible_cost_objects(a.player, a.source, cost, terms.taps_source())?
-        }
+        Some(cost) => txn.eligible_cost_objects(a.player, a.source, cost, terms.taps_source())?,
         None => vec![],
     };
     pay_mana_ability(txn, a, spending, all)
@@ -1296,13 +1294,8 @@ fn settle_mana_ability(
         let event = if count == Quantity::zero() {
             None
         } else {
-            let (occurrence, _) = payment::paid_counter_removal(
-                a.source,
-                a.player,
-                cost,
-                &count,
-                &occurrences,
-            )?;
+            let (occurrence, _) =
+                payment::paid_counter_removal(a.source, a.player, cost, &count, &occurrences)?;
             let actual = journal
                 .actuals
                 .iter()

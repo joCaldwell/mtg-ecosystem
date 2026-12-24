@@ -190,8 +190,7 @@ fn open_choices(
     let reserved = txn.chosen_tap_reservation(entry);
     let source = entry.source_id()?;
     let eligible = |cost: &ChosenObjectCost| {
-        let mut eligible =
-            txn.eligible_cost_objects(entry.controller, source, cost, reserved)?;
+        let mut eligible = txn.eligible_cost_objects(entry.controller, source, cost, reserved)?;
         for ((term, _), picked) in terms.iter().zip(picks) {
             if term
                 .chosen_object()

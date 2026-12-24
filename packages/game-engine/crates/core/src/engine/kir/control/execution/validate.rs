@@ -2,8 +2,8 @@
 
 use std::collections::BTreeSet;
 
-use mtg_contracts::{
-    kir::{Amount, ChoiceBy, ChoiceDomain, Domain, Node, PlayerExpr, Pred, SetExpr, Verb},
+use mtg_contracts::kir::{
+    Amount, ChoiceBy, ChoiceDomain, Domain, Node, PlayerExpr, Pred, SetExpr, Verb,
 };
 
 use super::super::{AskKind, Frame, FrameLink, REPEAT_LIMIT, Stage, StepProgress, Task, in_turn};

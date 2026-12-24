@@ -12,9 +12,9 @@
 //! - `validate`: snapshot validation of chosen-cost frames, paid objects, and copied payments.
 use super::*;
 use ChosenCostAction::{Discard, Exile, ReturnToHand, Reveal, Sacrifice, Tap};
-use payment::PaymentBinding;
 use mtg_contracts::LifeAmount;
 use mtg_contracts::kir::{Amount, Atom, CounterKind, Pred};
+use payment::PaymentBinding;
 
 mod ceiling;
 mod choose;
@@ -199,7 +199,14 @@ impl RulesTxn {
         reserve_source_tap: bool,
         selected: &[ObjectId],
     ) -> Result<bool, String> {
-        chosen_cost_payable(self, player, source.into(), cost, reserve_source_tap, selected)
+        chosen_cost_payable(
+            self,
+            player,
+            source.into(),
+            cost,
+            reserve_source_tap,
+            selected,
+        )
     }
 }
 
@@ -491,7 +498,8 @@ fn eligible_cost_objects(
     // CR 702.78a: it shares a color with the spell being cast.
     let colored;
     let cost = if cost.filter.0.iter().any(Atom::shares_source_color) {
-        let colors = txn.color_layer(source.ok_or("a color shared with no object")?)?
+        let colors = txn
+            .color_layer(source.ok_or("a color shared with no object")?)?
             .colors
             .clone();
         if colors.is_empty() {
@@ -523,7 +531,8 @@ fn eligible_cost_objects(
         .objects
         .values()
         .filter(|object| {
-            !((cost.another || cost.action == Tap && reserve_source_tap) && Some(object.id) == source)
+            !((cost.another || cost.action == Tap && reserve_source_tap)
+                && Some(object.id) == source)
                 && cost_candidate(txn, player, cost, object)
         })
         .map(|object| object.id)
@@ -557,8 +566,7 @@ fn object_x_limit(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<Quanti
                 .objects
                 .values()
                 .filter(|object| {
-                    Some(object.id) != entry.source
-                        && cost_candidate(txn, player, cost, object)
+                    Some(object.id) != entry.source && cost_candidate(txn, player, cost, object)
                 })
                 .count()
         }

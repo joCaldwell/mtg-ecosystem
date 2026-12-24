@@ -1,6 +1,6 @@
 use super::*;
-use payment::{BoundPayment, PaymentBinding};
 use mtg_contracts::kir::PlayerAction;
+use payment::{BoundPayment, PaymentBinding};
 
 mod purpose;
 mod tap_keywords;

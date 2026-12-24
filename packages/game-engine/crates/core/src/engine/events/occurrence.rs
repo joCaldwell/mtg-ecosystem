@@ -259,9 +259,7 @@ fn apply_occurrence_leaf(
             amount,
         } => {
             let allowed = match authority {
-                BatchAuthority::BoundPayment(_) => {
-                    _txn.can_pay_counters(*player, *counter, amount)
-                }
+                BatchAuthority::BoundPayment(_) => _txn.can_pay_counters(*player, *counter, amount),
                 BatchAuthority::RemovePlayerCounters => {
                     amount.is_positive()
                         && *amount <= _txn.player_counter_total(*player, Some(*counter))

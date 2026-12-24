@@ -241,7 +241,8 @@ fn complete_stack_payment(
                 || bound.term.chosen_counter_subject().is_some()
         }))
     .then(|| txn.pre_event());
-    let occurrences = (payment.settle(txn, order)?).map_or_else(Vec::new, |batch| batch.occurrences);
+    let occurrences =
+        (payment.settle(txn, order)?).map_or_else(Vec::new, |batch| batch.occurrences);
     record_tap_payment_receipt(
         txn,
         &stack,

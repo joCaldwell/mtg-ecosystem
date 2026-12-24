@@ -5,8 +5,8 @@
 //! loyalty are read from the locked terms.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use payment::BoundCostTerm;
 use actuals::CounterHolder;
+use payment::BoundCostTerm;
 use state::{PaidCounters, PaidPermanent};
 
 /// The terms `entry` paid, as BoundPayment read them (CR 601.2f, 602.2b).

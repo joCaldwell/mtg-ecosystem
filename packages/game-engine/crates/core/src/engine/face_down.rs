@@ -742,10 +742,7 @@ fn special_action_step(txn: &mut RulesTxn, mut payment: SpecialPayment) -> Resul
                     // with the mana.
                     .chain(
                         (payment.life() > Quantity::zero()).then(|| EventGroup::Occurrence {
-                            proposed: payment::life_cost_event(
-                                payment.player,
-                                payment.life(),
-                            ),
+                            proposed: payment::life_cost_event(payment.player, payment.life()),
                         }),
                     )
                     .chain([EventGroup::Occurrence {

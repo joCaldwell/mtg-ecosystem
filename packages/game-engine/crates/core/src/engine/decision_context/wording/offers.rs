@@ -891,9 +891,10 @@ fn payment_offer(cost: &LockedCost, node: &Node) -> Offer {
         let (verb, skip) = payment::object_action(cost.action);
         (Some(payment::object_cost_name(cost)), verb, skip)
     } else if let Some(action) = cost.terms().iter().find_map(|term| match term {
-        CostTerm::RemovePlayerCounters { counter, amount } => {
-            Some(format!("Pay {amount} {}", format!("{counter:?}").to_lowercase()))
-        }
+        CostTerm::RemovePlayerCounters { counter, amount } => Some(format!(
+            "Pay {amount} {}",
+            format!("{counter:?}").to_lowercase()
+        )),
         term => Some(format!("Pay {} life", term.life()?)),
     }) {
         (Some(action), "Pay", "Pay nothing")

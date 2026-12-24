@@ -53,7 +53,9 @@ impl Paying {
     /// The mana still due, with the hybrid symbols announced so far.
     pub(in crate::engine) fn due(&self) -> ManaCost {
         let mut due = self.cost.mana.clone().unwrap_or_default();
-        self.hybrid.iter().for_each(|choice| choice.add_to(&mut due));
+        self.hybrid
+            .iter()
+            .for_each(|choice| choice.add_to(&mut due));
         due
     }
 
@@ -273,12 +275,16 @@ fn settle(
             counter: None,
         },
     );
-    let [order] = bound.orders(txn).try_into().map_err(|orders: Vec<_>| {
-        format!("a resolution payment with {} orders", orders.len())
-    })?;
+    let [order] = bound
+        .orders(txn)
+        .try_into()
+        .map_err(|orders: Vec<_>| format!("a resolution payment with {} orders", orders.len()))?;
     let batch = bound.settle(txn, &order)?;
     txn.rules_mut().pending = None;
-    let task = match (PayStep::of(txn.node_at(&task)?.0).and_then(|step| step.var), &payment.x) {
+    let task = match (
+        PayStep::of(txn.node_at(&task)?.0).and_then(|step| step.var),
+        &payment.x,
+    ) {
         (Some(var), Some(x)) => task.with_number(var, x.clone())?,
         _ => task,
     };
@@ -337,7 +343,13 @@ pub(in crate::engine) fn request(
                 vec![Candidate::Flag { flag: Flag::Accept }]
             };
             if step.must {
-                return Ok(Some(txn.pick(payment.payer, Reason::Sacrifice, offered, 1, 1)));
+                return Ok(Some(txn.pick(
+                    payment.payer,
+                    Reason::Sacrifice,
+                    offered,
+                    1,
+                    1,
+                )));
             }
             match payment.pick() {
                 Some(_) => offered.insert(0, decline),
@@ -418,8 +430,9 @@ pub(in crate::engine) fn step(txn: &mut RulesTxn, mut payment: Paying) -> Result
                     return settle(txn, &payment, vec![vec![*object]], None);
                 }
                 chosen @ Candidate::CostOutcome { .. }
-                    if let Some(half) = (payment.symbol(&step))
-                        .and_then(|symbol| symbol.colors.iter().find(|h| outcome(**h) == *chosen)) =>
+                    if let Some(half) = (payment.symbol(&step)).and_then(|symbol| {
+                        symbol.colors.iter().find(|h| outcome(**h) == *chosen)
+                    }) =>
                 {
                     payment.hybrid.push(*half);
                 }
@@ -594,7 +607,11 @@ pub(crate) fn validate(txn: &RulesTxn, payment: &Paying) -> Result<(), String> {
         .all(|(i, half)| !symbols.is_empty() && symbols[i % symbols.len()].colors.contains(half))
         && (payment.stage == PayStage::Offer || payment.symbol(&step).is_none())
         && payment.hybrid.len()
-            <= symbols.len() * payment.times.as_ref().map_or(1, |n| n.to_usize().unwrap_or(0));
+            <= symbols.len()
+                * payment
+                    .times
+                    .as_ref()
+                    .map_or(1, |n| n.to_usize().unwrap_or(0));
     if stack != root.stack_id
         || expected != payment.cost
         || !(x_fits && times_fit && hybrid_fits)

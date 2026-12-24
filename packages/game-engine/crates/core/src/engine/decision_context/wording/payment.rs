@@ -2,8 +2,7 @@
 
 use super::nouns::{Noun, article, cost_noun, object_noun};
 use super::{
-    PROMPT_LIMIT, Prompt, casting, choices, counted, counter_name, menu, replacement,
-    source_name,
+    PROMPT_LIMIT, Prompt, casting, choices, counted, counter_name, menu, replacement, source_name,
 };
 use crate::engine::decision_context::{
     identified_candidate_object, object_candidate_text, sources,
@@ -12,8 +11,7 @@ use crate::engine::{
     Action, Candidate, ChosenCostAction, ChosenObjectCost, CostChoiceAction, CostQuantity,
     CounterPlacementSubject, Decision, DecisionContext, DeclarationProduction, Frame, JointRule,
     KeywordAbility, ManaAbilityIdentity, ManaEffect, ManaHint, ObjectCost, OrderDirection, PayStep,
-    PlayerId, Quantity, Reason, Rules, RulesTxn, Shape, Viewer, payment, face_down,
-    payments,
+    PlayerId, Quantity, Reason, Rules, RulesTxn, Shape, Viewer, face_down, payment, payments,
 };
 use mtg_contracts::{
     CostCardZone, CostTerm,

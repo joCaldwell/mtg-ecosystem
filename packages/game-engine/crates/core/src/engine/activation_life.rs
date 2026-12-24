@@ -1,9 +1,9 @@
 //! CR 119.4, 601.2f, 602.2b: the life a stack ability's cost pays.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use payment::check_terms_beside_life;
 use mtg_contracts::kir::Amount;
 use mtg_contracts::{Color, LifeAmount};
+use payment::check_terms_beside_life;
 
 /// The life a cost term pays now.
 #[derive(Clone, Debug, PartialEq, Eq)]

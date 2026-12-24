@@ -4,10 +4,7 @@ use std::collections::BTreeSet;
 
 use mtg_contracts::{
     BasicLandType, Color,
-    kir::{
-        CardPick, ChoiceDomain, CreatureType, Node, Pred, SetExpr, ValueDomain,
-        ValueKind,
-    },
+    kir::{CardPick, ChoiceDomain, CreatureType, Node, Pred, SetExpr, ValueDomain, ValueKind},
 };
 
 use super::super::{AskKind, Stage, StepProgress, Task, execution, in_turn};

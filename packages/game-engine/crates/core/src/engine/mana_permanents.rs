@@ -20,9 +20,9 @@ mod query;
 pub(in crate::engine) use query::mana_root;
 mod resolve;
 use crate::query::mana_made::ManaQuestion;
-use payment::{BoundPayment, refresh_order, validate_order_representative};
 use mtg_contracts::ManaSplit;
 use mtg_contracts::kir::{Amount, Ref, SetExpr};
+use payment::{BoundPayment, refresh_order, validate_order_representative};
 pub(super) use resolve::tap_mana_amount;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

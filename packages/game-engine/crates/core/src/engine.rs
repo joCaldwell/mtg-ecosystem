@@ -183,8 +183,8 @@ pub mod recovery;
 pub use recovery::SnapshotVerifier;
 pub mod actions;
 mod activation_life;
-mod payment;
 pub mod division;
+mod payment;
 
 pub mod frame;
 pub use frame::*;
