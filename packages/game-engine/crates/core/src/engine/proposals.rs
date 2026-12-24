@@ -387,6 +387,14 @@ fn quote(txn: &RulesTxn, proposal: &Proposal, declared: &Declaration) -> Result<
     for option in proposal.needs.iter().cloned().chain(timed) {
         (declared.to_mut().options.get_or_insert_default()).push(ChosenOption::once(option));
     }
+    // CR 700.2h: a mode is chosen, and the cheapest one costs this much.
+    if declared.modes.is_none() && !cast.face_down {
+        let definition = txn.proposal_definition(source, false)?;
+        let modal = definition.modal_spell.as_ref();
+        if let Some(mode) = modal.and_then(mtg_contracts::ModalSpell::cheapest_mode) {
+            declared.to_mut().modes = Some(mode);
+        }
+    }
     // CR 702.103b: priced as the spell the option makes it.
     let bestowed = proposal.makes_aura(txn.proposal_definition(source, cast.face_down)?);
     let price = |txn: &RulesTxn| {

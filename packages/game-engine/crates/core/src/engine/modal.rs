@@ -12,7 +12,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use chosen_cost::{ChosenFunding, FundingVerdict};
-use mtg_contracts::{ChosenObjectCost, ModalSpell};
+use mtg_contracts::{ChosenObjectCost, ModalSpell, ModeChooser};
 
 /// The announced mode indexes in printed order and each mode's printed line.
 pub(super) type AnnouncedModes = (Vec<u8>, Vec<String>);
@@ -64,7 +64,7 @@ impl RulesTxn {
 
     /// Binds the answered or uniquely legal selection to the top occurrence.
     #[inline]
-    fn bind_mode_answer(&mut self, stack_id: StackId) -> Result<(), String> {
+    fn bind_mode_answer(&mut self, stack_id: StackId) -> Result<bool, String> {
         bind_mode_answer(self, stack_id)
     }
 
@@ -244,6 +244,25 @@ fn announced_count(
     Ok(Quantity::from(i64::from(key.count_ones())) <= paid)
 }
 
+/// CR 607.2d: as bits, the modes of `modal` that `source` can't choose again.
+/// Those of an entry still on the stack count though `source` may be gone.
+fn used_modes(txn: &RulesTxn, modal: &ModalSpell, source: Option<ObjectId>) -> Result<u8, String> {
+    let (Some(rule), Some(source)) = (modal.unchosen, source) else {
+        return Ok(0);
+    };
+    let mut used = txn.kept_modes(source, rule);
+    for entry in &txn.state.rules.stack {
+        if entry.source == Some(source)
+            && entry.copy_of.is_none()
+            && let Some(chosen) = entry.declaration.modes
+            && (txn.modal_declaration(entry)?).is_some_and(|other| other.unchosen == Some(rule))
+        {
+            used |= chosen;
+        }
+    }
+    Ok(used)
+}
+
 /// The selections with legal targets, and with a payable mode cost for
 /// `entry` when `payable`.
 fn legal_selections<'a>(
@@ -257,9 +276,15 @@ fn legal_selections<'a>(
     payable: bool,
 ) -> impl Iterator<Item = Result<u8, String>> + 'a {
     let condition_holds = evidence.is_some_and(|e| e.passed);
+    let used = used_modes(txn, modal, source_object);
     modal.selections.iter().filter_map(move |(&key, program)| {
         if !modal.allows_selection(key, condition_holds) {
             return None;
+        }
+        match &used {
+            Ok(used) if modal.unchosen.is_none() || key & used == 0 => {}
+            Ok(_) => return None,
+            Err(reason) => return Some(Err(reason.clone())),
         }
         match announced_count(txn, modal, entry, key) {
             Ok(true) => {}
@@ -533,23 +558,54 @@ fn exact_mode_pick(
         .then_some(decision)
 }
 
+fn opponents(txn: &RulesTxn, entry: &StackInstance) -> Vec<PlayerId> {
+    (txn.apnap_players().into_iter())
+        .filter(|player| *player != entry.controller)
+        .collect()
+}
+
+/// CR 700.2e: who chooses the modes of `entry`; none while its controller has
+/// several opponents to pick from.
+fn mode_chooser(txn: &RulesTxn, entry: &StackInstance, modal: &ModalSpell) -> Option<PlayerId> {
+    if modal.chooser != ModeChooser::Opponent {
+        return Some(entry.controller);
+    }
+    let named = (entry.declaration.mode_chooser).filter(|player| txn.is_live(*player));
+    named.or_else(|| match opponents(txn, entry)[..] {
+        [only] => Some(only),
+        _ => None,
+    })
+}
+
 fn mode_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
     let entry = txn.top()?;
     let modal = txn
         .modal_declaration(entry)?
         .ok_or("missing modal declaration")?;
     let offer = mode_offer(txn, entry, modal)?;
-    if offer.legal.len() == 1 {
+    if offer.legal.len() == 1 || modal.chooser == ModeChooser::Random {
         return Ok(None);
     }
+    let Some(chooser) = mode_chooser(txn, entry, modal) else {
+        let players = (opponents(txn, entry).into_iter())
+            .map(|player| Candidate::Player { player })
+            .collect();
+        return Ok(Some(txn.pick(
+            entry.controller,
+            Reason::ChooseModes,
+            players,
+            1,
+            1,
+        )));
+    };
     Ok(Some(
-        exact_mode_pick(txn, entry.controller, modal, &offer).unwrap_or_else(|| {
+        exact_mode_pick(txn, chooser, modal, &offer).unwrap_or_else(|| {
             let candidates = offer
                 .legal
                 .into_keys()
                 .map(|chosen_modes| Candidate::Modes { chosen_modes })
                 .collect();
-            txn.pick(entry.controller, Reason::ChooseModes, candidates, 1, 1)
+            txn.pick(chooser, Reason::ChooseModes, candidates, 1, 1)
         }),
     ))
 }
@@ -581,14 +637,35 @@ pub(super) fn labelled_modes(modal: &ModalSpell, key: u8) -> Result<AnnouncedMod
         labels,
     ))
 }
-fn bind_mode_answer(txn: &mut RulesTxn, stack_id: StackId) -> Result<(), String> {
+/// Whether the modes are chosen now, not only who chooses them.
+fn bind_mode_answer(txn: &mut RulesTxn, stack_id: StackId) -> Result<bool, String> {
     let input = txn.rules_mut().pending.take();
     let entry = txn.top()?;
     let modal = txn
         .modal_declaration(entry)?
         .ok_or("missing modal declaration")?;
+    if let Some(input) = &input
+        && let Some(player) = input.decision.picked_player(&input.answer)
+    {
+        let entry = (txn.rules_mut().stack.last_mut()).ok_or("missing modal occurrence")?;
+        entry.declaration.mode_chooser = Some(player);
+        return Ok(false);
+    }
     let ModeOffer { evidence, legal } = mode_offer(txn, entry, modal)?;
-    let mask = if let Some(input) = input {
+    let unchosen = modal.unchosen;
+    let activated = matches!(entry.kind, StackKind::Activated { .. });
+    let random = (modal.chooser == ModeChooser::Random && legal.len() > 1)
+        .then_some((entry.controller, legal.len() as u32));
+    let mask = if let Some((player, count)) = random {
+        // CR 700.2b: the game picks among the modes that can be chosen.
+        let mut sampling = None;
+        let at = loop {
+            if let Some(at) = txn.advance_die_roll(player, count, &mut sampling)? {
+                break at as usize - 1;
+            }
+        };
+        *legal.values().nth(at).ok_or("missing random mode")?
+    } else if let Some(input) = input {
         let indices = input.decision.selected_modes(&input.answer)?;
         *legal.get(&indices).ok_or("illegal mode selection")?
     } else if legal.len() == 1 {
@@ -596,6 +673,7 @@ fn bind_mode_answer(txn: &mut RulesTxn, stack_id: StackId) -> Result<(), String>
     } else {
         return Err("missing mode answer".into());
     };
+    let entry = txn.top()?;
     if entry.id != stack_id || entry.declaration.modes.is_some() || entry.mode_condition.is_some() {
         return Err("modal announcement binding invariant".into());
     }
@@ -606,10 +684,32 @@ fn bind_mode_answer(txn: &mut RulesTxn, stack_id: StackId) -> Result<(), String>
         .ok_or("missing modal occurrence")?;
     entry.declaration.modes = Some(mask);
     entry.mode_condition = evidence;
+    let source = entry.source;
+    // CR 603.3c: a trigger is on the stack now. An activation can still be
+    // taken back, and keeps its modes once it is paid for.
+    if !activated && let (Some(rule), Some(source)) = (unchosen, source) {
+        txn.keep_modes(source, rule, mask);
+    }
+    Ok(true)
+}
+
+/// CR 602.2b, 607.2d: the source of a paid activation keeps its modes.
+pub(super) fn keep_activated_modes(txn: &mut RulesTxn) -> Result<(), String> {
+    let entry = txn.top()?;
+    let modal = txn.modal_declaration(entry)?;
+    if let (Some(rule), Some(source), Some(chosen)) = (
+        modal.and_then(|modal| modal.unchosen),
+        entry.source,
+        entry.declaration.modes,
+    ) {
+        txn.keep_modes(source, rule, chosen);
+    }
     Ok(())
 }
 fn bind_modes(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
-    txn.bind_mode_answer(cast.stack_id)?;
+    if !txn.bind_mode_answer(cast.stack_id)? {
+        return Ok(());
+    }
     if cast.origin.is_spell() {
         txn.rules_mut().frame = txn.spell_announcement_frame(cast)?;
         return Ok(());
@@ -628,7 +728,9 @@ fn bind_trigger_modes(
     placement: TriggerPlacement,
     stack_id: StackId,
 ) -> Result<(), String> {
-    txn.bind_mode_answer(stack_id)?;
+    if !txn.bind_mode_answer(stack_id)? {
+        return Ok(());
+    }
     if txn.top()?.declaration.modes == Some(0) {
         return txn.reject_trigger_placement(
             placement,
@@ -702,6 +804,11 @@ fn validate_modes(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
             .is_none_or(|program| program.targets.is_empty())
     {
         return Err("modal trigger placement binding invariant".into());
+    }
+    if entry.declaration.mode_chooser.is_some()
+        && modal.is_none_or(|modal| modal.chooser != ModeChooser::Opponent)
+    {
+        return Err("a chooser of modes nobody else chooses".into());
     }
     match (modal, entry.declaration.modes) {
         (None, None) if !announcing => {}

@@ -548,6 +548,16 @@ pub(super) fn waterbend(costs: &[ast::Cost]) -> Option<Vec<ast::Cost>> {
     })
 }
 
+/// CR 700.2h: what a printed mode costs, and the words that say so.
+pub(super) fn of_mode(cost: &ast::CostMana) -> Result<(ManaCost, String), Failure> {
+    let symbols = unmultiplied(cost)?;
+    let mana = activation_mana(symbols, "compose.cost")?;
+    if mana.x > 0 || !mana.hybrid.is_empty() {
+        return Err(unsupported("compose.cost", "verb:modal:mode_cost"));
+    }
+    Ok((mana.base, format!("{} — ", keywords::printed_mana(symbols))))
+}
+
 /// CR 107.3a, 107.4e-f, 602.2b: the cost with its fixed mana, and the hybrid
 /// symbols and the count of leading X symbols its activation announces. Both routes read the
 /// same printed terms. The caller supplies its own CR 602/605 announcement

@@ -1337,6 +1337,9 @@ impl Strategy<'_> {
             // CR 601.2f: the two admitted fees (entwine and escalate)
             // are both avoided by a minimum-size legal selection.
             (Reason::ChooseModes, Shape::Pick { .. }) => {
+                if matches!(d.candidates[..], [Candidate::Player { .. }, ..]) {
+                    return d.pick_one(&d.candidates[0]).map_err(Into::into);
+                }
                 d.mode_answers()
                     .into_iter()
                     .min_by_key(|(modes, _)| modes.len())

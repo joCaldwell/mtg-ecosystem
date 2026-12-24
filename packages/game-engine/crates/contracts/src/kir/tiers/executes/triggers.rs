@@ -1,5 +1,5 @@
 use super::costs::{cost_conditions, paid_cost_reads};
-use super::programs::{modal_shape, validate_program};
+use super::programs::{modal_links, modal_shape, validate_program};
 use super::{attachment_source, cell};
 use crate::*;
 
@@ -279,6 +279,7 @@ fn triggered_program(d: &Definition, a: &TriggeredAbility) -> Result<(), String>
             return cell("modal", "announced_count");
         }
         modal_shape(&a.program, modal, Context::Triggered)?;
+        modal_links(d, modal)?;
     }
     for p in a.programs() {
         // CR 702.138b: a step "if"/"unless" reads a cost this card declares.

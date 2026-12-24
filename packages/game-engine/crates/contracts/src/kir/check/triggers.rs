@@ -337,6 +337,9 @@ impl Walk<'_, '_> {
             if modal.up_to_x && !x {
                 return unaudited("mode count without its payment");
             }
+            if modal.unchosen.is_some() {
+                return unaudited("used modes of a reflexive trigger");
+            }
             crate::kir::tiers::modal_shape(program, modal, Context::Triggered)
                 .map_err(KirError::Unaudited)?;
         }

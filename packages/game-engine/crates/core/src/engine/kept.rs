@@ -266,6 +266,55 @@ impl RulesTxn {
         }
     }
 
+    /// CR 607.2d: `source`, while it is on the battlefield, keeps the modes
+    /// `chosen` as bits: none of them can be chosen again.
+    pub(in crate::engine) fn keep_modes(
+        &mut self,
+        source: ObjectId,
+        rule: mtg_contracts::Unchosen,
+        chosen: u8,
+    ) {
+        let turn = self.state.rules.turn.number;
+        let Some(object) = (self.current(source).ok()).filter(|o| o.present_on_battlefield())
+        else {
+            return;
+        };
+        let (copied, by) = (copied(self.effective_copy(object)), object.controller);
+        let Some(object) = self.rules_mut().objects.get_mut(&source.card) else {
+            return;
+        };
+        if rule.this_turn {
+            (object.choices).retain(|row| row.link != rule.link || row.turn == turn);
+        }
+        for mode in (0..u8::BITS).filter(|mode| chosen & (1 << mode) != 0) {
+            object.choices.push(KeptChoice {
+                link: rule.link,
+                copied,
+                turn,
+                answer: Asked::own(by).answered(Picked::Option(mode)),
+                hidden: false,
+            });
+        }
+    }
+
+    /// The modes `source` keeps as chosen under `rule`, as bits.
+    pub(in crate::engine) fn kept_modes(
+        &self,
+        source: ObjectId,
+        rule: mtg_contracts::Unchosen,
+    ) -> u8 {
+        let Ok(object) = self.current(source) else {
+            return 0;
+        };
+        let turn = self.state.rules.turn.number;
+        (self.kept(object).counting())
+            .filter(|row| row.link == rule.link && (!rule.this_turn || row.turn == turn))
+            .fold(0, |used, row| match row.answer.picked {
+                Picked::Option(mode) => used | 1u8.checked_shl(mode).unwrap_or(0),
+                _ => used,
+            })
+    }
+
     /// The player who chose in secret shows everyone the answer `source` keeps.
     pub(in crate::engine) fn reveal_choice(
         &mut self,
@@ -520,7 +569,9 @@ pub(in crate::engine) fn valid(object: &Object, num_players: usize) -> bool {
                 }
                 Picked::Value(PickedValue::Word { word }) => !word.trim().is_empty(),
                 Picked::Value(_) => true,
-                Picked::Things(_) | Picked::Option(_) | Picked::Nothing => false,
+                // CR 607.2d: a mode this permanent's ability used up.
+                Picked::Option(mode) => *mode < mtg_contracts::ModalSpell::MAX_MODES as u32,
+                Picked::Things(_) | Picked::Nothing => false,
             }
     };
     object.choices.is_empty()

@@ -100,8 +100,8 @@ pub use quantity::Quantity;
 pub use remembered::{RememberedFact, spent_mana_read};
 pub(crate) use spell::modal_programs;
 pub use spell::{
-    ConditionalModeCount, ModalCountCondition, ModalSpell, ModeCost, SpellProgram, SpellResolution,
-    SpellTiming,
+    ConditionalModeCount, ModalCountCondition, ModalSpell, ModeChooser, ModeCost, SpellProgram,
+    SpellResolution, SpellTiming, Unchosen,
 };
 pub use spent_mana::{SpentGoal, SpentMeasure, SpentRead, SpentReader, spent_reads};
 pub use strict_io::{

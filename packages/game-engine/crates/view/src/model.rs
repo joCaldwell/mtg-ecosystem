@@ -645,6 +645,20 @@ impl<S: Space> Decision<S> {
             .get(index as usize)
             .ok_or_else(|| "index outside decision candidates".into())
     }
+    /// The one player a pick names.
+    pub fn picked_player(&self, answer: &Answer) -> Option<PlayerId> {
+        let Answer::Pick { picks } = answer else {
+            return None;
+        };
+        match (
+            &picks[..],
+            self.candidates.get(*picks.first()?.first()? as usize)?,
+        ) {
+            ([_], Candidate::Player { player }) => Some(*player),
+            _ => None,
+        }
+    }
+
     /// Read an indexed announcement in printed order, including repeats
     /// across all filled slots (CR 700.2d).
     pub fn selected_modes(&self, answer: &Answer) -> Result<Vec<u8>, String> {

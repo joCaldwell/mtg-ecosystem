@@ -1,5 +1,5 @@
 use super::costs::hybrid_symbol;
-use super::programs::{modal_shape, program, validate_program};
+use super::programs::{modal_links, modal_shape, program, validate_program};
 use super::{attachment_source, cell};
 use crate::*;
 
@@ -334,6 +334,7 @@ pub(super) fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), Stri
             return cell("modal", "announced_count");
         }
         modal_shape(&a.program, modal, Context::Activated)?;
+        modal_links(d, modal)?;
     }
     if let Some(result) = try_off_battlefield_activation(d, a) {
         return result;
