@@ -313,7 +313,7 @@ fn answer_each_choice(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result
             .ok_or("missing choice for each player")?
             .flag(Flag::Accept)?;
         progress(&mut task)?.2.push((member, yes));
-        optional_answered(txn, &task, node, member, yes)?;
+        optional_answered(txn, &task, node, member, yes, None)?;
     } else {
         let parts = parts(txn, &task, &each, member, decider.unwrap_or(member))?;
         if !parts.is_empty() {

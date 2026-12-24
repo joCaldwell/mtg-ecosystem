@@ -10,7 +10,8 @@ use crate::engine::{
     Space, Viewer, VisiblePickFate, Zone,
 };
 use mtg_contracts::kir::{
-    Atom, ChoiceBy, ChoiceDomain, Destination, Node, PlayerExpr, Pred, Ref, SetExpr, Verb, ZoneExpr,
+    Atom, ChoiceBy, ChoiceDomain, Destination, Domain, Node, PlayerExpr, Pred, Ref, SetExpr, Verb,
+    ZoneExpr,
 };
 use mtg_view::{ChooseValueKind, LibraryPartitionEnd};
 use std::borrow::Cow;
@@ -82,15 +83,71 @@ pub(super) fn destination(to: &Destination) -> &'static str {
     }
 }
 
+/// The move of `object` in full ("Put it into hand", "Exile Hill Giant face
+/// down"), without "of the library" when that does not fit `limit`: the card
+/// may be in it already.
+pub(super) fn moved(to: &Destination, object: &str, limit: usize) -> Option<String> {
+    let place = destination(to);
+    [place, short_place(to)].into_iter().find_map(|place| {
+        let words = match place.split_once(' ') {
+            // One of several goes elsewhere, so no object fits between.
+            Some(("Put", rest)) if rest.starts_with("one ") => place.into(),
+            Some((verb, rest)) => format!("{verb} {object} {rest}"),
+            None => format!("{place} {object}"),
+        };
+        Some(words).filter(|words| words.chars().count() <= limit)
+    })
+}
+
+/// [`destination`], with a place in the library said alone ("Put on top").
+pub(super) fn short_place(to: &Destination) -> &'static str {
+    let place = destination(to);
+    place.strip_suffix(" of the library").unwrap_or(place)
+}
+
+/// Refusing a move.
+pub(super) fn unmoved(to: &Destination) -> &'static str {
+    use Destination::*;
+    match to {
+        OwnerHand => "Don't put into hand",
+        OwnerLibraryTop => "Don't put on top",
+        OwnerLibraryBottom | OwnerLibraryBottomRandom => "Don't put on the bottom",
+        OwnerLibraryNth { .. } => "Don't put into the library",
+        OwnerLibraryShuffled => "Don't shuffle in",
+        OwnerGraveyard => "Don't put into the graveyard",
+        OneTappedRestOwnerHand | Battlefield { .. } | BattlefieldWithEffects { .. } => {
+            "Don't put into play"
+        }
+        Exile { .. } | ExileUntilSourceLeaves | ExileLinkedToSource { .. } => "Don't exile",
+    }
+}
+
 /// CR 608.2c, 614.1a: where a pick is instructed to go: a search's own
 /// destination, a verb's own pick, or a choice whose first unconditional
 /// step moves exactly the chosen cards. Any other first step (a reveal, a
 /// condition, another object) gives none, so no later step is guessed.
 pub(super) fn movement(node: &Node) -> Option<&Destination> {
     if let Node::Choose { var, body, .. } = node {
-        return match offers::first_step(body).verb()? {
-            Verb::Move { what, to } if moves_chosen(what, *var) => Some(to),
-            _ => None,
+        return match offers::first_step(body) {
+            // The chosen cards one at a time (CR 701.40e).
+            Node::ForEach {
+                var: member,
+                over: Domain::Objects { set },
+                body,
+            } if moves_chosen(set, *var) => match offers::first_step(body).verb()? {
+                Verb::Move {
+                    what:
+                        SetExpr::One {
+                            object: Ref::BoundVar { id },
+                        },
+                    to,
+                } if id == member => Some(to),
+                _ => None,
+            },
+            step => match step.verb()? {
+                Verb::Move { what, to } if moves_chosen(what, *var) => Some(to),
+                _ => None,
+            },
         };
     }
     match offers::first_step(node).verb()? {
@@ -159,6 +216,28 @@ fn fate(node: &Node) -> Option<VisiblePickFate> {
     moves_chosen(what, *var).then_some(fate)
 }
 
+/// CR 608.2c: where the next step puts the looked-at cards a pick leaves.
+fn left(txn: &RulesTxn, node: &Node) -> Option<String> {
+    let Node::Choose {
+        domain:
+            ChoiceDomain::Objects {
+                set: SetExpr::Revealed { var: shown, .. },
+                ..
+            },
+        ..
+    } = node
+    else {
+        return None;
+    };
+    match offers::next_step(txn, txn.active_kernel_task()?)?.verb()? {
+        Verb::Move {
+            what: SetExpr::Revealed { var, filter, .. },
+            to,
+        } if var == shown && filter.is_empty() => Some(format!("The rest: {}", destination(to))),
+        _ => None,
+    }
+}
+
 /// CR 608.2c: what a keeping choice's instruction does to what is not chosen.
 fn rest(node: &Node) -> Option<String> {
     Some(match node.rest_verb()? {
@@ -191,6 +270,15 @@ fn counted_action(node: &Node, min: u32, max: u32) -> Option<String> {
         return None;
     };
     let (action, what) = match offers::first_step(body).verb()? {
+        Verb::Move { what, to } => match to {
+            Destination::OwnerHand => ("Return", what),
+            Destination::Exile {
+                face_down: false, ..
+            }
+            | Destination::ExileUntilSourceLeaves
+            | Destination::ExileLinkedToSource { face_down: false } => ("Exile", what),
+            _ => return None,
+        },
         Verb::Untap { what } => ("Untap", what),
         Verb::Tap { what } => ("Tap", what),
         Verb::Destroy { what, .. } => ("Destroy", what),
@@ -201,7 +289,8 @@ fn counted_action(node: &Node, min: u32, max: u32) -> Option<String> {
         return None;
     }
     let noun = nouns::object_noun(filter, "permanent")?;
-    Some(format!("{action} {}", noun.between(min, max)))
+    let place = if action == "Return" { " to hand" } else { "" };
+    Some(format!("{action} {}{place}", noun.between(min, max)))
         .filter(|words| words.chars().count() <= PROMPT_LIMIT)
 }
 
@@ -525,7 +614,8 @@ fn describe_selection(
             if let Some(to) = caption {
                 ctx.detail = Some(to.into());
             }
-            ctx.detail = both(ctx.detail.take(), node.and_then(rest));
+            let rest = node.and_then(|node| rest(node).or_else(|| left(txn, node)));
+            ctx.detail = both(ctx.detail.take(), rest);
             // CR 608.2c-d: say which of your zones the cards come from.
             let put: Vec<_> = match node.and_then(Node::verb) {
                 Some(Verb::Search { player, search }) if action == "Put into play" => {
@@ -565,7 +655,7 @@ fn describe_selection(
                     _ if min == n => format!("Choose {} to keep", count(n)),
                     _ => format!("Choose {min}–{n} to keep"),
                 }
-            } else if limited
+            } else if (limited || n == 1)
                 && let Some(counted) = node.and_then(|node| counted_action(node, min, n))
             {
                 counted

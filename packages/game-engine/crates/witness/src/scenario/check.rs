@@ -511,6 +511,12 @@ fn check_offers(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -> bool {
                 };
                 let (mana, terms) = rest.split_once('=').unwrap_or((rest, ""));
                 assert_eq!(label.text, text, "{raw}");
+                let (x, mana) = mana.split_at(mana.len() - mana.trim_start_matches('X').len());
+                let (mana, less) = match mana.split_once('~') {
+                    Some((mana, less)) => (mana, Some(i64::from(parse_u32(less)).into())),
+                    None => (mana, None),
+                };
+                assert_eq!((label.x as usize, &label.less), (x.len(), &less), "{raw}");
                 let mana = (mana != "-").then(|| parse_mana_cost(mana));
                 assert_eq!(label.mana, mana, "{raw}");
                 assert_eq!(label.terms.join("|"), terms, "{raw}");
@@ -563,8 +569,8 @@ fn check_offers(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -> bool {
             let seen = next.observe_seat(d.player.0);
             let offered = seen.decision.unwrap().candidates;
             assert!(
-                matches!(offered.as_slice(), [Candidate::CastOption { label, mana, .. }]
-                if names(label, want_id) && (want_mana.is_none() || *mana == want_mana)),
+                matches!(offered.as_slice(), [Candidate::CastOption { label, .. }]
+                if names(label, want_id)),
                 "{raw}: got {offered:?}"
             );
             let label = &seen.decision_context.unwrap().candidates[0];

@@ -32,7 +32,7 @@
 //!   `qualities <c>=<name,...|->[/<lost>]`, `blocks <blocker>=<attacker|!attacker>`, `kw_changes <c>=<gained>/<lost>` (comma lists, `-` for empty), or `kw_changes <c>=-` for no change,
 //!   `col <c>=<W,U,...|->`, `mana <s>=<R:2,G:1|->`, `mana_abils <c>=<W,U|->`, `subtypes <c>=<s1,s2|->`,
 //!   `has_type <c>=<Kind>`, `kind <c>=<Kind>`, `no_pt <c>=y`, `monarch=<s|->`,
-//!   `can_cast[_grant] <c>=<y|n|text=mana[=term|term][@name|-]>`, `stack_cast <seat>=<flashback|->@name|-`,
+//!   `can_cast[_grant] <c>=<y|n|text=[X…]mana[~less][=term|term][@name|-]>`, `stack_cast <seat>=<flashback|->@name|-`,
 //!   `can_cast_back <c>=<y|n>`, `can_cast_down <c>=<y|n>`, `offer_to=<zone>[+tapped][/<rest>]|-`,
 //!   `can_face_up <c>=<y|n>`, `can_exile_hand <c>=<y|n>`, `can_land <c>=<y|n>`, `can_act <c>[.<i>]=<y|n>`, `can_act_grant <c>=<y|n>`, `can_mana <c>=<y|n>`,
 //!   `live <s>=<y|n>`, `step=<Step>`, `turn=<N>`, `face_down <c>=<y|n>`, `transforms <c>=<N>`,

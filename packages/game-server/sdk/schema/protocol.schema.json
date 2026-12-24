@@ -3391,6 +3391,13 @@
     "CandidateLabel": {
       "additionalProperties": false,
       "properties": {
+        "about": {
+          "description": "A created trigger's `about`, as its stack row will show it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "departed_creator_oracle_id": {
           "description": "Creator of a departed token, as shown on the live token. Prefer departed_oracle_id for copies.",
           "type": [
@@ -3441,7 +3448,7 @@
               "type": "null"
             }
           ],
-          "description": "CR 601.2f: how much generic mana picking this object takes off the\nspell's cost."
+          "description": "CR 601.2f: how much generic mana picking this object takes off the\nspell's cost, or how much reductions still take off the {X} of `x`."
         },
         "mana": {
           "anyOf": [
@@ -3452,7 +3459,7 @@
               "type": "null"
             }
           ],
-          "description": "The mana this option costs now. A cast from hand or the command zone\ncarries it only when it differs from the face's printed cost (CR 601.2f,\n903.8). None can also mean the cost is not known yet: X, a hybrid\nsymbol, or a reduction that counts targets."
+          "description": "The mana this option costs now. A cast from hand or the command zone\ncarries it only when it differs from the face's printed cost (CR 601.2f,\n903.8). None can also mean the cost is not known yet: a hybrid symbol,\nor a change that counts targets or reads X."
         },
         "objects": {
           "description": "None for no card list or if the decider cannot identify every card.\nAn empty pile is Some([]) (CR 700.3d).",
@@ -3508,6 +3515,13 @@
             "string",
             "null"
           ]
+        },
+        "x": {
+          "description": "CR 107.3a: how many {X} that cost has besides `mana`.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -15843,6 +15857,17 @@
               "const": "optional_answered",
               "type": "string"
             },
+            "number": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ExactQuantity"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The number the player chose: a payment's X, how many cards to draw\nor how much to divide. `answer` says it too."
+            },
             "player": {
               "format": "uint8",
               "maximum": 255,
@@ -16099,6 +16124,13 @@
             "kind": {
               "const": "token_created",
               "type": "string"
+            },
+            "name": {
+              "description": "Its name as it was created, for a token gone before any view\nshows it; absent when it had none.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "object": {
               "type": "string"

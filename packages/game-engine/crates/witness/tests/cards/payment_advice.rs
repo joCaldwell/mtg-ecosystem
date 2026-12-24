@@ -1296,6 +1296,10 @@ fn mana_hints_match_the_payment_that_follows() {
         record!("69d4ecac-4735-4667-bfc1-c8800b436d08"),
         record!("f1266a1b-bae6-4ded-b4d5-7586a5b6c5d0"),
         record!("1861e642-21d5-4232-89f3-b5557f2946c1"),
+        record!("eaabd151-2160-4bff-82c0-3fa88659be98"),
+        record!("68954295-54e3-4303-a6bc-fc4547a4e3a3"),
+        record!("faa0055b-c1d2-4ce7-875f-41b4be8030bd"),
+        record!("4eafe717-4ba4-4901-8c67-11757230eb54"),
         record!("4ea488b2-5ba0-4565-b928-570c8e03b926"),
         record!("043f869d-b11c-4c0d-9591-2bf0df7bde55"),
         record!("7e64b1dc-a238-4bff-98ff-2bea44340568"),
@@ -1370,6 +1374,21 @@ fn mana_hints_match_the_payment_that_follows() {
             "cast 0; pick -; t p1",
             true,
         ),
+        // CR 702.180a: harmonize casts it only from the graveyard.
+        (
+            "0H Synchronized Charge; 0B Grizzly Bears; 0B Forest",
+            "",
+            "cast 0; t 1",
+            true,
+        ),
+        // CR 702.119a: emerge takes off the mana value of a creature.
+        ("0H Elder Deep-Fiend; 0B Island*7", "", "cast 0", true),
+        (
+            "0H Elder Deep-Fiend; 0B Thunderbreak Regent; 0B Island*3",
+            "",
+            "cast 0; add_cost emerge; pickc 1",
+            false,
+        ),
         // CR 609.4b: any color pays for an opponent's exiled card.
         (stolen, "to Main", "cast 0", true),
         (&format!("{stolen}*2"), "to Main", "cast 0", false),
@@ -1437,6 +1456,13 @@ fn mana_hints_match_the_payment_that_follows() {
             "",
             "cast 0",
             true,
+        ),
+        // CR 113.6b, 702.10b: Anger gives haste once the Tower has sacrificed it.
+        (
+            "0H Grizzly Bears; 0H Llanowar Elves; 0B Forest; 0B Anger; 0B Mountain; 0B Phyrexian Tower",
+            "cast 1; pay 2; settle_stack",
+            "cast 0; mana 5.1; pickc 3; mana 1; pay -; settle_stack; chk zone 0=B",
+            false,
         ),
         // CR 611.3a, 700.5, 702.176a: a permanent that only stops being a
         // creature hides no shortage, but may make mana while it is one.

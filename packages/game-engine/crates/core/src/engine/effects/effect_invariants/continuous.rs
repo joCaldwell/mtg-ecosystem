@@ -370,7 +370,7 @@ fn created_by_step(
             .and_then(|token| token.origin.as_ref())
             .is_some_and(|created| {
                 created.stack_id == origin.stack_id
-                    && created.key == origin.source_key
+                    && created.key == origin.face_key()
                     && (created.instruction, &created.path) == (step.cursor, &step.path)
             })
 }
@@ -456,7 +456,7 @@ fn battlefield_capture(
             txn,
             &tokens::TokenOrigin {
                 stack_id: origin.stack_id,
-                key: origin.source_key,
+                key: origin.face_key(),
                 instruction: cursor,
                 path,
             },

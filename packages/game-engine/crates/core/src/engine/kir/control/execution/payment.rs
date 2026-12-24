@@ -228,6 +228,7 @@ pub(super) fn step_object_payment_answer(
         node,
         payer,
         matches!(choice, Candidate::Object { .. }),
+        None,
     )?;
     let candidates = txn.object_payment_candidates(payer, node)?;
     match choice {
@@ -268,7 +269,7 @@ pub(super) fn step_scalar_payment_answer(
             .ok_or("missing kernel decision")?
             .flag(Flag::Accept)?;
     if offered {
-        optional_answered(txn, &task, node, payer, accepted)?;
+        optional_answered(txn, &task, node, payer, accepted, None)?;
     }
     if !accepted {
         txn.rules_mut().pending = None;
@@ -475,7 +476,8 @@ fn finish_kernel_payment(
     let node = txn.node_at(&task)?.0.clone();
     if able {
         let payer = txn.kernel_mana_requirement(resume)?.0;
-        optional_answered(txn, &task, &node, payer, payment.is_some())?;
+        let x = payment.as_ref().and_then(|(_, x)| x.as_ref());
+        optional_answered(txn, &task, &node, payer, payment.is_some(), x)?;
     }
     match (payment, &node) {
         (

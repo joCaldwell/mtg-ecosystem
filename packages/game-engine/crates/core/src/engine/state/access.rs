@@ -141,6 +141,15 @@ impl RulesTxn {
         program_face(self, stack)
     }
 
+    /// CR 113.7a: the values that print the program `stack` runs, though its
+    /// source may have others by now; a spell's or an emblem's own key.
+    pub(crate) fn printed_key(
+        &self,
+        stack: &StackInstance,
+    ) -> Result<copiable_identity::ValuesKey, String> {
+        program_face(self, stack).map_or_else(|| stack.program_key(), Ok)
+    }
+
     #[inline]
     pub(crate) fn program_labels<'a>(
         &'a self,

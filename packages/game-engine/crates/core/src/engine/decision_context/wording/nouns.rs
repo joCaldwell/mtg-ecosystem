@@ -165,7 +165,7 @@ pub(super) fn target_short(spec: &TargetSpec) -> Option<Noun> {
     target_words(spec, Detail::Before)
 }
 
-/// A menu can keep the target's type when its qualifiers do not fit.
+/// A menu can keep the target's types when its qualifiers do not fit.
 pub(super) fn target_type(spec: &TargetSpec) -> Option<Noun> {
     target_words(spec, Detail::Type)
 }
@@ -229,10 +229,13 @@ fn target_words(spec: &TargetSpec, detail: Detail) -> Option<Noun> {
         parts.whose.clear();
         parts.tail.clear();
         if let Some(filter) = &spec.filter
-            && let [kind] = filter.types.as_slice()
             && parts.kinds.is_empty()
         {
-            parts.kinds.push(kind_name(kind));
+            match filter.types.as_slice() {
+                [kind] => parts.kinds.push(kind_name(kind)),
+                [] => {}
+                kinds => parts.union(kinds.iter().map(|k| kind_name(k).to_owned()).collect())?,
+            }
         }
         return parts.finish();
     }

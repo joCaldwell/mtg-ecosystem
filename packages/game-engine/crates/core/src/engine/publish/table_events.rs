@@ -51,7 +51,13 @@ pub(in crate::engine) enum Beat {
     Schedule(PlayerId, VisibleScheduleChange),
     Push(StackId),
     Resolving(StackId, Vec<PlayerId>),
-    OptionalAnswered(PlayerId, bool, StackId, Option<String>, Option<PlayerId>),
+    OptionalAnswered(
+        PlayerId,
+        bool,
+        StackId,
+        (Option<String>, Option<Quantity>),
+        Option<PlayerId>,
+    ),
     Depart(StackId, Exit, Option<Zone>, Option<ObjectId>),
     /// The seats shown the card as it moved and that card, whether it was
     /// sacrificed, and the library place it went to when proven.
@@ -837,7 +843,7 @@ impl Beat {
                 handle: stack(id)?,
                 passed: passed.clone(),
             },
-            Self::OptionalAnswered(player, accepted, id, ref answer, only) => {
+            Self::OptionalAnswered(player, accepted, id, (ref answer, ref number), only) => {
                 if only.is_some_and(|viewer| viewer != seat) {
                     return None;
                 }
@@ -845,6 +851,7 @@ impl Beat {
                     answer: answer.clone(),
                     player,
                     accepted,
+                    number: number.clone(),
                     source: stack(id),
                 }
             }
@@ -914,9 +921,13 @@ impl Beat {
                 player,
                 objects: permanents(before, after, seat, ids)?,
             },
+            // CR 708.2: face-down values, its own or copied, have no name.
             Self::Token(creator, id) => Event::TokenCreated {
                 creator,
                 object: new(id)?,
+                name: (after.copiable_definition(id).ok())
+                    .map(|values| values.name.clone())
+                    .filter(|name| !name.is_empty()),
             },
             Self::PrepareCopy(creator, id, source) => Event::PrepareCopyCreated {
                 creator,

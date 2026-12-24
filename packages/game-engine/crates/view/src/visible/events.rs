@@ -265,6 +265,10 @@ pub enum VisibleTableEvent {
         answer: Option<String>,
         player: PlayerId,
         accepted: bool,
+        /// The number the player chose: a payment's X, how many cards to draw
+        /// or how much to divide. `answer` says it too.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        number: Option<Quantity>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         source: Option<StackHandle>,
     },
@@ -333,6 +337,10 @@ pub enum VisibleTableEvent {
     TokenCreated {
         creator: PlayerId,
         object: ObjectHandle,
+        /// Its name as it was created, for a token gone before any view
+        /// shows it; absent when it had none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
     },
     /// CR 723.3c: the controller of a prepared permanent creates its copy in exile.
     PrepareCopyCreated {
