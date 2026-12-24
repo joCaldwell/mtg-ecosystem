@@ -1,7 +1,8 @@
 import { useMemo, type Dispatch, type SetStateAction } from 'react';
 import { spokenMana, type PlayAdapter, type PlayCard, type PlayMenuItem, type PlayMenuTarget, type PlayPlace } from '@multiverse/game-ui';
 import type { DecisionBinding, DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
-import { cardOffers, namedSlots, playOffers, shortCasts, stoppedCast, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import { cardOffers, namedSlots, playOffers, shortCasts, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import { stoppedCast } from '../../presentation/live-faces.ts';
 import { dropped, dropTablePairs, subjectSlots, type TablePairing } from '../../decisions/table-pairing.ts';
 import { partWords } from '../../presentation/live-mana.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';

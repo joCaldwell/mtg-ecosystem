@@ -1,3 +1,4 @@
+import type { Observation } from '@multiverse/game-server-sdk';
 import { counterBadge, EXILED_FACE_DOWN, facePair, fusedHalves } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayDoor, PlayFace, PlayLimited } from '@multiverse/game-ui';
 import { protectionText } from './live-effects.ts';
@@ -49,6 +50,17 @@ export function grantLines({ granted_abilities: grants = [] }: VisibleObject): s
   const said = new Map<string, number>();
   for (const { text } of grants) { if (!text) return null; said.set(text, (said.get(text) ?? 0) + 1); }
   return [...said].map(([text, n]) => n > 1 ? `${text} (×${n})` : text);
+}
+
+type DecisionContext = NonNullable<Observation['decision_context']>;
+/** What core says forbids casting `card`, or using its abilities, now (CR 101.2, 601.3, 602.5, 702.61a): each rule in
+ * its words, after the card that makes it where `named` knows one. */
+export function stoppedCast(context: Pick<DecisionContext, 'stopped'> | null | undefined, card: string,
+  named: (by: NonNullable<DecisionContext['source']>) => string | undefined): string[] {
+  return [...new Set((context?.stopped ?? []).flatMap(({ cards, abilities, by, text }) => {
+    const name = by && named(by), what = cards.includes(card) ? 'cast' : abilities?.includes(card) ? 'use abilities' : null;
+    return what ? [`Can't ${what}${name ? ` (${name})` : ''}: ${text}`] : [];
+  }))];
 }
 
 /** What core states about a permanent now and its printed card cannot show:
