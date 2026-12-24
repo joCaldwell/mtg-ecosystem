@@ -446,7 +446,7 @@ fn cast_short(
         false => (txn.open_target_cut(source, player, cast.cast_from)).ok()?,
     };
     let def = txn.proposal_definition(source, cast.face_down).ok()?;
-    if reach.opens_alternative(def) {
+    if reach.opens_way(def) {
         return None;
     }
     // CR 601.2a-b, 601.2f: so can one that reads what a cost option takes,
