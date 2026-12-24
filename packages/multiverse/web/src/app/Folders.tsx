@@ -106,15 +106,22 @@ export function useFolderFilter() {
   };
 }
 
+export const UNFILED_NOTICE = "The deck couldn't be filed, so it's under Unfiled.";
+
 /** New decks and copies can be filed immediately, including forks of a filed deck. */
 export function useDestination(initial = "", disabled = false) {
   const { layout, move } = useFolders();
+  const { toast } = useToast();
   const [id, setId] = useState(initial);
   const target = layout.folders.some(f => f.id === id) ? id : "";
+  const tryFile = async (deckId: number) => !target || await move([deckId], target);
   return {
     field: layout.folders.length ? <Field label="Folder"><FolderSelect value={target} disabled={disabled} onChange={setId} /></Field> : null,
-    /** False when the chosen folder didn't take the deck. */
-    file: async (deckId: number) => !target || await move([deckId], target),
+    /** For imports, which include the filing result in their own notice. */
+    tryFile,
+    async file(deckId: number) {
+      if (!await tryFile(deckId)) toast(UNFILED_NOTICE, { tone: "error" });
+    },
   };
 }
 
