@@ -55,7 +55,7 @@ pub use queries::{
     reads_past, references_moved_object, target_slots, uses_links, visit_verbs,
 };
 pub(crate) use queries::{
-    reads_linked_cards, requires_target, source_free_condition, target_free_condition,
+    reads_linked_cards, reads_source, requires_target, source_free_condition, target_free_condition,
 };
 pub use reads::{
     CostRead, EventReads, cost_reads, event_players, event_reads, reads_event_subject,
@@ -232,6 +232,33 @@ fn check_step(
     Ok(walk.out)
 }
 
+/// CR 608.2d: cards taken from a hand, a graveyard, the command zone or what
+/// an earlier step moved, so not permanents.
+struct CardPool {
+    var: u32,
+    /// They are in their owners' hands.
+    hand: bool,
+    /// CR 408.3: they are in the command zone.
+    command: bool,
+    /// CR 110.2a: the one player who took them.
+    taker: Option<PlayerExpr>,
+    /// The one player whose zone they came from.
+    owner: Option<PlayerExpr>,
+    /// Only creature cards.
+    creature: bool,
+}
+
+/// CR 401.4, 701.20e: whose cards an inspected variable shows, and to whom.
+#[derive(Clone)]
+struct InspectedZone {
+    var: u32,
+    player: PlayerExpr,
+    /// Their hand, not their library.
+    hand: bool,
+    /// The one player who sees them; `None` when every player does.
+    viewer: Option<PlayerExpr>,
+}
+
 struct Walk<'a, 'e> {
     env: &'a Env<'e>,
     /// Collect references only: no scope, kind or audit judgement.
@@ -274,9 +301,8 @@ struct Walk<'a, 'e> {
     /// CR 608.2d, 707.2: the chosen set is on the battlefield. Only a
     /// mandatory singleton can also serve as a copy original.
     permanent_choices: Vec<(u32, SetExpr, bool)>,
-    /// CR 608.2d: object choices taken from the controller's graveyard, or
-    /// from cards an earlier step moved, which may be put onto the battlefield.
-    graveyard_pools: Vec<u32>,
+    /// CR 608.2d: the cards enclosing choices and counts took.
+    card_pools: Vec<CardPool>,
     /// Variables that hold at most one object, however they are chosen.
     single_vars: BTreeSet<u32>,
     /// CR 701.20a: inspected variables whose cards every player saw.
@@ -288,10 +314,9 @@ struct Walk<'a, 'e> {
     linked_pool: Option<u32>,
     /// Singleton choices binding one side of this attachment (CR 608.2d).
     attachment_choices: Vec<u32>,
-    /// Inspected variables whose cards are the controller's own library
-    /// cards: an inspection of their library's top, or a choice among one.
-    /// The controller is then the owner who orders them (CR 401.4).
-    own_library: Vec<u32>,
+    /// CR 401.4: the one player's library or hand each inspected variable
+    /// shows cards of, or a choice among them. That player owns the cards.
+    inspected_zones: Vec<InspectedZone>,
     /// CR 406.3: inspected variables whose library cards only the
     /// controller looked at, and choices among them. The controller may go on
     /// looking at one exiled face down.
@@ -447,11 +472,11 @@ impl<'a, 'e> Walk<'a, 'e> {
             permanent_choices: vec![],
             single_vars: BTreeSet::new(),
             shown_vars: BTreeSet::new(),
-            graveyard_pools: vec![],
+            card_pools: vec![],
             counted_pool: None,
             linked_pool: None,
             attachment_choices: vec![],
-            own_library: vec![],
+            inspected_zones: vec![],
             looked: vec![],
             public_prefix: None,
             partition: None,

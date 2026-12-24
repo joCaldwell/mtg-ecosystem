@@ -1,5 +1,5 @@
 import type { Answer, AutopilotRequest, AutopilotResult, Decision, DecisionContext, Observation, PassStops, PaymentAdviceResponse } from '@multiverse/game-server-sdk';
-import { costText, costTotal, livePool, partKey } from '../presentation/live-mana.ts';
+import { costText, costTotal, manaPool, partKey } from '../mana/cost.ts';
 export type PlannedMana = NonNullable<NonNullable<AutopilotRequest['pay']>['plan']>[number];
 /** Reserve mana the player picked for one part of the payment. */
 export type ReservePick = NonNullable<NonNullable<AutopilotRequest['pay']>['reserve']>[number];
@@ -161,7 +161,7 @@ export function optionCostText(option: ManaOption): string {
 }
 /** "3 G, 1 U"; mana with a rule says so. */
 export function poolText(pool: ManaPool): string {
-  const { mana, restricted = [] } = livePool({ mana: pool });
+  const { mana, restricted = [] } = manaPool(pool);
   return [...Object.entries(mana).map(([color, amount]) => `${amount} ${color}`), ...restricted.map(({ amount, color }) => `${amount} ${color} (restricted)`)].join(', ') || 'empty';
 }
 

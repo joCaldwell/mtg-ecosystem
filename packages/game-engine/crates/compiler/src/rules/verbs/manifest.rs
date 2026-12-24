@@ -25,6 +25,8 @@ fn face_down(controller: PlayerExpr, ward: bool) -> Destination {
             listing: None,
             ward,
         }),
+        attached: None,
+        changes: vec![],
     }
 }
 
@@ -51,7 +53,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
             .is_some_and(|zone| zone.zone == ast::Zone::Hand)
     {
         let entry = face_down(PlayerExpr::you(cx.context), ward);
-        return move_zone::chosen(cx, what, entry, None)?.ok_or_else(|| reject("hand"));
+        return move_zone::chosen(cx, what, entry)?.ok_or_else(|| reject("hand"));
     }
     let ast::ObjectRef::LibraryCards(prefix) = what else {
         return Err(reject("library_prefix"));

@@ -1,9 +1,9 @@
 //! Search visibility queries and snapshot invariant validation.
-use mtg_contracts::kir::{Amount, Destination, PlayerExpr, Resolved, SearchSpec, SelectionZone};
+use mtg_contracts::kir::{Amount, Destination, PlayerExpr, Resolved, SearchSpec};
 
 use super::{
     EntryAnswers, SearchPhase, SearchProgress, Task, apnap_rank, measured_search_bounds,
-    order_found_cards, ordered_selection,
+    order_found_cards,
 };
 use crate::engine::replacement::ReplacementChoice;
 use crate::engine::{Frame, ObjectId, PlayerId, RulesTxn};
@@ -50,10 +50,8 @@ fn active_library_search(txn: &RulesTxn) -> Option<&SearchProgress> {
         return None;
     };
     let progress = task.search_progress()?;
-    (txn.is_live(progress.chooser)
-        && progress.from == SelectionZone::Library
-        && !matches!(progress.phase, SearchPhase::Settle { .. }))
-    .then_some(progress)
+    (txn.is_live(progress.chooser) && !matches!(progress.phase, SearchPhase::Settle { .. }))
+        .then_some(progress)
 }
 
 fn search_library_viewer(txn: &RulesTxn) -> Option<PlayerId> {
@@ -106,7 +104,7 @@ fn validate_search(txn: &RulesTxn, task: &Task, progress: &SearchProgress) -> Re
     } else {
         progress.group.is_empty() && txn.captured_chooser(task, player)? == Some(chooser)
     };
-    if !chooser_valid || search.from != progress.from || !locked {
+    if !chooser_valid || !locked {
         return Err(invalid());
     }
     let locked = Amount::fixed(i64::from(maximum));
@@ -121,9 +119,7 @@ fn validate_search(txn: &RulesTxn, task: &Task, progress: &SearchProgress) -> Re
     };
     let valid = match &progress.phase {
         SearchPhase::Pick { found } => {
-            bounds
-                .as_ref()
-                .is_none_or(|bounds| bounds.needs_choice(ordered_selection(search)))
+            bounds.as_ref().is_none_or(|bounds| bounds.needs_choice())
                 && (found.is_empty()
                     || (search.group.is_some()
                         && match &bounds {
@@ -153,9 +149,8 @@ fn validate_search(txn: &RulesTxn, task: &Task, progress: &SearchProgress) -> Re
             }
             !RulesTxn::search_enters(&search.to)
                 && lawful_answer(found)?
-                && (ordered_selection(search)
-                    || (search.to != Destination::OwnerLibraryTop
-                        && found.windows(2).all(|w| w[0] < w[1])))
+                && !search.to.is_top()
+                && found.windows(2).all(|w| w[0] < w[1])
         }
         SearchPhase::Entry { found, answers } => {
             // Found cards stay in their origin zone until entry choices

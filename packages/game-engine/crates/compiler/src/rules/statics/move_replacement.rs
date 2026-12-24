@@ -262,6 +262,8 @@ pub(super) fn discard_replacement(
                         counters,
                         attacking: None,
                         face: kir::EntryFace::Front,
+                        attached: None,
+                        changes: vec![],
                     },
                     reveal: false,
                 },
@@ -388,7 +390,7 @@ fn destination(steps: &[ast::Effect]) -> Option<(&ast::ObjectRef, kir::EventChan
             .then_some((
                 what.as_ref(),
                 kir::EventChange::Destination {
-                    to: kir::Destination::OwnerLibraryTop,
+                    to: kir::Destination::library(kir::LibraryPlace::Top),
                     reveal: true,
                 },
                 Then::Shuffle,

@@ -635,9 +635,11 @@ fn activation_words(
 /// CR 608.2c: both steps of an effect that has two, when both have words and
 /// fit within `limit`; otherwise the first step alone.
 fn effect_words(program: &SpellProgram, limit: usize) -> String {
-    let words = |step: &Node, limit| match step.verb() {
-        Some(verb) => menu::verb_words(verb, &program.targets, limit),
-        None => offers::action_words(step).map(|words| words.1.into()),
+    let words = |step: &Node, limit| {
+        menu::action_words(step, &program.targets, limit).or_else(|| match step.verb() {
+            Some(_) => None,
+            None => offers::action_words(step).map(|words| words.1.into()),
+        })
     };
     let steps = offers::printed_steps(program.instructions.iter().flat_map(|instruction| {
         let Instruction::Kernel { node, .. } = instruction;

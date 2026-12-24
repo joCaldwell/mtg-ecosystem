@@ -177,6 +177,7 @@ fn in_library(what: &SetExpr) -> Option<bool> {
             | ZoneExpr::Graveyards
             | ZoneExpr::Graveyard { .. }
             | ZoneExpr::Hand { .. }
+            | ZoneExpr::Command { .. }
             | ZoneExpr::Exile
             | ZoneExpr::Stack => Some(false),
         },
@@ -200,26 +201,25 @@ fn in_library(what: &SetExpr) -> Option<bool> {
 
 fn moves_library_card(verb: &Verb) -> Option<bool> {
     let to_library = |to: &Destination| match to {
-        Destination::OwnerLibraryTop
-        | Destination::OwnerLibraryBottom
-        | Destination::OwnerLibraryNth { .. }
-        | Destination::OwnerLibraryBottomRandom
-        | Destination::OwnerLibraryShuffled => true,
+        Destination::Library { .. } => true,
         Destination::Exile { .. }
         | Destination::ExileUntilSourceLeaves
         | Destination::ExileLinkedToSource { .. }
         | Destination::OwnerHand
         | Destination::OneTappedRestOwnerHand
         | Destination::OwnerGraveyard
-        | Destination::Battlefield { .. }
-        | Destination::BattlefieldWithEffects { .. } => false,
+        | Destination::Command
+        | Destination::Battlefield { .. } => false,
     };
     match verb {
-        Verb::Draw { .. } | Verb::Mill { .. } | Verb::ExileLibraryTop { .. } => Some(true),
+        Verb::Draw { .. }
+        | Verb::Mill { .. }
+        | Verb::Search { .. }
+        | Verb::ExileLibraryTop { .. } => Some(true),
         Verb::PartitionLibraryTop { destination, .. } => {
             Some(*destination == LibraryPartitionDestination::Graveyard)
         }
-        Verb::Search { search, .. } => Some(search.from.is_library() || to_library(&search.to)),
+
         Verb::Move { to, .. } if to_library(to) => Some(true),
         Verb::Move { what, .. } | Verb::Play { what, .. } => in_library(what),
         Verb::CopyStackObject { .. }

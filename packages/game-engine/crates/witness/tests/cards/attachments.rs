@@ -58,6 +58,8 @@ fn attach_on_resolution_skullclamp_and_protection() {
     const FIST: &str = record!("93c2b91d-7d4e-483c-a11f-4a525f881503");
     const SEASON: &str = record!("01546b7d-a233-4176-8843-d732074dc5b6");
     const AKROMA: &str = record!("107f204c-9fd3-490d-8887-be63d14fc6a4");
+    const GIFT: &str = record!("2c11c72f-5b04-47d8-bdf8-8d9d197ebc1b");
+    const MURDER: &str = record!("938b4e2c-88d9-4637-bc00-e228920c9a78");
     const BLINK: &str = record!("6879f5ce-7a1b-4606-bad1-885779b0d456");
     run_cases(&[
         (
@@ -164,6 +166,36 @@ fn attach_on_resolution_skullclamp_and_protection() {
             "any; 0B Paradise Mantle; 0B Grizzly Bears; 0H March of the Machines; 0B Island*5; libs Island*6",
             "use 0 t=1 pay=3 check; chk attach 0=1; play 2 pay=4,5,6,7 check; settle",
             "attach 0=-; zone 0=G0",
+        ),
+        (
+            "an Aura returns attached to the creature it came back with",
+            &[GIFT, MURDER],
+            "any; 0H Gift of Immortality; 0H Murder; 0B Grizzly Bears; 0B Plains*3; 0B Swamp*3; libs Island*4",
+            "play 0 t=2 pay=3,4,5; play 1 t=2 pay=6,7,8; settle_stack; chk zone 2=B; chk zone 0=G0; recover; to End; settle_stack",
+            "zone 0=B; attach 0=2; zone 2=B",
+        ),
+        (
+            "an Aura whose creature left again stays in the graveyard",
+            &[
+                GIFT,
+                MURDER,
+                record!("837182db-1bf3-4a2c-bd01-1af9d9873561"),
+            ],
+            "any; 0H Gift of Immortality; 0H Murder; 0H Unsummon; 0B Grizzly Bears; 0B Plains*3; 0B Swamp*3; 0B Island; libs Island*4",
+            "play 0 t=3 pay=4,5,6; play 1 t=3 pay=7,8,9; settle_stack; play 2 t=3 pay=10; settle_stack; to End; settle_stack",
+            "zone 0=G0; zone 3=H0",
+        ),
+        (
+            "Mantle returns what can be attached to its creature; Equipment comes attached",
+            &[
+                record!("7424560f-557f-4bc9-a3e7-eb890c73aaa3"),
+                SKULLCLAMP,
+                PACIFISM,
+                record!("706ae742-1807-44b7-a4fa-f2e26f61519a"),
+            ],
+            "any; 0H Mantle of the Ancients; 0G Skullclamp; 0G Pacifism; 0G Wild Growth; 0B Grizzly Bears; 0B Plains*5; libs Island*4",
+            "play 0 t=4 pay=5..=9 prio; choice; t 1,2,3; recover; settle_stack",
+            "attach 1=4; attach 2=4; zone 3=G0; pt 4=6/4",
         ),
     ]);
 }

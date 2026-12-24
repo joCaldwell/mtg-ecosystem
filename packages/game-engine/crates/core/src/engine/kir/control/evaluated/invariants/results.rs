@@ -260,7 +260,7 @@ fn validate_battlefield_result(
         }
         Verb::Move {
             what,
-            to: Destination::Battlefield { .. } | Destination::BattlefieldWithEffects { .. },
+            to: Destination::Battlefield { .. },
         } => match what {
             SetExpr::Past {
                 of: Past::Kept { id },
@@ -308,24 +308,13 @@ fn validate_battlefield_result(
     if result.events.len() != count || result.amount != Some(Quantity::from(count as i64)) {
         return Err("invalid battlefield arrival count".into());
     }
-    let exiles = matches!(verb, Verb::Search { search, .. }
-        if search.result_zone() == Some(ZoneExpr::Exile));
     for (event, object) in result.events.iter().zip(&result.objects) {
         let successor = object.successor.ok_or("missing battlefield successor")?;
         let owner = rules.cards[&object.prior.card].owner;
-        // Turn history confirms the entries; an exiled card has none.
-        let settled = if exiles {
-            object.destination == Some(Zone::Exile)
-        } else {
-            object.destination == Some(Zone::Battlefield)
-                && rules.history.confirms_entry(
-                    rules.turn.number,
-                    verb,
-                    owner,
-                    successor,
-                    Some(event),
-                )
-        };
+        let settled = object.destination == Some(Zone::Battlefield)
+            && rules
+                .history
+                .confirms_entry(rules.turn.number, verb, owner, successor, Some(event));
         if !settled {
             return Err("unconfirmed step arrival".into());
         }

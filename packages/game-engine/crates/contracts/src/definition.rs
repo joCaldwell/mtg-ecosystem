@@ -3,8 +3,8 @@ use crate::{
     CastRole, CastZone, Characteristics, ChosenCostAction, ChosenObjectCost, CostTerm,
     FaceDownCast, FaceLayout, FunctioningZone, HandExileAction, Instruction, Keyword, ManaAbility,
     ModalSpell, OpeningHandAction, PaidOptions, RoomStates, SourceLabels, SourceProvenance,
-    SpellCostTerm, SpellProgram, SpendOnly, StaticAbility, StepAbility, TriggeredAbility,
-    grant_step_abilities, is_grant_step, kir, step_grants,
+    SpellCostTerm, SpellProgram, SpendOnly, StaticAbility, StepAbility, TokenRecipe,
+    TriggeredAbility, grant_step_abilities, is_grant_step, kir, step_grants,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -382,6 +382,34 @@ impl Definition {
         for node in nodes.chain(&self.rebound).chain(self.replacement_bodies()) {
             node.each_node(visit);
         }
+    }
+
+    /// Every token recipe in the text of this card's faces: what it creates
+    /// and what it makes other creations into, not what those tokens create.
+    pub fn token_recipes(&self) -> Vec<&TokenRecipe> {
+        let faces = [Some(self), self.back_face.as_deref(), self.fused.as_deref()];
+        let mut found = vec![];
+        for face in faces.into_iter().flatten() {
+            face.each_text_node(&mut |node| {
+                if let kir::Node::Do(kir::Verb::CreateTokens { parts, .. }) = node {
+                    found.extend(parts.iter().filter_map(|part| match &part.token {
+                        kir::TokenSpec::Recipe(recipe) => Some(recipe),
+                        kir::TokenSpec::Copy { .. } => None,
+                    }));
+                }
+            });
+            for ability in face.static_abilities.iter().chain(face.emblem_statics()) {
+                if let crate::StaticEffect::Rule {
+                    rule: kir::StaticRule::Replacement { replacement },
+                    ..
+                } = &ability.effect
+                    && let kir::EventChange::Tokens { change } = &replacement.change
+                {
+                    found.extend(change.recipes());
+                }
+            }
+        }
+        found
     }
 
     /// CR 614.6, 615.5: the instructions that go with this face's replacement

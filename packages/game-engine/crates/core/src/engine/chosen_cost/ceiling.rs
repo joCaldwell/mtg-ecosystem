@@ -8,11 +8,11 @@ use crate::query::production::{
     moves_no_counter, own_change, pred_reads_pt, set_reads_pt, static_interference, tap_stable,
 };
 use crate::query::{CharacteristicsFacts, PlayerView, Tri, matches_atom, player_in};
-use mana::{BoardProduction, board_interference};
+use mana::{BoardProduction, EffectEnd, board_interference, effect_end};
 use mana_permanents::ManaReader;
 use mtg_contracts::kir::{
     Amount, Atom, Change, EventPattern, Lasting, PlayerAction, PlayerRestriction, ProducedType,
-    Ref, SetExpr, StaticEffect, StaticRule, Until, ZoneExpr,
+    Ref, SetExpr, StaticEffect, StaticRule, ZoneExpr,
 };
 use mtg_contracts::{CostTerm, ManaColors, ManaOutput, ManaSplit};
 use payments::ManaUse;
@@ -341,7 +341,7 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
     let places = (sources.iter())
         .flat_map(|(_, abilities)| abilities)
         .any(|(_, ability)| mana_permanents::steps_place_counters(ability));
-    let mut whole = board_interference(txn, false, counters_move || places).ok()??;
+    let mut whole = board_interference(txn, player, false, counters_move || places).ok()??;
     whole.places_counters |= (sources.iter())
         .flat_map(|(_, abilities)| abilities)
         .flat_map(|(_, ability)| &ability.costs.0)
@@ -671,7 +671,8 @@ pub(in crate::engine) fn power_may_rise(
             return Ok(true);
         }
     }
-    if (rules.effects.iter()).any(|e| matches!(e.duration.until, Until::AsLongAs { .. })) {
+    let lasts = |effect| matches!(effect_end(txn, player, effect, true), EffectEnd::Never);
+    if !rules.effects.iter().all(lasts) {
         return Ok(true);
     }
     for object in (rules.objects.values()).filter(|o| o.present_on_battlefield()) {

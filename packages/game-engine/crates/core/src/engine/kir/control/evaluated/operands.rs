@@ -123,7 +123,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn evaluated_set(
+    pub(in crate::engine::kir::control) fn evaluated_set(
         &self,
         task: &Task,
         zone: &ZoneExpr,
@@ -239,6 +239,10 @@ pub(super) fn measured_object(
     let entry = txn.entry(frame.stack_id)?;
     match object {
         Ref::Source => txn.source_facts(entry).map(Some),
+        Ref::AttachedTo => txn
+            .source_host(entry)?
+            .map(|host| txn.object_before(host))
+            .transpose(),
         // CR 113.7a, 608.2h: the grantor as it is now, or as last known.
         Ref::Grantor => {
             let record = entry
@@ -686,23 +690,32 @@ fn evaluated_set(
             atom => rest.push(atom.clone()),
         }
     }
-    // CR 400.3, 404.2: the cards in one denoted player's hand or
-    // graveyard, read in object order with the filter's characteristics.
-    if let ZoneExpr::Hand { of } | ZoneExpr::Graveyard { of } = zone {
+    // CR 400.3, 404.2, 408.3: the cards in each denoted player's hand,
+    // graveyard or part of the command zone, read in object order with the filter's characteristics.
+    if let ZoneExpr::Hand { of } | ZoneExpr::Graveyard { of } | ZoneExpr::Command { of } = zone {
         if rest
             .iter()
             .any(|atom| crate::engine::kir::named_controller(atom).is_some())
         {
             return Err("an owned-zone set has no controller filter".into());
         }
-        let owner = match txn.measured_player(task, of)? {
-            Resolved::Present(owner) => owner,
+        let owners = if of.is_group() {
+            txn.evaluated_players(task, of)?
+        } else {
+            match txn.measured_player(task, of)? {
+                Resolved::Present(owner) => Resolved::Present(vec![owner]),
+                Resolved::Absent(reason) => Resolved::Absent(reason),
+            }
+        };
+        let owners = match owners {
+            Resolved::Present(owners) => owners,
             Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
         };
-        let at = if matches!(zone, ZoneExpr::Hand { .. }) {
-            Zone::Hand { owner }
-        } else {
-            Zone::Graveyard { owner }
+        let within = |at: Zone| match (zone, at) {
+            (ZoneExpr::Hand { .. }, Zone::Hand { owner })
+            | (ZoneExpr::Graveyard { .. }, Zone::Graveyard { owner })
+            | (ZoneExpr::Command { .. }, Zone::Command { owner }) => owners.contains(&owner),
+            _ => false,
         };
         let you = txn.entry(txn.kernel_root()?.stack_id)?.controller;
         let rest = Pred(rest);
@@ -712,7 +725,7 @@ fn evaluated_set(
                 .objects
                 .values()
                 .filter(|object| {
-                    object.zone == at
+                    within(object.zone)
                         && !excluded.contains(&object.id)
                         && crate::query::matches_pred(&txn.object_facts(object), you, &rest)
                             .is_yes()

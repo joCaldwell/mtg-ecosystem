@@ -1617,6 +1617,8 @@ struct PossibleAbilityLoss<'a> {
 /// on printed text. A source needs a single proved set of mana abilities.
 enum ObjectRows<'a> {
     Template(&'static PrintedAbilities),
+    /// A token's text is one of these, its creator's recipes.
+    Recipes(Vec<&'a PrintedAbilities>),
     Active(&'a Definition),
     /// Several texts, none of them proved to be the whole: both faces of a
     /// card, or each card of a merged permanent (CR 702.140e).
@@ -1631,17 +1633,18 @@ struct AbilityRows<'a> {
 
 impl<'a> ObjectRows<'a> {
     fn possible(&self) -> impl Iterator<Item = AbilityRows<'a>> {
-        let (template, texts) = match self {
-            Self::Template(t) => (Some(*t), &[][..]),
-            Self::Active(d) => (None, std::slice::from_ref(d)),
-            Self::Several(texts) => (None, texts.as_slice()),
+        let (recipes, texts) = match self {
+            Self::Template(t) => (std::slice::from_ref(t), &[][..]),
+            Self::Recipes(recipes) => (recipes.as_slice(), &[][..]),
+            Self::Active(d) => (&[][..], std::slice::from_ref(d)),
+            Self::Several(texts) => (&[][..], texts.as_slice()),
         };
-        let template = template.map(|t| AbilityRows {
+        let recipes = recipes.iter().map(|t| AbilityRows {
             mana: &t.mana_abilities,
             statics: &t.static_abilities,
             triggered: &t.triggered,
         });
-        (template.into_iter()).chain(texts.iter().map(|d| AbilityRows {
+        recipes.chain(texts.iter().map(|d| AbilityRows {
             mana: &d.mana_abilities,
             statics: &d.static_abilities,
             triggered: &d.triggered,
@@ -1659,7 +1662,7 @@ impl<'a> ObjectRows<'a> {
         match self {
             Self::Template(t) => Some(&t.mana_abilities),
             Self::Active(d) => Some(&d.mana_abilities),
-            Self::Several(_) => None,
+            Self::Several(_) | Self::Recipes(_) => None,
         }
     }
 
@@ -1667,7 +1670,7 @@ impl<'a> ObjectRows<'a> {
         match self {
             Self::Template(t) => Some(&t.activated),
             Self::Active(d) => Some(&d.activated),
-            Self::Several(_) => None,
+            Self::Several(_) | Self::Recipes(_) => None,
         }
     }
 }
@@ -1867,7 +1870,17 @@ fn object_rows<'a>(catalog: &'a Catalog, object: &VisibleObject) -> Option<Objec
         if let Some(token) = token.predefined {
             return Some(ObjectRows::Template(token.printed_abilities()));
         }
-        object.copied_oracle_id.as_ref()?;
+        // CR 111.3: a permanent that isn't told to have more text has that of
+        // a recipe of its creator ([`VisibleObject::mana_text`]).
+        if object.copied_oracle_id.is_none() {
+            let told = object.mana_text.is_none()
+                && object.zone == Zone::Battlefield
+                && !object.phased_out;
+            let creator = token.creator_oracle_id.as_deref().filter(|_| told)?;
+            let recipes = catalog.definition_by_oracle_id(creator)?.token_recipes();
+            let texts = recipes.into_iter().map(|recipe| &recipe.abilities);
+            return Some(ObjectRows::Recipes(texts.collect()));
+        }
     }
     // CR 707.2, 731.2a: a copy of a merged permanent names its top card
     // alone. A proof doesn't tell the rest of its text.

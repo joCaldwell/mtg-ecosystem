@@ -375,17 +375,6 @@ impl<A: LifeAmount> ActivationCost<A> {
         }
     }
 
-    /// CR 601.2h: one chosen cost paid with permanents, beside any mana.
-    pub(crate) fn takes_chosen_permanents(&self) -> bool {
-        let chosen = self
-            .0
-            .iter()
-            .filter(|term| !matches!(term, CostTerm::Mana { .. }));
-        matches!(chosen.collect::<Vec<_>>()[..], [CostTerm::Object {
-            cost: ObjectCost::Chosen(cost),
-        }] if cost.action.takes_permanents())
-    }
-
     /// A chosen removal may spend counters on the source itself. Do not
     /// admit a second term that can change that same balance (CR 601.2h).
     pub(crate) fn competing_counter_cost(&self) -> Option<&'static str> {
@@ -461,7 +450,7 @@ impl<A: LifeAmount> ActivationCost<A> {
                     },
                 ),
                 // CR 602.2b, 601.2h: a hand or graveyard source pays with
-                // objects it doesn't share a zone with (CR 702.49a).
+                // permanents (CR 702.49a), and a graveyard one with any objects.
                 CostTerm::Object {
                     cost: ObjectCost::Chosen(cost),
                 } => (
@@ -473,10 +462,8 @@ impl<A: LifeAmount> ActivationCost<A> {
                         cost.valid_counting_x() && !cost.picked_count()
                             || cost.valid_taking_all() && battlefield
                     }) && (battlefield
-                        || matches!(zone, FunctioningZone::Hand | FunctioningZone::Graveyard)
-                            && cost.action.takes_permanents()
                         || zone == FunctioningZone::Graveyard
-                            && cost.action == ChosenCostAction::Discard),
+                        || zone == FunctioningZone::Hand && cost.action.takes_permanents()),
                 ),
                 CostTerm::RemovePlayerCounters { counter, amount } => (
                     8,
