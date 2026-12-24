@@ -1,3 +1,4 @@
+import { MAX_COPIES } from "../deck/quantity.ts";
 import { withReadContext } from "../read-context.ts";
 import { requireWritable, spendAction } from "../safety.ts";
 import { executeCommand, type CommandMeta } from "../commands.ts";
@@ -719,7 +720,7 @@ export const TOOLS: ToolDef[] = [
         .array(
           z.strictObject({
             card: cardRef,
-            quantity: z.number().int().min(1).optional().describe("Copies to add (default 1)."),
+            quantity: z.number().int().min(1).max(MAX_COPIES).optional().describe("Copies to add (default 1)."),
             slot: z.string().optional().describe("An existing primary purpose slot."),
             secondary_slots: z.array(z.string()).optional().describe("Additional purpose slots; omit to retain a maybe card's assignments."),
           }),

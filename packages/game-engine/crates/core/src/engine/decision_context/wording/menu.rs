@@ -9,7 +9,8 @@ use mtg_contracts::kir::{
     InspectSource, InspectVisibility, InstallableRule, KeywordAction, Lasting,
     LibraryPartitionDestination, Node, ObjectDesignation, PlayAction, PlayerCounterKind,
     PlayerDesignation, PlayerExpr, PlayerResult, Ref, ReplacedEvent, SetExpr, SpellCostChange,
-    SpellRuleGift, TokenPart, TokenSpec, TurnPart, ValueDomain, Verb, ZoneExpr,
+    SpellRuleGift, SubtypeFamily, SubtypesValue, TokenPart, TokenSpec, TurnPart, ValueDomain, Verb,
+    ZoneExpr,
 };
 use mtg_view::{keyword_name, keyword_text};
 
@@ -95,26 +96,55 @@ fn continuous(changes: &[Change]) -> Option<String> {
     (!gives.is_empty()).then(|| format!("Give {}", and_list(&gives)))
 }
 
-/// CR 613.4b: the size `changes` first sets the one target, or the source
-/// itself, to.
-fn set_size(what: &SetExpr, changes: &[Change], targets: &[TargetSpec]) -> Option<String> {
-    let Change::SetPowerToughness {
-        power: Some(power),
-        toughness: Some(toughness),
-    } = changes.first()?
-    else {
+/// CR 613.1d-e, 613.4b: the size `changes` sets the one target, or the source
+/// itself, to, and the creature types it then has: "Become a 3/3 Elk". Only new
+/// types and colors may come before the size.
+fn set_size(
+    what: &SetExpr,
+    changes: &[Change],
+    targets: &[TargetSpec],
+    fits: impl Fn(&String) -> bool,
+) -> Option<String> {
+    let mut becomes = String::new();
+    for change in changes {
+        match change {
+            Change::SetPowerToughness {
+                power: Some(power),
+                toughness: Some(toughness),
+            } => {
+                let size = format!("{}/{}", power.as_fixed()?, toughness.as_fixed()?);
+                becomes.insert_str(0, &size);
+                break;
+            }
+            Change::Subtypes {
+                family: SubtypeFamily::Creature,
+                subtypes: SubtypesValue::Listed { subtypes },
+                ..
+            } => subtypes.iter().for_each(|name| {
+                becomes.push(' ');
+                becomes.push_str(name);
+            }),
+            Change::SetCardTypes { .. } | Change::Colors { .. } => {}
+            _ => return None,
+        }
+    }
+    if !becomes.starts_with(|c: char| c.is_ascii_digit()) {
         return None;
-    };
-    let size = format!("{}/{}", power.as_fixed()?, toughness.as_fixed()?);
+    }
+    if becomes.contains(' ') {
+        becomes = format!("{} {becomes}", nouns::article(&becomes));
+    }
     match what {
         SetExpr::One {
             object: Ref::Source,
-        } => Some(format!("Become {size}")),
+        } => Some(format!("Become {becomes}")).filter(fits),
         SetExpr::One {
             object: Ref::Target { slot },
         } => {
-            let noun = nouns::target_noun(targets.get(*slot as usize)?)?;
-            Some(title(&format!("{} becomes {size}", noun.target())))
+            let named = nouns::target_noun(targets.get(*slot as usize)?)
+                .map(|noun| title(&format!("{} becomes {becomes}", noun.target())));
+            let short = format!("Make it {becomes}");
+            named.into_iter().chain([short]).find(fits)
         }
         _ => None,
     }
@@ -412,7 +442,7 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
                 };
                 return Some(copied.unwrap_or_else(|| "Become a copy".into()));
             }
-            return set_size(what, changes, targets).filter(fits).or_else(|| {
+            return set_size(what, changes, targets, fits).or_else(|| {
                 let gives = continuous(changes).or_else(|| first_change(changes))?;
                 let to = format!("{gives} to");
                 let named = match what {

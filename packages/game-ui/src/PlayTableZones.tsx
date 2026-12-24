@@ -2,7 +2,7 @@ import { TableSleeve } from './TableLook.tsx';
 import { Fragment, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type RefObject } from 'react';
 import { usePlay, type PlayContextValue } from './play-context.ts';
 import { dragQuiet, useDrop } from './play-drag.tsx';
-import { candidateSplit, decodeHandles, groupCards, pileCandidates, tappedParts, type PlayStackSplit } from './play-groups.ts';
+import { candidateSplit, decodeHandles, fitLane, groupCards, pileCandidates, tappedParts, type PlayStackSplit } from './play-groups.ts';
 import type { PlayLane, PlayPile, PlaySeat, PlayZone } from './play-model.ts';
 import { FaceDownMark, PlayCardView, PlayFaceView } from './PlayCard.tsx';
 import { seenFaceDown } from './play-badges.ts';
@@ -130,7 +130,7 @@ export function LaneView({ lane, zone = 'battlefield', gap = FIT.slotGap, attack
 }) {
   const drop = useDrop({ zone, lane: lane.id, ...(seat ? { seat } : {}) }, true);
   const { adapter } = usePlay();
-  const groups = groupCards(lane.cards, candidateSplit(adapter));
+  const split = candidateSplit(adapter), groups = groupCards(lane.cards, split);
   // Tapping part of a stack splits its slot (and untapping merges it),
   // replacing the focused card's node: focus follows the card to its new slot.
   const focused = useRef<string | null>(null);
@@ -147,10 +147,19 @@ export function LaneView({ lane, zone = 'battlefield', gap = FIT.slotGap, attack
   // Past touching, a whole tapped card's follower shifts RATIO times as far (play-fit laneGaps).
   // An empty lane has no card to take the shift back, so it takes none: a few px more would wrap the lane beside it.
   const shifts = (g: number) => { const shift = groups.length ? Math.min(0, g - FIT.slotGap) : 0; return [shift, g < 0 ? g * RATIO - FIT.slotGap : shift] as const; };
+  // While its cards are chosen, what a choice sets beside its stack moves no card before it: the lane, else
+  // centred, starts as much later as it grew, where the row has the room.
+  const width = (some: typeof groups) => {
+    const { slots, tapped, attached, covered = 0, split: parted = 0 } = fitLane(some.flatMap(({ cards }) => cards), split);
+    // A partly tapped stack's shift (splitShift) is at most 11px.
+    return `calc(${slots + (RATIO - 1) * tapped} * var(--game-card-w) + ${slots * FIT.slotGap + attached * FIT.tuck + covered * FIT.sliver + parted * 11}px)`;
+  };
+  const beside = gap === FIT.slotGap && (adapter.cardDrops || groups.some(({ ids }) => ids.some((id) => adapter.pile?.(id)))) ? groups.filter((group) => group.beside) : [];
+  const grown = beside.length > 0 && { '--game-lane-grown': width(beside), '--game-lane-cards': width(groups) };
   const [shift, wide] = shifts(gap), [attackerShift, attackerWide] = shifts(attackerGap);
   return <div ref={drop.ref} className={styles.lane} role="group" aria-label={lane.label} data-play-lane=""
-    data-overlap={shift < 0 || undefined} data-wrap={wrap || undefined}
-    style={shift < 0 ? { '--game-lane-shift': `${shift}px`, '--game-lane-wide': `${wide}px`,
+    data-overlap={shift < 0 || undefined} data-wrap={wrap || undefined} data-grown={grown ? '' : undefined}
+    style={grown ? grown as CSSProperties : shift < 0 ? { '--game-lane-shift': `${shift}px`, '--game-lane-wide': `${wide}px`,
       '--game-attacker-shift': `${attackerShift}px`, '--game-attacker-wide': `${attackerWide}px` } as CSSProperties : undefined} {...drop.state}
     onFocus={(e) => { focused.current = (e.target as HTMLElement).closest<HTMLElement>('[data-play-card]')?.dataset.playId ?? null; }}
     onBlur={(e) => {

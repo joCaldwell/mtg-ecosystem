@@ -1,11 +1,9 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { grow, RING, toBlocked, type Box } from './play-arrows.ts';
+import { linesCrowded } from './play-badges.ts';
 import type { PlayBlock } from './play-model.ts';
 import { boardCard, PlayLines, useLineMarks, type LineMark } from './PlayLines.tsx';
 
-/** From this many lines on, only the pointed-at creature's show: more than
- * that at once can't be followed. */
-const CROWDED = 9;
 /** One colour for each attacker, told apart on any playmat and from the seats'. */
 const COLORS = ['#7fc8ff', '#ffc857', '#ff8fa8', '#8fe08a', '#c8a4ff', '#ff9d5c', '#5fe0d0', '#f2efe6'];
 
@@ -79,7 +77,7 @@ function blockMarks(root: HTMLElement, blocks: readonly PlayBlock[], pointed: st
   }
   const all = [...lines], active = pointed !== null && all.some(([, { from, to }]) => from.ids === pointed || to.ids === pointed);
   const own = ({ from, to }: { from: End; to: End }) => from.ids === pointed || to.ids === pointed;
-  const shown = all.length < CROWDED ? all : active ? all.filter(([, line]) => own(line)) : [];
+  const shown = !linesCrowded(all.map(([, { to }]) => to.ids)) ? all : active ? all.filter(([, line]) => own(line)) : [];
   // Heads on one attacker stand apart, in the order their blockers stand.
   const middle = ({ box }: End) => box.x + box.width / 2;
   const place = (line: { from: End; to: End }) => {

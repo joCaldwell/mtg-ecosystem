@@ -188,8 +188,9 @@ pub struct KnowledgeCold {
     pub looked_hand: BTreeMap<PlayerId, BTreeMap<String, u32>>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub public_tucked_cards: BTreeSet<ObjectId>,
-    /// CR 701.20e: library cards of another owner this seat alone looked
-    /// at, known in place until their order may have changed.
+    /// CR 701.20e, 701.23a: library cards this seat alone looked at, or put
+    /// on top of its own library unrevealed, known in place until their order
+    /// may have changed.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub looked_library: BTreeSet<ObjectId>,
     /// CR 708.9: face-down cards revealed as their owner left the game.

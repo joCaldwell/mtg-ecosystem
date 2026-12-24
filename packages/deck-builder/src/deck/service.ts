@@ -232,8 +232,8 @@ export function listDecks(db: Database, actor: Actor): DeckSummary[] {
     .prepare(
       `SELECT d.id, d.name, d.category, CASE WHEN p.id IS NOT NULL THEN d.parent_id END AS parent_id, p.name AS parent_name, d.color_identity,
               d.revision, d.edit_version, d.created_at, COALESCE(e.edited_at, d.created_at) AS edited_at, d.visibility, d.slug,
-              COALESCE((SELECT SUM(quantity) FROM deck_cards dc
-                        WHERE dc.deck_id = d.id AND dc.role != 'companion' AND dc.maybe = 0), 0) AS card_count,
+              (SELECT TOTAL(quantity) FROM deck_cards dc
+                        WHERE dc.deck_id = d.id AND dc.role != 'companion' AND dc.maybe = 0) AS card_count,
               (SELECT COUNT(*) FROM proposal_items pi JOIN proposals pr ON pr.id = pi.proposal_id
                WHERE pr.deck_id = d.id AND pr.status = 'open' AND pi.status = 'pending') AS pending_items,
               (SELECT COUNT(*) FROM document_edits de

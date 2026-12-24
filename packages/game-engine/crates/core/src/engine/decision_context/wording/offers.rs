@@ -13,8 +13,9 @@ use crate::engine::{
 use mtg_contracts::{
     CostTerm, Keyword,
     kir::{
-        Atom, ChoiceBy, ChoiceDomain, Destination, EntryFace, FaceDownEntry, KeywordAction,
-        LibraryPlace, Node, PlayCost, PlayerExpr, Ref, SetExpr, Verb, ZoneExpr,
+        Atom, AttackEntry, ChoiceBy, ChoiceDomain, Destination, EntryFace, FaceDownEntry,
+        KeywordAction, LibraryPlace, Node, PlayCost, PlayerExpr, Ref, SetExpr, TokenSpec, Verb,
+        ZoneExpr,
     },
 };
 
@@ -108,7 +109,31 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
             ) {
                 return ("Choose players to proliferate", "Proliferate", "No players");
             }
-            let prompt = if matches!(players, PlayerExpr::OpponentsOf { .. }) {
+            // CR 700.3: who separates the cards, or picks one of the piles.
+            let action = match body.as_ref() {
+                Node::ForEach { body, .. } => Some(body),
+                _ => None,
+            };
+            // CR 702.116a: a token copy for each chosen player, attacking them.
+            if let Some(Verb::CreateTokens {
+                attacking: Some(AttackEntry::Chosen { player: Some(_) }),
+                parts,
+                ..
+            }) = action.and_then(|node| node.verb())
+                && (parts.iter()).all(|part| matches!(part.token, TokenSpec::Copy { .. }))
+            {
+                let prompt = if max == 1 {
+                    "A token copy attacks which player?"
+                } else {
+                    "Token copies attack which players?"
+                };
+                return (prompt, "Create", "Create none");
+            }
+            let prompt = if action.is_some_and(|node| node.pile_partition().is_some()) {
+                "Choose an opponent to make the piles"
+            } else if action.is_some_and(|node| node.pile_pair().is_some()) {
+                "Choose an opponent to pick a pile"
+            } else if matches!(players, PlayerExpr::OpponentsOf { .. }) {
                 "Choose an opponent"
             } else {
                 "Choose a player"
@@ -228,7 +253,12 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
                 "Put none into play",
             )
         }
-        Some(ExileLinkedToSource { face_down: true }) => (
+        Some(
+            ExileLinkedToSource { face_down: true }
+            | Exile {
+                face_down: true, ..
+            },
+        ) => (
             "Choose what to exile face down",
             "Exile face down",
             "Exile none",

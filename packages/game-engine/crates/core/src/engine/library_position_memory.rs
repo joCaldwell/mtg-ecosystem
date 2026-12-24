@@ -352,7 +352,7 @@ fn validate_library_position_memory(txn: &RulesTxn) -> Result<(), String> {
     Ok(())
 }
 /// CR 701.20e, 402.3: a seat's private memory names only live other owners'
-/// current cards, never more copies than the owner holds.
+/// hands, never more copies than the owner holds, and current library cards.
 fn validate_looked(txn: &RulesTxn, viewer: PlayerId) -> Result<(), String> {
     let seat = &txn.state.knowledge.visibility[viewer.0 as usize];
     for (owner, rows) in &seat.looked_hand {
@@ -369,10 +369,10 @@ fn validate_looked(txn: &RulesTxn, viewer: PlayerId) -> Result<(), String> {
         match txn.state.rules.objects.get(&id.card) {
             Some(Object {
                 id: current,
-                zone: Zone::Library { owner },
+                zone: Zone::Library { .. },
                 ..
-            }) if current == id && *owner != viewer => {}
-            _ => return Err("looked library memory must bind another library card".into()),
+            }) if current == id => {}
+            _ => return Err("looked library memory must bind a library card".into()),
         }
     }
     Ok(())
@@ -467,8 +467,8 @@ impl RulesTxn {
         remember_looked_hand_cards(self, viewer, owner, cards)
     }
 
-    /// CR 701.20e: `viewer` alone looked at these cards of another
-    /// player's library, in place.
+    /// CR 701.20e, 701.23a: `viewer` alone saw these library cards and knows
+    /// where they are.
     #[inline]
     pub(in crate::engine) fn remember_looked_library_cards(
         &mut self,
