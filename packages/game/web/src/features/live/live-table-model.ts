@@ -1,4 +1,4 @@
-import { attackedBadge, blockedBadge, castCostMark, commanderShort, costCutMark, exertedBadge } from '@multiverse/game-ui/badges';
+import { attackedBadge, blockedBadge, blockingBadge, castCostMark, commanderShort, costCutMark, exertedBadge } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayLane, PlayTableModel } from '@multiverse/game-ui';
 import type { DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
 import { COMBAT_STEPS, type AbilityMute, type PassRule } from '../../decisions/priority-stops.ts';
@@ -184,6 +184,12 @@ export function withPairs(model: PlayTableModel, pairing: TablePairing, asked: D
   // One mark for all it blocks: a name for one, else how many.
   for (const [id, names] of blocked) at(id).marks.push({ key: 'blocks', label: `Will block ${names.join(', ')}`, tone: 'accent',
     ...(names.length > 1 ? { short: `Blocks ${names.length}` } : { short: 'Blocks', named: commanderShort(names[0]!.split(' · ')[0]!) }) });
+  // A blocked attacker leaves its pile, so the next blocker takes one no one blocks; blockers of the same attackers share one.
+  const parts = new Map<string, string>();
+  if (pairing.role === 'block') for (const { slot, partner } of pairs) if (slot.subject.handle && partner.handle) {
+    parts.set(partner.handle, partner.handle);
+    parts.set(slot.subject.handle, [parts.get(slot.subject.handle), partner.handle].filter(Boolean).join(' '));
+  }
   for (const [id, names] of into) {
     at(id).marks.push(pairing.role === 'block' ? blockedBadge(names, true) : pairing.role === 'attack' ? attackedBadge(names, true)
       : { key: 'paired', tone: 'bad', short: 'Target', label: `Target for ${names.join(', ')}` });
@@ -192,19 +198,13 @@ export function withPairs(model: PlayTableModel, pairing: TablePairing, asked: D
   const card = (c: PlayCard): PlayCard => {
     const e = extra.get(c.id);
     const attachments = c.attachments?.map(card);
-    return { ...c, ...(e?.attack ? { attack: e.attack } : {}), ...(e?.marks.length ? { marks: [...(c.marks ?? []), ...e.marks.map((m) => ({ ...m, choice: true }))] } : {}), ...(attachments ? { attachments } : {}) };
+    return { ...c, ...(parts.has(c.id) ? { stackPart: parts.get(c.id)! } : {}), ...(e?.attack ? { attack: e.attack } : {}), ...(e?.marks.length ? { marks: [...(c.marks ?? []), ...e.marks.map((m) => ({ ...m, choice: true }))] } : {}), ...(attachments ? { attachments } : {}) };
   };
   const rows = (lanes: PlayTableModel['battlefield']) => lanes.map((row) => row.map((lane) => ({ ...lane, cards: lane.cards.map(card) })));
   return { ...model, battlefield: rows(model.battlefield), ...(blocks.length ? { blocks: [...model.blocks ?? [], ...blocks] } : {}),
     ...(model.opponents ? { opponents: model.opponents.map((seat) => ({ ...seat, cards: seat.cards.map(card), ...(seat.battlefield ? { battlefield: rows(seat.battlefield) } : {}) })) } : {}) };
 }
 
-/** What decides a fight, as the attackers and blockers show it. */
-const FIGHTS = ['menace', 'first strike', 'double strike', 'deathtouch', 'trample', 'indestructible'];
-
-/** The table with each attacker's and blocker's keywords that decide a fight,
- * as core says it has them now, and those that decide who can block while the
- * viewer chooses (`blocking`). One a mark or counter already names stays with that. */
 /** The table with each creature whose fight has its other end on a board not in
  * `shown`, where no line can go, naming it on its mark. */
 export function withAway(model: PlayTableModel, view: View, cards: ReadonlyMap<string, PlayCard>, shown: ReadonlySet<string>): PlayTableModel {
@@ -220,6 +220,12 @@ export function withAway(model: PlayTableModel, view: View, cards: ReadonlyMap<s
   return badges.size ? mapCards(model, (card) => { const badge = badges.get(card.id); return badge ? { ...card, marks: card.marks?.map((mark) => mark.key === badge.key ? badge : mark) ?? [] } : card; }) : model;
 }
 
+/** What decides a fight, as the attackers and blockers show it. */
+const FIGHTS = ['menace', 'first strike', 'double strike', 'deathtouch', 'trample', 'indestructible'];
+
+/** The table with each attacker's and blocker's keywords that decide a fight,
+ * as core says it has them now, and those that decide who can block while the
+ * viewer chooses (`blocking`). One a mark or counter already names stays with that. */
 export function withFights(model: PlayTableModel, view: View, blocking: boolean): PlayTableModel {
   const fighting = new Set([...view.combat.flatMap((attack) => [attack.attacker, ...attack.blockers]), ...(model.blocks ?? []).map((pair) => pair.blocker)]);
   if (!fighting.size) return model;

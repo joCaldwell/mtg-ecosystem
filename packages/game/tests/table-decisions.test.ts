@@ -6,7 +6,7 @@ import { adviceAt, autoPayState, loadAdvice, paymentAnchor, paymentSources, pool
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, unmarkTitle } from '../web/src/presentation/your-move.ts';
 import { admitsTablePick, cardOffers, pickProgress, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, castCosts, costCuts, hasLeft, noneLabel, modeSlotNames, namedSlots, choiceNote, openingTableDraft, pilePrompt, noneOf, offeredPass, onTableHandles, ownTablePicks, playOffers, promptTableOptions, saysName, seatHandle, shortCasts, stepProgress, tableAnswer, tableDraftComplete, tiedTo, tablePick, tableProgress, triggerNames, type TableDraft } from '../web/src/decisions/table-choice.ts';
-import { handByName, pairChoose, undeclared, withFights, withReasons } from '../web/src/features/live/live-table-model.ts';
+import { handByName, pairChoose, undeclared, withFights, withPairs, withReasons } from '../web/src/features/live/live-table-model.ts';
 import { candidateSplit, groupCards } from '../../game-ui/src/play-groups.ts';
 import { placeAll, placementSteps } from '../../game-ui/src/stage-steps.ts';
 import { ownCreatureTypes } from '../web/src/presentation/creature-types.ts';
@@ -302,6 +302,21 @@ test('trigger order, additional costs as bar options, and attack/block combat pa
   // Another already declared there gives way, as to a single creature.
   assert.deepEqual(dropped(lim, limPair, limDraft, limPair.slots.map((slot) => slot.subject.handle!), 'h-a'), [limPair.slots[1]!.subject.handle]);
   assert.deepEqual(dropTablePairs(blk, blkPair, [[0]], ['b-c'], 'h-b'), [[1]]);
+});
+
+test('the next blocker clicked onto a pile of attackers takes one no one blocks, and a second goes on the blocked one only when that is clicked', () => {
+  const handles = ['b-1', 'b-2', 'a-1', 'a-2', 'a-3'], row = (subject: number) => ({ subject, allowed: [2, 3, 4], most: 1, wants: 0, others: 0 });
+  const asked = { reason: { reason: 'blockers' }, player: 0, token: 't-pile', candidates: handles.map((object) => ({ candidate: 'object', object })),
+    shape: { shape: 'declare', act: 'block', rows: [row(0), row(1)], pairs: [], ends: [], limits: [] } } as unknown as Decision;
+  const pairing = tablePairing(asked, handles.map((handle) => ({ handle, name: handle })), null)!;
+  const cards = handles.map((id) => ({ id, face: { name: id }, stackKey: id.startsWith('a') ? 'attacker' : null }));
+  const model = { battlefield: [[{ id: 'attackers', label: '', cards }]], hand: { cards: [] } } as unknown as Parameters<typeof withPairs>[0];
+  const piles = (picks: TableDraft) => groupCards(withPairs(model, pairing, asked, picks).battlefield[0]![0]!.cards).slice(2);
+  const block = (picks: TableDraft, blocker: string, at: number) =>
+    pairChoose(pairing, asked, pairChoose(pairing, asked, { picks, armed: null }, blocker)!, piles(picks)[at]!.card.id)!.picks;
+  const one = block(emptyTableDraft(asked), 'b-1', 0), counts = (picks: TableDraft) => piles(picks).map((pile) => [pile.ids.length, pile.card.marks?.[0]?.short]);
+  assert.deepEqual([counts(one), counts(block(one, 'b-2', 0)), counts(block(one, 'b-2', 1))],
+    [[[2, undefined], [1, 'Blocked ×1']], [[1, undefined], [1, 'Blocked ×1'], [1, 'Blocked ×1']], [[2, undefined], [1, 'Blocked ×2']]]);
 });
 
 test("only what fights shows the keywords that decide it, as core has them now", () => {

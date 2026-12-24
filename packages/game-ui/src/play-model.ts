@@ -126,6 +126,9 @@ export interface PlayCard {
   readonly imageFact?: string;
   /** Equal keys in one lane group into a stack. Absent means never grouped. */
   readonly stackKey?: string | null;
+  /** What sets it apart from cards of the same `stackKey`, such as whom it attacks
+   * or its blockers: a stack of its own, right beside theirs. */
+  readonly stackPart?: string | null;
   /** Cards tucked under this one on the battlefield. */
   readonly attachments?: readonly PlayCard[];
   /** The other cards of a merged permanent (CR 731), the one right under

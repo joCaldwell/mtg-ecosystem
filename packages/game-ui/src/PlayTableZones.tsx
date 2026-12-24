@@ -147,10 +147,16 @@ export function LaneView({ lane, zone = 'battlefield', gap = FIT.slotGap, attack
   // Past touching, a whole tapped card's follower shifts RATIO times as far (play-fit laneGaps).
   // An empty lane has no card to take the shift back, so it takes none: a few px more would wrap the lane beside it.
   const shifts = (g: number) => { const shift = groups.length ? Math.min(0, g - FIT.slotGap) : 0; return [shift, g < 0 ? g * RATIO - FIT.slotGap : shift] as const; };
+  // While its cards are chosen, what a choice sets beside its stack moves no card before it: the lane, else
+  // centred, starts as much later as it grew, where the row has the room.
+  const width = (some: typeof groups) => some.reduce((sum, { card }) => sum + (card.tapped ? RATIO : 1), 0);
+  const beside = gap === FIT.slotGap && (adapter.cardDrops || groups.some(({ ids }) => ids.some((id) => adapter.candidate?.(id)))) ? groups.filter((group) => group.beside) : [];
+  const grown = beside.length > 0 && { '--game-lane-grown': `calc(${width(beside)} * var(--game-card-w) + ${beside.length * FIT.slotGap}px)`,
+    '--game-lane-cards': `calc(${width(groups)} * var(--game-card-w) + ${groups.length * FIT.slotGap}px)` };
   const [shift, wide] = shifts(gap), [attackerShift, attackerWide] = shifts(attackerGap);
   return <div ref={drop.ref} className={styles.lane} role="group" aria-label={lane.label} data-play-lane=""
-    data-overlap={shift < 0 || undefined} data-wrap={wrap || undefined}
-    style={shift < 0 ? { '--game-lane-shift': `${shift}px`, '--game-lane-wide': `${wide}px`,
+    data-overlap={shift < 0 || undefined} data-wrap={wrap || undefined} data-grown={grown ? '' : undefined}
+    style={grown ? grown as CSSProperties : shift < 0 ? { '--game-lane-shift': `${shift}px`, '--game-lane-wide': `${wide}px`,
       '--game-attacker-shift': `${attackerShift}px`, '--game-attacker-wide': `${attackerWide}px` } as CSSProperties : undefined} {...drop.state}
     onFocus={(e) => { focused.current = (e.target as HTMLElement).closest<HTMLElement>('[data-play-card]')?.dataset.playId ?? null; }}
     onBlur={(e) => {

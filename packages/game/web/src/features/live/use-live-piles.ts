@@ -71,7 +71,7 @@ export function useLivePiles({ view, asked, pick, attacking, stackOf, on, fate, 
       return { held: go.length, most: top, shown: mine, verb: 'Attack', start: go.length || top, take: undefined, set, click: () => set(mine ? 0 : top), said: `${go.length} of ${all.length} attacking` };
     }
     const held = state.pack?.filter((id) => group.includes(id)).length ?? 0;
-    const set = (count: number) => { if (count !== held) { const pack = group.slice(0, count); draftStep(count ? { armed: attackers.get(pack[0]!)!.slot.slot, pack, focus: null } : { armed: null }); } };
+    const set = (count: number) => { if (count !== held) { const pack = group.slice(group.length - count); draftStep(count ? { armed: attackers.get(pack[0]!)!.slot.slot, pack, focus: null } : { armed: null }); } };
     return { held, most, shown: held > 0 || (!sent(first.slot) && parted.has(stackOf(group[0]!))), verb: 'Attack', start: held || most, take: undefined, set,
       click: () => set(held ? 0 : most), said: held ? `${held} chosen, now choose who they attack` : 'none chosen' };
   };

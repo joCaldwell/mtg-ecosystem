@@ -116,7 +116,7 @@ export function useLiveAdapter({
       }
       // On a stack of attackers it moves the number chosen, or with none chosen the whole stack.
       const pile = attacking && ids.length === 1 ? piles.at(group) : null;
-      const moving = pile ? group.slice(0, pile.held || group.length) : ids;
+      const moving = pile ? group.slice(-(pile.held || group.length)) : ids;
       const slots = moving.flatMap((cid) => subjectSlots(declaring, cid).slice(0, 1));
       if (!slots.length) return [];
       const ends = [...new Map(slots.flatMap((slot) => slot.allowed).filter((end) => end.handle).map((end) => [end.handle!, end])).values()];
