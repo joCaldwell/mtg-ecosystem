@@ -53,7 +53,7 @@ export interface LiveLog {
 
 const offerOf = ({ decision, decision_context: context }: Observation): Offer =>
   ({ ...Object.fromEntries((decision?.candidates ?? []).flatMap((c, i) => (c.candidate === 'flag' ? [[c.flag, context?.candidates?.[i]?.text]] : []))),
-    ...(decision && !decision.candidates.length && decision.reason.reason === 'search_library' ? { fruitless: true } : {}) });
+    ...(decision?.reason?.reason !== 'search_library' ? {} : !decision.candidates.length ? { search: 'empty' } : decision.shape.shape === 'pick' && decision.shape.slots.every((slot) => slot.min === 0) ? { search: 'open' } : {}) });
 
 /** The newest lines a long game keeps. */
 const MAX_ENTRIES = 3000;

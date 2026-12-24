@@ -443,13 +443,16 @@ export function topped(lines: Lines, view: View, events: readonly VisibleTableEv
   }
 }
 
-/** This seat's search that found nothing, before the shuffle that ends it: core asks it with no card
- * on offer, and sends no event for it. */
+/** This seat's search that found nothing, before the shuffle that ends it: core sends no event for it.
+ * Shown cards it may leave, the seat chose none if none left the library or was revealed. */
 export function searched(lines: Lines, view: View, events: readonly VisibleTableEvent[], offer: Offer): void {
-  const at = offer.fruitless ? eventAt(events, (e) => e.kind === 'shuffled' && e.player === view.viewer) ?? eventAt(events, (e) => e.kind === 'departed') : undefined;
+  const own = view.viewer, shuffle = eventAt(events, (e) => e.kind === 'shuffled' && e.player === own);
+  const at = offer.search === 'empty' ? shuffle ?? eventAt(events, (e) => e.kind === 'departed') : offer.search === 'open' ? shuffle : undefined;
   if (at === undefined) return;
+  if (offer.search === 'open' && events.some((e) => e.kind === 'library_placed' ? e.owner === own : (e.kind === 'moved' || e.kind === 'revealed') && e.from.zone === 'library' && e.from.owner === own)) return;
+  const [said, phrase] = offer.search === 'empty' ? ['Found no matching cards', 'found no matching cards'] : ['Chose to find nothing', 'chose to find nothing'];
   lines.at = at - .5;
-  lines.add(view.viewer, ['Found no matching cards'], { did: { what: 'keyword', cards: [], phrase: ['found no matching cards'] } });
+  lines.add(own, [said], { did: { what: 'keyword', cards: [], phrase: [phrase] } });
 }
 
 /** A permanent attached to another (CR 701.3a), as the views show it: core sends no event for it. It reads

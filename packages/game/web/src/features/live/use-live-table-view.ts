@@ -8,11 +8,13 @@ import { seatForecasts, walkerForecast, type CombatForecast } from '../../presen
 import { heldSeat } from '../../presentation/live-beats.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import { decisionImage, type PrintedSource, type View } from '../../presentation/live-printings.ts';
-import { declareStep, mapCards, undeclared, withAttackers, withCosts, withCurrent, withCuts, withFights, withMove, withPairs, withReasons, withSlotMarks, withTapped, type Declaration, type Move } from './live-table-model.ts';
+import { declareStep, mapCards, undeclared, withAttackers, withAway, withCosts, withCurrent, withCuts, withFights, withMove, withPairs, withReasons, withSlotMarks, withTapped, type Declaration, type Move } from './live-table-model.ts';
 import type { LivePayment } from './use-live-payment.ts';
 
 export interface LiveTableViewInput {
   readonly visibleSeats: readonly string[] | undefined;
+  /** The seat whose board shows in place of the viewer's, outside Panorama. */
+  readonly focus: string | null;
   readonly own: string;
   readonly model: LiveTableModel;
   readonly ordered: PlayTableModel;
@@ -55,14 +57,15 @@ export interface LiveTableViewInput {
 /** Builds the display table model (attackers row, drafted pairs/marks/taps,
  * beat-held seat stats and stack) plus coin/dice and reveal notices. */
 export function useLiveTableView({
-  visibleSeats, own, model, ordered, view, cards, cardAt, aliases, chipNames, seatName, tones,
+  visibleSeats, focus, own, model, ordered, view, cards, cardAt, aliases, chipNames, seatName, tones,
   request, asked, explanation, current, inFlight, pick, pairing, boardPick, picks, exerted, move, payment,
   acting, passing, beat, ended, forecast, attacking, coin, coinSources, onCoinDone, reveal, onRevealDone,
 }: LiveTableViewInput) {
   const bottoming = asked?.reason.reason === 'bottom_opening';
   // Pairs are drawn only while their decision is current.
   const costed = asked && (current || inFlight) ? asked : null;
-  const fronted = useMemo(() => withAttackers(costed ? withCuts(withCosts(ordered, castCosts(costed, explanation)), costCuts(costed, explanation)) : ordered, view, cards, visibleSeats), [ordered, view, cards, costed, explanation, visibleSeats]);
+  const fronted = useMemo(() => withAway(withAttackers(costed ? withCuts(withCosts(ordered, castCosts(costed, explanation)), costCuts(costed, explanation)) : ordered, view, cards, visibleSeats),
+    view, cards, new Set(visibleSeats ? [own, ...visibleSeats] : [focus ?? own])), [ordered, view, cards, costed, explanation, visibleSeats, focus, own]);
   // The card a choice is about, such as a land entering, rings as what the
   // viewer is answering; it is not a pick.
   const about = current ? explanation?.about ?? pick?.subject?.handle ?? null : null;
