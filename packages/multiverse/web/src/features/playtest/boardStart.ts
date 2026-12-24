@@ -14,8 +14,8 @@ export type Permanent = BoardStart["battlefield"][number];
 export type Token = Extract<Permanent["kind"], { token: unknown }>["token"];
 type Fact = BoardStart["unexplained"][number];
 export type FaceDownKind = Exclude<NonNullable<Permanent["face_down"]>, "unknown">;
-/** One answer to a choice made as a card entered; the engine never asks for a player. */
-export type Chosen = Exclude<NonNullable<Permanent["remembered"]>[number], { chosen: "player" }>;
+/** One answer to a choice made as a card entered; the engine never asks for a player or a hidden one. */
+export type Chosen = Exclude<NonNullable<Permanent["remembered"]>[number], { chosen: "player" | "hidden" }>;
 /** What a card remembers being chosen as it entered, a choice at a time, or that nothing was. */
 export type Remembered = Chosen[] | "nothing";
 

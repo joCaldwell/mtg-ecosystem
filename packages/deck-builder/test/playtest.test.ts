@@ -959,7 +959,7 @@ test("what was settled for a rules game stays with the table until its next game
   const t = table(["id-squadron-hawk"], 1), [hawk] = field(t, "id-squadron-hawk"), [spare, first, second] = ids(t).library as [string, string, string];
   t.act({ type: "move", ids: [first], zone: "exile" });
   t.act({ type: "token", oracle_id: "id-llanowar" });
-  const elf = ids(t).battlefield.at(-1)!, answer = { answer: "nothing" as const, shown: "" };
+  const elf = ids(t).battlefield.at(-1)!, answer = { answer: [{ chosen: "card_name" as const, name: "Sol Ring" }], shown: "" };
   const rules = { game: 0, removed: [elf, spare], adventure: {}, remembered: { [elf]: answer, [hawk]: answer }, exiled_with: { [hawk]: { cards: [first], shown: "" } }, exile: [first], seats: { 1: { mode: "bot" as const, deck: { id: 9, name: "Elves" }, out: ["id-solring"] } } };
   const { id, version } = t.view.session;
   savePlaytestUi(t.db, OWNER, t.deck, { session_id: id, expected_version: version, ui: { rules } });

@@ -269,7 +269,7 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
       nothingLeft(rest);
       return { part, card: cardOf(part), down: faceDown(part) };
     });
-    const answer = nothing_chosen ? "nothing" as const : remembered?.some((one) => one.chosen === "player") ? lose(at, DROPPED.remembered_choice)
+    const answer = nothing_chosen ? "nothing" as const : remembered?.some((one) => one.chosen === "player" || one.chosen === "hidden") ? lose(at, DROPPED.remembered_choice)
       : remembered?.length ? remembered as Chosen[] : undefined;
     const isRoom = (one: typeof card) => { const played = playedCard(cards, one) as TableCard | undefined; return !!played && hasType(played, "Room"); };
     const locked = [{ card, down }, ...under].some((part) => !part.down.face_down && isRoom(part.card)) ? (["left", "right"] as const).filter((half) => !unlocked.includes(half)) : [];
