@@ -1,34 +1,56 @@
-//! Resolution payments, cost settlement, and decision recording.
+//! Resolution payments and decision recording.
 
-use mtg_contracts::kir::{Node, PlayerExpr, StepDecision};
+use mtg_contracts::kir::{Node, Pay, StepDecision, requires_target, target_uses};
 
 use super::super::{Task, evaluated};
-use crate::engine::{CommittedBatch, Quantity, RulesTxn, StackKind, payment, triggers};
+use crate::engine::{CommittedBatch, PlayerId, Quantity, RulesTxn, StackKind, payment, triggers};
+
+/// CR 118.12: a settled payment.
+pub(in crate::engine) struct Paid {
+    pub(in crate::engine) payer: PlayerId,
+    pub(in crate::engine) batch: Option<CommittedBatch>,
+    /// CR 107.3: its X, or how often it was paid.
+    pub(in crate::engine) number: Option<Quantity>,
+}
 
 impl RulesTxn {
-    /// CR 118.3, 118.12: goes on from the paid, declined or impossible
-    /// payment of the step `task` performs.
+    /// CR 118.3, 118.12: records what the payer did about the payment `task`
+    /// asks for, or why they paid nothing.
     pub(in crate::engine) fn finish_paying(
         &mut self,
         task: &Task,
-        payment: Result<Option<CommittedBatch>, StepDecision>,
+        payment: Result<Paid, StepDecision>,
     ) -> Result<(), String> {
-        let node = self.node_at(task)?.0.clone();
-        match payment {
-            Ok(batch) => paid(self, task.clone(), &node, batch.as_ref()),
-            Err(why) => self.decide(task.clone(), &node, why != StepDecision::Unable, false),
-        }
+        let any_amount = self.node_at(task)?.0.pays_any();
+        let decision = match payment {
+            Ok(Paid {
+                payer,
+                batch,
+                number,
+            }) => {
+                let paid = number.clone().filter(|_| any_amount);
+                evaluated::record_payment(self, task, payer, batch.as_ref(), number)?;
+                add_paid(self, task, paid)?;
+                spend_action(self)?;
+                StepDecision::Accepted
+            }
+            Err(why) => {
+                if any_amount {
+                    evaluated::record_number(self, task, Quantity::zero())?;
+                    add_paid(self, task, Some(Quantity::zero()))?;
+                }
+                why
+            }
+        };
+        self.record_decision(task, decision)?;
+        self.return_kernel(task.resume)
     }
 
-    /// CR 118.3, 118.12, 608.2d: settle one decision step, one player's
-    /// optional action or a resolution payment, and continue. The one place
-    /// a decision is recorded for a later sibling's "if you do/don't"
-    /// (`Cond::Decision`). `able` is whether the player could start the
-    /// action or payment (CR 118.3): a player who couldn't recorded "can't",
-    /// whatever they answered. `accepted` is whether they chose to; a
-    /// replacement of what they then did doesn't change it (CR 118.11-12).
-    /// An optional action and `IfPays` perform their node when accepted,
-    /// `UnlessPays` when not (CR 118.12a).
+    /// CR 118.3, 118.12, 608.2d: settle one player's optional or required
+    /// action, and continue. `able` is whether the player could start it
+    /// (CR 118.3): a player who couldn't recorded "can't", whatever they
+    /// answered. `accepted` is whether they chose to; a replacement of what
+    /// they then did doesn't change it (CR 118.11-12).
     #[inline]
     pub(in crate::engine::kir::control) fn decide(
         &mut self,
@@ -41,43 +63,30 @@ impl RulesTxn {
     }
 }
 
-pub(super) fn step_payment_node(
-    txn: &mut RulesTxn,
-    task: Task,
-    node: &Node,
-    payer: &PlayerExpr,
-) -> Result<(), String> {
+pub(super) fn step_pay(txn: &mut RulesTxn, task: Task, pay: &Pay) -> Result<(), String> {
     // CR 800.4a: a payer who has left the game pays nothing.
-    let Some(player) = txn.chooser(&task, payer)? else {
-        return txn.decide(task, node, false, false);
+    let player = match prevents_nothing(txn, &task)? {
+        true => None,
+        false => txn.chooser(&task, &pay.who)?,
     };
-    if matches!(node, Node::IfPays { .. }) && action_spent(txn)? {
-        return txn.decide(task, node, true, false);
+    let Some(player) = player else {
+        return txn.finish_paying(&task, Err(StepDecision::Unable));
+    };
+    if action_spent(txn)? {
+        return txn.finish_paying(&task, Err(StepDecision::Declined));
     }
     payment::paying::begin(txn, task, player)
 }
 
-/// CR 118.12: the payer paid `node`'s cost by `batch`. CR 603.12: "When
-/// you do" is that payment, the event of the original ability, so its
-/// reflexive body triggers here, once (CR 603.12a).
-fn paid(
-    txn: &mut RulesTxn,
-    task: Task,
-    node: &Node,
-    batch: Option<&CommittedBatch>,
-) -> Result<(), String> {
-    if let Some((_, payment, _)) = node.reflexive_payment() {
-        let batch = batch.ok_or("reflexive payment without its event")?;
-        // CR 107.3f: what the payer chose for X.
-        let x = match node {
-            Node::IfPays { x: Some(paid), .. } => {
-                Some(super::super::bound_number(&task, paid.var)?)
-            }
-            _ => None,
-        };
-        txn.collect_reflexive_payment(payment, x, batch)?;
-    }
-    txn.decide(task, node, true, true)
+/// CR 118.12a, 608.2b: whether the payment at `task` would only prevent an
+/// action whose target is now illegal, which can't happen anyway.
+fn prevents_nothing(txn: &RulesTxn, task: &Task) -> Result<bool, String> {
+    let frame = txn.kernel_root()?;
+    let Some((_, false, body)) = txn.bought_at(task)? else {
+        return Ok(false);
+    };
+    Ok((target_uses(body).into_iter())
+        .any(|target| !frame.legal(target) && requires_target(body, target)))
 }
 
 /// CR 603.2h, 603.3: the resolving trigger's allowance as stored when it
@@ -102,20 +111,29 @@ pub(super) fn action_spent(txn: &RulesTxn) -> Result<bool, String> {
     Ok(resolving_action(txn)?.is_some_and(|used| txn.state.rules.action_uses.contains(&used)))
 }
 
-/// CR 608.2c: the mana of one "pay any amount of mana", for its own name or
-/// added to its loop's.
-fn record_paid(txn: &mut RulesTxn, task: &Task, node: &Node, paid: bool) -> Result<(), String> {
-    let amount = match node {
-        Node::IfPays { x: Some(x), .. } if paid => super::super::bound_number(task, x.var)?,
-        _ => Quantity::zero(),
+/// CR 603.2h: taking the indicated action spends the turn's allowance before
+/// it is performed. A payment has been made by now; a trigger its own events
+/// caused is declined as it resolves.
+fn spend_action(txn: &mut RulesTxn) -> Result<(), String> {
+    if let Some(used) = resolving_action(txn)? {
+        txn.rules_mut().action_uses.insert(used);
+    }
+    Ok(())
+}
+
+/// CR 608.2c: adds the mana of one payer's "any amount" to the number of
+/// the loop that asks each of them.
+fn add_paid(txn: &mut RulesTxn, task: &Task, paid: Option<Quantity>) -> Result<(), String> {
+    let (Some(paid), Some(_)) = (paid, task.path.last()) else {
+        return Ok(());
     };
     let mut around = task.clone();
     around.path.pop();
-    if task.path.is_empty() || !txn.node_at(&around)?.0.pays_any() {
-        return evaluated::record_number(txn, task, amount);
+    if !txn.node_at(&around)?.0.pays_any() {
+        return Ok(());
     }
     around.iterations.pop();
-    evaluated::add_number(txn, &around, &amount)
+    evaluated::add_number(txn, &around, &paid)
 }
 
 fn decide(
@@ -130,25 +148,13 @@ fn decide(
         (true, true) => StepDecision::Accepted,
         (true, false) => StepDecision::Declined,
     };
-    let perform = match node {
-        Node::Optional { .. } | Node::Attempt { .. } | Node::IfPays { .. } => {
-            decision == StepDecision::Accepted
-        }
-        Node::UnlessPays { .. } => decision != StepDecision::Accepted,
-        _ => return Err("invalid kernel decision node".into()),
-    };
-    txn.record_decision(&task, decision)?;
-    if node.pays_any() {
-        record_paid(txn, &task, node, perform)?;
+    if !matches!(node, Node::Optional { .. } | Node::Attempt { .. }) {
+        return Err("invalid kernel decision node".into());
     }
-    // CR 603.2h: taking the indicated action spends the turn's allowance
-    // before the action is performed. A payment has been made by now; a
-    // trigger its own events caused is declined as it resolves.
-    if perform
-        && matches!(node, Node::Optional { .. } | Node::IfPays { .. })
-        && let Some(used) = resolving_action(txn)?
-    {
-        txn.rules_mut().action_uses.insert(used);
+    let perform = decision == StepDecision::Accepted;
+    txn.record_decision(&task, decision)?;
+    if perform && matches!(node, Node::Optional { .. }) {
+        spend_action(txn)?;
     }
     if perform {
         txn.install_kernel(task.child(0));

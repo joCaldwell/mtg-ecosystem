@@ -162,7 +162,6 @@ impl Site<'_> {
                 // CR 608.2d, 118.12: the payer decides; a separately printed
                 // chooser, and the reading sentence's decider, name the same
                 // player.
-                use mtg_contracts::{ChosenCostAction, ObjectCost};
                 let (payer, decided_by) = match step {
                     PaymentStep::Pay(pay) => (
                         self.player(&format!("{path}/who"))?,
@@ -177,18 +176,16 @@ impl Site<'_> {
                 if decided_by.is_some() && self.player(&format!("{path}/decidedBy"))? != payer {
                     return reject("payment_shape");
                 }
-                if *outcome != Outcome::Unable {
-                    let decider = match who {
-                        Some(_) => self.player(&format!("{reader}/who"))?,
-                        None => PlayerExpr::you(self.context),
-                    };
-                    if decider != payer {
-                        return reject("decision_player");
-                    }
+                let decider = match who {
+                    Some(_) => self.player(&format!("{reader}/who"))?,
+                    None => PlayerExpr::you(self.context),
+                };
+                if decider != payer {
+                    return reject("decision_player");
                 }
-                let x = crate::references::bound_payment_x(path);
+                let (kept, x) = crate::references::kept_x(path).unzip();
                 let mut times = None;
-                let payment = match step {
+                let price = match step {
                     PaymentStep::Pay(pay) => {
                         self.implicit_payer(
                             &format!("{path}/who"),
@@ -198,18 +195,17 @@ impl Site<'_> {
                         if x.is_none() && reads_x(&pay.costs) {
                             return reject("payment:x_unread");
                         }
-                        let chosen = x.as_ref().map(|x| kir::Amount::Var {
-                            of: kir::Ref::BoundVar { id: x.var },
-                        });
-                        let priced;
-                        (priced, times) = match pay.times {
-                            Some(_) if chosen.is_none() => {
-                                return reject("payment:times_unread");
+                        match pay.times {
+                            Some(_) if x.is_none() => return reject("payment:times_unread"),
+                            // CR 107.3f: the payer's X is how often it is paid.
+                            Some(_) => {
+                                times = Some(kir::CostN::X);
+                                let mut price = sentence_payment(&pay.costs, None)?;
+                                price.0.iter_mut().for_each(|cost| cost.x.clone_from(&x));
+                                price
                             }
-                            Some(_) => (None, chosen),
-                            None => (chosen, None),
-                        };
-                        sentence_payment(&pay.costs, priced)?
+                            None => sentence_payment(&pay.costs, x)?,
+                        }
                     }
                     PaymentStep::Sacrifice(_) | PaymentStep::Exile
                         if step.required()
@@ -222,14 +218,14 @@ impl Site<'_> {
                                 Some(ResolvedRef::Source(_))
                             ) =>
                     {
-                        let action = if matches!(step, PaymentStep::Exile) {
-                            ChosenCostAction::EXILE_FROM_BATTLEFIELD
-                        } else {
-                            ChosenCostAction::Sacrifice
-                        };
-                        ResolutionCost::Object {
-                            cost: ObjectCost::Source { action },
+                        kir::CostTerm::Things {
+                            act: match step {
+                                PaymentStep::Exile => kir::Act::Exile,
+                                _ => kir::Act::Sacrifice,
+                            },
+                            what: kir::What::The(Ref::Source),
                         }
+                        .into()
                     }
                     PaymentStep::Exile => return reject("payment:exile_not_battlefield_source"),
                     PaymentStep::Sacrifice(sacrifice) => sentence_payment(
@@ -239,85 +235,58 @@ impl Site<'_> {
                         None,
                     )?,
                 };
-                // CR 603.12: "when you do" reads the paid object's event; only
-                // a sacrifice's event has a frozen consumer yet.
-                if matches!(&*node, Node::Reflexive { .. })
-                    && payment.chosen_object().is_some_and(|cost| {
-                        cost.action != mtg_contracts::ChosenCostAction::Sacrifice
-                    })
-                {
-                    return reject("reflexive:object_payment");
-                }
                 let (node, fallback) = match otherwise {
-                    Some(on) => {
-                        let (first, fallback) = self.branches(reader, *on, *node)?;
-                        (Box::new(first), Some(fallback))
-                    }
-                    None => (node, None),
-                };
-                let pay = |node| match outcome {
-                    Outcome::NotPerformed => Node::UnlessPays {
-                        payer,
-                        payment,
-                        times: None,
-                        node,
-                    },
-                    Outcome::Performed | Outcome::Unable => Node::IfPays {
-                        payer,
-                        payment,
-                        required: step.required(),
-                        x,
-                        times,
-                        node,
-                    },
-                };
-                if let Some(fallback) = fallback {
-                    if *outcome == Outcome::Unable {
+                    Some(_) if *outcome == Outcome::Unable => {
                         return reject("otherwise:sentence_shape");
                     }
-                    // CR 608.2c: "otherwise" is the outcome the sentence
-                    // didn't name, read once its own part is done.
-                    let mut steps = vec![pay(node)];
-                    let paid = Siblings::new(&steps, self.vars);
-                    let read = self.decision(reader, reader, (*who, *outcome), Some(&paid))?;
-                    let condition = match read {
-                        Cond::Not { condition } => *condition,
-                        read => Cond::Not {
-                            condition: Box::new(read),
-                        },
-                    };
-                    let named = paid.named();
-                    give(&mut steps, named);
-                    steps.push(Node::If {
-                        condition,
-                        then: Box::new(fallback),
-                        otherwise: None,
-                    });
-                    return Ok(Node::Seq(steps));
-                }
-                if *outcome == Outcome::Unable {
-                    // CR 608.2c, 609.3: "can't" reads the required payment as
-                    // a preceding sibling. It is not its on-success body.
-                    if kir::past_reads(&node).is_none_or(|reads| !reads.is_empty()) {
-                        return reject("wrap_renumbers_reads");
+                    Some(on) => {
+                        let (first, fallback) = self.branches(reader, *on, *node)?;
+                        (first, Some(fallback))
                     }
-                    let mut steps = vec![pay(Box::new(Node::Seq(vec![])))];
-                    let paid = Siblings::new(&steps, self.vars);
-                    let condition = self.decision(reader, reader, (*who, *outcome), Some(&paid))?;
-                    let named = paid.named();
-                    give(&mut steps, named);
-                    steps.push(Node::If {
-                        condition,
-                        then: node,
-                        otherwise: None,
-                    });
-                    Node::Seq(steps)
-                } else {
-                    pay(node)
+                    None => (*node, None),
+                };
+                let id = kept.unwrap_or_else(|| self.vars.names.next());
+                let mut node = node;
+                // CR 603.12, 118.12: "when you do" is this payment.
+                if let Node::Reflexive { when, .. } = &mut node {
+                    when.of = kir::Past::Kept { id };
                 }
+                let is = |is| Cond::Past {
+                    of: kir::Past::Kept { id },
+                    is,
+                };
+                let not = |condition| Cond::Not {
+                    condition: Box::new(condition),
+                };
+                let read = |condition, node| Node::If {
+                    condition,
+                    then: Box::new(node),
+                    otherwise: None,
+                };
+                let paid = is(kir::StepDecision::Accepted);
+                let (named, other) = match outcome {
+                    Outcome::Performed => (paid.clone(), not(paid)),
+                    Outcome::NotPerformed => (not(paid.clone()), paid),
+                    // CR 609.3: "can't" reads the required payment.
+                    Outcome::Unable => {
+                        let unable = is(kir::StepDecision::Unable);
+                        (unable.clone(), not(unable))
+                    }
+                };
+                let pay = Node::Pay(kir::Pay {
+                    who: payer,
+                    price,
+                    must: step.required(),
+                    times,
+                });
+                // CR 608.2c: "otherwise" is the outcome the sentence didn't
+                // name, read once its own part is done.
+                let mut steps = vec![pay.keep(id), read(named, node)];
+                steps.extend(fallback.map(|fallback| read(other, fallback)));
+                Node::Seq(steps)
             }
             // CR 118.12a: the named player's refusal applies the body.
-            Kind::UnlessPays { path, condition } => {
+            Kind::Unless { path, condition } => {
                 let payer = self.payer(path, &condition.who, &node, targets)?;
                 if let Some(action) = self.condition_action(condition, &payer)? {
                     let mut steps = vec![optional(payer, Box::new(action))?];
@@ -340,13 +309,12 @@ impl Site<'_> {
                 let payment = self.condition_payment(
                     condition,
                     path.strip_suffix("/condition")
-                        .and_then(crate::references::payment_x),
+                        .and_then(crate::references::unless_x),
                 )?;
-                with_decider(self.vars, payer, |payer| Node::UnlessPays {
-                    payer,
-                    payment,
-                    times: None,
-                    node,
+                let id = self.vars.names.next();
+                with_decider(self.vars, payer, |payer| {
+                    let pay = kir::Pay::may(payer, payment);
+                    Node::Seq(Node::paying(id, pay, false, *node).into())
                 })
             }
             Kind::Condition {

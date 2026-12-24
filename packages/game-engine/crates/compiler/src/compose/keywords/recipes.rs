@@ -47,15 +47,10 @@ impl Instance<'_> {
     }
 
     /// CR 118.12a: its cost, as one payment while its ability resolves.
-    pub(super) fn payment(&self) -> Result<kir::ResolutionCost, Failure> {
+    pub(super) fn payment(&self) -> Result<kir::Price, Failure> {
         self.cost()?;
         let costs = self.keyword.cost.as_deref().unwrap_or_default();
-        let payment =
-            control::sentence_payment(costs, None).map_err(|_| self.refuse("resolving:cost"))?;
-        match payment.life() {
-            Some(life) if life.as_fixed().is_none() => Err(self.refuse("resolving:cost")),
-            _ => Ok(payment),
-        }
+        control::sentence_payment(costs, None).map_err(|_| self.refuse("resolving:cost"))
     }
 
     /// CR 702.6a: "Activate only ..." after its cost.

@@ -601,6 +601,28 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
     })
 }
 
+/// CR 118.12a: "[A] unless [a player pays]", when `first` is that payment.
+pub(super) fn unless_words(
+    first: &Node,
+    next: &Node,
+    targets: &[TargetSpec],
+    limit: usize,
+) -> Option<String> {
+    let (pay, false, body) = first.bought(next)? else {
+        return None;
+    };
+    let unless = if pay.who.is_you() {
+        " unless you pay"
+    } else {
+        " unless they pay"
+    };
+    let step = offers::first_step(body);
+    let limit = limit.saturating_sub(unless.len());
+    let words = action_words(step, targets, limit)
+        .or_else(|| (step.verb().is_none()).then(|| compound_words(step, targets, limit))?)?;
+    Some(words + unless)
+}
+
 /// The menu words for a first step that is no single instruction: what it
 /// shows, chooses or decides first, else what it leads to. A condition or an
 /// offer to pay has no short words that are true whichever way it goes.
@@ -667,14 +689,6 @@ pub(super) fn compound_words(node: &Node, targets: &[TargetSpec], limit: usize) 
                 InspectSource::LibraryTop { .. } => format!("{action} cards from library"),
                 InspectSource::Objects { .. } => return None,
             }
-        }
-        Node::UnlessPays { payer, node, .. } => {
-            let unless = if payer.is_you() {
-                " unless you pay"
-            } else {
-                " unless they pay"
-            };
-            inner(node, limit.saturating_sub(unless.len()))? + unless
         }
         Node::Perform { action, body, .. } => match action {
             KeywordAction::Connive => "Connive".into(),

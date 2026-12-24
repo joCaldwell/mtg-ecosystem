@@ -488,7 +488,7 @@ pub(crate) fn performed_by_you(
 }
 
 /// CR 603.12: "When you do, ...". After a resolution payment,
-/// `control::peel` wraps this step in that payment's `IfPays`, whose
+/// `control::peel` puts this step after that payment, whose
 /// decision to pay is the event (CR 118.12). After the one action of the
 /// sentence before it, the event is that action's result, which this step
 /// reads ([`performed_step`]). The body is
@@ -506,9 +506,13 @@ pub(crate) fn reflexive(
                 Some(way) => performed_card(cx, &way, at, of)?,
                 None => kir::Pred::default(),
             };
-            kir::ReflexiveWhen::Did { of, filter }
+            kir::ReflexiveWhen { of, filter }
         }
-        (Performed::Before, None) => kir::ReflexiveWhen::Paid,
+        // The payment it follows gives `of` its own name (`Kind::Pays`).
+        (Performed::Before, None) => kir::ReflexiveWhen {
+            of: kir::Past::Cost,
+            filter: kir::Pred::default(),
+        },
         (Performed::ThisWay(_), None) => return Err(reject("producer")),
     };
     for sentence in &trigger.effects {
@@ -521,7 +525,7 @@ pub(crate) fn reflexive(
         spell_source: cx.context == Context::Spell,
         ..Scope::default()
     };
-    if when == kir::ReflexiveWhen::Paid {
+    if when.of == kir::Past::Cost {
         scope.event = crate::operands::EventRoles::of(&kir::EventPattern::Sacrifices {
             player: PlayerExpr::you(cx.context),
             object: kir::Pred::default(),

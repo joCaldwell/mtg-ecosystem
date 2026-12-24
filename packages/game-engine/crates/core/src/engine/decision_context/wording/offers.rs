@@ -7,8 +7,8 @@ use super::{
 use crate::engine::decision_context::{identified_candidate_object, object_candidate_text};
 use crate::engine::{
     Candidate, CardKind, Decision, DecisionContext, Flag, Frame, HybridPayment, ObjectHandle,
-    ObjectId, PlayerId, Quantity, RulesTxn, Shape, TargetUse, Viewer, Zone, battlefield_entry, frame,
-    kir, payment::LockedCost, replacement::ReplacementChoice,
+    ObjectId, PlayerId, Quantity, RulesTxn, Shape, TargetUse, Viewer, Zone, battlefield_entry,
+    frame, kir, payment::LockedCost, replacement::ReplacementChoice,
 };
 use mtg_contracts::{
     CostTerm, Keyword,
@@ -607,7 +607,8 @@ pub(in crate::engine) fn answer_words(
     }
     let rules = &txn.state.rules;
     if let Frame::Paying { payment } = frame::retained_effect_frame(&rules.frames, &rules.frame) {
-        let (_, yes, no) = payment_offer(payment.cost(), node);
+        let bought = txn.bought_at(task).ok()?;
+        let (_, yes, no) = payment_offer(payment.cost(), node, bought);
         return Some(if accepted { yes } else { no });
     }
     let (words, no) = optional_words(txn, task, node);
@@ -867,7 +868,7 @@ fn question_subject(
 ) -> Option<ObjectHandle> {
     let player = match node {
         Node::Optional { chooser, .. } => chooser,
-        Node::UnlessPays { payer, .. } | Node::IfPays { payer, .. } => payer,
+        Node::Pay(pay) => &pay.who,
         _ => return None,
     };
     let id = task.decision_object(txn, player)?;
@@ -878,7 +879,13 @@ fn question_subject(
     txn.handle_for(viewer, id).ok()
 }
 
-fn payment_offer(cost: &LockedCost, node: &Node) -> Offer {
+/// What the payer of `cost` at `node` is asked, and what the step after it
+/// does about the answer ([`Node::bought`]).
+fn payment_offer(
+    cost: &LockedCost,
+    node: &Node,
+    bought: Option<(&mtg_contracts::kir::Pay, bool, &Node)>,
+) -> Offer {
     if node.payer_chooses_x() {
         return offer("Pay X?", "Choose X", "Don't pay");
     }
@@ -897,7 +904,7 @@ fn payment_offer(cost: &LockedCost, node: &Node) -> Offer {
     } else {
         (None, "Pay", "Don't pay")
     };
-    let alternative = if let Node::UnlessPays { payer, node, .. } = node {
+    let alternative = if let Some((pay, false, node)) = bought {
         // CR 702.21a, 118.12a: keep the consequence even when the full
         // payment only fits in the instruction detail.
         if matches!(first_step(node).verb(), Some(Verb::Counter { .. })) {
@@ -907,7 +914,7 @@ fn payment_offer(cost: &LockedCost, node: &Node) -> Offer {
                 .unwrap_or_else(|| format!("{verb} to avoid the counter?"));
             return offer(&prompt, verb, "Allow counter");
         }
-        unless_decline(payer, node)
+        unless_decline(&pay.who, node)
     } else {
         None
     };
@@ -959,7 +966,8 @@ pub(super) fn optional(
                     mana = (payment.cost().asks_mana() && !node.payer_chooses_x())
                         .then(|| payment.due());
                     ctx.about = question_subject(txn, d.player, task, node);
-                    payment_offer(payment.cost(), node)
+                    let bought = txn.bought_at(task).ok().flatten();
+                    payment_offer(payment.cost(), node, bought)
                 } else {
                     offer("Pay this cost?", "Pay", "Don't pay")
                 }

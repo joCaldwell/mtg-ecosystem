@@ -20,6 +20,7 @@ mod verbs;
 
 pub(super) use choose::{capped, current_pick, hidden_pick, ordered};
 pub(super) use control::offered_without_private_read;
+pub(in crate::engine) use payment::Paid;
 
 impl RulesTxn {
     #[inline]
@@ -281,9 +282,7 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             domain: ChoiceDomain::Words { .. },
             ..
         } => return Err("a vote is cast only over named words".into()),
-        Node::UnlessPays { payer, .. } | Node::IfPays { payer, .. } => {
-            return payment::step_payment_node(txn, task, &node, payer);
-        }
+        Node::Pay(pay) => return payment::step_pay(txn, task, pay),
         Node::Do(Verb::CopyStackObject { .. }) => {
             let frame = txn.begin_evaluated_procedure(task)?;
             txn.begin_spell_copies(frame)?;
@@ -379,15 +378,9 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             txn.nested_add_skips(task, &player, skip)?;
         }
         Node::Do(_) => return Err("kernel control requires an evaluated verb".into()),
-        // CR 603.12: the enclosing payment already created this trigger
-        // (`paid`); its decision is the event.
-        Node::Reflexive {
-            when: ReflexiveWhen::Paid,
-            ..
-        } => txn.return_kernel(task.resume)?,
         Node::Reflexive {
             when:
-                ReflexiveWhen::Did {
+                ReflexiveWhen {
                     of: Past::Kept { id },
                     filter,
                 },

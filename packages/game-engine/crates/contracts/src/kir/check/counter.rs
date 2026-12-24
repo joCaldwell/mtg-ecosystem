@@ -153,65 +153,10 @@ impl Walk<'_, '_> {
         }
     }
 
-    pub(super) fn counter_payment(
-        &mut self,
-        payer: &PlayerExpr,
-        payment: &ResolutionCost,
-        node: &Node,
-    ) -> Result<bool, KirError> {
-        // CR 702.21a, 118.12a: "counter that spell or ability unless its
-        // controller pays [cost]".
-        if let (
-            PlayerExpr::ControllerOf {
-                object: Ref::EventStackObject,
-            },
-            Node::Do(Verb::Counter {
-                what: Ref::EventStackObject,
-            }),
-        ) = (payer, node)
-        {
-            return Ok(self.targeting_event()
-                && match payment {
-                    ResolutionCost::Object { cost } => {
-                        self.object_payment(payer, cost)?;
-                        true
-                    }
-                    ResolutionCost::PayLife { amount } => {
-                        amount.as_fixed().is_some_and(|v| !v.is_negative())
-                    }
-                    ResolutionCost::Mana { cost } => cost.fixed_cost().is_some_and(|mana| {
-                        !mana.generic.is_negative() && !mana.colored.contains(&crate::Color::C)
-                    }),
-                    _ => false,
-                });
-        }
-        let (
-            PlayerExpr::ControllerOf { object },
-            ResolutionCost::Mana { cost },
-            Node::Do(Verb::Counter {
-                what: what @ Ref::Target { slot, .. },
-            }),
-        ) = (payer, payment, node)
-        else {
-            return Ok(false);
-        };
-        if object != what
-            || !cost.colored.is_empty()
-            || !cost.parts.is_empty()
-            || !cost.hybrid_mana.is_empty()
-            || !(self.target(*slot)?.stack()).is_some_and(|holds| holds.spells)
-        {
-            return Ok(false);
-        }
-        self.amount(&cost.generic)?;
-        self.audit_board_price(&cost.generic)?;
-        Ok(true)
-    }
-
     /// CR 118.3, 608.2h: a generic price may use nonnegative arithmetic
     /// over public counts: permanents, graveyards and a hand's size
     /// (CR 400.2). Use the common control-set audit.
-    fn audit_board_price(&self, amount: &Amount) -> Result<(), KirError> {
+    pub(super) fn audit_board_price(&self, amount: &Amount) -> Result<(), KirError> {
         match amount {
             Amount::Fixed { value } if !value.is_negative() => Ok(()),
             Amount::Count {

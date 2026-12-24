@@ -165,7 +165,7 @@ fn activate(
 
 /// CR 601.2g-h, 602.2b, 605.3, 608.2d: payment advice plans and executes spell, ability, and unless-pays costs.
 #[test]
-fn payment_advice_plans_spells_abilities_and_resolution_payments() {
+fn payment_advice_plans_spells_abilities_and_resolving_costs() {
     let mut g = setup(
         &[BIOMASS_MUTATION],
         "any; empty; 0H Biomass Mutation; 0B Forest*2; 0B Island; 0B Gilded Lotus",

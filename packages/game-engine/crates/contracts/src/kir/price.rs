@@ -1,10 +1,73 @@
 //! CR 118: what something costs, one form for every place that asks for a
 //! payment.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use super::{Amount, PlayerCounterKind, Pred, Ref};
+use super::{Amount, PlayerCounterKind, PlayerExpr, Pred, Ref};
+use crate::Quantity;
 use crate::{ColorHybridSymbol, CostCardZone, ManaCost};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+
+/// CR 118.12: the payment a resolving instruction asks for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Pay {
+    pub who: PlayerExpr,
+    pub price: Price,
+    /// A player who can pay must start to.
+    #[serde(default, skip_serializing_if = "crate::is_false")]
+    pub must: bool,
+    /// CR 702.24a, 107.3f: how often it is paid, all or none, counted as it
+    /// is offered (CR 608.2h); `X` is the payer's number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub times: Option<CostN>,
+}
+
+impl Pay {
+    /// CR 118.12: `who` may pay `price`.
+    pub fn may(who: PlayerExpr, price: impl Into<Price>) -> Self {
+        Self {
+            who,
+            price: price.into(),
+            must: false,
+            times: None,
+        }
+    }
+
+    /// CR 107.3f: a payment whose payer chooses its X as they start to pay.
+    pub fn chooses_x(&self) -> bool {
+        (self.price.0.iter()).any(|cost| matches!(cost.x, Some(CostX::Chosen { .. })))
+    }
+
+    /// CR 107.3f: `who` "may pay any amount of mana": {1} as often as they
+    /// like, which only its number says anything about.
+    pub fn any_mana(who: PlayerExpr) -> Self {
+        let one = Cost {
+            mana: Some(ManaCost::new(1, vec![]).into()),
+            x: Some(CostX::Chosen { most: None }),
+            terms: vec![],
+        };
+        Self {
+            times: Some(CostN::X),
+            ..Self::may(who, one)
+        }
+    }
+
+    /// CR 107.3f: a payment of "any amount of mana".
+    pub fn any_amount(&self) -> bool {
+        !self.must && *self == Self::any_mana(self.who.clone())
+    }
+
+    /// CR 107.3f: a payment that asks for its number alone, where zero is
+    /// not to pay.
+    pub fn asks_amount(&self) -> bool {
+        self.times == Some(CostN::X)
+    }
+
+    /// CR 107.3: whether its entry keeps an X, or how often it was paid.
+    pub fn has_number(&self) -> bool {
+        self.times == Some(CostN::X) || self.price.0.iter().any(|cost| cost.x.is_some())
+    }
+}
 
 /// CR 118.12b, 601.2b: exactly one of these costs is paid, in printed order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -90,6 +153,21 @@ pub enum Act {
     Tap,
 }
 
+impl Act {
+    /// The act and the zone of what a stated cost does.
+    pub fn of(action: crate::ChosenCostAction) -> (Self, CostCardZone) {
+        use crate::ChosenCostAction as Stated;
+        match action {
+            Stated::Discard => (Self::Discard, CostCardZone::Hand),
+            Stated::Exile { from } => (Self::Exile, from),
+            Stated::Reveal => (Self::Reveal, CostCardZone::Hand),
+            Stated::ReturnToHand => (Self::Return, CostCardZone::Battlefield),
+            Stated::Sacrifice => (Self::Sacrifice, CostCardZone::Battlefield),
+            Stated::Tap => (Self::Tap, CostCardZone::Battlefield),
+        }
+    }
+}
+
 /// The things an [`Act`] takes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
@@ -114,6 +192,101 @@ pub struct Part {
     /// CR 109.1: not the source.
     #[serde(default, skip_serializing_if = "crate::is_false")]
     pub another: bool,
+}
+
+impl Price {
+    /// The cost, when it is no choice of several.
+    pub fn sole(&self) -> Option<&Cost> {
+        match self.0.as_slice() {
+            [cost] => Some(cost),
+            _ => None,
+        }
+    }
+
+    /// Mana whose amount is printed, and nothing else.
+    pub fn fixed_mana(&self) -> Option<&ManaCost> {
+        let Cost {
+            mana: Some(mana),
+            terms,
+            x: None,
+        } = self.sole()?
+        else {
+            return None;
+        };
+        (terms.is_empty() && *mana == ManaPrice::from(mana.base.clone())).then_some(&mana.base)
+    }
+
+    /// The one action that is the whole cost.
+    pub fn sole_term(&self) -> Option<&CostTerm> {
+        let cost = self.sole()?;
+        match cost.terms.as_slice() {
+            [term] if cost.mana.is_none() => Some(term),
+            _ => None,
+        }
+    }
+}
+
+impl From<Cost> for Price {
+    fn from(cost: Cost) -> Self {
+        Self(vec![cost])
+    }
+}
+
+impl From<ManaPrice> for Price {
+    fn from(mana: ManaPrice) -> Self {
+        Cost {
+            mana: Some(mana),
+            ..Cost::default()
+        }
+        .into()
+    }
+}
+
+impl From<ManaCost> for Price {
+    fn from(mana: ManaCost) -> Self {
+        ManaPrice::from(mana).into()
+    }
+}
+
+impl From<CostTerm> for Price {
+    fn from(term: CostTerm) -> Self {
+        Cost {
+            terms: vec![term],
+            ..Cost::default()
+        }
+        .into()
+    }
+}
+
+impl CostTerm {
+    /// How much of it the cost asks for.
+    pub fn number(&self) -> Option<&CostN> {
+        match self {
+            Self::Life(n) | Self::Player { n, .. } => Some(n),
+            Self::Things { what, .. } => match what {
+                What::The(_) => None,
+                What::Chosen { n, .. } => Some(n),
+            },
+        }
+    }
+}
+
+impl CostN {
+    /// The number printed.
+    pub fn fixed(&self) -> Option<&Quantity> {
+        match self {
+            Self::Is(amount) => amount.as_fixed(),
+            Self::X => None,
+        }
+    }
+
+    /// The number read as it is asked for.
+    pub fn amount(&self) -> Option<&Amount> {
+        match self {
+            Self::Is(amount) => Some(amount),
+            Self::X => None,
+        }
+    }
 }
 
 impl From<ManaCost> for ManaPrice {

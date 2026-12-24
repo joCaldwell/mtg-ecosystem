@@ -58,30 +58,26 @@ impl Strategy<'_> {
         // Pay its generic mana when this view can fund it, and its life only
         // while at least twice that much life remains.
         if s.controller != v.viewer
-            && p.instructions.iter().any(|instruction| {
-                let I::Kernel { node, source_block } = instruction;
-                let kir::Node::UnlessPays { payment, node, .. } = node else {
-                    return false;
-                };
-                if block.is_some_and(|expected| expected != *source_block)
-                    || **node
+            && bought(p, block).any(|(pay, paid, node)| {
+                if paid
+                    || *node
                         != kir::Node::Do(kir::Verb::Counter {
                             what: kir::Ref::EventStackObject,
                         })
                 {
                     return false;
                 }
-                match payment {
-                    kir::ResolutionCost::Mana { cost } => cost.fixed_cost().is_some_and(|mana| {
-                        mana_policy::plan_for(self.catalog, v, &mana, None).is_some()
-                    }),
-                    kir::ResolutionCost::PayLife {
-                        amount: kir::Amount::Fixed { value },
-                    } => v.players.iter().any(|r| {
-                        let mut doubled = value.clone();
-                        doubled.add(value);
-                        r.player == v.viewer && r.life >= doubled
-                    }),
+                if let Some(mana) = pay.price.fixed_mana() {
+                    return mana_policy::plan_for(self.catalog, v, mana, None).is_some();
+                }
+                match pay.price.sole_term() {
+                    Some(kir::CostTerm::Life(n)) if let Some(value) = n.fixed() => {
+                        v.players.iter().any(|r| {
+                            let mut doubled = value.clone();
+                            doubled.add(value);
+                            r.player == v.viewer && r.life >= doubled
+                        })
+                    }
                     _ => false,
                 }
             })
@@ -96,25 +92,11 @@ impl Strategy<'_> {
         // The mana window already plans and spends the exact colored cost.
         // Open it only when it funds our conditional benefit or avoids an
         // opponent's effect.
-        if p.instructions.iter().any(|instruction| {
-            let I::Kernel { node, source_block } = instruction;
-            if block.is_some_and(|expected| expected != *source_block) {
-                return false;
-            }
-            let cost = match node {
-                kir::Node::IfPays {
-                    payment: kir::ResolutionCost::Mana { cost },
-                    ..
-                } if s.controller == v.viewer => cost,
-                kir::Node::UnlessPays {
-                    payment: kir::ResolutionCost::Mana { cost },
-                    ..
-                } if s.controller != v.viewer => cost,
-                _ => return false,
-            };
-            !cost.colored.is_empty()
-                && cost.fixed_cost().is_some_and(|mana| {
-                    mana_policy::plan_for(self.catalog, v, &mana, None).is_some()
+        if bought(p, block).any(|(pay, paid, _)| {
+            paid == (s.controller == v.viewer)
+                && pay.price.fixed_mana().is_some_and(|mana| {
+                    !mana.colored.is_empty()
+                        && mana_policy::plan_for(self.catalog, v, mana, None).is_some()
                 })
         }) {
             return true;
@@ -340,4 +322,22 @@ impl Strategy<'_> {
             },
         })
     }
+}
+
+/// CR 118.12: the payments of `program`, in `block` when it is given, each
+/// with whether paying it buys or prevents the step after it, and that step.
+fn bought(
+    program: &mtg_contracts::SpellProgram,
+    block: Option<u32>,
+) -> impl Iterator<Item = (&kir::Pay, bool, &kir::Node)> {
+    (program.instructions.windows(2)).filter_map(move |steps| {
+        let [
+            I::Kernel { node, source_block },
+            I::Kernel { node: next, .. },
+        ] = steps
+        else {
+            return None;
+        };
+        (block.is_none_or(|block| block == *source_block)).then(|| node.bought(next))?
+    })
 }

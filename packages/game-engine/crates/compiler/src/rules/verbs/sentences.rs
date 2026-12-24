@@ -36,7 +36,7 @@ fn resolve_sentence_x<'a>(
         })
     });
     // CR 107.3: an X this sentence reads from its optional payment is the
-    // variable the payment's `IfPays` binds.
+    // number the payment keeps.
     let bound = match bound {
         // CR 603.12: the text of "When you do" is an ability of its own,
         // which has that X as a spell has its announced one.
@@ -45,10 +45,10 @@ fn resolve_sentence_x<'a>(
             [ast::Effect::CreateReflexiveTrigger(_)]
         ) =>
         {
-            paid_x(cx, sentence)?;
+            kept_x(cx, sentence)?;
             None
         }
-        None if result_x.is_none() && x_readers.contains(&true) => paid_x(cx, sentence)?,
+        None if result_x.is_none() && x_readers.contains(&true) => kept_x(cx, sentence)?,
         bound => bound,
     };
     // CR 107.3, 118.12a: an X only the sentence's "unless pays {X}"
@@ -67,34 +67,32 @@ fn resolve_sentence_x<'a>(
 /// payment, with the printed maximum or definition lowered outside the
 /// variable it fixes. That operand announces no target and reads no earlier
 /// step's result.
-fn paid_x(cx: &mut StepCx<'_>, sentence: &ast::Sentence) -> Result<Option<Amount>, Failure> {
-    use crate::references::PaymentX;
-    let Some(printed) = crate::references::printed_payment_x(sentence) else {
+fn kept_x(cx: &mut StepCx<'_>, sentence: &ast::Sentence) -> Result<Option<Amount>, Failure> {
+    use crate::references::PrintedX;
+    let Some(printed) = crate::references::printed_x(sentence) else {
         return Ok(None);
     };
     let targets = cx.program.targets.len();
     let mut lower = |amount: &ast::Amount| {
         let lowered = pilot_amount(cx, amount)?;
         if kir::amount_reads_past(&lowered) {
-            return Err(operand("payment_x", "linked_result_lifetime"));
+            return Err(operand("price_x", "linked_result_lifetime"));
         }
         if contains_x(&lowered) || cx.program.targets.len() != targets {
-            return Err(operand("payment_x", variant(amount)));
+            return Err(operand("price_x", variant(amount)));
         }
         Ok(lowered)
     };
     let value = match printed {
-        PaymentX::Chosen { maximum } | PaymentX::Times { maximum } => kir::PaidXValue::Chosen {
-            maximum: maximum.map(|maximum| lower(&maximum)).transpose()?,
+        PrintedX::Chosen(most) => kir::CostX::Chosen {
+            most: most.map(|most| lower(&most)).transpose()?,
         },
-        PaymentX::Defined { amount } => kir::PaidXValue::Defined {
-            amount: lower(&amount)?,
-        },
+        PrintedX::Is(amount) => kir::CostX::Is(lower(&amount)?),
     };
-    let id = cx.vars.bind().hold();
-    crate::references::bind_payment_x(sentence, kir::PaidX { var: id, value });
+    let id = cx.vars.names.next();
+    crate::references::keep_x(sentence, (id, value));
     Ok(Some(Amount::Var {
-        of: Ref::BoundVar { id },
+        of: Ref::kept(id, kir::StepRole::Amount),
     }))
 }
 

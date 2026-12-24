@@ -275,7 +275,7 @@ fn core_cost_mechanics_table() {
 }
 
 #[test]
-fn a_payment_x_stops_at_its_maximum() {
+fn a_chosen_x_stops_at_its_maximum() {
     // CR 107.3f: the player chooses X as the payment starts, up to the printed maximum.
     for (cards, board, ask, max, answer, expected) in [
         (

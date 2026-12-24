@@ -29,30 +29,9 @@ pub(super) fn lower(
         Some(who) if pilot_player(cx, who)?.is_you() => true,
         Some(_) => return Err(refused("starting_with")),
     };
-    let payment = |cx: &StepCx<'_>, payer| {
-        let x = cx.vars.bind();
-        kir::Node::IfPays {
-            payer,
-            payment: kir::ResolutionCost::mana(kir::ManaRequirement {
-                generic: Amount::Var {
-                    of: Ref::BoundVar { id: x.id() },
-                },
-                colored: vec![],
-                parts: vec![],
-                hybrid_mana: vec![],
-                contains_x: false,
-            }),
-            required: false,
-            x: Some(kir::PaidX {
-                var: x.id(),
-                value: kir::PaidXValue::Chosen { maximum: None },
-            }),
-            times: None,
-            node: Box::new(kir::Node::Seq(vec![])),
-        }
-    };
+    let payment = |payer| kir::Node::Pay(kir::Pay::any_mana(payer));
     let node = match pilot_player(cx, &pay.who)? {
-        you if you.is_you() && !from_you => payment(cx, you),
+        you if you.is_you() && !from_you => payment(you),
         players @ PlayerExpr::EachPlayer => {
             let member = cx.vars.bind();
             let var = member.id();
@@ -62,7 +41,7 @@ pub(super) fn lower(
             kir::Node::ForEach {
                 var,
                 over: kir::Domain::Players { players, from_you },
-                body: Box::new(payment(cx, payer)),
+                body: Box::new(payment(payer)),
             }
         }
         _ => return Err(refused("payer")),

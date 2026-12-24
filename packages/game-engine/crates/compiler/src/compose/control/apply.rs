@@ -126,8 +126,7 @@ pub(in super::super) fn admitted(
                 node.unnamed(),
                 Node::Optional { .. }
                     | Node::Attempt { .. }
-                    | Node::UnlessPays { .. }
-                    | Node::IfPays { .. }
+                    | Node::Pay(_)
                     | Node::If { .. }
                     | Node::Seq(_)
                     | Node::Repeat { .. }
@@ -335,6 +334,21 @@ fn push_wrap(
     )?;
     let named = siblings.named();
     give(nodes, named);
+    // CR 118.12: a payment and what reads it are steps of their own.
+    let mut steps = match (child.kind, node) {
+        (Some(Kind::Pays { .. } | Kind::Unless { .. }), Node::Seq(steps)) => steps,
+        (_, node) => vec![node],
+    };
+    let last = steps.pop();
+    nodes.extend(steps);
+    nodes_after(nodes, last.expect("a wrap"), name, !later.is_empty());
+    nodes.extend(later);
+    Ok(())
+}
+
+/// Adds the wrapped `node`, called `name`, to its siblings. `split` when what
+/// follows it must stand beside each of its steps.
+fn nodes_after(nodes: &mut Vec<Node>, node: Node, name: Option<u32>, split: bool) {
     // CR 608.2c: keep the readers siblings of the action that decided them,
     // whose results they read. Each reads the same decision, in printed order.
     if let Node::If {
@@ -343,7 +357,7 @@ fn push_wrap(
         otherwise: None,
     } = &node
         && let Node::Seq(readers) = &**then
-        && (!later.is_empty() || kir::past_reads(then).is_none_or(|reads| !reads.is_empty()))
+        && (split || kir::past_reads(then).is_none_or(|reads| !reads.is_empty()))
     {
         nodes.extend(readers.iter().map(|reader| {
             let guarded = Node::If {
@@ -374,8 +388,6 @@ fn push_wrap(
             None => node,
         });
     }
-    nodes.extend(later);
-    Ok(())
 }
 
 /// CR 603.7a, 603.12: whether `node` only creates a trigger, or changes
@@ -386,10 +398,7 @@ fn about_steps(node: &Node, steps: &[kir::Past]) -> bool {
         Node::Delayed { take, .. } => {
             !take.is_empty() && take.iter().all(|take| of(take.kept().map(|(_, of)| of)))
         }
-        Node::Reflexive {
-            when: kir::ReflexiveWhen::Did { of, .. },
-            ..
-        } => steps.contains(of),
+        Node::Reflexive { when, .. } => steps.contains(&when.of),
         Node::Do(Verb::Continuous(kir::Lasting {
             hold: kir::Fixed { what, .. },
             ..

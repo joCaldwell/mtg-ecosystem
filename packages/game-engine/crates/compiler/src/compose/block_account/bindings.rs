@@ -102,7 +102,7 @@ impl Walker<'_> {
                 // CR 107.3f, 603.12: how many times the cost was paid.
                 self.refer(
                     path.to_owned(),
-                    bound_var(self.payment_x.as_deref().unwrap_or_default()),
+                    bound_var(self.priced_x.as_deref().unwrap_or_default()),
                 );
             } else {
                 let producer = self.quantity_antecedent(path)?;
@@ -116,7 +116,7 @@ impl Walker<'_> {
         // of life you gained", is the trigger's own life change.
         if let Some(ast::Amount::Variant(quantity)) = amount
             && let ast::AmountVariant::LifeChange(change) = quantity.as_ref()
-            && self.payment_x.as_ref().is_some_and(|payment| {
+            && self.priced_x.as_ref().is_some_and(|payment| {
                 path.strip_prefix(payment.as_str()) == Some("/variableConstraints/0/maximum")
             })
             && self.trigger_changes_life(change)
@@ -146,7 +146,7 @@ impl Walker<'_> {
                 (None, true, None) => announced_x(),
                 (None, false, Some(step)) => step_result(step.clone(), StepResultRole::Quantity),
                 (None, false, None) if self.payment_reader(path) => {
-                    bound_var(self.payment_x.as_deref().unwrap_or_default())
+                    bound_var(self.priced_x.as_deref().unwrap_or_default())
                 }
                 _ => return Err(no("binding:x-unannounced")),
             };
@@ -164,8 +164,8 @@ impl Walker<'_> {
             ) {
                 (None, true) => announced_x(),
                 (Some(id), false) => bound_var(id),
-                (None, false) if path.strip_suffix("/costs/0") == self.payment_x.as_deref() => {
-                    bound_var(self.payment_x.as_deref().unwrap_or_default())
+                (None, false) if path.strip_suffix("/costs/0") == self.priced_x.as_deref() => {
+                    bound_var(self.priced_x.as_deref().unwrap_or_default())
                 }
                 _ => return Err(no("binding:x-symbol")),
             };

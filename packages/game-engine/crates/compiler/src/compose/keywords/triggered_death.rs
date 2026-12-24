@@ -24,14 +24,11 @@ pub(super) fn cumulative_upkeep(i: &Instance<'_>) -> Result<Vec<Piece>, Failure>
                 return Err(i.refuse("resolving:cost"));
             };
             let colors = (symbol(a).zip(symbol(b))).ok_or_else(|| i.refuse("resolving:cost"))?;
-            kir::ResolutionCost::mana(kir::ManaRequirement {
-                generic: Amount::fixed(0),
-                colored: vec![],
-                parts: vec![],
-                hybrid_mana: vec![mtg_contracts::ColorHybridSymbol {
+            kir::Price::from(kir::ManaPrice {
+                hybrid: vec![mtg_contracts::ColorHybridSymbol {
                     colors: vec![colors.0, colors.1],
                 }],
-                contains_x: false,
+                ..Default::default()
             })
         }
         _ => i.payment()?,

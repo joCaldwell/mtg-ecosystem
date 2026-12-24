@@ -24,7 +24,7 @@ pub(in crate::engine) mod control;
 mod exec;
 pub use control::Task;
 pub(super) use control::{
-    KeptSteps, NamedStep, Shown, Taken, nothing_kept, optional_answered, places_own_choice,
+    KeptSteps, NamedStep, Paid, Shown, Taken, nothing_kept, optional_answered, places_own_choice,
     result_zone, unfinished_temptations,
 };
 pub(super) use exec::exchange_control::exchanged_control;

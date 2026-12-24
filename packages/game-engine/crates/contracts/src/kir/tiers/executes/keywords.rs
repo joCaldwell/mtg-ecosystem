@@ -605,11 +605,10 @@ pub(super) fn check_echo_triggers(d: &Definition) -> Result<(), String> {
             })
         ) {
             let echo = t.program.instructions.first().and_then(|i| match i {
-                Instruction::Kernel {
-                    node: kir::Node::UnlessPays { payment, .. },
-                    source_block,
-                } => Some((*source_block, payment.clone())),
-                _ => None,
+                Instruction::Kernel { node, source_block } => match node.unnamed() {
+                    kir::Node::Pay(pay) => Some((*source_block, pay.price.clone())),
+                    _ => None,
+                },
             });
             if !matches!(
                 c.kind,

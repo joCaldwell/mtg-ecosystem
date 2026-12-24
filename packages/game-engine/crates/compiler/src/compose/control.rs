@@ -17,10 +17,10 @@
 //!   tapping a tapped permanent is impossible). Hidden hand and graveyard selection expresses the choice
 //!   in the selection's own bounds, as do private looks and public reveals.
 //! * CR 118.12a: a typed "unless [player] pays" sentence is
-//!   [`Node::UnlessPays`] for mana, life or a single artifact discard.
+//!   a kept [`Node::Pay`] and the refusal's [`Node::If`].
 //! * CR 118.12, 608.2c: the typed "[player] may pay [cost]. If they
-//!   do/don't, ..." pair is [`Node::IfPays`] / [`Node::UnlessPays`] over
-//!   the next sentence.
+//!   do/don't, ..." pair is a kept [`Node::Pay`] and the next sentence,
+//!   which reads it.
 //!   A controller's optional sacrifice of one creature uses the same route.
 //! * CR 614.15: a typed "instead" alternative to one step, announcing and
 //!   binding nothing the step does not by the block account's answer for
@@ -46,7 +46,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use ast::PlayerFilterPrecedingAction as Outcome;
-use kir::{Cmp, Cond, Node, Ref, ResolutionCost};
+use kir::{Cmp, Cond, Node, Ref};
 use resolution::vocabulary::{RefEntry, ResolvedRef};
 
 /// The typed actions whose generic may reaches the shared resolution-control
@@ -106,7 +106,7 @@ mod payments;
 mod peel;
 mod wrapping;
 
-use crate::references::PaymentX;
+use crate::references::PrintedX;
 use apply::give;
 pub(super) use apply::{admitted, apply, bind_counted, capture_scope, counted_operand};
 pub(super) use condition::compare_fixed;
@@ -118,8 +118,8 @@ use instead::{Instead, instead, names_only_the_originals, names_result_of, refer
 pub(super) use optional::keeps_objects;
 use optional::{may_move, on_decline};
 pub(crate) use optional::{optional, optional_or, with_decider};
-pub(super) use payments::{capped_payment, sentence_payment, sole_payment_x};
-use payments::{payment_x, reads_x};
+pub(super) use payments::{capped_payment, sentence_payment, sole_x};
+use payments::{printed_x, reads_x};
 use peel::Repeat;
 use peel::pays_x;
 pub(crate) use peel::{announced_decider, may_decider, reflexive_sacrifice};
@@ -166,7 +166,7 @@ enum Kind<'e> {
         who: Option<&'e ast::PlayerRef>,
         otherwise: Option<ast::SentenceOtherwiseOn>,
     },
-    UnlessPays {
+    Unless {
         path: String,
         condition: &'e ast::ConditionPays,
     },
@@ -222,7 +222,7 @@ impl Peeled<'_> {
                 Kind::Optional { .. }
                 | Kind::Attempt { .. }
                 | Kind::Pays { .. }
-                | Kind::UnlessPays { .. } => true,
+                | Kind::Unless { .. } => true,
                 Kind::Condition { condition, .. } => decision_read(condition).is_some(),
                 Kind::Instead { .. } | Kind::Branch => false,
             })

@@ -835,7 +835,7 @@ fn decider_of(decided: &Node) -> Option<&PlayerExpr> {
     match decided {
         Node::Optional { chooser: actor, .. } | Node::Attempt { actor, .. } => Some(actor),
         Node::Choose { .. } => Some(decided.decided_choice()?.0),
-        Node::IfPays { payer, .. } | Node::UnlessPays { payer, .. } => Some(payer),
+        Node::Pay(pay) => Some(&pay.who),
         _ => None,
     }
 }

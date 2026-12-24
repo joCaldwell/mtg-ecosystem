@@ -3,168 +3,13 @@
 use super::*;
 use crate::engine::kir::Task;
 use mtg_contracts::kir::{
-    Act, Amount, Cost, CostN, CostTerm as PriceTerm, CostX, ManaPrice, Node, PaidX, PaidXValue,
-    Part, PlayerCounterKind, PlayerExpr, Price, Ref, ResolutionCost, What,
+    Act, Cost, CostN, CostTerm as PriceTerm, Pay, PlayerCounterKind, Ref, What,
 };
 use mtg_contracts::{CostCardZone, CostQuantity};
 
-/// CR 118.12: the payment a resolving instruction asks for.
-#[derive(Clone, Debug)]
-pub(in crate::engine) struct PayStep {
-    pub who: PlayerExpr,
-    pub price: Price,
-    /// A player who can pay must start to.
-    pub must: bool,
-    /// CR 702.24a, 107.3f: how often it is paid, all or none; `X` is the
-    /// payer's number.
-    pub times: Option<CostN>,
-    /// The name the instruction it buys has for the price's X.
-    pub var: Option<u32>,
-}
-
-impl PayStep {
-    pub fn of(node: &Node) -> Option<Self> {
-        let (who, payment, must, x, times) = match node.unnamed() {
-            Node::UnlessPays {
-                payer,
-                payment,
-                times,
-                ..
-            } => (payer, payment, false, None, times.as_ref()),
-            Node::IfPays {
-                payer,
-                payment,
-                required,
-                x,
-                times,
-                ..
-            } => {
-                // "Sacrifice it. If you do": nothing is asked.
-                let source = matches!(
-                    payment,
-                    ResolutionCost::Object {
-                        cost: ObjectCost::Source { .. }
-                    }
-                );
-                (
-                    payer,
-                    payment,
-                    *required || source,
-                    x.as_ref(),
-                    times.as_ref(),
-                )
-            }
-            _ => return None,
-        };
-        let var = x.map(|x| x.var);
-        let is_x = |amount: &Amount| matches!(amount, Amount::Var { of: Ref::BoundVar { id } } if var == Some(*id));
-        let number = |amount: &Amount| match is_x(amount) {
-            true => CostN::X,
-            false => CostN::Is(amount.clone()),
-        };
-        let mut cost = Cost {
-            x: x.map(|PaidX { value, .. }| match value {
-                PaidXValue::Chosen { maximum } => CostX::Chosen {
-                    most: maximum.clone(),
-                },
-                PaidXValue::Defined { amount } => CostX::Is(amount.clone()),
-            }),
-            ..Cost::default()
-        };
-        match payment {
-            ResolutionCost::Mana { cost: asked } => {
-                let mut mana = ManaPrice {
-                    base: asked.of(Quantity::zero()),
-                    hybrid: asked.hybrid_mana.clone(),
-                    ..ManaPrice::default()
-                };
-                let generic = match &asked.generic {
-                    Amount::Sum { terms } if terms.last().is_some_and(is_x) => {
-                        mana.xs = 1;
-                        &terms[0]
-                    }
-                    amount if is_x(amount) => {
-                        mana.xs = 1;
-                        &Amount::Fixed {
-                            value: Quantity::zero(),
-                        }
-                    }
-                    amount => amount,
-                };
-                match generic.as_fixed() {
-                    _ if asked.contains_x && var.is_none() => {
-                        mana.xs = 1;
-                        cost.x = Some(CostX::Is(generic.clone()));
-                    }
-                    Some(value) => mana.base.generic = value.clone(),
-                    None => mana.plus = Some(generic.clone()),
-                }
-                cost.mana = Some(mana);
-            }
-            ResolutionCost::PayLife { amount } => cost.terms.push(PriceTerm::Life(number(amount))),
-            ResolutionCost::RemovePlayerCounters { counter, amount } => {
-                cost.terms.push(PriceTerm::Player {
-                    kind: *counter,
-                    n: CostN::Is(Amount::Fixed {
-                        value: amount.clone(),
-                    }),
-                });
-            }
-            ResolutionCost::Object { cost: object } => {
-                let act = |action: ChosenCostAction| match action {
-                    ChosenCostAction::Discard => (Act::Discard, CostCardZone::Hand),
-                    ChosenCostAction::Exile { from } => (Act::Exile, from),
-                    ChosenCostAction::Reveal => (Act::Reveal, CostCardZone::Hand),
-                    ChosenCostAction::ReturnToHand => (Act::Return, CostCardZone::Battlefield),
-                    ChosenCostAction::Sacrifice => (Act::Sacrifice, CostCardZone::Battlefield),
-                    ChosenCostAction::Tap => (Act::Tap, CostCardZone::Battlefield),
-                };
-                cost.terms.push(match object {
-                    ObjectCost::Source { action } => PriceTerm::Things {
-                        act: act(*action).0,
-                        what: What::The(Ref::Source),
-                    },
-                    ObjectCost::Chosen(chosen) => {
-                        let (act, zone) = act(chosen.action);
-                        PriceTerm::Things {
-                            act,
-                            what: What::Chosen {
-                                n: CostN::Is(Amount::Fixed {
-                                    value: Quantity::from(i64::from(chosen.fixed_count()?)),
-                                }),
-                                random: chosen.random,
-                                any_of: vec![Part {
-                                    filter: chosen.filter.clone(),
-                                    zone,
-                                    another: chosen.another,
-                                }],
-                            },
-                        }
-                    }
-                });
-            }
-            _ => return None,
-        }
-        Some(Self {
-            who: who.clone(),
-            price: Price(vec![cost]),
-            must,
-            times: times.map(number),
-            var,
-        })
-    }
-
-    pub fn cost(&self) -> Result<&Cost, String> {
-        match self.price.0.as_slice() {
-            [cost] => Ok(cost),
-            _ => Err("a price of several costs".into()),
-        }
-    }
-
-    pub fn chooses_x(&self) -> bool {
-        self.cost()
-            .is_ok_and(|cost| matches!(cost.x, Some(CostX::Chosen { .. })))
-    }
+/// The one cost of `pay`.
+pub(super) fn sole(pay: &Pay) -> Result<&Cost, String> {
+    pay.price.sole().ok_or("a price of several costs".into())
 }
 
 /// CR 601.2f, 608.2h: a cost with its amounts read, as today's terms.
@@ -195,22 +40,22 @@ impl LockedCost {
     }
 }
 
-/// CR 107.3f, 702.24a: the price of `step` with `x` for its X (0 until it is
+/// CR 107.3f, 702.24a: the price of `pay` with `x` for its X (0 until it is
 /// known), paid `times` over. `None`: no one can pay so much (CR 118.3).
 pub(super) fn lock(
     txn: &RulesTxn,
     task: &Task,
-    step: &PayStep,
+    pay: &Pay,
     x: Option<&Quantity>,
     times: Option<&Quantity>,
 ) -> Result<Option<LockedCost>, String> {
     let zero = Quantity::zero();
     let x = x.unwrap_or(&zero);
-    let times = match step.times {
+    let times = match pay.times {
         Some(CostN::X) => Some(x),
         _ => times,
     };
-    let cost = step.cost()?;
+    let cost = sole(pay)?;
     let mut locked = LockedCost::default();
     if let Some(price) = &cost.mana {
         let symbols = price.base.colored.len() + price.hybrid.len();

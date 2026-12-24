@@ -82,6 +82,30 @@ pub(super) fn record_number(
     )
 }
 
+/// CR 118.12: what a payment `batch` did: its events, what it gave up as last
+/// known (CR 608.2h), and the price's number.
+pub(super) fn record_payment(
+    txn: &mut RulesTxn,
+    task: &Task,
+    payer: PlayerId,
+    batch: Option<&CommittedBatch>,
+    number: Option<Quantity>,
+) -> Result<(), String> {
+    let mut result = StepResult {
+        amount: Some(Quantity::zero()),
+        ..StepResult::default()
+    };
+    for receipt in batch.into_iter().flat_map(|batch| &batch.occurrences) {
+        result.events.push(receipt.id.clone());
+        for movement in &receipt.actual.movements {
+            result.record_move(payer, movement, None, departed_facts(movement, batch));
+        }
+    }
+    result.players.clear();
+    result.amount = number;
+    txn.record_result(task, result)
+}
+
 /// CR 608.2c: adds what one payer paid to the number of `task`'s loop.
 pub(super) fn add_number(txn: &mut RulesTxn, task: &Task, amount: &Quantity) -> Result<(), String> {
     txn.add_result(

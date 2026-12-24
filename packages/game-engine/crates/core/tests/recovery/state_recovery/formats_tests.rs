@@ -1019,10 +1019,15 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     // CR 107.14. Suspended scalar offer and the paid mana output choice.
     let term = json!({"term":"remove_player_counters","counter":"energy","amount":"1"});
     let award = j::<Value>(energy);
-    let payment = json!({"op":"kernel","source_block":0,"node":{"if_pays":{
-        "payer":award["node"]["do"]["player"], "payment":term,
-        "node":{"do":{"verb":"draw","player":award["node"]["do"]["player"],"amount":{"amount":"fixed","value":"1"}}}
-    }}});
+    let one = json!({"amount":"fixed","value":"1"});
+    let you = &award["node"]["do"]["player"];
+    let payment = json!({"op":"kernel","source_block":0,"node":{"seq":[
+        {"keep":{"id":0,"node":{"pay":{
+            "who":you, "price":[{"terms":[{"player":{"kind":"energy","n":{"is":one}}}]}]
+        }}}},
+        {"if":{"condition":{"cond":"past","of":{"past":"kept","id":0},"is":"accepted"},
+            "then":{"do":{"verb":"draw","player":you,"amount":one}}}}
+    ]}});
     let mut cat = edit_sp(W, "Unsummon", |p| {
         (p.targets, p.instructions) = (vec![], vec![j(energy), jval(payment)]);
     });

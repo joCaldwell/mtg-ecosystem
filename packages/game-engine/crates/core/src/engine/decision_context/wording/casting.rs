@@ -644,10 +644,17 @@ fn effect_words(program: &SpellProgram, limit: usize) -> String {
             None => offers::action_words(step).map(|words| words.1.into()),
         })
     };
-    let steps = offers::printed_steps(program.instructions.iter().flat_map(|instruction| {
-        let Instruction::Kernel { node, .. } = instruction;
-        offers::steps(node)
-    }));
+    let nodes = || (program.instructions.iter()).map(|Instruction::Kernel { node, .. }| node);
+    let mut own = nodes().flat_map(|node| match node {
+        Node::Seq(steps) => steps.iter().collect(),
+        node => vec![node],
+    });
+    if let (Some(first), Some(next)) = (own.next(), own.next())
+        && let Some(says) = menu::unless_words(first, next, &program.targets, limit)
+    {
+        return says;
+    }
+    let steps = offers::printed_steps(nodes().flat_map(offers::steps));
     let Some(first) = steps.first() else {
         return "Activate ability".into();
     };

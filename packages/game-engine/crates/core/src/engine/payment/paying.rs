@@ -1,10 +1,10 @@
 //! CR 118.3, 118.12, 605.3a, 608.2g-h, 107.3f: one player asked for a cost
 //! that has no announcement of its own, from the offer to the settled batch.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use super::price::{LockedCost, PayStep, can_pay, lock, mana_use};
+use super::price::{LockedCost, can_pay, lock, mana_use, sole};
 use super::*;
 use crate::engine::kir::Task;
-use mtg_contracts::kir::{CostX, Node, Resolved, StepDecision};
+use mtg_contracts::kir::{CostN, CostX, Node, Pay, Resolved, StepDecision};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -49,6 +49,14 @@ pub struct Paying {
     pub(in crate::engine) receipts: Vec<ManaActivationReceipt>,
 }
 
+/// CR 118.12: the price the step `node` asks for.
+fn priced(node: &Node) -> Result<&Pay, String> {
+    match node {
+        Node::Pay(pay) => Ok(pay),
+        _ => Err("a step without a price".into()),
+    }
+}
+
 impl Paying {
     /// The mana still due, with the hybrid symbols announced so far.
     pub(in crate::engine) fn due(&self) -> ManaCost {
@@ -68,8 +76,8 @@ impl Paying {
     }
 
     /// The next hybrid symbol to announce.
-    fn symbol<'a>(&self, step: &'a PayStep) -> Option<&'a ColorHybridSymbol> {
-        let symbols = &step.cost().ok()?.mana.as_ref()?.hybrid;
+    fn symbol<'a>(&self, step: &'a Pay) -> Option<&'a ColorHybridSymbol> {
+        let symbols = &step.price.sole()?.mana.as_ref()?.hybrid;
         let times = (self.times.as_ref()).map_or(1, |n| n.to_usize().unwrap_or(0));
         let next = self.hybrid.len();
         (next < symbols.len() * times).then(|| &symbols[next % symbols.len()])
@@ -100,20 +108,20 @@ impl Paying {
         Ok(txn.node_at(self.task(txn)?)?.0)
     }
 
-    fn step(&self, txn: &RulesTxn) -> Result<PayStep, String> {
-        PayStep::of(self.node(txn)?).ok_or_else(|| "a step without a price".into())
+    fn step<'a>(&self, txn: &'a RulesTxn) -> Result<&'a Pay, String> {
+        priced(self.node(txn)?)
     }
 
     /// CR 106.6: what this payment's mana is spent on.
     pub(in crate::engine) fn mana_use(&self, txn: &RulesTxn) -> Result<payments::ManaUse, String> {
-        let xs = (self.step(txn)?.cost()?.mana.as_ref()).is_some_and(|mana| mana.xs > 0);
+        let xs = (sole(self.step(txn)?)?.mana.as_ref()).is_some_and(|mana| mana.xs > 0);
         mana_use(txn, self.payer, &self.due(), xs)
     }
 
     /// CR 107.3f: the most X the payer may choose, read now; `None` when
     /// nothing limits it.
-    fn most(&self, txn: &RulesTxn, step: &PayStep) -> Result<Option<Quantity>, String> {
-        let cost = step.cost()?;
+    fn most(&self, txn: &RulesTxn, step: &Pay) -> Result<Option<Quantity>, String> {
+        let cost = sole(step)?;
         let printed = match &cost.x {
             Some(CostX::Chosen { most: Some(most) }) => {
                 Some(txn.control_amount(self.task(txn)?, most)?)
@@ -121,7 +129,7 @@ impl Paying {
             _ => None,
         };
         // CR 118.3: no one has the mana for more symbols than a price holds.
-        let held = (step.times == Some(mtg_contracts::kir::CostN::X))
+        let held = (step.times == Some(CostN::X))
             .then(|| cost.mana.as_ref().map_or(0, |mana| mana.base.colored.len()))
             .and_then(|symbols| ManaCost::MAX_REPEATED_COLORED.checked_div(symbols))
             .map(|most| Quantity::from_u64(most as u64));
@@ -151,7 +159,7 @@ impl RulesTxn {
             .filter(|payment| payment.payer == viewer && payment.stage == PayStage::Offer)
             .ok_or("no hybrid resolution payment offer")?;
         let step = payment.step(self)?;
-        (payment.symbol(&step))
+        (payment.symbol(step))
             .filter(|symbol| symbol.colors.contains(&choice))
             .ok_or("invalid hybrid resolution choice")?;
         let mut due = payment.due();
@@ -175,10 +183,10 @@ pub(in crate::engine) fn begin(
     task: Task,
     payer: PlayerId,
 ) -> Result<(), String> {
-    let step = PayStep::of(txn.node_at(&task)?.0).ok_or("a step without a price")?;
-    let cost = step.cost()?;
+    let step = &priced(txn.node_at(&task)?.0)?.clone();
+    let cost = sole(step)?;
     let times = match &step.times {
-        Some(mtg_contracts::kir::CostN::Is(times)) => Some(txn.control_amount(&task, times)?),
+        Some(CostN::Is(times)) => Some(txn.control_amount(&task, times)?),
         _ => None,
     };
     let x = match &cost.x {
@@ -189,19 +197,19 @@ pub(in crate::engine) fn begin(
         },
         _ => None,
     };
-    let Some(locked) = lock(txn, &task, &step, x.as_ref(), times.as_ref())? else {
+    let Some(locked) = lock(txn, &task, step, x.as_ref(), times.as_ref())? else {
         return txn.finish_paying(&task, Err(StepDecision::Unable));
     };
     // A cost paid as often as its payer chooses is offered to one who may pay
     // it once.
     let least = match step.times {
-        Some(mtg_contracts::kir::CostN::X) => lock(txn, &task, &step, Some(&1.into()), None)?,
+        Some(CostN::X) => lock(txn, &task, step, Some(&1.into()), None)?,
         _ => None,
     };
     if !can_pay(txn, payer, cost, least.as_ref().unwrap_or(&locked))? {
         return txn.finish_paying(&task, Err(StepDecision::Unable));
     }
-    let asks_amount = txn.node_at(&task)?.0.asks_amount();
+    let asks_amount = step.asks_amount();
     let stack = txn.kernel_root()?.stack_id;
     let resume = txn.save_frame(Frame::Kernel {
         task: Box::new(task),
@@ -242,7 +250,8 @@ fn settle(
     spending: Option<ManaUnits>,
 ) -> Result<(), String> {
     let task = payment.task(txn)?.clone();
-    let (_, block) = txn.node_at(&task)?;
+    let (node, block) = txn.node_at(&task)?;
+    let step = priced(node)?.clone();
     let frame = txn.kernel_root()?;
     let cause = txn.instruction_cause(frame, block)?;
     let source = txn.entry(frame.stack_id)?.source;
@@ -281,14 +290,14 @@ fn settle(
         .map_err(|orders: Vec<_>| format!("a resolution payment with {} orders", orders.len()))?;
     let batch = bound.settle(txn, &order)?;
     txn.rules_mut().pending = None;
-    let task = match (
-        PayStep::of(txn.node_at(&task)?.0).and_then(|step| step.var),
-        &payment.x,
-    ) {
-        (Some(var), Some(x)) => task.with_number(var, x.clone())?,
-        _ => task,
+    let number = payment.x.clone().filter(|_| step.has_number());
+    let payer = payment.payer;
+    let paid = kir::Paid {
+        payer,
+        batch,
+        number,
     };
-    txn.finish_paying(&task, Ok(batch))
+    txn.finish_paying(&task, Ok(paid))
 }
 
 /// CR 402.3: the public part of an answer to an offer.
@@ -337,7 +346,7 @@ pub(in crate::engine) fn request(
                 (objects.into_iter())
                     .map(|object| Candidate::Object { object })
                     .collect()
-            } else if let Some(symbol) = payment.symbol(&step) {
+            } else if let Some(symbol) = payment.symbol(step) {
                 symbol.colors.iter().map(|&half| outcome(half)).collect()
             } else {
                 vec![Candidate::Flag { flag: Flag::Accept }]
@@ -365,7 +374,7 @@ pub(in crate::engine) fn request(
             vec![],
             Shape::Number {
                 min: Quantity::zero(),
-                max: payment.most(txn, &step)?,
+                max: payment.most(txn, step)?,
             },
         ),
         // CR 608.2d, 118.12: the payment belongs to the resolving entry,
@@ -397,7 +406,7 @@ fn outcome(half: HybridPayment) -> Candidate<Rules> {
 }
 
 pub(in crate::engine) fn step(txn: &mut RulesTxn, mut payment: Paying) -> Result<(), String> {
-    let step = payment.step(txn)?;
+    let step = &payment.step(txn)?.clone();
     let Some(input) = txn.rules_mut().pending.take() else {
         return refuse(txn, &payment, StepDecision::Unable);
     };
@@ -421,7 +430,7 @@ pub(in crate::engine) fn step(txn: &mut RulesTxn, mut payment: Paying) -> Result
                     return refuse(txn, &payment, why);
                 }
                 Candidate::Flag { flag: Flag::Accept }
-                    if payment.pick().is_none() && payment.symbol(&step).is_none() => {}
+                    if payment.pick().is_none() && payment.symbol(step).is_none() => {}
                 Candidate::Object { object } if let Some(cost) = payment.pick() => {
                     if !candidates(txn, &payment, cost)?.contains(object) {
                         return Err("ineligible object payment".into());
@@ -430,7 +439,7 @@ pub(in crate::engine) fn step(txn: &mut RulesTxn, mut payment: Paying) -> Result
                     return settle(txn, &payment, vec![vec![*object]], None);
                 }
                 chosen @ Candidate::CostOutcome { .. }
-                    if let Some(half) = (payment.symbol(&step)).and_then(|symbol| {
+                    if let Some(half) = (payment.symbol(step)).and_then(|symbol| {
                         symbol.colors.iter().find(|h| outcome(**h) == *chosen)
                     }) =>
                 {
@@ -438,7 +447,7 @@ pub(in crate::engine) fn step(txn: &mut RulesTxn, mut payment: Paying) -> Result
                 }
                 _ => return Err("invalid payment choice".into()),
             }
-            payment.stage = if payment.symbol(&step).is_some() {
+            payment.stage = if payment.symbol(step).is_some() {
                 PayStage::Offer
             } else if step.chooses_x() {
                 PayStage::AnnounceX
@@ -450,12 +459,12 @@ pub(in crate::engine) fn step(txn: &mut RulesTxn, mut payment: Paying) -> Result
             };
         }
         (Answer::Number { value }, PayStage::AnnounceX) => {
-            if value.is_zero() && payment.node(txn)?.asks_amount() {
+            if value.is_zero() && step.asks_amount() {
                 answered(txn, &payment, false)?;
                 return refuse(txn, &payment, StepDecision::Declined);
             }
             let task = payment.task(txn)?;
-            payment.cost = lock(txn, task, &step, Some(value), payment.times.as_ref())?
+            payment.cost = lock(txn, task, step, Some(value), payment.times.as_ref())?
                 .ok_or("an X no price holds")?;
             payment.x = Some(value.clone());
             payment.stage = PayStage::Mana;
@@ -552,14 +561,14 @@ pub(crate) fn validate(txn: &RulesTxn, payment: &Paying) -> Result<(), String> {
     let PayFor::Step { stack, .. } = payment.for_;
     let task = payment.task(txn)?;
     let step = payment.step(txn)?;
-    let cost = step.cost()?;
+    let cost = sole(step)?;
     let everyone = (0..4).all(|seat| txn.is_live(PlayerId(seat)));
     let early = matches!(payment.stage, PayStage::Offer | PayStage::AnnounceX);
     // CR 608.2h: once the mana window opens, a mana ability can change the
     // board an amount was read from; so can a departure at any time. Only
     // printed numbers are compared then.
     let exact = early && everyone;
-    let mut expected = lock(txn, task, &step, payment.x.as_ref(), payment.times.as_ref())?
+    let mut expected = lock(txn, task, step, payment.x.as_ref(), payment.times.as_ref())?
         .ok_or("a payment no price holds")?;
     if !exact
         && let (Some(price), Some(expected), Some(mana)) =
@@ -583,7 +592,7 @@ pub(crate) fn validate(txn: &RulesTxn, payment: &Paying) -> Result<(), String> {
         // maximum cannot fall while its payer pays.
         Some(CostX::Chosen { .. }) => match (&payment.x, early) {
             (x, true) => x.is_none(),
-            (Some(x), false) => payment.most(txn, &step)?.is_none_or(|most| *x <= most),
+            (Some(x), false) => payment.most(txn, step)?.is_none_or(|most| *x <= most),
             (None, false) => false,
         },
         Some(CostX::Is(amount)) => {
@@ -596,7 +605,7 @@ pub(crate) fn validate(txn: &RulesTxn, payment: &Paying) -> Result<(), String> {
         }
     };
     let times_fit = match &step.times {
-        Some(mtg_contracts::kir::CostN::Is(times)) => {
+        Some(CostN::Is(times)) => {
             payment.times.is_some()
                 && (!exact || Some(txn.control_amount(task, times)?) == payment.times)
         }
@@ -605,7 +614,7 @@ pub(crate) fn validate(txn: &RulesTxn, payment: &Paying) -> Result<(), String> {
     let symbols = cost.mana.as_ref().map_or(&[][..], |mana| &mana.hybrid);
     let hybrid_fits = (payment.hybrid.iter().enumerate())
         .all(|(i, half)| !symbols.is_empty() && symbols[i % symbols.len()].colors.contains(half))
-        && (payment.stage == PayStage::Offer || payment.symbol(&step).is_none())
+        && (payment.stage == PayStage::Offer || payment.symbol(step).is_none())
         && payment.hybrid.len()
             <= symbols.len()
                 * payment

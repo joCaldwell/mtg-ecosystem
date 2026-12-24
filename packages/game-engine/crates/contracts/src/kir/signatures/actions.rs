@@ -217,8 +217,8 @@ pub fn kept_step(steps: &[Node], id: u32) -> Option<&Node> {
 /// ([`performed_producer`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PerformedRejection {
-    /// Not a direct or optional action: a payment's decision is
-    /// [`crate::kir::ReflexiveWhen::Paid`]'s event (CR 118.12, 603.12a).
+    /// Not a direct or optional action. A payment is its own event
+    /// (CR 118.12, 603.12a), with no verb.
     Producer,
     /// The verb's result amount has not been checked to count its action.
     Verb,

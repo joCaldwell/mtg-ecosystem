@@ -41,13 +41,12 @@ pub(crate) use queries::{
     possessive, recipient, step_result, unread_exclusion, zone_owner,
 };
 pub(crate) use tracking::{
-    PrefixPick, bind_payment_x, bound_payment_x, defer_x_to_payment, each_player_performs,
-    enclosed, hand_inspection, inspected, inspected_owner, inspected_prefix, inspection,
-    instruction_enclosing, instruction_of, is_prefix, library_cards, looked_by, looker, lowered,
-    lowered_again, lowered_steps, name_event_spell, objects_step, own_program, payment_binds_x,
-    payment_reads_x, payment_x, performed_producer, performed_reflexive, picked_from_prefix,
-    prefix_count, prefix_picks, printed_payment_x, remainder, selected, selection_of,
-    slot_of_selection, step_path,
+    PrefixPick, defer_x_to_payment, each_player_performs, enclosed, hand_inspection, inspected,
+    inspected_owner, inspected_prefix, inspection, instruction_enclosing, instruction_of,
+    is_prefix, keep_x, kept_x, library_cards, looked_by, looker, lowered, lowered_again,
+    lowered_steps, name_event_spell, objects_step, own_program, payment_binds_x, payment_reads_x,
+    performed_producer, performed_reflexive, picked_from_prefix, prefix_count, prefix_picks,
+    printed_x, remainder, selected, selection_of, slot_of_selection, step_path, unless_x,
 };
 
 /// The account's entry for one node.
@@ -163,40 +162,37 @@ struct Table {
     /// CR 107.3, 118.12a: each sentence (an archive path) whose "unless
     /// [player] pays {X}" reads the sentence's bound X, and that X once its
     /// steps have lowered it ([`payment_reads_x`]).
-    payment_x: HashMap<String, Option<mtg_contracts::kir::Amount>>,
+    unless_x: HashMap<String, Option<mtg_contracts::kir::Amount>>,
     /// CR 608.2c: each printed "other" that excludes an object besides the
     /// source, by the path of the noun it qualifies, and whether a lowerer
     /// has read what that is ([`unread_exclusion`]).
     exclusions: RefCell<HashMap<String, bool>>,
     /// CR 107.3: each "If you do" sentence (an archive path) that reads the
     /// X of its optional payment ([`payment_binds_x`]).
-    paid_x: HashMap<String, PaidX>,
+    kept_x: HashMap<String, KeptX>,
     /// CR 707.10: the operand of each "copy [spell]" step, by archive path.
     copied: HashSet<String>,
 }
 
-/// CR 107.3: what fixes the X of an optional payment that its "If you do"
-/// sentence reads.
+/// CR 107.3: what a payment prints about its X, or about how often it is
+/// paid.
 #[derive(Clone)]
-pub(crate) enum PaymentX<A> {
+pub(crate) enum PrintedX<A> {
     /// CR 107.3f: the payer chooses it, up to any printed maximum.
-    Chosen { maximum: Option<A> },
-    /// CR 107.3f: how many times the payer pays, up to any printed maximum.
-    Times { maximum: Option<A> },
+    Chosen(Option<A>),
     /// CR 107.3c: the payment's text defines it.
-    Defined { amount: A },
+    Is(A),
 }
 
 /// A printed maximum or definition the table owns for as long as it lives.
 type HeldAmount = Rc<Copied<ast::Amount>>;
 
-struct PaidX {
+struct KeptX {
     /// The payment's step path.
     payment: String,
-    printed: PaymentX<HeldAmount>,
-    /// The variable the payment binds and its lowered maximum or
-    /// definition, once the reading sentence has lowered.
-    bound: Option<mtg_contracts::kir::PaidX>,
+    printed: PrintedX<HeldAmount>,
+    /// The payment's name and its X, once the reading sentence has lowered.
+    lowered: Option<(u32, mtg_contracts::kir::CostX)>,
 }
 
 impl Table {

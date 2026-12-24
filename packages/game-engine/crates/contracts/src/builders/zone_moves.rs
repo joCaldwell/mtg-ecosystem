@@ -68,11 +68,15 @@ impl TriggeredAbility {
             && self.chapter.is_none()
             && self.modal.is_none()
             && match self.program.instructions.as_slice() {
-                [Instruction::Kernel { node, .. }] => {
-                    moves_own_card(node)
-                        || matches!(node, kir::Node::IfPays {
-                            payment: kir::ResolutionCost::Mana { .. }, node, ..
-                        } if moves_source(node))
+                [Instruction::Kernel { node, .. }] => moves_own_card(node),
+                [
+                    Instruction::Kernel { node: pay, .. },
+                    Instruction::Kernel { node: moved, .. },
+                ] if matches!(pay.bought(moved), Some((pay, true, moved))
+                        if pay.price.sole().is_some_and(|cost| cost.mana.is_some())
+                            && moves_source(moved)) =>
+                {
+                    true
                 }
                 [
                     Instruction::Kernel { node: discard, .. },

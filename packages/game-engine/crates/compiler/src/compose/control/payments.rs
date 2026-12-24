@@ -14,7 +14,7 @@ impl Site<'_> {
         &self,
         condition: &ast::ConditionPays,
         x: Option<kir::Amount>,
-    ) -> Result<ResolutionCost, Failure> {
+    ) -> Result<kir::Price, Failure> {
         let (base, scaled, multiplier) = match condition.cost.as_slice() {
             [ast::Cost::Mana(mana)]
                 if condition.multiplier.is_some() && mana.multiplier.is_none() =>
@@ -26,7 +26,9 @@ impl Site<'_> {
             {
                 (Some(base), scaled, scaled.multiplier.as_deref())
             }
-            costs if condition.multiplier.is_none() => return sentence_payment(costs, x),
+            costs if condition.multiplier.is_none() => {
+                return sentence_payment(costs, x.map(kir::CostX::Is));
+            }
             _ => return reject("payment_shape"),
         };
         let Some(ast::Amount::Count(count)) = multiplier else {
@@ -52,18 +54,17 @@ impl Site<'_> {
                 of: Box::new(count),
             }
         };
-        let generic = match base {
-            Some(base) => kir::Amount::Sum {
-                terms: vec![kir::Amount::fixed(generic_mana(&base.symbols)?), scaled],
-            },
-            None => scaled,
+        let base = match base {
+            Some(base) => generic_mana(&base.symbols)?,
+            None => Quantity::zero(),
         };
-        Ok(ResolutionCost::mana(kir::ManaRequirement {
-            generic,
-            colored: vec![],
-            parts: vec![],
-            hybrid_mana: vec![],
-            contains_x: false,
+        Ok(kir::Price::from(kir::ManaPrice {
+            plus: Some(scaled),
+            ..mtg_contracts::ManaCost {
+                generic: base,
+                ..Default::default()
+            }
+            .into()
         }))
     }
 
@@ -238,21 +239,19 @@ fn maximum(constraints: &[ast::VariableConstraint]) -> Option<&ast::Amount> {
 /// "pay {X}[, where X is less than or equal to ...]" (CR 107.3f) or "pay X
 /// life, where X is ..." (CR 107.3c). `Ok(None)` when it prints no X, an
 /// error when it prints any other definition or constraint.
-pub(super) fn payment_x<'e>(
+pub(super) fn printed_x<'e>(
     sentence: &'e ast::Sentence,
     pay: &'e ast::EffectPayCost,
-) -> Result<Option<PaymentX<&'e ast::Amount>>, ()> {
+) -> Result<Option<PrintedX<&'e ast::Amount>>, ()> {
     let bindings = sentence.bindings.as_deref().unwrap_or_default();
     let constraints = pay.variable_constraints.as_deref().unwrap_or_default();
     if let Some(times) = pay.times.as_deref() {
         return match (pay.costs.as_slice(), bindings, constraints) {
             (costs @ [ast::Cost::Mana(_)], [], []) if !reads_x(costs) => {
-                Ok(Some(PaymentX::Times {
-                    maximum: match times {
-                        ast::EffectPayCostTimes::AnyNumber => None,
-                        ast::EffectPayCostTimes::UpTo(most) => Some(&most.up_to),
-                    },
-                }))
+                Ok(Some(PrintedX::Chosen(match times {
+                    ast::EffectPayCostTimes::AnyNumber => None,
+                    ast::EffectPayCostTimes::UpTo(most) => Some(&most.up_to),
+                })))
             }
             _ => Err(()),
         };
@@ -260,8 +259,8 @@ pub(super) fn payment_x<'e>(
     match (pay.costs.as_slice(), bindings, constraints) {
         (costs, [], []) if !reads_x(costs) => Ok(None),
         (costs, [], constraints) if reads_x(costs) => match (constraints, maximum(constraints)) {
-            ([], _) => Ok(Some(PaymentX::Chosen { maximum: None })),
-            (_, maximum @ Some(_)) => Ok(Some(PaymentX::Chosen { maximum })),
+            ([], _) => Ok(Some(PrintedX::Chosen(None))),
+            (_, maximum @ Some(_)) => Ok(Some(PrintedX::Chosen(maximum))),
             _ => Err(()),
         },
         ([ast::Cost::PayLife(life)], [binding], [])
@@ -269,9 +268,7 @@ pub(super) fn payment_x<'e>(
                 && matches!(*life.amount, ast::Amount::X(_))
                 && binding.as_of.is_none() =>
         {
-            Ok(Some(PaymentX::Defined {
-                amount: &binding.value,
-            }))
+            Ok(Some(PrintedX::Is(&binding.value)))
         }
         _ => Err(()),
     }
@@ -279,9 +276,9 @@ pub(super) fn payment_x<'e>(
 
 /// The one payment of a block whose X its "If you do" sentence reads, by
 /// sentence, with what fixes that X there.
-pub(in super::super) fn sole_payment_x(
+pub(in super::super) fn sole_x(
     effects: &[ast::Sentence],
-) -> Option<(usize, PaymentX<&ast::Amount>)> {
+) -> Option<(usize, PrintedX<&ast::Amount>)> {
     let mut paying = effects
         .iter()
         .enumerate()
@@ -296,10 +293,10 @@ pub(in super::super) fn capped_payment(
     block: &ast::AbilityTriggered,
 ) -> Option<(usize, &ast::Amount)> {
     let maximum = maximum(block.variable_constraints.as_deref()?)?;
-    match sole_payment_x(&block.effects)? {
-        (index, PaymentX::Chosen { maximum: None }) => Some((index, maximum)),
-        _ => None,
-    }
+    let (index, x) = sole_x(&block.effects)?;
+    let once = matches!(block.effects[index].steps.as_slice(),
+        [ast::Effect::PayCost(pay)] if pay.times.is_none());
+    (once && matches!(x, PrintedX::Chosen(None))).then_some((index, maximum))
 }
 
 fn generic_mana(symbols: &[String]) -> Result<Quantity, Failure> {
@@ -310,87 +307,80 @@ fn generic_mana(symbols: &[String]) -> Result<Quantity, Failure> {
     Ok(mana.base.generic)
 }
 
-/// CR 118.12a: the cost of one resolution payment. CR 107.3, 608.2h: an {X}
-/// is `x`, the sentence's bound X, read when the payment is offered.
+/// CR 118.12a: the price of one resolution payment, whose {X} is `x`
+/// (CR 107.3).
 pub(in super::super) fn sentence_payment(
     costs: &[ast::Cost],
-    x: Option<kir::Amount>,
-) -> Result<ResolutionCost, Failure> {
+    x: Option<kir::CostX>,
+) -> Result<kir::Price, Failure> {
     let [cost] = costs else {
         return reject("payment_shape");
     };
-    let term = match cost {
+    let is = |value| kir::CostN::Is(kir::Amount::Fixed { value });
+    let mut price = kir::Cost {
+        x,
+        ..kir::Cost::default()
+    };
+    match cost {
         ast::Cost::Mana(mana) if mana.multiplier.is_none() => {
             if mana.symbols.is_empty() {
                 return reject("payment_shape");
             }
             let mana = crate::ingest::activation_mana(&mana.symbols, "compose.control")
                 .map_err(|_| unsupported("compose.control", "payment:mana_symbol"))?;
-            if !mana.hybrid.is_empty() || mana.x != u8::from(x.is_some()) {
+            if !mana.hybrid.is_empty() || mana.x != u8::from(price.x.is_some()) {
                 return reject("payment:mana_symbol");
             }
-            CostTerm::Mana { cost: mana.base }
+            price.mana = Some(kir::ManaPrice {
+                xs: mana.x,
+                ..mana.base.into()
+            });
         }
-        ast::Cost::Energy(pay) => crate::compose::costs::energy(pay)?,
         // CR 107.3c: "pay X life" pays exactly the X the payment defines.
         ast::Cost::PayLife(life)
             if life.multiplier.is_none() && matches!(*life.amount, ast::Amount::X(_)) =>
         {
-            return match x {
-                Some(amount) => Ok(ResolutionCost::PayLife { amount }),
-                None => reject("payment:x_unread"),
+            if price.x.is_none() {
+                return reject("payment:x_unread");
+            }
+            price.terms.push(kir::CostTerm::Life(kir::CostN::X));
+        }
+        _ if price.x.is_some() => return reject("payment_shape"),
+        ast::Cost::PayLife(life) if life.multiplier.is_none() => {
+            let amount = fixed_positive_amount(&life.amount)?;
+            price.terms.push(kir::CostTerm::Life(is(amount)));
+        }
+        ast::Cost::Energy(pay) => {
+            let CostTerm::<(), ()>::RemovePlayerCounters { counter, amount } =
+                crate::compose::costs::energy(pay)?
+            else {
+                return reject("payment_shape");
             };
+            price.terms.push(kir::CostTerm::Player {
+                kind: counter,
+                n: is(amount),
+            });
         }
-        ast::Cost::PayLife(life) if life.multiplier.is_none() => CostTerm::PayLife {
-            amount: fixed_positive_amount(&life.amount)?,
-        },
-        _ => CostTerm::Object {
-            cost: ObjectCost::Chosen(
-                crate::compose::costs::chosen::lower(cost)
-                    .map_err(|_| unsupported("compose.control", "payment_shape"))?,
-            ),
-        },
-    };
-    payment(term, x)
-}
-
-/// CR 118.12a: a sentence or keyword offers one term. Only a mana
-/// requirement can incorporate a bound X (CR 107.3).
-fn payment(term: CostTerm, x: Option<kir::Amount>) -> Result<ResolutionCost, Failure> {
-    Ok(match (term, x) {
-        (CostTerm::Mana { cost }, None) => ResolutionCost::mana(cost),
-        (CostTerm::Mana { cost }, Some(x)) => ResolutionCost::mana(kir::ManaRequirement {
-            generic: if cost.generic == Quantity::zero() {
-                x
-            } else {
-                kir::Amount::Sum {
-                    terms: vec![
-                        kir::Amount::Fixed {
-                            value: cost.generic,
-                        },
-                        x,
-                    ],
-                }
-            },
-            colored: cost.colored,
-            parts: cost.parts,
-            hybrid_mana: vec![],
-            contains_x: true,
-        }),
-        (CostTerm::PayLife { amount }, _) => ResolutionCost::PayLife {
-            amount: kir::Amount::Fixed { value: amount },
-        },
-        (CostTerm::RemovePlayerCounters { counter, amount }, None) => {
-            ResolutionCost::RemovePlayerCounters { counter, amount }
+        _ => {
+            let cost = crate::compose::costs::chosen::lower(cost)
+                .map_err(|_| unsupported("compose.control", "payment_shape"))?;
+            let Some(n) = cost.fixed_count().filter(|n| *n == 1) else {
+                return reject("payment_shape");
+            };
+            let (act, zone) = kir::Act::of(cost.action);
+            price.terms.push(kir::CostTerm::Things {
+                act,
+                what: kir::What::Chosen {
+                    n: is(i64::from(n).into()),
+                    random: cost.random,
+                    any_of: vec![kir::Part {
+                        filter: cost.filter,
+                        zone,
+                        another: cost.another,
+                    }],
+                },
+            });
         }
-        (
-            CostTerm::Object {
-                cost: ObjectCost::Chosen(cost),
-            },
-            None,
-        ) if cost.fixed_count() == Some(1) => ResolutionCost::Object {
-            cost: ObjectCost::Chosen(cost),
-        },
-        _ => return reject("payment_shape"),
-    })
+    }
+    Ok(price.into())
 }

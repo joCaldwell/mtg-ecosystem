@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 static WARDED: LazyLock<Definition> = LazyLock::new(|| Definition {
     keywords: vec![KeywordAbility::Ward.into()],
     triggered: vec![mtg_contracts::TriggeredAbility::ward(
-        mtg_contracts::kir::ResolutionCost::mana(ManaCost::new(2, vec![])),
+        ManaCost::new(2, vec![]).into(),
         0,
     )],
     ..face_down_definition().clone()

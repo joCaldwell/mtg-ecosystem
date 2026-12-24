@@ -133,7 +133,7 @@ scope|{"seq":[{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"var","o
 ok|{"choose":{"var":0,"chooser":{"by":"decision","player":$YS},"domain":{"domain":"objects","set":$BC,"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"1"}},"body":$G1S}}
 ok|{"do":{"verb":"game_result","player":$OS,"result":"loses"}}
 type|{"choose":{"var":0,"chooser":{"by":"decision","player":$YS},"domain":{"domain":"objects","set":$BC,"minimum":{"amount":"fixed","value":"2"},"maximum":{"amount":"fixed","value":"1"}},"body":$G1S}}
-type|{"unless_pays":{"payer":$YS,"payment":{"term":"pay_life","amount":{"amount":"fixed","value":"-1"}},"node":$G1S}}
+type|{"seq":[{"keep":{"id":10,"node":{"pay":{"who":$YS,"price":[{"terms":[{"life":{"is":{"amount":"fixed","value":"-1"}}}]}]}}}},{"if":{"condition":{"cond":"not","condition":{"cond":"past","of":{"past":"kept","id":10},"is":"accepted"}},"then":$G1S}}]}
 type|{"do":{"verb":"game_result","player":$OS,"result":"wins"}}
 ua|{"for_each":{"var":0,"over":{"over":"objects","set":{"set":"matching","zone":{"zone":"exile"},"filter":[]}},"body":$G1S}}
 ua|{"optional":{"chooser":$OS,"node":$G1S}}
@@ -174,7 +174,7 @@ scope|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"votes","var":0,
     let ctrl = Node::If {
         condition: k(&r#"{"cond":"all","conditions":[{"cond":"exists","set":$GY},{"cond":"not","condition":{"cond":"compare","left":{"amount":"history","query":{"window":"committed_cast","player":"any","event":{"event":"cast","filter":{"paid_cost":{"own":[{"printed":0}]}}},"aggregate":{"aggregate":"count"}}},"cmp":"at_least","right":{"amount":"fixed","value":"1"}}},{"cond":"compare","left":{"amount":"var","of":{"ref":"announced_x"}},"cmp":"at_least","right":{"amount":"fixed","value":"1"}}]}"#.replace("$GY", gy)),
         then: Box::new(Node::Seq(vec![k(r#"{"optional":{"chooser":$YS,"node":{"do":{"verb":"lose_life","player":$YS,"amount":{"amount":"fixed","value":"1"}}}}}"#), choose.clone()])),
-        otherwise: Some(Box::new(k(r#"{"seq":[{"unless_pays":{"payer":$YS,"payment":{"term":"pay_life","amount":{"amount":"fixed","value":"1"}},"node":{"do":{"verb":"lose_life","player":$YS,"amount":{"amount":"fixed","value":"1"}}}}},{"unless_pays":{"payer":$YS,"payment":{"term":"mana","cost":{"generic":{"amount":"var","of":{"ref":"announced_x"}},"colored":[]}},"node":{"do":{"verb":"lose_life","player":$YS,"amount":{"amount":"fixed","value":"1"}}}}}]}"#))),
+        otherwise: Some(Box::new(k(r#"{"seq":[{"keep":{"id":11,"node":{"pay":{"who":$YS,"price":[{"terms":[{"life":{"is":{"amount":"fixed","value":"1"}}}]}]}}}},{"if":{"condition":{"cond":"not","condition":{"cond":"past","of":{"past":"kept","id":11},"is":"accepted"}},"then":{"do":{"verb":"lose_life","player":$YS,"amount":{"amount":"fixed","value":"1"}}}}},{"keep":{"id":12,"node":{"pay":{"who":$YS,"price":[{"mana":{"base":{"generic":"0","colored":[]},"plus":{"amount":"var","of":{"ref":"announced_x"}}}}]}}}},{"if":{"condition":{"cond":"not","condition":{"cond":"past","of":{"past":"kept","id":12},"is":"accepted"}},"then":{"do":{"verb":"lose_life","player":$YS,"amount":{"amount":"fixed","value":"1"}}}}}]}"#))),
     };
     let req = check(&ctrl, &ex).unwrap();
     let exp = BTreeSet::from([
@@ -216,7 +216,10 @@ scope|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"votes","var":0,
         take: vec![],
     };
     let rfl = Node::Reflexive {
-        when: ReflexiveWhen::Paid,
+        when: ReflexiveWhen {
+            of: Past::Cost,
+            filter: Pred::default(),
+        },
         take: vec![],
         program: blank(),
         modal: None,
@@ -574,7 +577,7 @@ ua|{"seq":[{"keep":{"id":0,"node":{"do":{"verb":"create_tokens","controller":$YT
         source_block: 0,
     });
     let refl = Node::Reflexive {
-        when: ReflexiveWhen::Did {
+        when: ReflexiveWhen {
             of: Past::Kept { id: 0 },
             filter: Pred::default(),
         },
@@ -584,7 +587,6 @@ ua|{"seq":[{"keep":{"id":0,"node":{"do":{"verb":"create_tokens","controller":$YT
     };
     for (w, raw) in lines(r#"
 ok|{"optional":{"chooser":$YT,"node":{"do":{"verb":"mill","player":$YT,"amount":{"amount":"fixed","value":"4"}}}}}
-reflexive trigger producer|{"if_pays":{"payer":$YT,"payment":{"term":"mana","cost":{"generic":{"amount":"fixed","value":"1"},"colored":[]}},"required":false,"node":{"do":{"verb":"mill","player":$YT,"amount":{"amount":"fixed","value":"4"}}}}}
 reflexive trigger performed verb|{"do":{"verb":"gain_life","player":$YT,"amount":{"amount":"fixed","value":"1"}}}
 reflexive trigger actor|{"do":{"verb":"mill","player":$OT,"amount":{"amount":"fixed","value":"4"}}}
 "#).map(|l| l.split_once('|').unwrap()) {

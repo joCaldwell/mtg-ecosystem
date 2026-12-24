@@ -184,9 +184,7 @@ fn peel_capped<'e>(
             // CR 107.3: the "If you do" sentence reads the payment's X.
             if let Some(mut x) = pays_x(sentence, printed.peek().map(|(_, next)| *next)) {
                 if let Some((_, maximum)) = cap.filter(|(at, _)| *at == index) {
-                    x = PaymentX::Chosen {
-                        maximum: Some(maximum),
-                    };
+                    x = PrintedX::Chosen(Some(maximum));
                 }
                 crate::references::payment_binds_x(
                     format!("{root}/effects/{}", index + 1),
@@ -435,7 +433,7 @@ fn peel_capped<'e>(
                     {
                         crate::references::payment_reads_x(format!("{root}/effects/{index}"));
                     }
-                    Kind::UnlessPays { path, condition }
+                    Kind::Unless { path, condition }
                 }
                 _ => Kind::Condition {
                     path,
@@ -654,7 +652,7 @@ fn paid_sentence<'e>(
                 && ((bindings.is_none() && pay.variable_constraints.is_none())
                     || (outcome == Outcome::Performed
                         && !reflexive
-                        && payment_x(sentence, pay).is_ok())) =>
+                        && printed_x(sentence, pay).is_ok())) =>
         {
             PaymentStep::Pay(pay)
         }
@@ -742,12 +740,12 @@ pub(crate) fn reflexive_sacrifice(sentence: &ast::Sentence, next: &ast::Sentence
 pub(super) fn pays_x<'e>(
     sentence: &'e ast::Sentence,
     next: Option<&'e ast::Sentence>,
-) -> Option<PaymentX<&'e ast::Amount>> {
+) -> Option<PrintedX<&'e ast::Amount>> {
     match paid_sentence(sentence, next)? {
         (PaymentStep::Pay(pay), Outcome::Performed, _) => {
-            payment_x(sentence, pay).ok()?.filter(|x| {
+            printed_x(sentence, pay).ok()?.filter(|x| {
                 // CR 603.12: its own ability has no other X defined.
-                matches!(x, PaymentX::Chosen { .. } | PaymentX::Times { .. })
+                matches!(x, PrintedX::Chosen(_))
                     || next.is_some_and(|next| reflexive_reader(next).is_none())
             })
         }
@@ -758,7 +756,7 @@ pub(super) fn pays_x<'e>(
 /// CR 107.3c: `sentence` is a payment of an X its own "where X is ..."
 /// defines, which the "If you do" sentence `next` reads.
 pub(in super::super) fn pays_defined_x(sentence: &ast::Sentence, next: &ast::Sentence) -> bool {
-    matches!(pays_x(sentence, Some(next)), Some(PaymentX::Defined { .. }))
+    matches!(pays_x(sentence, Some(next)), Some(PrintedX::Is(_)))
 }
 
 /// A sentence that is only "When you do, ...": the event of its reflexive

@@ -77,9 +77,7 @@ fn describe_sacrifice(
         }
         (Frame::ManaAbility { activation }, _) => activation.ability.costs.chosen(),
         (Frame::ReplacementOrder { .. }, _) => replacement::entry_gift(frame),
-        (_, Some(Node::IfPays { payment, .. } | Node::UnlessPays { payment, .. })) => {
-            payment.chosen_object()
-        }
+        (Frame::Paying { payment }, _) => payment.cost().picks().next(),
         _ => None,
     };
     // CR 107.1c: any number, or at most `n`.
@@ -156,7 +154,7 @@ pub(super) fn describe(
             ("Cost", "How much mana to pay?".into())
         }
         // CR 107.3f: "may pay {G} up to three times" names no X either.
-        AnnounceX if node.is_some_and(Node::pays_times) => {
+        AnnounceX if matches!(node, Some(Node::Pay(pay)) if pay.times.is_some()) => {
             commit = Some("Set number");
             ("Cost", "How many times to pay?".into())
         }

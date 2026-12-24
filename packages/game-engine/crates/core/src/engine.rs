@@ -61,10 +61,10 @@ mod timestamps;
 use timestamps::TimestampAllocator;
 
 pub mod described;
+pub use counter_placement::*;
 #[cfg(feature = "testkit")]
 pub(crate) use payment::paying::validate as validate_paying;
 pub use payment::{PayStage, Paying};
-pub use counter_placement::*;
 mod counter_transfer;
 pub use counter_transfer::*;
 pub mod copiable_identity;
@@ -172,8 +172,7 @@ mod resolution_triggers;
 use resolution_triggers::ResolutionTriggerKey;
 pub mod triggers;
 pub use triggers::{
-    CastOccurrence, CastOccurrenceId, PaidResolutionCost, TriggerEventWitness, TriggerId,
-    TriggerOccurrenceId,
+    CastOccurrence, CastOccurrenceId, TriggerEventWitness, TriggerId, TriggerOccurrenceId,
 };
 pub use triggers::{PendingTrigger, TriggerPlacement};
 pub mod history;

@@ -341,17 +341,8 @@ fn survives_lost_target(node: &kir::Node, ability: bool) -> bool {
     };
     match node.unnamed() {
         kir::Node::Seq(steps) => steps.iter().all(action),
-        // CR 118.12a: a payment can be skipped only for a single required
-        // target.
-        kir::Node::UnlessPays { node: acted, .. } => {
-            let slots = kir::target_slots(node);
-            slots.is_empty()
-                || acted.verb().is_some()
-                    && slots.len() == 1
-                    && kir::target_uses(node)
-                        .into_iter()
-                        .all(|target| kir::needs_target(node, target))
-        }
+        // CR 118.12a: with its target gone, no one is asked.
+        kir::Node::Pay(_) => kir::target_slots(node).len() <= 1,
         node => action(node),
     }
 }
