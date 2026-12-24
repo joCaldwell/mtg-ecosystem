@@ -275,8 +275,8 @@ export function useDecisionRow({
     const charged = chargedNote(asked, pairing);
     return { ...words, ...(short ? { prompt: short, about: short } : charged ? { prompt: charged, about: charged } : {}), progress: `${pairs.length} ${pairs.length === 1 ? gesture.one : gesture.many}`,
       alert: declaration.retry ? 'Could not check this declaration' : null, options, commits, primary: most ? 'confirm' : 'none', busy: !current,
-      // A creature picked up waits for its partner, and a cast without its targets is only ever a click.
-      ...(most && explanation.empty ? { space: empty && !none && !armed && pairing.role !== 'pair' ? 'none' : null } : {}),
+      // A creature picked up waits for its partner; an attack given up, or a cast without its targets, is only ever a click.
+      ...(most && explanation.empty ? { space: empty && !none && !armed && pairing.role === 'block' ? 'none' : null } : {}),
       layout: armed?.allowed.some(unreachable) ? `armed:${armed.slot}` : '' };
   }
   /** Spending from the pool by hand: a stepper per colour, then Spend. */

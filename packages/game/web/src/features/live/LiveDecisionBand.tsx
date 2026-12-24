@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, type CSSProperties, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
+import { Fragment, useEffect, useRef, type CSSProperties, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import { PlayManaText, PlayReplacedCost, spokenMana, TableAction, TableActionFind, TableActionHeading, TableActionNote, TableActions, TableDecisionBar, TableMenu, TableSetAsideMark, useSpaceAction, useTableMenu } from '@multiverse/game-ui';
 import type { LateSpace } from '../../decisions/late-space.ts';
 import { finishAnswer } from '../../decisions/payment.ts';
@@ -63,17 +63,13 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
     : state.focus !== null ? spacePass : payment.paySpace ?? (row && !row.busy && rowPrimary ? press(rowPrimary, rowPrimary.id === row.primary) : row?.spaceIdle ? null : spacePass);
   const held = catching || beatHurried, onSpace = held ? hold : space;
   // A Space that comes late for what the table did by itself does nothing more, whatever the bar offers by then.
-  const declines = !catching && rowPrimary && rowPrimary.id !== row?.primary ? requestKey : null;
   // Whether the press held is a Space: a click on Pass is never late.
   const heldKey = useRef(false);
-  const tooLate = () => late.takes(payment.payKey, declines, performance.now());
+  const tooLate = () => late.takes(payment.payKey, performance.now());
   useSpaceAction(scope, !limit && (onSpace || late.awaitsPay(payment.payKey, performance.now())) ? () => { if (tooLate()) return; heldKey.current = held; onSpace?.(); } : null, { ctrl: true });
-  const attack = current && !catching && asked?.reason.reason === 'attackers' && asked.candidates.length > 0;
-  const touched = state.past.length > 0;
-  useLayoutEffect(() => { if (attack) late.attackShown(requestKey, view.turn.number, performance.now(), touched); }, [attack, requestKey, touched]);
   // A held Space runs once its decision is current, as one press there; a
   // decision the game moves past drops it. Pressed before its bar showed,
-  // it never declines (No attacks) a decision the player has not seen.
+  // it never declines (No blocks) a decision the player has not seen.
   useEffect(() => {
     if (spaceHeld === null || (held && spaceHeld === requestKey)) return;
     setSpaceHeld(null);

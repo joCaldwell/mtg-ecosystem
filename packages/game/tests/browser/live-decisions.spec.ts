@@ -953,7 +953,7 @@ test('attackers pair by clicking a creature, then the player it attacks', async 
   expect(proof.commands[0]).toEqual({answer:'pick',picks:[[3],[3]]});
 });
 
-test('No attacks needs no draft verdict, and Space declares nothing while the draft is empty', async ({ page }) => {
+test('No attacks needs no draft verdict and takes a click: Space declares nothing while the draft is empty', async ({ page }) => {
   const proof = await host(page, 'attack', { unchecked: true });
   await expect(page.getByRole('button', { name: 'No attacks', exact: true })).toBeEnabled();
   await page.getByRole('region', { name: 'Live table', exact: true }).focus();
@@ -967,8 +967,9 @@ test('No attacks needs no draft verdict, and Space declares nothing while the dr
   await page.mouse.move(held.x + 60, held.y + 40, { steps: 5 });
   await page.keyboard.press('Space');
   await page.mouse.up();
-  expect(proof.commands).toEqual([]);
   await page.keyboard.press('Space');
+  expect(proof.commands).toEqual([]);
+  await page.getByRole('button', { name: 'No attacks', exact: true }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[], []] }]);
 });
 

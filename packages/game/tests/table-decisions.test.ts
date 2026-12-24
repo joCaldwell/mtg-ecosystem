@@ -707,20 +707,14 @@ test('Pay totals the damage and the life its sources name, apart', () => {
   assert.deepEqual(planEffects([gone, gone, gone]), ['sacrifice Treasure ×3']);
 });
 
-test('a Space late for what the table did by itself does nothing: one for a payment, any on the attack it opened', () => {
+test('one Space late for a payment that ran by itself does nothing', () => {
   const late = lateSpace();
   for (const [at, taken] of [[300, true], [1500, false]] as const) {
     late.payBegan('stack:a'); late.payDone(0);
-    assert.deepEqual([late.takes(null, null, at), late.takes(null, null, at + 100)], [taken, false], `${at} ms`);
+    assert.deepEqual([late.takes(null, at), late.takes(null, at + 100)], [taken, false], `${at} ms`);
   }
   late.payBegan('stack:a'); late.payDone(0);
-  assert.equal(late.takes('stack:b', null, 300), false, 'another payment open keeps its own Space');
-  late.payBegan('stack:a'); late.payDone(0); late.acted(null);
-  assert.equal(late.takes(null, null, 300), false, 'the player has moved on');
-
-  late.attackShown('0:t1', 5, 0, false);
-  assert.deepEqual([late.takes(null, '0:t1', 300), late.takes(null, '0:t1', 600), late.takes(null, null, 600), late.takes(null, '0:t1', 1500)],
-    [true, true, false, false], 'only what gives the attack up, and only at first');
-  late.acted(6); late.acted(); late.attackShown('0:t2', 6, 0, false);
-  assert.equal(late.takes(null, '0:t2', 300), false, 'the player passed to get here');
+  assert.equal(late.takes('stack:b', 300), false, 'another payment open keeps its own Space');
+  late.payBegan('stack:a'); late.payDone(0); late.acted();
+  assert.equal(late.takes(null, 300), false, 'the player has moved on');
 });
