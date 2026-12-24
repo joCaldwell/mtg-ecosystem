@@ -51,6 +51,7 @@ pub(super) fn frame_clean(f: &Frame) -> bool {
     !matches!(
         f,
         Frame::Kernel { .. }
+            | Frame::Paying { .. }
             | Frame::ReplacementOrder { .. }
             | Frame::BattlefieldEntry { .. }
             | Frame::ResolutionChoice { .. }

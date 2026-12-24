@@ -3,7 +3,7 @@ use super::{
     ChoosingTerm, activation_label, add_settled, choosing, chosen_term, counter_term_choices,
     counter_term_recipient, picks_payable, rivals, take_all, total_power_choices,
 };
-use crate::engine::activation_payment::PaymentBinding;
+use crate::engine::payment::PaymentBinding;
 use crate::engine::{
     Candidate, Casting, ChosenCostAction, ChosenObjectCost, CostChoiceAction, CostTerm, Decision,
     Frame, JointRule, ObjectId, PlayerId, Quantity, Reason, Rules, RulesTxn, Shape, Slot, SlotRole,
@@ -191,7 +191,7 @@ fn open_choices(
     let source = entry.source_id()?;
     let eligible = |cost: &ChosenObjectCost| {
         let mut eligible =
-            txn.eligible_cost_objects(entry.controller, source, cost, reserved, true)?;
+            txn.eligible_cost_objects(entry.controller, source, cost, reserved)?;
         for ((term, _), picked) in terms.iter().zip(picks) {
             if term
                 .chosen_object()

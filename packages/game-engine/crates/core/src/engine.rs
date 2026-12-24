@@ -53,12 +53,13 @@ pub mod wipes;
 pub use removal::TargetFacts;
 pub mod attachments;
 pub mod counter_placement;
-pub mod resolution_payment;
 mod sagas;
 mod timestamps;
 use timestamps::TimestampAllocator;
 
-pub use resolution_payment::{ResolutionPayment, ResolutionPaymentStage};
+#[cfg(feature = "testkit")]
+pub(crate) use payment::paying::validate as validate_paying;
+pub use payment::{PayStage, Paying};
 pub mod staples;
 pub use counter_placement::*;
 mod counter_transfer;
@@ -182,7 +183,7 @@ pub mod recovery;
 pub use recovery::SnapshotVerifier;
 pub mod actions;
 mod activation_life;
-mod activation_payment;
+mod payment;
 pub mod division;
 
 pub mod frame;

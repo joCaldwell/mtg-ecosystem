@@ -12,7 +12,7 @@
 //! - `validate`: snapshot validation of chosen-cost frames, paid objects, and copied payments.
 use super::*;
 use ChosenCostAction::{Discard, Exile, ReturnToHand, Reveal, Sacrifice, Tap};
-use activation_payment::PaymentBinding;
+use payment::PaymentBinding;
 use mtg_contracts::LifeAmount;
 use mtg_contracts::kir::{Amount, Atom, CounterKind, Pred};
 
@@ -166,18 +166,15 @@ impl RulesTxn {
         source_tap_payable(self, player, source)
     }
 
-    /// `receipt`: the payment keeps a receipt (a cost, not a resolution
-    /// payment), which a returned token cannot satisfy.
     #[inline]
     pub(super) fn eligible_cost_objects(
         &self,
         player: PlayerId,
-        source: ObjectId,
+        source: impl Into<Option<ObjectId>>,
         cost: &ChosenObjectCost,
         reserve_source_tap: bool,
-        receipt: bool,
     ) -> Result<Vec<ObjectId>, String> {
-        eligible_cost_objects(self, player, source, cost, reserve_source_tap, receipt)
+        eligible_cost_objects(self, player, source.into(), cost, reserve_source_tap)
     }
 
     #[inline]
@@ -197,12 +194,12 @@ impl RulesTxn {
     pub(super) fn chosen_cost_payable(
         &self,
         player: PlayerId,
-        source: ObjectId,
+        source: impl Into<Option<ObjectId>>,
         cost: &ChosenObjectCost,
         reserve_source_tap: bool,
         selected: &[ObjectId],
     ) -> Result<bool, String> {
-        chosen_cost_payable(self, player, source, cost, reserve_source_tap, selected)
+        chosen_cost_payable(self, player, source.into(), cost, reserve_source_tap, selected)
     }
 }
 
@@ -479,18 +476,24 @@ fn source_tap_payable(txn: &RulesTxn, player: PlayerId, source: ObjectId) -> Res
 fn eligible_cost_objects(
     txn: &RulesTxn,
     player: PlayerId,
-    source: ObjectId,
+    source: Option<ObjectId>,
     cost: &ChosenObjectCost,
     reserve_source_tap: bool,
-    receipt: bool,
 ) -> Result<Vec<ObjectId>, String> {
-    if reserve_source_tap && !txn.source_tap_payable(player, source)? {
+    if reserve_source_tap
+        && !match source {
+            Some(source) => txn.source_tap_payable(player, source)?,
+            None => false,
+        }
+    {
         return Ok(vec![]);
     }
     // CR 702.78a: it shares a color with the spell being cast.
     let colored;
     let cost = if cost.filter.0.iter().any(Atom::shares_source_color) {
-        let colors = txn.color_layer(source)?.colors.clone();
+        let colors = txn.color_layer(source.ok_or("a color shared with no object")?)?
+            .colors
+            .clone();
         if colors.is_empty() {
             return Ok(vec![]);
         }
@@ -511,7 +514,7 @@ fn eligible_cost_objects(
         return Ok(txn.sacrifice_cost_candidates(
             player,
             &cost.filter,
-            cost.another.then_some(source),
+            source.filter(|_| cost.another),
         ));
     }
     Ok(txn
@@ -520,8 +523,8 @@ fn eligible_cost_objects(
         .objects
         .values()
         .filter(|object| {
-            !((cost.another || cost.action == Tap && reserve_source_tap) && object.id == source)
-                && cost_candidate(txn, player, cost, object, receipt)
+            !((cost.another || cost.action == Tap && reserve_source_tap) && Some(object.id) == source)
+                && cost_candidate(txn, player, cost, object)
         })
         .map(|object| object.id)
         .collect())
@@ -533,7 +536,7 @@ fn object_x_limit(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<Quanti
             return Ok(None);
         };
         let source = entry.source_id()?;
-        txn.eligible_cost_objects(entry.controller, source, cost, terms.taps_source(), true)?
+        txn.eligible_cost_objects(entry.controller, source, cost, terms.taps_source())?
             .len()
     } else if entry.kind.is_spell() && !txn.is_spell_copy(entry) {
         let Some(cost) = txn
@@ -555,7 +558,7 @@ fn object_x_limit(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<Quanti
                 .values()
                 .filter(|object| {
                     Some(object.id) != entry.source
-                        && cost_candidate(txn, player, cost, object, true)
+                        && cost_candidate(txn, player, cost, object)
                 })
                 .count()
         }
@@ -581,7 +584,6 @@ fn cost_candidate(
     player: PlayerId,
     cost: &ChosenObjectCost,
     object: &Object,
-    receipt: bool,
 ) -> bool {
     let matches_zone = match cost.action {
         ChosenCostAction::EXILE_FROM_BATTLEFIELD => false,
@@ -609,8 +611,7 @@ fn cost_candidate(
     // CR 111.7, 704.5d: a token pays as a permanent before the next
     // state-based actions make it cease to exist outside the battlefield.
     matches_zone
-        && (!receipt
-            || object.zone == Zone::Battlefield
+        && (object.zone == Zone::Battlefield
             || !txn.state.rules.tokens.contains_key(&object.id.card))
         && {
             let facts = txn.object_facts(object);
@@ -664,7 +665,7 @@ fn can_choose_cost<A: LifeAmount>(
     label: Option<KeywordAbility>,
     mana: Option<&ManaCost>,
 ) -> Result<bool, String> {
-    let eligible = txn.eligible_cost_objects(player, source, cost, terms.taps_source(), true)?;
+    let eligible = txn.eligible_cost_objects(player, source, cost, terms.taps_source())?;
     if let Some(minimum) = cost.minimum_power {
         return Ok(!total_power_choices(txn, &eligible, minimum, label)?.is_empty());
     }
@@ -746,14 +747,14 @@ pub(super) fn picks_payable(
 /// cost gives up. Ascending.
 pub(super) fn left_for(
     txn: &RulesTxn,
-    (player, source): (PlayerId, ObjectId),
+    (player, source): (PlayerId, impl Into<Option<ObjectId>>),
     terms: &[CostTerm],
     selected: &[Vec<ObjectId>],
     index: usize,
 ) -> Result<Vec<ObjectId>, String> {
     let cost =
         (terms.get(index).and_then(CostTerm::chosen_object)).ok_or("missing unasked cost")?;
-    let mut pool = txn.eligible_cost_objects(player, source, cost, false, true)?;
+    let mut pool = txn.eligible_cost_objects(player, source, cost, false)?;
     for (other, (term, picked)) in terms.iter().zip(selected).enumerate() {
         let gone = |other: &ChosenObjectCost| rivals(other, cost);
         if other != index && term.chosen_object().is_some_and(gone) {
@@ -767,12 +768,12 @@ pub(super) fn left_for(
 fn chosen_cost_payable(
     txn: &RulesTxn,
     player: PlayerId,
-    source: ObjectId,
+    source: Option<ObjectId>,
     cost: &ChosenObjectCost,
     reserve_source_tap: bool,
     selected: &[ObjectId],
 ) -> Result<bool, String> {
-    let eligible = txn.eligible_cost_objects(player, source, cost, reserve_source_tap, true)?;
+    let eligible = txn.eligible_cost_objects(player, source, cost, reserve_source_tap)?;
     if !valid_selection(selected, &eligible) {
         return Ok(false);
     }

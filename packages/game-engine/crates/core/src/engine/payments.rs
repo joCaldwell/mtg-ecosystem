@@ -1,5 +1,5 @@
 use super::*;
-use activation_payment::{BoundPayment, PaymentBinding};
+use payment::{BoundPayment, PaymentBinding};
 use mtg_contracts::kir::PlayerAction;
 
 mod purpose;
@@ -18,9 +18,7 @@ pub(super) fn payment_use(txn: &RulesTxn) -> Result<ManaUse, String> {
         Frame::ManaAbility { activation } => {
             txn.activation_mana_use(activation.player, activation.source)
         }
-        Frame::ResolutionPayment { payment, .. } => {
-            resolution_payment::resolution_use(txn, payment)
-        }
+        Frame::Paying { payment } => payment.mana_use(txn),
         Frame::SpecialAction { payment } => {
             face_down::special_action_use(txn, payment.player, payment.kind, payment.object)
         }

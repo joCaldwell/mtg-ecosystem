@@ -806,7 +806,7 @@ fn counter_removal_decision(txn: &RulesTxn, cast: &Casting) -> Result<Decision<R
         .cost
         .chosen_counter_removal()
         .ok_or("missing chosen counter removal cost")?;
-    activation_payment::counter_removal_offer(txn, entry.controller, entry.source_id()?, cost)
+    payment::counter_removal_offer(txn, entry.controller, entry.source_id()?, cost)
 }
 
 fn bind_counter_removal(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {

@@ -337,11 +337,7 @@ pub trait GameTestkit {
         source: ObjectId,
     ) -> Result<(), String>;
     fn validate_player_token(&self, viewer: PlayerId, token: &DecisionToken) -> Result<(), String>;
-    fn validate_resolution_payment(
-        &self,
-        frame: &Resolving,
-        payment: &ResolutionPayment,
-    ) -> Result<(), String>;
+    fn validate_paying(&self, payment: &Paying) -> Result<(), String>;
     fn validate_resolving(&self, frame: &Resolving) -> Result<(), String>;
     fn validate_state(&self) -> Result<(), String>;
     fn validate_tokens_state(&self) -> Result<(), String>;
@@ -1093,12 +1089,8 @@ impl GameTestkit for Game {
     fn validate_player_token(&self, viewer: PlayerId, token: &DecisionToken) -> Result<(), String> {
         RulesTxn::validate_player_token(self, viewer, token)
     }
-    fn validate_resolution_payment(
-        &self,
-        frame: &Resolving,
-        payment: &ResolutionPayment,
-    ) -> Result<(), String> {
-        RulesTxn::validate_resolution_payment(self, frame, payment)
+    fn validate_paying(&self, payment: &Paying) -> Result<(), String> {
+        crate::engine::validate_paying(self, payment)
     }
     fn validate_resolving(&self, frame: &Resolving) -> Result<(), String> {
         RulesTxn::validate_resolving(self, frame)

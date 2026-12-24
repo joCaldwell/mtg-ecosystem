@@ -863,7 +863,7 @@ fn declaration_payment_step(
             }];
             if life > Quantity::zero() {
                 children.push(EventGroup::Occurrence {
-                    proposed: activation_payment::life_cost_event(player, life),
+                    proposed: payment::life_cost_event(player, life),
                 });
             }
             return finish_declaration(txn, payment, children);

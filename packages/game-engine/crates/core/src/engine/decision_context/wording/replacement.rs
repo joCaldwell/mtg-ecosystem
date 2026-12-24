@@ -241,9 +241,9 @@ pub(super) fn mover(txn: &RulesTxn, viewer: PlayerId, frame: &Frame) -> Option<S
                 let source = txn.handle_for(viewer, activation.source).ok()?;
                 return Some(object_candidate_text(txn, viewer, &source, false));
             }
-            Frame::Resolve { frame }
-            | Frame::ResolutionPayment { frame, .. }
-            | Frame::ResolutionChoice { frame, .. } => Some(frame.stack_id),
+            Frame::Resolve { frame } | Frame::ResolutionChoice { frame, .. } => {
+                Some(frame.stack_id)
+            }
             _ => frame.announcement().map(|cast| cast.stack_id),
         };
         if let Some(id) = stack_id {

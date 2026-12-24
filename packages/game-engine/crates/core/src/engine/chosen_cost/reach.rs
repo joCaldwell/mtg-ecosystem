@@ -85,7 +85,7 @@ pub(super) fn with_objects_to_come(
                             (Some(uses), Some(count)) => uses.saturating_mul(count) as usize,
                             _ => usize::MAX,
                         };
-                        let from = txn.eligible_cost_objects(player, object.id, own, taps, true)?;
+                        let from = txn.eligible_cost_objects(player, object.id, own, taps)?;
                         taken.push((most, from));
                     }
                     _ => {}

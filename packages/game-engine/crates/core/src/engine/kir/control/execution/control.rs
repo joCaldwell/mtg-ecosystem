@@ -135,9 +135,7 @@ pub(super) fn step_chooser_answer(
         | Stage::Ask(AskKind::PickPlayers { .. })
         | Stage::Ask(AskKind::Divide { .. })
         | Stage::Ask(AskKind::Mana { .. })
-        | Stage::Ask(AskKind::PickInspected { .. })
-        | Stage::Ask(AskKind::ScalarPayment { .. })
-        | Stage::Ask(AskKind::ObjectPayment { .. }) => {
+        | Stage::Ask(AskKind::PickInspected { .. }) => {
             return Err("unexpected kernel input".into());
         }
     }

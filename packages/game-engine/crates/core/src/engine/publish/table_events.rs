@@ -263,7 +263,10 @@ impl TableEvents {
             frame::retained_effect_frame(&before.state.rules.frames, &before.state.rules.frame)
         })
         .and_then(|frame| match frame {
-            Frame::ResolutionPayment { frame, .. } => Some(frame.stack_id),
+            Frame::Paying { payment } => {
+                let payment::PayFor::Step { stack, .. } = payment.for_;
+                Some(stack)
+            }
             _ => None,
         });
         let batch = Arc::new(Settled {

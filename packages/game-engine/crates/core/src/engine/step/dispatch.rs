@@ -80,9 +80,7 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
         Frame::Kernel { task } => txn.step_kernel_task(*task)?,
         Frame::SettleBatch { batch } => txn.settle_pending_batch(*batch)?,
 
-        Frame::ResolutionPayment { frame, payment } => {
-            txn.resolution_payment_step(frame, payment)?
-        }
+        Frame::Paying { payment } => payment::paying::step(txn, *payment)?,
         Frame::SpecialAction { payment } => txn.special_action_step(payment)?,
         Frame::DeclarationPayment { payment } => txn.declaration_payment_step(payment)?,
         frame @ Frame::LegendRule { .. } => txn.legend_step(frame)?,

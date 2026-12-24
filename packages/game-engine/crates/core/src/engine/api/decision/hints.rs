@@ -334,8 +334,8 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
             return options_short(txn, d);
         }
         (Reason::AnnounceX, Frame::AnnounceX { .. }) => return highest_x(txn, d),
-        (Reason::OptionalEffect, Frame::ResolutionPayment { payment, .. }) => {
-            return offer_short(txn, d, &payment.cost)?.then_some(ManaHint::Insufficient);
+        (Reason::OptionalEffect, Frame::Paying { payment }) => {
+            return offer_short(txn, d, &payment.due())?.then_some(ManaHint::Insufficient);
         }
         // CR 608.2g: a resolving instruction offers these casts.
         (Reason::OptionalEffect, Frame::Kernel { task }) if task.has_play_choice() => Some(task),

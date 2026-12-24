@@ -572,7 +572,7 @@ fn mana_cost_offer(
     cost: &ChosenObjectCost,
     budget: Option<&PaymentBudget>,
 ) -> Result<Option<ManaCostOffer>, String> {
-    let mut objects = txn.eligible_cost_objects(player, source, cost, terms.taps_source(), true)?;
+    let mut objects = txn.eligible_cost_objects(player, source, cost, terms.taps_source())?;
     // CR 601.2h: it takes all of them, none of which is promised elsewhere.
     if cost.takes_all() {
         let free = budget.is_none_or(|budget| {
@@ -888,7 +888,7 @@ fn pay_other_costs(
     let terms = &a.ability.costs;
     let all = match terms.chosen() {
         Some(cost) => {
-            txn.eligible_cost_objects(a.player, a.source, cost, terms.taps_source(), true)?
+            txn.eligible_cost_objects(a.player, a.source, cost, terms.taps_source())?
         }
         None => vec![],
     };
@@ -922,7 +922,7 @@ fn permanent_mana_request(
                 .costs
                 .chosen_counter_removal()
                 .ok_or("missing chosen mana counter cost")?;
-            activation_payment::counter_removal_offer(txn, a.player, a.source, cost)
+            payment::counter_removal_offer(txn, a.player, a.source, cost)
         }
         ManaStage::Hybrid => txn.hybrid_pick(a.player, &a.ability.hybrid_mana),
         ManaStage::TapObject => return txn.mana_cost_request(a),
@@ -1047,7 +1047,7 @@ fn permanent_mana_step(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), 
                     .validate_permanent_mana_costs(a.player, a.source, a.slot())
                     .is_ok()
                 // CR 601.2h: the announced counters are still there to remove.
-                && activation_payment::bind_counter_removal_terms(
+                && payment::bind_counter_removal_terms(
                     txn,
                     a.player,
                     a.source,
@@ -1119,7 +1119,7 @@ fn bound_mana_payment(
     selection: &ManaOrder,
 ) -> Result<BoundPayment, String> {
     txn.validate_permanent_mana_costs(a.player, a.source, a.slot())?;
-    let terms = activation_payment::bind_counter_removal_terms(
+    let terms = payment::bind_counter_removal_terms(
         txn,
         a.player,
         a.source,
@@ -1169,7 +1169,7 @@ fn bound_mana_payment(
         a.cause(),
         mana.into_iter().collect(),
         Quantity::zero(),
-        activation_payment::PaymentBinding::objects(selection.selected.to_vec()),
+        payment::PaymentBinding::objects(selection.selected.to_vec()),
     );
     Ok(if a.counter_count.is_some() {
         payment.observing_tap(a.source)
@@ -1265,7 +1265,8 @@ fn settle_mana_ability(
         })
         .collect::<Result<Vec<_>, String>>()?;
     let history = rules_txn.state.rules.history.clone();
-    let (occurrences, journal) = rules_txn.with_actual_journal(|txn| payment.settle(txn, order))?;
+    let (batch, journal) = rules_txn.with_actual_journal(|txn| payment.settle(txn, order))?;
+    let occurrences = batch.map_or_else(Vec::new, |batch| batch.occurrences);
     if let Some(amount) = a.ability.costs.energy() {
         // CR 107.14. Retain the exact debit, separate from the source tap.
         let mut debits = journal.actuals.iter().filter_map(|actual| {
@@ -1295,7 +1296,7 @@ fn settle_mana_ability(
         let event = if count == Quantity::zero() {
             None
         } else {
-            let (occurrence, _) = activation_payment::paid_counter_removal(
+            let (occurrence, _) = payment::paid_counter_removal(
                 a.source,
                 a.player,
                 cost,

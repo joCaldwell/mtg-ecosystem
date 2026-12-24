@@ -786,7 +786,7 @@ fn validate_activation(
             mana.as_ref(),
         )? {
             let taps = ability.cost.taps_source();
-            let now = txn.eligible_cost_objects(player, object, cost, taps, true)?;
+            let now = txn.eligible_cost_objects(player, object, cost, taps)?;
             // Any other term may be paid with the source where it is.
             let keeps = (ability.cost.0.iter()).any(|term| {
                 term.chosen_object().is_none() && !matches!(term, CostTerm::Mana { .. })

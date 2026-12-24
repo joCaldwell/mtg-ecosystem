@@ -225,7 +225,7 @@ impl SpellPayer {
         txn: &RulesTxn,
         cost: &ChosenObjectCost,
     ) -> Result<Vec<ObjectId>, String> {
-        let mut eligible = txn.eligible_cost_objects(self.player, self.spell, cost, false, true)?;
+        let mut eligible = txn.eligible_cost_objects(self.player, self.spell, cost, false)?;
         eligible.retain(|object| object.card != self.spell.card);
         Ok(eligible)
     }

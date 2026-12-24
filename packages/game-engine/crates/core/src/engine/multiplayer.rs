@@ -741,7 +741,7 @@ fn part_payment_question(txn: &mut RulesTxn) -> Result<Option<replacement::Pendi
             | Frame::ManaSourceChoice { .. }
             | Frame::SpecialAction { .. }
             | Frame::DeclarationPayment { .. }
-            | Frame::ResolutionPayment { .. }
+            | Frame::Paying { .. }
     ) || below.announcement().is_some();
     if !pays {
         return Ok(None);
@@ -878,7 +878,7 @@ fn revalidate_departed_work(
     if matches!(
         txn.state.rules.frame,
         Frame::Priority
-            | Frame::ResolutionPayment { .. }
+            | Frame::Paying { .. }
             | Frame::SpecialAction { .. }
             | Frame::DeclarationPayment { .. }
             | Frame::Mana { .. }

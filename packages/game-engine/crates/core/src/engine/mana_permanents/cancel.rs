@@ -101,7 +101,7 @@ fn cancellable(txn: &RulesTxn) -> Result<bool, String> {
     Ok(match mana_root(txn)? {
         Frame::Priority => !matches!(txn.state.rules.frame, Frame::Priority),
         Frame::SpecialAction { .. } | Frame::DeclarationPayment { .. } => true,
-        Frame::ResolutionPayment { payment, .. } => txn.resolution_payment_cancellable(payment)?,
+        Frame::Paying { payment } => payment::paying::cancellable(txn, payment)?,
         root => root.announcement().is_some(),
     })
 }
@@ -135,9 +135,9 @@ fn cancel_payment(txn: &mut RulesTxn) -> Result<(), String> {
             payment.receipts.append(&mut receipts);
             return txn.abandon_declaration_payment(&payment, true);
         }
-        Frame::ResolutionPayment { mut payment, .. } => {
+        Frame::Paying { mut payment } => {
             payment.receipts.append(&mut receipts);
-            return txn.abandon_resolution_payment(&payment, true, true);
+            return payment::paying::abandon(txn, &payment, true, true);
         }
         _ => {}
     }

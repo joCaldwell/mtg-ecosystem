@@ -53,7 +53,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(in crate::engine::kir::control) fn control_players(
+    pub(in crate::engine) fn control_players(
         &self,
         task: &Task,
         expression: &PlayerExpr,

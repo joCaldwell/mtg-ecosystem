@@ -3,9 +3,9 @@
 use std::collections::BTreeSet;
 
 use mtg_contracts::{
-    BasicLandType, ChosenCostAction, ChosenObjectCost, Color, ObjectCost,
+    BasicLandType, Color,
     kir::{
-        CardPick, ChoiceDomain, CreatureType, Node, Pred, ResolutionCost, SetExpr, ValueDomain,
+        CardPick, ChoiceDomain, CreatureType, Node, Pred, SetExpr, ValueDomain,
         ValueKind,
     },
 };
@@ -38,27 +38,6 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(in crate::engine::kir::control) fn resolution_object_cost(
-        node: &Node,
-    ) -> Option<&ChosenObjectCost> {
-        resolution_object_cost(node)
-    }
-
-    #[inline]
-    pub(in crate::engine::kir::control) fn is_sacrifice_payment(node: &Node) -> bool {
-        is_sacrifice_payment(node)
-    }
-
-    #[inline]
-    pub(in crate::engine::kir::control) fn object_payment_candidates(
-        &self,
-        player: PlayerId,
-        node: &Node,
-    ) -> Result<Vec<ObjectId>, String> {
-        object_payment_candidates(self, player, node)
-    }
-
-    #[inline]
     pub(in crate::engine) fn kernel_choice_context(
         &self,
         task: &Task,
@@ -70,39 +49,6 @@ impl RulesTxn {
     pub(in crate::engine) fn kernel_charge(&self) -> usize {
         kernel_charge(self)
     }
-}
-
-fn object_payment_request(
-    txn: &RulesTxn,
-    task: &Task,
-    player: PlayerId,
-) -> Result<Option<Decision<Rules>>, String> {
-    let (node, _) = txn.node_at(task)?;
-    let required = matches!(node, Node::IfPays { required: true, .. });
-    let decline = (!required).then_some(Candidate::Flag {
-        flag: Flag::Decline,
-    });
-    let candidates = txn.object_payment_candidates(player, node)?;
-    Ok(Some(
-        txn.pick(
-            player,
-            if required {
-                Reason::Sacrifice
-            } else {
-                Reason::OptionalEffect
-            },
-            decline
-                .into_iter()
-                .chain(
-                    candidates
-                        .into_iter()
-                        .map(|object| Candidate::Object { object }),
-                )
-                .collect(),
-            1,
-            1,
-        ),
-    ))
 }
 
 fn value_choice_request(
@@ -413,9 +359,6 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
     if matches!(task.stage, Stage::Step(StepProgress::Plays { .. })) {
         return txn.play_request(task);
     }
-    if matches!(task.stage, Stage::Ask(AskKind::ObjectPayment { .. })) {
-        return object_payment_request(txn, task, player);
-    }
     if matches!(task.stage, Stage::Ask(AskKind::Value { .. })) {
         return value_choice_request(txn, task, player);
     }
@@ -512,43 +455,8 @@ fn still_offered(txn: &RulesTxn, task: &Task) -> Result<bool, String> {
         (Stage::Ask(AskKind::Pick { .. }), node) if node.attachment_operands().is_some() => {
             execution::current_pick(txn, task, node)
         }
-        (Stage::Ask(AskKind::ObjectPayment { payer }), node)
-            if RulesTxn::is_sacrifice_payment(node) =>
-        {
-            Ok(!txn.object_payment_candidates(*payer, node)?.is_empty())
-        }
         _ => Ok(true),
     }
-}
-
-fn resolution_object_cost(node: &Node) -> Option<&ChosenObjectCost> {
-    match node {
-        Node::IfPays { payment, .. } | Node::UnlessPays { payment, .. } => match payment {
-            ResolutionCost::Object {
-                cost: ObjectCost::Chosen(cost),
-            } => Some(cost),
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
-fn is_sacrifice_payment(node: &Node) -> bool {
-    RulesTxn::resolution_object_cost(node)
-        .is_some_and(|cost| cost.action == ChosenCostAction::Sacrifice)
-}
-
-fn object_payment_candidates(
-    txn: &RulesTxn,
-    player: PlayerId,
-    node: &Node,
-) -> Result<Vec<ObjectId>, String> {
-    let cost = RulesTxn::resolution_object_cost(node).ok_or("missing resolution object cost")?;
-    // CR 118.12a: the activation cost's candidates for any action; "another"
-    // excludes the resolving source. A resolution payment keeps no receipt,
-    // so a token may pay a return (it then ceases to exist, CR 111.7).
-    let source = txn.entry(txn.kernel_root()?.stack_id)?.source_id()?;
-    txn.eligible_cost_objects(player, source, cost, false, false)
 }
 
 fn kernel_choice_context(txn: &RulesTxn, task: &Task) -> Result<(u32, Option<ObjectId>), String> {

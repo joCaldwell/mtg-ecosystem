@@ -87,20 +87,10 @@ fn pick_route_impl<'txn, S: crate::engine::Space>(
 fn pending_node(txn: &RulesTxn) -> Option<&Node> {
     match &txn.state.rules.frame {
         Frame::Kernel { task } => txn.node_at(task).ok().map(|(n, _)| n),
+        Frame::Paying { payment } => payment.node(txn).ok(),
         Frame::ResolutionChoice { frame, .. } => txn.resolving_node(frame).ok().map(|(n, _)| n),
         _ => None,
     }
-}
-
-/// The payment a player is being asked for as an ability resolves.
-fn resolution_payment(txn: &RulesTxn) -> Option<&Node> {
-    let Frame::ResolutionPayment { payment, .. } = &txn.state.rules.frame else {
-        return None;
-    };
-    let Ok(Frame::Kernel { task }) = txn.saved_frame(payment.resume) else {
-        return None;
-    };
-    Some(txn.node_at(task).ok()?.0)
 }
 
 fn counted(verb: &str, n: u32, noun: &str) -> String {
@@ -326,7 +316,7 @@ fn cancel_label(txn: &RulesTxn, viewer: PlayerId, frame: &Frame) -> String {
         (_, Some(cast)) if cast.origin.is_spell() => "Cancel cast",
         (_, Some(_)) => "Cancel ability",
         (Some(Frame::SpecialAction { .. }), _) => "Cancel action",
-        (Some(Frame::ResolutionPayment { .. }), _) => "Don't pay",
+        (Some(Frame::Paying { .. }), _) => "Don't pay",
         // CR 508.1, 509.1: the active player attacks; others block.
         (Some(Frame::DeclarationPayment { .. }), _) if txn.state.rules.active == Some(viewer) => {
             "Cancel attack"

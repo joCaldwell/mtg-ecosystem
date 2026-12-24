@@ -138,9 +138,9 @@ pub enum Frame {
         cast: Casting,
         counter_source: Option<ObjectId>,
     },
-    ResolutionPayment {
-        frame: Resolving,
-        payment: ResolutionPayment,
+    /// CR 118.12: a player asked for a cost that has no announcement.
+    Paying {
+        payment: Box<Paying>,
     },
     /// CR 116.2b, 702.37e: paying a morph cost to turn a permanent face up.
     SpecialAction {
@@ -241,7 +241,7 @@ pub enum Frame {
     Payment {
         cast: Casting,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        order: Option<activation_payment::PaymentOrder>,
+        order: Option<payment::PaymentOrder>,
     },
     Resolve {
         frame: Resolving,

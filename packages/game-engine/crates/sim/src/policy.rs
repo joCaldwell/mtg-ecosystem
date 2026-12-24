@@ -777,10 +777,7 @@ impl Strategy<'_> {
             // CR 107.3f, 118.12: a resolution payment's X is the most the
             // viewer's mana can pay beyond the rest of its price.
             (Reason::AnnounceX, Shape::Number { min, max }) => {
-                let resolution = game
-                    .map(|game| game.quote_resolution_x(v.viewer))
-                    .transpose()?
-                    .flatten();
+                let resolution = game.and_then(|game| game.quote_resolution_x(v.viewer));
                 let planned = match resolution {
                     Some(base) => Quantity::from(
                         self.mana_upper(v)

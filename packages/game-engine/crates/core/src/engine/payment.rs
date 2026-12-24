@@ -2,6 +2,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 //!
 //! Child modules:
+//! - `price`: what a price comes to for one payer, and whether they can pay it.
+//! - `paying`: one player asked for a cost that has no announcement of its own.
 //! - `order`: binding nonmana cost terms into a payment batch and pruning equivalent payment orders.
 //! - `stack`: assembling, stepping, ordering, and completing stack activation and spell payments.
 use super::*;
@@ -11,8 +13,13 @@ use seat_sample::SeatSampleProgress;
 use std::borrow::Cow;
 
 mod order;
+pub(super) mod paying;
+mod price;
 mod stack;
 
+pub(super) use paying::PayFor;
+pub(super) use price::LockedCost;
+pub use paying::{PayStage, Paying};
 pub(super) use order::{BoundCostTerm, BoundPayment, refresh_order, validate_order_representative};
 
 impl RulesTxn {
@@ -237,8 +244,9 @@ fn check_cost_term<A: LifeQuote>(
                 ChosenCostAction::EXILE_FROM_GRAVEYARD => {
                     txn.graveyard_activation_source_payable(player, source)
                 }
-                ChosenCostAction::EXILE_FROM_BATTLEFIELD
-                | ChosenCostAction::Sacrifice
+                // CR 118.3: exiling it doesn't need control of it.
+                ChosenCostAction::EXILE_FROM_BATTLEFIELD => txn.is_battlefield_object(source),
+                ChosenCostAction::Sacrifice
                 | ChosenCostAction::ReturnToHand => txn
                     .current(source)
                     .is_ok_and(|o| o.present_on_battlefield() && o.controller == player),

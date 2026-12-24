@@ -125,9 +125,7 @@ fn validate_intrinsic_choice(
 fn mana_resume_player(txn: &RulesTxn, resume: &Frame, player: PlayerId) -> bool {
     match resume {
         Frame::Priority => txn.state.rules.priority == player,
-        Frame::ResolutionPayment { payment, .. } => {
-            payment.stage == ResolutionPaymentStage::Mana && payment.payer == player
-        }
+        Frame::Paying { payment } => payment.producing(player),
         Frame::SpecialAction { payment } => {
             payment.stage == face_down::SpecialStage::Mana && payment.player == player
         }

@@ -661,8 +661,12 @@ pub(super) fn provenance(
     viewer: PlayerId,
     reason: &Reason<Viewer>,
 ) -> Option<DecisionContext> {
-    if let Frame::Kernel { task } = &txn.state.rules.frame {
-        return kernel_provenance(txn, viewer, task, reason);
+    match &txn.state.rules.frame {
+        Frame::Kernel { task } => return kernel_provenance(txn, viewer, task, reason),
+        Frame::Paying { payment } => {
+            return kernel_provenance(txn, viewer, payment.task(txn).ok()?, reason);
+        }
+        _ => {}
     }
     if let Some(direct) = direct_frame_provenance(txn, viewer, reason) {
         return direct;
@@ -671,9 +675,7 @@ pub(super) fn provenance(
     // No stack fallback for setup, combat, cleanup, rule choices or observers.
     // Otherwise a different player's pending source could leak through context.
     let entry = match (&txn.state.rules.frame, reason) {
-        (Frame::ResolutionPayment { frame, .. } | Frame::ResolutionChoice { frame, .. }, _) => {
-            txn.entry(frame.stack_id).ok()?
-        }
+        (Frame::ResolutionChoice { frame, .. }, _) => txn.entry(frame.stack_id).ok()?,
         // CR 601.2h, 602.2b: a choice made while paying a chosen-object cost
         // belongs to the spell or ability being cast or activated.
         (Frame::ChosenObjectCost { cast, .. }, _) => txn.entry(cast.stack_id).ok()?,
@@ -699,7 +701,7 @@ pub(super) fn provenance(
         return Some(context);
     };
     let block = match &txn.state.rules.frame {
-        Frame::ResolutionPayment { frame, .. } | Frame::ResolutionChoice { frame, .. } => {
+        Frame::ResolutionChoice { frame, .. } => {
             // source_block is a typed instruction provenance index, not text parsing.
             txn.program_for(txn.entry(frame.stack_id).ok()?)
                 .ok()?

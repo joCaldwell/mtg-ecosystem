@@ -314,7 +314,7 @@ fn payment_objects_for_mode(
         return Ok(None);
     };
     let eligible =
-        txn.eligible_cost_objects(entry.controller, entry.source_id()?, &cost, false, true)?;
+        txn.eligible_cost_objects(entry.controller, entry.source_id()?, &cost, false)?;
     Ok(Some((cost, eligible)))
 }
 

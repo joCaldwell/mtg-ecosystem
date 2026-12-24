@@ -327,9 +327,7 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                 1,
             )
         }
-        Frame::ResolutionPayment { frame, payment } => {
-            txn.resolution_payment_request(frame.stack_id, payment)?
-        }
+        Frame::Paying { payment } => return payment::paying::request(txn, payment),
         Frame::SpecialAction { payment } => txn.special_action_request(payment)?,
         Frame::DeclarationPayment { payment } if txn.declaration_options_moot(payment) => {
             return Ok(None);

@@ -91,10 +91,6 @@ fn step_suspended_stage(
         }
         _ => {}
     }
-    if let Stage::Ask(AskKind::ObjectPayment { payer }) = task.stage {
-        payment::step_object_payment_answer(txn, task, node, block, payer)?;
-        return Ok(None);
-    }
     if matches!(task.stage, Stage::Ask(AskKind::Each { .. })) {
         txn.answer_each_choice(task, node)?;
         return Ok(None);
@@ -121,10 +117,6 @@ fn step_suspended_stage(
     }
     if matches!(task.stage, Stage::Ask(AskKind::PickInspected { .. })) {
         choose::step_pick_inspected_answer(txn, task, node)?;
-        return Ok(None);
-    }
-    if matches!(task.stage, Stage::Ask(AskKind::ScalarPayment { .. })) {
-        payment::step_scalar_payment_answer(txn, task, node, block)?;
         return Ok(None);
     }
     if let Some(player) = task.chooser() {
@@ -289,8 +281,8 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             domain: ChoiceDomain::Words { .. },
             ..
         } => return Err("a vote is cast only over named words".into()),
-        Node::UnlessPays { payer, payment, .. } | Node::IfPays { payer, payment, .. } => {
-            return payment::step_payment_node(txn, task, &node, block, payer, payment);
+        Node::UnlessPays { payer, .. } | Node::IfPays { payer, .. } => {
+            return payment::step_payment_node(txn, task, &node, payer);
         }
         Node::Do(Verb::CopyStackObject { .. }) => {
             let frame = txn.begin_evaluated_procedure(task)?;

@@ -86,10 +86,7 @@ impl Frame {
                     cast: _,
                     counter_source: _,
                 }
-                | Frame::ResolutionPayment {
-                    frame: _,
-                    payment: _,
-                }
+                | Frame::Paying { payment: _ }
                 | Frame::SpecialAction { payment: _ }
                 | Frame::DeclarationPayment { payment: _ }
                 | Frame::ManaAbility { activation: _ }

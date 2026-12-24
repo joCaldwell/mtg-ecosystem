@@ -259,7 +259,7 @@ fn apply_occurrence_leaf(
             amount,
         } => {
             let allowed = match authority {
-                BatchAuthority::BoundPayment(_) | BatchAuthority::ScalarPayment => {
+                BatchAuthority::BoundPayment(_) => {
                     _txn.can_pay_counters(*player, *counter, amount)
                 }
                 BatchAuthority::RemovePlayerCounters => {

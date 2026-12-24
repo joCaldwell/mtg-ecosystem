@@ -5,7 +5,7 @@
 //! loyalty are read from the locked terms.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use activation_payment::BoundCostTerm;
+use payment::BoundCostTerm;
 use actuals::CounterHolder;
 use state::{PaidCounters, PaidPermanent};
 
@@ -89,7 +89,7 @@ pub(super) fn counter_rows(
             | CostTerm::PlaceCounters {
                 subject: CounterPlacementSubject::Source,
                 ..
-            } => Some(term.source),
+            } => Some(term.subject()?),
             CostTerm::PlaceCounters { .. } | CostTerm::RemoveChosenCounters { .. } => Some(
                 *term
                     .selected

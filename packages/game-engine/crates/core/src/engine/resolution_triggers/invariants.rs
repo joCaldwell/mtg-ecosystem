@@ -124,7 +124,7 @@ fn validate_reflexive_paid(txn: &RulesTxn, row: &ResolutionTrigger) -> Result<()
         .ok_or("reflexive trigger without its payment")?;
     if !matches!(&row.firing,
         Some(Firing { occurrence: TriggerOccurrenceId::Batch(event), witness: TriggerEventWitness::ResolutionPaid { player, payment: paid, x, .. }, .. })
-        if event.path.is_empty() && event.batch.checked_add(1) == Some(row.first_batch)
+        if event.path.iter().all(|&at| at == 0) && event.batch.checked_add(1) == Some(row.first_batch)
             && *player == row.controller && paid.pays(payment, x.as_ref()))
     {
         return Err("reflexive trigger payment evidence invariant".into());

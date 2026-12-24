@@ -312,9 +312,7 @@ pub(super) fn mana_resume_available(
         && txn.mana_resume_player(resume, player)
         && match txn.underlying_mana_frame(resume)? {
             Frame::Priority => txn.state.rules.priority == player,
-            Frame::ResolutionPayment { payment, .. } => {
-                payment.payer == player && payment.stage == ResolutionPaymentStage::Mana
-            }
+            Frame::Paying { payment } => payment.producing(player),
             Frame::SpecialAction { payment } => {
                 payment.player == player && payment.stage == face_down::SpecialStage::Mana
             }
@@ -347,11 +345,7 @@ fn retain_mana_receipts(
     let of_payment = match resume {
         Frame::ManaAbility { activation } => &mut activation.receipts,
         Frame::Mana { cast } => &mut cast.mana_activations,
-        Frame::ResolutionPayment { payment, .. }
-            if payment.stage == ResolutionPaymentStage::Mana =>
-        {
-            &mut payment.receipts
-        }
+        Frame::Paying { payment } if payment.stage == PayStage::Mana => &mut payment.receipts,
         Frame::SpecialAction { payment } if payment.stage == face_down::SpecialStage::Mana => {
             &mut payment.receipts
         }
@@ -387,7 +381,7 @@ fn resume_mana(
     }
     txn.revalidate_special_action_departure()?;
     txn.revalidate_declaration_payment_departure()?;
-    txn.revalidate_resolution_payment_departure()
+    payment::paying::revalidate_departure(txn)
 }
 
 /// `undo_mana_receipts` for the activations made while casting `cast`.
@@ -780,7 +774,7 @@ fn revalidate_mana_departure(txn: &mut RulesTxn) -> Result<(), String> {
         txn.rules_mut().pending = None;
         return txn.continue_mana_children(mana, None);
     }
-    txn.revalidate_resolution_payment_departure()
+    payment::paying::revalidate_departure(txn)
 }
 
 fn validate_nested_mana_frame(txn: &RulesTxn, frame: &Frame) -> Result<(), String> {

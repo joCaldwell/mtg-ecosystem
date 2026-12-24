@@ -3,7 +3,7 @@ use super::{ILLEGAL_ORDER, PaymentBinding, life_cost_event, object_cost_event};
 use crate::engine::history_query::{HistoryId, HistoryLedger};
 use crate::engine::replacement::OrderAnswer;
 use crate::engine::{
-    BatchCause, Candidate, ChosenCostAction, CostTerm, CounterAmount, CounterCost,
+    BatchCause, Candidate, ChosenCostAction, CommittedBatch, CostTerm, CounterAmount, CounterCost,
     CounterPlacementSubject, Decision, EventGroup, EventId, ObjectCost, ObjectId, OccurrenceId,
     OccurrenceResult, PlayerId, ProposedEvent, Quantity, Reason, Rules, RulesState, RulesTxn,
     Shared, TraceEvidence, TraceMode, capacities, chosen_cost,
@@ -14,13 +14,19 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub(in crate::engine) struct BoundCostTerm {
     player: PlayerId,
-    pub(in crate::engine) source: ObjectId,
+    /// `None` for an ability no object is the source of (CR 114.5).
+    pub(in crate::engine) source: Option<ObjectId>,
     pub(in crate::engine) term: CostTerm,
     pub(in crate::engine) selected: Vec<ObjectId>,
     pub(in crate::engine) counter: Option<CounterKind>,
 }
 
 impl BoundCostTerm {
+    /// CR 118.3: the object the cost names.
+    pub(in crate::engine) fn subject(&self) -> Result<ObjectId, String> {
+        Ok(self.source.ok_or("a cost without its source")?)
+    }
+
     /// CR 602.2b, 702.122b. Only this chosen term can qualify the actual taps.
     pub(in crate::engine) fn bind_contributions(
         &self,
@@ -48,7 +54,7 @@ impl BoundCostTerm {
         let entry = txn.entry(*stack_id)?;
         let program = txn.entry_activated(entry)?;
         if self.player != *player
-            || self.source != *source
+            || self.source != Some(*source)
             || entry.controller != *player
             || entry.source != Some(*source)
             || entry.kind.activated() != Some(*ability)
@@ -87,7 +93,7 @@ impl BoundCostTerm {
         &self,
     ) -> Option<(
         PlayerId,
-        ObjectId,
+        Option<ObjectId>,
         mtg_contracts::kir::PlayerCounterKind,
         &Quantity,
     )> {
@@ -113,7 +119,7 @@ impl BoundCostTerm {
         action: ChosenCostAction,
     ) -> impl Iterator<Item = Result<ProposedEvent, String>> + 'a {
         self.selected.iter().map(move |&object| {
-            object_cost_event(txn, self.player, object, action, Some(self.source))
+            object_cost_event(txn, self.player, object, action, self.source)
         })
     }
 
@@ -132,12 +138,13 @@ impl BoundCostTerm {
 
     fn group(&self, txn: &RulesTxn) -> Result<EventGroup, String> {
         let player = self.player;
-        let source = self.source;
         let proposed = match &self.term {
-            CostTerm::TapSource => ProposedEvent::Tap { object: source },
+            CostTerm::TapSource => ProposedEvent::Tap {
+                object: self.subject()?,
+            },
             CostTerm::Object {
                 cost: ObjectCost::Source { action },
-            } => object_cost_event(txn, player, source, *action, Some(source))?,
+            } => object_cost_event(txn, player, self.subject()?, *action, self.source)?,
             CostTerm::Object {
                 cost: ObjectCost::Chosen(cost),
             } => {
@@ -156,7 +163,7 @@ impl BoundCostTerm {
             }
             CostTerm::PayLife { amount } => life_cost_event(player, amount.clone()),
             CostTerm::RemoveSourceCounters { cost } => ProposedEvent::PayCounterCost {
-                object: source,
+                object: self.subject()?,
                 cost: CounterCost::Remove {
                     counters: CounterAmount {
                         counter: cost.kind.clone(),
@@ -165,7 +172,7 @@ impl BoundCostTerm {
                 },
             },
             CostTerm::Loyalty { change } => ProposedEvent::PayCounterCost {
-                object: source,
+                object: self.subject()?,
                 cost: CounterCost::Loyalty {
                     change: change.clone(),
                 },
@@ -176,7 +183,7 @@ impl BoundCostTerm {
                 amount,
             } => ProposedEvent::PayCounterCost {
                 object: match subject {
-                    CounterPlacementSubject::Source => source,
+                    CounterPlacementSubject::Source => self.subject()?,
                     CounterPlacementSubject::Chosen { .. } => self.selected[0],
                 },
                 cost: CounterCost::Place {
@@ -245,8 +252,10 @@ impl BoundCostTerm {
             {
                 return Err(ILLEGAL_ORDER.into());
             }
-        } else {
-            txn.check_cost_term(self.player, self.source, &self.term)?;
+        } else if !matches!(&self.term, CostTerm::PayLife { amount } if txn.can_pay_life(self.player, amount)?)
+            && !matches!(&self.term, CostTerm::RemovePlayerCounters { counter, amount } if txn.can_pay_counters(self.player, *counter, amount))
+        {
+            txn.check_cost_term(self.player, self.source.ok_or(ILLEGAL_ORDER)?, &self.term)?;
         }
         if self.group(txn)? != *group {
             return Err("cost term settlement evidence mismatch".into());
@@ -270,7 +279,7 @@ pub(in crate::engine) struct BoundPayment {
 impl BoundPayment {
     pub(in crate::engine) fn new(
         terms: &[CostTerm],
-        source: ObjectId,
+        source: impl Into<Option<ObjectId>>,
         player: PlayerId,
         cause: BatchCause,
         fixed: Vec<ProposedEvent>,
@@ -290,6 +299,7 @@ impl BoundPayment {
                 amount: additional_life,
             });
         }
+        let source = source.into();
         let mut selected = binding.selected.into_iter();
         Self {
             player,
@@ -354,7 +364,7 @@ impl BoundPayment {
         &self,
         txn: &mut RulesTxn,
         order: &[u8],
-    ) -> Result<Vec<OccurrenceResult>, String> {
+    ) -> Result<Option<CommittedBatch>, String> {
         let mut children = vec![];
         let mut proof = vec![];
         for proposed in &self.fixed {
@@ -375,11 +385,9 @@ impl BoundPayment {
             proof.push(Some(term.clone()));
         }
         if children.is_empty() {
-            return Ok(vec![]);
+            return Ok(None);
         }
-        Ok(txn
-            .commit_ordered_payment_batch(self.cause.clone(), children, &proof)?
-            .occurrences)
+        (txn.commit_ordered_payment_batch(self.cause.clone(), children, &proof)).map(Some)
     }
 
     /// The orders that differ, each with the random costs last. Those are
@@ -479,7 +487,8 @@ impl BoundPayment {
     }
 
     fn settle_in(&self, txn: &mut RulesTxn, order: &[u8]) -> Result<Vec<OccurrenceResult>, String> {
-        self.bound_in(txn, order)?.settle(txn, order)
+        let batch = self.bound_in(txn, order)?.settle(txn, order)?;
+        Ok(batch.map_or_else(Vec::new, |batch| batch.occurrences))
     }
 
     /// CR 601.2h, 616.1: whether answers to the replacement questions of

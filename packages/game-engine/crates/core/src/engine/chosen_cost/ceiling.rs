@@ -558,7 +558,7 @@ fn takes_any(
             // CR 611.3a: power may move, and with it what the cost takes.
             ObjectCost::Chosen(cost) if pred_reads_pt(&cost.filter) => return Some(true),
             ObjectCost::Chosen(cost) => txn
-                .eligible_cost_objects(player, source, cost, costs.taps_source(), true)
+                .eligible_cost_objects(player, source, cost, costs.taps_source())
                 .ok()?,
         };
         if holders.iter().any(|holder| taken.contains(&holder.id)) {

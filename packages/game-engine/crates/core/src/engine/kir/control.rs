@@ -39,7 +39,7 @@ fn draw_accepted(count: &Quantity) -> bool {
 
 /// The host collects beats while advancing, after the answer was submitted.
 /// `number` is the one the player chose, if they were asked for one.
-fn optional_answered(
+pub(in crate::engine) fn optional_answered(
     txn: &mut RulesTxn,
     task: &Task,
     node: &Node,
@@ -355,9 +355,6 @@ enum AskKind {
         remaining: Vec<PlayerId>,
         record: u64,
     },
-    ObjectPayment {
-        payer: PlayerId,
-    },
     /// CR 101.4: the members still to choose, in APNAP order, and every object
     /// kept so far by the members before them, once (CR 101.4b).
     /// A `decider` answers for every member. For a yes or no of each member
@@ -370,11 +367,6 @@ enum AskKind {
         picks: Vec<(PlayerId, ObjectId)>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         answers: Vec<(PlayerId, bool)>,
-    },
-    #[serde(rename = "scalar_payment")]
-    ScalarPayment {
-        payer: PlayerId,
-        amount: Quantity,
     },
     /// CR 608.2d: divide `total` among any number of the `candidates`,
     /// each chosen one receiving at least one. With `up_to` the chooser
@@ -494,21 +486,6 @@ impl Task {
     pub(in crate::engine) fn sole_inspected(&self, var: u32) -> Option<ObjectId> {
         match self.bindings.get(&var)? {
             Binding::Inspected { cards, .. } if cards.len() == 1 => cards.first().copied(),
-            _ => None,
-        }
-    }
-
-    /// CR 118.3, 118.12: whether the task waits for its payer's payment.
-    pub(in crate::engine) fn asks_payment(&self) -> bool {
-        matches!(
-            self.stage,
-            Stage::Ask(AskKind::ScalarPayment { .. } | AskKind::ObjectPayment { .. })
-        )
-    }
-
-    pub(in crate::engine) fn scalar_payment(&self) -> Option<&Quantity> {
-        match &self.stage {
-            Stage::Ask(AskKind::ScalarPayment { amount, .. }) => Some(amount),
             _ => None,
         }
     }
@@ -797,9 +774,6 @@ impl Task {
 
     /// CR 608.2c: the nearest enclosing pass, only when its total is known.
     pub(in crate::engine) fn repeat_progress(&self, txn: &RulesTxn) -> Option<DecisionProgress> {
-        if self.asks_payment() {
-            return None;
-        }
         // A fixed repetition is a run of complete, identical instructions.
         // Walk outwards so an inner run wins over a surrounding Repeat and
         // an inner Repeat (even one with unknown total) hides an outer run.
@@ -1054,8 +1028,6 @@ impl Task {
                 ref remaining,
                 ..
             }) => decider.or(remaining.first().copied()),
-            Stage::Ask(AskKind::ScalarPayment { payer, .. })
-            | Stage::Ask(AskKind::ObjectPayment { payer }) => Some(payer),
         }
     }
 }

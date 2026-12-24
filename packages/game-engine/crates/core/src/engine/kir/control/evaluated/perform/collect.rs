@@ -17,7 +17,7 @@ use crate::engine::{
 impl RulesTxn {
     /// CR 701.21a: whether `player` can sacrifice `object` now.
     #[inline]
-    pub(in crate::engine::kir::control) fn sacrificeable(
+    pub(in crate::engine) fn sacrificeable(
         &self,
         player: PlayerId,
         object: ObjectId,

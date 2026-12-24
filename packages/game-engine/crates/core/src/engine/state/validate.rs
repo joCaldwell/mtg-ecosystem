@@ -697,10 +697,10 @@ fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
     txn.validate_nested_mana_frame(&s.rules.frame)?;
     // Paid mana damage can retain the resolving instruction even after its
     // payer departs and the activation no longer has a live mana window.
-    if let Frame::ResolutionPayment { frame, payment } =
+    if let Frame::Paying { payment } =
         frame::retained_effect_frame(&txn.state.rules.frames, &s.rules.frame)
     {
-        txn.validate_resolution_payment(frame, payment)?;
+        payment::paying::validate(txn, payment)?;
     }
     if let Frame::SpecialAction { payment } = txn.underlying_mana_frame(&s.rules.frame)? {
         txn.validate_special_payment(payment)?;

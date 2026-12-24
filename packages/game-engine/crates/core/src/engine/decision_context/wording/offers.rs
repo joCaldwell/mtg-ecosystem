@@ -7,8 +7,8 @@ use super::{
 use crate::engine::decision_context::{identified_candidate_object, object_candidate_text};
 use crate::engine::{
     Candidate, CardKind, Decision, DecisionContext, Flag, Frame, HybridPayment, ObjectHandle,
-    ObjectId, PlayerId, Quantity, RulesTxn, Shape, Viewer, Zone, battlefield_entry, kir,
-    replacement::ReplacementChoice,
+    ObjectId, PlayerId, Quantity, RulesTxn, Shape, Viewer, Zone, battlefield_entry, frame, kir,
+    payment::LockedCost, replacement::ReplacementChoice,
 };
 use mtg_contracts::{
     CostTerm, Keyword,
@@ -605,7 +605,9 @@ pub(in crate::engine) fn answer_words(
         (node, Some(x)) if node.payer_chooses_x() => return Some(format!("X = {x}")),
         _ => {}
     }
-    if let Some((_, yes, no)) = payment_offer(task, node) {
+    let rules = &txn.state.rules;
+    if let Frame::Paying { payment } = frame::retained_effect_frame(&rules.frames, &rules.frame) {
+        let (_, yes, no) = payment_offer(payment.cost(), node);
         return Some(if accepted { yes } else { no });
     }
     let (words, no) = optional_words(txn, task, node);
@@ -880,25 +882,20 @@ fn question_subject(
     txn.handle_for(viewer, id).ok()
 }
 
-fn payment_offer(task: &kir::Task, node: &Node) -> Option<Offer> {
-    let payment = match node {
-        node if node.payer_chooses_x() => {
-            return Some(offer("Pay X?", "Choose X", "Don't pay"));
-        }
-        Node::IfPays { payment, .. } | Node::UnlessPays { payment, .. } => payment,
-        _ => return None,
-    };
-    let object = payment.chosen_object();
+fn payment_offer(cost: &LockedCost, node: &Node) -> Offer {
+    if node.payer_chooses_x() {
+        return offer("Pay X?", "Choose X", "Don't pay");
+    }
+    let object = cost.picks().next();
     let (action, verb, skip) = if let Some(cost) = object {
         let (verb, skip) = payment::object_action(cost.action);
         (Some(payment::object_cost_name(cost)), verb, skip)
-    } else if let Some(n) = task.scalar_payment() {
-        let action = match payment {
-            CostTerm::RemovePlayerCounters { counter, .. } => {
-                format!("Pay {n} {}", format!("{counter:?}").to_lowercase())
-            }
-            _ => format!("Pay {n} life"),
-        };
+    } else if let Some(action) = cost.terms().iter().find_map(|term| match term {
+        CostTerm::RemovePlayerCounters { counter, amount } => {
+            Some(format!("Pay {amount} {}", format!("{counter:?}").to_lowercase()))
+        }
+        term => Some(format!("Pay {} life", term.life()?)),
+    }) {
         (Some(action), "Pay", "Pay nothing")
     } else {
         (None, "Pay", "Don't pay")
@@ -911,7 +908,7 @@ fn payment_offer(task: &kir::Task, node: &Node) -> Option<Offer> {
                 .map(|cost| format!("{cost} to avoid the counter?"))
                 .filter(|s| s.chars().count() <= 36)
                 .unwrap_or_else(|| format!("{verb} to avoid the counter?"));
-            return Some(offer(&prompt, verb, "Allow counter"));
+            return offer(&prompt, verb, "Allow counter");
         }
         unless_decline(payer, node)
     } else {
@@ -919,11 +916,11 @@ fn payment_offer(task: &kir::Task, node: &Node) -> Option<Offer> {
     };
     let (prompt, decline) = alternative.unwrap_or_else(|| ("Pay this cost?", skip.into()));
     let Some(cost) = action else {
-        return Some((prompt.into(), verb.into(), decline));
+        return (prompt.into(), verb.into(), decline);
     };
     let prompt = format!("{cost}?");
     let commit = if object.is_some() { verb.into() } else { cost };
-    Some((prompt, commit, decline))
+    (prompt, commit, decline)
 }
 
 pub(super) fn optional(
@@ -957,18 +954,15 @@ pub(super) fn optional(
     } else {
         match frame {
             Frame::RevealAsDrawn { .. } => offer("Reveal for miracle?", "Reveal", "Keep private"),
-            Frame::ResolutionPayment { payment, .. } => {
+            Frame::Paying { payment } => {
                 show_instruction = true;
-                mana = Some(payment.cost.clone());
-                if let Ok(Frame::Kernel { task }) = txn.saved_frame(payment.resume)
-                    && let Ok((node, _)) = txn.node_at(task)
-                    && let Some(offer) = payment_offer(task, node)
+                if let Ok(task) = payment.task(txn)
+                    && let Some(node) = node
                 {
-                    if node.payer_chooses_x() {
-                        mana = None;
-                    }
+                    mana = (payment.cost().asks_mana() && !node.payer_chooses_x())
+                        .then(|| payment.due());
                     ctx.about = question_subject(txn, d.player, task, node);
-                    offer
+                    payment_offer(payment.cost(), node)
                 } else {
                     offer("Pay this cost?", "Pay", "Don't pay")
                 }
@@ -997,8 +991,7 @@ pub(super) fn optional(
                         };
                         (prompt, yes, no.clone())
                     } else {
-                        let (prompt, yes, no) = payment_offer(task, node)
-                            .unwrap_or_else(|| use_source(txn, d.player, ctx));
+                        let (prompt, yes, no) = use_source(txn, d.player, ctx);
                         (prompt, yes, decline.unwrap_or(no))
                     }
                 }

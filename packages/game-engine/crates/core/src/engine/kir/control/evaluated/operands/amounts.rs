@@ -11,7 +11,7 @@ use crate::engine::{ObjectBefore, Quantity, Resolving, RulesTxn};
 
 impl RulesTxn {
     #[inline]
-    pub(in crate::engine::kir::control) fn evaluated_amount(
+    pub(in crate::engine) fn evaluated_amount(
         &self,
         task: &Task,
         amount: &Amount,

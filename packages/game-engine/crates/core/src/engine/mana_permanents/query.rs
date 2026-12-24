@@ -800,7 +800,7 @@ fn level_mana_charge(frames: &[Frame], installed: &Frame) -> Result<usize, Strin
             }
             // Payment owns the resolution and its nested mana receipts.
             // kernel_charge already accounts for every saved Kernel task.
-            Frame::ResolutionPayment { .. } => {
+            Frame::Paying { .. } => {
                 return Ok(frames
                     .iter()
                     .filter(|parent| {

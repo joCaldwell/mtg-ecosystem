@@ -206,7 +206,7 @@ fn payable(txn: &RulesTxn, entry: &StackInstance, slot: &PickSlot<'_>) -> Result
         return Ok(true);
     };
     let (player, source) = (entry.controller, entry.source_id()?);
-    let eligible = txn.eligible_cost_objects(player, source, slot.cost, false, true)?;
+    let eligible = txn.eligible_cost_objects(player, source, slot.cost, false)?;
     Ok(chosen_cost::valid_selection(&picked.objects, &eligible))
 }
 

@@ -2,7 +2,7 @@
 
 use super::nouns::{Noun, article, cost_noun, object_noun};
 use super::{
-    PROMPT_LIMIT, Prompt, casting, choices, counted, counter_name, menu, pending_node, replacement,
+    PROMPT_LIMIT, Prompt, casting, choices, counted, counter_name, menu, replacement,
     source_name,
 };
 use crate::engine::decision_context::{
@@ -12,7 +12,7 @@ use crate::engine::{
     Action, Candidate, ChosenCostAction, ChosenObjectCost, CostChoiceAction, CostQuantity,
     CounterPlacementSubject, Decision, DecisionContext, DeclarationProduction, Frame, JointRule,
     KeywordAbility, ManaAbilityIdentity, ManaEffect, ManaHint, ObjectCost, OrderDirection, PayStep,
-    PlayerId, Quantity, Reason, Rules, RulesTxn, Shape, Viewer, activation_payment, face_down,
+    PlayerId, Quantity, Reason, Rules, RulesTxn, Shape, Viewer, payment, face_down,
     payments,
 };
 use mtg_contracts::{
@@ -153,12 +153,12 @@ pub(super) fn describe(
             ("Costs", "Choose payment order".into())
         }
         // CR 107.3f: "may pay any amount of mana" names no X.
-        AnnounceX if super::resolution_payment(txn).is_some_and(Node::pays_any) => {
+        AnnounceX if node.is_some_and(Node::pays_any) => {
             commit = Some("Set amount");
             ("Cost", "How much mana to pay?".into())
         }
         // CR 107.3f: "may pay {G} up to three times" names no X either.
-        AnnounceX if super::resolution_payment(txn).is_some_and(Node::pays_times) => {
+        AnnounceX if node.is_some_and(Node::pays_times) => {
             commit = Some("Set number");
             ("Cost", "How many times to pay?".into())
         }
@@ -237,7 +237,7 @@ pub(super) fn describe(
                     }
                 }
                 Frame::SpecialAction { .. } => "Fund this special action",
-                Frame::ResolutionPayment { .. } => "Pay the resolution cost",
+                Frame::Paying { .. } => "Pay the resolution cost",
                 Frame::Mana { cast } if cast.origin.is_spell() => "Produce mana for this spell",
                 _ => "Fund this ability",
             };
@@ -316,12 +316,7 @@ fn chosen<C: PartialEq>(
             (txn.asked_term().ok()).and_then(|term| term.chosen_object().cloned())
         }
         Frame::ManaAbility { activation } => activation.ability.costs.chosen().cloned(),
-        Frame::Kernel { .. } => match pending_node(txn) {
-            Some(Node::IfPays { payment, .. } | Node::UnlessPays { payment, .. }) => {
-                payment.chosen_object().cloned()
-            }
-            _ => None,
-        },
+        Frame::Paying { payment } => payment.cost().picks().next().cloned(),
         _ => None,
     };
     if let Some(cost) = cost.filter(|c| CostChoiceAction::<C>::from(c.action) == *action) {
@@ -427,7 +422,7 @@ pub(in crate::engine::decision_context) fn payment_order(
     viewer: PlayerId,
     order: &[u8],
 ) -> Option<String> {
-    let terms = activation_payment::payment_terms(txn)?;
+    let terms = payment::payment_terms(txn)?;
     let name = |id| {
         txn.handle_for(viewer, id)
             .map(|handle| object_candidate_text(txn, viewer, &handle, false))
@@ -444,7 +439,7 @@ pub(in crate::engine::decision_context) fn payment_order(
     let mut labels = Vec::new();
     for &index in order {
         let bound = terms.get(usize::from(index))?;
-        let source = || name(bound.source);
+        let source = || bound.source.map_or_else(|| "a card".into(), name);
         // Equal names share a count, in first-seen order. Only a token's name
         // takes a plural.
         let chosen = || {
