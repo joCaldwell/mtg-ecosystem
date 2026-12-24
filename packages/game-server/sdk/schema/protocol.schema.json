@@ -4197,13 +4197,21 @@
     },
     "CombatForecast": {
       "additionalProperties": false,
-      "description": "CR 510: what the combat damage still to come does to an attacked player if\nnothing else happens first. Triggered abilities and spells still to\nresolve, declaration costs and other ways to divide damage are left out.",
+      "description": "CR 510: what the combat damage still to come does to what is attacked if\nnothing else happens first. Triggered abilities and spells still to\nresolve, declaration costs and other ways to divide damage are left out.",
       "properties": {
         "blocks": {
           "description": "This player's blocks are declared, or the draft has one. False: the\nnumbers hold if nothing blocks.",
           "type": "boolean"
         },
+        "permanent": {
+          "description": "CR 506.2: the attacked planeswalker or battle. Absent: the player.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "player": {
+          "description": "The player attacked, or the defending player of `permanent`.",
           "format": "uint8",
           "maximum": 255,
           "minimum": 0,
@@ -4243,7 +4251,7 @@
               "$ref": "#/$defs/ExactQuantity"
             }
           ],
-          "description": "Without damage dealt as poison counters."
+          "description": "To a player, without damage dealt as poison counters."
         },
         "life": {
           "allOf": [
@@ -4251,7 +4259,7 @@
               "$ref": "#/$defs/ExactQuantity"
             }
           ],
-          "description": "The total afterwards."
+          "description": "The total afterwards. Of a permanent, the loyalty or defense left: zero\nonce it is off the battlefield. The poison, commander and loss fields\nbelow stay empty for one."
         },
         "loses": {
           "anyOf": [
@@ -7389,7 +7397,7 @@
       "additionalProperties": false,
       "properties": {
         "combat_forecast": {
-          "description": "CR 510: what the attack under way would do to each player attacked.\nThe host fills it; the engine leaves it empty.",
+          "description": "CR 510: what the attack under way would do to each player and planeswalker\nattacked.\nThe host fills it; the engine leaves it empty.",
           "items": {
             "$ref": "#/$defs/CombatForecast"
           },
@@ -12519,7 +12527,7 @@
           "additionalProperties": false,
           "properties": {
             "combat_forecast": {
-              "description": "CR 510: what the attack under way would do to each player attacked.\nThe host fills it; the engine leaves it empty.",
+              "description": "CR 510: what the attack under way would do to each player and planeswalker\nattacked.\nThe host fills it; the engine leaves it empty.",
               "items": {
                 "$ref": "#/$defs/CombatForecast"
               },
