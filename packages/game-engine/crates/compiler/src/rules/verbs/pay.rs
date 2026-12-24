@@ -48,9 +48,7 @@ pub(super) fn lower(
         printed_price(&pay.costs, Some(kir::CostX::Is(bound)))?
     } else {
         match pay.costs.as_slice() {
-            [ast::Cost::Sacrifice(cost)] if names_one(&cost.what) => {
-                source(cx, kir::Act::Sacrifice, &cost.what)?
-            }
+            [ast::Cost::Sacrifice(cost)] if x.is_none() => sacrifice(cx, &cost.what)?,
             costs => printed_price(costs, x)?,
         }
     };
@@ -78,15 +76,7 @@ pub(super) fn object(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction
     let (who, price, must) = match s {
         ast::Effect::Sacrifice(sacrifice) => {
             let who = payer(cx, &sacrifice.who)?;
-            let price = if names_one(&sacrifice.what) {
-                source(cx, kir::Act::Sacrifice, &sacrifice.what)?
-            } else {
-                let what = sacrifice.what.clone();
-                printed_price(
-                    &[ast::Cost::Sacrifice(Box::new(ast::CostSacrifice { what }))],
-                    None,
-                )?
-            };
+            let price = self::sacrifice(cx, &sacrifice.what)?;
             (who, price, sacrifice.optional.is_none())
         }
         ast::Effect::Exile(exile) => (
@@ -112,9 +102,17 @@ fn payer(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Failur
     }
 }
 
-fn names_one(what: &ast::ObjectRef) -> bool {
+/// The source itself, or permanents of the payer's choice.
+fn sacrifice(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<kir::Price, Failure> {
     use ast::ObjectRef as O;
-    matches!(what, O::It(_) | O::That(_) | O::This(_) | O::SelfObject(_))
+    if matches!(what, O::It(_) | O::That(_) | O::This(_) | O::SelfObject(_)) {
+        return source(cx, kir::Act::Sacrifice, what);
+    }
+    let what = Box::new(what.clone());
+    printed_price(
+        &[ast::Cost::Sacrifice(Box::new(ast::CostSacrifice { what }))],
+        None,
+    )
 }
 
 /// CR 400.7: the source itself, while it is on the battlefield.

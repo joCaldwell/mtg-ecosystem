@@ -69,8 +69,8 @@ impl Site<'_> {
     }
 
     /// CR 118.12a: "[B] unless [player] [does A]" is "[player] may [do A].
-    /// If they don't, [B]". `A` when no cost says it: a random discard, or
-    /// one permanent returned whoever controls it.
+    /// If they don't, [B]". `A` when it is no cost: one permanent returned,
+    /// whoever controls it.
     pub(super) fn condition_action(
         &self,
         condition: &ast::ConditionPays,
@@ -82,26 +82,6 @@ impl Site<'_> {
             return None;
         };
         match cost {
-            ast::Cost::Discard(discard) if discard.random == Some(true) => {
-                let ast::CostDiscardWhat::ObjectRef(what) = &*discard.what else {
-                    return None;
-                };
-                let (filter, count) = crate::compose::costs::chosen_quantity(what)?;
-                let kir::CostN::Is(amount) = count else {
-                    return None;
-                };
-                let any = filter.cls == Some(ast::ObjectFilterCls::Card)
-                    && present_fields(filter) == ["cls"];
-                any.then(|| {
-                    Node::Do(Verb::Discard {
-                        player: payer.clone(),
-                        amount: Some(amount),
-                        up_to: false,
-                        random: true,
-                        what: None,
-                    })
-                })
-            }
             ast::Cost::Return(back) => {
                 let mut back = back.clone();
                 let ast::ObjectRef::Filter(what) = &mut *back.what else {

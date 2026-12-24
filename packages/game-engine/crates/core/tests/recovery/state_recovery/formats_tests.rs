@@ -529,7 +529,7 @@ fn any_removed(kind: &str) -> CostTerm {
         put: false,
         on: On::The(mtg_contracts::kir::Ref::Source),
         kind: Some(j(kind)),
-        n: CostN::X,
+        n: CostN::Any,
     }
 }
 

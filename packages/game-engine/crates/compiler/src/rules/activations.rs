@@ -64,19 +64,6 @@ pub(crate) fn adds_mana(ability: &ast::Ability) -> Result<bool, Failure> {
     Ok(adds && !targets)
 }
 
-/// CR 107.3a, 119.4: "Pay X life", whose X the caster announces.
-pub(crate) fn pays_x_life(cost: &ast::Cost) -> bool {
-    matches!(cost, ast::Cost::PayLife(pay)
-        if pay.multiplier.is_none() && matches!(*pay.amount, ast::Amount::X(_)))
-}
-
-/// CR 107.3a, 602.2b: "Remove X counters", whose X is the number removed.
-pub(crate) fn removes_x_counters(cost: &ast::Cost) -> bool {
-    matches!(cost, ast::Cost::RemoveCounters(remove)
-        if matches!(&*remove.count, ast::CostRemoveCountersCount::Amount(count)
-            if matches!(**count, ast::Amount::X(_))))
-}
-
 /// CR 107.1c, 601.2b, 602.1a: the cost names the source and one counter kind.
 /// A chosen count is announced at activation. Other variable forms and
 /// counters distributed among several permanents are separate costs.
@@ -111,8 +98,6 @@ pub(crate) fn lower_remove_counter_cost(
             Some(ast::Amount::Chosen(_)) => {
                 return Err(operand("amount", "chosen_counter_removal_minimum"));
             }
-            // CR 107.3a, 602.2b: X is chosen as the cost is paid, from zero up
-            // to the counters present.
             Some(ast::Amount::X(_)) => kir::CostN::X,
             Some(count) => kir::CostN::of(i64::from(fixed_count(count).ok_or_else(|| {
                 unsupported("cost", "source counter removal of a variable count")
@@ -1197,10 +1182,9 @@ pub(crate) fn lower_mana_ability(
         return Err(outside());
     }
     let chosen_removal = costs.iter().any(|cost| {
-        removes_x_counters(cost)
-            || matches!(cost, ast::Cost::RemoveCounters(remove)
-                if matches!(&*remove.count, ast::CostRemoveCountersCount::Amount(amount)
-                    if matches!(&**amount, ast::Amount::Chosen(_))))
+        matches!(cost, ast::Cost::RemoveCounters(remove)
+            if matches!(&*remove.count, ast::CostRemoveCountersCount::Amount(amount)
+                if matches!(&**amount, ast::Amount::X(_) | ast::Amount::Chosen(_))))
     });
     let ordinary_output = if chosen_removal {
         None

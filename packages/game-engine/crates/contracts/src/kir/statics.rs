@@ -152,6 +152,8 @@ pub enum StaticEffect {
     EntersWithCounters {
         affects: Scope,
         kind: CounterKind,
+        /// CR 107.3m: for the source itself, X is that of the resolving
+        /// permanent spell.
         amount: Amount,
         /// CR 400.7d, 614.12: the cast of the incoming permanent spell, or
         /// damage dealt to opponents this turn.
@@ -161,10 +163,6 @@ pub enum StaticEffect {
         /// them. It then has these keywords for as long as it stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         otherwise: Option<Vec<Keyword>>,
-    },
-    /// CR 107.3m, 122.6: X comes from the resolving permanent spell.
-    EntersWithAnnouncedXCounters {
-        kind: CounterKind,
     },
     Continuous(Lasting<Open>),
     Rule {
@@ -585,8 +583,7 @@ impl StaticEffect {
             | Self::DayOnEntry {}
             | Self::PayLifeOrEnterTapped { .. }
             | Self::RevealOrEnterTapped { .. }
-            | Self::GiveToEnter { .. }
-            | Self::EntersWithAnnouncedXCounters { .. } => true,
+            | Self::GiveToEnter { .. } => true,
             Self::EntersTapped { affects, .. } | Self::EntersWithCounters { affects, .. } => {
                 matches!(affects, Scope::Source)
             }
@@ -622,9 +619,7 @@ impl StaticEffect {
             Self::EnterAsCopy { .. } => Capability::EnterAsCopyV1,
             Self::EntersDesignated { .. } => Capability::PreparationV1,
             Self::DayOnEntry {} => Capability::DayNightV1,
-            Self::EntersWithCounters { .. } | Self::EntersWithAnnouncedXCounters { .. } => {
-                Capability::EntryCountersV1
-            }
+            Self::EntersWithCounters { .. } => Capability::EntryCountersV1,
             Self::Rule {
                 rule:
                     StaticRule::CantBeCountered {
@@ -806,7 +801,6 @@ impl crate::StaticAbility {
             | StaticEffect::PayLifeOrEnterTapped { .. }
             | StaticEffect::RevealOrEnterTapped { .. }
             | StaticEffect::GiveToEnter { .. }
-            | StaticEffect::EntersWithAnnouncedXCounters { .. }
             | StaticEffect::EntersWithCounters { .. } => {
                 validate_entry(&self.effect, definition, on_battlefield)
             }

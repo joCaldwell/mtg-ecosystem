@@ -69,6 +69,13 @@ fn resolving_prices() {
             "zone 0=H0; energy 0=1",
         ),
         (
+            "a card discarded at random is the price",
+            &[record!("fd2a94d3-901d-4b46-aa9b-a30ed6dea6bd")],
+            "any; 0H Balduvian Horde; 0H Forest*3; 0B Mountain*4; libs Forest*9",
+            "cast 0; pay 4..=7; to_choice; chk offer_count=2; opt y; recover; settle_stack",
+            "zone 0=B; hand 0=2; gy 0=1",
+        ),
+        (
             "the spell's own X is the price",
             &[record!("56aec5bd-a8e8-403f-b339-0fc817426428")],
             "any; 0H Clash of Wills; 0B Island*4; 0H Grizzly Bears; 0B Forest*4; libs Forest*9",

@@ -204,14 +204,7 @@ pub(super) fn refs(
         object_evidence::reference(paths, "/trigger/what"),
         Some(object_evidence::Reference::Source)
     );
-    let result_x = match typed {
-        ast::Ability::Activated(block) => block
-            .costs
-            .iter()
-            .position(crate::rules::removes_x_counters)
-            .map(|at| format!("/costs/{at}")),
-        _ => crate::rules::tap_x(typed),
-    };
+    let result_x = crate::rules::tap_x(typed);
     let x_announced = match kind {
         "spell" | "additional-cost" => x_cost,
         "loyalty" => matches!(typed, ast::Ability::Loyalty(block)
@@ -222,9 +215,7 @@ pub(super) fn refs(
                     .strip_prefix("/costs/")
                     .is_some_and(|cost| cost.parse::<usize>().is_ok())
             }) || matches!(typed, ast::Ability::Activated(block)
-                if block.costs.iter().any(super::super::costs::counts_x)
-                    || block.costs.iter().any(|cost| matches!(cost, ast::Cost::Energy(pay)
-                        if matches!(*pay.amount, ast::Amount::X(_)))))
+                if block.costs.iter().any(super::super::costs::prints_x))
         }
         "static" => permanent && x_cost && static_effect.is_some_and(enters_replacement),
         "triggered" => match trigger {

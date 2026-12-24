@@ -27,6 +27,8 @@ pub enum PayStage {
     Spend,
     /// CR 601.2h, 608.2g: the things the next term takes.
     Things,
+    /// CR 701.9b: the cards the next term takes, drawn at random.
+    Draw,
     /// CR 601.2h: the order in which the terms are paid.
     Order,
 }
@@ -60,6 +62,8 @@ pub struct Paying {
     /// What each term that names things takes, as picked so far.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     picked: Vec<Vec<ObjectId>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    draw: Option<SeatSampleProgress>,
     /// CR 101.4: who is asked after this payer.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     left: Vec<PlayerId>,
@@ -90,6 +94,7 @@ impl Paying {
             receipts: vec![],
             spending: None,
             picked: vec![],
+            draw: None,
             left,
             paid,
         }
@@ -195,7 +200,7 @@ impl Paying {
     fn pick(&self) -> Option<&Things> {
         match self.cost.terms.as_slice() {
             [term] if self.cost.mana.is_none() => {
-                (term.things()).filter(|cost| cost.count() == Some(1))
+                (term.things()).filter(|cost| cost.count() == Some(1) && !cost.random)
             }
             _ => None,
         }
@@ -219,6 +224,10 @@ impl Paying {
             .map(|term| (term.clone(), None))
             .collect();
         chosen_cost::open_choices(txn, (self.payer, source), false, &terms, &self.picked)
+    }
+
+    pub(in crate::engine) fn random_stream(&self) -> Option<u64> {
+        self.draw.as_ref().map(|draw| draw.stream)
     }
 
     pub(in crate::engine) fn node<'a>(&self, txn: &'a RulesTxn) -> Result<&'a Node, String> {
@@ -435,7 +444,10 @@ fn advance(txn: &mut RulesTxn, mut payment: Paying) -> Result<(), String> {
         if payment.choices(txn)?.len() < cost.least_count() {
             return abandon(txn, &payment, true, false);
         }
-        PayStage::Things
+        match cost.random {
+            true => PayStage::Draw,
+            false => PayStage::Things,
+        }
     } else {
         // What it pays for is read from the frame as the batch is settled.
         payment.stage = PayStage::Order;
@@ -562,6 +574,7 @@ pub(in crate::engine) fn request(
             let declaration = payment.declaration().ok_or("no optional costs")?;
             return Ok(declaration.options(txn, payment.payer));
         }
+        PayStage::Draw => return Ok(None),
         PayStage::Hybrid => txn.hybrid_pick(payment.payer, payment.symbols(txn))?,
         PayStage::Which => {
             let costs = payable(txn, payment)?;
@@ -675,6 +688,20 @@ pub(in crate::engine) fn step(txn: &mut RulesTxn, mut payment: Paying) -> Result
         };
         declaration.choose(&picked);
         return advance(txn, payment);
+    }
+    if payment.stage == PayStage::Draw && txn.is_live(payment.payer) {
+        // CR 701.9b: one word a step. The cards are saved before they are
+        // discarded, so a replacement choice repeats the same payment.
+        let count = Quantity::from(payment.asked().ok_or("nothing to draw")?.least_count() as i64);
+        let pool = payment.choices(txn)?;
+        if let Some(drawn) =
+            txn.advance_seat_sample(payment.payer, pool, &count, &mut payment.draw)?
+        {
+            payment.picked.push(drawn);
+            return advance(txn, payment);
+        }
+        install(txn, payment);
+        return Ok(());
     }
     let Some(input) = input else {
         return refuse(txn, &payment, StepDecision::Unable);
@@ -814,7 +841,10 @@ pub(in crate::engine) fn step(txn: &mut RulesTxn, mut payment: Paying) -> Result
 /// cancelled; a required one cannot. What a player does by themselves goes
 /// back to where it began.
 pub(in crate::engine) fn cancellable(txn: &RulesTxn, payment: &Paying) -> Result<bool, String> {
-    let begun = !matches!(payment.stage, PayStage::Which | PayStage::Offer);
+    let begun = !matches!(
+        payment.stage,
+        PayStage::Which | PayStage::Offer | PayStage::Draw
+    );
     Ok(begun && !payment.must(txn)?)
 }
 
@@ -942,7 +972,14 @@ pub(crate) fn validate(txn: &RulesTxn, payment: &Paying) -> Result<(), String> {
             }
         }
     }
-    let picking = matches!(payment.stage, PayStage::Things | PayStage::Order);
+    let picking = matches!(
+        payment.stage,
+        PayStage::Things | PayStage::Draw | PayStage::Order
+    );
+    let next = payment.asked().map(|cost| match cost.random {
+        true => PayStage::Draw,
+        false => PayStage::Things,
+    });
     let x_fits = match (&cost.x, &payment.x) {
         (None, x) => x.is_none(),
         // CR 107.3f: the chosen X, which no board change moves and whose
@@ -983,11 +1020,16 @@ pub(crate) fn validate(txn: &RulesTxn, payment: &Paying) -> Result<(), String> {
         || matches!(payment.stage, PayStage::Mana | PayStage::Spend) != (!early && !picking)
         || picking && payment.spending.is_some() != payment.cost.mana.is_some()
         || !picking && (payment.spending.is_some() || !payment.picked.is_empty())
-        || picking && (payment.stage == PayStage::Things) != payment.asked().is_some()
+        || picking && payment.stage != next.unwrap_or(PayStage::Order)
+        || payment.draw.is_some() && payment.stage != PayStage::Draw
         || payment.stage == PayStage::AnnounceX && !payment.wants_x(txn)?
         || payment.receipts.iter().any(|r| r.player != payment.payer)
     {
         return Err(INVARIANT.into());
+    }
+    if let (Some(draw), Some(cost)) = (&payment.draw, payment.asked()) {
+        let count = Quantity::from(cost.least_count() as i64);
+        txn.validate_seat_sample(payment.payer, &payment.choices(txn)?, &count, draw)?;
     }
     match &payment.for_ {
         PayFor::Step { .. } => {}

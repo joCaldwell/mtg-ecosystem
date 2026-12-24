@@ -973,6 +973,7 @@ fn validate_match_state(txn: &RulesTxn) -> Result<(), String> {
                             Frame::Payment {
                                 order: Some(order), ..
                             } => order.random_stream() == Some(p.stream),
+                            Frame::Paying { payment } => payment.random_stream() == Some(p.stream),
                             Frame::Fault { .. } => true,
                             _ => false,
                         })

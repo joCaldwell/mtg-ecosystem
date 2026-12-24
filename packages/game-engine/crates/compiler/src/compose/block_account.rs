@@ -236,12 +236,7 @@ fn face_account(
     let x_cost = source.mana_cost.contains("{X}")
         || typed.iter().any(|ability| {
             matches!(ability, ast::Ability::AdditionalCost(cost)
-            if cost.optional.is_none() && cost.costs.iter().any(|cost| {
-                crate::rules::pays_x_life(cost)
-                    || super::costs::counts_x(cost)
-                    || matches!(cost, ast::Cost::Waterbend(bend)
-                        if bend.symbols.iter().any(|symbol| symbol == "X"))
-            }))
+            if cost.optional.is_none() && cost.costs.iter().any(super::costs::prints_x))
         });
     // CR 107.3a: X announced for a cost of the card's own keyword, which its
     // trigger for paying it reads.

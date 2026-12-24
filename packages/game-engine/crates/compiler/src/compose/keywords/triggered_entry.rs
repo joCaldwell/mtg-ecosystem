@@ -457,8 +457,12 @@ pub(super) fn entry_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
         "ravenous" => {
             beside = StaticAbility {
                 functioning_zone: FunctioningZone::Battlefield,
-                effect: kir::StaticEffect::EntersWithAnnouncedXCounters {
+                effect: kir::StaticEffect::EntersWithCounters {
+                    affects: kir::Scope::Source,
                     kind: kir::CounterKind::PlusOnePlusOne,
+                    amount: kir::Amount::announced_x(),
+                    condition: None,
+                    otherwise: None,
                 },
             };
             program.instructions.push(kernel(

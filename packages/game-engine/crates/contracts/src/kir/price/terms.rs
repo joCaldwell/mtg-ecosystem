@@ -195,11 +195,18 @@ impl CostN {
 }
 
 impl<A> CostTerm<A> {
-    /// CR 107.3a, 606.4: "[-X]" or "Pay X {E}".
+    /// CR 107.3a, 606.4: "[-X]", "Pay X {E}" or "Remove X charge counters".
     pub fn announces_counter_x(&self) -> bool {
         matches!(
             self,
-            Self::Loyalty { n: CostN::X, .. } | Self::Player { n: CostN::X, .. }
+            Self::Loyalty { n: CostN::X, .. }
+                | Self::Player { n: CostN::X, .. }
+                | Self::Counters {
+                    put: false,
+                    on: On::The(_),
+                    n: CostN::X,
+                    ..
+                }
         )
     }
 
@@ -649,8 +656,8 @@ impl<A> Terms<A> {
         self.iter().filter_map(CostTerm::things)
     }
 
-    /// CR 107.3a, 602.2b: a term that counts chosen things or loyalty
-    /// counters asks for the announced X.
+    /// CR 107.3a, 602.2b: a term that counts chosen things or counters asks
+    /// for the announced X.
     pub fn announces_x(&self) -> bool {
         (self.iter()).any(|term| {
             term.announces_counter_x() || term.things().is_some_and(Things::announces_x)
@@ -800,10 +807,8 @@ impl Cost {
 
     pub fn of(mana: Option<ManaPrice>, terms: impl Into<Terms>) -> Self {
         let terms = terms.into();
-        let x = (mana.iter().any(|mana| mana.xs > 0)
-            || terms.iter().any(CostTerm::announces_x)
-            || terms.picked_removal().is_some_and(|(_, n)| *n == CostN::X))
-        .then_some(CostX::Chosen { most: None });
+        let x = (mana.iter().any(|mana| mana.xs > 0) || terms.iter().any(CostTerm::announces_x))
+            .then_some(CostX::Chosen { most: None });
         Self { mana, terms, x }
     }
 

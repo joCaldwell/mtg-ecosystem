@@ -329,8 +329,7 @@ fn guarded(mut abilities: Vec<StaticAbility>, guard: &Cond) -> Result<Vec<Static
             | StaticEffect::EnterAsCopy { .. } => {
                 return Err(gap("entry-choice:conditional"));
             }
-            StaticEffect::EntersWithCounters { .. }
-            | StaticEffect::EntersWithAnnouncedXCounters { .. } => {
+            StaticEffect::EntersWithCounters { .. } => {
                 return Err(gap("enters-with-counters:conditional"));
             }
             StaticEffect::EntersDesignated { .. } => {

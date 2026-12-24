@@ -392,13 +392,6 @@ pub(super) fn validate_entry(
                 invalid("entry-gift")
             }
         }
-        StaticEffect::EntersWithAnnouncedXCounters { kind } => {
-            if on_battlefield && kind.admitted() {
-                Ok(())
-            } else {
-                invalid("entry-counters:announced-x")
-            }
-        }
         StaticEffect::EntersWithCounters {
             affects,
             kind,
@@ -435,7 +428,8 @@ pub(super) fn validate_entry(
                 && scope
                 && otherwise.as_deref().is_none_or(declined_entry)
                 && entry_counter_kind(kind, affects)
-                && entry_amount(amount, &definition.cast_options)
+                && (entry_amount(amount, &definition.cast_options)
+                    || *affects == Scope::Source && *amount == Amount::announced_x())
             {
                 Ok(())
             } else {

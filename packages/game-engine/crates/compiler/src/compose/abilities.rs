@@ -28,7 +28,6 @@ pub(super) fn activation(
         Context::Activated,
         Scope {
             own_zone_source: own_zone.is_some(),
-            counter_x: costs.iter().any(crate::rules::removes_x_counters),
             ..Scope::default()
         },
         vars,

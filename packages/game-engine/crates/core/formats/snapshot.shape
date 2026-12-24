@@ -318,7 +318,6 @@ $.state.frame.activation {ability,decision_id,paid,player,receipts,resume,source
 $.state.frame.activation.ability {price,production,source_block,then}
 $.state.frame.activation.ability {price,production,source_block}
 $.state.frame.activation.ability.price[] {mana,terms}
-$.state.frame.activation.ability.price[] {terms,x}
 $.state.frame.activation.ability.price[] {terms}
 $.state.frame.activation.ability.price[].mana {base}
 $.state.frame.activation.ability.price[].mana.base {colored,generic}
@@ -354,8 +353,6 @@ $.state.frame.activation.ability.price[].terms[].things.n.is {amount,value}
 $.state.frame.activation.ability.price[].terms[].things.n.is.amount: string
 $.state.frame.activation.ability.price[].terms[].things.n.is.value: string
 $.state.frame.activation.ability.price[].terms[]: string
-$.state.frame.activation.ability.price[].x {chosen}
-$.state.frame.activation.ability.price[].x.chosen {}
 $.state.frame.activation.ability.production {instead,options}
 $.state.frame.activation.ability.production {options}
 $.state.frame.activation.ability.production.instead {condition,production}

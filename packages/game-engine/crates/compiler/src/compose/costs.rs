@@ -74,9 +74,18 @@ fn any_number(count: &ast::Amount) -> bool {
     matches!(count, ast::Amount::Chosen(chosen) if chosen.minimum == 0 && chosen.maximum.is_none())
 }
 
-/// CR 107.3a: a chosen-object cost term whose count is the announced X.
-pub(crate) fn counts_x(cost: &ast::Cost) -> bool {
+/// CR 107.3a: the cost's number is an X its payer announces.
+pub(crate) fn prints_x(cost: &ast::Cost) -> bool {
     let what = match cost {
+        ast::Cost::Waterbend(bend) => return bend.symbols.iter().any(|symbol| symbol == "X"),
+        ast::Cost::Energy(pay) => return matches!(*pay.amount, ast::Amount::X(_)),
+        ast::Cost::PayLife(pay) => {
+            return pay.multiplier.is_none() && matches!(*pay.amount, ast::Amount::X(_));
+        }
+        ast::Cost::RemoveCounters(remove) => {
+            return matches!(&*remove.count, ast::CostRemoveCountersCount::Amount(count)
+                if matches!(**count, ast::Amount::X(_)));
+        }
         ast::Cost::Sacrifice(c) => &*c.what,
         ast::Cost::TapObjects(c) => &*c.what,
         ast::Cost::Exile(c) => &*c.what,
@@ -656,13 +665,7 @@ pub(crate) fn activation(costs: &[ast::Cost]) -> Result<Cost, Failure> {
             *things = things.clone().another(true);
         }
     }
-    // CR 107.3a, 107.3i: one X names both the mana and the counters removed;
-    // the counter removal is chosen apart from the mana announcement.
-    let cost = Cost::of(mana, terms);
-    if cost.xs() > 0 && costs.iter().any(crate::rules::removes_x_counters) {
-        return Err(unsupported("compose.cost", "x-mana-and-counter-x"));
-    }
-    Ok(cost)
+    Ok(Cost::of(mana, terms))
 }
 
 /// CR 119.4, 601.2f, 602.2b: an activation's life amount: a positive
@@ -801,7 +804,7 @@ fn unread_additional(detail: &str) -> Failure {
 /// objects the caster chooses.
 fn additional_term(cost: &ast::Cost, line: &str) -> Result<CostTerm, Failure> {
     if let ast::Cost::PayLife(pay) = cost {
-        let (amount, printed) = if crate::rules::pays_x_life(cost) {
+        let (amount, printed) = if prints_x(cost) {
             (CostN::X, "X".to_owned())
         } else if pay.multiplier.is_none() {
             let amount =

@@ -753,10 +753,16 @@ fn activated_announcement(txn: &mut RulesTxn, cast: Casting) -> Result<(), Strin
         .ok_or("missing announced activation")?
         .payment
         .total = total;
-    // "Remove all" leaves nothing to ask.
-    if let Some((kind, CostN::All)) = activated.cost().terms.picked_removal() {
-        let entry = txn.top()?;
-        let count = txn.counter_removal_balance(entry.controller, entry.source_id()?, kind)?;
+    // "Remove all" leaves nothing to ask, nor does the X announced.
+    let entry = txn.top()?;
+    let count = match activated.cost().terms.picked_removal() {
+        Some((kind, CostN::All)) => {
+            Some(txn.counter_removal_balance(entry.controller, entry.source_id()?, kind)?)
+        }
+        Some((_, CostN::X)) => entry.declaration.x.clone(),
+        _ => None,
+    };
+    if let Some(count) = count {
         let entry = txn.rules_mut().stack.last_mut();
         entry
             .ok_or("missing announced activation")?
@@ -1103,7 +1109,10 @@ fn validate_counter_removal_binding(
         (None, None) => Ok(()),
         (Some(_), None) if before_x || announcing || unfinished => Ok(()),
         (Some((kind, n)), Some(removal))
-            if !before_x && !announcing && removal.count >= n.least() =>
+            if !before_x
+                && !announcing
+                && removal.count >= n.least()
+                && (*n != CostN::X || entry.declaration.x.as_ref() == Some(&removal.count)) =>
         {
             match (&entry.payment.paid, &removal.paid) {
                 (None, None) => Ok(()),

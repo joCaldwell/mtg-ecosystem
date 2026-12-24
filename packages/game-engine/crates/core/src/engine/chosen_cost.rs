@@ -544,6 +544,12 @@ fn object_x_limit(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<Quanti
                     txn.player_counter_total(entry.controller, Some(*kind)),
                 ));
             }
+            Some(CostTerm::Counters { .. }) => {
+                let (kind, _) = terms.picked_removal().ok_or("counters of no kind")?;
+                return txn
+                    .counter_removal_balance(entry.controller, entry.source_id()?, kind)
+                    .map(Some);
+            }
             Some(_) => {
                 let source = txn.current(entry.source_id()?)?;
                 return Ok(Some(source.counters_of(Some(&CounterKind::Loyalty))));

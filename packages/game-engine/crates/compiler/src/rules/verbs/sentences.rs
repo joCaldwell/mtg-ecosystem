@@ -8,7 +8,6 @@ fn resolve_sentence_x<'a>(
     cx: &mut StepCx<'_>,
     sentence: &'a ast::Sentence,
     x_readers: &[bool],
-    counter_x: bool,
 ) -> Result<(Option<Amount>, Option<DeferredX<'a>>), Failure> {
     let bound = pilot_x_binding(cx, sentence);
     // CR 608.2c, 608.2h: an X that counts an earlier step's result
@@ -24,17 +23,6 @@ fn resolve_sentence_x<'a>(
             _ => return Err(failure),
         },
     };
-    // CR 107.3a, 602.2b: a "Remove X counters" cost fixes X as it is paid.
-    let fixed_x = bound.is_none() && result_x.is_none() && counter_x;
-    let bound = bound.or_else(|| {
-        fixed_x.then_some(Amount::Var {
-            of: Ref::Past {
-                of: kir::Past::Cost,
-                role: kir::StepRole::Amount,
-                side: None,
-            },
-        })
-    });
     // CR 107.3: an X this sentence reads from its optional payment is the
     // number the payment keeps.
     let bound = match bound {
@@ -55,8 +43,7 @@ fn resolve_sentence_x<'a>(
     };
     // CR 107.3, 118.12a: an X only the sentence's "unless pays {X}"
     // reads goes to that payment.
-    if !fixed_x
-        && let Some(x) = &bound
+    if let Some(x) = &bound
         && !(x_readers.iter().all(|reads| !reads)
             && crate::references::defer_x_to_payment(sentence, x))
     {
@@ -272,7 +259,6 @@ fn lower_sentence_steps<'a>(
         &mut StepCx::new(program, slots, scope, context, source_block, vars),
         sentence,
         &x_readers,
-        scope.counter_x,
     )?;
     let reads = |range| {
         (bound.is_some() || result_x.is_some())

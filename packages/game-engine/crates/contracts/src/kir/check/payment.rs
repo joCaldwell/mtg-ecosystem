@@ -51,7 +51,6 @@ impl Walk<'_, '_> {
     fn chosen_payment(&self, who: &PlayerExpr, things: &Things) -> Result<(), KirError> {
         let permanents = things.only_from(CostCardZone::Battlefield);
         if !things.valid()
-            || things.random
             || !matches!(things.total(), None | Some((Stat::ManaValue, _)))
             || matches!(things.act, Act::Behold | Act::Untap)
             // "Another" excludes the source of a permanent action only.
@@ -193,6 +192,11 @@ impl Walk<'_, '_> {
         // Every order of them is tried (CR 601.2h).
         if mana.is_none() && terms.is_empty() || terms.len() > 4 {
             return unaudited("unsupported resolution payment");
+        }
+        // CR 601.2h, 701.9b: drawn cards are the whole cost.
+        let random = |term: &CostTerm| term.things().is_some_and(|things| things.random);
+        if terms.iter().any(random) && (mana.is_some() || terms.len() > 1) {
+            return unaudited("random card beside another payment");
         }
         if let Some(mana) = mana {
             // "If you can't" has no mana window to fail in.
