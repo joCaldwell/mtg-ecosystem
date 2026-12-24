@@ -242,6 +242,7 @@ keywords! {
     Vanishing "vanishing" made();
     CumulativeUpkeep "cumulative upkeep" made();
     Fading "fading" made();
+    Firebending "firebending" made();
     Frenzy "frenzy" made();
     Increment "increment" made();
     Ingest "ingest" made();
