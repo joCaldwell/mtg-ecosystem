@@ -172,7 +172,8 @@ fn retain_damage_control_facts(txn: &mut RulesTxn, fact: &ObjectBefore) {
 fn object_before(txn: &RulesTxn, object: ObjectId) -> Result<ObjectBefore, String> {
     let mut facts = own_facts(txn, object)?;
     if facts.zone == Zone::Battlefield && facts.phased_out.is_none() {
-        facts.bearing = (txn.state.rules.objects.values())
+        facts.bearing = (txn.state.rules.objects.battlefield_cards().iter())
+            .map(|card| &txn.state.rules.objects[card])
             .filter(|row| row.present_on_battlefield() && row.is_attached_to(object))
             .map(|row| own_facts(txn, row.id))
             .collect::<Result<_, _>>()?;

@@ -733,7 +733,8 @@ fn bears(
     if !object.present_on_battlefield() {
         return Ok(false);
     }
-    for attachment in txn.state.rules.objects.values() {
+    for card in txn.state.rules.objects.battlefield_cards() {
+        let attachment = &txn.state.rules.objects[card];
         if !attachment.present_on_battlefield() || !attachment.is_attached_to(object.id) {
             continue;
         }

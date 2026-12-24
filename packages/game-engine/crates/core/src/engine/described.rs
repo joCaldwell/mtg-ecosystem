@@ -157,6 +157,9 @@ impl<'a> Binder<'a> {
         let Ok(row) = txn.current(object) else {
             return Ok(Tri::No);
         };
+        if kind.place == Place::Battlefield && row.zone != Zone::Battlefield {
+            return Ok(Tri::No);
+        }
         match self.bind(txn, &kind.is)? {
             Resolved::Present(meaning) => meaning.found(txn, row, zone),
             Resolved::Absent(_) => Ok(Tri::No),

@@ -310,7 +310,8 @@ impl<'a> Targeting<'a> {
 #[derive(Default)]
 struct Admits {
     players: bool,
-    objects: bool,
+    permanents: bool,
+    cards: bool,
     stack: bool,
 }
 
@@ -319,7 +320,8 @@ fn admits(spec: &TargetSpec) -> Admits {
     for kind in &spec.things {
         match kind.place {
             Place::Players { .. } => admits.players = true,
-            Place::Battlefield | Place::Cards { .. } => admits.objects = true,
+            Place::Battlefield => admits.permanents = true,
+            Place::Cards { .. } => admits.cards = true,
             Place::Stack { .. } => admits.stack = true,
         }
     }
@@ -367,10 +369,15 @@ impl RulesTxn {
             .into_iter()
             .flatten()
             .map(|player| Candidate::Player { player });
-        let objects = (admits.objects.then(|| rules.objects.values()))
-            .into_iter()
-            .flatten()
-            .map(|row| Candidate::Object { object: row.id });
+        // No target is in a library. Both lists are in one order.
+        let objects = match (admits.cards, admits.permanents) {
+            (true, _) => rules.objects.outside_libraries(),
+            (false, true) => rules.objects.battlefield_cards(),
+            (false, false) => &[],
+        };
+        let objects = (objects.iter()).map(|card| Candidate::Object {
+            object: rules.objects[card].id,
+        });
         let stack = (admits.stack.then(|| rules.stack.iter()))
             .into_iter()
             .flatten()
@@ -937,7 +944,7 @@ fn valid_picks(
         match target {
             AnnouncedTarget::Player { player } => admits.players && player.0 < 4,
             AnnouncedTarget::Object { object, handles } => {
-                admits.objects
+                (admits.permanents || admits.cards)
                     && handles.len() == 4
                     && txn.state.rules.cards.contains_key(&object.card)
             }
