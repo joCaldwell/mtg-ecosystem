@@ -71,6 +71,19 @@ export interface PlayBadge {
   readonly choice?: boolean;
 }
 
+/** An ability a permanent can use only so often, as its host states it: one
+ * for good, ready or used, or one for each turn. */
+export interface PlayLimited {
+  /** Its handle on this card: a candidate that can use it now names it (PlayCandidate.uses). */
+  readonly id: string;
+  /** What its line starts with, such as "Exhaust"; `text` is the rest. */
+  readonly word?: string | undefined;
+  readonly text: string;
+  readonly used: boolean;
+  /** Used for good, not only for this turn. */
+  readonly once: boolean;
+}
+
 export interface PlayFace {
   readonly name: string;
   /** A permitted image of this face. Absent or failed images show the text face. */
@@ -97,6 +110,8 @@ export interface PlayCard {
   readonly counters?: readonly PlayBadge[];
   /** Badges that are not counters, such as commander tax or a bottom choice. */
   readonly marks?: readonly PlayBadge[];
+  /** Its marks say what is used, its preview lists each. */
+  readonly limited?: readonly PlayLimited[];
   /** A host-set power/toughness shown over the card. */
   readonly manualStats?: string | null;
   /** Current power/toughness when counters or a set value change the printed one. */
