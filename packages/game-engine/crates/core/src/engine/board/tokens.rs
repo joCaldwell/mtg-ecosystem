@@ -220,7 +220,14 @@ fn simple_keyword(name: &str) -> Option<KeywordAbility> {
     }
     KeywordAbility::deserialize(StrDeserializer::<NameError>::new(&name))
         .ok()
-        .filter(|keyword| keyword.facts().whole)
+        .filter(|keyword| name_alone(*keyword))
+}
+
+/// Whether the name says it all: no number, no quality, no ability with it.
+/// "Landwalk" and "Toxic" in a token's list only name the family.
+fn name_alone(keyword: KeywordAbility) -> bool {
+    let facts = keyword.facts();
+    facts.whole && !facts.adds_up && !facts.quality
 }
 
 struct Facts<'a> {
@@ -257,8 +264,8 @@ impl Facts<'_> {
         // A keyword that brings other abilities, or a number, is text the
         // simple names don't cover.
         let simple: BTreeSet<_> = (recipe.abilities.keywords.iter())
-            .filter(|k| k.name.facts().whole)
             .map(|k| k.name)
+            .filter(|name| name_alone(*name))
             .collect();
         let only_keywords = !recipe.all_creature_types
             && recipe.abilities.keywords.len() == simple.len()

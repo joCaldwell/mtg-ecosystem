@@ -522,23 +522,36 @@ fn project_sampled_world(
     if rules.history.combat.is_some() {
         return Err(history_rejection("history.combat"));
     }
+    // A sampled world gets the used-up abilities the rows list. A count this
+    // turn isn't public, and no row says that a permanent without its
+    // abilities has used one.
+    let unlisted = |source, limit| {
+        let stack = rules.activation_uses.iter().map(|k| k.source);
+        let mana = rules.mana_ability_uses.iter().map(|k| k.source);
+        let uses = stack.chain(mana).filter(|used| *used == source).count();
+        limit != Some(Limit::Once {})
+            || txn.handle_for(view.viewer, source).map_or(true, |handle| {
+                let row = view.objects.iter().find(|row| row.handle == handle);
+                let rows = row.iter().flat_map(|row| &row.limited_abilities);
+                rows.filter(|a| a.once && a.used).count() < uses
+            })
+    };
     for (populated, path) in [
         (
             rules.cast_uses.iter().any(|uses| !uses.is_empty()),
             "cast_uses",
         ),
-        // A sampled world gets the used-up abilities the rows list; a count
-        // this turn isn't public.
         (
             rules.activation_uses.iter().any(|k| {
-                txn.activation_limit(k.key, k.ability).ok().flatten() != Some(Limit::Once {})
+                let limit = txn.activation_limit(k.key, k.ability).ok().flatten();
+                unlisted(k.source, limit)
             }),
             "activation_uses",
         ),
         (!rules.trigger_uses.is_empty(), "trigger_uses"),
         (!rules.action_uses.is_empty(), "action_uses"),
         (
-            (rules.mana_ability_uses.iter()).any(|k| txn.mana_limit(k) != Some(Limit::Once {})),
+            (rules.mana_ability_uses.iter()).any(|k| unlisted(k.source, txn.mana_limit(k))),
             "mana_ability_uses",
         ),
         (!rules.resolution_triggers.is_empty(), "resolution_triggers"),

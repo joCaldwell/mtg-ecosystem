@@ -35,10 +35,9 @@ pub(in crate::rules) fn player_grant(
                 g.keyword.from.as_deref(),
                 Some([ast::ProtectionScope::Everything(_)])
             )
+            && crate::compose::keywords::parameters(&g.keyword) == ["from"]
         {
-            if crate::compose::keywords::parameters(&g.keyword) == ["from"] {
-                return Ok(KeywordAbility::ProtectionFromEverything);
-            }
+            return Ok(KeywordAbility::ProtectionFromEverything);
         }
     }
     match keyword(grant)? {
