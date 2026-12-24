@@ -44,6 +44,18 @@ pub(crate) trait Knows {
     fn shares(&self, _what: SharedCharacteristic, _set: &SetExpr) -> bool {
         false
     }
+    /// CR 608.2h: what one leaf of a number reads.
+    fn measures(&self, _ask: Ask<'_>) -> Result<(), KirError> {
+        unread("number")
+    }
+    /// CR 107.1: a printed number.
+    fn fixed(&self, _value: &Quantity) -> Result<(), KirError> {
+        Ok(())
+    }
+    /// CR 107.1: how numbers are put together.
+    fn works_out(&self, _math: Math<'_>) -> Result<(), KirError> {
+        Ok(())
+    }
     /// CR 607.2d, 608.2c-d: a value chosen earlier.
     fn choice(&self, _atom: &Atom) -> bool {
         false

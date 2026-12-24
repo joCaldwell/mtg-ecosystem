@@ -269,7 +269,7 @@ impl ResolutionScope for Walk<'_, '_> {
             Amount::CountersOn { object, counter } => {
                 self.source_counters(object, counter.as_ref())
             }
-            _ => self.audit_control_amount(amount, members),
+            _ => self.counts(Read::Question(members), amount),
         }
     }
 
@@ -337,9 +337,9 @@ impl ResolutionScope for Walk<'_, '_> {
             return unaudited("condition:negated_absent");
         }
         if !active {
-            self.audit_evaluated_player(player)?;
+            self.names(player)?;
         }
-        self.audit_evaluated_player(players)
+        self.names(players)
     }
 
     fn set(&self, set: &SetExpr) -> Result<(), KirError> {

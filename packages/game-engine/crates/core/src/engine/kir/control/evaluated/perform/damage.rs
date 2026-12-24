@@ -768,13 +768,11 @@ fn validate_damage_amounts(
             &hits[row / readers.len()].amount,
             &readers[row % readers.len()],
         );
-        if departure && expression.is_resolution_count() {
-            if crate::engine::kir::resolution_count_bound(expression)
-                .is_some_and(|bound| *amount > bound)
-            {
-                return Err("kernel damage amount exceeds its step's bound".into());
-            }
-        } else if matches!(expression, Amount::Fixed { .. } | Amount::Var { .. })
+        let bound = departure.then(|| crate::engine::kir::resolution_count_bound(expression));
+        if bound.flatten().is_some_and(|bound| *amount > bound) {
+            return Err("kernel damage amount exceeds its step's bound".into());
+        }
+        if matches!(expression, Amount::Fixed { .. } | Amount::Var { .. })
             && txn.number(reader, expression)? != Resolved::Present(amount.clone())
         {
             return Err("kernel damage amount differs from its step".into());

@@ -4,10 +4,10 @@
 use mtg_contracts::CostTerm;
 use mtg_contracts::KeywordList;
 use mtg_contracts::kir::{
-    ActivationProhibition, Amount, Atom, Change, ChangeOp, Cmp, Cond, EventChange, EventPattern,
-    GrantedAbility, HistoryEvent, Lasting, ManaChange, Measure, Open, PlayerAction, PlayerExpr,
-    PlayerRestriction, Pred, Priced, Ref, ReplacedEvent, Scope, SetExpr, SpellAbilityGrant,
-    SpellRuleGift, StaticRule, SubtypeFamily, ZoneExpr,
+    ActivationProhibition, Amount, Ask, Atom, Change, ChangeOp, Cmp, Cond, EventChange,
+    EventPattern, GrantedAbility, HistoryEvent, Lasting, ManaChange, Measure, OfThings, Open,
+    PlayerAction, PlayerExpr, PlayerRestriction, Pred, Priced, Ref, ReplacedEvent, Scope, SetExpr,
+    SpellAbilityGrant, SpellRuleGift, StaticRule, SubtypeFamily, ZoneExpr,
 };
 use mtg_contracts::{
     CardKind, Definition, FunctioningZone, KeywordAbility, ManaAbility, ManaColors, ManaProduction,
@@ -59,7 +59,7 @@ pub(crate) fn static_interference(
     let may_change = |condition: &Option<Cond>| {
         !(condition.as_ref()).is_none_or(|c| cond_stable(c, board.counters_move, &may_leave))
     };
-    let steady_amount = |amount: &Amount| amount_stable(amount, board.counters_move, &may_leave);
+    let steady_amount = |amount: &Amount| unmoved(amount, board.counters_move, &may_leave);
     let own = holder != Holder::Stays;
     Some(match effect {
         StaticEffect::Continuous(Lasting {
@@ -373,7 +373,7 @@ fn own_cond_stable(cond: &Cond, counters_move: bool) -> bool {
             left,
             right: Amount::Fixed { .. },
             ..
-        } => amount_stable(left, counters_move, &|_: &Pred| true),
+        } => unmoved(left, counters_move, &|_: &Pred| true),
         cond => cond_stable(cond, counters_move, &|_: &Pred| true),
     }
 }
@@ -637,14 +637,12 @@ fn cond_stable(cond: &Cond, counters_move: bool, may_leave: &impl Fn(&Pred) -> b
     }
 }
 
-/// CR 601.2g-h, 611.3a: whether a payment surely leaves what `amount` counts as
-/// it is, as [`cond_stable`] judges it.
-fn amount_stable(amount: &Amount, counters_move: bool, may_leave: &impl Fn(&Pred) -> bool) -> bool {
-    let stable = |amount: &Amount| amount_stable(amount, counters_move, may_leave);
-    match amount {
-        Amount::Fixed { .. } => true,
+/// CR 601.2g-h, 611.3a: whether a payment surely leaves everything `amount`
+/// reads as it is, as [`cond_stable`] judges it.
+fn unmoved(amount: &Amount, counters_move: bool, may_leave: &impl Fn(&Pred) -> bool) -> bool {
+    amount.all_asks(&mut |ask| match ask {
         // Costs and riders of mana abilities move permanents, life and damage.
-        Amount::History { query } => matches!(
+        Ask::Past { query } => matches!(
             query.event,
             HistoryEvent::Cast { .. }
                 | HistoryEvent::CombatDeclaration { .. }
@@ -652,8 +650,9 @@ fn amount_stable(amount: &Amount, counters_move: bool, may_leave: &impl Fn(&Pred
                 | HistoryEvent::Discard { .. }
                 | HistoryEvent::CreateToken {}
         ),
-        Amount::Count {
+        Ask::Things {
             set: SetExpr::Matching { zone, filter },
+            fact: OfThings::Number,
         } => {
             tap_stable(filter, counters_move)
                 && match zone {
@@ -665,10 +664,8 @@ fn amount_stable(amount: &Amount, counters_move: bool, may_leave: &impl Fn(&Pred
                     _ => false,
                 }
         }
-        Amount::Times { of, .. } => stable(of),
-        Amount::Sum { terms } => terms.iter().all(stable),
-        _ => false,
-    }
+        Ask::Things { .. } | Ask::Thing { .. } | Ask::Player { .. } | Ask::Held(_) => false,
+    })
 }
 
 /// CR 122.1, 602.2b: the cost of this activation puts or removes no
@@ -832,21 +829,10 @@ pub(crate) fn offer_reads_pt(ability: &ManaAbility) -> bool {
 pub(crate) fn production_reads_pt(production: &ManaProduction) -> bool {
     production.conditions().any(cond_reads_pt)
         || production.outputs().any(|output| {
-            amount_reads_pt(&output.amount)
+            output.amount.needs().stats
                 || matches!(&output.colors, ManaColors::Among { set } | ManaColors::CouldProduce { lands: set, .. }
                     if set_reads_pt(set))
         })
-}
-
-fn amount_reads_pt(amount: &Amount) -> bool {
-    match amount {
-        Amount::Fixed { .. } | Amount::CountersOn { .. } | Amount::Var { .. } => false,
-        Amount::Count { set } => set_reads_pt(set),
-        Amount::Times { of, .. } => amount_reads_pt(of),
-        Amount::Sum { terms } => terms.iter().any(amount_reads_pt),
-        Amount::Devotion { .. } | Amount::History { .. } | Amount::LifeOf { .. } => false,
-        _ => true,
-    }
 }
 
 /// Unknown sets read them.
@@ -861,7 +847,7 @@ pub(crate) fn set_reads_pt(set: &SetExpr) -> bool {
 /// toughness.
 fn cond_reads_pt(cond: &Cond) -> bool {
     match cond {
-        Cond::Compare { left, right, .. } => amount_reads_pt(left) || amount_reads_pt(right),
+        Cond::Compare { left, right, .. } => left.needs().stats || right.needs().stats,
         Cond::Exists { set } => set_reads_pt(set),
         Cond::Satisfies { filter, .. } => filter.needs().stats,
         Cond::Measured { measure, .. } => match measure {

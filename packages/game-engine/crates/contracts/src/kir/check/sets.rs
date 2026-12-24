@@ -289,9 +289,7 @@ impl Walk<'_, '_> {
         let mut printed = vec![];
         for atom in &filter.0 {
             match atom {
-                Atom::ControlledBy { player }
-                    if controlled && Self::evaluated_singleton(player) =>
-                {
+                Atom::ControlledBy { player } if controlled && player.names_one() => {
                     self.player(player)?;
                 }
                 Atom::Token | Atom::NotToken if permanents || to_hand => {}

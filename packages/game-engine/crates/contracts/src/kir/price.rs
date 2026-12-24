@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 mod activation;
 mod terms;
-pub use terms::{CostNumber, LockedCost, LockedTerm, Terms, computed_life_cost, split_source};
+pub use terms::{CostNumber, LockedCost, LockedTerm, Terms, life_price, split_source};
 
 /// CR 118.12: the payment a resolving instruction asks for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

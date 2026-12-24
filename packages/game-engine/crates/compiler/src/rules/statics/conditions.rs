@@ -1,107 +1,6 @@
 //! Static conditions and their public counts (CR 604.1, 611.3a).
 use super::*;
 
-pub(super) fn counted_set(
-    filter: &ast::ObjectFilter,
-    controller: Option<PlayerExpr>,
-) -> Result<SetExpr, Failure> {
-    let mut terms = filter.clone();
-    let zone = match terms.zone.take().as_deref() {
-        None => ZoneExpr::Battlefield,
-        Some(ast::ZoneRef {
-            zone: ast::Zone::Battlefield,
-            depth: None,
-            position: None,
-            owner: None,
-        }) => ZoneExpr::Battlefield,
-        // CR 402.3: the number of cards in a player's hand is public; the
-        // cards' characteristics are not, so only the unfiltered count reads.
-        // CR 401.3: so is the number of cards in a library.
-        Some(ast::ZoneRef {
-            zone: zone @ (ast::Zone::Hand | ast::Zone::Library),
-            depth: None,
-            position: None,
-            owner,
-        }) => {
-            use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
-            if owner.as_deref() != Some(&Owner::Your)
-                || controller.is_some()
-                || terms.cls != Some(ast::ObjectFilterCls::Card)
-                || present_fields(&terms) != ["cls"]
-            {
-                return Err(gap("conditional:hand"));
-            }
-            let of = PlayerExpr::static_controller();
-            return Ok(SetExpr::Matching {
-                zone: match zone {
-                    ast::Zone::Hand => ZoneExpr::Hand { of },
-                    _ => ZoneExpr::Library { of },
-                },
-                filter: Pred::default(),
-            });
-        }
-        Some(other) => graveyard_zone(other)?,
-    };
-    // CR 110.4a: off the battlefield "permanent" is a card's type.
-    let mut permanent = None;
-    if !matches!(zone, ZoneExpr::Battlefield) {
-        if terms.cls == Some(ast::ObjectFilterCls::Card) {
-            terms.cls = None;
-        }
-        permanent = terms.permanent.take().map(|_| Atom::permanent_card());
-    }
-    let terms = crate::references::copied(filter, terms);
-    let mut filter = static_filter(&terms)?;
-    filter.0.extend(permanent);
-    if let Some(player) = controller {
-        if !matches!(zone, ZoneExpr::Battlefield) {
-            return Err(gap("conditional:control-zone"));
-        }
-        filter.0.push(Atom::ControlledBy { player });
-    }
-    Ok(SetExpr::Matching { zone, filter })
-}
-
-pub(super) fn amount(value: &ast::Amount) -> Result<Amount, Failure> {
-    match value {
-        ast::Amount::DistinctCount(_) => cda_value(value),
-        ast::Amount::Fixed(n) => Ok(Amount::fixed(n.value)),
-        ast::Amount::Count(n) => Ok(Amount::Count {
-            set: counted_set(&n.of, None)?,
-        }),
-        // CR 611.3a: "you've drawn this turn" is read on each check.
-        ast::Amount::CastCount(_) | ast::Amount::PlayerActionCount(_) => {
-            match crate::compose::history_amount(value) {
-                Ok(Some(query)) => Ok(query.amount()),
-                _ => Err(gap(&format!("amount:{}", variant(value)))),
-            }
-        }
-        // CR 122.1: counters of one kind on the source itself, or that you
-        // or your opponents have.
-        ast::Amount::CounterCount(_) => {
-            crate::operands::source_counter_amount(value, &PlayerExpr::static_controller())
-                .map_err(|_| gap("conditional:amount:counter_count"))
-        }
-        ast::Amount::Devotion(n) => {
-            let colors = match &*n.colors {
-                ast::AmountDevotionColors::Array((a,)) => vec![color(a)],
-                ast::AmountDevotionColors::Array2((a, b)) => vec![color(a), color(b)],
-                ast::AmountDevotionColors::Choice(_) => {
-                    return Err(gap("conditional:chosen-devotion"));
-                }
-            };
-            Ok(Amount::Devotion {
-                player: player(&n.who)?,
-                colors,
-            })
-        }
-        // CR 607.2a, 611.3a: a stat of the card the source's linked ability
-        // exiled, never locked in.
-        other => crate::compose::linked_exile::measured(other)
-            .ok_or_else(|| gap(&format!("conditional:amount:{}", variant(other)))),
-    }
-}
-
 /// CR 604.1, 611.3a: a static ability's condition
 /// ([`crate::compose::condition::lower`]); the static site admits it.
 pub(super) fn condition(value: &ast::Condition) -> Result<Cond, Failure> {
@@ -110,7 +9,7 @@ pub(super) fn condition(value: &ast::Condition) -> Result<Cond, Failure> {
         resolved: None,
         event_pattern: None,
         set: &counted_set,
-        amount: &|_, value| amount(value),
+        amount: &|_, value| number(value),
         reject: &|what| gap(&format!("conditional:{what}")),
         object: None,
         at: crate::compose::condition::ReadAt::Source,

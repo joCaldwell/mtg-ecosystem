@@ -60,8 +60,8 @@ impl Walk<'_, '_> {
                 maximum,
             } => {
                 let result = self
-                    .nonnegative_control_amount(minimum)
-                    .and_then(|()| self.nonnegative_control_amount(maximum));
+                    .nonnegative_question_amount(minimum)
+                    .and_then(|()| self.nonnegative_question_amount(maximum));
                 if let Err(error) = result {
                     self.bound.pop();
                     return Err(error);

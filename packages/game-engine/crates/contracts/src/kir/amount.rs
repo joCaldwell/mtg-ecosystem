@@ -300,83 +300,6 @@ impl Amount {
             of: Ref::AnnouncedX,
         }
     }
-    /// CR 601.2c, 603.3d: a number read as targets are announced, before
-    /// any target, step result or vote exists: a fixed value, counters,
-    /// devotion, life or a stat of the source or its players, a public count
-    /// or history, a triggered ability's own event's number, and payments of
-    /// a repeatable cost among `costs`: a trigger's source's, or the spell's
-    /// own, announced before its targets (CR 601.2b).
-    pub fn announcement_readable(&self, context: Context, own: &[CastOption]) -> bool {
-        let object = |r: &Ref| {
-            matches!(
-                r,
-                Ref::Source
-                    | Ref::AttachedTo
-                    | Ref::Grantor
-                    | Ref::Controller { .. }
-                    | Ref::ActivePlayer
-            )
-        };
-        let player = |p: &PlayerExpr| match p {
-            PlayerExpr::Is { who } => object(who),
-            PlayerExpr::ControllerOf { object: o } | PlayerExpr::OwnerOf { object: o } => object(o),
-            _ => false,
-        };
-        match self {
-            Self::Fixed { .. } => true,
-            Self::CostPayments { options } => {
-                context != Context::Activated && counts_repeatable(own, options)
-            }
-            Self::Mutations {} => context == Context::Triggered,
-            Self::Var {
-                of: Ref::EventAmount,
-            } => context == Context::Triggered,
-            Self::Count {
-                set: SetExpr::Matching { zone, .. },
-            } => {
-                let public = match zone {
-                    ZoneExpr::Battlefield | ZoneExpr::Graveyards => true,
-                    ZoneExpr::Graveyard { of } => of.is_you(),
-                    _ => false,
-                };
-                public && super::announced_read(self)
-            }
-            Self::Distinct {
-                set:
-                    SetExpr::Matching {
-                        zone: ZoneExpr::Battlefield,
-                        ..
-                    },
-                ..
-            }
-            | Self::Total {
-                set:
-                    SetExpr::Matching {
-                        zone: ZoneExpr::Battlefield,
-                        ..
-                    },
-                ..
-            }
-            | Self::History { .. } => super::announced_read(self),
-            Self::CountPlayers { players } => players.is_opponents_of_you(),
-            Self::CountersOn { object: o, .. } | Self::StatOf { object: o, .. } => object(o),
-            Self::Devotion { player: p, .. }
-            | Self::LifeOf { player: p }
-            | Self::PlayerCounters { player: p, .. } => player(p),
-            Self::Times { of, .. } | Self::Fraction { of, .. } => {
-                of.announcement_readable(context, own)
-            }
-            Self::Sum { terms } => terms.iter().all(|t| t.announcement_readable(context, own)),
-            Self::Difference {
-                minuend,
-                subtrahend,
-            } => {
-                minuend.announcement_readable(context, own)
-                    && subtrahend.announcement_readable(context, own)
-            }
-            _ => false,
-        }
-    }
     /// CR 601.2b-c, 702.33c: a number fixed by how often one cost was paid
     /// ("one, plus one for each time this spell was kicked"). `None` for any
     /// other number.
@@ -415,23 +338,6 @@ impl Amount {
         }
     }
 
-    /// CR 608.2h: a number the game state supplies when the verb reads it.
-    pub fn is_resolution_count(&self) -> bool {
-        match self {
-            Self::Count { .. }
-            | Self::Greatest { .. }
-            | Self::Least { .. }
-            | Self::Devotion { .. }
-            | Self::CountersOn { .. }
-            | Self::BlockersOf { .. }
-            | Self::CostPayments { .. }
-            | Self::Mutations {}
-            | Self::History { .. }
-            | Self::CountPlayers { .. } => true,
-            Self::Times { of, .. } => of.is_resolution_count(),
-            _ => false,
-        }
-    }
     /// The count of a hand this number reads, which a draw changes.
     pub fn counts_hand(&self) -> bool {
         match self {

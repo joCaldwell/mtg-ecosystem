@@ -1,7 +1,7 @@
 //! Object satisfaction (`Satisfies`) and derived-facts, card, and permanent predicate admission.
 use crate::kir::{
-    Amount, Atom, Cmp, CounterKind, EventObjectRole, EventPattern, KirError, PlayerExpr, Pred, Ref,
-    SetExpr, Stat, ZoneExpr,
+    Amount, Ask, Atom, Cmp, CounterKind, EventObjectRole, EventPattern, KirError, OfThing,
+    PlayerExpr, Pred, Ref, SetExpr, Stat, ZoneExpr,
 };
 use crate::{KeywordAbility, Quantity};
 
@@ -119,20 +119,17 @@ pub(super) fn departure_role(
     )
 }
 
-/// CR 107.1b, 208.3: a fixed value, or the source's power or toughness,
-/// or a sum of those.
-pub(super) fn source_bound(value: &Amount, depth: usize) -> bool {
-    match value {
-        Amount::Fixed { .. } => true,
-        Amount::StatOf {
-            object: Ref::Source,
-            stat,
-        } => matches!(stat, Stat::Power | Stat::Toughness),
-        Amount::Sum { terms } => {
-            depth == 0 && (2..=4).contains(&terms.len()) && terms.iter().all(|t| source_bound(t, 1))
-        }
-        _ => false,
-    }
+/// CR 107.1b, 208.3: a number that reads only the source's power and toughness.
+pub(super) fn of_the_source(value: &Amount) -> bool {
+    value.all_asks(&mut |ask| {
+        matches!(
+            ask,
+            Ask::Thing {
+                object: Ref::Source,
+                fact: OfThing::Stat(Stat::Power | Stat::Toughness),
+            }
+        )
+    })
 }
 
 pub(super) fn collect_controllers<'p>(filter: &'p Pred, out: &mut Vec<&'p PlayerExpr>) {
@@ -256,7 +253,7 @@ pub(super) fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool 
             Atom::Power { value, .. } | Atom::Toughness { value, .. }
                 if subject == Subject::EventObject =>
             {
-                source_bound(value, 0)
+                of_the_source(value)
             }
             // Bound by `Checker::board`.
             Atom::Power { value, .. }

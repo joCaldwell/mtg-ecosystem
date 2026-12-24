@@ -95,7 +95,7 @@ impl Walk<'_, '_> {
         if self.scan {
             return Ok(());
         }
-        self.audit_quantity(amount)
+        self.counts(Read::Step, amount)
     }
 
     /// CR 608.2h: a number a price asks for, never below zero.
@@ -103,9 +103,9 @@ impl Walk<'_, '_> {
         match who {
             PlayerExpr::ControllerOf { .. } => {
                 self.amount(amount)?;
-                self.audit_board_price(amount)
+                self.counts(Read::Price, amount)
             }
-            _ => self.nonnegative_control_amount(amount),
+            _ => self.nonnegative_question_amount(amount),
         }
     }
 
@@ -179,7 +179,7 @@ impl Walk<'_, '_> {
         // CR 702.24a: the whole price is asked for at once.
         match times {
             None => {}
-            Some(CostN::Is(times)) => self.nonnegative_control_amount(times)?,
+            Some(CostN::Is(times)) => self.nonnegative_question_amount(times)?,
             Some(CostN::Any | CostN::UpTo(_) | CostN::All) => {
                 return unaudited("repeated resolution payment");
             }

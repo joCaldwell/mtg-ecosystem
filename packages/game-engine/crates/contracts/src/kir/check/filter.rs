@@ -69,8 +69,8 @@ impl Knows for Reading<'_, '_, '_> {
     fn player(&self, player: &PlayerExpr) -> bool {
         match player {
             PlayerExpr::Where { .. } | PlayerExpr::Union { .. } => false,
-            PlayerExpr::OpponentsOf { player } => Walk::evaluated_singleton(player),
-            player => everyone(player) || Walk::evaluated_singleton(player),
+            PlayerExpr::OpponentsOf { player } => player.names_one(),
+            player => everyone(player) || player.names_one(),
         }
     }
     fn number(&self, value: &Amount) -> bool {
@@ -269,7 +269,15 @@ impl Walk<'_, '_> {
                 Atom::Power { value, .. }
                 | Atom::Toughness { value, .. }
                 | Atom::ManaValue { value, .. } => {
-                    if counts_distinct(value) {
+                    if value.any_ask(|ask| {
+                        matches!(
+                            ask,
+                            Ask::Things {
+                                fact: OfThings::Distinct(_),
+                                ..
+                            }
+                        )
+                    }) {
                         return kind("distinct count inside a filter comparison");
                     }
                     self.amount(value)?

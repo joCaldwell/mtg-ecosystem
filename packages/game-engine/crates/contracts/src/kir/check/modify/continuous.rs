@@ -1,7 +1,7 @@
 //! Resolving continuous effects: characteristic, type, control, copy and keyword changes.
 use std::collections::BTreeSet;
 
-use crate::kir::check::{KirError, Tiers, Walk, kind, scope, unaudited};
+use crate::kir::check::{KirError, Read, Tiers, Walk, kind, scope, unaudited};
 use crate::kir::lasting::{Holder, Holders, Lasts, vehicles};
 use crate::kir::{
     Change, ChangeOp, ColorsValue, Context, CopyException, EventObjectRole, EventPattern,
@@ -274,9 +274,9 @@ impl Walk<'_, '_> {
                 && *until == Until::Indefinite)
             // CR 608.2h: one player the event or an object names, as it is
             // or as it last existed.
-            && !(Self::evaluated_singleton(controller)
+            && !(controller.names_one()
                 && !matches!(controller, PlayerExpr::Is { who: Ref::Target { .. } | Ref::BoundVar { .. } })
-                && self.audit_evaluated_player(controller).is_ok())
+                && self.names(controller).is_ok())
         {
             return unaudited("gain control recipient");
         }
@@ -299,7 +299,7 @@ impl Walk<'_, '_> {
         // A copy effect's shape is checked with its verb (CR 707.2, 613.2a).
         if let Change::SetPowerToughness { power, toughness } = change {
             for value in power.iter().chain(toughness) {
-                self.audit_base_stat(value)?;
+                self.counts(Read::Base, value)?;
             }
         }
         if self.spell_target(what)? {

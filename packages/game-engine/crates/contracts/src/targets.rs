@@ -69,7 +69,7 @@ pub enum Compared {
 
 /// CR 115.3, 601.2c: how many distinct members a target group announces. A
 /// computed number is read once, as the targets are announced, and reads only
-/// what exists then ([`kir::Amount::announcement_readable`]).
+/// what exists then ([`kir::Amount::known_at_announcement`]).
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

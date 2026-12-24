@@ -581,7 +581,7 @@ pub(super) fn pilot_x_binding(
         && matches!(&*binding.value, ast::Amount::DistinctCount(x)
             if x.characteristic == ast::AmountDistinctCountCharacteristic::CardType)
     {
-        super::super::statics::cda_value(&binding.value)
+        super::super::statics::number(&binding.value)
             .ok()
             .filter(Amount::counts_graveyard_types)
     } else {

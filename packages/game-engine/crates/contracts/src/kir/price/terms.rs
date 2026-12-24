@@ -3,7 +3,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::{Act, Cost, CostCardZone, CostN, CostTerm, CostX, ManaPrice, On, Part, Things};
 use crate::kir::{
-    Amount, Atom, CounterKind, PlayerCounterKind, Pred, Ref, Stat, cost_characteristic_predicate,
+    Amount, Ask, Atom, CounterKind, FoundOn, Held, KirError, Knows, Math, OfPlayer,
+    PlayerCounterKind, Pred, Ref, Stat, cost_characteristic_predicate, numbered,
 };
 use crate::{ColorHybridSymbol, FunctioningZone, HybridPayment, ManaCost, Quantity, SpendOnly};
 use crate::{Together, x_part};
@@ -112,29 +113,52 @@ impl CostNumber for Amount {
     fn admitted(&self) -> bool {
         match self {
             Amount::Fixed { value } => value.is_positive(),
-            amount => computed_life_cost(amount).is_ok(),
+            amount => life_price(amount).is_ok(),
         }
     }
 }
 
-/// CR 119.4, 601.2f, 602.2b: the computed life an activation's cost admits,
-/// fixed as its total locks: half your own life with its printed rounding
-/// (CR 107.1a), or the number of colors in your commanders' color identity
-/// (CR 903.4f). The error names the refused amount.
-pub fn computed_life_cost(amount: &Amount) -> Result<(), &'static str> {
-    match amount {
-        Amount::Fraction { of, divisor: 2, .. } => match &**of {
-            Amount::LifeOf { player } if player.is_you() => Ok(()),
-            Amount::LifeOf { .. } => Err("half_other_life"),
-            _ => Err("half_of"),
-        },
-        Amount::CommanderIdentityColors { player } if player.is_you() => Ok(()),
-        Amount::CommanderIdentityColors { .. } => Err("other_commander_identity"),
-        Amount::Var { .. } => Err("x"),
-        Amount::LifeOf { .. } => Err("life_total"),
-        Amount::Sum { .. } => Err("sum"),
-        _ => Err("amount"),
+/// CR 119.4, 601.2f, 602.2b: the life an activation's cost can ask for, fixed
+/// as its total locks.
+struct LifePrice;
+
+fn refused(what: &str) -> Result<(), KirError> {
+    Err(KirError::Unaudited(what.into()))
+}
+
+impl Knows for LifePrice {
+    fn here(&self) -> FoundOn {
+        FoundOn::PERMANENT
     }
+    fn measures(&self, ask: Ask<'_>) -> Result<(), KirError> {
+        match ask {
+            // CR 119.1, 903.4f: your life, or your commanders' colors.
+            Ask::Player {
+                who,
+                fact: OfPlayer::Life | OfPlayer::CommanderColors,
+            } => match who.is_you() {
+                true => Ok(()),
+                false => refused("other_player"),
+            },
+            Ask::Held(Held::Number(_)) => refused("x"),
+            _ => refused("amount"),
+        }
+    }
+    /// CR 107.1a.
+    fn works_out(&self, math: Math<'_>) -> Result<(), KirError> {
+        match math {
+            Math::Fraction => Ok(()),
+            Math::Sum(_) => refused("sum"),
+            Math::Times(_) | Math::Difference | Math::Among(_) => refused("amount"),
+        }
+    }
+}
+
+pub fn life_price(amount: &Amount) -> Result<(), String> {
+    numbered(&LifePrice, amount).map_err(|refused| match refused {
+        KirError::Unaudited(what) => what,
+        other => other.to_string(),
+    })
 }
 
 impl<A> CostN<A> {

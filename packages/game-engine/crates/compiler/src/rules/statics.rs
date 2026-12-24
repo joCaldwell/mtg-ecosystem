@@ -18,6 +18,7 @@ mod entry_copy;
 pub(super) mod grants;
 mod modify;
 mod move_replacement;
+mod numbers;
 mod permissions;
 mod prevention;
 mod prohibitions;
@@ -29,15 +30,14 @@ mod turn_steps;
 
 use body::*;
 pub(super) use body::{plain_steps, with_body};
-pub(super) use cda::cda_value;
+use cda::every_creature_type;
 pub(crate) use cda::{characteristic_pt, define, defined_characteristic, every_creature_type_cda};
-use cda::{count_set, every_creature_type};
 use combat::{combat_rule, cost_contribution, declaration_limit, prohibition};
 pub(crate) use combat::{source_blocker_power, whole_declaration_cost};
 use conditions::*;
 pub(crate) use costs::activation_cost_change;
 pub(super) use costs::{changed, cost_change, one_generic};
-use costs::{cost_amount, cost_modification, own_targets};
+use costs::{cost_modification, own_targets};
 pub(crate) use entry::kicked_entry_counters;
 use entry::{as_enters, enters_tapped, enters_with_counters, entry_payment_choice};
 use entry_copy::entry_copy;
@@ -48,6 +48,8 @@ pub(super) use modify::bare_keyword_ability;
 use modify::{modify, negative};
 use move_replacement::{discard_replacement, move_replacement};
 pub(crate) use move_replacement::{entry_gift, move_subject, uncast_entry};
+use numbers::counted_set;
+pub(super) use numbers::number;
 use permissions::{
     cast_permission, exiled_instead, granted_graveyard_flashback, library_top_look,
     look_permission, play_or_cast,

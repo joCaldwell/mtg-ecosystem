@@ -122,13 +122,15 @@ pub(in crate::kir) fn reads_linked(condition: &Cond) -> bool {
 /// CR 607.2a: a static's change that reads the cards linked to its source.
 pub(in crate::kir) fn change_reads_linked(change: &Change) -> bool {
     let total = |amount: &Amount| {
-        matches!(
-            super::amounts::pt_operand(amount),
-            Amount::Total {
-                set: SetExpr::LinkedExile { .. },
-                ..
-            }
-        )
+        amount.any_ask(|ask| {
+            matches!(
+                ask,
+                Ask::Things {
+                    set: SetExpr::LinkedExile { .. },
+                    fact: OfThings::Total(_)
+                }
+            )
+        })
     };
     match change {
         Change::AbilitiesOf { .. } => true,

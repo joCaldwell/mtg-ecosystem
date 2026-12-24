@@ -46,7 +46,7 @@ pub(in super::super) fn bind_counted(
         _ => return reject("counted_producer"),
     };
     let kir::Amount::Count { set } = amount else {
-        return reject("counted_amount");
+        return reject("counted_number");
     };
     let set = std::mem::replace(
         set,

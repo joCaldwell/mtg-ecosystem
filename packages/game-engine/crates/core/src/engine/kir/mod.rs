@@ -157,7 +157,7 @@ impl RulesTxn {
     /// targets are announced. Its frame binds only the entry (source,
     /// controller, trigger witness, cost receipts); no target, result,
     /// outcome or procedure exists yet, and the checker admits no count
-    /// that reads one (`Amount::announcement_readable`).
+    /// that reads one (`Amount::known_at_announcement`).
     #[inline]
     pub(crate) fn announcement_amount(
         &self,

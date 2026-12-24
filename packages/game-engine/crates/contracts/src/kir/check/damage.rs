@@ -172,7 +172,7 @@ impl Walk<'_, '_> {
         }
         let mut tiers = Tiers::SEARCH_HOSTING;
         for DamageHit { to, amount } in hits {
-            self.audit_quantity(amount)?;
+            self.counts(Read::Step, amount)?;
             self.audit_damage_source(source)?;
             if to.is_empty() {
                 return kind("empty damage recipients");
@@ -261,7 +261,7 @@ impl Walk<'_, '_> {
                 _ => unaudited("attacker without live or last-known facts"),
             },
             DamageTo::Ref { who } => self.audit_damage_ref(who),
-            DamageTo::Players { players } => self.audit_evaluated_player(players),
+            DamageTo::Players { players } => self.names(players),
             DamageTo::Objects { set } => match set {
                 SetExpr::One { object } => self.audit_damage_ref(object),
                 SetExpr::Targets { slots } => slots

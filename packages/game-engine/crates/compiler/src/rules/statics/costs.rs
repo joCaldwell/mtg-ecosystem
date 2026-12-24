@@ -468,7 +468,7 @@ fn bound_cost_change(
 ) -> Result<CostChange, Failure> {
     let counted = |amount: &ast::Amount| match target_amount(amount) {
         Some(amount) => Ok(amount),
-        None => cost_amount(amount),
+        None => number(amount),
     };
     match (bindings, multiplier) {
         (None, multiplier) => Ok(CostChange::of(
@@ -481,87 +481,6 @@ fn bound_cost_change(
         )),
         _ => Err(gap("cost-modification:qualifier")),
     }
-}
-
-/// CR 601.2f, 614.12: an amount read once, as a cost is determined or a
-/// permanent enters: a static amount, the permanents that died this turn,
-/// life gained or lost this turn, the cards in all players' hands, the
-/// greatest or total power or toughness among battlefield permanents, or a
-/// total mana value.
-pub(super) fn cost_amount(value: &ast::Amount) -> Result<Amount, Failure> {
-    use ast::ObjectFilterImplicitComparisonAttribute as A;
-    let stat = |attribute: &A| match attribute {
-        A::Power => kir::Stat::Power,
-        A::Toughness => kir::Stat::Toughness,
-        A::ManaValue => kir::Stat::ManaValue,
-    };
-    match value {
-        ast::Amount::AttributeExtremum(x) if x.attribute == A::ManaValue => {
-            Err(gap("cost-modification:amount:mana-value"))
-        }
-        ast::Amount::AttributeExtremum(x)
-            if x.extremum == ast::AmountAttributeExtremumExtremum::Maximum =>
-        {
-            // A static ability's own allocator: no enclosing binder.
-            Ok(Amount::greatest_stat_of(
-                0,
-                counted_set(&x.among, None)?,
-                stat(&x.attribute),
-            ))
-        }
-        ast::Amount::AttributeSum(x) => {
-            let filter = match &*x.among {
-                ast::ObjectRef::Each(each) => &each.filter,
-                ast::ObjectRef::All(all) => &all.filter,
-                _ => return Err(gap("cost-modification:amount:among")),
-            };
-            Ok(Amount::Total {
-                set: counted_set(filter, None)?,
-                stat: stat(&x.attribute),
-            })
-        }
-        ast::Amount::Count(count) => {
-            if let Some(moves) = crate::compose::moves_this_turn(&count.of)? {
-                return Ok(moves);
-            }
-            if all_hands(&count.of) {
-                return Ok(Amount::Count {
-                    set: SetExpr::Matching {
-                        zone: ZoneExpr::Hand {
-                            of: PlayerExpr::EachPlayer,
-                        },
-                        filter: Pred::default(),
-                    },
-                });
-            }
-            amount(value)
-        }
-        // CR 119.3: only your own change; the checker takes no opponents'.
-        ast::Amount::LifeChange(_) => match crate::compose::history_amount(value) {
-            Ok(Some(query)) if query.read_once() => Ok(query.amount()),
-            _ => Err(gap("amount:life-change")),
-        },
-        ast::Amount::AttackedPlayerCount(_) | ast::Amount::CombatHistoryCount(_) => {
-            match crate::compose::history_amount(value) {
-                Ok(Some(query)) if query.read_once() => Ok(query.amount()),
-                _ => Err(gap("amount:attackers")),
-            }
-        }
-        other => amount(other),
-    }
-}
-
-/// CR 402.3: "cards in all players' hands", which no filter narrows.
-fn all_hands(filter: &ast::ObjectFilter) -> bool {
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
-    filter.cls == Some(ast::ObjectFilterCls::Card)
-        && present_fields(filter) == ["cls", "zone"]
-        && matches!(filter.zone.as_deref(), Some(ast::ZoneRef {
-            zone: ast::Zone::Hand,
-            depth: None,
-            position: None,
-            owner: Some(owner),
-        }) if matches!(**owner, Owner::AllPlayers | Owner::EachPlayer))
 }
 
 pub(in crate::rules) fn cost_change(

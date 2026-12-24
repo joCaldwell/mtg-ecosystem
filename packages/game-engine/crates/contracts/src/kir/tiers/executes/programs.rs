@@ -144,7 +144,7 @@ pub(super) fn validate_program(
         } else {
             own
         };
-        if !count.announcement_readable(context, own) {
+        if !count.known_at_announcement(context, own) {
             return cell("target", "computed_count_reads_resolution");
         }
         // An exact count is checked against the payments the spell keeps, so

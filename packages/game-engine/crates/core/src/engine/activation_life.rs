@@ -45,7 +45,7 @@ impl LifeQuote for Amount {
 }
 
 /// CR 601.2f, 602.2b: the life `player` pays for an activation's admitted
-/// life amount (`computed_life_cost`). Half your life uses its printed
+/// life amount (`life_price`). Half your life uses its printed
 /// rounding (CR 107.1a) and is never below 0 (CR 107.1b). Commander colors
 /// count each color once across partners (CR 702.124c) and are undefined
 /// without a commander (CR 903.4f).

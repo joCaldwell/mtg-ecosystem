@@ -368,7 +368,7 @@ impl Walk<'_, '_> {
                 // Core reads the difference as an evaluated quantity.
                 self.amount(computed)?;
                 if !self.scan {
-                    self.audit_quantity(computed)?;
+                    self.counts(Read::Step, computed)?;
                 }
             }
             Some(_) => {

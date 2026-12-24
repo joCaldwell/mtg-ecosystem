@@ -564,7 +564,10 @@ pub(super) fn validate_combat_rule(
                         |player| *player.all_but().0 == PlayerExpr::static_controller(),
                         |_| false,
                         |filter| choice_predicate_linked(filter, definition),
-                        |by| cost_amount(by) && !by.as_fixed().is_some_and(Quantity::is_negative),
+                        |by| {
+                            Counting::cost().supplies(by)
+                                && !by.as_fixed().is_some_and(Quantity::is_negative)
+                        },
                     ) && (!rule.together() || affects.whole_declaration())
                         && (!rule.optional() || *affects == Scope::Source)
                 })

@@ -3,8 +3,7 @@
 //! the engine as it creates an effect and restore ask too.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::statics::{
-    borrowed_abilities_supported, entry_choice, held_trigger_supported, member_read,
-    modifier_member,
+    Counting, borrowed_abilities_supported, entry_choice, held_trigger_supported, member_mana_value,
 };
 use super::*;
 
@@ -220,8 +219,7 @@ impl Change {
                     creatures
                         && [power, toughness].into_iter().all(|n| {
                             n.as_fixed().is_some()
-                                || pt_modifier_amount(n, to.printed)
-                                || modifier_member(to.scope, n)
+                                || Counting::modifying(to.printed, to.scope.member()).supplies(n)
                         })
                 }
                 H::FromEmblem => self.fixed_amounts(),
@@ -233,7 +231,7 @@ impl Change {
                     creatures
                         && (power.is_some() || toughness.is_some())
                         && (power.iter().chain(toughness))
-                            .all(|n| n.as_fixed().is_some() || member_read(to.scope, n))
+                            .all(|n| n.as_fixed().is_some() || member_mana_value(to.scope, n))
                 }
                 // CR 611.2d: a value is read once, as the effect begins.
                 H::Captured => power.is_some() || toughness.is_some(),

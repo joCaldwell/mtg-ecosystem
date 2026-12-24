@@ -18,23 +18,6 @@ fn refers_to_member(object: &ast::ObjectRef, set: &ast::ObjectRef) -> Result<boo
     Ok(true)
 }
 
-/// CR 613.4b: a base P/T setter may read the recipient's mana value.
-fn member_read(n: &ast::Amount, set: &ast::ObjectRef, id: u32) -> Result<Option<Amount>, Failure> {
-    let ast::Amount::Attribute(attribute) = n else {
-        return Ok(None);
-    };
-    if !refers_to_member(&attribute.of, set)? {
-        return Ok(None);
-    }
-    if attribute.attribute != ast::PropertyConstraintProperty::ManaValue {
-        return Err(gap("modifier:member-stat"));
-    }
-    Ok(Some(Amount::StatOf {
-        object: Ref::BoundVar { id },
-        stat: kir::Stat::ManaValue,
-    }))
-}
-
 fn signed(n: &ast::SignedAmount) -> Result<Amount, Failure> {
     let n_value = fixed_nonnegative(&n.amount)?;
     Ok(Amount::fixed(match &*n.sign {
@@ -175,7 +158,7 @@ fn pt_modifier(
                         players: PlayerExpr::opponents_of(PlayerExpr::static_controller()),
                     }
                 }
-                other => amount(other)?,
+                other => number(other)?,
             };
             Ok(Change::PowerToughness {
                 power: scaled(&m.power, count.clone())?,
@@ -188,10 +171,10 @@ fn pt_modifier(
                 && m.condition.is_none()
                 && m.condition_scope.is_none() =>
         {
-            let set = count_set(each).map_err(|e| {
+            let set = counted_set(each, None).map_err(|e| {
                 gap(&format!(
                     "modifier:for-each:{}",
-                    e.reason.strip_prefix("static:cda-pt:").unwrap_or(&e.reason)
+                    e.reason.strip_prefix("static:").unwrap_or(&e.reason)
                 ))
             })?;
             Ok(Change::PowerToughness {
@@ -238,13 +221,24 @@ fn base_pt_modifier(
     // "each equal to its mana value": the grammar's value scope
     // and the account's member answer must agree.
     let each = m.value_scope.is_some();
-    let mut base = |n: &ast::Amount| match member_read(n, what, member_id)? {
-        Some(read) if each => {
+    let mut base = |n: &ast::Amount| {
+        // CR 202.3, 613.4b: the member's own mana value.
+        if let ast::Amount::Attribute(of) = n
+            && refers_to_member(&of.of, what)?
+        {
+            if of.attribute != ast::PropertyConstraintProperty::ManaValue {
+                return Err(gap("modifier:member-stat"));
+            }
+            if !each {
+                return Err(gap("modifier:member-scope"));
+            }
             *reads_member = true;
-            Ok(read)
+            return Ok(Amount::StatOf {
+                object: Ref::BoundVar { id: member_id },
+                stat: kir::Stat::ManaValue,
+            });
         }
-        Some(_) => Err(gap("modifier:member-scope")),
-        None => Ok(Amount::fixed(fixed_value(n)?)),
+        Ok(Amount::fixed(fixed_value(n)?))
     };
     let change = Change::SetPowerToughness {
         power: m.power.as_deref().map(&mut base).transpose()?,
@@ -345,7 +339,7 @@ pub(super) fn modify(
         None => None,
         Some([binding]) => {
             let ast::LitX::X = binding.variable;
-            Some(amount(&binding.value)?)
+            Some(number(&binding.value)?)
         }
         Some(_) => return Err(gap("modifier:bindings")),
     };

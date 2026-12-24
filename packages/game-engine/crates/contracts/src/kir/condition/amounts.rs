@@ -1,4 +1,5 @@
 //! Amount, set, and board-filter admission per condition site.
+use crate::kir::statics::{Counting, Read};
 use crate::kir::{
     Amount, Atom, DistinctCharacteristic, Domain, EventPattern, KirError, Plain, PlayerExpr, Pred,
     Ref, SetExpr, Stat, ZoneExpr, described,
@@ -75,7 +76,11 @@ impl Checker<'_> {
                 return self.site_amount(amount);
             }
             CondSite::Static { moment } => require(
-                crate::kir::statics::condition_amount(amount, self.static_site(moment)),
+                Counting {
+                    site: self.static_site(moment),
+                    read: Read::Condition,
+                }
+                .supplies(amount),
                 "static_amount",
             ),
             CondSite::Entry => match amount {

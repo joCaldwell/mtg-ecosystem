@@ -217,14 +217,14 @@ pub(super) fn enters_with_counters(
         if !matches!(*x.count, ast::Amount::X(_)) || condition.is_some() || x.multiplier.is_some() {
             return Err(gap("enters-with-counters:bindings"));
         }
-        entry_amount(&binding.value)?
+        number(&binding.value)?
     } else if matches!(*x.count, ast::Amount::X(_)) && x.multiplier.is_none() {
         Amount::announced_x()
     } else if let Some(each) = each {
         each
     } else {
-        let count = entry_amount(&x.count)?;
-        match x.multiplier.as_deref().map(entry_amount).transpose()? {
+        let count = number(&x.count)?;
+        match x.multiplier.as_deref().map(number).transpose()? {
             None => count,
             Some(counted) => match count {
                 Amount::Fixed { value } if value == Quantity::from(1) => counted,
@@ -391,76 +391,6 @@ fn entry_scope(what: &ast::ObjectRef, reason: &str) -> Result<Scope, Failure> {
     Err(gap(reason))
 }
 
-/// CR 107.3, 614.12: how many counters a permanent enters with, read once as
-/// it enters: a printed count, what a printed count is multiplied by, and a
-/// defined X alike.
-fn entry_amount(value: &ast::Amount) -> Result<Amount, Failure> {
-    match value {
-        ast::Amount::Fixed(_) => {
-            let value = fixed_nonnegative(value)?;
-            if value == Quantity::zero() {
-                return Err(gap("enters-with-counters:zero"));
-            }
-            Ok(Amount::Fixed { value })
-        }
-        ast::Amount::KickerCount(kicked) if crate::references::names_source(&kicked.of) => {
-            Ok(Amount::CostPayments {
-                options: crate::compose::cast_options::own(CastKeyword::Kicker),
-            })
-        }
-        ast::Amount::ManaSpent(_) | ast::Amount::CastCount(_) => entry_history(value),
-        ast::Amount::Count(count) => entry_count(&count.of),
-        other => cost_amount(other),
-    }
-}
-
-/// CR 614.1c, 105.1, 601.2h, 903.8: a cast history read as the permanent
-/// enters: the mana or the colours of mana spent to cast it ("it" names the
-/// entrant), or your commander casts from the command zone this game.
-fn entry_history(amount: &ast::Amount) -> Result<Amount, Failure> {
-    let refused = || gap("enters-with-counters:history");
-    match crate::compose::history_amount(amount) {
-        Ok(Some(query)) if query.cast_number() || query.command_zone_casts() => Ok(query.amount()),
-        _ => Err(refused()),
-    }
-}
-
-/// CR 400.7, 614.12: a count of objects as the permanent enters, "other"
-/// than the entrant.
-fn entry_count(filter: &ast::ObjectFilter) -> Result<Amount, Failure> {
-    // The account answers for the printed node, not a copy.
-    if let Some(exclusion) = filter.other_than.as_deref()
-        && !matches!(exclusion, ast::ObjectFilterOtherThan::ObjectRef(source)
-            if crate::references::names_source(source))
-    {
-        return Err(gap("enters-with-counters:count-exclusion"));
-    }
-    let mut terms = filter.clone();
-    if terms.other_than.take().is_some() {
-        terms.other = Some(true);
-    }
-    let other = terms.other == Some(true);
-    let amount = cost_amount(&ast::Amount::Count(Box::new(ast::AmountCount {
-        of: Box::new(terms),
-    })))?;
-    // CR 400.7: a card entering from the counted graveyard is
-    // not the entrant, so "other" there cannot exclude it.
-    if other
-        && matches!(
-            amount,
-            Amount::Count {
-                set: kir::SetExpr::Matching {
-                    zone: kir::ZoneExpr::Graveyards | kir::ZoneExpr::Graveyard { .. },
-                    ..
-                }
-            }
-        )
-    {
-        return Err(gap("enters-with-counters:graveyard-other"));
-    }
-    Ok(amount)
-}
-
 /// CR 614.12, 701.20a: "you may reveal a [filter] card from your hand":
 /// exactly one card, from the entering controller's own hand, by printed
 /// characteristics (the library-card filter vocabulary).
@@ -507,7 +437,7 @@ fn entry_condition(value: &ast::Condition) -> Result<Cond, Failure> {
         resolved: None,
         event_pattern: None,
         set: &counted_set,
-        amount: &|_, value| amount(value),
+        amount: &|_, value| number(value),
         reject: &|what| gap(&format!("enters-tapped:{what}")),
         object: None,
         at: crate::compose::condition::ReadAt::Source,

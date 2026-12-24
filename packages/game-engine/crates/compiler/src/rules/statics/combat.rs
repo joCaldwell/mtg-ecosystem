@@ -55,7 +55,7 @@ impl Named for Static {
                     _ => Err(self.gap("declaration-cost:counters")),
                 })
             }
-            value => cost_amount(value),
+            value => number(value),
         }
     }
 }

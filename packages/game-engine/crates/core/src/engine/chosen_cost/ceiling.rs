@@ -10,8 +10,9 @@ use crate::query::production::{
 use crate::query::{CharacteristicsFacts, PlayerView, Tri, matches_atom, player_in};
 use mana::{BoardProduction, EffectEnd, board_interference, effect_end, leaving_frees_mana};
 use mtg_contracts::kir::{
-    Amount, Atom, Change, EventPattern, Lasting, PlayerAction, PlayerRestriction, ProducedType,
-    Ref, SetExpr, StaticEffect, StaticRule, ZoneExpr,
+    Amount, Ask, Atom, Change, EventPattern, Lasting, Math, OfPlayer, OfThing, OfThings,
+    PlayerAction, PlayerRestriction, ProducedType, Ref, Row, SetExpr, StaticEffect, StaticRule,
+    ZoneExpr,
 };
 use mtg_contracts::{CostTerm, ManaColors, ManaOutput, ManaSplit};
 use payments::ManaUse;
@@ -883,7 +884,7 @@ fn output_bound(
     let reads = board.reads;
     let count = match output.amount.as_fixed() {
         Some(n) => n.to_usize()?,
-        None if lowers_only(&output.amount, reads) => Binder::sourced(player, Some(source))
+        None if only_falls(&output.amount, reads) => Binder::sourced(player, Some(source))
             .amount(txn, &output.amount)
             .ok()?
             .to_usize()?,
@@ -936,26 +937,41 @@ fn output_bound(
     }
 }
 
-/// A count that tapping or sacrificing can only lower.
-fn lowers_only(amount: &Amount, board: BoardReads) -> bool {
-    match amount {
-        Amount::Fixed { .. } => true,
-        Amount::Count {
+/// A number that tapping or sacrificing can only lower.
+fn only_falls(amount: &Amount, board: BoardReads) -> bool {
+    let falls = |ask: Ask<'_>| match ask {
+        Ask::Things {
             set:
                 SetExpr::Matching {
                     zone: ZoneExpr::Battlefield,
                     filter,
                 },
+            fact: OfThings::Number,
         } => shrinks_only(filter, board),
-        Amount::CountersOn {
+        Ask::Thing {
             object: Ref::Source,
-            ..
+            fact: OfThing::Counters(_),
         } => !board.counters_move,
-        Amount::Times { of, .. } => lowers_only(of, board),
-        Amount::Sum { terms } => terms.iter().all(|term| lowers_only(term, board)),
         // CR 700.5: no payment adds a permanent with a mana cost.
-        Amount::Devotion { .. } => true,
-        _ => false,
+        Ask::Player {
+            fact: OfPlayer::Devotion(_),
+            ..
+        } => true,
+        Ask::Things { .. }
+        | Ask::Thing { .. }
+        | Ask::Player { .. }
+        | Ask::Past { .. }
+        | Ask::Held(_) => false,
+    };
+    match amount.row() {
+        Row::Fixed(_) => true,
+        Row::Leaf(ask) => falls(ask),
+        Row::Math(Math::Times(factor)) if factor.is_negative() => false,
+        // What is taken away may fall too.
+        Row::Math(Math::Difference | Math::Among(_)) => false,
+        Row::Math(Math::Times(_) | Math::Fraction | Math::Sum(_)) => {
+            amount.parts().all(|part| only_falls(part, board))
+        }
     }
 }
 

@@ -141,13 +141,21 @@ pub fn amount_reads_past(amount: &Amount) -> bool {
         || (walk.past_reads.iter()).any(|of| of.kept_id().is_some())
 }
 
-/// CR 601.2c, 603.3d: whether an amount reads only what is known as targets
-/// are announced: the game, its source and its controller. An operand the
-/// scan cannot inspect has no such proof.
-pub(crate) fn announced_read(amount: &Amount) -> bool {
+/// CR 601.2c, 603.3d: whether a set or a query reads only what is known as
+/// targets are announced: the game, its source and its controller. An operand
+/// the scan cannot inspect has no such proof.
+pub(crate) fn announced(ask: Ask<'_>) -> bool {
     let env = scan_env();
     let mut walk = Walk::scan(&env, None);
-    Walk::amount(&mut walk, amount).is_ok()
+    let scanned = match ask {
+        Ask::Things { set, .. } => walk.tested_set(set),
+        Ask::Past { query } => {
+            walk.history_reads(query);
+            walk.history_query(query, false)
+        }
+        Ask::Thing { .. } | Ask::Player { .. } | Ask::Held(_) => return false,
+    };
+    scanned.is_ok()
         && !walk.reads_links
         && walk.out.target_uses.is_empty()
         && walk.reads.iter().all(|reference| {
@@ -196,7 +204,7 @@ pub fn member_amount(var: u32, amount: &Amount) -> bool {
             .iter()
             .filter(|reference| !settled(reference))
             .eq([&Ref::BoundVar { id: var }])
-        && !counts_hidden_characteristics(amount)
+        && !amount.any_ask(|ask| ask.shows_hidden())
 }
 
 /// CR 113.6m: whether a step reads anything of the ability's own source. One
