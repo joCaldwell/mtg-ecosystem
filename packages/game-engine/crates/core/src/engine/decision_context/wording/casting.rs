@@ -128,6 +128,9 @@ pub(in crate::engine::decision_context) fn given_option_source(
     viewer: PlayerId,
     option: u32,
 ) -> Option<DecisionSource> {
+    if let Frame::Paying { .. } = txn.state.rules.frame {
+        return None;
+    }
     let offered = txn.optional_cost_declarations(txn.top().ok()?).ok()?;
     let given = offered.get(option as usize)?.0.given()?;
     let object = given.source()?;

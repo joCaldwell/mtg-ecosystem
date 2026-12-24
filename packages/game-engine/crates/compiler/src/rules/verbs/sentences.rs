@@ -38,17 +38,19 @@ fn resolve_sentence_x<'a>(
     // CR 107.3: an X this sentence reads from its optional payment is the
     // number the payment keeps.
     let bound = match bound {
-        // CR 603.12: the text of "When you do" is an ability of its own,
-        // which has that X as a spell has its announced one.
-        None if matches!(
-            sentence.steps.as_slice(),
-            [ast::Effect::CreateReflexiveTrigger(_)]
-        ) =>
+        None if result_x.is_none()
+            && x_readers.contains(&true)
+            // CR 603.12: "When you do" is an ability of its own, which has
+            // that X as a spell has its announced one.
+            && !matches!(
+                sentence.steps.as_slice(),
+                [ast::Effect::CreateReflexiveTrigger(_)]
+            ) =>
         {
-            kept_x(cx, sentence)?;
-            None
+            crate::references::kept_x(sentence).map(|id| Amount::Var {
+                of: Ref::kept(id, kir::StepRole::Amount),
+            })
         }
-        None if result_x.is_none() && x_readers.contains(&true) => kept_x(cx, sentence)?,
         bound => bound,
     };
     // CR 107.3, 118.12a: an X only the sentence's "unless pays {X}"
@@ -61,39 +63,6 @@ fn resolve_sentence_x<'a>(
         stable_rereads(&sentence.steps, x_readers, x)?;
     }
     Ok((bound, result_x))
-}
-
-/// CR 107.3c, 107.3f, 608.2h: the X `sentence` reads from its optional
-/// payment, with the printed maximum or definition lowered outside the
-/// variable it fixes. That operand announces no target and reads no earlier
-/// step's result.
-fn kept_x(cx: &mut StepCx<'_>, sentence: &ast::Sentence) -> Result<Option<Amount>, Failure> {
-    use crate::references::PrintedX;
-    let Some(printed) = crate::references::printed_x(sentence) else {
-        return Ok(None);
-    };
-    let targets = cx.program.targets.len();
-    let mut lower = |amount: &ast::Amount| {
-        let lowered = pilot_amount(cx, amount)?;
-        if kir::amount_reads_past(&lowered) {
-            return Err(operand("price_x", "linked_result_lifetime"));
-        }
-        if contains_x(&lowered) || cx.program.targets.len() != targets {
-            return Err(operand("price_x", variant(amount)));
-        }
-        Ok(lowered)
-    };
-    let value = match printed {
-        PrintedX::Chosen(most) => kir::CostX::Chosen {
-            most: most.map(|most| lower(&most)).transpose()?,
-        },
-        PrintedX::Is(amount) => kir::CostX::Is(lower(&amount)?),
-    };
-    let id = cx.vars.names.next();
-    crate::references::keep_x(sentence, (id, value));
-    Ok(Some(Amount::Var {
-        of: Ref::kept(id, kir::StepRole::Amount),
-    }))
 }
 
 /// CR 701.47a: creation, choice, counters and the additive type change

@@ -14,34 +14,34 @@ pub(in crate::engine) struct Paid {
 }
 
 impl RulesTxn {
-    /// CR 118.3, 118.12: records what the payer did about the payment `task`
-    /// asks for, or why they paid nothing.
+    /// CR 118.12: adds what one payer paid to the entry of the step `task`;
+    /// `again` when someone paid before.
+    pub(in crate::engine) fn record_paid(
+        &mut self,
+        task: &Task,
+        paid: Paid,
+        again: bool,
+    ) -> Result<(), String> {
+        let total = match self.node_at(task)?.0.pays_any() {
+            true => paid.number.clone(),
+            false => None,
+        };
+        evaluated::record_payment(self, task, paid, again)?;
+        add_paid(self, task, total)?;
+        spend_action(self)
+    }
+
+    /// CR 118.3, 118.12: records what was done about the payment `task` asks
+    /// for, once everyone was asked, and continues.
     pub(in crate::engine) fn finish_paying(
         &mut self,
         task: &Task,
-        payment: Result<Paid, StepDecision>,
+        decision: StepDecision,
     ) -> Result<(), String> {
-        let any_amount = self.node_at(task)?.0.pays_any();
-        let decision = match payment {
-            Ok(Paid {
-                payer,
-                batch,
-                number,
-            }) => {
-                let paid = number.clone().filter(|_| any_amount);
-                evaluated::record_payment(self, task, payer, batch.as_ref(), number)?;
-                add_paid(self, task, paid)?;
-                spend_action(self)?;
-                StepDecision::Accepted
-            }
-            Err(why) => {
-                if any_amount {
-                    evaluated::record_number(self, task, Quantity::zero())?;
-                    add_paid(self, task, Some(Quantity::zero()))?;
-                }
-                why
-            }
-        };
+        if decision != StepDecision::Accepted && self.node_at(task)?.0.pays_any() {
+            evaluated::record_number(self, task, Quantity::zero())?;
+            add_paid(self, task, Some(Quantity::zero()))?;
+        }
         self.record_decision(task, decision)?;
         self.return_kernel(task.resume)
     }
@@ -64,18 +64,19 @@ impl RulesTxn {
 }
 
 pub(super) fn step_pay(txn: &mut RulesTxn, task: Task, pay: &Pay) -> Result<(), String> {
-    // CR 800.4a: a payer who has left the game pays nothing.
-    let player = match prevents_nothing(txn, &task)? {
-        true => None,
-        false => txn.chooser(&task, &pay.who)?,
-    };
-    let Some(player) = player else {
-        return txn.finish_paying(&task, Err(StepDecision::Unable));
-    };
-    if action_spent(txn)? {
-        return txn.finish_paying(&task, Err(StepDecision::Declined));
+    if prevents_nothing(txn, &task)? {
+        return txn.finish_paying(&task, StepDecision::Unable);
     }
-    payment::paying::begin(txn, task, player)
+    if action_spent(txn)? {
+        return txn.finish_paying(&task, StepDecision::Declined);
+    }
+    // CR 101.4, 800.4a: a payer who has left the game pays nothing.
+    let who = txn.control_players(&task, &pay.who)?;
+    let payers = txn
+        .apnap_seats()
+        .filter(|seat| who.contains(seat))
+        .collect();
+    payment::paying::begin(txn, task, payers)
 }
 
 /// CR 118.12a, 608.2b: whether the payment at `task` would only prevent an

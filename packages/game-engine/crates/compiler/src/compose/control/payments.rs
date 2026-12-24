@@ -27,7 +27,7 @@ impl Site<'_> {
                 (Some(base), scaled, scaled.multiplier.as_deref())
             }
             costs if condition.multiplier.is_none() => {
-                return sentence_payment(costs, x.map(kir::CostX::Is));
+                return printed_price(costs, x.map(kir::CostX::Is));
             }
             _ => return reject("payment_shape"),
         };
@@ -69,75 +69,52 @@ impl Site<'_> {
     }
 
     /// CR 118.12a: "[B] unless [player] [does A]" is "[player] may [do A].
-    /// If they don't, [B]". `A` when it is no single payment: several
-    /// permanents or cards, a random discard, or a permanent returned
-    /// whoever controls it. It is done whole or not at all (CR 118.3).
+    /// If they don't, [B]". `A` when no cost says it: a random discard, or
+    /// one permanent returned whoever controls it.
     pub(super) fn condition_action(
         &self,
         condition: &ast::ConditionPays,
         payer: &PlayerExpr,
-    ) -> Result<Option<Node>, Failure> {
+    ) -> Option<Node> {
         let ([cost], None, PlayerExpr::Is { .. }) =
             (condition.cost.as_slice(), &condition.multiplier, payer)
         else {
-            return Ok(None);
+            return None;
         };
-        if let ast::Cost::Discard(discard) = cost {
-            let ast::CostDiscardWhat::ObjectRef(what) = &*discard.what else {
-                return Ok(None);
-            };
-            let Some((filter, count)) = crate::compose::costs::chosen_quantity(what) else {
-                return Ok(None);
-            };
-            let random = discard.random == Some(true);
-            let mtg_contracts::CostQuantity::Fixed(count) = count else {
-                return Ok(None);
-            };
-            if !random && count == Quantity::from(1) {
-                return Ok(None);
-            }
-            if filter.cls != Some(ast::ObjectFilterCls::Card) || present_fields(filter) != ["cls"] {
-                return Ok(None);
-            }
-            return Ok(Some(Node::Do(Verb::Discard {
-                player: payer.clone(),
-                amount: Some(kir::Amount::Fixed { value: count }),
-                up_to: false,
-                random,
-                what: None,
-            })));
-        }
-        let anyones = matches!(cost, ast::Cost::Return(back)
-            if matches!(&*back.what, ast::ObjectRef::Filter(what) if what.filter.control.is_none()));
-        let mut cost = cost.clone();
-        if let (true, ast::Cost::Return(back)) = (anyones, &mut cost)
-            && let ast::ObjectRef::Filter(what) = &mut *back.what
-        {
-            what.filter.control = Some(ast::ObjectFilterControl::You);
-        }
-        let Ok(cost) = crate::compose::costs::chosen::lower(&cost) else {
-            return Ok(None);
-        };
-        let Some(count) = cost.fixed_count().filter(|n| anyones || *n > 1) else {
-            return Ok(None);
-        };
-        if cost.another {
-            return Ok(None);
-        }
-        let count = kir::Amount::fixed(i64::from(count));
-        Ok(match cost.action {
-            mtg_contracts::ChosenCostAction::Sacrifice => Some(Node::Do(Verb::Sacrifice {
-                player: payer.clone(),
-                count: Some(count),
-                up_to: false,
-                what: SetExpr::battlefield(cost.filter),
-            })),
-            mtg_contracts::ChosenCostAction::ReturnToHand => {
-                let mut filter = cost.filter;
-                if !anyones {
-                    filter.0.push(kir::Atom::ControlledBy {
+        match cost {
+            ast::Cost::Discard(discard) if discard.random == Some(true) => {
+                let ast::CostDiscardWhat::ObjectRef(what) = &*discard.what else {
+                    return None;
+                };
+                let (filter, count) = crate::compose::costs::chosen_quantity(what)?;
+                let mtg_contracts::CostQuantity::Fixed(value) = count else {
+                    return None;
+                };
+                let any = filter.cls == Some(ast::ObjectFilterCls::Card)
+                    && present_fields(filter) == ["cls"];
+                any.then(|| {
+                    Node::Do(Verb::Discard {
                         player: payer.clone(),
-                    });
+                        amount: Some(kir::Amount::Fixed { value }),
+                        up_to: false,
+                        random: true,
+                        what: None,
+                    })
+                })
+            }
+            ast::Cost::Return(back) => {
+                let mut back = back.clone();
+                let ast::ObjectRef::Filter(what) = &mut *back.what else {
+                    return None;
+                };
+                if what.filter.control.is_some() {
+                    return None;
+                }
+                what.filter.control = Some(ast::ObjectFilterControl::You);
+                let cost = crate::compose::costs::chosen::lower(&ast::Cost::Return(back)).ok()?;
+                let count = kir::Amount::fixed(i64::from(cost.fixed_count()?));
+                if cost.another {
+                    return None;
                 }
                 let picked = self.vars.bind();
                 Some(Node::Choose {
@@ -146,7 +123,7 @@ impl Site<'_> {
                     },
                     var: picked.id(),
                     domain: kir::ChoiceDomain::Objects {
-                        set: SetExpr::battlefield(filter),
+                        set: SetExpr::battlefield(cost.filter),
                         minimum: count.clone(),
                         maximum: count,
                     },
@@ -159,7 +136,7 @@ impl Site<'_> {
                 })
             }
             _ => None,
-        })
+        }
     }
 
     /// The payer the condition names; the cost's implicit payer, when the
@@ -274,29 +251,25 @@ pub(super) fn printed_x<'e>(
     }
 }
 
-/// The one payment of a block whose X its "If you do" sentence reads, by
-/// sentence, with what fixes that X there.
-pub(in super::super) fn sole_x(
-    effects: &[ast::Sentence],
-) -> Option<(usize, PrintedX<&ast::Amount>)> {
-    let mut paying = effects
-        .iter()
-        .enumerate()
-        .filter_map(|(i, sentence)| Some((i, pays_x(sentence, effects.get(i + 1))?)));
-    paying.next().filter(|_| paying.next().is_none())
-}
-
-/// CR 107.3f: the payment, by sentence, whose X the block's own "X can't be
-/// greater than ..." sentence caps, and that maximum. `None` unless the
-/// block prints exactly one such payment and no other constraint.
-pub(in super::super) fn capped_payment(
-    block: &ast::AbilityTriggered,
-) -> Option<(usize, &ast::Amount)> {
-    let maximum = maximum(block.variable_constraints.as_deref()?)?;
-    let (index, x) = sole_x(&block.effects)?;
-    let once = matches!(block.effects[index].steps.as_slice(),
-        [ast::Effect::PayCost(pay)] if pay.times.is_none());
-    (once && matches!(x, PrintedX::Chosen(None))).then_some((index, maximum))
+/// CR 107.3f: the one payment of a block whose X its "If you do" sentence
+/// reads: its sentence and step, and what fixes that X, there or in the
+/// block's own "X can't be greater than ..." sentence (`constraints`).
+pub(in super::super) fn priced_x<'e>(
+    effects: &'e [ast::Sentence],
+    constraints: Option<&'e [ast::VariableConstraint]>,
+) -> Option<((usize, usize), PrintedX<&'e ast::Amount>)> {
+    let mut paying = effects.iter().enumerate().filter_map(|(i, sentence)| {
+        let (step, x) = pays_x(sentence, effects.get(i + 1))?;
+        Some(((i, step), x))
+    });
+    let (at, x) = paying.next().filter(|_| paying.next().is_none())?;
+    let Some(constraints) = constraints else {
+        return Some((at, x));
+    };
+    let most = maximum(constraints)?;
+    let once = matches!(&effects[at.0].steps[at.1],
+        ast::Effect::PayCost(pay) if pay.times.is_none());
+    (once && matches!(x, PrintedX::Chosen(None))).then_some((at, PrintedX::Chosen(Some(most))))
 }
 
 fn generic_mana(symbols: &[String]) -> Result<Quantity, Failure> {
@@ -307,80 +280,113 @@ fn generic_mana(symbols: &[String]) -> Result<Quantity, Failure> {
     Ok(mana.base.generic)
 }
 
-/// CR 118.12a: the price of one resolution payment, whose {X} is `x`
-/// (CR 107.3).
-pub(in super::super) fn sentence_payment(
+/// CR 118.12, 118.12b: the price a text prints: `costs` together, or one of
+/// the alternatives they name. `x` is its {X} (CR 107.3).
+pub(crate) fn printed_price(
     costs: &[ast::Cost],
     x: Option<kir::CostX>,
 ) -> Result<kir::Price, Failure> {
-    let [cost] = costs else {
-        return reject("payment_shape");
-    };
+    if let [ast::Cost::Choice(any)] = costs
+        && x.is_none()
+    {
+        let costs = any.options.iter().map(|costs| printed_cost(costs, None));
+        return Ok(kir::Price(costs.collect::<Result<_, _>>()?));
+    }
+    Ok(kir::Price(vec![printed_cost(costs, x)?]))
+}
+
+fn printed_cost(costs: &[ast::Cost], x: Option<kir::CostX>) -> Result<kir::Cost, Failure> {
     let is = |value| kir::CostN::Is(kir::Amount::Fixed { value });
     let mut price = kir::Cost {
         x,
         ..kir::Cost::default()
     };
-    match cost {
-        ast::Cost::Mana(mana) if mana.multiplier.is_none() => {
-            if mana.symbols.is_empty() {
-                return reject("payment_shape");
+    let mut reads_x = false;
+    for cost in costs {
+        let term = match cost {
+            ast::Cost::Mana(mana) if mana.multiplier.is_none() && price.mana.is_none() => {
+                if mana.symbols.is_empty() {
+                    return reject("payment_shape");
+                }
+                let mana = crate::ingest::activation_mana(&mana.symbols, "compose.control")
+                    .map_err(|_| unsupported("compose.control", "payment:mana_symbol"))?;
+                if mana.x > 0 && price.x.is_none() {
+                    return reject("payment:x_unread");
+                }
+                reads_x |= mana.x > 0;
+                price.mana = Some(kir::ManaPrice {
+                    xs: mana.x,
+                    hybrid: mana.hybrid,
+                    ..mana.base.into()
+                });
+                continue;
             }
-            let mana = crate::ingest::activation_mana(&mana.symbols, "compose.control")
-                .map_err(|_| unsupported("compose.control", "payment:mana_symbol"))?;
-            if !mana.hybrid.is_empty() || mana.x != u8::from(price.x.is_some()) {
-                return reject("payment:mana_symbol");
+            // CR 107.3c: "pay X life" pays exactly the X the payment defines.
+            ast::Cost::PayLife(life)
+                if life.multiplier.is_none() && matches!(*life.amount, ast::Amount::X(_)) =>
+            {
+                if price.x.is_none() {
+                    return reject("payment:x_unread");
+                }
+                reads_x = true;
+                kir::CostTerm::Life(kir::CostN::X)
             }
-            price.mana = Some(kir::ManaPrice {
-                xs: mana.x,
-                ..mana.base.into()
-            });
-        }
-        // CR 107.3c: "pay X life" pays exactly the X the payment defines.
-        ast::Cost::PayLife(life)
-            if life.multiplier.is_none() && matches!(*life.amount, ast::Amount::X(_)) =>
-        {
-            if price.x.is_none() {
-                return reject("payment:x_unread");
+            ast::Cost::PayLife(life) if life.multiplier.is_none() => {
+                kir::CostTerm::Life(is(fixed_positive_amount(&life.amount)?))
             }
-            price.terms.push(kir::CostTerm::Life(kir::CostN::X));
-        }
-        _ if price.x.is_some() => return reject("payment_shape"),
-        ast::Cost::PayLife(life) if life.multiplier.is_none() => {
-            let amount = fixed_positive_amount(&life.amount)?;
-            price.terms.push(kir::CostTerm::Life(is(amount)));
-        }
-        ast::Cost::Energy(pay) => {
-            let CostTerm::<(), ()>::RemovePlayerCounters { counter, amount } =
-                crate::compose::costs::energy(pay)?
-            else {
-                return reject("payment_shape");
-            };
-            price.terms.push(kir::CostTerm::Player {
-                kind: counter,
-                n: is(amount),
-            });
-        }
-        _ => {
-            let cost = crate::compose::costs::chosen::lower(cost)
-                .map_err(|_| unsupported("compose.control", "payment_shape"))?;
-            let Some(n) = cost.fixed_count().filter(|n| *n == 1) else {
-                return reject("payment_shape");
-            };
-            let (act, zone) = kir::Act::of(cost.action);
-            price.terms.push(kir::CostTerm::Things {
-                act,
-                what: kir::What::Chosen {
-                    n: is(i64::from(n).into()),
-                    random: cost.random,
-                    any_of: vec![kir::Part {
-                        filter: cost.filter,
-                        zone,
-                        another: cost.another,
-                    }],
-                },
-            });
-        }
+            ast::Cost::Energy(pay) => {
+                let CostTerm::<(), ()>::RemovePlayerCounters { counter, amount } =
+                    crate::compose::costs::energy(pay)?
+                else {
+                    return reject("payment_shape");
+                };
+                kir::CostTerm::Player {
+                    kind: counter,
+                    n: is(amount),
+                }
+            }
+            _ => {
+                let cost = crate::compose::costs::chosen::lower(cost)
+                    .map_err(|_| unsupported("compose.control", "payment_shape"))?;
+                let Some(n) = cost.fixed_count() else {
+                    return reject("payment_shape");
+                };
+                let (act, zone) = kir::Act::of(cost.action);
+                kir::CostTerm::Things {
+                    act,
+                    what: kir::What::Chosen {
+                        n: is(i64::from(n).into()),
+                        random: cost.random,
+                        any_of: vec![kir::Part {
+                            filter: cost.filter,
+                            zone,
+                            another: cost.another,
+                        }],
+                    },
+                }
+            }
+        };
+        price.terms.push(term);
     }
-    Ok(price.into())
+    if reads_x != price.x.is_some() || price.mana.is_none() && price.terms.is_empty() {
+        return reject("payment_shape");
+    }
+    Ok(price)
+}
+
+/// CR 118.12: "any player may", "unless an opponent pays": the players asked
+/// in turn (CR 101.4). Everyone is asked, even after one of them did it.
+/// Release notes: https://scryfall.com/card/eld/84/clackbridge-troll
+pub(crate) fn any_player(who: &ast::PlayerRef, context: kir::Context) -> Option<PlayerExpr> {
+    use ast::PlayerRef as P;
+    match who {
+        P::APlayer(_) => Some(PlayerExpr::EachPlayer),
+        P::AnOpponent(_) => Some(PlayerExpr::opponents(context)),
+        P::AnyOneOf(any) => match &*any.among {
+            P::EachPlayer(_) => Some(PlayerExpr::EachPlayer),
+            P::EachOpponent(_) => Some(PlayerExpr::opponents(context)),
+            _ => None,
+        },
+        _ => None,
+    }
 }

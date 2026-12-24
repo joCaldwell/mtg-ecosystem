@@ -11,7 +11,7 @@ use crate::engine::{
     frame, kir, payment::LockedCost, replacement::ReplacementChoice,
 };
 use mtg_contracts::{
-    CostTerm, Keyword,
+    Keyword,
     kir::{
         Atom, AttackEntry, ChoiceBy, ChoiceDomain, Destination, EntryFace, FaceDownEntry,
         KeywordAction, LibraryPlace, Node, PlayCost, PlayerExpr, Ref, SetExpr, TokenSpec, Verb,
@@ -889,18 +889,12 @@ fn payment_offer(
     if node.payer_chooses_x() {
         return offer("Pay X?", "Choose X", "Don't pay");
     }
-    let object = cost.picks().next();
+    let object = (cost.picks().next()).filter(|_| cost.terms().len() == 1 && !cost.asks_mana());
     let (action, verb, skip) = if let Some(cost) = object {
         let (verb, skip) = payment::object_action(cost.action);
         (Some(payment::object_cost_name(cost)), verb, skip)
-    } else if let Some(action) = cost.terms().iter().find_map(|term| match term {
-        CostTerm::RemovePlayerCounters { counter, amount } => Some(format!(
-            "Pay {amount} {}",
-            format!("{counter:?}").to_lowercase()
-        )),
-        term => Some(format!("Pay {} life", term.life()?)),
-    }) {
-        (Some(action), "Pay", "Pay nothing")
+    } else if !cost.terms().is_empty() {
+        (Some(payment::cost_words(cost)), "Pay", "Pay nothing")
     } else {
         (None, "Pay", "Don't pay")
     };
@@ -963,8 +957,10 @@ pub(super) fn optional(
                 if let Ok(task) = payment.task(txn)
                     && let Some(node) = node
                 {
-                    mana = (payment.cost().asks_mana() && !node.payer_chooses_x())
-                        .then(|| payment.due());
+                    mana = (payment.cost().asks_mana()
+                        && payment.cost().terms().is_empty()
+                        && !node.payer_chooses_x())
+                    .then(|| payment.due());
                     ctx.about = question_subject(txn, d.player, task, node);
                     let bought = txn.bought_at(task).ok().flatten();
                     payment_offer(payment.cost(), node, bought)

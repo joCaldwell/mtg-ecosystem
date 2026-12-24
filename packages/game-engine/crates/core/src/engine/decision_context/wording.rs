@@ -49,6 +49,7 @@ pub(crate) fn verb_words(verb: &mtg_contracts::kir::Verb) -> Option<String> {
 }
 pub(in crate::engine) use menu::option_words;
 pub(in crate::engine) use offers::answer_words;
+pub(in crate::engine) use payment::cost_words;
 pub(in crate::engine::decision_context) use payment::payment_order;
 pub(in crate::engine::decision_context) use replacement::{
     anchor_source, anchor_word, arranged_card, moved,

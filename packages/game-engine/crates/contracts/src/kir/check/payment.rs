@@ -42,7 +42,7 @@ impl Walk<'_, '_> {
         }
     }
 
-    /// CR 118.12a: the payer pays with one object the activation cost names.
+    /// CR 118.12a: the payer pays with objects an activation cost could name.
     /// CR 400.2: a hand payment offers the payer's own hand, privately.
     fn chosen_payment(&self, who: &PlayerExpr, act: Act, what: &What) -> Result<(), KirError> {
         let refused = || unaudited("unsupported resolution object payment");
@@ -66,7 +66,7 @@ impl Walk<'_, '_> {
         };
         // "Another" excludes the source of a permanent action only.
         let permanents = *zone == CostCardZone::Battlefield;
-        if n.fixed() != Some(&Quantity::from(1))
+        if !n.fixed().is_some_and(Quantity::is_positive)
             || !cost_characteristic_predicate(filter, permanents)
             || *another && !permanents
             || act == Act::Exile
@@ -78,7 +78,9 @@ impl Walk<'_, '_> {
             return refused();
         }
         match who {
-            PlayerExpr::ControllerOf { .. } => Ok(()),
+            PlayerExpr::ControllerOf { .. }
+            | PlayerExpr::EachPlayer
+            | PlayerExpr::OpponentsOf { .. } => Ok(()),
             who => self.decider(who),
         }
     }
@@ -132,8 +134,14 @@ impl Walk<'_, '_> {
             price,
             must,
             times,
+            first,
         } = pay;
-        self.payer(who)?;
+        // CR 101.4: each of a group is asked in turn.
+        let group = matches!(who, PlayerExpr::EachPlayer | PlayerExpr::OpponentsOf { .. });
+        match group {
+            true => self.control_player(who, false),
+            false => self.payer(who),
+        }?;
         // A scan has no target list or event to judge the payer against.
         if self.scan {
             for cost in &price.0 {
@@ -146,9 +154,29 @@ impl Walk<'_, '_> {
             }
             return Ok(());
         }
-        let Some(Cost { mana, terms, x }) = price.sole() else {
-            return unaudited("a price of several costs");
-        };
+        // CR 107.3, 702.24a: an X or a repeated price is one cost of one
+        // player.
+        let chosen = |cost: &Cost| matches!(cost.x, Some(CostX::Chosen { .. }));
+        let plain = times.is_none() && !price.0.iter().any(chosen);
+        if price.0.is_empty()
+            || !plain && (group || price.0.len() > 1)
+            || *first && !group
+            || *must && (group || !plain)
+        {
+            return unaudited("unsupported resolution payment");
+        }
+        for cost in &price.0 {
+            self.pay_cost(pay, cost)?;
+        }
+        Ok(())
+    }
+
+    /// One of the costs of `pay`.
+    fn pay_cost(&mut self, pay: &Pay, cost: &Cost) -> Result<(), KirError> {
+        let Pay {
+            who, must, times, ..
+        } = pay;
+        let Cost { mana, terms, x } = cost;
         // CR 107.3: only the payment and what it buys read its X.
         let reads_x = mana.as_ref().is_some_and(|mana| mana.xs > 0)
             || terms.iter().any(|term| term.number() == Some(&CostN::X))
@@ -159,7 +187,7 @@ impl Walk<'_, '_> {
                 CostX::Chosen { .. } => plain && (who.is_you() || pay.any_amount()),
                 CostX::Is(_) => plain || who.is_you(),
             };
-            if !fits || *must {
+            if !fits {
                 return unaudited("resolution payment X");
             }
             self.price_x(x)?;
@@ -167,51 +195,43 @@ impl Walk<'_, '_> {
         if reads_x != x.is_some() {
             return unaudited("resolution payment X");
         }
-        // CR 702.24a: the whole price is asked for at once, so each kind of
-        // cost says how it is multiplied.
+        // CR 702.24a: the whole price is asked for at once.
         match times {
             None => {}
-            Some(CostN::Is(times)) => {
-                self.nonnegative_control_amount(times)?;
-                if !(mana.is_some() || matches!(terms.as_slice(), [CostTerm::Life(_)])) {
-                    return unaudited("repeated resolution payment");
-                }
-            }
+            Some(CostN::Is(times)) => self.nonnegative_control_amount(times)?,
             Some(CostN::X) => {
                 if !matches!(x, Some(CostX::Chosen { .. }))
+                    || !terms.is_empty()
                     || !(mana.as_ref()).is_some_and(|mana| mana.xs == 0 && mana.plus.is_none())
                 {
                     return unaudited("repeated resolution payment");
                 }
             }
         }
-        match (mana, terms.as_slice()) {
-            (Some(mana), []) => self.mana_payment(who, mana),
-            (None, [term]) => self.term_payment(who, *must, term),
-            _ => unaudited("unsupported resolution payment"),
-        }?;
-        if *must
-            && !matches!(terms.as_slice(), [CostTerm::Things { act, what }]
-            if *act == Act::Sacrifice || matches!(what, What::The(_)))
-        {
-            return unaudited("unsupported required resolution payment");
+        // Every order of them is tried (CR 601.2h).
+        if mana.is_none() && terms.is_empty() || terms.len() > 4 {
+            return unaudited("unsupported resolution payment");
         }
-        Ok(())
+        if let Some(mana) = mana {
+            // "If you can't" has no mana window to fail in.
+            if *must {
+                return unaudited("unsupported required resolution payment");
+            }
+            self.mana_payment(who, mana)?;
+        }
+        terms
+            .iter()
+            .try_for_each(|term| self.term_payment(pay, term))
     }
 
     fn mana_payment(&mut self, who: &PlayerExpr, mana: &ManaPrice) -> Result<(), KirError> {
-        let printed = mana.base.generic.is_positive() || !mana.base.colored.is_empty();
-        match mana.hybrid.as_slice() {
-            [] => {}
-            // CR 107.4e: two distinct colors.
-            [symbol]
-                if !printed
-                    && mana.base.parts.is_empty()
-                    && mana.plus.is_none()
-                    && who.is_you()
-                    && matches!(symbol.colors[..], [HybridPayment::Mana(a), HybridPayment::Mana(b)]
-                        if a != b && a != crate::Color::C && b != crate::Color::C) => {}
-            _ => return unaudited("invalid hybrid resolution payment"),
+        // CR 107.4e: each symbol is two distinct colors.
+        let two = |symbol: &crate::ColorHybridSymbol| {
+            matches!(symbol.colors[..], [HybridPayment::Mana(a), HybridPayment::Mana(b)]
+                if a != b && a != crate::Color::C && b != crate::Color::C)
+        };
+        if !mana.hybrid.iter().all(two) {
+            return unaudited("invalid hybrid resolution payment");
         }
         if mana.base.generic.is_negative() || !mana.base.colored.is_empty() && mana.plus.is_some() {
             return unaudited("invalid fixed mana payment");
@@ -222,18 +242,14 @@ impl Walk<'_, '_> {
         }
     }
 
-    fn term_payment(
-        &mut self,
-        who: &PlayerExpr,
-        must: bool,
-        term: &CostTerm,
-    ) -> Result<(), KirError> {
+    fn term_payment(&mut self, pay: &Pay, term: &CostTerm) -> Result<(), KirError> {
+        let Pay { who, must, .. } = pay;
         match term {
             CostTerm::Life(CostN::X) => Ok(()),
             CostTerm::Life(CostN::Is(amount)) => self.price_number(who, amount),
             CostTerm::Player { kind, n } => {
                 let some = n.fixed().is_some_and(Quantity::is_positive);
-                match *kind == crate::kir::PlayerCounterKind::Energy && some && who.is_you() {
+                match *kind == crate::kir::PlayerCounterKind::Energy && some {
                     true => Ok(()),
                     false => unaudited("unsupported resolution payment"),
                 }
@@ -254,10 +270,13 @@ impl Walk<'_, '_> {
                 {
                     return unaudited("payment:source_not_on_battlefield");
                 }
-                match must && who.is_you() && matches!(act, Act::Sacrifice | Act::Exile) {
+                match who.is_you() && matches!(act, Act::Sacrifice | Act::Exile) {
                     true => Ok(()),
                     false => unaudited("unsupported source payment"),
                 }
+            }
+            CostTerm::Things { act, .. } if *must && *act != Act::Sacrifice => {
+                unaudited("unsupported required resolution payment")
             }
             CostTerm::Things { act, what } => self.chosen_payment(who, *act, what),
         }

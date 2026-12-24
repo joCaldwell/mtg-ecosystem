@@ -12,6 +12,8 @@ pub(super) enum Payer {
     /// The player accounted at a condition's printed `who`, read once the
     /// block's player anaphors are resolved.
     As(String),
+    /// Any of several players: no one is named (CR 118.12a).
+    Any,
 }
 
 /// A row the walk copies from another path's accounted player once the
@@ -227,8 +229,8 @@ pub(super) fn refs(
     let repeats = |at: &str| matches!(paths.effect(at), Some(ast::Effect::PayCost(pay)) if pay.times.is_some());
     let priced_x = match typed {
         ast::Ability::Triggered(block) if !x_announced && result_x.is_none() => {
-            super::super::control::sole_x(&block.effects).and_then(|(index, x)| {
-                let payment = format!("/effects/{index}/steps/0");
+            super::super::control::priced_x(&block.effects, None).and_then(|((index, step), x)| {
+                let payment = format!("/effects/{index}/steps/{step}");
                 let symbol = (matches!(x, PrintedX::Chosen(_)) && !repeats(&payment))
                     .then(|| format!("{payment}/costs/0"));
                 evidence
@@ -418,6 +420,7 @@ impl<'a> Walker<'a> {
 
     pub(super) fn pay(&mut self, at: String, payer: &Payer) {
         match payer {
+            Payer::Any => {}
             Payer::Ref(payer) => self.refer(at, payer.clone()),
             Payer::As(from) => self.copies.push(RowCopy {
                 to: at,
@@ -467,10 +470,7 @@ impl<'a> Walker<'a> {
                 })
                 .collect();
             // CR 118.12a: a payer is one named player.
-            if copy.payer
-                && !matches!(rows.as_slice(),
-                    [RefEntry::Ref(row)] if row.path == copy.to && row.scope.is_none())
-            {
+            if copy.payer && !matches!(rows.as_slice(), [row] if entry_path(row) == copy.to) {
                 return Err(no("payer:condition"));
             }
             self.out.extend(rows);

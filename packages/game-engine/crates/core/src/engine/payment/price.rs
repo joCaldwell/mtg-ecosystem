@@ -7,11 +7,6 @@ use mtg_contracts::kir::{
 };
 use mtg_contracts::{CostCardZone, CostQuantity};
 
-/// The one cost of `pay`.
-pub(super) fn sole(pay: &Pay) -> Result<&Cost, String> {
-    pay.price.sole().ok_or("a price of several costs".into())
-}
-
 /// CR 601.2f, 608.2h: a cost with its amounts read, as today's terms.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -35,17 +30,22 @@ impl LockedCost {
         self.mana.is_some()
     }
 
+    pub(in crate::engine) fn mana(&self) -> Option<&ManaCost> {
+        self.mana.as_ref()
+    }
+
     pub(in crate::engine) fn terms(&self) -> &[CostTerm] {
         &self.terms
     }
 }
 
-/// CR 107.3f, 702.24a: the price of `pay` with `x` for its X (0 until it is
+/// CR 107.3f, 702.24a: `cost` of `pay` with `x` for its X (0 until it is
 /// known), paid `times` over. `None`: no one can pay so much (CR 118.3).
 pub(super) fn lock(
     txn: &RulesTxn,
     task: &Task,
     pay: &Pay,
+    cost: &Cost,
     x: Option<&Quantity>,
     times: Option<&Quantity>,
 ) -> Result<Option<LockedCost>, String> {
@@ -55,7 +55,6 @@ pub(super) fn lock(
         Some(CostN::X) => Some(x),
         _ => times,
     };
-    let cost = sole(pay)?;
     let mut locked = LockedCost::default();
     if let Some(price) = &cost.mana {
         let symbols = price.base.colored.len() + price.hybrid.len();
@@ -164,13 +163,25 @@ pub(super) fn can_pay(
             }),
             CostTerm::Object {
                 cost: ObjectCost::Chosen(cost),
-            } if cost.action.takes_hand_cards() => (txn.state.rules.objects.values())
-                .any(|object| object.zone == (Zone::Hand { owner: payer })),
+            } if cost.action.takes_hand_cards() => {
+                let held = (txn.state.rules.objects.values())
+                    .filter(|object| object.zone == (Zone::Hand { owner: payer }));
+                held.count() >= cost.least_count()
+            }
+            // CR 118.10: no thing pays for two of them.
             CostTerm::Object {
                 cost: ObjectCost::Chosen(cost),
             } => {
-                let able = txn.eligible_cost_objects(payer, source, cost, false)?.len();
-                u32::try_from(able).unwrap_or(u32::MAX) >= cost.locked_count()?
+                let mut groups = vec![];
+                for rival in locked.picks() {
+                    if rival == cost
+                        || chosen_cost::rivals(cost, rival) && !rival.action.takes_hand_cards()
+                    {
+                        let eligible = txn.eligible_cost_objects(payer, source, rival, false)?;
+                        groups.push((eligible, rival.least_count()));
+                    }
+                }
+                chosen_cost::coverable(&groups)
             }
             _ => return Err("unsupported term in a resolution price".into()),
         };

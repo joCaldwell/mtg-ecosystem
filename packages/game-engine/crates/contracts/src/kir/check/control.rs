@@ -541,7 +541,9 @@ impl Walk<'_, '_> {
             (Domain::Players { .. }, _) => {
                 // CR 608.2d: one member needs no distribution. Only
                 // the proved actions have a durable address here.
-                distributable = self.at_most_one_member(over) || node.pays_any();
+                distributable = self.at_most_one_member(over)
+                    || node.pays_any()
+                    || signatures::asks_each_player(var, body);
                 let once = self
                     .chosen_opponent
                     .is_some_and(|(_, member)| member == var)

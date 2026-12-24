@@ -1,0 +1,69 @@
+//! CR 118.12: prices a resolving spell or ability asks for.
+use mtg_witness::{record, run_cases};
+
+const KILLER: &str = record!("0f30f32f-3c4c-4f73-8b2a-82045a40bda9");
+const TITHE: &str = record!("153376c9-dffd-458c-8ce3-a4c8269bc4e9");
+const PACT: &str = record!("f3e213a4-ba5a-468a-93b3-c0a34e1bd725");
+const PRISON: &str = record!("d4e2cc1a-4212-4284-9ebe-d3c40931de50");
+
+#[test]
+fn resolving_prices() {
+    run_cases(&[
+        (
+            "the one Treasure can't be both the mana and the sacrificed token",
+            &[KILLER, TITHE],
+            "any; 0B Killer Service; 0B Smothering Tithe; 0B Forest; 2B Island*2; 3B Island*2; libs Forest*9",
+            "to_choice; opt n; req; chk tok 0=1; to_choice; opt y; pay 3,4; to_choice; opt y; pay 5,6; to_choice; opt y; mana 2; mana T0; col G; pay; req",
+            "tok 0=1; tap 2=n",
+        ),
+        (
+            "two mana and a token buy the Rhino",
+            &[KILLER, TITHE],
+            "any; 0B Killer Service; 0B Smothering Tithe; 0B Forest*2; 2B Island*2; 3B Island*2; libs Forest*9",
+            "to_choice; opt n; to_choice; opt y; pay 4,5; to_choice; opt y; pay 6,7; to_choice; opt y; pay 2,3; recover; pick 0; settle_stack",
+            "tok 0=1; pt T-1=4/4",
+        ),
+        (
+            "each opponent chooses a price it can pay, or loses life",
+            &[record!("a3643f66-dfa2-4275-a093-23e162496354")],
+            "any; 0B Perforating Artist; 1B Grizzly Bears; 1H Island; 2H Forest*2; libs Forest*9",
+            "to Attackers; atk 0->1; settle; to_choice; leaves; chk offer_count=3; pick 1; recover; pick 0; chk offer_count=3; pick 0; req",
+            "life 1=37; life 2=37; life 3=37; zone 2=G1",
+        ),
+        (
+            "the first of any players to pay is enough",
+            &[PRISON],
+            "any; 0H Icy Prison; 0B Island*3; 1B Grizzly Bears; 2B Island*3; 1B Island*3; libs Forest*9",
+            "cast 0; pay 1..=3; pass 4; pick 0; settle_stack; to_turn 3; to_choice; opt n; recover; opt y; pay 8..=10; req; chk reason=Priority; settle_stack",
+            "zone 0=B; zone 4=E",
+        ),
+        (
+            "any opponent may: all are asked, and one leaves while asked",
+            &[record!("ef75be00-1a88-47a1-a1ae-fe2c9881a798")],
+            "any; 0B Desecration Demon; 1B Grizzly Bears*2; 2B Grizzly Bears; 3B Grizzly Bears; libs Forest*9",
+            "to_choice; pick 1; chk offer_count=2; concede 2; pick 1; req",
+            "tap 0=y; ctr 0:+1/+1=1; zone 1=G1; zone 4=G3",
+        ),
+        (
+            "a player who doesn't pay for the Pact loses, and the game goes on",
+            &[PACT],
+            "any; 0H Pact of Negation; 0H Grizzly Bears; 0B Forest*2; 0B Island*5; libs Forest*9",
+            "cast 1; pay 2,3; cast 0; t s0; settle_stack; chk zone 1=G0; to_turn 3; to_choice; recover; opt n; req",
+            "live 0=n; live 1=y",
+        ),
+        (
+            "a price nobody can pay is \"if you can't\"",
+            &[record!("c63a17b8-d183-48c7-bb04-edbfffba1e03")],
+            "any; 0H Greenbelt Rampager; 0B Forest*2; libs Forest*9",
+            "play 0 pay=1; settle_stack",
+            "zone 0=H0; energy 0=1",
+        ),
+        (
+            "the spell's own X is the price",
+            &[record!("56aec5bd-a8e8-403f-b339-0fc817426428")],
+            "any; 0H Clash of Wills; 0B Island*4; 0H Grizzly Bears; 0B Forest*4; libs Forest*9",
+            "cast 5; pay 6,7; cast 0; x 2; t s0; pay 1..=4; pass 4; opt y; pay 8,9; settle_stack",
+            "zone 5=B",
+        ),
+    ]);
+}

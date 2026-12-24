@@ -118,12 +118,13 @@ use instead::{Instead, instead, names_only_the_originals, names_result_of, refer
 pub(super) use optional::keeps_objects;
 use optional::{may_move, on_decline};
 pub(crate) use optional::{optional, optional_or, with_decider};
-pub(super) use payments::{capped_payment, sentence_payment, sole_x};
+pub(super) use payments::priced_x;
+pub(crate) use payments::{any_player, printed_price};
 use payments::{printed_x, reads_x};
 use peel::Repeat;
 use peel::pays_x;
-pub(crate) use peel::{announced_decider, may_decider, reflexive_sacrifice};
-pub(super) use peel::{exile_payment, pays_defined_x, peel, peel_at, peel_branch, peel_triggered};
+pub(crate) use peel::{announced_decider, may_decider, object_payment, reflexive_sacrifice};
+pub(super) use peel::{peel, peel_at, peel_branch, peel_triggered};
 
 fn reject<T>(detail: &str) -> Result<T, Failure> {
     Err(unsupported("compose.control", detail))
@@ -156,19 +157,12 @@ enum Kind<'e> {
         unless: bool,
         otherwise: Option<ast::SentenceOtherwiseOn>,
     },
-    /// The exact preceding typed payment and its printed reference paths.
-    Pays {
-        path: String,
-        step: PaymentStep<'e>,
-        outcome: Outcome,
-        /// The reader's condition path and printed decider (implicit for "you").
-        reader: String,
-        who: Option<&'e ast::PlayerRef>,
-        otherwise: Option<ast::SentenceOtherwiseOn>,
-    },
-    Unless {
+    /// CR 118.12a: "unless [a player] pays", or "if".
+    Asks {
         path: String,
         condition: &'e ast::ConditionPays,
+        unless: bool,
+        otherwise: bool,
     },
     /// The step's original instructions precede its replacement's.
     Instead {
@@ -179,24 +173,6 @@ enum Kind<'e> {
     },
     /// Keep one printed branch together, including its own control.
     Branch,
-}
-
-#[derive(Clone, Copy, Debug)]
-enum PaymentStep<'e> {
-    Pay(&'e ast::EffectPayCost),
-    Sacrifice(&'e ast::EffectSacrifice),
-    Exile,
-}
-
-impl PaymentStep<'_> {
-    /// CR 118.12: a mandatory payment must start if possible.
-    fn required(self) -> bool {
-        match self {
-            Self::Pay(_) => false,
-            Self::Sacrifice(sacrifice) => sacrifice.optional.is_none(),
-            Self::Exile => true,
-        }
-    }
 }
 
 /// A block's sentences with their control peeled off.
@@ -219,10 +195,7 @@ impl Peeled<'_> {
     pub(super) fn choices_only(&self) -> bool {
         self.repeat.is_none()
             && self.wraps.iter().all(|wrap| match wrap.kind {
-                Kind::Optional { .. }
-                | Kind::Attempt { .. }
-                | Kind::Pays { .. }
-                | Kind::Unless { .. } => true,
+                Kind::Optional { .. } | Kind::Attempt { .. } | Kind::Asks { .. } => true,
                 Kind::Condition { condition, .. } => decision_read(condition).is_some(),
                 Kind::Instead { .. } | Kind::Branch => false,
             })

@@ -103,7 +103,7 @@ pub(crate) fn enclosed(from: usize) {
 
 /// CR 603.12: `control::peel` read the "When you do" step at `reflexive`
 /// (an archive path) as reading the action at `producer`, the one step of
-/// the sentence before it, rather than a payment.
+/// the sentence before it.
 pub(crate) fn performed_reflexive(reflexive: String, producer: String) {
     BLOCK.with(|block| {
         if let Some(table) = block.borrow_mut().as_mut() {
@@ -165,43 +165,67 @@ pub(crate) fn payment_binds_x(body: String, payment: String, x: PrintedX<&ast::A
                 KeptX {
                     payment,
                     printed,
-                    lowered: None,
+                    id: None,
                 },
             );
         }
     });
 }
 
-fn with_kept_x<R>(sentence: &ast::Sentence, read: impl FnOnce(&mut KeptX) -> R) -> Option<R> {
-    BLOCK.with(|block| {
-        let mut block = block.borrow_mut();
-        let table = block.as_mut()?;
-        let path = placed(table, sentence.steps.first()?)?;
-        let (sentence, _) = path.rsplit_once("/steps/")?;
-        table.kept_x.get_mut(sentence).map(read)
-    })
-}
-
-/// What fixes the X `sentence` reads from its payment; `None` when no
-/// payment prints the sentence's X ([`payment_binds_x`]).
-pub(crate) fn printed_x(sentence: &ast::Sentence) -> Option<PrintedX<HeldAmount>> {
-    with_kept_x(sentence, |paid| paid.printed.clone())
-}
-
-/// Record the lowered X of the payment `sentence` reads, with the name the
-/// payment is kept under.
-pub(crate) fn keep_x(sentence: &ast::Sentence, x: (u32, mtg_contracts::kir::CostX)) {
-    with_kept_x(sentence, |paid| paid.lowered = Some(x));
-}
-
-/// The X [`keep_x`] recorded for the payment at `payment` (an
-/// archive step path).
-pub(crate) fn kept_x(payment: &str) -> Option<(u32, mtg_contracts::kir::CostX)> {
+/// What fixes the X of the payment `step`, when the sentence after it reads
+/// that X ([`payment_binds_x`]).
+pub(crate) fn printed_x(step: &ast::Effect) -> Option<PrintedX<HeldAmount>> {
+    let path = step_path(step)?;
     BLOCK.with(|block| {
         let block = block.borrow();
-        let mut paid = block.as_ref()?.kept_x.values();
-        paid.find(|paid| paid.payment == payment)?.lowered.clone()
+        let mut kept = block.as_ref()?.kept_x.values();
+        Some(kept.find(|kept| kept.payment == path)?.printed.clone())
     })
+}
+
+/// The payment `step` is kept as `id`.
+pub(crate) fn keep_x(step: &ast::Effect, id: u32) {
+    let path = step_path(step);
+    BLOCK.with(|block| {
+        if let Some(table) = block.borrow_mut().as_mut() {
+            for kept in table.kept_x.values_mut() {
+                if Some(&kept.payment) == path.as_ref() {
+                    kept.id = Some(id);
+                }
+            }
+        }
+    });
+}
+
+/// The payment whose X `sentence` reads, once it has lowered.
+pub(crate) fn kept_x(sentence: &ast::Sentence) -> Option<u32> {
+    BLOCK.with(|block| {
+        let block = block.borrow();
+        let table = block.as_ref()?;
+        let path = placed(table, sentence.steps.first()?)?;
+        let (sentence, _) = path.rsplit_once("/steps/")?;
+        table.kept_x.get(sentence)?.id
+    })
+}
+
+/// CR 118.12: the step at `path` is a cost its next sentence asks about.
+pub(crate) fn payment(path: String) {
+    BLOCK.with(|block| {
+        if let Some(table) = block.borrow_mut().as_mut() {
+            table.payments.insert(path);
+        }
+    });
+}
+
+pub(crate) fn is_payment(step: &ast::Effect) -> bool {
+    matches!(step, ast::Effect::Sacrifice(_) | ast::Effect::Exile(_))
+        && BLOCK.with(|block| {
+            let block = block.borrow();
+            let Some(table) = block.as_ref().filter(|table| !table.payments.is_empty()) else {
+                return false;
+            };
+            placed(table, step).is_some_and(|path| table.payments.contains(&path))
+        })
 }
 
 /// The bound X [`defer_x_to_payment`] handed to the payment printed on

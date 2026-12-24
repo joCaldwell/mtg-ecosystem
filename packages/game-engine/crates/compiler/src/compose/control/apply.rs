@@ -309,9 +309,6 @@ fn push_wrap(
         Some(Kind::Condition {
             otherwise: None, ..
         })
-        | Some(Kind::Pays {
-            otherwise: None, ..
-        })
         | Some(Kind::Optional { .. }) => created_after(&mut body),
         _ => vec![],
     };
@@ -336,7 +333,7 @@ fn push_wrap(
     give(nodes, named);
     // CR 118.12: a payment and what reads it are steps of their own.
     let mut steps = match (child.kind, node) {
-        (Some(Kind::Pays { .. } | Kind::Unless { .. }), Node::Seq(steps)) => steps,
+        (Some(Kind::Asks { .. }), Node::Seq(steps)) => steps,
         (_, node) => vec![node],
     };
     let last = steps.pop();

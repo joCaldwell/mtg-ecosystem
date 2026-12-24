@@ -158,7 +158,8 @@ pub(super) fn lower_triggered_block(
     // payment's X, which `control::peel_triggered` gives that payment.
     check_block_fields(&[(
         "variableConstraints",
-        variable_constraints.is_some() && control::capped_payment(ability).is_none(),
+        variable_constraints.is_some()
+            && control::priced_x(effects, variable_constraints.as_deref()).is_none(),
     )])?;
     // CR 603.2h: the AST admits only "Do this only once each
     // turn" (maximum 1, period turn).

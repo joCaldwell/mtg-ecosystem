@@ -29,7 +29,9 @@ pub(super) use ceiling::{
     Bound, ManaCeiling, Supply, bound_short, life_ceiling, life_in_reach, mana_ceiling,
     power_may_rise, uses_staying,
 };
-pub(super) use choose::{coverable, pay_chosen_costs, pick_reason, reverse_unpayable_choice};
+pub(super) use choose::{
+    coverable, open_choices, pay_chosen_costs, pick_reason, reverse_unpayable_choice,
+};
 pub(super) use mana::{ChosenFunding, FundingVerdict};
 pub(super) use payable::SpellPayer;
 pub(super) use reach::count_in_reach;
@@ -701,7 +703,7 @@ fn can_choose_cost<A: LifeAmount>(
 
 /// CR 601.2h: whether paying `a` with an object leaves it unable to pay `b`.
 /// A permanent tapped or a card revealed first can still be given up.
-fn rivals(a: &ChosenObjectCost, b: &ChosenObjectCost) -> bool {
+pub(super) fn rivals(a: &ChosenObjectCost, b: &ChosenObjectCost) -> bool {
     let gives_up = |action| !matches!(action, Tap | Reveal);
     a.action == Tap && b.action == Tap || gives_up(a.action) && gives_up(b.action)
 }

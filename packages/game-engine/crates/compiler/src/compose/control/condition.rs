@@ -461,7 +461,7 @@ impl Site<'_> {
         // CR 118.12: the sibling immediately before the reader, when it
         // records a decision: one player's action or a resolution payment,
         // possibly under its own condition. An intervening instruction cannot
-        // supply the dependency (as for `paid_sentence`), except the reader of
+        // supply the dependency, except the reader of
         // the opposite outcome ([`decision_sentence`]).
         let (siblings, index, decided, conditional) = siblings
             .filter(|_| path == top)
@@ -484,9 +484,15 @@ impl Site<'_> {
         if conditional && outcome != ast::PlayerFilterPrecedingAction::Performed {
             return reject("decision:conditional_step");
         }
-        let decider = match who {
-            Some(_) => self.player(&format!("{path}/who"))?,
-            None => PlayerExpr::you(self.context),
+        let decider = match (who, decided) {
+            // "If a player does", of those just asked.
+            (Some(ast::PlayerRef::APlayer(_) | ast::PlayerRef::They(_)), Node::Pay(pay))
+                if pay.who.is_group() =>
+            {
+                pay.who.clone()
+            }
+            (Some(_), _) => self.player(&format!("{path}/who"))?,
+            (None, _) => PlayerExpr::you(self.context),
         };
         if decider_of(decided) != Some(&decider) {
             return reject("decision_player");

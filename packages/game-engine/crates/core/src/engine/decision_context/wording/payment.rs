@@ -5,7 +5,7 @@ use super::{
     PROMPT_LIMIT, Prompt, casting, choices, counted, counter_name, menu, replacement, source_name,
 };
 use crate::engine::decision_context::{
-    identified_candidate_object, object_candidate_text, sources,
+    identified_candidate_object, mana_symbols, object_candidate_text, sources,
 };
 use crate::engine::{
     Action, Candidate, ChosenCostAction, ChosenObjectCost, CostChoiceAction, CostQuantity,
@@ -77,7 +77,7 @@ fn describe_sacrifice(
         }
         (Frame::ManaAbility { activation }, _) => activation.ability.costs.chosen(),
         (Frame::ReplacementOrder { .. }, _) => replacement::entry_gift(frame),
-        (Frame::Paying { payment }, _) => payment.cost().picks().next(),
+        (Frame::Paying { payment }, _) => payment.asked(),
         _ => None,
     };
     // CR 107.1c: any number, or at most `n`.
@@ -312,7 +312,7 @@ fn chosen<C: PartialEq>(
             (txn.asked_term().ok()).and_then(|term| term.chosen_object().cloned())
         }
         Frame::ManaAbility { activation } => activation.ability.costs.chosen().cloned(),
-        Frame::Paying { payment } => payment.cost().picks().next().cloned(),
+        Frame::Paying { payment } => payment.asked().cloned(),
         _ => None,
     };
     if let Some(cost) = cost.filter(|c| CostChoiceAction::<C>::from(c.action) == *action) {
@@ -324,7 +324,9 @@ fn chosen<C: PartialEq>(
             return (object_cost_name(&cost), "Tap", None);
         }
         let count = match frame {
-            Frame::ChosenObjectCost { .. } | Frame::ManaAbility { .. } => cost.fixed_count(),
+            Frame::ChosenObjectCost { .. } | Frame::ManaAbility { .. } | Frame::Paying { .. } => {
+                cost.fixed_count()
+            }
             Frame::AdditionalCosts { .. } => None,
             _ => Some(1),
         };
@@ -617,6 +619,40 @@ pub(super) fn object_cost_detail(
         _ => "",
     };
     words(&filter, &format!("untapped {item}"), whose)
+}
+
+/// "Pay {1} and sacrifice an artifact": a whole cost paid while something
+/// resolves.
+pub(in crate::engine) fn cost_words(cost: &payment::LockedCost) -> String {
+    let mana = cost
+        .mana()
+        .map(|mana| format!("Pay {}", mana_symbols(mana)));
+    let terms = cost.terms().iter().map(|term| match term {
+        CostTerm::RemovePlayerCounters { counter, amount } => {
+            format!("Pay {amount} {}", format!("{counter:?}").to_lowercase())
+        }
+        CostTerm::Object {
+            cost: ObjectCost::Chosen(cost),
+        } => object_cost_name(cost),
+        CostTerm::Object {
+            cost: ObjectCost::Source { action },
+        } => format!("{} it", object_action(*action).0),
+        term => format!("Pay {} life", term.life().cloned().unwrap_or_default()),
+    });
+    let mut words = String::new();
+    for part in mana.into_iter().chain(terms) {
+        if words.is_empty() {
+            words = part;
+            continue;
+        }
+        // "Pay {1} and 2 life".
+        let part = part
+            .strip_prefix("Pay ")
+            .map_or_else(|| part[..1].to_lowercase() + &part[1..], str::to_owned);
+        words += " and ";
+        words += &part;
+    }
+    words
 }
 
 pub(super) fn object_cost_name(cost: &ChosenObjectCost) -> String {

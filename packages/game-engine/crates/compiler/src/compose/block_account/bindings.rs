@@ -167,6 +167,8 @@ impl Walker<'_> {
                 (None, false) if path.strip_suffix("/costs/0") == self.priced_x.as_deref() => {
                     bound_var(self.priced_x.as_deref().unwrap_or_default())
                 }
+                // CR 107.3a: "unless its controller pays {X}".
+                (None, false) if self.x_announced => announced_x(),
                 _ => return Err(no("binding:x-symbol")),
             };
             for member in &object.members {
@@ -243,6 +245,26 @@ impl Walker<'_> {
         Ok(())
     }
 
+    /// CR 118.12: the costs under `path` are paid by its printed `who`.
+    fn names_payer(&mut self, path: &str, who: &ast::PlayerRef) {
+        use ast::PlayerRef as P;
+        self.payer = match who {
+            P::You(_) => None,
+            // "Unless its controller pays": the controller the condition
+            // evaluates is the payer.
+            P::Controller(_) => Some(Payer::Ref(step_result(
+                format!("{path}/who"),
+                StepResultRole::Selection,
+            ))),
+            P::APlayer(_) | P::AnOpponent(_) | P::AnyOneOf(_) | P::EachPlayer(_) => {
+                Some(Payer::Any)
+            }
+            // Any other payer is the one player accounted there, once its
+            // anaphors resolve.
+            _ => Some(Payer::As(format!("{path}/who"))),
+        };
+    }
+
     /// Account condition payers, cost payers/sources, and implicit controller
     /// operands (`YouAttack`, `your_turn`, unprinted `who`).
     pub(super) fn cost_and_implicit_refs(
@@ -258,40 +280,26 @@ impl Walker<'_> {
 
         let tree = self.tree;
         // CR 118.12a: a cost in a condition is paid by the condition's
-        // player: "that player" pays as the named player, "its controller"
-        // as the controller the condition evaluates; a player chosen as it
-        // resolves ("unless any player pays {2}") is not accounted.
+        // player.
         if field == Some("condition") {
             match self.paths.condition(path) {
-                Some(ast::Condition::Pays(pays)) => match &*pays.who {
-                    ast::PlayerRef::You(_) => {}
-                    // "Unless its controller pays": the controller the
-                    // condition evaluates is the payer.
-                    ast::PlayerRef::Controller(_) => {
-                        self.payer = Some(Payer::Ref(step_result(
-                            format!("{path}/who"),
-                            StepResultRole::Selection,
-                        )));
-                    }
-                    // Any other payer is the one player accounted at the
-                    // condition's printed `who`, once its anaphors resolve.
-                    _ => self.payer = Some(Payer::As(format!("{path}/who"))),
-                },
+                Some(ast::Condition::Pays(pays)) => self.names_payer(path, &pays.who),
                 Some(ast::Condition::Variant27(_)) => {
                     return Err(no("payer:condition"));
                 }
                 _ => {}
             }
         }
+        if let Some(ast::Effect::PayCost(pay)) = effect {
+            self.names_payer(path, &pay.who);
+        }
         // Effects whose unprinted creator or recipient is the controller.
-        // CR 118.8: each cost a spell, ability or keyword chooses from names
-        // its payer.
-        let chosen_from = matches!(cost, Some(ast::Cost::Choice(_)))
-            && (path.starts_with("/costs/") || path.starts_with("/keywords/"));
+        // CR 118.8, 118.12b: each of several costs names its own payer.
+        let chosen_from = matches!(cost, Some(ast::Cost::Choice(_)));
         if tree.word(index, "cost").is_some() && !chosen_from {
             if matches!(
                 cost,
-                Some(ast::Cost::Choice(_) | ast::Cost::CollectEvidence(_) | ast::Cost::Forage(_))
+                Some(ast::Cost::CollectEvidence(_) | ast::Cost::Forage(_))
             ) {
                 return Err(no("payment:intrinsic"));
             }

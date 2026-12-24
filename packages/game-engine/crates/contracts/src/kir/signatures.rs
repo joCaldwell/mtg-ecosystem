@@ -12,7 +12,7 @@ mod feasible;
 mod slots;
 
 pub use actions::{
-    PerformedRejection, distributes_object_actions, distributes_player_actions,
+    PerformedRejection, asks_each_player, distributes_object_actions, distributes_player_actions,
     group_movement_player, kept_step, performed_movement, performed_producer,
 };
 pub use evaluated::Evaluated;

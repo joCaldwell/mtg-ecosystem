@@ -20,6 +20,10 @@ pub struct Pay {
     /// is offered (CR 608.2h); `X` is the payer's number.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub times: Option<CostN>,
+    /// CR 118.12a: "unless any player pays": the first payment is enough. Else
+    /// each player of `who` is asked in turn order (CR 101.4).
+    #[serde(default, skip_serializing_if = "crate::is_false")]
+    pub first: bool,
 }
 
 impl Pay {
@@ -30,6 +34,7 @@ impl Pay {
             price: price.into(),
             must: false,
             times: None,
+            first: false,
         }
     }
 

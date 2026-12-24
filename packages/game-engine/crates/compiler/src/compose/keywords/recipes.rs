@@ -50,7 +50,7 @@ impl Instance<'_> {
     pub(super) fn payment(&self) -> Result<kir::Price, Failure> {
         self.cost()?;
         let costs = self.keyword.cost.as_deref().unwrap_or_default();
-        control::sentence_payment(costs, None).map_err(|_| self.refuse("resolving:cost"))
+        control::printed_price(costs, None).map_err(|_| self.refuse("resolving:cost"))
     }
 
     /// CR 702.6a: "Activate only ..." after its cost.

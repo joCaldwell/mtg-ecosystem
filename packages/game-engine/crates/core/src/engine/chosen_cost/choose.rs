@@ -7,7 +7,7 @@ use crate::engine::payment::PaymentBinding;
 use crate::engine::{
     Candidate, Casting, ChosenCostAction, ChosenObjectCost, CostChoiceAction, CostTerm, Decision,
     Frame, JointRule, ObjectId, PlayerId, Quantity, Reason, Rules, RulesTxn, Shape, Slot, SlotRole,
-    StackInstance, optional_costs,
+    optional_costs,
 };
 use ChosenCostAction::Sacrifice;
 use mtg_contracts::kir::CounterKind;
@@ -177,9 +177,10 @@ pub(in crate::engine) fn coverable(groups: &[(Vec<ObjectId>, usize)]) -> bool {
 /// CR 601.2h: the objects that may be picked for the choosing term `terms`
 /// has at `picks.len()`, after `picks` were made for the ones before it: each
 /// can be part of an answer that leaves the later costs payable.
-fn open_choices(
+pub(in crate::engine) fn open_choices(
     txn: &RulesTxn,
-    entry: &StackInstance,
+    (player, source): (PlayerId, Option<ObjectId>),
+    reserved: bool,
     terms: &[ChoosingTerm],
     picks: &[Vec<ObjectId>],
 ) -> Result<Vec<ObjectId>, String> {
@@ -187,10 +188,8 @@ fn open_choices(
         .get(picks.len())
         .and_then(|(term, _)| term.chosen_object()))
     .ok_or("missing chosen-object cost")?;
-    let reserved = txn.chosen_tap_reservation(entry);
-    let source = entry.source_id()?;
     let eligible = |cost: &ChosenObjectCost| {
-        let mut eligible = txn.eligible_cost_objects(entry.controller, source, cost, reserved)?;
+        let mut eligible = txn.eligible_cost_objects(player, source, cost, reserved)?;
         for ((term, _), picked) in terms.iter().zip(picks) {
             if term
                 .chosen_object()
@@ -242,7 +241,13 @@ fn chosen_cost_request(
     let Some(cost) = term.chosen_object() else {
         return counter_cost_request(txn, player, term, counter_source);
     };
-    let eligible = open_choices(txn, entry, &terms, &cast.picks)?;
+    let eligible = open_choices(
+        txn,
+        (player, entry.source),
+        txn.chosen_tap_reservation(entry),
+        &terms,
+        &cast.picks,
+    )?;
     let reason = pick_reason(cost.action);
     if let Some(minimum) = cost.minimum_power {
         let choices = total_power_choices(txn, &eligible, minimum, activation_label(txn)?)?;

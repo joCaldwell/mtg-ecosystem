@@ -294,10 +294,21 @@ fn created_body(
         vars.names.reserve(names::nodes(before));
         vars.names.reserve(names::nodes(&onto.instructions));
         let mut program = onto.clone();
+        let paid = asks_first(effects);
+        let printed;
+        let lowered = match paid {
+            Some(_) => {
+                let mut plain = effects.to_vec();
+                (plain[1].condition, plain[1].condition_kind) = (None, None);
+                printed = crate::references::copied_sentences(effects, plain);
+                &printed[..]
+            }
+            None => effects,
+        };
         crate::references::own_program(|| {
             append_spell_effects(
                 &mut program,
-                effects,
+                lowered,
                 source_block as usize,
                 &mut BTreeMap::new(),
                 scope,
@@ -305,6 +316,9 @@ fn created_body(
                 &vars,
             )
         })?;
+        if let Some(paid) = paid {
+            decide(&mut program, onto.instructions.len(), paid, &vars)?;
+        }
         let reads = |id: u32| {
             names::nodes(&program.instructions).any(|node| {
                 kir::past_reads(node).is_none_or(|reads| reads.contains(&kir::Past::Kept { id }))
@@ -317,6 +331,60 @@ fn created_body(
         }
         known = taken.into_iter().map(|(_, from)| from).collect();
     }
+}
+
+/// CR 118.12, 603.7: a body that is "pay [cost]. If you don't, ..." or "If you
+/// do": whether its second sentence follows the payment or its absence.
+fn asks_first(effects: &[ast::Sentence]) -> Option<bool> {
+    let [pay, reader] = effects else {
+        return None;
+    };
+    if !matches!(pay.steps.as_slice(), [ast::Effect::PayCost(_)])
+        || reader.condition_kind != Some(ast::SentenceConditionKind::If)
+        || reader.condition_position.is_some()
+        || reader.otherwise.is_some()
+    {
+        return None;
+    }
+    match control::decision_read(reader.condition.as_deref()?)? {
+        (None, ast::PlayerFilterPrecedingAction::Performed) => Some(true),
+        (None, ast::PlayerFilterPrecedingAction::NotPerformed) => Some(false),
+        _ => None,
+    }
+}
+
+/// The payment at `from`, then what follows it, if it was `paid` or not.
+fn decide(
+    program: &mut SpellProgram,
+    from: usize,
+    paid: bool,
+    vars: &VarIds,
+) -> Result<(), Failure> {
+    let mut steps = program.instructions.split_off(from).into_iter();
+    let (
+        Some(Instruction::Kernel {
+            node: pay,
+            source_block,
+        }),
+        rest,
+    ) = (
+        steps.next(),
+        steps.map(|Instruction::Kernel { node, .. }| node),
+    )
+    else {
+        return Err(delayed_reject("payment"));
+    };
+    let mut rest: Vec<_> = rest.collect();
+    let Node::Pay(pay) = pay else {
+        return Err(delayed_reject("payment"));
+    };
+    let body = match rest.len() {
+        1 => rest.remove(0),
+        _ => Node::Seq(rest),
+    };
+    let steps = Node::paying(vars.names.next(), pay, paid, body);
+    (program.instructions).extend(steps.map(|node| Instruction::Kernel { node, source_block }));
+    Ok(())
 }
 
 fn delayed_node(
@@ -487,11 +555,9 @@ pub(crate) fn performed_by_you(
     matches!(who, ast::PlayerRef::You(_)).then_some((performed, who))
 }
 
-/// CR 603.12: "When you do, ...". After a resolution payment,
-/// `control::peel` puts this step after that payment, whose
-/// decision to pay is the event (CR 118.12). After the one action of the
-/// sentence before it, the event is that action's result, which this step
-/// reads ([`performed_step`]). The body is
+/// CR 603.12: "When you do, ...". The event is the one action or payment of
+/// the sentence before it, whose result this step reads
+/// ([`performed_step`]). The body is
 /// its own ability with its own targets and scope, whose source is the
 /// creating ability's source (CR 603.7, 603.7e).
 pub(crate) fn reflexive(
@@ -499,21 +565,18 @@ pub(crate) fn reflexive(
     trigger: &ast::EffectCreateReflexiveTrigger,
 ) -> Result<Instruction, Failure> {
     let (performed, you) = reflexive_actor(trigger)?;
+    let paid_event;
     let when = match (performed, crate::references::performed_producer(you)) {
         (_, Some((_, at))) => {
-            let of = performed_step(cx, performed, at)?;
+            let (of, paid) = performed_step(cx, performed, at)?;
+            paid_event = paid;
             let filter = match discarded_this_way(trigger) {
                 Some(way) => performed_card(cx, &way, at, of)?,
                 None => kir::Pred::default(),
             };
             kir::ReflexiveWhen { of, filter }
         }
-        // The payment it follows gives `of` its own name (`Kind::Pays`).
-        (Performed::Before, None) => kir::ReflexiveWhen {
-            of: kir::Past::Cost,
-            filter: kir::Pred::default(),
-        },
-        (Performed::ThisWay(_), None) => return Err(reject("producer")),
+        (_, None) => return Err(reject("producer")),
     };
     for sentence in &trigger.effects {
         direct_sentence(sentence)?;
@@ -525,7 +588,7 @@ pub(crate) fn reflexive(
         spell_source: cx.context == Context::Spell,
         ..Scope::default()
     };
-    if when.of == kir::Past::Cost {
+    if paid_event {
         scope.event = crate::operands::EventRoles::of(&kir::EventPattern::Sacrifices {
             player: PlayerExpr::you(cx.context),
             object: kir::Pred::default(),
@@ -610,7 +673,7 @@ fn performed_step(
     cx: &mut crate::rules::StepCx<'_>,
     performed: Performed,
     at: Option<usize>,
-) -> Result<kir::Past, Failure> {
+) -> Result<(kir::Past, bool), Failure> {
     let instructions = &cx.program.instructions;
     let admitted = |at: usize| match performed {
         Performed::Before => at + 1 == instructions.len(),
@@ -625,7 +688,13 @@ fn performed_step(
     if from < cx.floor.instructions || *source_block != cx.source_block {
         return Err(reject("producer"));
     }
-    kir::performed_producer(node.unnamed()).map_err(|rejection| {
+    // CR 118.12: a payment is done whole or not at all.
+    let paid = matches!(node.unnamed(), kir::Node::Pay(pay) if pay.who.is_you());
+    let performed = match paid {
+        true => Ok(()),
+        false => kir::performed_producer(node.unnamed()).map(|_| ()),
+    };
+    performed.map_err(|rejection| {
         reject(match rejection {
             kir::PerformedRejection::Producer => "producer",
             kir::PerformedRejection::Verb => "performed_verb",
@@ -633,7 +702,7 @@ fn performed_step(
         })
     })?;
     let id = crate::rules::card_result::keep(cx, from);
-    Ok(kir::Past::Kept { id })
+    Ok((kir::Past::Kept { id }, paid))
 }
 
 pub(super) fn sole_step(sentence: &ast::Sentence) -> Option<&ast::Effect> {

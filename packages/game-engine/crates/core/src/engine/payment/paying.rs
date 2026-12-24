@@ -1,14 +1,16 @@
 //! CR 118.3, 118.12, 605.3a, 608.2g-h, 107.3f: one player asked for a cost
 //! that has no announcement of its own, from the offer to the settled batch.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use super::price::{LockedCost, can_pay, lock, mana_use, sole};
+use super::price::{LockedCost, can_pay, lock, mana_use};
 use super::*;
 use crate::engine::kir::Task;
-use mtg_contracts::kir::{CostN, CostX, Node, Pay, Resolved, StepDecision};
+use mtg_contracts::kir::{Cost, CostN, CostX, Node, Pay, Resolved, StepDecision};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PayStage {
+    /// CR 118.12b: which of several costs, if any.
+    Which,
     /// Whether to pay, and how each hybrid symbol is paid (CR 107.4e). A cost
     /// that is one object is offered as the pick of it.
     Offer,
@@ -17,6 +19,10 @@ pub enum PayStage {
     /// Mana abilities may be activated (CR 605.3a).
     Mana,
     Spend,
+    /// CR 601.2h, 608.2g: the things the next term takes.
+    Things,
+    /// CR 601.2h: the order in which the terms are paid.
+    Order,
 }
 
 /// What a payment is for, and all that place needs to go on.
@@ -35,6 +41,10 @@ pub struct Paying {
     pub(in crate::engine) for_: PayFor,
     pub payer: PlayerId,
     pub(in crate::engine) stage: PayStage,
+    /// CR 118.12b: the one of several costs its payer chose.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    which: Option<u8>,
+    /// Nothing while one of several is still to be chosen.
     cost: LockedCost,
     /// CR 107.4e: one announced half per hybrid symbol, as often as it is paid.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -47,6 +57,18 @@ pub struct Paying {
     times: Option<Quantity>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(in crate::engine) receipts: Vec<ManaActivationReceipt>,
+    /// The mana to spend, once it is selected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    spending: Option<ManaUnits>,
+    /// What each term that names things takes, as picked so far.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    picked: Vec<Vec<ObjectId>>,
+    /// CR 101.4: who is asked after this payer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    left: Vec<PlayerId>,
+    /// Whether someone asked before this payer paid.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    paid: bool,
 }
 
 /// CR 118.12: the price the step `node` asks for.
@@ -58,6 +80,24 @@ fn priced(node: &Node) -> Result<&Pay, String> {
 }
 
 impl Paying {
+    fn new(for_: PayFor, payer: PlayerId, left: Vec<PlayerId>, paid: bool) -> Self {
+        Self {
+            for_,
+            payer,
+            stage: PayStage::Offer,
+            which: None,
+            cost: LockedCost::default(),
+            hybrid: vec![],
+            x: None,
+            times: None,
+            receipts: vec![],
+            spending: None,
+            picked: vec![],
+            left,
+            paid,
+        }
+    }
+
     /// The mana still due, with the hybrid symbols announced so far.
     pub(in crate::engine) fn due(&self) -> ManaCost {
         let mut due = self.cost.mana.clone().unwrap_or_default();
@@ -75,9 +115,19 @@ impl Paying {
         self.stage == PayStage::Mana && self.payer == player
     }
 
+    /// The one cost this pays.
+    fn price<'a>(&self, step: &'a Pay) -> Result<&'a Cost, String> {
+        let chosen = match step.price.0.len() {
+            1 => Some(0),
+            _ => self.which.map(usize::from),
+        };
+        let cost = chosen.and_then(|index| step.price.0.get(index));
+        Ok(cost.ok_or("a payment without its cost")?)
+    }
+
     /// The next hybrid symbol to announce.
     fn symbol<'a>(&self, step: &'a Pay) -> Option<&'a ColorHybridSymbol> {
-        let symbols = &step.price.sole()?.mana.as_ref()?.hybrid;
+        let symbols = &self.price(step).ok()?.mana.as_ref()?.hybrid;
         let times = (self.times.as_ref()).map_or(1, |n| n.to_usize().unwrap_or(0));
         let next = self.hybrid.len();
         (next < symbols.len() * times).then(|| &symbols[next % symbols.len()])
@@ -86,9 +136,27 @@ impl Paying {
     /// The one object that is the whole cost: picking it is the answer.
     fn pick(&self) -> Option<&ChosenObjectCost> {
         match self.cost.terms.as_slice() {
-            [term] if self.cost.mana.is_none() => term.chosen_object(),
+            [term] if self.cost.mana.is_none() => {
+                (term.chosen_object()).filter(|cost| cost.fixed_count() == Some(1))
+            }
             _ => None,
         }
+    }
+
+    /// The term that names the next things to pick.
+    pub(in crate::engine) fn asked(&self) -> Option<&ChosenObjectCost> {
+        self.cost.picks().nth(self.picked.len())
+    }
+
+    /// CR 118.10, 601.2h: what may be picked for [`Self::asked`], leaving the
+    /// later terms payable.
+    fn choices(&self, txn: &RulesTxn) -> Result<Vec<ObjectId>, String> {
+        let source = txn.entry(txn.kernel_root()?.stack_id)?.source;
+        let terms: Vec<_> = (self.cost.terms.iter())
+            .filter(|term| term.chosen_object().is_some())
+            .map(|term| (term.clone(), None))
+            .collect();
+        chosen_cost::open_choices(txn, (self.payer, source), false, &terms, &self.picked)
     }
 
     fn resume(&self) -> FrameLink {
@@ -114,14 +182,14 @@ impl Paying {
 
     /// CR 106.6: what this payment's mana is spent on.
     pub(in crate::engine) fn mana_use(&self, txn: &RulesTxn) -> Result<payments::ManaUse, String> {
-        let xs = (sole(self.step(txn)?)?.mana.as_ref()).is_some_and(|mana| mana.xs > 0);
+        let xs = (self.price(self.step(txn)?)?.mana.as_ref()).is_some_and(|mana| mana.xs > 0);
         mana_use(txn, self.payer, &self.due(), xs)
     }
 
     /// CR 107.3f: the most X the payer may choose, read now; `None` when
     /// nothing limits it.
     fn most(&self, txn: &RulesTxn, step: &Pay) -> Result<Option<Quantity>, String> {
-        let cost = sole(step)?;
+        let cost = self.price(step)?;
         let printed = match &cost.x {
             Some(CostX::Chosen { most: Some(most) }) => {
                 Some(txn.control_amount(self.task(txn)?, most)?)
@@ -176,62 +244,143 @@ impl RulesTxn {
     }
 }
 
-/// CR 118.12, 608.2d, 608.2h: offers the price of the step `task` performs to
-/// `payer`, or records that they can't pay it.
+/// CR 101.4, 118.12, 608.2d, 608.2h: offers the price of the step `task`
+/// performs to each of `payers` in turn, or records that none can pay it.
 pub(in crate::engine) fn begin(
     txn: &mut RulesTxn,
     task: Task,
-    payer: PlayerId,
+    payers: Vec<PlayerId>,
 ) -> Result<(), String> {
-    let step = &priced(txn.node_at(&task)?.0)?.clone();
-    let cost = sole(step)?;
-    let times = match &step.times {
-        Some(CostN::Is(times)) => Some(txn.control_amount(&task, times)?),
-        _ => None,
-    };
-    let x = match &cost.x {
-        // CR 107.1b: never below zero.
-        Some(CostX::Is(amount)) => match txn.evaluated_amount(&task, amount)? {
-            Resolved::Present(x) => Some(x.max(Quantity::zero())),
-            Resolved::Absent(_) => return txn.finish_paying(&task, Err(StepDecision::Unable)),
-        },
-        _ => None,
-    };
-    let Some(locked) = lock(txn, &task, step, x.as_ref(), times.as_ref())? else {
-        return txn.finish_paying(&task, Err(StepDecision::Unable));
-    };
-    // A cost paid as often as its payer chooses is offered to one who may pay
-    // it once.
-    let least = match step.times {
-        Some(CostN::X) => lock(txn, &task, step, Some(&1.into()), None)?,
-        _ => None,
-    };
-    if !can_pay(txn, payer, cost, least.as_ref().unwrap_or(&locked))? {
-        return txn.finish_paying(&task, Err(StepDecision::Unable));
-    }
-    let asks_amount = step.asks_amount();
     let stack = txn.kernel_root()?.stack_id;
     let resume = txn.save_frame(Frame::Kernel {
         task: Box::new(task),
     });
-    let payment = Paying {
-        for_: PayFor::Step { stack, resume },
-        payer,
-        // CR 107.3f: "any amount" asks for the amount alone; none is 0.
-        stage: match asks_amount {
-            true => PayStage::AnnounceX,
-            false => PayStage::Offer,
-        },
-        cost: locked,
-        hybrid: vec![],
-        x,
-        times,
-        receipts: vec![],
+    let for_ = PayFor::Step { stack, resume };
+    next_payer(txn, for_, payers, false, StepDecision::Unable)
+}
+
+/// Asks the first of `left` who can pay. With no one left the step is over:
+/// accepted when someone `paid`, and else what the last one did, `why`.
+fn next_payer(
+    txn: &mut RulesTxn,
+    for_: PayFor,
+    mut left: Vec<PlayerId>,
+    paid: bool,
+    mut why: StepDecision,
+) -> Result<(), String> {
+    let PayFor::Step { resume, .. } = for_;
+    let Frame::Kernel { task } = txn.saved_frame(resume)?.clone() else {
+        return Err("missing payment step".into());
     };
-    // Nothing to choose: "sacrifice it. If you do".
-    if step.must && payment.pick().is_none() && payment.cost.mana.is_none() {
-        return settle(txn, &payment, vec![], None);
+    while !left.is_empty() {
+        let payer = left.remove(0);
+        if !txn.is_live(payer) {
+            continue;
+        }
+        let payment = Paying::new(for_.clone(), payer, left.clone(), paid);
+        if let Some(payment) = offered(txn, &task, payment)? {
+            // Nothing to choose: "sacrifice it. If you do".
+            if payment.step(txn)?.must {
+                return advance(txn, payment);
+            }
+            install(txn, payment);
+            return Ok(());
+        }
+        why = StepDecision::Unable;
     }
+    let decision = if paid { StepDecision::Accepted } else { why };
+    txn.finish_paying(&task, decision)
+}
+
+/// CR 118.3: `payment` as its payer is asked, `None` when they can't pay.
+fn offered(txn: &RulesTxn, task: &Task, mut payment: Paying) -> Result<Option<Paying>, String> {
+    let step = payment.step(txn)?.clone();
+    if step.price.0.len() > 1 {
+        let costs = payable(txn, task, &step, payment.payer)?;
+        match costs.as_slice() {
+            [] => return Ok(None),
+            [(index, _)] => payment.which = Some(*index),
+            _ => {
+                payment.stage = PayStage::Which;
+                return Ok(Some(payment));
+            }
+        }
+    }
+    let cost = payment.price(&step)?;
+    payment.times = match &step.times {
+        Some(CostN::Is(times)) => Some(txn.control_amount(task, times)?),
+        _ => None,
+    };
+    payment.x = match &cost.x {
+        // CR 107.1b: never below zero.
+        Some(CostX::Is(amount)) => match txn.evaluated_amount(task, amount)? {
+            Resolved::Present(x) => Some(x.max(Quantity::zero())),
+            Resolved::Absent(_) => return Ok(None),
+        },
+        _ => None,
+    };
+    let (x, times) = (payment.x.as_ref(), payment.times.as_ref());
+    let Some(locked) = lock(txn, task, &step, cost, x, times)? else {
+        return Ok(None);
+    };
+    // A cost paid as often as its payer chooses is offered to one who may pay
+    // it once.
+    let least = match step.times {
+        Some(CostN::X) => lock(txn, task, &step, cost, Some(&1.into()), None)?,
+        _ => None,
+    };
+    if !can_pay(txn, payment.payer, cost, least.as_ref().unwrap_or(&locked))? {
+        return Ok(None);
+    }
+    payment.cost = locked;
+    // CR 107.3f: "any amount" asks for the amount alone; none is 0.
+    if step.asks_amount() {
+        payment.stage = PayStage::AnnounceX;
+    }
+    Ok(Some(payment))
+}
+
+/// CR 118.12b: which of several costs `payer` can pay, and what each comes to.
+fn payable(
+    txn: &RulesTxn,
+    task: &Task,
+    step: &Pay,
+    payer: PlayerId,
+) -> Result<Vec<(u8, LockedCost)>, String> {
+    let mut costs = vec![];
+    for (index, cost) in (0..).zip(&step.price.0) {
+        if let Some(locked) = lock(txn, task, step, cost, None, None)?
+            && can_pay(txn, payer, cost, &locked)?
+        {
+            costs.push((index, locked));
+        }
+    }
+    Ok(costs)
+}
+
+/// The next question of a payment its payer has agreed to, or the payment.
+fn advance(txn: &mut RulesTxn, mut payment: Paying) -> Result<(), String> {
+    let step = payment.step(txn)?.clone();
+    payment.stage = if payment.symbol(&step).is_some() {
+        PayStage::Offer
+    } else if payment.x.is_none() && step.chooses_x() {
+        PayStage::AnnounceX
+    } else if payment.cost.mana.is_some() && payment.spending.is_none() {
+        PayStage::Mana
+    } else if let Some(cost) = payment.asked() {
+        // CR 118.3: a mana ability may have used what this needs.
+        if payment.choices(txn)?.len() < cost.least_count() {
+            return abandon(txn, &payment, true, false);
+        }
+        PayStage::Things
+    } else {
+        let orders = bound(txn, &payment)?.orders(txn);
+        match orders.as_slice() {
+            [] => return abandon(txn, &payment, true, false),
+            [order] => return settle(txn, &payment, order),
+            _ => PayStage::Order,
+        }
+    };
     install(txn, payment);
     Ok(())
 }
@@ -242,27 +391,20 @@ fn install(txn: &mut RulesTxn, payment: Paying) {
     };
 }
 
-/// Settles `payment` with the objects and mana its payer picked.
-fn settle(
-    txn: &mut RulesTxn,
-    payment: &Paying,
-    selected: Vec<Vec<ObjectId>>,
-    spending: Option<ManaUnits>,
-) -> Result<(), String> {
-    let task = payment.task(txn)?.clone();
-    let (node, block) = txn.node_at(&task)?;
-    let step = priced(node)?.clone();
+/// `payment` with everything its payer chose.
+fn bound(txn: &RulesTxn, payment: &Paying) -> Result<BoundPayment, String> {
+    let block = txn.node_at(payment.task(txn)?)?.1;
     let frame = txn.kernel_root()?;
     let cause = txn.instruction_cause(frame, block)?;
     let source = txn.entry(frame.stack_id)?.source;
-    let mana = match spending {
+    let mana = match &payment.spending {
         Some(spending) => {
             let (due, use_on) = (payment.due(), payment.mana_use(txn)?);
-            txn.validate_spending(payment.payer, &due, &use_on, &spending)?;
+            txn.validate_spending(payment.payer, &due, &use_on, spending)?;
             Some(ProposedEvent::PayManaSelected {
                 player: payment.payer,
                 cost: use_on.due(&due),
-                spending,
+                spending: spending.clone(),
             })
         }
         None => None,
@@ -272,7 +414,7 @@ fn settle(
         .filter(|term| term.life().is_none_or(Quantity::is_positive))
         .cloned()
         .collect();
-    let bound = BoundPayment::new(
+    Ok(BoundPayment::new(
         &terms,
         source,
         payment.payer,
@@ -280,24 +422,35 @@ fn settle(
         mana.into_iter().collect(),
         Quantity::zero(),
         PaymentBinding {
-            selected,
+            selected: payment.picked.clone(),
             counter: None,
         },
-    );
-    let [order] = bound
-        .orders(txn)
-        .try_into()
-        .map_err(|orders: Vec<_>| format!("a resolution payment with {} orders", orders.len()))?;
-    let batch = bound.settle(txn, &order)?;
+    ))
+}
+
+/// Pays all of it at once, then asks whoever is left.
+fn settle(txn: &mut RulesTxn, payment: &Paying, order: &[u8]) -> Result<(), String> {
+    let bound = bound(txn, payment)?;
+    answered(txn, payment, true)?;
+    let batch = bound.settle(txn, order)?;
     txn.rules_mut().pending = None;
-    let number = payment.x.clone().filter(|_| step.has_number());
-    let payer = payment.payer;
+    let step = payment.step(txn)?;
+    let (number, first) = (step.has_number(), step.first);
     let paid = kir::Paid {
-        payer,
+        payer: payment.payer,
         batch,
-        number,
+        number: payment.x.clone().filter(|_| number),
     };
-    txn.finish_paying(&task, Ok(paid))
+    txn.record_paid(&payment.task(txn)?.clone(), paid, payment.paid)?;
+    // CR 118.12a: "unless any player pays" is over once one does.
+    let left = if first { vec![] } else { payment.left.clone() };
+    next_payer(
+        txn,
+        payment.for_.clone(),
+        left,
+        true,
+        StepDecision::Accepted,
+    )
 }
 
 /// CR 402.3: the public part of an answer to an offer.
@@ -308,19 +461,11 @@ fn answered(txn: &mut RulesTxn, payment: &Paying, accepted: bool) -> Result<(), 
     kir::optional_answered(txn, &task, &node, payment.payer, accepted, x)
 }
 
+/// The payer doesn't pay: whoever is left is asked.
 fn refuse(txn: &mut RulesTxn, payment: &Paying, why: StepDecision) -> Result<(), String> {
     txn.rules_mut().pending = None;
-    let task = payment.task(txn)?.clone();
-    txn.finish_paying(&task, Err(why))
-}
-
-fn candidates(
-    txn: &RulesTxn,
-    payment: &Paying,
-    cost: &ChosenObjectCost,
-) -> Result<Vec<ObjectId>, String> {
-    let source = txn.entry(txn.kernel_root()?.stack_id)?.source;
-    txn.eligible_cost_objects(payment.payer, source, cost, false)
+    let left = payment.left.clone();
+    next_payer(txn, payment.for_.clone(), left, payment.paid, why)
 }
 
 /// `None` when the offer has lapsed: its payer left, or a departure took the
@@ -336,11 +481,34 @@ pub(in crate::engine) fn request(
     let decline = Candidate::Flag {
         flag: Flag::Decline,
     };
+    let task = payment.task(txn)?;
     Ok(Some(match payment.stage {
+        PayStage::Which => {
+            let costs = payable(txn, task, step, payment.payer)?;
+            if costs.is_empty() {
+                return Ok(None);
+            }
+            let mut offered = (costs.iter())
+                .map(|(index, cost)| Candidate::CastOption {
+                    option: u32::from(*index),
+                    label: decision_context::cost_words(cost),
+                    mana: None,
+                    instead: false,
+                    player: None,
+                    source: None,
+                })
+                .collect::<Vec<_>>();
+            if !step.must {
+                offered.push(decline);
+            }
+            txn.pick(payment.payer, Reason::OptionalEffect, offered, 1, 1)
+        }
         PayStage::Offer => {
-            let mut offered = if let Some(cost) = payment.pick() {
-                let objects = candidates(txn, payment, cost)?;
-                if objects.is_empty() && !cost.action.takes_hand_cards() {
+            let mut offered = if payment.pick().is_some() {
+                let objects = payment.choices(txn)?;
+                if objects.is_empty()
+                    && !payment.pick().is_some_and(|c| c.action.takes_hand_cards())
+                {
                     return Ok(None);
                 }
                 (objects.into_iter())
@@ -351,20 +519,32 @@ pub(in crate::engine) fn request(
             } else {
                 vec![Candidate::Flag { flag: Flag::Accept }]
             };
-            if step.must {
-                return Ok(Some(txn.pick(
-                    payment.payer,
-                    Reason::Sacrifice,
-                    offered,
-                    1,
-                    1,
-                )));
-            }
             match payment.pick() {
                 Some(_) => offered.insert(0, decline),
                 None => offered.push(decline),
             }
             txn.pick(payment.payer, Reason::OptionalEffect, offered, 1, 1)
+        }
+        PayStage::Things => {
+            let cost = payment.asked().ok_or("no things to pick")?;
+            let count = cost.least_count();
+            let objects = payment.choices(txn)?;
+            if objects.len() < count {
+                return Ok(None);
+            }
+            let reason = match (step.must, cost.action) {
+                (true, ChosenCostAction::Sacrifice) => Reason::Sacrifice,
+                (_, action) => chosen_cost::pick_reason(action),
+            };
+            txn.pick_objects(payment.payer, reason, objects, count)
+        }
+        PayStage::Order => {
+            let bound = bound(txn, payment)?;
+            let orders = bound.orders(txn);
+            if orders.is_empty() {
+                return Ok(None);
+            }
+            bound.decision(txn, orders)
         }
         // CR 107.3f: any nonnegative X up to the printed maximum; whether
         // it can be paid is the mana window's question (CR 118.12).
@@ -411,63 +591,81 @@ pub(in crate::engine) fn step(txn: &mut RulesTxn, mut payment: Paying) -> Result
         return refuse(txn, &payment, StepDecision::Unable);
     };
     match (&input.answer, payment.stage) {
-        (Answer::Pick { .. }, PayStage::Offer) => {
-            match input.one()? {
-                Candidate::Flag {
-                    flag: Flag::Decline,
-                } if !step.must => {
-                    answered(txn, &payment, false)?;
-                    // CR 118.3: declining a private offer with no eligible
-                    // card is being unable to pay.
-                    let able = match payment.pick() {
-                        Some(cost) => !candidates(txn, &payment, cost)?.is_empty(),
-                        None => true,
-                    };
-                    let why = match able {
-                        true => StepDecision::Declined,
-                        false => StepDecision::Unable,
-                    };
-                    return refuse(txn, &payment, why);
-                }
-                Candidate::Flag { flag: Flag::Accept }
-                    if payment.pick().is_none() && payment.symbol(step).is_none() => {}
-                Candidate::Object { object } if let Some(cost) = payment.pick() => {
-                    if !candidates(txn, &payment, cost)?.contains(object) {
-                        return Err("ineligible object payment".into());
-                    }
-                    answered(txn, &payment, true)?;
-                    return settle(txn, &payment, vec![vec![*object]], None);
-                }
-                chosen @ Candidate::CostOutcome { .. }
-                    if let Some(half) = (payment.symbol(step)).and_then(|symbol| {
-                        symbol.colors.iter().find(|h| outcome(**h) == *chosen)
-                    }) =>
-                {
-                    payment.hybrid.push(*half);
-                }
-                _ => return Err("invalid payment choice".into()),
+        (Answer::Pick { .. }, PayStage::Which) => match input.one()? {
+            Candidate::Flag {
+                flag: Flag::Decline,
+            } if !step.must => {
+                answered(txn, &payment, false)?;
+                return refuse(txn, &payment, StepDecision::Declined);
             }
-            payment.stage = if payment.symbol(step).is_some() {
-                PayStage::Offer
-            } else if step.chooses_x() {
-                PayStage::AnnounceX
-            } else if payment.cost.mana.is_some() {
-                PayStage::Mana
-            } else {
-                answered(txn, &payment, true)?;
-                return settle(txn, &payment, vec![], None);
+            Candidate::CastOption { option, .. } => {
+                let task = payment.task(txn)?;
+                let (index, cost) = (payable(txn, task, step, payment.payer)?.into_iter())
+                    .find(|(index, _)| u32::from(*index) == *option)
+                    .ok_or("a cost that was not offered")?;
+                payment.which = Some(index);
+                payment.cost = cost;
+            }
+            _ => return Err("invalid payment choice".into()),
+        },
+        (Answer::Pick { .. }, PayStage::Offer) => match input.one()? {
+            Candidate::Flag {
+                flag: Flag::Decline,
+            } if !step.must => {
+                answered(txn, &payment, false)?;
+                // CR 118.3: declining a private offer with no eligible
+                // card is being unable to pay.
+                let able = payment.pick().is_none() || !payment.choices(txn)?.is_empty();
+                let why = match able {
+                    true => StepDecision::Declined,
+                    false => StepDecision::Unable,
+                };
+                return refuse(txn, &payment, why);
+            }
+            Candidate::Flag { flag: Flag::Accept }
+                if payment.pick().is_none() && payment.symbol(step).is_none() => {}
+            Candidate::Object { object } if payment.pick().is_some() => {
+                if !payment.choices(txn)?.contains(object) {
+                    return Err("ineligible object payment".into());
+                }
+                payment.picked.push(vec![*object]);
+            }
+            chosen @ Candidate::CostOutcome { .. }
+                if let Some(half) = (payment.symbol(step))
+                    .and_then(|symbol| symbol.colors.iter().find(|h| outcome(**h) == *chosen)) =>
+            {
+                payment.hybrid.push(*half);
+            }
+            _ => return Err("invalid payment choice".into()),
+        },
+        (Answer::Pick { .. }, PayStage::Things) => {
+            let picked = input.objects()?;
+            let count = (payment.asked())
+                .ok_or("no things to pick")?
+                .locked_count()?;
+            let choices = payment.choices(txn)?;
+            if picked.len() != count as usize || !picked.iter().all(|id| choices.contains(id)) {
+                return Err("ineligible object payment".into());
+            }
+            payment.picked.push(picked);
+        }
+        (Answer::Pick { .. }, PayStage::Order) => {
+            let Candidate::CostTerm { order } = input.one()? else {
+                return Err("expected cost order".into());
             };
+            let orders = bound(txn, &payment)?.orders(txn);
+            validate_order_representative(&orders, Some(order))?;
+            return settle(txn, &payment, order);
         }
         (Answer::Number { value }, PayStage::AnnounceX) => {
             if value.is_zero() && step.asks_amount() {
                 answered(txn, &payment, false)?;
                 return refuse(txn, &payment, StepDecision::Declined);
             }
-            let task = payment.task(txn)?;
-            payment.cost = lock(txn, task, step, Some(value), payment.times.as_ref())?
+            let (task, cost) = (payment.task(txn)?, payment.price(step)?);
+            payment.cost = lock(txn, task, step, cost, Some(value), payment.times.as_ref())?
                 .ok_or("an X no price holds")?;
             payment.x = Some(value.clone());
-            payment.stage = PayStage::Mana;
         }
         (
             Answer::Pay {
@@ -492,22 +690,23 @@ pub(in crate::engine) fn step(txn: &mut RulesTxn, mut payment: Paying) -> Result
                 return abandon(txn, &payment, *undo, false);
             }
             payment.stage = PayStage::Spend;
+            install(txn, payment);
+            return Ok(());
         }
         (Answer::Pay { pay }, PayStage::Spend) => {
             let spending = txn.selected_mana(payment.payer, &payment.mana_use(txn)?, pay)?;
-            answered(txn, &payment, true)?;
-            return settle(txn, &payment, vec![], Some(spending));
+            payment.spending = Some(spending);
         }
         _ => return Err("payment input invariant".into()),
     }
-    install(txn, payment);
-    Ok(())
+    advance(txn, payment)
 }
 
 /// CR 118.12, 734.1: a started payment the payer may decline can be
 /// cancelled; a required one cannot.
 pub(in crate::engine) fn cancellable(txn: &RulesTxn, payment: &Paying) -> Result<bool, String> {
-    Ok(payment.stage != PayStage::Offer && !payment.step(txn)?.must)
+    let begun = !matches!(payment.stage, PayStage::Which | PayStage::Offer);
+    Ok(begun && !payment.step(txn)?.must)
 }
 
 /// CR 734.1: an abandoned payment reverses its mana activations when `undo`
@@ -539,7 +738,7 @@ pub(in crate::engine) fn revalidate_departure(txn: &mut RulesTxn) -> Result<(), 
         return Ok(());
     };
     let payer = txn.control_players(payment.task(txn)?, &payment.step(txn)?.who)?;
-    if payer == [payment.payer] && txn.is_live(payment.payer) {
+    if payer.contains(&payment.payer) && txn.is_live(payment.payer) {
         return Ok(());
     }
     match &txn.state.rules.frame {
@@ -561,15 +760,43 @@ pub(crate) fn validate(txn: &RulesTxn, payment: &Paying) -> Result<(), String> {
     let PayFor::Step { stack, .. } = payment.for_;
     let task = payment.task(txn)?;
     let step = payment.step(txn)?;
-    let cost = sole(step)?;
+    if payment.stage == PayStage::Which {
+        return match stack == root.stack_id
+            && step.price.0.len() > 1
+            && *payment
+                == (Paying {
+                    stage: PayStage::Which,
+                    ..Paying::new(
+                        payment.for_.clone(),
+                        payment.payer,
+                        payment.left.clone(),
+                        payment.paid,
+                    )
+                })
+            && txn
+                .control_players(task, &step.who)?
+                .contains(&payment.payer)
+        {
+            true => Ok(()),
+            false => Err("payment binding invariant".into()),
+        };
+    }
+    let cost = payment.price(step)?;
     let everyone = (0..4).all(|seat| txn.is_live(PlayerId(seat)));
     let early = matches!(payment.stage, PayStage::Offer | PayStage::AnnounceX);
     // CR 608.2h: once the mana window opens, a mana ability can change the
     // board an amount was read from; so can a departure at any time. Only
     // printed numbers are compared then.
     let exact = early && everyone;
-    let mut expected = lock(txn, task, step, payment.x.as_ref(), payment.times.as_ref())?
-        .ok_or("a payment no price holds")?;
+    let mut expected = lock(
+        txn,
+        task,
+        step,
+        cost,
+        payment.x.as_ref(),
+        payment.times.as_ref(),
+    )?
+    .ok_or("a payment no price holds")?;
     if !exact
         && let (Some(price), Some(expected), Some(mana)) =
             (&cost.mana, &mut expected.mana, &payment.cost.mana)
@@ -586,6 +813,7 @@ pub(crate) fn validate(txn: &RulesTxn, payment: &Paying) -> Result<(), String> {
             }
         }
     }
+    let picking = matches!(payment.stage, PayStage::Things | PayStage::Order);
     let x_fits = match &cost.x {
         None => payment.x.is_none(),
         // CR 107.3f: the chosen X, which no board change moves and whose
@@ -625,9 +853,13 @@ pub(crate) fn validate(txn: &RulesTxn, payment: &Paying) -> Result<(), String> {
         || expected != payment.cost
         || !(x_fits && times_fit && hybrid_fits)
         || early && !payment.receipts.is_empty()
-        || !early && payment.cost.mana.is_none()
+        || matches!(payment.stage, PayStage::Mana | PayStage::Spend) != (!early && !picking)
+        || picking && payment.spending.is_some() != payment.cost.mana.is_some()
+        || !picking && (payment.spending.is_some() || !payment.picked.is_empty())
+        || picking && (payment.stage == PayStage::Things) != payment.asked().is_some()
+        || (step.price.0.len() > 1) != payment.which.is_some()
         || payment.stage == PayStage::AnnounceX && !step.chooses_x()
-        || txn.control_players(task, &step.who)? != [payment.payer]
+        || !(txn.control_players(task, &step.who)?).contains(&payment.payer)
         || payment.receipts.iter().any(|r| r.player != payment.payer)
     {
         return Err("payment binding invariant".into());

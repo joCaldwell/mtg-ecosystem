@@ -941,7 +941,7 @@ fn outcome_printed(text: &str, condition: Option<&ast::Condition>) -> Result<(),
             .iter()
             .any(|n| c.ends_with(n))
     };
-    let positive = |c: &str| c.ends_with(" do") || c.ends_with(" does");
+    let positive = |c: &str| [" do", " does", "you pay"].iter().any(|n| c.ends_with(n));
     let unable = |c: &str| c.ends_with(" can't") || c.ends_with(" cannot");
     match (clause, outcome) {
         (Some(c), O::Performed) if positive(c) => Ok(()),

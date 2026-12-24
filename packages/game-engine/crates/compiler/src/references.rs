@@ -43,10 +43,11 @@ pub(crate) use queries::{
 pub(crate) use tracking::{
     PrefixPick, defer_x_to_payment, each_player_performs, enclosed, hand_inspection, inspected,
     inspected_owner, inspected_prefix, inspection, instruction_enclosing, instruction_of,
-    is_prefix, keep_x, kept_x, library_cards, looked_by, looker, lowered, lowered_again,
-    lowered_steps, name_event_spell, objects_step, own_program, payment_binds_x, payment_reads_x,
-    performed_producer, performed_reflexive, picked_from_prefix, prefix_count, prefix_picks,
-    printed_x, remainder, selected, selection_of, slot_of_selection, step_path, unless_x,
+    is_payment, is_prefix, keep_x, kept_x, library_cards, looked_by, looker, lowered,
+    lowered_again, lowered_steps, name_event_spell, objects_step, own_program, payment,
+    payment_binds_x, payment_reads_x, performed_producer, performed_reflexive, picked_from_prefix,
+    prefix_count, prefix_picks, printed_x, remainder, selected, selection_of, slot_of_selection,
+    step_path, unless_x,
 };
 
 /// The account's entry for one node.
@@ -170,6 +171,8 @@ struct Table {
     /// CR 107.3: each "If you do" sentence (an archive path) that reads the
     /// X of its optional payment ([`payment_binds_x`]).
     kept_x: HashMap<String, KeptX>,
+    /// CR 118.12: the sacrifices and exiles that are costs ([`payment`]).
+    payments: HashSet<String>,
     /// CR 707.10: the operand of each "copy [spell]" step, by archive path.
     copied: HashSet<String>,
 }
@@ -191,8 +194,8 @@ struct KeptX {
     /// The payment's step path.
     payment: String,
     printed: PrintedX<HeldAmount>,
-    /// The payment's name and its X, once the reading sentence has lowered.
-    lowered: Option<(u32, mtg_contracts::kir::CostX)>,
+    /// The payment's name, once it has lowered.
+    id: Option<u32>,
 }
 
 impl Table {
