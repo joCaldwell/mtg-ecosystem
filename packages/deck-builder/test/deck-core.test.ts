@@ -13,6 +13,7 @@ import { OWNER } from "./actors.ts";
 import { knownTokens, tokenPrintings } from "../src/deck/tokens.ts";
 import { ServiceError } from "../src/errors.ts";
 import { FIXTURES } from "./fixtures.ts";
+import { search } from "../src/search/index.ts";
 import { AGENT, add, cut, newDeck, testDb } from "./helpers.ts";
 
 const db = testDb();
@@ -80,6 +81,9 @@ test("membership batches, rollback, Theorycrafted/Paper gates, undo, history and
   assert.throws(() => undo(db, OWNER, undone.log_id), /cannot itself be undone/);
   const parked = cut(db, u, "id-solring", { park: true })!;
   assert.equal(getDeck(db, OWNER, u).cards[0].maybe, 1);
+  shortlistCard(db, OWNER, u, "id-solring", "Keep for ramp");
+  undo(db, OWNER, add(db, u, "id-solring")!);
+  assert.equal(getDeck(db, OWNER, u).cards[0].maybe_note, "Keep for ramp");
   undo(db, OWNER, parked);
   assert.equal(getDeck(db, OWNER, u).cards[0].maybe, 0);
   undo(db, OWNER, addId);
@@ -154,6 +158,17 @@ test("proposals validate items/reasons/duplicates/prose, rule atomically as grou
   assert.throws(() => createProposal(db, AGENT, s, { items: [{ action: "add", oracle_id: "id-squadron-hawk", reason: "x" }] }), /already in the deck/);
   createProposal(db, AGENT, s, { items: [{ action: "add", oracle_id: "id-forest", reason: "Land." }, { action: "add", oracle_id: "id-relentless-rats", reason: "Rat." }] });
   assert.ok(listProposals(db, OWNER, { status: "open" }).length >= 2);
+});
+
+test("a search leads with the card named as typed, then names starting with the text, and counts every match", () => {
+  const db = testDb();
+  const extra = (name: string, commander = "legal") => ({ ...FIXTURES[0]!, oracle_id: `id-${name}`, name, legalities: { commander } });
+  ingestCards(db, [...FIXTURES, extra("Absolute Law"), extra("Sol Grail"), extra("Solar Flare", "not_legal"), extra("A Sol Ring Copy")]);
+  const found = (query: string) => search(db, OWNER, query).cards.map((c) => c.name);
+  assert.deepEqual(found("sol"), ["Sol Grail", "Sol Ring", "A Sol Ring Copy", "Absolute Law", "Solar Flare"]);
+  assert.equal(found("sol ring")[0], "Sol Ring");
+  assert.equal(found("solar flare")[0], "Solar Flare");
+  assert.equal(search(db, OWNER, "sol", { limit: 2 }).total, 5);
 });
 
 // CR 903.3: a legendary creature, Vehicle, or Spacecraft with a power/toughness box.
@@ -269,5 +284,6 @@ test("token printings name each creator's tokens as facts only, for a capped lis
   db.prepare("INSERT INTO token_catalog VALUES (?, ?)").run(id, JSON.stringify({ ...token, oracle_id: id }));
   db.prepare("INSERT INTO card_token_links VALUES (?, ?)").run(creator, id);
   assert.deepEqual(knownTokens(db, [id, creator]), { tokens: { [id]: { ...facts, oracle_id: id, makers: [creator] } } });
+  assert.equal(search(db, OWNER, "goblin", { tokens: true, limit: 1 }).total, 3, "a search counts the tokens past its limit too");
   assert.throws(() => tokenPrintings(db, Array.from({ length: 101 }, (_, i) => creator.replace(/.{3}$/, String(i).padStart(3, "0")))), ServiceError);
 });

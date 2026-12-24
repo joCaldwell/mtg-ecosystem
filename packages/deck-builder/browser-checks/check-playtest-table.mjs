@@ -278,7 +278,7 @@ try {
     assert.equal((await api("GET")).session.past.length, before.session.past.length + 2);
     await page.evaluate(async () => {
       const read = async (path, init) => (await fetch(path, init)).json();
-      const [card] = await read("/api/search?identity=off&q=" + encodeURIComponent('!"Keruga, the Macrosage"')), decks = await read("/api/decks");
+      const { cards: [card] } = await read("/api/search?identity=off&q=" + encodeURIComponent('!"Keruga, the Macrosage"')), decks = await read("/api/decks");
       const { id } = (decks.decks ?? decks).find((deck) => deck.name === "Kinnan Midrange");
       await read(`/api/decks/${id}/cards`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ oracle_id: card.oracle_id, role: "companion" }) });
     });

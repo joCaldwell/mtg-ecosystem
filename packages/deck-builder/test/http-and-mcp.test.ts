@@ -99,6 +99,12 @@ test("UI/MCP command idempotency replay, stale version conflicts, and revoked re
   // An import approved for an earlier deck cuts nothing.
   assert.equal((await fetch(`${base}/api/decks/${first.state.deck.id}/import`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "1 Forest", expected_revision: 999 }) })).status, 409);
 
+  const saveBrief = (thesis: string) => fetch(`${base}/api/decks/${first.state.deck.id}/brief`, {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ thesis, expected: { thesis: "" } }),
+  });
+  assert.equal((await saveBrief("First tab")).status, 200);
+  assert.equal((await saveBrief("Second tab")).status, 409);
+
   const cred = createToken(db, OWNER, "write retry");
   const client = await connect(cred.token, false);
   try {

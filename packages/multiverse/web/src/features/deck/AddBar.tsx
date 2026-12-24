@@ -1,16 +1,15 @@
-// Add a card, or search for one (contract §4). One input does both: a name that
-// resolves exactly is added; anything else is a query, and its results can be
-// added from the list. Nothing is guessed; "No card matches" is the answer
-// to a name that is not a card.
+// Add a card, or search for one (contract §4). One input does both: the card
+// named as typed leads the results, and anything else is a query. The
+// highlighted result is shown in full beside the list, with where to put it.
 
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { api } from "../../api/client.ts";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { api, type SearchSort } from "../../api/client.ts";
 import { useCardSearch } from "../../api/useCardSearch.ts";
 import { creditedArt } from "../../domain/art.ts";
 import { canLeadDeck } from "../../domain/commander.ts";
 import { annotateResults, type AnnotatedResult } from "../../domain/search.ts";
-import { ColorIdentity } from "../../mtg/index.ts";
-import { Button, Checkbox, ErrorLine, Icon, Kbd, placeNear, Text, tokenPx, useHotkeys, useToast } from "../../ui/index.ts";
+import { Button, Checkbox, ErrorLine, Icon, Kbd, placeNear, Select, Text, tokenPx, useHotkeys, useToast } from "../../ui/index.ts";
+import { AddBarPreview } from "./AddBarPreview.tsx";
 import { AddBarResult } from "./AddBarResult.tsx";
 import { useDeck, useDeckState } from "./DeckStore.tsx";
 import { useDeckUiActions } from "./DeckUi.tsx";
@@ -20,6 +19,17 @@ import styles from "./AddBar.module.css";
 
 const DEBOUNCE_MS = 75;
 const MIN_QUERY = 2;
+/** The list grows by a page as it scrolls, up to the most the server returns. */
+const PAGE = 100;
+const MOST = 500;
+
+const SORT_OPTIONS: Array<{ value: SearchSort; label: string }> = [
+  { value: "match", label: "Best match" },
+  { value: "name", label: "Name" },
+  { value: "mana", label: "Mana value" },
+  { value: "price", label: "Most expensive" },
+  { value: "cheap", label: "Cheapest" },
+];
 
 export function AddBar() {
   const state = useDeckState();
@@ -31,11 +41,15 @@ export function AddBar() {
   const [query, setQuery] = useState("");
   const [everyColour, setEveryColour] = useState(false);
   const [open, setOpen] = useState(false);
-  const [index, setIndex] = useState(0);
+  const [sort, setSort] = useState<SearchSort>("match");
+  const [limit, setLimit] = useState(PAGE);
+  const [slotId, setSlotId] = useState<number | null>(null);
+  const slot = state.slots.find((s) => s.id === slotId) ?? null;
   const input = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const drop = useRef<HTMLDivElement>(null);
   const resultList = useRef<HTMLDivElement>(null);
+  const pressedInside = useRef(false);
   const adding = useRef(false);
   const interaction = useRef(0);
   const [pending, setPending] = useState(false);
@@ -51,10 +65,12 @@ export function AddBar() {
   // Each keystroke supersedes the last search; a changed query or colour
   // scope invalidates the previous options at render time, so Enter cannot
   // pick a stale card.
-  const { results, error, loading } = useCardSearch(query, {
-    deckId, filterIdentity: !everyColour, minLength: MIN_QUERY, debounceMs: DEBOUNCE_MS, scope: identityScope ?? "",
+  const { results, total, error, loading, previous, answers, stalled, retry } = useCardSearch(query, {
+    deckId, filterIdentity: !everyColour, sort, limit, minLength: MIN_QUERY, debounceMs: DEBOUNCE_MS, scope: identityScope ?? "",
   });
-  useEffect(() => { if (results) setIndex(0); }, [results]);
+  // Each search starts at its first result; a longer list keeps the place.
+  const [picked, setPicked] = useState({ answers, index: 0 });
+  const pick = useCallback((index: number) => setPicked({ answers, index }), [answers]);
 
   function close() {
     interaction.current++;
@@ -64,6 +80,7 @@ export function AddBar() {
   function setColourScope(on: boolean) {
     interaction.current++;
     setEveryColour(on);
+    setLimit(PAGE);
     input.current?.focus({ preventScroll: true });
   }
 
@@ -72,8 +89,10 @@ export function AddBar() {
   useEffect(() => {
     const anchor = box.current;
     if (!open || !anchor) return;
-    const onDown = (e: PointerEvent) => {
-      if (!anchor.contains(e.target as Node)) close();
+    // The sort menu is drawn in the page body, but React's event tree has it inside.
+    const onDown = () => {
+      if (!pressedInside.current) close();
+      pressedInside.current = false;
     };
     const observer = new IntersectionObserver(([entry]) => { if (!entry.isIntersecting) close(); });
     observer.observe(anchor);
@@ -97,11 +116,13 @@ export function AddBar() {
   });
 
   const rows: AnnotatedResult[] = useMemo(
-    () => (results ? annotateResults(results, state, marks, playable) : []),
-    [results, state, marks, playable],
+    () => annotateResults(results ?? previous ?? [], state, marks, playable),
+    [results, previous, state, marks, playable],
   );
   const shown = open && (loading || results !== null || error !== null);
-  const highlighted = Math.min(index, Math.max(rows.length - 1, 0));
+  const highlighted = picked.answers === answers ? Math.min(picked.index, Math.max(rows.length - 1, 0)) : 0;
+  // While a search runs, the last one's rows stay in view but cannot be picked.
+  const ready = !loading && !error && rows.length > 0;
   // The highlighted card is already here: Enter views it instead of adding.
   const viewing = !!rows[highlighted] && (rows[highlighted].inDeck || rows[highlighted].onMaybe);
   // With no commander yet, a card that can legally lead the deck is added as its commander.
@@ -120,10 +141,8 @@ export function AddBar() {
 
     const gap = tokenPx("--s-2");
     const margin = tokenPx("--s-4");
-    const minimum = tokenPx("--add-drop-min-w");
     const place = () => {
       const rect = source.getBoundingClientRect();
-      panel.style.width = `${Math.max(rect.width, minimum)}px`;
       const room = Math.max(rect.top, innerHeight - rect.bottom) - gap - margin;
       panel.style.maxHeight = `${Math.max(0, room)}px`;
       const { left, top } = placeNear(rect, panel.getBoundingClientRect(), { gap, margin });
@@ -143,7 +162,8 @@ export function AddBar() {
     };
   }, [shown, anchored, nativePopover]);
 
-  // Keep the highlighted row in view as the arrows move through a long list.
+  // Keep the highlighted row in view as the arrows move through a long list,
+  // and at each new search; a list that only grew stays where it was scrolled.
   // Only the results scroll: scrollIntoView could also move the window,
   // which would close the results.
   useEffect(() => {
@@ -154,10 +174,11 @@ export function AddBar() {
     const c = list.getBoundingClientRect();
     if (r.top < c.top) list.scrollTop -= c.top - r.top;
     else if (r.bottom > c.bottom) list.scrollTop += r.bottom - c.bottom;
-  }, [shown, highlighted, rows]);
+  }, [shown, highlighted, answers]);
 
   async function add(r: AnnotatedResult, how: { maybe?: boolean; role?: "commander" } = {}) {
     const { card } = r;
+    const into = how.role ? null : slot;
     // Already here: the useful thing is to look at it, not to add a copy.
     if (r.inDeck || r.onMaybe) {
       ui.openCardPanel({ oracleId: card.oracle_id, name: card.name });
@@ -169,7 +190,7 @@ export function AddBar() {
     setPending(true);
     const started = interaction.current;
     const invoker = document.activeElement;
-    const result = await run(() => api.addCard(deckId, card.oracle_id, how));
+    const result = await run(() => api.addCard(deckId, card.oracle_id, { ...how, slotId: into?.id }));
     adding.current = false;
     setPending(false);
     if (!result) return;
@@ -181,7 +202,7 @@ export function AddBar() {
       ? `Added ${card.name} to the maybe list.`
       : how.role === "commander"
         ? `Added ${card.name} as the commander.`
-        : `Added ${card.name}. The deck is at ${result.state.computed.card_count} cards.`;
+        : `Added ${card.name}${into ? ` to ${into.name}` : ""}. The deck is at ${result.state.computed.card_count} cards.`;
     const undo = how.maybe
       ? () => api.removeCard(deckId, card.oracle_id)
       : entry && deckId > 0 ? () => api.undo(deckId, entry.id) : undefined;
@@ -207,22 +228,27 @@ export function AddBar() {
       return;
     }
     setQuery("");
-    setIndex(0);
+    setLimit(PAGE);
     close();
+  }
+
+  /** What Enter does, in the field and among the slots. */
+  function commit(maybe: boolean) {
+    void add(rows[highlighted], maybe ? { maybe } : leads ? { role: "commander" } : {});
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
     if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
-    if (rows.length === 0) return;
+    if (!ready) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       interaction.current++;
       setOpen(true);
       const step = e.key === "ArrowDown" ? 1 : -1;
-      setIndex((highlighted + step + rows.length) % rows.length);
+      pick((highlighted + step + rows.length) % rows.length);
     } else if (e.key === "Enter" && shown) {
       e.preventDefault();
-      void add(rows[highlighted], e.shiftKey ? { maybe: true } : leads ? { role: "commander" } : {});
+      commit(e.shiftKey);
     }
   }
 
@@ -234,6 +260,7 @@ export function AddBar() {
       ref={box}
       className={styles.wrap}
       style={anchored ? { anchorName } : undefined}
+      onPointerDownCapture={() => { pressedInside.current = true; }}
       onBlur={(e) => { if (!box.current?.contains(e.relatedTarget as Node | null)) close(); }}
       onKeyDown={(e) => {
         if (e.key !== "Escape" || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
@@ -257,13 +284,14 @@ export function AddBar() {
           spellCheck={false}
           role="combobox"
           aria-label="Add cards"
-          aria-expanded={shown && rows.length > 0}
-          aria-controls={shown && rows.length > 0 ? listId : undefined}
+          aria-expanded={shown && ready}
+          aria-controls={shown && ready ? listId : undefined}
           aria-autocomplete="list"
-          aria-activedescendant={shown && rows.length ? `${listId}-${highlighted}` : undefined}
+          aria-activedescendant={shown && ready ? `${listId}-${highlighted}` : undefined}
           onChange={(e) => {
             interaction.current++;
             setQuery(e.target.value);
+            setLimit(PAGE);
             setOpen(true);
           }}
           onFocus={() => setOpen(true)}
@@ -278,59 +306,64 @@ export function AddBar() {
           ref={drop}
           popover={nativePopover ? "manual" : undefined}
           data-anchored={anchored || undefined}
+          tabIndex={-1}
           style={anchored ? { positionAnchor: anchorName } : undefined}
+          data-results={rows.length > 0 && !error || undefined}
           className={styles.drop}
           onMouseDown={(e) => { if (e.target instanceof Element && e.target.closest('[role="option"]')) e.preventDefault(); }}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" || !ready || !(e.target instanceof HTMLInputElement) || e.target.type !== "radio") return;
+            e.preventDefault();
+            commit(e.shiftKey);
+          }}
         >
-          <div ref={resultList} data-card-list id={listId} tabIndex={-1} role={rows.length > 0 ? "listbox" : undefined} aria-label={rows.length > 0 ? "Card search results" : undefined} className={styles.results}>
-            {loading ? (
-              <Text role="status" tone="muted" as="div" className={styles.none}>Searching…</Text>
-            ) : error ? (
-              <ErrorLine className={styles.none}>Couldn't search cards. {error}</ErrorLine>
-            ) : rows.length === 0 ? (
-              <div className={styles.none}>
-                <Text role="status" tone="muted">
-                  {limited ? "No cards match this search in the deck's colours." : "No cards match this search."}
-                </Text>
-                {offerEveryColour && (
-                  <Button size="sm" onClick={() => setColourScope(true)}>
-                    Search every colour
-                  </Button>
-                )}
-                {/* The syntax only where it helps: when nothing came back. */}
-                <Text tone="faint" size="xs" as="p" className={styles.syntax}>Search by name, or use o:text t:type mv&lt;=2.</Text>
+          {(loading || ready) && <div className={styles.head}>
+            <Text role="status" tone="muted">
+              {loading ? "Searching…" : ready && (results!.length >= MOST && total > MOST
+                ? `First ${MOST} of ${total.toLocaleString("en-US")} cards`
+                : `${total.toLocaleString("en-US")} ${total === 1 ? "card" : "cards"}`)}
+            </Text>
+            {stalled && <span className={styles.stalled}>
+              <ErrorLine>Couldn't load more cards.</ErrorLine>
+              <Button size="sm" onClick={() => { input.current?.focus({ preventScroll: true }); retry(); }}>Try again</Button>
+            </span>}
+            {rows.length > 0 && <Select fitLabel aria-label="Sort results" options={SORT_OPTIONS} value={sort}
+              onChange={(value) => { interaction.current++; setSort(value as SearchSort); setLimit(PAGE); }} />}
+          </div>}
+          {error ? (
+            <ErrorLine className={styles.none}>Couldn't search cards. {error}</ErrorLine>
+          ) : rows.length > 0 ? (
+            <div className={styles.body} inert={loading}>
+              <div ref={resultList} data-card-list id={listId} tabIndex={-1} role={ready ? "listbox" : undefined}
+                aria-label={ready ? "Card search results" : undefined} className={styles.results}
+                onScroll={({ currentTarget: list }) => {
+                  if (results && results.length < Math.min(total, MOST) && limit <= results.length
+                    && list.scrollHeight - list.scrollTop < 3 * list.clientHeight) setLimit(limit + PAGE);
+                }}>
+                {rows.map((r, i) => (
+                  <AddBarResult key={r.card.oracle_id} id={`${listId}-${i}`} result={r} index={i} highlighted={i === highlighted} onHighlight={pick} />
+                ))}
               </div>
-            ) : (
-              rows.map((r, i) => (
-                <AddBarResult
-                  key={r.card.oracle_id}
-                  id={`${listId}-${i}`}
-                  result={r}
-                  highlighted={i === highlighted}
-                  onPick={(shift) => void add(r, shift ? { maybe: true } : {})}
-                  onHighlight={() => setIndex(i)}
-                />
-              ))
-            )}
-          </div>
-          {!loading && !error && rows[highlighted] && (
-            // Listbox options cannot expose nested buttons. Keep every action
-            // in an adjacent, tabbable group for the current result instead.
-            <div className={styles.actions} role="group" aria-label={`Actions for ${rows[highlighted].card.name}`} aria-busy={pending}>
-              {viewing ? (
-                <Button size="sm" onClick={() => void add(rows[highlighted])}>View card</Button>
-              ) : (
-                <>
-                  {leads && <Button size="sm" variant="primary" aria-disabled={pending} kbd="↵" onClick={() => void add(rows[highlighted], { role: "commander" })}>Add as commander</Button>}
-                  <Button size="sm" aria-disabled={pending} onClick={() => void add(rows[highlighted])}>{leads ? "Add to the deck" : "Add"}</Button>
-                  <Button size="sm" aria-disabled={pending} kbd="⇧↵" onClick={() => void add(rows[highlighted], { maybe: true })}>Add to maybe</Button>
-                </>
+              <AddBarPreview key={rows[highlighted].card.oracle_id} result={rows[highlighted]} slot={slot} onSlot={setSlotId} leads={leads} pending={pending}
+                onView={() => void add(rows[highlighted])} onAdd={(how) => void add(rows[highlighted], how)} />
+            </div>
+          ) : !loading && (
+            <div className={styles.none}>
+              <Text role="status" tone="muted">
+                {limited ? "No cards match this search in the deck's colours." : "No cards match this search."}
+              </Text>
+              {offerEveryColour && (
+                <Button size="sm" onClick={() => setColourScope(true)}>
+                  Search every colour
+                </Button>
               )}
+              {/* The syntax only where it helps: when nothing came back. */}
+              <Text tone="faint" size="xs" as="p" className={styles.syntax}>Search by name, or use o:text t:type mv&lt;=2.</Text>
             </div>
           )}
           <div className={styles.foot}>
             <span className={styles.hints}>
-              {rows.length > 0 && !loading && !error && (viewing ? (
+              {ready && (viewing ? (
                 <span><Kbd>↵</Kbd> view</span>
               ) : (
                 <>
@@ -341,21 +374,9 @@ export function AddBar() {
               <span><Kbd>Esc</Kbd> close</span>
             </span>
             <span className={styles.limit}>
-              {!hasCommander ? (
-                "No commander yet, so every colour"
-              ) : (
-                <>
-                  {/* The empty state's button does the same; one offer at a time. */}
-                  {!everyColour && <ColorIdentity colors={state.deck.color_identity} />}
-                  {!offerEveryColour && (
-                    <Checkbox
-                      checked={everyColour}
-                      onChange={setColourScope}
-                      label="Search every colour"
-                    />
-                  )}
-                </>
-              )}
+              {/* The empty state's button does the same; one offer at a time. */}
+              {!hasCommander ? "No commander yet, so every colour"
+                : !offerEveryColour && <Checkbox checked={everyColour} onChange={setColourScope} label="Search every colour" />}
             </span>
           </div>
         </div>

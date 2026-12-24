@@ -229,7 +229,7 @@ try {
     // Board only offers eligible roles now. Use a DB-resolved Companion
     // rather than putting an arbitrary card outside the game through the UI.
     const roleName = 'Jegantha, the Wellspring';
-    const roleCard = (await api('/api/search?filter=off&q=' + encodeURIComponent(`!"${roleName}"`))).find(item => item.name === roleName);
+    const roleCard = (await api('/api/search?filter=off&q=' + encodeURIComponent(`!"${roleName}"`))).cards.find(item => item.name === roleName);
     assert(roleCard, 'Companion fixture resolves exactly');
     assert(!before.cards.some(item => item.oracle_id === roleCard.oracle_id), 'temporary Companion is absent before this check');
     const roleResponse = await session.context.request.post(`${origin}/api/decks/${deckId}/cards`, { headers: { Origin: origin }, data: { oracle_id: roleCard.oracle_id } });

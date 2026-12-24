@@ -29,7 +29,7 @@ export type { DocumentEditView, ProfileView } from "./documents.ts";
 export type { MemoryView, Revision } from "./memory.ts";
 export type { Jobs } from "./jobs.ts";
 export type { Currency, Store, PriceSource, PriceStatus } from "./prices.ts";
-export type { SearchResult } from "./search/index.ts";
+export type { SearchPage, SearchResult, SearchSort } from "./search/index.ts";
 export type { PlayerStats } from "./stats.ts";
 export type { Change, Resource } from "./changes.ts";
 export type { GameServerRecord, PairingDetails } from "./servers.ts";
