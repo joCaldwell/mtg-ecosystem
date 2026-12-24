@@ -273,7 +273,7 @@ fn spent_on_entrant(clause: &ast::Condition) -> Option<Result<Cond, &'static str
         _ => clause,
     };
     crate::compose::mana_spent(clause, "", &|_, what| {
-        (matches!(what, ast::ObjectRef::This(_)) || crate::references::names_source(&what))
+        (matches!(what, ast::ObjectRef::This(_)) || crate::references::names_source(what))
             .then_some(None)
     })
 }

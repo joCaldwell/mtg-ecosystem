@@ -543,11 +543,7 @@ pub(in super::super) fn spend_only(
     }
     let mana = match &*restriction.mana {
         Mana::Colors(only) => ManaTest {
-            colors: only
-                .colors
-                .iter()
-                .map(|c| crate::operands::color(c))
-                .collect(),
+            colors: only.colors.iter().map(crate::operands::color).collect(),
             ..ManaTest::ANY
         },
         Mana::Colored(_) => ManaTest::colored(),
