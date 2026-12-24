@@ -700,7 +700,7 @@ test('by hand, each click pays the symbol chosen or next, reserve mana only when
   await expect(black).toHaveAttribute('aria-current', 'step');
   await black.press('Enter');
   await expect(page.getByRole('button', { name: /^Can't pay black, 4 × / })).toBeDisabled();
-  await expect(page.getByRole('button', { name: 'Red mana, 1 in reserve', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: /^Red mana, 1 in reserve/ })).toBeDisabled();
   await page.getByRole('button', { name: 'Black mana, 1 in reserve, pays black' }).press('Space');
   // Only what is owed stays, and the mana used is off the count.
   await expect(black).toHaveCount(0);
