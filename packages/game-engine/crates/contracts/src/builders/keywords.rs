@@ -648,13 +648,7 @@ impl ActivatedAbility {
                 source_block: block,
                 node: kir::Node::Do(kir::Verb::Move {
                     what: kir::SetExpr::source(),
-                    to: kir::Destination::Battlefield {
-                        controller: kir::PlayerExpr::you(Context::Activated),
-                        tapped: false,
-                        counters: vec![],
-                        attacking: None,
-                        face: kir::EntryFace::Front,
-                    },
+                    to: kir::Destination::battlefield(kir::PlayerExpr::you(Context::Activated)),
                 })
                 .keep(0),
             },
@@ -700,6 +694,7 @@ impl ActivatedAbility {
             name: None,
             functioning_zone: FunctioningZone::Graveyard,
             x_mana: 0,
+            spend_only: None,
             tap_generic: false,
             hybrid_mana: vec![],
             restriction: None,

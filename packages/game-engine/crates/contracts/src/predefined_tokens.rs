@@ -417,7 +417,7 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
             P::Treasure,
             TokenRecipe::of(Artifact, &["Treasure"]).with(mana(
                 [CostTerm::TapSource, sacrifice()],
-                ManaProduction::AnyColor,
+                ManaProduction::any_color(),
                 None,
             )),
             &["{T}, Sacrifice this token: Add one mana of any color."],
@@ -441,7 +441,7 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
             P::Gold,
             TokenRecipe::of(Artifact, &["Gold"]).with(mana(
                 [sacrifice()],
-                ManaProduction::AnyColor,
+                ManaProduction::any_color(),
                 None,
             )),
             &["Sacrifice this token: Add one mana of any color."],
@@ -585,11 +585,11 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                                 counters: vec![],
                                 attacking: None,
                                 face: kir::EntryFace::Front,
+                                attached: None,
+                                changes: vec![],
                             },
                             group: None,
                             reveal: false,
-                            from: kir::SelectionZone::Library,
-                            optional: false,
                         },
                     },
                     Verb::Shuffle { player: you() },
@@ -703,11 +703,7 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                 colors: vec![Color::R, Color::G],
                 ..TokenRecipe::of(Artifact, &["Heartwood"]).with(mana(
                     [CostTerm::TapSource],
-                    ManaProduction::Choose {
-                        colors: vec![Color::R, Color::G],
-                        amount: Box::new(kir::Amount::fixed(1)),
-                        source_chosen: false,
-                    },
+                    ManaProduction::one_of([Color::R, Color::G], kir::Amount::fixed(1)),
                     None,
                 ))
             },
@@ -780,6 +776,7 @@ fn token_definition(
         face_down: None,
         rebound: None,
         delve: false,
+        spend_only: None,
         convoke: false,
         improvise: false,
         opening_hand_action: None,
@@ -811,10 +808,7 @@ fn token_definition(
 }
 
 fn mana_cost(generic: u32) -> ManaCost {
-    ManaCost {
-        generic: i64::from(generic).into(),
-        colored: vec![],
-    }
+    ManaCost::new(i64::from(generic), vec![])
 }
 
 fn generic<A>(amount: u32) -> CostTerm<ManaCost, A> {
@@ -850,42 +844,25 @@ fn mana(
     PrintedAbilities {
         mana_abilities: vec![ManaAbility {
             costs: ActivationCost(terms.into()),
-            hybrid_mana: vec![],
             production,
             spend_restriction,
-            riders: vec![],
-            source_block: 0,
-            limit: None,
-            condition: None,
+            ..ManaAbility::intrinsic(Color::C)
         }],
         ..PrintedAbilities::default()
     }
 }
 
 /// CR 106.6, 111.10h: "{T}: Add {C}. This mana can't be spent to cast a
-/// nonartifact spell": it pays for an artifact spell, any activation and
-/// any payment while resolving.
+/// nonartifact spell."
 fn powerstone_mana() -> PrintedAbilities {
+    let nonartifact = kir::Pred(vec![kir::Atom::NotType {
+        kind: CardKind::Artifact,
+    }]);
+    let forbid = vec![ManaPurchase::spell(nonartifact)];
     mana(
         [CostTerm::TapSource],
-        ManaProduction::Fixed {
-            symbols: vec![Color::C],
-        },
-        Some(ManaUnitRule::new(
-            vec![
-                ManaSpendPermit::Spell {
-                    filter: kir::Pred(vec![kir::Atom::Type {
-                        kind: CardKind::Artifact,
-                    }]),
-                },
-                ManaSpendPermit::Activation {
-                    source: kir::Pred::default(),
-                    battlefield: false,
-                },
-                ManaSpendPermit::Resolution {},
-            ],
-            None,
-        )),
+        ManaProduction::fixed([Color::C]),
+        Some(ManaUnitRule::forbidding(forbid, None)),
     )
 }
 
@@ -919,6 +896,7 @@ fn activated_ability(
         keyword: None,
         name: None,
         x_mana: 0,
+        spend_only: None,
         tap_generic: false,
         hybrid_mana: vec![],
         modal: None,

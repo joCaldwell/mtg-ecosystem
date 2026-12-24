@@ -229,8 +229,6 @@ pub(super) fn partner_with(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                         maximum: kir::Amount::fixed(1),
                         to: Destination::OwnerHand,
                         reveal: true,
-                        from: kir::SelectionZone::Library,
-                        optional: false,
                     },
                 }),
                 Node::Do(Verb::Shuffle { player }),
@@ -323,7 +321,7 @@ fn hideaway(n: u32, block: u32) -> TriggeredAbility {
                     }),
                     Node::Do(Verb::Move {
                         what: revealed(looked, Some(chosen)),
-                        to: kir::Destination::OwnerLibraryBottomRandom,
+                        to: kir::Destination::bottom_at_random(),
                     }),
                 ])),
             }),

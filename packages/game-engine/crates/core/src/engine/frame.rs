@@ -52,7 +52,6 @@ macro_rules! frame_walk {
                         BatchCompletion::Fight { frame } => visit($Held::Invocation(frame.stack_id)),
                         BatchCompletion::StateBased { resume: _, checked: _, kept: _ }
                         | BatchCompletion::Combat { toughness_sources: _ }
-                        | BatchCompletion::Mana { activation: _ }
                         | BatchCompletion::Evaluated { resume: _ } => {}
                     }
                 }
@@ -185,7 +184,6 @@ macro_rules! frame_parent {
             Self::SettleBatch { batch } => match &$($mutable)? batch.completion {
                 BatchCompletion::StateBased { resume, .. } => Some(resume),
                 BatchCompletion::Instruction { frame } => procedure_link!($($mutable)? frame),
-                BatchCompletion::Mana { activation } => Some(&$($mutable)? activation.resume),
                 BatchCompletion::Evaluated { resume } => Some(resume),
                 BatchCompletion::Combat { .. } | BatchCompletion::Fight { .. } => None,
             },
@@ -542,7 +540,7 @@ fn part_interrupting_event(txn: &mut RulesTxn) -> Result<Option<replacement::bod
     }
     let interrupts = match event {
         Frame::LinkedReturn { .. } | Frame::ManaTrigger { .. } => true,
-        Frame::SettleBatch { batch } => matches!(batch.completion, BatchCompletion::Mana { .. }),
+        Frame::ManaAbility { activation } => activation.stage == mana_permanents::ManaStage::Steps,
         _ => false,
     };
     if !interrupts {
@@ -659,10 +657,6 @@ pub fn retained_effect_frame<'a>(frames: &'a [Frame], mut frame: &'a Frame) -> &
         frame = match frame {
             Frame::ManaAbility { activation } => &frames[activation.resume.0],
             Frame::ManaTrigger { mana } => &frames[mana.resume.0],
-            Frame::SettleBatch { batch } => match &batch.completion {
-                BatchCompletion::Mana { activation } => &frames[activation.resume.0],
-                _ => return frame,
-            },
             Frame::ManaSourceChoice { resume, .. }
             | Frame::Stabilize { resume, .. }
             | Frame::LegendRule { resume, .. } => &frames[resume.0],

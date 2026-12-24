@@ -2,8 +2,8 @@
 
 use super::nouns::{Noun, article, cost_noun, object_noun};
 use super::{
-    PROMPT_LIMIT, Prompt, casting, choices, counted, counter_name, menu, offers, pending_node,
-    replacement, source_name,
+    PROMPT_LIMIT, Prompt, casting, choices, counted, counter_name, menu, pending_node, replacement,
+    source_name,
 };
 use crate::engine::decision_context::{
     identified_candidate_object, object_candidate_text, sources,
@@ -151,6 +151,11 @@ pub(super) fn describe(
         OrderCosts => {
             direction = Some(OrderDirection::PaidFirst);
             ("Costs", "Choose payment order".into())
+        }
+        // CR 107.3f: "may pay any amount of mana" names no X.
+        AnnounceX if super::pays_any(txn) => {
+            commit = Some("Set amount");
+            ("Cost", "How much mana to pay?".into())
         }
         AnnounceX => {
             commit = Some("Set X");
@@ -651,7 +656,7 @@ fn object_terms(cost: &ChosenObjectCost, single: bool) -> (&'static str, &'stati
     (verb, skip, item)
 }
 
-/// The same ordered choices and output quotes as the mana window, including costs and riders.
+/// The same ordered choices and output quotes as the mana window, including costs and steps.
 fn mana_abilities(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionContext) {
     let Frame::ManaSourceChoice { source, .. } = txn.state.rules.frame else {
         return;
@@ -718,7 +723,7 @@ fn mana_abilities(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionContex
                 effect,
                 ManaEffect::RemoveCounters | ManaEffect::Energy { .. } | ManaEffect::Other
             ) {
-                // Every other cost and rider, said once.
+                // Every other cost, said once.
                 parts.extend(extras.take().into_iter().flatten());
                 continue;
             }
@@ -730,6 +735,7 @@ fn mana_abilities(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionContex
                 ManaEffect::Sacrifice { source: true } => "Sacrifice this".into(),
                 ManaEffect::Sacrifice { .. } => "Sacrifice another".into(),
                 ManaEffect::TapOther => "Tap another".into(),
+                ManaEffect::Step { text } => text,
                 ManaEffect::RemoveCounters | ManaEffect::Energy { .. } | ManaEffect::Other => {
                     unreachable!("said above")
                 }
@@ -756,12 +762,12 @@ pub(super) fn hybrid_symbols(symbols: &[mtg_contracts::ColorHybridSymbol]) -> St
     symbols
         .iter()
         .map(|symbol| {
-            let [left, right] = symbol.colors.map(|payment| match payment {
+            let halves = symbol.colors.iter().map(|payment| match payment {
                 HybridPayment::Mana(color) => format!("{color:?}"),
                 HybridPayment::PayTwoGeneric => "2".into(),
                 HybridPayment::PayTwoLife => "P".into(),
             });
-            format!("{{{left}/{right}}}")
+            format!("{{{}}}", halves.collect::<Vec<_>>().join("/"))
         })
         .collect()
 }
@@ -846,8 +852,8 @@ pub(super) fn cost_term_words<A>(term: &CostTerm<mtg_contracts::ManaCost, A>) ->
     })
 }
 
-/// CR 605.3a: what a mana ability costs and does beyond its mana, hybrid
-/// mana, life, tap and sacrifice, which the menu says apart.
+/// CR 605.3a: what a mana ability costs beyond its mana, hybrid
+/// mana, life, tap, sacrifice and steps, which the menu says apart.
 fn mana_ability_extras(ability: &mtg_contracts::ManaAbility) -> Vec<String> {
     let mut words = Vec::new();
     for term in &ability.costs.0 {
@@ -867,18 +873,6 @@ fn mana_ability_extras(ability: &mtg_contracts::ManaAbility) -> Vec<String> {
             ) => {}
             term => words.extend(cost_term_words(term)),
         }
-    }
-    for rider in &ability.riders {
-        // Damage reads "Take N damage" already.
-        if crate::engine::mana_permanents::rider_effect(rider) != ManaEffect::Other {
-            continue;
-        }
-        words.push(
-            offers::first_step(rider)
-                .verb()
-                .and_then(|verb| menu::verb_words(verb, &[], 36))
-                .unwrap_or_else(|| "Use effect".into()),
-        );
     }
     words
 }

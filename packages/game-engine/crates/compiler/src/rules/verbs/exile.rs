@@ -97,6 +97,9 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
     }
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
     let mover = if let Some(who) = who {
+        if let Some(pick) = moving::own_pick(cx, who, what, Destination::exile())? {
+            return Ok(pick);
+        }
         let player = pilot_player(cx, who)?;
         // CR 101.4, 406.2: all the players' cards are exiled in one event.
         // Only graveyards: `exiled_by_each` relies on each player owning what
@@ -111,31 +114,15 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
     } else {
         None
     };
-    // CR 608.2d, 607.2a: choose from the acting player's own zone.
-    // The controller's own hand selection still needs its source link.
-    let chosen = match &mover {
-        Some(_) => crate::operands::chosen_cards(what, &Owner::Their)?
-            .filter(|c| c.from == kir::SelectionZone::Graveyard && !c.random && !c.up_to),
-        None => crate::operands::chosen_cards(what, &Owner::Your)
-            .ok()
-            .flatten()
-            .filter(|c| c.from == kir::SelectionZone::Hand),
+    // CR 608.2d, 607.2a: or a card you choose from your own hand.
+    let chosen = crate::operands::chosen_cards(what, &Owner::Your)
+        .ok()
+        .flatten()
+        .filter(|c| c.from == ast::Zone::Hand && mover.is_none());
+    let movement = match chosen {
+        Some(cards) => moving::picked(cx, PlayerExpr::you(cx.context), cards, Destination::exile()),
+        None => exile_object(cx, what, mover)?,
     };
-    if let Some(chosen) = chosen {
-        return Ok(cx.act(Verb::Search {
-            player: mover.unwrap_or_else(|| PlayerExpr::you(cx.context)),
-            search: kir::SearchSpec {
-                group: None,
-                filter: chosen.filter,
-                maximum: Amount::fixed(i64::from(chosen.count)),
-                to: Destination::exile(),
-                reveal: false,
-                from: chosen.from,
-                optional: chosen.up_to || optional.is_some(),
-            },
-        }));
-    }
-    let movement = exile_object(cx, what, mover)?;
     Ok(match optional {
         None => movement,
         Some(_) => optional_step(cx, movement)?,
@@ -205,7 +192,6 @@ fn with_counters(
 
 /// CR 402.1: "all cards from [your or a target player's] hand".
 fn whole_hand(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<SetExpr>, Failure> {
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
     let ast::ObjectRef::All(set) = what else {
         return Ok(None);
     };
@@ -213,18 +199,10 @@ fn whole_hand(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<SetEx
     else {
         return Ok(None);
     };
-    let of = match zone.owner.as_deref() {
-        Some(Owner::Your) => PlayerExpr::you(cx.context),
-        Some(Owner::PlayerRef(player))
-            if matches!(
-                &**player,
-                ast::PlayerRef::TargetPlayer(_) | ast::PlayerRef::TargetOpponent(_)
-            ) =>
-        {
-            pilot_player(cx, player)?
-        }
-        _ => return Err(operand("set", "hand_owner")),
-    };
+    // "Their" hand is for the mover to prove (`mover_matches`).
+    let of = moving::whose(cx, zone.owner.as_deref(), None)?
+        .filter(|of| of.is_you() || of.is_target())
+        .ok_or_else(|| operand("set", "hand_owner"))?;
     if crate::operands::present_fields(&set.filter) != ["cls", "zone"] {
         return Err(operand("set", "hand_filter"));
     }
@@ -252,7 +230,14 @@ pub(super) fn exile_object(
     if let Some((owner, count)) = library_prefix(what)? {
         let player = match mover {
             Some(player) => player,
-            None => library_owner(cx, what, owner)?,
+            None => moving::whose(cx, owner, crate::references::library_owner(what))?.ok_or_else(
+                || {
+                    operand(
+                        "exile_library_owner",
+                        owner.map_or_else(|| "none".into(), variant),
+                    )
+                },
+            )?,
         };
         let amount = pilot_amount(cx, count)?;
         return Ok(cx.act(Verb::ExileLibraryTop {
@@ -266,13 +251,6 @@ pub(super) fn exile_object(
         let what = match what {
             ast::ObjectRef::All(set) => graveyard_filter(cx, &set.filter, Some(player))?
                 .ok_or_else(|| step("exile", "mover_zone"))?,
-            ast::ObjectRef::Filter(choice)
-                if choice.filter.zone.is_none() && choice.up_to.is_none() =>
-            {
-                SetExpr::Pool {
-                    pool: choose_permanents(cx, choice, player, false)?,
-                }
-            }
             _ => return Err(step("exile", "mover_selection")),
         };
         return Ok(cx.act(Verb::Move {
@@ -285,47 +263,9 @@ pub(super) fn exile_object(
         if *zone != ast::ObjectRefZoneCardsZone::Graveyard {
             return Err(operand("exile_zone", zone.as_str()));
         }
-        let zone = match &**owner {
-            ast::PlayerRef::EachPlayer(_) => kir::ZoneExpr::Graveyards,
-            ast::PlayerRef::TargetPlayer(target) => {
-                let ast::PlayerRefTargetPlayer {
-                    count: None,
-                    up_to: None,
-                    random: None,
-                    selection_id: Some(id),
-                } = &**target
-                else {
-                    return Err(operand("player", "target_player:qualified"));
-                };
-                kir::ZoneExpr::Graveyard {
-                    of: PlayerExpr::target(bind_target(
-                        cx.program,
-                        cx.slots,
-                        id,
-                        TargetDomain::AnyPlayer,
-                    )?),
-                }
-            }
-            // CR 406.2, 608.2f: any other named player's graveyard; "each
-            // opponent's" is every graveyard card those players own.
-            other => match pilot_player(cx, other)? {
-                of if of.is_opponents_of_you() => {
-                    return Ok(cx.act(Verb::Move {
-                        what: SetExpr::Matching {
-                            zone: kir::ZoneExpr::Graveyards,
-                            filter: Pred(vec![kir::Atom::OwnedBy { player: of }]),
-                        },
-                        to: Destination::exile(),
-                    }));
-                }
-                of => kir::ZoneExpr::Graveyard { of },
-            },
-        };
+        let of = pilot_player(cx, owner)?;
         return Ok(cx.act(Verb::Move {
-            what: SetExpr::Matching {
-                zone,
-                filter: Pred::default(),
-            },
+            what: moving::whole_graveyard(of),
             to: Destination::exile(),
         }));
     }
@@ -339,37 +279,9 @@ pub(super) fn exile_object(
             to: Destination::exile(),
         }));
     }
-    if let Some(object) = referent::successor(cx, what, &Destination::exile())? {
-        return Ok(cx.act(Verb::Move {
-            what: SetExpr::One { object },
-            to: Destination::exile(),
-        }));
-    }
-    // CR 113.7a, 400.7: an ability's source exiles itself while it is still
-    // that permanent.
-    if cx.context != Context::Spell && crate::references::names_source(what) {
-        return Ok(cx.act(Verb::Move {
-            what: SetExpr::source(),
-            to: Destination::exile(),
-        }));
-    }
-    if let Some(object) = attached_host(cx, what, TargetRequirement::Permanent)? {
-        return Ok(cx.act(Verb::Move {
-            what: SetExpr::One { object },
-            to: Destination::exile(),
-        }));
-    }
-    if let Some(what) = referent::pronoun(cx, what)? {
-        return Ok(cx.act(Verb::Move {
-            what,
-            to: Destination::exile(),
-        }));
-    }
-    let what = zoned_target(cx, what, TargetRequirement::Permanent)?;
-    Ok(cx.act(Verb::Move {
-        what,
-        to: Destination::exile(),
-    }))
+    let to = Destination::exile();
+    let what = moving::which(cx, what, &to, TargetRequirement::Permanent)?;
+    Ok(cx.act(Verb::Move { what, to }))
 }
 
 /// CR 603.5, 608.2d: a printed "you may" around one announced movement:
@@ -380,22 +292,24 @@ pub(super) fn optional_step(
     movement: Instruction,
 ) -> Result<Instruction, Failure> {
     let Instruction::Kernel { node, source_block } = movement;
-    if kir::target_slots(&node).len() != 1 || node.verb().is_none() {
-        return Err(step("exile", "optional"));
-    }
-    Ok(Instruction::Kernel {
-        node: kir::Node::Optional {
-            chooser: PlayerExpr::you(cx.context),
+    let chooser = PlayerExpr::you(cx.context);
+    let node = if node.card_pick().is_some() {
+        crate::compose::control::optional(chooser, Box::new(node))?
+    } else if kir::target_slots(&node).len() == 1 && node.verb().is_some() {
+        kir::Node::Optional {
+            chooser,
             up_to: false,
             node: Box::new(node),
-        },
-        source_block,
-    })
+        }
+    } else {
+        return Err(step("exile", "optional"));
+    };
+    Ok(Instruction::Kernel { node, source_block })
 }
 
 /// CR 401.2, 406.3: "the top N cards of [a player's] library", printed as a
 /// library prefix or as top-positioned library cards.
-fn library_prefix(
+pub(super) fn library_prefix(
     what: &ast::ObjectRef,
 ) -> Result<
     Option<(
@@ -451,31 +365,6 @@ fn library_prefix(
             Ok(Some((owner.as_deref(), count)))
         }
         _ => Err(operand("exile_library", "position")),
-    }
-}
-
-/// CR 401.1, 608.2c: whose library a printed owner names. "That player's"
-/// and "their" are the player the block account resolved for `what`.
-fn library_owner(
-    cx: &mut StepCx<'_>,
-    what: &ast::ObjectRef,
-    owner: Option<&ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner>,
-) -> Result<PlayerExpr, Failure> {
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
-    match owner {
-        Some(Owner::Your) => Ok(PlayerExpr::you(cx.context)),
-        Some(Owner::EachPlayer | Owner::AllPlayers) => Ok(PlayerExpr::EachPlayer),
-        Some(Owner::EachOpponent | Owner::AllOpponents) => Ok(PlayerExpr::opponents(cx.context)),
-        Some(Owner::PlayerRef(player)) => pilot_player(cx, player),
-        Some(Owner::ThatPlayer | Owner::Their)
-            if let Some(player) = crate::references::library_owner(what) =>
-        {
-            referent::answer(cx, &player)
-        }
-        other => Err(operand(
-            "exile_library_owner",
-            other.map_or_else(|| "none".into(), variant),
-        )),
     }
 }
 
@@ -669,7 +558,7 @@ pub(crate) fn exile_until_cast(
     }
     nodes.push(kir::Node::Do(Verb::Move {
         what: exiled(kir::Pred::default()),
-        to: Destination::OwnerLibraryBottomRandom,
+        to: Destination::bottom_at_random(),
     }));
     kir::Node::Seq(nodes)
 }

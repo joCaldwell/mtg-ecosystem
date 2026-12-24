@@ -158,7 +158,7 @@ pub(in super::super) fn greatest_discarded(
     });
     Ok(Amount::Greatest {
         var: member.id(),
-        over: kir::Domain::Players { players },
+        over: kir::Domain::players(players),
         of: Box::new(Amount::Count {
             set: SetExpr::Past {
                 of,
@@ -225,6 +225,11 @@ pub(in super::super) fn counted(
 
     let from = named::instruction(cx, &producer.step).ok_or_else(unproved)?;
     let Instruction::Kernel { node, .. } = &cx.program.instructions[from];
+    if node.pays_any() {
+        return Ok(Amount::Var {
+            of: Ref::kept(keep(cx, from), kir::StepRole::Amount),
+        });
+    }
     // What each of several players did is no one number.
     let verb = kir::step_producer_verb(node)
         .filter(|step| !step.repeats)
@@ -235,14 +240,24 @@ pub(in super::super) fn counted(
     {
         return Err(unproved());
     }
-    if let Verb::Discard { player, .. }
-    | Verb::Sacrifice { player, .. }
-    | Verb::Draw { player, .. }
-    | Verb::Mill { player, .. }
-    | Verb::GainLife { player, .. }
-    | Verb::LoseLife { player, .. } = verb
-        && player.is_group()
-    {
+    let several = match verb {
+        Verb::Discard { player, .. }
+        | Verb::Sacrifice { player, .. }
+        | Verb::Draw { player, .. }
+        | Verb::Mill { player, .. }
+        | Verb::GainLife { player, .. }
+        | Verb::LoseLife { player, .. } => player.is_group(),
+        Verb::Move {
+            what:
+                kir::SetExpr::Matching {
+                    zone: kir::ZoneExpr::Hand { of } | kir::ZoneExpr::Graveyard { of },
+                    ..
+                },
+            ..
+        } => of.is_group(),
+        _ => false,
+    };
+    if several {
         return Err(operand("amount", "quantity_per_member"));
     }
     let id = keep(cx, from);

@@ -228,6 +228,26 @@ pub(super) fn player_rule(value: &ast::PlayerRule) -> Result<StaticAbility, Fail
             None,
         ));
     }
+    if let ast::PlayerRule::KeepUnspentMana(kept) = value {
+        use ast::PlayerRuleKeepUnspentManaMana as Mana;
+        let mana = match kept.mana {
+            Mana::Any => ManaTest::ANY,
+            Mana::White => ManaTest::color(Color::W),
+            Mana::Blue => ManaTest::color(Color::U),
+            Mana::Black => ManaTest::color(Color::B),
+            Mana::Red => ManaTest::color(Color::R),
+            Mana::Green => ManaTest::color(Color::G),
+        };
+        return Ok(rule(
+            FunctioningZone::Battlefield,
+            StaticRule::UnspentMana {
+                player: player(&kept.who)?,
+                mana,
+                becomes: None,
+            },
+            None,
+        ));
+    }
     let (who, action) = restricted_action(value).map_err(|code| gap(&code))?;
     Ok(rule(
         FunctioningZone::Battlefield,

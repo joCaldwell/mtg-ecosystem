@@ -130,8 +130,7 @@ fn entry_amount(amount: &Amount, own: &[crate::CastOption]) -> bool {
         if cost_amount(a) && !graveyard_other(set))
             || matches!(a, Amount::CostPayments { options } if counts_repeatable(own, options))
             || matches!(a, Amount::History { query }
-                if **query == HistoryQuery::colors_spent()
-                    || **query == HistoryQuery::mana_spent(None)
+                if query.cast_number() && query.named_cast().is_none()
                     || query.entry_damage()
                     || cost_amount(a))
     };
@@ -173,7 +172,7 @@ pub(in crate::kir) fn granted_entry_supported(ability: &crate::StaticAbility) ->
     };
     let turn = |c: &Cond| {
         c.entry_history_test()
-            .is_some_and(|(query, _)| query.entry_damage())
+            .is_some_and(|(query, ..)| query.entry_damage())
     };
     let counted = match amount {
         Amount::Fixed { value } => *value > Quantity::zero(),
@@ -415,7 +414,7 @@ pub(super) fn validate_entry(
             let scope = match affects {
                 Scope::Source => condition.as_ref().is_none_or(|c| {
                     fixed
-                        && c.entry_history_test().is_some_and(|(query, _)| {
+                        && c.entry_history_test().is_some_and(|(query, ..)| {
                             query
                                 .paid_options()
                                 .is_none_or(|paid| definition.declares_paid(paid))
@@ -426,7 +425,13 @@ pub(super) fn validate_entry(
                     member: None,
                     zone: ZoneExpr::Battlefield,
                 } => {
-                    fixed && condition.is_none() && otherwise.is_none() && entry_tap_filter(filter)
+                    // CR 400.7d, 614.12: what the entrant's own cast recorded.
+                    let of_cast = matches!(amount, Amount::History { query }
+                        if query.cast_number() && query.named_cast().is_none());
+                    (fixed || of_cast)
+                        && condition.is_none()
+                        && otherwise.is_none()
+                        && entry_tap_filter(filter)
                 }
                 _ => false,
             };

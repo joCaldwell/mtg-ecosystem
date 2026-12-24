@@ -301,7 +301,9 @@ export function answered(lines: Lines, view: View, events: readonly VisibleTable
     if (e.kind !== 'optional_answered') continue;
     lines.at = i;
     const chose = e.answer ?? (e.player === view.viewer ? asked[e.accepted ? 'accept' : 'decline'] : undefined);
-    lines.add(e.player, [chose ? `Chose “${chose}”` : e.accepted ? 'Said yes' : 'Declined'], { did: { what: e.accepted ? 'accepted' : 'declined', ...(chose ? { phrase: [`chose “${chose}”`] } : {}) } });
+    // An X is a number named, not a button's words.
+    const said = chose && (chose === `X = ${e.number}` ? chose : `“${chose}”`);
+    lines.add(e.player, [said ? `Chose ${said}` : e.accepted ? 'Said yes' : 'Declined'], { did: { what: e.accepted ? 'accepted' : 'declined', ...(said ? { phrase: [`chose ${said}`] } : {}) } });
     if (e.player === view.viewer) asked = {};
   }
   lines.at = undefined;
@@ -439,6 +441,33 @@ export function topped(lines: Lines, view: View, events: readonly VisibleTableEv
     lines.at = i;
     lines.add(e.player, ['Put ', ...list([card]), END_WORDS.top], { did: { what: 'keyword', cards: [card], phrase: ['put ', ...list([card]), END_WORDS.top] } });
   }
+}
+
+/** This seat's search that found nothing, before the shuffle that ends it: core asks it with no card
+ * on offer, and sends no event for it. */
+export function searched(lines: Lines, view: View, events: readonly VisibleTableEvent[], offer: Offer): void {
+  const at = offer.fruitless ? eventAt(events, (e) => e.kind === 'shuffled' && e.player === view.viewer) ?? eventAt(events, (e) => e.kind === 'departed') : undefined;
+  if (at === undefined) return;
+  lines.at = at - .5;
+  lines.add(view.viewer, ['Found no matching cards'], { did: { what: 'keyword', cards: [], phrase: ['found no matching cards'] } });
+}
+
+/** A permanent attached to another (CR 701.3a), as the views show it: core sends no event for it. It reads
+ * under the one resolution of the step that has either as its source or a target; one that entered attached says so already. */
+export function attached(lines: Lines, before: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+  for (const o of now.values()) {
+    const host = now.get(o.attached_to ?? ''), prior = was.get(o.handle);
+    if (!host || o.phased_out || prior?.zone.zone !== 'battlefield' || prior.attached_to === o.attached_to) continue;
+    const from = (row: View['stack'][number]) => row.ability?.source.announced ?? row.triggered?.source?.announced ?? row.spell;
+    const by = events.flatMap((e, at) => {
+      const row = e.kind === 'departed' && e.outcome.result === 'resolved' ? before.stack.find((r) => r.handle === e.handle) : undefined;
+      return row && (from(row) === o.handle || row.targets.some((t) => t.announced === o.handle || t.announced === host.handle)) ? [{ at, own: from(row) === o.handle }] : [];
+    });
+    const only = by.length === 1 ? by[0]! : null;
+    lines.at = only?.at;
+    lines.add(o.controller, ['Attached ', { object: o }, ' to ', { object: host }], { did: { what: 'keyword', cards: [o], phrase: ['attached ', ...(only?.own ? [] : [{ object: o }, ' ']), 'to ', { object: host }] } });
+  }
+  lines.at = undefined;
 }
 
 /** Permanents an effect or a cost tapped or untapped (CR 701.26a-b), under the

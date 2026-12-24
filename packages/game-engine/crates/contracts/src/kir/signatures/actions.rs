@@ -134,10 +134,9 @@ pub fn distributes_object_actions(var: u32, body: &Node) -> bool {
                 Destination::Battlefield {
                     face: EntryFace::Front | EntryFace::Transformed,
                     controller: PlayerExpr::OwnerOf { object: owner },
-                    counters,
                     ..
                 },
-        }) => member(object) && member(owner) && counters.is_empty(),
+        }) => member(object) && member(owner),
         Node::Do(Verb::Damage {
             source: Ref::BoundVar { id },
             hits,

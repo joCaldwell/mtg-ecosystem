@@ -242,10 +242,7 @@ pub(super) fn turn_limit(
 }
 
 fn no_mana() -> ManaCost {
-    ManaCost {
-        generic: Quantity::zero(),
-        colored: vec![],
-    }
+    ManaCost::default()
 }
 
 /// CR 118.9: this mana in place of the mana cost.

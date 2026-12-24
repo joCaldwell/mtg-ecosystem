@@ -345,13 +345,10 @@ fn cost_name(option: &CastOption) -> Option<String> {
 fn announced_symbols(option: &CastOption) -> Option<String> {
     let mana = option.mana.as_ref().filter(|_| option.announces_mana())?;
     let generic = ManaCost {
-        generic: mana.generic.clone(),
         colored: vec![],
+        ..mana.clone()
     };
-    let colored = ManaCost {
-        generic: Quantity::zero(),
-        colored: mana.colored.clone(),
-    };
+    let colored = ManaCost::new(Quantity::zero(), mana.colored.clone());
     let x = "{X}".repeat(usize::from(option.x));
     let hybrid = payment::hybrid_symbols(&option.hybrid);
     Some(x + &mana_symbols(&generic) + &hybrid + &mana_symbols(&colored))
@@ -435,13 +432,11 @@ fn escalate(txn: &RulesTxn) -> Option<String> {
     };
     let fee = match terms.as_slice() {
         [CostTerm::Mana { cost }] => {
-            let mut symbols = String::new();
-            if cost.generic != Quantity::zero() || cost.colored.is_empty() {
-                symbols.push_str(&format!("{{{}}}", cost.generic));
-            }
-            for symbol in &cost.colored {
-                symbols.push_str(&format!("{{{symbol:?}}}"));
-            }
+            let symbols = if cost.is_zero() {
+                "{0}".into()
+            } else {
+                mana_symbols(cost)
+            };
             format!("Pay {symbols}")
         }
         [term] => payment::object_cost_name(term.chosen_object()?),
@@ -643,9 +638,11 @@ fn activation_words(
 /// CR 608.2c: both steps of an effect that has two, when both have words and
 /// fit within `limit`; otherwise the first step alone.
 fn effect_words(program: &SpellProgram, limit: usize) -> String {
-    let words = |step: &Node, limit| match step.verb() {
-        Some(verb) => menu::verb_words(verb, &program.targets, limit),
-        None => offers::action_words(step).map(|words| words.1.into()),
+    let words = |step: &Node, limit| {
+        menu::action_words(step, &program.targets, limit).or_else(|| match step.verb() {
+            Some(_) => None,
+            None => offers::action_words(step).map(|words| words.1.into()),
+        })
     };
     let steps = offers::printed_steps(program.instructions.iter().flat_map(|instruction| {
         let Instruction::Kernel { node, .. } = instruction;

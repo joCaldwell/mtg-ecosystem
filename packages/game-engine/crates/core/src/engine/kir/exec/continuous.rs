@@ -319,42 +319,12 @@ fn continuous_kind(
                 }
                 ResolvedChange::Controller { player: *player }
             }
-            // CR 608.2h, 611.2c: a count or X is read once, as the
-            // effect begins; the delta keeps that value. CR 107.1b,
-            // 701.10b: a member's own stat is read for each member, sign
-            // kept, before any member changes.
             Change::PowerToughness { power, toughness } => {
-                let shared = |delta: &Amount, axis| -> Result<Option<Quantity>, String> {
-                    if delta.is_recipient_signed_stat(axis) {
-                        return Ok(None);
-                    }
-                    txn.continuous_amount(frame, delta).map(Some)
-                };
-                let same_count = power == toughness
-                    && !power.is_recipient_signed_stat(Stat::Power)
-                    && !toughness.is_recipient_signed_stat(Stat::Toughness);
-                let power = shared(power, Stat::Power)?;
-                let toughness = if same_count {
-                    power.clone()
-                } else {
-                    shared(toughness, Stat::Toughness)?
-                };
-                let deltas = targets
-                    .iter()
-                    .map(|&member| {
-                        let c = txn.characteristics(member)?;
-                        let own = |shared: &Option<Quantity>, stat: Option<&Quantity>| {
-                            shared
-                                .clone()
-                                .unwrap_or_else(|| stat.cloned().unwrap_or_default())
-                        };
-                        Ok(VisiblePtDelta {
-                            power: own(&power, c.power.as_ref()),
-                            toughness: own(&toughness, c.toughness.as_ref()),
-                        })
-                    })
-                    .collect::<Result<_, String>>()?;
-                ResolvedChange::PowerToughness { deltas }
+                let read = |delta: &Amount| txn.continuous_amount(frame, delta).map(Some);
+                match pump(txn, &targets, power, toughness, read)? {
+                    Some(pump) => pump,
+                    None => return Ok(None),
+                }
             }
             // CR 611.2d: a shared base stat is read once; setting power or
             // toughness keeps a negative value (CR 107.1b, 613.4b).
@@ -441,6 +411,49 @@ fn continuous_amount(
     }
     let (negated, magnitude) = amount.sign_split();
     Ok(signed_delta(negated, txn.kernel_amount(frame, magnitude)?))
+}
+
+/// CR 608.2h, 611.2c: a count or X is read once, as the effect begins; the
+/// delta keeps that value. CR 107.1b, 701.10b-c: a member's own stat is read
+/// for each member, sign kept, before any member changes. `None` when
+/// `read` finds nothing to count.
+pub(in crate::engine::kir) fn pump(
+    txn: &RulesTxn,
+    members: &[ObjectId],
+    power: &Amount,
+    toughness: &Amount,
+    read: impl Fn(&Amount) -> Result<Option<Quantity>, String>,
+) -> Result<Option<ResolvedChange>, String> {
+    let values = |amount: &Amount, stat| -> Result<Option<Vec<Quantity>>, String> {
+        if !amount.is_recipient_signed_stat(stat) {
+            return Ok(read(amount)?.map(|value| vec![value; members.len()]));
+        }
+        let own = members.iter().map(|&member| {
+            let c = txn.characteristics(member)?;
+            let own = match stat {
+                Stat::Power => c.power,
+                _ => c.toughness,
+            };
+            Ok(own.unwrap_or_default())
+        });
+        own.collect::<Result<_, String>>().map(Some)
+    };
+    let Some(powers) = values(power, Stat::Power)? else {
+        return Ok(None);
+    };
+    let toughnesses = match toughness == power {
+        true => powers.clone(),
+        false => match values(toughness, Stat::Toughness)? {
+            Some(toughnesses) => toughnesses,
+            None => return Ok(None),
+        },
+    };
+    let deltas = powers
+        .into_iter()
+        .zip(toughnesses)
+        .map(|(power, toughness)| VisiblePtDelta { power, toughness })
+        .collect();
+    Ok(Some(ResolvedChange::PowerToughness { deltas }))
 }
 
 /// CR 107.1b: a pump's count is never negative; the delta takes its sign.

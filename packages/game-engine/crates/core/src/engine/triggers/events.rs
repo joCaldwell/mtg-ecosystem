@@ -628,7 +628,7 @@ impl TriggerEventWitness {
                 Role::AbilitySource,
             ) => &payment.source,
             (Self::ManaProduced { production, .. }, Role::ManaProducer) => {
-                production.producer_at_tap.as_deref()?
+                production.producer.as_deref()?
             }
             (Self::Sacrificed { object, .. }, Role::Sacrificed) => object,
             (

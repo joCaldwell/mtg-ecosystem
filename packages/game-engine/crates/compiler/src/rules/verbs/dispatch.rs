@@ -123,10 +123,12 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::SetDayNight(_)
         | E::AddPhases(_)
         | E::AddTurns(_)
+        | E::LoseUnspentMana(_)
         | E::SkipTime(_)
         | E::Variant4(_)
         | E::Variant53(_)
         | E::Simultaneous(_)
+        | E::PayCost(_)
         | E::AddMana(_) => Some(EffectFamily::ControlAndMisc),
 
         E::AddSteps(_)
@@ -154,7 +156,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::OptionalGroup(_)
         | E::RepeatProcess(_)
         | E::VillainousChoice(_)
-        | E::PayCost(_)
         | E::GrantLookPermission(_)
         | E::AssembleContraption(_)
         | E::ChaosEnsues(_)
@@ -174,7 +175,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::ShufflePile(_)
         | E::SeparatePiles(_)
         | E::ChoosePile(_)
-        | E::LoseUnspentMana(_)
         | E::DoubleLifeTotal(_)
         | E::DoubleManaPool(_)
         | E::Fateseal(_)
@@ -242,7 +242,7 @@ fn lower_resolving_mana(
     };
     let own = player.is_you();
     let subject = (!own).then_some(&player);
-    let (production, spend_restriction, kept_until_end_of_turn) =
+    let (production, spend_restriction, until) =
         super::super::activations::lower_resolving_mana_output(s, e, cx.context, own, |amount| {
             match &e.for_each {
                 Some(filter) => pilot_each_filter(cx, filter, amount, subject),
@@ -253,7 +253,7 @@ fn lower_resolving_mana(
         player,
         production,
         spend_restriction,
-        kept_until_end_of_turn,
+        until,
     }))
 }
 
@@ -265,6 +265,13 @@ fn lower_add_mana(
     if !cx.event.supplies_object(kir::EventObjectRole::ManaProducer) {
         return lower_resolving_mana(cx, s, e);
     }
+    let bound = |colors| {
+        ManaProduction::of([ManaOutput {
+            colors,
+            amount: Amount::fixed(1),
+            split: ManaSplit::One,
+        }])
+    };
     let mut bound_production = None;
     let player = {
         match &*e.mana {
@@ -287,14 +294,14 @@ fn lower_add_mana(
                         "verb:add-mana:unproved-production-types",
                     ));
                 }
-                bound_production = Some(ManaProduction::EventProducedType {});
+                bound_production = Some(bound(ManaColors::Produced {}));
             }
             // CR 106.12a, 607.2d: "of that color" is the chosen color only
             // when the event names it.
             ast::ManaProduction::TriggerEventColor(mana)
                 if cx.event.source_chosen_mana() && fixed_count(&mana.amount) == Some(1) =>
             {
-                bound_production = Some(ManaProduction::SourceChosenColor);
+                bound_production = Some(bound(ManaColors::SourceChosen {}));
             }
             ast::ManaProduction::TriggerEventColor(_) => {
                 // The parent settles a bundle, not a color choice.
@@ -324,20 +331,19 @@ fn lower_add_mana(
             _ => referent::player(cx, &e.who)?.ok_or_else(|| operand("player", "unresolved"))?,
         }
     };
-    let (production, spend_restriction, kept_until_end_of_turn) =
-        super::super::activations::lower_mana_output(
-            s,
-            e,
-            cx.context,
-            None,
-            bound_production,
-            None,
-        )?;
+    let (production, spend_restriction, until) = super::super::activations::lower_mana_output(
+        s,
+        e,
+        cx.context,
+        None,
+        bound_production,
+        None,
+    )?;
     Ok(cx.act(Verb::AddMana {
         player,
         production,
         spend_restriction,
-        kept_until_end_of_turn,
+        until,
     }))
 }
 
@@ -500,8 +506,9 @@ fn dispatch_zones_and_cards(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Inst
         E::GrantPlayPermission(e) => play_permission::lower(cx, e),
         E::PlayCard(e) => play_card::lower(cx, e),
         E::ShuffleIntoLibrary(e) => {
-            reads_only(s, &["who", "what", "library"])?;
-            library::shuffle_into(cx, &e.who, &e.what, &e.library)
+            reads_only(s, &["who", "what", "library", "optional"])?;
+            let lowered = library::shuffle_into(cx, &e.who, &e.what, &e.library);
+            optional_setter(cx, name, e.optional.is_some(), None, lowered)
         }
         E::Variant111(e) => {
             reads_only(s, &["amount"])?;
@@ -816,7 +823,14 @@ fn dispatch_control_and_misc(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Ins
             emblem::lower(cx, e)
         }
         E::AddPhases(phases) => add_phases::lower(cx, phases),
+        E::PayCost(pay) => pay_any::lower(cx, s, pay),
         E::AddTurns(turns) => add_turns::lower(cx, turns),
+        // CR 106.4: "that player loses all unspent mana".
+        E::LoseUnspentMana(lost) => {
+            reads_only(s, &["who"])?;
+            let player = pilot_player(cx, &lost.who)?;
+            Ok(cx.act(Verb::LoseMana { player }))
+        }
         E::SkipTime(skip) => skip::lower(cx, skip),
         E::Variant4(e) => {
             reads_only(s, &[])?;

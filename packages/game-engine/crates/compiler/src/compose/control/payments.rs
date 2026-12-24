@@ -61,6 +61,7 @@ impl Site<'_> {
         Ok(ResolutionCost::mana(kir::ManaRequirement {
             generic,
             colored: vec![],
+            parts: vec![],
             hybrid_mana: vec![],
             contains_x: false,
         }))
@@ -290,8 +291,7 @@ pub(in super::super) fn capped_payment(
 
 fn generic_mana(symbols: &[String]) -> Result<Quantity, Failure> {
     let mana = crate::ingest::activation_mana(symbols, "compose.control")?;
-    if symbols.is_empty() || mana.x > 0 || !mana.hybrid.is_empty() || !mana.base.colored.is_empty()
-    {
+    if mana.x > 0 || !mana.hybrid.is_empty() || mana.base.total() != mana.base.generic {
         return reject("payment:mana_symbol");
     }
     Ok(mana.base.generic)
@@ -360,6 +360,7 @@ fn payment(term: CostTerm, x: Option<kir::Amount>) -> Result<ResolutionCost, Fai
                 }
             },
             colored: cost.colored,
+            parts: cost.parts,
             hybrid_mana: vec![],
             contains_x: true,
         }),

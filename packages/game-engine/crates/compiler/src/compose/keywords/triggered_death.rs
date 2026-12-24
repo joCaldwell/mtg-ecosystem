@@ -27,8 +27,9 @@ pub(super) fn cumulative_upkeep(i: &Instance<'_>) -> Result<Vec<Piece>, Failure>
             kir::ResolutionCost::mana(kir::ManaRequirement {
                 generic: Amount::fixed(0),
                 colored: vec![],
+                parts: vec![],
                 hybrid_mana: vec![mtg_contracts::ColorHybridSymbol {
-                    colors: colors.into(),
+                    colors: vec![colors.0, colors.1],
                 }],
                 contains_x: false,
             })
@@ -124,6 +125,8 @@ pub(super) fn death_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                             amount: kir::Amount::fixed(1),
                         }],
                         attacking: None,
+                        attached: None,
+                        changes: vec![],
                     },
                 }),
                 block,

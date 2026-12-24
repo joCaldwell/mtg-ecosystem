@@ -550,9 +550,8 @@ pub struct PlayerBefore {
     pub failed_draw: bool,
     pub player: PlayerId,
     pub life: Quantity,
-    pub mana: BTreeMap<Color, Quantity>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub restricted_mana: Vec<RestrictedMana>,
+    #[serde(default, skip_serializing_if = "ManaUnits::is_empty")]
+    pub mana: ManaUnits,
     pub status: PlayerStatus,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -735,6 +734,8 @@ pub(super) struct EntryOverride<'a> {
     /// CR 508.4: the entrant enters attacking.
     pub(super) attacking: Option<EntryAttack>,
     pub(super) face: faces::EnteringFace,
+    /// CR 611.2e: the changes of the move being performed apply to it.
+    pub(super) changed: bool,
     /// CR 406.3: a card exiled face down, and who may look at it.
     pub(super) exiled_face_down: Option<FaceDownExile>,
     /// CR 702.103b: it enters as a bestowed Aura.
@@ -808,9 +809,6 @@ pub(in crate::engine) enum BatchAuthority<'a> {
         entries: EntryOverrides<'a>,
         land: Option<(ObjectId, PlayerId, CardFace)>,
         resolving_spell: Option<(ObjectId, StackId)>,
-        /// Source block of a checked CR 611.2e Move on the current task,
-        /// which moves every entrant of this batch.
-        entry_effect: Option<u32>,
     },
 }
 impl<'a> BatchAuthority<'a> {
@@ -820,13 +818,6 @@ impl<'a> BatchAuthority<'a> {
                 resolving_spell: Some((source, stack)),
                 ..
             } if source == entrant => Some(stack),
-            _ => None,
-        }
-    }
-
-    fn entry_effect(self) -> Option<u32> {
-        match self {
-            Self::BattlefieldEntry { entry_effect, .. } => entry_effect,
             _ => None,
         }
     }
@@ -1129,16 +1120,16 @@ fn access(
             let keys = BTreeSet::from([FactKey::Turn]);
             (keys.clone(), keys)
         }
-        ProposedEvent::ClearMana { player } => {
+        ProposedEvent::ClearMana { player, .. } => {
             let keys = BTreeSet::from([FactKey::Mana(*player)]);
             (keys.clone(), keys)
         }
         ProposedEvent::PayManaSelected {
-            player, restricted, ..
+            player, spending, ..
         } => {
             let writes = BTreeSet::from([FactKey::Mana(*player)]);
             let mut reads = writes.clone();
-            if !restricted.is_empty()
+            if spending.iter().any(|unit| unit.kind.rule.is_some())
                 && let Ok(stack) = game.top()
             {
                 reads.insert(FactKey::Stack(stack.id));

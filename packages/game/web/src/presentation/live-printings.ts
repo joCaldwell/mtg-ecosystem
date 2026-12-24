@@ -177,6 +177,7 @@ export interface PrintedSource {
   readonly oracle_id: string;
   readonly name: string;
   readonly image: string | null;
+  readonly text?: string | null;
 }
 
 /** Single-face printed cards from producer metadata, for a decision source
@@ -187,7 +188,7 @@ export interface PrintedSource {
 export function printedSources(metadata: PresentationArtifact | null, images: CardImages = textOnlyImages, zone: ZoneName = 'hand'): ReadonlyMap<string, PrintedSource> {
   return new Map((metadata?.cards ?? []).flatMap((card) => {
     const face = card.faces.length === 1 ? card.faces[0] : undefined;
-    return face ? [[card.oracle_id, { oracle_id: card.oracle_id, name: face.name, image: face.image_url ? images(face.image_url, zone) : null }] as const] : [];
+    return face ? [[card.oracle_id, { oracle_id: card.oracle_id, name: face.name, image: face.image_url ? images(face.image_url, zone) : null, text: face.oracle_text }] as const] : [];
   }));
 }
 

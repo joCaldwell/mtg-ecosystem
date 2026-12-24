@@ -1,17 +1,16 @@
 //! Evaluated verb operand views, slot classification (`classes`), and `Verb::evaluated`.
 use crate::kir::{
     Amount, AttackEntry, Change, ClearedStatus, CombatScope, CounterPart, DamageHit, Destination,
-    EntryCounter, EventObjectRole, Fixed, Lasting, LibraryPartitionDestination, PermissionCost,
-    PlayAction, PlayCost, PlayHolder, PlayerExpr, Pred, Ref, SearchSpec, SetExpr, SpendAs,
-    TokenPart, Until, Verb,
+    EntryCounter, Fixed, Lasting, LibraryPartitionDestination, PermissionCost, PlayAction,
+    PlayCost, PlayHolder, PlayerExpr, Pred, Ref, SearchSpec, SetExpr, SpendAs, TokenPart, Until,
+    Verb,
 };
 
 use super::slots::{
     CHANGE_FACE, CLEAR_STATUS, COPY_CARD, COUNTER, COUNTERS, DAMAGE, DESTROY, DISCARD, DRAW,
-    EXCHANGE_CONTROL, EXILE_LIBRARY_TOP, EXISTING_COUNTERS, GAIN, GRANT_PLAY, GRAVEYARD_RETURN,
-    LAND_PLAYS, LOSS, MILL, MOVE, PARTITION_LIBRARY, PHASE_OUT, PLAY, SACRIFICE, SEARCH,
-    SEARCH_ENTRY, SEARCH_ENTRY_GROUP, SEARCH_GROUP, SET_LIFE, SHUFFLE, SHUFFLE_GROUP, TAP_STATUS,
-    TOKENS,
+    EXCHANGE_CONTROL, EXILE_LIBRARY_TOP, EXISTING_COUNTERS, GAIN, GRANT_PLAY, LAND_PLAYS, LOSS,
+    MILL, MOVE, PARTITION_LIBRARY, PHASE_OUT, PLAY, SACRIFICE, SEARCH, SEARCH_ENTRY,
+    SEARCH_ENTRY_GROUP, SEARCH_GROUP, SET_LIFE, SHUFFLE, SHUFFLE_GROUP, TAP_STATUS, TOKENS,
 };
 use super::{OperandClass, OperandSlot, VerbSignature};
 
@@ -262,9 +261,7 @@ impl<'a> Evaluated<'a> {
                     .into_iter()
                     .map(|class| (slot(0), class))
                     .collect();
-                if let Destination::Battlefield { controller, .. }
-                | Destination::BattlefieldWithEffects { controller, .. } = to
-                {
+                if let Destination::Battlefield { controller, .. } = to {
                     out.push((slot(1), OperandClass::player(controller)));
                 }
                 out
@@ -287,20 +284,12 @@ impl<'a> Evaluated<'a> {
 }
 
 impl Verb {
-    /// CR 611.2e: the move of a target, or of the card an event's object
-    /// became, creates these fixed changes on its actual entrant.
+    /// CR 611.2e: the fixed changes this move creates on each entrant.
     pub fn entry_changes(&self) -> Option<&[Change]> {
         match self {
             Self::Move {
-                what:
-                    SetExpr::One {
-                        object:
-                            Ref::Target { .. }
-                            | Ref::EventObject {
-                                role: EventObjectRole::ZoneChangeSuccessor,
-                            },
-                    },
-                to: Destination::BattlefieldWithEffects { changes, .. },
+                to: Destination::Battlefield { changes, .. },
+                ..
             } if !changes.is_empty() => Some(changes),
             _ => None,
         }
@@ -333,8 +322,8 @@ impl Verb {
                 what: SetExpr::One {
                     object: Ref::Source,
                 },
-                to: to @ (Destination::OwnerLibraryShuffled | Destination::Exile { .. }),
-            } => Some(to),
+                to,
+            } if matches!(to, Destination::Exile { .. }) || to.shuffles().is_some() => Some(to),
             _ => None,
         }
     }
@@ -386,7 +375,6 @@ impl Verb {
             Self::Search { player, search } => {
                 let signature = match (search.result_zone().is_some(), player.is_group()) {
                     (true, false) => &SEARCH_ENTRY,
-                    (false, false) if search.returns_from_graveyard() => &GRAVEYARD_RETURN,
                     (false, false) => &SEARCH,
                     (true, true) => &SEARCH_ENTRY_GROUP,
                     (false, true) => &SEARCH_GROUP,

@@ -49,6 +49,16 @@ impl RulesTxn {
         aura_may_enter(self, object, target, controller)
     }
 
+    /// CR 301.5e, 702.16d: whether the Equipment card `object` may enter
+    /// attached to `host`.
+    pub(super) fn equipment_may_enter(
+        &self,
+        object: ObjectId,
+        host: AttachmentHost,
+    ) -> Result<bool, String> {
+        equipment_may_enter(self, object, host)
+    }
+
     /// CR 303.4a, 702.5a: whether an Aura with `aura`'s values enchants a
     /// player. The caller names the moment: a live Aura's copiable values, or
     /// a card's printed face.
@@ -247,8 +257,7 @@ fn enchant_spec<'d>(
 
 /// The printed enchant ability of a card that is an Aura.
 fn printed_enchant(definition: &Definition) -> Option<&TargetSpec> {
-    (definition.characteristics.has_supported_aura_subtypes())
-        .then(|| definition.spell.as_ref()?.targets.first())?
+    (definition.characteristics.is_aura()).then(|| definition.spell.as_ref()?.targets.first())?
 }
 
 fn finish_spell_aura_entry(
@@ -299,7 +308,8 @@ fn aura_may_enter(
     let chosen = source.zone == Zone::Exile
         || matches!(source.zone, Zone::Library { owner: p } | Zone::Graveyard { owner: p } | Zone::Hand { owner: p } if p == owner);
     Ok((source.zone == Zone::Stack || chosen)
-        && characteristics.has_supported_aura_subtypes()
+        && characteristics.is_aura()
+        && !characteristics.has_type(CardKind::Creature)
         && txn.is_live(source.controller)
         && match target {
             AttachmentHost::Object(target) => {
@@ -328,6 +338,21 @@ fn aura_may_enter(
                     && (chosen || txn.player_targetable_by(player, source.controller)?)
             }
         })
+}
+fn equipment_may_enter(
+    txn: &RulesTxn,
+    object: ObjectId,
+    host: AttachmentHost,
+) -> Result<bool, String> {
+    let equipment = txn.structural_characteristics(object)?;
+    let Some(host) = host.object().filter(|_| equipment.has_subtype("Equipment")) else {
+        return Ok(false);
+    };
+    Ok(object != host
+        && (txn.current(host))
+            .is_ok_and(|o| o.present_on_battlefield() && txn.is_live(o.controller))
+        && txn.attachment_legal(object, host)?
+        && !txn.protected_from(host, txn.color_layer(object)?.as_ref())?)
 }
 fn aura_enchants_player(definition: &Definition) -> bool {
     printed_enchant(definition).is_some_and(|spec| spec.domain == TargetDomain::AnyPlayer)
@@ -740,8 +765,6 @@ fn attachment_sba_for(
         }
         return Ok(());
     }
-    let printed = &txn.copiable_definition(o.id)?.characteristics;
-    let subtypes = &printed.subtypes;
     let legal = match o.attached_to {
         Some(AttachmentHost::Player { player }) => {
             aura && RulesTxn::aura_enchants_player(txn.copiable_definition(o.id)?)
@@ -763,14 +786,14 @@ fn attachment_sba_for(
     if legal {
         return Ok(());
     }
-    if printed.has_supported_aura_subtypes() && aura {
+    if aura && !o.bestowed {
         occurrences.push(ProposedEvent::Move {
             object: o.id,
             destination: Zone::Graveyard {
                 owner: txn.card_owner(o.id.card).ok_or("missing aura owner")?,
             },
         });
-    } else if (o.bestowed || subtypes == &["Equipment"] && equipment) && o.attached_to.is_some() {
+    } else if o.attached_to.is_some() {
         // CR 702.103f: a bestowed Aura stays, unlike another (CR 704.5m).
         occurrences.push(ProposedEvent::Attach {
             object: o.id,

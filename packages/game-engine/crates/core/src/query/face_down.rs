@@ -27,6 +27,7 @@ static FACE_DOWN: LazyLock<Definition> = LazyLock::new(|| Definition {
     face_down: None,
     // CR 708.2a: no text, so no delve, convoke or improvise.
     delve: false,
+    spend_only: None,
     convoke: false,
     improvise: false,
     rebound: None,
@@ -41,10 +42,7 @@ static FACE_DOWN: LazyLock<Definition> = LazyLock::new(|| Definition {
         legendary: false,
         snow: false,
         hybrid_mana: vec![],
-        mana_cost: ManaCost {
-            generic: Quantity::zero(),
-            colored: vec![],
-        },
+        mana_cost: ManaCost::default(),
         colors: vec![],
         color_identity: vec![],
         power: Some(Quantity::from(2)),

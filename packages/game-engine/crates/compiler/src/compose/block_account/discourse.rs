@@ -616,6 +616,13 @@ impl Walker<'_> {
                         if each.filter.cls == Some(ast::ObjectFilterCls::Spell)
                 );
         }
+        // CR 614.12: "for each mana spent to cast it" asks about each
+        // permanent as it enters.
+        if at == "/effect/what" && path == "/effect/multiplier/what" {
+            return self.kind == "static"
+                && self.mana_spent_on(path)
+                && matches!(self.paths.object(at), Some(ast::ObjectRef::Each(_)));
+        }
         // CR 608.2f, 707.2: "its controller" and the permanent a token
         // copies ("a copy of that creature") name the member of this loop.
         if let Some(step) = at.strip_suffix("/each") {

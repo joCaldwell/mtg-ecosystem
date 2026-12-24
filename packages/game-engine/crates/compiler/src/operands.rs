@@ -24,7 +24,7 @@ use amounts::source_stat;
 pub(crate) use amounts::{
     CounterHolder, attribute_stat, fixed_positive_amount, fixed_product, lower_count,
     lower_count_with, lower_counter_amount, lower_devotion, lower_for_each, lower_greatest,
-    lower_history_amount, lower_other_casts_mana_value, lower_x_binding, lower_zone_destination,
+    lower_history_amount, lower_number, lower_other_casts_mana_value, lower_x_binding,
     measured_attribute, object_counter_kind, signed_fixed, source_counter_amount,
 };
 pub(crate) use extremum::{GreatestAmong, greatest_among};
@@ -65,6 +65,7 @@ pub(crate) use targets::{
     ChosenCards, TargetReads, TargetRequirement, battlefield, bind_any_target,
     bind_graveyard_target, bind_optional_target_group, bind_printed_target, bind_target,
     chosen_cards, object_target_occurrence, optional_targets, target_occurrence, target_zone,
+    zoned_card_filter,
 };
 pub(crate) use tokens::lower_token_recipe;
 

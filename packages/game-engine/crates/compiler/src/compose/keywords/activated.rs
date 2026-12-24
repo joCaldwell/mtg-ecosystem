@@ -11,6 +11,7 @@ fn activation(
         keyword: None,
         name: None,
         x_mana: paid.x,
+        spend_only: None,
         tap_generic: false,
         hybrid_mana: paid.hybrid,
         modal: None,
@@ -204,6 +205,8 @@ pub(super) fn ninjutsu(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                         side: None,
                     },
                 }),
+                attached: None,
+                changes: vec![],
             },
         },
         i.block,
@@ -310,8 +313,6 @@ fn search_to_hand(quality: Vec<kir::Atom>, block: u32) -> [Instruction; 2] {
                     maximum: Amount::fixed(1),
                     to: kir::Destination::OwnerHand,
                     reveal: true,
-                    from: kir::SelectionZone::Library,
-                    optional: false,
                 },
             },
             block,
@@ -402,9 +403,7 @@ pub(super) fn encore(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     let tokens = SetExpr::kept(0);
     let copies = Node::ForEach {
         var: 0,
-        over: Domain::Players {
-            players: PlayerExpr::opponents(Context::Activated),
-        },
+        over: Domain::players(PlayerExpr::opponents(Context::Activated)),
         body: Box::new(Node::Seq(vec![
             source_copy(Context::Activated, Amount::fixed(1), false, None, vec![]).keep(0),
             Node::Do(Verb::SetCombatRules {
@@ -514,6 +513,8 @@ pub(super) fn craft(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
             tapped: false,
             counters: vec![],
             attacking: None,
+            attached: None,
+            changes: vec![],
         },
     });
     let program = SpellProgram::instructions(SpellTiming::MainPhase)

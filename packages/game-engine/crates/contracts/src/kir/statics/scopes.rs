@@ -104,7 +104,7 @@ pub(super) fn scope_valid(scope: &Scope, d: &crate::Definition, layer: Layer) ->
 
 /// CR 303.4m: an object-only Aura or Equipment cannot supply this player.
 pub(in crate::kir) fn enchants_player(d: &crate::Definition) -> bool {
-    d.characteristics.has_supported_aura_subtypes()
+    d.characteristics.is_aura()
         && d.spell.as_ref().is_some_and(|spell| {
             spell
                 .targets

@@ -2,8 +2,8 @@
 
 use super::{announced_x, has_required_cost, in_viewers_hand, reactive_spell, spell_sacrifice};
 use crate::policy::{
-    Action, Candidate, CardKind, Color, FaceUpRoute, ManaCost, ObjectHandle, Observation,
-    PaymentAction, PlayerId, Quantity, Strategy, Viewer, Zone, mana_policy,
+    Action, Candidate, CardKind, FaceUpRoute, ManaCost, ObjectHandle, Observation, PaymentAction,
+    PlayerId, Quantity, Strategy, Viewer, Zone, mana_policy,
 };
 use mtg_contracts::{
     CardFace, CastOption, CastRole, CastZone, Definition, FaceLayout, SpellProgram, SpellTiming,
@@ -99,53 +99,9 @@ impl Strategy<'_> {
                             .iter()
                             .chain(mana_policy::granted_mana(self.catalog, o).map(|(_, a)| a))
                             .map(|a| {
-                                match mana_policy::active_production(
-                                    v,
-                                    o.controller,
-                                    Some(o),
-                                    &a.production,
-                                )
-                                .as_ref()
-                                {
-                                    mtg_contracts::ManaProduction::Fixed { symbols } => {
-                                        symbols.len()
-                                    }
-                                    mtg_contracts::ManaProduction::ChooseDevotion {} => {
-                                        [Color::W, Color::U, Color::B, Color::R, Color::G]
-                                            .into_iter()
-                                            .filter_map(|color| {
-                                                mana_policy::devotion(v, v.viewer, color).to_u32()
-                                            })
-                                            .max()
-                                            .unwrap_or_default()
-                                            as usize
-                                    }
-                                    mtg_contracts::ManaProduction::Combination {
-                                        count, ..
-                                    } => mana_policy::repeated_amount(count, Some(o), |_, _| {
-                                        v.objects.len()
-                                    })
-                                    .to_u32()
+                                mana_policy::most_made(v, o, &a.production)
+                                    .to_usize()
                                     .unwrap_or_default()
-                                        as usize,
-                                    mtg_contracts::ManaProduction::Repeated { symbols, count } => {
-                                        let quantity =
-                                            mana_policy::repeated_amount(count, Some(o), |_, _| {
-                                                v.objects.len()
-                                            });
-                                        symbols.len().saturating_mul(
-                                            quantity.to_u32().unwrap_or_default() as usize,
-                                        )
-                                    }
-                                    mtg_contracts::ManaProduction::Bundles { options } => {
-                                        options.iter().map(Vec::len).max().unwrap_or_default()
-                                    }
-                                    mtg_contracts::ManaProduction::Choose { amount, .. } => amount
-                                        .as_fixed()
-                                        .and_then(|n| n.to_u32())
-                                        .map_or(0, |n| n as usize),
-                                    _ => 1,
-                                }
                             })
                             .max()
                             .unwrap_or(usize::from(
@@ -159,9 +115,8 @@ impl Strategy<'_> {
                 .iter()
                 .find(|r| r.player == v.viewer)
                 .map(|r| {
-                    r.mana
-                        .values()
-                        .map(|n| n.to_string().parse::<usize>().unwrap_or(0))
+                    (r.mana.iter().filter(|mana| mana.rule.is_none()))
+                        .map(|mana| mana.amount.to_usize().unwrap_or(0))
                         .sum::<usize>()
                 })
                 .unwrap_or(0)

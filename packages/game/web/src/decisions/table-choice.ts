@@ -24,6 +24,8 @@ export interface TableOption {
   readonly detail: string;
   readonly object: string | null;
   readonly oracle: string | null;
+  /** The objects a created trigger to order is about, those it would still find. */
+  readonly about?: readonly string[];
   /** The choice is which effect changes one hit: the effect, its source while that is seen, and the line it came from. */
   readonly hit?: { readonly effect: string; readonly source: string | null; readonly line: string | null };
   /** The colour whose mana symbol the option carries. */
@@ -124,7 +126,7 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
     return { index, slot: i, verb: verb ?? option.label, label: option.label,
       ...(role && label?.verb ? { action: label.verb } : {}),
       handle: candidateHandle(request.candidates[index], context, index), detail: option.detail,
-      object: option.object ?? null, oracle: option.oracle ?? null, ...(label?.ordinal ? { ordinal: label.ordinal } : {}),
+      object: option.object ?? null, oracle: option.oracle ?? null, ...(label?.ordinal ? { ordinal: label.ordinal } : {}), ...(label?.about ? { about: label.about } : {}),
       ...(oneHit ? { hit: { effect: label!.hit!.effect, source: label!.hit!.effect_source.current ?? null, line: label!.hit!.label ?? null } } : {}),
       ...(option.bare ? { bare: option.bare } : {}), ...(option.color ? { color: option.color } : {}) };
   }));
@@ -161,8 +163,8 @@ const SPELLED: Readonly<Record<string, number>> = { two: 2, three: 3 };
 
 /** The bar's question. A cost core words at length ("Sacrifice a creature with
  * power 3 or greater") moves to its `detail`, under a prompt that only says
- * something is due, so the cost itself is asked. One worded by the most it
- * takes ("Sacrifice 15 lands") says what it allows. */
+ * something is due, so the cost itself is asked. A discard, which core words
+ * by the most it takes ("Discard two cards"), says what it allows. */
 export function askedPrompt(request: Decision, { prompt, detail }: Pick<DecisionContext, 'prompt' | 'detail'>): string {
   const said = TAKES.has(request.reason.reason) && detail && STAND_INS.has(prompt) ? detail : prompt;
   const range = pickRange(request), [, verb, most, what] = (range && /^(\p{L}+) (two|three|\d+) (?!.*\bcounters?\b)(.+)$/u.exec(said)) || [];
@@ -181,23 +183,49 @@ export function targetNote(request: Decision, { source, slots }: Pick<DecisionCo
   return request.reason.reason === 'targets' && source?.kind === 'triggered' ? slots?.[0]?.mode ?? source.text : null;
 }
 
+/** What the line a resolving spell or ability is at says about the choice it asks for: core's `detail`
+ * where that settles it, which a look's only does by saying what becomes of the cards left; else the printed
+ * line, without the question it opens with. Null for one that only sets an order or places looked-at cards
+ * by name (scry), for a line that says no more than the question, and for core's stand-in for one, which
+ * gives only a handle (`kernel_provenance`, decision_context/sources.rs). */
+function resolvingNote(request: Decision, { prompt, detail, instruction }: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction'>): string | null {
+  const { reason: { reason }, shape } = request, line = instruction?.text, asked = askedPrompt(request, { prompt, detail: detail ?? null });
+  const said = detailNote({ prompt: asked, detail: detail ?? null });
+  if (!line || /^Choose an option for \S+\.$/.test(line) || shape?.shape === 'order' || reason === 'library_partition') return null;
+  if (said && (reason !== 'choose_inspected' || /\b(rest|other)\b/i.test(said))) return said;
+  const question = [prompt, asked].find((q) => line.startsWith(`${q}. `));
+  if (question) return line.slice(question.length + 2);
+  return !/[.;] /.test(line) && [prompt, asked].some((q) => plain(line).endsWith(plain(q))) ? null : line;
+}
+
 /** What a choice does, to read beside its question: for an offer (an accept,
  * or plays or cards to pay with beside a decline, as ward's sacrifice) core's `detail`, unless that only repeats the
- * question or `shown` elsewhere, after why a decline is all there is; for exerting attackers (CR 701.43a), what it costs; for a
- * choice of player, what its line says after asking for one (Sylvan Offering asks twice), a trigger's whole
- * line if it asks in other words (Akroan Horse); for a trigger's targets, its `targetNote`; for a vote, what each outcome does. */
-export function offerNote(request: Decision, context: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction' | 'among' | 'source' | 'slots'>, shown = false): string | null {
+ * question or `shown` elsewhere, after why a decline is all there is; for exerting attackers (CR 701.43a), what it costs;
+ * for a trigger's targets, its `targetNote`; for a vote, what each outcome does; for any other choice as something resolves, its `resolvingNote`. */
+export function choiceNote(request: Decision, context: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction' | 'among' | 'source' | 'slots'>, shown = false): string | null {
   const flag = (name: 'accept' | 'decline') => request.candidates.some((c) => c.candidate === 'flag' && c.flag === name);
   const over = context.among?.length ?? 0, plays = request.candidates.some((c) => c.candidate === 'action');
   const offer = request.reason.reason === 'optional_attack_costs' || flag('accept') || (flag('decline') && (!!over || plays || request.candidates.some((c) => c.candidate === 'object')));
   const none = !over || plays ? null : over === 1 ? "It can't be played now" : 'None of the cards can be played now', detail = offer && !shown ? detailNote({ prompt: askedPrompt(request, context), detail: context.detail ?? null }) : null;
   if (offer) return none && detail ? `${none}. ${detail}` : none ?? detail;
-  const aimed = targetNote(request, context);
-  if (aimed) return aimed;
-  const line = context.instruction?.text ?? '', asked = `${context.prompt}. `;
-  if (request.reason.reason === 'choose_value' && request.reason.kind === 'vote' && !shown) return line || context.source?.text || null;
-  if (shown || !request.candidates.some((c) => c.candidate === 'player')) return null;
-  return line.startsWith(asked) ? line.slice(asked.length) : context.source?.kind === 'triggered' && plain(line) !== plain(asked) && line ? line : null;
+  if (request.reason.reason === 'choose_value' && request.reason.kind === 'vote') return shown ? null : context.instruction?.text || context.source?.text || null;
+  return targetNote(request, context) || (shown ? null : resolvingNote(request, context));
+}
+
+/** A number's commit at none: "Draw none", "Set X to 0". */
+export const noneOf = (submit: string): string => /^Set\b/.test(submit) ? `${submit} to 0` : `${submit} none`;
+
+/** The question about another player's cards in two piles (CR 700.3) says whose they are, which core's doesn't:
+ * a card put into a hand goes to its owner's (CR 400.3). `of` is their one owner, or null. */
+export function pilePrompt({ reason: { reason } }: Decision, { prompt, candidates }: Pick<DecisionContext, 'prompt' | 'candidates'>, of: string | null): string {
+  if (!of) return prompt;
+  if (reason === 'separate_piles') return `Split ${of}'s cards into two piles`;
+  return reason === 'choose_value' && candidates?.every((c) => c.objects) && /\bgoes to hand$/.test(prompt) ? `Which pile does ${of} get?` : prompt;
+}
+
+/** What the Gallery or a list of choices says above what it offers, so the bar needn't: the choice's `resolvingNote`, else core's `detail`. */
+export function listNote(request: Decision, context: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction'>): string | null {
+  return resolvingNote(request, context) ?? context.detail ?? null;
 }
 
 /** Whether the prompt already says the name, whole: "Use Agent's Toolkit?". */
@@ -337,8 +365,11 @@ export function takenSlot(request: Decision, slot: PickShape['slots'][number]): 
   return (request.reason.reason === 'additional_costs' || request.reason.reason === 'choose_for_each') && lockedSlot(slot);
 }
 
-/** The draft a decision opens with: empty but for the taken slots. */
-export function openingTableDraft(request: Decision): TableDraft {
+/** The draft a decision opens with: empty but for the taken slots, and for the one card an offer
+ * over a `pool` of cards lets be played, which its question names. */
+export function openingTableDraft(request: Decision, pool = 0): TableDraft {
+  const plays = pool ? request.candidates.flatMap((c, index) => c.candidate === 'action' ? [index] : []) : [];
+  if (plays.length === 1) return [plays];
   return tableShape(request)?.slots.map((slot) => takenSlot(request, slot) ? [...slot.allowed] : []) ?? [];
 }
 

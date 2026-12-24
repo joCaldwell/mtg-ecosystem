@@ -403,7 +403,7 @@ fn object_core(
     // A copy that names no card looks like a recipe token, whose proof lets a
     // reader take its own statics as settled.
     let unnamed_copy = merged && recipe && object.merged.is_empty();
-    let mana_text = (face_up && (recipe || merged)).then(|| {
+    let mut mana_text = (face_up && (recipe || merged)).then(|| {
         let mut statics = definition.static_abilities.iter();
         if unnamed_copy && statics.any(|ability| may_change_itself(&ability.effect)) {
             mtg_view::ManaText::Unproved
@@ -411,6 +411,14 @@ fn object_core(
             mana_text(definition, merged)
         }
     });
+    // CR 111.3: a reader finds such a text on the card.
+    if mana_text == Some(mtg_view::ManaText::Unproved)
+        && let Some(creator) = token.as_ref().and_then(|t| t.creator_oracle_id.as_deref())
+        && let Some(card) = txn.prepared.catalog.definition_by_oracle_id(creator)
+        && (card.token_recipes().iter()).any(|recipe| recipe.abilities.matches(definition))
+    {
+        mana_text = None;
+    }
     let copy_exceptions = mtg_view::VisibleCopyExceptions::from_kir(&copy_exceptions);
     // CR 708.2a, 707.9a: both reads use the face-down values or the
     // copied face with its exceptions, even for a viewer who knows the card.

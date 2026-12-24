@@ -427,7 +427,7 @@ pub(super) fn end_turn_uses(txn: &mut RulesTxn) {
     }
 }
 
-/// The first use of an ability a sampled world's row lists as used.
+/// The uses of an ability a sampled world's row lists as used.
 pub(super) fn install_use(
     txn: &mut RulesTxn,
     source: ObjectId,
@@ -437,7 +437,11 @@ pub(super) fn install_use(
     let named = match ability {
         LimitedAbilityId::Mana { index } => {
             let used = txn.mana_use_key(source, mana_permanents::ManaSlot::Printed(index))?;
-            txn.rules_mut().mana_ability_uses.insert(used);
+            let uses = txn.mana_limit(&used).map_or(1, |limit| limit.uses());
+            for nth in 0..uses {
+                let used = mana_permanents::ManaAbilityUse { nth, ..used };
+                txn.rules_mut().mana_ability_uses.insert(used);
+            }
             return Ok(());
         }
         LimitedAbilityId::Activated { index } => ActivatedAbilityIdentity::Printed { index },
@@ -719,7 +723,6 @@ fn announce_ability(
         spending: None,
         delve: None,
         tap_payment: None,
-        spending_restricted: vec![],
         stack_id: id,
         original_object: object,
         pile_slot: None,

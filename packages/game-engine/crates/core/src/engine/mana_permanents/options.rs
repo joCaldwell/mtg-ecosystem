@@ -1,17 +1,19 @@
 //! CR 605.3a, 106.6, 734.1: a mana source's abilities as one payment offer
-//! describes them, read from each ability's costs, production and riders.
+//! describes them, read from each ability's costs, production and steps.
 use super::*;
-use crate::engine::effects::display::format_restricted_mana;
+use crate::engine::effects::display::mana_key;
 use crate::engine::payments::ManaUse;
-use crate::engine::triggers::{mana_origin, witness::tap_damage};
-use mtg_contracts::kir::{DamageHit, DamageTo, PlayerCounterKind};
-use mtg_contracts::mana_spend::{ManaUnitRule, RestrictedMana};
-use mtg_view::{ManaEffect, ManaOption};
+use crate::engine::triggers::{
+    mana_origin,
+    witness::{TapEffects, tap_effects},
+};
+use mtg_contracts::kir::PlayerCounterKind;
+use mtg_contracts::mana_spend::ManaUnitRule;
+use mtg_view::{ManaEffect, ManaOption, ManaSteps};
 
-/// Most outputs one option lists, and most mana in one output; past either
-/// the color is asked as the ability resolves.
+/// Most outputs one option lists; past it the color is asked as the ability
+/// resolves.
 const MAX_OUTPUTS: usize = 16;
-const MAX_OUTPUT_MANA: usize = 16;
 
 /// Most combinations of applied damage rules one offer compares at a time.
 const MAX_DAMAGE_ORDERS: usize = 64;
@@ -39,15 +41,16 @@ impl RulesTxn {
     }
 
     /// Each option `PayAnswer::Activate.option` may name on `source`; empty
-    /// when the abilities can't be read. `use_on` is the purchase paid.
+    /// when the abilities can't be read. `paying` is the purchase paid and the
+    /// marks it tells apart (`payments::asked_marks`).
     #[inline]
     pub(in crate::engine) fn mana_options(
         &self,
         player: PlayerId,
         source: ObjectId,
-        use_on: Option<&ManaUse>,
+        paying: Option<(&ManaUse, SourceMarks)>,
     ) -> Vec<ManaOption> {
-        mana_options(self, player, source, use_on)
+        mana_options(self, player, source, paying)
     }
 
     #[inline]
@@ -56,12 +59,13 @@ impl RulesTxn {
         player: PlayerId,
         source: ObjectId,
         identity: ManaAbilityIdentity<ObjectId, crate::EffectKey>,
-        use_on: Option<&ManaUse>,
+        paying: Option<(&ManaUse, SourceMarks)>,
     ) -> Result<ManaOption, String> {
-        mana_option(self, player, source, identity, use_on)
+        mana_option(self, player, source, identity, paying)
     }
 
-    /// The mana each choice adds, in the order the color pick lists it.
+    /// The mana each choice adds, in the order its question lists them; none
+    /// when they are too many or too large to list.
     #[inline]
     fn mana_outputs(
         &self,
@@ -113,14 +117,14 @@ fn mana_options(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
-    use_on: Option<&ManaUse>,
+    paying: Option<(&ManaUse, SourceMarks)>,
 ) -> Vec<ManaOption> {
     let Ok(identities) = txn.mana_option_identities(player, source) else {
         return vec![];
     };
     identities
         .into_iter()
-        .map(|identity| txn.mana_option(player, source, identity, use_on))
+        .map(|identity| txn.mana_option(player, source, identity, paying))
         .collect::<Result<_, _>>()
         .unwrap_or_default()
 }
@@ -129,21 +133,36 @@ fn mana_option(
     player: PlayerId,
     source: ObjectId,
     identity: ManaAbilityIdentity<ObjectId, crate::EffectKey>,
-    use_on: Option<&ManaUse>,
+    paying: Option<(&ManaUse, SourceMarks)>,
 ) -> Result<ManaOption, String> {
+    let (use_on, asked) = paying.map_or((None, SourceMarks::NONE), |(use_on, asked)| {
+        (Some(use_on), asked)
+    });
+    let from = match asked.is_empty() {
+        true => SourceMarks::NONE,
+        false => txn.source_marks(source)?.among(asked),
+    };
     let slot = match identity {
         ManaAbilityIdentity::Intrinsic { color } => {
             let outputs = vec![vec![color]];
-            let hurt = damage_effect(txn, player, tap_damage(txn, player, source, &outputs)?)?;
+            let tap = tap_effects(txn, player, source, &outputs)?;
+            let hurt = damage_effect(txn, player, tap.hits)?;
             return Ok(ManaOption {
+                kinds: match from.is_empty() {
+                    true => Default::default(),
+                    false => mana_keys(txn, source, None, from, &outputs)?,
+                },
+                marks: from.iter().collect(),
                 outputs,
                 restricted: false,
                 eligible: false,
-                buckets: Default::default(),
                 cost: None,
                 hybrid: vec![],
                 effects: hurt.into_iter().collect(),
-                reversible: true,
+                reversible: !tap.keeps,
+                taps: true,
+                left: None,
+                then: ManaSteps::None,
             });
         }
         ManaAbilityIdentity::Printed { index } => ManaSlot::Printed(index),
@@ -198,34 +217,50 @@ fn mana_option(
         effects.push(ManaEffect::Other);
     }
     let mut hits = vec![];
-    for rider in &ability.riders {
-        match rider_effect(rider) {
+    let (then, steps) = step_effects(ability.instructions());
+    for step in steps {
+        match step {
             ManaEffect::Damage { amount } => hits.push((source, amount)),
             effect => effects.push(effect),
         }
     }
     let outputs = txn.mana_outputs(player, source, &ability)?;
-    if costs.0.contains(&CostTerm::TapSource) {
-        hits.extend(tap_damage(txn, player, source, &outputs)?);
-    }
+    let tap = match costs.taps_source() {
+        true => tap_effects(txn, player, source, &outputs)?,
+        false => TapEffects::default(),
+    };
+    hits.extend(tap.hits);
     effects.extend(damage_effect(txn, player, hits)?);
     effects.dedup();
     let eligible = spend_eligible(txn, source, &ability, use_on)?;
     Ok(ManaOption {
-        buckets: match &ability.spend_restriction {
-            Some(rule) if eligible => bucket_keys(txn, player, source, rule, &outputs)?,
+        kinds: match &ability.spend_restriction {
+            Some(rule) if eligible => mana_keys(txn, source, Some(rule), from, &outputs)?,
+            None if !from.is_empty() => mana_keys(txn, source, None, from, &outputs)?,
             _ => Default::default(),
         },
+        marks: from.iter().collect(),
         outputs,
         restricted: ability.spend_restriction.is_some(),
         eligible,
         cost: txn.mana_ability_quote(player, source, &ability)?,
         hybrid: ability.hybrid_mana.clone(),
         // CR 734.1: what `keeps_payment` keeps whole.
-        reversible: costs.life().is_none()
-            && ability.riders.is_empty()
+        reversible: cost_reverses(&ability)
+            && ability.then.is_none()
+            && !tap.keeps
             && chosen != Some(ChosenCostAction::Sacrifice)
             && !(sacrificed && !txn.current(source)?.merged.is_empty()),
+        taps: ability.taps_source(),
+        left: if ability.taps_source() {
+            txn.mana_uses_left(source, slot, &ability)
+        } else if costs.moves_source() || steps_move_source(&ability) {
+            Some(1)
+        } else {
+            chosen_cost::uses_staying(txn, source, slot, &ability, false)
+                .and_then(|n| u32::try_from(n).ok())
+        },
+        then,
         effects,
     })
 }
@@ -235,110 +270,39 @@ fn mana_outputs(
     source: ObjectId,
     ability: &ManaAbility,
 ) -> Result<Vec<Vec<Color>>, String> {
-    let repeat = |symbols: &[Color], amount: &Quantity| -> Option<Vec<Color>> {
-        let n = amount.to_usize()?;
-        (symbols.len() * n <= MAX_OUTPUT_MANA).then(|| symbols.repeat(n))
-    };
-    let outputs = match txn
-        .active_mana_production(player, Some(source), &ability.production)?
-        .as_ref()
-    {
-        ManaProduction::Fixed { symbols } => vec![symbols.clone()],
-        production @ ManaProduction::Repeated { symbols, count } => {
-            if production.counter_removal_colors().is_some() {
-                return Ok(vec![]);
-            }
-            let amount = txn.immediate_mana_count(player, Some(source), count)?;
-            let Some(output) = repeat(symbols, &amount) else {
-                return Ok(vec![]);
-            };
-            vec![output]
-        }
-        ManaProduction::Bundles { options } => options.clone(),
-        // CR 106.1a: each split of an immediate count is one output.
-        production @ ManaProduction::Combination { colors, count } => {
-            if production.counter_removal_colors().is_some() {
-                return Ok(vec![]);
-            }
-            let amount = match count.as_fixed() {
-                Some(amount) => amount.clone(),
-                None => txn.immediate_mana_count(player, Some(source), count)?,
-            };
-            match ManaProduction::combinations(colors, &amount, MAX_OUTPUTS) {
-                Some(outputs) if amount <= Quantity::from(MAX_OUTPUT_MANA as i64) => outputs,
-                _ => return Ok(vec![]),
-            }
-        }
-        ManaProduction::ChooseDevotion {} => return Ok(vec![]),
-        production => {
-            let amount = match production {
-                ManaProduction::Choose { .. } if production.counter_removal_colors().is_some() => {
-                    return Ok(vec![]);
-                }
-                ManaProduction::Choose { amount, .. } => match amount.as_fixed() {
-                    Some(amount) => amount.clone(),
-                    None => txn.immediate_mana_count(player, Some(source), amount)?,
-                },
-                _ => Quantity::from(1),
-            };
-            let mut outputs = vec![];
-            for color in txn.mana_colors(player, production, Some(source))? {
-                let Some(output) = repeat(&[color], &amount) else {
-                    return Ok(vec![]);
-                };
-                outputs.push(output);
-            }
-            outputs
-        }
-    };
-    Ok(
-        if outputs.len() > MAX_OUTPUTS || outputs.iter().any(|o| o.len() > MAX_OUTPUT_MANA) {
-            vec![]
-        } else {
-            outputs
-        },
-    )
-}
-
-/// CR 605.1a: an admitted rider (`kir::mana_rider`) deals fixed damage to
-/// its controller or gains them life.
-pub(in crate::engine) fn rider_effect(node: &Node) -> ManaEffect {
-    match node {
-        Node::Do(Verb::Damage { hits, .. }) => match hits.as_slice() {
-            [DamageHit { to, amount }] if matches!(to.as_slice(), [DamageTo::Ref { .. }]) => {
-                ManaEffect::Damage {
-                    amount: amount.as_fixed().cloned(),
-                }
-            }
-            _ => ManaEffect::Other,
-        },
-        _ => ManaEffect::Other,
+    // The count of counters to remove is announced with the activation.
+    if ability.production.paid_output().is_some() {
+        return Ok(vec![]);
     }
+    let reader = ManaReader::of(player, Some(source));
+    let made = txn.mana_made(reader, &ability.production)?;
+    Ok(made.outputs(MAX_OUTPUTS).unwrap_or_default())
 }
 
-/// By color, the key the pool will show for the mana `rule` binds as `source`
-/// makes it (CR 106.6, 603.7e).
-fn bucket_keys(
+/// By color, the key the pool will show for the mana `source` makes, marked
+/// `from` and bound by `rule` (CR 106.6, 603.7e).
+fn mana_keys(
     txn: &RulesTxn,
-    player: PlayerId,
     source: ObjectId,
-    rule: &ManaUnitRule,
+    rule: Option<&ManaUnitRule>,
+    from: SourceMarks,
     outputs: &[Vec<Color>],
 ) -> Result<BTreeMap<Color, String>, String> {
     let colors: BTreeSet<Color> = outputs.iter().flatten().copied().collect();
     if colors.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let restriction = bound_spend_rule(txn, source, rule)?.bind_origin(mana_origin(source));
-    let mut unit = RestrictedMana {
-        restriction,
-        color: Color::C,
-        amount: 1.into(),
+    let bound = rule.map(|rule| bound_spend_rule(txn, source, rule));
+    let bound = (bound.transpose()?).map(|rule| Arc::new(rule.bind_origin(mana_origin(source))));
+    let mut kind = ManaKind {
+        rule: bound,
+        from,
+        ..ManaKind::plain(Color::C)
     };
     Ok((colors.into_iter())
         .map(|color| {
-            unit.color = color;
-            (color, format_restricted_mana(&unit, player, player).key)
+            kind.color = color;
+            (color, mana_key(&kind))
         })
         .collect())
 }
@@ -379,7 +343,7 @@ fn dealt_amount(
         return Ok(Some(amount));
     }
     let kind = DamageKind::Noncombat;
-    let mut hit = resolve::mana_rider_damage(txn, player, source, amount, vec![])?;
+    let mut hit = resolve::mana_step_damage(txn, player, source, amount, vec![])?;
     // CR 113.8: a trigger may be another player's.
     hit.controller = txn.current(source)?.controller;
     let unpreventable = txn.damage_unpreventable(kind, &hit)?;

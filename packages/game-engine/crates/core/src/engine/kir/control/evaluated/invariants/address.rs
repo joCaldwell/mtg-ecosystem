@@ -511,11 +511,10 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
     if let Some((var, players)) = txn.player_action_scope(task)? {
         return validate_distributed_address(txn, task, var, players);
     }
-    // CR 608.2h: an object-distributed action is saved without a member.
-    if txn.object_action_scope(task)?.is_some() {
-        if task.iterations.is_empty() && task.bindings.is_empty() {
-            return Ok(());
-        }
+    // CR 608.2h: an object-distributed action is saved without a member, so
+    // its bindings are those of the instructions around it.
+    let distributed = txn.object_action_scope(task)?.map(|(var, _)| var);
+    if distributed.is_some() && !task.iterations.is_empty() {
         return Err("invalid distributed object task".into());
     }
     let mut scope = BTreeMap::new();
@@ -523,6 +522,10 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
     let mut prefix = task.clone();
     prefix.path.clear();
     for &index in &task.path {
+        if matches!(txn.node_at(&prefix)?.0, Node::ForEach { var, .. } if distributed == Some(*var))
+        {
+            break;
+        }
         validate_ancestor_binding(txn, task, &prefix, &mut scope, &mut vote_records)?;
         prefix.path.push(index);
     }

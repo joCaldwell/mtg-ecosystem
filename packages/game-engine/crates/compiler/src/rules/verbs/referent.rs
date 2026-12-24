@@ -60,7 +60,7 @@ pub(super) fn target_group(
         if !battlefield(&cx.program.targets[slot as usize].domain) {
             return Err(operand("object", "pronoun:nonpermanent_target"));
         }
-        if moved(cx, Ref::Target { slot }) {
+        if moved(cx, object, Ref::Target { slot }) {
             return Err(operand("object", "pronoun:moved_target"));
         }
     }
@@ -300,7 +300,7 @@ pub(super) fn permanent(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<
     {
         return Err(operand("object", "pronoun:nonpermanent_target"));
     }
-    if moved(cx, resolved) {
+    if moved(cx, object, resolved) {
         return Err(operand(
             "object",
             match resolved {
@@ -315,12 +315,18 @@ pub(super) fn permanent(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<
 /// CR 400.7: an earlier instruction of the mode moved `named`, so a
 /// pronoun read now would name a new object. An "instead" alternative
 /// lowers with its original set aside (CR 614.15), so the original is
-/// never earlier.
-fn moved(cx: &StepCx<'_>, named: Ref) -> bool {
+/// never earlier. Nor is a sentence's own outcome earlier than what its
+/// "otherwise" begins with (CR 608.2c): only one of them happens.
+fn moved(cx: &StepCx<'_>, object: &ast::ObjectRef, named: Ref) -> bool {
+    let other = references::path(object).and_then(|path| {
+        let (sentence, _) = path.split_once("/otherwise/steps/0/")?;
+        references::instruction_of(&format!("{sentence}/steps/0"))
+    });
+    let end = other.unwrap_or(cx.program.instructions.len());
     kir::references_moved_object(
         cx.program
             .instructions
-            .get(cx.floor.instructions..)
+            .get(cx.floor.instructions..end)
             .unwrap_or_default(),
         named,
     )
@@ -356,7 +362,7 @@ pub(super) fn own_graveyard_card(
         }
         _ => return Err(operand("object", "pronoun:noncard_entry")),
     }
-    if moved(cx, Ref::Target { slot }) {
+    if moved(cx, object, Ref::Target { slot }) {
         return Err(operand("object", "pronoun:moved_target"));
     }
     Ok(Some(slot))
@@ -484,10 +490,13 @@ pub(super) fn pronoun(
 /// CR 603.7c: the object of its creator's event, or the creator's permanent
 /// target, that this created trigger's pronoun names, for an action on it.
 pub(super) fn taken(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Option<SetExpr> {
+    let resolved = references::object(object)?;
+    if let Ok(ResolvedRef::SourceSuccessor(_)) = referent(&resolved) {
+        return cx.vars.takes.source_successor().map(SetExpr::kept);
+    }
     if !matches!(object, ast::ObjectRef::It(_) | ast::ObjectRef::That(_)) {
         return None;
     }
-    let resolved = references::object(object)?;
     let id = match referent(&resolved).ok()? {
         ResolvedRef::Target(target) => {
             let (id, permanent) = taken_target(cx, target.slot)?;
@@ -600,10 +609,7 @@ pub(super) fn successor(
         Destination::Exile { .. }
             | Destination::OwnerHand
             | Destination::OwnerGraveyard
-            | Destination::OwnerLibraryTop
-            | Destination::OwnerLibraryBottom
-            | Destination::OwnerLibraryNth { .. }
-            | Destination::OwnerLibraryShuffled
+            | Destination::Library { .. }
             | Destination::Battlefield { .. }
     ) {
         return Err(operand("destination", "successor"));
