@@ -471,7 +471,7 @@ fn move_candidates(
             key: ReplacementKey::Rule { rule },
             destination,
             printed: None,
-            // CR 702.88a, 715.3d: these exile the card to be cast again.
+            // CR 702.88a, 716.3d: these exile the card to be cast again.
             extra: match rule {
                 MoveRule::Adventure { .. } | MoveRule::Rebound { .. } => MoveExtra::Play,
                 MoveRule::StackDeparture { .. }
