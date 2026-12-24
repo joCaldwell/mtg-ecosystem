@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { PLAY_MANA, type PlayCard, type PlayManaChoice, type PlayManaPool, type PlayReserveMana } from '@multiverse/game-ui';
 import type { DecisionCompletion, DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
-import { adviceAt, announce, autoPayState, costParts, finishAnswer, hybridPick, hybridToken, loadAdvice, optionCostText, paidRows, paysPart, paymentAnchor, anchorKey, paymentSources, planEffects, productions, reservePicks, heldMana, heldPicks, samePart, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type CostPart, type PaidRow, type Pilot, type PlannedMana, type Production, type HeldMana } from '../../decisions/payment.ts';
+import { adviceAt, announce, autoPayState, costParts, finishAnswer, hybridPick, hybridToken, loadAdvice, optionCostText, paidRows, paysPart, paymentAnchor, anchorKey, paymentSources, planEffects, productions, reservePicks, heldMana, heldPicks, samePart, spentUses, addsNothing, canPayWith, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type CostPart, type PaidRow, type Pilot, type PlannedMana, type Production, type HeldMana, type ManaPool } from '../../decisions/payment.ts';
 import type { LateSpace } from '../../decisions/late-space.ts';
 import { costSymbols, costText, manaNote, manaPool, manaWord, partKey, partSymbol, unasked, type PoolMana } from '../../mana/cost.ts';
 import { partWords } from '../../presentation/live-mana.ts';
@@ -85,11 +85,19 @@ export function useLivePayment({
   // entry is cast (or resolved) or leaves the stack, a permanent tapped for
   // it keeps its untapped place, dimmed, and the cost stays in the row.
   const tappedNow = useMemo(() => new Set(view.objects.flatMap((o) => o.tapped ? [o.handle] : [])), [view]);
-  const [payHeld, setPayHeld] = useState<Payment | null>(null);
+  const [payHeld, setPayHeld] = useState<Payment & { readonly pool: ManaPool } | null>(null);
+  const myPool = () => view.players.find((p) => p.player === view.viewer)?.mana ?? [];
+  // The cast a Cancel was sent for, and what it couldn't take back (CR 734.1), said at the decision after it.
+  const [cancelled, setCancelled] = useState<string | null>(null);
+  const [stays, setStays] = useState<{ readonly key: string; readonly text: string } | null>(null);
+  if (cancelled && payHeld?.stack === cancelled && !view.stack.some((entry) => entry.handle === cancelled)) {
+    setCancelled(null);
+    setStays({ key: requestKey, text: staysText(view, payHeld, (id) => cardAt(id)?.face.name ?? 'source') });
+  }
   const heldEntry = payHeld ? view.stack.find((entry) => entry.handle === payHeld.stack) : undefined;
   let payment = payHeld && heldEntry && heldEntry.cast_complete === payHeld.resolving ? payHeld : null;
   if (payStack && current && asked?.shape.shape === 'pay' && payment?.stack !== payStack)
-    payment = { stack: payStack, resolving: payResolving, cost: asked.shape.cost, tapped: tappedNow,
+    payment = { stack: payStack, resolving: payResolving, cost: asked.shape.cost, tapped: tappedNow, pool: myPool(),
       makers: new Map(topEntry?.cost_changes?.flatMap(({ source, gone }) => {
         const name = source && !gone && cardAt(source)?.face.name;
         return source && name ? [[source, name] as const] : [];
@@ -125,8 +133,8 @@ export function useLivePayment({
     setEdit(edit.key === carryKey ? { key: identity, picks: edit.picks?.filter(p => isProduction(p) ? available.has(p.plan.source)
       : !isReserve(p) || p.pays.use !== 'source' || available.has(p.pays.source)) ?? null, chooser: null } : null);
   // A question inside a payment (which creature to tap or sacrifice) ends the run: core asks for the rest anew. The picks come
-  // back, a source used since as the mana it made. One that asked may still be offered, and is not used twice.
-  const [resume, setResume] = useState<{ key: string; from: string; picks: readonly HandPick[]; rows: readonly PaidRow[]; asker?: string } | null>(null);
+  // back, a use made since as the mana it made. One that asked may still be offered for its later uses.
+  const [resume, setResume] = useState<{ key: string; from: string; picks: readonly HandPick[]; rows: readonly PaidRow[]; pool: ManaPool; asker?: string } | null>(null);
   const asker = resume && asked && !produce ? explanation?.source?.object : null;
   if (resume && asker && asker !== resume.asker) setResume({ ...resume, asker });
   // Its payment is over once priority or a declaration is asked: a special action's anchor names the next one too.
@@ -135,8 +143,10 @@ export function useLivePayment({
     const unused = (id: string) => available.has(id) && id !== resume.asker;
     const inReserve = (p: HeldMana) => BigInt(shape.pool.find(mana => mana.key === p.key)?.amount ?? 0) >= BigInt(p.amount) && (p.pays.use !== 'source' || unused(p.pays.source));
     setResume(null);
+    const uses = resume.picks.filter(isProduction), spent = spentUses(uses, resume.rows, resume.pool, shape.pool, (id) => available.has(id), resume.asker);
+    let use = 0;
     if (resume.key === carryKey) setEdit({ key: identity, chooser: null, picks: resume.picks.flatMap((p): readonly HandPick[] =>
-      isProduction(p) ? unused(p.plan.source) ? [p] : heldMana(resume.rows, shape.pool, p).filter(inReserve)
+      isProduction(p) ? spent[use++]?.filter(inReserve) ?? [p]
         : isReserve(p) && p.pays.use === 'source' && !unused(p.pays.source) ? [] : [p]) });
   }
   const edited = edit?.key === identity || (!!carryKey && edit?.key === carryKey) ? edit : null;
@@ -280,9 +290,9 @@ export function useLivePayment({
     if (tapReserved.has(id) ? editable : !uncounted) releaseTap(id);
     else setClicked({ key: identity, id, tap: true });
   };
-  // A source with mana abilities keeps its click for mana; tapping it for
+  // A source whose mana can pay keeps its click for mana; tapping it for
   // the cost is in its menu.
-  const tapsOnClick = (id: string) => tapPayers.has(id) && !available.has(id);
+  const tapsOnClick = (id: string) => tapPayers.has(id) && !canPayWith(available.get(id) ?? []);
   const insufficient = hint === 'insufficient' && !paid?.covered && !suggested.length;
   // A click waits for core's answer on the picks before it, at most one at a time.
   // It takes a used source back; else core says whether it settles the output.
@@ -298,7 +308,7 @@ export function useLivePayment({
     : asked?.back ? () => respond({ answer: 'back' }) : null;
   const cancel = () => {
     setClicked(null);
-    if (asked?.cancel) respond({ answer: 'cancel' });
+    if (asked?.cancel) { setCancelled(payment && !payment.resolving ? payment.stack : null); respond({ answer: 'cancel' }); }
     else if (produce?.tapped.length) reserveTaps([], []);
     else stage([]);
   };
@@ -413,7 +423,7 @@ export function useLivePayment({
     const best = options.find(o => staging?.recommended.some(r => r.source === chooser && r.option === o.plan.option && (r.output ?? null) === (o.plan.output ?? null)));
     for (const p of best ? [best, ...options.filter(o => o !== best)] : options) choices.push({ mana: p.mana,
       label: [optionCostText(p.ability), p.effect, p.ability.restricted && !alike && (p.ability.eligible ? 'restricted' : 'restricted · not for this cost'),
-        !p.mana.length && 'Choose on activation'].filter(Boolean).join(' · '),
+        !p.mana.length && (addsNothing(p.ability) ? 'Adds no mana now' : 'Choose on activation')].filter(Boolean).join(' · '),
       choose: () => { const use = useOf(p); commitHalves(named(p, use && !(funding && use.funds) ? partFor(use.pays) : null)); } });
   } else if ((follow || orderAt) && pick && asked && !edited) {
     // Bundles already show every symbol in the output.
@@ -443,7 +453,7 @@ export function useLivePayment({
     if (!ready || !asked) return;
     if (pilot && payAnchor) {
       const proposal = useFill && answered ? staging : null;
-      setResume(edited?.picks && carryKey ? { key: carryKey, from: identity, picks: handPicks(), rows } : null);
+      setResume(edited?.picks && carryKey ? { key: carryKey, from: identity, picks: handPicks(), rows, pool: shape?.pool ?? [] } : null);
       runPlan({ anchor: payAnchor, resolving: payResolving, token: asked.token,
         plan: [...stagedPlan, ...(proposal?.fill ?? [])], taps: proposal?.taps ?? [], reserve }, true);
     } else {
@@ -564,7 +574,19 @@ export function useLivePayment({
     paid, symbols, links, markOf, reserveMana, takeReserve, poolLeft, dark, handed, tapPayers, tapReserved, tapSuggest, tapVerb, tappable, tapFor, tapsOnClick, alternative,
     waterbend: produce?.waterbend ?? null, delve: produce?.delve ?? null, insufficient, undo, cancel, runPlan, chooseSource, choices, manaAmount, follow, orderAt, activate, halvesPick,
     pay, finishing, continuing, proceed, payable, paySpace, staged, used, tapKey, attention, unplanned, retryAdvice,
+    stays: stays?.key === requestKey && stays.text || null,
   };
+}
+
+/** What is still tapped and in the viewer's pool that wasn't when the payment began. */
+function staysText(view: View, before: { readonly tapped: ReadonlySet<string>; readonly pool: ManaPool }, name: (id: string) => string): string {
+  const tapped = view.objects.filter((o) => o.zone.zone === 'battlefield' && o.controller === view.viewer && o.tapped && !before.tapped.has(o.handle)).map((o) => name(o.handle));
+  const held = (pool: ManaPool, color: string) => pool.reduce((sum, mana) => mana.color === color ? sum + Number(mana.amount) : sum, 0);
+  const mana = PLAY_MANA.map((color) => {
+    const more = held(view.players.find((p) => p.player === view.viewer)?.mana ?? [], color) - held(before.pool, color);
+    return more > 5 ? `${more} {${color}}` : `{${color}}`.repeat(Math.max(0, more));
+  }).filter(Boolean).join(' ');
+  return [tapped.length > 0 && `${tapped.join(', ')} ${tapped.length > 1 ? 'stay' : 'stays'} tapped`, mana && `${mana} stays in your pool`].filter(Boolean).join(' · ');
 }
 
 export type LivePayment = ReturnType<typeof useLivePayment>;
