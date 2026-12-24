@@ -681,20 +681,6 @@ impl Node {
             } if id == var))
     }
 
-    /// CR 608.2d, 608.2h: a choice of exactly one object for one created
-    /// replacement or prevention effect, which keeps the object it chose.
-    /// The body is performed once.
-    pub fn installs_for_chosen_object(&self) -> bool {
-        matches!(self.unnamed(), Self::Choose {
-            chooser: ChoiceBy::Decision { .. },
-            domain: ChoiceDomain::Objects { minimum, maximum, .. },
-            body,
-            ..
-        } if minimum == maximum
-            && minimum.as_fixed() == Some(&Quantity::from(1))
-            && matches!(body.unnamed(), Self::Do(Verb::InstallReplacement { .. })))
-    }
-
     /// This action on one target, said of pick `member` of the target's group.
     pub fn of_member(&self, target: u32, member: u32) -> Self {
         self.renamed(&|value| {

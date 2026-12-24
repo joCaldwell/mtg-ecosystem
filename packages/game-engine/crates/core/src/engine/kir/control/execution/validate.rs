@@ -125,6 +125,20 @@ fn validate_scalar_payment_stage(
     Ok(())
 }
 
+/// CR 800.4g: the saved chooser is the one the node names, or stands in for
+/// them once they have left.
+fn chosen_by(
+    txn: &RulesTxn,
+    task: &Task,
+    named: &PlayerExpr,
+    chooser: PlayerId,
+) -> Result<(), String> {
+    match txn.control_players(task, named)?[..] {
+        [named] if choosing::chooses_for(txn, chooser, named) => Ok(()),
+        _ => Err("kernel choice differs from its chooser".into()),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn validate_pick_stage(
     txn: &RulesTxn,
@@ -146,9 +160,7 @@ fn validate_pick_stage(
             Err("kernel attachment pick differs from its legal pairs".into())
         };
     }
-    if txn.control_players(task, named)? != [chooser] {
-        return Err("kernel choice differs from its chooser".into());
-    }
+    chosen_by(txn, task, named, chooser)?;
     // CR 800.4a: a departure can change eligibility in either
     // direction. The saved bounds describe the original offer.
     let bound = |amount: &Amount| -> Result<usize, String> {
@@ -179,9 +191,7 @@ fn validate_pick_inspected_stage(
     admitted_minimum: &Amount,
     admitted_maximum: &Amount,
 ) -> Result<(), String> {
-    if txn.control_players(task, named)? != [chooser] {
-        return Err("kernel choice differs from its chooser".into());
-    }
+    chosen_by(txn, task, named, chooser)?;
     if !txn.is_live(chooser) {
         return Ok(());
     }

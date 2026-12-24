@@ -54,10 +54,6 @@ impl Choice<'_> {
         matches!(self.chooser, ChoiceBy::Each { vote: true, .. })
     }
 
-    /// One player makes every choice, so without them there is none.
-    fn one_chooser(&self) -> bool {
-        !matches!(self.chooser, ChoiceBy::Each { decider: None, .. })
-    }
 }
 
 fn choice(node: &Node) -> Result<Choice<'_>, String> {
@@ -283,7 +279,7 @@ pub(super) fn begin(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<(
             ..
         } => {
             let decider = match decider {
-                Some(decider) => match txn.chooser(&task, decider)? {
+                Some(decider) => match named_chooser(txn, &task, decider)? {
                     Some(player) => Some(player),
                     None => return txn.return_kernel(task.resume),
                 },
@@ -299,7 +295,7 @@ pub(super) fn begin(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<(
                 })
                 .collect()
         }
-        ChoiceBy::Decision { player } => match txn.chooser(&task, player)? {
+        ChoiceBy::Decision { player } => match named_chooser(txn, &task, player)? {
             Some(player) => vec![Asked::own(player)],
             None => return txn.return_kernel(task.resume),
         },
@@ -319,8 +315,123 @@ pub(super) fn begin(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<(
         asked,
         answers: Vec::new(),
         vote,
+        naming: false,
     });
     advance(txn, task, node)
+}
+
+/// The one player a choice is asked of, whether or not they are still here.
+pub(super) fn named_chooser(
+    txn: &RulesTxn,
+    task: &Task,
+    expression: &PlayerExpr,
+) -> Result<Option<PlayerId>, String> {
+    match txn.control_players(task, expression)?[..] {
+        [] => Ok(None),
+        [player] => Ok(Some(player)),
+        _ => Err("kernel choice requires one player".into()),
+    }
+}
+
+/// CR 800.4g: the players the resolving object's controller may name to choose
+/// in place of one who left: another opponent, while there is one.
+fn stand_ins(txn: &RulesTxn) -> Result<(PlayerId, Vec<PlayerId>), String> {
+    let you = txn.entry(txn.kernel_root()?.stack_id)?.controller;
+    let opponents = txn.opponents(you);
+    Ok((you, if opponents.is_empty() { vec![you] } else { opponents }))
+}
+
+/// CR 800.4a, 800.4g: whether nobody chooses for `player`, who has left: the
+/// resolving object's controller has too, so its choices are over.
+pub(super) fn nobody_chooses(txn: &RulesTxn, player: PlayerId) -> Result<bool, String> {
+    let controller = txn.entry(txn.kernel_root()?.stack_id)?.controller;
+    Ok(!txn.is_live(player) && !txn.is_live(controller))
+}
+
+/// CR 800.4g: who chooses what `player` was to choose: that player, or the
+/// only one who can in their place. `None` while the controller must say who.
+pub(super) fn stand_in(txn: &RulesTxn, player: PlayerId) -> Result<Option<PlayerId>, String> {
+    if txn.is_live(player) {
+        return Ok(Some(player));
+    }
+    Ok(match stand_ins(txn)?.1[..] {
+        [only] => Some(only),
+        _ => None,
+    })
+}
+
+/// CR 800.4g: asks the controller who makes the choice `gone` was to make.
+pub(super) fn name_stand_in(txn: &mut RulesTxn, mut task: Task, gone: PlayerId) {
+    task.stage = Stage::Ask(AskKind::Choosing {
+        asked: vec![Asked::own(gone)],
+        remaining: vec![Asked::own(gone)],
+        answers: Vec::new(),
+        vote: None,
+        naming: true,
+    });
+    txn.install_kernel(task);
+}
+
+pub(super) fn naming_request(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
+    let (you, others) = stand_ins(txn)?;
+    let others = others.into_iter().map(|player| Candidate::Player { player });
+    Ok(txn.pick(you, Reason::ResolveEntityChoice, others.collect(), 1, 1))
+}
+
+/// `by` answers everything the player who left was still to answer.
+fn replace_chooser(task: &mut Task, by: PlayerId) -> Result<(), String> {
+    let Stage::Ask(AskKind::Choosing {
+        asked,
+        remaining,
+        naming,
+        ..
+    }) = &mut task.stage
+    else {
+        return Err("missing choice".into());
+    };
+    let gone = remaining.first().ok_or("missing member")?.by;
+    let done = asked.len() - remaining.len();
+    for asked in asked[done..].iter_mut().chain(remaining) {
+        if asked.by == gone {
+            asked.by = by;
+        }
+    }
+    *naming = false;
+    Ok(())
+}
+
+/// The controller has named who chooses.
+fn answer_naming(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<(), String> {
+    let input = txn.rules_mut().pending.take();
+    if !txn.is_live(txn.entry(txn.kernel_root()?.stack_id)?.controller) {
+        return txn.return_kernel(task.resume);
+    }
+    let allowed = stand_ins(txn)?.1;
+    let by = match &allowed[..] {
+        [only] => *only,
+        _ => match input.ok_or("missing answer to a choice")?.players()?[..] {
+            [by] if allowed.contains(&by) => by,
+            // CR 800.4a: the one named left before this was read.
+            _ => {
+                txn.install_kernel(task);
+                return Ok(());
+            }
+        },
+    };
+    match node {
+        Node::Choose {
+            chooser: ChoiceBy::Decision { .. },
+            domain: ChoiceDomain::Objects { .. } | ChoiceDomain::Division { .. },
+            ..
+        } => {
+            task.stage = Stage::Run;
+            super::execution::choose_by(txn, task, node, Some(by))
+        }
+        _ => {
+            replace_chooser(&mut task, by)?;
+            advance(txn, task, node)
+        }
+    }
 }
 
 /// Records what a member with no real choice must choose and asks the next
@@ -328,24 +439,44 @@ pub(super) fn begin(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<(
 fn advance(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<(), String> {
     let choice = choice(node)?;
     while let Some(&asked) = progress(&mut task)?.0.first() {
-        // CR 800.4a: a member who left the game is skipped.
-        let offer = if txn.is_live(asked.for_) {
-            offer(txn, &task, &choice, asked)?
-        } else {
-            Offer::Skip
-        };
+        let offer = offered(txn, &task, &choice, asked)?;
+        if matches!(offer, Offer::Ask) {
+            // CR 800.4g: someone else answers for a player who has left.
+            match stand_in(txn, asked.by)? {
+                Some(by) => replace_chooser(&mut task, by)?,
+                None => {
+                    let Stage::Ask(AskKind::Choosing { naming, .. }) = &mut task.stage else {
+                        return Err("missing choice".into());
+                    };
+                    *naming = true;
+                }
+            }
+            txn.install_kernel(task);
+            return Ok(());
+        }
         let (remaining, answers) = progress(&mut task)?;
         match offer {
-            Offer::Ask => {
-                txn.install_kernel(task);
-                return Ok(());
-            }
+            Offer::Ask => {}
             Offer::Skip => {}
             Offer::Only(picked) => answers.push(asked.answered(picked)),
         }
         remaining.remove(0);
     }
     finish(txn, task, &choice)
+}
+
+/// CR 800.4a: what there is to ask, nothing of a member who left the game.
+fn offered(
+    txn: &RulesTxn,
+    task: &Task,
+    choice: &Choice<'_>,
+    asked: Asked,
+) -> Result<Offer, String> {
+    let gone = matches!(choice.chooser, ChoiceBy::Each { .. }) && !txn.is_live(asked.for_);
+    if gone || nobody_chooses(txn, asked.by)? {
+        return Ok(Offer::Skip);
+    }
+    offer(txn, task, choice, asked)
 }
 
 /// Performs what the answers decide: the chosen instruction, or the body.
@@ -403,6 +534,12 @@ fn finish(txn: &mut RulesTxn, mut task: Task, choice: &Choice<'_>) -> Result<(),
 }
 
 pub(super) fn answer(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<(), String> {
+    if matches!(
+        task.stage,
+        Stage::Ask(AskKind::Choosing { naming: true, .. })
+    ) {
+        return answer_naming(txn, task, node);
+    }
     // CR 608.2d, 610.3: a card returning as a departed player's permanent leaves
     // can change the offer an answer was accepted for, so ask again.
     let pending = txn.state.rules.pending.as_ref();
@@ -418,12 +555,10 @@ pub(super) fn answer(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<
         return Err("missing choice".into());
     };
     let asked = *remaining.first().ok_or("missing member")?;
-    if choice.one_chooser() && !txn.is_live(asked.by) {
-        return super::execution::departed_choice(txn, task);
-    }
-    // CR 800.4a: a member who left while asked is skipped, and one with
-    // nothing left to choose is no longer asked.
-    let open = txn.is_live(asked.for_) && matches!(offer(txn, &task, &choice, asked)?, Offer::Ask);
+    // CR 800.4a, 800.4g: a member who left while asked is skipped, a single
+    // chooser replaced, and one with nothing left to choose no longer asked.
+    let open = txn.is_live(asked.by)
+        && matches!(offered(txn, &task, &choice, asked)?, Offer::Ask);
     if !open {
         return advance(txn, task, node);
     }
@@ -628,6 +763,7 @@ pub(super) fn validate(txn: &RulesTxn, task: &Task, node: &Node) -> Result<(), S
         remaining,
         answers,
         vote,
+        naming,
     }) = &task.stage
     else {
         return Err("missing choice".into());
@@ -644,7 +780,9 @@ pub(super) fn validate(txn: &RulesTxn, task: &Task, node: &Node) -> Result<(), S
             let [only] = asked[..] else {
                 return invalid();
             };
-            if only != Asked::own(only.by) || txn.control_players(task, player)? != [only.by] {
+            if txn.control_players(task, player)? != [only.for_]
+                || !chooses_for(txn, only.by, only.for_)
+            {
                 return Err("kernel choice differs from its chooser".into());
             }
         }
@@ -666,7 +804,7 @@ pub(super) fn validate(txn: &RulesTxn, task: &Task, node: &Node) -> Result<(), S
             let members = txn.control_players(task, players)?;
             let mut order = asking_order(txn, task, start.as_ref())?.into_iter();
             if !asked.iter().all(|asked| {
-                asked.by == decider.unwrap_or(asked.for_)
+                chooses_for(txn, asked.by, decider.unwrap_or(asked.for_))
                     && (members.contains(&asked.for_) || !txn.is_live(asked.for_))
                     && order.any(|seat| seat == asked.for_)
             }) {
@@ -674,6 +812,10 @@ pub(super) fn validate(txn: &RulesTxn, task: &Task, node: &Node) -> Result<(), S
             }
         }
         ChoiceBy::Random { .. } => return invalid(),
+    }
+    // CR 800.4g: the controller names someone only for a player who has left.
+    if *naming && txn.is_live(remaining[0].by) {
+        return invalid();
     }
     let mut seats = done.iter();
     if !answers.iter().all(|answer| {
@@ -702,6 +844,11 @@ pub(super) fn validate(txn: &RulesTxn, task: &Task, node: &Node) -> Result<(), S
         }
         _ => Err("invalid vote progress".into()),
     }
+}
+
+/// CR 800.4g: whether `by` may answer what `player` was to choose.
+pub(super) fn chooses_for(txn: &RulesTxn, by: PlayerId, player: PlayerId) -> bool {
+    by == player || !txn.is_live(player)
 }
 
 /// Whether a saved answer is one the domain can have.

@@ -305,6 +305,10 @@ enum AskKind {
         answers: Vec<ChoiceAnswer>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         vote: Option<u64>,
+        /// CR 800.4g: the next one to answer has left, and the controller is
+        /// naming who does instead.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        naming: bool,
     },
     ObjectPayment {
         payer: PlayerId,

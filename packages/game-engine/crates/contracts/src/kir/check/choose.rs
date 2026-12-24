@@ -6,7 +6,7 @@
 //! - `each`: per-player choices (`ChoiceBy::Each`), opt-ins and per-player object picks.
 //! - `objects`: decided object choices (`ChoiceDomain::Objects`) and bound audits.
 //! - `values`: decided value, instruction, player, and division choices.
-//! - `patterns`: `Node` choice-shape queries (chosen-opponent recipes and pile partitions).
+//! - `patterns`: `Node` choice-shape queries (one chosen player and pile partitions).
 use super::*;
 
 mod each;
@@ -16,27 +16,6 @@ mod random_vote;
 mod values;
 
 impl Walk<'_, '_> {
-    /// CR 608.2d, 608.2h: one measured controller or the very set
-    /// proved by chosen_opponent_action, never an arbitrary player set.
-    pub(super) fn at_most_one_member(&self, over: &Domain) -> bool {
-        match over {
-            Domain::Players {
-                players:
-                    PlayerExpr::Is {
-                        who: Ref::BoundVar { id },
-                    },
-                ..
-            } => self.chosen_opponent.is_some_and(|(set, _)| set == *id),
-            _ => over.event_controller(),
-        }
-    }
-
-    pub(super) fn you_or_chosen_opponent(&self, player: &PlayerExpr) -> bool {
-        player.is_you()
-            || matches!(player, PlayerExpr::Is { who: Ref::BoundVar { id } }
-            if self.chosen_opponent.is_some_and(|(_, member)| member == *id))
-    }
-
     /// One `Node::Choose`, as [`Walk::node`] checks it.
     pub(super) fn choose(&mut self, node: &Node, in_control: bool) -> Result<(), KirError> {
         // CR 607.2d: the permanent whose triggered ability chose keeps the
@@ -211,9 +190,9 @@ impl Walk<'_, '_> {
                     },
                 body,
                 ..
-            } => self.choose_players(
-                node, *var, chooser, players, minimum, maximum, body, in_control,
-            ),
+            } => {
+                self.choose_players(node, *var, chooser, players, minimum, maximum, body, in_control)
+            }
             // CR 608.2d: the controller divides a total among any number of
             // the matching permanents as the instruction resolves; the body
             // puts (or moves, CR 122.5) each chosen member's share.

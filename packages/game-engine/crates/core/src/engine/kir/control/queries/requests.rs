@@ -296,6 +296,12 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
     if let Stage::Order { remaining, .. } = &task.stage {
         return in_turn::request(txn, remaining);
     }
+    if matches!(
+        task.stage,
+        Stage::Ask(AskKind::Choosing { naming: true, .. })
+    ) {
+        return choosing::naming_request(txn).map(Some);
+    }
     let Some(player) = task.chooser().filter(|p| txn.is_live(*p)) else {
         return Ok(None);
     };

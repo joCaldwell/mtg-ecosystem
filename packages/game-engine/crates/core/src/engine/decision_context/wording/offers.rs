@@ -112,7 +112,7 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
             // CR 700.3: who separates the cards, or picks one of the piles.
             let action = match body.as_ref() {
                 Node::ForEach { body, .. } => Some(body),
-                _ => None,
+                _ => Some(body),
             };
             // CR 702.116a: a token copy for each chosen player, attacking them.
             if let Some(Verb::CreateTokens {

@@ -76,9 +76,6 @@ impl Walk<'_, '_> {
         if let Some(decider) = decider {
             self.control_player(decider, true)?;
         }
-        if !self.scan && decider.is_some_and(|decider| !decider.is_you()) {
-            return unaudited("one chooser for each player needs its controller");
-        }
         self.bind(member, RefKind::Player)?;
         let set = match domain {
             ChoiceDomain::Objects {

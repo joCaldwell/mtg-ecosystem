@@ -41,11 +41,9 @@ impl Walk<'_, '_> {
         let partition = node.pile_partition();
         if !self.scan {
             if let Some((pool, _)) = partition {
-                if !self.you_or_chosen_opponent(chooser)
-                    || !self.public_prefix.is_some_and(|(prefix, count)| {
-                        prefix == pool && *maximum == Amount::fixed(i64::from(count))
-                    })
-                {
+                if !self.public_prefix.is_some_and(|(prefix, count)| {
+                    prefix == pool && *maximum == Amount::fixed(i64::from(count))
+                }) {
                     return unaudited("pile choice needs the full public prefix");
                 }
             } else if let SetExpr::Revealed { var: pool, .. } = from
@@ -137,8 +135,8 @@ impl Walk<'_, '_> {
         let result = if binding_attachment {
             self.control_body(body, true)
         } else {
-            let once = node.installs_for_chosen_object();
-            self.nested_with(body, true, !once)
+            // CR 608.2d: one choice performs its body once.
+            self.nested_with(body, true, false)
         };
         self.partition = outer;
         self.inspected_zones.truncate(zones);

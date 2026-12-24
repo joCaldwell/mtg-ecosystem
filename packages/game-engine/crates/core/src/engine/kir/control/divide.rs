@@ -49,7 +49,7 @@ fn division_plan(
     node: &Node,
 ) -> Result<Option<(PlayerId, Vec<ObjectId>, Quantity)>, String> {
     let (_, player, among, total, _, body) = division_node(node)?;
-    let Some(chooser) = txn.chooser(task, player)? else {
+    let Some(chooser) = choosing::named_chooser(txn, task, player)? else {
         return Ok(None);
     };
     if let Node::Do(Verb::TransferCounters { from, .. }) = body
@@ -78,8 +78,13 @@ impl RulesTxn {
     /// CR 608.2d: offer the division, or skip it when nothing can be
     /// divided. A sole candidate takes the whole of a fixed total.
     #[inline]
-    pub(super) fn start_division(&mut self, task: Task, node: &Node) -> Result<(), String> {
-        start_division(self, task, node)
+    pub(super) fn start_division(
+        &mut self,
+        task: Task,
+        node: &Node,
+        by: Option<PlayerId>,
+    ) -> Result<(), String> {
+        start_division(self, task, node, by)
     }
 
     /// CR 608.2d, 800.4a: take the named total, or the shares, which must
@@ -118,7 +123,12 @@ impl RulesTxn {
 fn division_possible(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String> {
     Ok(division_plan(txn, task, node)?.is_some())
 }
-fn start_division(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<(), String> {
+fn start_division(
+    txn: &mut RulesTxn,
+    mut task: Task,
+    node: &Node,
+    by: Option<PlayerId>,
+) -> Result<(), String> {
     let (var, _, _, _, up_to, _) = division_node(node)?;
     let Some((chooser, candidates, total)) = division_plan(txn, &task, node)? else {
         return txn.return_kernel(task.resume);
@@ -129,6 +139,18 @@ fn start_division(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<(),
         bind(txn, &task, var, vec![(*sole, total)]);
         return Ok(());
     }
+    if choosing::nobody_chooses(txn, chooser)? {
+        return txn.return_kernel(task.resume);
+    }
+    // CR 800.4g: someone else divides for a player who has left.
+    let by = match by {
+        None => choosing::stand_in(txn, chooser)?,
+        by => by,
+    };
+    let Some(chooser) = by else {
+        choosing::name_stand_in(txn, task, chooser);
+        return Ok(());
+    };
     task.stage = Stage::Ask(AskKind::Divide {
         chooser,
         candidates,
@@ -151,8 +173,12 @@ fn answer_division(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<()
     };
     let input = txn.rules_mut().pending.take();
     let offered = offered(txn, &candidates);
-    if !txn.is_live(chooser) || offered.is_empty() {
+    if offered.is_empty() {
         return txn.return_kernel(task.resume);
+    }
+    if !txn.is_live(chooser) {
+        txn.install_kernel(task);
+        return Ok(());
     }
     let input = input.ok_or("missing division answer")?;
     if up_to {
@@ -273,7 +299,8 @@ fn validate_division(txn: &RulesTxn, task: &Task, node: &Node) -> Result<(), Str
         || !fits
         || (*up_to && !may)
         || candidates.iter().collect::<BTreeSet<_>>().len() != candidates.len()
-        || txn.control_players(task, player)? != [*chooser]
+        || !matches!(txn.control_players(task, player)?[..], [named]
+            if choosing::chooses_for(txn, *chooser, named))
         || candidates
             .iter()
             .any(|id| txn.is_battlefield_object(*id) && !permitted.contains(id))

@@ -3,11 +3,11 @@
 use std::collections::BTreeSet;
 
 use mtg_contracts::kir::{
-    Amount, ChoiceDomain, Node, PlayerExpr, Pred, SetExpr, StepDecision, ZoneExpr,
+    Amount, ChoiceBy, ChoiceDomain, Node, PlayerExpr, Pred, SetExpr, StepDecision, ZoneExpr,
 };
 
 use super::super::{
-    AskKind, Asked, Binding, CoinFlip, Frame, Picked, Shown, Stage, Task, attach, evaluated,
+    choosing, AskKind, Asked, Binding, CoinFlip, Frame, Picked, Shown, Stage, Task, attach, evaluated,
     queries,
 };
 use super::step_kernel_task;
@@ -152,6 +152,13 @@ pub(super) fn inspected_pick(task: &Task, node: &Node, pool: u32) -> bool {
     }
 }
 
+/// CR 800.4g: the player asked has left, so the choice is offered anew.
+fn choose_again(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
+    task.stage = Stage::Run;
+    txn.install_kernel(task);
+    Ok(())
+}
+
 pub(super) fn step_object_pick_answer(
     txn: &mut RulesTxn,
     mut task: Task,
@@ -170,7 +177,7 @@ pub(super) fn step_object_pick_answer(
     }
     let pending = txn.rules_mut().pending.take();
     if !txn.is_live(chooser) {
-        return departed_choice(txn, task);
+        return choose_again(txn, task);
     }
     let Node::Choose { var, .. } = node else {
         return Err("missing choose node".into());
@@ -208,7 +215,7 @@ pub(super) fn step_pick_inspected_answer(
     };
     let input = txn.rules_mut().pending.take();
     if !txn.is_live(chooser) {
-        return departed_choice(txn, task);
+        return choose_again(txn, task);
     }
     // CR 800.4a: when every inspected card has left the game, nothing
     // is asked and nothing is chosen.
@@ -304,18 +311,28 @@ pub(super) fn step_object_choice(
     from: &SetExpr,
     minimum: &Amount,
     maximum: &Amount,
+    by: Option<PlayerId>,
 ) -> Result<(), String> {
-    let (player, mut objects) = if node.attachment_operands().is_some() {
+    let (named, mut objects) = if node.attachment_operands().is_some() {
         let Some(pick) = attach::pick(txn, &task, node)? else {
             return txn.return_kernel(task.resume);
         };
         pick
     } else {
-        let Some(player) = txn.chooser(&task, chooser)? else {
-            return skip_pick(txn, task);
+        let Some(named) = choosing::named_chooser(txn, &task, chooser)? else {
+            return txn.return_kernel(task.resume);
         };
-        (player, txn.control_objects(&task, from)?)
+        (named, txn.control_objects(&task, from)?)
     };
+    if choosing::nobody_chooses(txn, named)? {
+        return txn.return_kernel(task.resume);
+    }
+    // CR 800.4g: someone else chooses for a player who has left.
+    let by = match by {
+        None => choosing::stand_in(txn, named)?,
+        by => by,
+    };
+    let player = by.unwrap_or(named);
     if objects.is_empty() && choosing_for_action(txn, &task)? {
         return txn.return_kernel(task.resume);
     }
@@ -340,6 +357,16 @@ pub(super) fn step_object_choice(
             .revealed_objects(&task, *pool, &Pred::default(), *except)?
             .is_empty()
     {
+        if by.is_none() {
+            choosing::name_stand_in(txn, task, named);
+            return Ok(());
+        }
+        // CR 701.20e: they look at the cards that player was looking at.
+        if let Some(Binding::Inspected { shown_to, .. }) = task.bindings.get_mut(pool)
+            && *shown_to == Shown::Only(named)
+        {
+            *shown_to = Shown::Only(player);
+        }
         task.stage = Stage::Ask(AskKind::PickInspected {
             chooser: player,
             eligible: objects,
@@ -365,6 +392,8 @@ pub(super) fn step_object_choice(
             objects.clear();
         }
         bind_pick(txn, task, var, player, objects)?;
+    } else if by.is_none() {
+        choosing::name_stand_in(txn, task, named);
     } else {
         task.stage = Stage::Ask(AskKind::Pick {
             chooser: player,
@@ -375,54 +404,6 @@ pub(super) fn step_object_choice(
         txn.install_kernel(task);
     }
     Ok(())
-}
-
-/// CR 800.4g: the choice `task` asks of a player who has left the game. When the
-/// controller chose that player from their opponents, and something is still
-/// there to choose from, the controller chooses again among those left and that
-/// one is asked. Any other choice is skipped: nearly always it is about what was
-/// the player's own and left with them (CR 800.4a).
-pub(in crate::engine::kir::control) fn departed_choice(
-    txn: &mut RulesTxn,
-    mut task: Task,
-) -> Result<(), String> {
-    let Some(depth) = task.path().len().checked_sub(2) else {
-        return skip_pick(txn, task);
-    };
-    let naming = queries::node_at_path(txn, &task.path()[..depth])?.0;
-    let Some((chosen, member)) = naming.chosen_opponent_vars() else {
-        return skip_pick(txn, task);
-    };
-    let offers = match txn.node_at(&task)?.0 {
-        Node::Choose {
-            domain: ChoiceDomain::Objects { set, .. },
-            ..
-        } => !txn.control_objects(&task, set)?.is_empty(),
-        Node::Choose {
-            domain: ChoiceDomain::Instructions { options },
-            ..
-        } => !txn.possible_options(&task, options)?.is_empty(),
-        _ => true,
-    };
-    if !offers {
-        return skip_pick(txn, task);
-    }
-    task.path.truncate(depth);
-    task.iterations.pop();
-    task.bindings.remove(&member);
-    task.bindings.remove(&chosen);
-    task.stage = Stage::Run;
-    txn.install_kernel(task);
-    Ok(())
-}
-
-/// CR 118.12, 800.4a: a player who left picks nothing, and "if you do" still
-/// reads that.
-fn skip_pick(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
-    if txn.node_at(&task)?.0.tap_choice().is_some() {
-        txn.record_decision(&task, StepDecision::Declined)?;
-    }
-    txn.return_kernel(task.resume)
 }
 
 fn bind_pick(
@@ -475,7 +456,19 @@ fn bind_pick(
             },
             _ => return Err("missing inspected pool binding".into()),
         },
-        _ => Binding::answered(Asked::own(chooser).answered(Picked::things(selected))),
+        Node::Choose {
+            chooser: ChoiceBy::Decision { player },
+            ..
+        } => {
+            // CR 800.4g: `for_` stays the player it was to be chosen by.
+            let named = choosing::named_chooser(txn, &task, player)?;
+            let asked = Asked {
+                by: chooser,
+                for_: named.unwrap_or(chooser),
+            };
+            Binding::answered(asked.answered(Picked::things(selected)))
+        }
+        _ => return Err("missing choose node".into()),
     };
     child.bindings.insert(var, binding);
     txn.install_kernel(child);

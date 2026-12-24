@@ -15,11 +15,6 @@ impl Walk<'_, '_> {
         body: &Node,
     ) -> Result<(), KirError> {
         self.control_player(chooser, true)?;
-        // CR 608.2d: the controller names the value; another
-        // chooser waits for its consumer (CAP-10 slice 5).
-        if !chooser.is_you() {
-            return unaudited("value choice needs its controller");
-        }
         if !value.offers() {
             return kind("a value choice offers distinct values");
         }
@@ -69,12 +64,8 @@ impl Walk<'_, '_> {
         // exactly the same set of cards, in complementary groups.
         if let Some(pair) = node.pile_pair()
             && self.partition == Some(pair)
-            && self.you_or_chosen_opponent(chooser)
         {
             return Ok(());
-        }
-        if !chooser.is_you() {
-            return unaudited("instruction choice needs its controller");
         }
         // CR 608.2d: an option that is impossible now cannot be
         // chosen, so each option is a verb whose possibility the
@@ -108,35 +99,37 @@ impl Walk<'_, '_> {
         // The maximum is the audited domain's count (below).
         self.amount(maximum)?;
         if !self.scan {
-            // CR 608.2d: the controller chooses; another chooser
-            // waits for its consumer.
-            if !chooser.is_you() {
-                return unaudited("player choice needs its controller");
-            }
-            // CR 800.4a: a player who leaves is no longer offered,
-            // so only "any number" stays satisfiable, or exactly one
-            // opponent, since one remains while the game continues (CR 104.2a).
-            let one_opponent = players.is_opponents_of_you()
-                && minimum.as_fixed() == Some(&Quantity::from(1))
-                && maximum.as_fixed() == Some(&Quantity::from(1));
-            if !one_opponent
+            // CR 609.3, 800.4a: one player, if any is left, or any number.
+            if node.chosen_player().is_none()
                 && (minimum.as_fixed() != Some(&Quantity::zero())
                     || !matches!(maximum, Amount::CountPlayers { players: counted } if counted == players))
             {
-                return unaudited("player choice needs any number");
+                return unaudited("player choice needs one player or any number");
             }
         }
-        self.bind(var, RefKind::Players)?;
-        let outer = self.chosen_opponent;
-        if let Some((member, _)) = node.chosen_opponent_action() {
-            self.chosen_opponent = Some((var, member));
-        }
+        self.bind(
+            var,
+            if node.chosen_player().is_some() {
+                RefKind::Player
+            } else {
+                RefKind::Players
+            },
+        )?;
+        // CR 608.2d: one choice performs its body once.
         let result = if !in_control && node.distributes_selection() {
             self.node(body, false)
         } else {
-            self.nested_with(body, true, !node.acts_once_for_chosen_opponent())
+            self.nested_with(body, true, false)
         };
-        self.chosen_opponent = outer;
+        let read = self.bound_reads.remove(&var);
+        if result.is_ok()
+            && !self.scan
+            && !read
+            && matches!(node, Node::Choose { keep: None, .. })
+            && node.chosen_player().is_some()
+        {
+            return unaudited("a chosen player nobody reads");
+        }
         self.bound.pop();
         result
     }
@@ -172,9 +165,6 @@ impl Walk<'_, '_> {
             return kind("a division places each chosen member's share");
         }
         if !self.scan {
-            if !chooser.is_you() {
-                return unaudited("division needs its controller");
-            }
             if !matches!(
                 among,
                 SetExpr::Matching {

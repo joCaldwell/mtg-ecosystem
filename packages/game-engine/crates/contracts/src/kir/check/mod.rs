@@ -324,8 +324,6 @@ struct Walk<'a, 'e> {
     /// CR 700.3: public prefix and the partition in scope (pool, subset).
     public_prefix: Option<(u32, u32)>,
     partition: Option<(u32, u32)>,
-    /// CR 608.2d: set and member bound by a choice of one opponent.
-    chosen_opponent: Option<(u32, u32)>,
     /// CR 701.40a, 701.40e: the member variables of an unshown library
     /// prefix being manifested one at a time, with the manifesting player.
     manifested: Vec<(u32, PlayerExpr)>,
@@ -478,7 +476,6 @@ impl<'a, 'e> Walk<'a, 'e> {
             looked: vec![],
             public_prefix: None,
             partition: None,
-            chosen_opponent: None,
             manifested: vec![],
             dread: None,
             player_filter: false,

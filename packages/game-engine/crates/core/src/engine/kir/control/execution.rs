@@ -10,7 +10,7 @@ use mtg_contracts::kir::{
 };
 
 use super::{AskKind, Stage, StepProgress, Task, choosing, in_turn};
-use crate::engine::{InstructionOutcome, RulesTxn};
+use crate::engine::{InstructionOutcome, PlayerId, RulesTxn};
 
 mod choose;
 mod control;
@@ -18,7 +18,7 @@ mod payment;
 mod validate;
 mod verbs;
 
-pub(super) use choose::{capped, current_pick, departed_choice, hidden_pick, ordered};
+pub(super) use choose::{capped, current_pick, hidden_pick, ordered};
 pub(super) use control::offered_without_private_read;
 
 impl RulesTxn {
@@ -120,6 +120,30 @@ fn step_suspended_stage(
         return Ok(None);
     }
     Ok(Some(task))
+}
+
+/// CR 608.2d: one player's choice among objects, made by `by` when the player
+/// the node names has left (CR 800.4g).
+pub(super) fn choose_by(
+    txn: &mut RulesTxn,
+    task: Task,
+    node: &Node,
+    by: Option<PlayerId>,
+) -> Result<(), String> {
+    match node {
+        Node::Choose {
+            var,
+            chooser: ChoiceBy::Decision { player: chooser },
+            domain:
+                ChoiceDomain::Objects {
+                    set: from,
+                    minimum,
+                    maximum,
+                },
+            ..
+        } => choose::step_object_choice(txn, task, node, *var, chooser, from, minimum, maximum, by),
+        _ => txn.start_division(task, node, by),
+    }
 }
 
 fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
@@ -232,20 +256,9 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             ..
         } => control::step_inspect_node(txn, task, *var, viewer, source, *visibility)?,
         Node::Choose {
-            var,
-            chooser: ChoiceBy::Decision { player: chooser },
-            domain:
-                ChoiceDomain::Objects {
-                    set: from,
-                    minimum,
-                    maximum,
-                },
+            domain: ChoiceDomain::Objects { .. } | ChoiceDomain::Division { .. },
             ..
-        } => choose::step_object_choice(txn, task, &node, *var, chooser, from, minimum, maximum)?,
-        Node::Choose {
-            domain: ChoiceDomain::Division { .. },
-            ..
-        } => return txn.start_division(task, &node),
+        } => return choose_by(txn, task, &node, None),
         // `kir::check` admits a per-type domain only for each player.
         Node::Choose {
             domain: ChoiceDomain::PerType { .. },

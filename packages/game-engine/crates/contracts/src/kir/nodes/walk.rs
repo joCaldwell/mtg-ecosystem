@@ -281,12 +281,8 @@ impl Node {
     /// also be a player- or object-distributing `ForEach`, which the kernel
     /// performs as one action across its members (CR 608.2e, 608.2h), or a coin flip's,
     /// die roll's or decided value's body, performed once (CR 705.1, 706.1,
-    /// 608.2d), or the tokens or control a choice of exactly one opponent gives
-    /// that player, through the choice and its `ForEach` together
-    /// (CR 608.2d, 104.2a), or the effect one chosen object is saved in
-    /// ([`Self::installs_for_chosen_object`]). Other iterating
-    /// and choice bodies (`ForEach`, `Choose`, `Inspect`) bind per member
-    /// and are not addressed here. A durable result (a token or a resolved effect)
+    /// 608.2d), or what is done with the objects or players one choice named.
+    /// Other iterating bodies bind per member and are not addressed here. A durable result (a token or a resolved effect)
     /// records this address as its provenance (CR 111.1, 611.2).
     pub fn performed_once_at(&self, path: &[u32]) -> Option<&Self> {
         self.performed_at(path, false)
@@ -304,18 +300,14 @@ impl Node {
     fn performed_at(&self, path: &[u32], through_repeat: bool) -> Option<&Self> {
         let root = self.unnamed();
         let mut node = root;
-        let mut chosen = false;
         for (depth, &index) in path.iter().enumerate() {
-            let choice = std::mem::replace(&mut chosen, node.acts_once_for_chosen_opponent());
             let once = match node {
                 Self::Repeat { .. } => through_repeat,
-                // CR 608.2d: one chosen opponent; the next node is its `ForEach`.
-                Self::Choose { .. } if chosen => true,
-                Self::ForEach { .. } if choice || node.creates_after_controller_declines() => true,
-                Self::Choose { .. } if depth == 0 && root.distributes_selection() => true,
-                // CR 608.2d: one selection of objects performs its body once.
+                Self::ForEach { .. } if node.creates_after_controller_declines() => true,
+                // CR 608.2d: one selection of objects or players performs
+                // its body once.
                 Self::Choose {
-                    domain: ChoiceDomain::Objects { .. },
+                    domain: ChoiceDomain::Objects { .. } | ChoiceDomain::Players { .. },
                     ..
                 } => true,
                 Self::Seq(_)

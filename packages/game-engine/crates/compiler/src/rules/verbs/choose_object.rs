@@ -426,30 +426,24 @@ pub(super) fn decide(
     match who {
         ast::PlayerRef::You(_) => body(you),
         ast::PlayerRef::AnOpponent(_) => {
-            let players = cx.vars.bind();
-            let member = cx.vars.bind();
-            let bound = |id| PlayerExpr::Is {
-                who: Ref::BoundVar { id },
+            let chosen = cx.vars.bind();
+            let named = PlayerExpr::Is {
+                who: Ref::BoundVar { id: chosen.id() },
             };
             let node = kir::Node::Choose {
-                var: players.id(),
+                var: chosen.id(),
                 chooser: kir::ChoiceBy::decision(you),
                 domain: kir::ChoiceDomain::Players {
                     players: PlayerExpr::opponents(cx.context),
                     minimum: kir::Amount::fixed(1),
                     maximum: kir::Amount::fixed(1),
                 },
-                body: Box::new(kir::Node::ForEach {
-                    var: member.id(),
-                    over: kir::Domain::players(bound(players.id())),
-                    body: Box::new(body(bound(member.id()))?),
-                }),
+                body: Box::new(body(named)?),
                 keep: None,
             };
             if let Some(path) = block {
-                member.name_opponent(path);
-                member.hold();
-                players.hold();
+                chosen.name_opponent(path);
+                chosen.hold();
             }
             Ok(node)
         }

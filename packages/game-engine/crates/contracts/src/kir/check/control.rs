@@ -488,16 +488,8 @@ impl Walk<'_, '_> {
             (Domain::Players { .. }, _) => {
                 // CR 608.2d: one member needs no distribution. Only
                 // the proved actions have a durable address here.
-                distributable = self.at_most_one_member(over) || node.pays_any();
-                let once = self
-                    .chosen_opponent
-                    .is_some_and(|(_, member)| member == var)
-                    && body.durable_for(var);
-                self.nested_with(
-                    body,
-                    true,
-                    !(once || node.creates_after_controller_declines()),
-                )
+                distributable = over.event_controller() || node.pays_any();
+                self.nested_with(body, true, !node.creates_after_controller_declines())
             }
             // CR 120.3, 608.2f, 608.2h: every member deals its damage,
             // or is copied, in the one simultaneous event; a copied

@@ -37,17 +37,6 @@ fn empty(body: &Node) -> bool {
     matches!(body, Node::Seq(members) if members.is_empty())
 }
 
-/// CR 608.2d: the variable of the player an unfolded player choice
-/// (`rules::verbs::choose_object::decide`) binds.
-fn chosen_player(domain: &kir::ChoiceDomain, body: &Node) -> Option<u32> {
-    match (domain, body) {
-        (kir::ChoiceDomain::Players { .. }, Node::ForEach { var, body, .. }) if empty(body) => {
-            Some(*var)
-        }
-        _ => None,
-    }
-}
-
 /// The node that binds cards or a player for the siblings that read them: an
 /// inspection or a choice among objects or players, before its body is
 /// folded. It may be optional ("you may look at"), or show what chance picked.
@@ -63,11 +52,10 @@ fn binder(node: &Node) -> Option<&Node> {
         } if matches!(&**body, Node::Inspect { .. }) => return binder(body),
         Node::Inspect { body, .. }
         | Node::Choose {
-            domain: kir::ChoiceDomain::Objects { .. },
+            domain: kir::ChoiceDomain::Objects { .. } | kir::ChoiceDomain::Players { .. },
             body,
             ..
         } => empty(body),
-        Node::Choose { domain, body, .. } => chosen_player(domain, body).is_some(),
         _ => false,
     };
     open.then_some(node.unnamed())
@@ -91,11 +79,7 @@ fn shown_vars(node: &Node) -> Result<BTreeSet<u32>, Failure> {
             vars.insert(*var);
             Ok(vars)
         }
-        Node::Choose {
-            var, domain, body, ..
-        } => Ok(BTreeSet::from(
-            [chosen_player(domain, body).unwrap_or(*var)],
-        )),
+        Node::Choose { var, .. } => Ok(BTreeSet::from([*var])),
         _ => unreachable!("a binder"),
     }
 }
@@ -112,14 +96,6 @@ fn binder_body(node: &mut Node) -> &mut Box<Node> {
     }
     match node {
         Node::Keep { node, .. } | Node::Optional { node, .. } => binder_body(node),
-        Node::Choose {
-            domain: kir::ChoiceDomain::Players { .. },
-            body,
-            ..
-        } => match body.as_mut() {
-            Node::ForEach { body, .. } => body,
-            _ => unreachable!("a bound player"),
-        },
         Node::Inspect { body, .. } | Node::Choose { body, .. } => body,
         _ => unreachable!("a binder"),
     }
