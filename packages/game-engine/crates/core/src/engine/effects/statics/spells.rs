@@ -1,4 +1,5 @@
 //! Spell and activation static rules: cost changes, uncounterable, split-second, and flash permissions.
+use mtg_contracts::KeywordAbility;
 use mtg_contracts::kir::{Amount, CastOrigin, StaticEffect, StaticRule, ZoneExpr};
 use mtg_contracts::{CardFace, Characteristics, Definition, FunctioningZone, Quantity};
 
@@ -80,7 +81,7 @@ impl RulesTxn {
         source: ObjectId,
         activator: PlayerId,
         mana_ability: bool,
-        keyword: Option<mtg_contracts::ActivationKeyword>,
+        keyword: Option<KeywordAbility>,
         targets: &[ObjectId],
     ) -> Result<(Vec<costs::LockedChange>, costs::OpenCut), String> {
         static_activation_changes(self, source, activator, mana_ability, keyword, targets)
@@ -306,7 +307,7 @@ fn static_activation_changes(
     source: ObjectId,
     activator: PlayerId,
     mana_ability: bool,
-    keyword: Option<mtg_contracts::ActivationKeyword>,
+    keyword: Option<KeywordAbility>,
     targets: &[ObjectId],
 ) -> Result<(Vec<costs::LockedChange>, costs::OpenCut), String> {
     let target = txn.current(source)?;
@@ -328,7 +329,7 @@ fn static_activation_changes(
                 keyword: named,
                 targets: chosen,
             } if abilities.covers(mana_ability)
-                && named.is_none_or(|named| keyword == Some(named))
+                && named.is_none_or(|named| keyword.is_some_and(|k| k.counts_as(named)))
                 && txn.static_player(who, static_source.controller, activator)
                 // `Anywhere` (KIR admits it only with a keyword and no
                 // filter): the ability wherever it functions.

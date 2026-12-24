@@ -149,8 +149,10 @@ fn move_members(
             Resolved::Present(found)
         });
     }
-    if exiled_source_move(txn, task, what)? {
-        return Ok(match txn.evaluated_object(task, &Ref::Source)? {
+    if let SetExpr::One { object } = what
+        && exiled_source_move(txn, task, what)?
+    {
+        return Ok(match txn.evaluated_object(task, object)? {
             Resolved::Present(id) if exiled_present(txn, id) => Resolved::Present(vec![id]),
             _ => Resolved::Absent(AbsentReason::NoEventMember),
         });

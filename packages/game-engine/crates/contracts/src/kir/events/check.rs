@@ -43,6 +43,7 @@ fn event_atom(atom: &Atom, depth: usize, reads: ObjectReads) -> Result<(), KirEr
         | Atom::NotLegendary
         | Atom::Basic
         | Atom::NotBasic
+        | Atom::Snow
         | Atom::ManaCostX {}
         | Atom::Color { .. }
         | Atom::NotColor { .. }

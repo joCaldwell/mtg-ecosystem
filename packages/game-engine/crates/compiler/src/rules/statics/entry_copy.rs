@@ -153,8 +153,15 @@ pub(crate) fn copy_change(
             let mut keywords = Vec::new();
             for gain in &change.abilities {
                 let ast::GainedAbility::Quoted(quote) = gain else {
-                    keywords
-                        .push(crate::rules::gained_keyword(gain).map_err(|_| refuse("ability"))?);
+                    let (names, abilities) = crate::rules::gained_keyword(gain, 0)
+                        .and_then(crate::compose::keywords::Recipe::given)
+                        .map_err(|_| refuse("ability"))?;
+                    keywords.extend(names);
+                    exceptions.extend((abilities.into_iter()).map(|ability| {
+                        kir::CopyException::Ability {
+                            ability: Box::new(ability),
+                        }
+                    }));
                     continue;
                 };
                 // CR 707.9a: only the entering static supplies a quote site.

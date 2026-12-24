@@ -207,7 +207,10 @@ pub(super) fn entering(txn: &RulesTxn, viewer: PlayerId, frame: &Frame) -> Optio
     let (ReplacementChoice::EntryCopy { .. }
     | ReplacementChoice::Entry { .. }
     | ReplacementChoice::EntryQuestion {
-        question: kir::EntryQuestion::Give { .. } | kir::EntryQuestion::Attack { .. },
+        question:
+            kir::EntryQuestion::Give { .. }
+            | kir::EntryQuestion::Attack { .. }
+            | kir::EntryQuestion::Counters { .. },
     }) = &request.choice
     else {
         return None;

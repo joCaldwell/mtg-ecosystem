@@ -97,26 +97,52 @@ impl PermissionCost {
         }
     }
 
-    /// CR 118.9: "without paying its mana cost", the one cost a permission to
-    /// play an exiled card states.
+    /// CR 118.9: "without paying its mana cost".
     pub fn free() -> Self {
+        Self::mana(crate::ManaCost {
+            generic: crate::Quantity::zero(),
+            colored: vec![],
+        })
+    }
+
+    /// CR 118.9: "for [mana] rather than its mana cost".
+    pub fn mana(cost: crate::ManaCost) -> Self {
         Self {
-            alternative: Some(PermissionMana::Cost(crate::ManaCost {
-                generic: crate::Quantity::zero(),
-                colored: vec![],
-            })),
+            alternative: Some(PermissionMana::Cost(cost)),
             terms: vec![],
             exile_on_leave: false,
         }
     }
 
-    pub fn is_free(&self) -> bool {
-        *self == Self::free()
+    /// The mana paid in place of the mana cost, when that is all it states.
+    pub fn stated_mana(&self) -> Option<&crate::ManaCost> {
+        match &self.alternative {
+            Some(PermissionMana::Cost(mana)) if self.terms.is_empty() && !self.exile_on_leave => {
+                Some(mana)
+            }
+            _ => None,
+        }
     }
 
     /// CR 702.34a: the granted flashback, "equal to that card's mana cost".
     pub fn own_mana_flashback(&self) -> bool {
         *self == Self::granted_flashback()
+    }
+}
+
+/// Who may play the cards a [`GrantPlay`](super::Verb::GrantPlay) names.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PlayHolder {
+    #[default]
+    You,
+    /// CR 701.65a: each card's own owner.
+    Owner,
+}
+
+impl PlayHolder {
+    pub fn is_you(&self) -> bool {
+        *self == Self::You
     }
 }
 

@@ -61,9 +61,16 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-/// The labels of a token recipe whose quoted abilities are `grants`.
-pub(crate) fn token_labels(grants: &[ast::GainedAbility]) -> Option<SourceLabels> {
-    TOKEN_QUOTES.with(|quotes| clauses::token_labels(quotes.borrow().as_ref()?, grants))
+/// The printed text of one keyword or quote of a token.
+pub(crate) enum TokenText<'a> {
+    Keyword(&'a ast::KeywordInstance),
+    Quote(&'a ast::Ability),
+}
+
+/// The labels of a token recipe made of `parts`, each with the numbers of
+/// mana, activated, triggered and static abilities it gave.
+pub(crate) fn token_labels(parts: &[(TokenText<'_>, [usize; 4])]) -> Option<SourceLabels> {
+    TOKEN_QUOTES.with(|quotes| clauses::token_labels(quotes.borrow().as_ref(), parts))
 }
 
 /// The block's resolving quoted grants while it lowers; dropped with it.
@@ -176,8 +183,10 @@ fn quoted_static(
         site.block as u32,
         site,
     )? {
-        None => Ok(None),
-        Some(_) => Err(unsupported("static", "static:quoted:keyword-ability")),
+        Some(recipe) if !recipe.pieces.is_empty() => {
+            Err(unsupported("static", "static:quoted:keyword-ability"))
+        }
+        given => Ok(given),
     };
     let cause = |trigger: &ast::Trigger| match events::pattern(site.card, trigger)? {
         (event, None) => Ok(event),
@@ -256,7 +265,7 @@ fn quoted_frame(ability: &ast::Ability, site: &QuotedSite<'_>) -> Result<QuotedA
     }
     let restricted = || unsupported("static", "static:modifier:grant:quoted:restriction");
     let (timing, restriction) =
-        activation_restrictions::lower(restriction.as_deref(), &|_| Err(restricted()))?;
+        activation_restrictions::lower(None, restriction.as_deref(), &|_| Err(restricted()))?;
     if restriction.is_some() {
         return Err(restricted());
     }
@@ -443,18 +452,17 @@ pub(super) fn replaced_draw(
     Ok(program)
 }
 
-/// CR 113.10, 702.1: a keyword a static grants that is a triggered or
-/// activated ability, lowered as its printed instance is ([`keywords::granted`]) for
-/// the recipients `affects` names, and spelled in the static's own line
-/// where the grant starts; a cost with words is granted in quotes
-/// ("Ward—Pay 2 life."). A keyword that is also a marker keyword
-/// (flanking, CR 702.25a) keeps the marker's lowering.
+/// CR 113.10, 702.1: what a keyword a static grants gives the recipients
+/// `affects` names, exactly what a printed one is ([`keywords::expand`]). One
+/// that brings abilities is spelled in the static's own line where the grant
+/// starts; a cost with words is granted in quotes ("Ward—Pay 2 life.").
+/// `None` for a grant that is no keyword, and for protection.
 pub(super) fn granted_keyword(
     grant: &ast::GainedAbility,
     affects: &kir::Scope,
     label: u32,
     site: &QuotedSite<'_>,
-) -> Result<Option<kir::GrantedAbility>, Failure> {
+) -> Result<Option<keywords::Recipe>, Failure> {
     let keyword = match grant {
         ast::GainedAbility::Keyword(g) if g.keyword.keyword == "squad" => {
             return Err(unsupported("keyword", "keyword:squad:external-grant"));
@@ -470,16 +478,32 @@ pub(super) fn granted_keyword(
         },
         _ => return Ok(None),
     };
-    let marker = KeywordAbility::deserialize(serde::de::value::StrDeserializer::<
-        serde::de::value::Error,
-    >::new(&keyword.keyword));
-    if marker.is_ok() {
+    if keyword.keyword == "protection" {
         return Ok(None);
     }
-    let holder = keywords::Holder::recipients(affects, site.card);
-    let Some((ability, spelling)) = keywords::granted(holder, keyword, label)? else {
-        return Ok(None);
+    let recipe = keywords::expand(&keywords::Instance {
+        keyword,
+        holder: keywords::Holder::recipients(affects, site.card),
+        block: label,
+        line: None,
+        mana_value: None,
+    })?;
+    if recipe.pieces.is_empty() {
+        return Ok(Some(recipe));
+    }
+    let spelling = match keyword.cost.as_deref() {
+        Some([ast::Cost::PayLife(life)]) => match &*life.amount {
+            ast::Amount::Fixed(n) => Some(format!("{}—pay {} life", keyword.keyword, n.value)),
+            _ => None,
+        },
+        _ => printed_keywords::phrase(keyword),
     };
+    let spelling = spelling.ok_or_else(|| {
+        unsupported(
+            "static",
+            format!("static:modifier:grant:keyword:{}:printed", keyword.keyword),
+        )
+    })?;
     let unlocated = || unsupported("static", "static:modifier:grant:keyword:unlocated");
     let paths = crate::resolution::AbilityPaths::operands(site.tree);
     let start = site
@@ -507,7 +531,7 @@ pub(super) fn granted_keyword(
             format!("static:modifier:grant:keyword:{}:printed", keyword.keyword),
         ));
     }
-    Ok(Some(ability))
+    Ok(Some(recipe))
 }
 
 fn quoted_unlocated() -> Failure {
@@ -562,6 +586,7 @@ fn quoted_costs<'a>(
         line: site.line,
         original,
         path,
+        list: "costs",
         offset,
     })
 }

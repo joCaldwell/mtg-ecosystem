@@ -526,7 +526,15 @@ pub(super) fn modify(
                         ast::GainedAbility::Quoted(grant) => quoted.push(
                             gain_abilities::quoted_grant(&grant.ability, "modify-characteristics")?,
                         ),
-                        _ => granted.push(gain_abilities::keyword(ability)?),
+                        _ => {
+                            let recipe = gain_abilities::keyword(ability, cx.source_block)?;
+                            let (names, abilities) = recipe.given()?;
+                            granted.extend(names);
+                            quoted.extend(
+                                (abilities.into_iter())
+                                    .map(|ability| Change::GrantAbility { ability }),
+                            );
+                        }
                     }
                 }
                 keywords =
@@ -637,7 +645,7 @@ pub(super) fn on_entry(
     if *block != source_block || !bound {
         return Err(gap());
     }
-    if changes.iter().any(|change| matches!(change, Change::AddKeywords { keywords } if keywords.contains(&KeywordAbility::Haste))) {
+    if changes.iter().any(|change| matches!(change, Change::AddKeywords { keywords } if keywords.has(KeywordAbility::Haste))) {
         return Err(step("modify-characteristics", "entry_haste"));
     }
     *to = kir::Destination::BattlefieldWithEffects {

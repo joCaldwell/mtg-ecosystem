@@ -175,12 +175,15 @@ pub struct DamageSettlement {
     pub placements: Vec<DamagePlacement>,
 }
 
-/// CR 120.3b,d: one source's positive final hits to one recipient.
+/// CR 120.3b,d,g: the counters of one source's positive final hits to one
+/// recipient: as many as the damage, or the source's total toxic value.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DamagePlacement {
     pub hits: Vec<DamageId>,
     pub placer: PlayerId,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub toxic: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

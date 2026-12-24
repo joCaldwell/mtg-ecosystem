@@ -56,7 +56,14 @@ pub(crate) fn requires_target(node: &Node, slot: u32) -> bool {
             walk.required_target = Some(slot);
             walk.node(node, false).is_ok() && walk.out.target_slots.contains(&slot)
         }
-        Node::Seq(steps) => steps.iter().all(|step| requires_target(step, slot)),
+        // CR 701.65a: a permission on what an earlier step moved needs what
+        // that step needs.
+        Node::Seq(steps) => steps.iter().enumerate().all(|(index, step)| {
+            requires_target(step, slot)
+                || matches!(step.verb(), Some(Verb::GrantPlay { what, .. })
+                    if what.kept_id().and_then(|id| kept_step(&steps[..index], id))
+                        .is_some_and(|moved| requires_target(moved, slot)))
+        }),
         Node::If {
             then,
             otherwise: None,
@@ -205,7 +212,7 @@ pub(super) fn scan_env() -> Env<'static> {
         announced_x: false,
         divided: false,
         single_cost_object: false,
-        exiles_graveyard_source: false,
+        exiles_source: false,
         chosen_counter_removal: false,
     }
 }

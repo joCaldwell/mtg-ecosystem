@@ -497,7 +497,7 @@ fn ending_interferes(
         | ResolvedChange::SetPowerToughness { .. }
         | ResolvedChange::SwitchPowerToughness => board.reads_pt,
         ResolvedChange::AddKeywords { keywords } => {
-            proof && board.haste_matters && keywords.contains(&KeywordAbility::Haste)
+            proof && board.haste_matters && keywords.has(KeywordAbility::Haste)
         }
         ResolvedChange::RemoveKeywords { keywords }
         | ResolvedChange::ForbidKeywords { keywords } => {
@@ -557,7 +557,7 @@ fn chosen_funding_options(
         if !consumes_source
             || !moves_no_counter(&ability.costs)
             || ability.condition.is_some()
-            || ability.restriction.is_some()
+            || ability.limit.is_some()
             || ability.spend_restriction.is_some()
             || !ability.riders.is_empty()
             || ability.costs.0.iter().any(|term| {

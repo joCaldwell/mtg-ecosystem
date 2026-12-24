@@ -152,6 +152,13 @@ pub(super) fn vehicles(filter: &Pred) -> bool {
         .any(|a| matches!(a, Atom::Subtype { subtype } if subtype == "Vehicle"))
 }
 
+/// Keywords an effect may give, none twice but those whose numbers add up.
+pub(super) fn given_keywords(keywords: &[Keyword]) -> bool {
+    !keywords.is_empty()
+        && keywords.iter().all(|k| k.name.facts().given)
+        && crate::keywords_fit(keywords)
+}
+
 fn distinct<T: PartialEq>(items: &[T]) -> bool {
     !items.is_empty()
         && items
@@ -234,39 +241,18 @@ impl Change {
                 _ => false,
             },
             Self::SwitchPowerToughness => at(&[H::Captured]) && alone,
-            // CR 702.147a: "decayed" alone would leave out its trigger.
-            Self::AddKeywords { keywords }
-                if (keywords.iter())
-                    .any(|k| k.is_color_protection() || *k == KeywordAbility::Decayed) =>
-            {
-                false
-            }
             Self::AddKeywords { keywords } => match to.holder {
-                H::Source | H::Attached | H::Set | H::FromGraveyard => {
-                    !keywords.is_empty()
-                        && keywords.iter().all(|k| match k {
-                            // CR 702.11, 702.12, 702.18: these work on
-                            // noncreature permanents as well.
-                            KeywordAbility::Ascend
-                            | KeywordAbility::Hexproof
-                            | KeywordAbility::Indestructible
-                            | KeywordAbility::Shroud => true,
-                            KeywordAbility::Flash
-                            | KeywordAbility::Daybound
-                            | KeywordAbility::Nightbound
-                            | KeywordAbility::ProtectionFromEverything
-                            | KeywordAbility::Flanking => false,
-                            _ => creatures,
-                        })
+                H::Source | H::Attached | H::Set | H::FromGraveyard | H::FromEmblem => {
+                    given_keywords(keywords)
+                        && (creatures
+                            || keywords
+                                .iter()
+                                .all(|k| k.name.facts().holder != crate::KeywordHolder::Creature))
                 }
-                H::FromEmblem => !keywords.is_empty(),
-                H::Captured => crate::supported_temporary_keywords(keywords),
-                H::Entering => {
-                    crate::supported_temporary_keywords(keywords)
-                        && !keywords.contains(&KeywordAbility::Haste)
-                }
+                H::Captured => given_keywords(keywords),
+                H::Entering => given_keywords(keywords) && !keywords.has(KeywordAbility::Haste),
                 // CR 113.6, 702.62a: only markers read in exile.
-                H::Exiled => *keywords == [KeywordAbility::Suspend],
+                H::Exiled => *keywords == [KeywordAbility::Suspend.into()],
                 H::Elsewhere | H::Spell => false,
             },
             // CR 702.16a, 903.4f: live protection is read in layer 6.
@@ -285,20 +271,15 @@ impl Change {
                     && !at(&[H::Elsewhere, H::Spell, H::Exiled])
                     && Pred::valid_protection(qualities)
             }
-            // CR 113.10b: flash never functions on the battlefield and
-            // printed protection from everything is read from the card.
+            // CR 113.10b: losing the name would leave the abilities that
+            // came with it, and a name no effect gives is read elsewhere.
             Self::RemoveKeywords { keywords } | Self::ForbidKeywords { keywords } => {
                 at(&[H::Attached, H::Set, H::Captured])
                     && creatures
                     && distinct(keywords)
-                    && !keywords.iter().any(|k| {
-                        matches!(
-                            k,
-                            KeywordAbility::Flash
-                                | KeywordAbility::ProtectionFromEverything
-                                | KeywordAbility::Decayed
-                                | KeywordAbility::Flanking
-                        )
+                    && keywords.iter().all(|k| {
+                        let facts = k.facts();
+                        facts.whole && facts.given || k.is_color_protection()
                     })
             }
             // CR 613.6: the list order is the one rule for which of the same
@@ -328,22 +309,28 @@ impl Change {
                 }
                 GrantedAbility::Triggered(a) => {
                     at(&[H::Source, H::Attached, H::Set, H::Captured])
-                        && granted_triggered_supported(to.condition, a)
+                        && granted_triggered_supported(a)
                 }
                 // CR 613.7a: a layer-6 effect of the holder's own.
-                GrantedAbility::Keywords(held) => {
+                GrantedAbility::Static(a)
+                    if let Some((keywords, condition)) = a.held_keywords() =>
+                {
                     let own = Self::AddKeywords {
-                        keywords: held.keywords.clone(),
+                        keywords: keywords.to_vec(),
                     };
                     let holder = Holders {
                         holder: H::Source,
                         scope: &Scope::Source,
-                        condition: Some(&held.condition),
+                        condition: Some(condition),
                         ..*to
                     };
                     at(&[H::Attached, H::Set, H::Captured])
-                        && check_cond(CondSite::Static, &held.condition).is_ok()
+                        && check_cond(CondSite::Static, condition).is_ok()
                         && own.admitted(std::slice::from_ref(&own), &holder)
+                }
+                GrantedAbility::Static(a) => {
+                    at(&[H::Attached, H::Set, H::Captured])
+                        && super::statics::granted_entry_supported(a)
                 }
             },
             Self::AbilitiesOf { of } => {

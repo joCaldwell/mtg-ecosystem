@@ -307,7 +307,7 @@ pub(super) fn valid_resolved_changes(
                     ResolvedChange::AddKeywords { keywords },
                 ) => keywords
                     .iter()
-                    .map(|k| k.fixed_protection_color())
+                    .map(|k| k.name.fixed_protection_color())
                     .collect::<Option<Vec<_>>>()
                     .is_some_and(|colors| {
                         color_bounds(*var).is_some_and(|(minimum, maximum)| {
