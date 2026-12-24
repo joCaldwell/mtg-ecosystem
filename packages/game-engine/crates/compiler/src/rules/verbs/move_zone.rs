@@ -360,13 +360,9 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
         // library" only when it is restricted to an opponent's.
         let graveyard_owner = from.owner.as_deref();
         let own_library = to.owner.as_deref() == Some(&Owner::Your);
-        // CR 115.1: nothing yet holds a group's later targets to the first
-        // one's graveyard, so only one target reads "an opponent's".
-        let several = matches!(what, ast::ObjectRef::Target(target)
-            if (target.selection_id.as_deref()).is_some_and(|id| id.contains('/')));
         let destination = moving::place(to, *order, |owner| match owner {
             Owner::Your | Owner::ItsOwner => true,
-            Owner::Their => !several && graveyard_owner == Some(&Owner::AnOpponent),
+            Owner::Their => graveyard_owner == Some(&Owner::AnOpponent),
             _ => false,
         })
         .ok_or_else(|| operand("destination", variant(&to.zone)))?;

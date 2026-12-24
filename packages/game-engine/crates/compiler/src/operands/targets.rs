@@ -583,6 +583,13 @@ pub(crate) fn bind_graveyard_target(
     if printed.cls != Some(ast::ObjectFilterCls::Card) {
         return Err(invalid_filter());
     }
+    // CR 115.1: nothing yet holds a group's later targets to the first one's
+    // graveyard, so only one target reads "an opponent's".
+    let several = matches!(what, ast::ObjectRef::Target(target)
+        if (target.selection_id.as_deref()).is_some_and(|id| id.contains('/')));
+    if several && zone.owner.as_deref() == Some(&Owner::AnOpponent) {
+        return Err(operand("target", "one_opponents_graveyard"));
+    }
     let foreign = match zone.owner.as_deref() {
         Some(Owner::Your) => None,
         Some(Owner::Any) if !own_only => Some(TargetDomain::GraveyardCard {

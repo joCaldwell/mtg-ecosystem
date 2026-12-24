@@ -185,11 +185,13 @@ const MOVE_SLOTS: &[OperandSlot] = &[
         absent: Absent::SkipMember,
     },
     // CR 701.62a: a bound player is a manifest dread's actor; the checker's `admits`
-    // admits it only for that action's face-down entry.
+    // admits it only for that action's face-down entry. CR 110.2a: the event's
+    // player puts in the cards they chose.
     OperandSlot {
         field: "controller",
         accepts: &[
             OperandClass::Controller,
+            OperandClass::EventPlayer,
             OperandClass::TargetRelation,
             OperandClass::ObjectRelation,
             OperandClass::Bound,

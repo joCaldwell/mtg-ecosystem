@@ -111,6 +111,8 @@ pub(super) fn own_pick(
             return Err(operand("own_pick", "mover"));
         }
         if let Some(cards) = chosen_cards(what, &Owner::Their)? {
+            // CR 110.2a: under the control of the player who puts it there.
+            let to = under(to, players.clone());
             return Ok(Some(picked(cx, players, cards, to)));
         }
         let what = SetExpr::Pool {

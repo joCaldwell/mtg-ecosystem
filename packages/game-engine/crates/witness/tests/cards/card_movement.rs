@@ -162,6 +162,13 @@ fn card_movement_eternal_witness_self_exile_and_ponder_scenarios() {
             "zone 0=G0; zone 1=C0; zone 2=H0",
         ),
         (
+            "a card a player puts in on their own upkeep is theirs (CR 110.2a)",
+            &[record!("359b8f2c-831e-47d0-9267-dae79cecb63a")],
+            "any; 0B Braids, Conjurer Adept; 1H Grizzly Bears; 1H Lightning Bolt; libs Island*3",
+            "next_turn; to_choice; chk offer_objs=1; recover; pickc 1; settle",
+            "zone 1=B; ctrl 1=1",
+        ),
+        (
             "each commander a player controls goes to its own owner's command zone",
             &[LEADERSHIP_VACUUM],
             "any; 0H Leadership Vacuum; 1B! Isamaru, Hound of Konda; 0>1B! Llanowar Elves; 1B Grizzly Bears; 0B Island*3",
