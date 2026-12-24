@@ -70,8 +70,10 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
   });
 
   // A yield the bar does not show, as another decision is open: its Cancel stays in reach.
-  const yieldNote = bar.yieldPrimary && !bar.holding && <TableActionNote key="yield">{yieldLabel(bar.yieldPrimary.held)}
-    <TableAction tone="plain" aria-label={`Cancel: ${yieldLabel(bar.yieldPrimary.held)}`} onClick={bar.yieldPrimary.onCancel}>Cancel</TableAction></TableActionNote>;
+  // One the valve paused says so there, instead.
+  const yieldWords = bar.yieldPrimary && (bar.paused ?? yieldLabel(bar.yieldPrimary.held));
+  const yieldNote = bar.yieldPrimary && !bar.holding && <TableActionNote key="yield">{yieldWords}
+    <TableAction tone="plain" aria-label={`Cancel: ${yieldWords}`} onClick={bar.yieldPrimary.onCancel}>Cancel</TableAction></TableActionNote>;
   const refusalNote = refusal && !row && <TableActionNote key="refused" alert><b role="status">{refusal}</b></TableActionNote>;
   // It comes with core's answer: above the bar, where it moves none of its buttons.
   const autoNote = payment.unplanned && !stage.browsed && <TableActionNote key="auto"><span role="status">Auto can't plan this. Tap your mana yourself</span></TableActionNote>;
