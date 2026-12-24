@@ -259,6 +259,7 @@ fn check_view_and_stack(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) ->
         "detail" => assert_eq!(context().detail.as_deref(), Some(rhs), "{raw}"),
         "fate" => assert_eq!(json!(context().fate).as_str().unwrap_or("-"), rhs, "{raw}"),
         "instr" => assert_eq!(context().instruction.unwrap().text, rhs, "{raw}"),
+        "then" => assert_eq!(context().then.as_deref().unwrap_or("-"), rhs, "{raw}"),
         "prompt" => assert_eq!(context().prompt, rhs, "{raw}"),
         "progress" => assert_eq!(serde_json::to_string(&context().progress).unwrap(), rhs),
         "slot_modes" => {

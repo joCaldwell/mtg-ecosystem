@@ -332,6 +332,18 @@ pub(super) fn asks_objects(txn: &RulesTxn, entry: &StackInstance) -> Result<bool
         .any(|(_, picked)| picked.is_none()))
 }
 
+/// The terms of `entry` whose objects are still to be chosen, drawn or taken.
+pub(super) fn terms_to_come(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+) -> Result<Vec<LockedTerm>, String> {
+    let terms = choosing(txn, entry)?.into_iter();
+    Ok(terms
+        .filter(|(_, picked)| picked.as_ref().is_none_or(Vec::is_empty))
+        .map(|(term, _)| term)
+        .collect())
+}
+
 /// The groups of the costs at the front that nobody is asked for, from
 /// `picks.len()` on.
 fn add_settled(picks: &mut Vec<Vec<ObjectId>>, terms: &[ChoosingTerm]) {
