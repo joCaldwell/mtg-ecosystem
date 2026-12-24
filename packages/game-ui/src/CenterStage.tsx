@@ -177,7 +177,7 @@ const PICK_BUTTONS = 3;
  * it by drag or, focused, by ←/→, and a row's key moves it there, without
  * moving it on the stage; each move is announced. A click inspects the card in the table's preview, and
  * Space stays the bar's; with `choose` both choose the card, as its Choose
- * button does.
+ * button does, and once it is chosen Space is the bar's again.
  * Stack objects to order that would be too narrow as cards are a list of the
  * stack's rows, each with its words once, moved by drag or ↑/↓.
  * With `grouped`, each row shows as its own labelled group, an empty one
@@ -452,7 +452,7 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
     return <div key={id} className={styles.item} data-stage-card={id} data-lower={lower || undefined}
       data-dragging={drag?.moved && drag.id === id || undefined} data-off={off || undefined}>
       {row && !fixed && !grouped && !list && <span className={styles.place} data-stage-words="">{place(row, index)}</span>}
-      <button type="button" className={list ? styles.entry : styles.card} data-face="" data-leaves-space={choose ? undefined : ''} data-text={textOnly(shown) || undefined} data-chosen={chosen || undefined}
+      <button type="button" className={list ? styles.entry : styles.card} data-face="" data-leaves-space={choose && !chosen ? undefined : ''} data-text={textOnly(shown) || undefined} data-chosen={chosen || undefined}
         aria-label={!row || fixed ? named(id) : `${named(id)}, ${place(row, index)}`}
         aria-describedby={list ? `${notes}${id}` : describedBy}
         aria-roledescription={ordered ? 'reorderable card' : undefined}
@@ -487,7 +487,7 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
         <button type="button" aria-label={`Split ${named(id)}`} disabled={busy} onClick={() => { refocus.current = id; onSplit(id); }}><Word word="Split" /></button>
       </span>}
       {choose && !whole && <span className={styles.pick} data-stage-words="">
-        <button type="button" aria-pressed={chosen} aria-label={`Choose ${named(id)}`} aria-describedby={describedBy}
+        <button type="button" data-leaves-space={chosen ? '' : undefined} aria-pressed={chosen} aria-label={`Choose ${named(id)}`} aria-describedby={describedBy}
           disabled={busy || off || (!chosen && choose.max !== 1 && choose.chosen.length >= choose.max)} onClick={() => toggle(id)}><Word word="Choose" /></button>
       </span>}
     </div>;
