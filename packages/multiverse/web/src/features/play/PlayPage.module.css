@@ -61,8 +61,8 @@
 .seat:hover .empty { color: var(--text); }
 .seat strong { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); }
 .seat strong > span { overflow: hidden; text-overflow: ellipsis; }
-.gallery strong > span { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.gallery strong { font: 600 clamp(var(--text-xl), 2.8cqw, var(--text-3xl))/1.05 var(--font-heading); }
+.gallery strong > span { padding-inline-end: var(--s-1); white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.gallery strong { font: 600 clamp(var(--text-xl), 2.8cqw, var(--text-3xl)) var(--font-heading); }
 .gallery .details > span { color: var(--text-soft); }
 .gallery strong svg { flex-shrink: 0; color: var(--text-soft); }
 .gallery .credit { display: block; max-width: 100%; font-size: var(--text-xs); color: var(--text-soft); padding: var(--s-1) 0; }
