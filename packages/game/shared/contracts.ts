@@ -30,6 +30,9 @@ export interface PreconSummary {
   color_identity: string | null;
   commander_art: Array<{ oracle_id: string; name: string; image_art_crop: string; artist: string }>;
 }
+/** Why live games do not admit a deck, and how many commanders, companions,
+ * cards or unplayable cards that counts. */
+export interface BlockedDeck { deck_id: number; reason: "commanders" | "companion" | "size" | "cards"; count: number }
 /** A seat's deck for admission; `fill`: a bot's precon, whose unplayable cards
  * the host replaces with basic lands (game-server `bulk::fill`). */
 export interface AdmissionDeck { cards: GameCards; fill: boolean }

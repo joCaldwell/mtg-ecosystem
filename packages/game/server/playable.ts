@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import type { Actor, ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
+import type { BlockedDeck } from "../shared/contracts.ts";
 
 /** The cards the offered server release plays: `playable.json`, a release
  * asset that `server/release.json` names by URL, size and SHA-256
@@ -56,16 +57,23 @@ export function playableList(asset: PlayableAsset | null, fetchBytes: (url: stri
 }
 
 /** The actor's decks that live games admit now, by the list: one or two
- * commanders (admission checks the pair), no companion, 100 cards, every one playable. Launch admission decides. */
-export async function playableDecks(ports: ApplicationPorts, actor: Actor, list: PlayableList): Promise<number[]> {
+ * commanders (admission checks the pair), no companion, 100 cards, every one playable; and why each other
+ * deck is held back (an empty deck is in neither). Launch admission decides. */
+export async function playableDecks(ports: ApplicationPorts, actor: Actor, list: PlayableList): Promise<{ deck_ids: number[]; blocked: BlockedDeck[] }> {
   const rows = await ports.sql(() => ports.ownedDeckCards(actor));
-  const decks = new Map<number, { commanders: number; cards: number; blocked: boolean }>();
+  const decks = new Map<number, Record<BlockedDeck["reason"], number>>();
   for (const row of rows) {
-    const deck = decks.get(row.deck_id) ?? { commanders: 0, cards: 0, blocked: false };
+    const deck = decks.get(row.deck_id) ?? { commanders: 0, companion: 0, size: 0, cards: 0 };
     if (row.role === "commander") deck.commanders += 1;
-    deck.cards += row.quantity;
-    deck.blocked ||= row.role === "companion" || !list.ids.has(row.oracle_id);
+    if (row.role === "companion") deck.companion += 1;
+    else deck.size += row.quantity;
+    if (!list.ids.has(row.oracle_id)) deck.cards += 1;
     decks.set(row.deck_id, deck);
   }
-  return [...decks].filter(([, d]) => !d.blocked && [1, 2].includes(d.commanders) && d.cards === 100).map(([id]) => id).sort((a, b) => a - b);
+  const deck_ids: number[] = [], blocked: BlockedDeck[] = [];
+  for (const [deck_id, deck] of [...decks].sort(([a], [b]) => a - b)) {
+    const reason = ![1, 2].includes(deck.commanders) ? "commanders" : deck.companion ? "companion" : deck.size !== 100 ? "size" : deck.cards ? "cards" : null;
+    if (reason) blocked.push({ deck_id, reason, count: deck[reason] }); else deck_ids.push(deck_id);
+  }
+  return { deck_ids, blocked };
 }

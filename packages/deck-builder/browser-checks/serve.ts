@@ -149,7 +149,7 @@ const gameReads = new Map<string, unknown>([
   ["/api/games/servers", { site_host: true, servers: [] }],
   ["/api/games/precons", { precons: [] }],
   ["/api/games/playable", { sha256, oracle_ids: [] }],
-  ["/api/games/playable/decks", { sha256, deck_ids: [] }],
+  ["/api/games/playable/decks", { sha256, deck_ids: [], blocked: [] }],
 ]);
 
 const app = createApp(db, {

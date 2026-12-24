@@ -362,7 +362,9 @@ test("the playable list is served only as release.json pins it, and marks the de
     assert.equal(list.headers.get("etag"), `"${asset.sha256}"`);
     assert.deepEqual((await list.json()).oracle_ids, ["id-atraxa", "id-forest", "id-solring"]);
     assert.equal((await fetch(base + "/api/games/playable", { headers: { "If-None-Match": `"${asset.sha256}"` } })).status, 304);
-    assert.deepEqual((await fetch(base + "/api/games/playable/decks").then(r => r.json())).deck_ids, [f.id]);
+    const marked = await fetch(base + "/api/games/playable/decks").then(r => r.json());
+    assert.deepEqual(marked.deck_ids, [f.id]);
+    assert.deepEqual(marked.blocked, [{ deck_id: other, reason: "cards", count: 1 }]);
   } finally { await app.close(); await f.coordinator.close(); f.db.close(); }
 });
 test("public presentation artifact still requires owner UI, active identity and post-I/O authority", async () => {
