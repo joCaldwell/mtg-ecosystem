@@ -8,7 +8,7 @@ use crate::query::production::{
 use costs::OpenCut;
 use mtg_contracts::kir::{
     Amount, Atom, Change, Cond, DistinctCharacteristic, HistoryEvent, Lasting, Pred, SetExpr,
-    SpellCostChange, Stat, StaticEffect, StaticRule, ZoneExpr,
+    SpellCostChange, Stat, StaticEffect, StaticRule, Until, ZoneExpr,
 };
 use mtg_contracts::{CostCardZone, ObjectCost};
 
@@ -169,7 +169,7 @@ impl<'t> Reach<'t> {
         let fits = |id: &&ObjectId| {
             filter.0.iter().all(|atom| match atom {
                 Atom::Type { kind } => (self.txn.physical_definition(id.card))
-                    .map_or(true, |card| card.characteristics.has_type(kind.clone())),
+                    .map_or(true, |card| card.characteristics.has_type(*kind)),
                 _ => true,
             })
         };
@@ -223,13 +223,11 @@ impl<'t> Reach<'t> {
             | Amount::CountPlayers { .. }
             | Amount::SpellTargets { .. }
             | Amount::Devotion { .. } => Some(0),
-            Amount::History { query } => {
-                still(match query.event {
+            Amount::History { query } => still(match query.event {
                 HistoryEvent::Cast { .. } => true,
                 HistoryEvent::Activate { .. } => false,
                 _ => !self.acts,
-            })
-            }
+            }),
             Amount::Count {
                 set:
                     Matching {
@@ -272,7 +270,6 @@ impl<'t> Reach<'t> {
 
     /// Whether no mana ability could change the answer.
     fn settled(&self, cond: &Cond) -> bool {
-        let fixed = |amount| self.keeps(amount);
         match cond {
             Cond::Among { .. }
             | Cond::CurrentPhase { .. }
@@ -280,7 +277,7 @@ impl<'t> Reach<'t> {
             | Cond::DeclaredAttackers { .. } => true,
             Cond::Not { condition } => self.settled(condition),
             Cond::All { conditions } => conditions.iter().all(|c| self.settled(c)),
-            Cond::Compare { left, right, .. } => fixed(left) && fixed(right),
+            Cond::Compare { left, right, .. } => self.keeps(left) && self.keeps(right),
             Cond::Exists {
                 set: SetExpr::Matching { filter, .. },
             }
@@ -336,7 +333,8 @@ impl<'t> Reach<'t> {
                 }),
             SpellCostChange::Increase { .. }
                 if holds
-                    && (self.leaving.contains(&holder.id)
+                    && (self.ripples
+                        || self.leaving.contains(&holder.id)
                         || condition.is_some_and(|c| !self.settled(c))
                         || multiplier.is_some_and(|amount| !self.keeps(amount))) =>
             {
@@ -361,7 +359,7 @@ impl<'t> Reach<'t> {
     fn statics(&self) -> Option<Vec<(&'t Object, &'t StaticEffect)>> {
         let statics = self.txn.battlefield_statics(None).ok()?;
         let hides = |(holder, effect): &(&Object, &StaticEffect)| {
-            self.leaving.contains(&holder.id)
+            (self.ripples || self.leaving.contains(&holder.id))
                 && matches!(effect, StaticEffect::Continuous(Lasting { changes, .. })
                     if changes.contains(&Change::RemoveAllAbilities))
         };
