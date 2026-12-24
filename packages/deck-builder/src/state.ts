@@ -8,7 +8,7 @@ import type { Database } from "./sqlite.ts";
 import { getPower } from "./deck/power.ts";
 import { getBrief } from "./deck/brief.ts";
 import { checkDeck } from "./deck/checks.ts";
-import { type LogCard, type LogEntry, listLog } from "./deck/log.ts";
+import { type LogCard, type LogEntry, listLog, summaryCards } from "./deck/log.ts";
 import { listProposals } from "./deck/proposals.ts";
 import { getDeck, requireViewableDeck } from "./deck/service.ts";
 import { deckTokens } from "./deck/tokens.ts";
@@ -62,7 +62,8 @@ export interface PublicDecision {
  * (a brief decision's "proposed because: …", an agent's edit summary), and
  * proposals are never shown (§18); only the owner's own reason is. */
 export function publicSummary(e: Pick<LogEntry, "kind" | "cards" | "document_edit_id">, editKind?: string | null): string {
-  const names = (action: LogCard["action"]) => e.cards.filter(c => c.action === action).map(c => `${c.quantity > 1 ? `${c.quantity}× ` : ""}${c.card_name}`);
+  const cards = summaryCards(e.cards);
+  const names = (action: LogCard["action"]) => cards.filter(c => c.action === action).map(c => `${c.quantity > 1 ? `${c.quantity}× ` : ""}${c.card_name}`);
   const prints = names("printing");
   const [adds, cuts, roles] = [names("add"), names("cut"), names("role")];
   if (!e.cards.length)

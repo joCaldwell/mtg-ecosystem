@@ -1049,12 +1049,16 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
         if (version !== null && !db.prepare("SELECT 1 FROM pragma_table_info('proposal_items') WHERE name='printings'").get()) {
           db.exec(`ALTER TABLE proposal_items RENAME TO old_items;
             ${PROPOSAL_ITEMS}
-            INSERT INTO proposal_items SELECT *, NULL FROM old_items;
+            INSERT INTO proposal_items (id, proposal_id, action, oracle_id, slot_id, secondary_slot_ids_json,
+              to_maybe, reason, group_id, status, resolved_at)
+            SELECT id, proposal_id, action, oracle_id, slot_id, secondary_slot_ids_json,
+              to_maybe, reason, group_id, status, resolved_at FROM old_items;
             DROP TABLE old_items;
             CREATE INDEX idx_proposal_items_proposal_status ON proposal_items(proposal_id, status);
             ALTER TABLE log_cards RENAME TO old_cards;
             ${LOG_CARDS}
-            INSERT INTO log_cards SELECT * FROM old_cards;
+            INSERT INTO log_cards (id, log_id, deck_id, oracle_id, card_name, action, quantity, item_id, reason, before_json)
+            SELECT id, log_id, deck_id, oracle_id, card_name, action, quantity, item_id, reason, before_json FROM old_cards;
             DROP TABLE old_cards;
             CREATE INDEX idx_log_cards_card ON log_cards(deck_id, oracle_id);
             CREATE INDEX idx_log_cards_log ON log_cards(log_id);`);

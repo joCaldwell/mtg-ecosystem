@@ -15,7 +15,7 @@ import { ServiceError } from "../errors.ts";
 import { withTransaction } from "../db.ts";
 import { type Actor, PermissionError, requireUi } from "../actor.ts";
 import { requireCardById } from "../cards.ts";
-import { type LogCardInput, type LogKind, getLogEntry, writeLog } from "./log.ts";
+import { type LogCardInput, type LogKind, getLogEntry, summaryCards, writeLog } from "./log.ts";
 import {
   type DeckCardRow,
   type Role,
@@ -338,7 +338,7 @@ export function applyChanges(
         {
           deck_id: deckId,
           kind: entry.kind,
-          summary: entry.summary ?? summarize(logged),
+          summary: entry.summary ?? summarize(summaryCards(logged)),
           decision_reason: entry.decision_reason,
           proposal_id: entry.proposal_id,
           undo_of: entry.undo_of,
@@ -363,13 +363,14 @@ function summarize(cards: LogCardInput[]): string {
   const count = (a: string) =>
     cards.filter((c) => c.action === a).reduce((n, c) => n + (c.quantity ?? 1), 0);
   const parts = [];
-  if (count("add")) parts.push(`+${count("add")}`);
-  if (count("cut")) parts.push(`−${count("cut")}`);
+  const adds = count("add"), cuts = count("cut");
+  const moved = [adds && `+${adds}`, cuts && `−${cuts}`].filter(Boolean);
+  if (moved.length) parts.push(`${moved.join(", ")} card${adds + cuts === 1 ? "" : "s"}`);
   const prints = cards.filter(c => c.action === "printing").length;
   if (prints) parts.push(`${prints} printing change${prints === 1 ? "" : "s"}`);
   const roles = cards.filter((c) => c.action === "role").length;
   if (roles) parts.push(`${roles} role change${roles > 1 ? "s" : ""}`);
-  return `${parts.join(", ")} cards`;
+  return parts.join(", ");
 }
 
 // ---------- undo (contract §8: the reversal of a log entry) ----------

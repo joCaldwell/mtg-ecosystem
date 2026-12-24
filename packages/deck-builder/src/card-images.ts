@@ -72,7 +72,6 @@ function imageCatalog(db: Database, gate: Gate, offered: Offered, store: Promise
       faces = await loading;
     }
     if (faces.has(face)) return "store";
-    if (await gate(() => catalogFace(db, face))) return "fallback";
     // Only the first read waits. A reseed replaces the last validated
     // catalog atomically, and a transient failure keeps that catalog usable.
     if (!refresh && Date.now() >= expires) {
@@ -83,6 +82,7 @@ function imageCatalog(db: Database, gate: Gate, offered: Offered, store: Promise
     }
     if (!pins) await refresh;
     if (pins?.has(face)) return "store";
+    if (await gate(() => catalogFace(db, face))) return "fallback";
     if (!key.startsWith("art/front/")) return null;
     const source = scryfallImage(key, false);
     const printing = face.slice("front/".length, face.indexOf("@"));

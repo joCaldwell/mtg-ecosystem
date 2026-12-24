@@ -71,7 +71,10 @@ function decisionPhrase(cards: LogCard[]): ReactNode {
 
 /** Everything after the leading word. */
 function describe(entry: LogEntry): ReactNode {
-  const { kind, cards } = entry;
+  const { kind } = entry;
+  // Short entries build a sentence from the rows instead of the saved summary.
+  const moved = new Set(entry.cards.filter(c => c.action === "add" || c.action === "cut").map(c => c.oracle_id));
+  const cards = entry.cards.filter(c => c.action !== "printing" || c.item_id != null || !moved.has(c.oracle_id));
   // Historical generated summaries also feed agent-facing records. Remove
   // their version markers here and keep optional authored notes as supplied.
   const summary = entry.summary

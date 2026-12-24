@@ -35,6 +35,12 @@ export interface LogCardInput {
   before?: unknown;
 }
 
+/** An add or cut already describes its accompanying allocation change. Keep the undo row in storage. */
+export function summaryCards<T extends Pick<LogCardInput, "oracle_id" | "action" | "item_id">>(cards: T[]): T[] {
+  const moved = new Set(cards.filter(c => c.action === "add" || c.action === "cut").map(c => c.oracle_id));
+  return cards.filter(c => c.action !== "printing" || c.item_id != null || !moved.has(c.oracle_id));
+}
+
 export interface LogInput {
   /** NULL only for a decision on a profile edit. */
   deck_id: number | null;
