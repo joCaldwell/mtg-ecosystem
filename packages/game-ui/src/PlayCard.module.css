@@ -351,6 +351,8 @@
 .slot:not([data-tapped], [data-size='mini']):has(> .card:not([data-text])) > .badges { max-block-size: calc(var(--game-h) * .43 - .125rem - var(--game-fights-room, 0px)); }
 /* A banner's name is at its foot, so its column has the height above. */
 .slot[data-size='banner']:not([data-tapped]):has(> .card:not([data-text])) > .badges { max-block-size: calc(var(--game-h) * .55 - .25rem); }
+/* A stack whose copies are all used has their mana across the middle: its count stands at the foot. */
+.slot[data-stacked]:not([data-tapped]):has(> .used:not([data-free])) > .badges { inset-block-end: calc(var(--game-h) * .03); }
 .slot[data-tapped]:not([data-edge]):has(> .card:not([data-text])) > .badges { max-block-size: calc(var(--game-w) - .25rem - var(--game-badge-lift, .25rem) - max(var(--game-token-room, 0px), var(--game-fights-room, 0px))); }
 /* A text-only face has no art to hold them: its words end clear of a foot
    that holds the current power/toughness and the badges, laid in one row
