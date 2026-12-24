@@ -3,6 +3,7 @@ import { CenterStage, type LibraryRow, type PlayCard, type PlayFace, type PlaySt
 import { triggerNames, unnumbered, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import type { PilotNamed } from '../../decisions/payment.ts';
 import { artOf, decisionImage, type PrintedSource } from '../../presentation/live-printings.ts';
+import { withReminder } from '../../presentation/live-stack.ts';
 
 /** The order's one row: the first card resolves first. */
 const ORDER_ROW: LibraryRow = { id: 'order', label: 'Order', short: 'Resolves', key: 'o', ordered: true, first: 'Resolves first' };
@@ -83,7 +84,7 @@ export function useStackDecision({ identity, current, ordering, choosing, replac
   const shown = ordering ? triggerOrder?.identity === identity ? triggerOrder.order : ordering.options.map((option) => option.index) : null;
   // Only an emblem's trigger has no source object (CR 114.4).
   const names = triggerNames(ordering?.options ?? [], (option, text) => passedSource?.(option.object ? { oracle_id: option.oracle } : { emblem: text })?.name);
-  const linesOf = (option: TableOption, name: string) => [option.detail || name, ...(option.about ? [aboutOf(option.about)] : [])];
+  const linesOf = (option: TableOption, name: string) => [withReminder(option.detail || name, option.oracle ? printed.get(option.oracle)?.text : null), ...(option.about ? [aboutOf(option.about)] : [])];
   const orderCards = ordering && shown ? shown.flatMap((index) => ordering.options.filter((option) => option.index === index).map((option): PlayCard => {
     const from = option.object ? cardAt(option.object) : undefined, card = option.oracle ? printed.get(option.oracle) : undefined, image = decisionImage(from, card);
     const lines = linesOf(option, option.label), text = lines.join(' · ');

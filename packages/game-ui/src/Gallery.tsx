@@ -180,7 +180,7 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
             if (e.nativeEvent.isComposing) return;
             const first = list.current?.querySelector<HTMLElement>('[data-play-card]');
             // Down goes to the cards; Enter takes the only one found.
-            if (first && (e.key === 'ArrowDown' || e.key === 'Enter' && query && found === 1)) {
+            if (first && (e.key === 'ArrowDown' || e.key === 'Enter' && query && shown.length === 1)) {
               e.preventDefault();
               if (e.key === 'Enter') first.click(); else first.focus();
               return;

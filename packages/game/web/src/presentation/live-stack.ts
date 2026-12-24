@@ -83,7 +83,8 @@ export function buildStack({ view, cursor, byHandle, printed, images, tones, nam
   const stackInfo = (entry: View['stack'][number]): Omit<PlayStackInfo, 'lines' | 'run'> => {
     const spell = entry.spell ? byHandle.get(entry.spell) : undefined;
     const modes = modesOf(entry, spell ? faceOf(spell, printed, images).text : entry.ability?.text ?? entry.triggered?.text);
-    const ability = entry.triggered?.ability, does = triggerDoes(ability?.origin === 'emblem' ? ability.label : entry.triggered?.text, sourceFace(entry, byHandle, printed, images)?.name);
+    const ability = entry.triggered?.ability, source = sourceFace(entry, byHandle, printed, images);
+    const does = triggerDoes(ability?.origin === 'emblem' ? ability.label : withReminder(entry.triggered?.text, source?.text), source?.name);
     return {
       ability: !entry.spell, tone: entry.controller === view.viewer ? 0 : tones.get(entry.controller) ?? 1, controller: name(entry.controller),
       targets: targetsOf(entry), casting: announcing(entry), copy: Boolean(entry.copy),
@@ -98,6 +99,11 @@ export function buildStack({ view, cursor, byHandle, printed, images, tones, nam
   };
 }
 
+/** A trigger's text as its source prints it: core sends a keyword's bare name, whose reminder text is on the card. */
+export function withReminder<T extends string | null | undefined>(text: T, printed: string | null | undefined): T | string {
+  return text && /^[A-Z][a-z' -]+$/.test(text) && printed?.split('\n').find((line) => line.startsWith(`${text} (`)) || text;
+}
+
 /** What a trigger does, without what set it off (CR 603.1): "draw a card". A keyword leads its reminder text's
  * effect ("Storm: copy it for each …"). Undefined where the condition's end is not plain, as before a list. */
 export function triggerDoes(printed: string | null | undefined, name = ''): string | undefined {
@@ -110,22 +116,22 @@ export function triggerDoes(printed: string | null | undefined, name = ''): stri
   return keyword ? `${keyword[1]}: ${said}` : said[0]!.toUpperCase() + said.slice(1);
 }
 
-/** Which sentence of its text each of an entry's targets belongs to, where it has one sentence for each
- * and every "target" of a kind has its target in core's list of that kind, in order (CR 601.2c). */
+/** Which sentence of its text each of an entry's targets belongs to, as positions in `targetsOf`, where each printed
+ * "target" is one choice (CR 601.2c). Core keeps stack targets in their own list and all others, in printed order, in one. */
 export function sentenceTargets(text: string | null | undefined, lists: { readonly targets: number; readonly player_targets: number; readonly stack_targets: number; readonly entity_targets: number }): { readonly text: string; readonly targets: readonly number[] }[] | undefined {
-  const plain = text?.replace(/ ?\([^)]*\)/g, '') ?? '', kinds = ['targets', 'player_targets', 'stack_targets', 'entity_targets'] as const;
-  if (plain.includes('"')) return undefined;
-  const start = { targets: 0, player_targets: lists.targets, stack_targets: lists.targets + lists.player_targets, entity_targets: lists.targets + lists.player_targets + lists.stack_targets };
-  const seen = { targets: 0, player_targets: 0, stack_targets: 0, entity_targets: 0 };
+  const plain = text?.replace(/ ?\([^)]*\)/g, '') ?? '', { targets, player_targets: players, stack_targets: stack, entity_targets: entities } = lists;
+  const others = targets + players + entities;
+  const counted = /\b(?:up to \w+|two|three|four|five|six|X|number of|or more) (?:other |another )?targets?\b/i;
+  if (plain.includes('"') || counted.test(plain) || others !== Math.max(targets, players, entities)) return undefined;
+  const first = { other: entities ? stack : 0, stack: targets + players }, seen = { other: 0, stack: 0 };
   const rows = plain.split(/(?<=\.)\s+/).flatMap((sentence) => {
-    const found = [...sentence.matchAll(/\bany (?:other |one )?target\b|\btarget (\w+)( or \w+)?/gi)].map((match) => {
-      const kind = !match[1] || match[2] && /player|opponent/.test(match[0]) ? 'entity_targets'
-        : /^(?:player|opponent)$/.test(match[1]) ? 'player_targets' : /^(?:spell|activated|triggered|ability)$/.test(match[1]) ? 'stack_targets' : 'targets';
-      return start[kind] + seen[kind]++;
+    const found = [...sentence.matchAll(/\bany (?:other |one )?target\b|\btarget (\w+)/gi)].map((match) => {
+      const kind = /^(?:spell|instant|sorcery|activated|triggered|ability)$/.test(match[1] ?? '') ? 'stack' : 'other';
+      return first[kind] + seen[kind]++;
     });
     return found.length ? [{ text: sentence.replace(/\.$/, ''), targets: found }] : [];
   });
-  return rows.length > 1 && kinds.every((kind) => seen[kind] === lists[kind]) ? rows : undefined;
+  return rows.length > 1 && seen.other === others && seen.stack === stack ? rows : undefined;
 }
 
 /** A chosen mode, as the log words it. */
@@ -351,7 +357,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     art: artOf(source?.image),
     typeLine: entry.ability ? 'Activated ability' : 'Triggered ability',
     // Core's line for the ability as it was put on the stack; else its source's text.
-    text: entry.ability?.text ?? entry.triggered?.text ?? (trigger?.origin === 'emblem' ? trigger.label : source?.text) ?? null,
+    text: entry.ability?.text ?? withReminder(entry.triggered?.text, source?.text) ?? (trigger?.origin === 'emblem' ? trigger.label : source?.text) ?? null,
   };
   return { id, seat: seatHandle(entry.controller), face, ...(facts.length ? { facts } : {}),
     onStack: { ...info, ...(source && !rule ? { name: source.name, kind } : {}), ...said, run: run(face) } };

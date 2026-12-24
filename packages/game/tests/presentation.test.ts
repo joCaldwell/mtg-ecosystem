@@ -58,9 +58,9 @@ test('a trigger says what it does, and each target the sentence it belongs to, o
     ['Whenever you draw a card, Niv-Mizzet deals 1 damage to any target.'], ['When Niv-Mizzet, Parun dies, draw a card.', 'Niv-Mizzet, Parun'],
     ['Storm (When you cast this spell, copy it for each spell cast before it this turn.)'], ['Whenever you cast an artifact, instant, or sorcery spell, draw a card.'],
   ].map(([text, name]) => triggerDoes(text, name)), ['Niv-Mizzet deals 1 damage to any target', 'Draw a card', 'Storm: copy it for each spell cast before it this turn', undefined]);
-  const lists = { targets: 0, player_targets: 1, stack_targets: 0, entity_targets: 1 };
+  const lists = { targets: 0, player_targets: 0, stack_targets: 0, entity_targets: 2 };
   assert.deepEqual(sentenceTargets('Explosion deals X damage to any target. Target player draws X cards.', lists),
-    [{ text: 'Explosion deals X damage to any target', targets: [1] }, { text: 'Target player draws X cards', targets: [0] }]);
+    [{ text: 'Explosion deals X damage to any target', targets: [0] }, { text: 'Target player draws X cards', targets: [1] }]);
   assert.equal(sentenceTargets('Destroy up to two target creatures. Target player draws a card.', { ...lists, targets: 2, entity_targets: 0 }), undefined);
 });
 
