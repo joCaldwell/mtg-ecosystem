@@ -86,7 +86,7 @@ pub enum Atom {
     SourceChosenColor {},
     SourceChosenCreatureType {},
     /// CR 608.2c-d: has the value the enclosing [`Node::Choose`] bound as
-    /// `var` ([`ChosenValue::atom`]); `negated`: "isn't of the chosen type".
+    /// `var` ([`PickedValue::atom`]); `negated`: "isn't of the chosen type".
     ChosenValue {
         var: u32,
         #[serde(default, skip_serializing_if = "super::is_false")]
@@ -530,16 +530,16 @@ impl Pred {
     }
 
     /// CR 607.2d: the predicate with the source's linked "as this enters,
-    /// choose a creature type" answer read in, through [`ChosenValue::atom`].
+    /// choose a creature type" answer read in, through [`PickedValue::atom`].
     /// A source with no answer is of no chosen type, so the term matches
     /// nothing.
-    pub fn with_source_choice(&self, chosen: Option<&ChosenValue>) -> Pred {
+    pub fn with_source_choice(&self, chosen: Option<&PickedValue>) -> Pred {
         Pred(
             self.0
                 .iter()
                 .map(|atom| match atom {
                     Atom::SourceChosenCreatureType {} => chosen
-                        .filter(|value| matches!(value, ChosenValue::CreatureType { .. }))
+                        .filter(|value| matches!(value, PickedValue::CreatureType { .. }))
                         .and_then(|value| value.atom(false))
                         .unwrap_or(Atom::AnyType { kinds: vec![] }),
                     Atom::AnyOf { alternatives } => Atom::AnyOf {

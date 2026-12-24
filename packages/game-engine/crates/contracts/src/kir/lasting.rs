@@ -345,7 +345,7 @@ impl Change {
                     && match colors {
                         // CR 105.4: distinct colors, never colorless.
                         ColorsValue::Listed { colors } => colors_within(colors, 0, 5),
-                        // Checked as it is named (`ChosenValue::within`).
+                        // Checked as it is named (`PickedValue::within`).
                         ColorsValue::Chosen { .. } => at(&[H::Captured, H::Spell]),
                         // CR 607.2d, 613.8a: the source's linked entry
                         // color, which no layer changes.

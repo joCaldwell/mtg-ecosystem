@@ -44,7 +44,7 @@ impl Walk<'_, '_> {
         let bound = match value {
             ValueDomain::CounterKind => RefKind::CounterKind,
             ValueDomain::Colors { .. } => RefKind::ChosenColors,
-            _ => RefKind::ChosenValue,
+            _ => RefKind::PickedValue,
         };
         self.bind(var, bound)?;
         // CR 608.2d: one decision performs its body once.

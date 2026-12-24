@@ -161,18 +161,18 @@ thread_local! {
 }
 
 /// Restores the enclosing chosen value when the choice's steps end.
-pub(crate) struct ChosenValueScope {
+pub(crate) struct PickedValueScope {
     previous: Option<(u32, Chosen, bool)>,
 }
 
-impl ChosenValueScope {
+impl PickedValueScope {
     /// One of the choice's steps read the chosen value.
     pub(crate) fn read(&self) -> bool {
         CHOSEN.with_borrow(|chosen| chosen.as_ref().is_some_and(|(_, _, read)| *read))
     }
 }
 
-impl Drop for ChosenValueScope {
+impl Drop for PickedValueScope {
     fn drop(&mut self) {
         CHOSEN.set(self.previous.take());
     }
@@ -180,8 +180,8 @@ impl Drop for ChosenValueScope {
 
 /// Offer `var`, what a resolution choice binds, to the steps lowered while
 /// the returned scope lives.
-pub(crate) fn bind_chosen(var: u32, chosen: Chosen) -> ChosenValueScope {
-    ChosenValueScope {
+pub(crate) fn bind_chosen(var: u32, chosen: Chosen) -> PickedValueScope {
+    PickedValueScope {
         previous: CHOSEN.replace(Some((var, chosen, false))),
     }
 }

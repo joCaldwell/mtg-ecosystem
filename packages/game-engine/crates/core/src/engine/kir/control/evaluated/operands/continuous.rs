@@ -2,7 +2,7 @@
 
 use mtg_contracts::Keyword;
 use mtg_contracts::kir::{
-    Amount, Change, ChangeOp, ChosenValue, ColorsValue, Evaluated, Fixed, Lasting, PlayerExpr, Ref,
+    Amount, Change, ChangeOp, PickedValue, ColorsValue, Evaluated, Fixed, Lasting, PlayerExpr, Ref,
     Resolved, SetExpr, SubtypeFamily, SubtypesValue, Verb, ZoneExpr,
 };
 
@@ -274,7 +274,7 @@ fn resolve_nested_change(
             op,
             colors: ColorsValue::Chosen { var },
         } => {
-            let Some(Binding::Value(ChosenValue::Colors { colors })) = task.bindings.get(var)
+            let Some(Binding::Value(PickedValue::Colors { colors })) = task.bindings.get(var)
             else {
                 return Err("missing chosen colors".into());
             };
@@ -308,7 +308,7 @@ fn resolve_nested_change(
         Change::ColorProtection {
             colors: ColorsValue::Chosen { var },
         } => {
-            let Some(Binding::Value(ChosenValue::Colors { colors })) = task.bindings.get(var)
+            let Some(Binding::Value(PickedValue::Colors { colors })) = task.bindings.get(var)
             else {
                 return Err("missing chosen colors".into());
             };

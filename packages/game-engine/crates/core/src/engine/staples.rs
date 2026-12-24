@@ -238,7 +238,7 @@ fn linked_type(
     txn: &RulesTxn,
     source_object: Option<ObjectId>,
     entry: Option<&StackInstance>,
-) -> Option<mtg_contracts::kir::ChosenValue> {
+) -> Option<mtg_contracts::kir::PickedValue> {
     match entry {
         Some(entry) => txn.source_facts(entry),
         None => txn.current_source_facts(source_object?),

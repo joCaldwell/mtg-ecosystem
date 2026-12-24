@@ -265,7 +265,7 @@ impl Walk<'_, '_> {
                         .iter()
                         .rev()
                         .find(|(id, _)| id == var)
-                        .is_some_and(|(_, kind)| *kind == RefKind::ChosenValue)
+                        .is_some_and(|(_, kind)| *kind == RefKind::PickedValue)
                     {
                         return scope("chosen value outside its choice");
                     }

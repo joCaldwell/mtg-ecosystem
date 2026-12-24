@@ -153,7 +153,7 @@ impl Task {
         let kind = match counter {
             CounterSelection::Named(counter) => counter,
             CounterSelection::Chosen { var } => {
-                let Some(Binding::Value(ChosenValue::CounterKind { counter })) =
+                let Some(Binding::Value(PickedValue::CounterKind { counter })) =
                     self.bindings.get(var)
                 else {
                     return Err("unbound counter kind".into());

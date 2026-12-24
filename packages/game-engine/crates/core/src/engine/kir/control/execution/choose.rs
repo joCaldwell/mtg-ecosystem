@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use mtg_contracts::kir::{
-    Amount, ChoiceDomain, ChosenValue, Node, PlayerExpr, Pred, SetExpr, StepDecision, ValueDomain,
+    Amount, ChoiceDomain, PickedValue, Node, PlayerExpr, Pred, SetExpr, StepDecision, ValueDomain,
     ZoneExpr,
 };
 
@@ -290,19 +290,19 @@ pub(super) fn step_value_answer(
     };
     let input = input.ok_or("missing value decision")?;
     let value = if let ValueDomain::Colors { .. } = kind {
-        ChosenValue::Colors {
+        PickedValue::Colors {
             colors: input.colors()?,
         }
     } else {
         match input.one()? {
-            Candidate::CreatureType { kind } => ChosenValue::CreatureType { kind: *kind },
-            Candidate::BasicLandType { kind } => ChosenValue::BasicLandType { kind: *kind },
+            Candidate::CreatureType { kind } => PickedValue::CreatureType { kind: *kind },
+            Candidate::BasicLandType { kind } => PickedValue::BasicLandType { kind: *kind },
             Candidate::CounterKind { counter } if task.movable_kinds(txn)?.contains(counter) => {
-                ChosenValue::CounterKind {
+                PickedValue::CounterKind {
                     counter: counter.clone(),
                 }
             }
-            Candidate::CardType { kind } => ChosenValue::CardType { kind: *kind },
+            Candidate::CardType { kind } => PickedValue::CardType { kind: *kind },
             _ => return Err("expected a chosen value".into()),
         }
     };

@@ -143,10 +143,10 @@ impl EntrySelection {
         }
     }
 
-    pub fn chosen_type(&self) -> Option<mtg_contracts::kir::ChosenValue> {
+    pub fn chosen_type(&self) -> Option<mtg_contracts::kir::PickedValue> {
         match *self {
             Self::CreatureType { kind } => {
-                Some(mtg_contracts::kir::ChosenValue::CreatureType { kind })
+                Some(mtg_contracts::kir::PickedValue::CreatureType { kind })
             }
             _ => None,
         }
@@ -154,9 +154,9 @@ impl EntrySelection {
 
     /// CR 607.2d: the chosen creature type or color a linked trigger event
     /// reads.
-    pub fn event_choice(&self) -> Option<mtg_contracts::kir::ChosenValue> {
+    pub fn event_choice(&self) -> Option<mtg_contracts::kir::PickedValue> {
         self.chosen_type().or_else(|| {
-            Some(mtg_contracts::kir::ChosenValue::Colors {
+            Some(mtg_contracts::kir::PickedValue::Colors {
                 colors: vec![self.color()?],
             })
         })

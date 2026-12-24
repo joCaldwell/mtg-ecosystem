@@ -238,7 +238,7 @@ fn validate_choose_binding(
                 return Err("invalid chosen value binding".into());
             }
             let bound = if matches!(kind, kir::ValueDomain::CounterKind) {
-                if !matches!(task.bindings.get(var), Some(Binding::Value(kir::ChosenValue::CounterKind { counter })) if prefix.movable_kinds(txn)?.contains(counter))
+                if !matches!(task.bindings.get(var), Some(Binding::Value(kir::PickedValue::CounterKind { counter })) if prefix.movable_kinds(txn)?.contains(counter))
                 {
                     return Err("invalid counter selection".into());
                 }
@@ -246,7 +246,7 @@ fn validate_choose_binding(
             } else if matches!(kind, kir::ValueDomain::Colors { .. }) {
                 kir::RefKind::ChosenColors
             } else {
-                kir::RefKind::ChosenValue
+                kir::RefKind::PickedValue
             };
             scope.insert(*var, bound);
         }
@@ -474,12 +474,12 @@ fn validate_scope_values(
                     && objects.iter().collect::<BTreeSet<_>>().len() == objects.len()
             }
             Some(Binding::Value(value)) => {
-                kind == if matches!(value, kir::ChosenValue::CounterKind { .. }) {
+                kind == if matches!(value, kir::PickedValue::CounterKind { .. }) {
                     kir::RefKind::CounterKind
-                } else if matches!(value, kir::ChosenValue::Colors { .. }) {
+                } else if matches!(value, kir::PickedValue::Colors { .. }) {
                     kir::RefKind::ChosenColors
                 } else {
-                    kir::RefKind::ChosenValue
+                    kir::RefKind::PickedValue
                 }
             }
             Some(Binding::Coin(_) | Binding::Die { .. } | Binding::Number(_)) => {

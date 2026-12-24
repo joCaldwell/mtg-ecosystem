@@ -8,7 +8,7 @@ use crate::kir::{
 use crate::{CardKind, Color, HybridPayment, ManaCost, Quantity, SpellProgram};
 
 use super::{
-    CardTypeName, ChoiceBy, ChoiceDomain, ChosenValue, Cond, ManaRequirement, Node, PaidX,
+    CardTypeName, ChoiceBy, ChoiceDomain, PickedValue, Cond, ManaRequirement, Node, PaidX,
     PaidXValue, ReflexiveWhen, ResolutionCost, Take, TakeFrom, ValueDomain, ValueKind,
 };
 
@@ -149,7 +149,7 @@ impl CardTypeName {
     }
 }
 
-impl ChosenValue {
+impl PickedValue {
     /// CR 205.2a, 205.3: the one predicate an object "of the chosen type"
     /// satisfies, whichever carrier holds the answer. A type no admitted
     /// object has matches nothing. Chosen colors have no such reading:

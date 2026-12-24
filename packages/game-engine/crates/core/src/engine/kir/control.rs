@@ -20,7 +20,7 @@ mod mana;
 mod queries;
 mod transfer;
 use mtg_contracts::kir::{
-    ChoiceBy, ChoiceDomain, ChosenValue, Cond, Domain, Past, Resolved, StepDecision, ValueDomain,
+    ChoiceBy, ChoiceDomain, PickedValue, Cond, Domain, Past, Resolved, StepDecision, ValueDomain,
 };
 mod evaluated;
 pub(super) use evaluated::denoted_players_in_frame;
@@ -102,7 +102,7 @@ enum Binding {
         shown_to: Shown,
     },
     /// CR 608.2d: a named value, not an object.
-    Value(ChosenValue),
+    Value(PickedValue),
     /// CR 705.1-705.2: a coin flip's result, read as a number.
     Coin(CoinFlip),
     /// CR 706.2: the sampled face and the result after modifiers.
@@ -180,7 +180,7 @@ pub(in crate::engine) enum Shown {
 }
 
 /// CR 608.2c-d: `filter` with each value an enclosing choice bound read as
-/// the one type atom that value names ([`ChosenValue::atom`]), the same
+/// the one type atom that value names ([`PickedValue::atom`]), the same
 /// reading a source-linked choice gets.
 fn bound_values(task: &Task, filter: &Pred) -> Result<Pred, String> {
     fn bind(pred: &mut Pred, task: &Task) -> Result<(), String> {

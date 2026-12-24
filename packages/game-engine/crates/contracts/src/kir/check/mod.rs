@@ -131,7 +131,7 @@ pub enum RefKind {
     StackOrBattlefield,
     Number,
     /// CR 608.2d: a value (not an object) a resolution choice named.
-    ChosenValue,
+    PickedValue,
     CounterKind,
     /// CR 105.4, 608.2d: the colors a resolution choice named, read only
     /// through [`ColorsValue::Chosen`].

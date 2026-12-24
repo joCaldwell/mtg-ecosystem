@@ -511,10 +511,10 @@ impl EventPattern {
     /// CR 607.2d: the pattern with its source's linked choice read in: a
     /// chosen type ([`Pred::with_source_choice`]) or a chosen color
     /// ([`ProducedType::SourceChosen`]).
-    pub fn with_source_choice(&self, chosen: Option<&ChosenValue>) -> Self {
+    pub fn with_source_choice(&self, chosen: Option<&PickedValue>) -> Self {
         let mut linked = self.clone();
         linked.each_pred(&mut |p| *p = p.with_source_choice(chosen));
-        if let Some(ChosenValue::Colors { colors }) = chosen
+        if let Some(PickedValue::Colors { colors }) = chosen
             && let [color] = colors.as_slice()
         {
             linked.bind_produced(*color);

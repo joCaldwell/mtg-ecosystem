@@ -332,7 +332,7 @@ pub enum CardTypeName {
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "value", rename_all = "snake_case", deny_unknown_fields)]
-pub enum ChosenValue {
+pub enum PickedValue {
     CounterKind {
         counter: CounterKind,
     },
