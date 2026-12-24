@@ -177,18 +177,6 @@ pub(crate) fn triggered_effects(
     vars: &VarIds,
 ) -> Result<(), Failure> {
     let block_id = source_block(block)?;
-    let taps_for_mana = condition.event().is_some_and(EventPattern::taps_for_mana);
-    if taps_for_mana
-        && effects
-            .iter()
-            .flat_map(|s| &s.steps)
-            .any(|step| matches!(step, ast::Effect::AddMana(_)))
-        && !matches!(effects, [ast::Sentence { steps, bindings, condition: None, condition_kind: None, .. }]
-            if matches!(steps.as_slice(), [ast::Effect::AddMana(_)])
-                && bindings.as_ref().is_none_or(Vec::is_empty))
-    {
-        return Err(trigger_field("mana-production", "immediate-body"));
-    }
     if condition.event() == Some(&EventPattern::self_enters())
         && intervening == Some(&kir::HistoryQuery::own_cast().compare(kir::Cmp::AtLeast, 1.into()))
         && let [

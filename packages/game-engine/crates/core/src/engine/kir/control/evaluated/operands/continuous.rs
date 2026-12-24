@@ -10,7 +10,7 @@ use super::super::super::{Binding, Task, attach};
 use super::{battlefield_result, in_result_zone};
 use crate::engine::{
     InstructionOutcome, ObjectId, ResolvedChange, ResolvedEffectKind, RulesTxn, VisiblePtDelta,
-    day_night, replacement, turns,
+    day_night, emptying, replacement, turns,
 };
 
 impl RulesTxn {
@@ -85,6 +85,16 @@ impl RulesTxn {
         count: u32,
     ) -> Result<(), String> {
         nested_add_turns(self, task, player, count)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn nested_lose_mana(
+        &mut self,
+        task: Task,
+        player: &PlayerExpr,
+        block: u32,
+    ) -> Result<(), String> {
+        nested_lose_mana(self, task, player, block)
     }
 
     #[inline]
@@ -501,6 +511,20 @@ fn nested_add_turns(
 ) -> Result<(), String> {
     if let Resolved::Present(players) = txn.evaluated_players(&task, player)? {
         txn.add_turns(&players, count)?;
+    }
+    txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }])
+}
+
+/// CR 106.4: "that player loses all unspent mana".
+fn nested_lose_mana(
+    txn: &mut RulesTxn,
+    task: Task,
+    player: &PlayerExpr,
+    block: u32,
+) -> Result<(), String> {
+    if let Resolved::Present(players) = txn.evaluated_players(&task, player)? {
+        let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
+        emptying::lose_all(txn, &players, cause)?;
     }
     txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }])
 }

@@ -80,6 +80,7 @@ pub(crate) fn shell(
         face_down: None,
         rebound: None,
         delve: false,
+        spend_only: None,
         convoke: false,
         improvise: false,
         opening_hand_action: None,
@@ -217,9 +218,9 @@ pub(crate) fn stars_defined(
 fn cost_colors(cost: &PrintedSpellCost) -> Vec<Color> {
     let mut colors: BTreeSet<Color> = cost.base.colored.iter().copied().collect();
     for symbol in &cost.hybrid {
-        for payment in symbol.colors {
+        for payment in &symbol.colors {
             if let HybridPayment::Mana(color) = payment {
-                colors.insert(color);
+                colors.insert(*color);
             }
         }
     }

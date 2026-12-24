@@ -11,7 +11,7 @@ use super::{CopyAdditions, EntryCopy, EntryModifiers, ProspectiveEntry, Prospect
 use crate::engine::{
     Characteristics, CopiedValues, CopyEnd, FaceDown, Object, ObjectId, PlayerId, Quantity,
     ResolvedChange, ResolvedEffectKind, RuleError, RulesTxn, StackInstance, TargetEntity, Zone,
-    copiable_identity, history_query, kir, replacement, spell_gifts, tokens,
+    condition, copiable_identity, history_query, kir, replacement, spell_gifts, tokens,
 };
 use crate::query::GrantedRef;
 
@@ -308,7 +308,8 @@ fn apply_entry_replacements(
         }
         entrant.tapped |= tapped;
     }
-    let rules = replacement::entry_rules(txn, entrant, token, definition)?;
+    let cast = resolving_cast(txn, previous, modifiers)?.map(|spell| spell.id);
+    let rules = replacement::entry_rules(txn, entrant, token, definition, cast)?;
     entrant.tapped |= rules.tapped;
     entrant.designations.prepared |= rules.prepared;
     // CR 306.5b: intrinsic loyalty is independent of printed abilities.
@@ -540,10 +541,10 @@ fn own_entry_statics(
                     )
                 };
                 if let Some(condition) = condition {
-                    let (query, positive) = condition
+                    let (query, cmp, value, positive) = condition
                         .entry_history_test()
                         .ok_or("invalid entry counter condition")?;
-                    if (history(query)? > Quantity::zero()) != positive {
+                    if condition::compare(&history(query)?, cmp, value) != positive {
                         continue;
                     }
                 }

@@ -132,11 +132,9 @@ pub(crate) fn cast_keyword_trigger(keyword: &str, block: u32) -> Option<Triggere
                             },
                             body: Box::new(kir::Node::ForEach {
                                 var: 1,
-                                over: kir::Domain::Players {
-                                    players: PlayerExpr::Is {
-                                        who: Ref::BoundVar { id: 0 },
-                                    },
-                                },
+                                over: kir::Domain::players(PlayerExpr::Is {
+                                    who: Ref::BoundVar { id: 0 },
+                                }),
                                 body: Box::new(copy(PlayerExpr::Is {
                                     who: Ref::BoundVar { id: 1 },
                                 })),
@@ -195,7 +193,7 @@ fn increment(block: u32) -> TriggeredAbility {
     use kir::{Amount, Atom, Cmp, Cond, Pred, Ref, SetExpr, Stat, Verb};
     // CR 107.1b: a power below zero is compared as it is.
     let at_most = |stat| Cond::Compare {
-        left: kir::HistoryQuery::mana_spent(None).amount(),
+        left: kir::HistoryQuery::mana_spent(mtg_contracts::ManaTest::ANY).amount(),
         cmp: Cmp::AtMost,
         right: Amount::SignedStatOf {
             object: Ref::Source,
@@ -258,8 +256,9 @@ pub(super) fn cast_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                     payment: kir::ResolutionCost::mana(kir::ManaRequirement {
                         generic: kir::Amount::fixed(0),
                         colored: vec![],
+                        parts: vec![],
                         hybrid_mana: vec![mtg_contracts::ColorHybridSymbol {
-                            colors: [
+                            colors: vec![
                                 mtg_contracts::HybridPayment::Mana(Color::W),
                                 mtg_contracts::HybridPayment::Mana(Color::B),
                             ],

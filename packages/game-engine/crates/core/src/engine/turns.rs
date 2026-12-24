@@ -17,7 +17,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn main_phase_action_in_frame(&self, player: PlayerId, frame: &Frame) -> bool {
+    pub(super) fn main_phase_action_in_frame(&self, player: PlayerId, frame: &Frame) -> bool {
         main_phase_action_in_frame(self, player, frame)
     }
 
@@ -407,7 +407,7 @@ fn transition_turn_step(txn: &mut RulesTxn) -> Result<(), String> {
         .live_players()
         .into_iter()
         .map(|player| EventGroup::Occurrence {
-            proposed: ProposedEvent::ClearMana { player },
+            proposed: ProposedEvent::ClearMana { player, all: false },
         })
         .collect::<Vec<_>>();
     children.push(EventGroup::Occurrence {

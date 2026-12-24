@@ -46,10 +46,9 @@ pub(in crate::kir) use filter::{hidden_card_filter, names_object};
 use kept::StepProducer;
 pub use kept::{Names, check_next};
 pub(crate) use mana::{
-    check_printed_mana, immediate_mana_program, immediate_trigger_mana_output,
-    mana_production_supported,
+    check_printed_mana, immediate_trigger_mana_output, mana_production_supported, mana_steps,
 };
-pub use mana::{immediate_mana_payment_supported, mana_ability_tiers, mana_rider};
+pub use mana::{immediate_mana_payment_supported, immediate_mana_program, mana_ability_tiers};
 use queries::scan_env;
 pub use queries::{
     amount_reads_past, bound_reads, member_amount, needs_target, node_capabilities, past_reads,

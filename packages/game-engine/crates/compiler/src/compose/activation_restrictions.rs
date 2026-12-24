@@ -71,6 +71,33 @@ pub(super) fn lower(
     Ok((timing, restriction))
 }
 
+/// CR 602.5b, 605.1: the printed restriction of a mana ability, whose `timing`
+/// and `restriction` are what [`lower`] made of `source`.
+pub(super) fn mana_gate(
+    source: Option<&ast::ActivationRestriction>,
+    timing: SpellTiming,
+    restriction: Option<ActivationRestriction>,
+) -> ManaGate {
+    use ast::ActivationRestriction as R;
+    let instant = match source {
+        Some(R::AllOf(group)) => (group.restrictions.iter()).any(|r| matches!(r, R::Instant(_))),
+        source => matches!(source, Some(R::Instant(_))),
+    };
+    let timing = (instant || timing != SpellTiming::Instant).then_some(timing);
+    let Some(restriction) = restriction else {
+        return ManaGate {
+            timing,
+            ..ManaGate::default()
+        };
+    };
+    ManaGate {
+        limit: restriction.limit,
+        window: restriction.window,
+        timing,
+        condition: restriction.condition,
+    }
+}
+
 fn lower_term(
     path: &str,
     term: &ast::ActivationRestriction,
@@ -90,6 +117,12 @@ fn lower_term(
             let times = u32::try_from(*maximum).map_err(|_| reject())?;
             require(times >= 2)?;
             terms.limit = Some(Limit::EachTurn { times });
+            return Ok(());
+        }
+        // CR 602.5b: read only on a mana ability ([`mana_gate`]); any other is
+        // activated with priority anyway.
+        R::Instant(_) if terms.timing.is_none() && terms.window.is_none() => {
+            terms.timing = Some(SpellTiming::Instant);
             return Ok(());
         }
         R::Sorcery(_) if terms.timing.is_none() && terms.window.is_none() => {
@@ -148,7 +181,12 @@ pub(super) fn condition(
                 reject()
             }
         },
-        object: None,
+        // CR 602.5: "only if this permanent is a creature", as it is now.
+        object: Some(&|_, what, was| {
+            (was == condition::Read::Now && crate::references::names_source(what))
+                .then_some(kir::Ref::Source)
+                .ok_or_else(reject)
+        }),
         at: condition::ReadAt::Source,
         leaf: None,
         vars: &crate::compose::vars::VarIds::default(),

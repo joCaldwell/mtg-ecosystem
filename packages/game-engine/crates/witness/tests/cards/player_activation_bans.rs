@@ -38,10 +38,7 @@ fn restrictions(g: &Game) -> Vec<Vec<PlayerAction>> {
 
 fn planned(g: &Game, seat: u8, generic: u64) -> Option<Vec<String>> {
     let o = g.observe_seat(seat);
-    let cost = ManaCost {
-        generic: Quantity::from_u64(generic),
-        colored: vec![],
-    };
+    let cost = ManaCost::new(Quantity::from_u64(generic), vec![]);
     let mut names: Vec<_> = plan_for(&g.prepared.catalog, &o.view, &cost, None)?
         .iter()
         .map(|s| {

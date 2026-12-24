@@ -4,12 +4,12 @@ use mtg_contracts::kir::{
     self, Cmp, HistoryAggregate, HistoryCast, HistoryPlayer, HistoryQuery, HistoryWindow,
     HistoryZone,
 };
-use mtg_contracts::{CardKind, CastKeyword, Color, PaidOptions, Quantity};
+use mtg_contracts::{CardKind, CastKeyword, Color, ManaTest, PaidOptions, SourceMark, SpendOnly};
 
 use super::{Check, actor, fixed_comparison};
-use crate::ast;
 use crate::compose::{Pred, cast_options, condition, present_fields};
 use crate::resolution::{RefEntry, ResolvedRef, object_role_label};
+use crate::{Failure, ast, unsupported};
 
 // Restrict large object filters to the fields the ledger can distinguish.
 #[derive(Default, PartialEq, Eq)]
@@ -226,44 +226,112 @@ pub(in super::super) fn spell_cast(
         C::ManaSpentToCast(mana)
             if window == HistoryWindow::CommittedCast && this_spell(&mana.what) =>
         {
-            cast_mana(mana)
+            cast_mana(mana).ok()
         }
         _ => None,
     }
 }
 
-/// CR 400.7d, 603.6a: both the event subject and the condition's own
-/// object mention name this permanent. At a self-entry the Entered role
-/// and the source denote the same incarnation.
-pub(in super::super) fn entry_mana(
+/// CR 400.7d, 601.2h, 603.4, 608.2h: whose cast the mention at `at` of a
+/// triggered ability names: its event's spell, or the source as the trigger
+/// on its own cast or entry sees it.
+pub(in super::super) fn trigger_reads_cast(
     trigger: Option<&ast::Trigger>,
     refs: &[RefEntry],
-    path: &str,
-    clause: &ast::Condition,
-) -> Option<Check> {
-    let ast::Condition::ManaSpentToCast(mana) = clause else {
-        return None;
+    at: &str,
+) -> bool {
+    use ast::Trigger::{Cast, Enters};
+    let own = || {
+        matches!(
+            reference(refs, "/trigger/what"),
+            Some(ResolvedRef::Source(_))
+        )
     };
-    if !matches!(trigger, Some(ast::Trigger::Enters(_))) || !names_own_entry(refs, path) {
-        return None;
+    match reference(refs, at) {
+        Some(ResolvedRef::EventObject(object)) => {
+            object.role == object_role_label(kir::EventObjectRole::CastSpell)
+                || object.role == object_role_label(kir::EventObjectRole::Entered) && own()
+        }
+        Some(ResolvedRef::Source(_)) => matches!(trigger, Some(Enters(_) | Cast(_))) && own(),
+        _ => false,
     }
-    cast_mana(mana).filter(|check| check.cmp == Cmp::AtLeast && check.value == Quantity::from(1))
 }
 
-/// CR 601.2h, 608.2c, 608.2h: a cast trigger's resolving "if ... mana was
-/// spent to cast that spell" reads its event spell's committed payment.
-pub(in super::super) fn event_mana(
-    refs: &[RefEntry],
-    path: &str,
+/// CR 601.2h: a condition on the mana spent to cast a spell. `cast` says
+/// whether it knows the mention at a path, and which announced spell it is if
+/// it isn't the reader's own. `None`: the clause is about something else.
+pub(crate) fn mana_spent(
     clause: &ast::Condition,
-) -> Option<Check> {
-    let ast::Condition::ManaSpentToCast(mana) = clause else {
-        return None;
+    path: &str,
+    cast: &dyn Fn(&str, &ast::ObjectRef) -> Option<Option<kir::Ref>>,
+) -> Option<Result<kir::Cond, &'static str>> {
+    let of = |query: HistoryQuery, named: Option<kir::Ref>| match named {
+        Some(object) => query.of_cast(object),
+        None => query,
     };
-    matches!(reference(refs, &format!("{path}/what")), Some(ResolvedRef::EventObject(object))
-        if object.role == object_role_label(kir::EventObjectRole::CastSpell))
-    .then(|| cast_mana(mana))
-    .flatten()
+    match clause {
+        ast::Condition::ManaSpentToCast(mana) => {
+            let Some(named) = cast(&format!("{path}/what"), &mana.what) else {
+                return Some(Err("mana_spent:subject"));
+            };
+            let check = cast_mana(mana);
+            Some(check.map(|check| of(check.query, named).compare(check.cmp, check.value)))
+        }
+        ast::Condition::Compare(compare)
+            if let ast::Amount::ManaSpent(spent) = compare.value.as_ref() =>
+        {
+            let read = || {
+                let named =
+                    cast(&format!("{path}/value/what"), &spent.what).ok_or("mana_spent:subject")?;
+                let left = of(spent_amount(spent)?, named).amount();
+                if let Some((cmp, value)) = fixed_comparison(&compare.comparison) {
+                    let right = kir::Amount::fixed(value);
+                    return Ok(kir::Cond::Compare { left, cmp, right });
+                }
+                let (what, stat) = crate::operands::measured_attribute(&compare.comparison.value)
+                    .ok_or("mana_spent:comparison")?;
+                let right = match (cast(&format!("{path}/comparison/value/of"), what), stat) {
+                    // CR 202.3: a spell copy has a mana value and no cast.
+                    (Some(Some(object)), kir::Stat::ManaValue) if named == Some(object) => {
+                        kir::Amount::StatOf { object, stat }
+                    }
+                    (Some(None), kir::Stat::ManaValue) if named.is_none() => {
+                        HistoryQuery::cast_value().amount()
+                    }
+                    (_, kir::Stat::Power | kir::Stat::Toughness)
+                        if crate::references::names_source(what) =>
+                    {
+                        let object = kir::Ref::Source;
+                        kir::Amount::SignedStatOf { object, stat }
+                    }
+                    _ => return Err("mana_spent:comparison"),
+                };
+                Ok(compared(left, compare.comparison.op, right))
+            };
+            Some(read())
+        }
+        _ => None,
+    }
+}
+
+/// `left op right`, where an absent side leaves the test unmet.
+pub(super) fn compared(left: kir::Amount, op: ast::ComparisonOp, right: kir::Amount) -> kir::Cond {
+    use ast::ComparisonOp::*;
+    let (cmp, negated) = match op {
+        Ge => (Cmp::AtLeast, false),
+        Le => (Cmp::AtMost, false),
+        Eq => (Cmp::Exactly, false),
+        Gt => (Cmp::AtMost, true),
+        Lt => (Cmp::AtLeast, true),
+    };
+    let test = kir::Cond::Compare { left, cmp, right };
+    if negated {
+        kir::Cond::Not {
+            condition: Box::new(test),
+        }
+    } else {
+        test
+    }
 }
 
 /// The block account's unscoped referent at `path`.
@@ -335,12 +403,6 @@ pub(in super::super) fn trigger_cast(
             let paid = PaidOptions::Keyword(CastKeyword::Kicker);
             Some(Check::occurred(HistoryQuery::paid_cost(paid)))
         }
-        // CR 601.2h, 603.4: the mana spent on another spell this trigger saw.
-        ast::Condition::ManaSpentToCast(_)
-            if matches!(pattern, kir::EventPattern::Cast { .. }) && !pattern.casts_source() =>
-        {
-            event_mana(refs, path, clause)
-        }
         _ if *pattern == kir::EventPattern::self_enters() => {
             entry_paid(refs, path, clause).map(Check::occurred)
         }
@@ -398,20 +460,110 @@ fn is_kicked(kicked: &ast::ConditionKicked) -> bool {
         && fixed_comparison(&kicked.comparison) == Some((Cmp::AtLeast, 1))
 }
 
-fn cast_mana(mana: &ast::ConditionManaSpentToCast) -> Option<Check> {
+/// CR 106.1b, 106.3, 601.2h: "[at least N] [kind of] mana [from a source] was
+/// spent".
+pub(super) fn cast_mana(mana: &ast::ConditionManaSpentToCast) -> Result<Check, &'static str> {
     use ast::ConditionManaSpentToCastMana as Mana;
-    if mana.source.is_some() {
-        return None;
-    }
-    let color = match mana.mana {
-        Mana::Any => None,
-        Mana::White => Some(Color::W),
-        Mana::Blue => Some(Color::U),
-        Mana::Black => Some(Color::B),
-        Mana::Red => Some(Color::R),
-        Mana::Green => Some(Color::G),
-        Mana::Colorless => Some(Color::C),
-        _ => return None,
+    let test = match mana.mana {
+        Mana::Any | Mana::SameColor => ManaTest::ANY,
+        Mana::White => ManaTest::color(Color::W),
+        Mana::Blue => ManaTest::color(Color::U),
+        Mana::Black => ManaTest::color(Color::B),
+        Mana::Red => ManaTest::color(Color::R),
+        Mana::Green => ManaTest::color(Color::G),
+        Mana::Colorless => ManaTest::color(Color::C),
+        Mana::Colored => ManaTest::colored(),
+        Mana::Snow => ManaTest::from(SourceMark::Snow),
     };
-    Check::compared(HistoryQuery::mana_spent(color), &mana.comparison)
+    let mut query = spent_from(test, mana.source.as_deref())?;
+    if mana.mana == Mana::SameColor {
+        if mana.source.is_some() {
+            return Err("mana_spent:source");
+        }
+        query.aggregate = HistoryAggregate::SameColor {};
+    }
+    Check::compared(query, &mana.comparison).ok_or("mana_spent:comparison")
+}
+
+/// The mana spent on one cast that passes `test` and was made by `source`.
+fn spent_from(
+    mut test: ManaTest,
+    source: Option<&ast::ObjectFilter>,
+) -> Result<HistoryQuery, &'static str> {
+    if let Some(source) = source {
+        if test.from.is_some() {
+            return Err("mana_spent:source");
+        }
+        test.from = Some(source_mark(source)?);
+    }
+    Ok(HistoryQuery::mana_spent(test))
+}
+
+/// CR 106.3: the one thing a phrase like "mana from a Treasure" says of the
+/// source.
+fn source_mark(source: &ast::ObjectFilter) -> Result<SourceMark, &'static str> {
+    let fields: Vec<_> = (crate::operands::present_fields(source).into_iter())
+        .filter(|field| *field != "cls")
+        .collect();
+    let one = |names: &Option<Vec<String>>| match names.as_deref() {
+        Some([name]) => name.clone(),
+        _ => String::new(),
+    };
+    let name = match fields.as_slice() {
+        ["subtypes"] => one(&source.subtypes),
+        ["types"] => one(&source.types),
+        ["supertypes", "types"] if one(&source.supertypes) == "basic" => "basic".into(),
+        _ => String::new(),
+    };
+    let class = matches!(
+        source.cls,
+        None | Some(ast::ObjectFilterCls::Source | ast::ObjectFilterCls::Permanent)
+    );
+    match name.as_str() {
+        _ if !class => Err("mana:source-mark:class"),
+        "Treasure" => Ok(SourceMark::Treasure),
+        "Cave" => Ok(SourceMark::Cave),
+        "Desert" => Ok(SourceMark::Desert),
+        "artifact" => Ok(SourceMark::Artifact),
+        "creature" => Ok(SourceMark::Creature),
+        "land" => Ok(SourceMark::Land),
+        "basic" => Ok(SourceMark::Basic),
+        _ => Err("mana:source-mark:unknown"),
+    }
+}
+
+/// CR 601.2h, 602.2b: "Spend only [mana] on X" or "to cast this spell".
+pub(in super::super) fn spend_only(
+    restriction: &ast::PaymentRestriction,
+) -> Result<SpendOnly, Failure> {
+    use ast::PaymentRestrictionMana as Mana;
+    let reject = |detail| unsupported("payment-restriction", detail);
+    if restriction.maximum_per_color.is_some() {
+        return Err(reject("maximum-per-color"));
+    }
+    let mana = match &*restriction.mana {
+        Mana::Colors(only) => ManaTest {
+            colors: only.colors.iter().map(crate::operands::color).collect(),
+            ..ManaTest::ANY
+        },
+        Mana::Colored(_) => ManaTest::colored(),
+        Mana::ProducedBy(only) => ManaTest::from(source_mark(&only.sources).map_err(reject)?),
+    };
+    Ok(SpendOnly {
+        on_x: restriction.part == ast::PaymentRestrictionPart::X,
+        mana,
+    })
+}
+
+/// How much mana, or how many colors of it, one cast was paid with.
+pub(crate) fn spent_amount(spent: &ast::AmountManaSpent) -> Result<HistoryQuery, &'static str> {
+    let source = spent.source.as_deref();
+    match spent.quantity {
+        ast::AmountManaSpentQuantity::Total => spent_from(ManaTest::ANY, source),
+        ast::AmountManaSpentQuantity::Snow => spent_from(ManaTest::from(SourceMark::Snow), source),
+        ast::AmountManaSpentQuantity::DistinctColors if source.is_none() => {
+            Ok(HistoryQuery::colors_spent())
+        }
+        ast::AmountManaSpentQuantity::DistinctColors => Err("mana_spent:source"),
+    }
 }

@@ -198,10 +198,9 @@ pub(crate) fn format_projection_capture() -> String {
     marks.class_level = Some(2);
     marks.monstrous = true;
     marks.goaders.push(PlayerId(1));
-    let rm = r#"{"restriction":{"permit":[{"purchase":"activation","source":[],"battlefield":false}]},"color":"C","amount":"2"}"#;
-    g.state.rules.players[0]
-        .restricted_mana
-        .push(serde_json::from_str(rm).unwrap());
+    let rm = r#"{"rule":{"permit":[{"purchase":"activation","source":[],"battlefield":false}]},"color":"C"}"#;
+    let kind = serde_json::from_str(rm).unwrap();
+    g.state.rules.players[0].mana.add(kind, &2.into());
     canonical(capture(&g).data()).unwrap()
 }
 

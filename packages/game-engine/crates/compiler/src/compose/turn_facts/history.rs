@@ -5,6 +5,7 @@ use mtg_contracts::kir::{
     HistoryPlayer, HistoryQuery, HistoryWindow, HistoryZone,
 };
 
+use super::casts::spent_amount;
 use super::moves::zone_change;
 use super::{Check, counted_action, fixed_comparison, per_player_amount};
 use crate::ast;
@@ -41,16 +42,19 @@ pub(crate) fn history_amount(amount: &ast::Amount) -> Result<Option<HistoryQuery
             )
         }
         ast::Amount::ManaSpent(spent) => {
-            if spent.source.is_some() || !matches!(spent.what.as_ref(), ast::ObjectRef::This(_)) {
+            // CR 400.7d, 601.2h, 608.2h: the reader's own cast, or its
+            // trigger's.
+            let what = &*spent.what;
+            if !(matches!(what, ast::ObjectRef::This(_))
+                || crate::references::names_source(what)
+                || matches!(
+                    super::condition::event_role(what),
+                    Some(kir::EventObjectRole::CastSpell | kir::EventObjectRole::Entered)
+                ))
+            {
                 return Err("mana_spent:subject");
             }
-            match spent.quantity {
-                ast::AmountManaSpentQuantity::Total => HistoryQuery::mana_spent(None),
-                ast::AmountManaSpentQuantity::DistinctColors => HistoryQuery::colors_spent(),
-                // CR 106.3: snow is a property of the mana's source, which
-                // the cast record does not keep.
-                ast::AmountManaSpentQuantity::Snow => return Err("mana_spent:snow"),
-            }
+            spent_amount(spent)?
         }
         ast::Amount::CastCount(count) => {
             let what = count.what.as_ref();

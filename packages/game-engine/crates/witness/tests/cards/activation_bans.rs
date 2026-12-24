@@ -30,10 +30,7 @@ fn planned(g: &Game, generic: u64, colored: Vec<Color>) -> Option<Vec<String>> {
     let plan = plan_for(
         &g.prepared.catalog,
         &o.view,
-        &ManaCost {
-            generic: Quantity::from_u64(generic),
-            colored,
-        },
+        &ManaCost::new(Quantity::from_u64(generic), colored),
         None,
     )?;
     Some(

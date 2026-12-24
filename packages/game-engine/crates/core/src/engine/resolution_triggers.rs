@@ -143,6 +143,10 @@ enum CreatorProgram {
     Triggered {
         index: u32,
     },
+    /// CR 605.3b: the steps of a mana ability.
+    Mana {
+        index: u32,
+    },
     /// CR 103.6b: the revealed card's opening-hand action. No invocation
     /// creates it; its creator id is allocated for the row alone.
     OpeningHand,
@@ -307,9 +311,11 @@ impl CreatorProgram {
                 }
             },
             StackKind::Triggered { .. } => Err("a resolution trigger cannot create another".into()),
-            StackKind::Replacement { .. } => {
-                Err("a replacement's body creates no delayed trigger".into())
-            }
+            StackKind::Body {
+                by: BodyCause::ManaAbility { index, .. },
+                ..
+            } => Ok(Self::Mana { index }),
+            StackKind::Body { .. } => Err("a replacement's body creates no delayed trigger".into()),
         }
     }
 
@@ -357,6 +363,11 @@ impl CreatorProgram {
             Self::Triggered { index } => {
                 definition.triggered.get(index as usize).map(|a| &a.program)
             }
+            Self::Mana { index } => definition
+                .mana_abilities
+                .get(index as usize)?
+                .then
+                .as_deref(),
             // An emblem's program is on the emblem (`creator_program`).
             Self::Emblem { .. } => None,
             Self::PermanentCompletion | Self::SpellStatic => None,

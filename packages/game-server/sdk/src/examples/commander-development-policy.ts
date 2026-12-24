@@ -12,7 +12,7 @@ function quantity(value: string): bigint {
 }
 function whiteCost(cost: ManaCost): bigint {
   const generic = quantity(cost.generic);
-  if (generic < 0n || cost.colored.some(color => color !== 'W')) return fail();
+  if (generic < 0n || cost.parts?.length || cost.colored.some(color => color !== 'W')) return fail();
   return generic + BigInt(cost.colored.length);
 }
 /**
@@ -38,7 +38,7 @@ export function commanderDevelopmentPolicy(
   const ownPool = view.players.find(player => player.player === viewer)?.mana;
   const white = (): bigint => {
     if (ownPool === undefined) return fail();
-    const amount = quantity(ownPool.W ?? '0');
+    const amount = ownPool.reduce((n, mana) => mana.color === 'W' && !mana.rule ? n + quantity(mana.amount) : n, 0n);
     return amount < 0n ? fail() : amount;
   };
   const {shape,candidates} = request;
@@ -82,9 +82,14 @@ export function commanderDevelopmentPolicy(
     }
     case 'spend_mana': {
       if(shape.shape!=='pay' || shape.step.step!=='spend') return fail();
-      const required=whiteCost(shape.cost);
-      if(quantity(shape.pool.unrestricted.W ?? '0')<required) return fail();
-      return {answer:'pay',pay:{step:'spend',unrestricted:required===0n?{}:{W:String(required)}}};
+      let required=whiteCost(shape.cost);
+      const units=shape.pool.flatMap((mana,group)=>{
+        const held=quantity(mana.amount), amount=mana.color!=='W' || mana.rule ? 0n : held<required ? held : required;
+        required-=amount;
+        return amount>0n ? [{group,amount:String(amount)}] : [];
+      });
+      if(required!==0n) return fail();
+      return {answer:'pay',pay:{step:'spend',units}};
     }
     case 'attackers': {
       if(shape.shape!=='declare') return fail();

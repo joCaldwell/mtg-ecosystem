@@ -742,10 +742,7 @@ pub(super) fn airbend(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Inst
         },
         action: kir::PlayAction::Cast,
         holder: kir::PlayHolder::Owner,
-        cost: Some(kir::PermissionCost::mana(ManaCost {
-            generic: 2.into(),
-            colored: vec![],
-        })),
+        cost: Some(kir::PermissionCost::mana(ManaCost::new(2, vec![]))),
         spend: None,
         until: kir::Until::Indefinite,
     };

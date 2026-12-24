@@ -53,7 +53,7 @@ impl LimitStopState {
                 RuleFault::TriggerIdCapacityExceeded { .. }
                 | RuleFault::StackIdCapacityExceeded { .. }
                 | RuleFault::EventGroupDepthCapacityExceeded { .. }
-                | RuleFault::RestrictedManaBucketCapacityExceeded { .. },
+                | RuleFault::ManaKindCapacityExceeded { .. },
             ) => (LimitKind::Other, None),
         }
     }

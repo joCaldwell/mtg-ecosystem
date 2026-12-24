@@ -37,6 +37,7 @@ mod fuse;
 mod inspection;
 pub(crate) mod keywords;
 pub(crate) mod linked_exile;
+mod mana_steps;
 pub(crate) mod meanings;
 mod modal;
 pub(crate) mod names;
@@ -52,7 +53,8 @@ mod sagas;
 pub(crate) mod takes;
 pub(crate) mod turn_facts;
 pub(crate) use turn_facts::{
-    departure, history_amount, moves_this_turn, player_history, reads_player_history,
+    departure, history_amount, mana_spent, moves_this_turn, player_history, reads_player_history,
+    spent_amount,
 };
 pub(crate) mod vars;
 
