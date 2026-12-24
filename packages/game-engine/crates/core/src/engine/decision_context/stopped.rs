@@ -168,7 +168,9 @@ fn mana_sources(
             && object.controller == viewer
             && object.phased_out.is_none()
             && !listed.iter().any(|(_, other)| *other == id)
-            && !txn.current_mana_abilities(id)?.is_empty()
+            // CR 305.6: a land's types give it mana abilities too.
+            && (!txn.current_mana_abilities(id)?.is_empty()
+                || !txn.intrinsic_mana_colors(id)?.is_empty())
         {
             sources.push((txn.handle_for(viewer, id)?, id));
         }
