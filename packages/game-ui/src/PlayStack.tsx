@@ -100,15 +100,18 @@ export function stackLine(card: PlayCard, led?: ReactNode): ReactNode {
   return <>{led && <>{led}{!paid && arrow ? ' ' : ' · '}</>}{paid}{paid && rest && (arrow ? ' ' : ' · ')}{rest}</>;
 }
 
-/** A row's second line: its stack line, an ability's led by its kind, as it
- * shares its source's name; else its type. What was paid stands apart from the
+/** A row's second line: its stack line, a trigger's led by what it does and
+ * an ability's by its kind, as it shares its source's name; else its type. What was paid stands apart from the
  * rest, so a stack row can keep it whole. */
 function RowSub({ card }: { card: PlayCard }) {
-  const kind = card.onStack?.kind, led = kind === 'trigger' ? 'Trigger' : kind === 'ability' ? 'Ability' : null;
+  const kind = card.onStack?.kind, modes = card.onStack?.modes, does = modes ? undefined : card.onStack?.does, several = modes && modes.length > 1 || undefined;
+  const led = does ? <PlayManaText text={does} /> : kind === 'trigger' ? 'Trigger' : kind === 'ability' ? 'Ability' : null;
   const { paid, rest, arrow } = stackParts(card);
-  if (!paid) return <span className={styles.rowSub}>{stackLine(card, led) ?? card.face.typeLine}</span>;
-  return <span className={styles.rowSub} data-paid="">
-    <span className={styles.rowPaid}>{led && `${led} · `}{paid}</span>
+  // Its targets go first, so a cut line still says them.
+  if (does && arrow && !paid) return <span className={styles.rowSub}><PlayArrowText text={targetText(card.onStack!.targets) ?? ''} /> · <PlayManaText text={[does, ...card.onStack!.lines ?? []].join(' · ')} /></span>;
+  if (!paid) return <span className={styles.rowSub} data-modes={several}>{stackLine(card, led) ?? (does ? led : card.face.typeLine)}</span>;
+  return <span className={styles.rowSub} data-paid="" data-modes={several}>
+    <span className={styles.rowPaid}>{led && <>{led} · </>}{paid}</span>
     {rest && <>{' '}<span className={styles.rowRest}>{!arrow && <span className={styles.rowDot}>· </span>}{rest}</span></>}
   </span>;
 }

@@ -5,6 +5,9 @@ use chosen_cost::{Bound, bound_short};
 use face_down::SpecialActionKind;
 use mtg_contracts::mana_spend::payable;
 
+mod drops;
+use drops::Reach;
+
 /// What a player could pay one total with. It is an upper bound: each source
 /// counts once toward every set of colours that holds one it offers. Overlap
 /// (a creature that both convokes and makes mana) can only hide a hint.
@@ -338,6 +341,7 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
         _ => return None,
     }
     let ceiling = chosen_cost::mana_ceiling(txn, player)?;
+    let reach = Reach::of(txn, player).ok()?;
     let candidates: Vec<_> = d
         .candidates
         .iter()
@@ -349,6 +353,7 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
             if let Action::ActivateAbility { object, ability } = action {
                 let activated = txn.object_activated(*object, *ability).ok()?;
                 let (cost, open) = txn.activation_bound(*object, player, activated).ok()??;
+                let open = drops::both(open, reach.activation_cut(*object, activated)?);
                 let cost = open.least(cost)?;
                 let marks = payments::CostMarks::of(&cost).with_x(activated.x_mana > 0);
                 let use_on = payments::ManaUse::activation(
@@ -387,7 +392,7 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
                 return short(txn, player, &due, supply.all, 0)?.then_some(i as u32);
             }
             let action = proposals::CastAction::of(action, |object| Ok(*object)).ok()??;
-            cast_short(txn, player, &ceiling, action)?.then_some(i as u32)
+            cast_short(txn, player, (&ceiling, &reach), action)?.then_some(i as u32)
         })
         .collect();
     (!candidates.is_empty()).then_some(ManaHint::ShortCasts {
@@ -468,7 +473,7 @@ fn no_option_short(
 fn cast_short(
     txn: &RulesTxn,
     player: PlayerId,
-    ceiling: &chosen_cost::ManaCeiling,
+    (ceiling, reach): (&chosen_cost::ManaCeiling, &Reach<'_>),
     action: proposals::CastAction,
 ) -> Option<bool> {
     let ways = proposals::propose(txn, player, action, proposals::Prices::All).ok()?;
@@ -485,6 +490,9 @@ fn cast_short(
         false => (txn.open_target_cut(source, player, cast.cast_from)).ok()?,
     };
     let def = txn.proposal_definition(source, cast.face_down).ok()?;
+    if reach.opens_way(def) {
+        return None;
+    }
     // CR 601.2a-b, 601.2f: so can one that reads what a cost option takes,
     // picked and measured once the card has left its zone.
     let announced = match (def.keyed_cast_options()).any(|(_, option)| option.less.is_some()) {
@@ -499,19 +507,29 @@ fn cast_short(
         let (face, card) = ((cast.face, cast.face_down), cast.original_object);
         let printed = &def.characteristics;
         let spell = casting::proposal_values(txn, object, face.0, face.1, player, printed).ok()?;
+        let proposed = Object {
+            id: source,
+            controller: player,
+            ..object.clone()
+        };
+        let cut = reach.cast_cut(&proposed, &spell, def)?;
         // CR 611.2f, 611.3a: the tap keywords it would have as cast now.
         let keywords = payments::proposed_tap_keywords(txn, player, card, def, &spell).ok()?;
         let use_on = payments::ManaUse::proposed(txn, &cast, object, def).ok()?;
         let spend = use_on.spend();
         let supply = ceiling.for_use(|| Ok(use_on));
-        Purse::new(txn, player, (def.delve, keywords), spend, None, &supply)
+        let mut purse = Purse::new(txn, player, (def.delve, keywords), spend, None, &supply)?;
+        if def.delve {
+            purse.grave += reach.buried(&mtg_contracts::kir::Pred(vec![]))?;
+        }
+        Some((purse, cut))
     };
     let object = txn.current(cast.original_object).ok()?;
     let plain = purse(object)?;
     // CR 106.6, 702.103b: some mana can be for the Aura alone, or not for it.
     let aura = attachments::as_bestowed(object, def).map(|aura| purse(&aura));
     for way in proposals::ways_of(txn, ways).ok()? {
-        let purse = match way.makes_aura(def) {
+        let (purse, cut) = match way.makes_aura(def) {
             true => aura.as_ref()?.as_ref()?,
             false => &plain,
         };
@@ -538,6 +556,7 @@ fn cast_short(
                 }
             }
         }
+        open = drops::both(open, cut.clone());
         for outcome in proposals::symbol_ways(txn, &way).ok()? {
             let declared = Declaration::announcing([], None, &outcome.payments);
             if !life_short(txn, player, &outcome.life)?

@@ -1,7 +1,7 @@
 import { useMemo, type Dispatch, type SetStateAction } from 'react';
 import { spokenMana, type PlayAdapter, type PlayCard, type PlayMenuItem, type PlayMenuTarget, type PlayPlace } from '@multiverse/game-ui';
 import type { DecisionBinding, DecisionRequest } from '../../decisions/controls.ts';
-import { cardOffers, playOffers, shortCasts, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import { cardOffers, namedSlots, playOffers, shortCasts, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { dropped, dropTablePairs, subjectSlots, type TablePairing } from '../../decisions/table-pairing.ts';
 import { partWords } from '../../presentation/live-mana.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
@@ -44,6 +44,8 @@ export interface LiveAdapterInput {
   readonly stage: LiveStage;
   readonly form: LiveFormState;
   readonly piles: LivePiles;
+  /** Shows the viewer's own board again; none while it shows. */
+  readonly goHome: (() => void) | null;
   readonly stackMenu: { readonly has: (id: string) => boolean; readonly open: (id: string, anchor: HTMLElement) => void };
   readonly printed: ReadonlyMap<string, PrintedSource>;
   readonly cardAt: (id: string) => PlayCard | undefined;
@@ -59,7 +61,7 @@ const paysWords = (symbol: string) => /^\d+$/.test(symbol) ? 'generic' : spokenM
 export function useLiveAdapter({
   own, model, view, asked, draft, binding, current, identity, handIds, setHandOrder,
   pick, pairing, declaring, attacking, ordering, state, draftStep, take, takes, offered,
-  move, browse, setBrowse, autopilot, payment, stage, form, piles, stackMenu, printed, cardAt, rules, onRulesChange,
+  move, browse, setBrowse, autopilot, payment, stage, form, piles, goHome, stackMenu, printed, cardAt, rules, onRulesChange,
 }: LiveAdapterInput): PlayAdapter {
   const pileCards = model.pileCards;
   const dropOn = (place: PlayPlace): string | null | undefined =>
@@ -221,8 +223,10 @@ export function useLiveAdapter({
       const verb = verbs.length === 1 ? verbs[0]! : `${here.length} choices`;
       // A seat's chip says core's action, not the target slot's name.
       const actions = [...new Set(here.map((option) => option.action))];
-      const action = verbs.length === 1 && actions.length === 1 ? actions[0] : undefined;
-      return { label: places.length ? `${verb} ${places.join(', ')}` : verb, picked, ...(action ? { short: action } : {}),
+      // Offered to several of the bar's numbered targets, it says which it is chosen for.
+      const mine = picked && !pick.single ? (namedSlots(asked!, draft?.explanation) ?? []).flatMap(({ slot, name }, i) => here.some((option) => option.slot === slot && state.picks[slot]?.includes(option.index)) ? [{ at: i + 1, name }] : []) : [];
+      const action = actions.length === 1 && actions[0] ? [actions[0], mine.map(({ at }) => at).join(', ')].filter(Boolean).join(' ') : undefined;
+      return { label: places.length ? `${verb} ${places.join(', ')}` : verbs.length > 1 && mine.length ? mine.map(({ at, name }) => `${at}. ${name}`).join(' ') : verb, picked, ...(action ? { short: action } : {}),
         ...(count > 1 ? { count } : {}), ...(payment.payment && pick.single ? { grouped: true } : {}), ...(quiet || !picked && piles.idle?.has(id) ? { quiet: true } : {}),
         ...(offers.length ? { offers } : {}), ...(uses.size ? { uses: [...uses.values()] } : {}) };
     },
@@ -236,7 +240,12 @@ export function useLiveAdapter({
       if (current && pairing && asked) {
         if (pile) { pile.click(); return; }
         const next = pairChoose(pairing, asked, state, id);
-        if (next) draftStep(next);
+        if (!next) return;
+        draftStep(next);
+        // Sent at a planeswalker on another board, with attackers left to send: back to the viewer's own.
+        const at = state.armed;
+        if (attacking && at !== null && next.armed === null && (next.picks[at]?.length ?? 0) > (state.picks[at]?.length ?? 0)
+          && attacking.slots.some((slot) => slot.allowed.length > 0 && !next.picks[slot.slot]?.length)) goHome?.();
         return;
       }
       if (payment.sources) { if (payment.tapsOnClick(id)) payment.tapFor(id); else payment.chooseSource(id); return; }
@@ -255,5 +264,5 @@ export function useLiveAdapter({
       }
       take(here);
     },
-  }), [own, current, pick, pairing, declaring, asked, state, draft, binding, payment.sources, payment.running, payment.ready, payment.staging, payment.readNow, payment.advised, payment.payment, payment.edited, payment.follow, view, autopilot.canYield, rules, onRulesChange, autopilot.verdict, autopilot.pilotStatus, printed, handKey, pileCards, browse, model.piles, piles.key, form.formDraft]);
+  }), [own, current, pick, pairing, declaring, asked, state, draft, binding, payment.sources, payment.running, payment.ready, payment.staging, payment.readNow, payment.advised, payment.payment, payment.edited, payment.follow, view, autopilot.canYield, rules, onRulesChange, autopilot.verdict, autopilot.pilotStatus, printed, handKey, pileCards, browse, model.piles, piles.key, form.formDraft, goHome]);
 }
