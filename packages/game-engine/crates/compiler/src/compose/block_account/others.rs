@@ -197,6 +197,22 @@ impl Walker<'_> {
                 return Ok(object);
             }
         }
+        // "Each other creature becomes a copy of target nonlegendary creature."
+        if let Some(step) = step_of(path)
+            && within(&format!("{step}/what"), path)
+        {
+            let copied = format!("{step}/spec/copyOf");
+            let target = self.out.iter().find_map(|entry| match entry {
+                RefEntry::Ref(row) if row.path == copied => match row.r#ref.as_ref() {
+                    ResolvedRef::Target(target) => Some(target.slot),
+                    _ => None,
+                },
+                _ => None,
+            });
+            if let Some(slot) = target {
+                return Ok(target_ref(slot));
+            }
+        }
         if self.per_member(path) {
             return Err(no("other:member"));
         }

@@ -204,7 +204,7 @@ pub(crate) fn distinct_target(node: &ast::ObjectRef) -> Option<String> {
         let slot = held.distinct_target?;
         table.excluded(&format!("{}/filter", held.path));
         table.excluded(&held.path);
-        table.selections.get(&slot).cloned()
+        table.selections.get(&(in_quoted(), slot)).cloned()
     })
 }
 

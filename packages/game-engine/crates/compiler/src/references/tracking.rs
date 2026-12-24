@@ -558,8 +558,9 @@ pub(crate) fn slot_of_selection(selection: &str) -> Option<i64> {
     BLOCK.with(|block| {
         let block = block.borrow();
         let table = block.as_ref()?;
-        let mut slots = table.selections.iter().filter(|(_, id)| *id == selection);
-        let (&slot, _) = slots.next()?;
+        let mut slots = (table.selections.iter())
+            .filter(|((quoted, _), id)| *quoted == super::in_quoted() && *id == selection);
+        let (&(_, slot), _) = slots.next()?;
         slots.next().is_none().then_some(slot)
     })
 }
@@ -581,6 +582,6 @@ pub(crate) fn selection_of(slot: i64) -> Option<String> {
         block
             .borrow()
             .as_ref()
-            .and_then(|table| table.selections.get(&slot).cloned())
+            .and_then(|table| table.selections.get(&(super::in_quoted(), slot)).cloned())
     })
 }

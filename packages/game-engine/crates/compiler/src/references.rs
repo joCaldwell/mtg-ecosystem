@@ -136,8 +136,9 @@ struct Table {
     /// (`StepResult { step }`) name.
     nodes: HashMap<Address, Held>,
     /// The selection id of each of the account's block-local target slots
-    /// (CR 115.1, 601.2c), read from the target mention it resolved.
-    selections: HashMap<i64, String>,
+    /// (CR 115.1, 601.2c), read from the target mention it resolved. A
+    /// quoted ability numbers its own (CR 113.10).
+    selections: HashMap<(bool, i64), String>,
     /// The printed player each selection that announces one names.
     target_players: HashMap<String, ast::PlayerRef>,
     /// The program instruction each step path lowered to, as the block
@@ -441,7 +442,8 @@ pub(crate) fn install<'a>(ability: &'a ast::Ability, refs: &[RefEntry]) -> Insta
                 .get(&entry.path)
                 .or_else(|| selections.get(&format!("{}/of", entry.path)))
         {
-            table.selections.insert(target.slot, id.clone());
+            let quoted = crate::resolution::in_quoted(&entry.path);
+            table.selections.insert((quoted, target.slot), id.clone());
         }
     }
     let previous = BLOCK.with(|block| block.borrow_mut().replace(table));
