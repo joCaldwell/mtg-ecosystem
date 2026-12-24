@@ -442,7 +442,7 @@ export const TOOLS: ToolDef[] = [
     run: ({ db, actor }, a) => {
       const deck = a.deck === undefined ? undefined : deckId(db, actor, a.deck);
       const limit = a.limit ?? 20;
-      let shown: CardRow[], total: number;
+      let shown: CardRow[], total: number, closest: true | undefined;
       try {
         const page = search(db, actor, a.query, {
           deckId: deck,
@@ -450,7 +450,7 @@ export const TOOLS: ToolDef[] = [
           limit,
         });
         shown = page.cards as unknown as CardRow[];
-        total = page.total;
+        ({ total, closest } = page);
       } catch (e) {
         if (e instanceof SearchError)
           throw new ServiceError(
@@ -468,7 +468,7 @@ export const TOOLS: ToolDef[] = [
         );
       const ctx = contextFor(db, actor, shown, deck, !!a.include_my_decks);
       return [
-        `${shown.length} result(s) for "${a.query}"${deck !== undefined ? ` in the context of deck ${deck}` : ""}` +
+        closest ? `No card is named "${a.query}". Closest names:` : `${shown.length} result(s) for "${a.query}"${deck !== undefined ? ` in the context of deck ${deck}` : ""}` +
           (total > shown.length ? ` — ${total} match in all; narrow the query to see the rest.` : "."),
         ...shown.map((c) => cardWithContext(c, ctx(c))),
       ].join("\n");
