@@ -47,6 +47,11 @@ fn check_activation_costs(d: &Definition, a: &ActivatedAbility) -> Result<(), St
             return cell("cost", "computed_life:keyword_or_zone");
         }
     }
+    // Only what was chosen in secret is there to reveal.
+    let links = kir::Links::of(d);
+    if !(a.cost.revealed_choices()).all(|link| links.is_secret(link)) {
+        return cell("cost", "reveal_choice");
+    }
     // CR 601.2h: restore finds the exile recorded directly before the
     // activation, so no Phyrexian life payment may come between them.
     if !a.cost.validate_terms(a.functioning_zone, false)
@@ -366,7 +371,7 @@ pub(super) fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), Stri
                 a.cost.exiles_source(),
                 a.cost.chosen_counter_removal().is_some(),
                 a.only_in_combat(),
-                kir::Links::of(d),
+                kir::Links::of(d).revealed_by(&a.cost),
                 false,
             )?;
         }

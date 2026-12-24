@@ -490,7 +490,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 a.cost.chosen_counter_removal().is_some(),
                 false,
                 a.only_in_combat(),
-                Links::of(d),
+                Links::of(d).revealed_by(&a.cost),
             )?;
         }
     }

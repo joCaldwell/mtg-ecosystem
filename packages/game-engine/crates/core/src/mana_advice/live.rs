@@ -1840,7 +1840,8 @@ fn cost_limit<'t, A: 't>(
                 subject: CounterPlacementSubject::Source,
                 ..
             }
-            | CostTerm::Loyalty { .. } => Limit::Plain,
+            | CostTerm::Loyalty { .. }
+            | CostTerm::RevealChoice { .. } => Limit::Plain,
             // The one counter that pays it might be the one a source removes.
             CostTerm::RemoveChosenCounters { .. } if counters => Limit::Refuse,
             CostTerm::PlaceCounters {

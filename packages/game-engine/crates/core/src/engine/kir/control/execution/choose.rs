@@ -457,7 +457,7 @@ fn bind_pick(
             _ => return Err("missing inspected pool binding".into()),
         },
         Node::Choose {
-            chooser: ChoiceBy::Decision { player },
+            chooser: ChoiceBy::Decision { player, .. },
             ..
         } => {
             // CR 800.4g: `for_` stays the player it was to be chosen by.

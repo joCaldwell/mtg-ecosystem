@@ -524,6 +524,10 @@ pub enum VisibleTableEvent {
         player: PlayerId,
         pile: u8,
     },
+    /// What players chose in secret, shown to everyone at once.
+    ChoicesRevealed {
+        choices: Vec<RevealedChoice>,
+    },
     /// CR 800.4a, 104.5: `player` left the game, and the objects they owned
     /// outside the stack left with it. One per departing player, after the
     /// life or poison change that caused it and before their stack objects
@@ -536,4 +540,12 @@ pub enum VisibleTableEvent {
         objects: Vec<ObjectHandle>,
         permanents: u32,
     },
+}
+
+/// One answer given in secret and now public.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RevealedChoice {
+    pub player: PlayerId,
+    pub answer: VisibleAnswer,
 }

@@ -182,7 +182,13 @@ pub type ResolutionCost = CostTerm<ManaRequirement, Amount>;
 #[serde(tag = "by", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ChoiceBy {
     /// CR 608.2d: `player` decides.
-    Decision { player: PlayerExpr },
+    Decision {
+        player: PlayerExpr,
+        /// "Secretly choose": only the player who chose knows the answer, until
+        /// the cost of the ability that reads it reveals it.
+        #[serde(default, skip_serializing_if = "is_false")]
+        secret: bool,
+    },
     /// CR 705.1-705.2, 706.1, 608.2d: the outcome is random. `player`
     /// performs the random action (flips the coin, rolls the die, picks at
     /// random); nobody is asked, and the result comes from the match's
@@ -214,6 +220,10 @@ pub enum ChoiceBy {
         start: Option<PlayerExpr>,
         #[serde(default, skip_serializing_if = "is_false")]
         vote: bool,
+        /// "Secretly chooses": nobody sees another's answer until all are
+        /// given, and then everyone sees them all.
+        #[serde(default, skip_serializing_if = "is_false")]
+        secret: bool,
     },
 }
 

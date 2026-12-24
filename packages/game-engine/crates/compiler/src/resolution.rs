@@ -487,8 +487,9 @@ impl Resolution {
                             ast::StaticEffectCastRestrictionWhatThis { noun },
                         ));
                     }
-                    ast::SelfReference::UnanimousChoiceDamageSource(_)
-                    | ast::SelfReference::StaticEffectCommanderPregameChoiceWhat(_) => {
+                    // Its lowering reads it as the source, whatever it says.
+                    ast::SecretChoiceSource(_) => {}
+                    ast::SelfReference::StaticEffectCommanderPregameChoiceWhat(_) => {
                         return Err(unsupported(path, "ref:self:no_this_form"));
                     }
                 }

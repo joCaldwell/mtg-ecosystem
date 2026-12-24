@@ -56,7 +56,7 @@ pub(super) fn picked(
             chooser: if cards.random {
                 kir::ChoiceBy::Random { player }
             } else {
-                kir::ChoiceBy::Decision { player }
+                kir::ChoiceBy::decision(player)
             },
             domain: kir::ChoiceDomain::Objects {
                 set: SetExpr::Matching {

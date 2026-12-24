@@ -140,9 +140,7 @@ impl Site<'_> {
                 }
                 let picked = self.vars.bind();
                 Some(Node::Choose {
-                    chooser: kir::ChoiceBy::Decision {
-                        player: payer.clone(),
-                    },
+                    chooser: kir::ChoiceBy::decision(payer.clone()),
                     var: picked.id(),
                     domain: kir::ChoiceDomain::Objects {
                         set: SetExpr::battlefield(filter),

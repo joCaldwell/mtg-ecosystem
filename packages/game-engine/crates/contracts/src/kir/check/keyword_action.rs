@@ -50,7 +50,7 @@ impl Walk<'_, '_> {
         // creatures. Only the selected incarnation can be designated.
         let Node::Choose {
             var,
-            chooser: ChoiceBy::Decision { player },
+            chooser: ChoiceBy::Decision { player, .. },
             domain:
                 ChoiceDomain::Objects {
                     set,
@@ -194,7 +194,10 @@ impl Walk<'_, '_> {
                 [
                     Node::Choose {
                         var: chosen,
-                        chooser: ChoiceBy::Decision { player: chooser },
+                        chooser:
+                            ChoiceBy::Decision {
+                                player: chooser, ..
+                            },
                         domain:
                             ChoiceDomain::Objects {
                                 set,

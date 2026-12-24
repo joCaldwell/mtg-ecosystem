@@ -686,6 +686,10 @@ fn project_sampled_world(
                 "observation.view.objects[{i}].attached_to"
             )));
         }
+        // A sampled world would copy the real answer.
+        if txn.kept(object).has_hidden() {
+            return Err(unsupported("a secret choice still hidden"));
+        }
         times.extend(
             [
                 object.keyword_timestamp,

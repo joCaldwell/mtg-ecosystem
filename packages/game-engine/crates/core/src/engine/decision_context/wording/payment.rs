@@ -472,6 +472,7 @@ pub(in crate::engine::decision_context) fn payment_order(
         let mut label = match &bound.term {
             CostTerm::Mana { .. } => return None,
             CostTerm::TapSource => format!("Tap {}", source()),
+            CostTerm::RevealChoice { .. } => "Reveal your choice".into(),
             CostTerm::Object { cost } => {
                 let (action, objects) = match cost {
                     ObjectCost::Source { action } => (*action, source()),
@@ -854,6 +855,7 @@ pub(super) fn cost_term_words<A>(term: &CostTerm<mtg_contracts::ManaCost, A>) ->
             format!("Put {} on {on}", counters(amount, Some(counter)))
         }
         CostTerm::Loyalty { change } => menu::loyalty(change),
+        CostTerm::RevealChoice { .. } => "Reveal your choice".into(),
     })
 }
 

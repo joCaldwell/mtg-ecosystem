@@ -97,6 +97,7 @@ mod ring;
 mod rule_conditions;
 mod sagas;
 mod search_projection;
+mod secret_choices;
 mod simultaneous_sets;
 mod source_copies;
 mod source_exclusion;

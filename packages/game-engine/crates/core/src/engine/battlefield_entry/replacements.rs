@@ -512,13 +512,14 @@ fn own_entry_statics(
         for choice in definition.entry_choices() {
             // CR 702.104a: or the player just chosen.
             let chooser = match &choice.chooser {
-                ChoiceBy::Decision { player } if let Some(link) = player.answer_link() => {
+                ChoiceBy::Decision { player, .. } if let Some(link) = player.answer_link() => {
                     (txn.kept(entrant).player(link)).ok_or("no player was chosen on entry")?
                 }
                 _ => entrant.controller,
             };
             let picked = txn.chosen_on_entry(previous, chooser, shown(chooser), choice.clone())?;
-            entrant.keep(choice.link, turn, chooser, picked);
+            let hidden = choice.chooser.is_secret();
+            entrant.keep(choice.link, hidden, turn, chooser, picked);
         }
     }
     // CR 122.6, 614.1c, 715.3a: these counters are part of the entry,

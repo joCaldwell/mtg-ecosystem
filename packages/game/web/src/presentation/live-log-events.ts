@@ -320,8 +320,23 @@ export function chosen(lines: Lines, view: View, was: ReadonlyMap<string, Visibl
   for (const object of view.objects) {
     if (JSON.stringify(was.get(object.handle)?.choices) === JSON.stringify(object.choices)) continue;
     lines.at = eventAt(events, (e) => ((e.kind === 'moved' || e.kind === 'departed') && e.successor === object.handle) || (e.kind === 'token_created' && e.object === object.handle));
-    for (const { by, value } of object.choices ?? []) lines.add(by ?? object.controller, [`Chose ${answerWords(value, (player) => seatWords(view, player))} for `, { object }]);
+    // A secret answer shown now has a line of its own.
+    if (was.get(object.handle)?.choices?.length && events.some((e) => e.kind === 'choices_revealed')) continue;
+    for (const { by, value } of object.choices ?? []) {
+      const said = value.chosen === 'hidden' ? 'Chose in secret for ' : `Chose ${answerWords(value, (player) => seatWords(view, player))} for `;
+      lines.add(by ?? object.controller, [said, { object }]);
+    }
   }
+}
+
+/** What players had chosen in secret, as everyone is shown it. */
+export function unsealed(lines: Lines, view: View, events: readonly VisibleTableEvent[]): void {
+  for (const [i, e] of events.entries()) {
+    if (e.kind !== 'choices_revealed') continue;
+    lines.at = i;
+    for (const { player, answer } of e.choices) lines.add(player, [`Revealed their choice: ${answerWords(answer, (seat) => seatWords(view, seat))}`]);
+  }
+  lines.at = undefined;
 }
 
 /** Each declaration at core's event for it (CR 508.1, 509.1); creatures put

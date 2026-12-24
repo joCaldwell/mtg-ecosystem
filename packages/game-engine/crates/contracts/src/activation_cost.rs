@@ -232,6 +232,11 @@ pub enum CostTerm<M = ManaCost, A = Quantity> {
     Loyalty {
         change: Quantity,
     },
+    /// "Reveal the player you chose": the source shows everyone what its
+    /// secret choosing ability `link` got. Only the player who chose can.
+    RevealChoice {
+        link: u32,
+    },
 }
 
 impl<M: Clone, A> CostTerm<M, A> {
@@ -272,6 +277,7 @@ impl<M: Clone, A> CostTerm<M, A> {
             Self::Loyalty { change } => CostTerm::Loyalty {
                 change: change.clone(),
             },
+            Self::RevealChoice { link } => CostTerm::RevealChoice { link: *link },
         }
     }
 }
@@ -367,6 +373,16 @@ pub fn computed_life_cost(amount: &Amount) -> Result<(), &'static str> {
     }
 }
 
+impl<A> ActivationCost<A> {
+    /// The secret choosing abilities whose answers paying this shows.
+    pub fn revealed_choices(&self) -> impl Iterator<Item = u32> {
+        self.0.iter().filter_map(|term| match term {
+            CostTerm::RevealChoice { link } => Some(*link),
+            _ => None,
+        })
+    }
+}
+
 impl<A: LifeAmount> ActivationCost<A> {
     pub fn mana_only(&self) -> Option<&ManaCost> {
         match self.0.as_slice() {
@@ -403,7 +419,7 @@ impl<A: LifeAmount> ActivationCost<A> {
             return false;
         }
         let battlefield = zone == FunctioningZone::Battlefield;
-        let mut seen = [false; 9];
+        let mut seen = [false; 10];
         for term in &self.0 {
             let (slot, valid) = match term {
                 CostTerm::Mana { cost } => (0, cost.is_valid()),
@@ -501,6 +517,9 @@ impl<A: LifeAmount> ActivationCost<A> {
                             || self.0.len() == 2 && (self.taps_source() || self.mana().is_some())),
                 ),
                 CostTerm::Loyalty { .. } => (6, battlefield && !immediate && self.0.len() == 1),
+                CostTerm::RevealChoice { .. } => {
+                    (9, battlefield && !immediate && self.0.len() == 1)
+                }
                 CostTerm::RemoveChosenCounters {
                     filter,
                     counter,

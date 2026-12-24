@@ -4325,6 +4325,20 @@
             "word"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Another player chose it in secret, and it isn't revealed yet.",
+          "properties": {
+            "chosen": {
+              "const": "hidden",
+              "type": "string"
+            }
+          },
+          "required": [
+            "chosen"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -10923,6 +10937,26 @@
         }
       ]
     },
+    "RevealedChoice": {
+      "additionalProperties": false,
+      "description": "One answer given in secret and now public.",
+      "properties": {
+        "answer": {
+          "$ref": "#/$defs/ChoiceAnswer"
+        },
+        "player": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "player",
+        "answer"
+      ],
+      "type": "object"
+    },
     "RevealedFaceDown": {
       "additionalProperties": false,
       "description": "CR 708.9: a face-down card revealed as its owner left the game, named by\nthe viewer's handle for that spell or permanent just before it left.",
@@ -17121,6 +17155,27 @@
             "kind",
             "player",
             "pile"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "What players chose in secret, shown to everyone at once.",
+          "properties": {
+            "choices": {
+              "items": {
+                "$ref": "#/$defs/RevealedChoice"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "choices_revealed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "choices"
           ],
           "type": "object"
         },

@@ -300,6 +300,27 @@ pub(crate) fn kept_link(domain: &kir::ChoiceDomain) -> Option<u32> {
     })
 }
 
+/// What a permanent of the card keeps, by link.
+pub(crate) fn kept_links() -> kir::Links {
+    OPEN_CHOICES.with_borrow(|open| {
+        kir::Links::listed(
+            (open.iter()).filter_map(|choice| match (choice.of, &choice.named) {
+                (kir::Answered::Kept { .. }, Named::Value(kind)) => {
+                    Some(kir::RefKind::Value(*kind))
+                }
+                (kir::Answered::Kept { .. }, Named::Player) => Some(kir::RefKind::Player),
+                (kir::Answered::Kept { .. }, Named::Word) => Some(kir::RefKind::Word),
+                _ => None,
+            }),
+        )
+    })
+}
+
+/// The link of the one player the permanent keeps, whom a cost reveals.
+pub(crate) fn kept_player_link() -> Option<u32> {
+    kept_link(&kir::ChoiceDomain::player(PlayerExpr::EachPlayer))
+}
+
 /// The link after those of every kept choice whose answer words can name.
 pub(crate) fn next_link() -> u32 {
     let kept = |choice: &&OpenChoice| matches!(choice.of, kir::Answered::Kept { .. });

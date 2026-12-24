@@ -676,6 +676,9 @@ pub(super) fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruc
     if let Some(instruction) = super::choices::tied(cx, s)? {
         return Ok(instruction);
     }
+    if matches!(s, ast::SecretChoice(_)) {
+        return super::choices::secret(cx, s);
+    }
     let scope = cx.vars.scope();
     let outer = cx.choice.take();
     let instruction = lower_action(cx, s);

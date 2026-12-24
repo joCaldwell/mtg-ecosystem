@@ -66,7 +66,7 @@ pub(super) fn pick(
 ) -> Result<Option<(PlayerId, Vec<ObjectId>)>, String> {
     let Node::Choose {
         var,
-        chooser: ChoiceBy::Decision { player },
+        chooser: ChoiceBy::Decision { player, .. },
         domain: ChoiceDomain::Objects { set, .. },
         body,
         ..

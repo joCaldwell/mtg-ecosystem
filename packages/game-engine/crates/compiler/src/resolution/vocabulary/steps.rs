@@ -206,7 +206,7 @@ pub enum InstructionStep {
     #[serde(rename = "vote")]
     Vote,
     #[serde(rename = "secret-choice-damage")]
-    SecretChoiceDamage,
+    SecretChoice,
     #[serde(rename = "create-role")]
     CreateRole,
     #[serde(rename = "discover")]
@@ -438,7 +438,7 @@ impl InstructionStep {
             InstructionStep::EmpowerJace => "empower-jace",
             InstructionStep::Clash => "clash",
             InstructionStep::Vote => "vote",
-            InstructionStep::SecretChoiceDamage => "secret-choice-damage",
+            InstructionStep::SecretChoice => "secret-choice-damage",
             InstructionStep::CreateRole => "create-role",
             InstructionStep::Discover => "discover",
             InstructionStep::Amass => "amass",

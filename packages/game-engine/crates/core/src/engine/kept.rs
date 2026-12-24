@@ -9,7 +9,7 @@ use super::PendingInput;
 use super::kir::{Asked, ChoiceAnswer, Picked};
 use super::{
     AttachmentHost, Candidate, CardId, CopiedValues, Object, ObjectBefore, ObjectId, PlayerId,
-    Rules, RulesTxn, Zone,
+    Rules, RulesTxn, Zone, publish,
 };
 
 use crate::query::{ChosenPlayers, PlayerView, player_in};
@@ -26,6 +26,9 @@ pub(crate) struct KeptChoice {
     pub copied: bool,
     pub turn: u64,
     pub answer: ChoiceAnswer,
+    /// Chosen in secret and not yet revealed: only who chose sees the answer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
 }
 
 /// The answers a permanent's abilities read now.
@@ -88,12 +91,18 @@ impl<'a> Kept<'a> {
         answer_shown(self.answer(link)?)
     }
 
-    /// The rows as every player sees them.
-    pub(in crate::engine) fn visible(self) -> Vec<VisibleChoice> {
+    /// The rows as `viewer` sees them. A secret one tells the others that it
+    /// was made, and nothing more.
+    pub(in crate::engine) fn visible(self, viewer: PlayerId) -> Vec<VisibleChoice> {
         let shown = |row: &KeptChoice| {
-            let value = answer_shown(&row.answer.picked)?;
+            let value = match row.hidden && row.answer.by != Some(viewer) {
+                true => VisibleAnswer::Hidden {},
+                false => answer_shown(&row.answer.picked)?,
+            };
             Some(VisibleChoice {
                 label: match value {
+                    _ if row.hidden => "Secretly chosen",
+                    VisibleAnswer::Hidden {} => "Chosen",
                     VisibleAnswer::Color { .. } => "Chosen color",
                     VisibleAnswer::CreatureType { .. } => "Chosen creature type",
                     VisibleAnswer::CardType { .. } => "Chosen card type",
@@ -110,6 +119,25 @@ impl<'a> Kept<'a> {
             })
         };
         self.counting().filter_map(shown).collect()
+    }
+
+    /// The rows as every player may know them, to order objects by.
+    pub(in crate::engine) fn public(self) -> Vec<KeptChoice> {
+        let mut rows = self.rows();
+        for row in rows.iter_mut().filter(|row| row.hidden) {
+            row.answer.picked = Picked::Nothing;
+        }
+        rows
+    }
+
+    /// Whether `player` made the choice `link` in secret and can show it.
+    pub(in crate::engine) fn revealable(self, link: u32, player: PlayerId) -> bool {
+        self.counting()
+            .any(|row| row.link == link && row.hidden && row.answer.by == Some(player))
+    }
+
+    pub(in crate::engine) fn has_hidden(self) -> bool {
+        self.rows.iter().any(|row| row.hidden)
     }
 
     /// CR 614.12c: whether `word` is a kept answer.
@@ -161,9 +189,17 @@ fn copied(copy: Option<&CopiedValues>) -> bool {
 
 impl Object {
     /// Keeps the answer `by` gave the choosing ability `link` as this enters.
-    pub(in crate::engine) fn keep(&mut self, link: u32, turn: u64, by: PlayerId, picked: Picked) {
+    pub(in crate::engine) fn keep(
+        &mut self,
+        link: u32,
+        hidden: bool,
+        turn: u64,
+        by: PlayerId,
+        picked: Picked,
+    ) {
         self.choices.push(KeptChoice {
             link,
+            hidden,
             copied: copied(self.copy.as_ref()),
             turn,
             answer: Asked::own(by).answered(picked),
@@ -208,6 +244,7 @@ impl RulesTxn {
         source: ObjectId,
         link: u32,
         answer: ChoiceAnswer,
+        hidden: bool,
     ) {
         let turn = self.state.rules.turn.number;
         let Ok(object) = self.current(source) else {
@@ -224,8 +261,28 @@ impl RulesTxn {
                 copied,
                 turn,
                 answer,
+                hidden,
             });
         }
+    }
+
+    /// The player who chose in secret shows everyone the answer `source` keeps.
+    pub(in crate::engine) fn reveal_choice(
+        &mut self,
+        source: ObjectId,
+        link: u32,
+    ) -> Result<(), String> {
+        let copied = copied(self.effective_copy(self.current(source)?));
+        let row = (self.rules_mut().objects.get_mut(&source.card))
+            .and_then(|object| {
+                (object.choices.iter_mut())
+                    .find(|row| row.link == link && row.copied == copied && row.hidden)
+            })
+            .ok_or("no secret choice to reveal")?;
+        row.hidden = false;
+        let answer = row.answer.clone();
+        publish::table_events::choices_revealed(self, &[answer]);
+        Ok(())
     }
 
     /// CR 607.2d: a permanent whose copied values are replaced loses the

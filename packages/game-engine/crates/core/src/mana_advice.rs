@@ -1215,7 +1215,8 @@ fn usable_printed(ability: &ManaAbility, object: &VisibleObject, life: &Quantity
             CostTerm::PayLife { .. } => ability.taps_source(),
             CostTerm::RemoveChosenCounters { .. }
             | CostTerm::PlaceCounters { .. }
-            | CostTerm::Loyalty { .. } => false,
+            | CostTerm::Loyalty { .. }
+            | CostTerm::RevealChoice { .. } => false,
         })
 }
 

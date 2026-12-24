@@ -144,6 +144,7 @@ pub(super) fn lower(
                 decider: None,
                 start: Some(player),
                 vote: true,
+                secret: false,
             },
             domain: kir::ChoiceDomain::Words { words },
             body: Box::new(body),

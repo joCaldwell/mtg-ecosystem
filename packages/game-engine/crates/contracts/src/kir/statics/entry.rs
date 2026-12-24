@@ -193,7 +193,7 @@ fn entry_choice_valid(
                     && other.domain.answer() == Some(RefKind::Player)
             })
     };
-    if !matches!(&choice.chooser, ChoiceBy::Decision { player } if player.is_you() || named(player))
+    if !matches!(&choice.chooser, ChoiceBy::Decision { player, .. } if player.is_you() || named(player))
     {
         return Err("entry-choice:chooser");
     }

@@ -66,7 +66,7 @@ fn unordered_visibility_order_with<K: Copy + Ord>(
                 .keys()
                 .position(|card| *card == id.card);
             // Links and players sort alike in every sampled world.
-            let selection = object.map_or_else(Vec::new, |row| txn.kept(row).rows());
+            let selection = object.map_or_else(Vec::new, |row| txn.kept(row).public());
             // A generated definition's Oracle ID embeds an engine ID. Its
             // visible template has a name and public printed characteristics.
             let token = txn

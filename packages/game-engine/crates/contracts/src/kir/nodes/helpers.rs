@@ -63,7 +63,25 @@ impl ResolutionCost {
 
 impl ChoiceBy {
     pub fn decision(player: PlayerExpr) -> Self {
-        Self::Decision { player }
+        Self::Decision {
+            player,
+            secret: false,
+        }
+    }
+
+    /// The same choice, made in secret.
+    pub fn secretly(mut self) -> Self {
+        if let Self::Decision { secret, .. } | Self::Each { secret, .. } = &mut self {
+            *secret = true;
+        }
+        self
+    }
+
+    pub fn is_secret(&self) -> bool {
+        matches!(
+            self,
+            Self::Decision { secret: true, .. } | Self::Each { secret: true, .. }
+        )
     }
 
     /// One question for each of `players`, answered by that player.
@@ -74,6 +92,7 @@ impl ChoiceBy {
             decider: None,
             start: None,
             vote: false,
+            secret: false,
         }
     }
 
@@ -81,7 +100,7 @@ impl ChoiceBy {
     /// player have none.
     pub fn decider(&self) -> Option<&PlayerExpr> {
         match self {
-            Self::Decision { player } => Some(player),
+            Self::Decision { player, .. } => Some(player),
             Self::Random { .. } | Self::Each { .. } => None,
         }
     }
@@ -853,7 +872,7 @@ impl Node {
     pub fn tap_choice(&self) -> Option<&PlayerExpr> {
         let Self::Choose {
             var,
-            chooser: ChoiceBy::Decision { player },
+            chooser: ChoiceBy::Decision { player, .. },
             domain:
                 ChoiceDomain::Objects {
                     set,
@@ -876,7 +895,7 @@ impl Node {
     pub fn decided_choice(&self) -> Option<(&PlayerExpr, &SetExpr)> {
         match self.unnamed() {
             Self::Choose {
-                chooser: ChoiceBy::Decision { player },
+                chooser: ChoiceBy::Decision { player, .. },
                 domain: ChoiceDomain::Objects { set, minimum, .. },
                 ..
             } if !player.is_group()
@@ -894,7 +913,7 @@ impl Node {
     pub fn card_pick(&self) -> Option<CardPick<'_>> {
         let Self::Choose {
             var,
-            chooser: ChoiceBy::Decision { player },
+            chooser: ChoiceBy::Decision { player, .. },
             domain:
                 ChoiceDomain::Objects {
                     set: SetExpr::Matching { zone, filter },

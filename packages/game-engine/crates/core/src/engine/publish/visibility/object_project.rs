@@ -245,7 +245,7 @@ pub(super) fn project_or_reuse_stored_object(
         && *marked_damage == object.marked_damage
         && *plus_one_counters == object.plus_one_counters
         && *loyalty_counters == object.loyalty_counters
-        && *choices == txn.kept(object).visible()
+        && *choices == txn.kept(object).visible(viewer)
         && *attached_player == object.attached_to.and_then(AttachmentHost::player)
         && *exile_permission == visible_exile_permission(object)
         && counters.len() == object.counters.len()
@@ -555,7 +555,7 @@ fn project_visible_object<H: Clone + Ord, E>(
         .then(|| txn.exile_link_source(object.id))
         .flatten();
     Ok(VisibleObject {
-        choices: txn.kept(object).visible(),
+        choices: txn.kept(object).visible(viewer),
         faces: faces.filter(|_| identified),
         face_down: object.face_down.is_some(),
         exiled_by: link.map(|(source, _)| handle(source)).transpose()?,

@@ -273,7 +273,7 @@ fn rest(node: &Node) -> Option<String> {
 fn counted_action(node: &Node, min: u32, max: u32) -> Option<String> {
     let Node::Choose {
         var,
-        chooser: ChoiceBy::Decision { player },
+        chooser: ChoiceBy::Decision { player, .. },
         domain:
             ChoiceDomain::Objects {
                 set:
@@ -357,7 +357,7 @@ pub(super) fn pick_route<'a, S: Space>(
         (
             Reason::ChooseInspected | Reason::SeparatePiles,
             Node::Choose {
-                chooser: ChoiceBy::Decision { player },
+                chooser: ChoiceBy::Decision { player, .. },
                 ..
             },
         ) => Some(player),

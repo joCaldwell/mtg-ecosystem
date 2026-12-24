@@ -203,7 +203,8 @@ fn mana_option(
         CostTerm::RemovePlayerCounters { counter, .. } => *counter != PlayerCounterKind::Energy,
         CostTerm::PlaceCounters { .. }
         | CostTerm::RemoveChosenCounters { .. }
-        | CostTerm::Loyalty { .. } => true,
+        | CostTerm::Loyalty { .. }
+        | CostTerm::RevealChoice { .. } => true,
         CostTerm::Object {
             cost: ObjectCost::Source { action },
         } => *action != ChosenCostAction::Sacrifice,

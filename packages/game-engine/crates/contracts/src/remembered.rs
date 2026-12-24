@@ -47,18 +47,21 @@ impl Definition {
 
     /// CR 607.2d: each choice whose answer a permanent with this face keeps:
     /// those made as it enters, then those its triggered abilities make.
-    pub fn kept_choices(&self) -> impl Iterator<Item = (u32, &crate::kir::ChoiceDomain)> {
+    pub fn kept_choices(
+        &self,
+    ) -> impl Iterator<Item = (u32, &crate::kir::ChoiceBy, &crate::kir::ChoiceDomain)> {
         let triggered = (self.triggered.iter()).flat_map(|ability| &ability.program.instructions);
         (self
             .entry_choices()
-            .map(|choice| (choice.link, &choice.domain)))
+            .map(|choice| (choice.link, &choice.chooser, &choice.domain)))
         .chain(
             triggered.filter_map(|crate::Instruction::Kernel { node, .. }| match node {
                 crate::kir::Node::Choose {
                     keep: Some(link),
+                    chooser,
                     domain,
                     ..
-                } => Some((*link, domain)),
+                } => Some((*link, chooser, domain)),
                 _ => None,
             }),
         )

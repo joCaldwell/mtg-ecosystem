@@ -2,7 +2,7 @@ import { sampleRound } from './rounds.ts';
 import type { Observation, VisibleTableEvent } from '@multiverse/game-server-sdk';
 import { aimsOf, fileLines, missed, retargets, type Aimed, type OpenResolution } from './live-log-details.ts';
 import { Lines, turnOf, type Offer, type ZoneName } from './live-log-drafts.ts';
-import { answered, attached, chosen, combat, copied, counted, damaged, designated, kept, keyworded, manaAdded, opening, phased, scheduled, piled, handed, looked, placed, players, prevented, revealed, rolls, searched, stayed, tapped, topped, turned } from './live-log-events.ts';
+import { answered, attached, chosen, combat, copied, counted, damaged, designated, kept, keyworded, manaAdded, opening, phased, scheduled, piled, unsealed, handed, looked, placed, players, prevented, revealed, rolls, searched, stayed, tapped, topped, turned } from './live-log-events.ts';
 import { accountHidden, emitMoves, pairMoves } from './live-log-moves.ts';
 import { abilities, departures, rowName } from './live-log-stack.ts';
 import type { View } from './live-printings.ts';
@@ -170,6 +170,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   revealed(lines, before, view, events);
   looked(lines, view, events);
   piled(lines, events);
+  unsealed(lines, view, events);
   answered(lines, view, events, offer);
   combat(lines, before, view, was, now, events);
   handed(lines, view, was, events);

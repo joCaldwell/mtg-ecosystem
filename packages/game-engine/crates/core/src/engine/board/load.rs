@@ -300,7 +300,7 @@ fn load_permanent(
     object.control_upkeeps = Some(PAST_UPKEEPS - u64::from(facts.ready));
     object.tapped = facts.tapped;
     for (link, picked) in answers {
-        object.keep(link, turn, object.controller, picked);
+        object.keep(link, false, turn, object.controller, picked);
     }
     object.marked_damage = facts.damage.clone();
     let mut goaders = facts.goaded_by.clone();

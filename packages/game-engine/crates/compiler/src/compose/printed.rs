@@ -691,6 +691,12 @@ impl Carriers {
             {
                 clauses.push((path.to_string(), PrintedClause::Condition));
             }
+            // "If each opponent chose silence, ... If each opponent chose
+            // snitch, ..."
+            if let ast::AbilityNode::Effect(ast::SecretChoice(_)) = node {
+                clauses.push((format!("{path}/outcomes/0"), PrintedClause::Condition));
+                clauses.push((format!("{path}/outcomes/1"), PrintedClause::Condition));
+            }
             if let ast::AbilityNode::StaticEffect(ast::StaticEffect::Prohibit(x)) = node
                 && let ast::GameProhibition::Activate(x) = &*x.prohibition
                 && let ast::ObjectRef::Each(each) = &*x.abilities

@@ -87,13 +87,19 @@ pub(crate) fn chosen_domain<'a>(
                 ast::PlayerRef::AnOpponent(_) => PlayerExpr::opponents_of(you.clone()),
                 _ => return Ok(None),
             };
-            reads_only(effect, &["who", "what"])?;
+            // Each caller reads [`chosen_in_secret`].
+            reads_only(effect, &["who", "what", "secret"])?;
             return Ok(Some((&choice.who, ChoiceDomain::player(players))));
         }
         _ => return Ok(None),
     };
     reads_only(effect, read)?;
     Ok(Some((who, ChoiceDomain::value(domain))))
+}
+
+/// "Secretly choose": only the player who chose knows the answer.
+pub(crate) fn chosen_in_secret(effect: &ast::Effect) -> bool {
+    matches!(effect, ast::Effect::ChooseObject(choice) if choice.secret.is_some())
 }
 
 fn card_type_name(name: &str) -> Option<CardTypeName> {

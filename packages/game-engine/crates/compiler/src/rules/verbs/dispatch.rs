@@ -168,7 +168,7 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::EmpowerJace(_)
         | E::Clash(_)
         | E::Vote(_)
-        | E::SecretChoiceDamage(_)
+        | ast::SecretChoice(_)
         | E::CreateRole(_)
         | E::Amass(_)
         | E::Variant76(_)

@@ -48,7 +48,7 @@ impl Walk<'_, '_> {
             _ => return unaudited("random choice domain"),
         };
         if !player.is_you() {
-            return unaudited("random outcome needs its controller");
+            return unaudited("random outcome is not for you");
         }
         let cards = match domain {
             ChoiceDomain::Objects {

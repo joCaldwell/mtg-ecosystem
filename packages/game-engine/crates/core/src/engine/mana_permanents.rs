@@ -503,7 +503,8 @@ fn cost_reverses(ability: &ManaAbility) -> bool {
         CostTerm::PayLife { .. }
         | CostTerm::RemoveChosenCounters { .. }
         | CostTerm::PlaceCounters { .. }
-        | CostTerm::Loyalty { .. } => false,
+        | CostTerm::Loyalty { .. }
+        | CostTerm::RevealChoice { .. } => false,
     })
 }
 

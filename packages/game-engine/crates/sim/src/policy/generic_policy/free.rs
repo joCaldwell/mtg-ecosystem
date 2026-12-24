@@ -322,7 +322,7 @@ impl<'a> Reader<'a> {
                 self.node(question, node, reading);
             }
             Node::Choose {
-                chooser: ChoiceBy::Decision { player },
+                chooser: ChoiceBy::Decision { player, .. },
                 domain: ChoiceDomain::Objects { .. },
                 body,
                 ..
@@ -445,7 +445,7 @@ impl<'a> Reader<'a> {
         self.asking(|node| {
             if let Node::Choose {
                 var,
-                chooser: ChoiceBy::Decision { player },
+                chooser: ChoiceBy::Decision { player, .. },
                 domain: ChoiceDomain::Objects { .. },
                 body,
                 ..

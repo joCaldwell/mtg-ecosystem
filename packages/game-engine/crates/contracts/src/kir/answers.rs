@@ -106,7 +106,11 @@ impl EntryChoice {
 
 /// CR 607.2d: what each choosing ability of a card answers with, by link.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Links([Option<RefKind>; Links::MOST]);
+pub struct Links {
+    kinds: [Option<RefKind>; Links::MOST],
+    /// The secret answers, which only the ability whose cost reveals one reads.
+    secret: [bool; Links::MOST],
+}
 
 impl Links {
     /// No printed card has more choosing abilities.
@@ -114,21 +118,54 @@ impl Links {
 
     /// A scan admits nothing, so it reads any link.
     pub fn any() -> Self {
-        Self([Some(RefKind::Value(ValueKind::CreatureType)); Self::MOST])
+        Self {
+            kinds: [Some(RefKind::Value(ValueKind::CreatureType)); Self::MOST],
+            ..Self::default()
+        }
+    }
+
+    /// Links that answer with `kinds`, in their order.
+    pub fn listed(kinds: impl IntoIterator<Item = RefKind>) -> Self {
+        let mut links = Self::default();
+        for (slot, kind) in links.kinds.iter_mut().zip(kinds) {
+            *slot = Some(kind);
+        }
+        links
     }
 
     pub fn of(definition: &crate::Definition) -> Self {
         let mut links = Self::default();
-        for (link, domain) in definition.kept_choices() {
-            if let Some(kind) = links.0.get_mut(link as usize) {
+        for (link, by, domain) in definition.kept_choices() {
+            if let Some(kind) = links.kinds.get_mut(link as usize) {
                 *kind = domain.answer();
+                links.secret[link as usize] = by.is_secret();
             }
         }
         links
     }
 
+    /// The links an ability with this cost reads.
+    pub fn revealed_by<A>(mut self, cost: &crate::ActivationCost<A>) -> Self {
+        for link in cost.revealed_choices() {
+            if let Some(secret) = self.secret.get_mut(link as usize) {
+                *secret = false;
+            }
+        }
+        self
+    }
+
+    /// What the choosing ability `link` answers with, secret or not.
+    pub fn kept(self, link: u32) -> Option<RefKind> {
+        self.kinds.get(link as usize).copied().flatten()
+    }
+
+    pub fn is_secret(self, link: u32) -> bool {
+        self.secret.get(link as usize) == Some(&true)
+    }
+
+    /// What an ability may read of the choosing ability `link`.
     pub fn kind(self, link: u32) -> Option<RefKind> {
-        self.0.get(link as usize).copied().flatten()
+        self.kept(link).filter(|_| !self.is_secret(link))
     }
 
     /// Whether `player` is one the card has a player choose.

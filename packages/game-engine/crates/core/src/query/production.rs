@@ -678,7 +678,8 @@ pub(crate) fn moves_no_counter(costs: &ActivationCost) -> bool {
         CostTerm::RemoveSourceCounters { .. }
         | CostTerm::PlaceCounters { .. }
         | CostTerm::RemoveChosenCounters { .. }
-        | CostTerm::Loyalty { .. } => false,
+        | CostTerm::Loyalty { .. }
+        | CostTerm::RevealChoice { .. } => false,
         CostTerm::Mana { .. }
         | CostTerm::TapSource
         | CostTerm::Object { .. }

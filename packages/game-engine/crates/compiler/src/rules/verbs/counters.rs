@@ -339,9 +339,7 @@ pub(super) fn transfer(
                 source_block: cx.source_block,
                 node: Node::Choose {
                     var,
-                    chooser: kir::ChoiceBy::Decision {
-                        player: PlayerExpr::you(cx.context),
-                    },
+                    chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
                     domain: kir::ChoiceDomain::Value {
                         kind: kir::ValueDomain::CounterKind,
                     },
@@ -380,9 +378,7 @@ fn division(
         source_block: cx.source_block,
         node: kir::Node::Choose {
             var,
-            chooser: kir::ChoiceBy::Decision {
-                player: PlayerExpr::you(cx.context),
-            },
+            chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
             domain: kir::ChoiceDomain::Division {
                 among,
                 total,

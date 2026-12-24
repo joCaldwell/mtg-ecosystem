@@ -118,6 +118,8 @@ pub(in crate::engine) enum Beat {
     ),
     PilesSeparated(PlayerId, kir::Shown, Vec<VisiblePile>),
     PileChosen(PlayerId, u8),
+    /// Who chose, and what they had chosen in secret.
+    ChoicesRevealed(Vec<RevealedChoice>),
     Attacks(Vec<(ObjectId, PlayerId, Option<ObjectId>)>),
     Blocks(Vec<(ObjectId, ObjectId)>),
     /// CR 800.4a: a player's owned objects outside the stack leave the game
@@ -239,6 +241,21 @@ pub(in crate::engine) fn push_piles(
         events.push(Beat::PilesSeparated(player, audience, piles));
     }
     Ok(())
+}
+
+/// Tells every seat what players chose in secret.
+pub(in crate::engine) fn choices_revealed(txn: &mut RulesTxn, answers: &[kir::ChoiceAnswer]) {
+    let shown = |answer: &kir::ChoiceAnswer| {
+        Some(RevealedChoice {
+            player: answer.for_,
+            answer: kept::answer_shown(&answer.picked)?,
+        })
+    };
+    if let Some(events) = &mut txn.table_events {
+        events.push(Beat::ChoicesRevealed(
+            answers.iter().filter_map(shown).collect(),
+        ));
+    }
 }
 
 impl TableEvents {
@@ -1097,6 +1114,9 @@ impl Beat {
                 Event::PilesSeparated { player, piles }
             }
             Self::PileChosen(player, pile) => Event::PileChosen { player, pile },
+            Self::ChoicesRevealed(ref choices) => Event::ChoicesRevealed {
+                choices: choices.clone(),
+            },
             Self::Reveal(ref r) => {
                 match r.audience {
                     kir::Shown::Nobody => return None,

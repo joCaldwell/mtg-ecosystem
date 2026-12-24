@@ -222,6 +222,13 @@ fn check_cost_term<A: LifeQuote>(
             };
             payable.then_some(()).ok_or_else(|| ILLEGAL_ORDER.into())
         }
+        // A new controller, or that of a copy, chose nothing.
+        &CostTerm::RevealChoice { link } => (txn.current(source))
+            .is_ok_and(|object| {
+                object.controller == player && txn.kept(object).revealable(link, player)
+            })
+            .then_some(())
+            .ok_or_else(|| ILLEGAL_ORDER.into()),
         CostTerm::Loyalty { change } => txn
             .loyalty_after_cost(player, source, change)
             .map(|_| ())

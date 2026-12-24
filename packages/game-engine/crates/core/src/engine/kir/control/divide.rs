@@ -20,7 +20,7 @@ fn division_node(
     match node {
         Node::Choose {
             var,
-            chooser: ChoiceBy::Decision { player },
+            chooser: ChoiceBy::Decision { player, .. },
             domain:
                 ChoiceDomain::Division {
                     among,

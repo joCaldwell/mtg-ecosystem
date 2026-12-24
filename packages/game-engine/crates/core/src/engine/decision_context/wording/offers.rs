@@ -277,7 +277,7 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
             // CR 608.2d: the instructed player acts on their own objects,
             // even while another player's spell or ability is resolving.
             let other = matches!(node, Some(Node::Choose {
-                    chooser: ChoiceBy::Decision { player },
+                    chooser: ChoiceBy::Decision { player, .. },
                     domain: ChoiceDomain::Objects { .. },
                     ..
                 }) if player.is_target() || player.is_event_player());
@@ -566,7 +566,7 @@ pub(super) fn performed_by(chooser: &PlayerExpr, step: &Node) -> bool {
     let verb = match step {
         Node::Do(verb) => verb,
         Node::Choose {
-            chooser: ChoiceBy::Decision { player },
+            chooser: ChoiceBy::Decision { player, .. },
             ..
         } => return player == chooser,
         _ => return false,

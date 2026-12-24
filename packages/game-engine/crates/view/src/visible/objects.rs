@@ -105,6 +105,8 @@ pub enum VisibleAnswer {
     Word {
         word: String,
     },
+    /// Another player chose it in secret, and it isn't revealed yet.
+    Hidden {},
 }
 
 /// CR 607.2d: an answer a permanent keeps, for its other abilities to read.

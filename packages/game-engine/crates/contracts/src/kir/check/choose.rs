@@ -31,11 +31,30 @@ impl Walk<'_, '_> {
             && (self.env.context != Context::Triggered
                 || self.env.source_zone != FunctioningZone::Battlefield
                 || domain.answer().is_none()
-                || self.env.links.kind(*link) != domain.answer()
-                || !matches!(chooser, ChoiceBy::Decision { player } if player.is_you())
+                || self.env.links.kept(*link) != domain.answer()
+                || !matches!(chooser, ChoiceBy::Decision { player, .. } if player.is_you())
                 || **body != Node::Seq(vec![]))
         {
             return unaudited("a kept choice");
+        }
+        // An answer nobody else may see is kept until a cost reveals it, or
+        // given beside the others' and revealed with them.
+        if let Node::Choose {
+            keep,
+            domain,
+            chooser,
+            ..
+        } = node
+            && !self.scan
+            && chooser.is_secret()
+            && !match chooser {
+                ChoiceBy::Each { vote, .. } => {
+                    !vote && matches!(domain, ChoiceDomain::Words { .. })
+                }
+                _ => keep.is_some(),
+            }
+        {
+            return unaudited("a secret choice");
         }
         match node {
             // CR 705.1-705.2, 706.1a, 608.2d: a random outcome asks nobody.
@@ -64,6 +83,7 @@ impl Walk<'_, '_> {
                         decider: None,
                         start: Some(start),
                         vote: true,
+                        ..
                     },
                 domain: ChoiceDomain::Words { words },
                 body,
@@ -81,6 +101,7 @@ impl Walk<'_, '_> {
                         decider: None,
                         start: None,
                         vote: false,
+                        ..
                     },
                 domain:
                     ChoiceDomain::Players {
@@ -143,6 +164,7 @@ impl Walk<'_, '_> {
                         decider,
                         start: None,
                         vote: false,
+                        ..
                     },
                 domain,
                 body,
@@ -169,13 +191,19 @@ impl Walk<'_, '_> {
             } => kind("a coin is flipped and a die rolled, not chosen"),
             Node::Choose {
                 var,
-                chooser: ChoiceBy::Decision { player: chooser },
+                chooser:
+                    ChoiceBy::Decision {
+                        player: chooser, ..
+                    },
                 domain: ChoiceDomain::Value { kind: value },
                 body,
                 ..
             } => self.choose_value(*var, chooser, value, body),
             Node::Choose {
-                chooser: ChoiceBy::Decision { player: chooser },
+                chooser:
+                    ChoiceBy::Decision {
+                        player: chooser, ..
+                    },
                 domain:
                     ChoiceDomain::Instructions {
                         options,
@@ -186,7 +214,10 @@ impl Walk<'_, '_> {
             } => self.choose_instructions(chooser, options, *may_be_impossible, body),
             Node::Choose {
                 var,
-                chooser: ChoiceBy::Decision { player: chooser },
+                chooser:
+                    ChoiceBy::Decision {
+                        player: chooser, ..
+                    },
                 domain:
                     ChoiceDomain::Objects {
                         set: from,
@@ -198,7 +229,10 @@ impl Walk<'_, '_> {
             } => self.choose_objects(node, *var, chooser, from, minimum, maximum, body),
             Node::Choose {
                 var,
-                chooser: ChoiceBy::Decision { player: chooser },
+                chooser:
+                    ChoiceBy::Decision {
+                        player: chooser, ..
+                    },
                 domain: ChoiceDomain::Pile { set, first },
                 body,
                 ..
@@ -207,7 +241,10 @@ impl Walk<'_, '_> {
             // resolves, bound as one set the body reads by `var`.
             Node::Choose {
                 var,
-                chooser: ChoiceBy::Decision { player: chooser },
+                chooser:
+                    ChoiceBy::Decision {
+                        player: chooser, ..
+                    },
                 domain:
                     ChoiceDomain::Players {
                         players,
@@ -224,7 +261,10 @@ impl Walk<'_, '_> {
             // puts (or moves, CR 122.5) each chosen member's share.
             Node::Choose {
                 var,
-                chooser: ChoiceBy::Decision { player: chooser },
+                chooser:
+                    ChoiceBy::Decision {
+                        player: chooser, ..
+                    },
                 domain: ChoiceDomain::Division { among, total, .. },
                 body,
                 ..

@@ -133,7 +133,9 @@ pub(super) fn choose_by(
     match node {
         Node::Choose {
             var,
-            chooser: ChoiceBy::Decision { player: chooser },
+            chooser: ChoiceBy::Decision {
+                player: chooser, ..
+            },
             domain:
                 ChoiceDomain::Objects {
                     set: from,

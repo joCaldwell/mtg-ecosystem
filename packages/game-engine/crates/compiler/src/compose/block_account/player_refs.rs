@@ -8,6 +8,15 @@ impl Walker<'_> {
         use ast::{AbilityNode, ObjectRef, PlayerRef as P};
 
         let tree = self.tree;
+        // "Each opponent secretly chooses ...": those who choose.
+        if path
+            .strip_suffix("/who")
+            .is_some_and(|step| matches!(self.paths.effect(step), Some(ast::SecretChoice(_))))
+        {
+            self.evaluated(path.to_owned());
+            self.member_row(path);
+            return Ok(true);
+        }
         let Some(player) = self.paths.player(path) else {
             return Err(Decline(format!("player:{printed}")));
         };

@@ -48,11 +48,6 @@ fn admitted_node(tree: &Tree<'_>, path: &str, node: &ast::AbilityNode<'_>) -> Pr
                 && !entry_choice(path, effect)
             {
                 return Err(match effect {
-                    // A secret choice is hidden until revealed; the public
-                    // choice never stands in for it.
-                    ast::Effect::ChooseObject(choice) if choice.secret.is_some() => {
-                        no("hidden-choice")
-                    }
                     ast::Effect::ChooseDirection(_) => no("seat-direction"),
                     _ => tag("effect"),
                 });
@@ -83,7 +78,6 @@ fn admitted_node(tree: &Tree<'_>, path: &str, node: &ast::AbilityNode<'_>) -> Pr
         N::Condition(condition) if !admitted_condition(condition) => {
             return Err(tag("condition"));
         }
-        N::Cost(ast::Cost::RevealChosenPlayer(_)) => return Err(no("hidden-choice")),
         N::Cost(cost) if !admitted_cost(cost) => return Err(tag("cost")),
         // CR 615.5: only a prevention's follow-up reads what it prevented.
         N::Amount(ast::Amount::PreventionEventQuantity(_))
@@ -298,6 +292,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::Variant4(_)
                 | E::VillainousChoice(_)
                 | E::ChooseFriendOrFoe(_)
+                | ast::SecretChoice(_)
                 | E::Vote(_)
                 | E::Variant105(_)
                 | E::Variant111(_)
@@ -346,7 +341,6 @@ pub(super) fn opponent_choice(effect: &ast::Effect) -> bool {
             && matches!(choice.what.as_ref(), ast::AmountCounterCountOn::PlayerRef(who)
                 if matches!(**who, ast::PlayerRef::AnOpponent(_)))
             && choice.r#for.is_none()
-            && choice.secret.is_none()
             && choice.optional.is_none()
             && choice.per_permanent_type.is_none())
 }
@@ -595,6 +589,7 @@ fn admitted_cost(cost: &ast::Cost) -> bool {
             | C::PutCounters(_)
             | C::RemoveCounters(_)
             | C::Reveal(_)
+            | C::RevealChosenPlayer(_)
             | C::Sacrifice(_)
             | C::TapObjects(_)
             | C::TapSelf(_)

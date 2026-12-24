@@ -290,7 +290,7 @@ fn validate_ask_stage(
                 ..
             },
             Node::Choose {
-                chooser: ChoiceBy::Decision { player: named },
+                chooser: ChoiceBy::Decision { player: named, .. },
                 domain:
                     ChoiceDomain::Objects {
                         set: from,
@@ -328,7 +328,7 @@ fn validate_ask_stage(
                 maximum,
             },
             Node::Choose {
-                chooser: ChoiceBy::Decision { player: named },
+                chooser: ChoiceBy::Decision { player: named, .. },
                 domain:
                     ChoiceDomain::Objects {
                         set:

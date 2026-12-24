@@ -61,6 +61,7 @@ export function answerWords(value: NonNullable<VisibleObject['choices']>[number]
     case 'parity': return value.odd ? 'Odd' : 'Even';
     case 'word': return value.word;
     case 'player': return name(value.player);
+    case 'hidden': return 'Not revealed';
   }
 }
 

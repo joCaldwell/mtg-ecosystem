@@ -155,6 +155,10 @@ impl BoundCostTerm {
                 }
             }
             CostTerm::PayLife { amount } => life_cost_event(player, amount.clone()),
+            &CostTerm::RevealChoice { link } => ProposedEvent::RevealChoice {
+                object: source,
+                link,
+            },
             CostTerm::RemoveSourceCounters { cost } => ProposedEvent::PayCounterCost {
                 object: source,
                 cost: CounterCost::Remove {

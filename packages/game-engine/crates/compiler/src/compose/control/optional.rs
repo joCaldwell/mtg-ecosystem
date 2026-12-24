@@ -134,7 +134,8 @@ pub(super) fn may_move(node: &Node) -> bool {
             | ResolutionCost::RemoveSourceCounters { .. }
             | ResolutionCost::PlaceCounters { .. }
             | ResolutionCost::RemoveChosenCounters { .. }
-            | ResolutionCost::Loyalty { .. } => false,
+            | ResolutionCost::Loyalty { .. }
+            | ResolutionCost::RevealChoice { .. } => false,
         },
         _ => false,
     })
@@ -229,7 +230,7 @@ pub(crate) fn optional(chooser: PlayerExpr, node: Box<Node>) -> Result<Node, Fai
     // "may" fold for it: the picks themselves set 0 only for "up to".
     if let Node::Choose {
         var,
-        chooser: kir::ChoiceBy::Decision { player },
+        chooser: kir::ChoiceBy::Decision { player, .. },
         domain:
             kir::ChoiceDomain::Objects {
                 set:
@@ -249,9 +250,7 @@ pub(crate) fn optional(chooser: PlayerExpr, node: Box<Node>) -> Result<Node, Fai
     {
         return Ok(Node::Choose {
             var: *var,
-            chooser: kir::ChoiceBy::Decision {
-                player: player.clone(),
-            },
+            chooser: kir::ChoiceBy::decision(player.clone()),
             domain: kir::ChoiceDomain::Objects {
                 set: set.clone(),
                 minimum: kir::Amount::fixed(0),

@@ -1025,6 +1025,10 @@ fn apply_occurrence_leaf(
         // CR 702.26b: every selected member is a present permanent; the
         // instruction dropped any that were not.
         ProposedEvent::PhaseOut { objects } => _txn.apply_phase_out(objects)?,
+        ProposedEvent::RevealChoice { object, link } => {
+            _txn.reveal_choice(*object, *link)?;
+            EventFacts::default()
+        }
         ProposedEvent::Tap { object } => {
             let o = _txn.current(*object)?;
             if !o.present_on_battlefield() || o.tapped {

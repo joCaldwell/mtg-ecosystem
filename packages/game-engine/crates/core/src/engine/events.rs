@@ -1163,6 +1163,7 @@ fn access(
         }
         ProposedEvent::Untap { object }
         | ProposedEvent::Tap { object }
+        | ProposedEvent::RevealChoice { object, .. }
         | ProposedEvent::SetClassLevel { object, .. }
         | ProposedEvent::DesignateObject { object, .. }
         | ProposedEvent::ChangeFace { object, .. } => {

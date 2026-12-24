@@ -301,6 +301,7 @@ fn printed_term(
 ) -> Result<bool, Failure> {
     Ok(match cost {
         ast::Cost::TapSelf(_) => term == "{T}",
+        ast::Cost::RevealChosenPlayer(_) => term == "Reveal the player you chose",
         ast::Cost::Mana(mana) => {
             term == unmultiplied(mana)?
                 .iter()
@@ -626,6 +627,9 @@ pub(crate) fn announced_terms(
                 }
             }
             ast::Cost::Blight(blight) => blight_term(fixed_positive_amount(&blight.amount)?),
+            ast::Cost::RevealChosenPlayer(_) => CostTerm::RevealChoice {
+                link: crate::operands::kept_player_link().ok_or_else(|| unread(cost))?,
+            },
             other => return Err(unread(other)),
         };
         if terms.iter().any(|prior| same_slot(prior, &term)) {

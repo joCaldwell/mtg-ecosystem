@@ -43,6 +43,11 @@ pub enum LibraryOrdering {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "proposal", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ProposedEvent {
+    /// The player who chose in secret reveals what `object` keeps.
+    RevealChoice {
+        object: ObjectId,
+        link: u32,
+    },
     /// CR 717.2a: a change in the level of the bar’s source.
     SetClassLevel {
         object: ObjectId,

@@ -315,6 +315,7 @@ pub(super) fn keep(
             decider: you_choose.then(|| PlayerExpr::you(cx.context)),
             start: None,
             vote: false,
+            secret: false,
         },
         domain,
         crate::operands::ChosenObjects {

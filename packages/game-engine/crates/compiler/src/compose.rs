@@ -299,7 +299,7 @@ fn control_env<'a>(
         in_combat: true,
         cast_options: &[],
         given: None,
-        links: kir::Links::any(),
+        links: crate::operands::kept_links(),
         // Definition admission decides it, as for X.
         aura: true,
         context,

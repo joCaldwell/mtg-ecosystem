@@ -303,7 +303,7 @@ pub(super) fn begin(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<(
                 })
                 .collect()
         }
-        ChoiceBy::Decision { player } => match named_chooser(txn, &task, player)? {
+        ChoiceBy::Decision { player, .. } => match named_chooser(txn, &task, player)? {
             Some(player) => vec![Asked::own(player)],
             None => return txn.return_kernel(task.resume),
         },
@@ -540,7 +540,11 @@ fn finish(txn: &mut RulesTxn, mut task: Task, choice: &Choice<'_>) -> Result<(),
     if let (Some(link), [answer]) = (choice.keep, &answers[..])
         && let Resolved::Present(source) = txn.evaluated_object(&task, &Ref::Source)?
     {
-        txn.keep_choice(source, link, answer.clone());
+        txn.keep_choice(source, link, answer.clone(), choice.chooser.is_secret());
+    }
+    // What each chose in secret is shown once all have chosen.
+    if choice.keep.is_none() && choice.chooser.is_secret() {
+        publish::table_events::choices_revealed(txn, &answers);
     }
     let mut child = task.child(0);
     let picked: Vec<_> = (answers.iter())
@@ -820,7 +824,7 @@ pub(super) fn validate(txn: &RulesTxn, task: &Task, node: &Node) -> Result<(), S
         return invalid();
     }
     match choice.chooser {
-        ChoiceBy::Decision { player } => {
+        ChoiceBy::Decision { player, .. } => {
             let [only] = asked[..] else {
                 return invalid();
             };

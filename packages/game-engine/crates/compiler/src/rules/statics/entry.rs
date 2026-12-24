@@ -103,7 +103,13 @@ pub(super) fn as_enters(x: &ast::StaticEffectAsEnters) -> Result<Vec<StaticAbili
             enters_with_counters(entry_counters!(counters, who), None)
         })
         .transpose()?;
-    let choice = kir::EntryChoice::yours(link, domain);
+    let mut choice = kir::EntryChoice::yours(link, domain);
+    if (effects.iter())
+        .flat_map(|sentence| &sentence.steps)
+        .any(crate::rules::chosen_in_secret)
+    {
+        choice.chooser = choice.chooser.secretly();
+    }
     let chosen = own(StaticEffect::ChooseOnEntry { choice });
     Ok(std::iter::once(chosen).chain(counters).collect())
 }
