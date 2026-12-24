@@ -277,10 +277,13 @@ impl Walker<'_> {
         {
             return Err(no("scope:nested-ability"));
         }
+        // CR 608.2c: the action "you do" names its object last ("you may
+        // sacrifice this enchantment. When you do, it deals ...").
+        let performed = sentence.map(|index| format!("/effects/{}/", index - 1));
         let mut body = self.clone();
         body.printed_block = false;
-        body.slots.clear();
-        body.player_rows.clear();
+        body.player_rows
+            .retain(|row| row.at.starts_with("/trigger"));
         body.player_anaphors.clear();
         body.copies.clear();
         body.permanent_targets.clear();
@@ -288,7 +291,8 @@ impl Walker<'_> {
             matches!(
                 named,
                 Named::TriggerRole { .. } | Named::Produced { .. } | Named::Selection
-            ) || (matches!(named, Named::Source) && at == "/trigger/what")
+            ) || (matches!(named, Named::Source)
+                && (at == "/trigger/what" || performed.as_ref().is_some_and(|p| at.starts_with(p))))
         });
         // CR 603.12, 608.2h: after "you may sacrifice [an object]",
         // the payment is the body's event, and its sacrificed
@@ -316,21 +320,16 @@ impl Walker<'_> {
         body.resolve_players()?;
         let inner = format!("{path}/effects/");
         let entries: Vec<RefEntry> = body.out.drain(before..).collect();
+        self.slots = std::mem::take(&mut body.slots);
         // CR 603.7c, 603.12, 608.2c: what the body itself announced or
         // made, or an earlier step left.
-        let own = |path: &str, r: &ResolvedRef| match r {
-            ResolvedRef::Target(target) => body.names_body_target(path, target.slot, &inner),
+        let own = |r: &ResolvedRef| match r {
+            ResolvedRef::Target(target) => {
+                (body.named.iter()).any(|(_, at)| body.announces(at, target.slot, &inner))
+            }
             ResolvedRef::StepResult(_) => true,
             ResolvedRef::BoundVar(var) => var.id.starts_with(&inner),
             _ => false,
-        };
-        // CR 400.3, 110.2a: "its owner's hand" relates the object its
-        // own instruction announced.
-        let moved = |path: &str, r: &ResolvedRef| {
-            matches!(r, ResolvedRef::Target(target)
-            if path.rsplit_once('/').is_some_and(|(step, _)| {
-                body.announces(&format!("{step}/what"), target.slot, &inner)
-            }))
         };
         for mut entry in entries {
             if entry_path(&entry).starts_with(&inner) {
@@ -345,9 +344,17 @@ impl Walker<'_> {
                         }
                         ResolvedRef::Controller(_)
                         | ResolvedRef::EventObject(_)
+                        | ResolvedRef::AttachedTo(_)
                         | ResolvedRef::Source(_) => {}
+                        // Still the player of the creator's event (CR
+                        // 508.5: "defending player").
+                        ResolvedRef::EventPlayer(_) => {}
+                        // CR 107.3f: the X its payment chose.
+                        ResolvedRef::BoundVar(var) if Some(&var.id) == self.payment_x.as_ref() => {
+                            *row.r#ref = announced_x()
+                        }
                         ResolvedRef::Target(_) if self.paths.selection_id(&row.path).is_some() => {}
-                        r if own(&row.path, r) => {}
+                        r if own(r) => {}
                         _ => return Err(no("scope:nested-ability")),
                     },
                     // CR 603.7d, 603.12: its controller is the creating
@@ -355,9 +362,7 @@ impl Walker<'_> {
                     RefEntry::Derived(row)
                         if matches!(row.derived.of.as_ref(), ResolvedRef::Controller(_)) => {}
                     // A relation of the body's own target or result.
-                    RefEntry::Derived(row)
-                        if own(&row.path, &row.derived.of) || moved(&row.path, &row.derived.of) => {
-                    }
+                    RefEntry::Derived(row) if own(&row.derived.of) => {}
                     // CR 608.2c: a set the body itself evaluates as it
                     // resolves.
                     RefEntry::Evaluated(_) => {}
@@ -370,8 +375,9 @@ impl Walker<'_> {
         Ok(())
     }
 
-    /// CR 603.7: a delayed ability may name objects from the enclosing
-    /// ability, with independent targets and bindings still unproved.
+    /// CR 603.7: a created trigger with an event of its own is accounted as
+    /// the ability it is. One that waits for a step, or whose text names what
+    /// its creator did, reads the enclosing ability's mentions as well.
     pub(super) fn walk_delayed(
         &mut self,
         index: usize,
@@ -379,40 +385,150 @@ impl Walker<'_> {
         delayed: &ast::EffectCreateDelayedTrigger,
         you: You,
     ) -> Proof<()> {
+        let own = (!super::super::resolution_triggers::waits_for_step(&delayed.trigger))
+            .then(|| self.own_ability(path, delayed));
+        if let Some(Ok(rows)) = own {
+            // CR 603.7c: an object the event names again is the creator's.
+            let watched = super::super::resolution_triggers::watched_paths(&delayed.trigger);
+            for at in &watched {
+                let header = format!("{path}/trigger{at}");
+                let child = self
+                    .tree
+                    .at
+                    .get(&header)
+                    .ok_or_else(|| no("ref:unplaced"))?;
+                self.walk(*child, you)?;
+            }
+            let header = |entry: &RefEntry| {
+                watched
+                    .iter()
+                    .any(|at| discourse::within(&format!("{path}/trigger{at}"), entry_path(entry)))
+            };
+            self.out.extend(rows.into_iter().filter(|row| !header(row)));
+            return Ok(());
+        }
+        let walked = self.walk_with_creator(index, path, you);
+        match (own, walked) {
+            (Some(Err(own)), Err(_)) => Err(own),
+            (_, walked) => walked,
+        }
+    }
+
+    /// The account of a created trigger as a triggered ability of its own,
+    /// at this block's paths. Its targets follow the creator's in the
+    /// block's numbering (CR 603.3d).
+    fn own_ability(
+        &mut self,
+        path: &str,
+        delayed: &ast::EffectCreateDelayedTrigger,
+    ) -> Proof<Vec<RefEntry>> {
+        let typed = ast::Ability::Triggered(Box::new(ast::AbilityTriggered {
+            ability_word: None,
+            trigger: Box::new(
+                super::super::resolution_triggers::unwatched(&delayed.trigger, None)
+                    .unwrap_or_else(|| (*delayed.trigger).clone()),
+            ),
+            condition: delayed.condition.clone(),
+            effects: delayed.effects.clone(),
+            limit: None,
+            variable_constraints: None,
+            action_limit: None,
+        }));
+        let inner = AbilityPaths::new(&typed);
+        let mut rows = refs(
+            &inner,
+            &Tree::new(&typed, None),
+            &self.starts_within(path),
+            self.permanent,
+            self.line,
+            false,
+            false,
+            &[],
+            &[],
+            None,
+        )?;
+        let base = self.slots.len();
+        let mut slots = BTreeMap::new();
+        for entry in &mut rows {
+            let own = inner.selection_id(entry_path(entry)).map(str::to_owned);
+            let mut target = false;
+            let of = match entry {
+                RefEntry::Ref(row) => Some(&mut *row.r#ref),
+                RefEntry::Derived(row) => Some(&mut *row.derived.of),
+                RefEntry::Evaluated(_) => None,
+            };
+            if let Some(of) = of {
+                reroot(of, path);
+                if let ResolvedRef::Target(named) = of {
+                    if let Some(id) = own {
+                        slots.insert(named.slot, id);
+                    }
+                    named.slot += base as i64;
+                    target = true;
+                }
+            }
+            let (at, scope) = path_and_scope(entry);
+            at.insert_str(0, path);
+            if scope.is_some() {
+                return Err(no("scope:nested-ability"));
+            }
+            *scope = target.then(|| path.to_owned());
+        }
+        if !slots.keys().copied().eq(0..slots.len() as i64) {
+            return Err(no("target:slot"));
+        }
+        self.slots.extend(slots.into_values());
+        Ok(rows)
+    }
+
+    /// CR 603.7: a delayed ability may name objects from the enclosing
+    /// ability. Its own targets are chosen as it goes on the stack (CR
+    /// 603.3d), apart from any its creator announced.
+    fn walk_with_creator(&mut self, index: usize, path: &str, you: You) -> Proof<()> {
         let (before, slots) = (self.out.len(), self.slots.len());
         self.delayed.push(format!("{path}/"));
         self.object(index, you)?;
-        let inner = format!("{path}/");
-        // CR 603.3d, 603.7: a target announced by the creating ability
-        // to identify what it watches is fixed at registration. It is
-        // separate from any target of the delayed ability itself.
-        let new_targets = &self.slots[slots..];
-        let child_targets = !new_targets.is_empty()
-            && (delayed.trigger_targets.is_none()
-                || self.out[before..].iter().any(|entry| {
-                    let at = entry_path(entry);
-                    at.strip_prefix(&inner)
-                        .is_some_and(|rest| !rest.starts_with("trigger/"))
-                        && self
-                            .paths
-                            .selection_id(at)
-                            .is_some_and(|id| new_targets.iter().any(|target| target == id))
-                }));
-        if child_targets
-            || self.out[before..].iter().any(|entry| {
-                entry_path(entry).starts_with(&inner)
-                    && match entry {
-                        RefEntry::Derived(row) => {
-                            !self.delayed_result_owner(path, delayed, row, before)
-                        }
-                        RefEntry::Ref(row) => {
-                            matches!(&*row.r#ref, ResolvedRef::BoundVar(_))
-                        }
-                        RefEntry::Evaluated(_) => false,
+        let inner = format!("{path}/effects/");
+        let within = format!("{path}/");
+        let new = |slot: i64| usize::try_from(slot).is_ok_and(|slot| slot >= slots);
+        let mut own = vec![];
+        for (at, entry) in self.out.iter().enumerate().skip(before) {
+            let row_path = entry_path(entry);
+            if !row_path.starts_with(&within) {
+                continue;
+            }
+            let proved = match entry {
+                RefEntry::Derived(row) => match row.derived.of.as_ref() {
+                    ResolvedRef::Controller(_) => true,
+                    ResolvedRef::Target(target) if new(target.slot) => {
+                        let step = row_path.rsplit_once('/').map(|(step, _)| step);
+                        own.push(at);
+                        step.is_some_and(|step| {
+                            self.announces(&format!("{step}/what"), target.slot, &inner)
+                        })
                     }
-            })
-        {
-            return Err(no("scope:nested-ability"));
+                    _ => self.moved_owner(&inner, row, before),
+                },
+                RefEntry::Ref(row) => match row.r#ref.as_ref() {
+                    ResolvedRef::BoundVar(var) => var.id.starts_with(&inner),
+                    // A target of the event's own is the creator's.
+                    ResolvedRef::Target(target)
+                        if new(target.slot) && row_path.starts_with(&inner) =>
+                    {
+                        own.push(at);
+                        self.paths.selection_id(row_path).is_some()
+                            || self.names_body_target(row_path, target.slot, &inner)
+                    }
+                    _ => true,
+                },
+                RefEntry::Evaluated(_) => true,
+            };
+            if !proved {
+                return Err(no("scope:nested-ability"));
+            }
+        }
+        for at in own {
+            *path_and_scope(&mut self.out[at]).1 = Some(path.to_owned());
         }
         Ok(())
     }
@@ -437,41 +553,29 @@ impl Walker<'_> {
         })
     }
 
-    /// CR 110.2a, 400.7j, 603.7c: a return may read the owner of the
-    /// very object it moves: a step result put onto the battlefield, or
-    /// the event object returned to its owner's hand (CR 400.3, 400.7e).
-    /// Other derived reads stay unproved.
-    fn delayed_result_owner(
-        &self,
-        path: &str,
-        delayed: &ast::EffectCreateDelayedTrigger,
-        owner: &RefEntryDerived,
-        before: usize,
-    ) -> bool {
-        let [sentence] = delayed.effects.as_slice() else {
+    /// CR 110.2a, 400.3, 603.7c: a return may read the owner of the very
+    /// object it moves. Other derived reads stay unproved.
+    fn moved_owner(&self, inner: &str, owner: &RefEntryDerived, before: usize) -> bool {
+        let Some((step, field)) = owner.path.rsplit_once('/') else {
             return false;
         };
-        let step = format!("{path}/effects/0/steps/0");
-        let hand = match sentence.steps.as_slice() {
-            [ast::Effect::MoveZone(movement)]
-                if movement.to.zone == ast::Zone::Battlefield
-                    && owner.path == format!("{step}/controller") =>
-            {
-                false
+        let returns = match self.paths.effect(step) {
+            Some(ast::Effect::MoveZone(movement)) => {
+                movement.to.zone == ast::Zone::Battlefield && field == "controller"
             }
-            [ast::Effect::ReturnToHand(_)] if owner.path == format!("{step}/to") => true,
-            _ => return false,
+            Some(ast::Effect::ReturnToHand(_)) => field == "to",
+            _ => false,
         };
         let what = format!("{step}/what");
-        self.out[before..].iter().any(|object| {
-            entry_path(object) == what
-                && (owner.owns_objects_result(object)
-                    || hand
-                        && owner.scope.is_none()
-                        && owner.derived.relation == PlayerRelation::Owner
-                        && matches!(object, RefEntry::Ref(row)
-                            if row.scope.is_none() && row.r#ref == owner.derived.of
-                                && matches!(row.r#ref.as_ref(), ResolvedRef::EventObject(_))))
-        })
+        returns
+            && step.starts_with(inner)
+            && self.out[before..].iter().any(|object| {
+                entry_path(object) == what
+                    && (owner.owns_objects_result(object)
+                        || owner.scope.is_none()
+                            && owner.derived.relation == PlayerRelation::Owner
+                            && matches!(object, RefEntry::Ref(row)
+                                if row.scope.is_none() && row.r#ref == owner.derived.of))
+            })
     }
 }

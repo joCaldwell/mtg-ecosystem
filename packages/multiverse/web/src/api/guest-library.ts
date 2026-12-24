@@ -21,12 +21,12 @@ export function snapshot({ name, cards, category, brief, tags, slots }: GuestSna
     name, category, brief: { thesis: brief.thesis, constraints_md: brief.constraints_md },
     tags: tags.map(({ id, name }) => ({ id, name })),
     slots: slots.map(({ id, name, target_min, target_max }) => ({ id, name, target_min, target_max })),
-    cards: cards.map(({ oracle_id, role, quantity, maybe, maybe_note, slot_id, secondary_slot_ids, tag_ids }) => {
+    cards: cards.map(({ oracle_id, role, quantity, maybe, maybe_note, slot_id, secondary_slot_ids, tag_ids, printings }) => {
       if (typeof oracle_id !== "string" || !oracle_id || !["card", "commander", "companion"].includes(role)
         || !Number.isSafeInteger(quantity) || quantity < 1 || (maybe !== 0 && maybe !== 1) || typeof maybe_note !== "string") {
         throw new TypeError("Invalid guest deck entry");
       }
-      return { oracle_id, role, quantity, maybe, maybe_note, slot_id, secondary_slot_ids, tag_ids };
+      return { oracle_id, role, quantity, maybe, maybe_note, slot_id, secondary_slot_ids, tag_ids, printings };
     }),
   };
 }

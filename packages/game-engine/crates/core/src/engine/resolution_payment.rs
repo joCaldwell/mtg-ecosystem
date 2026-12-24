@@ -293,7 +293,7 @@ fn resolution_payment_step(
             let Frame::Kernel { task } = txn.saved_frame(payment.resume)? else {
                 return Err("missing kernel payment parent".into());
             };
-            if value.is_zero() && txn.node_at(task)?.0.pays_any() {
+            if value.is_zero() && txn.node_at(task)?.0.asks_amount() {
                 return txn.finish_kernel_payment(payment.resume, None, true);
             }
             let (_, _, requirement) = txn.kernel_mana_requirement(payment.resume)?;

@@ -304,6 +304,15 @@ pub(crate) fn lower_number(
         | ast::Amount::PlayerActionCount(_)
         | ast::Amount::AttackedPlayerCount(_)
         | ast::Amount::CombatHistoryCount(_)) => lower_history_amount(amount, "bindings"),
+        // CR 701.22a: only a scry's own trigger has the number, which the
+        // instruction's check asks of its event.
+        ast::Amount::Variant(event)
+            if matches!(event.as_ref(), ast::AmountVariant::ScryLookedAt(_)) =>
+        {
+            Ok(Amount::Var {
+                of: kir::Ref::EventAmount,
+            })
+        }
         other => Err(operand("bindings", variant(other))),
     }
 }

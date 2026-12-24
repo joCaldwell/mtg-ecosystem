@@ -1,3 +1,4 @@
+import { findPrinting, type Allocation } from "../printings.ts";
 import { checkCopies, MAX_COPIES } from "./quantity.ts";
 import { requireDeckOwner } from "../actor.ts";
 import { requireDeck } from "./service.ts";
@@ -35,10 +36,8 @@ import { requireDeck } from "./service.ts";
 //    only thing saying which cards are the commander and which are outside
 //    the deck, so the parser applies it to every line beneath it.
 //
-// EXPORT therefore emits only `QTY Name [Category]`: we key cards on
-// oracle_id and store neither set code nor finish, so there is nothing to
-// gain from the risky fields. IMPORT accepts the whole superset, because the
-// text being pasted back was produced by Archidekt, not by us.
+// Explicit copies carry (SET) number and optional *F* or *E* before categories.
+// Other copies retain the name-only format.
 // ---------------------------------------------------------------------------
 
 // Category syntax rechecked 2026-10-17:
@@ -115,6 +114,7 @@ const IGNORED_CATEGORY = "Not part of the deck";
 export interface ExportOptions {
   // Emit [Category] tags derived from slots / role. Off = bare "QTY Name".
   categories?: boolean;
+  printings?: boolean;
   /** Restrict the export to these deck-card identities. An empty list exports nothing. */
   oracleIds?: string[];
   includeMaybe?: boolean;
@@ -140,13 +140,13 @@ export function exportDeck(
 
 /** A shared deck's list as Archidekt text, for anyone who can read it (§18.5).
  * Built from the public projection, so it carries nothing the page does not. */
-export function exportPublicDeck(db: Database, viewer: Actor | null, slug: string, opts: Pick<ExportOptions, "categories" | "includeMaybe"> = {}): Omit<ExportResult, "revision"> & { name: string } {
+export function exportPublicDeck(db: Database, viewer: Actor | null, slug: string, opts: Pick<ExportOptions, "categories" | "includeMaybe" | "printings"> = {}): Omit<ExportResult, "revision"> & { name: string } {
   const shared = publicDeckState(db, viewer, slug);
   return { name: shared.deck.name, ...exportLines(shared, opts) };
 }
 
 function exportLines(
-  { slots, cards }: { slots: Array<{ id: number; name: string }>; cards: Array<{ oracle_id: string; name: string; quantity: number; role: Role; maybe: number; slot_id: number | null }> },
+  { slots, cards }: { slots: Array<{ id: number; name: string }>; cards: Array<{ printings?: Allocation[]; oracle_id: string; name: string; quantity: number; role: Role; maybe: number; slot_id: number | null }> },
   opts: ExportOptions,
 ): Omit<ExportResult, "revision"> {
   const slotName = new Map(slots.map((s) => [s.id, s.name]));
@@ -178,11 +178,18 @@ function exportLines(
         a.card.name.localeCompare(b.card.name),
     );
 
-  const lines = rows.map(({ card, category }) =>
-    opts.categories === false
-      ? `${card.quantity} ${card.name}`
-      : `${card.quantity} ${card.name} [${category}]`,
-  );
+  const lines = rows.flatMap(({ card, category }) => {
+    const suffix = opts.categories === false ? "" : ` [${category}]`;
+    let copies = card.quantity;
+    const result = [];
+    if (opts.printings !== false) for (const p of card.printings ?? []) {
+      const finish = p.finish === "foil" ? " *F*" : p.finish === "etched" ? " *E*" : "";
+      result.push(`${p.quantity} ${card.name} (${p.set}) ${p.number}${finish}${suffix}`);
+      copies -= p.quantity;
+    }
+    if (copies) result.push(`${copies} ${card.name}${suffix}`);
+    return result;
+  });
 
   return {
     text: lines.join("\n") + (lines.length ? "\n" : ""),
@@ -193,7 +200,9 @@ function exportLines(
 
 // ---------- parsing (permissive — accepts the whole Archidekt superset) ----------
 
+type Reference = Pick<Allocation, "set" | "number" | "finish">;
 export interface ParsedLine {
+  printing?: Reference;
   line_no: number;
   raw: string;
   quantity: number;
@@ -258,7 +267,7 @@ const COUNT_HEADER = /^([A-Za-z][A-Za-z '\/-]*?)\s*\(\d+\)\s*$/;
 // "(SET) NUMBER": 2–6 character set codes, collector numbers with letters,
 // stars and dashes as Moxfield writes them (259p, 1492★, CSP-105).
 // Tested on the text from the line's last "(", so it is anchored at both ends.
-const PRINTING = /^\([0-9A-Za-z_]{2,6}\)( [0-9A-Za-z][0-9A-Za-z★†-]*)?$/;
+const PRINTING = /^\(([0-9A-Za-z_]{2,10})\)(?: ([^\s()[\]]+))?$/;
 
 export function parseDeckList(text: string): ParseResult {
   const lines = text.split(/\r?\n/);
@@ -347,6 +356,8 @@ export function parseDeckList(text: string): ParseResult {
     // (endsWith / lastIndexOf) and only its own tail is tested, so a pass is
     // one linear look and a name containing e.g. "//" is never eaten.
     const categories: string[] = [];
+    let finish: Allocation["finish"] = "nonfoil";
+    let printing: RegExpMatchArray | null = null;
     // Passes are capped: a real line has a handful of fields (label,
     // category, tags, finish, printing). Whatever is left over stays in the
     // name and fails to resolve, visibly.
@@ -394,10 +405,15 @@ export function parseDeckList(text: string): ParseResult {
         cut(space);
       }
       // *F*, *E*, *F**E*
-      while (/^\*[A-Za-z]\*$/.test(line.slice(-3))) cut(line.length - 3);
+      while (/^\*[A-Za-z]\*$/.test(line.slice(-3))) {
+        if (line.slice(-3).toUpperCase() === "*E*") finish = "etched";
+        if (line.slice(-3).toUpperCase() === "*F*" && finish !== "etched") finish = "foil";
+        cut(line.length - 3);
+      }
       // (set) optionally followed by a collector number
       const open = line.lastIndexOf("(");
-      if (open >= 0 && PRINTING.test(line.slice(open))) cut(open);
+      const ref = open >= 0 && line.slice(open).match(PRINTING);
+      if (ref) { printing = ref; cut(open); }
       if (line === before) break;
     }
 
@@ -412,7 +428,8 @@ export function parseDeckList(text: string): ParseResult {
       ignored.push({ line_no: lineNo, name, section: sectionLabel });
       return;
     }
-    const entry = { line_no: lineNo, raw, quantity, name, categories };
+    const entry: ParsedLine = { line_no: lineNo, raw, quantity, name, categories };
+    if (printing || finish !== "nonfoil") entry.printing = { set: printing?.[1].toUpperCase() ?? "", number: printing?.[2] ?? "", finish };
     entries.push(entry);
     blocks[block] ??= { labelled: blockLabelled, entries: [] };
     blocks[block].entries.push(entry);
@@ -472,6 +489,9 @@ function resolveListed(db: Database, name: string, suggest: boolean) {
 
 /** What the owner settled on the import screen. */
 export const importChoices = z.strictObject({
+  printings: z.record(z.string().regex(/^\d+$/), z.strictObject({
+    set: z.string().max(10), number: z.string().max(40), finish: z.enum(["nonfoil","foil","etched"]),
+  })).optional(),
   /** A written name whose line cannot be used as it stands, to the name or
    * oracle_id used for it; null leaves the line out. */
   fixes: z.record(z.string().max(MAX_LINE_LENGTH), z.string().max(MAX_LINE_LENGTH).nullable()).optional(),
@@ -502,6 +522,8 @@ export interface CommanderOption extends Partial<CardArt> {
 }
 
 export interface ImportDiff {
+  printings?: Record<string, Allocation[]>;
+  printing_misses?: Array<{ line_no: number; oracle_id: string; name: string; raw: string; quantity: number }>;
   adds: Array<{
     oracle_id: string;
     name: string;
@@ -592,6 +614,8 @@ function diffAgainst(
 
   // oracle_id → total quantity in the pasted list (a card may appear on more
   // than one line, e.g. split across categories).
+  const printings: Record<string, Allocation[]> = {};
+  const misses: NonNullable<ImportDiff["printing_misses"]> = [];
   const pasted = new Map<string, { card: CardRow; name: string; quantity: number; categories: string[] }>();
 
   const choice = (name: string) => choices.fixes && Object.hasOwn(choices.fixes, name) ? choices.fixes[name] : undefined;
@@ -651,6 +675,13 @@ function diffAgainst(
         quantity: entry.quantity,
         categories: [...entry.categories],
       });
+    }
+    if (entry.printing) {
+      const pick = choices.printings?.[entry.line_no] ?? entry.printing;
+      const found = findPrinting(db, card.oracle_id, pick, "USD");
+      const group = printings[card.oracle_id] ??= [];
+      if (found) group.push({ id: found.id, set: found.set, number: found.number, finish: pick.finish, quantity: entry.quantity });
+      else misses.push({ line_no: entry.line_no, oracle_id: card.oracle_id, name: card.name, raw: entry.raw, quantity: entry.quantity });
     }
   }
 
@@ -776,6 +807,8 @@ function diffAgainst(
     quantityChanges.reduce((total, change) => total + Math.max(0, change.from - change.to), 0);
 
   return {
+    ...(Object.keys(printings).length ? { printings } : {}),
+    ...(misses.length ? { printing_misses: misses } : {}),
     adds: adds.sort((a, b) => a.name.localeCompare(b.name)),
     cuts: cuts.sort((a, b) => a.name.localeCompare(b.name)),
     quantity_changes: quantityChanges.sort((a, b) => a.name.localeCompare(b.name)),
@@ -853,7 +886,7 @@ function land(
       (applied.quantity_changed ? `, ${applied.quantity_changed} quantity change(s)` : "") +
       (applied.role_changed ? `, ${applied.role_changed} role change(s)` : "") +
       (applied.shortlisted ? `, ${applied.shortlisted} to the maybe list` : "");
-  const logId = applyChanges(db, actor, deckId, changesFor(diff), { kind, summary,
+  const logId = applyChanges(db, actor, deckId, changesFor(diff), { kind, summary, printings: new Map(Object.entries(diff.printings ?? {})),
     shortlist: diff.set_aside.map((c) => ({ oracle_id: c.oracle_id, note: `From the pasted list's ${c.category}` })),
   });
   return { applied, log_id: logId, diff };

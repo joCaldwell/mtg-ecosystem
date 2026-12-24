@@ -226,6 +226,10 @@ impl Walk<'_, '_> {
             Ref::Source => Origin::one(
                 Named::Source,
                 match self.env.source_zone {
+                    // CR 113.6k: the card in the graveyard it was put into.
+                    _ if self.env.event.is_some_and(EventPattern::puts_source_card) => {
+                        At::Graveyard
+                    }
                     FunctioningZone::Battlefield => At::Battlefield,
                     FunctioningZone::Graveyard => At::Graveyard,
                     FunctioningZone::Hand => At::Hand,

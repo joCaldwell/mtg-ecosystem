@@ -1,3 +1,6 @@
+import { stageCatalog } from "../src/printings.ts";
+import { dealtDeck } from "../src/playtest/service.ts";
+import { newSession, readSession } from "../src/playtest/session.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PermissionError } from "../src/actor.ts";
@@ -6,7 +9,7 @@ import { cardHistory, getLogEntry, markReviewed, unreviewedCount } from "../src/
 import { applyChanges, undo } from "../src/deck/membership.ts";
 import { acceptItems, applyReview, createProposal, undoReview, getProposal, listProposals, pendingItemIds, rejectItems } from "../src/deck/proposals.ts";
 import { ingestCards, toRow } from "../src/ingest.ts";
-import { applyImport, previewImport } from "../src/deck/interop.ts";
+import { applyImport, exportDeck, previewImport } from "../src/deck/interop.ts";
 import { commanderPair } from "../src/deck/roles.ts";
 import { createSlot, createTag, deleteSlot, getDeck, organizeCard, setDeckCategory, shortlistCard } from "../src/deck/service.ts";
 import { OWNER } from "./actors.ts";
@@ -173,6 +176,23 @@ test("a search leads with the card named as typed, then names starting with the 
   assert.equal(search(db, OWNER, "sol", { limit: 2 }).total, 5);
 });
 
+test("a search finds a name however its punctuation is typed, and the closest names when it is misspelt", () => {
+  const db = testDb();
+  const names = ["Painter's Servant", "Lim-Dûl's Vault", "Will-o'-the-Wisp", "Minsc & Boo, Timeless Heroes"];
+  ingestCards(db, [...FIXTURES, ...names.map((name) => ({ ...FIXTURES[0]!, oracle_id: `id-${name}`, name }))]);
+  const typed = { "Painter's Servant": ["painters", "painter’s servant", '"painters servant"'], "Lim-Dûl's Vault": ["limduls vault", "lim-dul", "lim dûl"],
+    "Will-o'-the-Wisp": ["will o the wisp", "willo"], "Minsc & Boo, Timeless Heroes": ["minsc and boo", "minsc & boo"] };
+  for (const [name, queries] of Object.entries(typed)) for (const query of queries)
+    assert.deepEqual(search(db, OWNER, query).cards.map((c) => c.name), [name], query);
+  const misspelt = { "Painter's Servant": ["paniters servent", "the painter servnat", "paintersservent"], "Lim-Dûl's Vault": ["lim dull vualt"] };
+  for (const [name, queries] of Object.entries(misspelt)) for (const query of queries) {
+    const page = search(db, OWNER, query);
+    assert.deepEqual([page.cards[0]?.name, page.closest], [name, true], query);
+  }
+  // A real name the rest of the search rules out, and one near nothing, still find nothing.
+  for (const query of ["painters mv>90", "paniters mv>90", "qqqzzzxx"]) assert.deepEqual(search(db, OWNER, query), { cards: [], total: 0 }, query);
+});
+
 // CR 903.3: a legendary creature, Vehicle, or Spacecraft with a power/toughness box.
 // Fields are the 2026-12-08 Scryfall Oracle Cards values.
 test("commander eligibility admits legendary Vehicles and Spacecraft with a power/toughness box", () => {
@@ -200,8 +220,33 @@ test("commander pairs need a shared partner ability, each other's name, a Backgr
   ], ["partner", null, "partner_with", null, "background", "doctors_companion"]);
 });
 
-test("an import proposes a lone near name and a lone possible commander, and applies only what it is sent", () => {
+test("an import proposes a lone near name and a lone possible commander, and applies only what it is sent", async () => {
   const db = testDb();
+  const split = newDeck(db);
+  const catalog = stageCatalog(db);
+  const land = FIXTURES.find(c => c.oracle_id === "id-forest")!;
+  for (const n of [1,2,3]) {
+    const id = `00000000-0000-0000-0000-00000000000${n}`;
+    catalog.add({ ...land, id, set: "test", collector_number: `0${n}`, games: ["paper"], finishes: ["foil"],
+      image_uris: { normal: `https://cards.scryfall.io/normal/front/0/0/${id}.jpg?1` }, prices: { usd_foil: n === 2 ? null : "1.00" } });
+  }
+  await catalog.publish();
+  const list = "4 Forest (TEST) 01 *F*\n3 Forest (TEST) 02 *F*\n3 Forest (TEST) 03 *F*\n2 Forest (TEST) 99";
+  const imported = applyImport(db, OWNER, split, list);
+  assert.equal(imported.diff.printing_misses?.[0].quantity, 2);
+  const picked = () => getDeck(db, OWNER, split);
+  assert.partialDeepStrictEqual(picked().computed.chosen, { selected: 10, copies: 12, unpriced: 5, cents: 700 });
+  const cut = applyImport(db, OWNER, split, "7 Forest").log_id!;
+  assert.deepEqual(picked().cards[0].printings?.map(p => p.quantity), [4, 3]);
+  undo(db, OWNER, cut);
+  const saved = newSession(dealtDeck(db, OWNER, split), "practice", 0, null);
+  const objects = readSession(JSON.stringify(saved), split, true).frame.objects;
+  assert.deepEqual(Object.values(objects).map(o => o.printing?.image_normal.at(-7)).sort(),
+    ["1","1","1","1","2","2","2","3","3","3",undefined,undefined]);
+  db.exec("UPDATE printing_catalog SET id = 'replacement' WHERE number = '01'");
+  assert.equal(picked().cards[0].printings?.[0].printing, null);
+  assert.equal(exportDeck(db, OWNER, split, { categories: false }).text, list.replace(" (TEST) 99", "\n"));
+
   const typo = "1 Sol Rng\n1 Golos, Tireless Pilgrim";
   const shown = previewImport(db, OWNER, null, typo);
   assert.equal(shown.unresolved[0].used?.name, "Sol Ring");

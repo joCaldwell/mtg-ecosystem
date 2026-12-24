@@ -91,7 +91,10 @@ export function usePreviewDock({ root, layout, stageRef, shown, setShown, setDoc
     const overlap = (x: number) => Math.max(0, Math.min(card.right, x + width) - Math.max(card.left, x))
       * Math.max(0, Math.min(card.bottom, top + height) - Math.max(card.top, top));
     const home = end - width;
-    let x = overlap(home) > overlap(start) ? start : home;
+    // The spell standing open there (PlayAnswer) stays readable, unless the card itself would be covered.
+    const open = table.querySelector('[data-play-answer]')?.getBoundingClientRect();
+    const covers = (x: number) => open && open.width > 0 && x < open.right && x + width > open.left && top < open.bottom && top + height > open.top ? 1 : 0;
+    const x = overlap(home) > overlap(start) || overlap(home) === overlap(start) && covers(home) > covers(start) ? start : home;
     // A face grown past the room left above the bar lies over the bar while it shows.
     settle({ left: x - outer.left, top: top - outer.top, width, most, ...(top + height > bottom ? { above: true } : {}), floor: bottom - outer.top, card: within(card), bounds });
   }, [shown, model, box, cards, alternate, frameHeight, stageBox, givenStage]);

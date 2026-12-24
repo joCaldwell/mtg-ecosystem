@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Decision, DecisionContext, Observation } from '@multiverse/game-server-sdk';
 import { costText } from '../web/src/mana/cost.ts';
-import { adviceAt, autoPayState, loadAdvice, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor, planEffects, productions } from '../web/src/decisions/payment.ts';
-import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
+import { adviceAt, autoPayState, loadAdvice, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor, planEffects, productions, spentUses } from '../web/src/decisions/payment.ts';
+import { lateSpace } from '../web/src/decisions/late-space.ts';
+import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, sawAim, stackAims, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, unmarkTitle } from '../web/src/presentation/your-move.ts';
 import { admitsTablePick, cardOffers, pickProgress, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, castCosts, costCuts, hasLeft, noneLabel, modeSlotNames, namedSlots, choiceNote, openingTableDraft, pilePrompt, noneOf, offeredPass, onTableHandles, ownTablePicks, playOffers, promptTableOptions, saysName, seatHandle, shortCasts, stepProgress, tableAnswer, tableDraftComplete, tiedTo, tablePick, tableProgress, triggerNames, type TableDraft } from '../web/src/decisions/table-choice.ts';
-import { handByName, pairChoose, undeclared, withFights, withPairs, withReasons } from '../web/src/features/live/live-table-model.ts';
+import { handByName, pairChoose, undeclared, withFights, withFront, withPairs, withReasons } from '../web/src/features/live/live-table-model.ts';
 import { candidateSplit, groupCards } from '../../game-ui/src/play-groups.ts';
 import { placeAll, placementSteps } from '../../game-ui/src/stage-steps.ts';
 import { ownCreatureTypes } from '../web/src/presentation/creature-types.ts';
@@ -320,6 +321,18 @@ test('the next blocker clicked onto a pile of attackers takes one no one blocks,
     [[[2, undefined], [1, 'Blocked ×1']], [[1, undefined], [1, 'Blocked ×1'], [1, 'Blocked ×1']], [[2, undefined], [1, 'Blocked ×2']]]);
 });
 
+test("what blocks the viewer's attackers stands above them in the attackers' order, which holds as one leaves, unless its board shows", () => {
+  const card = (id: string, seat: number) => ({ id, seat: tableSeat(seat), face: { name: id } }), mine = ['a-1', 'a-2', 'a-3'].map((id) => card(id, 0));
+  const cards = new Map([...mine, ...['b-1', 'b-2', 'b-3'].map((id) => card(id, 1))].map((c) => [c.id, c])) as unknown as Parameters<typeof withFront>[2];
+  const model = { battlefield: [[{ id: 'creatures', label: '', cards: mine }]], hand: { cards: [] } } as unknown as Parameters<typeof withFront>[0];
+  const places = new Map<string, number>(), blocks = [['a-3', 'b-1'], ['a-2', 'b-3'], ['a-1', 'b-2', 'b-3']];
+  const front = (fights: string[][], seats?: string[]) => withFront(model, { viewer: 0, turn_owner: 0, turn: { step: 'declare_blockers' },
+    combat: fights.map(([attacker, ...blockers]) => ({ attacker, blockers, defender: 1 })) } as unknown as Parameters<typeof withFront>[1], cards, seats, places).battlefield.map((row) => row[0]!.cards.map(({ id }) => id));
+  const own = mine.map(({ id }) => id);
+  assert.deepEqual([front(blocks), front(blocks.slice(0, 2)), front(blocks, [tableSeat(1)]), front([['a-1']])],
+    [[['b-2', 'b-3', 'b-1'], own], [['b-3', 'b-1'], own], [own], [own]]);
+});
+
 test("only what fights shows the keywords that decide it, as core has them now", () => {
   const cards = ['h-a', 'h-b', 'b-c'].map((id) => ({ id, face: { name: id }, ...(id === 'b-c' ? { counters: [{ key: 'trample', short: 'Trample', label: 'Trample' }] } : {}) }));
   const model = { battlefield: [[{ id: 'creatures', label: '', cards }]], hand: { cards: [] } } as unknown as Parameters<typeof withFights>[0];
@@ -557,6 +570,17 @@ test('stop presets, yields and rules the client keeps, and what the host gets', 
     rules: [{ key, whose: 'mine', stop_if_targeted: true }] });
 });
 
+test('a yield passes the triggers aimed at the viewer that were there when it was chosen, and stops at new ones', () => {
+  const entry = (handle: string, player_targets: number[], current: string[] = []) => ({ handle, spell: null, targets: current.map((c) => ({ announced: c, current: c })), player_targets }) as never;
+  const held = { kind: 'stack', covers: ['s1', 's2'], seen: stackAims([entry('s1', [0], ['mine']), entry('s2', [2])]) } as const;
+  const stops = (top: string, player: boolean, objects: string[] = []) => !sawAim(held, top, { player, objects }, 0);
+  assert.deepEqual([stops('s1', true), stops('s1', true, ['mine'])], [false, false]);
+  // A new one; one since aimed at the viewer; one since aimed at another of their permanents.
+  assert.deepEqual([stops('s3', true), stops('s2', true), stops('s1', true, ['other'])], [true, true, true]);
+  // The host gets the yield alone.
+  assert.deepEqual(hostPassStops(MINIMAL, [held], [], false).yields, [{ until: { kind: 'stack', covers: ['s1', 's2'] } }]);
+});
+
 test('one-shot auto-pass, strict stop parsing, v1 migration and per-account persistence', () => {
   const sent = new Set<string>();
   assert.equal(autoPassStep('0:t1', sent, { ready: true, settled: null }), 'send');
@@ -693,4 +717,26 @@ test('Pay totals the damage and the life its sources name, apart', () => {
   assert.deepEqual(planEffects([source(damage), source(life), source(damage, { effect: 'sacrifice', source: true }), source(life), source(damage)]), ['3 damage', '2 life', 'sacrifice Treasure']);
   const gone = source({ effect: 'sacrifice', source: true });
   assert.deepEqual(planEffects([gone, gone, gone]), ['sacrifice Treasure ×3']);
+});
+
+test('a source used several times keeps its later uses after core asks which creature the first takes', () => {
+  const use = (handle: string) => productions({ handle, options: [{ outputs: [['B']], reversible: false }] } as never, handle)[0]!;
+  const altar = use('altar'), swamp = use('swamp');
+  const paid = (source: string, pays: object | 'generic') => ({ color: 'B', amount: '1', from: { from: 'step', source }, pays }) as never;
+  const rows = [paid('altar', { color: 'B' }), paid('altar', 'generic'), paid('altar', 'generic'), paid('swamp', 'generic')];
+  // One creature sacrificed: one black mana is new, and it pays the black symbol the Altar was picked for.
+  assert.deepEqual(spentUses([altar, altar, altar, swamp], rows, [], [{ key: 'B', color: 'B', amount: '1' }] as never, () => true, 'altar'),
+    [[{ key: 'B', amount: '1', pays: { use: 'part', part: { color: 'B' } } }], null, null, null]);
+});
+
+test('one Space late for a payment that ran by itself does nothing', () => {
+  const late = lateSpace();
+  for (const [at, taken] of [[300, true], [1500, false]] as const) {
+    late.payBegan('stack:a'); late.payDone(0);
+    assert.deepEqual([late.takes(null, at), late.takes(null, at + 100)], [taken, false], `${at} ms`);
+  }
+  late.payBegan('stack:a'); late.payDone(0);
+  assert.equal(late.takes('stack:b', 300), false, 'another payment open keeps its own Space');
+  late.payBegan('stack:a'); late.payDone(0); late.acted();
+  assert.equal(late.takes(null, 300), false, 'the player has moved on');
 });

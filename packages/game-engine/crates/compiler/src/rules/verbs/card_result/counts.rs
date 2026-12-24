@@ -184,8 +184,11 @@ pub(in super::super) fn counted(
     else {
         return Err(unproved());
     };
-    let ResolvedRef::StepResult(producer) = row.r#ref.as_ref() else {
-        return Err(unproved());
+    let producer = match row.r#ref.as_ref() {
+        ResolvedRef::StepResult(producer) => producer,
+        // CR 107.3f, 603.12: how many times the cost was paid.
+        ResolvedRef::AnnouncedX(_) => return Ok(Amount::announced_x()),
+        _ => return Err(unproved()),
     };
     if producer.role != StepResultRole::Quantity {
         return Err(unproved());

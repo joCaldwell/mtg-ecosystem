@@ -47,6 +47,7 @@ pub(super) fn lower(
                 var: x.id(),
                 value: kir::PaidXValue::Chosen { maximum: None },
             }),
+            times: None,
             node: Box::new(kir::Node::Seq(vec![])),
         }
     };

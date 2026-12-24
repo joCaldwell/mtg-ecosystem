@@ -56,7 +56,7 @@ pub(crate) use scope::{
 };
 pub(crate) use subjects::{
     Shape, Subject, attached_host, cast_object, is_other_creature, lower_attack_subject,
-    lower_damage_subject, shared_value,
+    shared_value,
 };
 use target_filter::{combat_history, target_properties};
 pub(crate) use target_filter::{lower_target_filter, zone_change_history};

@@ -6,6 +6,12 @@ import styles from "./CardDecisionRow.module.css";
 /** What happened to this card. */
 function clause(r: CardDecision): string {
   const who = r.author_via === "agent" ? (r.author_display ?? r.author) : "you";
+  if (r.action === "printing") {
+    if (r.kind === "reject") return "you rejected a printing change";
+    if (r.kind === "accept") return "you accepted a printing change";
+    if (r.kind === "undo") return "an undo restored its printing";
+    return `${r.kind === "import" ? "an import" : who} changed its printing`;
+  }
   const verb = r.action === "add" ? "adding" : r.action === "cut" ? "cutting" : "changing the role of";
   switch (r.kind) {
     case "accept":

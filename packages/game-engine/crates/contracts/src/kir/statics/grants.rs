@@ -169,7 +169,7 @@ pub fn emblem_triggered_supported(a: &crate::TriggeredAbility) -> bool {
                         ..
                     }
                 )
-                || event.discards_source()
+                || event.puts_source_card()
                 || event.taps_for_mana()
                 || matches!(
                     event,
@@ -321,12 +321,8 @@ pub fn granted_creator_refused(program: &crate::SpellProgram) -> bool {
         .any(|crate::Instruction::Kernel { node, .. }| {
             node.any_along(Edges::RESOLUTION, &mut |node| match node {
                 Node::Reflexive { .. } => true,
-                Node::Delayed {
-                    take,
-                    program: created,
-                    ..
-                } => {
-                    granted_program_creates_trigger(created)
+                Node::Delayed { take, ability, .. } => {
+                    (ability.programs()).any(granted_program_creates_trigger)
                         || take.iter().any(|take| {
                             !take.kept().is_some_and(|(_, of)| {
                                 program.instructions.iter().any(

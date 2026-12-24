@@ -53,6 +53,22 @@ impl Walker<'_> {
                 self.evaluated(path.to_owned());
                 self.player_row(path, Ok(Candidate::Named(bound_var(path))));
             }
+            // CR 400.3: a permanent is returned to its owner's hand.
+            P::APlayer(_)
+                if path == "/trigger/to/owner"
+                    && matches!(self.paths.trigger("/trigger"),
+                        Some(ast::Trigger::PutIntoZone(put))
+                            if super::super::events::leave_destination(put).is_some()) =>
+            {
+                self.evaluated(path.to_owned());
+                self.player_row(
+                    path,
+                    Ok(Candidate::Related(
+                        PlayerRelation::Owner,
+                        event_object(EventObjectRole::LeftBattlefield),
+                    )),
+                );
+            }
             // CR 608.2c: a player chosen or evaluated as the
             // instruction resolves needs a bound variable; a trigger's
             // player other than its event's has no accounted role.

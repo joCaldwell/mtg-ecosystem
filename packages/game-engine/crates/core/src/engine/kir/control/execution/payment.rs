@@ -361,14 +361,20 @@ pub(super) fn step_payment_node(
                 return txn.decide(task, node, false, false);
             }
             let locked = txn.bind_resolution_mana(&task, cost, None)?;
+            // A payment made as often as its payer chooses is offered to one
+            // who may pay it once.
+            let least = match node.pays_times() {
+                true => txn.bind_resolution_mana(&task, cost, Some(&1.into()))?,
+                false => locked.clone(),
+            };
             if (cost.colored.is_empty() && cost.parts.is_empty())
                 || txn.can_pay_for(
                     player,
-                    &locked,
+                    &least,
                     payments::ManaUse::other(
                         txn,
                         player,
-                        payments::CostMarks::of(&locked).with_x(cost.contains_x),
+                        payments::CostMarks::of(&least).with_x(cost.contains_x),
                     )?,
                 )?
                 || txn
@@ -378,7 +384,7 @@ pub(super) fn step_payment_node(
                     .values()
                     .any(|object| txn.validate_mana_activation(player, object.id).is_ok())
             {
-                txn.begin_kernel_payment(task, player, locked, node.pays_any(), times)?;
+                txn.begin_kernel_payment(task, player, locked, node.asks_amount(), times)?;
             } else {
                 txn.decide(task, node, false, false)?;
             }
@@ -433,7 +439,13 @@ fn bind_resolution_mana(
         _ => task,
     };
     let once = requirement.of(txn.control_amount(task, &requirement.generic)?);
-    Ok(match txn.resolution_times(task)? {
+    let times = match txn.node_at(task)?.0 {
+        Node::IfPays {
+            times: Some(times), ..
+        } => Some(txn.control_amount(task, times)?),
+        _ => txn.resolution_times(task)?,
+    };
+    Ok(match times {
         Some(times) => once.times(&times)?,
         None => once,
     })
@@ -444,23 +456,31 @@ fn payment_x_maximum(txn: &RulesTxn, resume: FrameLink) -> Result<Option<Quantit
         return Err("missing kernel payment parent".into());
     };
     let Node::IfPays {
-        x:
-            Some(PaidX {
-                value:
-                    PaidXValue::Chosen {
-                        maximum: Some(maximum),
-                    },
-                ..
-            }),
+        payment: ResolutionCost::Mana { cost },
+        x: Some(PaidX {
+            value: PaidXValue::Chosen { maximum },
+            ..
+        }),
         ..
     } = txn.node_at(task)?.0
     else {
         return Ok(None);
     };
-    match txn.evaluated_amount(task, maximum)? {
-        Resolved::Present(value) => Ok(Some(value.max(Quantity::zero()))),
-        Resolved::Absent(_) => Err("payment X maximum read an absent operand".into()),
-    }
+    let printed = match maximum {
+        Some(maximum) => match txn.evaluated_amount(task, maximum)? {
+            Resolved::Present(value) => Some(value.max(Quantity::zero())),
+            Resolved::Absent(_) => {
+                return Err("payment X maximum read an absent operand".into());
+            }
+        },
+        None => None,
+    };
+    // CR 118.3: no one has the mana for more symbols than a price holds.
+    let held = (txn.node_at(task)?.0.pays_times())
+        .then(|| ManaCost::MAX_REPEATED_COLORED.checked_div(cost.colored.len()))
+        .flatten()
+        .map(|most| Quantity::from_u64(most as u64));
+    Ok(printed.into_iter().chain(held).min())
 }
 
 fn finish_kernel_payment(
@@ -527,7 +547,14 @@ fn paid(
 ) -> Result<(), String> {
     if let Some((_, payment, _)) = node.reflexive_payment() {
         let batch = batch.ok_or("reflexive payment without its event")?;
-        txn.collect_reflexive_payment(payment, batch)?;
+        // CR 107.3f: what the payer chose for X.
+        let x = match node {
+            Node::IfPays { x: Some(paid), .. } => {
+                Some(super::super::bound_number(&task, paid.var)?)
+            }
+            _ => None,
+        };
+        txn.collect_reflexive_payment(payment, x, batch)?;
     }
     txn.decide(task, node, true, true)
 }

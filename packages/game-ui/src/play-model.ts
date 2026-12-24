@@ -42,10 +42,11 @@ export function spokenMana(text: string): string {
 
 /** A player's unspent mana; pools are public (CR 106.4). */
 export interface PlayManaPool {
-  /** Mana spendable on anything, by colour; absent is none. */
+  /** All of it, by colour; absent is none. */
   readonly mana: Partial<Record<PlayManaColor, PlayAmount>>;
-  /** Mana spendable only in some ways (CR 106.6), each with the host's words for how. */
-  readonly restricted?: readonly { readonly color: PlayManaColor; readonly amount: PlayAmount; readonly label: string }[];
+  /** What sets some of it apart, what matters now first: "1 from a snow source".
+   * `whole` is all the host says of it. `restricted`: it is spendable only in some ways (CR 106.6). */
+  readonly kinds?: readonly { readonly color: PlayManaColor; readonly text: string; readonly whole: string; readonly restricted?: boolean }[];
 }
 
 /** A counter, mark or player counter: a short label and an optional value. */
@@ -71,6 +72,8 @@ export interface PlayBadge {
   /** Part of the decision being answered, such as a target's number, or a
    * block that stands: it comes before the counters, so it folds last. */
   readonly choice?: boolean;
+  /** The effect it tells of (PlayEffect.id), whose own mark takes its place while effect marks show. */
+  readonly effect?: string;
 }
 
 /** An ability a permanent can use only so often, as its host states it: one
@@ -160,6 +163,9 @@ export interface PlayCard {
    * as a stolen creature): a small dot in the owner's colour. The host also
    * names it among `facts` ("Owned by Seat 2"); the client never works it out. */
   readonly owner?: PlayOwner | null;
+  /** Whose creature this is where several seats' stand in one front row: its
+   * edge takes the seat's colour, as an attacker's takes that of the seat it attacks. */
+  readonly side?: PlayOwner;
   /** The seat this card attacks: the card shows `short` (such as "→ 2", or
    * "→ Jace" for its planeswalker) in the seat's colour, and pointing at the card lights the seat. */
   readonly attack?: PlayAttack | null;
@@ -467,6 +473,9 @@ export interface PlayTableModel {
    * because an attackers' row can come in front any moment: the hand keeps
    * its size when it does. */
   readonly rowsAhead?: number;
+  /** The front row is other players' creatures come to fight on this board:
+   * it takes nothing from the hand. */
+  readonly fronted?: boolean;
   readonly hand: PlayZone;
   readonly piles: readonly PlayPile[];
   readonly stack?: PlayZone | null;

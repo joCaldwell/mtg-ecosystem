@@ -24,6 +24,7 @@ export { CommentsPanel } from "./CommentsPanel.tsx";
 export function ExportSharedDialog({ shared, onClose }: { shared: PublicDeckState; onClose: () => void }) {
   const phone = useIsPhone();
   const { toast } = useToast();
+  const [printings, setPrintings] = useState(true);
   const [categories, setCategories] = useState(true);
   const [maybe, setMaybe] = useState(false);
   const [text, setText] = useState<string | null>(null);
@@ -33,10 +34,10 @@ export function ExportSharedDialog({ shared, onClose }: { shared: PublicDeckStat
     let current = true;
     setText(null);
     setError(null);
-    api.publicExport(shared.deck.slug, { categories, includeMaybe: maybe }).then(
+    api.publicExport(shared.deck.slug, { printings, categories, includeMaybe: maybe }).then(
       (r) => current && setText(r.text), (e) => current && setError(`Couldn't load the list. ${errorWords(e)}`));
     return () => { current = false; };
-  }, [shared.deck.slug, categories, maybe, attempt]);
+  }, [shared.deck.slug, printings, categories, maybe, attempt]);
   async function copy() {
     if (text == null) return;
     try { await navigator.clipboard.writeText(text); toast("List copied."); } catch { toast("Couldn't copy. Select the text and copy it yourself.", { tone: "error" }); }
@@ -46,6 +47,7 @@ export function ExportSharedDialog({ shared, onClose }: { shared: PublicDeckStat
       footer={<><Button size={phone ? "touch" : "md"} variant="ghost" onClick={onClose}>Close</Button><Button size={phone ? "touch" : "md"} variant="primary" disabled={text == null} onClick={() => void copy()}>Copy</Button></>}>
       <Stack gap={5}>
         <Text tone="muted" as="p">Archidekt's text format, which most deck sites import. The command zone comes first.</Text>
+        {shared.computed.chosen && <Checkbox checked={printings} onChange={setPrintings} label="Include chosen printings" />}
         <Checkbox checked={categories} onChange={setCategories} label="Categories from the owner's slots" />
         {shared.computed.maybe_count > 0 && <Checkbox checked={maybe} onChange={setMaybe} label="Include the maybe list" />}
         {error && <ErrorLine action={{ label: "Try again", onAction: () => setAttempt(n => n + 1) }}>{error}</ErrorLine>}
