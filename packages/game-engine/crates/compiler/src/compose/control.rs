@@ -8,7 +8,8 @@
 //!
 //! * CR 603.5, 608.2d: "may" is [`Node::Optional`]. Its chooser must be the
 //!   ability's controller: a departed non-controlling chooser would need the
-//!   CR 800.4g reassignment the continuation does not perform. A target's
+//!   CR 800.4g reassignment, which the continuation performs only for one
+//!   chosen opponent's choice among options that remain. A target's
 //!   controller may choose to search and shuffle their own library: that
 //!   library leaves with them (CR 800.4a), so no reassigned choice acts.
 //!   Its body is made of verbs whose feasibility the continuation decides

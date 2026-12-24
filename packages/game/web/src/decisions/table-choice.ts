@@ -292,7 +292,7 @@ export const shortCasts = ({ mana_hint: hint, reason, candidates }: Decision): r
 /** Whether core says a spell can't be paid for with none of its options either: its printed price. */
 export const noneShort = ({ mana_hint: hint }: Decision): boolean => hint?.kind === 'short_casts' && !!hint.none_short;
 
-/** During priority, a mana ability or a cast short on mana stays clickable
+/** A mana ability during priority, or a cast short on mana, stays clickable
  * without a glow. Any other action keeps the card lit. Mana abilities come
  * last in the preview (CR 605.1a, 605.3a). */
 export function cardOffers(request: Decision, options: readonly TableOption[]): { quiet: boolean; offers: CardOffer[] } {
@@ -308,8 +308,8 @@ export function cardOffers(request: Decision, options: readonly TableOption[]): 
     const mana = kind === 'activate_mana', unpaid = short.includes(option.index);
     return [{ mana, offer: { label: unpaid ? `${option.label}: not enough mana` : option.label, quiet: mana || unpaid } }];
   });
-  return { quiet: request.reason.reason === 'priority' && options.length > 0 &&
-      options.every(option => action(option) === 'activate_mana' || short.includes(option.index)),
+  return { quiet: options.length > 0 && options.every(option =>
+      request.reason.reason === 'priority' && action(option) === 'activate_mana' || short.includes(option.index)),
     offers: [false, true].flatMap((last) => offers.flatMap(({ mana, offer }) => mana === last ? [offer] : [])) };
 }
 

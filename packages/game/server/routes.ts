@@ -128,12 +128,12 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
   if (req.method === "POST" && url.pathname === "/api/games") return sendJson(200, await games.launch(actor, seats(body.seats), body.request_id, server(body.server_id), body.title));
   if (req.method === "GET" && url.pathname === "/api/games/precons") return json(200, { precons: await games.precons((await playable.list())?.ids) });
   // The deck builder's "playable now" marks: the list (revalidated by its
-  // SHA-256 ETag, so a new release shows at once) and the owner's decks it admits.
+  // SHA-256 ETag, so a new release shows at once) and the owner's decks it admits or holds back.
   if (req.method === "GET" && (url.pathname === "/api/games/playable" || url.pathname === "/api/games/playable/decks")) {
     playable.ports.authorizeHuman(actor);
     const list = await playable.list();
     if (!list) return json(503, { error: "The playable card list is not available yet." });
-    if (url.pathname.endsWith("/decks")) return json(200, { sha256: list.sha256, deck_ids: await playableDecks(playable.ports, actor, list) });
+    if (url.pathname.endsWith("/decks")) return json(200, { sha256: list.sha256, ...await playableDecks(playable.ports, actor, list) });
     const etag = `"${list.sha256}"`;
     const cache = { ETag: etag, "Cache-Control": "private, no-cache", Vary: "Accept-Encoding" };
     if (req.headers["if-none-match"] === etag) { res.writeHead(304, cache); res.end(); return; }

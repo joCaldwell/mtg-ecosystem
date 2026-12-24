@@ -309,13 +309,16 @@ pub enum VisibleTableEvent {
         depth: Option<u32>,
     },
     /// CR 401.4: `count` cards already in `owner`'s library were put on its
-    /// `end`. `cards` names, by oracle id and sorted, only those this seat
-    /// was already shown; never the order they went in.
+    /// `end`. `cards` names, by oracle id, only those this seat was already
+    /// shown: sorted, or with `ordered` in the order they went in, top first.
+    /// Only the owner who chose that order gets it.
     LibraryPlaced {
         owner: PlayerId,
         end: LibraryEnd,
         count: u32,
         cards: Vec<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        ordered: bool,
     },
     /// CR 701.24a: `player` shuffled their library during play.
     Shuffled {
@@ -390,7 +393,9 @@ pub enum VisibleTableEvent {
         combat: bool,
     },
     /// CR 701.8, 614.8: a permanent that would have been destroyed stayed
-    /// on the battlefield. Handle only: a face-down one stays unnamed.
+    /// on the battlefield. Damage an indestructible creature outlives (CR
+    /// 704.5g-h) sends one, after the last hit of that damage. Handle only: a
+    /// face-down one stays unnamed.
     DestructionReplaced {
         object: ObjectHandle,
         by: VisibleDestructionBy,
@@ -472,7 +477,8 @@ pub enum VisibleTableEvent {
     /// CR 701.20a, 701.20c, 701.20e, 708.9: `player`'s cards shown from
     /// `from`, named only by oracle id, once per reveal action, again on a
     /// repeat. Every seat gets a reveal; a look at another player's hand or
-    /// library reaches the looker alone (`looked`, 701.20e). A player's own
+    /// library reaches the looker alone (`looked`, 701.20e), and every other
+    /// seat gets `looked_at` instead. A player's own
     /// private looks emit nothing. Like every event it is absent from resume
     /// reads, from seats whose view did not change, from replayed rows and
     /// from a view too large to carry it, so no reveal is guaranteed here.
@@ -483,6 +489,13 @@ pub enum VisibleTableEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         source: Option<ObjectHandle>,
         looked: bool,
+    },
+    /// CR 402.3, 701.20e: `viewer` looked at cards of `player` in `from`, a
+    /// hand or library, which this seat did not see. Never which or how many.
+    LookedAt {
+        viewer: PlayerId,
+        player: PlayerId,
+        from: Zone,
     },
     /// CR 701.17a, 701.50a: `player` completed `action`, after the moves it
     /// made. `objects` are this seat's handles, in its handle order: the

@@ -160,6 +160,7 @@ pub(super) fn resolution_spell_announcement(
     owner: StackId,
     scope: &[ObjectId],
     spell: Option<&Pred>,
+    price: PlayCost,
 ) -> Result<Option<SpellAnnouncement>, String> {
     let Ok(current) = txn.current(object) else {
         return Ok(None);
@@ -226,6 +227,7 @@ pub(super) fn resolution_spell_announcement(
         face,
         face_down: false,
         play_permission: Some(permission.id),
+        price,
         late: false,
         as_printed,
     };
@@ -239,32 +241,11 @@ pub(super) fn resolution_spell_announcement(
         Err(error) => Err(error.into()),
     }
 }
-pub(super) fn announce_resolution_spell(
-    txn: &mut RulesTxn,
-    player: PlayerId,
-    (object, face): (ObjectId, CardFace),
-    spell: Option<&Pred>,
-    resolution: ResolutionCast,
-) -> Result<(), String> {
-    let announcement = txn
-        .resolution_spell_announcement(
-            player,
-            (object, face),
-            resolution.owner,
-            std::slice::from_ref(&object),
-            spell,
-        )?
-        .ok_or("resolution cast is not offered")?;
-    txn.begin_spell_announcement(announcement, Some(resolution))
-}
 pub(super) fn begin_spell_announcement(
     txn: &mut RulesTxn,
     announcement: SpellAnnouncement,
     resolution: Option<ResolutionCast>,
 ) -> Result<(), String> {
-    let play_cost = resolution
-        .as_ref()
-        .map_or(PlayCost::Printed, |r| r.cost.clone());
     let SpellAnnouncement {
         player,
         original_object,
@@ -272,6 +253,7 @@ pub(super) fn begin_spell_announcement(
         face,
         face_down,
         play_permission,
+        price: asked,
         late,
         as_printed,
     } = announcement;
@@ -283,7 +265,7 @@ pub(super) fn begin_spell_announcement(
         let permission = play_permission.as_ref();
         let announced = Default::default();
         costs::price_cast(
-            txn, source, player, cast_from, permission, &play_cost, &announced,
+            txn, source, player, cast_from, permission, &asked, &announced,
         )
     };
     let printed_cost = if face_down {

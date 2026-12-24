@@ -51,6 +51,12 @@ impl RulesTxn {
         creature_sba_reason_with_sources(self, object, sources)
     }
 
+    /// CR 702.12b, 704.5g-h: whether damage would destroy this creature if it
+    /// were not indestructible.
+    pub(in crate::engine) fn outlives_damage(&self, object: ObjectId) -> bool {
+        matches!(creature_sba(self, object, None), Ok(Some((_, true))))
+    }
+
     #[inline]
     pub(in crate::engine) fn consume_checked_deathtouch(
         &mut self,
@@ -447,6 +453,17 @@ fn creature_sba_reason_with_sources(
     object: ObjectId,
     sources: Option<&[CardId]>,
 ) -> Result<Option<CreatureLossReason>, String> {
+    // CR 702.12b/704.5g-h: ignore destructive SBAs entirely.
+    let found = creature_sba(txn, object, sources)?;
+    Ok(found.and_then(|(reason, indestructible)| (!indestructible).then_some(reason)))
+}
+/// Why the state-based actions would remove a creature, and whether it is
+/// indestructible and stays.
+fn creature_sba(
+    txn: &RulesTxn,
+    object: ObjectId,
+    sources: Option<&[CardId]>,
+) -> Result<Option<(CreatureLossReason, bool)>, String> {
     // One derivation decides "battlefield creature" and supplies toughness.
     let Ok(o) = txn.current(object) else {
         return Ok(None);
@@ -463,22 +480,21 @@ fn creature_sba_reason_with_sources(
     }
     let characteristics = txn.characteristics_with_sources(object, sources)?;
     let toughness = characteristics.toughness.ok_or("missing toughness")?;
-    let reason = if toughness <= Quantity::zero() {
-        Some(CreatureLossReason::ZeroToughness)
-    } else if o.marked_damage < toughness && !o.deathtouch_damage {
-        None
-    } else if txn
-        .current_keywords_with_sources(object, sources)?
-        .contains(&KeywordAbility::Indestructible)
-    {
-        // CR 702.12b/704.5g-h: ignore destructive SBAs entirely.
-        None
-    } else if o.marked_damage >= toughness {
-        Some(CreatureLossReason::LethalDamage)
+    if toughness <= Quantity::zero() {
+        return Ok(Some((CreatureLossReason::ZeroToughness, false)));
+    }
+    let reason = if o.marked_damage >= toughness {
+        CreatureLossReason::LethalDamage
+    } else if o.deathtouch_damage {
+        CreatureLossReason::Deathtouch
     } else {
-        Some(CreatureLossReason::Deathtouch)
+        return Ok(None);
     };
-    Ok(reason)
+    let keywords = txn.current_keywords_with_sources(object, sources)?;
+    Ok(Some((
+        reason,
+        keywords.contains(&KeywordAbility::Indestructible),
+    )))
 }
 fn consume_checked_deathtouch(txn: &mut RulesTxn, checked: &[ObjectId]) -> Result<(), String> {
     let objects = checked

@@ -202,20 +202,18 @@ try {
     // The deck: toolbar choices, and the card panel's writes.
     await page.goto(origin + `/deck/${deckId}`); await settle(page, watch);
     // The visible word beside a control is its label: it opens and closes it.
-    const groupLabel = page.locator('label').filter({ hasText: /^Group/, has: combo('Group the list') });
-    const word = await groupLabel.evaluate(label => {
+    const sortLabel = page.locator('label').filter({ hasText: /^Sort/, has: combo('Sort cards in each group') });
+    const word = await sortLabel.evaluate(label => {
       const range = document.createRange();
       range.selectNodeContents([...label.childNodes].find(node => node.nodeType === Node.TEXT_NODE));
       const { x, y, width, height } = range.getBoundingClientRect();
       return { x: x + width / 2, y: y + height / 2 };
     });
     const clickLabel = () => page.mouse.click(word.x, word.y);
-    await clickLabel(); assert.equal(await expanded(combo('Group the list')), true, 'The label opens it');
-    await clickLabel(); assert.equal(await expanded(combo('Group the list')), false, 'The label closes it');
-    await choose(session, combo('Group the list'), 'type');
+    await clickLabel(); assert.equal(await expanded(combo('Sort cards in each group')), true, 'The label opens it');
+    await clickLabel(); assert.equal(await expanded(combo('Sort cards in each group')), false, 'The label closes it');
     await choose(session, combo('Sort cards in each group'), 'price');
     await capture('toolbar-changed');
-    await choose(session, combo('Group the list'), 'slot');
     await choose(session, combo('Sort cards in each group'), 'curve');
 
     const card = before.cards.find(item => !item.maybe && item.role === 'card');
@@ -231,7 +229,7 @@ try {
     // Board only offers eligible roles now. Use a DB-resolved Companion
     // rather than putting an arbitrary card outside the game through the UI.
     const roleName = 'Jegantha, the Wellspring';
-    const roleCard = (await api('/api/search?filter=off&q=' + encodeURIComponent(`!"${roleName}"`))).find(item => item.name === roleName);
+    const roleCard = (await api('/api/search?filter=off&q=' + encodeURIComponent(`!"${roleName}"`))).cards.find(item => item.name === roleName);
     assert(roleCard, 'Companion fixture resolves exactly');
     assert(!before.cards.some(item => item.oracle_id === roleCard.oracle_id), 'temporary Companion is absent before this check');
     const roleResponse = await session.context.request.post(`${origin}/api/decks/${deckId}/cards`, { headers: { Origin: origin }, data: { oracle_id: roleCard.oracle_id } });

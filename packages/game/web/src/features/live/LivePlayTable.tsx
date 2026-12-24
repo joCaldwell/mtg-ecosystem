@@ -495,7 +495,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   });
 
   const { shown, table, rollNotice, revealNotice } = useLiveTableView({
-    visibleSeats: panorama?.seats, own, model, ordered, view, cards, cardAt, aliases, chipNames, seatName, tones,
+    visibleSeats: panorama?.seats, focus, own, model, ordered, view, cards, cardAt, aliases, chipNames, seatName, tones,
     request, asked, explanation, current, inFlight, pick, pairing, boardPick, picks: state.picks, exerted, move, payment,
     acting: bar.acting, passing: autopilot.passing, beat, ended, forecast: beat.playingView ? beat.playingView.combat_forecast : forecastRows, attacking: !!attacking, coin, coinSources, onCoinDone, reveal, onRevealDone,
   });

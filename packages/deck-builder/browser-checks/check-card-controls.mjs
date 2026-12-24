@@ -32,7 +32,7 @@ const created = await api("/api/decks", "POST", { name: "Card controls study", c
 const deck = created.state.deck.id;
 const cards = [];
 for (const [key, name, commander, companion] of cases) {
-  const found = (await api("/api/search?filter=off&q=" + encodeURIComponent(`!"${name}"`))).find((c) => c.name === name);
+  const found = (await api("/api/search?filter=off&q=" + encodeURIComponent(`!"${name}"`))).cards.find((c) => c.name === name);
   assert(found, `${name} resolves exactly in the card database`);
   const response = await api(`/api/decks/${deck}/cards`, "POST", { oracle_id: found.oracle_id });
   const card = response.state.cards.find((c) => c.oracle_id === found.oracle_id);

@@ -44,7 +44,7 @@ function parseColorValue(raw: string): ColorValue {
   return { type: "mask", mask };
 }
 
-function escapeLike(s: string): string {
+export function escapeLike(s: string): string {
   return s.replace(/[\\%_]/g, (c) => "\\" + c);
 }
 

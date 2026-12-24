@@ -1,5 +1,8 @@
 import { readFileSync } from "node:fs";
 
+// Only a name the player chose may leave their account (§18.5).
+export const PUBLIC_NAME = "CASE WHEN u.name_chosen THEN u.display_name ELSE u.handle END";
+
 // Route names, the tombstone and staff or brand names (contract §19.4). None
 // can be registered or chosen by an account.
 export const RESERVED_HANDLES = new Set(["admin", "administrator", "api", "settings", "privacy", "terms", "d", "u", "mcp", "deleted_account",

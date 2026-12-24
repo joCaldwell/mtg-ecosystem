@@ -1474,6 +1474,7 @@ fn mana_hints_match_the_payment_that_follows() {
         record!("4ea488b2-5ba0-4565-b928-570c8e03b926"),
         record!("043f869d-b11c-4c0d-9591-2bf0df7bde55"),
         record!("7e64b1dc-a238-4bff-98ff-2bea44340568"),
+        record!("4245ee98-2d4c-49d1-8d07-80760cae2bf9"),
         GLORIOUS_ANTHEM,
         COUNTED_SIZES[0],
         COUNTED_SIZES[1],
@@ -1677,6 +1678,19 @@ fn mana_hints_match_the_payment_that_follows() {
             "cast 0",
             true,
         ),
+        // CR 118.9, 608.2g: the resolving trigger's {1}{U}, not {3}{U}{U}.
+        (
+            "step=Upkeep; 0L Devastation Tide; 0B Island",
+            "to_choice; flag accept; to_choice",
+            "cast 0",
+            true,
+        ),
+        (
+            "step=Upkeep; 0L Devastation Tide; 0B Island*2",
+            "to_choice; flag accept; to_choice",
+            "cast 0",
+            false,
+        ),
     ] {
         let mut g = setup(&cards, &format!("any; {board}"));
         exec(&mut g, steps);
@@ -1709,6 +1723,34 @@ fn mana_hints_match_the_payment_that_follows() {
         let insufficient = short.then_some(ManaHint::Insufficient);
         assert_eq!(hint, insufficient, "{board}");
         assert_recoverable((&g).into());
+    }
+}
+
+/// CR 107.4e, 608.2g: the one hybrid outcome a player can pay is named alike
+/// for a cast with priority and for one a resolving ability offers.
+#[test]
+fn the_only_payable_hybrid_outcome_is_named_for_either_cast() {
+    use mtg_core::ManaHint;
+    let cards = [
+        record!("36b67014-0507-4976-ad52-a2a36676197d"),
+        record!("11838086-db2f-4588-ae18-4129c9e2b67d"),
+    ];
+    let board = "0B Swamp*4; 1G Lightning Bolt; 1B Grizzly Bears; 0H Lightning Bolt; \
+        0B Toshiro Umezawa; 0B Mountain";
+    for (zone, steps) in [
+        ("0H", "cast 0"),
+        ("0G", "cast 7; t 6; pay 9; choice; t 0; choice; cast 0"),
+    ] {
+        let mut g = setup(&cards, &format!("any; {zone} Memory Plunder; {board}"));
+        exec(&mut g, steps);
+        let d = read(&mut g, 0).decision.unwrap();
+        let Some(ManaHint::CostOutcomes { short, only }) = &d.mana_hint else {
+            panic!("{zone}: {:?}", d.mana_hint)
+        };
+        let only = only.expect("one outcome left");
+        assert_eq!((short.len(), short.contains(&only)), (4, false), "{zone}");
+        assert_recoverable((&g).into());
+        exec(&mut g, "hyb B,B,B,B; t 5; pay 1..=4");
     }
 }
 

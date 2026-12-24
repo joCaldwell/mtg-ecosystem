@@ -163,7 +163,8 @@ Cross-owner forks copy only list (maybes without notes), slots, thesis, constrai
 
 ### 18.5 Pages
 
-- `/u/<handle>`: handle, name (handle until chosen or on a Public deck), join month, banner, avatar, Public decks and latest 100 comments on visible, comments-enabled Public decks. No playgroups or presence. No comments for agents or blockers. Without Public decks use `noindex`.
+- Show others the handle until a display name is chosen.
+- `/u/<handle>`: handle, name, join month, banner, avatar, Public decks and latest 100 comments on visible, comments-enabled Public decks. No playgroups or presence. No comments for agents or blockers. Without Public decks use `noindex`.
 - Choose banner and avatar independently from server-offered credited Scryfall printings.
 
 ### 18.6 Without an account

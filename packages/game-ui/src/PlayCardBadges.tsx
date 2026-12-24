@@ -37,7 +37,7 @@ export function PlayBadgeView({ badge, onAdjust, focusable = false, hover = fals
 }) {
   const adjust = badge.adjustable && onAdjust, plain = badge.short.replace(/\{[^{}]+\}/g, ''), symbols = badge.short.match(/\{[^{}]+\}/g)?.length ?? 0;
   return <span className={`${styles.badge} ${className ?? ''}`} data-tone={badge.tone ?? 'neutral'} data-seat={badge.seat} data-choice={badge.choice ? '' : undefined}
-    style={badge.seat !== undefined ? { '--game-seat': `var(--game-seat-${badge.seat})` } as CSSProperties : undefined} data-adjustable={adjust ? '' : undefined} data-struck={badge.struck || undefined}
+    style={badge.seat !== undefined ? { '--game-seat': `var(--game-seat-${badge.seat})` } as CSSProperties : undefined} data-adjustable={adjust ? '' : undefined} data-struck={badge.struck || undefined} data-wraps={badge.wraps || undefined}
     data-persistent={focusable || undefined} data-hover={(hover && !focusable) || undefined} data-zero={(badge.value !== undefined && amountIsZero(badge.value)) || undefined}>
     {adjust && <button type="button" className={styles.step} aria-label={`Remove one: ${badge.label}`} tabIndex={focusable ? 0 : -1}
       onClick={(e) => { e.stopPropagation(); onAdjust(-1); }}><PlayIcon name="minus" /></button>}
@@ -112,33 +112,39 @@ export function FaceDownMark() {
 }
 
 /** The keywords that decide the fight a card is in, along its top: those that
- * fit in its width, then how many more, whose names the title holds. */
+ * fit in its width, then how many more, whose names the title holds. Where not
+ * even the first fits beside that number, the first that fits alone shows under it. */
 export function PlayFights({ names }: { names: readonly string[] }) {
   const row = useRef<HTMLSpanElement>(null);
-  const [shown, setShown] = useState(names.length);
+  const [{ from, to, alone }, setShown] = useState({ from: 0, to: names.length, alone: false });
   const all = names.join();
   useLayoutEffect(() => {
     const el = row.current!;
     function fit() {
       const marks = [...el.querySelectorAll<HTMLElement>('[data-fight]')], gap = parseFloat(getComputedStyle(el).columnGap) || 0;
-      const more = el.querySelector<HTMLElement>('[data-more]')!.offsetWidth + gap;
+      const more = el.querySelector<HTMLElement>('[data-more]')!.offsetWidth + gap, room = el.clientWidth + .5;
+      // The one shown alone is .4em narrower than it is in the row.
+      const slack = (mark: HTMLElement) => parseFloat(getComputedStyle(mark).fontSize) * .4;
+      const wide = (mark: HTMLElement) => mark.offsetWidth + (mark.dataset.alone === undefined ? 0 : slack(mark));
       let used = -gap, n = 0;
       for (const mark of marks) {
-        used += mark.offsetWidth + gap;
-        if (used + (n + 1 < marks.length ? more : 0) > el.clientWidth + .5) break;
+        used += wide(mark) + gap;
+        if (used + (n + 1 < marks.length ? more : 0) > room) break;
         n++;
       }
-      setShown(n);
+      const one = n ? -1 : marks.findIndex((mark) => wide(mark) - slack(mark) <= room);
+      const next = one < 0 ? { from: 0, to: n, alone: false } : { from: one, to: one + 1, alone: true };
+      setShown((was) => was.from === next.from && was.to === next.to && was.alone === next.alone ? was : next);
     }
     fit();
     const resize = new ResizeObserver(fit);
     resize.observe(el);
     return () => resize.disconnect();
   }, [all]);
-  const rest = names.slice(shown);
+  const rest = names.filter((_, i) => i < from || i >= to);
   return <span className={styles.fights} ref={row} data-play-fights="" aria-hidden="true">
-    {names.map((name, i) => <span key={name} data-fight="" data-over={i >= shown || undefined}>{name}</span>)}
-    <span data-more="" data-over={!rest.length || undefined} title={rest.join(', ')}>+{rest.length || 1}</span>
+    {names.map((name, i) => <span key={name} data-fight="" data-alone={alone && i === from || undefined} data-over={i < from || i >= to || undefined}>{name}</span>)}
+    <span data-more="" data-over={!rest.length || undefined} data-above={alone || undefined} title={rest.join(', ')}>+{rest.length || 1}</span>
   </span>;
 }
 

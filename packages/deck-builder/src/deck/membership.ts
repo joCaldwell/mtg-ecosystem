@@ -1,3 +1,4 @@
+import { checkCopies } from "./quantity.ts";
 import { withActivity } from "../activity.ts";
 import { requireDeckOwner } from "../actor.ts";
 // Membership: the one place the contents of a deck change. Accepted
@@ -45,6 +46,8 @@ export type Change =
       quantity?: number | "all";
       /** Move the card to the maybe list instead of out of the deck. */
       park?: boolean;
+      /** Private shortlist text restored only when undoing a promotion. */
+      restore_maybe_note?: string;
       item_id?: number;
       reason?: string;
     }
@@ -107,8 +110,7 @@ function applyAdd(
 ): LogCardInput {
   const card = requireCardById(db, c.oracle_id);
   const quantity = c.quantity ?? 1;
-  if (!Number.isInteger(quantity) || quantity < 1)
-    throw new ServiceError(`Cannot add ${quantity} copies of ${card.name}`);
+  checkCopies(quantity);
   if (c.slot_id != null && !slotExists(db, actor, deckId, c.slot_id))
     throw new ServiceError(`Slot ${c.slot_id} not found in deck ${deckId}`, 404);
 
@@ -116,16 +118,15 @@ function applyAdd(
   const primary = c.slot_id !== undefined ? c.slot_id : existing?.slot_id ?? null;
   const secondary = c.secondary_slot_ids !== undefined ? c.secondary_slot_ids : (existing?.secondary_slot_ids ?? []).filter(id => id !== primary);
   validateSlotAssignments(db, actor, deckId, primary, secondary);
-  let wasMaybe = false;
   if (existing?.maybe) {
     // Promoting a shortlisted card keeps the slot and tags it was parked with.
-    wasMaybe = true;
     db.prepare(
       "UPDATE deck_cards SET maybe = 0, maybe_note = '', quantity = ? WHERE deck_id = ? AND oracle_id = ?",
     ).run(quantity, deckId, c.oracle_id);
     organizeCard(db, actor, deckId, c.oracle_id, { slotId: primary, secondarySlotIds: secondary });
     if (c.role && c.role !== "card") setRole(db, actor, deckId, c.oracle_id, c.role);
   } else if (existing) {
+    checkCopies(existing.quantity + quantity);
     // A second add is another copy (basics need it). Whether the count is
     // legal is a check's job, not a gate here.
     db.prepare(
@@ -164,7 +165,7 @@ function applyAdd(
     quantity,
     item_id: c.item_id ?? null,
     reason: c.reason ?? "",
-    before: { was_maybe: wasMaybe },
+    before: existing?.maybe ? { was_maybe: true, maybe_note: existing.maybe_note } : { was_maybe: false },
   };
 }
 
@@ -193,15 +194,16 @@ function applyCut(
 
   if (c.park) {
     db.prepare(
-      `UPDATE deck_cards SET maybe = 1, quantity = 1, role = 'card'
+      `UPDATE deck_cards SET maybe = 1, quantity = 1, role = 'card', maybe_note = ?
        WHERE deck_id = ? AND oracle_id = ?`,
-    ).run(deckId, c.oracle_id);
+    ).run(c.restore_maybe_note ?? "", deckId, c.oracle_id);
   } else if (quantity >= row.quantity) {
     db.prepare("DELETE FROM deck_cards WHERE deck_id = ? AND oracle_id = ?").run(
       deckId,
       c.oracle_id,
     );
   } else {
+    checkCopies(row.quantity - quantity);
     db.prepare(
       "UPDATE deck_cards SET quantity = quantity - ? WHERE deck_id = ? AND oracle_id = ?",
     ).run(quantity, deckId, c.oracle_id);
@@ -356,7 +358,7 @@ export function undo(db: Database, actor: Actor, logId: number, options: { parti
       }
       inverse.push(
         before.was_maybe
-          ? { action: "cut", oracle_id: r.oracle_id, park: true }
+          ? { action: "cut", oracle_id: r.oracle_id, park: true, restore_maybe_note: before.maybe_note }
           : { action: "cut", oracle_id: r.oracle_id, quantity: r.quantity },
       );
     } else if (r.action === "cut") {
@@ -422,8 +424,7 @@ export function setQuantity(
   quantity: number,
 ): number | null {
   requireDeckOwner(db, actor, deckId);
-  if (!Number.isInteger(quantity) || quantity < 1)
-    throw new ServiceError("Quantity must be a whole number, at least 1");
+  checkCopies(quantity);
   const row = findDeckCard(db, actor, deckId, oracleId) as DeckCardRow | undefined;
   if (!row || row.maybe)
     throw new ServiceError(`${requireCardById(db, oracleId).name} is not in the deck`);

@@ -112,6 +112,9 @@ pub(super) enum Prices {
     All,
 }
 
+/// A cast and the prices it may begin at: [`legal_prices`].
+pub(super) type Ways = (SpellAnnouncement, Vec<Option<OptionRef>>);
+
 impl RulesTxn {
     /// CR 601.2a-b, 601.3: the ways to take this cast action now, the one for
     /// the cast's own price first. Empty when it isn't a legal cast.
@@ -319,6 +322,8 @@ fn live_options<'d>(
         let context = modal::announcement_context(cast.player, Some(&*values));
         txn.evaluate_condition(&context, condition)
     })?;
+    // CR 118.9a: an instruction's own price is the one alternative.
+    options.retain(|(_, option)| cast.price.is_printed() || !option.alternative());
     if spell_gifts::any_static(txn) {
         let (source, from) = (cast.source(), cast.cast_from);
         let reads = |aura| {
@@ -331,7 +336,7 @@ fn live_options<'d>(
         };
         // CR 118.9a: beside no other alternative.
         let instead = !cast.face_down
-            && costs::base_price(txn, source, from, permission, &PlayCost::Printed, &[])?
+            && costs::base_price(txn, source, from, permission, &cast.price, &[])?
                 == cast::BasePrice::Printed;
         let forms = spell_gifts::Forms::open(definition, cast.late, &options);
         let given = spell_gifts::GivenOptions::read(txn, definition, forms, instead, reads)?;
@@ -354,10 +359,7 @@ fn proposals(
     }
 }
 
-pub(super) fn ways_of(
-    txn: &RulesTxn,
-    (cast, prices): (SpellAnnouncement, Vec<Option<OptionRef>>),
-) -> Result<Vec<Proposal>, String> {
+pub(super) fn ways_of(txn: &RulesTxn, (cast, prices): Ways) -> Result<Vec<Proposal>, String> {
     let definition = txn.proposal_definition(cast.source(), cast.face_down)?;
     let options: Vec<_> = (live_options(txn, &cast, definition)?.into_iter())
         .map(|(key, _)| key)
@@ -389,8 +391,15 @@ fn quote(txn: &RulesTxn, proposal: &Proposal, declared: &Declaration) -> Result<
     let price = |txn: &RulesTxn| {
         let permission = cast.play_permission.as_ref();
         let (player, from) = (cast.player, cast.cast_from);
-        let printed = &PlayCost::Printed;
-        costs::price_cast(txn, source, player, from, permission, printed, &declared)
+        costs::price_cast(
+            txn,
+            source,
+            player,
+            from,
+            permission,
+            &cast.price,
+            &declared,
+        )
     };
     let (_, total) = if cast.face_down || bestowed {
         // CR 702.37c, 708.4: price the characteristics the spell will have.
@@ -476,8 +485,8 @@ fn with_symbols<T>(
     let needs: Vec<_> = (way.needs.iter().cloned())
         .map(ChosenOption::once)
         .collect();
-    let printed = &PlayCost::Printed;
-    let base = costs::base_price(txn, source, cast.cast_from, permission, printed, &needs)?;
+    let (from, price) = (cast.cast_from, &cast.price);
+    let base = costs::base_price(txn, source, from, permission, price, &needs)?;
     read(costs::base_symbols(
         txn, source, definition, &base, permission,
     )?)
@@ -519,7 +528,7 @@ pub(super) fn propose(
     player: PlayerId,
     action: CastAction,
     prices: Prices,
-) -> Result<(SpellAnnouncement, Vec<Option<OptionRef>>), RuleError> {
+) -> Result<Ways, RuleError> {
     let proposal = propose_by(txn, player, action, prices);
     match (&proposal, action.grant) {
         (Err(RuleError::Illegal(_)), Grant::Ordinary) if !action.face_down => {
@@ -533,13 +542,28 @@ pub(super) fn propose(
     }
 }
 
+/// [`propose`] for a cast the open play step of `task` offers (CR 608.2g).
+pub(super) fn propose_offered(
+    txn: &RulesTxn,
+    task: &kir::Task,
+    action: CastAction,
+) -> Result<Ways, RuleError> {
+    let card = (txn.state.rules.objects.get(&action.card)).ok_or("invalid cast")?;
+    let cast = (txn.offered_cast(task, (card.id, action.face))?)
+        .ok_or_else(|| RuleError::illegal("the instruction doesn't offer this cast"))?;
+    let definition = txn.proposal_definition(cast.source(), cast.face_down)?;
+    let values = cast_values(txn, &cast, definition, false)?;
+    let prices = legal_prices(txn, &cast, definition, &values, Prices::All)?;
+    Ok((cast, prices))
+}
+
 /// [`propose`] by exactly the permission `action` names.
 fn propose_by(
     txn: &RulesTxn,
     player: PlayerId,
     action: CastAction,
     prices: Prices,
-) -> Result<(SpellAnnouncement, Vec<Option<OptionRef>>), RuleError> {
+) -> Result<Ways, RuleError> {
     if !matches!(txn.state.rules.frame, Frame::Priority) || txn.state.rules.priority != player {
         return Err(RuleError::illegal(
             "spell proposal requires its ordinary priority owner",
@@ -565,6 +589,7 @@ fn propose_by(
         face: action.face,
         face_down: action.face_down,
         play_permission,
+        price: PlayCost::Printed,
         late: start.late,
         as_printed: start.as_printed,
     };

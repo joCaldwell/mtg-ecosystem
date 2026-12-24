@@ -570,8 +570,9 @@ impl SampleBuildWork {
             return Err(invariant("emblem projection differs from public grants"));
         }
         projection.install_history(&mut self.game, &self.mapping)?;
-        // The proposal matched these positions; the viewer keeps them. A
-        // seat looks only at other libraries, so its own rows were public.
+        // The proposal matched these positions; the viewer keeps them. Its
+        // own rows were public: a card it put on top unseen comes with a
+        // shuffle, and `known_suffix` rejects that history.
         let viewer = self.capture.data().context.observation.view.viewer;
         for known in &self.capture.data().known_library_tops {
             let rules = &self.game.state.rules;
