@@ -1149,6 +1149,19 @@ test('after a menu choice made with the mouse, Space sends the attack the bar of
   await page.keyboard.press('Space');
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[3], [3]] }]);
 });
+test('a creature picked after another was placed holds Space until it is placed too; the button still sends', async ({ page }) => {
+  const proof = await host(page, 'attack'), attack = page.getByRole('button', { name: 'Attack', exact: true });
+  await page.getByRole('button', { name: /^Choosable: Attack\b/ }).nth(1).click();
+  await expect(attack).toHaveAttribute('aria-keyshortcuts', 'Space');
+  await page.getByRole('button', { name: /^Choosable: Attack\b/ }).first().click();
+  await expect(page.getByText('Choose whom to attack')).toBeVisible();
+  await expect(attack).not.toHaveAttribute('aria-keyshortcuts');
+  await page.keyboard.press('Space');
+  await page.waitForTimeout(200);
+  expect(proof.commands).toEqual([]);
+  await attack.click();
+  await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[], [3]] }]);
+});
 test('a blocker with room for more blocks several attackers before confirming', async ({ page }) => {
   const proof = await host(page, 'block');
   await page.getByRole('button', { name: /^Choosable: Block\b/ }).click();

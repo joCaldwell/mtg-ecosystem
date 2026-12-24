@@ -6,7 +6,7 @@ import { costText } from '../../mana/cost.ts';
 import { anyManaText, finishAnswer, poolText, priceText, type PayShape, type Pilot } from '../../decisions/payment.ts';
 import { admitsTablePick, askedPrompt, countTablePick, emptyTableDraft, hasLeft, keepsTargets, namedSlots, noneLabel, noneShort, choiceNote, listNote, noneOf, offeredPass, openingTableDraft, ownTablePicks, pickProgress, promptTableOptions, shortCasts, stepProgress, tableDraftComplete, tableMost, tableSlotOrder, takenSlot, tiedTo, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { commanderNote } from '../../presentation/live-effects.ts';
-import { chargedNote, draftedPairs, pairTablePick, type PairEnd, type TablePairing } from '../../decisions/table-pairing.ts';
+import { chargedNote, draftedPairs, pairTablePick, subjectSlots, type PairEnd, type TablePairing } from '../../decisions/table-pairing.ts';
 import { ownCreatureTypes } from '../../presentation/creature-types.ts';
 import { voteProgress } from '../../presentation/live-log-panel.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
@@ -293,10 +293,14 @@ export function useDecisionRow({
         onSelect: () => { if (declaration.retry) declaration.retry(); else if (!declare) send(state.picks); } }] : []),
     ];
     const charged = chargedNote(asked, pairing);
-    return { ...words, ...(short ? { prompt: short, about: short } : charged ? { prompt: charged, about: charged } : {}), progress: `${pairs.length} ${pairs.length === 1 ? gesture.one : gesture.many}`,
+    // A creature picked up waits for its partner: the bar says so, and no key sends the rest without it.
+    const waits = !!armed && (state.pack?.flatMap((id) => subjectSlots(pairing, id).slice(0, 1)) ?? [armed]).some((slot) => !state.picks[slot.slot]?.length);
+    const next = !waits || stage.galleryOpen || pairing.role === 'pair' ? null : pairing.role === 'attack' ? 'Choose whom to attack' : `Choose what ${armed!.subject.label.split(' · ')[0]} blocks`;
+    const says = next ? [next, charged].filter(Boolean).join('. ') : short ?? charged;
+    return { ...words, ...(says ? { prompt: says, about: says } : {}), progress: `${pairs.length} ${pairs.length === 1 ? gesture.one : gesture.many}`,
       alert: declaration.retry ? 'Could not check this declaration' : null, options, commits, primary: most ? 'confirm' : 'none', busy: !current,
-      // A creature picked up waits for its partner; an attack given up, or a cast without its targets, is only ever a click.
-      ...(most && explanation.empty ? { space: !empty ? 'confirm' : !none && !armed && pairing.role === 'block' ? 'none' : null } : {}),
+      // An attack given up, or a cast without its targets, is only ever a click.
+      ...(waits ? { space: null } : most && explanation.empty ? { space: !empty ? 'confirm' : !none && !armed && pairing.role === 'block' ? 'none' : null } : {}),
       layout: armed?.allowed.some(unreachable) ? `armed:${armed.slot}` : '' };
   }
   /** Spending from the pool by hand: a stepper per colour, then Spend. */
