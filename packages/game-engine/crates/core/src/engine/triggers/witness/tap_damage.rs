@@ -17,8 +17,7 @@ enum TapStruck {
 }
 
 /// Whom a trigger on a tap hits, when it has no condition, limit or choice
-/// and only deals one fixed amount. No static makes it trigger again
-/// (`kir::check_additional_trigger_cause`).
+/// and only deals one fixed amount.
 fn tap_hit(ability: &mtg_contracts::TriggeredAbility) -> Option<(TapStruck, &Quantity)> {
     let condition = &ability.condition;
     let plain = condition.intervening_if().is_none()

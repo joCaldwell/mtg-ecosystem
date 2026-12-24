@@ -153,9 +153,14 @@ pub(super) fn describe(
             ("Costs", "Choose payment order".into())
         }
         // CR 107.3f: "may pay any amount of mana" names no X.
-        AnnounceX if super::pays_any(txn) => {
+        AnnounceX if super::resolution_payment(txn).is_some_and(Node::pays_any) => {
             commit = Some("Set amount");
             ("Cost", "How much mana to pay?".into())
+        }
+        // CR 107.3f: "may pay {G} up to three times" names no X either.
+        AnnounceX if super::resolution_payment(txn).is_some_and(Node::pays_times) => {
+            commit = Some("Set number");
+            ("Cost", "How many times to pay?".into())
         }
         AnnounceX => {
             commit = Some("Set X");

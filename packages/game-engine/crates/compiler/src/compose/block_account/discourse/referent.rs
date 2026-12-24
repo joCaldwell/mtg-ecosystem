@@ -338,6 +338,22 @@ impl Walker<'_> {
         {
             return false;
         }
+        // CR 509.3e: "it" is not the several creatures on the other side of
+        // a block.
+        if matches!(named, Named::UnprovedTriggerObject)
+            && anaphor.one
+            && match trigger {
+                Some(ast::Trigger::Blocks(block)) => {
+                    block.blocking_grouping.is_some() && at.ends_with("/blocking")
+                }
+                Some(ast::Trigger::BecomesBlocked(block)) => {
+                    block.by_grouping.is_some() && at.ends_with("/by")
+                }
+                _ => false,
+            }
+        {
+            return false;
+        }
         // CR 603.2: an object the trigger condition names besides its
         // subject ("attacks you or a planeswalker you control") is not
         // "that creature" when its description lacks the noun's types.

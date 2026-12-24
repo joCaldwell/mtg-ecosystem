@@ -173,6 +173,23 @@ test("a search leads with the card named as typed, then names starting with the 
   assert.equal(search(db, OWNER, "sol", { limit: 2 }).total, 5);
 });
 
+test("a search finds a name however its punctuation is typed, and the closest names when it is misspelt", () => {
+  const db = testDb();
+  const names = ["Painter's Servant", "Lim-Dûl's Vault", "Will-o'-the-Wisp", "Minsc & Boo, Timeless Heroes"];
+  ingestCards(db, [...FIXTURES, ...names.map((name) => ({ ...FIXTURES[0]!, oracle_id: `id-${name}`, name }))]);
+  const typed = { "Painter's Servant": ["painters", "painter’s servant", '"painters servant"'], "Lim-Dûl's Vault": ["limduls vault", "lim-dul", "lim dûl"],
+    "Will-o'-the-Wisp": ["will o the wisp", "willo"], "Minsc & Boo, Timeless Heroes": ["minsc and boo", "minsc & boo"] };
+  for (const [name, queries] of Object.entries(typed)) for (const query of queries)
+    assert.deepEqual(search(db, OWNER, query).cards.map((c) => c.name), [name], query);
+  const misspelt = { "Painter's Servant": ["paniters servent", "the painter servnat", "paintersservent"], "Lim-Dûl's Vault": ["lim dull vualt"] };
+  for (const [name, queries] of Object.entries(misspelt)) for (const query of queries) {
+    const page = search(db, OWNER, query);
+    assert.deepEqual([page.cards[0]?.name, page.closest], [name, true], query);
+  }
+  // A real name the rest of the search rules out, and one near nothing, still find nothing.
+  for (const query of ["painters mv>90", "paniters mv>90", "qqqzzzxx"]) assert.deepEqual(search(db, OWNER, query), { cards: [], total: 0 }, query);
+});
+
 // CR 903.3: a legendary creature, Vehicle, or Spacecraft with a power/toughness box.
 // Fields are the 2026-12-08 Scryfall Oracle Cards values.
 test("commander eligibility admits legendary Vehicles and Spacecraft with a power/toughness box", () => {

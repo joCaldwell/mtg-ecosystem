@@ -7,11 +7,11 @@
 //! - `damage`: damage source resolution, recipient merging, proposal, completion, and validation.
 //! - `tokens`: token creation, card copies, and token-group validation.
 
-use mtg_contracts::kir::{Distribution, Evaluated, VerbSignature};
+use mtg_contracts::kir::{Distribution, Evaluated, KeywordAction, VerbSignature};
 
 use super::hidden::any_number;
 use super::{StepResult, Task};
-use crate::engine::{InstructionOutcome, Quantity, RulesTxn};
+use crate::engine::{InstructionOutcome, ProposedEvent, Quantity, RulesTxn};
 
 mod collect;
 mod counters;
@@ -60,6 +60,17 @@ fn perform_step(
             let (objects, players) = txn.existing_counter_holders(&task, on, players)?;
             // CR 701.10e: doubling has a separate amount for each member.
             let amount = operands.amount().map(|_| amount);
+            // CR 701.34a: only proliferate adds one number for every kind,
+            // and it is done even when nothing was chosen.
+            if amount.is_some() {
+                let root = txn.kernel_root()?;
+                let player = txn.entry(root.stack_id)?.controller;
+                if txn.is_live(player) {
+                    let cause = txn.instruction_cause(root, block)?;
+                    let action = KeywordAction::Proliferate;
+                    txn.commit(ProposedEvent::PlayerActed { player, action }, cause)?;
+                }
+            }
             if amount.as_ref().is_some_and(|n| *n == Quantity::zero())
                 || (objects.is_empty() && players.is_empty())
             {

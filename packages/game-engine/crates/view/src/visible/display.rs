@@ -1160,6 +1160,8 @@ pub fn beginning_step_label(step: mtg_contracts::BeginningStep) -> String {
         S::PrecombatMain => "precombat main phase",
         S::PostcombatMain => "postcombat main phase",
         S::SecondMain => "second main phase",
+        S::Main => "main phase",
+        S::Cleanup => "cleanup step",
     }
     .into()
 }
@@ -1187,6 +1189,7 @@ pub fn event_object_role_display(
         R::TurnedFaceUp => "Turned face up",
         R::Transformed => "Transformed",
         R::Spared => "Not destroyed",
+        R::Host => "Attached to",
         R::Subject => "Triggered by",
     };
     let saw = match role {
@@ -1206,6 +1209,7 @@ pub fn event_object_role_display(
         | R::CombatCounterpart
         | R::Chosen
         | R::ZoneChangeSuccessor
+        | R::Host
         | R::Subject => None,
     };
     (key, label.into(), saw.map(str::to_owned))
@@ -1220,7 +1224,6 @@ pub fn event_player_role_display(role: mtg_contracts::kir::EventPlayerRole) -> (
         R::ActivatingPlayer => "Activating player",
         R::DamagedPlayer => "Damaged player",
         R::DrawingPlayer => "Drawing player",
-        R::GainingPlayer => "Player gaining life",
         R::DefendingPlayer => "Defending player",
         R::AttackingPlayer | R::AttackingOpponent => "Attacking player",
         R::ActivePlayer => "Active player",

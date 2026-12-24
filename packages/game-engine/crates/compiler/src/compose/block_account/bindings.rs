@@ -98,6 +98,12 @@ impl Walker<'_> {
             {
                 // CR 614.15: the original amount, before any damage is dealt.
                 self.evaluated(path.to_owned());
+            } else if self.payment_repeats && self.payment_reader(path) {
+                // CR 107.3f, 603.12: how many times the cost was paid.
+                self.refer(
+                    path.to_owned(),
+                    bound_var(self.payment_x.as_deref().unwrap_or_default()),
+                );
             } else {
                 let producer = self.quantity_antecedent(path)?;
                 self.refer(

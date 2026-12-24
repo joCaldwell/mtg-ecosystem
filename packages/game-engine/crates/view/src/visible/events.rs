@@ -80,17 +80,22 @@ pub enum TableKeywordAction {
     Exert,
 }
 
-impl From<mtg_contracts::kir::KeywordAction> for TableKeywordAction {
-    fn from(action: mtg_contracts::kir::KeywordAction) -> Self {
+impl TableKeywordAction {
+    /// None for an action the log tells by what it did: a scry and a shuffle
+    /// have their own lines.
+    pub fn of(action: mtg_contracts::kir::KeywordAction) -> Option<Self> {
         use mtg_contracts::kir::KeywordAction as Kir;
-        match action {
+        Some(match action {
             Kir::Surveil => Self::Surveil,
             Kir::Explore => Self::Explore,
             Kir::Connive => Self::Connive,
             Kir::Tempt => Self::Tempt,
             Kir::ManifestDread => Self::ManifestDread,
             Kir::Exert => Self::Exert,
-        }
+            Kir::Scry | Kir::Shuffle | Kir::Search | Kir::Proliferate | Kir::CommitCrime => {
+                return None;
+            }
+        })
     }
 }
 

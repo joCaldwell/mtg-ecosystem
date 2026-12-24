@@ -1,6 +1,6 @@
 //! Pending death watches (CR 400.7, 514.3a, 603.7b-e, 608.2b, 700.4): lethal damage + forged
 //! successor, controller at death, damage prevention, illegal target, replaced death, separate
-//! incarnations, cleanup + expiration + forged watched, and token controller.
+//! incarnations, end in cleanup + forged watched, and token controller.
 use super::*;
 use mtg_witness::{check, exec, record, setup};
 
@@ -41,13 +41,7 @@ fn death_firing(g: &Game, source: u32, subject: ObjectId) {
 
 fn assert_forged_watch_rejected(g: &Game, edit: impl FnOnce(&mut serde_json::Value)) {
     let mut f: serde_json::Value = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
-    let row = &mut f["state"]["resolution_triggers"]
-        .as_object_mut()
-        .unwrap()
-        .values_mut()
-        .next()
-        .unwrap()[0];
-    edit(row);
+    edit(&mut f["state"]);
     f["state_sha256"] = digest(&f["state"]).unwrap().into();
     assert!(Game::restore(g.prepared.as_ref().clone(), &f.to_string()).is_err());
 }
@@ -63,8 +57,9 @@ fn pending_death_watches_lifecycle_and_forgeries() {
     announce(&mut g, 0, 0, bears);
     drive(&mut g, &[], triggered);
     death_firing(&g, 0, bears);
-    assert_forged_watch_rejected(&g, |r| {
-        r["firing"]["witness"]["change"]["successor"] = serde_json::to_value(bears).unwrap()
+    assert_forged_watch_rejected(&g, |state| {
+        let change = state["stack"][0]["kind"]["witness"]["change"].as_object_mut();
+        *change.unwrap().get_mut("successor").unwrap() = serde_json::to_value(bears).unwrap()
     });
     g = restore_snapshot(&g, &g.snapshot().unwrap());
     exec(&mut g, "settle");
@@ -153,7 +148,7 @@ fn pending_death_watches_lifecycle_and_forgeries() {
     exec(&mut g, "settle");
     check(&g, &format!("hand 0={h0}; life 1=40"));
 
-    // Cleanup death + forged watched + turn-2 expiration.
+    // Forged watched + a death in cleanup, after the watch ended.
     let mut g = setup(
         &[GOOD_DAY, MOON, BEAST_WITHIN, GRIMOIRE],
         "0H A Good Day to Die; 0H Imprisoned in the Moon; 0H Beast Within; 1B Grizzly Bears; 1B Geth's Grimoire; 0B Swamp; 0B Island*3; 0B Forest*3; 0H Island*7; libs Island*6",
@@ -161,8 +156,10 @@ fn pending_death_watches_lifecycle_and_forgeries() {
     let (bears, grim) = (g.obj(3), g.obj(4));
     announce(&mut g, 0, 0, bears);
     exec(&mut g, "settle");
-    assert_forged_watch_rejected(&g, |r| {
-        r["taken"][0]["result"]["objects"][0]["prior"] = serde_json::to_value(grim).unwrap()
+    assert_forged_watch_rejected(&g, |state| {
+        let rows = state["resolution_triggers"].as_object_mut().unwrap();
+        let row = &mut rows.values_mut().next().unwrap()[0];
+        row["taken"][0]["result"]["objects"][0]["prior"] = serde_json::to_value(grim).unwrap()
     });
     announce(&mut g, 0, 1, bears);
     exec(&mut g, "settle");
@@ -181,22 +178,11 @@ fn pending_death_watches_lifecycle_and_forgeries() {
         g.turn().step == TurnStep::Cleanup
             && g.state.rules.stack.last().unwrap().source.unwrap().card == CardId(4)
     );
-    let mut next_turn = restore_snapshot(&g, &g.snapshot().unwrap());
-
+    // CR 514.2: "this turn" ended before anyone could cast in this step.
     let h0 = g.hand_cards(0).len();
     announce(&mut g, 0, 2, bears);
-    drive(&mut g, &[], |g| {
-        g.state.rules.stack.len() == 2 && triggered(g)
-    });
-    death_firing(&g, 0, bears);
     exec(&mut g, "choice; opt y; settle");
-    check(&g, &format!("hand 0={h0}"));
-
-    drive(&mut next_turn, &[], |g| g.turn().number == 2);
-    let h0 = next_turn.hand_cards(0).len();
-    announce(&mut next_turn, 0, 2, bears);
-    exec(&mut next_turn, "settle");
-    check(&next_turn, &format!("zone 3=G1; hand 0={}", h0 - 1));
+    check(&g, &format!("zone 3=G1; hand 0={}", h0 - 1));
 
     // Registering controller controls delayed token trigger even after opponent steals & kills Bears.
     let mut g = setup(

@@ -59,9 +59,12 @@ impl Walk<'_, '_> {
                 preds.extend(counterpart);
             }
             HistoryEvent::Damage { source, .. } => preds.push(source),
-            HistoryEvent::CountersPlaced { holder } => preds.push(holder),
+            HistoryEvent::CountersPlaced { holder, .. } => preds.push(holder),
             HistoryEvent::Sacrifice { object } => preds.push(object),
             HistoryEvent::Discard { card, .. } => preds.push(card),
+            HistoryEvent::BecomeTarget { .. } => {
+                self.reads.insert(Ref::Source);
+            }
             HistoryEvent::Activate { .. }
             | HistoryEvent::Life { .. }
             | HistoryEvent::Draw {}

@@ -12,7 +12,7 @@ export function randomDeck<T>(choices: readonly T[]) {
 
 /** Deal without replacement. Manual seats, including an intentional mirror, stay put.
  * Brackets guide selection only. The selected host still checks all four decks. */
-export function dealBots(player: DeckSummary, seats: BotSeat[], library: Map<string, MatchDeck>,
+export function dealBots(player: MatchDeck, seats: BotSeat[], library: Map<string, MatchDeck>,
   ratings: Map<number, number>, strength: Strength, shuffle: boolean): BotSeat[] {
   const previous = new Set(seats.map(s => s.key));
   const used = new Set([deckKey(player)]);
@@ -22,7 +22,8 @@ export function dealBots(player: DeckSummary, seats: BotSeat[], library: Map<str
     library.get(key)?.commanders.forEach(name => commanders.add(name));
   };
   for (const seat of seats) if (seat.locked) remember(seat.key);
-  const target = Math.max(1, Math.min(5, (ratings.get(player.id) ?? 2) + (strength === "relaxed" ? -1 : strength === "challenging" ? 1 : 0)));
+  const rating = "revision" in player ? ratings.get(player.id) ?? 2 : 2;
+  const target = Math.max(1, Math.min(5, rating + (strength === "relaxed" ? -1 : strength === "challenging" ? 1 : 0)));
   const pool = [...library.values()].flatMap(deck => {
     const owned = "revision" in deck;
     if (!owned && deck.commanders_playable === false) return [];

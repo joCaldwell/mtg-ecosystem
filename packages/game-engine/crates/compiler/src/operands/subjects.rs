@@ -73,45 +73,6 @@ pub(crate) fn attached_host(
     Ok(pred)
 }
 
-pub(crate) fn lower_damage_subject(
-    card: &crate::compose::Card<'_>,
-    what: &Subject<'_>,
-    combat_to_opponent: bool,
-) -> Result<Pred, Failure> {
-    match *what {
-        Subject::Source => Ok(Pred::source()),
-        Subject::Host(host) => attached_host(card, host),
-        Subject::Filter(filter, 1)
-            if strings(&filter.types).iter().any(|t| t == "creature")
-                && filter.properties.is_none() =>
-        {
-            // CR 603.2: the opponent restriction is on the recipient.
-            if combat_to_opponent
-                && present_fields(filter) == ["types"]
-                && strings(&filter.types) == ["creature"]
-            {
-                return lower_type_predicate(filter);
-            }
-            // CR 109.5: a creature "you control" deals the damage.
-            if filter.control != Some(ast::ObjectFilterControl::You) {
-                return Err(unsupported(
-                    "trigger.what.filter.control",
-                    "unsupported damage source controller",
-                ));
-            }
-            let mut pred = lower_type_predicate(filter)?;
-            pred.0.push(Atom::ControlledBy {
-                player: PlayerExpr::you(Context::Triggered),
-            });
-            Ok(pred)
-        }
-        _ => Err(unsupported(
-            "trigger.what",
-            "unsupported complete creature damage source/cardinality",
-        )),
-    }
-}
-
 /// The type tree of a printed event filter before it becomes a [`Pred`]:
 /// fields conjunctive, `allOf` conjunctive and `anyOf` disjunctive
 /// (packages/oracle-parser/src/ast.ts ObjectFilter; CR 205.2b).
@@ -286,9 +247,6 @@ pub(crate) enum Shape {
     /// An event object: required types, control, "other", nontoken,
     /// excluded subtypes and one fixed property comparison.
     Event,
-    /// A damage source: required types, control, excluded types, nested
-    /// type terms and properties.
-    Damage,
     /// An attacker: types, control, excluded types and nested type terms.
     Attacker,
 }
@@ -304,14 +262,6 @@ impl Shape {
                 "non_token",
                 "non_subtypes",
             ],
-            Self::Damage => &[
-                "types",
-                "non_types",
-                "all_of",
-                "any_of",
-                "control",
-                "properties",
-            ],
             Self::Attacker => &["types", "non_types", "all_of", "any_of", "control"],
         };
         present_fields(filter)
@@ -325,7 +275,6 @@ impl Shape {
                                 if fixed_count(&property.comparison.value).is_some())
                         })
                 }
-                Self::Damage => filter.types.is_some() && nested_type_terms(filter),
                 Self::Attacker => nested_type_terms(filter),
             }
     }
