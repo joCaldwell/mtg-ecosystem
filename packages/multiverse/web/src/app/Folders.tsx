@@ -82,12 +82,12 @@ export function useFolders() {
   return library;
 }
 
-export function FolderSelect({ id, value, onChange, filter = false }: {
-  id?: string; value: string; onChange(value: string): void; filter?: boolean;
+export function FolderSelect({ id, value, onChange, filter = false, disabled }: {
+  id?: string; value: string; onChange(value: string): void; filter?: boolean; disabled?: boolean;
 }) {
   const { layout } = useFolders();
   return <Select id={id} aria-label={filter ? "Filter by folder" : "Folder"} fitLabel={filter} filterActive={filter && value !== "*"}
-    value={value} onChange={onChange} options={[
+    value={value} disabled={disabled} onChange={onChange} options={[
       ...(filter ? [{ value: "*", label: "All folders" }] : []),
       ...layout.folders.map(f => ({ value: f.id, label: f.name })),
       { value: "", label: "Unfiled" },
@@ -106,14 +106,22 @@ export function useFolderFilter() {
   };
 }
 
+export const UNFILED_NOTICE = "The deck couldn't be filed, so it's under Unfiled.";
+
 /** New decks and copies can be filed immediately, including forks of a filed deck. */
-export function useDestination(initial = "") {
+export function useDestination(initial = "", disabled = false) {
   const { layout, move } = useFolders();
+  const { toast } = useToast();
   const [id, setId] = useState(initial);
   const target = layout.folders.some(f => f.id === id) ? id : "";
+  const tryFile = async (deckId: number) => !target || await move([deckId], target);
   return {
-    field: layout.folders.length ? <Field label="Folder"><FolderSelect value={target} onChange={setId} /></Field> : null,
-    file: async (deckId: number) => { if (target) await move([deckId], target); },
+    field: layout.folders.length ? <Field label="Folder"><FolderSelect value={target} disabled={disabled} onChange={setId} /></Field> : null,
+    /** For imports, which include the filing result in their own notice. */
+    tryFile,
+    async file(deckId: number) {
+      if (!await tryFile(deckId)) toast(UNFILED_NOTICE, { tone: "error" });
+    },
   };
 }
 

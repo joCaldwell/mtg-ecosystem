@@ -6,6 +6,7 @@ import { cardHistory, getLogEntry, markReviewed, unreviewedCount } from "../src/
 import { applyChanges, undo } from "../src/deck/membership.ts";
 import { acceptItems, applyReview, createProposal, undoReview, getProposal, listProposals, pendingItemIds, rejectItems } from "../src/deck/proposals.ts";
 import { ingestCards, toRow } from "../src/ingest.ts";
+import { applyImport, previewImport } from "../src/deck/interop.ts";
 import { commanderPair } from "../src/deck/roles.ts";
 import { createSlot, createTag, deleteSlot, getDeck, organizeCard, setDeckCategory, shortlistCard } from "../src/deck/service.ts";
 import { OWNER } from "./actors.ts";
@@ -162,9 +163,11 @@ test("proposals validate items/reasons/duplicates/prose, rule atomically as grou
 test("a search leads with the card named as typed, then names starting with the text, and counts every match", () => {
   const db = testDb();
   const extra = (name: string, commander = "legal") => ({ ...FIXTURES[0]!, oracle_id: `id-${name}`, name, legalities: { commander } });
-  ingestCards(db, [...FIXTURES, extra("Absolute Law"), extra("Sol Grail"), extra("Solar Flare", "not_legal"), extra("A Sol Ring Copy")]);
+  ingestCards(db, [...FIXTURES, extra("Absolute Law"), extra("Sol Grail"), extra("Solar Flare", "not_legal"), extra("A Sol Ring Copy"),
+    extra("Lightning Bolt"), { ...extra("Emeritus of Conflict // Lightning Bolt"), card_faces: [{ name: "Emeritus of Conflict" }, { name: "Lightning Bolt" }] }]);
   const found = (query: string) => search(db, OWNER, query).cards.map((c) => c.name);
   assert.deepEqual(found("sol"), ["Sol Grail", "Sol Ring", "A Sol Ring Copy", "Absolute Law", "Solar Flare"]);
+  assert.deepEqual(found('!"Lightning Bolt"'), ["Lightning Bolt", "Emeritus of Conflict // Lightning Bolt"]);
   assert.equal(found("sol ring")[0], "Sol Ring");
   assert.equal(found("solar flare")[0], "Solar Flare");
   assert.equal(search(db, OWNER, "sol", { limit: 2 }).total, 5);
@@ -195,6 +198,52 @@ test("commander pairs need a shared partner ability, each other's name, a Backgr
     commanderPair(c("A", "Choose a Background"), c("B", "", "Legendary Enchantment — Background")),
     commanderPair(c("A", "Doctor’s companion"), c("B", "", "Legendary Creature — Time Lord Doctor")),
   ], ["partner", null, "partner_with", null, "background", "doctors_companion"]);
+});
+
+test("an import proposes a lone near name and a lone possible commander, and applies only what it is sent", () => {
+  const db = testDb();
+  const typo = "1 Sol Rng\n1 Golos, Tireless Pilgrim";
+  const shown = previewImport(db, OWNER, null, typo);
+  assert.equal(shown.unresolved[0].used?.name, "Sol Ring");
+  assert.deepEqual([shown.card_count, shown.commanders], [2, ["id-golos"]]);
+  assert.equal(previewImport(db, OWNER, null, typo, { fixes: { "Sol Rng": null } }).card_count, 1, "left out");
+  assert.deepEqual(previewImport(db, OWNER, null, `${typo}\n1 Kenrith, the Returned King`).commanders, [], "two could lead: ask");
+  assert.deepEqual(previewImport(db, OWNER, null, "1 Golos, Tireless Pilgrim [Companion]\n1 Forest").commanders, [], "a companion is not the commander");
+
+  // One bad count stays on its line; the list applies only once it is left out.
+  const counts = "600 Forest\n600 Forest\n0 Sol Ring\n1 Golos, Tireless Pilgrim";
+  const bad = previewImport(db, OWNER, null, counts);
+  assert.deepEqual([bad.card_count, bad.miscounted.map(l => l.line_no)], [601, [2, 3]]);
+  const some = newDeck(db);
+  assert.throws(() => applyImport(db, OWNER, some, counts, undefined, { left_out: [2] }), { status: 400 });
+  assert.equal(applyImport(db, OWNER, some, counts, undefined, { left_out: [2, 3] }).applied.added, 601, "the good line stays");
+
+  const deck = newDeck(db);
+  const roles = () => Object.fromEntries(getDeck(db, OWNER, deck).cards.map(c => [c.oracle_id, c.role]));
+  assert.equal(applyImport(db, OWNER, deck, "1 Sol Rng\n1 Forest").applied.added, 1, "nothing is corrected silently");
+  add(db, deck, "id-golos", { role: "commander" });
+  const swap = applyImport(db, OWNER, deck, `${typo}\n1 Kenrith, the Returned King`, undefined, { fixes: { "Sol Rng": "id-solring" }, commanders: ["id-kenrith"] });
+  assert.deepEqual(roles(), { "id-golos": "card", "id-kenrith": "commander", "id-solring": "card" });
+  undo(db, OWNER, swap.log_id!);
+  assert.deepEqual(roles(), { "id-forest": "card", "id-golos": "commander" });
+
+  // Undo takes off only what the import shortlisted, and returns whole what it moved in or out.
+  const board = newDeck(db), slot = createSlot(db, OWNER, board, "Ramp"), other = createSlot(db, OWNER, board, "Other"), tag = createTag(db, OWNER, board, "rock");
+  add(db, board, "id-solring", { slotId: slot });
+  add(db, board, "id-forest", { quantity: 7 });
+  organizeCard(db, OWNER, board, "id-solring", { tagIds: [tag] });
+  shortlistCard(db, OWNER, board, "id-kenrith", "mine");
+  organizeCard(db, OWNER, board, "id-kenrith", { slotId: slot, secondarySlotIds: [other], tagIds: [tag] });
+  shortlistCard(db, OWNER, board, "id-counterspell", "mine too");
+  const held = () => getDeck(db, OWNER, board).cards.map(c => [c.oracle_id, c.quantity, c.maybe, c.maybe_note, c.slot_id, c.secondary_slot_ids, c.tag_ids]).sort();
+  const before = held(), aside = "1 Sol Ring\n1 Forest\n1 Counterspell\n1 Golos, Tireless Pilgrim";
+  const moved = applyImport(db, OWNER, board, `1 Kenrith, the Returned King [Other]\n\nMaybeboard\n${aside}`);
+  assert.deepEqual([moved.applied.shortlisted, held().filter(c => c[2]).length], [3, 4]);
+  undo(db, OWNER, moved.log_id!);
+  assert.deepEqual(held(), before);
+  const only = applyImport(db, OWNER, some, "Maybeboard\n1 Kenrith, the Returned King");
+  assert.deepEqual(undo(db, OWNER, only.log_id!).skipped, []);
+  assert.equal(getDeck(db, OWNER, some).cards.some(c => c.maybe), false, "an import of maybes alone undoes too");
 });
 
 test("a review applies kept and skipped changes across proposals in one act, and one undo puts them all back", () => {

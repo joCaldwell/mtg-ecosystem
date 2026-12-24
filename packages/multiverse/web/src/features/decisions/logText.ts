@@ -15,7 +15,7 @@ export function canUndo(entry: LogEntry): boolean {
     (entry.kind !== "reject" || entry.proposal_id != null) &&
     entry.kind !== "undo" &&
     entry.undone_by == null &&
-    entry.cards.length > 0
+    entry.cards.length + entry.shortlisted > 0
   );
 }
 

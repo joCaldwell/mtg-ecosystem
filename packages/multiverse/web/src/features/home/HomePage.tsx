@@ -8,6 +8,7 @@ import { bracketLabel } from "../../domain/power.ts";
 import { wholePrice } from "../../domain/price.ts";
 import { parseServerTime } from "../../domain/time.ts";
 import { Button, ErrorPanel, Icon, Loading, Page, useToast } from "../../ui/index.ts";
+import { ImportDialog } from "../import/index.tsx";
 import { HomeBanner } from "./HomeBanner.tsx";
 import { HomeShowcase } from "./HomeShowcase.tsx";
 import { RecentlyShared } from "./RecentlyShared.tsx";
@@ -15,7 +16,6 @@ import styles from "./HomePage.module.css";
 
 const CommanderSearch = lazy(() => import("../decks/index.ts").then(m => ({ default: m.CommanderSearch })));
 const NewDeckDialog = lazy(() => import("../decks/index.ts").then(m => ({ default: m.NewDeckDialog })));
-const ImportDialog = lazy(() => import("../import/index.ts").then(m => ({ default: m.ImportDialog })));
 
 type HomeDialog = "new" | "import";
 
@@ -32,7 +32,7 @@ export function HomePage() {
       : <FirstDeck first={decks.data.length === 0} onImport={onImport} onNew={onNew} />}
     {decks.data && <RecentlyShared />}
     {dialog === "new" && <Suspense fallback={null}><NewDeckDialog onClose={() => setDialog(null)} /></Suspense>}
-    {dialog === "import" && <Suspense fallback={null}><ImportDialog onClose={() => setDialog(null)} /></Suspense>}
+    {dialog === "import" && <ImportDialog onClose={() => setDialog(null)} />}
   </Page>;
 }
 
