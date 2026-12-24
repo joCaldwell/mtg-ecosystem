@@ -55,8 +55,8 @@ function OpponentPicker({ seat, opponents, panorama }: { seat: PlaySeat; opponen
 
 /** Measure the space left by the hand, prompt, notices and any drawer.
  * A crowded neighbour never changes another mat's card size. */
-function Mat({ seat, rows, opponents, panorama, onHome, dragged }: {
-  seat: PlaySeat | undefined; rows: Rows; opponents: readonly PlaySeat[]; panorama: Panorama; onHome: () => void; dragged: string | null;
+function Mat({ seat, rows, fronted, opponents, panorama, onHome, dragged }: {
+  seat: PlaySeat | undefined; rows: Rows; fronted?: boolean | undefined; opponents: readonly PlaySeat[]; panorama: Panorama; onHome: () => void; dragged: string | null;
 }) {
   const { adapter, settings } = usePlay();
   const area = useRef<HTMLDivElement>(null);
@@ -71,7 +71,7 @@ function Mat({ seat, rows, opponents, panorama, onHome, dragged }: {
     return () => observer.disconnect();
   }, []);
   const split = candidateSplit(adapter);
-  const fit = fitMat(rows.map(row => row.map(lane => fitLane(lane.cards, split, !!seat))), box.width, box.height, settings.rows, !!seat, settings.textCards);
+  const fit = fitMat(rows.map(row => row.map(lane => fitLane(lane.cards, split, !!seat))), box.width, box.height, settings.rows, !!seat, settings.textCards, fronted);
   const accepts = seat && dragged && dragged !== seat.id;
   return <div className={styles.mat} data-home={!seat || undefined} style={tone(seat)} data-over={!!accepts && over || undefined}
     onDragOver={e => { if (accepts) { e.preventDefault(); setOver(true); } }}
@@ -97,6 +97,6 @@ export function PlayPanorama({ model, panorama, onHome, dragged }: {
       const seat = opponents.find(s => s.id === id);
       return seat?.battlefield && <Mat key={i} {...props} seat={seat} rows={seat.battlefield} />;
     })}
-    <Mat {...props} seat={undefined} rows={model.battlefield} />
+    <Mat {...props} seat={undefined} rows={model.battlefield} fronted={model.fronted} />
   </div>;
 }

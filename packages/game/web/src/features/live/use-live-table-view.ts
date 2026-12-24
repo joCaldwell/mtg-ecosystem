@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { PlayCard, PlayPile, PlayReveal, PlayTableModel } from '@multiverse/game-ui';
 import type { DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
 import { castCosts, costCuts, seatHandle, type TableDraft, type TablePick } from '../../decisions/table-choice.ts';
@@ -64,10 +64,10 @@ export function useLiveTableView({
   const bottoming = asked?.reason.reason === 'bottom_opening';
   // Pairs are drawn only while their decision is current.
   const costed = asked && (current || inFlight) ? asked : null;
-  // The order the front row's blockers stand in, kept through the combat.
-  const places = useRef(new Map<string, number>());
-  const fronted = useMemo(() => withAway(withFront(costed ? withCuts(withCosts(ordered, castCosts(costed, explanation)), costCuts(costed, explanation)) : ordered, view, cards, visibleSeats, places.current),
-    view, cards, new Set(visibleSeats ? [own, ...visibleSeats] : [focus ?? own])), [ordered, view, cards, costed, explanation, visibleSeats, focus, own]);
+  // The order the front row's blockers stand in, kept through the turn's combat; a replay may jump past its end.
+  const places = useMemo(() => new Map<string, number>(), [view.turn.number]);
+  const fronted = useMemo(() => withAway(withFront(costed ? withCuts(withCosts(ordered, castCosts(costed, explanation)), costCuts(costed, explanation)) : ordered, view, cards, visibleSeats, places),
+    view, cards, new Set(visibleSeats ? [own, ...visibleSeats] : [focus ?? own])), [ordered, view, cards, costed, explanation, visibleSeats, focus, own, places]);
   // The card a choice is about, such as a land entering, rings as what the
   // viewer is answering; it is not a pick.
   const about = current ? explanation?.about ?? pick?.subject?.handle ?? null : null;
