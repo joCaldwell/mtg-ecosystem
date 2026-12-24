@@ -1,5 +1,6 @@
 //! Render printed control around its complete lowered instruction range.
 //! CR 608.2c-d, 614.15. https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+use super::payments::any_player;
 use super::*;
 
 impl Site<'_> {
@@ -151,175 +152,59 @@ impl Site<'_> {
                     node,
                 }
             }
-            Kind::Pays {
+            // CR 118.12a: the named player's refusal applies the body.
+            Kind::Asks {
                 path,
-                step,
-                outcome,
-                reader,
-                who,
+                condition,
+                unless,
                 otherwise,
             } => {
-                // CR 608.2d, 118.12: the payer decides; a separately printed
-                // chooser, and the reading sentence's decider, name the same
-                // player.
-                use mtg_contracts::{ChosenCostAction, ObjectCost};
-                let (payer, decided_by) = match step {
-                    PaymentStep::Pay(pay) => (
-                        self.player(&format!("{path}/who"))?,
-                        pay.decided_by.as_deref(),
-                    ),
-                    PaymentStep::Sacrifice(sacrifice) => (
-                        self.player(&format!("{path}/who"))?,
-                        sacrifice.decided_by.as_deref(),
-                    ),
-                    PaymentStep::Exile => (PlayerExpr::you(self.context), None),
-                };
-                if decided_by.is_some() && self.player(&format!("{path}/decidedBy"))? != payer {
-                    return reject("payment_shape");
+                if *otherwise {
+                    return reject("payment_otherwise");
                 }
-                if *outcome != Outcome::Unable {
-                    let decider = match who {
-                        Some(_) => self.player(&format!("{reader}/who"))?,
-                        None => PlayerExpr::you(self.context),
+                let paid = !unless;
+                let x = (path.strip_suffix("/condition")).and_then(crate::references::unless_x);
+                // CR 107.3a: else {X} is the one announced for the spell or
+                // ability.
+                let x = x.or_else(|| {
+                    (reads_x(&condition.cost)
+                        && matches!(self.context, Context::Spell | Context::Activated))
+                    .then(kir::Amount::announced_x)
+                });
+                let id = self.vars.names.next();
+                // CR 118.12a: any one of them is enough.
+                if let Some(group) = any_player(&condition.who, self.context) {
+                    let price = self.condition_payment(condition, x)?;
+                    let pay = kir::Pay {
+                        first: true,
+                        ..kir::Pay::may(group, price)
                     };
-                    if decider != payer {
-                        return reject("decision_player");
-                    }
+                    return Ok(Node::Seq(Node::paying(id, pay, paid, *node).into()));
                 }
-                let x = crate::references::bound_payment_x(path);
-                let mut times = None;
-                let payment = match step {
-                    PaymentStep::Pay(pay) => {
-                        self.implicit_payer(
-                            &format!("{path}/who"),
-                            &format!("{path}/costs/0/payer"),
-                            &payer,
-                        )?;
-                        if x.is_none() && reads_x(&pay.costs) {
-                            return reject("payment:x_unread");
-                        }
-                        let chosen = x.as_ref().map(|x| kir::Amount::Var {
-                            of: kir::Ref::BoundVar { id: x.var },
-                        });
-                        let priced;
-                        (priced, times) = match pay.times {
-                            Some(_) if chosen.is_none() => {
-                                return reject("payment:times_unread");
-                            }
-                            Some(_) => (None, chosen),
-                            None => (chosen, None),
-                        };
-                        sentence_payment(&pay.costs, priced)?
-                    }
-                    PaymentStep::Sacrifice(_) | PaymentStep::Exile
-                        if step.required()
-                            && *outcome == Outcome::Performed
-                            && matches!(
-                                super::super::turn_facts::reference(
-                                    self.resolution.block_refs(self.index)?,
-                                    &format!("{path}/what")
-                                ),
-                                Some(ResolvedRef::Source(_))
-                            ) =>
-                    {
-                        let action = if matches!(step, PaymentStep::Exile) {
-                            ChosenCostAction::EXILE_FROM_BATTLEFIELD
-                        } else {
-                            ChosenCostAction::Sacrifice
-                        };
-                        ResolutionCost::Object {
-                            cost: ObjectCost::Source { action },
-                        }
-                    }
-                    PaymentStep::Exile => return reject("payment:exile_not_battlefield_source"),
-                    PaymentStep::Sacrifice(sacrifice) => sentence_payment(
-                        &[ast::Cost::Sacrifice(Box::new(ast::CostSacrifice {
-                            what: sacrifice.what.clone(),
-                        }))],
-                        None,
-                    )?,
-                };
-                // CR 603.12: "when you do" reads the paid object's event; only
-                // a sacrifice's event has a frozen consumer yet.
-                if matches!(&*node, Node::Reflexive { .. })
-                    && payment.chosen_object().is_some_and(|cost| {
-                        cost.action != mtg_contracts::ChosenCostAction::Sacrifice
-                    })
-                {
-                    return reject("reflexive:object_payment");
-                }
-                let (node, fallback) = match otherwise {
-                    Some(on) => {
-                        let (first, fallback) = self.branches(reader, *on, *node)?;
-                        (Box::new(first), Some(fallback))
-                    }
-                    None => (node, None),
-                };
-                let pay = |node| match outcome {
-                    Outcome::NotPerformed => Node::UnlessPays {
-                        payer,
-                        payment,
-                        times: None,
-                        node,
-                    },
-                    Outcome::Performed | Outcome::Unable => Node::IfPays {
-                        payer,
-                        payment,
-                        required: step.required(),
-                        x,
-                        times,
-                        node,
-                    },
-                };
-                if let Some(fallback) = fallback {
-                    if *outcome == Outcome::Unable {
-                        return reject("otherwise:sentence_shape");
-                    }
-                    // CR 608.2c: "otherwise" is the outcome the sentence
-                    // didn't name, read once its own part is done.
-                    let mut steps = vec![pay(node)];
-                    let paid = Siblings::new(&steps, self.vars);
-                    let read = self.decision(reader, reader, (*who, *outcome), Some(&paid))?;
-                    let condition = match read {
-                        Cond::Not { condition } => *condition,
-                        read => Cond::Not {
-                            condition: Box::new(read),
-                        },
+                // CR 101.4, 118.12a: "each opponent loses 3 life unless that
+                // player pays": each decides for themselves.
+                if let Some(group) = self.group_asked(path)? {
+                    let price = self.condition_payment(condition, x)?;
+                    let member = self.vars.bind();
+                    let payer = PlayerExpr::Is {
+                        who: Ref::BoundVar { id: member.id() },
                     };
-                    let named = paid.named();
-                    give(&mut steps, named);
-                    steps.push(Node::If {
-                        condition,
-                        then: Box::new(fallback),
-                        otherwise: None,
-                    });
-                    return Ok(Node::Seq(steps));
-                }
-                if *outcome == Outcome::Unable {
-                    // CR 608.2c, 609.3: "can't" reads the required payment as
-                    // a preceding sibling. It is not its on-success body.
-                    if kir::past_reads(&node).is_none_or(|reads| !reads.is_empty()) {
-                        return reject("wrap_renumbers_reads");
+                    let mut node = *node;
+                    let Node::Do(verb) = &mut node else {
+                        return reject("group_payment_shape");
+                    };
+                    if !group_may::act(verb, &group, &payer) {
+                        return reject("group_payment_member_read");
                     }
-                    let mut steps = vec![pay(Box::new(Node::Seq(vec![])))];
-                    let paid = Siblings::new(&steps, self.vars);
-                    let condition = self.decision(reader, reader, (*who, *outcome), Some(&paid))?;
-                    let named = paid.named();
-                    give(&mut steps, named);
-                    steps.push(Node::If {
-                        condition,
-                        then: node,
-                        otherwise: None,
+                    let pay = kir::Pay::may(payer, price);
+                    return Ok(Node::ForEach {
+                        var: member.id(),
+                        over: kir::Domain::players(group),
+                        body: Box::new(Node::Seq(Node::paying(id, pay, paid, node).into())),
                     });
-                    Node::Seq(steps)
-                } else {
-                    pay(node)
                 }
-            }
-            // CR 118.12a: the named player's refusal applies the body.
-            Kind::UnlessPays { path, condition } => {
                 let payer = self.payer(path, &condition.who, &node, targets)?;
-                if let Some(action) = self.condition_action(condition, &payer)? {
+                if *unless && let Some(action) = self.condition_action(condition, &payer) {
                     let mut steps = vec![optional(payer, Box::new(action))?];
                     let asked = Siblings::new(&steps, self.vars);
                     let done = Cond::Past {
@@ -337,16 +222,10 @@ impl Site<'_> {
                     });
                     return Ok(Node::Seq(steps));
                 }
-                let payment = self.condition_payment(
-                    condition,
-                    path.strip_suffix("/condition")
-                        .and_then(crate::references::payment_x),
-                )?;
-                with_decider(self.vars, payer, |payer| Node::UnlessPays {
-                    payer,
-                    payment,
-                    times: None,
-                    node,
+                let payment = self.condition_payment(condition, x)?;
+                with_decider(self.vars, payer, |payer| {
+                    let pay = kir::Pay::may(payer, payment);
+                    Node::Seq(Node::paying(id, pay, paid, *node).into())
                 })
             }
             Kind::Condition {

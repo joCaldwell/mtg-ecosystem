@@ -472,7 +472,7 @@ fn check_reason(g: &Game, raw: &str, arg: &str, rhs: &str) {
         "ManaCostChoices" => matches!(d.reason, Reason::ManaCostChoices),
         "ChooseValue" => matches!(d.reason, Reason::ChooseValue { .. }),
         "SacrificeCost" => matches!(d.reason, Reason::SacrificeCost),
-        "ChosenObjectCost" => matches!(d.reason, Reason::ChosenObjectCost { .. }),
+        "Things" => matches!(d.reason, Reason::ChosenObjectCost { .. }),
         "CounterRemovalCost" => matches!(d.reason, Reason::CounterRemovalCost { .. }),
         "Replacement" => matches!(d.reason, Reason::Replacement { .. }),
         "EntryAttachment" => matches!(d.reason, Reason::EntryAttachment),

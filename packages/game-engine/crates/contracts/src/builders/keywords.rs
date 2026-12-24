@@ -1,29 +1,31 @@
 //! Keyword-expanded triggered, static, activated, and continuous-change ability builders.
 use crate::kir::Context;
 use crate::{
-    ActivatedAbility, ActivationCost, BeginningStep, CardKind, CastOptionKey, FunctioningZone,
-    Instruction, KeywordAbility, ManaCost, PaidOptions, Quantity, SpellProgram, SpellTiming,
-    StaticAbility, TriggerCondition, TriggeredAbility, kir,
+    ActivatedAbility, BeginningStep, CardKind, CastOptionKey, FunctioningZone, Instruction,
+    KeywordAbility, ManaCost, PaidOptions, Quantity, SpellProgram, SpellTiming, StaticAbility,
+    TriggerCondition, TriggeredAbility, kir,
 };
+
+/// CR 118.12a: `node` unless `pay` is paid, as a keyword's own ability.
+fn unless_paid(pay: kir::Pay, node: kir::Node, source_block: u32) -> [Instruction; 2] {
+    (kir::Node::paying(0, pay, false, node)).map(|node| Instruction::Kernel { node, source_block })
+}
 
 impl TriggeredAbility {
     /// CR 702.21a: ward, whether printed, granted or part of face-down values.
-    pub fn ward(payment: kir::ResolutionCost, block: u32) -> Self {
+    pub fn ward(price: kir::Price, block: u32) -> Self {
         use kir::{Node, PlayerExpr, Pred, Ref, TargetingKind, Verb};
         let mut program = SpellProgram::instructions(SpellTiming::Instant);
-        program.instructions.push(Instruction::Kernel {
-            source_block: block,
-            node: Node::UnlessPays {
-                payer: PlayerExpr::ControllerOf {
-                    object: Ref::EventStackObject,
-                },
-                payment,
-                times: None,
-                node: Box::new(Node::Do(Verb::Counter {
-                    what: Ref::EventStackObject,
-                })),
-            },
-        });
+        let controller = PlayerExpr::ControllerOf {
+            object: Ref::EventStackObject,
+        };
+        program.instructions.extend(unless_paid(
+            kir::Pay::may(controller, price),
+            Node::Do(Verb::Counter {
+                what: Ref::EventStackObject,
+            }),
+            block,
+        ));
         Self {
             chapter: None,
             modal: None,
@@ -172,18 +174,14 @@ impl TriggeredAbility {
     /// CR 702.30a: "At the beginning of your upkeep, if this permanent came
     /// under your control since the beginning of your last upkeep, sacrifice
     /// it unless you pay [cost]." The keyword line `block` prints it.
-    pub fn echo(block: u32, payment: kir::ResolutionCost) -> Self {
+    pub fn echo(block: u32, price: kir::Price) -> Self {
         let you = kir::PlayerExpr::you(Context::Triggered);
         let mut program = SpellProgram::instructions(SpellTiming::Instant);
-        program.instructions.push(Instruction::Kernel {
-            source_block: block,
-            node: kir::Node::UnlessPays {
-                payer: you,
-                payment,
-                times: None,
-                node: Box::new(kir::Node::Do(sacrifice_this())),
-            },
-        });
+        program.instructions.extend(unless_paid(
+            kir::Pay::may(you, price),
+            kir::Node::Do(sacrifice_this()),
+            block,
+        ));
         Self {
             chapter: None,
             modal: None,
@@ -210,22 +208,19 @@ impl TriggeredAbility {
     /// CR 702.24a: "At the beginning of your upkeep, if this permanent is on
     /// the battlefield, put an age counter on this permanent. Then you may pay
     /// [cost] for each age counter on it. If you don't, sacrifice it."
-    pub fn cumulative_upkeep(block: u32, payment: kir::ResolutionCost) -> Self {
+    pub fn cumulative_upkeep(block: u32, price: kir::Price) -> Self {
         let age = kir::CounterKind::Named { name: "age".into() };
         let put =
             kir::Verb::put_counters(kir::SetExpr::source(), age.clone(), kir::Amount::fixed(1));
-        let unless = kir::Node::UnlessPays {
-            payer: kir::PlayerExpr::you(Context::Triggered),
-            payment,
-            times: Some(counters_on_this(age)),
-            node: Box::new(kir::Node::Do(sacrifice_this())),
+        let pay = kir::Pay {
+            times: Some(kir::CostN::Is(counters_on_this(age))),
+            ..kir::Pay::may(kir::PlayerExpr::you(Context::Triggered), price)
         };
+        let [pay, sacrifice] = unless_paid(pay, kir::Node::Do(sacrifice_this()), block);
         let program = SpellProgram::instructions(SpellTiming::Instant).with_instructions([
             Instruction::act(put, block),
-            Instruction::Kernel {
-                source_block: block,
-                node: unless,
-            },
+            pay,
+            sacrifice,
         ]);
         Self::zone_trigger(
             FunctioningZone::Battlefield,
@@ -353,7 +348,7 @@ impl TriggeredAbility {
                 what: kir::SetExpr::source(),
                 action: kir::PlayAction::Play,
                 spell: kir::Pred::default(),
-                cost: kir::PlayCost::Free,
+                cost: Some(kir::PlayPrice::free()),
                 any_number: false,
                 graveyard_exile: false,
             })
@@ -407,7 +402,7 @@ impl TriggeredAbility {
                     what: kir::SetExpr::source(),
                     action: kir::PlayAction::Cast,
                     spell: kir::Pred::default(),
-                    cost: kir::PlayCost::Alternative { mana },
+                    cost: Some(kir::PlayPrice::instead(mana)),
                     any_number: false,
                     graveyard_exile: false,
                 }),
@@ -437,7 +432,7 @@ impl TriggeredAbility {
                 what: kir::SetExpr::source(),
                 action: kir::PlayAction::Cast,
                 spell: kir::Pred::default(),
-                cost: kir::PlayCost::Alternative { mana },
+                cost: Some(kir::PlayPrice::instead(mana)),
                 any_number: false,
                 graveyard_exile: false,
             }),
@@ -635,7 +630,7 @@ impl ActivatedAbility {
     /// beginning of the next end step. If it would leave the battlefield,
     /// exile it instead of putting it anywhere else. Activate only as a
     /// sorcery." The keyword line `block` prints it.
-    pub fn unearth(block: u32, cost: ActivationCost<kir::Amount>) -> Self {
+    pub fn unearth(block: u32, price: kir::Price) -> Self {
         let delayed = kir::Node::delayed_permanent_move(
             block,
             crate::BeginningStep::End,
@@ -695,12 +690,8 @@ impl ActivatedAbility {
             keyword: None,
             name: None,
             functioning_zone: FunctioningZone::Graveyard,
-            x_mana: 0,
-            spend_only: None,
-            tap_generic: false,
-            hybrid_mana: vec![],
             restriction: None,
-            cost,
+            price,
             program,
             modal: None,
             cost_changes: vec![],

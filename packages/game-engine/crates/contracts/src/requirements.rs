@@ -1,8 +1,9 @@
+use crate::kir::CostTerm;
 use crate::{
-    Capability, CardKind, CastZone, ChosenCostAction, CostTerm, Definition, FaceLayout,
-    FunctioningZone, HandExiled, HybridPayment, Instruction, ObjectCost, OpeningHandAction,
-    SpellProgram, StaticEffect, TargetRoute, TargetSpec, TriggeredAbility,
-    activated_artifact_draw_ability, cast_subtype, fixed, kernel, kir, target_object,
+    Capability, CardKind, CastZone, Definition, FaceLayout, FunctioningZone, HandExiled,
+    HybridPayment, Instruction, OpeningHandAction, SpellProgram, StaticEffect, TargetRoute,
+    TargetSpec, TriggeredAbility, activated_artifact_draw_ability, cast_subtype, fixed, kernel,
+    kir, target_object,
 };
 use kir::{Atom, Context, Place, PlayerExpr, Pred, Verb};
 use std::collections::BTreeSet;
@@ -110,47 +111,43 @@ impl Definition {
             .characteristics
             .hybrid_mana
             .iter()
-            .chain(self.cast_options.iter().flat_map(|option| &option.hybrid))
+            .chain(
+                self.cast_options
+                    .iter()
+                    .flat_map(|option| option.cost().hybrid()),
+            )
             .any(|symbol| symbol.colors.contains(&HybridPayment::PayTwoLife));
         let graveyard = self
             .opening(CastZone::Graveyard)
-            .map_or(0, |(_, option)| option.terms.len());
+            .map_or(0, |(_, option)| option.cost().terms.len());
         let announced = self
             .cast_options
             .iter()
-            .filter(|option| option.announced() && !option.branch() && !option.terms.is_empty())
-            .count()
-            + usize::from(
-                (self.cast_options.iter())
-                    .any(|option| option.branch() && !option.terms.is_empty()),
-            );
-        let may_order = |mode: &[CostTerm]| {
-            let count = self.required_terms().count()
-                + announced
-                + mode
-                    .iter()
-                    .filter(|term| !matches!(term, CostTerm::Mana { .. }))
-                    .count();
+            .filter(|option| {
+                option.announced() && option.price.0.iter().any(|cost| !cost.terms.is_empty())
+            })
+            .count();
+        let may_order = |mode: usize| {
+            let count = self.required_terms().count() + announced + mode;
             let route = (self.play_permission_costs())
-                .map(|cost| cost.terms.len())
+                .map(|cost| cost.cost().terms.len())
                 .fold(graveyard, usize::max);
             count + route > 1 || phyrexian && (count != 0 || graveyard != 0)
         };
-        let modal_terms = self.modal_spell.iter().flat_map(|modal| {
+        let modal_costs = self.modal_spell.iter().flat_map(|modal| {
             modal
                 .selections
                 .keys()
-                .filter_map(|&mask| modal.selected_cost_terms(mask, false).ok())
+                .filter_map(|&mask| modal.selected_cost(mask, false).ok())
         });
         if self.spell_programs().next().is_some()
-            && (may_order(&[]) || modal_terms.clone().any(|terms| may_order(&terms)))
+            && (may_order(0) || modal_costs.clone().any(|cost| may_order(cost.terms.len())))
         {
             set.insert(Capability::OrderCostsV1);
         }
-        if modal_terms.flatten().any(|term| {
-            term.chosen_object()
-                .is_some_and(|cost| cost.action == ChosenCostAction::Tap)
-        }) {
+        if { modal_costs }
+            .any(|cost| (cost.terms.things()).is_some_and(|things| things.act == kir::Act::Tap))
+        {
             set.insert(Capability::ChosenObjectCostV1);
         }
     }
@@ -159,13 +156,17 @@ impl Definition {
         if !self.mana_abilities.is_empty() {
             set.insert(Capability::PermanentManaV1);
         }
-        if self.mana_abilities.iter().any(|a| a.costs.can_order()) {
+        if self
+            .mana_abilities
+            .iter()
+            .any(|a| a.cost().terms.can_order())
+        {
             set.insert(Capability::OrderCostsV1);
         }
         if self
             .mana_abilities
             .iter()
-            .any(|a| a.costs.chosen().is_some())
+            .any(|a| a.cost().terms.things().is_some())
         {
             set.insert(Capability::ChosenObjectCostV1);
         }
@@ -190,66 +191,63 @@ impl Definition {
             if ability.programs().any(has_permanent_owner_hand) {
                 set.insert(Capability::ActivatedPermanentOwnerHandV1);
             }
-            if ability.cost.0.as_slice() == [CostTerm::TapSource]
+            if ability.cost().mana.is_none()
+                && ability.cost().terms.as_slice() == [CostTerm::Tap]
                 && ability.programs().any(has_destroy_permanent)
             {
                 set.insert(Capability::TapSourceDestroyV1);
             }
-            let terms = &ability.cost;
+            let (mana, terms) = (ability.cost().base(), &ability.cost().terms);
             if terms.can_order()
-                || (terms
-                    .0
-                    .iter()
-                    .any(|term| !matches!(term, CostTerm::Mana { .. }))
-                    && ability
-                        .hybrid_mana
-                        .iter()
+                || (!terms.is_empty()
+                    && (ability.cost().hybrid().iter())
                         .any(|symbol| symbol.colors.contains(&HybridPayment::PayTwoLife)))
             {
                 set.insert(Capability::OrderCostsV1);
             }
             // Keep the individual qualification claims as they were before
             // the carrier was unified. Each claim names an existing surface.
-            let capability = if let Some(chosen) = terms.chosen() {
-                if chosen.action == ChosenCostAction::Sacrifice {
-                    if chosen.fixed_count() != Some(1) {
+            let capability = if let Some(chosen) = terms.things() {
+                if chosen.act == kir::Act::Sacrifice {
+                    if chosen.count() != Some(1) {
                         set.insert(Capability::FixedArtifactSacrificeCostV1);
                     }
                     Capability::SacrificeV1
                 } else {
                     Capability::ChosenObjectCostV1
                 }
-            } else if terms.has_source_object_cost(ChosenCostAction::Discard) {
+            } else if terms.source_act(kir::Act::Discard) {
                 Capability::DiscardSourceCostV1
-            } else if terms.exiles_source() {
+            } else if terms.source_act(kir::Act::Exile) {
                 if ability.functioning_zone == FunctioningZone::Battlefield {
                     if terms.taps_source() {
                         set.insert(Capability::TapSourceCostV1);
                     }
-                    if terms.mana().is_some() {
+                    if mana.is_some() {
                         set.insert(Capability::ManaActivationCostV1);
                     }
                 }
                 Capability::ExileSourceCostV1
-            } else if terms.tap_life_sacrifice() {
+            } else if ability.cost().tap_life_sacrifice() {
                 set.extend([
                     Capability::TapSourceCostV1,
                     Capability::SacrificeSourceCostV1,
                 ]);
                 Capability::PayLifeCostV1
             } else {
-                match terms.0.as_slice() {
-                    [CostTerm::Mana { .. }] => Capability::ManaActivationCostV1,
-                    [CostTerm::TapSource] => Capability::TapSourceCostV1,
-                    [CostTerm::Loyalty { .. }] => Capability::PlaneswalkerV1,
-                    [
-                        CostTerm::Object {
-                            cost:
-                                ObjectCost::Source {
-                                    action: ChosenCostAction::Sacrifice,
-                                },
-                        },
-                    ] if self.characteristics.kind == CardKind::Creature => {
+                match (mana, terms.as_slice()) {
+                    (Some(_), []) => Capability::ManaActivationCostV1,
+                    (None, [CostTerm::Tap]) => Capability::TapSourceCostV1,
+                    (None, [CostTerm::Loyalty { .. }]) => Capability::PlaneswalkerV1,
+                    (
+                        None,
+                        [
+                            CostTerm::The {
+                                act: kir::Act::Sacrifice,
+                                ..
+                            },
+                        ],
+                    ) if self.characteristics.kind == CardKind::Creature => {
                         Capability::SacrificeSourceCostV1
                     }
                     _ => Capability::CompositeActivationCostV1,

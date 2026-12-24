@@ -104,12 +104,9 @@ fn validate_frozen_announcement(
         return Ok(false);
     }
     let expected = match (declared.paid.as_slice(), definition.printed_cost_object()) {
-        ([paid], Some(cost)) => paid.bound_reads(
-            txn,
-            program,
-            mtg_contracts::kir::Context::Spell,
-            cost.action,
-        )?,
+        ([paid], Some(cost)) => {
+            paid.bound_reads(txn, program, mtg_contracts::kir::Context::Spell, cost.act)?
+        }
         _ => None,
     };
     publish::StackBound::validate(

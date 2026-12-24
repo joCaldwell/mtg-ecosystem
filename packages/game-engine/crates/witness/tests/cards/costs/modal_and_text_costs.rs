@@ -82,7 +82,7 @@ fn entwine_escalate_overload_and_escape_scenarios() {
             "escape exiles only other own graveyard cards (W)",
             &[SENTINELS_EYES],
             "any; 0G Sentinel's Eyes; 0B Grizzly Bears; 0G Forest; 0G Island; 1G Forest; 0B Plains*2; libs Forest*4",
-            "cast 0; t 1; pay 5; chk reason=0:ChosenObjectCost; chk offer_count=2; chk no_offer=4; recover; pickc 2,3; settle",
+            "cast 0; t 1; pay 5; chk reason=0:Things; chk offer_count=2; chk no_offer=4; recover; pickc 2,3; settle",
             "zone 0=B; zone 2=E; zone 3=E; zone 4=G1",
         ),
         (
@@ -112,7 +112,7 @@ fn entwine_escalate_overload_and_escape_scenarios() {
             "escaped creature enters with its escape counters",
             &[STRIDER],
             "any; 0G Woe Strider; 0G Forest*4; 0B Swamp*5; libs Forest*4",
-            "chk can_cast 0=Escape Woe Strider=3+B,B; cast 0; pay 5..=9; chk reason=0:ChosenObjectCost; chk no_offer=0; recover; pickc 4,3,2,1; settle",
+            "chk can_cast 0=Escape Woe Strider=3+B,B; cast 0; pay 5..=9; chk reason=0:Things; chk no_offer=0; recover; pickc 4,3,2,1; settle",
             "zone 0=B; ctr 0:+1=2; zone 1=E",
         ),
     ]);
@@ -160,7 +160,7 @@ fn escalate_taps_distinct_creatures_copied_entwine_and_devoid_reduction() {
         if count > 0 {
             exec(
                 &mut g,
-                &format!("req; chk reason=0:ChosenObjectCost; recover; pickc 1..={count}"),
+                &format!("req; chk reason=0:Things; recover; pickc 1..={count}"),
             );
         }
         exec(

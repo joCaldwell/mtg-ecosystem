@@ -24,8 +24,8 @@ pub(in crate::engine) mod control;
 mod exec;
 pub use control::Task;
 pub(super) use control::{
-    KeptSteps, NamedStep, Shown, Taken, nothing_kept, places_own_choice, result_zone,
-    unfinished_temptations,
+    KeptSteps, NamedStep, Paid, Shown, Taken, nothing_kept, optional_answered, places_own_choice,
+    result_zone, unfinished_temptations,
 };
 pub(super) use exec::exchange_control::exchanged_control;
 pub(super) use exec::exchange_life::exchanged;
@@ -428,6 +428,15 @@ fn announced_x(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<Quantity>
             witness: TriggerEventWitness::ResolutionPaid { x, .. },
             ..
         } => Ok(x.clone()),
+        // CR 107.3a: the X of the cost that turned its source face up or
+        // cycled it.
+        StackKind::Triggered {
+            ability: EffectiveTriggerAbility::Intrinsic { .. },
+            witness:
+                TriggerEventWitness::BecameStatus { x: Some(x), .. }
+                | TriggerEventWitness::Discarded { x: Some(x), .. },
+            ..
+        } => Ok(Some(x.clone())),
         StackKind::Triggered { witness, .. } => match entry.source {
             Some(source) => entry_x(txn, source, witness),
             None => Ok(None),

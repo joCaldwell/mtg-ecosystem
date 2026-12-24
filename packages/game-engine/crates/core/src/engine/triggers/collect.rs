@@ -300,7 +300,11 @@ fn collect_triggers(
                 .map(|_| TriggerEventWitness::DayNightChanged { to: *to })
                 .into_iter()
                 .collect(),
-            ProposedEvent::ChangeFace { object, change } => txn
+            ProposedEvent::ChangeFace {
+                object,
+                change,
+                x: announced,
+            } => txn
                 .status_witness(
                     match change {
                         FaceChange::RevealFront => kir::ObjectStatus::FaceUp,
@@ -309,6 +313,12 @@ fn collect_triggers(
                     *object,
                 )?
                 .into_iter()
+                .map(|mut witness| {
+                    if let TriggerEventWitness::BecameStatus { x, .. } = &mut witness {
+                        x.clone_from(announced);
+                    }
+                    witness
+                })
                 .collect(),
             // CR 702.140d: every component's ability triggers.
             ProposedEvent::Mutate { object, .. } => txn
@@ -359,7 +369,7 @@ fn collect_triggers(
         damage_life::collect_life_changes(members, &mut witnesses);
         blocking.collect(txn, before, occurrence, &mut witnesses)?;
         damage_life::collect_permanent_damaged(before, members, &mut witnesses)?;
-        zones::collect_zone_actions_and_land_plays(members, &mut witnesses)?;
+        zones::collect_zone_actions_and_land_plays(txn, members, &mut witnesses)?;
         actions::collect_mana_and_counters(txn, members, &mut witnesses)?;
         if !public_order.is_empty() {
             witnesses = order_wave_members(witnesses, |witness| match witness {

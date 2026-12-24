@@ -49,7 +49,7 @@ use activated::{
 };
 pub(super) use activated::{equip_quality, materials};
 use affinity::{affinity, affinity_atoms, only, split_second, undaunted};
-use cast_costs::{NUMBERS, casualty, suspended};
+use cast_costs::{NUMBERS, casualty, suspended, teamwork};
 pub(super) use cast_costs::{
     alternative_cost, cast_option, discard_to_cast, escape, face_down, flashback, foretell,
     harmonize, keyword_mana, madness, miracle, mode_cost, mode_cost_instance, numbered_alternative,

@@ -89,7 +89,7 @@ pub(super) fn lower(
     let cost = match alternative_cost.as_deref() {
         None => None,
         Some(ast::CardPlayInstructionAlternativeCost::WithoutManaCost(_)) => {
-            Some(kir::PermissionCost::free())
+            Some(kir::PlayPrice::free())
         }
         Some(_) => return Err(operand("play_permission", "alternative_cost")),
     };

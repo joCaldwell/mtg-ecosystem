@@ -5,10 +5,10 @@ use super::{PROMPT_LIMIT, choices, colour, counter_name, nouns, offers, title};
 use crate::engine::{CreatureRestriction, Quantity, TargetSpec};
 use mtg_contracts::kir::{
     Amount, Atom, CardPick, Change, ChoiceDomain, ClearedStatus, Cmp, ColorsValue, CombatAct,
-    CombatObstacle, CombatOther, CombatRule, CombatSays, Cond, CounterKind, DayNight, Domain,
-    EventChange, Fixed, InspectSource, InspectVisibility, InstallableRule, KeywordAction, Lasting,
-    LibraryPartitionDestination, Node, ObjectDesignation, PlayAction, PlayerCounterKind,
-    PlayerDesignation, PlayerExpr, PlayerResult, Ref, ReplacedEvent, SetExpr, SpellCostChange,
+    CombatObstacle, CombatOther, CombatRule, CombatSays, Cond, CostChange, CounterKind, DayNight,
+    Domain, EventChange, Fixed, InspectSource, InspectVisibility, InstallableRule, KeywordAction,
+    Lasting, LibraryPartitionDestination, ManaChange, Node, ObjectDesignation, PlayAction,
+    PlayerCounterKind, PlayerDesignation, PlayerExpr, PlayerResult, Ref, ReplacedEvent, SetExpr,
     SpellRuleGift, SubtypeFamily, SubtypesValue, TokenPart, TokenSpec, TurnPart, ValueDomain, Verb,
     ZoneExpr,
 };
@@ -585,10 +585,10 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
             InstallableRule::SpellRule(rule) if rule.caster.is_you() => match &rule.gives {
                 SpellRuleGift::AsThoughFlash => "Cast as though with flash",
                 SpellRuleGift::CantBeCountered => "Next spell can't be countered",
-                SpellRuleGift::Cost {
-                    change: SpellCostChange::Reduce { .. },
+                SpellRuleGift::Cost(CostChange {
+                    by: ManaChange::Reduce { .. },
                     ..
-                } => "Reduce spell costs",
+                }) => "Reduce spell costs",
                 _ => return None,
             }
             .into(),
@@ -599,6 +599,28 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         | Verb::GameResult { .. }
         | Verb::PartitionLibraryTop { .. } => return None,
     })
+}
+
+/// CR 118.12a: "[A] unless [a player pays]", when `first` is that payment.
+pub(super) fn unless_words(
+    first: &Node,
+    next: &Node,
+    targets: &[TargetSpec],
+    limit: usize,
+) -> Option<String> {
+    let (pay, false, body) = first.bought(next)? else {
+        return None;
+    };
+    let unless = if pay.who.is_you() {
+        " unless you pay"
+    } else {
+        " unless they pay"
+    };
+    let step = offers::first_step(body);
+    let limit = limit.saturating_sub(unless.len());
+    let words = action_words(step, targets, limit)
+        .or_else(|| (step.verb().is_none()).then(|| compound_words(step, targets, limit))?)?;
+    Some(words + unless)
 }
 
 /// The menu words for a first step that is no single instruction: what it
@@ -708,14 +730,6 @@ pub(super) fn compound_words(node: &Node, targets: &[TargetSpec], limit: usize) 
                 InspectSource::Objects { .. } => return None,
             }
         }
-        Node::UnlessPays { payer, node, .. } => {
-            let unless = if payer.is_you() {
-                " unless you pay"
-            } else {
-                " unless they pay"
-            };
-            inner(node, limit.saturating_sub(unless.len()))? + unless
-        }
         Node::Perform { action, body, .. } => match action {
             KeywordAction::Connive => "Connive".into(),
             KeywordAction::Explore => "Explore".into(),
@@ -723,6 +737,7 @@ pub(super) fn compound_words(node: &Node, targets: &[TargetSpec], limit: usize) 
             KeywordAction::ManifestDread => "Manifest dread".into(),
             KeywordAction::Surveil
             | KeywordAction::Exert
+            | KeywordAction::Behold
             | KeywordAction::Scry
             | KeywordAction::Shuffle
             | KeywordAction::Search

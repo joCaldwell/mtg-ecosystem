@@ -224,7 +224,7 @@ impl HandExileAction {
 #[serde(deny_unknown_fields)]
 pub struct FaceDownCast {
     pub kind: FaceDownKind,
-    pub cost: ManaCost,
+    pub cost: kir::Cost,
 }
 
 impl FaceDownCast {

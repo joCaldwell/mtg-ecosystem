@@ -846,7 +846,7 @@ fn attachment_event(
 #[derive(Clone, Copy)]
 enum BoundBatch<'a> {
     None,
-    Payment(&'a [Option<activation_payment::BoundCostTerm>]),
+    Payment(&'a [Option<payment::BoundCostTerm>]),
     /// Intrinsic mana proves its own tap in the batch. Other activations
     /// carry their exact settled costs from the private activation routine.
     Mana(Option<&'a ManaActivationReceipt>),
@@ -872,8 +872,7 @@ pub(in crate::engine) enum BatchAuthority<'a> {
     TransferCounters,
     PlaceCounters,
     PlaceMainPhaseLore,
-    ScalarPayment,
-    BoundPayment(&'a [Option<activation_payment::BoundCostTerm>]),
+    BoundPayment(&'a [Option<payment::BoundCostTerm>]),
     RemoveCounters,
     /// CR 729.1: an instruction removes a player's own counters; no cost.
     RemovePlayerCounters,

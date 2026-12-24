@@ -48,6 +48,9 @@ fn mark_effect_dirty(
 }
 
 pub(super) fn frame_clean(f: &Frame) -> bool {
+    if let Frame::Paying { payment } = f {
+        return payment.for_.resume().is_none();
+    }
     !matches!(
         f,
         Frame::Kernel { .. }

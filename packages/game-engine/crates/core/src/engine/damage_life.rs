@@ -390,7 +390,7 @@ fn continue_activation_after_targets(txn: &mut RulesTxn, mut cast: Casting) -> R
     // for "abilities that target [this]" reads them. A copy pays nothing.
     if entry.copy_of.is_none() {
         let activated = txn.entry_activated(entry)?;
-        let targets: Vec<_> = entry.targets.objects().collect();
+        let targets = entry.targets.priced(txn);
         let mut lock = txn
             .activation_cost_lock(
                 entry.source_id()?,
@@ -402,7 +402,9 @@ fn continue_activation_after_targets(txn: &mut RulesTxn, mut cast: Casting) -> R
             .unwrap_or_else(|| costs::CostLock::activation(vec![]));
         lock.set_life(txn.locked_activation_life(entry)?);
         let total = costs::locked_activation_total(
-            activated.announced_cost(&entry.declaration.hybrid, entry.declaration.x.as_ref()),
+            activated
+                .cost()
+                .announced_mana(&entry.declaration.hybrid, entry.declaration.x.as_ref()),
             Some(&lock),
         )?;
         let top = txn

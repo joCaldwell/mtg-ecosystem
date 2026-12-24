@@ -246,40 +246,33 @@ pub(super) fn cast_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
         // simultaneous loss and gain from the amount actually lost.
         "extort" => {
             let you = PlayerExpr::you(Context::Triggered);
-            program.instructions.push(kernel(
-                Node::IfPays {
-                    payer: you.clone(),
-                    payment: kir::ResolutionCost::mana(kir::ManaRequirement {
-                        generic: kir::Amount::fixed(0),
-                        colored: vec![],
-                        parts: vec![],
-                        hybrid_mana: vec![mtg_contracts::ColorHybridSymbol {
-                            colors: vec![
-                                mtg_contracts::HybridPayment::Mana(Color::W),
-                                mtg_contracts::HybridPayment::Mana(Color::B),
-                            ],
-                        }],
-                        contains_x: false,
-                    }),
-                    required: false,
-                    x: None,
-                    times: None,
-                    node: Box::new(Node::Seq(vec![
-                        Node::Do(Verb::LoseLife {
-                            player: PlayerExpr::opponents(Context::Triggered),
-                            amount: kir::Amount::fixed(1),
-                        })
-                        .keep(0),
-                        Node::Do(Verb::GainLife {
-                            player: you.clone(),
-                            amount: kir::Amount::Var {
-                                of: Ref::kept(0, kir::StepRole::Amount),
-                            },
-                        }),
-                    ])),
-                },
-                block,
-            ));
+            let price = kir::ManaPrice {
+                hybrid: vec![mtg_contracts::ColorHybridSymbol {
+                    colors: vec![
+                        mtg_contracts::HybridPayment::Mana(Color::W),
+                        mtg_contracts::HybridPayment::Mana(Color::B),
+                    ],
+                }],
+                ..Default::default()
+            };
+            let drain = Node::Seq(vec![
+                Node::Do(Verb::LoseLife {
+                    player: PlayerExpr::opponents(Context::Triggered),
+                    amount: kir::Amount::fixed(1),
+                })
+                .keep(0),
+                Node::Do(Verb::GainLife {
+                    player: you.clone(),
+                    amount: kir::Amount::Var {
+                        of: Ref::kept(0, kir::StepRole::Amount),
+                    },
+                }),
+            ]);
+            let pay = kir::Pay::may(you.clone(), price);
+            let steps = Node::paying(1, pay, true, drain);
+            program
+                .instructions
+                .extend(steps.map(|node| kernel(node, block)));
             EventPattern::Cast {
                 caster: you,
                 spell: Pred::default(),

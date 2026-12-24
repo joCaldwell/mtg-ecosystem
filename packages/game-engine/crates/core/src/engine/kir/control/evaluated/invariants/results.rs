@@ -137,6 +137,21 @@ pub(in crate::engine::kir::control::evaluated) fn validate_step_result(
     events: &mut BTreeSet<OccurrenceId>,
 ) -> Result<(), String> {
     let node = txn.node_at(address)?.0;
+    // CR 118.12: a payment's events, and its number if the price has one.
+    if let Node::Pay(pay) = node {
+        let known = |id: &OccurrenceId| batches.contains(&id.batch);
+        if !result
+            .events
+            .iter()
+            .all(|id| known(id) && events.insert(id.clone()))
+            || !result.players.is_empty()
+            || result.amount.is_some() != pay.has_number()
+            || result.objects.len() > result.events.len()
+        {
+            return Err("invalid payment result".into());
+        }
+        return Ok(());
+    }
     if node.projects_number() {
         return validate_number(txn, address, node, result);
     }

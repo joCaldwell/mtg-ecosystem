@@ -4608,7 +4608,10 @@
             "reveal",
             "return_to_hand",
             "sacrifice",
-            "tap"
+            "tap",
+            "untap",
+            "exert",
+            "behold"
           ],
           "type": "string"
         },
@@ -6543,6 +6546,7 @@
             "affinity",
             "aftermath",
             "awaken",
+            "bargain",
             "bestow",
             "blitz",
             "buyback",
@@ -6594,6 +6598,7 @@
             "squad",
             "storm",
             "surge",
+            "teamwork",
             "undaunted",
             "warp",
             "web-slinging",
@@ -7860,7 +7865,10 @@
             "reveal",
             "return_to_hand",
             "sacrifice",
-            "tap"
+            "tap",
+            "untap",
+            "exert",
+            "behold"
           ],
           "type": "string"
         },

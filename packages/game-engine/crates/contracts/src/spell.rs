@@ -1,7 +1,5 @@
-use crate::{
-    CastOptionKey, ChosenCostAction, Color, CostTerm, FunctioningZone, Instruction, ObjectCost,
-    TargetSpec, kir,
-};
+use crate::kir::{Act, Cost, CostTerm, LockedCost};
+use crate::{CastOptionKey, Color, FunctioningZone, Instruction, Quantity, TargetSpec, kir};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -108,40 +106,41 @@ pub enum ModalCountCondition {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "for", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ModeCost {
-    All { terms: Vec<CostTerm> },
-    EachBeyondFirst { terms: Vec<CostTerm> },
+    All { cost: Cost },
+    EachBeyondFirst { cost: Cost },
 }
 
 impl ModeCost {
-    pub fn validate_terms(terms: &[CostTerm]) -> Result<(), String> {
+    pub fn validate(cost: &Cost) -> Result<(), String> {
         let refuse = |kind| Err(format!("cell:modal:mode_cost_term:{kind}"));
-        match terms {
-            [] => refuse("empty"),
-            [CostTerm::Mana { cost }] => {
-                if cost.generic.is_negative() || cost.colored.contains(&Color::C) {
+        match (&cost.mana, cost.terms.as_slice()) {
+            (None, []) => refuse("empty"),
+            (Some(mana), []) => {
+                let base = &mana.base;
+                if base.generic.is_negative()
+                    || base.colored.contains(&Color::C)
+                    || *mana != kir::ManaPrice::from(base.clone())
+                {
                     return refuse("mana");
                 }
                 Ok(())
             }
-            [
-                CostTerm::Object {
-                    cost: ObjectCost::Chosen(cost),
-                },
-            ] => {
-                match cost.action {
-                    ChosenCostAction::Tap | ChosenCostAction::Sacrifice => {}
-                    ChosenCostAction::Discard => return refuse("discard"),
-                    ChosenCostAction::Exile { .. } => return refuse("exile"),
-                    ChosenCostAction::ReturnToHand => return refuse("return_to_hand"),
-                    ChosenCostAction::Reveal => return refuse("reveal"),
+            (None, [CostTerm::Things(cost)]) => {
+                match cost.act {
+                    Act::Tap | Act::Sacrifice => {}
+                    Act::Discard => return refuse("discard"),
+                    Act::Exile => return refuse("exile"),
+                    Act::Return => return refuse("return_to_hand"),
+                    Act::Reveal => return refuse("reveal"),
+                    Act::Behold | Act::Exert | Act::Untap => return refuse("action"),
                 }
-                if cost.minimum_power.is_some() {
+                if cost.together.is_some() {
                     return refuse("minimum_power");
                 }
-                if cost.another {
+                if cost.excludes_source() {
                     return refuse("another");
                 }
-                if !matches!(cost.fixed_count(), Some(1..)) {
+                if !matches!(cost.count(), Some(1..)) {
                     return refuse("count");
                 }
                 if !cost.valid() {
@@ -149,13 +148,12 @@ impl ModeCost {
                 }
                 Ok(())
             }
-            [CostTerm::TapSource] => refuse("tap_source"),
-            [CostTerm::Object { .. }] => refuse("object_source"),
-            [CostTerm::PayLife { .. }] => refuse("pay_life"),
-            [CostTerm::RemovePlayerCounters { .. }] => refuse("remove_player_counters"),
-            [CostTerm::RemoveSourceCounters { .. }] => refuse("remove_source_counters"),
-            [CostTerm::RemoveChosenCounters { .. }] => refuse("remove_chosen_counters"),
-            [CostTerm::Loyalty { .. }] => refuse("loyalty"),
+            (None, [CostTerm::Tap]) => refuse("tap_source"),
+            (None, [CostTerm::The { .. }]) => refuse("object_source"),
+            (None, [CostTerm::Life(_)]) => refuse("pay_life"),
+            (None, [CostTerm::Player { .. }]) => refuse("remove_player_counters"),
+            (None, [CostTerm::Counters { .. }]) => refuse("counters"),
+            (None, [CostTerm::Loyalty { .. }]) => refuse("loyalty"),
             _ => refuse("multiple"),
         }
     }
@@ -225,25 +223,28 @@ impl ModalSpell {
         (min..=max).contains(&key.count_ones())
     }
 
-    /// CR 601.2f–h, 700.2g, 707.10: the selected modes fix the terms on the
+    /// CR 601.2f–h, 700.2g, 707.10: the selected modes fix the price on the
     /// original cast. A copy inherits the announcement and pays nothing.
-    pub fn selected_cost_terms(&self, mask: u8, is_copy: bool) -> Result<Vec<CostTerm>, String> {
-        if is_copy {
-            return Ok(vec![]);
-        }
+    pub fn selected_cost(&self, mask: u8, is_copy: bool) -> Result<LockedCost, String> {
         let count = mask.count_ones();
-        let (terms, copies) = match self.mode_cost.as_ref() {
-            Some(ModeCost::All { terms }) if count as usize == self.labels.len() => (terms, 1),
-            Some(ModeCost::EachBeyondFirst { terms }) if count > 1 => (terms, count - 1),
-            _ => return Ok(vec![]),
+        let (cost, copies) = match self.mode_cost.as_ref() {
+            _ if is_copy => return Ok(LockedCost::default()),
+            Some(ModeCost::All { cost }) if count as usize == self.labels.len() => (cost, 1),
+            Some(ModeCost::EachBeyondFirst { cost }) if count > 1 => (cost, count - 1),
+            _ => return Ok(LockedCost::default()),
         };
-        terms
-            .iter()
-            .map(|term| {
-                term.times(copies)
-                    .ok_or_else(|| "cell:modal:mode_cost_term:count".into())
-            })
-            .collect()
+        let refused = || "cell:modal:mode_cost_term:count".to_string();
+        let mut locked = LockedCost {
+            mana: (cost.base())
+                .map(|mana| mana.times(&Quantity::from(i64::from(copies))))
+                .transpose()
+                .map_err(|_| refused())?,
+            ..LockedCost::default()
+        };
+        for term in cost.terms.locked(None, None)?.iter() {
+            locked.terms.push(term.times(copies).ok_or_else(refused)?);
+        }
+        Ok(locked)
     }
 }
 

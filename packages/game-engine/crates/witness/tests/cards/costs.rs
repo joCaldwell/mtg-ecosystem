@@ -22,6 +22,7 @@ mod changed_programs;
 mod chosen_objects;
 mod chosen_reductions;
 mod conditional_modes;
+mod cost_words;
 mod counter_placement;
 mod exiled_to_cast;
 mod given_costs;
@@ -30,6 +31,7 @@ mod keyword_actions;
 mod modal_and_text_costs;
 mod monocolored_hybrid;
 mod printed_alternatives;
+mod resolving_prices;
 mod spell_additions;
 mod target_counts;
 mod vehicles;
@@ -275,7 +277,7 @@ fn core_cost_mechanics_table() {
 }
 
 #[test]
-fn a_payment_x_stops_at_its_maximum() {
+fn a_chosen_x_stops_at_its_maximum() {
     // CR 107.3f: the player chooses X as the payment starts, up to the printed maximum.
     for (cards, board, ask, max, answer, expected) in [
         (

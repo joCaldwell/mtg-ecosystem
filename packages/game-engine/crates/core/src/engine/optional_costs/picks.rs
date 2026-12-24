@@ -18,7 +18,7 @@ enum PickPlace {
 pub(in crate::engine) struct PickSlot<'t> {
     place: PickPlace,
     pub option: &'t CastOption,
-    pub cost: &'t ChosenObjectCost,
+    pub cost: &'t Things,
     pub picked: Option<&'t EarlyPick>,
 }
 
@@ -43,9 +43,9 @@ impl PickSlot<'_> {
 }
 
 /// The most objects that answer `cost`.
-fn most_count(cost: &ChosenObjectCost) -> usize {
-    match &cost.count {
-        CostQuantity::UpTo(most) => *most as usize,
+fn most_count(cost: &Things) -> usize {
+    match cost.n {
+        CostN::UpTo(most) => most as usize,
         _ if cost.picked_count() => usize::MAX,
         _ => cost.least_count(),
     }
@@ -61,7 +61,7 @@ pub(in crate::engine) fn pick_slots<'t>(
         return Ok(vec![]);
     };
     let slot = |place, option: &'t CastOption, picked| {
-        let cost = option.chosen_object().filter(|_| option.picks_early())?;
+        let cost = option.things().filter(|_| option.picks_early())?;
         Some(PickSlot {
             place,
             option,
@@ -112,7 +112,7 @@ pub(in crate::engine) fn open_pick_decision(
     let count = objects.len().min(slot.most());
     let mut decision = txn.pick_objects(
         entry.controller,
-        chosen_cost::pick_reason(slot.cost.action),
+        chosen_cost::pick_reason(slot.cost),
         objects,
         count,
     );
@@ -130,7 +130,9 @@ fn picked_reduction(
     objects: &[ObjectId],
 ) -> Result<Quantity, String> {
     let mut total = Quantity::zero();
-    for &object in objects {
+    // What announcing the option takes off is no part of the pick.
+    let each = objects.iter().filter(|_| option.taken_once().is_none());
+    for &object in each {
         total.add(&object_reduction(txn, option, object)?);
     }
     Ok(total)
@@ -146,7 +148,9 @@ pub(in crate::engine) fn object_reduction(
     let values = || txn.derived_characteristics_with_sources(object, None);
     Ok(match option.less {
         None => Quantity::zero(),
-        Some(PaidReduction::Each(less)) => Quantity::from(i64::from(less)),
+        Some(PaidReduction::Each(less) | PaidReduction::Once(less)) => {
+            Quantity::from(i64::from(less))
+        }
         Some(PaidReduction::ManaValue) => txn.mana_value_of(object, &values()?),
         Some(PaidReduction::Power) => {
             let power = values()?.power.unwrap_or_default();
@@ -163,7 +167,7 @@ pub(in crate::engine) fn most_reduction(
     entry: &StackInstance,
     option: &CastOption,
 ) -> Result<Quantity, String> {
-    let Some(cost) = option.chosen_object().filter(|_| option.less.is_some()) else {
+    let Some(cost) = option.things().filter(|_| option.less.is_some()) else {
         return Ok(Quantity::zero());
     };
     let objects = SpellPayer::of(txn, entry)?.eligible(txn, cost)?;
@@ -172,7 +176,11 @@ pub(in crate::engine) fn most_reduction(
         .collect::<Result<Vec<_>, _>>()?;
     each.sort_unstable_by(|a, b| b.cmp(a));
     let mut most = Quantity::zero();
-    for less in each.iter().take(most_count(cost)) {
+    let counted = match option.less {
+        Some(PaidReduction::Once(_)) => 1,
+        _ => most_count(cost),
+    };
+    for less in each.iter().take(counted) {
         most.add(less);
     }
     Ok(most)
@@ -186,7 +194,7 @@ pub(in crate::engine) fn reduction_may_rise(
     entry: &StackInstance,
     option: &CastOption,
 ) -> Result<bool, String> {
-    let Some(cost) = option.chosen_object().filter(|_| option.less.is_some()) else {
+    let Some(cost) = option.things().filter(|_| option.less.is_some()) else {
         return Ok(false);
     };
     let player = entry.controller;
@@ -206,7 +214,7 @@ fn payable(txn: &RulesTxn, entry: &StackInstance, slot: &PickSlot<'_>) -> Result
         return Ok(true);
     };
     let (player, source) = (entry.controller, entry.source_id()?);
-    let eligible = txn.eligible_cost_objects(player, source, slot.cost, false, true)?;
+    let eligible = txn.eligible_cost_objects(player, source, slot.cost, false)?;
     Ok(chosen_cost::valid_selection(&picked.objects, &eligible))
 }
 

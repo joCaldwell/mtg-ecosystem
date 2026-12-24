@@ -14,7 +14,7 @@ pub(in crate::engine) struct SpellPayer {
     spell: ObjectId,
     /// The cast proposed, until the spell is on the stack.
     proposed: Option<casting::SpellAnnouncement>,
-    owed: Vec<ChosenObjectCost>,
+    owed: Vec<Things>,
 }
 
 impl SpellPayer {
@@ -23,10 +23,10 @@ impl SpellPayer {
         player: PlayerId,
         spell: ObjectId,
         definition: &Definition,
-        route: &[CostTerm],
+        route: &[LockedTerm],
     ) -> Self {
         let owed = (definition.required_objects())
-            .chain(route.iter().filter_map(CostTerm::chosen_object))
+            .chain(route.iter().filter_map(CostTerm::things))
             .cloned()
             .collect();
         Self {
@@ -55,7 +55,7 @@ impl SpellPayer {
         let definition = txn.stack_definition(entry)?;
         let route = match entry.cast_zone() {
             Some(from) => txn.route_terms(definition, from, entry.permission()),
-            None => std::borrow::Cow::Borrowed(&[][..]),
+            None => vec![],
         };
         Ok(Self::new(
             entry.controller,
@@ -87,27 +87,26 @@ impl SpellPayer {
         option: &CastOption,
         hand: bool,
     ) -> Result<bool, String> {
-        for amount in option.fixed_terms().iter().filter_map(CostTerm::life) {
+        let terms = option.fixed_terms();
+        for amount in terms.iter().filter_map(|term| term.life()?.fixed()) {
             if !life_in_reach(txn, self.player, amount, false)?
                 && !life_in_reach(txn, self.player, amount, self.asks_mana(txn, Some(option))?)?
             {
                 return Ok(false);
             }
         }
-        let placeable = |term: &SpellCostTerm| {
-            (term.chosen_counter_placement()).is_none_or(|(filter, ..)| {
-                !txn.counter_cost_choices(self.player, filter).is_empty()
-            })
+        let placeable = |term: &CostTerm| {
+            !term.places_on_one() || !counter_term_choices(txn, self.player, term, None).is_empty()
         };
-        Ok(option.terms.iter().all(placeable) && self.times(txn, option, hand)? != Some(0))
+        Ok(option.cost().terms.iter().all(placeable) && self.times(txn, option, hand)? != Some(0))
     }
 
     /// CR 118.5, 601.2g: whether a cast, with `option` if any, leaves mana to
     /// pay, and so time for mana abilities. A resolving instruction's cast does
     /// not say before it is on the stack.
     fn asks_mana(&self, txn: &RulesTxn, option: Option<&CastOption>) -> Result<bool, String> {
-        if let Some(option) = option.filter(|o| o.alternative() || o.mana.is_some()) {
-            return Ok(option.mana.is_some());
+        if let Some(option) = option.filter(|o| o.alternative() || o.cost().mana.is_some()) {
+            return Ok(option.cost().mana.is_some());
         }
         let stack = &txn.state.rules.stack;
         let total = if let Some(entry) =
@@ -124,7 +123,7 @@ impl SpellPayer {
                 self.player,
                 from,
                 permission,
-                &cast.price,
+                cast.price.as_ref(),
                 none,
             )?
             .1
@@ -143,7 +142,7 @@ impl SpellPayer {
         option: &CastOption,
         hand: bool,
     ) -> Result<Option<u32>, String> {
-        match option.chosen_object() {
+        match option.things() {
             Some(cost) => self.payments(txn, cost, &self.owed, hand, Some(option)),
             None => Ok(None),
         }
@@ -176,8 +175,8 @@ impl SpellPayer {
         }
         let definition = txn.stack_definition(entry)?;
         for other in entry.declaration.chosen() {
-            let option = (other.option.resolve(definition)).ok_or("foreign additional cost")?;
-            let rival = option.chosen_object().filter(|_| !option.picks_early());
+            let option = (other.option.priced(definition)).ok_or("foreign additional cost")?;
+            let rival = option.things().filter(|_| !option.picks_early());
             if let Some(rival) = rival.filter(|rival| rivals(cost, rival)) {
                 let count = rival.least_count() * other.times as usize;
                 beside.push((self.eligible(txn, rival)?, count));
@@ -223,9 +222,9 @@ impl SpellPayer {
     pub(in crate::engine) fn eligible(
         &self,
         txn: &RulesTxn,
-        cost: &ChosenObjectCost,
+        cost: &Things,
     ) -> Result<Vec<ObjectId>, String> {
-        let mut eligible = txn.eligible_cost_objects(self.player, self.spell, cost, false, true)?;
+        let mut eligible = txn.eligible_cost_objects(self.player, self.spell, cost, false)?;
         eligible.retain(|object| object.card != self.spell.card);
         Ok(eligible)
     }
@@ -236,8 +235,8 @@ impl SpellPayer {
     fn payments(
         &self,
         txn: &RulesTxn,
-        cost: &ChosenObjectCost,
-        beside: &[ChosenObjectCost],
+        cost: &Things,
+        beside: &[Things],
         hand: bool,
         option: Option<&CastOption>,
     ) -> Result<Option<u32>, String> {
@@ -256,30 +255,39 @@ impl SpellPayer {
     fn payments_from(
         &self,
         txn: &RulesTxn,
-        cost: &ChosenObjectCost,
-        beside: &[ChosenObjectCost],
+        cost: &Things,
+        beside: &[Things],
         hand: bool,
         to_come: bool,
     ) -> Result<Option<u32>, String> {
-        let judged = |cost: &ChosenObjectCost| hand || !cost.action.takes_hand_cards();
+        let judged = |cost: &Things| hand || !cost.takes_hand_cards();
         let least = cost.least_count();
         // CR 107.3a: an X count may be announced as 0.
         if !judged(cost) || least == 0 {
             return Ok(None);
         }
-        let pool = |cost: &ChosenObjectCost| {
+        let pool = |cost: &Things| {
             let now = self.eligible(txn, cost)?;
             if to_come {
-                reach::with_objects_to_come(txn, self.player, cost, now, Some(self.spell))
+                reach::with_objects_to_come(txn, self.player, cost, now, Some(self.spell), hand)
             } else {
-                Ok(now)
+                Ok(Some(now))
             }
         };
-        let own = pool(cost)?;
+        let Some(own) = pool(cost)? else {
+            return Ok(None);
+        };
+        if let Some(total) = cost.total() {
+            let reached = !total_choices(txn, &own, total, None)?.is_empty();
+            return Ok(Some(u32::from(reached)));
+        }
         let most = own.len() / least;
         let mut groups = vec![];
         for rival in beside.iter().filter(|c| judged(c) && rivals(cost, c)) {
-            groups.push((pool(rival)?, rival.least_count()));
+            let Some(objects) = pool(rival)? else {
+                return Ok(None);
+            };
+            groups.push((objects, rival.least_count()));
         }
         let payments = if groups.is_empty() {
             most
@@ -296,4 +304,30 @@ impl SpellPayer {
         };
         Ok(Some(u32::try_from(payments).unwrap_or(u32::MAX)))
     }
+}
+
+/// CR 118.10, 601.2h: whether the chosen things of an activation's `terms` can
+/// each have objects of their own. A cost short of objects now is judged by
+/// what the others may bring ([`reach::count_in_reach`]).
+pub(in crate::engine) fn apart(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    terms: &Terms<Amount>,
+) -> Result<bool, String> {
+    if terms.all_things().nth(1).is_none() {
+        return Ok(true);
+    }
+    let mut costs = vec![];
+    for cost in terms.all_things() {
+        let pool = txn.eligible_cost_objects(player, source, cost, terms.taps_source())?;
+        if pool.len() >= cost.least_count() {
+            costs.push((cost, (pool, cost.least_count())));
+        }
+    }
+    Ok((0..costs.len()).all(|first| {
+        let rival = |(cost, _): &&(&Things, _)| rivals(costs[first].0, cost);
+        let groups = costs[first..].iter().filter(rival);
+        coverable(&groups.map(|(_, group)| group.clone()).collect::<Vec<_>>())
+    }))
 }

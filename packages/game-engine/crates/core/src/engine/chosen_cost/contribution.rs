@@ -8,7 +8,7 @@ use copiable_identity::ValuesKey;
 use history_query::{HistoryFact, HistoryId};
 use mtg_contracts::{
     KeywordAbility, StaticEffect,
-    kir::{ContributionValue, StaticRule},
+    kir::{ContributionValue, Stat, StaticRule},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -142,13 +142,21 @@ pub struct TotalPowerPayment {
     members: Vec<PaidObject>,
 }
 
+/// The total power the activation taps creatures for.
+fn tapped_power(program: &mtg_contracts::ActivatedAbility) -> Option<u32> {
+    match program.cost().terms.things()?.total()? {
+        (Stat::Power, least) => Some(least),
+        _ => None,
+    }
+}
+
 pub(in crate::engine) fn record(
     txn: &RulesTxn,
     entry: &StackInstance,
     ability: ability_layers::ActivatedKey,
 ) -> Result<Option<Box<TotalPowerPayment>>, String> {
     let program = txn.entry_activated(entry)?;
-    let Some(minimum) = program.cost.chosen().and_then(|c| c.minimum_power) else {
+    let Some(minimum) = tapped_power(program) else {
         return Ok(None);
     };
     let payment = TotalPowerPayment {
@@ -202,8 +210,8 @@ impl TotalPowerPayment {
         if self.source.zone != Zone::Battlefield
             || self.source.controller != payer
             || program.keyword != self.label
-            || program.cost.0.len() != 1
-            || program.cost.chosen().and_then(|c| c.minimum_power) != Some(self.minimum)
+            || program.cost().terms.len() != 1
+            || tapped_power(program) != Some(self.minimum)
         {
             return Ok(false);
         }

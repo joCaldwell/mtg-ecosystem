@@ -95,14 +95,7 @@ pub(super) fn devour(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
         None => Pred::creatures(),
         Some(filter) => crate::operands::lower_card_filter(filter)?,
     };
-    let cost = ChosenObjectCost {
-        action: ChosenCostAction::Sacrifice,
-        filter,
-        count: CostQuantity::AnyNumber,
-        random: false,
-        minimum_power: None,
-        another: false,
-    };
+    let cost = kir::Things::new(kir::Act::Sacrifice, filter, 1).number(CostN::Any);
     Ok(vec![Piece::Static(StaticAbility {
         functioning_zone: FunctioningZone::Battlefield,
         effect: kir::StaticEffect::GiveToEnter {
@@ -464,8 +457,12 @@ pub(super) fn entry_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
         "ravenous" => {
             beside = StaticAbility {
                 functioning_zone: FunctioningZone::Battlefield,
-                effect: kir::StaticEffect::EntersWithAnnouncedXCounters {
+                effect: kir::StaticEffect::EntersWithCounters {
+                    affects: kir::Scope::Source,
                     kind: kir::CounterKind::PlusOnePlusOne,
+                    amount: kir::Amount::announced_x(),
+                    condition: None,
+                    otherwise: None,
                 },
             };
             program.instructions.push(kernel(

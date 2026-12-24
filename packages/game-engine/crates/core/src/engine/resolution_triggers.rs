@@ -31,8 +31,8 @@ mod taken;
 pub(super) use invariants::valid_capture_incarnation;
 use invariants::{validate_resolution_trigger_invocation, validate_resolution_triggers};
 use lifecycle::{
-    collect_reflexive_payment, collect_reflexive_performed, create_delayed_trigger,
-    end_waiting_rows, fire_resolution_trigger, opening_hand_revealed, register_resolution_trigger,
+    collect_reflexive_paid, collect_reflexive_performed, create_delayed_trigger, end_waiting_rows,
+    fire_resolution_trigger, opening_hand_revealed, register_resolution_trigger,
     register_spell_departure, resolution_trigger_history_charge, resolution_triggers_in_flight,
     retire_resolution_triggers, reveal_opening_hand_card, start_named_turn_watches,
 };
@@ -656,13 +656,13 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn collect_reflexive_payment(
+    pub(super) fn collect_reflexive_paid(
         &mut self,
-        payment: &mtg_contracts::kir::ResolutionCost,
+        event: OccurrenceId,
+        gone: Option<Box<ObjectBefore>>,
         x: Option<Quantity>,
-        batch: &CommittedBatch,
     ) -> Result<(), String> {
-        collect_reflexive_payment(self, payment, x, batch)
+        collect_reflexive_paid(self, event, gone, x)
     }
 
     /// CR 603.12: a performed action allows its independent trigger to

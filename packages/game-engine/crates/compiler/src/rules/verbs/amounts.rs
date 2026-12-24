@@ -203,7 +203,7 @@ pub(super) fn pilot_amount_relative(
             coin::wins(cx, wins)
         }
         ast::Amount::Variant(event) if let ast::AmountVariant::ManaPaid(paid) = event.as_ref() => {
-            pay_any::paid(cx, paid)
+            pay::paid(cx, paid)
         }
         ast::Amount::Variant(event)
             if let ast::AmountVariant::CounterRemoval(removed) = event.as_ref() =>

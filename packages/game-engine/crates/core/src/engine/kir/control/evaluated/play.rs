@@ -67,7 +67,10 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn play_operands(&self, task: &Task) -> Result<(PlayAction, PlayCost, bool, bool), String> {
+    fn play_operands(
+        &self,
+        task: &Task,
+    ) -> Result<(PlayAction, Option<PlayPrice>, bool, bool), String> {
         play_operands(self, task)
     }
 
@@ -179,7 +182,7 @@ fn begin_plays(txn: &mut RulesTxn, mut task: Task, what: &SetExpr) -> Result<(),
 fn play_operands(
     txn: &RulesTxn,
     task: &Task,
-) -> Result<(PlayAction, PlayCost, bool, bool), String> {
+) -> Result<(PlayAction, Option<PlayPrice>, bool, bool), String> {
     match txn.node_at(task)?.0 {
         Node::Do(Verb::Play {
             action,

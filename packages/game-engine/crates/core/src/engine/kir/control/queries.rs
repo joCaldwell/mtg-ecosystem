@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use mtg_contracts::{
     Instruction,
-    kir::{ChoiceBy, Node, Ref, Resolved, SetExpr, Verb},
+    kir::{ChoiceBy, Node, Pay, Ref, Resolved, SetExpr, Verb},
 };
 
 use super::{Stage, Task};
@@ -18,6 +18,14 @@ mod requests;
 pub(super) use requests::offered_pick;
 
 impl RulesTxn {
+    #[inline]
+    pub(in crate::engine) fn bought_at(
+        &self,
+        task: &Task,
+    ) -> Result<Option<(&Pay, bool, &Node)>, String> {
+        bought_at(self, task)
+    }
+
     #[inline]
     pub(in crate::engine::kir) fn begin_kernel_control(
         &mut self,
@@ -162,6 +170,28 @@ fn kernel_root(txn: &RulesTxn) -> Result<&Resolving, String> {
 
 fn node_at<'txn>(txn: &'txn RulesTxn, task: &Task) -> Result<(&'txn Node, u32), String> {
     node_at_path(txn, task.path())
+}
+
+/// CR 118.12: the payment at `task`, whether the step after it acts when the
+/// price was paid, and that step ([`Node::bought`]).
+fn bought_at<'txn>(
+    txn: &'txn RulesTxn,
+    task: &Task,
+) -> Result<Option<(&'txn Pay, bool, &'txn Node)>, String> {
+    let (own, next) = match task.path.split_last() {
+        None => {
+            let frame = txn.kernel_root()?;
+            let program = txn.program_for(txn.entry(frame.stack_id)?)?;
+            let mut steps = (program.instructions.iter().skip(frame.cursor as usize))
+                .map(|Instruction::Kernel { node, .. }| node);
+            (steps.next(), steps.next())
+        }
+        Some((at, above)) => {
+            let around = node_at_path(txn, above)?.0;
+            (around.written_child(*at), around.written_child(at + 1))
+        }
+    };
+    Ok(own.zip(next).and_then(|(own, next)| own.bought(next)))
 }
 
 /// Read an instruction or one of its ancestors without cloning task bindings.

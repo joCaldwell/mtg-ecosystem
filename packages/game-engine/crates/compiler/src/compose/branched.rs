@@ -23,7 +23,9 @@ impl Branch {
 /// The one optional cost of this spell that `condition` asks about.
 fn own_option(condition: &ast::Condition) -> Option<CastOptionKey> {
     let keys = match condition {
-        ast::Condition::Kicked(_) | ast::Condition::KeywordChoice(_) => {
+        ast::Condition::Kicked(_)
+        | ast::Condition::KeywordChoice(_)
+        | ast::Condition::Beheld(_) => {
             let (what, query) = turn_facts::paid_cost_read(condition)?;
             if !what.is_none_or(
                 |what| matches!(what, ast::ObjectRef::This(source) if source.noun == "spell"),

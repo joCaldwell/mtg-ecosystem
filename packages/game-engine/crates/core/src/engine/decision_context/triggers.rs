@@ -228,9 +228,11 @@ pub(super) fn waiting(txn: &RulesTxn) -> Option<usize> {
         frame => {
             let id = match frame {
                 Frame::Kernel { .. } => txn.kernel_root().ok()?.stack_id,
-                Frame::ResolutionPayment { frame, .. } | Frame::ResolutionChoice { frame, .. } => {
-                    frame.stack_id
-                }
+                Frame::Paying { payment } => match payment.for_ {
+                    crate::engine::payment::PayFor::Step { stack, .. } => stack,
+                    _ => return None,
+                },
+                Frame::ResolutionChoice { frame, .. } => frame.stack_id,
                 _ => return None,
             };
             let entry = txn.entry(id).ok()?;

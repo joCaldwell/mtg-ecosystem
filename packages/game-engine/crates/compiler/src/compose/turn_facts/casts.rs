@@ -397,6 +397,7 @@ pub(in super::super) fn trigger_cast(
                 && !pattern.casts_source()
                 && matches!(reference(refs, &format!("{path}/what")), Some(ResolvedRef::EventObject(object))
                     if object.role == object_role_label(kir::EventObjectRole::CastSpell))
+                && kicked.kicker_cost.is_none()
                 && is_kicked(kicked) =>
         {
             // CR 702.33d: another spell's kicker is any it was printed with.
@@ -430,9 +431,16 @@ pub(crate) fn paid_cost_read(
                 Linked::Sneak => CastKeyword::Sneak,
                 Linked::Mayhem => CastKeyword::Mayhem,
                 Linked::Gift => CastKeyword::Gift,
+                Linked::Bargain => CastKeyword::Bargain,
+                Linked::Teamwork => CastKeyword::Teamwork,
+                Linked::CollectEvidence => CastKeyword::CollectEvidence,
                 _ => return None,
             };
             Some((k.what.as_deref(), own_paid(keyword)))
+        }
+        // CR 701.4b: what was beheld had the quality as the cost was paid.
+        ast::Condition::Beheld(beheld) => {
+            cast_options::beholds(&beheld.quality).then(|| (None, own_paid(CastKeyword::Behold)))
         }
         // "If the {1}{B} cost was paid": the one alternative cost printed.
         ast::Condition::AlternativeCostPaid(_) => {
@@ -448,15 +456,24 @@ pub(crate) fn own_paid(keyword: CastKeyword) -> HistoryQuery {
     HistoryQuery::paid_cost(PaidOptions::Own(cast_options::own(keyword)))
 }
 
-/// CR 702.33d: this card's kicker, including multikicker.
+/// CR 702.33d, f: this card's kicker, including multikicker, or the one of
+/// its two kickers that is named by its cost.
 pub(in super::super) fn kicked_cost(kicked: &ast::ConditionKicked) -> Option<Check> {
-    is_kicked(kicked).then(|| Check::occurred(own_paid(CastKeyword::Kicker)))
+    if !is_kicked(kicked) {
+        return None;
+    }
+    let paid = match kicked.kicker_cost.as_deref() {
+        None => own_paid(CastKeyword::Kicker),
+        Some(cost) => {
+            HistoryQuery::paid_cost(PaidOptions::Own(vec![cast_options::own_kicker(cost)?]))
+        }
+    };
+    Some(Check::occurred(paid))
 }
 
 /// CR 702.33d: at least one payment of any kicker cost.
 fn is_kicked(kicked: &ast::ConditionKicked) -> bool {
-    kicked.kicker_cost.is_none()
-        && kicked.comparison.op == ast::ComparisonOp::Ge
+    kicked.comparison.op == ast::ComparisonOp::Ge
         && fixed_comparison(&kicked.comparison) == Some((Cmp::AtLeast, 1))
 }
 

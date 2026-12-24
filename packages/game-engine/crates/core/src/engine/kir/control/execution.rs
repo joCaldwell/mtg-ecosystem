@@ -20,6 +20,7 @@ mod verbs;
 
 pub(super) use choose::{capped, current_pick, hidden_pick, ordered};
 pub(super) use control::offered_without_private_read;
+pub(in crate::engine) use payment::Paid;
 
 impl RulesTxn {
     #[inline]
@@ -91,10 +92,6 @@ fn step_suspended_stage(
         }
         _ => {}
     }
-    if let Stage::Ask(AskKind::ObjectPayment { payer }) = task.stage {
-        payment::step_object_payment_answer(txn, task, node, block, payer)?;
-        return Ok(None);
-    }
     if matches!(task.stage, Stage::Ask(AskKind::Each { .. })) {
         txn.answer_each_choice(task, node)?;
         return Ok(None);
@@ -121,10 +118,6 @@ fn step_suspended_stage(
     }
     if matches!(task.stage, Stage::Ask(AskKind::PickInspected { .. })) {
         choose::step_pick_inspected_answer(txn, task, node)?;
-        return Ok(None);
-    }
-    if matches!(task.stage, Stage::Ask(AskKind::ScalarPayment { .. })) {
-        payment::step_scalar_payment_answer(txn, task, node, block)?;
         return Ok(None);
     }
     if let Some(player) = task.chooser() {
@@ -289,9 +282,7 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             domain: ChoiceDomain::Words { .. },
             ..
         } => return Err("a vote is cast only over named words".into()),
-        Node::UnlessPays { payer, payment, .. } | Node::IfPays { payer, payment, .. } => {
-            return payment::step_payment_node(txn, task, &node, block, payer, payment);
-        }
+        Node::Pay(pay) => return payment::step_pay(txn, task, pay),
         Node::Do(Verb::CopyStackObject { .. }) => {
             let frame = txn.begin_evaluated_procedure(task)?;
             txn.begin_spell_copies(frame)?;
@@ -373,6 +364,10 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             let (player, count) = (player.clone(), *count);
             txn.nested_add_turns(task, &player, count)?;
         }
+        Node::Do(Verb::GameResult { player, result }) => {
+            let (player, result) = (player.clone(), *result);
+            txn.nested_game_result(task, &player, result, block)?;
+        }
         Node::Do(Verb::LoseMana { player }) => {
             let player = player.clone();
             txn.nested_lose_mana(task, &player, block)?;
@@ -387,15 +382,9 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             txn.nested_add_skips(task, &player, skip)?;
         }
         Node::Do(_) => return Err("kernel control requires an evaluated verb".into()),
-        // CR 603.12: the enclosing payment already created this trigger
-        // (`paid`); its decision is the event.
-        Node::Reflexive {
-            when: ReflexiveWhen::Paid,
-            ..
-        } => txn.return_kernel(task.resume)?,
         Node::Reflexive {
             when:
-                ReflexiveWhen::Did {
+                ReflexiveWhen {
                     of: Past::Kept { id },
                     filter,
                 },

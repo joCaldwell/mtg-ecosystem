@@ -4,7 +4,6 @@
 
 mod abilities;
 mod activated_artifact_draw;
-mod activation_cost;
 mod archives;
 mod basic_landwalk;
 mod build_input;
@@ -41,14 +40,10 @@ mod targets;
 mod typed_land_search;
 
 pub use abilities::{
-    ActivatedAbility, ActivationCostChange, ActivationRestriction, CounterCostAmount, Limit,
-    ManaAbility, RemoveCounterCost, TriggerCondition, TriggeredAbility, TurnWindow,
+    ActivatedAbility, ActivationRestriction, Limit, ManaAbility, TriggerCondition,
+    TriggeredAbility, TurnWindow,
 };
 pub use activated_artifact_draw::activated_artifact_draw_ability;
-pub use activation_cost::{
-    ActivationCost, ChosenCostAction, ChosenObjectCost, CostCardZone, CostQuantity, CostTerm,
-    CounterPlacementSubject, LifeAmount, ObjectCost, SpellCostTerm, computed_life_cost,
-};
 pub use archives::*;
 pub use build_input::engine_build_input;
 pub use canonical::{canonical_into, canonical_write};
@@ -79,6 +74,10 @@ pub use color_hybrid_cost::{
     mana_announcements,
 };
 pub use controller_library::matches_fixed_amount;
+pub use kir::{
+    Act, Cost, CostCardZone, CostN, CostTerm, LockedCost, LockedTerm, ManaPrice, On, Price, Terms,
+    Things,
+};
 
 pub use definition::Definition;
 pub(crate) use instruction::is_grant_step;

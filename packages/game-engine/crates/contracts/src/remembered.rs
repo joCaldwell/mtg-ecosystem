@@ -127,6 +127,7 @@ pub fn spent_mana_read(value: &impl Serialize) -> (bool, SourceMarks) {
         r#""aggregate":"same_color""#,
         r#""by":{"#,
         r#""spend_only""#,
+        r#""x_from""#,
     ];
     if !asks.iter().any(|form| text.contains(form)) {
         return (false, SourceMarks::NONE);
@@ -152,6 +153,7 @@ pub fn spent_mana_read(value: &impl Serialize) -> (bool, SourceMarks) {
         let pays = [
             object.get("by"),
             object.get("spend_only").and_then(|only| only.get("mana")),
+            object.get("x_from").and_then(|only| only.get("mana")),
         ];
         for test in pays.into_iter().flatten() {
             if let Ok(test) = serde_json::from_value::<ManaTest>(test.clone()) {

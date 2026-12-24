@@ -207,6 +207,7 @@ fn printed_terms(
             Context::Spell
         }))
     };
+    let plain = crate::references::copied(filter, plain);
     let mut pred = lower_filter_for(&plain, &terms)?;
     pred.0.extend(permanent);
     pred.0.extend(mana_cost_x);

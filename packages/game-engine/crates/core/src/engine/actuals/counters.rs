@@ -366,6 +366,7 @@ fn committed_counter_changes(
         | ProposedEvent::ChangeFace {
             object,
             change: FaceChange::RevealFront,
+            ..
         }
         | ProposedEvent::Untap { object } => {
             objects.insert(*object);
@@ -583,6 +584,7 @@ pub(super) fn counter_placement_route(
             ProposedEvent::ChangeFace {
                 object: subject,
                 change: FaceChange::RevealFront,
+                ..
             },
             CounterHolder::Object { object: holder, .. },
         ) if object == subject

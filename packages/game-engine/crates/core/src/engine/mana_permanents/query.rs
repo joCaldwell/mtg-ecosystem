@@ -422,14 +422,14 @@ fn mana_receipt_tap_matches(
     ability: &ManaAbility,
     receipt: &ManaActivationReceipt,
 ) -> bool {
-    let chosen = recorded_choice(ability).filter(|cost| cost.action == ChosenCostAction::Tap);
+    let chosen = recorded_choice(ability).filter(|cost| cost.act == Act::Tap);
     let Some(cost) = chosen else {
         return receipt.written_taps.is_empty();
     };
-    u32::try_from(receipt.written_taps.len()).ok() == cost.fixed_count()
+    u32::try_from(receipt.written_taps.len()).ok() == cost.count()
         && receipt.written_taps.iter().all(|tap| {
             let before = if tap.object == receipt.source.object {
-                if ability.taps_source() || cost.another || tap.before.is_some() {
+                if ability.taps_source() || cost.excludes_source() || tap.before.is_some() {
                     return false;
                 }
                 &receipt.source
@@ -447,8 +447,9 @@ fn mana_receipt_tap_matches(
                 live: true,
             };
             crate::query::is_controlled_permanent(&facts, receipt.player)
-                && crate::query::matches_battlefield_pred(&facts, receipt.player, &cost.filter)
-                    .is_yes()
+                && (cost.filters()).any(|filter| {
+                    crate::query::matches_battlefield_pred(&facts, receipt.player, filter).is_yes()
+                })
         })
 }
 
@@ -740,7 +741,7 @@ fn validate_mana_receipt_conditions(
         if receipt.cost_events.is_empty()
             && !txn
                 .mana_receipt_printed_ability(receipt)
-                .is_some_and(|ability| ability.costs.mana_only().is_some())
+                .is_some_and(|ability| ability.cost().mana_only().is_some())
         {
             return Err("mana receipt without a paid cost event".into());
         }
@@ -800,7 +801,7 @@ fn level_mana_charge(frames: &[Frame], installed: &Frame) -> Result<usize, Strin
             }
             // Payment owns the resolution and its nested mana receipts.
             // kernel_charge already accounts for every saved Kernel task.
-            Frame::ResolutionPayment { .. } => {
+            Frame::Paying { payment } if payment.for_.resume().is_some() => {
                 return Ok(frames
                     .iter()
                     .filter(|parent| {
@@ -813,7 +814,7 @@ fn level_mana_charge(frames: &[Frame], installed: &Frame) -> Result<usize, Strin
                         },
                     ));
             }
-            Frame::Mana { .. } | Frame::DeclarationPayment { .. } | Frame::SpecialAction { .. } => {
+            Frame::Mana { .. } | Frame::Paying { .. } => {
                 charge = charge.saturating_add(stored_history::payload_charge(frame));
                 break;
             }
@@ -918,9 +919,8 @@ fn reserves_mana_source(
         && let Ok(top) = txn.top()
         && top.source_id()? == source
         && txn.stack_cost_terms(top).is_some_and(|terms| {
-            terms.has_source_object_cost(ChosenCostAction::Sacrifice)
-                || (terms.taps_source()
-                    && !terms.has_source_object_cost(ChosenCostAction::EXILE_FROM_BATTLEFIELD))
+            terms.source_act(Act::Sacrifice)
+                || (terms.taps_source() && !terms.source_act(Act::Exile))
         })
     {
         return Ok(true);

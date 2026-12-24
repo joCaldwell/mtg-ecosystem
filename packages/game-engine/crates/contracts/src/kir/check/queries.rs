@@ -56,7 +56,7 @@ pub(crate) fn reads_linked_cards(node: &Node) -> bool {
 /// CR 608.2b: a missing object may suppress a whole instruction only if
 /// every action in it needs that object. Several operands can be jointly
 /// necessary (both fighters), even when only one of them is optional.
-pub(crate) fn requires_target(node: &Node, target: TargetUse) -> bool {
+pub fn requires_target(node: &Node, target: TargetUse) -> bool {
     match node.unnamed() {
         Node::Do(_) => {
             let env = scan_env();
@@ -81,16 +81,6 @@ pub(crate) fn requires_target(node: &Node, target: TargetUse) -> bool {
         // A payment, choice, alternative or iteration can have work of
         // its own even if a contained action requires the missing target.
         _ => false,
-    }
-}
-
-/// CR 608.2b, 118.12a: whether an instruction does nothing without this
-/// target: every action in it needs the object, and no payment is asked to
-/// prevent an action that can't happen.
-pub fn needs_target(node: &Node, target: TargetUse) -> bool {
-    match node.unnamed() {
-        Node::UnlessPays { node, .. } => requires_target(node, target),
-        node => requires_target(node, target),
     }
 }
 
@@ -331,6 +321,7 @@ pub fn visit_verbs<'a>(node: &'a Node, visit: &mut impl FnMut(&'a Verb)) {
 fn visit_verbs_in<'a>(node: &'a Node, enter_triggers: bool, visit: &mut impl FnMut(&'a Verb)) {
     match node {
         Node::Do(verb) => visit(verb),
+        Node::Pay(_) => {}
         Node::Seq(nodes) => nodes
             .iter()
             .for_each(|node| visit_verbs_in(node, enter_triggers, visit)),
@@ -342,11 +333,9 @@ fn visit_verbs_in<'a>(node: &'a Node, enter_triggers: bool, visit: &mut impl FnM
                 visit_verbs_in(otherwise, enter_triggers, visit);
             }
         }
-        Node::Keep { node, .. }
-        | Node::Optional { node, .. }
-        | Node::Attempt { node, .. }
-        | Node::UnlessPays { node, .. }
-        | Node::IfPays { node, .. } => visit_verbs_in(node, enter_triggers, visit),
+        Node::Keep { node, .. } | Node::Optional { node, .. } | Node::Attempt { node, .. } => {
+            visit_verbs_in(node, enter_triggers, visit)
+        }
         Node::Choose {
             domain: ChoiceDomain::Instructions { options },
             body,

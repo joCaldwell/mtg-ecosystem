@@ -1,6 +1,6 @@
 //! Block-level reference walker (`refs` and `Walker`).
 use super::*;
-use crate::references::PaymentX;
+use crate::references::PrintedX;
 
 /// CR 109.5: the player "you" names in the part of the block being walked.
 pub(super) type You = ControllerRole;
@@ -12,6 +12,8 @@ pub(super) enum Payer {
     /// The player accounted at a condition's printed `who`, read once the
     /// block's player anaphors are resolved.
     As(String),
+    /// Any of several players: no one is named (CR 118.12a).
+    Any,
 }
 
 /// A row the walk copies from another path's accounted player once the
@@ -71,7 +73,7 @@ pub(super) struct Walker<'a> {
     pub(super) bound_x: Option<String>,
     /// CR 107.3: the optional payment (a step path) whose X is the block's
     /// only X, which its "If you do" sentence reads.
-    pub(super) payment_x: Option<String>,
+    pub(super) priced_x: Option<String>,
     /// Whether that X is how many times the cost is paid (CR 107.3f).
     pub(super) payment_repeats: bool,
     /// A keyword cost's or a condition's payer other than a controller.
@@ -135,18 +137,27 @@ pub(super) struct Walker<'a> {
 
 /// The block's reference account, sorted by path.
 #[allow(clippy::too_many_arguments)]
+/// CR 107.3a: which of a face's costs announce an X.
+#[derive(Clone, Copy, Default)]
+pub(super) struct XCosts {
+    pub(super) cast: bool,
+    pub(super) cycled: bool,
+    pub(super) turned_up: bool,
+}
+
 pub(super) fn refs(
     paths: &AbilityPaths<'_>,
     tree: &Tree<'_>,
     starts: &BTreeMap<String, Option<usize>>,
     permanent: bool,
     line: Option<&str>,
-    x_cost: bool,
+    x_costs: XCosts,
     printed: bool,
     linked: &[Choice],
     earlier: &[SpellMention<'_>],
     cost_object: Option<&CostObject>,
 ) -> Proof<Vec<RefEntry>> {
+    let x_cost = x_costs.cast;
     let typed = paths.ability("").ok_or_else(|| no("block:kind"))?;
     let kind = typed.tag();
     let static_effect = match typed {
@@ -193,27 +204,28 @@ pub(super) fn refs(
         object_evidence::reference(paths, "/trigger/what"),
         Some(object_evidence::Reference::Source)
     );
-    let result_x = match typed {
-        ast::Ability::Activated(block) => block
-            .costs
-            .iter()
-            .position(crate::rules::removes_x_counters)
-            .map(|at| format!("/costs/{at}")),
-        _ => crate::rules::tap_x(typed),
-    };
+    let result_x = crate::rules::tap_x(typed);
     let x_announced = match kind {
         "spell" | "additional-cost" => x_cost,
+        "loyalty" => matches!(typed, ast::Ability::Loyalty(block)
+            if matches!(*block.cost.amount, ast::AbilityLoyaltyCostAmount::X)),
         "activated" => {
             evidence.x_symbols.iter().any(|carrier| {
                 carrier
                     .strip_prefix("/costs/")
                     .is_some_and(|cost| cost.parse::<usize>().is_ok())
             }) || matches!(typed, ast::Ability::Activated(block)
-                if block.costs.iter().any(super::super::costs::counts_x))
+                if block.costs.iter().any(super::super::costs::prints_x))
         }
         "static" => permanent && x_cost && static_effect.is_some_and(enters_replacement),
         "triggered" => match trigger {
             Some(ast::Trigger::Enters(_)) => self_event && x_cost && permanent,
+            Some(ast::Trigger::Cycle(_)) => self_event && x_costs.cycled,
+            Some(ast::Trigger::Variant33(turned))
+                if turned.trigger == ast::TriggerVariant33Trigger::TurnedFaceUp =>
+            {
+                self_event && x_costs.turned_up
+            }
             Some(ast::Trigger::Cast(cast)) => {
                 (self_event && x_cost)
                     || (printed
@@ -224,14 +236,13 @@ pub(super) fn refs(
         },
         _ => false,
     };
-    let payment_x = match typed {
+    let repeats = |at: &str| matches!(paths.effect(at), Some(ast::Effect::PayCost(pay)) if pay.times.is_some());
+    let priced_x = match typed {
         ast::Ability::Triggered(block) if !x_announced && result_x.is_none() => {
-            super::super::control::sole_payment_x(&block.effects).and_then(|(index, x)| {
-                let payment = format!("/effects/{index}/steps/0");
-                let symbol = match x {
-                    PaymentX::Chosen { .. } => Some(format!("{payment}/costs/0")),
-                    PaymentX::Times { .. } | PaymentX::Defined { .. } => None,
-                };
+            super::super::control::priced_x(&block.effects, None).and_then(|((index, step), x)| {
+                let payment = format!("/effects/{index}/steps/{step}");
+                let symbol = (matches!(x, PrintedX::Chosen(_)) && !repeats(&payment))
+                    .then(|| format!("{payment}/costs/0"));
                 evidence
                     .x_symbols
                     .iter()
@@ -289,10 +300,8 @@ pub(super) fn refs(
         x_announced,
         result_x,
         bound_x: None,
-        payment_repeats: payment_x.as_deref().is_some_and(
-            |at| matches!(paths.effect(at), Some(ast::Effect::PayCost(pay)) if pay.times.is_some()),
-        ),
-        payment_x,
+        payment_repeats: priced_x.as_deref().is_some_and(repeats),
+        priced_x,
         payer: None,
         moved: object_evidence::moves_source(paths, true),
         instruction_moved: object_evidence::moves_source(paths, false),
@@ -354,7 +363,7 @@ impl<'a> Walker<'a> {
     /// CR 107.3: `path` lies in the "If you do" sentence after the payment
     /// whose X is the block's only X.
     pub(super) fn payment_reader(&self, path: &str) -> bool {
-        self.payment_x
+        self.priced_x
             .as_deref()
             .and_then(|payment| payment.strip_prefix("/effects/")?.strip_suffix("/steps/0"))
             .and_then(|index| index.parse::<usize>().ok())
@@ -421,6 +430,7 @@ impl<'a> Walker<'a> {
 
     pub(super) fn pay(&mut self, at: String, payer: &Payer) {
         match payer {
+            Payer::Any => {}
             Payer::Ref(payer) => self.refer(at, payer.clone()),
             Payer::As(from) => self.copies.push(RowCopy {
                 to: at,
@@ -470,10 +480,7 @@ impl<'a> Walker<'a> {
                 })
                 .collect();
             // CR 118.12a: a payer is one named player.
-            if copy.payer
-                && !matches!(rows.as_slice(),
-                    [RefEntry::Ref(row)] if row.path == copy.to && row.scope.is_none())
-            {
+            if copy.payer && !matches!(rows.as_slice(), [row] if entry_path(row) == copy.to) {
                 return Err(no("payer:condition"));
             }
             self.out.extend(rows);

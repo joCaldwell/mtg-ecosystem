@@ -221,6 +221,7 @@ impl VerbDesc for Player {
         match verb {
             Verb::AddPhases { .. }
             | Verb::AddTurns { .. }
+            | Verb::GameResult { .. }
             | Verb::LoseMana { .. }
             | Verb::Skip { .. }
             | Verb::SetDayNight { .. } => Ok(()),

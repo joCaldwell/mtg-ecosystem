@@ -31,16 +31,11 @@ pub(super) fn decisions_linked(paths: &AbilityPaths<'_>) -> bool {
         };
         // CR 118.12: imperative exile prints no payer. Only "If you do"
         // can read it, and lowering must prove the exact source reference.
-        if super::super::control::exile_payment(prior, sentence) {
+        if matches!(
+            super::super::control::object_payment(prior, sentence),
+            Some(ast::Effect::Exile(_))
+        ) {
             return true;
-        }
-        // CR 107.3c: "where X is ..." defines the X of a payment only for
-        // the sentence that reads it.
-        if prior.bindings.is_some()
-            && matches!(prior.steps.as_slice(), [ast::Effect::PayCost(_)])
-            && !super::super::control::pays_defined_x(prior, sentence)
-        {
-            return false;
         }
         // CR 608.2d: a separately printed decider is read only by a
         // sentence that names its player (checked where it lowers).

@@ -219,10 +219,7 @@ pub(super) fn enters_with_counters(
         }
         entry_amount(&binding.value)?
     } else if matches!(*x.count, ast::Amount::X(_)) && x.multiplier.is_none() {
-        return Ok(ability(
-            FunctioningZone::Battlefield,
-            StaticEffect::EntersWithAnnouncedXCounters { kind },
-        ));
+        Amount::announced_x()
     } else if let Some(each) = each {
         each
     } else {

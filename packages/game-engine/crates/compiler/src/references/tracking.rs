@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use super::copy::held_amount;
 use super::queries::object;
-use super::{BLOCK, HeldAmount, Node, Owned, PaidX, PaymentX, Resolved, Table, typed_node};
+use super::{BLOCK, HeldAmount, KeptX, Node, Owned, PrintedX, Resolved, Table, typed_node};
 use crate::ast;
 use crate::resolution::vocabulary::{RefEntry, ResolvedRef};
 
@@ -103,7 +103,7 @@ pub(crate) fn enclosed(from: usize) {
 
 /// CR 603.12: `control::peel` read the "When you do" step at `reflexive`
 /// (an archive path) as reading the action at `producer`, the one step of
-/// the sentence before it, rather than a payment.
+/// the sentence before it.
 pub(crate) fn performed_reflexive(reflexive: String, producer: String) {
     BLOCK.with(|block| {
         if let Some(table) = block.borrow_mut().as_mut() {
@@ -117,7 +117,7 @@ pub(crate) fn performed_reflexive(reflexive: String, producer: String) {
 pub(crate) fn payment_reads_x(sentence: String) {
     BLOCK.with(|block| {
         if let Some(table) = block.borrow_mut().as_mut() {
-            table.payment_x.insert(sentence, None);
+            table.unless_x.insert(sentence, None);
         }
     });
 }
@@ -141,7 +141,7 @@ pub(crate) fn defer_x_to_payment(sentence: &ast::Sentence, x: &mtg_contracts::ki
         else {
             return false;
         };
-        match table.payment_x.get_mut(&path) {
+        match table.unless_x.get_mut(&path) {
             Some(slot @ None) => {
                 *slot = Some(x.clone());
                 true
@@ -153,71 +153,89 @@ pub(crate) fn defer_x_to_payment(sentence: &ast::Sentence, x: &mtg_contracts::ki
 
 /// CR 107.3: the "If you do" sentence `body` (an archive path) reads the
 /// X of the optional payment at `payment`, which `x` fixes.
-pub(crate) fn payment_binds_x(body: String, payment: String, x: PaymentX<&ast::Amount>) {
+pub(crate) fn payment_binds_x(body: String, payment: String, x: PrintedX<&ast::Amount>) {
     let printed = match x {
-        PaymentX::Chosen { maximum } => PaymentX::Chosen {
-            maximum: maximum.map(held_amount),
-        },
-        PaymentX::Times { maximum } => PaymentX::Times {
-            maximum: maximum.map(held_amount),
-        },
-        PaymentX::Defined { amount } => PaymentX::Defined {
-            amount: held_amount(amount),
-        },
+        PrintedX::Chosen(most) => PrintedX::Chosen(most.map(held_amount)),
+        PrintedX::Is(amount) => PrintedX::Is(held_amount(amount)),
     };
     BLOCK.with(|block| {
         if let Some(table) = block.borrow_mut().as_mut() {
-            table.paid_x.insert(
+            table.kept_x.insert(
                 body,
-                PaidX {
+                KeptX {
                     payment,
                     printed,
-                    bound: None,
+                    id: None,
                 },
             );
         }
     });
 }
 
-fn with_paid_x<R>(sentence: &ast::Sentence, read: impl FnOnce(&mut PaidX) -> R) -> Option<R> {
-    BLOCK.with(|block| {
-        let mut block = block.borrow_mut();
-        let table = block.as_mut()?;
-        let path = placed(table, sentence.steps.first()?)?;
-        let (sentence, _) = path.rsplit_once("/steps/")?;
-        table.paid_x.get_mut(sentence).map(read)
-    })
-}
-
-/// What fixes the X `sentence` reads from its payment; `None` when no
-/// payment prints the sentence's X ([`payment_binds_x`]).
-pub(crate) fn printed_payment_x(sentence: &ast::Sentence) -> Option<PaymentX<HeldAmount>> {
-    with_paid_x(sentence, |paid| paid.printed.clone())
-}
-
-/// Record the lowered X of the payment `sentence` reads, for its `IfPays`.
-pub(crate) fn bind_payment_x(sentence: &ast::Sentence, x: mtg_contracts::kir::PaidX) {
-    with_paid_x(sentence, |paid| paid.bound = Some(x));
-}
-
-/// The X [`bind_payment_x`] recorded for the payment at `payment` (an
-/// archive step path).
-pub(crate) fn bound_payment_x(payment: &str) -> Option<mtg_contracts::kir::PaidX> {
+/// What fixes the X of the payment `step`, when the sentence after it reads
+/// that X ([`payment_binds_x`]).
+pub(crate) fn printed_x(step: &ast::Effect) -> Option<PrintedX<HeldAmount>> {
+    let path = step_path(step)?;
     BLOCK.with(|block| {
         let block = block.borrow();
-        let mut paid = block.as_ref()?.paid_x.values();
-        paid.find(|paid| paid.payment == payment)?.bound.clone()
+        let mut kept = block.as_ref()?.kept_x.values();
+        Some(kept.find(|kept| kept.payment == path)?.printed.clone())
     })
+}
+
+/// The payment `step` is kept as `id`.
+pub(crate) fn keep_x(step: &ast::Effect, id: u32) {
+    let path = step_path(step);
+    BLOCK.with(|block| {
+        if let Some(table) = block.borrow_mut().as_mut() {
+            for kept in table.kept_x.values_mut() {
+                if Some(&kept.payment) == path.as_ref() {
+                    kept.id = Some(id);
+                }
+            }
+        }
+    });
+}
+
+/// The payment whose X `sentence` reads, once it has lowered.
+pub(crate) fn kept_x(sentence: &ast::Sentence) -> Option<u32> {
+    BLOCK.with(|block| {
+        let block = block.borrow();
+        let table = block.as_ref()?;
+        let path = placed(table, sentence.steps.first()?)?;
+        let (sentence, _) = path.rsplit_once("/steps/")?;
+        table.kept_x.get(sentence)?.id
+    })
+}
+
+/// CR 118.12: the step at `path` is a cost its next sentence asks about.
+pub(crate) fn payment(path: String) {
+    BLOCK.with(|block| {
+        if let Some(table) = block.borrow_mut().as_mut() {
+            table.payments.insert(path);
+        }
+    });
+}
+
+pub(crate) fn is_payment(step: &ast::Effect) -> bool {
+    matches!(step, ast::Effect::Sacrifice(_) | ast::Effect::Exile(_))
+        && BLOCK.with(|block| {
+            let block = block.borrow();
+            let Some(table) = block.as_ref().filter(|table| !table.payments.is_empty()) else {
+                return false;
+            };
+            placed(table, step).is_some_and(|path| table.payments.contains(&path))
+        })
 }
 
 /// The bound X [`defer_x_to_payment`] handed to the payment printed on
 /// `sentence` (an archive path), taken once.
-pub(crate) fn payment_x(sentence: &str) -> Option<mtg_contracts::kir::Amount> {
+pub(crate) fn unless_x(sentence: &str) -> Option<mtg_contracts::kir::Amount> {
     BLOCK.with(|block| {
         block
             .borrow_mut()
             .as_mut()?
-            .payment_x
+            .unless_x
             .get_mut(sentence)?
             .take()
     })

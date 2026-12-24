@@ -464,6 +464,7 @@ fn grouped_primitive(
                 movement: movement.clone(),
                 controller_at_match: players.you,
                 cycled: *cycled,
+                x: None,
                 cause: None,
                 card,
                 member: member.id.clone(),

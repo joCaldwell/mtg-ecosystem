@@ -46,10 +46,10 @@ impl TapKeywords {
     /// once every option and X is announced.
     fn before_options(self, definition: &Definition) -> Self {
         let most = (definition.cast_options.iter())
-            .filter(|option| option.tap_generic)
-            .map(|option| match &option.mana {
-                Some(mana) if option.x == 0 && !option.repeats() => {
-                    mana.generic.to_u32().unwrap_or(u32::MAX)
+            .filter(|option| option.cost().by_tapping())
+            .map(|option| match &option.cost().mana {
+                Some(mana) if option.cost().xs() == 0 && !option.repeats() => {
+                    mana.base.generic.to_u32().unwrap_or(u32::MAX)
                 }
                 _ => u32::MAX,
             })
@@ -68,23 +68,28 @@ fn waterbend_mana(txn: &RulesTxn, entry: &StackInstance) -> Result<u32, String> 
     let mut mana = Quantity::zero();
     if entry.kind.is_spell() {
         let definition = txn.stack_definition(entry)?;
-        for option in definition.cast_options.iter().filter(|o| o.tap_generic) {
+        for option in definition
+            .cast_options
+            .iter()
+            .filter(|o| o.cost().by_tapping())
+        {
             if option.required() {
-                mana.add(&x(option.x));
-                mana.add(&option.mana_paid().generic);
+                mana.add(&x(option.cost().xs()));
+                mana.add(&option.cost().base_mana().generic);
             }
         }
         for row in entry.declaration.chosen() {
-            let option = row.option.resolve(definition).filter(|o| o.tap_generic);
-            for _ in 0..option.map_or(0, |_| row.times) {
-                mana.add(&option.map_or_else(Quantity::zero, |o| o.mana_paid().generic));
+            let option = (row.option.priced(definition)).filter(|o| o.cost().by_tapping());
+            if let Some(option) = option {
+                let bend = option.cost().base_mana().generic;
+                (0..row.times).for_each(|_| mana.add(&bend));
             }
         }
     } else if entry.kind.activated().is_some() {
         let ability = txn.entry_activated(entry)?;
-        if ability.tap_generic {
-            mana.add(&x(ability.x_mana));
-            mana.add(&ability.cost.fixed_mana().generic);
+        if ability.cost().by_tapping() {
+            mana.add(&x(ability.cost().xs()));
+            mana.add(&ability.cost().base_mana().generic);
         }
     }
     Ok(mana.to_u32().unwrap_or(u32::MAX))
@@ -136,9 +141,9 @@ pub(in crate::engine) fn open_tap_keywords(
 
 /// [`open_tap_keywords`] of an ability not yet activated.
 pub(in crate::engine) fn activation_tap_keywords(ability: &ActivatedAbility) -> TapKeywords {
-    let waterbend = match ability.tap_generic {
-        true if ability.x_mana > 0 => u32::MAX,
-        true => (ability.cost.fixed_mana().generic.to_u32()).unwrap_or(u32::MAX),
+    let waterbend = match ability.cost().by_tapping() {
+        true if ability.cost().xs() > 0 => u32::MAX,
+        true => (ability.cost().base_mana().generic.to_u32()).unwrap_or(u32::MAX),
         false => 0,
     };
     TapKeywords {

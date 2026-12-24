@@ -151,6 +151,16 @@ fn collect_reflexive_step(
     let Some(result) = txn.kept_result(task, id)? else {
         return Ok(());
     };
+    // CR 603.12a, 118.12: the payment is the event, whatever replacement
+    // changed what it did, and it triggers once.
+    if txn.kept_decision(task, id)? == Some(StepDecision::Accepted)
+        && txn.kept_verb(task, id)?.is_none()
+    {
+        let event = (result.events.first().cloned()).ok_or("a payment without its event")?;
+        let gone = (result.objects.first()).and_then(|object| object.last_known.clone());
+        let x = result.amount.clone();
+        return txn.collect_reflexive_paid(event, gone, x);
+    }
     if (result.amount.as_ref()).is_none_or(|amount| *amount <= Quantity::zero()) {
         return Ok(());
     }
