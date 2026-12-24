@@ -441,6 +441,22 @@ pub struct HistoryLedger {
     pub draw_step: Option<u64>,
     /// Unique batch identity of the current beginning-of-combat event.
     pub combat: Option<u64>,
+    /// CR 500.7, 800.4i: the number of each player's own last turn that is
+    /// over; none for one who left, once their next turn would have begun.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub last_turns: BTreeMap<PlayerId, u64>,
+}
+
+/// CR 500.7: whether the row is an attack of its player's own last turn.
+fn in_last_turn(last_turns: &BTreeMap<PlayerId, u64>, record: &HistoryRecord) -> bool {
+    last_turns.get(&record.player) == Some(&record.turn)
+        && matches!(
+            record.fact,
+            HistoryFact::Declared {
+                role: HistoryCombatRole::Attacker,
+                ..
+            }
+        )
 }
 
 impl HistoryLedger {
@@ -448,9 +464,22 @@ impl HistoryLedger {
         self.records.push(StoredRow::new(record));
     }
 
-    pub(super) fn rotate(&mut self, turn: u64) {
-        self.records
-            .retain(|record| record.turn >= turn.saturating_sub(1));
+    /// Turn `turn` begins after one of `ended`; the turns of the players of
+    /// `gone`, who left the game, would have begun before it.
+    pub(super) fn rotate(
+        &mut self,
+        turn: u64,
+        ended: PlayerId,
+        gone: impl Iterator<Item = PlayerId>,
+    ) {
+        self.last_turns.insert(ended, turn.saturating_sub(1));
+        for player in gone {
+            self.last_turns.remove(&player);
+        }
+        let last_turns = &self.last_turns;
+        self.records.retain(|record| {
+            record.turn >= turn.saturating_sub(1) || in_last_turn(last_turns, record)
+        });
         self.combat = None;
         self.draw_step = None;
     }
@@ -780,6 +809,24 @@ impl RulesTxn {
         context: HistoryContext<'_>,
     ) -> Result<Quantity, String> {
         read_history(self, query, context)
+    }
+
+    /// CR 608.2i: what the record says of one object and its controller, asked
+    /// by an ability of `source` that `you` control.
+    pub(super) fn history_of(
+        &self,
+        (object, controller): (ObjectId, PlayerId),
+        query: &HistoryQuery,
+        you: PlayerId,
+        source: Option<ObjectId>,
+    ) -> Option<Quantity> {
+        let context = HistoryContext {
+            candidate: Some(object),
+            candidate_controller: Some(controller),
+            source,
+            ..HistoryContext::for_controller(you)
+        };
+        self.read_history(query, context).ok()
     }
 
     #[inline]

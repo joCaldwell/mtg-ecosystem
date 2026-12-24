@@ -2,7 +2,7 @@
 //! table turn ("last turn") aging out, and discard history vs plain hand moves.
 //! CR 602.5, 603.4.
 use mtg_core::{HistoryFact, testkit::*};
-use mtg_witness::{check, exec, record, setup};
+use mtg_witness::{check, exec, record, run_cases, setup};
 
 const VULTURE: &str = record!("169d24f3-a308-4a2e-ae25-85dae448994e");
 const CLAW: &str = record!("031cfc7d-8bda-454b-b88a-15d3f5fe47e2");
@@ -126,4 +126,67 @@ fn turn_history_life_loss_last_turn_and_discard() {
         assert_eq!(tokens_created(&g), 0);
         g.checked_recoverable();
     }
+}
+
+/// CR 120.10, 400.7, 500.7, 508.1a, 608.2i: what was done to a permanent, by
+/// one, or on a player's own last turn.
+#[test]
+fn what_permanents_and_players_did() {
+    run_cases(&[
+        (
+            "A creature's last damage is remembered of it as both die together",
+            &[
+                record!(witness_only "c640350b-16a5-4227-87fa-8b24fdb367c7"), // Axelrod Gunnarson
+                record!("e4bcd4ea-e7cd-4471-8f3b-18bb51d3d70c"),              // Pyroclasm
+            ],
+            "any; 0B Axelrod Gunnarson; 1B Kamahl, Pit Fighter",
+            "to_main 1; atk 1->0; blk 0->1; to_choice; t p1; settle",
+            "zone 0=G0; zone 1=G1; life 0=41; life 1=39",
+        ),
+        (
+            "Damage to a creature is not damage to its controller",
+            &[record!(witness_only "007161cb-a44b-4443-a53a-dfaacc6cfb86")], // Carnage Wurm
+            "any; 0H Carnage Wurm; 0H Lightning Bolt; 1B Colossal Dreadmaw; 0B Mountain; 0B Forest*7",
+            "play 1 t=2 pay=3 check; play 0 pay=4..=10 check",
+            "dmg 2=3; ctr 0:+1=0",
+        ),
+        (
+            // The asker's own two turns lie between, and it stays that player's last.
+            "A player's own last turn outlives the extra turns after it",
+            &[
+                record!(witness_only "65a64759-3a93-4542-84fc-3af5ccb741f4"), // Avenge
+                record!("8d0adc5c-3fdd-4e22-b783-5651f8e57b65"),              // Final Fortune
+            ],
+            "any; 0H Avenge; 0H Final Fortune; 1B Grizzly Bears; 0B Plains*3; 0B Mountain*2",
+            "chk can_cast 0=Cast Avenge=-; to_main 1; atk 2->0; to_main 0; restore; play 1 pay=6,7; to_main 0; restore; chk turn=6; chk can_cast 0=Cast Avenge=2+W,W; play 0 pay=3..=6 check",
+            "zone 2=G1; life 0=39",
+        ),
+        (
+            "Pack tactics adds the attackers' power as they were declared",
+            &[record!(witness_only "e74c4001-d958-4d2b-b57d-c3601f01580c")], // Battle Cry Goblin
+            "0B Battle Cry Goblin; 0B Grizzly Bears; 0B Colossal Dreadmaw",
+            "atk 0->1,1->1; to Main2; chk tok 0=0; to_main 1; to_main 0; atk 0->1,2->1; to_choice; pickp 1; settle",
+            "tok 0=1",
+        ),
+        (
+            "Damage beyond a creature's toughness is excess",
+            &[
+                record!(witness_only "a46f9f5c-775c-470d-8935-9556e1bbb23d"), // Maarika
+                record!("d4649dd8-9a30-4f7e-8b9d-8edee8b2dbd7"),              // Khalni Hydra
+            ],
+            "any; 0B Maarika, Brutal Gladiator; 1B Khalni Hydra; 1B Grizzly Bears; 1B Sol Ring",
+            "atk 0->1; blk 1->0; to Main2; chk zone 3=B; to_main 1; to_main 0; atk 0->1; blk 2->0; to Main2",
+            "zone 3=G1",
+        ),
+        (
+            "A card left a graveyard this turn",
+            &[
+                record!(witness_only "e28a3f0e-40bd-4293-b5eb-ec9d185c1e1c"), // Essence Anchor
+                record!("a044474a-cd72-4e9d-bd8d-a08f2de9cdc0"),              // Reanimate
+            ],
+            "0B Essence Anchor; 0H Reanimate; 1G Grizzly Bears; 0G Storm Crow; 0B Swamp",
+            "chk can_act 0=n; play 1 t=3 pay=4 check; restore; use 0 check",
+            "tok 0=1",
+        ),
+    ]);
 }

@@ -85,7 +85,8 @@ fn reduce_history<'a>(
                     merged: vec![],
                     token: false,
                     commander: false,
-                    characteristics: printed.characteristics.clone(),
+                    // CR 709.4: a split card has both its halves' there.
+                    characteristics: printed.card_characteristics().into_owned(),
                 };
                 Ok::<_, String>(Box::new(appearance))
             };

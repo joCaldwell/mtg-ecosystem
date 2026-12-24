@@ -224,7 +224,7 @@ pub(super) fn read_history(
             };
             (&rules.history.records[..], rules.turn.number, Some(combat))
         }
-        HistoryWindow::Turn | HistoryWindow::CommittedCast => {
+        HistoryWindow::Turn | HistoryWindow::OwnLastTurn | HistoryWindow::CommittedCast => {
             (&rules.history.records[..], rules.turn.number, None)
         }
         HistoryWindow::Game => unreachable!("game summary handled above"),
@@ -239,6 +239,10 @@ pub(super) fn read_history(
     for record in records {
         if query.window == HistoryWindow::CommittedCast {
             if !matches!(record.id, HistoryId::Cast(id) if Some(id) == context.cast) {
+                continue;
+            }
+        } else if query.window == HistoryWindow::OwnLastTurn {
+            if rules.history.last_turns.get(&record.player) != Some(&record.turn) {
                 continue;
             }
         } else if record.turn != turn || combat.is_some_and(|id| record.combat != Some(id)) {
@@ -655,6 +659,11 @@ impl HistoryRecord {
                 | HistoryFact::ObjectDamaged { amount, .. },
             ) => Ok(amount.clone()),
             (HistoryField::ManaValue {}, HistoryFact::Cast { cast }) => Ok(cast.mana_value.clone()),
+            (HistoryField::Power {}, HistoryFact::Declared { participant, .. }) => Ok(participant
+                .characteristics
+                .power
+                .clone()
+                .unwrap_or_default()),
             (HistoryField::ManaSpent { test }, HistoryFact::Cast { cast }) => {
                 Ok(cast.spent.sum(|kind| test.admits(kind)))
             }

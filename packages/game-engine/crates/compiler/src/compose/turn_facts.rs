@@ -10,8 +10,8 @@ mod moves;
 
 use super::*;
 use kir::{
-    Cmp, HistoryAggregate, HistoryCombatRole, HistoryEvent, HistoryPlayer, HistoryQuery,
-    HistoryWindow, HistoryZone,
+    Cmp, HistoryAggregate, HistoryCombatRole, HistoryEvent, HistoryField, HistoryPlayer,
+    HistoryQuery, HistoryWindow, HistoryZone,
 };
 
 pub(crate) use casts::{asks_tribute, mana_spent, own_paid, paid_cost_read, spent_amount};
@@ -20,7 +20,8 @@ pub(super) use casts::{
     trigger_reads_cast, was_cast,
 };
 pub(crate) use history::{
-    dealt_or_received, history_amount, object_damage, player_history, reads_player_history,
+    dealt_or_received, history_amount, object_damage, object_declared, player_history,
+    reads_player_history,
 };
 pub(crate) use moves::{burial, moves_this_turn};
 
@@ -305,35 +306,57 @@ fn other(condition: &ast::Condition) -> Option<Check> {
         Attacked(clause) => {
             let ast::ConditionAttacked {
                 who,
-                during: ast::PlayerFilterDamageHistoryWindowDuringDuring::ThisTurn,
+                during,
                 with,
                 count,
-                group_constraints: None,
-            } = clause.as_ref()
-            else {
-                return None;
-            };
+                group_constraints,
+            } = clause.as_ref();
             // CR 508.1a, 508.4: only creatures declared as attackers attacked.
-            if !matches!(who.as_ref(), ast::PlayerRef::You(_))
-                || with.as_deref().is_some_and(|f| {
-                    present_fields(f) != ["types"]
-                        || !matches!(f.types.as_deref(), Some([kind]) if kind == "creature")
-                })
-            {
+            if !matches!(who.as_ref(), ast::PlayerRef::You(_)) {
                 return None;
             }
+            // CR 608.2i: an attacker is told of as it was when declared.
+            let participant = match with.as_deref() {
+                Some(f)
+                    if present_fields(f) != ["types"]
+                        || !matches!(f.types.as_deref(), Some([kind]) if kind == "creature") =>
+                {
+                    crate::operands::lower_event_filter(f).ok()?
+                }
+                _ => Pred::default(),
+            };
             let query = HistoryQuery {
-                window: HistoryWindow::Turn,
+                window: history::declared_window(*during),
                 player: HistoryPlayer::Controller,
                 event: HistoryEvent::CombatDeclaration {
                     role: HistoryCombatRole::Attacker,
-                    participant: Pred::default(),
+                    participant,
                     defender: None,
                     counterpart: None,
                     candidate: false,
                 },
                 aggregate: HistoryAggregate::Exists {},
             };
+            // "Creatures with total power 6 or greater".
+            if let Some(constraints) = group_constraints {
+                let [ast::GroupConstraint::AttributeSum(sum)] = constraints.as_slice() else {
+                    return None;
+                };
+                let whole = sum.attribute == ast::ObjectFilterImplicitComparisonAttribute::Power
+                    && count.is_none();
+                return whole
+                    .then(|| {
+                        let field = HistoryField::Power {};
+                        Check::compared(
+                            HistoryQuery {
+                                aggregate: HistoryAggregate::Sum { field },
+                                ..query
+                            },
+                            &sum.comparison,
+                        )
+                    })
+                    .flatten();
+            }
             match count.as_deref() {
                 None => Some(Check::occurred(query)),
                 Some(comparison) if with.is_some() => Check::compared(

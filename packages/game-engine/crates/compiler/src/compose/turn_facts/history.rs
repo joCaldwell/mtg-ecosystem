@@ -139,6 +139,16 @@ pub(crate) fn history_amount(amount: &ast::Amount) -> Result<Option<HistoryQuery
     }))
 }
 
+pub(super) fn declared_window(
+    during: ast::PlayerFilterDamageHistoryWindowDuringDuring,
+) -> HistoryWindow {
+    use ast::PlayerFilterDamageHistoryWindowDuringDuring as During;
+    match during {
+        During::ThisTurn => HistoryWindow::Turn,
+        During::ThisCombat => HistoryWindow::Combat,
+    }
+}
+
 /// CR 508.1a, 508.4: the attackers one player, or anyone, declared.
 fn attackers(
     during: ast::PlayerFilterDamageHistoryWindowDuringDuring,
@@ -146,12 +156,8 @@ fn attackers(
     defender: Option<HistoryPlayer>,
     aggregate: HistoryAggregate,
 ) -> HistoryQuery {
-    use ast::PlayerFilterDamageHistoryWindowDuringDuring as During;
     HistoryQuery {
-        window: match during {
-            During::ThisTurn => HistoryWindow::Turn,
-            During::ThisCombat => HistoryWindow::Combat,
-        },
+        window: declared_window(during),
         player,
         event: HistoryEvent::CombatDeclaration {
             role: HistoryCombatRole::Attacker,
@@ -487,6 +493,45 @@ pub(super) fn combat_declaration(
         During::LastTurnOf(_) => return None,
     };
     Some(source_declared(window, role))
+}
+
+/// CR 508.1a, 509.1a: what a clause says of the attacks or blocks of the one
+/// thing it names.
+pub(crate) fn object_declared(clause: &ast::ConditionCombatActionHistory) -> Option<Atom> {
+    use ast::{
+        ConditionCombatActionHistoryAction as Action, ConditionCombatActionHistoryDuring as During,
+    };
+    let role = match clause.action {
+        Action::Attacked => HistoryCombatRole::Attacker,
+        Action::Blocked => HistoryCombatRole::Blocker,
+        // An effect can also make a creature blocked (CR 509.1h).
+        Action::WasBlocked => return None,
+    };
+    let (window, player) = match clause.during.as_ref() {
+        During::ThisTurn => (HistoryWindow::Turn, HistoryPlayer::Any),
+        During::ThisCombat => (HistoryWindow::Combat, HistoryPlayer::Any),
+        During::LastTurnOf(last) => {
+            let player = match last.last_turn_of.as_ref() {
+                ast::PlayerRef::You(_) => HistoryPlayer::Controller,
+                ast::PlayerRef::Controller(one) if *one.of == *clause.what => {
+                    HistoryPlayer::CandidateController
+                }
+                _ => return None,
+            };
+            (HistoryWindow::OwnLastTurn, player)
+        }
+    };
+    let event = HistoryEvent::CombatDeclaration {
+        role,
+        participant: Pred::default(),
+        defender: None,
+        counterpart: None,
+        candidate: true,
+    };
+    Some(Atom::history(HistoryQuery {
+        aggregate: HistoryAggregate::Exists {},
+        ..HistoryQuery::count(window, event, player)
+    }))
 }
 
 /// CR 508.1a, 509.1a: the source itself was declared as that.

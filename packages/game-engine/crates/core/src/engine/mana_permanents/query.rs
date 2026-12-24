@@ -608,6 +608,15 @@ fn validate_mana_condition_receipt(
         if receipt.kept {
             return !receipt.cost_events.contains(id);
         }
+        // CR 404.1: what a cost put into a graveyard is in its owner's.
+        let buried = matches!(
+            record.fact,
+            history_query::HistoryFact::EnteredGraveyard { .. }
+                | history_query::HistoryFact::LeftGraveyard { .. }
+        );
+        if buried {
+            return !receipt.cost_events.contains(id);
+        }
         record.player != receipt.player
             || !receipt.cost_events.contains(id)
             || !match &record.fact {

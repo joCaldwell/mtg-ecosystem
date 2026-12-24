@@ -157,13 +157,11 @@ pub trait ObjectFacts {
     fn did(
         &self,
         _query: &HistoryQuery,
-        _cmp: Cmp,
-        _value: &Quantity,
         _you: PlayerId,
         _source: Option<ObjectId>,
-    ) -> Tri {
+    ) -> Option<Quantity> {
         self.unsupplied();
-        Tri::Unknown
+        None
     }
     fn names(&self) -> Option<Vec<&str>> {
         self.unsupplied();

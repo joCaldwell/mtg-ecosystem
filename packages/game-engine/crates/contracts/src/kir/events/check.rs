@@ -69,6 +69,8 @@ fn type_comparison_set(set: &SetExpr) -> bool {
 #[derive(Clone, Copy, Default)]
 pub(super) struct ObjectReads<'a> {
     pub(super) permanent: bool,
+    /// CR 509.1h, 510.2: the event is of a creature in combat, or of damage.
+    pub(super) fighting: bool,
     /// CR 903.3: the commander designation of the physical permanent.
     pub(super) commander: bool,
     /// CR 607.2d: what the source's choosing abilities answer with.
@@ -122,7 +124,7 @@ impl Knows for ObjectReads<'_> {
         self.links.answers(of, what)
     }
     fn history(&self, query: &HistoryQuery) -> Result<(), KirError> {
-        if !self.permanent {
+        if !(self.permanent || self.fighting) {
             return Err(KirError::Unaudited("event object's history".into()));
         }
         candidate_history(query)
@@ -480,6 +482,12 @@ fn check_primary_object(
                         | EventPattern::AttacksAlone { .. }
                         | EventPattern::AttackDeclaration { .. }
                         | EventPattern::Blocks { .. }
+                ),
+                fighting: matches!(
+                    pattern,
+                    EventPattern::BecomesBlocked { .. }
+                        | EventPattern::DealsDamage { .. }
+                        | EventPattern::IsDealtDamage { .. }
                 ),
                 commander,
                 links,

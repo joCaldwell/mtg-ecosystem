@@ -21,6 +21,10 @@ pub struct HistoryQuery {
 pub enum HistoryWindow {
     Turn,
     PreviousTurn,
+    /// CR 500.7, 800.4i: for each player who acted, the last turn of their own
+    /// that is over, however many turns others took since. Only attacks are
+    /// kept so long.
+    OwnLastTurn,
     Combat,
     EventPrefix,
     CastInProgress,
@@ -301,6 +305,8 @@ pub enum HistoryDamageRole {
 pub enum HistoryField {
     Amount {},
     ManaValue {},
+    /// CR 208.1, 608.2i: an attacker's power as it was declared.
+    Power {},
     /// CR 601.2h: the paid mana that passes the test, colorless included.
     ManaSpent {
         #[serde(default, skip_serializing_if = "ManaTest::is_any")]
@@ -817,7 +823,11 @@ impl HistoryQuery {
                 .is_some_and(|paid| *self == Self::paid_cost(paid.clone()))
         };
         let window = match self.window {
-            Window::Turn | Window::PreviousTurn | Window::Combat | Window::Game => true,
+            Window::Turn
+            | Window::PreviousTurn
+            | Window::OwnLastTurn
+            | Window::Combat
+            | Window::Game => true,
             // CR 603.2: the turn up to the event that asks.
             Window::EventPrefix => (who.event)
                 .is_some_and(|event| Self::event_prefix(event, self.player).as_ref() == Some(self)),
@@ -867,6 +877,18 @@ impl HistoryQuery {
         if who.sampled && !self.event.sampled() {
             return Err(error("a sampled world keeps no such occurrence"));
         }
+        if self.window == OwnLastTurn
+            && !matches!(
+                self.event,
+                CombatDeclaration {
+                    role: HistoryCombatRole::Attacker,
+                    counterpart: None,
+                    ..
+                }
+            )
+        {
+            return Err(error("only attacks are kept until a player's next turn"));
+        }
         if let CountersPlaced { .. } = self.event {
             if !matches!(
                 (&self.aggregate, self.window),
@@ -911,6 +933,15 @@ impl HistoryQuery {
                     field: HistoryField::ManaValue {} | HistoryField::ManaSpent { .. },
                 },
                 Cast { .. },
+            )
+            | (
+                Sum {
+                    field: HistoryField::Power {},
+                },
+                CombatDeclaration {
+                    role: HistoryCombatRole::Attacker,
+                    ..
+                },
             ) if self.window != CastInProgress
                 || matches!(self.aggregate, Count {} | Exists {}) => {}
             // A sample starts at precombat main (CR 505.1a). Earlier turns
@@ -1015,13 +1046,20 @@ impl HistoryQuery {
                     }
                 } else if *candidate
                     // CR 400.7, 508.1, 509.1: the bound candidate itself was
-                    // declared in its role this turn.
+                    // declared in its role, in someone's own last turn or in
+                    // this one.
                     && (!who.candidate
                         || defender.is_some()
                         || !participant.0.is_empty()
-                        || self.player != HistoryPlayer::Any
                         || !matches!(self.aggregate, Exists {})
-                        || self.window != Turn)
+                        || !match self.window {
+                            Turn | Combat => self.player == HistoryPlayer::Any,
+                            OwnLastTurn => matches!(
+                                self.player,
+                                HistoryPlayer::Controller | HistoryPlayer::CandidateController
+                            ),
+                            _ => false,
+                        })
                 {
                     return Err(error(
                         "candidate declaration requires a bound candidate this turn",

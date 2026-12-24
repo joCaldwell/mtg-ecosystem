@@ -286,21 +286,11 @@ impl ObjectFacts for Frozen<'_> {
     fn did(
         &self,
         query: &kir::HistoryQuery,
-        cmp: kir::Cmp,
-        value: &Quantity,
         you: PlayerId,
         source: Option<ObjectId>,
-    ) -> Tri {
-        let context = history_query::HistoryContext {
-            candidate: Some(self.facts.object),
-            candidate_controller: Some(self.facts.controller),
-            source,
-            ..history_query::HistoryContext::for_controller(you)
-        };
-        match self.game.read_history(query, context) {
-            Ok(found) => condition::compare(&found, cmp, value).into(),
-            Err(_) => Tri::Unknown,
-        }
+    ) -> Option<Quantity> {
+        let of = (self.facts.object, self.facts.controller);
+        self.game.history_of(of, query, you, source)
     }
     fn copiable(&self) -> Option<Cow<'_, Characteristics>> {
         Some(Cow::Borrowed(&self.facts.characteristics))
@@ -373,7 +363,9 @@ pub(in crate::engine) fn holds<F: ObjectFacts>(
             Some(facts),
         ) => facts.shares(*characteristic, set, identity(&Ref::Source)),
         (Atom::History { query, cmp, value }, Some(facts)) => {
-            facts.did(query, *cmp, value, players.you, identity(&Ref::Source))
+            (facts.did(query, players.you, identity(&Ref::Source))).map_or(Tri::Unknown, |found| {
+                condition::compare(&found, *cmp, value).into()
+            })
         }
         _ => names(atom, Some(subject), identity).unwrap_or_else(|| match facts {
             Some(facts) => query::matches_atom(facts, players, atom),

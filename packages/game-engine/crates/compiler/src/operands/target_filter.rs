@@ -382,6 +382,7 @@ fn combat_history(history: &ast::ObjectFilterCombatHistory, name: &str) -> Resul
     };
 
     let unsupported = |why: &str| operand(name, format!("combat_history:{why}"));
+    let mut never = false;
     let (role, during, counterpart) = match history {
         History::Blocked(clause) => {
             let ast::ObjectFilterCombatHistoryBlocked { during, attacker } = clause.as_ref();
@@ -398,9 +399,7 @@ fn combat_history(history: &ast::ObjectFilterCombatHistory, name: &str) -> Resul
         }
         History::Attacked(clause) => {
             let ast::ObjectFilterCombatHistoryAttacked { during, negated } = clause.as_ref();
-            if negated.is_some() {
-                return Err(unsupported("negated"));
-            }
+            never = negated.is_some();
             (HistoryCombatRole::Attacker, *during, None)
         }
     };
@@ -410,7 +409,7 @@ fn combat_history(history: &ast::ObjectFilterCombatHistory, name: &str) -> Resul
         During::ThisCombat => return Err(unsupported("this_combat")),
     };
     let declared = |counterpart| {
-        Atom::history(HistoryQuery {
+        let query = HistoryQuery {
             window,
             event: HistoryEvent::CombatDeclaration {
                 role,
@@ -421,7 +420,16 @@ fn combat_history(history: &ast::ObjectFilterCombatHistory, name: &str) -> Resul
             },
             player: HistoryPlayer::Any,
             aggregate: HistoryAggregate::Exists {},
-        })
+        };
+        match never {
+            false => Atom::history(query),
+            // "That didn't attack this turn".
+            true => Atom::History {
+                query: Box::new(query),
+                cmp: Cmp::Exactly,
+                value: 0.into(),
+            },
+        }
     };
     let Some(counterpart) = counterpart else {
         return Ok(declared(None));

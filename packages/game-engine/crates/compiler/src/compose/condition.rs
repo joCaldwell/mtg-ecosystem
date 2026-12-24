@@ -177,7 +177,9 @@ fn lower_history(
             C::Attacked(_) | C::CastCount(_) | C::LifeChange(_) | C::PlayerActionHistory(_) => {
                 Some("who")
             }
-            C::ZoneChangeHistory(_) => Some("controllerAtMove"),
+            C::ZoneChangeHistory(moved) if moved.controller_at_move.is_some() => {
+                Some("controllerAtMove")
+            }
             _ => None,
         }
     {
@@ -401,6 +403,56 @@ fn lower_part(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Co
         C::LifeTotal(life) => players::life_total(site, path, life)?,
         C::PlayerCounters(counters) => players::player_counters(site, path, counters)?,
         C::ZoneChangeHistory(history) => source_entered_this_turn(site, history)?,
+        // CR 508.1a, 608.2i: what one thing attacked or blocked.
+        C::CombatActionHistory(clause) => {
+            let said =
+                super::object_declared(clause).ok_or_else(|| reject("combat_action_history"))?;
+            // What it did is the same of the thing there and of the one that left.
+            let at = format!("{path}/what");
+            let object = board::named(site, &at, &clause.what, Read::Now)
+                .or_else(|_| board::named(site, &at, &clause.what, Read::Was))?;
+            Cond::Satisfies {
+                object,
+                filter: kir::Pred(vec![said]),
+            }
+        }
+        // CR 500.7, 508.1b: "if that player attacked you during their last turn".
+        C::AttackedPlayer(attack) => {
+            let ast::ConditionAttackedPlayer {
+                who,
+                defending,
+                during: ast::LitOwnLastTurn::OwnLastTurn,
+            } = attack.as_ref();
+            require(
+                site,
+                matches!(**defending, ast::PlayerRef::You(_)),
+                "attacked_player",
+            )?;
+            let attacked = |player| {
+                kir::HistoryQuery {
+                    aggregate: kir::HistoryAggregate::Exists {},
+                    ..kir::HistoryQuery::count(
+                        kir::HistoryWindow::OwnLastTurn,
+                        kir::HistoryEvent::CombatDeclaration {
+                            role: kir::HistoryCombatRole::Attacker,
+                            participant: kir::Pred::default(),
+                            defender: Some(kir::HistoryPlayer::Controller),
+                            counterpart: None,
+                            candidate: false,
+                        },
+                        player,
+                    )
+                }
+                .compare(Cmp::AtLeast, 1.into())
+            };
+            // CR 800.4i: "a player" may have left since.
+            if matches!(**who, ast::PlayerRef::APlayer(_)) {
+                return Ok(attacked(kir::HistoryPlayer::Any));
+            }
+            let who = players::player(site, &format!("{path}/who"), who)?;
+            let var = site.vars.bind().id();
+            Cond::some_player(var, who, attacked(kir::HistoryPlayer::BoundVar { id: var }))
+        }
         // CR 120.3, 608.2i: what one thing dealt or was dealt.
         C::DamageHistory(damage) => {
             let (at, what, said) =

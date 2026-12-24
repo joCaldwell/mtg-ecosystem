@@ -652,7 +652,16 @@ impl EventPattern {
                     (self.alternatives()).all(|event| matches!(event, Self::Enters { .. }))
                 }
                 // A planeswalker's damage names no player.
-                Role::DamagedPlayer => false,
+                Role::DamagedPlayer => (self.alternatives()).all(|event| {
+                    matches!(
+                        event,
+                        Self::DealsDamage {
+                            recipient: Some(_),
+                            permanent_recipient: None,
+                            ..
+                        }
+                    )
+                }),
                 _ => true,
             }
     }

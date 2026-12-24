@@ -17,6 +17,8 @@ pub struct SampledWorldProjection {
     pub(super) emblems: Vec<PublicEmblem>,
     pub(super) players: [PlayerHistory; 4],
     pub(super) history: Vec<ProjectedHistoryRow>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) last_turns: BTreeMap<PlayerId, u64>,
     pub(super) timestamp_count: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) monarch: Option<PlayerId>,
@@ -225,7 +227,10 @@ impl SampledWorldProjection {
         game: &mut RulesTxn,
         objects: &BTreeMap<String, ObjectId>,
     ) -> Result<(), SearchRejection> {
-        let mut ledger = HistoryLedger::default();
+        let mut ledger = HistoryLedger {
+            last_turns: self.last_turns.clone(),
+            ..HistoryLedger::default()
+        };
         let mut next_stack_id = game.state.rules.next_stack_id;
         let mut next_batch_id = self
             .history
@@ -909,6 +914,7 @@ fn project_sampled_world(
         emblems,
         players,
         history,
+        last_turns: rules.history.last_turns.clone(),
         timestamp_count: ranks.len() as u64,
         citys_blessing: view
             .players

@@ -567,7 +567,10 @@ pub(super) fn validate_history(txn: &RulesTxn) -> Result<(), String> {
     {
         return Err(invalid());
     }
-    let mut previous_turn = turn.saturating_sub(1);
+    if (history.last_turns.iter()).any(|(player, last)| *last >= turn || !valid_player(*player)) {
+        return Err(invalid());
+    }
+    let mut previous_turn = 0;
     let mut seen = BTreeSet::new();
     let mut casts = BTreeMap::new();
     let mut counter_placements = BTreeMap::new();
@@ -577,7 +580,13 @@ pub(super) fn validate_history(txn: &RulesTxn) -> Result<(), String> {
     let mut graveyard_cards = BTreeSet::new();
     let mut departures = BTreeMap::new();
     for record in history.records.iter() {
-        if record.turn < previous_turn || record.turn > turn || !valid_player(record.player) {
+        let kept = record.turn >= turn.saturating_sub(1)
+            || super::in_last_turn(&history.last_turns, record);
+        if !kept
+            || record.turn < previous_turn
+            || record.turn > turn
+            || !valid_player(record.player)
+        {
             return Err(invalid());
         }
         previous_turn = record.turn;

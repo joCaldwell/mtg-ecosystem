@@ -527,6 +527,21 @@ impl Carriers {
                 };
                 clauses.push((format!("{path}/{clause}"), PrintedClause::Condition));
             }
+            // CR 508.1a: "if [it] attacked during [a player's] last turn" says
+            // when by a second "during", which a static counts with its "if".
+            if matches!(ability, ast::Ability::Static(_))
+                && let ast::AbilityNode::Condition(condition) = node
+                && match condition {
+                    ast::Condition::AttackedPlayer(_) => true,
+                    ast::Condition::CombatActionHistory(said) => matches!(
+                        said.during.as_ref(),
+                        ast::ConditionCombatActionHistoryDuring::LastTurnOf(_)
+                    ),
+                    _ => false,
+                }
+            {
+                clauses.push((format!("{path}/during"), PrintedClause::Condition));
+            }
             // CR 601.3: "only during [a turn or its steps]" prints one
             // "during"; "before" and "after" print none.
             if let ast::AbilityNode::StaticEffect(ast::StaticEffect::CastRestriction(x)) = node {

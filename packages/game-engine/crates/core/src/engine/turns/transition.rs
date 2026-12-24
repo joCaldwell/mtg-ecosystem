@@ -58,7 +58,7 @@ pub(in crate::engine) fn apply(
     skip(txn, turns);
     if !began.is_empty() {
         txn.rules_mut().previous_turn_owner = Some(previous_owner);
-        begin_turn(txn);
+        begin_turn(txn, previous_owner, began);
         // CR 502.1: the turn begins before anything phases in.
         if let Some(events) = &mut txn.table_events {
             events.push(publish::table_events::Beat::TurnBegan(
@@ -93,7 +93,7 @@ pub(in crate::engine) fn apply(
 }
 
 /// What starts afresh with each turn. It reads the turn that begins.
-fn begin_turn(txn: &mut RulesTxn) {
+fn begin_turn(txn: &mut RulesTxn, ended: PlayerId, began: &[PlayerId]) {
     let number = txn.state.rules.turn.number;
     stack_costs::end_turn_uses(txn);
     if !txn.state.rules.trigger_uses.is_empty() {
@@ -103,7 +103,10 @@ fn begin_turn(txn: &mut RulesTxn) {
         txn.rules_mut().action_uses.clear();
     }
     txn.start_named_turn_watches();
-    txn.rules_mut().history.rotate(number);
+    let gone: Vec<_> = (began.iter().copied())
+        .filter(|&player| !txn.is_live(player))
+        .collect();
+    (txn.rules_mut().history).rotate(number, ended, gone.into_iter());
     txn.retire_random_outcomes(number);
     txn.retire_votes(number);
     let casts = &txn.state.rules.cast_uses;
