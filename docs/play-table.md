@@ -70,10 +70,10 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
   attachments tuck under hosts. Log, observations and tags
   live in a default-closed drawer.
 - **Bots' turns (Josh, 2026-12-23).** What a bot casts on its turn lines up as readable
-  cards, then flies to a list left of the hand that stays until your first answer or a
-  click on it. A crowded round shortens every card alike to about 3 s in all and drops
-  none; an attack on you keeps its own time. Your own turn, and answers to your spells,
-  play on the stack.
+  cards, then flies to a list left of the hand that stays until your first
+  action on your own turn or a click on it. A crowded round shortens every card alike to
+  about 3 s in all and drops none; an attack on you keeps its own time. Your own turn, and
+  answers to your spells, play on the stack.
 - **Large windows (Josh, 2026-12-21).** Past 1080p, board cards, hand and preview grow
   with the window; the hand only into height the rows can spare, so no board card shrinks for it:
   stacked attachments or a reveal can take that growth back. Through another player's whole
@@ -90,7 +90,7 @@ format-1 sessions migrate or restart explicitly, never misread).
 
 3. **Live client on the table.** Live games render on the shared table: supplied
    candidates light up (mana-only sources don't), hover lists actions, click casts
-   or targets, and attackers/blockers pair by clicking. The decision bar above
+   or targets, and attackers/blockers pair by clicking; an attacking stack carries its number, sent to the player clicked. In combat (Josh, 2026-12-23) a line joins each blocker to its attacker until damage, past eight only the pointed creature's; attackers and blockers show the fight keywords core reports. The decision bar above
    the hand (`TableDecisionBar`) holds the rest in zones: L source name,
    progress and prompt; C options in core's order; R secondaries, Cancel
    (wire `cancel` only), primary last on Space. The bottom bar stays centred
@@ -98,8 +98,9 @@ format-1 sessions migrate or restart explicitly, never misread).
    resizes and its controls glide, enter and leave over ~200 ms eased
    (instant under reduced motion), never jumping, clipping or overlapping.
    Overflow opens a tray upward at the bar's width when it opened. No draft errors: red only for a refused answer. A pick undoes
-   by clicking it again; a pile's menu picks all it still can, or a count, as one
-   step; Clear only when max ≥ 3. Esc undoes in the order things were done, another
+   by clicking it again; a stack of alike permanents carries the
+   number chosen from it, and one click takes what an exact count still needs, else
+   one; Clear only when max ≥ 3. Esc undoes in the order things were done, another
    seat's board opened since the last pick included; Space never declines while a
    creature waits for its partner, nor casts without targets. Mana is always the real
    symbol: bright chosen or paid, dim owed, grey unpayable. Equivalent payments run immediately.
@@ -125,7 +126,7 @@ format-1 sessions migrate or restart explicitly, never misread).
    eligibility only from core's decision (the playtester's from the recorded
    action), no opponent library, View table/Esc keeps its draft, search and
    scroll. A face-down exiled card shows its face,
-   corner-marked, only to a viewer core lets look. Top bar: Back; steps (independent stops, white dot your turn, orange others’; Combat ▾ opens its steps);
+   corner-marked, only to a viewer core lets look; on the battlefield its back carries its name, for that viewer. Top bar: Back; steps (independent stops, white dot your turn, orange others’; Combat ▾ opens its steps);
    primary button (Resolve/Pass, ▾ yields/Always pass/Full control, held yield with
    Cancel, or acting seat; it hugs its words and resizes like the decision bar); auto-pass `↷` chip; Log, Effects and Settings (including game actions). The
    steps hold the bar's midline and never move: the turn grows leftward, the

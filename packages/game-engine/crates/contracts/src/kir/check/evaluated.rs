@@ -139,7 +139,7 @@ impl Walk<'_, '_> {
             // CR 102.2-102.3, 608.2h: the greatest value for one player of a
             // group; `amount` checks the member binding.
             Amount::Greatest {
-                over: Domain::Players { players },
+                over: Domain::Players { players, .. },
                 of,
                 ..
             } => {
@@ -234,6 +234,8 @@ impl Walk<'_, '_> {
                 | Ref::EventObject { .. }
                 | Ref::BoundVar { .. }
                 | Ref::Past { of: Past::Cost, .. } => Ok(()),
+                // CR 108.3, 301.5f, 303.4m: the host's owner while it is one.
+                Ref::AttachedTo if matches!(player, PlayerExpr::OwnerOf { .. }) => Ok(()),
                 // CR 113.7a, 608.2h: a granted ability's stack entry records
                 // the grantor's facts when it is put on the stack; the
                 // relation reads the grantor as it is now, or those facts.

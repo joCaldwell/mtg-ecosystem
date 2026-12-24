@@ -275,6 +275,17 @@ export function createGameSupervisor(ctx: SupervisionContext) {
       if (queue) queue.push(record); else queues.set(key, [record]);
     }
     await Promise.allSettled([...queues.values()].map(async queue => { for (const record of queue) await run(record); }));
+    // Clean up ended practice games only after consumers have stopped and final
+    // viewing has ended; deleting the row triggers `game_stop_jobs` to remove
+    // only the practice directory on disk without touching the source match.
+    for (const record of records) {
+      if (record.practice && ended(record) && record.consumers_stopped && !finalReads(record) && !inflight.has(record.id)) {
+        await sql(() => db.prepare(
+          "DELETE FROM game_launches WHERE id=? AND json_extract(record_json,'$.practice') IS NOT NULL AND json_extract(record_json,'$.consumers_stopped')=1 AND json_extract(record_json,'$.state') IN ('completed','interrupted')",
+        ).run(record.id));
+        owned.delete(record.id);
+      }
+    }
     await drainStopJobs();
   }
 

@@ -474,8 +474,11 @@ pub(super) fn verify(
         let named_player = paths.count_owner(path)
             || path.strip_suffix("/to/owner").is_some_and(|step| {
                 matches!(paths.effect(step), Some(ast::Effect::MoveZone(movement))
-                    if movement.to.zone == ast::Zone::Library
-                        && matches!(movement.to.owner.as_deref(), Some(ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::ThatPlayer)))
+                    if matches!(movement.to.owner.as_deref(), Some(ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::ThatPlayer)))
+            })
+            || path.strip_suffix("/library/owner").is_some_and(|step| {
+                matches!(paths.effect(step), Some(ast::Effect::ShuffleIntoLibrary(shuffled))
+                    if matches!(shuffled.library.owner.as_deref(), Some(ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::ThatPlayer)))
             })
             || path
                 .strip_suffix("/control")

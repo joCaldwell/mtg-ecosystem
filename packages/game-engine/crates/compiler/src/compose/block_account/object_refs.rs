@@ -51,7 +51,7 @@ impl Walker<'_> {
                     && let Some(role) = self.source_event_role()
                 {
                     self.refer(path.to_owned(), event_object(role));
-                } else if self.host_left && !in_trigger && acts_on(path) {
+                } else if self.host_left && !in_trigger && tree::operand(path) && !path.ends_with("/source") {
                     // CR 400.7f, 603.6e, 704.5m: an Aura whose host left
                     // is put into its owner's graveyard; its trigger acts
                     // on the card it became there.

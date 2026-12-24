@@ -51,7 +51,13 @@ pub(in crate::engine) enum Beat {
     Schedule(PlayerId, VisibleScheduleChange),
     Push(StackId),
     Resolving(StackId, Vec<PlayerId>),
-    OptionalAnswered(PlayerId, bool, StackId, Option<String>, Option<PlayerId>),
+    OptionalAnswered(
+        PlayerId,
+        bool,
+        StackId,
+        (Option<String>, Option<Quantity>),
+        Option<PlayerId>,
+    ),
     Depart(StackId, Exit, Option<Zone>, Option<ObjectId>),
     /// The seats shown the card as it moved and that card, whether it was
     /// sacrificed, and the library place it went to when proven.
@@ -65,8 +71,9 @@ pub(in crate::engine) enum Beat {
         bool,
         Option<library::Place>,
     ),
-    /// CR 401.4: owner, end, count and each seat's already shown names.
-    Placed(PlayerId, LibraryEnd, u32, Box<[Vec<String>; 4]>),
+    /// CR 401.4: owner, end, count, each seat's already shown names, and
+    /// whether the owner's are in the order they chose.
+    Placed(PlayerId, LibraryEnd, u32, Box<[Vec<String>; 4]>, bool),
     Shuffled(PlayerId),
     /// CR 701.26: one occurrence's permanents and their new status.
     Tap(Vec<ObjectId>, bool),
@@ -618,6 +625,7 @@ impl TableEvents {
 
     pub(in crate::engine) fn project(&mut self, before: &RulesTxn, after: &RulesTxn) {
         self.settle_controls();
+        self.settle_survivors(after);
         let mut marked = [const { None }; 4];
         for queued in self.pending.drain(..) {
             for (seat, (events, marked)) in self.published.iter_mut().zip(&mut marked).enumerate() {
@@ -837,7 +845,7 @@ impl Beat {
                 handle: stack(id)?,
                 passed: passed.clone(),
             },
-            Self::OptionalAnswered(player, accepted, id, ref answer, only) => {
+            Self::OptionalAnswered(player, accepted, id, (ref answer, ref number), only) => {
                 if only.is_some_and(|viewer| viewer != seat) {
                     return None;
                 }
@@ -845,6 +853,7 @@ impl Beat {
                     answer: answer.clone(),
                     player,
                     accepted,
+                    number: number.clone(),
                     source: stack(id),
                 }
             }
@@ -899,11 +908,12 @@ impl Beat {
                     depth,
                 }
             }
-            Self::Placed(owner, end, count, ref names) => Event::LibraryPlaced {
+            Self::Placed(owner, end, count, ref names, ordered) => Event::LibraryPlaced {
                 owner,
                 end,
                 count,
                 cards: names[seat.0 as usize].clone(),
+                ordered: ordered && seat == owner,
             },
             Self::Shuffled(player) => Event::Shuffled { player },
             Self::Tap(ref ids, tapped) => Event::TapChanged {
@@ -914,9 +924,13 @@ impl Beat {
                 player,
                 objects: permanents(before, after, seat, ids)?,
             },
+            // CR 708.2: face-down values, its own or copied, have no name.
             Self::Token(creator, id) => Event::TokenCreated {
                 creator,
                 object: new(id)?,
+                name: (after.copiable_definition(id).ok())
+                    .map(|values| values.name.clone())
+                    .filter(|name| !name.is_empty()),
             },
             Self::PrepareCopy(creator, id, source) => Event::PrepareCopyCreated {
                 creator,
@@ -1079,8 +1093,17 @@ impl Beat {
             }
             Self::PileChosen(player, pile) => Event::PileChosen { player, pile },
             Self::Reveal(ref r) => {
-                if r.audience != kir::Shown::All && r.audience != kir::Shown::Only(seat) {
-                    return None;
+                match r.audience {
+                    kir::Shown::Nobody => return None,
+                    // CR 701.20e: that a player looks is no secret; what they see is.
+                    kir::Shown::Only(viewer) if viewer != seat => {
+                        return Some(Event::LookedAt {
+                            viewer,
+                            player: r.player,
+                            from: r.from,
+                        });
+                    }
+                    kir::Shown::Only(_) | kir::Shown::All => {}
                 }
                 // A source is named by its handle outside a hidden zone: its
                 // current object after the advance, else the object as it

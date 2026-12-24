@@ -33,6 +33,7 @@ pub(super) fn pilot_player(
         // CR 608.2c, 608.2h: "that player" or "they" is the player the
         // block account resolved it to.
         ast::PlayerRef::ThatPlayer(_)
+        | ast::PlayerRef::ThePlayer(_)
         | ast::PlayerRef::They(_)
         | ast::PlayerRef::AttackingPlayer(_)
         | ast::PlayerRef::DefendingPlayer(_)

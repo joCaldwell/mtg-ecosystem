@@ -102,10 +102,8 @@ fn sample(shape: &Shape, seed: &mut u64) -> Answer {
                     }
                 }
                 PayStep::Spend { .. } => {
-                    let (mut sp, mut avail) = (
-                        BTreeMap::<Color, Quantity>::new(),
-                        pool.unrestricted.clone(),
-                    );
+                    let (mut sp, mut avail) =
+                        (BTreeMap::<Color, Quantity>::new(), pool.available());
                     for c in &cost.colored {
                         avail.get_mut(c).unwrap().subtract(&1.into());
                         sp.entry(*c).or_default().add(&1.into());
@@ -121,7 +119,7 @@ fn sample(shape: &Shape, seed: &mut u64) -> Answer {
                         }
                     }
                     assert_eq!(rem, Quantity::zero());
-                    PA::Spend { unrestricted: sp }
+                    pool.spend_colors(&sp).unwrap()
                 }
             },
         },

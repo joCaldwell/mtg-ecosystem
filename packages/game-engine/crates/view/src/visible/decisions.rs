@@ -174,12 +174,15 @@ pub struct CandidateLabel {
     pub verb: Option<String>,
     /// The mana this option costs now. A cast from hand or the command zone
     /// carries it only when it differs from the face's printed cost (CR 601.2f,
-    /// 903.8). None can also mean the cost is not known yet: X, a hybrid
-    /// symbol, or a reduction that counts targets.
+    /// 903.8), or is face down. None can also mean the cost is not known yet: a hybrid symbol,
+    /// or a change that counts targets or reads X.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mana: Option<ManaCost>,
+    /// CR 107.3a: how many {X} that cost has besides `mana`.
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub x: u8,
     /// CR 601.2f: how much generic mana picking this object takes off the
-    /// spell's cost.
+    /// spell's cost, or how much reductions still take off the {X} of `x`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub less: Option<Quantity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -191,6 +194,9 @@ pub struct CandidateLabel {
     pub source: Option<DecisionSource>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub event_reads: Vec<TriggerEventRead>,
+    /// A created trigger's `about`, as its stack row will show it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub about: Vec<ObjectHandle>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "TriggerSourceRef")]
     pub trigger_source: Option<TriggerSourceRef>,

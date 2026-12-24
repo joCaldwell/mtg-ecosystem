@@ -7,10 +7,11 @@ use std::time::Instant;
 use super::ops::{accept_input, apply_control, apply_input, process_facts};
 use super::record::{finish_advance, publications};
 use super::{
-    AUTOMATED_STREAK, Action, AdvanceStop, Bootstrap, CoreOperation, DECISION_CLOCK_NS, HostState,
-    INITIAL_CHECKPOINT_BYTES, PauseReason, QUANTUM, STEP_BUDGET, VERSION, Visit, Worker,
-    WorkerIdentity, WorkerPhase, WorkerRecord, bounded_read, debit, kept_board, limit_stop,
-    observe_committed, private_file, rule_fault, strict_read, valid_match_id,
+    AUTOMATED_STREAK, Action, AdvanceStop, BRANCH_CHECKPOINT_BYTES, Bootstrap, CoreOperation,
+    DECISION_CLOCK_NS, HostState, INITIAL_CHECKPOINT_BYTES, PauseReason, QUANTUM, STEP_BUDGET,
+    VERSION, Visit, Worker, WorkerIdentity, WorkerPhase, WorkerRecord, bounded_read, debit,
+    kept_board, limit_stop, observe_committed, observe_rules, private_file, rule_fault,
+    strict_read, valid_match_id,
 };
 use crate::protocol::{CommandEnvelope, CommandExecutionStatus, RejectionReason, SubmissionResult};
 use crate::recent::Recent;
@@ -18,7 +19,7 @@ use crate::recovery_hashes::{AfterHashJob, AfterHashPool, BATCH_SIZE};
 use crate::start::MatchStart;
 use crate::store::{DurableRecord, ExecutionUpdate, Head, MAX_BOOTSTRAP_BYTES, MatchStore};
 use mtg_contracts::{Catalog, canonical, digest, sha256};
-use mtg_core::{Game, Prepared, TraceMode};
+use mtg_core::{Game, PlayerId, Prepared, TraceMode};
 
 impl Worker {
     /// The worker in `directory`: recovered once its bootstrap exists,
@@ -50,10 +51,43 @@ impl Worker {
         match_id: &str,
         now: Instant,
     ) -> Result<Self, String> {
+        Self::create_from_game(directory, catalog, config.into(), match_id, None, now)
+    }
+    /// Creates an isolated branched practice worker starting from a verified
+    /// mid-game `Game` at a nonzero rule boundary awaiting seat 0's decision.
+    pub(crate) fn create_branched(
+        directory: &Path,
+        catalog: Catalog,
+        config: MatchStart,
+        match_id: &str,
+        game: Game,
+        now: Instant,
+    ) -> Result<Self, String> {
+        if game.rule_boundary() == 0 {
+            return Err("branched practice requires a nonzero rule boundary".into());
+        }
+        let open = observe_rules(&game, 0)?
+            .decision
+            .filter(|d| d.player == PlayerId(0))
+            .ok_or("branched practice requires an open human decision")?;
+        let mut worker =
+            Self::create_from_game(directory, catalog, config, match_id, Some(game), now)?;
+        worker.autopilot[0].hold_initial = Some(open.id);
+        Ok(worker)
+    }
+
+    fn create_from_game(
+        directory: &Path,
+        catalog: Catalog,
+        config: MatchStart,
+        match_id: &str,
+        branch: Option<Game>,
+        now: Instant,
+    ) -> Result<Self, String> {
+        let busy = Instant::now();
         if !valid_match_id(match_id) {
             return Err("invalid worker match ID".into());
         }
-        let busy = Instant::now();
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;
@@ -71,13 +105,18 @@ impl Worker {
         if directory.join("bootstrap.json").exists() {
             return Err("worker already created".into());
         }
-        let config = config.into();
         let kept = std::sync::Arc::new(catalog.clone());
         let prepared = config.prepare(catalog.clone())?;
         let identity = WorkerIdentity::from_prepared(&prepared, match_id);
-        let game = Game::with_trace(prepared, TraceMode::Off);
+        let game = branch.unwrap_or_else(|| Game::with_trace(prepared, TraceMode::Off));
+        let initial_boundary = game.rule_boundary();
         let (checkpoint, initial_state_sha256) = game.snapshot_with_digest()?;
-        if checkpoint.len() as u64 > INITIAL_CHECKPOINT_BYTES {
+        let max_checkpoint = if initial_boundary == 0 {
+            INITIAL_CHECKPOINT_BYTES
+        } else {
+            BRANCH_CHECKPOINT_BYTES
+        };
+        if checkpoint.len() as u64 > max_checkpoint {
             return Err("initial checkpoint exceeds bound".into());
         }
         let profile = config.profile().to_owned();
@@ -91,6 +130,7 @@ impl Worker {
             commander_policy_sha256: config.policy_digest()?,
             config,
             checkpoint_sha256: sha256(checkpoint.as_bytes()),
+            initial_boundary,
             initial_state_sha256: initial_state_sha256.clone(),
             decision_clock_ns: DECISION_CLOCK_NS,
         };
@@ -103,6 +143,7 @@ impl Worker {
         let store = MatchStore::open(
             directory,
             &serde_json::to_value(&bootstrap).map_err(|e| e.to_string())?,
+            initial_boundary,
             &initial_state_sha256,
         )?;
         let head = store.head()?;
@@ -140,6 +181,14 @@ impl Worker {
             halted: false,
             snapshot_sequence: 0,
         })
+    }
+
+    pub(crate) fn initial_boundary_of(directory: &Path) -> Result<u64, String> {
+        let bootstrap: Bootstrap = strict_read(&bounded_read(
+            &directory.join("bootstrap.json"),
+            MAX_BOOTSTRAP_BYTES as u64,
+        )?)?;
+        Ok(bootstrap.initial_boundary)
     }
 
     pub fn recover(
@@ -201,6 +250,7 @@ impl Worker {
         let store = MatchStore::open(
             directory,
             &serde_json::to_value(&bootstrap).map_err(|e| e.to_string())?,
+            bootstrap.initial_boundary,
             &bootstrap.initial_state_sha256,
         )?;
         let durable_head = store.head()?;
@@ -260,6 +310,14 @@ impl Worker {
                 .ok_or("clock anchor overflow")?,
         );
         let host_sha256 = digest(&cursor.host)?;
+        let mut autopilot: [crate::autopilot::Autopilot; 4] = Default::default();
+        if bootstrap.initial_boundary > 0 && cursor.expected_head.sequence <= 1 {
+            autopilot[0].hold_initial = observe_rules(&cursor.game, 0)
+                .ok()
+                .and_then(|obs| obs.decision)
+                .filter(|d| d.player == PlayerId(0))
+                .map(|d| d.id);
+        }
         Ok(Self {
             decoder,
             identity,
@@ -283,7 +341,7 @@ impl Worker {
             streak_limit: AUTOMATED_STREAK,
             forced_fault: cursor.forced_fault,
             pending_events: Some(Default::default()),
-            autopilot: Default::default(),
+            autopilot,
             catalog: kept.clone(),
             snapshot_sequence,
         })
@@ -346,26 +404,41 @@ fn restore_initial_cursor(
             Ok((cursor, snapshot.commands))
         }
         None => {
-            let checkpoint = bounded_read(
-                &directory.join("checkpoint0.json"),
-                INITIAL_CHECKPOINT_BYTES,
-            )?;
+            let max_checkpoint = if bootstrap.initial_boundary == 0 {
+                INITIAL_CHECKPOINT_BYTES
+            } else {
+                BRANCH_CHECKPOINT_BYTES
+            };
+            let checkpoint = bounded_read(&directory.join("checkpoint0.json"), max_checkpoint)?;
             if sha256(checkpoint.as_bytes()) != bootstrap.checkpoint_sha256 {
                 return Err("initial checkpoint file hash mismatch".into());
             }
-            let game = Game::restore(prepared, &checkpoint)?;
-            if game.rule_boundary() != 0
-                || game.state_digest() != Ok(bootstrap.initial_state_sha256.clone())
-            {
-                return Err("initial checkpoint is not boundary zero".into());
-            }
+            let game = if bootstrap.initial_boundary == 0 {
+                let game = Game::restore(prepared, &checkpoint)?;
+                if game.rule_boundary() != 0
+                    || game.state_digest() != Ok(bootstrap.initial_state_sha256.clone())
+                {
+                    return Err("initial checkpoint is not boundary zero".into());
+                }
+                game
+            } else {
+                let game = Game::restore_committed(
+                    prepared,
+                    &checkpoint,
+                    &bootstrap.initial_state_sha256,
+                )?;
+                if game.rule_boundary() != bootstrap.initial_boundary {
+                    return Err("initial checkpoint boundary differs from bootstrap".into());
+                }
+                game
+            };
             let cursor = ReplayCursor {
                 game,
                 host: HostState::default(),
                 recent: Recent::default(),
                 expected_head: Head {
                     sequence: 0,
-                    boundary: 0,
+                    boundary: bootstrap.initial_boundary,
                     state_sha256: Some(bootstrap.initial_state_sha256.clone()),
                 },
                 forced_fault,

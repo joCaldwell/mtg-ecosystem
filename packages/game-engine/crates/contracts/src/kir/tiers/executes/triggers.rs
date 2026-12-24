@@ -324,7 +324,11 @@ pub(super) fn count_linked_exile(d: &Definition) -> Result<(usize, usize), Strin
                 a.programs().collect::<Vec<_>>(),
             )
         })
-        .chain((d.activated.iter()).map(|a| (false, &a.program, a.programs().collect())));
+        .chain((d.activated.iter()).map(|a| (false, &a.program, a.programs().collect())))
+        .chain((d.mana_abilities.iter()).filter_map(|a| {
+            let program = a.then.as_deref()?;
+            Some((false, program, vec![program]))
+        }));
     for (chapter, program, programs) in abilities {
         let nodes = || {
             programs
@@ -345,16 +349,7 @@ pub(super) fn count_linked_exile(d: &Definition) -> Result<(usize, usize), Strin
     let conditions = d
         .mana_abilities
         .iter()
-        .flat_map(|ability| {
-            let replacement = match &ability.production {
-                crate::ManaProduction::Instead {
-                    condition: crate::ManaReplacementCondition::Controlled { condition },
-                    ..
-                } => Some(condition),
-                _ => None,
-            };
-            replacement.into_iter().chain(&ability.condition)
-        })
+        .flat_map(|ability| (ability.production.conditions()).chain(&ability.condition))
         .chain(
             d.activated
                 .iter()

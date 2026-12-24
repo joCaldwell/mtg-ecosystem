@@ -18,7 +18,7 @@ mod payment;
 mod validate;
 mod verbs;
 
-pub(super) use choose::{capped, current_pick, ordered};
+pub(super) use choose::{capped, current_pick, hidden_pick, ordered};
 pub(super) use control::offered_without_private_read;
 
 impl RulesTxn {
@@ -201,7 +201,9 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             },
             ..
         } => return in_turn::start(txn, task),
-        Node::ForEach { var, over, .. } => control::step_for_each_node(txn, task, *var, over)?,
+        Node::ForEach { var, over, .. } => {
+            control::step_for_each_node(txn, task, &node, *var, over)?
+        }
         // CR 705.1-705.2: a coin flip asks nobody. It takes one word of the
         // flipper's seeded stream in this step, so no flip is ever in
         // flight; replay re-derives it. A flipper who has left the game
@@ -370,6 +372,10 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
         Node::Do(Verb::AddTurns { player, count }) => {
             let (player, count) = (player.clone(), *count);
             txn.nested_add_turns(task, &player, count)?;
+        }
+        Node::Do(Verb::LoseMana { player }) => {
+            let player = player.clone();
+            txn.nested_lose_mana(task, &player, block)?;
         }
         Node::Do(Verb::Skip {
             player,

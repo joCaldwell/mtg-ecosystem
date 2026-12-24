@@ -1,5 +1,6 @@
 //! Nested continuous effects, play permissions, and nested resolution effects.
 
+use mtg_contracts::Keyword;
 use mtg_contracts::kir::{
     Amount, Change, ChangeOp, ChosenValue, ColorsValue, Evaluated, Fixed, Lasting, PlayerExpr, Ref,
     Resolved, SetExpr, SubtypeFamily, SubtypesValue, Verb, ZoneExpr,
@@ -8,8 +9,8 @@ use mtg_contracts::kir::{
 use super::super::super::{Binding, Task, attach};
 use super::{battlefield_result, in_result_zone};
 use crate::engine::{
-    InstructionOutcome, ObjectId, ResolvedChange, ResolvedEffectKind, RulesTxn, VisiblePtDelta,
-    day_night, replacement, turns,
+    InstructionOutcome, ObjectId, ResolvedChange, ResolvedEffectKind, RulesTxn, day_night,
+    emptying, replacement, turns,
 };
 
 impl RulesTxn {
@@ -87,6 +88,16 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(in crate::engine) fn nested_lose_mana(
+        &mut self,
+        task: Task,
+        player: &PlayerExpr,
+        block: u32,
+    ) -> Result<(), String> {
+        nested_lose_mana(self, task, player, block)
+    }
+
+    #[inline]
     pub(in crate::engine) fn nested_add_skips(
         &mut self,
         task: Task,
@@ -118,6 +129,7 @@ fn grant_play(
     let Evaluated::GrantPlay {
         what,
         action,
+        holder,
         cost,
         spend,
         until,
@@ -162,6 +174,7 @@ fn grant_play(
             cost: cost.cloned(),
             spend,
             action,
+            holder,
         },
         until,
         block,
@@ -236,7 +249,7 @@ fn resolve_nested_change(
     task: &Task,
     verb: &Verb,
     change: &Change,
-    target_count: usize,
+    targets: &[ObjectId],
 ) -> Result<Option<ResolvedChange>, String> {
     Ok(Some(match change {
         // CR 108.3: each member's owner, whom the layer reads.
@@ -303,7 +316,7 @@ fn resolve_nested_change(
                     .iter()
                     .map(|c| {
                         mtg_contracts::fixed_color_protection::keyword_for_color(*c)
-                            .copied()
+                            .map(|keyword| Keyword::from(*keyword))
                             .ok_or("protection colour")
                     })
                     .collect::<Result<_, _>>()?,
@@ -326,11 +339,10 @@ fn resolve_nested_change(
                     Resolved::Absent(_) => None,
                 })
             };
-            let (Some(power), Some(toughness)) = (delta(power)?, delta(toughness)?) else {
-                return Ok(None);
-            };
-            ResolvedChange::PowerToughness {
-                deltas: vec![VisiblePtDelta { power, toughness }; target_count],
+            match crate::engine::kir::exec::continuous::pump(txn, targets, power, toughness, delta)?
+            {
+                Some(pump) => pump,
+                None => return Ok(None),
             }
         }
         // CR 107.1b, 611.2d, 613.4b: a base stat keeps its sign.
@@ -346,7 +358,7 @@ fn resolve_nested_change(
             let [power, toughness] = stats;
             ResolvedChange::SetPowerToughness { power, toughness }
         }
-        change => RulesTxn::fixed_resolved_change(change, target_count)?
+        change => RulesTxn::fixed_resolved_change(change, targets.len())?
             .ok_or("nested continuous amount")?,
     }))
 }
@@ -375,7 +387,7 @@ fn nested_continuous_kind(
     }
     let mut resolved = Vec::with_capacity(changes.len());
     for change in changes {
-        let Some(change) = resolve_nested_change(txn, task, verb, change, targets.len())? else {
+        let Some(change) = resolve_nested_change(txn, task, verb, change, &targets)? else {
             return Ok(None);
         };
         resolved.push(change);
@@ -497,6 +509,20 @@ fn nested_add_turns(
 ) -> Result<(), String> {
     if let Resolved::Present(players) = txn.evaluated_players(&task, player)? {
         txn.add_turns(&players, count)?;
+    }
+    txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }])
+}
+
+/// CR 106.4: "that player loses all unspent mana".
+fn nested_lose_mana(
+    txn: &mut RulesTxn,
+    task: Task,
+    player: &PlayerExpr,
+    block: u32,
+) -> Result<(), String> {
+    if let Resolved::Present(players) = txn.evaluated_players(&task, player)? {
+        let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
+        emptying::lose_all(txn, &players, cause)?;
     }
     txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }])
 }

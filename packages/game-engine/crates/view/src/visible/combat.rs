@@ -1,13 +1,17 @@
 use super::*;
 
-/// CR 510: what the combat damage still to come does to an attacked player if
+/// CR 510: what the combat damage still to come does to what is attacked if
 /// nothing else happens first. Triggered abilities and spells still to
 /// resolve, declaration costs and other ways to divide damage are left out.
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CombatForecast {
+    /// The player attacked, or the defending player of `permanent`.
     pub player: PlayerId,
+    /// CR 506.2: the attacked planeswalker or battle. Absent: the player.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permanent: Option<ObjectHandle>,
     /// This player's blocks are declared, or the draft has one. False: the
     /// numbers hold if nothing blocks.
     pub blocks: bool,
@@ -20,9 +24,11 @@ pub struct CombatForecast {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CombatForecastResult {
-    /// Without damage dealt as poison counters.
+    /// To a player, without damage dealt as poison counters.
     pub damage: Quantity,
-    /// The total afterwards.
+    /// The total afterwards. Of a permanent, the loyalty or defense left: zero
+    /// once it is off the battlefield. The poison, commander and loss fields
+    /// below stay empty for one.
     pub life: Quantity,
     pub poison_added: Quantity,
     /// The total afterwards.

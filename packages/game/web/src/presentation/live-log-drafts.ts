@@ -1,11 +1,14 @@
 import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
 import { causesOf, type Resolving, type Under } from './log-causes.ts';
-import { list, sameCard, shape, type Card, type Did, type LogEntry, type LogPart, type VisibleObject } from './log-lines.ts';
+import { list, sameCard, seatWords, shape, type Card, type Did, type LogEntry, type LogPart, type VisibleObject } from './log-lines.ts';
 import type { Placed } from './live-log-details.ts';
 import type { View } from './live-printings.ts';
 
 export type ZoneName = VisibleObject['zone']['zone'];
-export type Offer = { readonly [answer in 'accept' | 'decline']?: string | undefined };
+export type Offer = { readonly [answer in 'accept' | 'decline']?: string | undefined } & {
+  /** This seat's search was shown no card it could find, or cards it may leave. */
+  readonly search?: 'empty' | 'open';
+};
 
 /** The zones a reveal names, as the table labels them. */
 export const ZONE_NAMES: Record<ZoneName, string> = {
@@ -77,6 +80,8 @@ export class Lines {
     const hidden = ({ zone }: { readonly zone: ZoneName }) => zone === 'hand' || zone === 'library';
     this.#unordered = new Set(events.flatMap((e, i) => (e.kind === 'moved' && (hidden(e.from) || hidden(e.to)) ? [i] : [])));
   }
+  /** A player in their colour. */
+  seat(player: number): LogPart { return { word: seatWords(this.#view, player), player }; }
   /** The turn a line at `at` falls in. */
   turn(at = this.at): number { return (at === undefined ? undefined : this.#began.findLast((t) => t.at <= at)?.number) ?? this.earlier; }
   /** Whose turn that is. */

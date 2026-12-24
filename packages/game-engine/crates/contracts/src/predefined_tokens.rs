@@ -22,6 +22,7 @@ pub enum PredefinedToken {
     Junk,
     Lander,
     Mutagen,
+    Map,
     Vibranium,
     Heartwood,
     Incubator,
@@ -40,20 +41,14 @@ pub struct PrintedAbilities {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub static_abilities: Vec<StaticAbility>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub keywords: Vec<KeywordAbility>,
+    pub keywords: Vec<Keyword>,
 }
 
 impl PrintedAbilities {
-    /// CR 111.4, 702.147a: a token's text of only these keywords; decayed
-    /// brings its own trigger.
-    pub fn of_keywords(keywords: Vec<KeywordAbility>) -> Self {
-        let decayed = keywords.contains(&KeywordAbility::Decayed);
+    /// CR 111.4: a token's text of only keywords that are whole by name.
+    pub fn of_keywords(keywords: impl IntoIterator<Item = KeywordAbility>) -> Self {
         Self {
-            triggered: decayed
-                .then(|| TriggeredAbility::decayed(0))
-                .into_iter()
-                .collect(),
-            keywords,
+            keywords: keywords.into_iter().map(Keyword::from).collect(),
             ..Self::default()
         }
     }
@@ -283,11 +278,10 @@ impl TokenRecipe {
     /// and triggered abilities as printed ones (`kir::check` tokens).
     /// - Types: a creature, alone or also an artifact or an enchantment, or
     ///   a lone artifact or enchantment; only a creature has P/T (CR 208.1).
-    /// - A noncreature type's rules subtypes the engine runs (no Aura or
-    ///   Equipment); distinct, alphabetic subtypes, at least one unless named.
-    /// - Distinct real colors (CR 105.1); distinct keywords, none whose rules
-    ///   a token recipe does not carry (flash, flanking, the unreviewed
-    ///   protections); statics as `statics_reviewed` admits.
+    /// - A noncreature type's rules subtypes the engine runs (no Aura);
+    ///   distinct, alphabetic subtypes, at least one unless named.
+    /// - Distinct real colors (CR 105.1); distinct keywords that work on the
+    ///   battlefield; statics as `statics_reviewed` admits.
     /// - A back face with fixed characteristics and no ability.
     pub fn validate(&self) -> Result<(), String> {
         let creature = self.is_creature();
@@ -300,14 +294,19 @@ impl TokenRecipe {
             _ => false,
         };
         let keywords = &self.abilities.keywords;
+        // CR 208.3, 301.7a: a Vehicle has a power and toughness too.
+        let sized = creature || self.subtypes.iter().any(|s| s == "Vehicle");
         if !types_ok
-            || creature != (self.power.is_some() && self.toughness.is_some())
+            || sized != (self.power.is_some() && self.toughness.is_some())
             || self.power.is_some() != self.toughness.is_some()
             || [&self.power, &self.toughness]
                 .into_iter()
                 .flatten()
                 .any(|stat| stat.as_fixed().is_some_and(Quantity::is_negative))
-            || self.name.as_deref().is_some_and(|name| name.trim().is_empty())
+            || self
+                .name
+                .as_deref()
+                .is_some_and(|name| name.trim().is_empty())
             || !self.statics_reviewed()
             || self.back.as_ref().is_some_and(|back| {
                 back.back.is_some()
@@ -320,16 +319,14 @@ impl TokenRecipe {
             })
             || ((!creature || !self.additional_types.is_empty())
                 && self.subtypes.iter().any(|s| {
-                    unsupported_rules_subtype(s) || matches!(s.as_str(), "Aura" | "Equipment")
+                    unsupported_rules_subtype(s)
+                        || s == "Aura"
+                        || s == "Equipment" && self.subtypes != ["Equipment"]
                 }))
-            || keywords.contains(&KeywordAbility::ProtectionFromEverything)
-            || keywords.contains(&KeywordAbility::Flash)
-            // CR 702.25a: a token recipe carries no flanking trigger.
-            || keywords.contains(&KeywordAbility::Flanking)
-            || keywords
+            || !keywords
                 .iter()
-                .enumerate()
-                .any(|(i, k)| keywords[..i].contains(k))
+                .all(|k| k.name.facts().given || k.name.is_color_protection())
+            || !keywords_fit(keywords)
             || self.colors.contains(&Color::C)
             || self.colors.iter().collect::<BTreeSet<_>>().len() != self.colors.len()
             || (self.subtypes.is_empty() && self.name.is_none())
@@ -347,14 +344,21 @@ impl TokenRecipe {
     /// CR 111.4, 604.3a: battlefield continuous effects and rules, and at
     /// most one characteristic-defining power and toughness, which
     /// functions in every zone. The checker validates each as a printed
-    /// static (`kir::check` tokens); entry statics have no recipe.
+    /// static (`kir::check` tokens). It can have counters of its own as it
+    /// enters.
     fn statics_reviewed(&self) -> bool {
         let mut defining = 0;
         self.abilities.static_abilities.iter().all(|ability| {
             match (ability.functioning_zone, &ability.effect) {
                 (
                     FunctioningZone::Battlefield,
-                    StaticEffect::Continuous(_) | StaticEffect::Rule { .. },
+                    StaticEffect::Continuous(_)
+                    | StaticEffect::Rule { .. }
+                    | StaticEffect::GiveToEnter { each: Some(_), .. }
+                    | StaticEffect::EntersWithCounters {
+                        affects: kir::Scope::Source,
+                        ..
+                    },
                 ) => true,
                 (FunctioningZone::Any, StaticEffect::DefinePowerToughness { .. }) => {
                     defining += 1;
@@ -386,8 +390,7 @@ impl Row {
 
 /// CR 111.10: one row per entry whose whole definition existing KIR
 /// expresses, citing its rule. Refused by name in the compiler: the Roles (111.10j-r, Auras that attach
-/// as they're created) and Map (111.10s: "target creature you control
-/// explores" has no executed participant).
+/// as they're created).
 static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
     use CardKind::{Artifact, Creature, Enchantment};
     use PredefinedToken as P;
@@ -414,7 +417,7 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
             P::Treasure,
             TokenRecipe::of(Artifact, &["Treasure"]).with(mana(
                 [CostTerm::TapSource, sacrifice()],
-                ManaProduction::AnyColor,
+                ManaProduction::any_color(),
                 None,
             )),
             &["{T}, Sacrifice this token: Add one mana of any color."],
@@ -438,7 +441,7 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
             P::Gold,
             TokenRecipe::of(Artifact, &["Gold"]).with(mana(
                 [sacrifice()],
-                ManaProduction::AnyColor,
+                ManaProduction::any_color(),
                 None,
             )),
             &["Sacrifice this token: Add one mana of any color."],
@@ -543,6 +546,7 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                                     filter: kir::Pred(vec![]),
                                 },
                                 action: kir::PlayAction::Play,
+                                holder: kir::PlayHolder::You,
                                 cost: None,
                                 spend: None,
                                 until: kir::Until::EndOfTurn,
@@ -581,11 +585,11 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                                 counters: vec![],
                                 attacking: None,
                                 face: kir::EntryFace::Front,
+                                attached: None,
+                                changes: vec![],
                             },
                             group: None,
                             reveal: false,
-                            from: kir::SelectionZone::Library,
-                            optional: false,
                         },
                     },
                     Verb::Shuffle { player: you() },
@@ -621,6 +625,34 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
             },
             &["{2}: Transform this token."],
         ),
+        // CR 111.10s.
+        row(
+            P::Map,
+            TokenRecipe::of(Artifact, &["Map"]).with(PrintedAbilities {
+                activated: vec![activated_ability(
+                    [generic(1), CostTerm::TapSource, sacrifice()],
+                    SpellTiming::MainPhase,
+                    vec![TargetSpec::new(
+                        0,
+                        "line:0:0",
+                        vec![kir::TargetKind::permanent(kir::Pred(vec![
+                            kir::Atom::Type { kind: Creature },
+                            kir::Atom::ControlledBy {
+                                player: kir::PlayerExpr::you(kir::Context::Activated),
+                            },
+                        ]))],
+                    )],
+                    vec![Instruction::Kernel {
+                        node: kir::Node::explore(0, 1, kir::Ref::target(0)),
+                        source_block: 0,
+                    }],
+                )],
+                ..PrintedAbilities::default()
+            }),
+            &[
+                "{1}, {T}, Sacrifice this token: Target creature you control explores. Activate only as a sorcery.",
+            ],
+        ),
         // CR 111.10v.
         row(
             P::Mutagen,
@@ -650,7 +682,7 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
         row(
             P::Vibranium,
             TokenRecipe::of(Artifact, &["Vibranium"]).with(PrintedAbilities {
-                keywords: vec![KeywordAbility::Indestructible],
+                keywords: vec![KeywordAbility::Indestructible.into()],
                 ..powerstone_mana()
             }),
             &[
@@ -665,11 +697,7 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                 colors: vec![Color::R, Color::G],
                 ..TokenRecipe::of(Artifact, &["Heartwood"]).with(mana(
                     [CostTerm::TapSource],
-                    ManaProduction::Choose {
-                        colors: vec![Color::R, Color::G],
-                        amount: Box::new(kir::Amount::fixed(1)),
-                        source_chosen: false,
-                    },
+                    ManaProduction::one_of([Color::R, Color::G], kir::Amount::fixed(1)),
                     None,
                 ))
             },
@@ -742,6 +770,7 @@ fn token_definition(
         face_down: None,
         rebound: None,
         delve: false,
+        spend_only: None,
         convoke: false,
         improvise: false,
         opening_hand_action: None,
@@ -773,10 +802,7 @@ fn token_definition(
 }
 
 fn mana_cost(generic: u32) -> ManaCost {
-    ManaCost {
-        generic: i64::from(generic).into(),
-        colored: vec![],
-    }
+    ManaCost::new(i64::from(generic), vec![])
 }
 
 fn generic<A>(amount: u32) -> CostTerm<ManaCost, A> {
@@ -812,42 +838,25 @@ fn mana(
     PrintedAbilities {
         mana_abilities: vec![ManaAbility {
             costs: ActivationCost(terms.into()),
-            hybrid_mana: vec![],
             production,
             spend_restriction,
-            riders: vec![],
-            source_block: 0,
-            restriction: None,
-            condition: None,
+            ..ManaAbility::intrinsic(Color::C)
         }],
         ..PrintedAbilities::default()
     }
 }
 
 /// CR 106.6, 111.10h: "{T}: Add {C}. This mana can't be spent to cast a
-/// nonartifact spell": it pays for an artifact spell, any activation and
-/// any payment while resolving.
+/// nonartifact spell."
 fn powerstone_mana() -> PrintedAbilities {
+    let nonartifact = kir::Pred(vec![kir::Atom::NotType {
+        kind: CardKind::Artifact,
+    }]);
+    let forbid = vec![ManaPurchase::spell(nonartifact)];
     mana(
         [CostTerm::TapSource],
-        ManaProduction::Fixed {
-            symbols: vec![Color::C],
-        },
-        Some(ManaUnitRule::new(
-            vec![
-                ManaSpendPermit::Spell {
-                    filter: kir::Pred(vec![kir::Atom::Type {
-                        kind: CardKind::Artifact,
-                    }]),
-                },
-                ManaSpendPermit::Activation {
-                    source: kir::Pred::default(),
-                    battlefield: false,
-                },
-                ManaSpendPermit::Resolution {},
-            ],
-            None,
-        )),
+        ManaProduction::fixed([Color::C]),
+        Some(ManaUnitRule::forbidding(forbid, None)),
     )
 }
 
@@ -881,6 +890,7 @@ fn activated_ability(
         keyword: None,
         name: None,
         x_mana: 0,
+        spend_only: None,
         tap_generic: false,
         hybrid_mana: vec![],
         modal: None,

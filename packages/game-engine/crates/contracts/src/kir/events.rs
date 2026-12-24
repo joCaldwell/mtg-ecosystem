@@ -32,7 +32,7 @@ pub use check::{check_additional_trigger_cause, check_event};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TapPayment {
-    pub keyword: crate::ActivationKeyword,
+    pub keyword: KeywordAbility,
     pub source: Pred,
 }
 
@@ -245,6 +245,10 @@ pub enum EventPattern {
         /// Set only with `activator`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         produced: Option<ProducedType>,
+        /// CR 106.3, 605.1b: or any other activated mana ability of the
+        /// object adds that mana, tapped or not. Set only with `activator`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        any_ability: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         payment: Option<TapPayment>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]

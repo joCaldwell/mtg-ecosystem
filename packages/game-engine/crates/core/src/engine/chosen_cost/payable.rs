@@ -115,9 +115,18 @@ impl SpellPayer {
             txn.quote_declared(entry, |_| ())?.0
         } else if let Some(cast) = &self.proposed {
             let (source, from) = (cast.source(), cast.cast_from);
-            let (printed, none) = (&PlayCost::Printed, &cast::Declaration::default());
+            let none = &cast::Declaration::default();
             let permission = cast.play_permission.as_ref();
-            costs::price_cast(txn, source, self.player, from, permission, printed, none)?.1
+            costs::price_cast(
+                txn,
+                source,
+                self.player,
+                from,
+                permission,
+                &cast.price,
+                none,
+            )?
+            .1
         } else {
             return Ok(false);
         };
@@ -210,7 +219,11 @@ impl SpellPayer {
 
     /// CR 601.2a: the spell is on the stack as it is paid for, so it is never
     /// its own chosen object.
-    fn eligible(&self, txn: &RulesTxn, cost: &ChosenObjectCost) -> Result<Vec<ObjectId>, String> {
+    pub(in crate::engine) fn eligible(
+        &self,
+        txn: &RulesTxn,
+        cost: &ChosenObjectCost,
+    ) -> Result<Vec<ObjectId>, String> {
         let mut eligible = txn.eligible_cost_objects(self.player, self.spell, cost, false, true)?;
         eligible.retain(|object| object.card != self.spell.card);
         Ok(eligible)

@@ -14,6 +14,8 @@ import { useCtrlHeld } from './your-move.ts';
 
 /** How long presses on the stops pause before the host lets go of one taken away. */
 const STOPS_PAUSE_MS = 700;
+/** How long "No matching cards" stands before a search that found none is answered. */
+const FRUITLESS_MS = 1600;
 
 export interface LiveAutopilotInput {
   readonly view: View;
@@ -41,6 +43,8 @@ export interface LiveAutopilotInput {
   readonly onPassed: (token: string) => void;
   /** The viewer took a yield, which answers the open decision. */
   readonly onYield?: (() => void) | undefined;
+  /** Initial branched decision token held against auto-pass on mount. */
+  readonly holdDecisionToken?: string | undefined;
 }
 
 /** Stops, rules, yields and host autopilot exchanges for the live table.
@@ -50,7 +54,7 @@ export interface LiveAutopilotInput {
  * answer only the decision token that status judged. */
 export function useLiveAutopilot({
   view, request, asked, current, command, stops, rules, onRulesChange, held, onHeldChange, manaWarning, pilot, printed, cardAt,
-  requestKey, passKey, inFlight, move, send, respond, sendingPass, onPassed, onYield,
+  requestKey, passKey, inFlight, move, send, respond, sendingPass, onPassed, onYield, holdDecisionToken,
 }: LiveAutopilotInput) {
   const [yields, setYields] = useState<readonly PriorityYield[]>(held?.yields ?? []);
   const ruleList = useMemo(() => [...rules.game, ...rules.every], [rules]);
@@ -76,6 +80,7 @@ export function useLiveAutopilot({
   const hostKey = pilot ? JSON.stringify(hostStops) : '';
   const hostSent = useRef('');
   const latched = useRef(new Set<string>());
+  if (holdDecisionToken && request?.token === holdDecisionToken && requestKey) latched.current.add(requestKey);
   if (full && requestKey) latched.current.add(requestKey);
   // Stops changed while a decision is open govern later steps only: that
   // decision stays the player's until they answer it.
@@ -173,6 +178,14 @@ export function useLiveAutopilot({
   // A look that took in cards waits, though none may be taken: they are seen.
   const forced = !hostPass && !!request && request.player === view.viewer && nothingToChoose(request)
     && !(emptyLook(request) && libraryCards(view, (id) => !!cardAt(id)).length);
+  // A search that finds nothing says so for a moment before it is answered.
+  const fruitless = forced && request.reason.reason === 'search_library';
+  const [read, setRead] = useState('');
+  useEffect(() => {
+    if (!fruitless) return;
+    const timer = setTimeout(() => setRead(requestKey), FRUITLESS_MS);
+    return () => clearTimeout(timer);
+  }, [fruitless, requestKey]);
   const step = forced ? autoPassStep(requestKey, sent.current,
     { ready: command.phase === 'ready' && current && passKey === requestKey, settled: inFlight ? null : command.disposition }) : null;
   const forcing = forced && step !== 'player';
@@ -218,8 +231,8 @@ export function useLiveAutopilot({
   };
   // Floating mana: the host passes only when asked, so the warning comes first.
   const floatWarn = () => manaWarning && !view.stack.length;
-  /** Mana the player would lose as this step ends (core's `emptying_mana`). */
-  const emptying = () => Object.keys(view.players.find((p) => p.player === view.viewer)?.emptying_mana ?? {}).length > 0;
+  /** Mana the player would lose as this step ends (core's `emptying`). */
+  const emptying = () => (view.players.find((p) => p.player === view.viewer)?.mana ?? []).filter((mana) => mana.emptying);
   useEffect(() => {
     // A verdict by stops since changed waits for the host's next one.
     if (!hostPass || !request || askState || inFlight || move || waiting || hostSent.current !== hostKey) return;
@@ -230,7 +243,7 @@ export function useLiveAutopilot({
   /** Passes the open decision for the player, warning first about floating mana. */
   const passNow = (confirmed = false) => {
     if (passIndex === null) return;
-    if (!confirmed && floatWarn() && emptying()) {
+    if (!confirmed && floatWarn() && emptying().length) {
       if (!warn) setWarning({ key: passKey, go: () => passNow(true) });
       return;
     }
@@ -240,7 +253,7 @@ export function useLiveAutopilot({
     if (passed && asked) onPassed(asked.token);
   };
   useEffect(() => {
-    if (step !== 'send' || waiting || !asked || passKey !== requestKey || sent.current.has(passKey)) return;
+    if (step !== 'send' || (fruitless && read !== requestKey) || waiting || !asked || passKey !== requestKey || sent.current.has(passKey)) return;
     sent.current.add(passKey);
     sendingPass.current = true;
     respond(tableAnswer(asked, emptyTableDraft(asked)));
@@ -261,7 +274,7 @@ export function useLiveAutopilot({
     if (!asked || passKey !== requestKey || command.phase !== 'ready') return;
     if (!pilot) { passNow(); return; }
     const token = asked.token, key = passKey, stopsNow = hostPassStops(stops, next, ruleList, full, rules.mutes);
-    if (floatWarn() && emptying()) { if (!warn) setWarning({ key, go: () => answerBy(token, key, stopsNow) }); return; }
+    if (floatWarn() && emptying().length) { if (!warn) setWarning({ key, go: () => answerBy(token, key, stopsNow) }); return; }
     answerBy(token, key, stopsNow);
   };
   const topName = topSource ?? 'This object';
@@ -285,9 +298,9 @@ export function useLiveAutopilot({
 
   return {
     yields, setYields, ruleList, full, fullTurn, setFullTurn, unchecked, hostStops, hostKey, hostSent, resend, exchange, waiting, pushStops, settleStops, flushStops, paying,
-    pilotStatus, verdict, askState, passIndex, step, forcing, passing, skipping,
+    pilotStatus, verdict, askState, passIndex, step, forcing, fruitless, passing, skipping,
     topEntry, topId, topCard, topSource, stackIds, stackKeys, ruleName,
-    warn, dialog, keepMana, clearWarn: () => setWarning(null), passNow, saveRule, removeRule, takeYield, offers, canYield,
+    warn, dialog, keepMana, emptying, clearWarn: () => setWarning(null), passNow, saveRule, removeRule, takeYield, offers, canYield,
   };
 }
 

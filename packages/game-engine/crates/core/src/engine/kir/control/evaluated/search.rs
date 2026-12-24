@@ -10,7 +10,7 @@
 //! - `validate`: search visibility queries and snapshot invariant validation.
 use super::*;
 use crate::engine::kir::exec::library::{EntryReveals, SearchBounds};
-use mtg_contracts::kir::{SearchSpec, SelectionZone};
+use mtg_contracts::kir::SearchSpec;
 
 mod settle;
 mod validate;
@@ -21,7 +21,6 @@ use settle::settle_group;
 #[serde(deny_unknown_fields)]
 pub(in crate::engine::kir::control) struct SearchProgress {
     pub(in crate::engine::kir::control) chooser: PlayerId,
-    from: SelectionZone,
     /// CR 608.2h: the most cards the search may find, determined once when
     /// it began and read from here for the rest of the search.
     maximum: u32,
@@ -60,8 +59,7 @@ enum SearchPhase {
         found: [ObjectId; 2],
     },
     Settle {
-        /// Top first for a library placement (CR 401.4). Other choices
-        /// are unordered sets, stored in canonical object order.
+        /// An unordered set, stored in canonical object order.
         found: Vec<ObjectId>,
     },
     Entry {
@@ -118,17 +116,30 @@ impl RulesTxn {
         search_operands(self, task)
     }
 
+    /// The cards found so far and the most there may be, of a grouped
+    /// search asking for its next card (CR 701.23a).
+    pub(in crate::engine) fn grouped_search_progress(&self) -> Option<(&[ObjectId], u32)> {
+        let task = self.active_kernel_task()?;
+        let Stage::Step(StepProgress::Search { search }) = &task.stage else {
+            return None;
+        };
+        let SearchPhase::Pick { found } = &search.phase else {
+            return None;
+        };
+        self.search_operands(task).ok()?.1.group.as_ref()?;
+        Some((found, search.maximum))
+    }
+
     #[inline]
     fn suspend_search(
         &mut self,
         task: Task,
         chooser: PlayerId,
-        from: SelectionZone,
         maximum: u32,
         phase: SearchPhase,
         group: SearchGroup,
     ) -> Result<(), String> {
-        suspend_search(self, task, chooser, from, maximum, phase, group)
+        suspend_search(self, task, chooser, maximum, phase, group)
     }
 
     #[inline]
@@ -237,13 +248,12 @@ fn start_pick(
     if maximum == 0 {
         return txn.complete_search(task, chooser, maximum, vec![], group);
     }
-    if !bounds.needs_choice(ordered_selection(search)) {
+    if !bounds.needs_choice() {
         return txn.complete_search(task, chooser, maximum, bounds.candidates, group);
     }
     txn.suspend_search(
         task,
         chooser,
-        search.from,
         maximum,
         SearchPhase::Pick { found: vec![] },
         group,
@@ -328,7 +338,6 @@ fn next_entry(
         Some((owner, found)) => txn.suspend_search(
             task,
             owner,
-            search.from,
             maximum,
             SearchPhase::Entry {
                 found,
@@ -408,7 +417,6 @@ fn suspend_search(
     txn: &mut RulesTxn,
     mut task: Task,
     chooser: PlayerId,
-    from: SelectionZone,
     maximum: u32,
     phase: SearchPhase,
     group: SearchGroup,
@@ -416,7 +424,6 @@ fn suspend_search(
     task.stage = Stage::Step(StepProgress::Search {
         search: SearchProgress {
             chooser,
-            from,
             maximum,
             phase,
             group,
@@ -445,22 +452,9 @@ fn search_request(
             if let Some(group) = &search.group {
                 txn.grouped_search_offer(chooser, group, found, &mut bounds)?;
             }
-            if ordered_selection(search) {
-                return Ok(Some(txn.order(
-                    chooser,
-                    Reason::OrderLibraryTop,
-                    objects(&bounds.candidates),
-                    bounds.maximum as u32,
-                )));
-            }
-            let reason = if search.from == SelectionZone::Library {
-                Reason::SearchLibrary
-            } else {
-                Reason::ResolveCardChoice
-            };
             Some(txn.pick(
                 chooser,
-                reason,
+                Reason::SearchLibrary,
                 objects(&bounds.candidates),
                 bounds.minimum as u32,
                 bounds.maximum as u32,
@@ -483,7 +477,6 @@ fn search_request(
 fn step_search(txn: &mut RulesTxn, task: Task, progress: SearchProgress) -> Result<(), String> {
     let SearchProgress {
         chooser,
-        from,
         maximum,
         phase,
         group,
@@ -524,7 +517,6 @@ fn step_search(txn: &mut RulesTxn, task: Task, progress: SearchProgress) -> Resu
                 return txn.suspend_search(
                     task,
                     chooser,
-                    from,
                     maximum,
                     SearchPhase::Pick { found },
                     group,
@@ -561,12 +553,6 @@ fn step_search(txn: &mut RulesTxn, task: Task, progress: SearchProgress) -> Resu
     }
 }
 
-/// CR 401.4: an ordered selection names the new top card first. A
-/// library search that shuffles around a single find has no such order.
-fn ordered_selection(search: &SearchSpec) -> bool {
-    search.from == SelectionZone::Hand && search.to == Destination::OwnerLibraryTop
-}
-
 fn complete_search(
     txn: &mut RulesTxn,
     task: Task,
@@ -586,9 +572,6 @@ fn complete_search(
         }
         return next_searcher(txn, task, Some(chooser), maximum, group);
     }
-    if ordered_selection(&search) {
-        return txn.route_found_cards(task, chooser, maximum, &search, found);
-    }
     let found = order_found_cards(txn, &search, found)?;
     if search.reveal && !found.is_empty() {
         txn.commit(
@@ -600,7 +583,7 @@ fn complete_search(
             txn.search_cause(&task)?,
         )?;
     }
-    if search.to == Destination::OwnerLibraryTop {
+    if search.to.is_top() {
         let top = match found.as_slice() {
             [] => None,
             [object] => Some(*object),
@@ -613,8 +596,13 @@ fn complete_search(
             },
             txn.search_cause(&task)?,
         )?;
-        if let Some(object) = top.filter(|_| search.reveal) {
-            txn.remember_revealed_library_top(object);
+        if let Some(object) = top {
+            if search.reveal {
+                txn.remember_revealed_library_top(object);
+            } else {
+                // CR 701.23a: the searcher alone knows what they put there.
+                txn.remember_looked_library_cards(chooser, &[object]);
+            }
         }
         return txn.complete_evaluated(
             &task,
@@ -630,7 +618,6 @@ fn complete_search(
         return txn.suspend_search(
             task,
             chooser,
-            search.from,
             maximum,
             SearchPhase::Split {
                 found: [*first, *second],
@@ -646,9 +633,7 @@ fn order_found_cards(
     search: &SearchSpec,
     mut found: Vec<ObjectId>,
 ) -> Result<Vec<ObjectId>, String> {
-    if matches!(search.to, Destination::Battlefield { .. })
-        && search.from != SelectionZone::Graveyard
-    {
+    if matches!(search.to, Destination::Battlefield { .. }) {
         // CR 701.23, 614.12: the found set has no printed order. Use the
         // disclosure order for individual entry offers as well as arrival.
         actuals::unordered_visibility_order(txn, found.into_iter())

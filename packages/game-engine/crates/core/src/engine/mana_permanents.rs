@@ -6,21 +6,24 @@ mod activate;
 mod cancel;
 mod children;
 mod chosen_sacrifice;
+mod made;
 mod options;
+pub(in crate::engine) use crate::query::mana_steps::{
+    life_gained, step_effects, steps_move_source, steps_place_counters,
+};
 pub(super) use children::ManaChildren;
 use chosen_sacrifice::ChosenSacrifice;
-pub(in crate::engine) use options::{bound_spend_rule, damage_effect, rider_effect};
+pub(in crate::engine) use made::{ManaReader, answered};
+pub(in crate::engine) use options::{bound_spend_rule, damage_effect};
+pub(in crate::engine) use resolve::units_made;
 mod query;
 pub(in crate::engine) use query::mana_root;
 mod resolve;
+use crate::query::mana_made::ManaQuestion;
 use activation_payment::{BoundPayment, refresh_order, validate_order_representative};
-use mtg_contracts::CounterMana;
-use mtg_contracts::kir::{Amount, Node, Ref, SetExpr, Verb};
+use mtg_contracts::ManaSplit;
+use mtg_contracts::kir::{Amount, Ref, SetExpr};
 pub(super) use resolve::tap_mana_amount;
-
-fn is_zero(n: &u32) -> bool {
-    *n == 0
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -33,10 +36,7 @@ pub enum ManaSourceScope {
 // Mana activations add no stack entries (605.3b). No recursion returns artifacts.
 
 pub fn zero_mana_cost() -> ManaCost {
-    ManaCost {
-        generic: Quantity::zero(),
-        colored: vec![],
-    }
+    ManaCost::default()
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -51,12 +51,14 @@ pub enum ManaStage {
     Spend,
     Color,
     Order,
+    /// CR 605.3b, 608.2c: the mana is added and [`ManaAbility::then`] runs
+    /// as a body; the ability is done once this work resumes.
+    Steps,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ManaOrder {
-    spending: BTreeMap<Color, Quantity>,
-    restricted: Vec<RestrictedMana>,
+    spending: ManaUnits,
     selected: Vec<ObjectId>,
     order: Option<Vec<u8>>,
 }
@@ -70,10 +72,11 @@ pub struct ManaActivation {
     #[serde(default, skip_serializing_if = "ManaSlot::is_first_printed")]
     slot: ManaSlot,
     pub(super) ability: ManaAbility,
-    /// CR 608.2c: the next rider to perform once the mana is added.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    rider: u32,
-    /// CR 605.4a: children match at production and wait through the riders.
+    /// CR 601.2h: the mana selected for the cost, while the permanents it
+    /// also takes are picked.
+    #[serde(default, skip_serializing_if = "ManaUnits::is_empty")]
+    spending: ManaUnits,
+    /// CR 605.4a: children match at production and wait through the steps.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) children: Vec<PendingTrigger>,
     decision_id: u64,
@@ -116,6 +119,19 @@ impl ManaActivation {
             payment.add_to(&mut cost);
         }
         costs::locked_activation_total(cost, self.cost_lock.as_ref()).map(Some)
+    }
+
+    /// CR 601.2h: the chosen cost the player is asked about; one that takes
+    /// all of something asks nothing.
+    fn asks(&self) -> Option<&ChosenObjectCost> {
+        self.ability.costs.chosen().filter(|cost| !cost.takes_all())
+    }
+
+    /// CR 118.5: whether mana has to be paid at all.
+    fn owes_mana(&self) -> Result<bool, String> {
+        Ok(self
+            .payment_cost()?
+            .is_some_and(|cost| cost != zero_mana_cost()))
     }
 
     /// The announcement names one allowed alternative per printed symbol,
@@ -213,7 +229,7 @@ fn printed_mana_index(ability: &ManaAbilityIdentity<ObjectId, crate::EffectKey>)
     }
 }
 /// CR 602.5b: restriction belongs to the ability on this incarnation, across
-/// control changes, during each player's turn. Index zero reserves the eventual
+/// control changes. Index zero reserves the eventual
 /// selector without expanding the singleton public action.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -229,7 +245,9 @@ pub struct ManaAbilityUse {
     pub key: copiable_identity::ValuesKey,
     pub kind: ManaAbilityKind,
     pub index: u32,
-    pub turn: u64,
+    /// Which of the counted uses this row records, from 0.
+    #[serde(default, skip_serializing_if = "state::is_zero_count")]
+    pub nth: u32,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -241,7 +259,7 @@ pub struct PaidCounterRemoval {
 testkit_fields! {
     /// A receipt describes only this activation's production, spending and source
     /// costs. Reverse in LIFO order so a Signet refunds its input before the land
-    /// receipt subtracts that mana. Existing zero entries keep their exact shape.
+    /// receipt subtracts that mana.
     #[mtg_de::via_value]
     #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -250,8 +268,6 @@ testkit_fields! {
         pub source: ObjectBefore,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub ability_use: Option<ManaAbilityUse>,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        pub previously_used: bool,
         /// CR 602.5, 605.3a: printed mana ability `index` read its
         /// "Activate only if" condition as the activation began.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -261,17 +277,16 @@ testkit_fields! {
         pub pending_triggers: Vec<TriggerId>,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         pub child_uses: BTreeSet<triggers::TriggerUse>,
+        /// CR 605.4a, 734.1: a triggered mana ability of this production did
+        /// more than add mana, which nothing takes back.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub child_steps: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub own_tap: Option<EventId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub own_tap_facts: Option<Box<ObjectBefore>>,
-        pub spent: BTreeMap<Color, Quantity>,
-        /// CR 106.4, 734.1: the units of `spent` that were kept until end
-        /// of turn, whose mark a reversal restores.
-        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-        pub spent_kept: BTreeMap<Color, Quantity>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        pub spent_restricted: Vec<RestrictedMana>,
+        #[serde(default, skip_serializing_if = "ManaUnits::is_empty")]
+        pub spent: ManaUnits,
         pub sacrificed: bool,
         /// Per-seat aliases already issued for the sacrificed incarnation.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -330,14 +345,13 @@ testkit_fields! {
     }
 }
 
-/// The credited buckets and pool shape immediately before this occurrence.
+/// The mana one occurrence added.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManaCredit {
     pub occurrence: OccurrenceId,
     pub player: PlayerId,
-    pub buckets: Vec<ManaBucket>,
-    pub absent: BTreeSet<Color>,
+    pub units: ManaUnits,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub child: Option<TriggerId>,
 }
@@ -369,6 +383,10 @@ impl ManaActivationReceipt {
             None
         });
         let destination = departures.next();
+        // A source its own costs moved another way stays there.
+        if self.kept && !self.sacrificed {
+            return Ok(None);
+        }
         if departures.next().is_some() || self.sacrificed != destination.is_some() {
             return Err("mana receipt source sacrifice evidence".into());
         }
@@ -392,8 +410,9 @@ impl ManaActivationReceipt {
     }
 
     fn keeps_payment(&self, ability: &ManaAbility) -> bool {
-        ability.costs.life().is_some()
-            || !ability.riders.is_empty()
+        !cost_reverses(ability)
+            || ability.then.is_some()
+            || self.child_steps
             || self.replaced
             // CR 731.3a: its cards were put in an order.
             || self.sacrificed && !self.source.merged.is_empty()
@@ -438,30 +457,61 @@ impl ManaActivationReceipt {
             .actual
             .player
             .ok_or("mana production has no recipient")?;
-        let previous = row
-            .before
-            .players
-            .iter()
-            .find(|p| p.player == player)
-            .ok_or("missing prior mana pool")?;
-        let absent = production
-            .buckets
-            .iter()
-            .filter(|bucket| {
-                bucket.restriction.is_none() && !previous.mana.contains_key(&bucket.color)
-            })
-            .map(|bucket| bucket.color)
-            .collect();
         self.credits.push(ManaCredit {
             occurrence: row.id.clone(),
             player,
-            buckets: production.buckets.clone(),
-            absent,
+            units: production.units.clone(),
             child,
         });
         Ok(())
     }
 }
+/// CR 734.1: whether [`apply_mana_reversal`](resolve) can put back every cost
+/// of the ability. Life, a card that left a hand or graveyard and a permanent
+/// exiled or returned stay as they are.
+fn cost_reverses(ability: &ManaAbility) -> bool {
+    use mtg_contracts::{CostTerm, ObjectCost};
+    let terms = &ability.costs.0;
+    let beside_chosen = |term: &CostTerm| {
+        matches!(
+            term,
+            CostTerm::Mana { .. }
+                | CostTerm::TapSource
+                | CostTerm::Object {
+                    cost: ObjectCost::Chosen(_)
+                }
+        )
+    };
+    terms.iter().all(|term| match term {
+        CostTerm::Mana { .. }
+        | CostTerm::TapSource
+        | CostTerm::RemovePlayerCounters { .. }
+        | CostTerm::RemoveSourceCounters { .. } => true,
+        CostTerm::Object {
+            cost: ObjectCost::Source { action },
+        } => *action == ChosenCostAction::Sacrifice,
+        CostTerm::Object {
+            cost: ObjectCost::Chosen(cost),
+        } => {
+            terms.iter().all(beside_chosen)
+                && match cost.action {
+                    ChosenCostAction::Tap => cost.fixed_count().is_some(),
+                    ChosenCostAction::Sacrifice => cost.fixed_count() == Some(1),
+                    _ => false,
+                }
+        }
+        CostTerm::PayLife { .. }
+        | CostTerm::RemoveChosenCounters { .. }
+        | CostTerm::PlaceCounters { .. }
+        | CostTerm::Loyalty { .. } => false,
+    })
+}
+
+/// The chosen cost whose objects a receipt records, to put them back.
+fn recorded_choice(ability: &ManaAbility) -> Option<&ChosenObjectCost> {
+    (ability.costs.chosen()).filter(|_| cost_reverses(ability))
+}
+
 /// The evidence a conditioned mana ability's receipt keeps.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -571,7 +621,7 @@ fn validate_mana_receipt_ability(
                                 && if let Some(paid) = &receipt.chosen_sacrifice {
                                     paid.matches_ability(txn, ability, receipt)
                                 } else {
-                                    ability.costs.chosen().is_none_or(|cost| {
+                                    recorded_choice(ability).is_none_or(|cost| {
                                         cost.action != ChosenCostAction::Sacrifice
                                     })
                                 }
@@ -623,7 +673,6 @@ fn validate_mana_receipt_ability(
         || receipt
             .ability_use
             .is_some_and(|k| Some(k.index) != receipt.printed_index())
-        || (receipt.previously_used && receipt.printed_index().is_none())
     {
         return Err("mana receipt ability evidence".into());
     }
@@ -646,9 +695,16 @@ fn counter_removal_receipt_matches(ability: &ManaAbility, receipt: &ManaActivati
         return ability.costs.chosen_counter_removal().is_none()
             && receipt.counter_removal.is_none();
     };
-    let Some(colors) = ability.production.counter_removal_colors() else {
+    let Some(output) = ability.production.paid_output() else {
         return false;
     };
+    let colors = output.colors.listed().unwrap_or_default();
+    // What the ability adds beside the counters (CR 605.3b).
+    let beside: Vec<Color> = (ability.production.outputs())
+        .filter(|output| !output.reads_cost())
+        .flat_map(|output| output.colors.listed().unwrap_or_default())
+        .copied()
+        .collect();
     let tap = match (
         ability.taps_source(),
         &receipt.own_tap,
@@ -659,7 +715,7 @@ fn counter_removal_receipt_matches(ability: &ManaAbility, receipt: &ManaActivati
         _ => return false,
     };
     let pays_mana = ability.costs.mana().is_some();
-    let spent = !receipt.spent.is_empty() || !receipt.spent_restricted.is_empty();
+    let spent = !receipt.spent.is_empty();
     let mut balance = receipt.source.counter_balance(Some(&cost.kind));
     if paid.count < *cost.amount.minimum()
         || paid.count > balance
@@ -674,7 +730,7 @@ fn counter_removal_receipt_matches(ability: &ManaAbility, receipt: &ManaActivati
     let valid = match &paid.event {
         None => {
             paid.count == Quantity::zero()
-                && receipt.credits.is_empty()
+                && (receipt.credits.is_empty() || !beside.is_empty())
                 && receipt.cost_events.len() == fixed_events
         }
         Some(event) => {
@@ -692,22 +748,18 @@ fn counter_removal_receipt_matches(ability: &ManaAbility, receipt: &ManaActivati
                 balance.subtract(&paid.count);
             }
             // A split or one-color count waits uncredited for its choice.
-            receipt.credits.first().map_or(
-                matches!(
-                    ability.production,
-                    ManaProduction::Combination { .. } | ManaProduction::Choose { .. }
-                ),
-                |credit| {
-                    let mut buckets = credit.buckets.iter().map(|b| b.color);
-                    let first = buckets.clone().next();
-                    !credit.buckets.is_empty()
-                        && buckets.all(|color| {
-                            colors.colors().contains(&color)
-                                && (matches!(colors, CounterMana::EachOf(_))
+            (receipt.credits.first()).map_or(output.split != ManaSplit::Each, |credit| {
+                let mut added = credit.units.iter().map(|unit| unit.kind.color);
+                let first = added.clone().next();
+                !credit.units.is_empty()
+                    && added.all(|color| {
+                        beside.contains(&color)
+                            || colors.contains(&color)
+                                && (output.split != ManaSplit::One
+                                    || !beside.is_empty()
                                     || Some(color) == first)
-                        })
-                },
-            )
+                    })
+            })
         }
     };
     valid && tap.is_none_or(|(_, facts)| facts.counter_balance(Some(&cost.kind)) == balance)

@@ -123,7 +123,7 @@ fn copy_plan<'txn>(txn: &'txn RulesTxn, frame: &Resolving) -> Result<Option<Copi
                 program: txn.program_for(live)?,
                 characteristics: txn.targeting_characteristics(live)?,
             },
-            StackKind::Replacement { .. } => return Err("a replacement is not on the stack".into()),
+            StackKind::Body { .. } => return Err("a body is not on the stack".into()),
         };
         (copied, txn.freeze_spell_announcement(live)?)
     } else {

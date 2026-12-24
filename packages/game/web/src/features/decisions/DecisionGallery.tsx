@@ -61,7 +61,7 @@ export function DecisionGallery({ request, context, labels, binding, source, car
         {decide('Discard', { reason: { reason: 'discard' }, shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, min: 2, max: 2, repeat: false, allowed: indices }], rules: [] } }, 'Discard two')}
         {decide('Order', { reason: { reason: 'bottom_opening' }, shape: { shape: 'order', items: indices, min: 2, max: 2 } }, 'Choose bottom order')}
         {decide('Combat damage', { reason: { reason: 'combat_damage', source: 'lab-a', power: '5' }, shape: { shape: 'distribute', total: '5', default_amounts: ['2', '3'], buckets: [{ candidate: 1, min: '0', max: '5' }, { candidate: objects.length, min: '0', max: '5' }], gates: [{ bucket: 1, requires: [[0, '2']] }] } }, 'Assign combat damage')}
-        {decide('Spend mana', { reason: { reason: 'spend_mana', source: null }, shape: { shape: 'pay', cost: { generic: '9007199254740993', colored: ['U'] }, pool: { unrestricted: { U: '1', C: '9007199254740993' } }, step: { step: 'spend', forced: null } } }, 'Spend mana')}
+        {decide('Spend mana', { reason: { reason: 'spend_mana', source: null }, shape: { shape: 'pay', cost: { generic: '9007199254740993', colored: ['U'] }, pool: [{ key: 'U', color: 'U', amount: '1' }, { key: 'C', color: 'C', amount: '9007199254740993' }], step: { step: 'spend', forced: null } } }, 'Spend mana')}
       </div>
     </section>
     </div><div className={styles.gallerySide}><Inspector diagnostics card={cards.find(card => card.inspectionId === inspected) ?? null} onClose={() => {

@@ -29,6 +29,7 @@ pub(super) use control::{
 };
 pub(super) use exec::exchange_control::exchanged_control;
 pub(super) use exec::exchange_life::exchanged;
+pub(crate) use exec::library::EntryTerms;
 pub(super) use exec::library::{EntryAnswer, EntryQuestion, EntryReveals};
 
 /// CR 400.7, 702.62a: exile counters belong to the proposed move. A
@@ -309,6 +310,12 @@ fn execute_kernel(
             txn.add_turns(&players, count)?;
             txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
         }
+        Verb::LoseMana { player } => {
+            let players = txn.kernel_players(&frame, &player)?;
+            let cause = txn.instruction_cause(&frame, source_block)?;
+            emptying::lose_all(txn, &players, cause)?;
+            txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
+        }
         Verb::Skip {
             player,
             what,
@@ -476,7 +483,7 @@ pub(super) fn frame_history(
         } => Some(cast.spell.object),
         _ => None,
     };
-    let (event, event_player, cast) = match &entry.kind {
+    let (event, event_player, mut cast) = match &entry.kind {
         StackKind::Spell => (None, None, Some(entry.id)),
         StackKind::Triggered { witness, .. } => (
             witness.history_id(),
@@ -486,8 +493,15 @@ pub(super) fn frame_history(
                 .filter(|_| query.window == mtg_contracts::kir::HistoryWindow::CommittedCast)
                 .and_then(|source| super::condition::witnessed_cast(txn, source, witness)),
         ),
-        StackKind::Activated { .. } | StackKind::Replacement { .. } => (None, None, None),
+        StackKind::Activated { .. } | StackKind::Body { .. } => (None, None, None),
     };
+    // CR 608.2h, 707.10: the spell this one names; a copy was never cast.
+    if let Some(object) = query.named_cast() {
+        let Ref::Target { slot, member } = object else {
+            return Err("a named cast is an announced spell's".into());
+        };
+        cast = entry.targets.stack(TargetUse { slot, member });
+    }
     txn.read_history(
         query,
         HistoryContext {

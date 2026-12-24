@@ -24,6 +24,17 @@ impl Checker<'_> {
             return Ok(());
         }
         match self.site {
+            // CR 400.7d, 601.2h, 603.4, 608.2h: a trigger on a cast, or on its
+            // source entering, reads what that spell's cast recorded.
+            CondSite::Trigger { pattern } if query.cast_number() => {
+                require(
+                    query.named_cast().is_none()
+                        && (*pattern == EventPattern::self_enters()
+                            || matches!(pattern, EventPattern::Cast { .. })),
+                    "committed_cast",
+                )?;
+                query.check_at(super::HistoryReader::Trigger)
+            }
             // CR 611.3a: the controller's own history, read continuously.
             CondSite::Static { .. } => require(query.static_read(), "history"),
             // CR 903.8: casts from the command zone, or a turn window.
@@ -98,7 +109,6 @@ impl Checker<'_> {
     pub(super) fn committed_cast(
         &self,
         query: &HistoryQuery,
-        cmp: Cmp,
         value: &Quantity,
         negated: bool,
     ) -> Result<(), KirError> {
@@ -115,22 +125,19 @@ impl Checker<'_> {
         };
         let own_entry = *pattern == EventPattern::self_enters()
             && (*query == HistoryQuery::own_cast()
-                || (!negated && *query == HistoryQuery::own_cast_from(HistoryZone::OwnHand))
-                || query.entry_mana_test(cmp, value));
+                || (!negated && *query == HistoryQuery::own_cast_from(HistoryZone::OwnHand)));
         let own_paid = paid
             && (pattern.reads_own_payment() || matches!(pattern, EventPattern::StepBegins { .. }));
-        let cast = matches!(pattern, EventPattern::Cast { .. });
-        // CR 601.2h: the mana paid for the event's spell, against any bound.
-        let event_mana = cast && !negated && !value.is_negative() && query.event_mana_test();
+        let event_paid = matches!(pattern, EventPattern::Cast { .. }) && paid;
         require(
-            event_mana || *value == Quantity::from(1) && (own_entry || own_paid || cast && paid),
+            *value == Quantity::from(1) && (own_entry || own_paid || event_paid),
             "committed_cast",
         )?;
         query.check_at(HistoryReader::Trigger)
     }
 }
 
-/// A committed-cast comparison: at least one, or mana against any bound.
+/// A committed-cast comparison: at least a number of casts.
 pub(super) fn committed_cast<'a>(
     left: &'a Amount,
     cmp: Cmp,
@@ -138,8 +145,7 @@ pub(super) fn committed_cast<'a>(
 ) -> Option<(&'a HistoryQuery, &'a Quantity)> {
     match (left, right) {
         (Amount::History { query }, Amount::Fixed { value })
-            if query.window == HistoryWindow::CommittedCast
-                && (cmp == Cmp::AtLeast || query.event_mana_test()) =>
+            if query.window == HistoryWindow::CommittedCast && cmp == Cmp::AtLeast =>
         {
             Some((query, value))
         }

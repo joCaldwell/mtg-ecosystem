@@ -321,8 +321,16 @@ impl<'a, 'e> Walk<'a, 'e> {
             {
                 RefKind::Object
             }
+            // CR 400.7j: a cost's exile finds the card it exiled.
+            Ref::SourceSuccessor
+                if self.env.exiles_source
+                    && self.env.context == Context::Activated
+                    && self.env.source_zone == crate::FunctioningZone::Battlefield =>
+            {
+                RefKind::Object
+            }
             Ref::SourceSuccessor => {
-                return scope("source successor outside an Aura's host-departure trigger");
+                return scope("source successor outside a departure that names it");
             }
             Ref::EventObject { role } => {
                 if self.env.event.is_none() || self.env.context != Context::Triggered {
@@ -492,6 +500,16 @@ impl<'a, 'e> Walk<'a, 'e> {
         }
     }
 
+    /// What an enclosing choice or count took as `id`, when it took cards.
+    pub(super) fn card_pool(&self, id: u32) -> Option<&CardPool> {
+        self.card_pools.iter().rev().find(|pool| pool.var == id)
+    }
+
+    /// The one player's library or hand that `id` shows cards of.
+    pub(super) fn inspected_zone(&self, id: u32) -> Option<&InspectedZone> {
+        (self.inspected_zones.iter().rev()).find(|zone| zone.var == id)
+    }
+
     /// CR 608.2d: only a battlefield selection proves that every
     /// member of a bound pool is a permanent.
     pub(super) fn chosen_permanents(&self, what: &SetExpr) -> bool {
@@ -504,7 +522,7 @@ impl<'a, 'e> Walk<'a, 'e> {
     /// earlier step acted on or put there.
     pub(super) fn counted_permanents(&self, what: &SetExpr) -> bool {
         matches!(what, SetExpr::Pool { pool: Ref::BoundVar { id } }
-            if self.counted_pool == Some(*id) && !self.graveyard_pools.contains(id))
+            if self.counted_pool == Some(*id) && self.card_pool(*id).is_none())
             || self.earlier_permanents(what)
     }
 

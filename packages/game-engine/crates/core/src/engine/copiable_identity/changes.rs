@@ -1,8 +1,6 @@
 //! Copy-value manipulation (`CopiedValues`) and copy-exception characteristic/keyword transforms.
 use mtg_contracts::kir::{Change, CopyException, Supertype};
-use mtg_contracts::{
-    CardKind, Characteristics, ClauseAt, Definition, KeywordAbility, ManaCost, Quantity,
-};
+use mtg_contracts::{CardKind, Characteristics, ClauseAt, Definition, Keyword, ManaCost};
 
 use crate::engine::{CardId, FaceDown, GainedAbilityLocation, ObjectId, RulesTxn, layers, tokens};
 
@@ -391,10 +389,7 @@ pub(super) fn change_characteristics(
             }
             CopyException::Colors { colors } => characteristics.colors = colors.clone(),
             CopyException::NoManaCost {} => {
-                characteristics.mana_cost = ManaCost {
-                    generic: Quantity::zero(),
-                    colored: Vec::new(),
-                };
+                characteristics.mana_cost = ManaCost::default();
                 characteristics.hybrid_mana.clear();
                 characteristics.mana_cost_x = 0;
                 characteristics.front_face_mana_value = None;
@@ -404,13 +399,13 @@ pub(super) fn change_characteristics(
     }
 }
 
-/// CR 707.9a: each added keyword once.
-pub(super) fn change_keywords(keywords: &mut Vec<KeywordAbility>, changes: &[CopyException]) {
+/// CR 707.9a: each added keyword once, unless its instances add up.
+pub(super) fn change_keywords(keywords: &mut Vec<Keyword>, changes: &[CopyException]) {
     for change in changes {
         if let CopyException::Keywords { keywords: added } = change {
             for keyword in added {
-                if !keywords.contains(keyword) {
-                    keywords.push(*keyword);
+                if keyword.joins(keywords.iter()) {
+                    keywords.push(keyword.clone());
                 }
             }
         }

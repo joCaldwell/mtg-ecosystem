@@ -1,12 +1,13 @@
 //! CR 109.2, 205: an object filter in words. Every condition is said, or the
 //! filter has no words and the caller keeps its plain noun.
 
-use super::{colour, keyword_name, kind_name, title};
+use super::{colour, kind_name, title};
 use crate::engine::{CardKind, TargetSpec};
 use mtg_contracts::kir::{
     Amount, Atom, AttackPlayerTest, Cmp, Place, PlayerExpr, Pred, Ref, TargetKind, ZoneExpr,
     subtype_plural,
 };
+use mtg_view::keyword_name;
 
 /// A filter's noun with all its qualifiers ("nontoken creature you control"),
 /// and whether it excludes its own source (CR 109.4: "another").
@@ -38,10 +39,19 @@ impl Noun {
 
     /// "2 other creatures"; "X" until a count is announced (CR 107.3a).
     pub(super) fn counted(&self, count: Option<u32>, another: bool) -> String {
+        self.numbered(count, another, |n| n.to_string())
+    }
+
+    /// The same as a cost is printed: "two other creatures".
+    pub(super) fn spelled(&self, count: Option<u32>, another: bool) -> String {
+        self.numbered(count, another, number)
+    }
+
+    fn numbered(&self, count: Option<u32>, another: bool, say: fn(u32) -> String) -> String {
         if count == Some(1) {
             return self.one(another);
         }
-        let number = count.map_or_else(|| "X".into(), |n| n.to_string());
+        let number = count.map_or_else(|| "X".into(), say);
         let other = if another || self.another {
             "other "
         } else {
@@ -99,6 +109,16 @@ pub(super) fn article(item: &str) -> &'static str {
     }
 }
 
+/// A small count in words.
+pub(super) fn number(n: u32) -> String {
+    match n {
+        1 => "one".to_owned(),
+        2 => "two".to_owned(),
+        3 => "three".to_owned(),
+        n => n.to_string(),
+    }
+}
+
 fn plural(noun: &str) -> String {
     match noun.strip_suffix("sorcery") {
         Some(head) => format!("{head}sorceries"),
@@ -116,6 +136,25 @@ pub(super) fn object_noun(filter: &Pred, base: &'static str) -> Option<Noun> {
     parts.finish()
 }
 
+/// The words for what a cost takes, `whose` saying where its payer has it:
+/// `item` when a condition has no words.
+pub(super) fn cost_noun(filter: &Pred, base: &'static str, item: &str, whose: &str) -> Noun {
+    let mut parts = Parts::new(base);
+    let said = filter.0.iter().try_for_each(|atom| parts.atom(atom));
+    if !whose.is_empty() && !parts.whose.iter().any(|said| said == whose) {
+        parts.whose.push(whose.into());
+    }
+    said.and_then(|()| parts.finish()).unwrap_or_else(|| {
+        let mut noun = Noun::plain(item);
+        if !whose.is_empty() {
+            for words in [&mut noun.one, &mut noun.many] {
+                *words = format!("{words} {whose}");
+            }
+        }
+        noun
+    })
+}
+
 /// CR 115.1: a target's full description, each kind it may be, from the
 /// announcing controller's side (`Chooser` has only `Controller`).
 pub(super) fn target_noun(spec: &TargetSpec) -> Option<Noun> {
@@ -127,7 +166,7 @@ pub(super) fn target_short(spec: &TargetSpec) -> Option<Noun> {
     target_words(spec, Detail::Before)
 }
 
-/// A menu can keep the target's type when its qualifiers do not fit.
+/// A menu can keep the target's types when its qualifiers do not fit.
 pub(super) fn target_type(spec: &TargetSpec) -> Option<Noun> {
     target_words(spec, Detail::Type)
 }
@@ -199,15 +238,14 @@ fn kind_noun(kind: &TargetKind, detail: Detail) -> Option<Noun> {
         }
     };
     if bare {
+        parts.whose.clear();
         parts.tail.clear();
-        let mut types = kind.is.0.iter().filter_map(|atom| match atom {
-            Atom::Type { kind } => Some(kind),
-            _ => None,
-        });
+        let mut types = (kind.is.0.iter())
+            .filter(|atom| matches!(atom, Atom::Type { .. } | Atom::AnyType { .. }));
         if let (Some(one), None) = (types.next(), types.next())
             && matches!(kind.place, Place::Battlefield | Place::Cards { .. })
         {
-            parts.kind(one);
+            parts.atom(one)?;
         }
         return parts.finish();
     }
@@ -215,8 +253,10 @@ fn kind_noun(kind: &TargetKind, detail: Detail) -> Option<Noun> {
         parts.atom(atom)?;
     }
     if detail == Detail::Before {
+        parts.whose.clear();
         parts.with.clear();
         parts.tail.clear();
+        parts.shares_color = false;
     }
     parts.finish()
 }
@@ -255,8 +295,8 @@ fn compared(what: &str, cmp: Cmp, value: &Amount) -> Option<String> {
     })
 }
 
-/// Words in printed order: qualifiers, subtypes, type or base, "with" and
-/// "without" phrases, then attacking, control and zone.
+/// Words in printed order: qualifiers, subtypes, type or base, who controls
+/// it, "with" and "without" phrases, then attacking, zone and what it shares.
 struct Parts {
     base: &'static str,
     before: Vec<String>,
@@ -264,8 +304,11 @@ struct Parts {
     kinds: Vec<&'static str>,
     union: Option<Vec<(String, String)>>,
     token: bool,
+    whose: Vec<String>,
     with: Vec<String>,
     tail: Vec<String>,
+    /// CR 702.78a: "it" is the spell or ability whose cost this is.
+    shares_color: bool,
     another: bool,
 }
 
@@ -278,8 +321,10 @@ impl Parts {
             kinds: vec![],
             union: None,
             token: false,
+            whose: vec![],
             with: vec![],
             tail: vec![],
+            shares_color: false,
             another: false,
         }
     }
@@ -390,11 +435,12 @@ impl Parts {
                 return Some(());
             }
             Atom::Keyword { keyword } => {
-                self.with.push(format!("with {}", keyword_name(keyword)));
+                self.with.push(format!("with {}", keyword_name(*keyword)));
                 return Some(());
             }
             Atom::NotKeyword { keyword } => {
-                self.with.push(format!("without {}", keyword_name(keyword)));
+                self.with
+                    .push(format!("without {}", keyword_name(*keyword)));
                 return Some(());
             }
             Atom::Power { cmp, value, .. } => {
@@ -418,15 +464,15 @@ impl Parts {
                 return Some(());
             }
             Atom::ControlledBy { player } => {
-                self.tail.push(whose(player, "control")?);
+                self.whose.push(whose(player, "control")?);
                 return Some(());
             }
             Atom::OwnedBy { player } => {
-                self.tail.push(whose(player, "own")?);
+                self.whose.push(whose(player, "own")?);
                 return Some(());
             }
             atom if atom.shares_source_color() => {
-                self.tail.push("that shares a color with the spell".into());
+                self.shares_color = true;
                 return Some(());
             }
             // No words yet: these keep the caller's plain noun.
@@ -498,11 +544,15 @@ impl Parts {
             }
         }
         let (one, many): (Vec<_>, Vec<_>) = nouns.into_iter().unzip();
-        let after = self.with.into_iter().chain(self.tail).collect::<Vec<_>>();
-        let suffix = after.iter().map(|w| format!(" {w}")).collect::<String>();
+        let after = self.whose.into_iter().chain(self.with).chain(self.tail);
+        let suffix = after.map(|w| format!(" {w}")).collect::<String>();
+        let shares = |verb| match self.shares_color {
+            true => format!(" that {verb} a color with it"),
+            false => String::new(),
+        };
         Some(Noun {
-            one: format!("{}{suffix}", one.join(" or ")),
-            many: format!("{}{suffix}", many.join(" or ")),
+            one: format!("{}{suffix}{}", one.join(" or "), shares("shares")),
+            many: format!("{}{suffix}{}", many.join(" or "), shares("share")),
             another: self.another,
         })
     }

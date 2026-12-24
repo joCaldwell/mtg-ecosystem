@@ -317,7 +317,7 @@ fn can_pay_mode(txn: &RulesTxn, entry: &StackInstance, mask: u8) -> Result<bool,
     // CR 601.2c, 601.2f: a reduction counting targets not yet announced
     // leaves this quote a bound, not the cost; the payment window checks.
     let cast = entry.cast_facts()?;
-    if txn.cost_reduced_by_targets(source, entry.controller, cast.from)? {
+    if txn.open_target_cut(source, entry.controller, cast.from)? != costs::OpenCut::None {
         return Ok(true);
     }
     let lock = txn.cost_lock_inputs(source, entry.controller, cast.from, 0, &[], None)?;
@@ -326,9 +326,8 @@ fn can_pay_mode(txn: &RulesTxn, entry: &StackInstance, mask: u8) -> Result<bool,
         ..Default::default()
     };
     let mana = txn.construct_spell_cost(source, cast, &declared, &lock)?;
-    let spend = txn.permission_spend(entry.permission());
     txn.chosen_cost_funding(
-        &mtg_contracts::mana_spend::payable(&mana, spend),
+        &mana,
         ChosenFunding {
             player: entry.controller,
             use_on: txn.announced_mana_use(entry)?,
@@ -360,7 +359,7 @@ fn modal_declaration<'txn>(
     let definition = txn.stack_definition(entry)?;
     Ok(match &entry.kind {
         StackKind::Spell => definition.modal_spell.as_ref(),
-        StackKind::Replacement { .. } => None,
+        StackKind::Body { .. } => None,
         StackKind::Activated { .. } => txn.entry_activated(entry)?.modal.as_ref(),
         StackKind::Triggered {
             ability: EffectiveTriggerAbility::FaceDown { origin, index },

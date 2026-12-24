@@ -13,8 +13,8 @@ use mtg_contracts::{
 use super::super::super::{Binding, Stage, Task};
 use super::super::{DamageRow, ResultObject, StepProgress, StepResult, operands};
 use crate::engine::{
-    ActualJournal, Attacker, BatchCause, BatchCompletion, CommittedBatch, DamageGroup, DamageId,
-    DamageKind, DamageRecipient, Facet, FacetKind, Frame, FrameLink, InstructionOutcome,
+    ActualJournal, Attacker, BatchCause, BatchCompletion, BodyCause, CommittedBatch, DamageGroup,
+    DamageId, DamageKind, DamageRecipient, Facet, FacetKind, Frame, FrameLink, InstructionOutcome,
     ObjectBefore, ObjectId, Picks, PlayerId, Quantity, RulesTxn, StackKind, TargetEntity,
     TargetUse, effects, publish,
 };
@@ -538,9 +538,15 @@ fn damage_source_handles(
     if source.object == entry.source_id()? {
         match &entry.kind {
             StackKind::Activated { source_handles, .. }
-            | StackKind::Triggered { source_handles, .. } => return Ok(source_handles.clone()),
+            | StackKind::Triggered { source_handles, .. }
+            | StackKind::Body {
+                by:
+                    BodyCause::ManaAbility { source_handles, .. }
+                    | BodyCause::ManaTrigger { source_handles },
+                ..
+            } => return Ok(source_handles.clone()),
             StackKind::Spell => return Ok(entry.effect_source_handles.clone()),
-            StackKind::Replacement { .. } => {}
+            StackKind::Body { .. } => {}
         }
     }
     if let StackKind::Triggered { binding, .. } = &entry.kind

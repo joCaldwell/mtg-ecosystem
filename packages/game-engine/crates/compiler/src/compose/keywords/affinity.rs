@@ -1,48 +1,55 @@
-//! Affinity and undaunted static cost-reduction keywords (CR 702.41, 702.125).
+//! Static keywords of a spell: affinity, undaunted and split second (CR 702.41,
+//! 702.61, 702.125).
 use super::*;
 
 /// CR 702.41, 601.2f: each printed instance contributes its own generic
 /// reduction using the existing stack-static cost lock.
-pub(in crate::compose) fn affinity(
-    keyword: &ast::KeywordInstance,
-    text: &str,
-) -> Result<StaticAbility, Failure> {
+pub(super) fn affinity(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     use kir::{Amount, Atom, PlayerExpr, Pred, SetExpr, ZoneExpr};
 
     let caster = PlayerExpr::static_controller();
-    let mut filter = Pred(affinity_atoms(keyword, text)?);
+    let line = i.line.ok_or_else(|| i.refuse("parameters"))?;
+    let mut filter = Pred(affinity_atoms(i.keyword, &line.text)?);
     filter.0.push(Atom::ControlledBy {
         player: caster.clone(),
     });
-    Ok(reduce_generic_cast_cost(Amount::Count {
+    Ok(vec![reduce_generic_cast_cost(Amount::Count {
         set: SetExpr::Matching {
             zone: ZoneExpr::Battlefield,
             filter,
         },
-    }))
+    })])
 }
 
 /// CR 702.125a–c: each instance reduces the spell's cost by its live
 /// opponents as the common cost lock runs.
-pub(in crate::compose) fn undaunted() -> StaticAbility {
-    reduce_generic_cast_cost(kir::Amount::CountPlayers {
+pub(super) fn undaunted(_: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
+    Ok(vec![reduce_generic_cast_cost(kir::Amount::CountPlayers {
         players: kir::PlayerExpr::opponents_of(kir::PlayerExpr::static_controller()),
-    })
+    })])
 }
 
-fn reduce_generic_cast_cost(multiplier: kir::Amount) -> StaticAbility {
+/// CR 702.61a.
+pub(super) fn split_second(_: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
+    Ok(vec![Piece::Static(StaticAbility {
+        functioning_zone: FunctioningZone::Stack,
+        effect: kir::StaticEffect::Rule {
+            rule: kir::StaticRule::RestrictStackActions,
+            condition: None,
+        },
+    })])
+}
+
+fn reduce_generic_cast_cost(multiplier: kir::Amount) -> Piece {
     use kir::{PlayerExpr, Scope, SpellCostChange, StaticRule};
-    StaticAbility {
+    Piece::Static(StaticAbility {
         functioning_zone: FunctioningZone::Stack,
         effect: kir::StaticEffect::Rule {
             rule: StaticRule::SpellCost {
                 affects: Scope::Source,
                 caster: PlayerExpr::static_controller(),
                 change: SpellCostChange::Reduce {
-                    mana: ManaCost {
-                        generic: 1.into(),
-                        colored: vec![],
-                    },
+                    mana: ManaCost::new(1, vec![]),
                     floor: false,
                     colored_only: false,
                 },
@@ -53,7 +60,7 @@ fn reduce_generic_cast_cost(multiplier: kir::Amount) -> StaticAbility {
             },
             condition: None,
         },
-    }
+    })
 }
 
 /// The reviewed correspondence between one printed affinity quality and its

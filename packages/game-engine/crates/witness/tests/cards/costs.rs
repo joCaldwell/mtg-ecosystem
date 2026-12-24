@@ -307,7 +307,11 @@ fn a_payment_x_stops_at_its_maximum() {
                 if *min == Quantity::zero() && *top == max.into()),
             "{d:?}"
         );
-        exec(&mut g, answer);
+        let seen = g.capture_table_events(|g| exec(g, answer));
+        assert!(seen.iter().all(|events| events.iter().any(
+            |e| matches!(e, VisibleTableEvent::OptionalAnswered { accepted: true, number: Some(x), .. }
+                if *x == 2.into())
+        )));
         check(&g, expected);
     }
 }

@@ -155,5 +155,12 @@ fn target_operands_and_independent_domains() {
             "cast 0; pay 2; pass; cast 1; t s0; pay 3..=4; settle; to_choice; recover; num 2; settle",
             "zone 0=G0; hand 0=2; hand 1=1",
         ),
+        (
+            "the countered spell's controller is also the caster",
+            &[ARCANE_DENIAL],
+            "0H Lightning Bolt; 0B Mountain; 0H Arcane Denial; 0B Island*2; libs Island*9",
+            "cast 0; t p1; pay 1; cast 2; t s0; pay 3,4; settle; to_choice; recover; num 2; settle",
+            "zone 0=G0; life 1=40; hand 0=3",
+        ),
     ]);
 }

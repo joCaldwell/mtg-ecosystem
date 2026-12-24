@@ -120,7 +120,8 @@ fn snapshot_fork_replay_receipts_and_fail_closed_validation() {
         canonical(&s).unwrap()
     };
     let bad_mana = rehash(&pend.snapshot().unwrap(), |s| {
-        _ = s.state.rules.players[0].mana.insert(Color::U, 99.into())
+        s.state.rules.players[0].mana =
+            std::collections::BTreeMap::from([(Color::U, 99.into())]).into()
     });
     assert!(Game::restore(p.clone(), &bad_mana).is_err());
 

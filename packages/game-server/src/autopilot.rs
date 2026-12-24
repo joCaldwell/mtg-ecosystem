@@ -16,10 +16,11 @@ use crate::protocol::{
 use mtg_contracts::{Color, HybridOutcome, HybridPayment};
 use mtg_core::mana_advice::{PaymentAdvice, payment_advice, surely_made};
 use mtg_core::{
-    Action, ActivatedAbilityIdentity, Answer, BorrowedPosition, Candidate, Decision, DecisionToken,
-    GrantedAbilityId, ManaHint, ManaRun, ObjectHandle, Observation, PayAnswer, PayStep,
-    PaymentAnchor, PermittedView, PlayerId, Reason, Shape, Staging, TapPick, TurnStep, Viewer,
-    VisibleEffectKind, VisibleStackEntry, VisibleStackTarget, VisibleTriggerAbility,
+    Action, ActivatedAbilityIdentity, Answer, BorrowedPosition, Candidate, CostChoiceAction,
+    CostZone, Decision, DecisionToken, GrantedAbilityId, ManaHint, ManaRun, ObjectHandle,
+    Observation, PayAnswer, PayStep, PaymentAnchor, PermittedView, PlayerId, Reason, Shape,
+    Staging, TapPick, TurnStep, Viewer, VisibleEffectKind, VisibleStackEntry, VisibleStackTarget,
+    VisibleTriggerAbility,
 };
 use std::collections::VecDeque;
 
@@ -29,6 +30,9 @@ pub struct Autopilot {
     /// The decision open when the stops arrived: the player may be
     /// answering it, so only `asked` answers it.
     pub skip: Option<DecisionToken>,
+    /// The branched practice match's initial decision: never auto-passed by
+    /// stops, rules or yields unless the player explicitly asks to answer it.
+    pub hold_initial: Option<DecisionToken>,
     /// The decision the seat asked the host to answer now.
     pub asked: Option<DecisionToken>,
     pub pay: Option<Paying>,
@@ -130,7 +134,9 @@ impl Autopilot {
         let decision = observation.decision.as_ref()?;
         let asked = self.asked.as_ref() == Some(&decision.id);
         if decision.player != observation.view.viewer
-            || (!asked && self.skip.as_ref() == Some(&decision.id))
+            || (!asked
+                && (self.skip.as_ref() == Some(&decision.id)
+                    || self.hold_initial.as_ref() == Some(&decision.id)))
         {
             return None;
         }
@@ -223,6 +229,9 @@ impl Autopilot {
         let open = observation.and_then(|observation| {
             let decision =
                 (observation.decision.as_ref()).filter(|d| d.player == observation.view.viewer)?;
+            if self.hold_initial.as_ref() == Some(&decision.id) {
+                return None;
+            }
             Some(PilotVerdict {
                 token: decision.id.clone(),
                 verdict: self.judge(observation, decision)?,
@@ -387,6 +396,20 @@ fn pay(
     let announcing = paying.announcing.take();
     if let Reason::ManaCostChoices = decision.reason {
         return hybrid_pick(decision, &HybridOutcome::of(announcing?));
+    }
+    // CR 702.66a: a plan covers the cost with mana, so delve exiles nothing.
+    if let Reason::ChosenObjectCost {
+        action: CostChoiceAction::Exile {
+            from: CostZone::Graveyard,
+        },
+    } = decision.reason
+        && let Shape::Pick { slots, .. } = &decision.shape
+        && let [slot] = slots.as_slice()
+        && slot.min == 0
+    {
+        return Some(Answer::Pick {
+            picks: vec![vec![]],
+        });
     }
     let (Reason::Mana { source } | Reason::SpendMana { source }) = &decision.reason else {
         return None;
@@ -569,7 +592,7 @@ fn floating(observation: &Observation) -> bool {
     view.players
         .iter()
         .find(|player| player.player == view.viewer)
-        .is_some_and(|player| !player.emptying_mana.is_empty())
+        .is_some_and(|player| player.mana.iter().any(|mana| mana.emptying))
 }
 
 /// The pass of a one-choice priority pick.
@@ -761,7 +784,7 @@ fn only_pass_offered(
     mutes: &[AbilityKey],
 ) -> bool {
     let short = match &decision.mana_hint {
-        Some(ManaHint::ShortCasts { candidates }) => candidates.as_slice(),
+        Some(ManaHint::ShortCasts { candidates, .. }) => candidates.as_slice(),
         _ => &[],
     };
     decision.candidates.iter().enumerate().all(|(i, c)| {

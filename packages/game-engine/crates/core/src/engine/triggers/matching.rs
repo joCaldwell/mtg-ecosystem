@@ -7,6 +7,7 @@ use crate::engine::{
     TurnStep, Zone, chosen_cost,
 };
 use crate::query::{self, Attacked, ObjectFacts, PlayerView, Tri, player_in};
+use mtg_contracts::KeywordList;
 use mtg_contracts::kir::{self, Atom, EventObjectRole, EventPattern, Place, Pred, Ref, TargetKind};
 use mtg_view::Candidate;
 use serde::{Deserialize, Serialize};
@@ -251,7 +252,7 @@ impl ObjectFacts for Frozen<'_> {
         Some(Cow::Borrowed(&self.facts.characteristics))
     }
     fn has_keyword(&self, keyword: KeywordAbility) -> Tri {
-        self.facts.keywords.contains(&keyword).into()
+        self.facts.keywords.has_any(keyword).into()
     }
     fn controller_is_live(&self) -> Tri {
         self.live.into()
@@ -345,13 +346,7 @@ pub(super) fn produced_type_holds(
     production: &ManaProductionFacts,
 ) -> bool {
     required.is_none_or(|required| {
-        required.among(
-            production
-                .buckets
-                .iter()
-                .filter(|bucket| bucket.amount > Quantity::zero())
-                .map(|bucket| bucket.color),
-        )
+        required.among((production.units.iter()).map(|unit| unit.kind.color))
     })
 }
 

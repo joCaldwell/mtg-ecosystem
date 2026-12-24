@@ -111,7 +111,9 @@ pub(crate) type ActivatedKey = mtg_view::ActivatedAbilityIdentity<ObjectId, Effe
 
 /// One layer-6 change to an object's abilities (CR 613.1f).
 pub(in crate::engine) enum AbilityRow<'a> {
-    Grant(&'a [KeywordAbility]),
+    Grant(&'a [Keyword]),
+    /// A keyword that is whole by its name.
+    GrantName(KeywordAbility),
     Qualities(&'a [mtg_contracts::kir::Pred]),
     Remove(&'a [KeywordAbility]),
     RemoveAll,

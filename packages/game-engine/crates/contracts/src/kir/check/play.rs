@@ -86,6 +86,7 @@ impl VerbDesc for Play {
             Evaluated::GrantPlay {
                 what,
                 action,
+                holder,
                 cost,
                 spend,
                 until,
@@ -128,12 +129,16 @@ impl VerbDesc for Play {
                         _ => false,
                     };
                 // CR 118.9: an exiled card is played for its own mana cost or
-                // "without paying its mana cost", with nothing to spend.
-                let free = exile && cost.is_some_and(PermissionCost::is_free);
-                if free && (spend.is_some() || matches!(until, Until::AsLongAs { .. })) {
-                    return unaudited("free play permission");
+                // for stated mana, with no rider on how it is spent.
+                let stated =
+                    exile && cost.is_some_and(|cost| cost.valid() && cost.stated_mana().is_some());
+                if holder == PlayHolder::Owner && !(exile && *until == Until::Indefinite) {
+                    return unaudited("an owner's play permission");
                 }
-                if let Some(cost) = cost.filter(|_| !free) {
+                if stated && (spend.is_some() || matches!(until, Until::AsLongAs { .. })) {
+                    return unaudited("play permission for stated mana");
+                }
+                if let Some(cost) = cost.filter(|_| !stated) {
                     if !cost.own_mana_flashback() {
                         return unaudited("play permission cost");
                     }

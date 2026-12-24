@@ -46,6 +46,30 @@ use matching::{
 };
 use mtg_contracts::kir::{self, EventAmountRole, EventObjectRole, EventPattern, Pred, Ref};
 
+/// CR 113.6k, 702.29c: whether a card in `zone` can trigger `ability`. "When
+/// you discard (or cycle) this card" triggers from whatever public zone a
+/// replacement sent the card to (CR 603.2f); any other from its own zone.
+fn functions_in(ability: &TriggeredAbility, zone: &Zone) -> bool {
+    match zone {
+        Zone::Battlefield | Zone::Exile | Zone::Graveyard { .. } if discards_source(ability) => {
+            true
+        }
+        Zone::Battlefield => ability.functioning_zone == FunctioningZone::Battlefield,
+        Zone::Stack => ability.functioning_zone == FunctioningZone::Stack,
+        Zone::Exile => ability.functioning_zone == FunctioningZone::Exile,
+        Zone::Hand { .. } => ability.functioning_zone == FunctioningZone::Hand,
+        Zone::Graveyard { .. } => ability.functioning_zone == FunctioningZone::Graveyard,
+        Zone::Library { .. } | Zone::Command { .. } => false,
+    }
+}
+
+fn discards_source(ability: &TriggeredAbility) -> bool {
+    ability
+        .condition
+        .event()
+        .is_some_and(EventPattern::discards_source)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct TriggerId(pub u64);
@@ -92,7 +116,7 @@ pub struct PendingTrigger {
 }
 impl PendingTrigger {
     /// The pending ability's intervening-condition bindings (CR 603.4).
-    fn instance(&self) -> TriggerInstance<'_> {
+    pub(super) fn instance(&self) -> TriggerInstance<'_> {
         TriggerInstance {
             ability: self.ability,
             source: self.source,
@@ -441,11 +465,9 @@ fn mana_producer_facts(txn: &RulesTxn, source: ObjectId) -> Result<ObjectBefore,
 pub(crate) fn pools_mana_from(rules: &state::RulesTables, object: ObjectId) -> bool {
     let origin = mana_origin(object);
     rules.players.iter().any(|p| {
-        p.restricted_mana.iter().any(|unit| {
-            unit.restriction
-                .spend_trigger()
-                .is_some_and(|(_, o)| o == origin)
-        })
+        (p.mana.iter())
+            .filter_map(|unit| unit.kind.rule.as_ref()?.spend_trigger())
+            .any(|(_, o)| o == origin)
     })
 }
 
@@ -528,7 +550,7 @@ impl StackKind {
 
     pub(super) fn event_binding(&self) -> Result<&EventBinding, String> {
         match self {
-            Self::Triggered { binding, .. } | Self::Replacement { binding, .. } => Ok(binding),
+            Self::Triggered { binding, .. } | Self::Body { binding, .. } => Ok(binding),
             _ => Err("event binding outside an event's invocation".into()),
         }
     }

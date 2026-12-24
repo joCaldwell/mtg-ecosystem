@@ -1,13 +1,11 @@
 //! Found-card routing, entry-question handling, and single or group search settlement.
-use mtg_contracts::kir::{Destination, EntryFace, SearchSpec, StepDecision};
+use mtg_contracts::kir::{Destination, EntryFace, SearchSpec};
 
-use super::{
-    EntryAnswers, SearchGroup, SearchPhase, StepResult, Task, next_entry, ordered_selection,
-};
-use crate::engine::kir::exec::library::EntryQuestion;
+use super::{EntryAnswers, SearchGroup, SearchPhase, StepResult, Task, next_entry};
+use crate::engine::kir::exec::library::{EntryQuestion, EntryTerms};
 use crate::engine::{
     AttachmentHost, CommittedBatch, EventGroup, Frame, InstructionOutcome, ObjectId, PlayerId,
-    ProposedEvent, Quantity, RulesTxn, Zone, faces,
+    ProposedEvent, Quantity, RulesTxn, Zone,
 };
 
 impl RulesTxn {
@@ -146,7 +144,6 @@ fn route_found_cards(
         txn.suspend_search(
             task,
             chooser,
-            search.from,
             maximum,
             SearchPhase::Settle { found },
             SearchGroup::default(),
@@ -162,13 +159,6 @@ fn settle_found_cards(
     found: &[ObjectId],
     answers: &EntryAnswers,
 ) -> Result<(), String> {
-    if txn.node_at(task)?.0.decided_search().is_some() {
-        let decision = match found {
-            [] => StepDecision::Declined,
-            _ => StepDecision::Accepted,
-        };
-        txn.record_decision(task, decision)?;
-    }
     let destination = &search.to;
     let battlefield = RulesTxn::search_enters(destination);
     let tapped = matches!(
@@ -194,8 +184,7 @@ fn settle_found_cards(
         txn.search_entrants(
             RulesTxn::entry_cards(destination, found),
             &answers.hosts,
-            None,
-            faces::EnteringFace::Front,
+            &EntryTerms::default(),
         )?
     } else {
         found.iter().map(|o| (*o, None)).collect()
@@ -226,22 +215,15 @@ fn settle_found_cards(
             cause,
             Some(player),
             &entering,
-            (tapped, attacking, faces::EnteringFace::Front),
-            &[],
-            None,
+            &EntryTerms {
+                tapped,
+                attacking,
+                ..EntryTerms::default()
+            },
             &answers.paid,
             &answers.revealed,
             extra,
         )?
-    } else if ordered_selection(search) {
-        // CR 401.4: each occurrence prepends one card. Commit bottom
-        // first in the same batch so replacements share the prior state.
-        let occurrences = found
-            .iter()
-            .rev()
-            .map(|&object| ProposedEvent::PutInOwnerLibrary { object, depth: 1 })
-            .collect();
-        txn.commit_batch(cause, EventGroup::Simultaneous { occurrences })?
     } else {
         let to = match destination {
             Destination::OwnerHand => Zone::Hand { owner: player },
@@ -271,18 +253,6 @@ fn settle_found_cards(
     if movements.len() != entering.len() + split_hand.len() {
         return Err("search movement invariant".into());
     }
-    if ordered_selection(search) {
-        // CR 400.7, 614.6: only actual arrivals belong to this private order.
-        let top: Vec<_> = movements
-            .iter()
-            .rev()
-            .filter(|m| m.destination == (Zone::Library { owner: player }))
-            .map(|m| m.successor)
-            .collect();
-        if !top.is_empty() {
-            txn.remember_library_order(player, &top)?;
-        }
-    }
     // CR 607.2a, 608.2c: each card this choice actually put into exile is
     // linked to the ability's source; one a replacement sent elsewhere is not.
     if matches!(destination, Destination::ExileLinkedToSource { .. }) {
@@ -302,9 +272,7 @@ fn settle_found_cards(
     txn.complete_evaluated(task, result, [InstructionOutcome::SetMoved { movements }])
 }
 
-/// CR 400.7j, 401.2, 614.6: only the chosen cards that actually arrived in
-/// a public zone,
-/// each under `searcher` or, for a group search, its owner (CR 110.2a).
+/// CR 400.7j, 401.2, 614.6: only the found cards that actually entered, each under `searcher` or, for a group search, its owner (CR 110.2a).
 /// No pre-move facts or other cards from the library.
 fn record_entered(
     txn: &RulesTxn,
@@ -318,7 +286,7 @@ fn record_entered(
     };
     for occurrence in &batch.occurrences {
         if let Some(movement) = &occurrence.actual.movement
-            && matches!(movement.destination, Zone::Battlefield | Zone::Exile)
+            && movement.destination == Zone::Battlefield
             && found.contains(&movement.previous)
         {
             let player =
@@ -357,12 +325,7 @@ pub(super) fn settle_group(
             .iter()
             .find(|(answered, _)| answered == owner)
             .map_or(&none, |(_, answers)| answers);
-        entering.extend(txn.search_entrants(
-            cards,
-            &answers.hosts,
-            None,
-            faces::EnteringFace::Front,
-        )?);
+        entering.extend(txn.search_entrants(cards, &answers.hosts, &EntryTerms::default())?);
         found.extend_from_slice(cards);
         paid.extend_from_slice(&answers.paid);
         revealed.extend_from_slice(&answers.revealed);
@@ -383,9 +346,10 @@ pub(super) fn settle_group(
         cause,
         None,
         &entering,
-        (tapped, None, faces::EnteringFace::Front),
-        &[],
-        None,
+        &EntryTerms {
+            tapped,
+            ..EntryTerms::default()
+        },
         &paid,
         &revealed,
         vec![],
@@ -415,8 +379,7 @@ fn search_entry_question(
         &answers.hosts,
         &answers.paid,
         &answers.revealed,
-        None,
-        faces::EnteringFace::Front,
+        &EntryTerms::default(),
     )
 }
 
@@ -439,7 +402,6 @@ fn continue_search_entry(
         return txn.suspend_search(
             task,
             chooser,
-            search.from,
             maximum,
             SearchPhase::Entry { found, answers },
             group,

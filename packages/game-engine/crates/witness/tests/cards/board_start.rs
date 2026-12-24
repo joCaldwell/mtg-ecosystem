@@ -559,7 +559,17 @@ fn tokens_load_with_what_their_facts_say_and_nothing_enters() {
     player(&mut board, 2).mana.insert(Color::R, 1.into());
     let red_devil = ("Devil", Color::R);
     let [devil, _] = [(); 2].map(|()| add_token(&mut board, red_devil, Some(1), DIES, &[corridor]));
-    let spirit = add_token(&mut board, ("Spirit", Color::W), Some(1), "Flying", &[]);
+    let text = "Flying, islandwalk";
+    let spirit = add_token(&mut board, ("Spirit", Color::W), Some(1), text, &[]);
+    let BoardPermanentKind::Token(facts) = &mut board.battlefield.last_mut().unwrap().kind else {
+        panic!()
+    };
+    // Card data lists the family beside the name.
+    facts.keywords = Some(
+        ["Flying", "Landwalk", "Islandwalk"]
+            .map(String::from)
+            .into(),
+    );
     let horror = add_token(&mut board, ("Horror", Color::B), Some(3), "", &[carver]);
     let loaded = board.battlefield.last_mut().unwrap();
     loaded.tapped = true;
@@ -576,7 +586,7 @@ fn tokens_load_with_what_their_facts_say_and_nothing_enters() {
     check(
         &g,
         &format!(
-            "stack=0; triggers=0; life 2=40; tok 2=5; kw {spirit}=Flying; pt {spirit}=1/1; pt {horror}=4/4; tap {horror}=y; dmg {horror}=1; ctr {horror}:+1/+1=1"
+            "stack=0; triggers=0; life 2=40; tok 2=5; kw {spirit}=Flying,Islandwalk; pt {spirit}=1/1; pt {horror}=4/4; tap {horror}=y; dmg {horror}=1; ctr {horror}:+1/+1=1"
         ),
     );
     g.checked_recoverable();
@@ -900,7 +910,7 @@ fn a_mutated_commander_loads_exports_and_leaves_as_both_cards() {
     assert_eq!(under(&g, 0), ["Dreamtail Heron", "Essence Warden"]);
     let (swamps, forests) = (swamp + 2, forest + 2);
     let script = format!(
-        "chk hand 2=2; chk pt {warden}=4/5; chk dmg {warden}=2; chk attach {boots}={warden}; chk kw {warden}=Flying,Haste,Hexproof; recover; \
+        "chk hand 2=2; chk pt {warden}=4/5; chk dmg {warden}=2; chk attach {boots}={warden}; chk kw {warden}=Flying,Haste,Hexproof,Mutate; recover; \
              cast {bears}; pay {forest},{}; settle; chk life 2=41; cast {murder}; t {warden}; pay {swamp}..={swamps}; choice; order 0,1; choice; restore; flag cmd; settle; \
              chk zone {heron}=G2; chk zone {warden}=C2; cast {warden}; req; chk cost=4+G; pay {forests}..={}; settle; chk zone {warden}=B",
         forest + 1,
@@ -940,7 +950,10 @@ fn piles_load_by_their_top_and_only_as_a_game_makes_them() {
     let out = exported(&start(&cards, &token));
     assert_eq!(out.dropped, []);
     let g = loaded_as_sent(&cards, &out.board);
-    check(&g, &format!("tok 2=1; pt {spirit}=1/1; kw {spirit}=Flying"));
+    check(
+        &g,
+        &format!("tok 2=1; pt {spirit}=1/1; kw {spirit}=Flying,Mutate"),
+    );
 
     let mut prepared = built("Blazing Firesinger");
     cover(&mut prepared, 0);
@@ -978,7 +991,7 @@ fn piles_load_by_their_top_and_only_as_a_game_makes_them() {
     let swamp = ids(&g, &cards, 2, "Swamp")[0];
     let script = format!(
         "cast [Insatiable Hemophage]; add_cost mutate; t [Thelonite Hermit]; pay {swamp}..={}; choice; inst 0; settle_order; \
-         restore; chk face_down [Thelonite Hermit]=n; chk pt [Thelonite Hermit]=3/3; chk kw [Thelonite Hermit]=Deathtouch,Flying; chk hand 2=1",
+         restore; chk face_down [Thelonite Hermit]=n; chk pt [Thelonite Hermit]=3/3; chk kw [Thelonite Hermit]=Deathtouch,Flying,Mutate; chk hand 2=1",
         swamp + 2
     );
     run(&mut g, &cards, &script);

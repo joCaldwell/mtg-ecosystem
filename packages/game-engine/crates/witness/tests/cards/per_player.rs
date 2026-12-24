@@ -310,3 +310,50 @@ fn each_opponents_graveyard_has_its_own_pick() {
         "the kept picks enter together"
     );
 }
+
+/// CR 101.4, 402.3, 608.2d: each player picks from their own permanents or hand in turn
+/// order. A hand choice is asked even with nothing to pick, and other seats learn only
+/// that it was made; the picked cards then move together.
+#[test]
+fn each_player_picks_their_own_cards() {
+    run(
+        &[record!("6ff1e793-1569-4887-b6bb-d9855c5e8a26")],
+        "0H Curfew; 0B Island; 0B Grizzly Bears*2; 2B Grizzly Bears; 2B Storm Crow; 2B Forest; 3B Grizzly Bears",
+        "play 0 pay=1 prio; to_choice; chk choosing 1=0,0,0; chk offer_objs=2,3; pickc 3; to_choice; chk choosing 1=2,2,1; chk offer_objs=4,5; pickc 5; settle; recover",
+        "zone 2=B; zone 3=H0; zone 4=B; zone 5=H2; zone 6=B; zone 7=H3",
+    );
+    run(
+        &[record!("6420e8a0-3ef4-4f95-bb6a-12409eef4d48")],
+        "0H Skullcap Snail; 0B Swamp*2; 1H Grizzly Bears; 1H Forest; 1H Island",
+        "cast 0; pay 1,2; to_choice; t p1; to_choice; chk reason=1:ResolveCardChoice; chk seen 0,1=0; chk offer_objs=3,4,5; pickc 4; settle; recover; chk seen 0,1=0",
+        "zone 3=H1; zone 4=E; zone 5=H1",
+    );
+    let show = |picked: &str| {
+        let mut g = setup(
+            &[record!("b83a3ba0-249e-4c39-bbf0-cb005413f7d2")],
+            "0H Show and Tell; 0B Island*3; 0H Sol Ring; 1H Grizzly Bears; 1H Forest; 2H Lightning Bolt; 3H Grizzly Bears",
+        );
+        exec(
+            &mut g,
+            "play 0 pay=1..=3 prio; to_choice; chk choosing 1=0,0,0",
+        );
+        let told = g.capture_table_events(|g| {
+            exec(g, &format!("{picked}; to_choice; chk choosing 0=1,1,0"))
+        });
+        let seen = [1, 2, 3].map(|seat| {
+            serde_json::to_string(&(g.observe_seat(seat), &told[seat as usize])).unwrap()
+        });
+        (g, seen)
+    };
+    // Sol Ring or nothing: the others' views and logs are the same until all have chosen.
+    let [(mut g, seen), (_, other)] = ["pickc 4", "pick -"].map(show);
+    assert_eq!(seen, other);
+    exec(
+        &mut g,
+        "pickc 6; to_choice; chk choosing 1=2,2,0; chk offer_count=0; pick -; to_choice; chk seen 3,1=0; pick -; settle; recover",
+    );
+    check(
+        &g,
+        "zone 4=B; ctrl 4=0; zone 5=H1; zone 6=B; ctrl 6=1; zone 7=H2; zone 8=H3",
+    );
+}

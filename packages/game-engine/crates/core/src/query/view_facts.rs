@@ -82,11 +82,12 @@ impl ObjectFacts for VisibleObject {
     // Publication lists all keywords on phased-in creatures and the three
     // protection/targetability keywords on other visible permanents.
     fn has_keyword(&self, keyword: KeywordAbility) -> Tri {
-        let wire = mtg_view::keyword_wire(keyword);
-        if self.keywords.contains(&wire) {
+        if self.keywords.iter().any(|k| k.name.counts_as(keyword)) {
             return Tri::Yes;
         }
-        let published = present(self)
+        let facts = keyword.facts();
+        let published = (facts.whole || facts.given)
+            && present(self)
             && self.characteristics.as_ref().is_some_and(|c| {
                 c.has_type(CardKind::Creature)
                     || matches!(

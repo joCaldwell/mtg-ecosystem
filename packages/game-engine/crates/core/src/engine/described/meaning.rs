@@ -458,9 +458,9 @@ impl<'a> Binder<'a> {
             Resolved::Present(meaning) => meaning,
             Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
         };
-        // CR 400.3, 404.2: whose hand or graveyard.
+        // CR 400.3, 404.2, 408.3: whose hand, graveyard or commanders.
         let owners = match zone {
-            Some(ZoneExpr::Hand { of } | ZoneExpr::Graveyard { of }) => {
+            Some(ZoneExpr::Hand { of } | ZoneExpr::Graveyard { of } | ZoneExpr::Command { of }) => {
                 match self.owners(txn, of)? {
                     Resolved::Present(owners) => owners,
                     Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
@@ -478,7 +478,8 @@ impl<'a> Binder<'a> {
             (Some(ZoneExpr::Graveyard { .. }), Zone::Graveyard { owner }) => {
                 card(row) && owners.contains(&owner)
             }
-            (Some(ZoneExpr::Hand { .. }), Zone::Hand { owner }) => owners.contains(&owner),
+            (Some(ZoneExpr::Hand { .. }), Zone::Hand { owner })
+            | (Some(ZoneExpr::Command { .. }), Zone::Command { owner }) => owners.contains(&owner),
             _ => false,
         };
         let rows: Vec<&Object> = match (zone, self.source) {

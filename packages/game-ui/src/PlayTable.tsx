@@ -4,13 +4,14 @@ import { PlayContext, type PlayContextValue } from './play-context.ts';
 import { guardAdapter, viewerModel, type PlayAdapter, type PlayMenuTarget, type PlaySettings } from './play-adapter.ts';
 import type { PlayEffect } from './play-effect-model.ts';
 import { Board, PlayPanorama, type Panorama } from './PlayPanorama.tsx';
-import type { PlayDrawer, PlayFace, PlayTableModel, PlayZone } from './play-model.ts';
+import type { PlayBlock, PlayDrawer, PlayFace, PlayTableModel, PlayZone } from './play-model.ts';
 import type { PlayRollOutcome } from './PlayRollNotice.tsx';
 import type { PlayReveal } from './PlayRevealNotice.tsx';
 import { PlayCastsView, type PlayCasts } from './PlayCasts.tsx';
 import { TableVoid } from './TableVoid.tsx';
 import { PlaySeatView } from './PlaySeat.tsx';
 import { PlayHorizon } from './PlayHorizon.tsx';
+import { PlayBlockLines } from './PlayBlockLines.tsx';
 import { PlayStackArrows, type PlayStackDot, type PlayStackOrder } from './PlayStack.tsx';
 import { PlayStackButton, type StackPeek } from './PlayStackButton.tsx';
 import { PlayManaPoolView } from './PlayMana.tsx';
@@ -23,6 +24,8 @@ import { useStackDrawer, useTableLayout, useTableSeats } from './use-play-layout
 import { menuTitle, useTableControls, useTableEffects, useTableHover } from './use-play-table.ts';
 import surface from './surface.module.css';
 import styles from './PlayTable.module.css';
+
+const NO_BLOCKS: readonly PlayBlock[] = [];
 
 export interface PlayTableProps {
   model: PlayTableModel;
@@ -120,7 +123,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const [draggedSeat, setDraggedSeat] = useState<string | null>(null);
   const [peek, setPeek] = useState<StackPeek | null>(null);
   const view = useMemo(() => viewerModel(host, given), [host, given]);
-  const model = view.model, actable = view.actable;
+  const model = view.model, actable = view.actable, side = model.player.id, viewer = model.viewer;
+  const mine = useCallback((seat: string | undefined) => seat === undefined || side === undefined || seat === side || seat === viewer, [side, viewer]);
   const adapter = useMemo(() => guardAdapter(host, actable), [host, actable]);
   const { focusId, setFocus, dragging, draggingStack, setDragging, over, setOver, pointed, setPointed, menu, setMenu, counters, setCounters, pendingCounters, shown, setShown, dock, setDock, frameHeight, setFrameHeight, timer, showing, shownRef, access, cards, hoverChange, select } = useTableControls({
     model, view, actable, selected, onSelectionChange, onHoverChange, focus, onFocusChange,
@@ -149,8 +153,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const stackZone = model.stack?.id ?? null;
   const context = useMemo<PlayContextValue>(() => ({
     adapter, settings, selected, select, hover, yields, inspect, openMenu, openPileMenu, stackZone, dragging, draggingStack, beginDrag, registerDrop, over, openCounters,
-    counting: counters?.id ?? null, renderText, actable, lit: effectLit, light, marks, tip: showTip,
-  }), [adapter, settings, selected, select, hover, yields, inspect, openMenu, openPileMenu, stackZone, dragging, draggingStack, beginDrag, registerDrop, over, openCounters, counters, renderText, actable, effectLit, light, marks, showTip]);
+    counting: counters?.id ?? null, renderText, actable, mine, lit: effectLit, light, marks, tip: showTip,
+  }), [adapter, settings, selected, select, hover, yields, inspect, openMenu, openPileMenu, stackZone, dragging, draggingStack, beginDrag, registerDrop, over, openCounters, counters, renderText, actable, mine, effectLit, light, marks, showTip]);
 
   const opening = model.handReveal === 'full';
   const revealShown = Boolean(revealNotice && !rollNotice && !overlay && !opening);
@@ -260,6 +264,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         menuItems={menuItems} pendingCounters={pendingCounters} openCounters={openCounters} refocus={refocus} setMenu={setMenu}
         counters={counters} counterCard={counterCard} setCounters={setCounters} adapter={adapter} model={model}
         alternate={alternate} hold={hold} setFrameHeight={setFrameHeight} />
+      {!opening && <PlayBlockLines table={root} blocks={model.blocks ?? NO_BLOCKS} />}
       {peek && stack && <PlayStackArrows table={root} source={peek.source} cards={[...stack.cards, ...stackOrder?.cards ?? []]} shown={[peek.shown]} />}
     </div>
     {stack && stackSlot?.(<PlayStackButton zone={stack} order={stackOrder} open={Boolean(listed)} list={listId} button={stackButton} action={stackAction}

@@ -128,7 +128,7 @@ fn divide_among(
         player,
         Reason::Divide,
         candidates,
-        Shape::distribution(total, buckets, vec![]),
+        Shape::distribution(total, buckets, vec![], &[]),
     )
 }
 

@@ -444,7 +444,7 @@ pub(super) fn grant_capabilities(keywords: &[KeywordAbility], out: &mut BTreeSet
                 | KeywordAbility::Intimidate
                 | KeywordAbility::Suspend
         ) {
-            out.extend(crate::intrinsic_keyword_capability(*keyword));
+            out.extend(keyword.facts().capability);
         }
     }
 }

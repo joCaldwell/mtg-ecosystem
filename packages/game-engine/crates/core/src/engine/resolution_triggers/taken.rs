@@ -7,24 +7,24 @@ use mtg_contracts::kir::TakeFrom;
 
 /// What the creator's named step did, by what the checker lets a trigger
 /// take of it (`Walk::provable`).
-enum Producer<'p> {
-    /// CR 111.1: the creation at this address, of these recipes. A loop's
-    /// passes each made some.
-    Created(Vec<u32>, &'p [TokenPart]),
+enum Producer {
+    /// CR 111.1: the creation at this address. A loop's passes each made
+    /// some tokens.
+    Created(Vec<u32>),
     /// CR 400.7j: an exile of permanents.
     Exiled { source_block: u32 },
     /// CR 400.7: a move onto the battlefield.
     Entered,
 }
 
-impl<'p> Producer<'p> {
+impl Producer {
     /// The step `id` of `program` that its instruction at `cursor` takes.
-    fn find(program: &'p SpellProgram, cursor: u32, id: u32) -> Result<(u32, Self), String> {
+    fn find(program: &SpellProgram, cursor: u32, id: u32) -> Result<(u32, Self), String> {
         let step = NamedStep::find(program, cursor, id)
             .filter(|step| step.cursor < cursor)
             .ok_or("missing taken step")?;
-        let producer = if let Some((path, recipe)) = step.node.controller_creation() {
-            Self::Created([step.path.as_slice(), path].concat(), recipe)
+        let producer = if let Some((path, _)) = step.node.controller_creation() {
+            Self::Created([step.path.as_slice(), path].concat())
         } else if step.supply(program).is_some_and(|supply| supply.enters()) {
             Self::Entered
         } else {
@@ -96,7 +96,7 @@ fn step_entry(
     let entry = txn.entry(frame.stack_id)?;
     let (cursor, producer) = Producer::find(txn.program_for(entry)?, frame.cursor, of)?;
     let some = |taken: &Taken| taken.members().next().is_some();
-    if matches!(&producer, Producer::Created(path, _) if !path.is_empty()) {
+    if matches!(&producer, Producer::Created(path) if !path.is_empty()) {
         // CR 111.1, 603.7c: every pass's creation, even tokens already gone.
         let outcome = (frame.outcomes.get(cursor as usize)).ok_or("missing taken outcome")?;
         let outcomes = match outcome {
@@ -138,6 +138,11 @@ pub(super) fn take_entries(
             TakeFrom::Past { of } => {
                 let of = of.kept_id().ok_or("a trigger takes no cost's entry")?;
                 step_entry(txn, frame, id, of)?
+            }
+            TakeFrom::SourceSuccessor => {
+                let entry = txn.entry(frame.stack_id)?;
+                let owner = |id: ObjectId| txn.state.rules.cards[&id.card].owner;
+                (txn.source_successor(entry)?).map(|card| Taken::objects(id, [(card, owner(card))]))
             }
             TakeFrom::Became => return Err("only a resolving spell becomes an object".into()),
         };
@@ -260,7 +265,7 @@ fn step_holds(
     // replay still proves its original committed movement.
     let recorded = row.turn >= txn.state.rules.turn.number.saturating_sub(1);
     Ok(match producer {
-        Producer::Created(path, recipe) => {
+        Producer::Created(path) => {
             let created: Vec<_> = taken.members().collect();
             // CR 603.7e: tokens carry the key of their creator's source.
             let origin = TokenOrigin {
@@ -269,8 +274,7 @@ fn step_holds(
                 instruction: cursor,
                 path,
             };
-            let source = row.card_source()?;
-            created_members_match(txn, &origin, source, row.controller, recipe, &created)
+            created_members_match(txn, &origin, &created)
         }
         Producer::Exiled { source_block } => {
             let mut exiled: Vec<_> = taken.members().collect();
@@ -314,6 +318,16 @@ pub(super) fn validate_taken(
                             && (next.face.is_front() || reached == Zone::Battlefield)
                     })
                     && members.next().is_none()
+            }
+            // CR 400.7f: the Aura's next object, while it was still there.
+            TakeFrom::SourceSuccessor => {
+                let source = row.card_source()?;
+                taken.reached().is_none()
+                    && (taken.members().next().is_some() || may_be_empty(row, trigger))
+                    && taken.members().all(|next| {
+                        next.card == source.card
+                            && source.incarnation.checked_add(1) == Some(next.incarnation)
+                    })
             }
             // CR 603.7c: the bound target while the creator is on the stack.
             TakeFrom::Target { slot, member } => {
@@ -382,7 +396,7 @@ fn validate_taken_from(txn: &RulesTxn, frame: &Resolving) -> Result<(), String> 
                     let of = of.kept_id().ok_or("a trigger takes no cost's entry")?;
                     let program = creator_program(txn, row)?;
                     match Producer::find(program, row.cursor, of)?.1 {
-                        Producer::Created(path, _) if !path.is_empty() => true,
+                        Producer::Created(path) if !path.is_empty() => true,
                         _ if taken.members().next().is_none() && may_be_empty(row, trigger) => true,
                         producer => *taken == Taken::step(take.id, of, producer.reached(), frame),
                     }

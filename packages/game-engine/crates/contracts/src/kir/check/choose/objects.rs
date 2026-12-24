@@ -1,6 +1,8 @@
 //! Decided object choices (`ChoiceDomain::Objects`) and bound audits.
-use crate::kir::check::{KirError, RefKind, Walk, kind, names_object, unaudited};
-use crate::kir::{Amount, Atom, Node, PlayerExpr, SetExpr, ZoneExpr, damage_source_pred_valid};
+use crate::kir::check::{CardPool, KirError, RefKind, Walk, kind, names_object, unaudited};
+use crate::kir::{
+    Amount, Atom, CardPick, Node, PlayerExpr, SetExpr, ZoneExpr, damage_source_pred_valid,
+};
 use crate::{Capability, Quantity};
 
 impl Walk<'_, '_> {
@@ -21,7 +23,12 @@ impl Walk<'_, '_> {
         } else {
             self.control_player(chooser, true)?;
         }
-        self.choose_objects_source(chooser, from)?;
+        let cards = node.card_pick();
+        if let Some(pick) = &cards {
+            self.audit_card_pick(pick, from)?;
+        } else {
+            self.choose_objects_source(chooser, from)?;
+        }
         self.nonnegative_control_amount(minimum)?;
         if matches!(from, SetExpr::Union { .. })
             && matches!(maximum, Amount::Count { set } if set == from)
@@ -41,14 +48,25 @@ impl Walk<'_, '_> {
                 {
                     return unaudited("pile choice needs the full public prefix");
                 }
-            } else if revealed && !chooser.is_you() && !self.dread_actor(chooser) {
-                return unaudited("revealed library choice needs its controller");
+            } else if let SetExpr::Revealed { var: pool, .. } = from
+                && !self.dread_actor(chooser)
+                && !match self
+                    .inspected_zone(*pool)
+                    .and_then(|zone| zone.viewer.as_ref())
+                {
+                    Some(viewer) => viewer == chooser,
+                    None => chooser.is_you(),
+                }
+            {
+                return unaudited("inspected choice by a player who can't see it");
             }
             Self::audit_choice(from, minimum, maximum)?;
             if !revealed {
-                self.out
-                    .capabilities
-                    .insert(Capability::ResolutionObjectChoiceV1);
+                self.out.capabilities.insert(if cards.is_some() {
+                    Capability::ResolutionCardChoiceV1
+                } else {
+                    Capability::ResolutionObjectChoiceV1
+                });
             }
         }
         self.bind(
@@ -73,19 +91,40 @@ impl Walk<'_, '_> {
             let single = minimum == maximum && minimum.as_fixed() == Some(&Quantity::from(1));
             self.permanent_choices.push((var, from.clone(), single));
         }
-        // `audit_control_set` admits graveyard cards alone.
-        let graveyard = matches!(from, SetExpr::Targets { .. }) || self.earlier_cards(from);
-        if graveyard {
-            self.graveyard_pools.push(var);
+        // `audit_control_set` admits targeted graveyard cards alone.
+        let pooled =
+            cards.is_some() || matches!(from, SetExpr::Targets { .. }) || self.earlier_cards(from);
+        if pooled {
+            self.card_pools.push(CardPool {
+                var,
+                hand: cards.as_ref().is_some_and(CardPick::hidden),
+                command: (cards.as_ref())
+                    .is_some_and(|pick| matches!(pick.zone, ZoneExpr::Command { .. })),
+                taker: Some(chooser.clone()),
+                owner: match from {
+                    SetExpr::Matching {
+                        zone:
+                            ZoneExpr::Graveyard { of } | ZoneExpr::Hand { of } | ZoneExpr::Command { of },
+                        ..
+                    } => Some(of.clone()),
+                    _ => None,
+                },
+                creature: matches!(from, SetExpr::Matching { filter, .. } if filter.only_creatures()),
+            });
         }
         let binding_attachment = attachment.is_some();
         if binding_attachment {
             self.attachment_choices.push(var);
         }
-        let own = matches!(from, SetExpr::Revealed { var: pool, .. }
-            if self.own_library.contains(pool));
-        if own {
-            self.own_library.push(var);
+        let zones = self.inspected_zones.len();
+        if let SetExpr::Revealed { var: pool, .. } = from
+            && let Some(zone) = self.inspected_zone(*pool)
+        {
+            let zone = super::super::InspectedZone {
+                var,
+                ..zone.clone()
+            };
+            self.inspected_zones.push(zone);
         }
         let looked = matches!(from, SetExpr::Revealed { var: pool, .. }
             if self.looked.contains(pool));
@@ -102,9 +141,7 @@ impl Walk<'_, '_> {
             self.nested_with(body, true, !once)
         };
         self.partition = outer;
-        if own {
-            self.own_library.pop();
-        }
+        self.inspected_zones.truncate(zones);
         if looked {
             self.looked.pop();
         }
@@ -114,11 +151,46 @@ impl Walk<'_, '_> {
         if permanents {
             self.permanent_choices.pop();
         }
-        if graveyard {
-            self.graveyard_pools.pop();
+        if pooled {
+            self.card_pools.pop();
         }
         self.bound.pop();
         result
+    }
+
+    /// CR 402.3, 608.2d: a player picks from a hand only when they can see
+    /// it, so from their own; anyone picks from a public graveyard.
+    fn audit_card_pick(&mut self, pick: &CardPick<'_>, from: &SetExpr) -> Result<(), KirError> {
+        self.set(from)?;
+        if self.scan {
+            return Ok(());
+        }
+        if !Self::evaluated_singleton(pick.of) {
+            return unaudited("card choice from several players' zones");
+        }
+        self.audit_evaluated_player(pick.of)?;
+        if let ZoneExpr::Command { of } = pick.zone {
+            return Self::commanders_of(of, pick.filter);
+        }
+        if !pick.hidden() {
+            return self.reads(pick.zone, pick.filter);
+        }
+        if pick.of != pick.player {
+            return unaudited("card choice from a hand its chooser can't see");
+        }
+        self.reads_cards(pick.filter)
+    }
+
+    /// CR 903.3d: a set in the command zone is that player's commanders there.
+    /// Nothing else in the zone is a card an effect moves.
+    pub(in crate::kir::check) fn commanders_of(
+        of: &PlayerExpr,
+        filter: &crate::kir::Pred,
+    ) -> Result<(), KirError> {
+        match filter.0.as_slice() {
+            [Atom::CommanderOf { player }] if *player == *of => Ok(()),
+            _ => unaudited("command zone filter"),
+        }
     }
 
     fn choose_objects_source(
@@ -193,7 +265,10 @@ impl Walk<'_, '_> {
             from,
             SetExpr::Revealed { .. }
                 | SetExpr::Matching {
-                    zone: ZoneExpr::Battlefield,
+                    zone: ZoneExpr::Battlefield
+                        | ZoneExpr::Hand { .. }
+                        | ZoneExpr::Graveyard { .. }
+                        | ZoneExpr::Command { .. },
                     ..
                 }
                 | SetExpr::Past { .. }

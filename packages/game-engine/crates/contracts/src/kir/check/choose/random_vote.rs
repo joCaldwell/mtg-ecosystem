@@ -2,7 +2,7 @@
 use std::collections::BTreeSet;
 
 use crate::Quantity;
-use crate::kir::check::{KirError, RefKind, VOTE_WORDS, Walk, kind, unaudited};
+use crate::kir::check::{CardPool, KirError, RefKind, VOTE_WORDS, Walk, kind, unaudited};
 use crate::kir::{Amount, ChoiceDomain, Node, PlayerExpr, Ref, SetExpr, ValueDomain, ZoneExpr};
 
 impl Walk<'_, '_> {
@@ -51,19 +51,30 @@ impl Walk<'_, '_> {
         if !player.is_you() {
             return unaudited("random outcome needs its controller");
         }
-        let graveyard = matches!(
-            domain,
+        let cards = match domain {
             ChoiceDomain::Objects {
-                set: SetExpr::Matching {
-                    zone: ZoneExpr::Graveyard { .. },
-                    ..
-                },
+                set: SetExpr::Matching { zone, .. },
                 ..
-            }
-        );
+            } => match zone {
+                ZoneExpr::Graveyard { of } => Some((of, false)),
+                ZoneExpr::Hand { of } => Some((of, true)),
+                _ => None,
+            },
+            _ => None,
+        };
         self.bind(var, bound)?;
-        if graveyard {
-            self.graveyard_pools.push(var);
+        if let ChoiceDomain::Objects { maximum, .. } = domain {
+            self.pick(var, maximum.as_fixed() == Some(&Quantity::from(1)), false);
+        }
+        if let Some((owner, hand)) = cards {
+            self.card_pools.push(CardPool {
+                var,
+                hand,
+                command: false,
+                taker: Some(player.clone()),
+                owner: Some(owner.clone()),
+                creature: false,
+            });
         }
         // CR 705.1, 706.1: one flip or roll performs its body once.
         let result = if matches!(domain, ChoiceDomain::Value { .. }) {
@@ -74,8 +85,8 @@ impl Walk<'_, '_> {
         } else {
             self.nested(body, true)
         };
-        if graveyard {
-            self.graveyard_pools.pop();
+        if cards.is_some() {
+            self.card_pools.pop();
         }
         self.bound.pop();
         result
@@ -109,11 +120,10 @@ impl Walk<'_, '_> {
         result
     }
 
-    /// CR 608.2d, 400.2: a random pick takes a fixed number of objects,
-    /// as many as possible, from a public set: the battlefield or the
-    /// controller's graveyard. Nothing publishes which objects a pick
-    /// took, so a pick from a hidden zone is rejected rather than left
-    /// unpublished.
+    /// CR 608.2d, 400.2: a random pick takes a fixed number of objects, as
+    /// many as possible, from the battlefield, the controller's graveyard or
+    /// a player's whole hand. Nobody, that hand's owner included, learns
+    /// which cards it took until they are shown or moved (CR 701.9b).
     fn audit_random_pick(
         &self,
         set: &SetExpr,
@@ -129,6 +139,13 @@ impl Walk<'_, '_> {
                 zone: zone @ ZoneExpr::Graveyard { of },
                 filter,
             } if of.is_you() => self.reads(zone, filter)?,
+            // A description would tell that the hand holds such a card.
+            SetExpr::Matching {
+                zone: ZoneExpr::Hand { of },
+                filter,
+            } if filter.is_empty() && Self::evaluated_singleton(of) => {
+                self.audit_evaluated_player(of)?;
+            }
             SetExpr::Matching {
                 zone: ZoneExpr::Hand { .. } | ZoneExpr::Library { .. } | ZoneExpr::Exile,
                 ..

@@ -201,7 +201,11 @@ fn installed_rule_kinds(
         // the event's object or a member of an earlier step's set still on
         // the battlefield, binds as installed; a departed one installs
         // nothing.
-        InstallableRule::UntapSkip { affects, next } => {
+        InstallableRule::UntapSkip {
+            affects,
+            next,
+            yours,
+        } => {
             let objects = match affects {
                 SetExpr::Targets { slots } => txn.legal_kernel_object_targets(frame, slots)?,
                 SetExpr::One {
@@ -218,6 +222,10 @@ fn installed_rule_kinds(
                     .live_object(txn, *role)?
                     .into_iter()
                     .collect(),
+                // CR 109.5, 400.7: the source as it was when activated.
+                SetExpr::One {
+                    object: Ref::Source,
+                } => vec![txn.entry(frame.stack_id)?.source_id()?],
                 SetExpr::Pool {
                     pool: Ref::BoundVar { .. },
                 }
@@ -230,12 +238,14 @@ fn installed_rule_kinds(
                 }
                 _ => return Err("unaudited untap skip scope".into()),
             };
+            let you = txn.entry(frame.stack_id)?.controller;
             return Ok(objects
                 .into_iter()
                 .filter(|object| txn.is_battlefield_object(*object))
                 .map(|target| ResolvedEffectKind::UntapSkip {
                     target,
                     next: *next,
+                    of: yours.then_some(you),
                 })
                 .collect());
         }

@@ -29,7 +29,7 @@ const api = async (method, path = '', body) => {
 // A seed without a token catalog returns only cards from token searches.
 {
   const response = await fetch(`${base}/api/search?q=treasure&filter=off&tokens=on`, { headers: { Cookie: 'checks_user=1' } });
-  const found = response.ok ? await response.json() : [];
+  const found = response.ok ? (await response.json()).cards : [];
   if (!found.some((c) => c.name === 'Treasure' && /\bToken\b/.test(c.type_line ?? ''))) {
     console.error('This check needs a seed with a token catalog; rebuild the seeds: sh scripts/engine-env.sh node packages/deck-builder/browser-checks/seed.ts');
     process.exit(2);

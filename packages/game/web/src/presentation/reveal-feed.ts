@@ -25,7 +25,7 @@ export function revealsIn(events: readonly VisibleTableEvent[], view: View, befo
 }
 
 /** A reveal the table shows beside its player for a beat; `id` orders them. */
-export interface QueuedReveal extends Reveal { readonly id: number }
+export interface QueuedReveal extends Reveal { readonly id: number; readonly cursor: string; readonly turn: number }
 export interface RevealFeed {
   readonly scope: string;
   readonly cursor: string | null;
@@ -44,10 +44,18 @@ export function observeReveals(feed: RevealFeed | null, scope: string, steps: re
     const view = observation.view;
     const added = next.view ? revealsIn(events ?? [], view, next.view) : [];
     const [active, ...pending] = next.queue;
-    const latest = [...pending, ...added.map((reveal, i) => ({ ...reveal, id: next.next + i }))].slice(-MAX_PENDING_REVEALS);
+    const latest = [...pending, ...added.map((reveal, i) => ({ ...reveal, id: next.next + i, cursor, turn: view.turn.number }))].slice(-MAX_PENDING_REVEALS);
     next = { scope, cursor, view, next: next.next + added.length, queue: added.length ? (active ? [active, ...latest] : latest) : next.queue };
   }
   return next;
+}
+
+/** How long the first reveal stands: its usual time, only briefly once another
+ * waits or its turn is over, and the last one of the step that asked the
+ * viewer's open question (`asked`, its cursor) until the answer. */
+export function revealPace({ queue: [shown, waiting], view }: RevealFeed, asked: string | null): 'brief' | 'stay' | undefined {
+  if (shown?.cursor === asked) return waiting ? undefined : 'stay';
+  return waiting || shown?.turn !== view?.turn.number ? 'brief' : undefined;
 }
 
 /** The table finished showing reveal `id`. */

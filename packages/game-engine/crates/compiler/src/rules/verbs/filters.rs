@@ -247,6 +247,11 @@ pub(super) fn pilot_filter_relative(
         filter.control = None;
         filter.controlled_by = None;
     }
+    // CR 109.2: what a player controls is on the battlefield unless said
+    // otherwise, so naming it adds nothing.
+    if (filter.zone.as_deref()).is_some_and(crate::operands::battlefield) {
+        filter.zone = None;
+    }
     let relation = compared(cx, printed, &mut filter)?;
     let other = referent::other_atom(cx, printed, &mut filter)?;
     // CR 400.7: "that entered this turn" is the candidate's own entry.
@@ -342,21 +347,12 @@ pub(super) fn graveyard_filter(
         Some(Owner::Their | Owner::ThatPlayer) if let Some(of) = mover => {
             kir::ZoneExpr::Graveyard { of }
         }
-        Some(Owner::Your) => kir::ZoneExpr::Graveyard {
-            of: PlayerExpr::you(cx.context),
+        Some(Owner::Any) => kir::ZoneExpr::Graveyards,
+        owner => match moving::whose(cx, owner, None)? {
+            Some(PlayerExpr::EachPlayer) => kir::ZoneExpr::Graveyards,
+            Some(of) if of.is_you() || of.is_target() => kir::ZoneExpr::Graveyard { of },
+            _ => return Err(operand("set", "graveyard_owner")),
         },
-        Some(Owner::AllPlayers | Owner::Any | Owner::EachPlayer) => kir::ZoneExpr::Graveyards,
-        Some(Owner::PlayerRef(player))
-            if matches!(
-                &**player,
-                ast::PlayerRef::TargetPlayer(_) | ast::PlayerRef::TargetOpponent(_)
-            ) =>
-        {
-            kir::ZoneExpr::Graveyard {
-                of: pilot_player(cx, player)?,
-            }
-        }
-        _ => return Err(operand("set", "graveyard_owner")),
     };
     let whole = filter;
     let mut filter = filter.clone();

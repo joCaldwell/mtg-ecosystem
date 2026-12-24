@@ -180,7 +180,7 @@ function header(view: { deck: DeckView["deck"]; computed: { card_count: number; 
 
 function compactHeader(db: Database, actor: Actor, deckId: number): string {
   const deck = requireDeck(db, actor, deckId);
-  const { n } = db.prepare("SELECT COALESCE(SUM(quantity),0) n FROM deck_cards WHERE deck_id=? AND maybe=0 AND role<>'companion'").get(deckId) as { n: number };
+  const { n } = db.prepare("SELECT TOTAL(quantity) n FROM deck_cards WHERE deck_id=? AND maybe=0 AND role<>'companion'").get(deckId) as { n: number };
   const parent = deck.parent_id == null ? null : db.prepare("SELECT id,name FROM decks WHERE id=? AND user_id=?").get(deck.parent_id, actor.user_id) as { id: number; name: string } | undefined;
   return header({ deck: { ...deck, publish_decisions: !!deck.publish_decisions, parent: parent ?? null,
     upstream: deck.parent_slug && deck.parent_owner_handle ? { slug: deck.parent_slug, owner_handle: deck.parent_owner_handle, name: deck.parent_name ?? "" } : null },

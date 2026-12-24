@@ -153,11 +153,9 @@ impl ManaProbe {
                 break;
             }
             if !self.payable_without_color {
-                let mut generic = c.mana_cost.clone();
-                generic.generic.add(&Quantity::from(
-                    (generic.colored.len() + c.hybrid_mana.len()) as i64,
-                ));
-                generic.colored.clear();
+                let mut mana = c.mana_cost.total();
+                mana.add(&Quantity::from(c.hybrid_mana.len() as i64));
+                let generic = mtg_contracts::ManaCost::new(mana, vec![]);
                 self.payable_without_color = can_fund(catalog, view, generic, &[]);
             }
         }

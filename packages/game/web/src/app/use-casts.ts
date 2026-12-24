@@ -5,7 +5,7 @@ import { castsAt, clearCasts, observeCasts, type CastFeed, type CastRow } from '
 import type { TrailStep } from '../session/read-state.ts';
 
 /** What the bots cast, as of the step on screen: the row, then the list until
- * the viewer's first answer (`clear`). */
+ * the viewer's first action on their own turn (`clear`). */
 export function useCasts(trail: readonly TrailStep[], scope: string | null, { step, row }: { readonly step: { readonly cursor: string } | undefined; readonly row: CastRow | null },
   stackAt: (step: TrailStep) => readonly PlayCard[] | null, speed: BeatSpeed, textCards: boolean): { readonly casts: PlayCasts; readonly clear: () => void } {
   const [kept, setFeed] = useState<CastFeed | null>(null);

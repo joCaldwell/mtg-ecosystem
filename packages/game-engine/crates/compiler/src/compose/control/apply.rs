@@ -504,7 +504,7 @@ fn wrap(
             if prefix.len() > total
                 || names::nodes(&prefix)
                     .zip(names::nodes(&block))
-                    .any(|(a, b)| a.unnamed() != b.unnamed())
+                    .any(|(a, b)| !crate::rules::same_but_entry(a.unnamed(), b.unnamed()))
             {
                 return reject("wrap_splits_instruction");
             }

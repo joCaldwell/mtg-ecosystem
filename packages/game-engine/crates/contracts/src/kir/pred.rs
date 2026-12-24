@@ -474,6 +474,17 @@ impl Pred {
     /// CR 702.16a,g: fixed characteristic qualities. A lone color has
     /// its own keyword. Even inside an alternative, X is outside this surface.
     pub fn valid_protection(qualities: &[Self]) -> bool {
+        !qualities.is_empty()
+            && qualities.iter().enumerate().all(|(i, q)| {
+                q.fixed_quality()
+                    && !matches!(q.0.as_slice(), [Atom::Color { .. }])
+                    && !qualities[..i].contains(q)
+            })
+    }
+
+    /// Whether it is a quality an object has or not by its characteristics
+    /// alone, whatever X was.
+    pub fn fixed_quality(&self) -> bool {
         fn fixed(pred: &Pred) -> bool {
             !pred.is_empty()
                 && pred.0.iter().all(|atom| match atom {
@@ -482,13 +493,16 @@ impl Pred {
                     _ => true,
                 })
         }
-        !qualities.is_empty()
-            && qualities.iter().enumerate().all(|(i, q)| {
-                q.characteristics_only()
-                    && fixed(q)
-                    && !matches!(q.0.as_slice(), [Atom::Color { .. }])
-                    && !qualities[..i].contains(q)
-            })
+        self.characteristics_only() && fixed(self)
+    }
+
+    /// CR 702.11d, 702.16a: the words after "from": a colour's name or
+    /// [`Self::protection_name`].
+    pub fn quality_words(&self) -> Option<String> {
+        match self.0.as_slice() {
+            [Atom::Color { color }] => Some(color.word().to_owned()),
+            _ => self.protection_name(),
+        }
     }
 
     /// True when the predicate has no atoms and admits every object.
@@ -653,6 +667,10 @@ pub enum ZoneExpr {
         of: PlayerExpr,
     },
     Library {
+        of: PlayerExpr,
+    },
+    /// CR 408.3, 903.3d: the cards in the command zone this player owns.
+    Command {
         of: PlayerExpr,
     },
     #[serde(deserialize_with = "no_operands")]
@@ -842,6 +860,12 @@ impl Pred {
             }
             _ => false,
         })
+    }
+
+    /// CR 109.2: "Zombies you control" means creatures, as a keyword that
+    /// says "this creature" reads its holder.
+    pub fn names_creatures(&self) -> bool {
+        self.creature_filter(true)
     }
 
     /// CR 109.2, 308.2: a modifier may name a creature type alone

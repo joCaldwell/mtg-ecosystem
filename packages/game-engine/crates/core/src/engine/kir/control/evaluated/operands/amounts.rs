@@ -220,7 +220,7 @@ fn evaluated_amount(
         // turn as `var`; zero when no player is denoted.
         Amount::Greatest {
             var,
-            over: Domain::Players { players },
+            over: Domain::Players { players, .. },
             of,
         } => return evaluated_greatest_over_players(txn, task, *var, players, of),
         Amount::CountersOn {

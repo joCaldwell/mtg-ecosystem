@@ -1,13 +1,13 @@
 //! Constructing, quoting, and locking spell casting costs from routes, options, and targets.
 use super::validate::{base_option, base_symbols, entry_symbols, repeats_mana_cost, spell_symbols};
-use super::{CostLock, Price, locked_activation_total};
+use super::{CostLock, OpenCut, Price, locked_activation_total};
 use crate::engine::cast::BasePrice;
 use crate::engine::{
     CardFace, CardId, CastRole, CastZone, CostTerm, Definition, FaceDownCast, Frame, ManaCost,
     ObjectId, PlayCost, PlayerId, Quantity, RulesTxn, StackInstance, Zone, cast, casting,
     optional_costs, stack_costs, zero_mana_cost,
 };
-use mtg_contracts::kir::PermissionMana;
+use mtg_contracts::{SpendOnly, kir::PermissionMana};
 
 impl RulesTxn {
     /// CR 601.2c, 601.2f, 115.3: the total the top spell would lock at if
@@ -35,14 +35,14 @@ impl RulesTxn {
     }
 
     /// CR 601.2b, 601.2f: the total `entry` would lock at, had it also
-    /// announced what `declare` writes and no targets yet, and whether its
-    /// targets could lower it.
+    /// announced what `declare` writes and no targets yet, and what its
+    /// targets or an open pick could still take off.
     #[inline]
     pub(in crate::engine) fn quote_declared(
         &self,
         entry: &StackInstance,
         declare: impl FnOnce(&mut cast::Declaration),
-    ) -> Result<(ManaCost, bool), String> {
+    ) -> Result<(ManaCost, OpenCut), String> {
         quote_declared_impl(self, entry, declare)
     }
 
@@ -57,10 +57,13 @@ fn quote_declared_impl(
     txn: &RulesTxn,
     entry: &StackInstance,
     declare: impl FnOnce(&mut cast::Declaration),
-) -> Result<(ManaCost, bool), String> {
+) -> Result<(ManaCost, OpenCut), String> {
     let mut quoted = entry.clone();
     declare(&mut quoted.declaration);
-    quote_declared(txn, quoted)
+    match optional_costs::as_announced(txn, entry, &quoted.declaration)? {
+        Some(aura) => quote_declared(&aura, quoted),
+        None => quote_declared(txn, quoted),
+    }
 }
 
 /// CR 601.3b: the option of the cast face that lets it be cast from this
@@ -268,7 +271,9 @@ fn spell_price(
         cast.permission.as_ref(),
     )?;
     let x = mtg_contracts::x_part(base.x, declared.x.as_ref());
-    price.base.generic.add(&x);
+    price.only = definition.spend_only;
+    let add_x = |cost: &mut ManaCost, x| SpendOnly::add_x(definition.spend_only.as_ref(), cost, x);
+    add_x(&mut price.base, x);
     price.less.add(
         &cast
             .picked
@@ -300,7 +305,7 @@ fn spell_price(
         if let Some(mana) = &option.mana {
             let mut owed = mana.clone();
             let x = mtg_contracts::x_part(option.x, declared.x.as_ref());
-            owed.generic.add(&x);
+            add_x(&mut owed, x);
             price.terms.push(owed);
         }
     }
@@ -315,8 +320,7 @@ fn spell_price(
         if let Some(mana) = option.mana.as_ref().filter(|_| option.announced_extra()) {
             let mut owed = zero_mana_cost();
             for _ in 0..row.times {
-                owed.generic.add(&mana.generic);
-                owed.colored.extend_from_slice(&mana.colored);
+                owed.add(mana);
             }
             if repeats_mana_cost(txn, &row.option) {
                 let mut part = mtg_contracts::x_part(
@@ -324,7 +328,7 @@ fn spell_price(
                     declared.x.as_ref(),
                 );
                 part.multiply(&Quantity::from(i64::from(row.times)));
-                owed.generic.add(&part);
+                add_x(&mut owed, part);
             }
             price.options.push((row.option.clone(), owed));
         }
@@ -360,22 +364,29 @@ fn construct_spell_cost(
     spell_price(txn, source, cast, declared)?.total(Some(lock))
 }
 
-fn quote_declared(txn: &RulesTxn, mut quoted: StackInstance) -> Result<(ManaCost, bool), String> {
+fn quote_declared(
+    txn: &RulesTxn,
+    mut quoted: StackInstance,
+) -> Result<(ManaCost, OpenCut), String> {
     if !quoted.kind.is_spell() {
         let declared = &quoted.declaration;
         let cost = txn
             .entry_activated(&quoted)?
             .announced_cost(&declared.hybrid, declared.x.as_ref());
         let lock = quoted.payment.lock.as_ref();
-        return Ok((locked_activation_total(cost, lock)?, false));
+        return Ok((locked_activation_total(cost, lock)?, OpenCut::None));
     }
     let base = optional_costs::announced_base(txn, &quoted)?;
     let cast = quoted.cast.as_mut().ok_or("missing quoted cast")?;
     cast.base = base;
     let from = cast.from;
-    let reducible = txn.cost_reduced_by_targets(quoted.source_id()?, quoted.controller, from)?
-        || optional_costs::open_pick(txn, &quoted)?.is_some_and(|slot| slot.option.less.is_some());
-    Ok((spell_lock_at(txn, &quoted, 0)?.1, reducible))
+    let mut open = txn.open_target_cut(quoted.source_id()?, quoted.controller, from)?;
+    for slot in optional_costs::pick_slots(txn, &quoted)? {
+        if slot.picked.is_none() {
+            open = open.and(&optional_costs::most_reduction(txn, &quoted, slot.option)?);
+        }
+    }
+    Ok((spell_lock_at(txn, &quoted, 0)?.1, open))
 }
 
 fn lock_spell_cost(txn: &mut RulesTxn) -> Result<(), String> {
@@ -403,8 +414,8 @@ fn lock_spell_cost(txn: &mut RulesTxn) -> Result<(), String> {
     Ok(())
 }
 
-/// CR 601.2f: it reads only the targets already bound and sets no reducible
-/// flag, so an "if it targets" reduction waiting on an unbound target is
+/// CR 601.2f: it reads only the targets already bound and reports no open
+/// cut, so an "if it targets" reduction waiting on an unbound target is
 /// left out and the quote overstates; overstating is safe.
 fn quote_announced_targets_cost(
     txn: &RulesTxn,
@@ -440,7 +451,7 @@ pub(in crate::engine) fn stack_base_cost(
     if let BasePrice::Option { .. } = &cast.base {
         let symbols = entry_symbols(txn, entry)?;
         let x = mtg_contracts::x_part(symbols.x, entry.declaration.x.as_ref());
-        base.generic.add(&x);
+        SpendOnly::add_x(definition.spend_only.as_ref(), &mut base, x);
         for choice in entry.declaration.hybrid.iter().take(symbols.hybrid.len()) {
             choice.add_to(&mut base);
         }

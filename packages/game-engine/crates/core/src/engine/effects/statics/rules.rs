@@ -169,7 +169,8 @@ fn untap_step_set(txn: &RulesTxn) -> Result<Option<UntapStepSet>, String> {
     // CR 502.3, 611.2a: a resolved skip names the incarnation it bound.
     let skipped = |object: ObjectId| {
         txn.state.rules.effects.iter().any(|effect| {
-            matches!(effect.kind, ResolvedEffectKind::UntapSkip { target, .. } if target == object)
+            matches!(effect.kind, ResolvedEffectKind::UntapSkip { target, of, .. }
+                if target == object && of.is_none_or(|player| player == active))
         })
     };
     let mut set = Vec::new();

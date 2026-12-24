@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use mtg_contracts::kir::{
     Amount, ChoiceDomain, ChosenValue, Node, PlayerExpr, Pred, SetExpr, StepDecision, ValueDomain,
+    ZoneExpr,
 };
 
 use super::super::{
@@ -89,6 +90,33 @@ fn forced_pick(txn: &RulesTxn, from: &SetExpr, objects: &[ObjectId]) -> Result<b
     })
 }
 
+/// CR 402.3: whether to ask a pick from a hand, `None` for any other pick:
+/// whenever the hand holds a card that may stay, even if none fits. Skipping
+/// the question would tell every other player what the hand holds.
+pub(in crate::engine::kir::control) fn hidden_pick(
+    txn: &RulesTxn,
+    task: &Task,
+    from: &SetExpr,
+    candidates: usize,
+    minimum: usize,
+) -> Result<Option<bool>, String> {
+    let SetExpr::Matching {
+        zone: zone @ ZoneExpr::Hand { .. },
+        ..
+    } = from
+    else {
+        return Ok(None);
+    };
+    let hand = SetExpr::Matching {
+        zone: zone.clone(),
+        filter: Pred::default(),
+    };
+    let held = txn.control_objects(task, &hand)?.len();
+    Ok(Some(
+        held > 0 && (minimum < candidates || candidates < held),
+    ))
+}
+
 /// CR 609.3: take as many as possible when fewer objects qualify.
 pub(in crate::engine::kir::control) fn capped(n: &Quantity, available: usize) -> usize {
     (n.to_u32().unwrap_or(u32::MAX) as usize).min(available)
@@ -149,13 +177,13 @@ pub(super) fn step_object_pick_answer(
     }
     let pending = txn.rules_mut().pending.take();
     if !txn.is_live(chooser) {
-        return skip_pick(txn, task);
+        return departed_choice(txn, task);
     }
     let Node::Choose { var, .. } = node else {
         return Err("missing choose node".into());
     };
     let (offered, min, max) = queries::offered_pick(txn, &task, node, remaining, minimum, maximum)?;
-    if offered.is_empty() {
+    if offered.is_empty() && !node.card_pick().is_some_and(|pick| pick.hidden()) {
         if choosing_for_action(txn, &task)? {
             return txn.return_kernel(task.resume);
         }
@@ -222,7 +250,7 @@ pub(super) fn step_value_answer(
 ) -> Result<(), String> {
     let input = txn.rules_mut().pending.take();
     if !txn.is_live(chooser) {
-        return txn.return_kernel(task.resume);
+        return departed_choice(txn, task);
     }
     if let Node::Choose {
         domain: ChoiceDomain::Instructions { options },
@@ -352,9 +380,8 @@ pub(super) fn step_pick_inspected_answer(
         return Err("missing inspected choice".into());
     };
     let input = txn.rules_mut().pending.take();
-    // CR 800.4a: a chooser who has left the game makes no choice.
     if !txn.is_live(chooser) {
-        return txn.return_kernel(task.resume);
+        return departed_choice(txn, task);
     }
     // CR 800.4a: when every inspected card has left the game, nothing
     // is asked and nothing is chosen.
@@ -545,9 +572,21 @@ pub(super) fn step_object_choice(
         txn.install_kernel(task);
         return Ok(());
     }
-    if max == 0 {
-        bind_pick(txn, task, var, vec![])?;
-    } else if (single && forced_pick(txn, from, &objects)?) || (!single && min == objects.len()) {
+    // CR 401.4: taking the whole hand still leaves its order to choose.
+    let ordered = max > 1 && node.card_pick().is_some_and(|pick| pick.ordered());
+    let forced = match hidden_pick(txn, &task, from, objects.len(), min)? {
+        _ if ordered => false,
+        Some(asked) => !asked,
+        None => {
+            max == 0
+                || (single && forced_pick(txn, from, &objects)?)
+                || (!single && min == objects.len())
+        }
+    };
+    if forced {
+        if max == 0 {
+            objects.clear();
+        }
         bind_pick(txn, task, var, objects)?;
     } else {
         task.stage = Stage::Ask(AskKind::Pick {
@@ -602,6 +641,42 @@ pub(super) fn step_player_choice(
         minimum,
         maximum,
     });
+    txn.install_kernel(task);
+    Ok(())
+}
+
+/// CR 800.4g: the choice `task` asks of a player who has left the game. When the
+/// controller chose that player from their opponents, and something is still
+/// there to choose from, the controller chooses again among those left and that
+/// one is asked. Any other choice is skipped: nearly always it is about what was
+/// the player's own and left with them (CR 800.4a).
+fn departed_choice(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
+    let Some(depth) = task.path().len().checked_sub(2) else {
+        return skip_pick(txn, task);
+    };
+    let naming = queries::node_at_path(txn, &task.path()[..depth])?.0;
+    let Some((chosen, member)) = naming.chosen_opponent_vars() else {
+        return skip_pick(txn, task);
+    };
+    let offers = match txn.node_at(&task)?.0 {
+        Node::Choose {
+            domain: ChoiceDomain::Objects { set, .. },
+            ..
+        } => !txn.control_objects(&task, set)?.is_empty(),
+        Node::Choose {
+            domain: ChoiceDomain::Instructions { options },
+            ..
+        } => !txn.possible_options(&task, options)?.is_empty(),
+        _ => true,
+    };
+    if !offers {
+        return skip_pick(txn, task);
+    }
+    task.path.truncate(depth);
+    task.iterations.pop();
+    task.bindings.remove(&member);
+    task.bindings.remove(&chosen);
+    task.stage = Stage::Run;
     txn.install_kernel(task);
     Ok(())
 }

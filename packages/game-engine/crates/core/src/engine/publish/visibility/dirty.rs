@@ -95,6 +95,10 @@ pub(super) fn compute_dirty_cards(
             dirty.insert(entry.source.card);
         }
     }
+    if rules.activation_uses != old.rules.activation_uses {
+        let changed = (rules.activation_uses).symmetric_difference(&old.rules.activation_uses);
+        dirty.extend(changed.map(|used| used.source.card));
+    }
     if rules.cast_uses != old.rules.cast_uses {
         let uses = [&rules.cast_uses, &old.rules.cast_uses];
         dirty.extend((uses.into_iter().flatten().flatten()).map(|used| used.limited.source.card));

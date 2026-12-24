@@ -64,11 +64,11 @@ impl Named for Static {
 pub(super) fn cost_contribution(
     x: &ast::StaticEffectCrewContribution,
 ) -> Result<kir::CostContribution, Failure> {
+    use KeywordAbility::{Crew, Saddle};
     use ast::{
         StaticEffectCrewContributionActionsItem as Action,
         StaticEffectCrewContributionValue as Value,
     };
-    use mtg_contracts::ActivationKeyword::{Crew, Saddle};
     if !crate::references::names_source(&x.what) {
         return Err(gap("crew-contribution:source"));
     }

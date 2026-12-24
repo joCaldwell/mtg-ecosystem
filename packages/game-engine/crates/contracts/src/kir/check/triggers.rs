@@ -147,6 +147,9 @@ impl Walk<'_, '_> {
                 TakeFrom::Target { slot, member } => {
                     self.reference(&Ref::Target { slot, member })?;
                 }
+                TakeFrom::SourceSuccessor => {
+                    self.reference(&Ref::SourceSuccessor)?;
+                }
                 TakeFrom::Event { .. } | TakeFrom::Became => {}
             }
         }
@@ -207,6 +210,10 @@ impl Walk<'_, '_> {
                 } else {
                     TakenEntry::facts(id, target.records_controller())
                 })
+            }
+            TakeFrom::SourceSuccessor => {
+                self.reference(&Ref::SourceSuccessor)?;
+                Ok(TakenEntry::objects(id, true, Home::Public))
             }
             // Only a keyword's own trigger takes it ([`Node::rebound`],
             // [`Node::delayed_permanent_move`]).
@@ -342,7 +349,7 @@ impl Walk<'_, '_> {
             announced_x: false,
             divided: program.division.is_some(),
             single_cost_object: false,
-            exiles_graveyard_source: false,
+            exiles_source: false,
             chosen_counter_removal: false,
         };
         let mut used = BTreeSet::new();

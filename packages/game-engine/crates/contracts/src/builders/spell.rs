@@ -20,20 +20,10 @@ impl SpellProgram {
             },
             _ => node,
         };
-        // CR 701.24d: a shuffle of cards in your graveyard still
-        // names your library when no cards were chosen.
-        let shuffle = matches!(
-            node.verb(),
-            Some(kir::Verb::Move {
-                to: kir::Destination::OwnerLibraryShuffled,
-                ..
-            })
-        );
         kir::target_slots(node).iter().all(|&slot| {
             self.targets.get(slot as usize).is_some_and(|target| {
                 target.permanent().is_some()
                     || target.route() == Some(TargetRoute::Object)
-                        && (!shuffle || target.is_own_graveyard())
                     // CR 115.4, 120.3: only damage acts on players and
                     // permanents alike.
                     || target.route() == Some(TargetRoute::Entity)
@@ -177,7 +167,7 @@ impl SpellProgram {
                     subtypes: kir::SubtypesValue::list(["Elemental"]),
                 },
                 kir::Change::AddKeywords {
-                    keywords: vec![KeywordAbility::Haste],
+                    keywords: vec![KeywordAbility::Haste.into()],
                 },
                 kir::Change::SetPowerToughness {
                     power: Some(kir::Amount::fixed(0)),

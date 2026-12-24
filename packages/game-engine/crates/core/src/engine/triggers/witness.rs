@@ -9,7 +9,7 @@ mod pattern;
 mod tap_damage;
 
 use pattern::{additional_triggers, first_milled, pattern_holds};
-pub(in crate::engine) use tap_damage::{tap_damage, tap_damage_due};
+pub(in crate::engine) use tap_damage::{TapEffects, tap_damage_due, tap_effects};
 
 impl PendingTrigger {
     /// Visits every committed occurrence id this trigger was captured with.
@@ -418,7 +418,11 @@ fn collect_pass(
                         let Some(host) = identity(&Ref::AttachedTo) else {
                             continue;
                         };
-                        Some(observers.current(host)?.controller)
+                        // CR 603.2: a host this very event took away has none.
+                        let Ok(host) = observers.current(host) else {
+                            continue;
+                        };
+                        Some(host.controller)
                     } else {
                         None
                     },
@@ -471,14 +475,7 @@ fn collect_pass(
                     // CR 102.1, 500.1: "during your turn" or an opponent's.
                     && super::in_turn_window(live_txn, definition.condition.turn(), you)
                     && match object {
-                        Some(object) => matches!(
-                            (definition.functioning_zone, object.zone),
-                            (FunctioningZone::Battlefield, Zone::Battlefield)
-                                | (FunctioningZone::Stack, Zone::Stack)
-                                | (FunctioningZone::Exile, Zone::Exile)
-                                | (FunctioningZone::Hand, Zone::Hand { .. })
-                                | (FunctioningZone::Graveyard, Zone::Graveyard { .. })
-                        ),
+                        Some(object) => super::functions_in(definition, &object.zone),
                         None => definition.functioning_zone == FunctioningZone::Command,
                     }
                     && observers.is_live(you)

@@ -33,8 +33,8 @@
 //! Pinned Comprehensive Rules 2026-11-06:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::{
-    Capability, CardKind, CastOption, CastOptionKey, Color, KeywordAbility, PaidOptions, Quantity,
-    TargetRoute, TargetSpec, TokenRecipe,
+    Capability, CardKind, CastOption, CastOptionKey, Color, Keyword, KeywordAbility, KeywordList,
+    PaidOptions, Quantity, TargetRoute, TargetSpec, TokenRecipe,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -77,6 +77,7 @@ mod verbs;
 pub use activation::*;
 pub use amount::*;
 pub use check::*;
+pub(crate) use condition::activation_reads;
 pub use condition::{CondSite, ResolutionScope, check_cond, check_trigger_gate};
 pub use events::*;
 pub use history::*;

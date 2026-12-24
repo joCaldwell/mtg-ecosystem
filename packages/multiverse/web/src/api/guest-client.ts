@@ -258,7 +258,7 @@ export function guestMethods(account: AccountApi): Pick<AccountApi, Methods> {
       const deck = await current(id);
       return { decisions: displayLog(deck, oid), memories: [], ownership: [] };
     },
-    updateBrief: (id, patch) => edit(id, { kind: "brief", patch }),
+    updateBrief: (id, field, value, original) => edit(id, { kind: "brief", patch: { [field]: value }, expected: { [field]: original } }),
     createTag: (id, name) => edit(id, { kind: "tag", name }),
     renameTag: (id, key, name) => edit(id, { kind: "tag", key, name }),
     deleteTag: (id, key) => edit(id, { kind: "deleteTag", key }),
@@ -268,9 +268,11 @@ export function guestMethods(account: AccountApi): Pick<AccountApi, Methods> {
     exportDeck: async (id, options = {}) => send(pending.get(id)?.edit ?? await current(id), { kind: "export", options }),
     previewImport: async (id, text) => send<ImportDiff>(id ? await current(id) : blank("Import"), { kind: "preview", text }),
     importList: (id, text, note) => importGuest(id, "", "theorycrafted", text, note),
-    search: async (query, id, filter = true, signal, tokens = false) => id === undefined
-      ? account.search(query, undefined, filter, signal, tokens)
-      : send(await current(id), { kind: "search", query, filter, tokens }, signal),
+    search: async (query, options = {}, signal) => {
+      const { deckId, filterIdentity: filter = true, tokens = false, sort = "match", limit = 30 } = options;
+      return deckId === undefined ? account.search(query, options, signal)
+        : send(await current(deckId), { kind: "search", query, filter, tokens, sort, limit }, signal);
+    },
   };
 }
 

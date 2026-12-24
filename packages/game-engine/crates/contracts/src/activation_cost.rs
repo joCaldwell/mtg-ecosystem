@@ -24,11 +24,14 @@ pub enum ChosenCostAction {
     Tap,
 }
 
-/// CR 602.2b, 701.13a: battlefield exile takes the controlled source only.
+/// CR 602.2b, 701.13a: battlefield exile alone takes the controlled source only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CostCardZone {
     Battlefield,
+    /// CR 702.167a-b: from among permanents the payer controls and cards in
+    /// their graveyard.
+    BattlefieldOrGraveyard,
     Graveyard,
     Hand,
 }
@@ -36,6 +39,10 @@ pub enum CostCardZone {
 impl ChosenCostAction {
     pub const EXILE_FROM_BATTLEFIELD: Self = Self::Exile {
         from: CostCardZone::Battlefield,
+    };
+
+    pub const EXILE_FROM_EITHER: Self = Self::Exile {
+        from: CostCardZone::BattlefieldOrGraveyard,
     };
 
     pub const EXILE_FROM_GRAVEYARD: Self = Self::Exile {
@@ -136,8 +143,7 @@ impl CostTerm {
         match &mut term {
             _ if times == 1 => {}
             Self::Mana { cost } => {
-                cost.generic.multiply(&Quantity::from(i64::from(times)));
-                cost.colored = cost.colored.repeat(times as usize);
+                *cost = cost.times(&Quantity::from(i64::from(times))).ok()?;
             }
             Self::PayLife { amount } => amount.multiply(&Quantity::from(i64::from(times))),
             Self::Object {
@@ -369,17 +375,6 @@ impl<A: LifeAmount> ActivationCost<A> {
         }
     }
 
-    /// CR 601.2h: one chosen cost paid with permanents, beside any mana.
-    pub(crate) fn takes_chosen_permanents(&self) -> bool {
-        let chosen = self
-            .0
-            .iter()
-            .filter(|term| !matches!(term, CostTerm::Mana { .. }));
-        matches!(chosen.collect::<Vec<_>>()[..], [CostTerm::Object {
-            cost: ObjectCost::Chosen(cost),
-        }] if cost.action.takes_permanents())
-    }
-
     /// A chosen removal may spend counters on the source itself. Do not
     /// admit a second term that can change that same balance (CR 601.2h).
     pub(crate) fn competing_counter_cost(&self) -> Option<&'static str> {
@@ -411,7 +406,7 @@ impl<A: LifeAmount> ActivationCost<A> {
         let mut seen = [false; 9];
         for term in &self.0 {
             let (slot, valid) = match term {
-                CostTerm::Mana { cost } => (0, !cost.generic.is_negative()),
+                CostTerm::Mana { cost } => (0, cost.is_valid()),
                 CostTerm::TapSource => (1, battlefield),
                 CostTerm::Object {
                     cost: ObjectCost::Source { action },
@@ -426,40 +421,49 @@ impl<A: LifeAmount> ActivationCost<A> {
                             let [prefix @ .., last] = self.0.as_slice() else {
                                 return false;
                             };
-                            battlefield
-                                && !immediate
-                                && last == term
-                                && matches!(
-                                    prefix,
-                                    [] | [CostTerm::Mana { .. }]
-                                        | [CostTerm::TapSource]
-                                        | [CostTerm::Mana { .. }, CostTerm::TapSource]
-                                )
+                            let paid_first = match prefix {
+                                []
+                                | [CostTerm::Mana { .. }]
+                                | [CostTerm::TapSource]
+                                | [CostTerm::Mana { .. }, CostTerm::TapSource] => true,
+                                // CR 702.167a: craft.
+                                [
+                                    CostTerm::Mana { .. },
+                                    CostTerm::Object {
+                                        cost: ObjectCost::Chosen(cost),
+                                    },
+                                ] => {
+                                    cost.another
+                                        && cost.action == ChosenCostAction::EXILE_FROM_EITHER
+                                }
+                                _ => false,
+                            };
+                            battlefield && last == term && paid_first
                         }
                         ChosenCostAction::Sacrifice | ChosenCostAction::ReturnToHand => battlefield,
                         // CR 602.2a, 701.20a: a hand card reveals itself.
                         ChosenCostAction::Reveal => zone == FunctioningZone::Hand,
                         ChosenCostAction::Exile {
-                            from: CostCardZone::Hand,
+                            from: CostCardZone::BattlefieldOrGraveyard | CostCardZone::Hand,
                         }
                         | ChosenCostAction::Tap => false,
                     },
                 ),
                 // CR 602.2b, 601.2h: a hand or graveyard source pays with
-                // permanents it doesn't share a zone with (CR 702.49a).
+                // permanents (CR 702.49a), and a graveyard one with any objects.
                 CostTerm::Object {
                     cost: ObjectCost::Chosen(cost),
                 } => (
                     3,
                     // CR 601.2b, 602.2b: only an activation announces X.
                     (if immediate {
-                        cost.valid() && !cost.random
+                        cost.valid() && !cost.random || cost.valid_taking_all() && battlefield
                     } else {
                         cost.valid_counting_x() && !cost.picked_count()
                             || cost.valid_taking_all() && battlefield
                     }) && (battlefield
-                        || matches!(zone, FunctioningZone::Hand | FunctioningZone::Graveyard)
-                            && cost.action.takes_permanents()),
+                        || zone == FunctioningZone::Graveyard
+                        || zone == FunctioningZone::Hand && cost.action.takes_permanents()),
                 ),
                 CostTerm::RemovePlayerCounters { counter, amount } => (
                     8,
@@ -565,10 +569,7 @@ impl<A: LifeAmount> ActivationCost<A> {
     }
 
     pub fn fixed_mana(&self) -> ManaCost {
-        self.mana().cloned().unwrap_or_else(|| ManaCost {
-            generic: Quantity::zero(),
-            colored: vec![],
-        })
+        self.mana().cloned().unwrap_or_default()
     }
 
     pub fn taps_source(&self) -> bool {
@@ -581,6 +582,16 @@ impl<A: LifeAmount> ActivationCost<A> {
         })
     }
 
+    /// CR 601.2h: paying it moves the source to another zone.
+    pub fn moves_source(&self) -> bool {
+        self.0.iter().any(|term| {
+            matches!(term, CostTerm::Object {
+                cost: ObjectCost::Source { action },
+            } if *action != ChosenCostAction::Tap && *action != ChosenCostAction::Reveal)
+        })
+    }
+
+    /// CR 113.7a: whether paying it exiles the ability's own source.
     pub fn exiles_source(&self) -> bool {
         self.0.iter().any(|term| {
             matches!(
@@ -592,18 +603,6 @@ impl<A: LifeAmount> ActivationCost<A> {
                 }
             )
         })
-    }
-
-    /// The battlefield payment required by the ordinary immediate mana path.
-    /// CR 605.1a, 701.21a: the ability can pay with its source or with the
-    /// permitted permanent named by a chosen cost.
-    pub fn has_mana_object_payment(&self) -> bool {
-        self.taps_source()
-            || self.has_source_object_cost(ChosenCostAction::Sacrifice)
-            || self.chosen().is_some_and(|cost| {
-                cost.action == ChosenCostAction::Tap
-                    || (cost.action == ChosenCostAction::Sacrifice && cost.fixed_count() == Some(1))
-            })
     }
 
     pub fn chosen(&self) -> Option<&ChosenObjectCost> {

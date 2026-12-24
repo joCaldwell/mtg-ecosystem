@@ -8,8 +8,8 @@ use crate::engine::triggers::{
     order_reads,
 };
 use crate::engine::{
-    BatchCompletion, Frame, ManaCost, Quantity, ResolutionTriggerKey, RulesTxn, StackInstance,
-    StackKind, chosen_cost, copiable_identity, publish,
+    Frame, ResolutionTriggerKey, RulesTxn, StackInstance, StackKind, chosen_cost,
+    copiable_identity, publish,
 };
 use crate::query::PlayerView;
 use std::collections::BTreeSet;
@@ -81,8 +81,7 @@ fn check_trigger_entry(
             || entry.source_key.is_some()
             || (matches!(ability, EffectiveTriggerAbility::Rule { .. })
                 && entry.targets.count() != 0)
-            || entry.payment.total.generic != Quantity::zero()
-            || !entry.payment.total.colored.is_empty()
+            || !entry.payment.total.is_zero()
             || (entry.payment.paid.as_ref() != Some(&entry.payment.total)
                 && (entry.payment.paid.is_some() || txn.program_for(entry)?.targets.is_empty()))
             || trigger_id.0 >= txn.state.rules.next_trigger_id
@@ -125,11 +124,7 @@ fn check_trigger_entry(
         .ok_or("snapshot triggered invocation invariant")?;
     if trigger_id.0 >= txn.state.rules.next_trigger_id
         || entry.source_facts.is_none()
-        || entry.payment.total
-            != (ManaCost {
-                generic: Quantity::zero(),
-                colored: vec![],
-            })
+        || !entry.payment.total.is_zero()
     {
         return Err("snapshot triggered invocation invariant".into());
     }
@@ -156,10 +151,7 @@ pub(super) fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
     let frames = txn.state.rules.all_frames().collect::<Vec<_>>();
     let immediate = frames.iter().copied().flat_map(|frame| match frame {
         Frame::ManaTrigger { mana } => mana.ordered.as_slice(),
-        Frame::SettleBatch { batch } => match &batch.completion {
-            BatchCompletion::Mana { activation } => activation.children.as_slice(),
-            _ => &[],
-        },
+        Frame::ManaAbility { activation } => activation.children.as_slice(),
         _ => &[],
     });
     if txn.state.rules.pending_triggers.len()

@@ -5,12 +5,11 @@
 //! path with its reviewed target constraints.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 //!
-//! Child modules:
-//! - `audit`: zone-move audit across subject sets and destinations (`Walk::audit_move`).
-//! - `target`: announced-target zone-move audit and target-relation/link helpers.
+//! `origin` says where the named cards are and what is known of them;
+//! `accepts` says whether they may go to a place.
 
-mod audit;
-mod target;
+mod accepts;
+mod origin;
 
 use super::*;
 
@@ -27,7 +26,10 @@ impl VerbDesc for MoveZone {
                     object: Ref::Source,
                 },
                 to:
-                    Destination::OwnerLibraryShuffled
+                    Destination::Library {
+                        at: LibraryPlace::Shuffled { .. },
+                        ..
+                    }
                     | Destination::Exile {
                         face_down: false, ..
                     },
@@ -73,7 +75,7 @@ impl VerbDesc for MoveZone {
                 .map(drop),
             Verb::Move { what, to } => {
                 walk.set(what)?;
-                walk.destination(to)
+                walk.move_destination(to, false, walk.hand_pick(what))
             }
             _ => foreign(verb),
         }
@@ -86,7 +88,7 @@ impl VerbDesc for MoveZone {
         _evaluated: Option<(&'static VerbSignature, Evaluated<'_>)>,
     ) -> Result<Tiers, KirError> {
         match verb {
-            Verb::Move { what, to } => walk.audit_move(what, to),
+            Verb::Move { what, to } => walk.admits(what, to),
             Verb::ReturnFromLinkedExile
                 if walk.env.context == Context::Triggered
                     && walk.env.event.is_some_and(|event| {
@@ -128,20 +130,6 @@ impl VerbDesc for MoveZone {
         Ok(())
     }
 
-    fn nested(&self, _walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
-        match verb {
-            Verb::Move {
-                to: Destination::OwnerLibraryShuffled,
-                ..
-            } => unaudited("library shuffle movement needs a top-level instruction"),
-            Verb::Move {
-                to: Destination::BattlefieldWithEffects { .. },
-                ..
-            } => unaudited("entry effects require a direct instruction"),
-            _ => nested_default(verb),
-        }
-    }
-
     fn capabilities(&self, verb: &Verb, out: &mut BTreeSet<Capability>) {
         match verb {
             Verb::ReturnFromLinkedExile => {
@@ -158,21 +146,27 @@ impl Walk<'_, '_> {
         self.move_destination(to, false, false)
     }
 
-    /// CR 701.40a: a card a player chooses from their hand may enter face
-    /// down. Several would arrive in an order read from their hidden faces
-    /// (CR 708.5), so only one may.
+    /// Where a search puts its cards.
     pub(super) fn search_destination(&mut self, search: &SearchSpec) -> Result<(), KirError> {
-        if matches!(
-            search.to,
-            Destination::Battlefield {
-                face: EntryFace::Transformed,
-                ..
-            }
-        ) {
-            return unaudited("transformed search entry");
+        if let Destination::Battlefield {
+            face,
+            attached,
+            changes,
+            ..
+        } = &search.to
+            && (*face == EntryFace::Transformed || attached.is_some() || !changes.is_empty())
+        {
+            return unaudited("search entry modifiers");
         }
-        let one = search.maximum.as_fixed().and_then(Quantity::to_u32) == Some(1);
-        self.move_destination(&search.to, false, one && search.from == SelectionZone::Hand)
+        self.destination(&search.to)
+    }
+
+    /// CR 701.40a: whether `what` is a card a player chose from their hand,
+    /// which may enter face down. Several would arrive in an order read from
+    /// their hidden faces (CR 708.5), so only one may.
+    fn hand_pick(&self, what: &SetExpr) -> bool {
+        matches!(what, SetExpr::Pool { pool: Ref::BoundVar { id } }
+            if self.single_vars.contains(id) && self.card_pool(*id).is_some_and(|pool| pool.hand))
     }
 
     fn move_destination(
@@ -188,12 +182,15 @@ impl Walk<'_, '_> {
                 counters,
                 attacking,
                 face,
+                attached,
+                changes,
             } => {
                 // CR 708.2a: only a successor move supplies a listing.
                 // Manifest's audited member, or a card chosen from a hand,
                 // uses the default (CR 701.40a).
                 if let Some(entry) = face.face_down() {
-                    if *tapped || !counters.is_empty() || attacking.is_some() {
+                    if *tapped || !counters.is_empty() || attacking.is_some() || !changes.is_empty()
+                    {
                         return unaudited("face-down entry modifiers");
                     }
                     match entry.listing.as_deref() {
@@ -206,13 +203,18 @@ impl Walk<'_, '_> {
                 self.attack_entry(attacking.as_ref())?;
                 counters
                     .iter()
-                    .try_for_each(|entry| self.amount(&entry.amount))
+                    .try_for_each(|entry| self.amount(&entry.amount))?;
+                attached.iter().try_for_each(|host| self.set(host))?;
+                if changes.is_empty() {
+                    return Ok(());
+                }
+                self.entry_changes(changes)
             }
             Destination::Exile {
                 counters,
                 face_down,
             } => {
-                // CR 406.3: `audit_move` admits the one set that goes there.
+                // CR 406.3: `admits` takes the one set that goes there.
                 if *face_down && !self.scan && self.looked.is_empty() {
                     return unaudited("face-down exile");
                 }
@@ -220,36 +222,39 @@ impl Walk<'_, '_> {
                     .iter()
                     .try_for_each(|entry| self.amount(&entry.amount))
             }
-            // CR 401.7: the first card from the top is the top.
-            Destination::OwnerLibraryNth { depth: 0 | 1 } => unaudited("library depth"),
+            Destination::Library { at, order } => {
+                // CR 401.4: only cards put together on the bottom are ever
+                // printed in a random order.
+                match order {
+                    LibraryOrder::Random if *at != LibraryPlace::Bottom => {
+                        return unaudited("library order");
+                    }
+                    LibraryOrder::By { .. } if matches!(at, LibraryPlace::Shuffled { .. }) => {
+                        return unaudited("library order");
+                    }
+                    LibraryOrder::By { player } => self.control_player(player, true)?,
+                    LibraryOrder::Owner | LibraryOrder::Random => {}
+                }
+                match at {
+                    // CR 401.7: the first card from the top is the top.
+                    LibraryPlace::Nth { depth: 0 | 1 } => unaudited("library depth"),
+                    LibraryPlace::Shuffled { whose } => self.player(whose),
+                    _ => Ok(()),
+                }
+            }
             Destination::ExileUntilSourceLeaves
             | Destination::ExileLinkedToSource { .. }
-            | Destination::OwnerLibraryNth { .. }
             | Destination::OwnerHand
-            | Destination::OwnerLibraryTop
-            | Destination::OwnerLibraryBottom
-            | Destination::OwnerLibraryBottomRandom
-            | Destination::OwnerLibraryShuffled
             | Destination::OneTappedRestOwnerHand
-            | Destination::OwnerGraveyard => Ok(()),
-            Destination::BattlefieldWithEffects {
-                controller,
-                counters,
-                changes,
-            } => {
-                self.player(controller)?;
-                counters
-                    .iter()
-                    .try_for_each(|entry| self.amount(&entry.amount))?;
-                self.entry_changes(changes)
-            }
+            | Destination::OwnerGraveyard
+            | Destination::Command => Ok(()),
         }
     }
 
     /// CR 110.2a, 608.2f: every member of `set` enters in one event, each
     /// under its owner's control. The set is the cards a trigger took, matching
-    /// cards of the graveyards, an earlier step's exiled cards, or the cards
-    /// linked to the source (CR 607.2a).
+    /// cards of the graveyards, an earlier step's exiled cards, the cards linked
+    /// to the source (CR 607.2a), or cards the players chose.
     pub(super) fn owner_return(
         &mut self,
         var: u32,
@@ -269,6 +274,10 @@ impl Walk<'_, '_> {
                     ..
                 }
                 | SetExpr::LinkedExile { .. } => {}
+                // CR 608.2d: what each player picked from their own cards.
+                SetExpr::Pool {
+                    pool: Ref::BoundVar { id },
+                } if self.card_pool(*id).is_some() => {}
                 _ => return unaudited("owner return set"),
             }
         }
@@ -290,7 +299,7 @@ fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>
         super::counters::capabilities(&entry.counter, &entry.amount, out);
     }
     match what {
-        SetExpr::Matching { .. } if *to == Destination::OwnerLibraryShuffled => {
+        SetExpr::Matching { .. } if to.shuffles().is_some() => {
             out.insert(Capability::OwnerLibraryShuffleMoveV1);
         }
         SetExpr::Matching {
@@ -312,14 +321,14 @@ fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>
                     Capability::LinkedZoneReturnV1
                 }
                 Destination::OwnerHand => Capability::OwnerHandMoveV1,
-                Destination::OwnerLibraryTop => Capability::OwnerLibraryTopMoveV1,
-                Destination::OwnerLibraryBottom | Destination::OwnerLibraryNth { .. } => {
-                    Capability::OwnerLibraryBottomMoveV1
-                }
-                Destination::OwnerLibraryShuffled => Capability::OwnerLibraryShuffleMoveV1,
-                Destination::Battlefield { .. } | Destination::BattlefieldWithEffects { .. } => {
-                    Capability::GraveyardRecursionV1
-                }
+                Destination::Library { at, .. } => match at {
+                    LibraryPlace::Top => Capability::OwnerLibraryTopMoveV1,
+                    LibraryPlace::Bottom | LibraryPlace::Nth { .. } => {
+                        Capability::OwnerLibraryBottomMoveV1
+                    }
+                    LibraryPlace::Shuffled { .. } => Capability::OwnerLibraryShuffleMoveV1,
+                },
+                Destination::Battlefield { .. } => Capability::GraveyardRecursionV1,
                 _ => Capability::PermanentRemovalV1,
             });
         }
@@ -328,7 +337,7 @@ fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>
                 capabilities(part, to, out);
             }
         }
-        SetExpr::Targets { .. } if *to == Destination::OwnerLibraryShuffled => {
+        SetExpr::Targets { .. } if to.shuffles().is_some() => {
             out.insert(Capability::OwnerLibraryShuffleMoveV1);
         }
         SetExpr::Targets { .. }

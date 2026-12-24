@@ -392,7 +392,7 @@ function deckRefs(db: Database, ids: number[]): Map<number, DeckRef & { card_cou
       cmdByDeck.set(c.deck_id, list);
     }
     for (const d of db.prepare(
-      `SELECT d.id, d.slug, d.name, COALESCE((SELECT SUM(quantity) FROM deck_cards dc WHERE dc.deck_id = d.id AND dc.role != 'companion' AND dc.maybe = 0), 0) AS card_count
+      `SELECT d.id, d.slug, d.name, (SELECT TOTAL(quantity) FROM deck_cards dc WHERE dc.deck_id = d.id AND dc.role != 'companion' AND dc.maybe = 0) AS card_count
        FROM decks d WHERE d.id IN (${marks})`,
     ).all(...chunk) as Array<{ id: number; slug: string; name: string; card_count: number }>) {
       out.set(d.id, { slug: d.slug, name: d.name, card_count: d.card_count, commander_art: cmdByDeck.get(d.id) ?? [] });
@@ -426,7 +426,9 @@ function timeline(db: Database, viewer: number, group: GroupRow, shown: number[]
       json_group_array(json_object('action', lc.action, 'name', lc.card_name)) AS cards
     FROM log l JOIN log_cards lc ON lc.log_id = l.id JOIN decks d ON d.id = l.deck_id JOIN users u ON u.id = d.user_id JOIN group_since s ON s.deck_id = d.id
       JOIN playgroup_members m ON m.playgroup_id = ? AND m.user_id = d.user_id
-    WHERE d.user_id IN (${marks}) AND ${GROUP_DECKS} AND l.kind != 'reject' AND l.hidden = 0 AND l.ts > s.at AND l.ts > m.joined_at AND lc.action IN ('add','cut')
+    WHERE d.user_id IN (${marks}) AND ${GROUP_DECKS} AND l.kind != 'reject' AND l.hidden = 0
+      AND NOT EXISTS (SELECT 1 FROM log original WHERE original.id = l.undo_of AND original.hidden = 1)
+      AND l.ts > s.at AND l.ts > m.joined_at AND lc.action IN ('add','cut')
     GROUP BY l.deck_id, day ORDER BY at DESC LIMIT ${WINDOW_SIZE}`).all(group.id, ...shown) as { deck_id: number; user_id: number; at: string; cards: string }[];
   // Comments members left on each other's group decks since joining, as the deck page shows them (§19.3).
   const comments = db.prepare(`SELECT c.deck_id, c.user_id, c.body, c.created_at FROM deck_comments c JOIN decks d ON d.id = c.deck_id

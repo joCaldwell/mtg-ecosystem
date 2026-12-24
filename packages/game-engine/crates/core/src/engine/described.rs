@@ -368,11 +368,13 @@ impl RulesTxn {
         };
         let binder = Binder::targeting(by, pick);
         for kind in &spec.things {
-            // CR 702.11b, 702.16b, 702.18a: read only of what fits.
+            // CR 702.11b,d, 702.16b, 702.18a: read only of what fits.
             if binder.is_kind(self, object, kind)?.is_yes() {
-                return Ok(self.protected_from(object, source) == Ok(false)
-                    && (kind.place != Place::Battlefield
-                        || self.targetable_by(object, by.controller)?));
+                return Ok(
+                    self.target_barred(object, by.controller, source) == Ok(false)
+                        && (kind.place != Place::Battlefield
+                            || self.targetable_by(object, by.controller)?),
+                );
             }
         }
         Ok(false)

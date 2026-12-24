@@ -14,7 +14,9 @@ mod validate;
 
 pub(crate) use spell::price_cast;
 pub(super) use spell::{base_price, opened_or_transformed, opening_option, stack_base_cost};
-pub(super) use validate::{base_symbols, copied_hybrid, entry_symbols, most_symbol_payments};
+pub(super) use validate::{
+    PriceSymbols, base_symbols, copied_hybrid, entry_symbols, most_symbol_payments,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -69,6 +71,7 @@ pub(super) struct Price {
     pub options: Vec<(cast::OptionRef, ManaCost)>,
     /// What the objects picked for its options take off its generic mana.
     pub less: Quantity,
+    pub only: Option<mtg_contracts::SpendOnly>,
 }
 
 impl Price {
@@ -79,6 +82,7 @@ impl Price {
             terms: vec![],
             options: vec![],
             less: Quantity::zero(),
+            only: None,
         }
     }
 
@@ -87,8 +91,7 @@ impl Price {
     pub(super) fn total(self, lock: Option<&CostLock>) -> Result<ManaCost, String> {
         let mut total = self.base;
         for cost in (self.terms.into_iter()).chain(self.options.into_iter().map(|(_, mana)| mana)) {
-            total.generic.add(&cost.generic);
-            total.colored.extend(cost.colored);
+            total.add(&cost);
         }
         if let Some(lock) = lock {
             if lock.increases.is_negative() {
@@ -97,9 +100,8 @@ impl Price {
             total.generic.add(&lock.increases);
             apply_static_cost_changes(&mut total, &lock.static_changes)?;
         }
-        total.generic.subtract(&self.less);
-        total.generic = std::mem::take(&mut total.generic).max(Quantity::zero());
-        Ok(total)
+        total.reduce(&self.less);
+        Ok(mtg_contracts::SpendOnly::total(self.only.as_ref(), total))
     }
 }
 
@@ -117,8 +119,7 @@ fn apply_static_cost_changes(cost: &mut ManaCost, changes: &[LockedChange]) -> R
             if mana.generic.is_negative() {
                 return Err("negative static cost increase".into());
             }
-            cost.generic.add(&mana.generic);
-            cost.colored.extend_from_slice(&mana.colored);
+            cost.add(mana);
         }
     }
     for LockedChange { change, .. } in changes {
@@ -131,13 +132,11 @@ fn apply_static_cost_changes(cost: &mut ManaCost, changes: &[LockedChange]) -> R
             }
             // The mana in the cost: its generic amount plus one for each
             // other symbol (CR 118.7).
-            let keep = if cost.colored.is_empty() && cost.generic > Quantity::zero() {
-                Quantity::from(1)
-            } else {
-                Quantity::zero()
-            };
-            cost.generic.subtract(&mana.generic);
-            cost.generic = std::mem::take(&mut cost.generic).max(keep);
+            let mut most = cost.reducible();
+            if most.is_positive() && most == cost.total() {
+                most.subtract(&1.into());
+            }
+            cost.reduce(&mana.generic.clone().min(most));
         }
     }
     for colored_first in [true, false] {
@@ -156,18 +155,66 @@ fn apply_static_cost_changes(cost: &mut ManaCost, changes: &[LockedChange]) -> R
             if mana.generic.is_negative() || *colored_only && mana.generic != Quantity::zero() {
                 return Err("invalid static cost reduction".into());
             }
-            cost.generic.subtract(&mana.generic);
+            cost.reduce(&mana.generic);
             for color in &mana.colored {
                 if let Some(index) = cost.colored.iter().position(|c| c == color) {
                     cost.colored.remove(index);
                 } else if !colored_only {
-                    cost.generic.subtract(&1.into());
+                    cost.reduce(&1.into());
                 }
             }
         }
     }
-    cost.generic = std::mem::take(&mut cost.generic).max(Quantity::zero());
     Ok(())
+}
+
+/// CR 601.2b-c, 601.2f: what a change that waits on a later choice can still
+/// do to a quoted total.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(in crate::engine) enum OpenCut {
+    #[default]
+    None,
+    /// Only raise it.
+    Rise,
+    /// Take off at most this much generic mana.
+    UpTo(Quantity),
+    /// Take off generic mana alone (CR 118.7a).
+    Generic,
+    /// Colored mana too.
+    Any,
+}
+
+impl OpenCut {
+    pub fn of(change: &SpellCostChange) -> Self {
+        match change {
+            SpellCostChange::Reduce { mana, .. } if mana.colored.is_empty() => Self::Generic,
+            SpellCostChange::Reduce { .. } => Self::Any,
+            SpellCostChange::Increase { .. } => Self::Rise,
+        }
+    }
+
+    /// This and a further choice that takes off at most `less` generic mana.
+    pub fn and(self, less: &Quantity) -> Self {
+        match self {
+            Self::None | Self::Rise if !less.is_zero() => Self::UpTo(less.clone()),
+            Self::UpTo(mut most) => {
+                most.add(less);
+                Self::UpTo(most)
+            }
+            _ => self,
+        }
+    }
+
+    /// A total no later choice can go below; none when no such total is known.
+    pub fn least(&self, mut total: ManaCost) -> Option<ManaCost> {
+        match self {
+            Self::None | Self::Rise => {}
+            Self::UpTo(less) => total.reduce(less),
+            Self::Generic => total.reduce(&total.reducible()),
+            Self::Any => return None,
+        }
+        Some(total)
+    }
 }
 
 impl CostLock {
@@ -228,15 +275,22 @@ fn activation_quote(
     activator: PlayerId,
     ability: &mtg_contracts::ActivatedAbility,
 ) -> Result<Option<ManaCost>, String> {
+    let bound = txn.activation_bound(source, activator, ability)?;
+    Ok(bound.and_then(|(cost, open)| (open == OpenCut::None).then_some(cost)))
+}
+
+fn activation_bound(
+    txn: &RulesTxn,
+    source: ObjectId,
+    activator: PlayerId,
+    ability: &mtg_contracts::ActivatedAbility,
+) -> Result<Option<(ManaCost, OpenCut)>, String> {
     if ability.x_mana > 0 || !ability.hybrid_mana.is_empty() {
         return Ok(None);
     }
-    match activation_cost_lock(txn, source, activator, Some(ability), &[])? {
-        (_, true) => Ok(None),
-        (lock, false) => {
-            locked_activation_total(ability.cost.fixed_mana(), lock.as_ref()).map(Some)
-        }
-    }
+    let (lock, open) = activation_cost_lock(txn, source, activator, Some(ability), &[])?;
+    let total = locked_activation_total(ability.cost.fixed_mana(), lock.as_ref())?;
+    Ok(Some((total, open)))
 }
 
 /// CR 601.2f, 602.2b: the announced activation total after its locked
@@ -282,17 +336,17 @@ impl RulesTxn {
         cost_lock_inputs(self, source, caster, from, targets, chosen, x)
     }
 
-    /// CR 601.2c, 601.2f: whether a static reduction to `source`'s cost
-    /// counts its targets, so a quote before they are announced is the
-    /// highest the cost can be, not what it locks at.
+    /// CR 601.2c, 601.2f: what a static reduction to `source`'s cost that
+    /// reads its targets can still take off, so a quote before they are
+    /// announced is the highest the cost can be, not what it locks at.
     #[inline]
-    pub(super) fn cost_reduced_by_targets(
+    pub(super) fn open_target_cut(
         &self,
         source: ObjectId,
         caster: PlayerId,
         from: Zone,
-    ) -> Result<bool, String> {
-        cost_reduced_by_targets(self, source, caster, from)
+    ) -> Result<OpenCut, String> {
+        open_target_cut(self, source, caster, from)
     }
 
     /// CR 601.2c, 601.2f: whether a static reduction to this cast counts
@@ -343,12 +397,24 @@ impl RulesTxn {
         activation_quote(self, source, activator, ability)
     }
 
+    /// The same quote before targets are chosen, with what a reduction that
+    /// waits on them can still take off.
+    #[inline]
+    pub(super) fn activation_bound(
+        &self,
+        source: ObjectId,
+        activator: PlayerId,
+        ability: &mtg_contracts::ActivatedAbility,
+    ) -> Result<Option<(ManaCost, OpenCut)>, String> {
+        activation_bound(self, source, activator, ability)
+    }
+
     /// CR 601.2f, 602.2b: the activated ability's own cost changes that
     /// apply now, each multiplied by its count, read from `source` as its
     /// statics are, then each battlefield static's change to what
     /// `activator` pays for it with `targets` chosen. `None` is a mana
     /// ability (CR 605.1a), which has no own changes, keyword or targets.
-    /// The flag says a reduction waits on the chosen targets.
+    /// The cut is what a reduction waiting on the chosen targets can take off.
     #[inline]
     pub(super) fn activation_cost_lock(
         &self,
@@ -356,18 +422,18 @@ impl RulesTxn {
         activator: PlayerId,
         ability: Option<&mtg_contracts::ActivatedAbility>,
         targets: &[ObjectId],
-    ) -> Result<(Option<CostLock>, bool), String> {
+    ) -> Result<(Option<CostLock>, OpenCut), String> {
         activation_cost_lock(self, source, activator, ability, targets)
     }
 }
 
 #[inline]
-fn cost_reduced_by_targets(
+fn open_target_cut(
     txn: &RulesTxn,
     source: ObjectId,
     caster: PlayerId,
     from: Zone,
-) -> Result<bool, String> {
+) -> Result<OpenCut, String> {
     Ok(txn
         .static_cost_changes(source, caster, from, 0, &[], None)?
         .1)
@@ -397,7 +463,8 @@ fn cast_cost_reduced_by_targets(
             .unwrap_or(zone),
         zone => zone,
     };
-    txn.cost_reduced_by_targets(ObjectId { face, ..object }, viewer, from)
+    let cut = txn.open_target_cut(ObjectId { face, ..object }, viewer, from)?;
+    Ok(cut > OpenCut::Rise)
 }
 
 fn cost_lock_charge(txn: &RulesTxn) -> usize {
@@ -459,9 +526,9 @@ fn activation_cost_lock(
     activator: PlayerId,
     ability: Option<&mtg_contracts::ActivatedAbility>,
     targets: &[ObjectId],
-) -> Result<(Option<CostLock>, bool), String> {
+) -> Result<(Option<CostLock>, OpenCut), String> {
     let changes = ability.map_or(&[][..], |ability| &ability.cost_changes);
-    let (statics, reduced_by_targets) = txn.static_activation_changes(
+    let (statics, mut open) = txn.static_activation_changes(
         source,
         activator,
         ability.is_none(),
@@ -469,24 +536,37 @@ fn activation_cost_lock(
         targets,
     )?;
     if changes.is_empty() && statics.is_empty() {
-        return Ok((None, reduced_by_targets));
+        return Ok((None, open));
     }
     let object = txn.current(source)?;
     let mut locked = Vec::new();
-    let mut reduced_by_targets = reduced_by_targets;
     for change in changes {
-        if !txn.condition_holds(object, change.condition.as_ref(), effects::ReadAt::Now)? {
+        let holds = match &change.condition {
+            // CR 702.193b: read as the activation reads its own permission.
+            Some(c @ mtg_contracts::kir::Cond::Measured { .. }) => {
+                txn.activation_condition_check(activator, source, c).is_ok()
+            }
+            c => txn.condition_holds(object, c.as_ref(), effects::ReadAt::Now)?,
+        };
+        if !holds {
             continue;
         }
         // CR 601.2c, 602.2b: "if it targets [a permanent]" reads the
         // targets this activation chose; before them the quote is a bound.
         if let Some(wanted) = &change.targets {
-            reduced_by_targets |= matches!(change.change, SpellCostChange::Reduce { .. });
+            open = open.max(OpenCut::of(&change.change));
             if !txn.chosen_target_in(wanted, object, targets)? {
                 continue;
             }
         }
         let mut applied = change.change.clone();
+        if change.own_mana_cost {
+            let values = &txn.copiable_definition(source)?.characteristics;
+            // CR 202.1b, 118.6: an object can have no mana cost.
+            if values.front_face_mana_value.is_none() {
+                *applied.mana_mut() = values.mana_cost.clone();
+            }
+        }
         if let Some(amount) = &change.multiplier {
             let count = txn
                 .cost_amount(object, amount)?
@@ -497,5 +577,5 @@ fn activation_cost_lock(
         locked.push(LockedChange::capture(txn, source, applied));
     }
     locked.extend(statics);
-    Ok((Some(CostLock::activation(locked)), reduced_by_targets))
+    Ok((Some(CostLock::activation(locked)), open))
 }

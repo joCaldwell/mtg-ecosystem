@@ -1,7 +1,7 @@
 use crate::{
     ActivationCost, Color, ColorHybridSymbol, FunctioningZone, HybridPayment, Instruction,
-    ManaCost, ManaUnitRule, ModalSpell, Quantity, SpellProgram, is_false, is_zero_u8, kir,
-    modal_programs, x_part,
+    KeywordAbility, ManaCost, ManaProduction, ManaUnitRule, ModalSpell, Quantity, SpellProgram,
+    SpendOnly, is_false, is_zero_u8, kir, modal_programs, x_part,
 };
 use kir::PlayerExpr;
 use schemars::JsonSchema;
@@ -50,226 +50,20 @@ impl RemoveCounterCost {
     }
 }
 
-/// The most fixed bundles a production lists or a fixed combination offers.
-pub const MAX_MANA_BUNDLES: usize = 128;
-
-/// CR 106.1, 106.4: the mana added by one resolving instruction.
-#[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "mana", rename_all = "snake_case", deny_unknown_fields)]
-pub enum ManaProduction {
-    /// CR 106.1a, 605.3b, 608.2h: one simultaneous bundle of the colors present.
-    EachColorAmong {
-        set: kir::SetExpr,
-    },
-    Fixed {
-        symbols: Vec<Color>,
-    },
-    /// CR 605.3b, 608.2h: add this bundle for each unit of the count
-    /// read at the production step.
-    Repeated {
-        symbols: Vec<Color>,
-        count: Box<kir::Amount>,
-    },
-    Bundles {
-        options: Vec<Vec<Color>>,
-    },
-    /// CR 106.1a, 605.3b, 608.2h: `count` mana in any combination of
-    /// `colors`, with the count read and the split chosen as the ability
-    /// resolves ("Add X mana in any combination of {B} and/or {R}").
-    Combination {
-        colors: Vec<Color>,
-        count: Box<kir::Amount>,
-    },
-    AnyColor,
-    /// CR 607.2d: the linked public color chosen as the source entered.
-    SourceChosenColor,
-    CommanderColor,
-    /// `amount` mana of one color its controller chooses from `colors` as
-    /// the ability resolves (CR 106.1a, 605.3b): "Add {W} or {U}" and "Add
-    /// three mana of any one color". With `source_chosen`, the linked
-    /// color chosen as the source entered is also an option (CR 607.2d:
-    /// "Add {G} or one mana of the chosen color"); like
-    /// [`Self::SourceChosenColor`], such a choice is bound by
-    /// [`Self::bind_color`] before anything adds or plans its mana. A
-    /// count other than a fixed one is read at the production step (CR
-    /// 608.2h): "Remove X ki counters: Add X mana of any one color".
-    Choose {
-        colors: Vec<Color>,
-        amount: Box<kir::Amount>,
-        #[serde(default, skip_serializing_if = "is_false")]
-        source_chosen: bool,
-    },
-    /// CR 700.5, 605.3b: choose a color and add its current devotion in mana.
-    ChooseDevotion {},
-    /// CR 106.7: one mana of a type that a land controlled by `controller`
-    /// could produce, chosen as the ability resolves. `colors_only` reads
-    /// "any color" and excludes colorless; otherwise "any type".
-    LandsCouldProduce {
-        controller: ManaLandController,
-        colors_only: bool,
-    },
-    /// CR 106.1b, 106.12a, 605.4a: one mana chosen from the types
-    /// actually added by the production that triggered this ability.
-    EventProducedType {},
-    /// CR 614.15, 605.3b: a self-replacement changes the production before
-    /// any mana is added. For CR 106.7 the same selection ignores costs.
-    Instead {
-        condition: ManaReplacementCondition,
-        original: Box<ManaProduction>,
-        replacement: Box<ManaProduction>,
-    },
-}
-
-#[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "test", rename_all = "snake_case", deny_unknown_fields)]
-pub enum ManaReplacementCondition {
-    /// A count of controlled permanents using the audited board predicate.
-    Controlled { condition: kir::Cond },
-    /// Whether this ability's controller has played a land this turn.
-    LandPlayedThisTurn,
-}
-
-impl ManaProduction {
-    /// CR 106.1a: each split of `count` mana among `colors`, as sorted
-    /// multisets in color order; none when there are more than `limit`.
-    pub fn combinations(
-        colors: &[Color],
-        count: &Quantity,
-        limit: usize,
-    ) -> Option<Vec<Vec<Color>>> {
-        fn collect(
-            colors: &[Color],
-            left: usize,
-            split: &mut Vec<Color>,
-            out: &mut Vec<Vec<Color>>,
-            limit: usize,
-        ) -> bool {
-            if left == 0 {
-                out.push(split.clone());
-                return out.len() <= limit;
-            }
-            for (i, &color) in colors.iter().enumerate() {
-                split.push(color);
-                let more = collect(&colors[i..], left - 1, split, out, limit);
-                split.pop();
-                if !more {
-                    return false;
-                }
-            }
-            true
-        }
-        let mut out = vec![];
-        let n = count.to_usize().filter(|n| *n <= limit)?;
-        collect(colors, n, &mut Vec::with_capacity(n), &mut out, limit).then_some(out)
-    }
-
-    /// How the counters paid by this activation become mana: each unit the
-    /// one repeated symbol or any color of a combination, or every unit one
-    /// color chosen from a list (CR 106.1a, 107.3a, 602.2b).
-    pub fn counter_removal_colors(&self) -> Option<CounterMana<'_>> {
-        let (colors, count) = match self {
-            Self::Repeated { symbols, count } if symbols.len() == 1 => {
-                (CounterMana::EachOf(symbols), count)
-            }
-            Self::Combination { colors, count } => (CounterMana::EachOf(colors), count),
-            Self::Choose {
-                colors,
-                amount,
-                source_chosen: false,
-            } => (CounterMana::OneOf(colors), amount),
-            _ => return None,
-        };
-        matches!(
-            count.as_ref(),
-            kir::Amount::Var {
-                of: kir::Ref::Past {
-                    of: kir::Past::Cost,
-                    role: kir::StepRole::Amount,
-                    ..
-                }
-            }
-        )
-        .then_some(colors)
-    }
-
-    /// Whether the production reads the source's entry color (CR 607.2d)
-    /// and so needs [`Self::bind_color`] before use.
-    pub fn reads_source_chosen(&self) -> bool {
-        matches!(
-            self,
-            Self::SourceChosenColor
-                | Self::Choose {
-                    source_chosen: true,
-                    ..
-                }
-        )
-    }
-
-    pub fn bind_color(&self, chosen: Option<Color>) -> Self {
-        match self {
-            Self::SourceChosenColor => Self::Fixed {
-                symbols: chosen.into_iter().collect(),
-            },
-            Self::Choose {
-                colors,
-                amount,
-                source_chosen: true,
-            } => {
-                let mut colors = colors.clone();
-                if let Some(color) = chosen.filter(|color| !colors.contains(color)) {
-                    colors.push(color);
-                }
-                match colors.as_slice() {
-                    [color] => Self::Fixed {
-                        symbols: vec![*color],
-                    },
-                    _ => Self::Choose {
-                        colors,
-                        amount: amount.clone(),
-                        source_chosen: false,
-                    },
-                }
-            }
-            production => production.clone(),
-        }
-    }
-}
-
-/// The colors a mana activation's paid counters become
-/// ([`ManaProduction::counter_removal_colors`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CounterMana<'a> {
-    /// Each unit independently any of these colors.
-    EachOf(&'a [Color]),
-    /// Every unit the same color, chosen from these.
-    OneOf(&'a [Color]),
-}
-
-impl<'a> CounterMana<'a> {
-    pub fn colors(self) -> &'a [Color] {
-        match self {
-            Self::EachOf(colors) | Self::OneOf(colors) => colors,
-        }
-    }
-}
-
-/// Whose lands a "could produce" ability inspects, relative to the mana
-/// ability's controller (CR 109.5, 102.3).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ManaLandController {
-    You,
-    Opponents,
-}
-
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ManaAbility {
+    /// CR 602.5b: how often one object may activate it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub restriction: Option<ManaActivationRestriction>,
+    pub limit: Option<Limit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<crate::PlayWindow>,
+    /// CR 605.1, 605.3a: none is whenever mana may be paid. `Instant` is
+    /// "Activate only as an instant": only with priority. `MainPhase` is
+    /// "Activate only as a sorcery".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timing: Option<crate::SpellTiming>,
     /// CR 602.5, 605.3a: "Activate only if"; one
     /// [`kir::Cond`] read as the activation begins, admitted by
     /// [`kir::check_cond`] at the activation site.
@@ -284,12 +78,14 @@ pub struct ManaAbility {
     pub production: ManaProduction,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spend_restriction: Option<ManaUnitRule>,
-    /// CR 605.1a, 605.3b: the ability's other printed instructions, Kernel
-    /// nodes performed in order after the mana is added, while the ability
-    /// resolves immediately and without the stack. A mana ability has no
-    /// targets; [`kir::mana_rider`] admits each node.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub riders: Vec<kir::Node>,
+    /// CR 106.4, 500.5: how long unspent mana this adds stays.
+    #[serde(default, skip_serializing_if = "crate::ManaUntil::is_step")]
+    pub until: crate::ManaUntil,
+    /// CR 605.1a, 605.3b, 608.2c: the instructions printed after the mana,
+    /// performed at once and without the stack. None has a target, adds mana
+    /// or moves a card to or from a library.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub then: Option<Box<SpellProgram>>,
     pub source_block: u32,
 }
 
@@ -297,15 +93,16 @@ impl ManaAbility {
     /// CR 305.6: "{T}: Add [mana symbol]", as a basic land type gives it.
     pub fn intrinsic(color: Color) -> Self {
         Self {
-            restriction: None,
+            limit: None,
+            window: None,
+            timing: None,
             condition: None,
             costs: ActivationCost(vec![crate::CostTerm::TapSource]),
             hybrid_mana: vec![],
-            production: ManaProduction::Fixed {
-                symbols: vec![color],
-            },
+            production: ManaProduction::fixed([color]),
             spend_restriction: None,
-            riders: vec![],
+            until: crate::ManaUntil::Step,
+            then: None,
             source_block: 0,
         }
     }
@@ -313,12 +110,34 @@ impl ManaAbility {
     pub fn taps_source(&self) -> bool {
         self.costs.taps_source()
     }
+
+    /// The nodes of [`Self::then`], in printed order.
+    pub fn steps(&self) -> impl Iterator<Item = &kir::Node> {
+        (self.instructions().iter()).map(|Instruction::Kernel { node, .. }| node)
+    }
+
+    pub fn instructions(&self) -> &[Instruction] {
+        (self.then.as_ref()).map_or(&[], |program| &program.instructions)
+    }
 }
 
+/// CR 602.5b: how often one object may activate the ability: "Activate only
+/// once each turn", "Activate each exhaust ability only once" (CR 702.177a).
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ManaActivationRestriction {
-    OnceEachTurn,
+#[serde(tag = "per", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Limit {
+    Once {},
+    EachTurn { times: u32 },
+}
+
+impl Limit {
+    pub fn uses(self) -> u32 {
+        match self {
+            Self::Once {} => 1,
+            Self::EachTurn { times } => times,
+        }
+    }
 }
 
 /// CR 602.5b-d (2026-11-06): restrictions on an individual printed stack
@@ -329,12 +148,8 @@ pub enum ManaActivationRestriction {
 pub struct ActivationRestriction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<crate::PlayWindow>,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub once_each_turn: bool,
-    /// CR 602.5b: "Activate no more than [N] times each turn", N of at
-    /// least two; once is `once_each_turn`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub times_each_turn: Option<u32>,
+    pub limit: Option<Limit>,
     /// CR 602.1b, 602.5: "Activate only if"; one
     /// [`kir::Cond`] read as the activation begins, admitted by
     /// [`kir::check_cond`] at the activation site.
@@ -352,6 +167,9 @@ pub struct ActivatedAbility {
     /// symbol adds it to the generic mana.
     #[serde(default, skip_serializing_if = "is_zero_u8")]
     pub x_mana: u8,
+    /// What mana may pay its {X}.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spend_only: Option<SpendOnly>,
     /// CR 107.4e-f, 602.2b: two-color hybrid and single-color Phyrexian
     /// symbols of the mana cost, in printed order, each announced as one of
     /// its alternatives before targets.
@@ -373,27 +191,15 @@ pub struct ActivatedAbility {
     /// in printed order, locked into the total as the activation begins.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cost_changes: Vec<ActivationCostChange>,
-    /// The keyword ability this is, for effects that name it ("equip
-    /// abilities", "cycling abilities"); none for any other ability.
+    /// The keyword this ability comes with, for effects that name it
+    /// ("equip abilities", "cycling abilities"); none for any other ability.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub keyword: Option<ActivationKeyword>,
+    pub keyword: Option<KeywordAbility>,
     /// CR 207.2c: the printed keyword or ability word ("Cycling", "Channel")
     /// a player sees for an ability that functions from hand or graveyard;
     /// none otherwise. No rules code reads `name`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-}
-
-/// CR 702.6a, 702.29a, 702.29f: a keyword family an effect can name among
-/// activated abilities. Typecycling abilities are cycling abilities.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ActivationKeyword {
-    Crew,
-    /// Named alongside Crew by a contribution, never an admitted activation.
-    Saddle,
-    Equip,
-    Cycling,
 }
 
 /// CR 601.2f, 602.2b (2026-11-06): one printed change to an ability's own
@@ -407,6 +213,10 @@ pub enum ActivationKeyword {
 #[serde(deny_unknown_fields)]
 pub struct ActivationCostChange {
     pub change: kir::SpellCostChange,
+    /// CR 702.193b: the mana is the source's own mana cost as the total is
+    /// determined, and `change` names none.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub own_mana_cost: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub multiplier: Option<kir::Amount>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -417,32 +227,36 @@ pub struct ActivationCostChange {
     pub targets: Option<kir::Scope>,
 }
 
-impl ActivationRestriction {
-    /// CR 602.5b: how many times each turn one object may activate the
-    /// ability, when limited.
-    pub fn each_turn_limit(&self) -> Option<u32> {
-        if self.once_each_turn {
-            Some(1)
-        } else {
-            self.times_each_turn
-        }
-    }
-}
-
 impl ActivatedAbility {
+    /// CR 602.5b: how often one object may activate it.
+    pub fn limit(&self) -> Option<Limit> {
+        self.restriction.as_ref()?.limit
+    }
+
+    /// Whether an effect that names `family` abilities means this one.
+    pub fn counts_as(&self, family: KeywordAbility) -> bool {
+        self.keyword.is_some_and(|k| k.counts_as(family))
+    }
+
     /// CR 107.3a, 602.2b: the activation announces an X, for `{X}` mana or
     /// a chosen-object count.
     pub fn announces_x(&self) -> bool {
         self.x_mana > 0 || self.cost.announces_x()
     }
 
-    /// CR 506.1, 602.1b: the ability can be activated only during a combat
-    /// phase.
+    /// CR 506.1, 506.4, 602.1b: the ability can be activated only during a
+    /// combat phase, or only while its source is attacking or blocking.
     pub fn only_in_combat(&self) -> bool {
-        self.restriction
-            .as_ref()
-            .and_then(|r| r.window.as_ref())
-            .is_some_and(crate::PlayWindow::only_in_combat)
+        let fights = |condition: &kir::Cond| {
+            matches!(condition, kir::Cond::Satisfies { object: kir::Ref::Source, filter }
+            if filter.0.iter().any(|atom| {
+                matches!(atom, kir::Atom::Attacking { .. } | kir::Atom::Blocking { .. })
+            }))
+        };
+        self.restriction.as_ref().is_some_and(|r| {
+            (r.window.as_ref()).is_some_and(crate::PlayWindow::only_in_combat)
+                || r.condition.as_ref().is_some_and(fights)
+        })
     }
 
     /// CR 107.3a, 107.4e-f, 601.2f, 602.2b: the total mana cost of an
@@ -453,7 +267,7 @@ impl ActivatedAbility {
         for payment in hybrid {
             payment.add_to(&mut total);
         }
-        total.generic.add(&x_part(self.x_mana, x));
+        SpendOnly::add_x(self.spend_only.as_ref(), &mut total, x_part(self.x_mana, x));
         total
     }
 
@@ -633,13 +447,13 @@ pub struct TriggeredAbility {
 
 impl TriggeredAbility {
     /// CR 605.1b: an untargeted trigger of a mana ability that could add mana
-    /// is itself a mana ability. The admitted immediate program is one output.
+    /// is itself a mana ability. The admitted immediate program adds its mana
+    /// first; [`Self::immediate_steps`] follow it (CR 605.4a, 608.2c).
     pub fn immediate_mana_output(&self) -> Option<(&PlayerExpr, &ManaProduction)> {
         if !self
             .condition
             .event()
             .is_some_and(kir::EventPattern::taps_for_mana)
-            || self.condition.intervening_if().is_some()
             || self.modal.is_some()
             || !self.program.targets.is_empty()
         {
@@ -653,14 +467,27 @@ impl TriggeredAbility {
                             player,
                             production,
                             spend_restriction: None,
-                            kept_until_end_of_turn: false,
+                            until: crate::ManaUntil::Step,
                         }),
                     ..
                 },
-            ] if kir::immediate_trigger_mana_output(player, production) => {
+                steps @ ..,
+            ] if kir::immediate_trigger_mana_output(player, production)
+                && (steps.iter())
+                    .all(|Instruction::Kernel { node, .. }| matches!(node, kir::Node::Do(_)))
+                && kir::mana_steps(steps).is_ok() =>
+            {
                 Some((player, production))
             }
             _ => None,
+        }
+    }
+
+    /// What an immediate mana trigger does after adding its mana.
+    pub fn immediate_steps(&self) -> &[Instruction] {
+        match self.immediate_mana_output() {
+            Some(_) => &self.program.instructions[1..],
+            None => &[],
         }
     }
 

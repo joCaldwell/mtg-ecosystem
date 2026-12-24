@@ -365,32 +365,29 @@ pub(super) fn validate_mana_produced(
     recipient: PlayerId,
     production: &ManaProductionFacts,
 ) -> Result<bool, String> {
-    let Some(facts) = production.producer_at_tap.as_deref() else {
+    let Some(facts) = production.producer.as_deref() else {
         return Err("missing mana producer facts".into());
     };
     txn.validate_fact_identity(facts)?;
     Ok(facts.zone == Zone::Battlefield
-        && facts.tapped
+        && (facts.tapped || !production.tapped())
         && facts.object == production.source
         && member.member == 0
         && member.occurrence.batch < txn.state.rules.next_batch_id
         && production.activation.as_ref().is_some_and(|evidence| {
             evidence.activator == recipient
                 && evidence.source == facts.object
-                && evidence.tap.as_ref().is_some_and(|tap| tap < member)
+                && evidence.tap.as_ref().is_none_or(|tap| tap < member)
                 && matches!(pattern, EventPattern::BecomesTapped {
                     object: pred, activator: Some(who), untapped: false, payment: None,
-                    produced,
-                } if player_in(who, Some(evidence.activator), players)
+                    produced, any_ability,
+                } if (*any_ability || production.tapped())
+                    && player_in(who, Some(evidence.activator), players)
                     && produced_type_holds(*produced, production)
                     && holds(pred, Some(&branch_frozen(txn, facts)), players, facts.object,
                         &branch_identity(source, facts.object)))
         })
-        && !production.buckets.is_empty()
-        && production
-            .buckets
-            .iter()
-            .all(|bucket| bucket.amount > Quantity::zero()))
+        && !production.units.is_empty())
 }
 
 pub(super) fn validate_tapped(
@@ -414,7 +411,7 @@ pub(super) fn validate_tapped(
             .original_seating
             .contains(&object.controller)
         && matches!(pattern, EventPattern::BecomesTapped {
-            object: pred, activator: None, untapped: expected, payment: required, produced: None,
+            object: pred, activator: None, untapped: expected, payment: required, produced: None, any_ability: false,
         } if *expected == untapped && tap_payment_holds(required.as_ref(), payment, |filter, facts| {
                 holds(filter, Some(&branch_frozen(txn, facts)), players, facts.object, &branch_identity(source, facts.object))
             })

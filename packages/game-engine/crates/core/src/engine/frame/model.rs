@@ -21,15 +21,13 @@ pub struct Casting {
     #[serde(default, skip_serializing_if = "AnnouncementOrigin::is_spell")]
     pub origin: AnnouncementOrigin,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub spending: Option<BTreeMap<Color, Quantity>>,
+    pub spending: Option<ManaUnits>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delve: Option<Vec<ObjectId>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     /// CR 702.51a, 702.126a: the permanents reserved to tap for the cost,
     /// each with the keyword and symbol it pays.
     pub tap_payment: Option<Vec<(ObjectId, mtg_view::TapPay)>>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub spending_restricted: Vec<RestrictedMana>,
     pub stack_id: StackId,
     pub original_object: ObjectId,
     /// CR 734.1: the card's place in the graveyard or library it was cast

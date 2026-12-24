@@ -220,19 +220,13 @@ pub fn encode(
         for &c in &cost.colored {
             g[12 + color(c)] += 1;
         }
-        g[18] = int(&cost.generic);
+        g[18] = int(&cost.uncolored());
         for (c, q) in pool.available() {
             g[19 + color(c)] = int(&q);
         }
     } else if let Some(p) = v.players.iter().find(|p| p.player == v.viewer) {
-        if p.restricted_mana.is_empty() {
-            for (c, q) in &p.mana {
-                g[19 + color(*c)] = int(q);
-            }
-        } else {
-            for (c, q) in p.mana_total() {
-                g[19 + color(c)] = int(&q);
-            }
+        for (c, q) in p.mana_total() {
+            g[19 + color(c)] = int(&q);
         }
     }
     g[26] = v.setup.as_ref().map_or(0, |s| match s.phase {
@@ -250,21 +244,14 @@ pub fn encode(
         ]);
         // CR 106.4a-b, 106.6: columns 4-9 hold the whole public pool and column
         // 19 the part of it that is restricted.
-        if p.restricted_mana.is_empty() {
-            for (c, q) in &p.mana {
-                row[4 + color(*c)] = int(q);
-            }
-            row[19] = 0;
-        } else {
-            for (c, q) in p.mana_total() {
-                row[4 + color(c)] = int(&q);
-            }
-            let mut restricted = Quantity::zero();
-            for unit in &p.restricted_mana {
-                restricted.add(&unit.amount);
-            }
-            row[19] = int(&restricted);
+        for (c, q) in p.mana_total() {
+            row[4 + color(c)] = int(&q);
         }
+        let mut restricted = Quantity::zero();
+        for mana in p.mana.iter().filter(|mana| mana.rule.is_some()) {
+            restricted.add(&mana.amount);
+        }
+        row[19] = int(&restricted);
         row[20] = int(&p.temptations);
         row[10] = p.status as i32;
         for cmd in &v.commanders {
@@ -338,10 +325,9 @@ pub fn encode(
             n[column] = n[column].saturating_add(int(&counter.count));
         }
         for k in &o.keywords {
-            if let Ok(kw) = serde_json::from_value::<mtg_contracts::KeywordAbility>(
-                serde_json::Value::String(k.clone()),
-            ) {
-                let bit = kw as usize;
+            // Two words hold the names up to this one; the restrictions follow.
+            if k.name <= mtg_contracts::KeywordAbility::Suspend {
+                let bit = k.name as usize;
                 n[11 + bit / 32] |= 1 << (bit % 32);
             }
         }
@@ -533,7 +519,7 @@ pub fn encode(
             },
             Candidate::CastOption { mana, .. } => {
                 let (generic, colored) = (mana.as_ref()).map_or((0, 0), |mana| {
-                    (int(&mana.generic), mana.colored.len() as i32)
+                    (int(&mana.uncolored()), mana.colored.len() as i32)
                 });
                 (6, -1, -1, generic, colored)
             }
@@ -546,7 +532,7 @@ pub fn encode(
                     .iter()
                     .map(|c| 8_i32.pow(color(*c) as u32))
                     .sum(),
-                int(&cost.generic) + 16 * int(life),
+                int(&cost.uncolored()) + 16 * int(life),
             ),
             Candidate::Flag { flag } => (8, -1, -1, *flag as i32, 0),
             Candidate::Modes { chosen_modes, .. } => (14, -1, -1, packed_modes(chosen_modes), 0),

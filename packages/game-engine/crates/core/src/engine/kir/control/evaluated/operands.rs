@@ -230,6 +230,10 @@ pub(in crate::engine) fn measured_object(
     let entry = txn.entry(frame.stack_id)?;
     match object {
         Ref::Source => txn.source_facts(entry).map(Some),
+        Ref::AttachedTo => txn
+            .source_host(entry)?
+            .map(|host| txn.object_before(host))
+            .transpose(),
         // CR 113.7a, 608.2h: the grantor as it is now, or as last known.
         Ref::Grantor => {
             let record = entry
@@ -408,7 +412,8 @@ fn evaluated_object(
         // "from your graveyard" says.
         Ref::SourceSuccessor => match txn.source_successor(entry)? {
             Some(card)
-                if !onto_battlefield(txn, task)?
+                if entry.kind.activated().is_some()
+                    || !onto_battlefield(txn, task)?
                     || txn.state.rules.cards[&card.card].owner == entry.controller =>
             {
                 card

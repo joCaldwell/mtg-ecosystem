@@ -1,5 +1,5 @@
 //! `OperandSlot` and `VerbSignature` definitions per verb family, `SearchSpec` helpers, and `producer_signature`.
-use crate::kir::{Destination, SearchSpec, SelectionZone, SetExpr, StepRole, Verb, ZoneExpr};
+use crate::kir::{Destination, SearchSpec, SetExpr, StepRole, Verb, ZoneExpr};
 
 use super::{
     Absent, Distribution, EvaluatedVerb, ObjectUse, OperandClass, OperandSlot, QuantityDomain,
@@ -184,12 +184,14 @@ const MOVE_SLOTS: &[OperandSlot] = &[
         quantity: None,
         absent: Absent::SkipMember,
     },
-    // CR 701.62a: a bound player is a manifest dread's actor; `audit_move`
-    // admits it only for that action's face-down entry.
+    // CR 701.62a: a bound player is a manifest dread's actor; the checker's `admits`
+    // admits it only for that action's face-down entry. CR 110.2a: the event's
+    // player puts in the cards they chose.
     OperandSlot {
         field: "controller",
         accepts: &[
             OperandClass::Controller,
+            OperandClass::EventPlayer,
             OperandClass::TargetRelation,
             OperandClass::ObjectRelation,
             OperandClass::Bound,
@@ -405,18 +407,6 @@ pub(super) const SEARCH: VerbSignature = VerbSignature {
     distribution: Distribution::CollectThenSimultaneous,
     ..SHUFFLE
 };
-// CR 400.3, 608.2d: a player returns cards from their own graveyard.
-// audit_selection proves the bound actor is the chosen opponent.
-pub(super) const GRAVEYARD_RETURN: VerbSignature = VerbSignature {
-    slots: &[
-        OperandSlot {
-            accepts: &[OperandClass::Controller, OperandClass::Bound],
-            ..LIBRARY_ACTOR
-        },
-        quantity(QuantityDomain::Positive),
-    ],
-    ..SEARCH
-};
 pub(super) const SEARCH_ENTRY: VerbSignature = VerbSignature {
     projections: &[StepRole::Objects],
     object_result_read: ObjectUse::ActOnLiveIncarnation,
@@ -443,22 +433,10 @@ pub(super) const SEARCH_ENTRY_GROUP: VerbSignature = VerbSignature {
 };
 
 impl SearchSpec {
-    /// CR 400.3: the chosen cards return to their owners' hands.
-    pub(in crate::kir) fn returns_from_graveyard(&self) -> bool {
-        self.from == SelectionZone::Graveyard && self.to == Destination::OwnerHand
-    }
-
-    /// CR 400.7j: the one public zone every card found is put in, wherever it
-    /// came from: the battlefield, or exile face up. A split destination has
-    /// no such projection.
+    /// CR 400.7j: the one public zone every card found is put in. A split
+    /// destination has no such projection.
     pub fn result_zone(&self) -> Option<ZoneExpr> {
-        match self.to {
-            Destination::Battlefield { .. } => Some(ZoneExpr::Battlefield),
-            Destination::Exile {
-                face_down: false, ..
-            } if self.from == SelectionZone::Hand => Some(ZoneExpr::Exile),
-            _ => None,
-        }
+        matches!(self.to, Destination::Battlefield { .. }).then_some(ZoneExpr::Battlefield)
     }
 
     pub fn battlefield_result(&self) -> bool {

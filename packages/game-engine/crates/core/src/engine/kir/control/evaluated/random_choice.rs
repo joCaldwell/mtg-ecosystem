@@ -1,6 +1,6 @@
 //! CR 608.2d, 706.1-706.2: a random choice settles by bounded draws on the
 //! chooser's seeded seat stream, at most one word per engine step. An object
-//! pick captures its public pool at first read; a die draws until a word
+//! pick captures its pool at first read; a die draws until a word
 //! lands among its sides. The binding, and a roll's public record, are
 //! written only in the settling step, so no partial result is ever visible.
 //! A coin keeps its one-step flip (CR 705; 4 divides 2^32).
@@ -12,8 +12,8 @@ use mtg_contracts::kir::{ChoiceBy, ChoiceDomain, ValueDomain};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(in crate::engine::kir::control) enum RandomPool {
-    /// CR 608.2d, 400.2: the public objects a pick chooses among, captured
-    /// at first read, in id order.
+    /// CR 608.2d: the objects a pick chooses among, captured at first read,
+    /// in id order. No view shows those of a hand (CR 400.2).
     Objects(Vec<ObjectId>),
     /// CR 706.1a: one die's sides.
     Die { sides: u32 },
@@ -234,15 +234,25 @@ fn validate_random_choice(txn: &RulesTxn, task: &Task) -> Result<(), String> {
             RandomPool::Die { sides: held },
         ) if sides == held => txn.validate_die_roll(*player, sampling),
         (ChoiceDomain::Objects { maximum, .. }, RandomPool::Objects(objects)) => {
-            // CR 400.2: a captured pool names only public objects; an id
-            // that is still current lies on the battlefield or in a
-            // graveyard.
-            let public = objects.iter().all(|id| {
-                txn.current(*id).map_or(true, |object| {
-                    matches!(object.zone, Zone::Battlefield | Zone::Graveyard { .. })
+            // An id that is still current lies in the zone the pick names.
+            let hand = matches!(
+                domain,
+                ChoiceDomain::Objects {
+                    set: SetExpr::Matching {
+                        zone: ZoneExpr::Hand { .. },
+                        ..
+                    },
+                    ..
+                }
+            );
+            let named = objects.iter().all(|id| {
+                txn.current(*id).map_or(true, |object| match object.zone {
+                    Zone::Battlefield | Zone::Graveyard { .. } => !hand,
+                    Zone::Hand { .. } => hand,
+                    _ => false,
                 })
             });
-            if !public || !objects.windows(2).all(|pair| pair[0] < pair[1]) {
+            if !named || !objects.windows(2).all(|pair| pair[0] < pair[1]) {
                 return Err("snapshot random pick pool".into());
             }
             let count = pick_count(txn, task, maximum)?;

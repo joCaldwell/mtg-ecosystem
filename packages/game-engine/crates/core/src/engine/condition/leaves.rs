@@ -299,11 +299,19 @@ impl Walk<'_, '_, '_> {
             let player = self.one_player(player)?;
             return Ok(Some(self.txn.player_counter_total(player, *counter)));
         }
+        // CR 603.4, 608.2h: a signed stat is only ever the trigger source's.
+        if let (CondCtx::Trigger(read), Amount::SignedStatOf { .. }) = (self.ctx, amount) {
+            let source = trigger_source_facts(self.txn, read);
+            return Ok(source_bound(
+                source.as_ref().map(|s| &s.characteristics),
+                amount,
+            ));
+        }
         match self.ctx {
             CondCtx::Static { .. }
                 if let Amount::Greatest {
                     var,
-                    over: mtg_contracts::kir::Domain::Players { players },
+                    over: mtg_contracts::kir::Domain::Players { players, .. },
                     of,
                 } = amount =>
             {
@@ -371,7 +379,7 @@ impl Walk<'_, '_, '_> {
 
 /// CR 608.2h: the trigger source's facts on the battlefield (or in exile,
 /// CR 702.62a) now, or as it last existed there once it resolves.
-fn trigger_source_facts(txn: &RulesTxn, read: &TriggerRead<'_>) -> Option<ObjectBefore> {
+pub(super) fn trigger_source_facts(txn: &RulesTxn, read: &TriggerRead<'_>) -> Option<ObjectBefore> {
     match txn.current(read.source) {
         Ok(o) if o.present_on_battlefield() || o.zone == Zone::Exile => {
             txn.object_before(read.source).ok()
@@ -397,7 +405,7 @@ fn reads_named_stat(amount: &Amount) -> bool {
 /// CR 107.1b, 208.3: a bound the checker admits for a measured event
 /// object: fixed, or the source's signed power or toughness (a comparison
 /// keeps the sign), or their sum. Absent when the source has no such stat.
-fn source_bound(source: Option<&Characteristics>, value: &Amount) -> Option<Quantity> {
+pub(super) fn source_bound(source: Option<&Characteristics>, value: &Amount) -> Option<Quantity> {
     let stat = |stat: &Stat| match stat {
         Stat::Power => source?.power.clone(),
         Stat::Toughness => source?.toughness.clone(),

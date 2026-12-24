@@ -75,6 +75,9 @@ export class CommandLifecycle {
   #busy = 0;
   #steps = 0;
   #attempts = 0;
+  /** Currently in-flight submitIntent promise, if any, so a final outcome from
+   * /events can let its confirmation settle before cancelling the session. */
+  #inflight: Promise<void> | null = null;
   /** Journal writes run in order, off the path of a move. */
   #journal: Promise<void> = Promise.resolve();
   constructor(options: { effects: CommandEffects; binding: JournalBinding; signal: AbortSignal; active(): boolean;
@@ -155,10 +158,29 @@ export class CommandLifecycle {
       if (record && this.#record === record) this.#later(record, 400);
     } else { this.#update({ rejection: result.reason }); this.#resolve(result.reason === 'cancelled' ? 'cancelled' : 'rejected'); }
   }
+  /** Wait up to `maxWaitMs` for an in-flight submission to settle (bounded by
+   * session cancellation), without blocking UI rendering of the outcome. */
+  async awaitInFlight(maxWaitMs: number): Promise<void> {
+    const task = this.#inflight;
+    if (!task || !this.#active()) return;
+    await new Promise<void>(resolve => {
+      let done = false;
+      const finish = () => { if (!done) { done = true; clearTimeout(timer); this.#signal.removeEventListener('abort', finish); resolve(); } };
+      const timer = setTimeout(finish, maxWaitMs);
+      this.#signal.addEventListener('abort', finish, { once: true });
+      void task.finally(finish);
+    });
+  }
   async submitIntent(intent: DecisionIntent | ConcedeIntent): Promise<void> {
     if (!this.#active() || this.#state.phase !== 'ready' || intent.source !== 'human') return;
     if (intent.kind === 'decision' ? !sameContext(this.#context(), intent.context) : this.#position()?.revision !== intent.revision) return;
     const step = this.#busy = ++this.#steps;
+    const task = this.#sendIntent(intent, step);
+    this.#inflight = task;
+    try { await task; }
+    finally { if (this.#inflight === task) this.#inflight = null; }
+  }
+  async #sendIntent(intent: DecisionIntent | ConcedeIntent, step: number): Promise<void> {
     try {
       const prepared = this.#effects.codec.prepare({ protocol_version: this.#effects.protocolVersion, command_id: this.#effects.newId(),
         ...intent.kind === 'decision'

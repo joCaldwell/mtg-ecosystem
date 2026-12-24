@@ -44,7 +44,7 @@ const px = (box: Lane) => ({ left: box.x, top: box.y, width: box.w, height: box.
 function Face({ card }: { card: PlayCard }) {
   const { textFace, onFail } = useTextFace(card.face.image);
   if (card.faceDown) return card.sleeved ? <TableSleeve /> : <span className={styles.back}>{card.face.name}</span>;
-  return <PlayFaceView face={card.face} textOnly={textFace(card.face)} priority="high" onFail={onFail} />;
+  return <PlayFaceView face={card.face} textOnly={textFace(card.face)} priority="high" textFirst onFail={onFail} />;
 }
 
 /** The row and the list over the table's layout. */
@@ -151,10 +151,10 @@ function CastList({ ref, groups, layout, onDismiss }: { ref: RefObject<HTMLEleme
   const more = hidden;
   const kept = groups.flatMap((g) => { const cut = Math.min(hidden, g.casts.length); hidden -= cut; return cut < g.casts.length ? [{ ...g, casts: g.casts.slice(cut) }] : []; });
   const show = (card: PlayCard, element: HTMLElement) => play.hover(card, element, true);
-  return <section ref={ref} className={styles.list} aria-label="Cast since your last choice" data-cast-list=""
+  return <section ref={ref} className={styles.list} aria-label="Actions since your last turn" data-cast-list=""
     style={{ inlineSize: room?.width, insetBlockEnd: room?.bottom, visibility: room ? undefined : 'hidden', '--game-cast-line': `${line}px` } as CSSProperties}
     onKeyDown={(e: KeyboardEvent) => { if (e.key === ' ') e.stopPropagation(); }}>
-    {!none && <p className={styles.title} aria-hidden="true">{room && room.width < 165 ? 'Just cast' : 'Cast since your last choice'}</p>}
+    {!none && <p className={styles.title} aria-hidden="true">{room && room.width < 170 ? 'Since your turn' : 'Actions since your last turn'}</p>}
     {more > 0 && <p className={styles.more}>{more} {none ? 'cast' : 'earlier'}, in the log</p>}
     {kept.map((g) => <div key={g.name} role="group" aria-label={g.name} style={seatTone(g.tone)}>
       <p className={styles.head}><b>{g.name}</b></p>

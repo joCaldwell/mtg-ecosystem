@@ -41,19 +41,10 @@ pub enum GrantedAbility {
     /// CR 113.10a, 603.1: a triggered ability whose source is the
     /// object that has it, in the ability's functioning zone.
     Triggered(crate::TriggeredAbility),
-    /// CR 113.10a, 604.1: a static ability that gives its own holder
-    /// keywords while a condition holds.
-    Keywords(HeldKeywords),
-}
-
-/// CR 611.3a: "During your turn, this creature has first strike." The
-/// condition is read from the holder, whenever its keywords are.
-#[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct HeldKeywords {
-    pub keywords: Vec<KeywordAbility>,
-    pub condition: Cond,
+    /// CR 113.10a, 604.1: a static ability that affects only its holder: it
+    /// has keywords while a condition holds, or enters with counters
+    /// ([`granted_static_supported`]).
+    Static(crate::StaticAbility),
 }
 
 #[mtg_de::via_value(crate)]
@@ -78,9 +69,10 @@ pub enum Change {
     /// values, after every 7a-7c effect and counter.
     SwitchPowerToughness,
     /// Layer 6. Never a fixed-colour protection keyword: those are
-    /// [`Change::ColorProtection`].
+    /// [`Change::ColorProtection`]. The abilities that come with a keyword
+    /// are [`Change::GrantAbility`]s of the same effect (CR 613.7).
     AddKeywords {
-        keywords: Vec<KeywordAbility>,
+        keywords: Vec<Keyword>,
     },
     /// Layer 6 (CR 702.16a, 702.16g): protection from each of `colors`, one
     /// separate quality per colour. A chosen colour is named as the effect
@@ -197,7 +189,7 @@ pub enum CopyException {
         remove_supertypes: Vec<Supertype>,
     },
     /// CR 707.9a: the copy also has these keyword abilities.
-    Keywords { keywords: Vec<KeywordAbility> },
+    Keywords { keywords: Vec<Keyword> },
     /// CR 707.9b, 205.3d: the copy also has these subtypes "in addition
     /// to its other types"; each joins only an object of its correlated
     /// card type, so a type-defining ability is still copied (CR 707.9d).
@@ -242,7 +234,7 @@ impl CopyException {
                         .iter()
                         .all(|kind| !matches!(kind, CardKind::Instant | CardKind::Sorcery))
             }
-            Self::Keywords { keywords } => crate::supported_temporary_keywords(keywords),
+            Self::Keywords { keywords } => super::super::lasting::given_keywords(keywords),
             Self::Subtypes {
                 add,
                 set_creature_types,
@@ -429,7 +421,7 @@ impl Change {
     pub fn possible_keywords(&self) -> Vec<KeywordAbility> {
         use crate::fixed_color_protection::{KEYWORDS, keyword_for_color};
         match self {
-            Self::AddKeywords { keywords } => keywords.clone(),
+            Self::AddKeywords { keywords } => keywords.iter().map(|k| k.name).collect(),
             Self::ColorProtection {
                 colors: ColorsValue::Listed { colors },
             } => colors

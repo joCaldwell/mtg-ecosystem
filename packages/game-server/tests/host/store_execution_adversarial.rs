@@ -30,6 +30,7 @@ impl Directory {
         MatchStore::open(
             &self.0,
             &json!({"trusted_execution_fixture":1}),
+            0,
             &format!("{:064x}", 0),
         )
         .unwrap()
@@ -229,6 +230,7 @@ fn forged_out_of_domain_rows_in_all_four_tables_fail_load_before_generation_chan
             let failure = MatchStore::open(
                 &d.0,
                 &json!({"trusted_execution_fixture":1}),
+                0,
                 &format!("{:064x}", 0),
             )
             .err()

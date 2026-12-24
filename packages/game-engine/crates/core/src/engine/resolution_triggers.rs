@@ -16,12 +16,11 @@
 //! CR 400.7j, 513.2, 603.7a–e, 603.12.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::kir::Taken;
-use super::tokens::{TokenOrigin, TokenTemplate};
+use super::tokens::TokenOrigin;
 use super::*;
 use history_query::{HistoryFact, HistoryId};
 use mtg_contracts::kir::{
     self, DelayedEvent, EventObjectRole, EventPattern, NamedTurn, Node, PlayerExpr, Take,
-    TokenPart, TokenSpec,
 };
 
 mod invariants;
@@ -142,6 +141,10 @@ enum CreatorProgram {
         index: u32,
     },
     Triggered {
+        index: u32,
+    },
+    /// CR 605.3b: the steps of a mana ability.
+    Mana {
         index: u32,
     },
     /// CR 103.6b: the revealed card's opening-hand action. No invocation
@@ -309,9 +312,11 @@ impl CreatorProgram {
                 }
             },
             StackKind::Triggered { .. } => Err("a resolution trigger cannot create another".into()),
-            StackKind::Replacement { .. } => {
-                Err("a replacement's body creates no delayed trigger".into())
-            }
+            StackKind::Body {
+                by: BodyCause::ManaAbility { index, .. },
+                ..
+            } => Ok(Self::Mana { index }),
+            StackKind::Body { .. } => Err("a replacement's body creates no delayed trigger".into()),
         }
     }
 
@@ -345,7 +350,7 @@ impl CreatorProgram {
             {
                 kir::GrantedAbility::Activated(a) => Some(&a.program),
                 kir::GrantedAbility::Triggered(a) => Some(&a.program),
-                kir::GrantedAbility::Mana(_) | kir::GrantedAbility::Keywords(_) => None,
+                kir::GrantedAbility::Mana(_) | kir::GrantedAbility::Static(_) => None,
             },
             Self::Activated { index } => {
                 definition.activated.get(index as usize).map(|a| &a.program)
@@ -359,6 +364,11 @@ impl CreatorProgram {
             Self::Triggered { index } => {
                 definition.triggered.get(index as usize).map(|a| &a.program)
             }
+            Self::Mana { index } => definition
+                .mana_abilities
+                .get(index as usize)?
+                .then
+                .as_deref(),
             // An emblem's program is on the emblem (`creator_program`).
             Self::Emblem { .. } => None,
             Self::PermanentCompletion | Self::SpellStatic => None,
@@ -670,16 +680,6 @@ impl RulesTxn {
     ) -> Result<(), String> {
         fire_resolution_trigger(self, key, occurrence, witness, binding)
     }
-
-    #[inline]
-    pub(super) fn resolution_trigger_created_token(
-        &self,
-        source: ObjectId,
-        origin: Option<&TokenOrigin>,
-        recipe: &TokenSpec,
-    ) -> Result<bool, String> {
-        resolution_trigger_created_token(self, source, origin, recipe)
-    }
 }
 
 fn pending_delayed_triggers(txn: &RulesTxn) -> Vec<ResolutionTriggerKey> {
@@ -820,26 +820,6 @@ fn permanent_completion(
         .and_then(|(_, option)| option.completion.as_ref())
         .ok_or_else(|| "missing alternative-cost completion".into())
 }
-fn resolution_trigger_created_token(
-    txn: &RulesTxn,
-    source: ObjectId,
-    origin: Option<&TokenOrigin>,
-    recipe: &TokenSpec,
-) -> Result<bool, String> {
-    let Some(origin) = origin else {
-        return Ok(false);
-    };
-    for (key, row) in keyed_rows(&txn.state.rules.resolution_triggers) {
-        if row.source() != Some(source) || row.firing.is_none() {
-            continue;
-        }
-        let program = txn.resolution_trigger_program(key)?;
-        if tokens::matches_origin_recipe(program, origin, recipe) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
 /// CR 111.1, 603.7c, 614.16: a member result and a taken entry
 /// both use the objects of the actual creation after replacements.
 pub(super) fn created_by(actual: &EventFacts) -> Option<&TokenCreation> {
@@ -849,42 +829,23 @@ pub(super) fn created_by(actual: &EventFacts) -> Option<&TokenCreation> {
         .filter(|creation| !creation.objects.is_empty())
 }
 
-/// CR 111.1, 603.7c, 607.3: read the exact ordered result of the producing
-/// instruction. Identity rows remain available after any members cease to exist.
+/// CR 111.1, 603.7c, 607.3, 614.6: read the exact ordered result of the
+/// producing instruction, with every token a replacement changed or added.
+/// Identity rows remain available after any members cease to exist.
 pub(super) fn created_members_match(
     txn: &RulesTxn,
     origin: &TokenOrigin,
-    source: ObjectId,
-    controller: PlayerId,
-    parts: &[TokenPart],
     created: &[ObjectId],
 ) -> bool {
-    let rules = &txn.state.rules;
     // CR 707.8a: each created token's recorded face is the one it entered
     // with, at its first incarnation.
     created
         .iter()
         .all(|id| id.incarnation == 0 && faces::token_admitted(txn, *id))
-        && rules
-            .tokens
-            .iter()
+        && (txn.state.rules.tokens.iter())
             .filter(|(_, identity)| identity.origin.as_ref() == Some(origin))
-            .map(|(&card, identity)| {
-                let recipe_matches = identity
-                    .spec
-                    .creation_recipe()
-                    .is_some_and(|created| parts.iter().any(|part| part.token.made(&created)))
-                    || matches!(&identity.spec, TokenTemplate::TokenCopy { .. })
-                        && TokenPart::sole_copy(parts).is_some();
-                (identity.source == source
-                    && recipe_matches
-                    && rules
-                        .cards
-                        .get(&card)
-                        .is_some_and(|card| card.owner == controller))
-                .then_some(card)
-            })
-            .eq(created.iter().map(|id| Some(id.card)))
+            .map(|(&card, _)| card)
+            .eq(created.iter().map(|id| id.card))
 }
 
 impl RulesTxn {

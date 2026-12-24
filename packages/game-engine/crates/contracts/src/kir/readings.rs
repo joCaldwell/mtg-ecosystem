@@ -269,6 +269,7 @@ impl<'a> Site<'a> {
             ZoneExpr::Hand { of } => self.player(of) && filter.is_empty(),
             ZoneExpr::Anywhere
             | ZoneExpr::Library { .. }
+            | ZoneExpr::Command { .. }
             | ZoneExpr::Exile
             | ZoneExpr::Stack
             | ZoneExpr::NotBattlefield => false,

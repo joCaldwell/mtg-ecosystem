@@ -80,6 +80,7 @@ pub(crate) fn shell(
         face_down: None,
         rebound: None,
         delve: false,
+        spend_only: None,
         convoke: false,
         improvise: false,
         opening_hand_action: None,
@@ -217,9 +218,9 @@ pub(crate) fn stars_defined(
 fn cost_colors(cost: &PrintedSpellCost) -> Vec<Color> {
     let mut colors: BTreeSet<Color> = cost.base.colored.iter().copied().collect();
     for symbol in &cost.hybrid {
-        for payment in symbol.colors {
+        for payment in &symbol.colors {
             if let HybridPayment::Mana(color) = payment {
-                colors.insert(color);
+                colors.insert(*color);
             }
         }
     }
@@ -234,7 +235,7 @@ fn cost_colors(cost: &PrintedSpellCost) -> Vec<Color> {
 /// an instant. The completed definition is admitted only by the composition
 /// contract (`mtg_contracts::composition`).
 pub(crate) fn finish(mut definition: Definition, labels: SourceLabels) -> Definition {
-    if definition.keywords.contains(&KeywordAbility::Flash) {
+    if definition.keywords.has(KeywordAbility::Flash) {
         let options = definition.cast_options.iter_mut();
         let others = options.filter_map(CastOption::program_mut);
         for program in definition.spell.iter_mut().chain(others) {

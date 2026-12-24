@@ -33,6 +33,7 @@ use std::{
 };
 
 mod automate;
+mod branch;
 mod case;
 mod kept_board;
 mod limit_stop;
@@ -41,6 +42,7 @@ mod record;
 mod replay;
 mod rule_fault;
 
+pub use branch::{BranchOutput, BranchRequest, branch};
 pub use case::case;
 pub use kept_board::FILE as KEPT_BOARD_FILE;
 pub use limit_stop::LimitStopState;
@@ -62,6 +64,9 @@ const AUTOMATED_STEPS: usize = 64;
 const STEP_BUDGET: std::time::Duration = std::time::Duration::from_millis(100);
 const QUERY_LIMIT: u64 = 100_000;
 const INITIAL_CHECKPOINT_BYTES: u64 = 4 * 1024 * 1024;
+/// Branched practice matches start from a verified mid-game snapshot; kept
+/// well below `registry::MAX_INITIALIZER_BYTES` (16 MiB).
+const BRANCH_CHECKPOINT_BYTES: u64 = 8 * 1024 * 1024;
 /// A step that ends this many records after the last snapshot stores a new
 /// one, so recovery replays at most about this many records.
 const SNAPSHOT_RECORDS: u64 = 64;
@@ -308,6 +313,7 @@ struct Bootstrap {
     commander_policy_sha256: String,
     config: MatchStart,
     checkpoint_sha256: String,
+    initial_boundary: u64,
     initial_state_sha256: String,
     decision_clock_ns: u64,
 }
@@ -511,6 +517,23 @@ fn observe_committed(
         .clone_from(&forecasts[usize::from(seat)]);
     Ok(view)
 }
+/// Deterministic command ID for seat autopilot answers, shared by live
+/// autopilot submission and branch eligibility verification.
+pub(crate) fn autopilot_command_id(
+    match_id: &str,
+    seat: u8,
+    token: &mtg_core::DecisionToken,
+) -> Result<String, String> {
+    let key = mtg_contracts::sha256(
+        format!(
+            "mtg-server autopilot\0{match_id}\0{seat}\0{}",
+            serde_json::to_string(token).map_err(|e| e.to_string())?
+        )
+        .as_bytes(),
+    );
+    Ok(key[..32].into())
+}
+
 fn debit(host: &mut HostState, elapsed: u64) {
     if !matches!(host.phase, WorkerPhase::Waiting) {
         return;

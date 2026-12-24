@@ -233,14 +233,17 @@ impl Atom {
             | Self::Designated { .. }
             | Self::Tapped
             | Self::Untapped
-            | Self::FaceUp
-            | Self::FaceDown
             | Self::Attacking { .. }
             | Self::Blocking { .. } | Self::Blocked { .. }
             | Self::Unblocked
             | Self::Modified
             | Self::Equipped | Self::Enchanted | Self::Transformed
             | Self::AttachedTo { .. } => FoundOn::PERMANENT,
+            // CR 708.4: a spell may be cast face down.
+            Self::FaceUp | Self::FaceDown => FoundOn {
+                spell: true,
+                ..FoundOn::PERMANENT
+            },
             Self::Is { .. } | Self::IsNot { .. } => FoundOn::ALL,
             // CR 115.1: spells and abilities have targets, and abilities a source.
             Self::Targets { .. } => FoundOn {

@@ -8,10 +8,13 @@
 //! - `entry`: battlefield entry hosts, entry question offers/answers/validation, and group commits.
 //! - `search_group`: grouped library-search offer and answer rules.
 use super::super::*;
-use mtg_contracts::kir::{SearchGroup, SearchSpec, SelectionZone};
+use mtg_contracts::Keyword;
+use mtg_contracts::kir::{CounterKind, SearchGroup, SearchSpec};
 
 mod entry;
 mod search_group;
+
+pub(crate) use entry::EntryTerms;
 
 /// The bounds of a search: the cards that may be found, in object order, and
 /// how many must and may be found (CR 701.23b, d).
@@ -19,27 +22,15 @@ pub(in crate::engine) struct SearchBounds {
     pub candidates: Vec<ObjectId>,
     pub minimum: usize,
     pub maximum: usize,
-    /// The number of cards in the searched library or chosen-from hand.
+    /// The number of cards in the searched library.
     pub library: usize,
-    /// The zone is public, so only an open choice is asked.
-    pub public: bool,
 }
 
 impl SearchBounds {
     /// CR 701.23a: the searcher looks at every card of a non-empty library,
     /// even when none matches. Only a search that must find every card,
-    /// including an empty library, has nothing to decide. A hand choice is
-    /// likewise asked whenever the hand holds a card the choice may leave,
-    /// so no other seat learns whether a card matched (CR 402.3). A
-    /// graveyard choice is asked only when it leaves something to decide.
-    pub fn needs_choice(&self, ordered: bool) -> bool {
-        // CR 401.4: taking the entire hand still leaves its order to decide.
-        if ordered && self.maximum > 1 {
-            return true;
-        }
-        if self.public {
-            return self.minimum < self.candidates.len();
-        }
+    /// including an empty library, has nothing to decide.
+    pub fn needs_choice(&self) -> bool {
         self.library > 0
             && (self.minimum < self.candidates.len() || self.candidates.len() < self.library)
     }
@@ -70,6 +61,16 @@ pub enum EntryQuestion {
         cost: mtg_contracts::ChosenObjectCost,
         optional: bool,
     },
+    /// CR 614.12a: whether an entrant takes these counters, or has the
+    /// keywords instead. `instance` tells apart two abilities that ask the
+    /// same.
+    Counters {
+        entrant: ObjectId,
+        counter: CounterKind,
+        count: Quantity,
+        otherwise: Vec<Keyword>,
+        instance: u32,
+    },
     /// CR 508.4: what an entrant put onto the battlefield attacking attacks.
     Attack {
         entrant: ObjectId,
@@ -86,6 +87,7 @@ pub enum EntryAnswer {
     Pay { pays: bool },
     Reveal { card: Option<ObjectId> },
     Give { objects: Vec<ObjectId> },
+    Counters { taken: bool },
     Attack { defender: AttackDefender },
 }
 
@@ -111,12 +113,6 @@ impl RulesTxn {
     #[inline]
     pub(in crate::engine) fn search_count(count: &Quantity) -> u32 {
         search_count(count)
-    }
-
-    /// The zone of `player` a search or card choice selects from.
-    #[inline]
-    fn selection_zone(from: SelectionZone, player: PlayerId) -> Zone {
-        selection_zone(from, player)
     }
 
     /// The looked-at cards outside `chosen`, top first.
@@ -201,28 +197,15 @@ fn search_bounds(
     search: &SearchSpec,
     maximum: u32,
 ) -> Result<SearchBounds, String> {
-    let mut candidates = match search.from {
-        SelectionZone::Library => txn
-            .state
-            .rules
-            .libraries
-            .get(&player)
-            .into_iter()
-            .flatten()
-            .map(|card| txn.object_id(*card).ok_or("missing library card"))
-            .collect::<Result<Vec<_>, _>>()?,
-        // CR 400.1: the chooser's own hand or graveyard, in object order.
-        SelectionZone::Hand | SelectionZone::Graveyard => {
-            let zone = RulesTxn::selection_zone(search.from, player);
-            txn.state
-                .rules
-                .objects
-                .values()
-                .filter(|object| object.zone == zone)
-                .map(|object| object.id)
-                .collect()
-        }
-    };
+    let mut candidates = txn
+        .state
+        .rules
+        .libraries
+        .get(&player)
+        .into_iter()
+        .flatten()
+        .map(|card| txn.object_id(*card).ok_or("missing library card"))
+        .collect::<Result<Vec<_>, _>>()?;
     let library = candidates.len();
     let is = match binder.bind(txn, &search.filter)? {
         Resolved::Present(is) => is.among(txn, candidates)?,
@@ -245,29 +228,18 @@ fn search_bounds(
     // CR 608.2h: the caller's maximum was determined once, when the search
     // began, even when counted.
     let maximum = maximum as usize;
-    // CR 701.23b, d: a library search for a stated quality may fail to
-    // find. A hand or graveyard choice takes as many as it can unless
-    // it is optional (CR 608.2d).
-    let minimum = match search.from {
-        SelectionZone::Library if search.group.is_some() || !search.filter.0.is_empty() => 0,
-        SelectionZone::Hand | SelectionZone::Graveyard if search.optional => 0,
-        _ => maximum.min(candidates.len()),
+    // CR 701.23b, d: a search for a stated quality may fail to find.
+    let minimum = if search.group.is_some() || !search.filter.0.is_empty() {
+        0
+    } else {
+        maximum.min(candidates.len())
     };
     Ok(SearchBounds {
         maximum: maximum.min(candidates.len()),
         candidates,
         minimum,
         library,
-        public: search.from == SelectionZone::Graveyard,
     })
-}
-
-fn selection_zone(from: SelectionZone, player: PlayerId) -> Zone {
-    match from {
-        SelectionZone::Library => Zone::Library { owner: player },
-        SelectionZone::Hand => Zone::Hand { owner: player },
-        SelectionZone::Graveyard => Zone::Graveyard { owner: player },
-    }
 }
 
 fn rest(looked: &[ObjectId], chosen: &[ObjectId]) -> Vec<ObjectId> {

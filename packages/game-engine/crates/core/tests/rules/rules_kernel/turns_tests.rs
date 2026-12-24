@@ -154,7 +154,7 @@ fn lands_and_creatures_reject_nonactive_timing_stack_and_wrong_source() {
     assert_eq!(g.state.rules.priority, p(0));
     rej_all(&mut g, 0, &[d.cast(c(2)), d.land(c(1))]);
     let mut g = tp_game();
-    g.state.rules.players[0].mana.insert(Color::G, q(2));
+    g.state.rules.players[0].mana = colors(&[(Color::G, 2)]);
     Driver::cast(&mut g, c(2));
     ans(&mut g, None, finish_pay(true));
     let l1 = g.req().land(c(1));
@@ -210,15 +210,12 @@ fn concessions_at_each_casting_and_scheduler_stage_remain_recoverable_seat_1() {
                 let a = match (&req.reason, &req.shape) {
                     (Reason::SpendMana { .. }, Shape::Pay { cost, pool, .. }) => {
                         let rem = g.payment_pool(req.player, cost).unwrap();
-                        let mut sp = BTreeMap::new();
-                        for (col, amt) in &pool.unrestricted {
-                            let mut n = amt.clone();
-                            n.subtract(&rem.get(col).cloned().unwrap_or_default());
-                            if n > q(0) {
-                                sp.insert(*col, n);
-                            }
+                        let mut sp = pool.available();
+                        for (col, amount) in &mut sp {
+                            amount.subtract(&rem.get(col).cloned().unwrap_or_default());
                         }
-                        spend_pay(sp)
+                        let pay = pool.spend_colors(&sp).unwrap();
+                        Answer::Pay { pay }
                     }
                     (Reason::Mana { .. }, _) => {
                         if let Some(id) = [c(0), c(1)].into_iter().find(|i| !r.objects[i].tapped) {

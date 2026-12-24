@@ -4,13 +4,12 @@ use super::*;
 #[serde(deny_unknown_fields)]
 pub struct PlayerLastKnown {
     pub life: Quantity,
-    pub mana: BTreeMap<Color, Quantity>,
+    #[serde(default, skip_serializing_if = "ManaUnits::is_empty")]
+    pub mana: ManaUnits,
     pub(super) hand_count: u32,
     pub(super) graveyard: Vec<ObjectBefore>,
     /// Public mana symbols grouped by the colors each symbol contributes to.
     pub(super) devotion: Vec<(u8, u32)>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(super) restricted_mana: Vec<RestrictedMana>,
     /// CR 104.3: why the player lost; none for a seat no one played.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) lost: Option<PlayerLossReason>,
@@ -24,7 +23,6 @@ impl PlayerLastKnown {
         Self {
             life: row.life.clone(),
             mana: row.mana.clone(),
-            restricted_mana: row.restricted_mana.clone(),
             hand_count: 0,
             graveyard: vec![],
             devotion: vec![],
@@ -473,7 +471,6 @@ fn capture_player_departure(
     Ok(PlayerLastKnown {
         life: row.life.clone(),
         mana: row.mana.clone(),
-        restricted_mana: row.restricted_mana.clone(),
         hand_count: u32::try_from(txn.player_hand_count(player))
             .map_err(|_| "hand count exceeds object limit")?,
         graveyard,

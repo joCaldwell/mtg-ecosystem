@@ -196,13 +196,32 @@ fn denoted_player_of(
             };
             vec![owner]
         }
+        // CR 108.3, 608.2b: each owner of a group's legal picks.
+        PlayerExpr::OwnerOf {
+            object: Ref::Target { slot, member: None },
+        } if (txn.entry(frame.stack_id)?.targets.group(*slot)).len() > 1 => {
+            let picks = txn.legal_kernel_object_targets(frame, &[*slot])?;
+            let owners = (picks.iter())
+                .map(|object| txn.state.rules.cards.get(&object.card).map(|c| c.owner))
+                .collect::<Option<BTreeSet<_>>>()
+                .ok_or("missing owned card")?;
+            if owners.is_empty() {
+                return Ok(Resolved::Absent(AbsentReason::IllegalTarget));
+            }
+            txn.apnap_seats().filter(|p| owners.contains(p)).collect()
+        }
         PlayerExpr::ControllerOf { object } | PlayerExpr::OwnerOf { object } => {
             let owner = matches!(player, PlayerExpr::OwnerOf { .. });
             if let Ref::Target { slot, member } = object {
-                if !frame.legal(TargetUse::of(slot, member)) {
+                let at = TargetUse::of(slot, member);
+                // CR 601.2c: "up to" targets may leave a pick unchosen.
+                if txn.entry(frame.stack_id)?.targets.pick(at).is_none() {
+                    return Ok(Resolved::Absent(AbsentReason::NotChosen));
+                }
+                if !frame.legal(at) {
                     return Ok(Resolved::Absent(AbsentReason::IllegalTarget));
                 }
-                let target = txn.kernel_target_facts(frame, TargetUse::of(slot, member))?;
+                let target = txn.kernel_target_facts(frame, at)?;
                 vec![if owner {
                     target.object().ok_or("missing target object facts")?.owner
                 } else {

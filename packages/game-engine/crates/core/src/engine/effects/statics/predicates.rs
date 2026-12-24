@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 
 use mtg_contracts::kir::{Amount, Atom, Cmp, Layer, Needs, Pred, Ref, Relation, Scope};
-use mtg_contracts::{Characteristics, Color, KeywordAbility, Quantity};
+use mtg_contracts::{Characteristics, Color, KeywordAbility, KeywordList, Quantity};
 
 use crate::engine::events::{BaseStats, ObjectBefore};
 use crate::engine::layers::types::Layer4;
@@ -76,7 +76,7 @@ impl<'a> Facts<'a> {
     pub(in crate::engine) fn was(before: &'a ObjectBefore) -> Self {
         Self {
             settled: Layer::PowerToughnessModify,
-            keywords: Some(Cow::Borrowed(&before.keywords)),
+            keywords: Some(Cow::Owned(before.keyword_names())),
             base: Some(BaseStats::of(&before.base_characteristics())),
             before: Some(before),
             ..Self::new(
@@ -428,7 +428,7 @@ impl crate::query::ObjectFacts for StaticObject<'_> {
     }
     fn has_keyword(&self, keyword: KeywordAbility) -> crate::query::Tri {
         match &self.facts.keywords {
-            Some(keywords) => keywords.contains(&keyword).into(),
+            Some(keywords) => keywords.has_any(keyword).into(),
             None => unsupplied(crate::query::Tri::Unknown),
         }
     }

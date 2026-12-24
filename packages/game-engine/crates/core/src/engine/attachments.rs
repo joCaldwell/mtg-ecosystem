@@ -49,6 +49,16 @@ impl RulesTxn {
         aura_may_enter(self, object, target, controller)
     }
 
+    /// CR 301.5e, 702.16d: whether the Equipment card `object` may enter
+    /// attached to `host`.
+    pub(super) fn equipment_may_enter(
+        &self,
+        object: ObjectId,
+        host: AttachmentHost,
+    ) -> Result<bool, String> {
+        equipment_may_enter(self, object, host)
+    }
+
     /// CR 303.4a, 702.5a: whether an Aura with `aura`'s values enchants a
     /// player. The caller names the moment: a live Aura's copiable values, or
     /// a card's printed face.
@@ -103,9 +113,16 @@ impl RulesTxn {
         battlefield_static_sources(self, sources)
     }
 
+    /// The distinct names of the keywords an object has now.
     #[inline]
     pub(crate) fn current_keywords(&self, object: ObjectId) -> Result<Vec<KeywordAbility>, String> {
         current_keywords(self, object)
+    }
+
+    /// [`Self::current_keywords`] with each one's number and quality.
+    #[inline]
+    pub(crate) fn current_keyword_values(&self, object: ObjectId) -> Result<Vec<Keyword>, String> {
+        Ok(current_abilities(self, object, None)?.keywords)
     }
 
     /// CR 613.1f, 613.7: printed keywords, then the layer-6 rows
@@ -170,12 +187,17 @@ pub(super) fn bestowed(txn: &RulesTxn, object: &Object) -> bool {
             .find(|entry| entry.kind.is_spell() && entry.source == Some(object.id))?;
         let chosen = entry.declaration.chosen();
         let definition = (!chosen.is_empty()).then(|| txn.stack_definition(entry).ok())??;
-        let makes_aura = |row: &cast::ChosenOption| {
-            (row.option.resolve(definition)).is_some_and(CastOption::makes_aura)
-        };
-        Some(chosen.iter().any(makes_aura))
+        Some(chooses_aura(definition, chosen))
     };
     object.bestowed || object.zone == Zone::Stack && spell() == Some(true)
+}
+
+/// CR 702.103b: whether an option among `chosen` makes the spell an Aura.
+pub(super) fn chooses_aura(definition: &Definition, chosen: &[cast::ChosenOption]) -> bool {
+    let makes_aura = |row: &cast::ChosenOption| {
+        (row.option.resolve(definition)).is_some_and(CastOption::makes_aura)
+    };
+    chosen.iter().any(makes_aura)
 }
 
 /// CR 702.103b, d: `object` as it would be cast with the option that makes it
@@ -204,8 +226,7 @@ fn enchant_spec<'d>(
 
 /// The printed enchant ability of a card that is an Aura.
 fn printed_enchant(definition: &Definition) -> Option<&TargetSpec> {
-    (definition.characteristics.has_supported_aura_subtypes())
-        .then(|| definition.spell.as_ref()?.targets.first())?
+    (definition.characteristics.is_aura()).then(|| definition.spell.as_ref()?.targets.first())?
 }
 
 fn finish_spell_aura_entry(
@@ -256,7 +277,8 @@ fn aura_may_enter(
     let chosen = source.zone == Zone::Exile
         || matches!(source.zone, Zone::Library { owner: p } | Zone::Graveyard { owner: p } | Zone::Hand { owner: p } if p == owner);
     Ok((source.zone == Zone::Stack || chosen)
-        && characteristics.has_supported_aura_subtypes()
+        && characteristics.is_aura()
+        && !characteristics.has_type(CardKind::Creature)
         && txn.is_live(source.controller)
         && match target {
             AttachmentHost::Object(target) => {
@@ -268,8 +290,13 @@ fn aura_may_enter(
                         target,
                         controller,
                     )?
-                    && (chosen || txn.targetable_by(target, source.controller)?)
-                    && !txn.protected_from(target, txn.color_layer(object)?.as_ref())?
+                    && if chosen {
+                        !txn.protected_from(target, txn.color_layer(object)?.as_ref())?
+                    } else {
+                        let aura = txn.color_layer(object)?;
+                        txn.targetable_by(target, source.controller)?
+                            && !txn.target_barred(target, source.controller, &aura)?
+                    }
             }
             AttachmentHost::Player { player } => {
                 RulesTxn::aura_enchants_player(txn.copiable_definition(object)?)
@@ -280,6 +307,21 @@ fn aura_may_enter(
                     && (chosen || txn.player_targetable_by(player, source.controller)?)
             }
         })
+}
+fn equipment_may_enter(
+    txn: &RulesTxn,
+    object: ObjectId,
+    host: AttachmentHost,
+) -> Result<bool, String> {
+    let equipment = txn.structural_characteristics(object)?;
+    let Some(host) = host.object().filter(|_| equipment.has_subtype("Equipment")) else {
+        return Ok(false);
+    };
+    Ok(object != host
+        && (txn.current(host))
+            .is_ok_and(|o| o.present_on_battlefield() && txn.is_live(o.controller))
+        && txn.attachment_legal(object, host)?
+        && !txn.protected_from(host, txn.color_layer(object)?.as_ref())?)
 }
 fn aura_enchants_player(definition: &Definition) -> bool {
     printed_enchant(definition).is_some_and(|spec| spec.is_player())
@@ -444,24 +486,56 @@ fn current_keywords_with_sources(
     Ok(current_abilities(txn, object, sources)?.keywords)
 }
 
-#[derive(Default)]
-pub(super) struct CurrentAbilities {
-    pub keywords: Vec<KeywordAbility>,
+/// What the layer-6 fold keeps of each keyword: only its name, which most
+/// rules ask for, or all of it.
+pub(super) trait Held: From<KeywordAbility> {
+    fn of(keyword: &Keyword) -> Self;
+    fn name(&self) -> KeywordAbility;
+    fn joins(&self, held: &[Self]) -> bool;
+}
+impl Held for KeywordAbility {
+    fn of(keyword: &Keyword) -> Self {
+        keyword.name
+    }
+    fn name(&self) -> KeywordAbility {
+        *self
+    }
+    fn joins(&self, held: &[Self]) -> bool {
+        !held.contains(self)
+    }
+}
+impl Held for Keyword {
+    fn of(keyword: &Keyword) -> Self {
+        keyword.clone()
+    }
+    fn name(&self) -> KeywordAbility {
+        self.name
+    }
+    fn joins(&self, held: &[Self]) -> bool {
+        Keyword::joins(self, held)
+    }
+}
+
+pub(super) struct CurrentAbilities<K = KeywordAbility> {
+    pub keywords: Vec<K>,
     pub qualities: Vec<mtg_contracts::kir::Pred>,
 }
 
 /// CR 613.1f, 613.7: both forms of protection share the same timestamp fold.
-pub(super) fn current_abilities(
+pub(super) fn current_abilities<K: Held>(
     txn: &RulesTxn,
     object: ObjectId,
     sources: Option<&[CardId]>,
-) -> Result<CurrentAbilities, String> {
+) -> Result<CurrentAbilities<K>, String> {
     use ability_layers::AbilityRow;
     if txn
         .current(object)
         .is_ok_and(|o| o.exiled_face_down.is_some())
     {
-        return Ok(CurrentAbilities::default());
+        return Ok(CurrentAbilities {
+            keywords: vec![],
+            qualities: vec![],
+        });
     }
     let present = txn
         .current(object)
@@ -474,11 +548,17 @@ pub(super) fn current_abilities(
     } else {
         vec![]
     };
-    let mut keywords = if lost {
-        vec![]
-    } else {
-        txn.copiable_keywords(object)?
+    let mut keywords: Vec<K> = vec![];
+    let add = |keywords: &mut Vec<K>, keyword: K| {
+        if keyword.joins(keywords) {
+            keywords.push(keyword);
+        }
     };
+    if !lost {
+        for keyword in txn.copiable_keywords(object)?.iter() {
+            add(&mut keywords, K::of(keyword));
+        }
+    }
     // CR 400.7a, 611.2c: a captured spell already has its grant on
     // the stack. CR 122.1b: keyword counters also work on exiled cards.
     if !present
@@ -496,12 +576,13 @@ pub(super) fn current_abilities(
         match row {
             AbilityRow::Grant(grants) => {
                 for keyword in grants {
-                    if !keywords.contains(keyword) {
-                        keywords.push(*keyword);
-                    }
+                    add(&mut keywords, K::of(keyword));
                 }
             }
-            AbilityRow::Remove(removed) => keywords.retain(|k| !removed.contains(k)),
+            AbilityRow::GrantName(name) => add(&mut keywords, name.into()),
+            AbilityRow::Remove(removed) => {
+                keywords.retain(|k| !removed.iter().any(|r| k.name().counts_as(*r)))
+            }
             AbilityRow::Qualities(grants) => {
                 for quality in grants {
                     if !qualities.contains(quality) {
@@ -516,7 +597,7 @@ pub(super) fn current_abilities(
             AbilityRow::GrantAbility(..) => {}
         }
     }
-    keywords.retain(|k| !forbidden.contains(k));
+    keywords.retain(|k| !forbidden.iter().any(|f| k.name().counts_as(*f)));
     Ok(CurrentAbilities {
         keywords,
         qualities,
@@ -589,8 +670,6 @@ fn attachment_sba_for(
         }
         return Ok(());
     }
-    let printed = &txn.copiable_definition(o.id)?.characteristics;
-    let subtypes = &printed.subtypes;
     let legal = match o.attached_to {
         Some(AttachmentHost::Player { player }) => {
             aura && RulesTxn::aura_enchants_player(txn.copiable_definition(o.id)?)
@@ -612,14 +691,14 @@ fn attachment_sba_for(
     if legal {
         return Ok(());
     }
-    if printed.has_supported_aura_subtypes() && aura {
+    if aura && !o.bestowed {
         occurrences.push(ProposedEvent::Move {
             object: o.id,
             destination: Zone::Graveyard {
                 owner: txn.card_owner(o.id.card).ok_or("missing aura owner")?,
             },
         });
-    } else if (o.bestowed || subtypes == &["Equipment"] && equipment) && o.attached_to.is_some() {
+    } else if o.attached_to.is_some() {
         // CR 702.103f: a bestowed Aura stays, unlike another (CR 704.5m).
         occurrences.push(ProposedEvent::Attach {
             object: o.id,

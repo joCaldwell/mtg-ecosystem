@@ -1,10 +1,10 @@
 use crate::{
     AcceptedArchive, ActivatedAbility, Capability, CardFace, CastForm, CastOption, CastOptionKey,
     CastRole, CastZone, Characteristics, ChosenCostAction, ChosenObjectCost, CostTerm,
-    FaceDownCast, FaceLayout, FunctioningZone, HandExileAction, Instruction, KeywordAbility,
-    ManaAbility, ModalSpell, OpeningHandAction, PaidOptions, RoomStates, SourceLabels,
-    SourceProvenance, SpellCostTerm, SpellProgram, StaticAbility, StepAbility, TriggeredAbility,
-    grant_step_abilities, is_grant_step, kir, step_grants,
+    FaceDownCast, FaceLayout, FunctioningZone, HandExileAction, Instruction, Keyword, ManaAbility,
+    ModalSpell, OpeningHandAction, PaidOptions, RoomStates, SourceLabels, SourceProvenance,
+    SpellCostTerm, SpellProgram, SpendOnly, StaticAbility, StepAbility, TokenRecipe,
+    TriggeredAbility, grant_step_abilities, is_grant_step, kir, step_grants,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -59,6 +59,9 @@ pub struct Definition {
     pub rebound: Option<kir::Node>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub delve: bool,
+    /// What mana may pay this spell, or its {X}.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spend_only: Option<SpendOnly>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub convoke: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -86,7 +89,7 @@ pub struct Definition {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub static_abilities: Vec<StaticAbility>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub keywords: Vec<KeywordAbility>,
+    pub keywords: Vec<Keyword>,
     /// CR 702.16a,g: one predicate per non-color protection ability.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub protection_qualities: Vec<kir::Pred>,
@@ -278,8 +281,7 @@ impl Definition {
         };
         let right = &right.characteristics;
         let mut both = self.characteristics.clone();
-        both.mana_cost.generic.add(&right.mana_cost.generic);
-        both.mana_cost.colored.extend(&right.mana_cost.colored);
+        both.mana_cost.add(&right.mana_cost);
         both.hybrid_mana.extend_from_slice(&right.hybrid_mana);
         both.mana_cost_x += right.mana_cost_x;
         both.colors.extend(&right.colors);
@@ -367,6 +369,49 @@ impl Definition {
         self.walk_programs().0
     }
 
+    /// Visits every node this face's text performs: its programs, those of
+    /// the triggers they create, its opening-hand reveal, rebound and the
+    /// replacement bodies.
+    pub fn each_text_node<'a>(&'a self, visit: &mut impl FnMut(&'a kir::Node)) {
+        let mut programs = self.face_programs();
+        if let Some(OpeningHandAction::Reveal { program }) = &self.opening_hand_action {
+            programs.push(program);
+        }
+        let steps = (programs.into_iter()).flat_map(|program| &program.instructions);
+        let nodes = steps.map(|Instruction::Kernel { node, .. }| node);
+        for node in nodes.chain(&self.rebound).chain(self.replacement_bodies()) {
+            node.each_node(visit);
+        }
+    }
+
+    /// Every token recipe in the text of this card's faces: what it creates
+    /// and what it makes other creations into, not what those tokens create.
+    pub fn token_recipes(&self) -> Vec<&TokenRecipe> {
+        let faces = [Some(self), self.back_face.as_deref(), self.fused.as_deref()];
+        let mut found = vec![];
+        for face in faces.into_iter().flatten() {
+            face.each_text_node(&mut |node| {
+                if let kir::Node::Do(kir::Verb::CreateTokens { parts, .. }) = node {
+                    found.extend(parts.iter().filter_map(|part| match &part.token {
+                        kir::TokenSpec::Recipe(recipe) => Some(recipe),
+                        kir::TokenSpec::Copy { .. } => None,
+                    }));
+                }
+            });
+            for ability in face.static_abilities.iter().chain(face.emblem_statics()) {
+                if let crate::StaticEffect::Rule {
+                    rule: kir::StaticRule::Replacement { replacement },
+                    ..
+                } = &ability.effect
+                    && let kir::EventChange::Tokens { change } = &replacement.change
+                {
+                    found.extend(change.recipes());
+                }
+            }
+        }
+        found
+    }
+
     /// CR 614.6, 615.5: the instructions that go with this face's replacement
     /// effects, of its statics and then of its resolving instructions.
     pub fn replacement_bodies(&self) -> Vec<&kir::Node> {
@@ -402,10 +447,12 @@ impl Definition {
             .chain(self.static_granted().flat_map(|ability| match ability {
                 kir::GrantedAbility::Activated(a) => a.programs().collect(),
                 kir::GrantedAbility::Triggered(a) => a.programs().collect(),
-                kir::GrantedAbility::Mana(_) | kir::GrantedAbility::Keywords(_) => vec![],
+                kir::GrantedAbility::Mana(a) => a.then.as_deref().into_iter().collect(),
+                kir::GrantedAbility::Static(_) => vec![],
             }))
             .chain(self.spell_granted().flat_map(TriggeredAbility::programs))
             .chain(self.permission_gains())
+            .chain((self.mana_abilities.iter()).filter_map(|a| a.then.as_deref()))
             .collect();
         programs.reverse();
         let (mut walked, mut steps) = (vec![], vec![]);
@@ -432,7 +479,7 @@ impl Definition {
                         | StepAbility::SpellTrigger(a)
                         | StepAbility::EmblemTrigger(a) => programs.extend(a.programs()),
                         StepAbility::Granted(
-                            kir::GrantedAbility::Mana(_) | kir::GrantedAbility::Keywords(_),
+                            kir::GrantedAbility::Mana(_) | kir::GrantedAbility::Static(_),
                         ) => {}
                     }
                 }

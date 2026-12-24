@@ -1,11 +1,11 @@
-//! "You look at": a private inspection of the top cards of a library or of
-//! a player's hand (CR 401.2, 402.3, 701.20e). The cards are shown to the
+//! "[A player] looks at": a private inspection of the top cards of a library
+//! or of a player's hand (CR 401.2, 402.3, 701.20e). The cards are shown to the
 //! looker alone while the instructions that read them resolve; the block's
 //! inspection fold gives it those instructions (`compose::inspection`). A
 //! choice among the looked-at cards is its own step: `choose_object` for a
 //! hand and `selection` for a library's top cards. The number of cards can
 //! be printed, the announced X or an X the sentence defines (CR 107.3a,
-//! 107.3c). Any other looker or zone rejects under `verb:look-at:<detail>`.
+//! 107.3c). Any other zone rejects under `verb:look-at:<detail>`.
 //!
 //! Pinned Comprehensive Rules 2026-11-06:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
@@ -27,30 +27,29 @@ pub(super) fn count(amount: &ast::Amount) -> Result<u32, Failure> {
     }
 }
 
-/// CR 107.1, 107.3a, 107.3c, 608.2h: how many cards of `player`'s library a
-/// look or a reveal shows, counted once as the inspection begins. Only your
-/// own library is shown to a number that is not printed.
+/// CR 107.1, 107.3a, 107.3c, 608.2h: how many cards of a library a look or
+/// a reveal shows, counted once as the inspection begins.
 pub(super) fn prefix_count(
     cx: &mut StepCx<'_>,
-    player: &PlayerExpr,
     amount: &ast::Amount,
 ) -> Result<kir::Amount, Failure> {
-    if !player.is_you() || matches!(amount, ast::Amount::Fixed(_)) {
+    if matches!(amount, ast::Amount::Fixed(_)) {
         return Ok(kir::Amount::fixed(i64::from(count(amount)?)));
     }
     pilot_amount(cx, amount)
 }
 
-/// CR 701.20e, 401.2, 402.3: "you" look at the top cards of a library or at
-/// a player's hand. The cards are shown to you alone while the instructions
-/// that read them resolve; the block folds those into the inspection's body.
-/// Another looker, a whole library and any other shape reject by name.
+/// CR 701.20e, 401.2, 402.3: one player looks at the top cards of a library
+/// or at a player's hand. The cards are shown to them alone while the
+/// instructions that read them resolve; the block folds those into the
+/// inspection's body. A whole library and any other shape reject by name.
 pub(super) fn inspect(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instruction, Failure> {
     let ast::Effect::LookAt(looked) = step else {
         return Err(reject("unlowered"));
     };
     reads_only(step, &["who", "what"])?;
-    if !matches!(looked.who.as_ref(), ast::PlayerRef::You(_)) {
+    let viewer = pilot_player(cx, &looked.who)?;
+    if viewer.is_group() {
         return Err(reject("viewer"));
     }
     let source = match looked.what.as_ref() {
@@ -76,7 +75,7 @@ pub(super) fn inspect(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instruc
                 }
                 _ => return Err(reject("library_owner")),
             };
-            let count = prefix_count(cx, &player, &top.top)?;
+            let count = prefix_count(cx, &top.top)?;
             kir::InspectSource::LibraryTop {
                 player,
                 count,
@@ -93,7 +92,19 @@ pub(super) fn inspect(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instruc
             {
                 return Err(reject("whole_library"));
             }
-            _ => return Err(reject("object")),
+            // "Look at that many cards from the top of your library".
+            object => match exile::library_prefix(object)? {
+                Some((Some(Owner::Your), amount)) => {
+                    let player = PlayerExpr::you(cx.context);
+                    let count = prefix_count(cx, amount)?;
+                    kir::InspectSource::LibraryTop {
+                        player,
+                        count,
+                        until: None,
+                    }
+                }
+                _ => return Err(reject("object")),
+            },
         },
     };
     let owner = match &source {
@@ -108,13 +119,14 @@ pub(super) fn inspect(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instruc
     let hand = matches!(source, kir::InspectSource::Hand { .. });
     let var = cx.vars.bind().hold();
     crate::references::inspected(step, var, owner, hand);
+    crate::references::looked_by(var, viewer.clone());
     if let kir::InspectSource::LibraryTop { count, .. } = &source {
         crate::references::inspected_prefix(var, count);
     }
     Ok(Instruction::Kernel {
         node: kir::Node::Inspect {
             var,
-            viewer: PlayerExpr::you(cx.context),
+            viewer,
             source,
             visibility: kir::InspectVisibility::Private,
             body: Box::new(kir::Node::Seq(vec![])),

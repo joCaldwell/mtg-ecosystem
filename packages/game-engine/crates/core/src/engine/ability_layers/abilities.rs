@@ -365,8 +365,7 @@ fn collect_static_ability_rows<'a>(
                         let keyword =
                             mtg_contracts::fixed_color_protection::keyword_for_color(*color)
                                 .ok_or("protection colour")?;
-                        let grant = AbilityRow::Grant(std::slice::from_ref(keyword));
-                        rows.push((granting, grant));
+                        rows.push((granting, AbilityRow::GrantName(*keyword)));
                     }
                 }
                 Change::GrantAbility { ability } => rows.push((
@@ -454,7 +453,7 @@ pub(super) fn ability_rows<'a>(
         if let mtg_contracts::kir::CounterKind::Keyword { keyword } = &stack.kind {
             rows.push((
                 (stack.timestamp, 1, 0, None, false),
-                AbilityRow::Grant(std::slice::from_ref(keyword)),
+                AbilityRow::GrantName(*keyword),
             ));
         }
     }
@@ -465,11 +464,11 @@ pub(super) fn ability_rows<'a>(
         && o.zone == Zone::Battlefield
         && o.entry_haste
     {
-        const HASTE: &[KeywordAbility] = &[KeywordAbility::Haste];
         let timestamp = o
             .battlefield_entry_timestamp
             .ok_or("missing haste grant timestamp")?;
-        rows.push(((timestamp, 1, 0, None, false), AbilityRow::Grant(HASTE)));
+        let haste = AbilityRow::GrantName(KeywordAbility::Haste);
+        rows.push(((timestamp, 1, 0, None, false), haste));
     }
     collect_resolved_ability_rows(txn, object, &mut rows, &mut forbidden)?;
     rows.sort_by_key(|(order, _)| *order);
@@ -479,8 +478,8 @@ pub(super) fn ability_rows<'a>(
     let mut held = vec![];
     for (place, row) in &rows {
         match row {
-            AbilityRow::GrantAbility(_, GrantedRef::Keywords(ability)) => {
-                held.push((*place, *ability))
+            AbilityRow::GrantAbility(_, GrantedRef::Static(ability)) => {
+                held.extend(ability.held_keywords().map(|held| (*place, held)))
             }
             AbilityRow::RemoveAll => held.clear(),
             _ => {}
@@ -492,13 +491,13 @@ pub(super) fn ability_rows<'a>(
         let source = StaticSource::Object(object);
         let timestamp = o.keyword_timestamp.ok_or("missing holder timestamp")?;
         let own = (timestamp, 0, txn.source_rank(source), Some(source), true);
-        for (place, ability) in held {
+        for (place, (keywords, condition)) in held {
             if txn.condition_holds(
                 o,
-                Some(&ability.condition),
+                Some(condition),
                 crate::engine::effects::ReadAt::Below(Layer::Ability),
             )? {
-                rows.push((place.max(own), AbilityRow::Grant(&ability.keywords)));
+                rows.push((place.max(own), AbilityRow::Grant(keywords)));
             }
         }
         rows.sort_by_key(|(order, _)| *order);

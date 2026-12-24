@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ComponentProps, type ReactNode, type RefObject } from 'react';
 import { useTableVoid } from '@multiverse/game-ui';
 import { stepName } from '../../decisions/priority-stops.ts';
+import { askedPrompt } from '../../decisions/table-choice.ts';
 import { roundOf, type Recording } from '../../presentation/replay.ts';
+import { replayCasts } from '../../presentation/live-casts.ts';
 import { lineText } from '../../presentation/live-log-panel.ts';
 import { LivePlayTable } from './LivePlayTable.tsx';
 import { disabledCommand } from '../../session/command.ts';
@@ -20,8 +22,11 @@ function ReplayBar({ barRef, children }: { barRef: RefObject<HTMLElement | null>
 
 // Playback stays mounted as the controls move from under the opening hand
 // to above the hand in play. No live session or command callbacks reach it.
-export function ReplayTable({ recording, index, seek, exit, ...table }: {
+export function ReplayTable({ recording, index, seek, exit, stackAt, playFromHere, playFromHereBusy = false, ...table }: {
+  stackAt: Parameters<typeof replayCasts>[4];
   recording: Recording; index: number; seek(index: number): void; exit(): void;
+  playFromHere?: ((cursor: string, decisionToken: string) => void) | undefined;
+  playFromHereBusy?: boolean | undefined;
 } & Pick<ComponentProps<typeof LivePlayTable>,
   'model' | 'view' | 'forecast' | 'printed' | 'log' | 'stops' | 'onStopsChange' |
   'manaWarning' | 'onManaWarningChange' | 'mats' | 'onMatsChange' | 'rows' | 'onRowsChange' |
@@ -30,12 +35,15 @@ export function ReplayTable({ recording, index, seek, exit, ...table }: {
   const { steps } = recording, last = steps.length - 1;
   const { rounds, decisions, summaries } = useMemo(() => recording.timeline(), [recording]);
   const [playing, setPlaying] = useState(false);
+  const [dismissed, setDismissed] = useState(-1);
+  if (index < dismissed) setDismissed(-1);
+  const casts = useMemo(() => replayCasts(steps, index, decisions, dismissed, stackAt), [steps, index, decisions, dismissed, stackAt]);
   const [speed, setSpeed] = useState(0);
   const [only, setOnly] = useState(false);
   const [roundsWidth, setRoundsWidth] = useState(0);
   const root = useRef<HTMLElement>(null);
   const [roundsBar, setRoundsBar] = useState<HTMLDivElement | null>(null);
-  const step = steps[index]!, { view, decision_context } = step.observation;
+  const step = steps[index]!, { view, decision, decision_context } = step.observation;
   const round = roundOf(step), choice = decisions.includes(index);
   const prevAction = index > 0 ? index - 1 : undefined;
   const nextAction = index < last ? index + 1 : undefined;
@@ -61,9 +69,10 @@ export function ReplayTable({ recording, index, seek, exit, ...table }: {
   useEffect(() => {
     if (!playing) return;
     if (next === undefined) { setPlaying(false); return; }
-    const timer = setTimeout(() => seek(next), (choice ? 2000 : 1200) / speeds[speed]!);
+    const duration = choice ? 1800 : casts.row ? 1250 : step.events?.length ? 950 : 450;
+    const timer = setTimeout(() => seek(next), duration / speeds[speed]!);
     return () => clearTimeout(timer);
-  }, [playing, next, speed, choice, seek]);
+  }, [playing, next, speed, choice, seek, casts.row, step]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       const target = event.target;
@@ -102,7 +111,7 @@ export function ReplayTable({ recording, index, seek, exit, ...table }: {
   const actor = choice ? 'Your decision' : event ? run?.name || seat(view.turn_owner) : turn;
   const answer = summaries.get(index);
   const caption = resumed ? 'Recording resumed'
-    : choice && decision_context ? [decision_context.prompt, answer].filter(Boolean).join(' → ')
+    : choice && decision && decision_context ? [askedPrompt(decision, decision_context), answer].filter(Boolean).join(' → ')
     : event ? eventText
     : view.priority != null ? `${seat(view.priority)} ${view.priority === view.viewer ? 'have' : 'has'} priority` : '';
   const description = [roundName(round), phase, actor, caption].filter(Boolean).join(', ');
@@ -138,7 +147,14 @@ export function ReplayTable({ recording, index, seek, exit, ...table }: {
       <b>{actor}</b>
       <span title={caption}>{caption}</span>
       {actor !== phase && <small>{phase}</small>}
-      <button className={styles.exit} onClick={exit}>
+      {playFromHereBusy ? (
+        <div role="status" className={styles.starting}>Starting practice…</div>
+      ) : choice && playFromHere && decision && decision.player === view.viewer && (
+        <button type="button" className={styles.practice} onClick={() => { setPlaying(false); playFromHere(step.cursor, decision.token); }}>
+          Play from here
+        </button>
+      )}
+      <button type="button" className={styles.exit} aria-label="Back to recap" title="Back to recap" onClick={exit}>
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8H3M7 4L3 8l4 4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
         <span>Back to recap</span>
       </button>
@@ -174,6 +190,7 @@ export function ReplayTable({ recording, index, seek, exit, ...table }: {
           style={{ left: roundsWidth ? center : pct(at) }} onClick={() => go(at)}>{text}</button>)}</div>
     </div>
   </ReplayBar>;
-  return <LivePlayTable {...table} draft={null} request={null} enabled={false} onIntent={() => {}} checkDraft={async () => null}
+  return <LivePlayTable {...table} casts={{ ...casts, flight: playing ? 250 / speeds[speed]! : null }} onCastsSeen={() => setDismissed(index)}
+    draft={null} request={null} enabled={false} onIntent={() => {}} checkDraft={async () => null}
     command={disabledCommand()} back={{ label: 'Back to recap', go: exit }} over="Replay" replay={controls} />;
 }

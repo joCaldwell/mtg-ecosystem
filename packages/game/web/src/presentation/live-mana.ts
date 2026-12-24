@@ -1,13 +1,10 @@
-import type { PlayManaColor, PlayManaPool } from '@multiverse/game-ui';
-import type { View } from './live-printings.ts';
+import { MANA_NAMES, spokenMana } from '@multiverse/game-ui/badges';
+import { partSymbol, type OwedMana, type SymbolPart } from '../mana/cost.ts';
 
-type Player = View['players'][number];
-
-/** A player's pool as core states it (CR 106.4): unrestricted mana by
- * colour, and each restricted bucket (CR 106.6) with what it may pay for. */
-export function livePool(player: Player): PlayManaPool {
-  const restricted = (player.restricted_mana ?? []).map((unit) => ({
-    color: unit.color as PlayManaColor, amount: unit.amount, label: unit.label,
-  }));
-  return { mana: player.mana as Partial<Record<PlayManaColor, string>>, ...(restricted.length ? { restricted } : {}) };
+/** What mana pays the part, in words: "generic", "black", "generic from a creature source". */
+export function partWords(part: SymbolPart, amount = ''): string {
+  const symbol = partSymbol(part, '');
+  if (symbol) return spokenMana(`{${symbol}}`);
+  const { colors = [], from } = part === 'generic' ? {} as OwedMana : (part as { only: OwedMana }).only;
+  return [amount, colors.length ? colors.map((color) => MANA_NAMES[color].toLowerCase()).join(' or ') : 'generic', from && `from a ${from} source`].filter(Boolean).join(' ');
 }

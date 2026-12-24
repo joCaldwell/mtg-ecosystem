@@ -138,7 +138,11 @@ pub(super) fn spell_symbols<'d>(
         .map(|row| row.times as usize);
     match repeats.sum() {
         0 => base.hybrid.into(),
-        times => [base.hybrid, &symbols.repeat(times)].concat().into(),
+        times => {
+            let repeated = std::iter::repeat_n(symbols, times).flatten();
+            let all: Vec<_> = base.hybrid.iter().chain(repeated).cloned().collect();
+            all.into()
+        }
     }
 }
 

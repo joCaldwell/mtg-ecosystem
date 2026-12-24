@@ -98,10 +98,12 @@ pub(super) fn pattern_holds(
             object: pred,
             activator: Some(activator),
             produced,
+            any_ability,
             ..
         } => {
             matches!(witness, TriggerEventWitness::ManaProduced { production, .. }
-                if produced_type_holds(*produced, production))
+                if (*any_ability || production.tapped())
+                    && produced_type_holds(*produced, production))
                 && player_in(
                     activator,
                     witness.player_for_role(kir::EventPlayerRole::ActivatingPlayer, None),
@@ -120,6 +122,7 @@ pub(super) fn pattern_holds(
         EventPattern::BecomesTapped {
             object: pred,
             activator: None,
+            any_ability: _,
             untapped,
             payment,
             produced: _,

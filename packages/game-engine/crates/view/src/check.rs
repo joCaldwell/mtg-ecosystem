@@ -2,6 +2,7 @@
 use super::shape::*;
 use crate::Space;
 use mtg_contracts::Quantity;
+use mtg_contracts::mana_spend::{Fund, past_parts};
 use mtg_contracts::{Color, ManaCost};
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -120,15 +121,8 @@ impl<S: Space> Shape<S> {
                 },
                 Answer::Pay { pay },
             ) => {
-                let (unrestricted, restricted) =
-                    pay.spending().ok_or("expected spend allocation")?;
-                subtract_selected_mana(pool.unrestricted.clone(), unrestricted)?;
-                let restricted_totals = subtract_restricted_spend(&pool.restricted, restricted)?;
-                let mut total = unrestricted.clone();
-                for (color, amount) in restricted_totals {
-                    total.entry(color).or_default().add(&amount);
-                }
-                validate_selected_mana_cost(cost, &total)
+                let units = pay.spending().ok_or("expected spend allocation")?;
+                validate_selected_mana_cost(cost, spent_mana(&pool.0, units)?)
             }
             _ => Err("answer outside decision shape".into()),
         }
@@ -303,30 +297,33 @@ impl<S: Space> Shape<S> {
     }
 
     /// Each bucket first takes its `min` (CR 601.2d: each divided target
-    /// receives at least one). A single source then assigns lethal in bucket
-    /// order and any excess to its defender; otherwise the rest fills buckets
-    /// in order, each up to its `max`.
-    pub fn distribution(total: Quantity, buckets: Vec<Bucket>, gates: Vec<Gate>) -> Self {
+    /// receives at least one). The rest fills buckets in order, each up to its
+    /// `lethal` amount or, without one, its `max`. What is left goes on the
+    /// last bucket the rest reached.
+    pub fn distribution(
+        total: Quantity,
+        buckets: Vec<Bucket>,
+        gates: Vec<Gate>,
+        lethal: &[Quantity],
+    ) -> Self {
         let mut default_amounts: Vec<Quantity> = buckets.iter().map(|b| b.min.clone()).collect();
         let mut remaining = total.clone();
         for amount in &default_amounts {
             remaining.subtract(amount);
         }
-        if let Some(gate) = gates.first() {
-            for (index, required) in &gate.requires {
-                let amount = required.clone().min(remaining.clone());
-                remaining.subtract(&amount);
-                default_amounts[*index as usize].add(&amount);
-            }
-            default_amounts[gate.bucket as usize].add(&remaining);
-        } else {
-            for (amount, bucket) in default_amounts.iter_mut().zip(&buckets) {
-                let mut room = bucket.max.clone();
-                room.subtract(amount);
-                let take = room.min(remaining.clone());
-                amount.add(&take);
+        let mut last = buckets.len().saturating_sub(1);
+        for (i, bucket) in buckets.iter().enumerate() {
+            let mut room = lethal.get(i).unwrap_or(&bucket.max).clone();
+            room.subtract(&default_amounts[i]);
+            let take = room.min(remaining.clone());
+            if take > Quantity::zero() {
+                default_amounts[i].add(&take);
                 remaining.subtract(&take);
+                last = i;
             }
+        }
+        if let Some(amount) = default_amounts.get_mut(last) {
+            amount.add(&remaining);
         }
         Self::Distribute {
             total,
@@ -336,24 +333,28 @@ impl<S: Space> Shape<S> {
         }
     }
 
-    /// Each group credits earlier assignments on its shared blockers.
-    pub fn combat_distribution(groups: Vec<CombatDistribution>, lethal: Vec<CombatLethal>) -> Self {
+    /// Each group credits earlier assignments on its shared blockers. What is
+    /// left goes to a trampler's defender, or else on the last blocker it
+    /// reached. `others` are the debts of blockers that no trampler has: they
+    /// guard no bucket and only the defaults read them.
+    pub fn combat_distribution(
+        groups: Vec<CombatDistribution>,
+        lethal: Vec<CombatLethal>,
+        others: &[CombatLethal],
+    ) -> Self {
         let mut amounts = vec![Quantity::zero(); groups.iter().map(|g| g.recipients.len()).sum()];
         let mut start = 0;
         for group in &groups {
             let end = start + group.recipients.len();
             let mut left = group.total.clone();
-            let mut rest = start;
-            for i in start..end {
+            // A defender is its group's last bucket.
+            let mut rest = end - 1;
+            let tramples = lethal.iter().any(|gate| gate.player_bucket == rest as u32);
+            for i in start..end - usize::from(tramples) {
                 let bucket = i as u32;
-                if lethal.iter().any(|gate| gate.player_bucket == bucket) {
-                    rest = i;
-                    continue;
-                }
                 // Gates for the same blocker share its damage buckets and debt.
-                if let Some(gate) = lethal
-                    .iter()
-                    .find(|gate| gate.damage_buckets.contains(&bucket))
+                if let Some(gate) =
+                    (lethal.iter().chain(others)).find(|gate| gate.damage_buckets.contains(&bucket))
                 {
                     let mut need = gate.owed(&amounts).expect("constructed combat buckets");
                     if gate.deathtouch_buckets.contains(&bucket) {
@@ -361,6 +362,9 @@ impl<S: Space> Shape<S> {
                     }
                     amounts[i] = left.clone().min(need);
                     left.subtract(&amounts[i]);
+                    if !tramples && amounts[i] > Quantity::zero() {
+                        rest = i;
+                    }
                 }
             }
             amounts[rest].add(&left);
@@ -374,50 +378,28 @@ impl<S: Space> Shape<S> {
     }
 }
 
-pub fn subtract_restricted_spend(
-    pool: &[crate::VisibleRestrictedMana],
-    selected: &[crate::RestrictedSpend],
-) -> Result<BTreeMap<Color, Quantity>, String> {
-    if selected
-        .windows(2)
-        .any(|pair| pair[0].bucket >= pair[1].bucket)
-    {
-        return Err("restricted allocation must use distinct ordered buckets".into());
+/// The colors of `units`, which `pool` must hold.
+fn spent_mana(
+    pool: &[crate::VisibleMana],
+    units: &[crate::GroupSpend],
+) -> Result<Vec<Fund>, String> {
+    if units.windows(2).any(|pair| pair[0].group >= pair[1].group) {
+        return Err("mana allocation must use distinct ordered groups".into());
     }
-    let mut totals = BTreeMap::<Color, Quantity>::new();
-    for unit in selected {
-        let bucket = pool
-            .get(unit.bucket as usize)
-            .ok_or("restricted mana bucket unavailable")?;
-        if unit.amount <= Quantity::zero() || unit.amount > bucket.amount {
-            return Err("invalid restricted mana amount".into());
+    let mut spent = vec![];
+    for unit in units {
+        let mana = pool
+            .get(unit.group as usize)
+            .ok_or("mana group unavailable")?;
+        if !unit.amount.is_positive() || unit.amount > mana.amount {
+            return Err("invalid mana amount".into());
         }
-        totals.entry(bucket.color).or_default().add(&unit.amount);
+        spent.push(Fund {
+            amount: unit.amount.clone(),
+            ..mana.fund()
+        });
     }
-    Ok(totals)
-}
-
-pub fn subtract_restricted_mana(
-    mut pool: Vec<mtg_contracts::RestrictedMana>,
-    selected: &[mtg_contracts::RestrictedMana],
-) -> Result<Vec<mtg_contracts::RestrictedMana>, String> {
-    if selected
-        .windows(2)
-        .any(|pair| pair[0].key() >= pair[1].key())
-    {
-        return Err("restricted allocation must use distinct ordered buckets".into());
-    }
-    for unit in selected {
-        let index = pool
-            .binary_search_by(|bucket| bucket.key().cmp(&unit.key()))
-            .map_err(|_| "restricted mana bucket unavailable")?;
-        if unit.amount <= Quantity::zero() || unit.amount > pool[index].amount {
-            return Err("invalid restricted mana amount".into());
-        }
-        pool[index].amount.subtract(&unit.amount);
-    }
-    pool.retain(|unit| unit.amount > Quantity::zero());
-    Ok(pool)
+    Ok(spent)
 }
 
 fn within(len: usize, min: u32, max: u32) -> bool {
@@ -521,27 +503,11 @@ fn check_allocation(
     }
     Ok(())
 }
-pub fn subtract_selected_mana(
-    mut remaining: BTreeMap<Color, Quantity>,
-    spending: &BTreeMap<Color, Quantity>,
-) -> Result<BTreeMap<Color, Quantity>, String> {
-    for (color, amount) in spending {
-        if *amount <= Quantity::zero() {
-            return Err("mana spending entries must be positive".into());
-        }
-        let available = remaining.get_mut(color).ok_or("unavailable mana color")?;
-        if *available < *amount {
-            return Err("selected mana exceeds available pool".into());
-        }
-        available.subtract(amount);
-    }
-    Ok(remaining)
-}
-
 pub fn validate_selected_mana_cost(
     cost: &ManaCost,
-    spending: &BTreeMap<Color, Quantity>,
+    spending: impl IntoIterator<Item = Fund>,
 ) -> Result<(), String> {
+    let (cost, spending) = past_parts(cost.clone(), spending);
     let mut total = Quantity::zero();
     for amount in spending.values() {
         total.add(amount);
@@ -552,7 +518,8 @@ pub fn validate_selected_mana_cost(
         required.entry(*color).or_default().add(&Quantity::from(1));
         exact_total.add(&Quantity::from(1));
     }
-    if total != exact_total
+    if !cost.parts.is_empty()
+        || total != exact_total
         || required
             .iter()
             .any(|(color, count)| spending.get(color).cloned().unwrap_or_default() < *count)

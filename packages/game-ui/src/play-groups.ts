@@ -26,6 +26,8 @@ export interface PlayCardGroup {
   readonly attacks: PlayAttackCount[];
   /** How many of its cards are committed to a cost being paid. */
   readonly spent: number;
+  /** It stands beside the rest of its stack, set apart from it. */
+  readonly beside?: boolean;
 }
 
 function cardGroup(cards: readonly PlayCard[]): PlayCardGroup {
@@ -41,37 +43,42 @@ function cardGroup(cards: readonly PlayCard[]): PlayCardGroup {
 }
 
 /** What else must match for equal stack keys to group, such as the host's
- * offer for each card. */
-export type PlayStackSplit = (card: PlayCard) => string;
+ * offer for each card. `apart`: the card's tapped copies stand beside the
+ * untapped as a stack of their own, not behind them. */
+export type PlayStackSplit = ((card: PlayCard) => string) & { readonly apart?: (card: PlayCard) => boolean };
 
 /** Splits stacks by the host's advertised offer for each card, so a chosen
  * copy (an attacker, a target) leaves its stack and the next copy stays
  * choosable on its own. Quiet and grouped offers (a land that only taps
- * for mana, a source paying a cost) split nothing: tapped and untapped copies still share a slot. Undefined when the
+ * for mana, a source paying a cost) split nothing: tapped and untapped copies still share a slot.
+ * Copies one number picks from (`PlayAdapter.pile`) stay together, chosen or not, but for attackers of different seats. Undefined when the
  * host offers nothing. */
-export function candidateSplit(adapter: Pick<PlayAdapter, 'candidate' | 'amount'>): PlayStackSplit | undefined {
+export function candidateSplit(adapter: Pick<PlayAdapter, 'candidate' | 'amount' | 'pile'>): PlayStackSplit | undefined {
   const offer = adapter.candidate?.bind(adapter);
-  return offer && ((card) => {
+  return offer && Object.assign((card: PlayCard) => {
     // A card holding its own amount stands alone.
     if (adapter.amount?.(card.id)) return card.id;
+    const pile = adapter.pile?.(card.id);
+    if (pile) return JSON.stringify([pile, card.attack?.label]);
     const candidate = offer(card.id);
     return candidate && !candidate.quiet && !candidate.grouped ? JSON.stringify(candidate) : '';
-  });
+  }, { apart: (card: PlayCard) => !!adapter.pile?.(card.id) });
 }
 
 /** A lane's cards with equal stack keys gathered, in order of each stack's
- * first card. Tapping does not split a stack (see `tappedParts`). */
+ * first card, those of one key set apart (`stackPart`, `split`) side by side. Tapping does not split a stack (see `tappedParts`) unless `split` sets it apart. */
 export function groupCards(cards: readonly PlayCard[], split?: PlayStackSplit): PlayCardGroup[] {
-  const groups: PlayCard[][] = [], byKey = new Map<string, PlayCard[]>();
+  const stacks: Map<string, PlayCard[]>[] = [], byKey = new Map<string, Map<string, PlayCard[]>>();
   for (const card of cards) {
-    const key = card.stackKey && split ? JSON.stringify([card.stackKey, split(card)]) : card.stackKey;
-    const existing = key ? byKey.get(key) : undefined;
-    if (existing) { existing.push(card); continue; }
-    const group = [card];
-    if (key) byKey.set(key, group);
-    groups.push(group);
+    if (!card.stackKey) { stacks.push(new Map([['', [card]]])); continue; }
+    let parts = byKey.get(card.stackKey);
+    if (!parts) { byKey.set(card.stackKey, parts = new Map()); stacks.push(parts); }
+    const part = JSON.stringify([card.stackPart ?? null, split?.(card)]), group = parts.get(part);
+    if (group) group.push(card); else parts.set(part, [card]);
   }
-  return groups.map(cardGroup);
+  return stacks.flatMap((parts) => [...parts.values()].flatMap((group) => split?.apart?.(group[0]!)
+    ? [group.filter((card) => !card.tapped), group.filter((card) => card.tapped)].filter((part) => part.length) : [group])
+    .map((group, i) => i ? { ...cardGroup(group), beside: true } : cardGroup(group)));
 }
 
 /** A stack holding both tapped and untapped cards as its two parts, the

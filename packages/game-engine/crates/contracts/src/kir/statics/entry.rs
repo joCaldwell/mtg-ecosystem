@@ -130,8 +130,8 @@ fn entry_amount(amount: &Amount, own: &[crate::CastOption]) -> bool {
         if cost_amount(a) && !graveyard_other(set))
             || matches!(a, Amount::CostPayments { options } if counts_repeatable(own, options))
             || matches!(a, Amount::History { query }
-                if **query == HistoryQuery::colors_spent()
-                    || **query == HistoryQuery::mana_spent(None)
+                if query.cast_number() && query.named_cast().is_none()
+                    || query.entry_damage()
                     || cost_amount(a))
     };
     match amount {
@@ -143,6 +143,47 @@ fn entry_amount(amount: &Amount, own: &[crate::CastOption]) -> bool {
         Amount::Greatest { .. } | Amount::Total { .. } => cost_amount(amount),
         _ => false,
     }
+}
+
+/// What an entrant can have instead of counters: haste with no end is all
+/// that an object keeps of its entry.
+fn declined_entry(keywords: &[Keyword]) -> bool {
+    matches!(
+        keywords,
+        [] | [Keyword {
+            name: KeywordAbility::Haste,
+            ..
+        }]
+    )
+}
+
+/// CR 113.10a, 614.12: a static ability another object can give an entrant
+/// before it enters: counters of its own, read without its cast.
+pub(in crate::kir) fn granted_entry_supported(ability: &crate::StaticAbility) -> bool {
+    let StaticEffect::EntersWithCounters {
+        affects: Scope::Source,
+        kind,
+        amount,
+        condition,
+        otherwise,
+    } = &ability.effect
+    else {
+        return false;
+    };
+    let turn = |c: &Cond| {
+        c.entry_history_test()
+            .is_some_and(|(query, ..)| query.entry_damage())
+    };
+    let counted = match amount {
+        Amount::Fixed { value } => *value > Quantity::zero(),
+        Amount::History { query } => query.entry_damage() && condition.is_none(),
+        _ => false,
+    };
+    ability.functioning_zone == crate::FunctioningZone::Battlefield
+        && kind.admitted()
+        && counted
+        && condition.as_ref().is_none_or(turn)
+        && otherwise.as_deref().is_none_or(declined_entry)
 }
 
 /// CR 400.7, 614.12: an entrant counted from a graveyard is still its
@@ -251,10 +292,10 @@ pub(super) fn validate_entry(
                 match exception {
                     CopyException::Ability { ability } => match &**ability {
                         GrantedAbility::Mana(_) => return invalid("enter-as-copy:mana"),
-                        GrantedAbility::Keywords(_) => return invalid("enter-as-copy:static"),
+                        GrantedAbility::Static(_) => return invalid("enter-as-copy:static"),
                         GrantedAbility::Activated(a)
                             if granted_activated_supported(&Scope::Source, a) => {}
-                        GrantedAbility::Triggered(a) if granted_triggered_supported(None, a) => {}
+                        GrantedAbility::Triggered(a) if granted_triggered_supported(a) => {}
                         _ => return invalid("enter-as-copy:ability"),
                     },
                     change if change.valid_change() => {}
@@ -307,8 +348,38 @@ pub(super) fn validate_entry(
                 invalid("entry-reveal")
             }
         }
+        // CR 702.82a, c: any number of permanents, and counters for each.
+        StaticEffect::GiveToEnter {
+            cost,
+            optional,
+            each: Some(each),
+        } => {
+            let one = crate::ChosenObjectCost {
+                count: crate::CostQuantity::fixed(1),
+                ..cost.clone()
+            };
+            if on_battlefield
+                && !optional
+                && cost.action == crate::ChosenCostAction::Sacrifice
+                && matches!(cost.count, crate::CostQuantity::AnyNumber)
+                && one.valid()
+                && each.counter.admitted()
+                && each
+                    .amount
+                    .as_fixed()
+                    .is_some_and(|n| *n > Quantity::zero())
+            {
+                Ok(())
+            } else {
+                invalid("entry-gift:each")
+            }
+        }
         // An optional gift is one object: taken whole or declined.
-        StaticEffect::GiveToEnter { cost, optional } => {
+        StaticEffect::GiveToEnter {
+            cost,
+            optional,
+            each: None,
+        } => {
             let action = matches!(
                 cost.action,
                 crate::ChosenCostAction::Sacrifice | crate::ChosenCostAction::Discard
@@ -337,12 +408,13 @@ pub(super) fn validate_entry(
             kind,
             amount,
             condition,
+            otherwise,
         } => {
             let fixed = matches!(amount, Amount::Fixed { .. });
             let scope = match affects {
                 Scope::Source => condition.as_ref().is_none_or(|c| {
                     fixed
-                        && c.entry_cast_test().is_some_and(|(query, _)| {
+                        && c.entry_history_test().is_some_and(|(query, ..)| {
                             query
                                 .paid_options()
                                 .is_none_or(|paid| definition.declares_paid(paid))
@@ -352,11 +424,20 @@ pub(super) fn validate_entry(
                     filter,
                     member: None,
                     zone: ZoneExpr::Battlefield,
-                } => fixed && condition.is_none() && entry_tap_filter(filter),
+                } => {
+                    // CR 400.7d, 614.12: what the entrant's own cast recorded.
+                    let of_cast = matches!(amount, Amount::History { query }
+                        if query.cast_number() && query.named_cast().is_none());
+                    (fixed || of_cast)
+                        && condition.is_none()
+                        && otherwise.is_none()
+                        && entry_tap_filter(filter)
+                }
                 _ => false,
             };
             if on_battlefield
                 && scope
+                && otherwise.as_deref().is_none_or(declined_entry)
                 && entry_counter_kind(kind, affects)
                 && entry_amount(amount, &definition.cast_options)
             {

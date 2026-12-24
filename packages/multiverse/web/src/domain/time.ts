@@ -47,12 +47,17 @@ function dayStart(t: number): number {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 }
 
+/** Local calendar days between two times: 0 is the same day. */
+export function calendarDaysAgo(t: number, now: number = Date.now()): number {
+  // Round: a calendar day is 23 or 25 hours across a clock change.
+  return Math.round((dayStart(now) - dayStart(t)) / 86_400_000);
+}
+
 /** "Today", "Yesterday", or a short date, by local calendar day. */
 export function dayLabel(iso: string, now: number = Date.now()): string {
   const t = parseServerTime(iso);
   if (Number.isNaN(t)) return iso;
-  // Round: a calendar day is 23 or 25 hours across a clock change.
-  const days = Math.round((dayStart(now) - dayStart(t)) / 86_400_000);
+  const days = calendarDaysAgo(t, now);
   if (days === 0) return "Today";
   if (days === 1) return "Yesterday";
   return shortDate(t, now);

@@ -1,8 +1,9 @@
 import { useMemo, type Dispatch, type SetStateAction } from 'react';
 import { spokenMana, type PlayAdapter, type PlayCard, type PlayMenuItem, type PlayMenuTarget, type PlayPlace } from '@multiverse/game-ui';
 import type { DecisionBinding, DecisionRequest } from '../../decisions/controls.ts';
-import { cardOffers, idlePicks, pileTablePicks, playOffers, shortCasts, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import { cardOffers, namedSlots, playOffers, shortCasts, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { dropped, dropTablePairs, subjectSlots, type TablePairing } from '../../decisions/table-pairing.ts';
+import { partWords } from '../../presentation/live-mana.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import type { PrintedSource, View } from '../../presentation/live-printings.ts';
 import type { LiveDecisionDraft } from '../../session/live-decision.ts';
@@ -11,6 +12,7 @@ import { moveBefore, pairCandidate, pairChoose, sourceName, type BrowseState, ty
 import type { LiveAutopilot } from './use-live-autopilot.ts';
 import type { LiveFormState } from './use-live-form.tsx';
 import type { LivePayment } from './use-live-payment.ts';
+import type { LivePiles } from './use-live-piles.ts';
 import type { LiveStage } from './use-live-stage.tsx';
 
 export interface LiveAdapterInput {
@@ -41,6 +43,9 @@ export interface LiveAdapterInput {
   readonly payment: LivePayment;
   readonly stage: LiveStage;
   readonly form: LiveFormState;
+  readonly piles: LivePiles;
+  /** Shows the viewer's own board again; none while it shows. */
+  readonly goHome: (() => void) | null;
   readonly stackMenu: { readonly has: (id: string) => boolean; readonly open: (id: string, anchor: HTMLElement) => void };
   readonly printed: ReadonlyMap<string, PrintedSource>;
   readonly cardAt: (id: string) => PlayCard | undefined;
@@ -56,7 +61,7 @@ const paysWords = (symbol: string) => /^\d+$/.test(symbol) ? 'generic' : spokenM
 export function useLiveAdapter({
   own, model, view, asked, draft, binding, current, identity, handIds, setHandOrder,
   pick, pairing, declaring, attacking, ordering, state, draftStep, take, takes, offered,
-  move, browse, setBrowse, autopilot, payment, stage, form, stackMenu, printed, cardAt, rules, onRulesChange,
+  move, browse, setBrowse, autopilot, payment, stage, form, piles, goHome, stackMenu, printed, cardAt, rules, onRulesChange,
 }: LiveAdapterInput): PlayAdapter {
   const pileCards = model.pileCards;
   const dropOn = (place: PlayPlace): string | null | undefined =>
@@ -80,31 +85,10 @@ export function useLiveAdapter({
       return c?.candidate === 'action' && c.action.action === 'unlock_door' && c.action.permanent === id && c.action.half === (half ? 'right' : 'left');
     }) : undefined;
 
-  const fate = draft?.explanation?.fate;
-  const idle = useMemo(() => {
-    const tapped = new Set(view.objects.flatMap((o) => o.tapped ? [o.handle] : []));
-    return pick ? idlePicks(pick, fate, (handle) => tapped.has(handle)) : null;
-  }, [view, pick, fate]);
-
-  // A pile of cards the pick can take several of: one, all it can still take, or a count asked for.
-  const pileItems = ({ id, group, zone }: PlayMenuTarget): PlayMenuItem[] => {
-    if (!current || !asked || !pick || zone !== 'battlefield' || payment.running || payment.sources) return [];
-    const picks = pileTablePicks(asked, state.picks, group, offered), first = offered(id)[0];
-    if (picks.length < 2 || !first) return [];
-    // Core's word for the action; without one the option's verb is its name.
-    const verb = first.verb === first.label ? 'Choose' : first.verb;
-    return [
-      { id: 'pile:1', label: `${verb} 1`, onSelect: () => draftStep({ picks: picks[0]!.picks, focus: null, armed: null }) },
-      { id: 'pile:all', label: `${verb} ${picks.length}`, onSelect: () => draftStep({ picks: picks.at(-1)!.picks, focus: null, armed: null }) },
-      ...(picks.length > 2 ? [{ id: 'pile:count', label: 'Choose how many…', onSelect: () => form.setSplitting({ ids: picks.map((copy) => copy.id).reverse(), at: id, verb, identity }) }] : []),
-    ];
-  };
-
   return useMemo((): PlayAdapter => ({
     canAct: (seat) => seat === own,
     // Live cards move only by core's answers: no manual edit.
     activate: () => true,
-    offerMenu: pileItems,
     menu: (target) => {
       const { id, ids, group } = target;
       // Right-click lists what core offers on the card, as its hover list
@@ -118,8 +102,6 @@ export function useLiveAdapter({
           ...((held) => held && !payment.tapReserved.has(id) ? [{ id: 'untap', label: `Undo ${payment.alternative ?? 'tap'}`, onSelect: () => payment.tapFor(held) }] : [])(group.find((g) => payment.tapReserved.has(g))),
         ] : [];
         if (!current || !pick || !asked) return [];
-        const pile = pileItems(target);
-        if (pile.length) return pile;
         const all = offered(id), here = [...new Map(all.map((option) => [option.index, option])).values()];
         return [...here.flatMap((option): PlayMenuItem[] => {
           // One candidate may fill several slots.
@@ -132,17 +114,20 @@ export function useLiveAdapter({
         }), ...autopilot.verdict && onRulesChange ? muteItems(here, autopilot.pilotStatus?.abilities ?? [], rules.mutes,
           (key) => printed.get(key.oracle)?.name ?? sourceName(cardAt(id)?.face.name) ?? 'Ability', (mutes) => onRulesChange({ ...rules, mutes })) : []];
       }
-      const slots = ids.flatMap((cid) => subjectSlots(declaring, cid).slice(0, 1));
+      // On a stack of attackers it moves the number standing on it, or with none the whole stack.
+      const pile = attacking && ids.length === 1 ? piles.at(group) : null;
+      const moving = pile ? group.slice(-((pile.shown && pile.held) || group.length)) : ids;
+      const slots = moving.flatMap((cid) => subjectSlots(declaring, cid).slice(0, 1));
       if (!slots.length) return [];
       const ends = [...new Map(slots.flatMap((slot) => slot.allowed).filter((end) => end.handle).map((end) => [end.handle!, end])).values()];
       const paired = slots.some((slot) => (state.picks[slot.slot]?.length ?? 0) > 0);
       const verb = declaring.role === 'attack' ? 'Attack' : 'Block';
       return [{ id: verb.toLowerCase(), label: verb, items: [
         ...ends.map((end): PlayMenuItem => {
-          const picks = dropPairs(ids, end.handle);
-          return { id: `pair:${end.index}`, label: end.label, disabled: !picks, ...(picks ? {} : { detail: declaring.role === 'attack' ? 'Attacking' : 'Blocking' }), onSelect: () => setPairs(picks) };
+          const ready = going(moving, end.handle), picks = dropPairs(ready, end.handle);
+          return { id: `pair:${end.index}`, label: end.label, disabled: !picks, ...(picks ? ready.length > 1 ? { detail: `×${ready.length}` } : {} : { detail: declaring.role === 'attack' ? 'Attacking' : 'Blocking' }), onSelect: () => setPairs(picks) };
         }),
-        ...(paired ? [{ id: 'pair-none', label: declaring.role === 'attack' ? 'Remove from combat' : "Don't block", separated: true, onSelect: () => setPairs(dropPairs(ids, null)) }] : []),
+        ...(paired ? [{ id: 'pair-none', label: declaring.role === 'attack' ? 'Remove from combat' : "Don't block", separated: true, onSelect: () => setPairs(dropPairs(moving, null)) }] : []),
       ] }];
     },
     ...(attacking ? { seatMenu: (seat: string): PlayMenuItem[] => {
@@ -184,11 +169,16 @@ export function useLiveAdapter({
       setHandOrder(moveBefore(handIds, ids, place.before ?? null));
     },
     openPile: (id) => { if (pileCards.has(id)) setBrowse((was) => was?.pile === id && was.open ? null : { pile: id, open: true }); },
-    amount: (id) => {
+    pile: piles.key,
+    amount: (id, group) => {
+      const pile = piles.at(group);
+      if (pile) return pile.shown ? { value: String(pile.held), up: pile.held < pile.most, down: pile.held > 0,
+        label: `${pile.verb}: ${cardAt(id)?.face.name ?? 'cards'}`, pile: { said: pile.said, ...(pile.take ? { take: pile.take } : {}) } } : null;
       const at = form.splitStep(id);
       return at && { value: String(at.value), label: `${form.splitOn!.control.title}: ${at.field.label}`, up: at.up, down: at.down };
     },
-    stepAmount: form.stepSplit,
+    stepAmount: (id, delta, group) => { const pile = piles.at(group); if (pile) pile.set(pile.held + delta); else form.stepSplit(id, delta); },
+    typeAmount: (id, group) => form.setSplitting({ ids: group, at: id, pick: true, identity }),
     candidate: (id) => {
       // The hand's Play offer must not split the preview out of its land stack.
       if (move?.to === 'lands' && move.id === id) return null;
@@ -197,7 +187,7 @@ export function useLiveAdapter({
       if (payment.sources) {
         // The one symbol on a used card says which part of the cost it pays.
         const pays = payment.markOf(id), says = pays ? `, pays ${paysWords(pays)}` : '';
-        if (payment.dark(id)) return { label: `Can't pay ${paysWords(payment.symbols.next!.part === 'generic' ? '0' : payment.symbols.next!.part.color)}`, grouped: true, dark: true };
+        if (payment.dark(id)) return { label: `Can't pay ${partWords(payment.symbols.next!.part)}`, grouped: true, dark: true };
         if (!payment.insufficient && payment.tapsOnClick(id)) return payment.tapReserved.has(id)
           ? { label: `Undo ${payment.tapVerb(id)}${says}`, grouped: true, quiet: true, pays }
           : payment.tappable(id) ? { label: payment.tapVerb(id), grouped: true, ...(payment.tapSuggest.has(id) && { suggest: payment.tapSuggest.get(id)! }) } : null;
@@ -223,29 +213,45 @@ export function useLiveAdapter({
       // Each distinct candidate on this handle is one choice; a slot repeat is not.
       const count = new Set(here.map((option) => option.index)).size;
       // A mana-only source stays clickable but unlit; the preview lists each action.
-      const { quiet, offers } = cardOffers(asked!, here);
+      // An ability its own list has (PlayCard.limited) is offered there, unless it can't be paid for.
+      const limited = cardAt(id)?.limited, short = shortCasts(asked!), uses = new Map(limited ? here.flatMap(({ index }) => {
+        const c = asked!.candidates[index], use = c?.candidate === 'action' && c.action.action === 'activate_ability' && !short.includes(index) ? c.action.ability : null;
+        const key = use?.ability === 'printed' ? `activated:${use.index}` : use?.ability === 'gained' ? `gained:${use.index}` : null;
+        return key && limited.some((ability) => ability.id === key) ? [[index, key] as const] : [];
+      }) : []);
+      const { quiet } = cardOffers(asked!, here), { offers } = cardOffers(asked!, here.filter(({ index }) => !uses.has(index)));
       const verb = verbs.length === 1 ? verbs[0]! : `${here.length} choices`;
       // A seat's chip says core's action, not the target slot's name.
       const actions = [...new Set(here.map((option) => option.action))];
-      const action = verbs.length === 1 && actions.length === 1 ? actions[0] : undefined;
-      return { label: places.length ? `${verb} ${places.join(', ')}` : verb, picked, ...(action ? { short: action } : {}),
-        ...(count > 1 ? { count } : {}), ...(payment.payment && pick.single ? { grouped: true } : {}), ...(quiet || !picked && idle?.has(id) ? { quiet: true } : {}),
-        ...(offers.length ? { offers } : {}) };
+      // Offered to several of the bar's numbered targets, it says which it is chosen for.
+      const mine = picked && !pick.single ? (namedSlots(asked!, draft?.explanation) ?? []).flatMap(({ slot, name }, i) => here.some((option) => option.slot === slot && state.picks[slot]?.includes(option.index)) ? [{ at: i + 1, name }] : []) : [];
+      const action = actions.length === 1 && actions[0] ? [actions[0], mine.map(({ at }) => at).join(', ')].filter(Boolean).join(' ') : undefined;
+      return { label: places.length ? `${verb} ${places.join(', ')}` : verbs.length > 1 && mine.length ? mine.map(({ at, name }) => `${at}. ${name}`).join(' ') : verb, picked, ...(action ? { short: action } : {}),
+        ...(count > 1 ? { count } : {}), ...(payment.payment && pick.single ? { grouped: true } : {}), ...(quiet || !picked && piles.idle?.has(id) ? { quiet: true } : {}),
+        ...(offers.length ? { offers } : {}), ...(uses.size ? { uses: [...uses.values()] } : {}) };
     },
     door: (id, half) => doorOption(id, half)?.label ?? null,
     openDoor: (id, half) => { const option = doorOption(id, half); if (option) take([option]); },
-    choose: (id) => {
+    choose: (id, group) => {
       if (payment.running) return;
       // A click adds one, as + does.
       if (form.splitOn) { form.stepSplit(id, 1); return; }
+      const pile = piles.at(group);
       if (current && pairing && asked) {
+        if (pile) { pile.click(); return; }
         const next = pairChoose(pairing, asked, state, id);
-        if (next) draftStep(next);
+        if (!next) return;
+        draftStep(next);
+        // Sent at a planeswalker on another board, with attackers left to send: back to the viewer's own.
+        const at = state.armed;
+        if (attacking && at !== null && next.armed === null && (next.picks[at]?.length ?? 0) > (state.picks[at]?.length ?? 0)
+          && attacking.slots.some((slot) => slot.allowed.length > 0 && !next.picks[slot.slot]?.length)) goHome?.();
         return;
       }
       if (payment.sources) { if (payment.tapsOnClick(id)) payment.tapFor(id); else payment.chooseSource(id); return; }
       if (payment.follow === id) { payment.resetEdit(); return; }
       if (!current || !pick || !asked) return;
+      if (pile) { pile.click(); return; }
       const here = offered(id);
       // Several candidates on one card (two costs of one spell, two
       // triggers of one object) each stay selectable by index from the bar.
@@ -258,5 +264,5 @@ export function useLiveAdapter({
       }
       take(here);
     },
-  }), [own, current, pick, pairing, declaring, asked, state, draft, binding, payment.sources, payment.running, payment.ready, payment.staging, payment.readNow, payment.advised, payment.payment, payment.edited, payment.follow, view, autopilot.canYield, rules, onRulesChange, autopilot.verdict, autopilot.pilotStatus, printed, handKey, pileCards, browse, model.piles, form.formDraft]);
+  }), [own, current, pick, pairing, declaring, asked, state, draft, binding, payment.sources, payment.running, payment.ready, payment.staging, payment.readNow, payment.advised, payment.payment, payment.edited, payment.follow, view, autopilot.canYield, rules, onRulesChange, autopilot.verdict, autopilot.pilotStatus, printed, handKey, pileCards, browse, model.piles, piles.key, form.formDraft, goHome]);
 }

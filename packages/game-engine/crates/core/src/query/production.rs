@@ -1,16 +1,17 @@
 //! CR 601.2g–h, 605.3 and 611.3a. Shared predicates over printed effects
 //! for payment plans and the funding proof. No access to hidden game state.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+use mtg_contracts::KeywordList;
 use mtg_contracts::kir::{
-    ActivationProhibition, Amount, Atom, Change, ChangeOp, Cond, EventChange, EventPattern,
+    ActivationProhibition, Amount, Atom, Change, ChangeOp, Cmp, Cond, EventChange, EventPattern,
     GrantedAbility, HistoryEvent, Lasting, Measure, Open, PlayerAction, PlayerExpr,
     PlayerRestriction, Pred, Ref, ReplacedEvent, Scope, SetExpr, SpellAbilityGrant,
     SpellCostChange, SpellRuleGift, StaticRule, SubtypeFamily, ZoneExpr,
 };
 use mtg_contracts::{
-    ActivationCost, CostTerm, CounterPlacementSubject, Definition, KeywordAbility, ManaAbility,
-    ManaProduction, ManaReplacementCondition, ObjectCost, StaticEffect, TriggeredAbility,
-    reads_colors_spent,
+    ActivationCost, CardKind, CostTerm, CounterPlacementSubject, Definition, FunctioningZone,
+    KeywordAbility, ManaAbility, ManaColors, ManaProduction, ObjectCost, StaticEffect,
+    TriggeredAbility, spent_mana_read,
 };
 use mtg_view::ManaText;
 
@@ -27,6 +28,9 @@ pub(crate) struct BoardReads {
     /// CR 302.6: some counted source is a creature that only haste lets
     /// tap. For any other source a haste change cannot change production.
     pub haste_matters: bool,
+    /// Some creature may stop being one during the payment
+    /// ([`OwnChange::StopsCreature`]).
+    pub creatures_stop: bool,
 }
 
 /// What the holder of a static does during the payment.
@@ -100,16 +104,15 @@ pub(crate) fn static_interference(
                             triggers_on_mana_tap(ability, &mut charge)?
                         }
                         GrantedAbility::Mana(mana) => {
-                            reaches_source
-                                || matches!(
-                                    mana.production,
-                                    mtg_contracts::ManaProduction::EachColorAmong { .. }
-                                )
+                            reaches_source || mana.production.reads_colors()
                         }
                         GrantedAbility::Activated(_) => false,
                         // CR 611.3a: a tap can end the holder's own condition.
-                        GrantedAbility::Keywords(held) => {
-                            board.haste_matters && held.keywords.contains(&KeywordAbility::Haste)
+                        GrantedAbility::Static(given) => {
+                            board.haste_matters
+                                && given
+                                    .held_keywords()
+                                    .is_some_and(|(held, _)| held.has(KeywordAbility::Haste))
                         }
                     },
                     // CR 607.2a: no payment changes the linked cards, so only
@@ -134,14 +137,24 @@ pub(crate) fn static_interference(
                     | Change::SetPowerToughness { .. } => moves_power,
                     // CR 702.16: protection never changes what a tap can do.
                     Change::ColorProtection { .. } | Change::QualityProtection { .. } => false,
-                    Change::AddKeywords { keywords }
-                    | Change::RemoveKeywords { keywords }
-                    | Change::ForbidKeywords { keywords } => {
-                        charge(keywords.len())?;
+                    Change::AddKeywords { .. }
+                    | Change::RemoveKeywords { .. }
+                    | Change::ForbidKeywords { .. } => {
+                        let (count, haste) = match change {
+                            Change::AddKeywords { keywords } => {
+                                (keywords.len(), keywords.has(KeywordAbility::Haste))
+                            }
+                            Change::RemoveKeywords { keywords }
+                            | Change::ForbidKeywords { keywords } => {
+                                (keywords.len(), keywords.contains(&KeywordAbility::Haste))
+                            }
+                            _ => (0, false),
+                        };
+                        charge(count)?;
                         // CR 611.3a: a sacrificed holder takes its haste along.
                         (reaches_source || holder == Holder::Source { leaves: true })
                             && board.haste_matters
-                            && keywords.contains(&KeywordAbility::Haste)
+                            && haste
                     }
                 };
                 if interferes {
@@ -244,6 +257,8 @@ pub(crate) fn static_interference(
             | StaticRule::RestrictStackActions
             | StaticRule::SpellCost { .. }
             | StaticRule::MaximumHandSize { .. }
+            | StaticRule::UnspentMana { .. }
+            | StaticRule::SpendMana { .. }
             | StaticRule::AdditionalLandPlays { .. }
             | StaticRule::Skip { .. }
             | StaticRule::AdditionalTriggers { .. }
@@ -275,13 +290,119 @@ pub(crate) fn static_interference(
     })
 }
 
+/// What a static that changes only its holder can do during a payment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum OwnChange {
+    /// The holder stays as it is until it leaves.
+    Settled,
+    /// Keywords may come and go, which matters only to a holder's own mana.
+    Keywords,
+    /// The holder may also stop being a creature, but can't become one.
+    StopsCreature,
+}
+
+/// CR 604.3, 611.3a, 700.5: how a static that changes only its holder may
+/// change it during a payment. For an upper bound: a holder that leaves can
+/// only lower one. `None` for any other static, and when unsure.
+pub(crate) fn own_change(effect: &StaticEffect, counters_move: bool) -> Option<OwnChange> {
+    let StaticEffect::Continuous(Lasting {
+        hold: Open {
+            scope: Scope::Source,
+            condition,
+        },
+        changes,
+    }) = effect
+    else {
+        return None;
+    };
+    let settled = (condition.as_ref()).is_none_or(|cond| own_cond_stable(cond, counters_move));
+    // Costs and riders of mana abilities add no permanent, so devotion only
+    // falls: "isn't a creature" may start, and never ends.
+    let may_only_start = matches!(
+        condition,
+        Some(Cond::Compare {
+            left: Amount::Devotion { .. },
+            cmp: Cmp::AtMost,
+            right: Amount::Fixed { .. },
+        })
+    );
+    let mut found = OwnChange::Settled;
+    for change in changes {
+        match change {
+            // A caller reads these on whatever has them.
+            Change::GrantAbility {
+                ability: GrantedAbility::Mana(_) | GrantedAbility::Triggered(_),
+            }
+            | Change::AbilitiesOf { .. } => return None,
+            _ if settled => {}
+            Change::AddKeywords { .. }
+            | Change::RemoveKeywords { .. }
+            | Change::ForbidKeywords { .. } => found = found.max(OwnChange::Keywords),
+            Change::RemoveCardTypes { kinds }
+                if may_only_start && kinds[..] == [CardKind::Creature] =>
+            {
+                found = OwnChange::StopsCreature;
+            }
+            _ => return None,
+        }
+    }
+    Some(found)
+}
+
+/// [`cond_stable`] for a condition on the holder itself, where what it was
+/// cast for and, while `counters_move` is false, its counters stay.
+fn own_cond_stable(cond: &Cond, counters_move: bool) -> bool {
+    match cond {
+        Cond::Not { condition } => own_cond_stable(condition, counters_move),
+        Cond::All { conditions } => conditions.iter().all(|c| own_cond_stable(c, counters_move)),
+        Cond::Compare {
+            left:
+                Amount::CountersOn {
+                    object: Ref::Source,
+                    ..
+                },
+            right: Amount::Fixed { .. },
+            ..
+        } => !counters_move,
+        Cond::Compare {
+            left,
+            right: Amount::Fixed { .. },
+            ..
+        } => amount_stable(left, counters_move, &|_: &Pred| true),
+        cond => cond_stable(cond, counters_move, &|_: &Pred| true),
+    }
+}
+
+/// CR 205.1b: whether a permanent that stops being a creature could begin to
+/// match.
+pub(crate) fn admits_noncreature(filter: &Pred) -> bool {
+    filter.0.iter().any(|atom| match atom {
+        Atom::NotType { .. } | Atom::NotSubtype { .. } => true,
+        Atom::AnyOf { alternatives } => alternatives.iter().any(admits_noncreature),
+        _ => false,
+    })
+}
+
+/// CR 611.3a, 613.1: whether this static could raise what a player can make
+/// once a permanent that makes no mana stops being a creature: it then takes
+/// nothing more from that permanent, or begins to change it.
+pub(crate) fn follows_creatures(effect: &StaticEffect) -> bool {
+    holds_mana_back(effect)
+        || matches!(effect, StaticEffect::Continuous(Lasting {
+            hold: Open { scope: Scope::Matching { filter, .. }, .. },
+            ..
+        }) if admits_noncreature(filter))
+}
+
 /// CR 602.5, 611.3a: whether the holder's controller could make more mana
 /// once this static has ended with its holder. A change of types, colors or
 /// copiable values counts whatever it sets, since a ban, a count or
 /// summoning sickness (CR 302.6) may read them; a grant only adds, and the
-/// caller trusts no amount that reads power.
+/// caller trusts no amount that reads power. What changed only its holder
+/// ends with nothing left to change.
 pub(crate) fn holds_mana_back(effect: &StaticEffect) -> bool {
     match effect {
+        StaticEffect::Continuous(Lasting { hold, .. }) if hold.scope == Scope::Source => false,
         StaticEffect::Continuous(Lasting { changes, .. }) => {
             changes.iter().any(|change| match change {
                 Change::RemoveAllAbilities
@@ -293,8 +414,10 @@ pub(crate) fn holds_mana_back(effect: &StaticEffect) -> bool {
                 | Change::SetCardTypes { .. }
                 | Change::RemoveCardTypes { .. }
                 | Change::AllCreatureTypes
+                // What goes back can also raise its owner's devotion or
+                // come under their statics.
+                | Change::Controller { .. }
                 | Change::Copy { .. } => true,
-                Change::Controller { player } => !player.is_you(),
                 Change::RemoveKeywords { keywords } | Change::ForbidKeywords { keywords } => {
                     keywords.contains(&KeywordAbility::Haste)
                 }
@@ -332,12 +455,68 @@ pub(crate) fn holds_mana_back(effect: &StaticEffect) -> bool {
     }
 }
 
+/// Whether a filter's tests keep their answers while sources only tap and
+/// stay: no permanent leaves, no counter moves. `Some(true)` when one reads
+/// power or toughness, which a static that reads what is tapped can still
+/// change; `None` when an answer may change, or when unsure.
+pub(crate) fn taps_keep(filter: &Pred) -> Option<bool> {
+    let mut reads_pt = false;
+    for atom in &filter.0 {
+        match atom {
+            Atom::Power { value, .. } | Atom::Toughness { value, .. }
+                if value.as_fixed().is_some() =>
+            {
+                reads_pt = true;
+            }
+            Atom::ManaValue { value, .. } if value.as_fixed().is_some() => {}
+            // CR 506.4, 509.1h: a tap ends neither an attack nor a block.
+            Atom::Attacking { .. } | Atom::Blocking { .. } | Atom::Unblocked | Atom::Equipped => {}
+            // The colors of the spell being cast.
+            atom if atom.shares_source_color() => {}
+            Atom::AnyOf { alternatives } => {
+                for filter in alternatives {
+                    reads_pt |= taps_keep(filter)?;
+                }
+            }
+            atom if atom_stable(atom, false) => {}
+            _ => return None,
+        }
+    }
+    Some(reads_pt)
+}
+
+/// CR 113.6b, 611.3a: whether this card could let its owner make more mana
+/// from the graveyard than from the battlefield, by haste or any other change
+/// but to size, protection or other keywords.
+pub(crate) fn gives_mana_from_graveyard(definition: &Definition) -> bool {
+    let raises = |change: &Change| match change {
+        Change::AddKeywords { keywords } => keywords.has(KeywordAbility::Haste),
+        Change::PowerToughness { .. }
+        | Change::SwitchPowerToughness
+        | Change::SetPowerToughness { .. }
+        | Change::RemoveKeywords { .. }
+        | Change::ForbidKeywords { .. }
+        | Change::ColorProtection { .. }
+        | Change::QualityProtection { .. } => false,
+        _ => true,
+    };
+    definition.static_abilities.iter().any(|ability| {
+        ability.functioning_zone == FunctioningZone::Graveyard
+            && matches!(&ability.effect, StaticEffect::Continuous(Lasting { changes, .. })
+                if changes.iter().any(raises))
+    })
+}
+
 /// CR 601.2g–h, 611.3a: these tests keep their answers as sources tap.
 /// A changing type, control or colour effect is itself screened above.
 /// An atom is unstable when a mana activation these callers take, or its
 /// cost, can change its answer; when unsure, unstable.
 pub(crate) fn tap_stable(filter: &Pred, counters_move: bool) -> bool {
-    filter.0.iter().all(|atom| match atom {
+    (filter.0.iter()).all(|atom| atom_stable(atom, counters_move))
+}
+
+fn atom_stable(atom: &Atom, counters_move: bool) -> bool {
+    match atom {
         Atom::Type { .. }
         | Atom::NotType { .. }
         | Atom::AnyType { .. }
@@ -404,7 +583,7 @@ pub(crate) fn tap_stable(filter: &Pred, counters_move: bool) -> bool {
         | Atom::AttachedTo { .. }
         | Atom::Targets { .. }
         | Atom::From { .. } => false,
-    })
+    }
 }
 
 /// CR 500.1, 601.2g-h, 602.2b: a payment never changes whose turn it is or
@@ -573,6 +752,13 @@ pub(crate) fn may_change_itself(effect: &StaticEffect) -> bool {
         if hold.scope == Scope::Source && hold.condition.is_some())
 }
 
+/// CR 601.2h: whether a rule in `value` asks which mana was spent, and not
+/// only how much.
+pub(crate) fn spent_mana_matters(value: &impl serde::Serialize) -> bool {
+    let (colors, marks) = spent_mana_read(value);
+    colors || !marks.is_empty()
+}
+
 /// CR 111.3, 605.3b, 611.3a: what a permanent's copiable text may change
 /// about the mana a payment makes. Read from the text alone, for any board
 /// and any use of the permanent. `merged`: the text of several cards.
@@ -587,7 +773,7 @@ pub(crate) fn mana_text(definition: &Definition, merged: bool) -> ManaText {
     if definition.mana_abilities.iter().any(mana_reads_pt)
         || (definition.triggered.iter())
             .any(|ability| triggers_on_mana_tap(ability, |_| Some(())) != Some(false))
-        || (own_casts.chain(statics().filter_map(given_to_spells))).any(reads_colors_spent)
+        || (own_casts.chain(statics().filter_map(given_to_spells))).any(spent_mana_matters)
         || statics().any(|effect| {
             damage_moves_counters(effect)
                 || matches!(effect, StaticEffect::Continuous(Lasting { changes, .. })
@@ -596,7 +782,7 @@ pub(crate) fn mana_text(definition: &Definition, merged: bool) -> ManaText {
         // CR 106.7: what it adds may follow the power another land reads.
         || merged
             && (definition.mana_abilities.iter())
-                .any(|a| matches!(a.production, ManaProduction::LandsCouldProduce { .. }))
+                .any(|a| a.production.reads_lands())
     {
         return ManaText::Unproved;
     }
@@ -605,6 +791,7 @@ pub(crate) fn mana_text(definition: &Definition, merged: bool) -> ManaText {
             reads_pt,
             counters_move: true,
             haste_matters: true,
+            ..BoardReads::default()
         };
         let holder = Holder::Source { leaves: true };
         statics().any(|effect| {
@@ -643,32 +830,12 @@ pub(crate) fn offer_reads_pt(ability: &ManaAbility) -> bool {
 }
 
 pub(crate) fn production_reads_pt(production: &ManaProduction) -> bool {
-    match production {
-        ManaProduction::Repeated { count, .. } | ManaProduction::Combination { count, .. } => {
-            amount_reads_pt(count)
-        }
-        ManaProduction::Choose { amount, .. } => amount_reads_pt(amount),
-        ManaProduction::EachColorAmong { set } => set_reads_pt(set),
-        ManaProduction::Instead {
-            condition,
-            original,
-            replacement,
-        } => {
-            (match condition {
-                ManaReplacementCondition::Controlled { condition } => cond_reads_pt(condition),
-                ManaReplacementCondition::LandPlayedThisTurn => false,
-            }) || production_reads_pt(original)
-                || production_reads_pt(replacement)
-        }
-        ManaProduction::Fixed { .. }
-        | ManaProduction::Bundles { .. }
-        | ManaProduction::AnyColor
-        | ManaProduction::SourceChosenColor
-        | ManaProduction::CommanderColor
-        | ManaProduction::ChooseDevotion {}
-        | ManaProduction::LandsCouldProduce { .. }
-        | ManaProduction::EventProducedType {} => false,
-    }
+    production.conditions().any(cond_reads_pt)
+        || production.outputs().any(|output| {
+            amount_reads_pt(&output.amount)
+                || matches!(&output.colors, ManaColors::Among { set } | ManaColors::CouldProduce { lands: set, .. }
+                    if set_reads_pt(set))
+        })
 }
 
 fn amount_reads_pt(amount: &Amount) -> bool {
@@ -676,6 +843,8 @@ fn amount_reads_pt(amount: &Amount) -> bool {
         Amount::Fixed { .. } | Amount::CountersOn { .. } | Amount::Var { .. } => false,
         Amount::Count { set } => set_reads_pt(set),
         Amount::Times { of, .. } => amount_reads_pt(of),
+        Amount::Sum { terms } => terms.iter().any(amount_reads_pt),
+        Amount::Devotion { .. } | Amount::History { .. } | Amount::LifeOf { .. } => false,
         _ => true,
     }
 }
@@ -697,7 +866,9 @@ fn cond_reads_pt(cond: &Cond) -> bool {
         Cond::Satisfies { filter, .. } => filter.needs().stats,
         Cond::Measured { measure, .. } => match measure {
             Measure::SharedName { filter } => filter.needs().stats,
-            Measure::LifeAboveStarting {} | Measure::SourceEnteredThisTurn {} => false,
+            Measure::LifeAboveStarting {}
+            | Measure::LandsPlayed {}
+            | Measure::SourceEnteredThisTurn {} => false,
         },
         Cond::Not { condition } => cond_reads_pt(condition),
         Cond::All { conditions } => conditions.iter().any(cond_reads_pt),

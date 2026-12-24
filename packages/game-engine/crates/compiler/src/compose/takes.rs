@@ -21,6 +21,8 @@ pub(crate) enum Source {
     Event(kir::EventObjectRole),
     /// The creator's target slot.
     Target(kir::TargetUse),
+    /// The card the creator's own Aura became.
+    Successor,
 }
 
 /// What an ability offers the trigger it creates.
@@ -119,6 +121,12 @@ impl Takes {
         let index = *creator.steps.get(step)?;
         let (supply, made) = creator.supplies.get(index)?.clone()?;
         Some((index, supply, made))
+    }
+
+    /// CR 400.7f, 603.7c: the card its creator's own Aura became. `None` for
+    /// a text no other ability creates.
+    pub(crate) fn source_successor(&self) -> Option<u32> {
+        (self.creator.as_ref()).map(|_| self.take(Source::Successor))
     }
 
     /// The creator's slot for `selection`, and whether it is a permanent.

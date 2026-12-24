@@ -112,6 +112,9 @@ pub(super) enum Prices {
     All,
 }
 
+/// A cast and the prices it may begin at: [`legal_prices`].
+pub(super) type Ways = (SpellAnnouncement, Vec<Option<OptionRef>>);
+
 impl RulesTxn {
     /// CR 601.2a-b, 601.3: the ways to take this cast action now, the one for
     /// the cast's own price first. Empty when it isn't a legal cast.
@@ -307,12 +310,6 @@ fn live_options<'d>(
     definition: &'d Definition,
 ) -> Result<Vec<KeyedOption<'d>>, String> {
     let permission = cast.play_permission.as_ref();
-    let values = || {
-        let (face, face_down) = (cast.face, cast.face_down);
-        let object = txn.current(cast.original_object)?;
-        let printed = &definition.characteristics;
-        casting::proposal_values(txn, object, face, face_down, cast.player, printed)
-    };
     let place = CastPlace {
         player: cast.player,
         from: cast.cast_from,
@@ -321,25 +318,29 @@ fn live_options<'d>(
         as_printed: cast.as_printed,
     };
     let mut options = options_for(txn, definition, &place, |condition| {
-        let values = values()?;
+        let values = cast_values(txn, cast, definition, false)?;
         let context = modal::announcement_context(cast.player, Some(&*values));
         txn.evaluate_condition(&context, condition)
     })?;
+    // CR 118.9a: an instruction's own price is the one alternative.
+    options.retain(|(_, option)| cast.price.is_printed() || !option.alternative());
     if spell_gifts::any_static(txn) {
         let (source, from) = (cast.source(), cast.cast_from);
-        let reads = spell_gifts::SpellCast {
-            caster: cast.player,
-            from,
-            characteristics: values()?,
-            entry: None,
+        let reads = |aura| {
+            Ok(Some(spell_gifts::SpellCast {
+                caster: cast.player,
+                from,
+                characteristics: cast_values(txn, cast, definition, aura)?,
+                entry: None,
+            }))
         };
         // CR 118.9a: beside no other alternative.
         let instead = !cast.face_down
-            && costs::base_price(txn, source, from, permission, &PlayCost::Printed, &[])?
+            && costs::base_price(txn, source, from, permission, &cast.price, &[])?
                 == cast::BasePrice::Printed;
-        options.extend(spell_gifts::given_options(
-            txn, &reads, definition, instead,
-        )?);
+        let forms = spell_gifts::Forms::open(definition, cast.late, &options);
+        let given = spell_gifts::GivenOptions::read(txn, definition, forms, instead, reads)?;
+        options.extend(given.either());
     }
     Ok(options)
 }
@@ -358,10 +359,7 @@ fn proposals(
     }
 }
 
-pub(super) fn ways_of(
-    txn: &RulesTxn,
-    (cast, prices): (SpellAnnouncement, Vec<Option<OptionRef>>),
-) -> Result<Vec<Proposal>, String> {
+pub(super) fn ways_of(txn: &RulesTxn, (cast, prices): Ways) -> Result<Vec<Proposal>, String> {
     let definition = txn.proposal_definition(cast.source(), cast.face_down)?;
     let options: Vec<_> = (live_options(txn, &cast, definition)?.into_iter())
         .map(|(key, _)| key)
@@ -393,8 +391,15 @@ fn quote(txn: &RulesTxn, proposal: &Proposal, declared: &Declaration) -> Result<
     let price = |txn: &RulesTxn| {
         let permission = cast.play_permission.as_ref();
         let (player, from) = (cast.player, cast.cast_from);
-        let printed = &PlayCost::Printed;
-        costs::price_cast(txn, source, player, from, permission, printed, &declared)
+        costs::price_cast(
+            txn,
+            source,
+            player,
+            from,
+            permission,
+            &cast.price,
+            &declared,
+        )
     };
     let (_, total) = if cast.face_down || bestowed {
         // CR 702.37c, 708.4: price the characteristics the spell will have.
@@ -413,22 +418,93 @@ fn quote(txn: &RulesTxn, proposal: &Proposal, declared: &Declaration) -> Result<
     Ok(total)
 }
 
-/// CR 107.4e-f, 601.2b: every way to pay the hybrid and Phyrexian symbols this
-/// price brings, with the life each takes.
-pub(super) fn symbol_ways(
+/// CR 601.2f: a cast's cost before its X is announced.
+pub(super) struct OpenPrice {
+    /// How many {X} it has.
+    pub x: u8,
+    pub mana: ManaCost,
+    /// What reductions still take off the X, once `mana` has no generic left.
+    pub less: Option<Quantity>,
+}
+
+/// CR 107.3a, 601.2f: what `way` costs with its {X} left open. None for a
+/// price with hybrid symbols, or one whose changes read the X (its mana value).
+pub(super) fn open_price(txn: &RulesTxn, way: &Proposal) -> Result<Option<OpenPrice>, String> {
+    let (cast, source) = (&way.cast, way.cast.source());
+    let definition = txn.proposal_definition(source, cast.face_down)?;
+    let Some(x) = with_symbols(txn, way, |symbols| {
+        let required = definition.cast_options.iter().filter(|o| o.required());
+        let x = required.fold(symbols.x, |x, o| x.saturating_add(o.x));
+        Ok(symbols.hybrid.is_empty().then_some(x))
+    })?
+    else {
+        return Ok(None);
+    };
+    if x == 0 {
+        let mana = quote(txn, way, &Declaration::default())?;
+        return Ok(Some(OpenPrice {
+            x,
+            mana,
+            less: None,
+        }));
+    }
+    // An X no reduction can use up: what is not X is the rest of the price,
+    // and what is missing from X is what they still take off.
+    let huge = Quantity::from(1_000_000_000);
+    let changes = |x| txn.cost_lock_inputs(source, cast.player, cast.cast_from, 0, &[], Some(x));
+    if changes(&Quantity::zero())? != changes(&huge)? {
+        return Ok(None);
+    }
+    let mut paid = huge.clone();
+    paid.multiply(&Quantity::from(i64::from(x)));
+    let declared = Declaration {
+        x: Some(huge),
+        ..Declaration::default()
+    };
+    let mut mana = quote(txn, way, &declared)?;
+    let mut less = paid.clone();
+    less.subtract(&mana.generic);
+    mana.generic.subtract(&paid);
+    mana.generic = mana.generic.max(Quantity::zero());
+    Ok(Some(OpenPrice {
+        x,
+        mana,
+        less: Some(less).filter(|less| *less > Quantity::zero()),
+    }))
+}
+
+/// The symbols of the base price `way` pays.
+fn with_symbols<T>(
     txn: &RulesTxn,
     way: &Proposal,
-) -> Result<Vec<mtg_contracts::HybridOutcome>, String> {
+    read: impl FnOnce(costs::PriceSymbols<'_>) -> Result<T, String>,
+) -> Result<T, String> {
     let (cast, source) = (&way.cast, way.cast.source());
     let permission = cast.play_permission.as_ref();
     let definition = txn.proposal_definition(source, cast.face_down)?;
     let needs: Vec<_> = (way.needs.iter().cloned())
         .map(ChosenOption::once)
         .collect();
-    let printed = &PlayCost::Printed;
-    let base = costs::base_price(txn, source, cast.cast_from, permission, printed, &needs)?;
-    let symbols = costs::base_symbols(txn, source, definition, &base, permission)?;
-    mtg_contracts::hybrid_outcomes(if cast.face_down { &[] } else { symbols.hybrid })
+    let (from, price) = (cast.cast_from, &cast.price);
+    let base = costs::base_price(txn, source, from, permission, price, &needs)?;
+    read(costs::base_symbols(
+        txn, source, definition, &base, permission,
+    )?)
+}
+
+/// CR 107.4e-f, 601.2b: every way to pay the hybrid and Phyrexian symbols this
+/// price brings, with the life each takes.
+pub(super) fn symbol_ways(
+    txn: &RulesTxn,
+    way: &Proposal,
+) -> Result<Vec<mtg_contracts::HybridOutcome>, String> {
+    with_symbols(txn, way, |symbols| {
+        mtg_contracts::hybrid_outcomes(if way.cast.face_down {
+            &[]
+        } else {
+            symbols.hybrid
+        })
+    })
 }
 
 fn can_propose(txn: &RulesTxn, player: PlayerId, action: CastAction) -> Result<bool, RuleError> {
@@ -452,7 +528,7 @@ pub(super) fn propose(
     player: PlayerId,
     action: CastAction,
     prices: Prices,
-) -> Result<(SpellAnnouncement, Vec<Option<OptionRef>>), RuleError> {
+) -> Result<Ways, RuleError> {
     let proposal = propose_by(txn, player, action, prices);
     match (&proposal, action.grant) {
         (Err(RuleError::Illegal(_)), Grant::Ordinary) if !action.face_down => {
@@ -466,13 +542,28 @@ pub(super) fn propose(
     }
 }
 
+/// [`propose`] for a cast the open play step of `task` offers (CR 608.2g).
+pub(super) fn propose_offered(
+    txn: &RulesTxn,
+    task: &kir::Task,
+    action: CastAction,
+) -> Result<Ways, RuleError> {
+    let card = (txn.state.rules.objects.get(&action.card)).ok_or("invalid cast")?;
+    let cast = (txn.offered_cast(task, (card.id, action.face))?)
+        .ok_or_else(|| RuleError::illegal("the instruction doesn't offer this cast"))?;
+    let definition = txn.proposal_definition(cast.source(), cast.face_down)?;
+    let values = cast_values(txn, &cast, definition, false)?;
+    let prices = legal_prices(txn, &cast, definition, &values, Prices::All)?;
+    Ok((cast, prices))
+}
+
 /// [`propose`] by exactly the permission `action` names.
 fn propose_by(
     txn: &RulesTxn,
     player: PlayerId,
     action: CastAction,
     prices: Prices,
-) -> Result<(SpellAnnouncement, Vec<Option<OptionRef>>), RuleError> {
+) -> Result<Ways, RuleError> {
     if !matches!(txn.state.rules.frame, Frame::Priority) || txn.state.rules.priority != player {
         return Err(RuleError::illegal(
             "spell proposal requires its ordinary priority owner",
@@ -498,6 +589,7 @@ fn propose_by(
         face: action.face,
         face_down: action.face_down,
         play_permission,
+        price: PlayCost::Printed,
         late: start.late,
         as_printed: start.as_printed,
     };
@@ -564,7 +656,7 @@ pub(super) fn legal_prices(
             // CR 601.3e: another program has its own targets.
             let blocked = match option.program() {
                 Some(program) => {
-                    let values = option_values(txn, cast, definition, &option)?;
+                    let values = cast_values(txn, cast, definition, option.makes_aura())?;
                     obstacle(program, &values)?.is_some()
                 }
                 None => unaimed,
@@ -605,15 +697,16 @@ pub(super) fn legal_prices(
     Ok(legal)
 }
 
-/// The values the spell would have when it is cast with `option`.
-fn option_values<'d>(
+/// The values the spell would have, cast as its card or as the `aura` an option
+/// makes it.
+fn cast_values<'d>(
     txn: &RulesTxn,
     cast: &SpellAnnouncement,
     definition: &'d Definition,
-    option: &CastOption,
+    aura: bool,
 ) -> Result<std::borrow::Cow<'d, Characteristics>, String> {
     let object = txn.current(cast.original_object)?;
-    let aura = (option.makes_aura())
+    let aura = aura
         .then(|| attachments::as_bestowed(object, definition))
         .flatten();
     let printed = &definition.characteristics;
@@ -750,52 +843,43 @@ fn face_up_route<'t>(
     Ok((play_permission, definition))
 }
 
-/// CR 702.37a-d, 708.4: a card with morph may be cast face down from any
-/// permitted zone, as the face-down 2/2 creature spell.
+/// CR 702.37a-d, 702.168b, 708.4: a card with morph or disguise may be cast
+/// face down, as the 2/2 creature spell, from any zone it may be cast from for
+/// its mana cost.
 fn face_down_route<'t>(
     txn: &'t RulesTxn,
     player: PlayerId,
     object: &Object,
 ) -> Result<(Option<PlayPermissionId>, &'t Definition), RuleError> {
     let card = object.id.card;
-    let printed = txn.card_definition(card)?;
-    if printed.face_down.is_none()
-        || txn.state.rules.tokens.contains_key(&card)
-        || txn.state.rules.cards[&card].owner != player
-        || !(object.zone == (Zone::Hand { owner: player })
-            || object.zone == (Zone::Library { owner: player })
-            || (object.zone == (Zone::Command { owner: player })
-                && txn.state.rules.commanders.history(card).is_some()))
+    let refused = || RuleError::illegal("invalid or unsupported face-down cast");
+    if txn.card_definition(card)?.face_down.is_none() || txn.state.rules.tokens.contains_key(&card)
     {
-        return Err(RuleError::illegal("invalid or unsupported face-down cast"));
+        return Err(refused());
     }
-    // CR 708.5, 903.10a: commander combat damage is tracked publicly by
-    // physical card, so a commander cast face down from a hidden zone would be
-    // identified by its tally. From the command zone it is already
-    // public which card left.
-    if object.zone != (Zone::Command { owner: player })
-        && txn.state.rules.commanders.history(card).is_some()
-    {
-        return Err(RuleError::illegal(
-            "unsupported face-down cast of a commander from a hidden zone",
-        ));
-    }
-    let play_permission = if matches!(object.zone, Zone::Library { .. }) {
-        let proposal = Object {
+    let unaided = object.zone == (Zone::Hand { owner: player })
+        || (object.zone == (Zone::Command { owner: player })
+            && txn.state.rules.commanders.history(card).is_some());
+    let permission = if unaided {
+        casting::casts_face_down(txn, object, None).then_some(None)
+    } else {
+        let spell = Object {
             face_down: FaceDown::cast(txn, card, true)?,
             ..object.clone()
         };
-        Some(
-            txn.play_permissions(player, &proposal, CardFace::Front, false)?
-                .into_iter()
-                .filter_map(|(id, limit)| limit.is_none().then_some(id))
-                .min_by_key(|id| txn.permission_cost(id).is_some())
-                .ok_or_else(|| RuleError::illegal("missing face-down play permission"))?,
-        )
-    } else {
-        None
+        // CR 601.2b: the action names no permission, so it takes the one that
+        // costs least: no use, nothing added, the widest mana spending.
+        txn.play_permissions(player, &spell, CardFace::Front, false)?
+            .into_iter()
+            .filter(|(id, _)| casting::casts_face_down(txn, object, Some(id)))
+            .min_by_key(|(id, limit)| {
+                let spend = std::cmp::Reverse(txn.permission_spend(Some(id)));
+                (limit.is_some(), txn.permission_cost(id).is_some(), spend)
+            })
+            .map(|(id, _)| Some(id))
     };
-    Ok((play_permission, txn.proposal_definition(object.id, true)?))
+    let definition = txn.proposal_definition(object.id, true)?;
+    Ok((permission.ok_or_else(refused)?, definition))
 }
 
 fn granted_cast_choices(
@@ -830,6 +914,19 @@ fn granted_cast_choices(
     Ok(choices)
 }
 
+/// CR 702.103b: the values of the Aura bestow makes the announced spell.
+pub(super) fn aura_values(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+) -> Result<Characteristics, String> {
+    let aura = Object {
+        bestowed: true,
+        ..txn.current(entry.source_id()?)?.clone()
+    };
+    let printed = &txn.stack_definition(entry)?.characteristics;
+    Ok(txn.proposal_characteristics(&aura, printed)?.into_owned())
+}
+
 /// CR 601.2e, 601.6, 800.4a: whether the spell being announced is still one
 /// its caster may cast, read again as a player leaves.
 pub(super) fn still_castable(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, String> {
@@ -837,14 +934,7 @@ pub(super) fn still_castable(txn: &RulesTxn, entry: &StackInstance) -> Result<bo
     let live = txn.current(source)?;
     // CR 611.3a: the spell's values on the stack.
     let values = match read_as_aura(txn, entry, live)? && !attachments::bestowed(txn, live) {
-        true => {
-            let aura = Object {
-                bestowed: true,
-                ..live.clone()
-            };
-            let printed = &txn.stack_definition(entry)?.characteristics;
-            txn.proposal_characteristics(&aura, printed)?
-        }
+        true => std::borrow::Cow::Owned(aura_values(txn, entry)?),
         false => txn.color_layer(source)?,
     };
     Ok(txn.validate_cast_permission(entry.controller).is_ok()

@@ -6,8 +6,9 @@
 //! module lowers that typed reading or rejects it.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use ast::AbilityActivatedKeyword as Label;
 use kir::Cond;
-use mtg_contracts::{PlayWindow, TurnWindow};
+use mtg_contracts::{Limit, PlayWindow, TurnWindow};
 
 fn reject() -> Failure {
     unsupported("restriction", "unsupported activation restriction")
@@ -21,37 +22,31 @@ pub(super) use condition::PlayerAt;
 struct Terms {
     timing: Option<SpellTiming>,
     window: Option<PlayWindow>,
-    once_each_turn: bool,
+    limit: Option<Limit>,
     condition: Option<Cond>,
 }
 
 pub(super) fn lower(
+    label: Option<Label>,
     source: Option<&ast::ActivationRestriction>,
     player: &PlayerAt<'_>,
 ) -> Result<(SpellTiming, Option<ActivationRestriction>), Failure> {
-    let Some(source) = source else {
-        return Ok((SpellTiming::Instant, None));
-    };
-    if let ast::ActivationRestriction::ActivationLimit(limit) = source {
-        // CR 602.5b: "no more than N times each turn"; once is its own term.
-        let ast::ActivationRestrictionActivationLimit { maximum, period } = limit.as_ref();
-        require(*period == ast::ActivationRestrictionActivationLimitPeriod::Turn)?;
-        let n = u32::try_from(*maximum)
-            .ok()
-            .filter(|n| *n >= 2)
-            .ok_or_else(reject)?;
-        return Ok((
-            SpellTiming::Instant,
-            Some(ActivationRestriction {
-                window: None,
-                once_each_turn: false,
-                times_each_turn: Some(n),
-                condition: None,
-            }),
-        ));
-    }
     let mut terms = Terms::default();
-    if let ast::ActivationRestriction::AllOf(group) = source {
+    match label {
+        None => {}
+        // CR 702.177a, 702.193a: "Activate only once".
+        Some(Label::Exhaust | Label::PowerUp) => terms.limit = Some(Limit::Once {}),
+        // CR 702.142a: "Activate only if this creature attacked this turn
+        // and only once each turn."
+        Some(Label::Boast) => {
+            terms.limit = Some(Limit::EachTurn { times: 1 });
+            terms.condition = Some(turn_facts::source_attacked());
+        }
+        Some(Label::Forecast) => {
+            return Err(unsupported("compose.block", "unread_ability_field:keyword"));
+        }
+    }
+    if let Some(ast::ActivationRestriction::AllOf(group)) = source {
         require(group.restrictions.len() >= 2)?;
         for (i, term) in group.restrictions.iter().enumerate() {
             lower_term(
@@ -61,18 +56,46 @@ pub(super) fn lower(
                 player,
             )?;
         }
-    } else {
+    } else if let Some(source) = source {
         lower_term("/restriction", source, &mut terms, player)?;
     }
     let timing = terms.timing.unwrap_or(SpellTiming::Instant);
-    let restriction = (terms.window.is_some() || terms.once_each_turn || terms.condition.is_some())
-        .then_some(ActivationRestriction {
-            window: terms.window,
-            once_each_turn: terms.once_each_turn,
-            times_each_turn: None,
-            condition: terms.condition,
-        });
+    let restriction = (terms.window.is_some()
+        || terms.limit.is_some()
+        || terms.condition.is_some())
+    .then_some(ActivationRestriction {
+        window: terms.window,
+        limit: terms.limit,
+        condition: terms.condition,
+    });
     Ok((timing, restriction))
+}
+
+/// CR 602.5b, 605.1: the printed restriction of a mana ability, whose `timing`
+/// and `restriction` are what [`lower`] made of `source`.
+pub(super) fn mana_gate(
+    source: Option<&ast::ActivationRestriction>,
+    timing: SpellTiming,
+    restriction: Option<ActivationRestriction>,
+) -> ManaGate {
+    use ast::ActivationRestriction as R;
+    let instant = match source {
+        Some(R::AllOf(group)) => (group.restrictions.iter()).any(|r| matches!(r, R::Instant(_))),
+        source => matches!(source, Some(R::Instant(_))),
+    };
+    let timing = (instant || timing != SpellTiming::Instant).then_some(timing);
+    let Some(restriction) = restriction else {
+        return ManaGate {
+            timing,
+            ..ManaGate::default()
+        };
+    };
+    ManaGate {
+        limit: restriction.limit,
+        window: restriction.window,
+        timing,
+        condition: restriction.condition,
+    }
 }
 
 fn lower_term(
@@ -83,8 +106,23 @@ fn lower_term(
 ) -> Result<(), Failure> {
     use ast::ActivationRestriction as R;
     let window = match term {
-        R::OnceEachTurn(_) if !terms.once_each_turn => {
-            terms.once_each_turn = true;
+        R::OnceEachTurn(_) if terms.limit.is_none() => {
+            terms.limit = Some(Limit::EachTurn { times: 1 });
+            return Ok(());
+        }
+        // CR 602.5b: "no more than N times each turn".
+        R::ActivationLimit(limit) if terms.limit.is_none() => {
+            let ast::ActivationRestrictionActivationLimit { maximum, period } = limit.as_ref();
+            require(*period == ast::ActivationRestrictionActivationLimitPeriod::Turn)?;
+            let times = u32::try_from(*maximum).map_err(|_| reject())?;
+            require(times >= 2)?;
+            terms.limit = Some(Limit::EachTurn { times });
+            return Ok(());
+        }
+        // CR 602.5b: read only on a mana ability ([`mana_gate`]); any other is
+        // activated with priority anyway.
+        R::Instant(_) if terms.timing.is_none() && terms.window.is_none() => {
+            terms.timing = Some(SpellTiming::Instant);
             return Ok(());
         }
         R::Sorcery(_) if terms.timing.is_none() && terms.window.is_none() => {
@@ -143,7 +181,12 @@ pub(super) fn condition(
                 reject()
             }
         },
-        object: None,
+        // CR 602.5: "only if this permanent is a creature", as it is now.
+        object: Some(&|_, what, was| {
+            (was == condition::Read::Now && crate::references::names_source(what))
+                .then_some(kir::Ref::Source)
+                .ok_or_else(reject)
+        }),
         at: condition::ReadAt::Source,
         leaf: None,
         vars: &crate::compose::vars::VarIds::default(),

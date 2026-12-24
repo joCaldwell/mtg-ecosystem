@@ -1,6 +1,6 @@
 import { guestMode } from "./guest-mode.ts";
 import { guestMethods } from "./guest-client.ts";
-import type { BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameHistoryItem, GameRound, GameRecap, GameAdmission, GameBoard, NoBoard, GameLaunchResult, GameRecord, GameServersView, GameServerView, GameServerStatus, HostedHumanSeat, Opponents, PreconSummary, SeatChoice } from "@multiverse/game/contracts";
+import type { BlockedDeck, BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameHistoryItem, GameReplaySummary, GameRound, GameRecap, GameAdmission, GameBoard, NoBoard, GameLaunchResult, GameRecord, GameServersView, GameServerView, GameServerStatus, HostedHumanSeat, Opponents, PreconSummary, SeatChoice, StoredReplay } from "@multiverse/game/contracts";
 import type {
   CommandMeta,
   Focus as ServerFocus, FocusReport,
@@ -28,7 +28,7 @@ import type {
   MemoryView, Revision,
   Jobs,
   Currency, Store, PriceSource, PriceStatus,
-  SearchResult,
+  SearchPage, SearchResult, SearchSort,
   GameServerRecord, PairingDetails,
   listBlocked, moderationQueue, relations, ModerationAction,
   FeedItem, JoinState, myPlaygroups, playgroupPage, playgroupInbox, previewLink, createLink,
@@ -42,7 +42,7 @@ export type { PlaytestView, PlaytestAction, PlaytestUiPatch, RulesChoices, Playt
 
 
 export type { BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameBoard, NoBoard, Opponents };
-export type { GameHistoryItem, GameRound, GameRecap, GameAdmission, GameRecord, GameLaunchResult, GameServersView, GameServerView, GameServerStatus, PreconSummary, SeatChoice };
+export type { BlockedDeck, GameHistoryItem, GameReplaySummary, GameRound, GameRecap, GameAdmission, GameRecord, GameLaunchResult, GameServersView, GameServerView, GameServerStatus, PreconSummary, SeatChoice, StoredReplay };
 export type { GameServerRecord, PairingDetails };
 export type { Currency, Store, PriceSource, CardRow };
 
@@ -80,7 +80,17 @@ export type Visibility = DeckState["deck"]["visibility"];
 export type DeckListState = Pick<DeckState, "cards" | "slots" | "tags" | "computed" | "proposals" | "log"> & {
   deck: Pick<DeckState["deck"], "id" | "category">;
 };
+export type { SearchSort };
 export type CardData = SearchResult;
+export interface SearchOptions {
+  deckId?: number;
+  /** In a deck, only cards within its colour identity. */
+  filterIdentity?: boolean;
+  /** Tokens and emblems too, first. */
+  tokens?: boolean;
+  sort?: SearchSort;
+  limit?: number;
+}
 export type DeckCard = DeckState["cards"][number];
 export type Slot = DeckState["slots"][number];
 export type Tag = DeckState["tags"][number];
@@ -166,7 +176,7 @@ export interface Envelope {
 }
 
 export { ApiError, errorWords } from "./transport.ts";
-import { request } from "./transport.ts";
+import { postGzipReplay, request } from "./transport.ts";
 
 type StateResponse = { state: DeckState; command?: CommandMeta };
 export type Outcome = "accept" | "reject";
@@ -176,7 +186,7 @@ const seatsBody = (seats: SeatChoice[]) => seats.map(seat => "precon" in seat ? 
 const accountApi = {
   /** `server_id` names one of the owner's servers; omitted, the site's own host. */
   gameAdmission: (seats: SeatChoice[], server_id?: string, signal?: AbortSignal) => request<{ admission: GameAdmission }>("POST", "/api/games/admission", { seats: seatsBody(seats), ...(server_id ? { server_id } : {}) }, signal),
-  launchGame: (seats: SeatChoice[], request_id: string, server_id?: string) => request<GameLaunchResult>("POST", "/api/games", { seats: seatsBody(seats), request_id, ...(server_id ? { server_id } : {}) }),
+  launchGame: (seats: SeatChoice[], request_id: string, server_id?: string, title?: string) => request<GameLaunchResult>("POST", "/api/games", { seats: seatsBody(seats), request_id, title, ...(server_id ? { server_id } : {}) }),
   /** What the engine refuses of a hand-built board, or that it takes it. */
   checkBoard: (board: BoardStart, server_id?: string, signal?: AbortSignal) => request<{ admission: BoardAdmission }>("POST", "/api/games/board/check", { board, ...(server_id ? { server_id } : {}) }, signal),
   /** `deck_id`: the deck whose playtest the board came from. */
@@ -187,11 +197,18 @@ const accountApi = {
   /** The cards live games play now (the offered server release's list); 503 until the site has it. */
   playableCards: () => request<{ sha256: string; oracle_ids: string[] }>("GET", "/api/games/playable"),
   /** The owner's decks live games admit now, by that list. */
-  playableDecks: () => request<{ sha256: string; deck_ids: number[] }>("GET", "/api/games/playable/decks"),
+  deckBrackets: () => request<{ id: number; revision: number; bracket: number }[]>("GET", "/api/decks/brackets"),
+  playableDecks: () => request<{ sha256: string; deck_ids: number[]; blocked: BlockedDeck[] }>("GET", "/api/games/playable/decks"),
   gameHistory: () => request<{ games: GameHistoryItem[] }>("GET", "/api/games/history"),
   recap: (id: string) => request<GameRecap>("GET", `/api/games/${id}/recap`),
   renameGame: (id: string, title: string) => request<{ title: string | null }>("POST", `/api/games/${id}/title`, { title }),
   recordRounds: (id: string, rounds: GameRound[]) => request<{ saved: true }>("POST", `/api/games/${id}/rounds`, { rounds }),
+  getReplay: (id: string, signal?: AbortSignal) => request<StoredReplay>("GET", `/api/games/${id}/replay`, undefined, signal),
+  saveReplay: (id: string, pack: (startIndex?: number) => StoredReplay | null, limits: Parameters<typeof postGzipReplay>[2]) =>
+    postGzipReplay<{ saved: boolean; kept?: boolean }>(`/api/games/${id}/replay`, pack, limits),
+  /** Start an isolated practice game from a recorded seat-0 decision of a finished game. */
+  branchGame: (id: string, cursor: string, decision_token: string, request_id: string) =>
+    request<GameLaunchResult>("POST", `/api/games/${id}/branch`, { cursor, decision_token, request_id }, AbortSignal.timeout(35_000)),
   listGames: () => request<{ games: GameRecord[] }>("GET", "/api/games"),
   getGame: (id: string, signal?: AbortSignal) => request<{ game: GameRecord }>("GET", `/api/games/${id}`, undefined, signal),
   resumeGame: (id: string) => request<GameLaunchResult>("POST", `/api/games/${id}/resume`, {}),
@@ -253,7 +270,7 @@ const accountApi = {
   setCommentsOff: (slug: string, off: boolean) => request<{ off: boolean }>("PATCH",`/api/public/decks/${encodeURIComponent(slug)}/comments`,{ off }),
   deleteComment: (id: number) => request("DELETE",`/api/comments/${id}`),
   markCommentsSeen: (at: { slug: string } | { comment_id: number }) => request("POST","/api/comments/seen",at),
-  suggest: (slug: string, input: { note: string; changes: Array<{ add?: string; cut?: string; reason?: string }> }) => request<{ proposal_id: number | null }>("POST",`/api/public/decks/${encodeURIComponent(slug)}/suggestions`,input),
+  suggest: (slug: string, input: { note: string; changes: Array<{ add?: string; cut?: string; reason?: string }> }) => request<{ ok: true }>("POST",`/api/public/decks/${encodeURIComponent(slug)}/suggestions`,input),
   moderationQueue: () => request<ModerationQueue>("GET","/api/admin/reports"),
   moderate: (id:number, action:ModerationAction, reason:string) => request<ModerationQueue>("POST",`/api/admin/reports/${id}`,{action,reason}),
   tableCard: (oracleId: string) => request<{ card: TableCard }>("GET", `/api/cards/${oracleId}/table`),
@@ -363,8 +380,8 @@ const accountApi = {
     request<StateResponse & { inbox: Inbox; skipped: string[] }>("POST", `/api/decks/${deckId}/log/${logId}/undo`),
 
   // ---------- documents (contract §6) ----------
-  updateBrief: (deckId: number, patch: Partial<{ thesis: string; constraints_md: string }>) =>
-    request<StateResponse>("PUT", `/api/decks/${deckId}/brief`, patch),
+  updateBrief: (deckId: number, field: "thesis" | "constraints_md", value: string, original: string) =>
+    request<StateResponse>("PUT", `/api/decks/${deckId}/brief`, { [field]: value, expected: { [field]: original } }),
   setEngine: (deckId: number, name: string, description: string, pieces: Array<{ oracle_id: string }>) =>
     request<StateResponse>("POST", `/api/decks/${deckId}/engines`, { name, description, pieces }),
   removeEngine: (deckId: number, engineId: number) =>
@@ -466,12 +483,12 @@ const accountApi = {
   resolveCard: (name: string) =>
     request<{ matches: CardRow[]; suggestions: string[] }>("GET", `/api/resolve?${new URLSearchParams({ name })}`),
   /** With `tokens`, tokens and emblems that match come first. */
-  search: (q: string, deckId?: number, filterIdentity = true, signal?: AbortSignal, tokens = false) => {
-    const params = new URLSearchParams({ q });
+  search: (q: string, { deckId, filterIdentity = true, tokens = false, sort = "match", limit = 30 }: SearchOptions = {}, signal?: AbortSignal) => {
+    const params = new URLSearchParams({ q, sort, limit: String(limit) });
     if (deckId !== undefined) params.set("deck", String(deckId));
     if (!filterIdentity) params.set("filter", "off");
     if (tokens) params.set("tokens", "on");
-    return request<CardData[]>("GET", `/api/search?${params}`, undefined, signal);
+    return request<SearchPage>("GET", `/api/search?${params}`, undefined, signal);
   },
 };
 export type SleeveDesign = ReturnType<typeof uiPreferences>["sleeve_designs"][number];

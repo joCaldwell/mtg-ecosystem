@@ -36,6 +36,8 @@ export interface Playback {
   readonly extra: number;
   /** What `path` still holds took no time in the order: it lands in one go. */
   readonly brief?: boolean;
+  /** The viewer skips: nothing plays until their question or an attack on them. */
+  readonly skips?: boolean;
 }
 export interface Pacing {
   readonly now: number;
@@ -62,6 +64,26 @@ const CAST_MS = 120, STAND_MS = 380, FLY_MS = 250;
  * what answers it, plays on the stack. The viewer's own turn plays on the
  * live table unless the bots' turns before it are still showing. */
 export function advance(state: Playback, trail: readonly LogStep[], pacing: Pacing): Playback {
+  const seen = trail.at(-1);
+  if (!state.skips) return added(state, trail, pacing);
+  // What puts the viewer out still shows, and there is no question left to skip to.
+  const all = added({ ...state, skips: false }, trail, pacing);
+  return seen && left(seen) ? all : skip(all, pacing, 0);
+}
+
+/** Drops what is left to show, and what is still to come (`skips`), up to the
+ * next attack on the viewer: one after the moment on screen, or from `first`.
+ * One whose pictures are still awaited has not shown yet. */
+export function skip(state: Playback, pacing: Pacing, first = state.moments[0]?.kind === 'art' ? 0 : 1): Playback {
+  // An attack on the viewer always begins with the wait for its pictures.
+  const at = state.moments.findIndex((m, i) => i >= first && m.kind === 'art'), attack = state.moments[at];
+  if (attack) return settle({ ...state, moments: state.moments.slice(at), path: from(state.path, attack.step), since: pacing.now, arrived: pacing.now, extra: 0 }, pacing);
+  const view = state.seen?.observation.view;
+  // What came of the viewer's own turn since, such as its draw, still plays.
+  return { ...(!first && view?.turn_owner === view?.viewer ? rest(state.seen, state.path, true) : live(state.seen)), skips: true };
+}
+
+function added(state: Playback, trail: readonly LogStep[], pacing: Pacing): Playback {
   const seen = trail.at(-1), at = state.seen ? trail.indexOf(state.seen) : -1;
   if (!seen || at < 0 || !seen.events) return live(seen);
   // Out of the game, the viewer sees what put them out, then follows the live table.
@@ -69,12 +91,12 @@ export function advance(state: Playback, trail: readonly LogStep[], pacing: Paci
   const speed = scale(pacing.speed);
   // The ends of a row still to come are worked out again below.
   const moments = state.moments.filter((m, i) => !i || (m.kind !== 'stand' && m.kind !== 'fly'));
-  let added = false, brief = false;
+  let fresh = false, brief = false;
   for (let i = at + 1; i < trail.length && !left(trail[i - 1]!); i++) {
     const step = trail[i]!, prev = trail[i - 1]!, before = prev.observation.view, { view } = step.observation, events = step.events ?? [];
     const theirs = view.turn_owner !== view.viewer;
     const add = (kind: Moment['kind'], ms: number, kept = false, shown = settled(prev, step), row?: string) => {
-      added = true;
+      fresh = true;
       moments.push({ key: `${step.cursor}:${kind}`, kind, step: shown, ms: ms * speed, kept, row });
     };
     const onViewer = (at: typeof view) => at.combat.filter(c => c.defender === view.viewer).length;
@@ -108,7 +130,7 @@ export function advance(state: Playback, trail: readonly LogStep[], pacing: Paci
   if (!moments.length) return rest(seen, path, brief);
   const { now } = pacing;
   return settle({ seen, path, moments: withEnds(moments, speed), until: 0, since: state.moments.length ? state.since : now,
-    arrived: added ? now : state.arrived, extra: added ? 0 : state.extra }, pacing);
+    arrived: fresh ? now : state.arrived, extra: fresh ? 0 : state.extra }, pacing);
 }
 
 /** Each row stands once its last card is there. It leaves for the list while

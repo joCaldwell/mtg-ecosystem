@@ -298,7 +298,7 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                     return Ok(());
                 }
                 return Ok(txn.execute_kernel(frame, node.clone(), instruction.source_block())?);
-            } else if matches!(stack.kind, StackKind::Replacement { .. }) {
+            } else if matches!(stack.kind, StackKind::Body { .. }) {
                 replacement::body::finish(txn, stack.id)?;
             } else if program.resolution == SpellResolution::Merge {
                 return txn.begin_merge(frame);

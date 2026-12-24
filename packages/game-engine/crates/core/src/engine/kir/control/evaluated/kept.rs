@@ -261,6 +261,12 @@ impl RulesTxn {
         record(self, task, Did::Result(result))
     }
 
+    /// Add to what the named step at `task` did so far.
+    #[inline]
+    pub(super) fn add_result(&mut self, task: &Task, more: &StepResult) -> Result<(), String> {
+        add_result(self, task, more)
+    }
+
     /// Prove every entry of `frame`, the resolution this level performs.
     #[inline]
     pub(in crate::engine) fn validate_kept(&self, frame: &Resolving) -> Result<(), String> {
@@ -376,6 +382,20 @@ fn named_step<'txn>(
         return Err("entry does not name its step".into());
     }
     Ok(node.at(&entry.path).ok_or("missing named step")?)
+}
+
+fn add_result(txn: &mut RulesTxn, task: &Task, more: &StepResult) -> Result<(), String> {
+    let Some(Frame::Resolve { frame }) = txn.rules_mut().frames.first_mut() else {
+        return Err("missing kernel invocation".into());
+    };
+    let cursor = frame.cursor;
+    let entries = frame.kept.iter_mut().filter(|entry| {
+        (entry.cursor, &entry.path, &entry.iterations) == (cursor, &task.path, &task.iterations)
+    });
+    for result in entries.filter_map(|entry| entry.result.as_mut()) {
+        result.gather(more);
+    }
+    Ok(())
 }
 
 /// Saves what the step at `task` did under each name it stands for; an

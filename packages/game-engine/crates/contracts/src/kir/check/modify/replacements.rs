@@ -168,7 +168,7 @@ impl Walk<'_, '_> {
             announced_x: false,
             divided: false,
             single_cost_object: false,
-            exiles_graveyard_source: false,
+            exiles_source: false,
             chosen_counter_removal: false,
         };
         Ok(check(body, &env)?.tiers)

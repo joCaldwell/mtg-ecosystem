@@ -56,7 +56,7 @@ use prevention::*;
 pub(super) use prevention::{read_apart, source_filter};
 pub(super) use prohibitions::{activate_prohibition, cast_prohibition, restricted_action};
 use prohibitions::{additional_triggers, game_prohibition, player_keywords, player_rule};
-use protection::granted_keywords;
+use protection::granted_protection;
 use replacement::*;
 pub(super) use replacement::{Stated, stated_replacement};
 use scope::{
@@ -82,36 +82,18 @@ pub(crate) enum QuotedAbility {
 
 /// CR 113.10a, 604.1: the one quoted static another object can have: a
 /// keyword of its own, under a condition.
-pub(crate) fn held_keywords(statics: &[StaticAbility]) -> Option<GrantedAbility> {
-    let [
-        StaticAbility {
-            functioning_zone: FunctioningZone::Battlefield,
-            effect:
-                kir::StaticEffect::Continuous(kir::Lasting {
-                    hold:
-                        kir::Open {
-                            scope: Scope::Source,
-                            condition: Some(condition),
-                        },
-                    changes,
-                }),
-        },
-    ] = statics
-    else {
-        return None;
-    };
-    let [Change::AddKeywords { keywords }] = changes.as_slice() else {
-        return None;
-    };
-    Some(GrantedAbility::Keywords(kir::HeldKeywords {
-        keywords: keywords.clone(),
-        condition: condition.clone(),
-    }))
+pub(crate) fn held_keywords(statics: Vec<StaticAbility>) -> Option<GrantedAbility> {
+    match <[_; 1]>::try_from(statics) {
+        Ok([ability]) if ability.held_keywords().is_some() => Some(GrantedAbility::Static(ability)),
+        _ => None,
+    }
 }
 
 /// Lowers a granted keyword for the recipients of a scope.
-type KeywordHook<'a> =
-    &'a dyn Fn(&ast::GainedAbility, &Scope) -> Result<Option<GrantedAbility>, Failure>;
+type KeywordHook<'a> = &'a dyn Fn(
+    &ast::GainedAbility,
+    &Scope,
+) -> Result<Option<crate::compose::keywords::Recipe>, Failure>;
 
 /// Lowers the sentences a static performs in place of a draw, given how
 /// their instructions lower.
@@ -127,9 +109,8 @@ type SentencesHook<'a> = &'a dyn Fn(
 pub(crate) struct StaticSite<'a> {
     /// Lowers the quoted ability at a grant leaf.
     pub quoted: &'a dyn Fn(&ast::Ability) -> Result<QuotedAbility, Failure>,
-    /// Lowers a granted keyword that is a triggered or activated ability for the
-    /// recipients of a scope, as its printed instance lowers (CR 113.10);
-    /// `None` when the keyword is no such ability.
+    /// What a granted keyword gives the recipients of a scope, as its printed
+    /// instance has it (CR 113.10); `None` for any other grant.
     pub keyword: KeywordHook<'a>,
     /// The printed block a granted keyword's program is labelled with.
     pub block: u32,
@@ -230,8 +211,14 @@ fn lower_conditional(
                     crate::compose::turn_facts::own_paid(CastKeyword::Kicker)
                         .compare(kir::Cmp::AtLeast, 1.into()),
                 ),
+                otherwise: None,
             },
         )]);
+    }
+    if let S::EntersWithCounters(counters) = &*x.effect
+        && matches!(&*x.condition, ast::Condition::ManaSpentToCast(_))
+    {
+        return Ok(vec![enters_with_counters(counters, Some(&x.condition))?]);
     }
     // A condition on the source itself is read as a guard
     // ([`source_counters`]).
@@ -352,6 +339,28 @@ fn guarded(mut abilities: Vec<StaticAbility>, guard: &Cond) -> Result<Vec<Static
     Ok(abilities)
 }
 
+/// CR 613.6: the changes one sentence makes to the same objects under the
+/// same condition are one effect, so what its first layer reaches keeps them
+/// all. A change of control is admitted only as a static's sole change.
+fn join(abilities: &mut Vec<StaticAbility>, mut ability: StaticAbility) {
+    let controls = |changes: &[Change]| changes.iter().any(|c| c.layer() == kir::Layer::Control);
+    if let StaticEffect::Continuous(part) = &mut ability.effect
+        && !controls(&part.changes)
+    {
+        for earlier in &mut *abilities {
+            if let StaticEffect::Continuous(whole) = &mut earlier.effect
+                && earlier.functioning_zone == ability.functioning_zone
+                && whole.hold == part.hold
+                && !controls(&whole.changes)
+            {
+                whole.changes.append(&mut part.changes);
+                return;
+            }
+        }
+    }
+    abilities.push(ability);
+}
+
 pub(crate) fn lower_static(
     effect: &ast::StaticEffect,
     site: &StaticSite<'_>,
@@ -371,7 +380,9 @@ pub(crate) fn lower_static(
                     folded?;
                     continue;
                 }
-                abilities.extend(lower_static(effect, site)?);
+                for ability in lower_static(effect, site)? {
+                    join(&mut abilities, ability);
+                }
             }
             return Ok(abilities);
         }
@@ -450,7 +461,14 @@ pub(crate) fn lower_static(
             ast::ReplacementEvent::MoveZone(event) => match entry_gift(&x.replacement) {
                 Some((cost, optional)) => {
                     let cost = crate::compose::costs::chosen::lower(&cost)?;
-                    ability(Battlefield, StaticEffect::GiveToEnter { cost, optional })
+                    ability(
+                        Battlefield,
+                        StaticEffect::GiveToEnter {
+                            cost,
+                            optional,
+                            each: None,
+                        },
+                    )
                 }
                 None => move_replacement(&x.replacement, event, site)?,
             },
@@ -459,6 +477,7 @@ pub(crate) fn lower_static(
             }
             ast::ReplacementEvent::Discard(event) => discard_replacement(&x.replacement, event)?,
             ast::ReplacementEvent::BeginTime(event) => extra_turn_skip(&x.replacement, event)?,
+            ast::ReplacementEvent::LoseUnspentMana(event) => mana_kept_as(&x.replacement, event)?,
             _ => {
                 let mut by = site;
                 let replacement = stated_replacement(&x.replacement, &mut by)?;
@@ -496,7 +515,7 @@ pub(crate) fn lower_static(
         S::LoyaltyActivationLimit(_) => return Err(gap("loyalty-activation-limit")),
         S::ActivationTiming(_) => return Err(gap("activation-timing")),
         S::TargetingAsThough(_) => return Err(gap("targeting-as-though")),
-        S::ManaSpending(_) => return Err(gap("mana-spending")),
+        S::ManaSpending(x) => mana_spending(x)?,
         S::PlayRevealed(x) => {
             if x.what == ast::StaticEffectPlayRevealedWhat::Hand {
                 return Err(gap("play-revealed:hand"));
@@ -571,7 +590,7 @@ pub(crate) fn lower_static(
         S::EntersUnderControl(_) => return Err(gap("enters-under-control")),
         S::EntersWithAbilities(_) => return Err(gap("enters-with-abilities")),
         S::UntapStepSuppression(x) => untap_step_skip(x)?,
-        S::EntersWithCounters(x) => enters_with_counters(x)?,
+        S::EntersWithCounters(x) => enters_with_counters(x, None)?,
         S::EntersWithCounterChoice(_) => return Err(gap("enters-with-counter-choice")),
         S::AttachmentLimit(_) => return Err(gap("attachment-limit")),
         S::PlayerCombatRule(x) => rule(FunctioningZone::Battlefield, declaration_limit(x)?, None),

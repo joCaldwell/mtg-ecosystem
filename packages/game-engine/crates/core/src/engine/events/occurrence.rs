@@ -159,8 +159,8 @@ fn apply_occurrence_leaf(
             owner,
             cards,
             end,
-            random,
-        } => _txn.apply_library_placement(*owner, cards, *end, *random)?,
+            order,
+        } => _txn.apply_library_placement(*owner, cards, *end, *order)?,
         ProposedEvent::PartitionLibraryTop {
             player,
             looked,
@@ -505,32 +505,20 @@ fn apply_occurrence_leaf(
             player,
             cost,
             spending,
-            restricted,
         } => {
             if !_txn.is_live(*player) || cost.generic.is_negative() {
                 return Err("invalid payment cost or player".into());
             }
-            let payer = &_txn.state.rules.players[player.0 as usize];
-            let mut total = spending.clone();
-            for unit in restricted {
-                total.entry(unit.color).or_default().add(&unit.amount);
-            }
-            mtg_view::validate_selected_mana_cost(cost, &total)?;
-            let remaining = mtg_view::subtract_selected_mana(payer.mana.clone(), spending)?;
-            let buckets =
-                mtg_view::subtract_restricted_mana(payer.restricted_mana.clone(), restricted)?;
-            let payer = &mut _txn.rules_mut().players[player.0 as usize];
-            payer.mana = remaining;
-            payer.restricted_mana = buckets;
-            // CR 106.4: unmarked units are spent first; the kept units this
-            // spent are the mark's drop, which a mana reversal restores.
-            payer.clamp_kept_mana();
+            mtg_view::validate_selected_mana_cost(cost, spending.funds())?;
+            let left = (_txn.state.rules.players[player.0 as usize].mana)
+                .without(spending)
+                .ok_or("selected mana exceeds available pool")?;
+            _txn.rules_mut().players[player.0 as usize].mana = left;
             EventFacts {
                 player: Some(*player),
                 mana: Some(ManaChange {
                     cost: Some(cost.clone()),
                     spending: spending.clone(),
-                    restricted: restricted.clone(),
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -889,29 +877,17 @@ fn apply_occurrence_leaf(
                 ..Default::default()
             }
         }
-        ProposedEvent::ClearMana { player } => {
+        ProposedEvent::ClearMana { player, all } => {
             if !_txn.is_live(*player) {
                 return Err("invalid mana clearing player".into());
             }
-            let ending = _txn.state.rules.turn.step;
-            let p = &mut _txn.rules_mut().players[player.0 as usize];
-            // CR 106.4, 500.5, 514.2: kept units stay, and are then the
-            // whole pool, until a cleanup step ends.
-            let previous = p.emptying_mana(ending);
-            let mut kept = std::mem::take(&mut p.kept_mana);
-            if ending == TurnStep::Cleanup {
-                kept.clear();
-            }
-            p.kept_mana = kept;
-            p.clamp_kept_mana();
-            p.mana = p.kept_mana.clone();
-            let previous_restricted = std::mem::take(&mut p.restricted_mana);
+            let emptying::Emptied { lost, became } = emptying::empty(_txn, *player, *all)?;
             last_known::forget_unnamed(_txn.rules_mut());
             EventFacts {
                 player: Some(*player),
                 mana: Some(ManaChange {
-                    previous,
-                    restricted: previous_restricted,
+                    lost,
+                    became,
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -1058,7 +1034,7 @@ fn apply_occurrence_leaf(
         ProposedEvent::AddMana {
             player,
             source,
-            buckets,
+            units,
             activation,
         } => {
             if _txn.current(*source).is_err()
@@ -1075,71 +1051,32 @@ fn apply_occurrence_leaf(
             {
                 return Err("missing mana source".into());
             }
-            if buckets.is_empty() || !_txn.is_live(*player) {
+            if units.is_empty() || !_txn.is_live(*player) {
                 return Err("empty mana production or departed recipient".into());
             }
-            let mut keys = BTreeSet::new();
-            for bucket in buckets {
-                if bucket.amount <= Quantity::zero()
-                    || !keys.insert((bucket.color, &bucket.restriction, bucket.kept))
-                    || (bucket.kept && bucket.restriction.is_some())
-                    || bucket
-                        .restriction
-                        .as_ref()
-                        .is_some_and(|rule| !rule.valid_bucket())
-                {
-                    return Err("invalid mana production bucket".into());
-                }
+            if !mana_units::valid(units) {
+                return Err("invalid mana production".into());
             }
-            let pool = &_txn.state.rules.players[player.0 as usize].restricted_mana;
+            let pool = &_txn.state.rules.players[player.0 as usize].mana;
             let requested = pool.len()
-                + buckets
-                    .iter()
-                    .filter(|bucket| {
-                        bucket.restriction.as_ref().is_some_and(|rule| {
-                            pool.binary_search_by(|unit| unit.key().cmp(&(rule, bucket.color)))
-                                .is_err()
-                        })
-                    })
+                + (units.iter())
+                    .filter(|unit| pool.amount(&unit.kind).is_zero())
                     .count();
-            if requested > restricted_mana::MAX_RESTRICTED_BUCKETS {
-                return Err(
-                    _txn.capacity_error(RuleFault::RestrictedManaBucketCapacityExceeded {
-                        capacity: restricted_mana::MAX_RESTRICTED_BUCKETS,
-                        requested,
-                    }),
-                );
+            if requested > mana_units::MAX_MANA_KINDS {
+                return Err(_txn.capacity_error(RuleFault::ManaKindCapacityExceeded {
+                    capacity: mana_units::MAX_MANA_KINDS,
+                    requested,
+                }));
             }
-            let p = &mut _txn.rules_mut().players[player.0 as usize];
-            for bucket in buckets {
-                if let Some(restriction) = &bucket.restriction {
-                    restricted_mana::credit(
-                        &mut p.restricted_mana,
-                        &RestrictedMana {
-                            restriction: restriction.clone(),
-                            color: bucket.color,
-                            amount: bucket.amount.clone(),
-                        },
-                    );
-                } else {
-                    p.mana.entry(bucket.color).or_default().add(&bucket.amount);
-                    // CR 106.4, 500.5: the mark rises over the kept units.
-                    if bucket.kept {
-                        p.kept_mana
-                            .entry(bucket.color)
-                            .or_default()
-                            .add(&bucket.amount);
-                    }
-                }
-            }
+            (_txn.rules_mut().players[player.0 as usize].mana).add_all(units);
             EventFacts {
                 player: Some(*player),
                 mana: Some(ManaChange {
                     production: Some(ManaProductionFacts {
                         source: *source,
-                        buckets: buckets.clone(),
+                        units: units.clone(),
                         activation: activation.clone(),
-                        producer_at_tap: None,
+                        producer: None,
                     }),
                     ..Default::default()
                 }),
@@ -1191,9 +1128,10 @@ fn apply_occurrence_leaf(
             object,
             destination,
         } => {
-            let (intended, entry) =
+            let (intended, mut entry) =
                 entry_gift::entry_terms(_txn, authority, *object, *destination)?;
-            let (attached_to, attacking) = (entry.attached_to, entry.attacking);
+            let changed = entry_override(authority.entry_overrides(), *object).changed;
+            let attacking = entry.attacking;
             let face_down = matches!(
                 authority,
                 BatchAuthority::SpellToStack {
@@ -1201,14 +1139,19 @@ fn apply_occurrence_leaf(
                     ..
                 }
             );
-            if let Some(target) = attached_to {
+            if let Some(target) = entry.attached_to {
                 // CR 110.2a, 303.4e: "you" is the player it enters under.
                 let state = entry_state.unwrap_or(_txn);
                 let you = match intended {
                     Some((player, _)) => player,
                     None => state.current(*object)?.controller,
                 };
-                if !state.aura_may_enter(*object, target, you)? {
+                if (state.structural_characteristics(*object)?).has_subtype("Equipment") {
+                    // CR 301.5e: it enters all the same.
+                    if !state.equipment_may_enter(*object, target)? {
+                        entry.attached_to = None;
+                    }
+                } else if !state.aura_may_enter(*object, target, you)? {
                     // CR 303.4g: what was given up for another entrant can
                     // take the chosen host, or its legality, with it.
                     if state.zone(*object) == Some(Zone::Stack) {
@@ -1217,6 +1160,7 @@ fn apply_occurrence_leaf(
                     return Ok(EventFacts::default());
                 }
             }
+            let attached_to = entry.attached_to;
             let movement = _txn.apply_move(
                 *object,
                 *destination,
@@ -1271,10 +1215,8 @@ fn apply_occurrence_leaf(
             };
             // CR 611.2e: ETB observers see the effect and the successful
             // entry together. A redirect has no battlefield recipient.
-            let effect = authority
-                .entry_effect()
-                .filter(|_| movement.destination == Zone::Battlefield)
-                .map(|block| effects::entry_effect(_txn, movement.successor, block))
+            let effect = (changed && movement.destination == Zone::Battlefield)
+                .then(|| effects::entry_effect(_txn, movement.successor))
                 .transpose()?;
             EventFacts {
                 attachment,

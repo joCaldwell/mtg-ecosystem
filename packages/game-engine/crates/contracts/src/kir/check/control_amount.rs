@@ -135,6 +135,11 @@ impl Walk<'_, '_> {
             {
                 self.audit_control_amount(&terms[0], members)
             }
+            // CR 122.1, 608.2h: the source's counters, read the same way.
+            Amount::CountersOn {
+                object: Ref::Source,
+                counter,
+            } if counter.as_ref().is_none_or(CounterKind::admitted) => Ok(()),
             // CR 701.38b: a word's tally of the enclosing vote, a positive
             // multiple of it, or it plus a fixed margin ("gets more votes").
             Amount::Votes { .. } => Ok(()),

@@ -287,8 +287,8 @@ fn capture_unit(
             });
         }
     }
-    // CR 701.20e: what this seat alone looked at in other players' hidden
-    // zones. Only the capturing seat's own Knowledge is read.
+    // CR 701.20e: what this seat alone looked at in other players' hands
+    // and in libraries. Only the capturing seat's own Knowledge is read.
     let mut copies = BTreeMap::<(PlayerId, String), u32>::new();
     for known in &data.known_hands {
         *copies
