@@ -254,16 +254,16 @@ impl TargetSpec {
         matches!(self.graveyard(), Some((ZoneExpr::Graveyard { of }, _)) if of.is_you())
     }
 
-    /// CR 112.1: what an object on the stack must be, when the group names
-    /// nothing else.
-    pub fn stack(&self) -> Option<(&StackPlace, &Pred)> {
-        match self.only()? {
-            TargetKind {
-                place: Place::Stack { holds },
-                is,
-            } => Some((holds, is)),
+    /// CR 112.1, 113.1c: the sorts of objects on the stack this group names,
+    /// when it names nothing else.
+    pub fn stack(&self) -> Option<StackPlace> {
+        let mut places = self.things.iter().map(|kind| match kind.place {
+            Place::Stack { holds } => Some(holds),
             _ => None,
-        }
+        });
+        places
+            .next()?
+            .and_then(|first| places.try_fold(first, |all, one| Some(all.or(one?))))
     }
 
     /// CR 102.1: the players this group names, when it names nothing else.

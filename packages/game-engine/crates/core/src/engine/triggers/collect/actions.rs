@@ -11,6 +11,7 @@ use crate::engine::{
 };
 use crate::query::{self, ObjectFacts, Tri};
 use mtg_contracts::kir::{self, EventPattern};
+use mtg_view::Candidate;
 
 pub(super) fn tap_witness(
     txn: &RulesTxn,
@@ -187,7 +188,15 @@ pub(super) fn present_targets<'a>(
 ) -> impl Iterator<Item = &'a Object> {
     cast.targets
         .iter()
-        .filter_map(|t| txn.current(*t).ok().filter(|o| o.present_on_battlefield()))
+        .filter_map(|target| match target {
+            Candidate::Object { object } => Some(*object),
+            _ => None,
+        })
+        .filter_map(|object| {
+            txn.current(object)
+                .ok()
+                .filter(|o| o.present_on_battlefield())
+        })
 }
 
 pub(super) fn collect_cast_triggers(
@@ -208,7 +217,7 @@ pub(super) fn collect_cast_triggers(
             priority_paid_exile: from == Zone::Exile,
             spell: txn.object_before(entry.source_id()?)?,
             announcement: None,
-            targets: entry.targets.object_set().into_iter().collect(),
+            targets: entry.targets.distinct(),
             target_facts: vec![],
             comparison_types: vec![],
         }),

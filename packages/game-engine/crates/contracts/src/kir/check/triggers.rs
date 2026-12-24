@@ -43,16 +43,11 @@ impl Walk<'_, '_> {
         }
         if event.turn == Some(NamedTurn::This) {
             let mut pattern = event.pattern.clone();
-            let EventPattern::Cast {
-                caster,
-                targets_source: false,
-                target,
-                ..
-            } = &mut pattern
-            else {
+            let EventPattern::Cast { caster, spell, .. } = &mut pattern else {
                 return unaudited("delayed trigger duration");
             };
-            if !target.is_empty() || (!self.scan && *caster != PlayerExpr::you(self.env.context)) {
+            if spell.reads_targets() || (!self.scan && *caster != PlayerExpr::you(self.env.context))
+            {
                 return unaudited("delayed cast trigger");
             }
             // CR 603.7d–e: "you" is the creator's controller at

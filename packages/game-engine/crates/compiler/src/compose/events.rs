@@ -482,7 +482,7 @@ pub(super) fn pattern(
     let you = || PlayerExpr::you(Context::Triggered);
     let none = || Ok(None);
     match trigger {
-        T::Cast(cast) => actions::cast(card, trigger, cast),
+        T::Cast(cast) => actions::cast(trigger, cast),
         T::Recipient(t) if t.trigger == ast::TriggerRecipientTrigger::Crews => {
             actions::crews(card, trigger, t)
         }

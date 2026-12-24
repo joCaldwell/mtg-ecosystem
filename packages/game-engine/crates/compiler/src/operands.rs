@@ -15,6 +15,7 @@ mod filters;
 mod players;
 mod printed;
 mod scope;
+mod stack_objects;
 mod subjects;
 mod target_filter;
 mod targets;
@@ -41,12 +42,11 @@ pub(crate) use players::{
     filtered_players, lower_player_count, lower_player_ref, named_player_counter,
     player_filter_fields, selector,
 };
-use printed::excludes_this;
+use printed::{excludes_this, lower_stack_spell_filter};
 pub(crate) use printed::{
     lower_card_filter, lower_cast_filter, lower_cost_permanent_filter, lower_declaration_filter,
     lower_event_filter, lower_linked_card_filter, lower_linked_event_filter,
-    lower_permanent_filter, lower_picked_card_filter, lower_search_filter, lower_stack_control,
-    lower_stack_spell_filter, lower_static_filter,
+    lower_permanent_filter, lower_picked_card_filter, lower_search_filter, lower_static_filter,
 };
 use scope::chosen_type_atom;
 pub(crate) use scope::{
@@ -54,6 +54,8 @@ pub(crate) use scope::{
     chosen_value_bound, counters_put_set, each_of, is_set, kept_rest, names_chosen, picked_rest,
     read_chosen_color, read_chosen_value, read_die_result, read_vote_count, reads_chosen,
 };
+pub(crate) use stack_objects::stack_kinds;
+use stack_objects::{aimed, aims};
 pub(crate) use subjects::{
     Shape, Subject, attached_host, cast_object, is_other_creature, lower_attack_subject,
     lower_damage_subject, shared_value,

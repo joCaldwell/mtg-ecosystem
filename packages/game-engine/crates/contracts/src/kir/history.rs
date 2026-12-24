@@ -306,11 +306,9 @@ impl HistoryQuery {
             EventPattern::Cast {
                 caster,
                 spell,
-                targets_source: false,
-                target,
                 from: None,
                 not_from: None,
-            } if target.is_empty()
+            } if !spell.reads_targets()
                 && (player == HistoryPlayer::EventPlayer
                     || player == HistoryPlayer::Any && *caster == PlayerExpr::EachPlayer) =>
             {

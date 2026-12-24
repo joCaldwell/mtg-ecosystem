@@ -2,7 +2,7 @@
 use crate::kir::{Atom, HistoryZone, KirError, Pred, Ref};
 
 use super::EventPattern;
-use super::check::{ObjectReads, any_atom, event_pred, mentions};
+use super::check::{any_atom, mentions};
 
 pub(super) fn check_shape(pattern: &EventPattern) -> Result<(), KirError> {
     match pattern {
@@ -71,20 +71,6 @@ pub(super) fn check_shape(pattern: &EventPattern) -> Result<(), KirError> {
             return Err(KirError::Unaudited("leave destination".into()));
         }
         _ => {}
-    }
-    Ok(())
-}
-
-pub(super) fn check_cast_target(pattern: &EventPattern) -> Result<(), KirError> {
-    // CR 601.2c: a cast spell's targeted permanent is read as the spell
-    // becomes cast; "this permanent" is `targets_source`.
-    if let EventPattern::Cast { target, .. } = pattern
-        && !target.is_empty()
-    {
-        event_pred(target, 0, ObjectReads::default())?;
-        if mentions(target, Ref::Source) || mentions(target, Ref::AttachedTo) {
-            return Err(KirError::Unaudited("cast target identity".into()));
-        }
     }
     Ok(())
 }

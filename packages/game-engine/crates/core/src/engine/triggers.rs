@@ -373,11 +373,11 @@ testkit_fields! {
         /// of the original spell, and even removal of the target.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub(super) announcement: Option<spell_copy::SpellAnnouncement>,
-        /// CR 601.2c: the permanents the spell targets as it becomes cast.
+        /// CR 115.9c, 601.2c: the different things chosen as its targets.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        pub targets: Vec<ObjectId>,
-        /// Those permanents' facts as the spell became cast, recorded only
-        /// for an observer whose pattern reads them.
+        pub targets: Vec<Candidate<Rules>>,
+        /// The facts of the permanents among them as the spell became cast,
+        /// recorded only for an observer whose pattern reads them.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub(crate) target_facts: Vec<ObjectBefore>,
         /// CR 903.3: the caster's commanders' creature types as the spell

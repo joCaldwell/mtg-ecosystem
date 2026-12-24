@@ -178,8 +178,6 @@ pub fn cast_trigger_admitted(a: &crate::TriggeredAbility) -> bool {
             == Some(&EventPattern::Cast {
                 caster: PlayerExpr::you(Context::Triggered),
                 spell: Pred::source(),
-                targets_source: false,
-                target: Pred::default(),
                 from: None,
                 not_from: None,
             })

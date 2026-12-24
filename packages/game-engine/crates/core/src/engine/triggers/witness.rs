@@ -564,7 +564,7 @@ fn collect_pass(
                             Some(observers.freeze_spell_announcement(observers.top()?)?);
                     }
                     if let TriggerEventWitness::SpellCast { cast } = &mut matched_witness
-                        && matches!(pattern, EventPattern::Cast { target, .. } if !target.is_empty())
+                        && matches!(pattern, EventPattern::Cast { spell, .. } if spell.reads_targets())
                     {
                         let facts = observers
                             .present_targets(cast)

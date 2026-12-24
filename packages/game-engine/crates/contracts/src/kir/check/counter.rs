@@ -94,10 +94,10 @@ impl VerbDesc for Stack {
 impl Walk<'_, '_> {
     /// CR 201.5, 112.1: the source in a spell's stack operand names
     /// that invocation. Other source references remain ordinary objects.
-    fn stack_operand_place(&self, what: &Ref) -> Result<Option<StackPlace>, KirError> {
+    pub(super) fn stack_operand_place(&self, what: &Ref) -> Result<Option<StackPlace>, KirError> {
         Ok(match what {
             Ref::Source if self.env.context == Context::Spell => Some(StackPlace::SPELLS),
-            Ref::Target { slot, .. } => self.target(*slot)?.stack().map(|(holds, _)| *holds),
+            Ref::Target { slot, .. } => self.target(*slot)?.stack(),
             Ref::EventStackObject if self.cast_stack_event() => Some(StackPlace::SPELLS),
             Ref::EventStackObject if self.targeting_event() => Some(StackPlace::ALL),
             _ => None,
@@ -198,7 +198,7 @@ impl Walk<'_, '_> {
         if object != what
             || !cost.colored.is_empty()
             || !cost.hybrid_mana.is_empty()
-            || !(self.target(*slot)?.stack()).is_some_and(|(holds, _)| holds.spells)
+            || !(self.target(*slot)?.stack()).is_some_and(|holds| holds.spells)
         {
             return Ok(false);
         }

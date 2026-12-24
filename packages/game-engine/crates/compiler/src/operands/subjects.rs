@@ -1,4 +1,5 @@
 use super::*;
+use crate::references::{Copied, copied};
 
 /// CR 201.2a, 205.3m, 105.2c: compare one characteristic against a
 /// proved operand. Resolve the original node before lowering the copy.
@@ -345,14 +346,14 @@ fn nested_type_terms(filter: &ast::ObjectFilter) -> bool {
 /// repeats `ast::ObjectFilter` field for field (CR 601.2i, 701.21a). Both
 /// struct patterns are exhaustive, so a field either schema gains fails to
 /// compile here until it is moved.
-pub(crate) fn cast_object(what: &ast::TriggerCastWhatObjectFilter) -> ast::ObjectFilter {
+pub(crate) fn cast_object(what: &ast::TriggerCastWhatObjectFilter) -> Copied<ast::ObjectFilter> {
     macro_rules! twin {
         ($($field:ident),* $(,)?) => {{
             let ast::TriggerCastWhatObjectFilter { $($field),* } = what.clone();
             ast::ObjectFilter { $($field),* }
         }};
     }
-    twin!(
+    let copy = twin!(
         characteristic_relations,
         all_of,
         damage_history,
@@ -431,7 +432,8 @@ pub(crate) fn cast_object(what: &ast::TriggerCastWhatObjectFilter) -> ast::Objec
         counter_constraints,
         relation,
         from_among,
-    )
+    );
+    copied(what, copy)
 }
 
 /// A filter of class, type, subtype and color terms only, nested to any

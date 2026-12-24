@@ -176,20 +176,9 @@ pub(super) fn pattern_holds(
                     _ => *outpowered,
                 } && holds(pred, Some(&observers.frozen_event_fact(attacker)), players, attacker.object, &identity))
         }
-        EventPattern::Cast {
-            targets_source,
-            target,
-            ..
-        } => {
+        EventPattern::Cast { .. } => {
             matches!(&witness, TriggerEventWitness::SpellCast { cast }
-                if (!*targets_source || object.is_some_and(|object| cast.targets.contains(&object.id)))
-                    // CR 601.2c, 115.9b: a targeted permanent as
-                    // cast; a card in another zone, or a target
-                    // that left while costs were paid, is none.
-                    && (target.is_empty() || observers.present_targets(cast).any(|o| {
-                        holds(target, Some(&observers.object_facts(o)), players, o.id, &identity)
-                    }))
-                    && cast_spell_holds(observers, pattern, cast, players, observers.is_live(cast.caster), &identity))
+                if cast_spell_holds(observers, pattern, cast, players, observers.is_live(cast.caster), &identity))
         }
         // CR 707.10: a copy isn't cast; only a copy pattern sees it.
         EventPattern::Copy { copier, spell } => {

@@ -170,6 +170,19 @@ impl Walk<'_, '_> {
                 }
                 Ok(())
             }
+            // CR 202.3e, 608.2h: a spell's on the stack, or as it last was
+            // there. An ability has none.
+            Amount::StatOf {
+                object: object @ Ref::Target { .. },
+                stat: Stat::ManaValue | Stat::Power,
+            } if !self.scan
+                && self
+                    .stack_operand_place(object)?
+                    .is_some_and(|place| place.spells && !place.abilities()) =>
+            {
+                self.expect(object, &[RefKind::StackObject], "measured spell")
+                    .map(drop)
+            }
             Amount::StatOf { object, .. } | Amount::CountersOn { object, .. } => {
                 self.sided(object, true)?;
                 self.expect(object, &[RefKind::Object], "measured object")

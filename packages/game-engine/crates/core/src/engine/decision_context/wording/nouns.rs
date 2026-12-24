@@ -441,7 +441,9 @@ impl Parts {
             | Atom::Counters { .. }
             | Atom::Is { .. }
             | Atom::IsNot { .. }
-            | Atom::AttachedTo { .. } => None,
+            | Atom::AttachedTo { .. }
+            | Atom::Targets { .. }
+            | Atom::From { .. } => None,
         };
         self.before.push(word?);
         Some(())

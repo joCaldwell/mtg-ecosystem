@@ -2,12 +2,11 @@
 //! invocation; a cast event also carries the original spell's frozen facts.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use mtg_contracts::kir::{Pred, Ref, StackPlace};
+use mtg_contracts::kir::{Ref, StackPlace};
 
 pub(super) struct StackOperand<'a> {
     pub id: StackId,
     pub holds: StackPlace,
-    is: Pred,
     pub legal: bool,
     pub event_cast: Option<&'a CastOccurrence>,
     appearance: Option<ObjectId>,
@@ -33,12 +32,8 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn live_stack_operand(
-        &self,
-        operand: &StackOperand<'_>,
-        controller: PlayerId,
-    ) -> Option<&StackInstance> {
-        live_stack_operand(self, operand, controller)
+    pub(super) fn live_stack_operand(&self, operand: &StackOperand<'_>) -> Option<&StackInstance> {
+        live_stack_operand(self, operand)
     }
 
     #[inline]
@@ -57,7 +52,6 @@ fn stack_operand<'txn>(
         Ref::Source if entry.kind.is_spell() => Ok(StackOperand {
             id: entry.id,
             holds: StackPlace::SPELLS,
-            is: Pred::default(),
             legal: true,
             appearance: Some(entry.source_id()?),
             event_cast: None,
@@ -65,14 +59,13 @@ fn stack_operand<'txn>(
         }),
         Ref::Target { slot, member } => {
             let at = TargetUse { slot, member };
-            let (holds, is) = (txn.program_for(entry)?.targets.get(slot as usize))
+            let holds = (txn.program_for(entry)?.targets.get(slot as usize))
                 .and_then(TargetSpec::stack)
                 .ok_or("missing stack operand slot")?;
             let id = (entry.targets.stack(at)).ok_or("missing stack target")?;
             Ok(StackOperand {
                 id,
-                holds: *holds,
-                is: is.clone(),
+                holds,
                 legal: frame.legal(at),
                 appearance: None,
                 event_cast: None,
@@ -105,7 +98,6 @@ pub(super) fn trigger_stack_operand<'a>(
         ) if *id == cast.stack_id => Ok(StackOperand {
             id: cast.stack_id,
             holds: StackPlace::SPELLS,
-            is: Pred::default(),
             legal: true,
             appearance: Some(cast.spell.object),
             event_cast: Some(cast),
@@ -123,7 +115,6 @@ pub(super) fn trigger_stack_operand<'a>(
             } else {
                 StackPlace::ABILITIES
             },
-            is: Pred::default(),
             legal: true,
             appearance: None,
             event_cast: None,
@@ -132,10 +123,11 @@ pub(super) fn trigger_stack_operand<'a>(
         _ => Err("invocation has no event stack object".into()),
     }
 }
+/// The operand while it is on the stack. Its description was checked as the
+/// effect began to resolve (CR 608.2b) and isn't read again.
 fn live_stack_operand<'txn>(
     txn: &'txn RulesTxn,
     operand: &StackOperand<'_>,
-    controller: PlayerId,
 ) -> Option<&'txn StackInstance> {
     if !operand.legal {
         return None;
@@ -146,13 +138,12 @@ fn live_stack_operand<'txn>(
                 entry.source == Some(object)
                     && txn.current(object).is_ok_and(|row| row.zone == Zone::Stack)
             })
-            && txn.stack_object_is(entry, controller, &operand.holds, &operand.is)
     })
 }
 fn event_stack_controller(txn: &RulesTxn, stack_id: StackId) -> Result<PlayerId, String> {
     let entry = txn.entry(stack_id)?;
     let operand = txn.event_stack_operand(entry)?;
-    txn.live_stack_operand(&operand, entry.controller)
+    txn.live_stack_operand(&operand)
         .map(|object| object.controller)
         .or(operand.actor)
         .ok_or_else(|| "event has no stack controller".into())

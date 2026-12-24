@@ -404,51 +404,10 @@ impl Strategy<'_> {
                         .is_some_and(|h| candidates.is_none_or(|cs| cs.contains(h)))
             })
             .filter(|s| {
-                let stack = t.things.iter().find_map(|kind| match &kind.place {
-                    kir::Place::Stack { holds } => Some((holds, &kind.is)),
-                    _ => None,
-                });
-                let Some((holds, is)) = stack else {
-                    return false;
-                };
-                if (holds.chosen).is_some_and(|count| s.targets.len() != count as usize) {
-                    return false;
-                }
-                if s.controller == v.viewer && !is.names_you() {
-                    return false;
-                }
-                if s.spell.is_some() {
-                    holds.spells
-                        && (is.is_empty() || {
-                            self.entry_program(v, s, None).is_some_and(|(d, _)| {
-                                // CR 611.2c: the published spell carries
-                                // changes to its characteristics.
-                                let characteristics = v
-                                    .objects
-                                    .iter()
-                                    .find(|o| Some(&o.handle) == s.spell.as_ref())
-                                    .and_then(|o| o.characteristics.as_ref())
-                                    .map(|c| std::borrow::Cow::Owned(c.to_characteristics()))
-                                    .unwrap_or_else(|| {
-                                        std::borrow::Cow::Borrowed(&d.characteristics)
-                                    });
-                                let mana_value = s
-                                    .mana_value
-                                    .clone()
-                                    .unwrap_or_else(|| d.characteristics.printed_mana_value());
-                                query::stack_object_matches_predicate(
-                                    Some((characteristics.as_ref(), &mana_value)),
-                                    s.controller,
-                                    v.viewer,
-                                    is,
-                                )
-                            })
-                        })
-                } else {
-                    (s.ability.is_some() && holds.activated
-                        || s.triggered.is_some() && holds.triggered)
-                        && query::stack_object_matches_predicate(None, s.controller, v.viewer, is)
-                }
+                (t.things.iter()).any(|kind| match &kind.place {
+                    kir::Place::Stack { holds } => self.stack_entry_is(v, s, holds, &kind.is),
+                    _ => false,
+                })
             })
             .max_by_key(|s| {
                 (
@@ -463,5 +422,52 @@ impl Strategy<'_> {
                 )
             })
             .and_then(|s| s.handle.clone())
+    }
+
+    /// Whether `s` may be what a target describes. What it targets and its
+    /// source are left to the offered candidates.
+    fn stack_entry_is(
+        &self,
+        v: &PermittedView,
+        s: &mtg_core::VisibleStackEntry,
+        holds: &kir::StackPlace,
+        is: &kir::Pred,
+    ) -> bool {
+        let sort = if s.spell.is_some() {
+            holds.spells
+        } else {
+            s.ability.is_some() && holds.activated || s.triggered.is_some() && holds.triggered
+        };
+        if !sort
+            || (holds.chosen).is_some_and(|count| s.targets.len() != count as usize)
+            || s.controller == v.viewer && !is.names_you()
+        {
+            return false;
+        }
+        let matches = |spell: Option<(&mtg_contracts::Characteristics, &Quantity)>| {
+            query::matches_stack_pred(spell, s.controller, v.viewer, is, &|_| {
+                Ok::<_, std::convert::Infallible>(None)
+            })
+            .is_ok_and(|answer| answer != Tri::No)
+        };
+        if s.spell.is_none() || is.is_empty() {
+            return is.is_empty() || matches(None);
+        }
+        self.entry_program(v, s, None).is_some_and(|(d, _)| {
+            // CR 611.2c: the published spell carries changes to its
+            // characteristics.
+            let characteristics = v
+                .objects
+                .iter()
+                .find(|o| Some(&o.handle) == s.spell.as_ref())
+                .and_then(|o| o.characteristics.as_ref())
+                .map(|c| std::borrow::Cow::Owned(c.to_characteristics()))
+                .unwrap_or_else(|| std::borrow::Cow::Borrowed(&d.characteristics));
+            let mana_value = s
+                .mana_value
+                .clone()
+                .unwrap_or_else(|| d.characteristics.printed_mana_value());
+            matches(Some((characteristics.as_ref(), &mana_value)))
+        })
     }
 }

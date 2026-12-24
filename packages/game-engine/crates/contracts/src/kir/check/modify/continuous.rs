@@ -339,7 +339,7 @@ impl Walk<'_, '_> {
         };
         let target = self.target(*slot)?;
         Ok(match target.stack() {
-            Some((holds, _)) => *holds == StackPlace::SPELLS,
+            Some(holds) => holds == StackPlace::SPELLS,
             None => target.route() == Some(TargetRoute::StackOrBattlefield),
         })
     }

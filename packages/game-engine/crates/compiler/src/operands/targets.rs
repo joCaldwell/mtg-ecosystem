@@ -1,5 +1,5 @@
 use super::*;
-use mtg_contracts::kir::{StackPlace, TargetKind, ZoneExpr};
+use mtg_contracts::kir::{TargetKind, ZoneExpr};
 use std::borrow::Cow;
 
 /// Announces the target `id` names as one of `things`, or finds it again.
@@ -422,7 +422,11 @@ fn shared_terms(
 ) -> Result<Pred, Failure> {
     match by {
         Found::Battlefield => described(shared, reads),
-        Found::Stack => lower_stack_spell_filter(shared, &PlayerExpr::you(reads.context)),
+        Found::Stack => {
+            let mut shared = shared.clone();
+            shared.cls = Some(ast::ObjectFilterCls::Spell);
+            stack_kind(&shared, reads).map(|kind| kind.is)
+        }
         Found::Graveyard => lower_linked_card_filter(shared),
     }
 }
@@ -434,15 +438,17 @@ fn target_kind(
 ) -> Result<TargetKind, Failure> {
     Ok(match Found::by(printed) {
         Found::Battlefield => TargetKind::permanent(lower_target_filter(printed, reads)?),
-        Found::Stack => {
-            if printed.single_target.is_some() {
-                return Err(operand("target_filter", "single_target"));
-            }
-            let is = lower_stack_spell_filter(printed, &PlayerExpr::you(reads.context))?;
-            TargetKind::stack(StackPlace::SPELLS, is)
-        }
+        Found::Stack => stack_kind(printed, reads)?,
         Found::Graveyard => graveyard_kind(printed, printed.clone(), false, reads)?,
     })
+}
+
+/// CR 112.1: one description of a spell.
+fn stack_kind(printed: &ast::ObjectFilter, reads: &TargetReads<'_>) -> Result<TargetKind, Failure> {
+    match <[_; 1]>::try_from(stack_kinds(printed, reads.context)?) {
+        Ok([kind]) => Ok(kind),
+        Err(_) => Err(operand("target_filter", "any_of:places")),
+    }
 }
 
 /// CR 115.3: "other target" can name a distinct occurrence already introduced

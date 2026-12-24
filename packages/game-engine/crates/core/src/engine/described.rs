@@ -179,6 +179,120 @@ impl<'a> Binder<'a> {
             &|atom| self.answer(txn, row, atom),
         )
     }
+
+    /// CR 112.1, 113.1c, 605.3b: whether `entry` is a complete spell or ability
+    /// of the sorts `holds` names that `is` describes.
+    fn is_stack_object(
+        &self,
+        txn: &RulesTxn,
+        entry: &StackInstance,
+        holds: &StackPlace,
+        is: &Pred,
+    ) -> Result<bool, String> {
+        if !txn.stack_entry_complete(entry)
+            || !entry.kind.is_in(holds)
+            || (holds.chosen).is_some_and(|count| entry.targets.count() != count as usize)
+        {
+            return Ok(false);
+        }
+        let facts = if entry.kind.is_spell() && !is.is_empty() {
+            Some((
+                txn.targeting_characteristics(entry)?,
+                txn.stack_mana_value(entry)?,
+            ))
+        } else {
+            None
+        };
+        crate::query::matches_stack_pred(
+            facts
+                .as_ref()
+                .map(|(spell, mana_value)| (&**spell, mana_value)),
+            entry.controller,
+            self.you,
+            is,
+            &|atom| self.stack_answer(txn, entry, atom),
+        )
+        .map(Tri::is_yes)
+    }
+
+    /// What a term about a stack object's targets, source or a bound player
+    /// answers for `entry`.
+    fn stack_answer(
+        &self,
+        txn: &RulesTxn,
+        entry: &StackInstance,
+        atom: &Atom,
+    ) -> Result<Option<Tri>, String> {
+        Ok(match atom {
+            Atom::Targets { things, only } => Some(self.targets(txn, entry, things, *only)?.into()),
+            // CR 113.7a: the source now, or as it last existed.
+            Atom::From { source } => {
+                let source =
+                    source.matches_characteristics(&*txn.targeting_characteristics(entry)?);
+                Some(source.map_or(Tri::Unknown, Tri::from))
+            }
+            Atom::ControlledBy { player } => {
+                (self.player(txn, player)).map(|player| (player == Some(entry.controller)).into())
+            }
+            _ => None,
+        })
+    }
+
+    /// CR 115.9b-c: whether `entry` targets one of `things` as it is now, and
+    /// with `only`, whether it was chosen alone. A target that left its zone
+    /// or the game is ignored.
+    fn targets(
+        &self,
+        txn: &RulesTxn,
+        entry: &StackInstance,
+        things: &[TargetKind],
+        only: bool,
+    ) -> Result<bool, String> {
+        let chosen = entry.targets.distinct();
+        if only && chosen.len() != 1 {
+            return Ok(false);
+        }
+        for target in &chosen {
+            for kind in things {
+                if self.is_target(txn, target, kind)? {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    fn is_target(
+        &self,
+        txn: &RulesTxn,
+        target: &Candidate<Rules>,
+        kind: &TargetKind,
+    ) -> Result<bool, String> {
+        Ok(match (target, &kind.place) {
+            (Candidate::Object { object }, _) => self.is_kind(txn, *object, kind)?.is_yes(),
+            (Candidate::Player { player }, Place::Players { who }) => {
+                txn.is_live(*player)
+                    && match self.player(txn, who) {
+                        Some(named) => named == Some(*player),
+                        None if who.is_you() => self.you == *player,
+                        None => per_player_rank(self.you, who, *player)?.is_some(),
+                    }
+            }
+            (Candidate::Stack { stack }, Place::Stack { holds }) => {
+                match txn
+                    .state
+                    .rules
+                    .stack
+                    .iter()
+                    .find(|entry| entry.id == *stack)
+                {
+                    Some(entry) => self.is_stack_object(txn, entry, holds, &kind.is)?,
+                    None => false,
+                }
+            }
+            _ => false,
+        })
+    }
 }
 
 impl RulesTxn {
@@ -234,35 +348,23 @@ impl RulesTxn {
         Ok(false)
     }
 
-    /// CR 115.1, 601.2c, 605.3b, 608.2b: only a complete spell or ability on
-    /// the stack is one `spec` names. Its spell facts narrow spells alone.
-    pub(super) fn stack_object_is(
+    /// CR 115.1, 601.2c, 608.2b: whether a stack object is one `spec` names.
+    pub(super) fn stack_target_named(
         &self,
+        by: &Targeting<'_>,
+        spec: &TargetSpec,
         entry: &StackInstance,
-        chooser: PlayerId,
-        holds: &StackPlace,
-        is: &Pred,
-    ) -> bool {
-        self.stack_entry_complete(entry)
-            && entry.kind.is_in(holds)
-            && (holds.chosen).is_none_or(|count| entry.targets.count() == count as usize)
-            && (is.is_empty() || {
-                let matches = |spell: Option<(&Characteristics, &Quantity)>| {
-                    crate::query::stack_object_matches_predicate(
-                        spell,
-                        entry.controller,
-                        chooser,
-                        is,
-                    )
-                };
-                if !entry.kind.is_spell() {
-                    return matches(None);
-                }
-                self.targeting_characteristics(entry).is_ok_and(|spell| {
-                    (self.stack_mana_value(entry))
-                        .is_ok_and(|mana_value| matches(Some((&spell, &mana_value))))
-                })
-            })
+        pick: Option<PlayerId>,
+    ) -> Result<bool, String> {
+        let binder = Binder::targeting(by, pick);
+        for kind in &spec.things {
+            if let Place::Stack { holds } = &kind.place
+                && binder.is_stack_object(self, entry, holds, &kind.is)?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     pub(super) fn graveyard_mana_value(&self, object: ObjectId) -> Option<Quantity> {

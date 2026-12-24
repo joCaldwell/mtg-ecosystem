@@ -170,13 +170,7 @@ pub fn emblem_triggered_supported(a: &crate::TriggeredAbility) -> bool {
                 || event
                     .object()
                     .is_some_and(super::super::check::names_object)
-                || matches!(
-                    event,
-                    EventPattern::Cast {
-                        targets_source: true,
-                        ..
-                    }
-                )
+                || matches!(event, EventPattern::Cast { spell, .. } if spell.aims_at_source())
                 || event.discards_source()
                 || event.taps_for_mana()
                 || matches!(

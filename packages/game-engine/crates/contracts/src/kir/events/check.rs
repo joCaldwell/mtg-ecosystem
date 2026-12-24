@@ -1,8 +1,8 @@
 //! Event pattern admission (`check_event`, `check_additional_trigger_cause`),
 //! shared atom/predicate checks, and branch orchestration.
 use crate::kir::{
-    Atom, Context, ControllerRole, KirError, PlayerExpr, Pred, Ref, SharedCharacteristic, ZoneExpr,
-    counter_test_valid,
+    Atom, Context, ControllerRole, KirError, Place, PlayerExpr, Pred, Ref, SharedCharacteristic,
+    TargetKind, ZoneExpr, counter_test_valid,
 };
 
 use super::check_actions;
@@ -60,7 +60,8 @@ fn event_atom(atom: &Atom, depth: usize, reads: ObjectReads) -> Result<(), KirEr
         Atom::ControlledBy { player } => event_players(player),
         Atom::OwnedBy { player } => {
             let you = *player == PlayerExpr::you(Context::Triggered);
-            (reads.graveyard_owner && (you || *player == PlayerExpr::opponents(Context::Triggered)))
+            ((reads.graveyard_owner || reads.cast)
+                && (you || *player == PlayerExpr::opponents(Context::Triggered)))
                 || (reads.token_owner && you)
         }
         Atom::Power { value, .. }
@@ -84,7 +85,12 @@ fn event_atom(atom: &Atom, depth: usize, reads: ObjectReads) -> Result<(), KirEr
             reads.commander && (*player == PlayerExpr::EachPlayer || player.is_you())
         }
         // CR 607.2d: the source's linked answer, read in before matching.
-        Atom::SourceChosenCreatureType {} => reads.linked_type,
+        Atom::SourceChosenCreatureType {} => reads.linked_choice,
+        Atom::SourceChosenColor {} => reads.linked_choice && reads.cast,
+        Atom::Targets { things, .. } if reads.cast && !things.is_empty() => {
+            things.iter().try_for_each(cast_target)?;
+            true
+        }
         // CR 201.2: an event object's names would be read from last-known
         // information, which no name reader supplies.
         Atom::Named { .. }
@@ -95,9 +101,10 @@ fn event_atom(atom: &Atom, depth: usize, reads: ObjectReads) -> Result<(), KirEr
         | Atom::Blocking
         | Atom::Equipped
         | Atom::Modified
-        | Atom::SourceChosenColor {}
         | Atom::ChosenValue { .. }
         | Atom::AttachedTo { .. }
+        | Atom::Targets { .. }
+        | Atom::From { .. }
         | Atom::History { .. } => false,
     };
     if ok {
@@ -107,6 +114,24 @@ fn event_atom(atom: &Atom, depth: usize, reads: ObjectReads) -> Result<(), KirEr
             "event object atom {}",
             serde_json::to_string(atom).unwrap_or_default()
         )))
+    }
+}
+
+/// CR 115.9b, 601.2c: a player, or a permanent as the spell becomes cast.
+fn cast_target(kind: &TargetKind) -> Result<(), KirError> {
+    let named = match &kind.place {
+        Place::Players { who } => kind.is.is_empty() && event_players(who),
+        Place::Battlefield if kind.is == Pred::source() => true,
+        Place::Battlefield => {
+            event_pred(&kind.is, 0, ObjectReads::default())?;
+            !mentions(&kind.is, Ref::Source) && !mentions(&kind.is, Ref::AttachedTo)
+        }
+        Place::Cards { .. } | Place::Stack { .. } => false,
+    };
+    if named {
+        Ok(())
+    } else {
+        Err(KirError::Unaudited("cast target".into()))
     }
 }
 
@@ -133,12 +158,14 @@ pub(super) struct ObjectReads {
     pub(super) permanent: bool,
     /// CR 903.3: the commander designation of the physical permanent.
     pub(super) commander: bool,
-    /// CR 607.2d: the source's linked creature-type choice.
-    pub(super) linked_type: bool,
+    /// CR 607.2d: the source's linked choice of the kind the event reads.
+    pub(super) linked_choice: bool,
     /// CR 400.3: a graveyard destination identifies the card's owner.
     pub(super) graveyard_owner: bool,
     /// CR 111.2: a created token's owner is the player who created it.
     pub(super) token_owner: bool,
+    /// CR 108.3, 601.2c: who owns a cast spell and what it targets.
+    pub(super) cast: bool,
 }
 
 pub(super) fn event_pred(pred: &Pred, depth: usize, reads: ObjectReads) -> Result<(), KirError> {
@@ -239,12 +266,7 @@ pub fn check_additional_trigger_cause(cause: &EventPattern) -> Result<(), KirErr
     for event in cause.alternatives() {
         let reads_identity = match event {
             EventPattern::Enters { object, .. } => identity(object),
-            EventPattern::Cast {
-                spell,
-                targets_source,
-                target,
-                ..
-            } => *targets_source || !target.is_empty() || identity(spell),
+            EventPattern::Cast { spell, .. } => spell.reads_targets() || identity(spell),
             EventPattern::Copy { spell, .. } => identity(spell),
             _ => {
                 return Err(KirError::Unaudited(
@@ -344,7 +366,6 @@ fn check_event_branches(
     }
     check_event_players(pattern, attachment)?;
     check_combat::check_event(pattern)?;
-    check_zones::check_cast_target(pattern)?;
     check_damage::check_permanent_recipient(pattern, attachment)?;
     check_primary_object(pattern, attachment, linked_type)
 }
@@ -478,7 +499,7 @@ fn check_primary_object(
                         | EventPattern::Blocks { .. }
                 ),
                 commander,
-                linked_type,
+                linked_choice: linked_type,
                 graveyard_owner: matches!(
                     pattern,
                     EventPattern::Dies { .. }
@@ -488,6 +509,7 @@ fn check_primary_object(
                         }
                 ),
                 token_owner: matches!(pattern, EventPattern::Enters { created: true, .. }),
+                cast: matches!(pattern, EventPattern::Cast { .. }),
             },
         )?;
         check_zones::check_cast_identity(pattern, object)?;

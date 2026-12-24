@@ -78,19 +78,44 @@ impl TargetSite<'_> {
         }
     }
 
-    /// CR 109.5: an ability is described only by who controls it.
+    /// CR 112.1, 113.1c: a spell has the characteristics it is cast with; an
+    /// ability has none, only a controller, targets and a source.
     fn stack(&self, holds: &StackPlace, is: &Pred) -> Result<(), KirError> {
-        let named = holds.spells || holds.abilities();
-        let read = |atom: &Atom| match atom {
-            Atom::ControlledBy { player } => player.is_you(),
-            _ if !holds.spells => false,
-            atom => cast_spell_filter_admitted(&Pred(vec![atom.clone()])),
-        };
-        if named && holds.chosen.is_none_or(|count| count == 1) && is.0.iter().all(read) {
-            Ok(())
-        } else {
-            unaudited("stack target description")
+        if !(holds.spells || holds.abilities()) || holds.chosen.is_some_and(|count| count != 1) {
+            return unaudited("stack target description");
         }
+        is.0.iter().try_for_each(|atom| {
+            let found = atom.found_on();
+            let here = (!holds.spells || found.spell) && (!holds.abilities() || found.ability);
+            match atom {
+                Atom::AnyOf { alternatives } if !alternatives.iter().any(Pred::is_empty) => {
+                    (alternatives.iter()).try_for_each(|is| self.stack(holds, is))
+                }
+                Atom::ControlledBy { player } if self.player(player) => Ok(()),
+                Atom::Targets { things, .. } => self.targeted(things),
+                // Read of a source that may be gone (CR 113.7a).
+                Atom::From { source } if here && source.characteristics_only() => Ok(()),
+                Atom::Power { value, .. } | Atom::Toughness { value, .. }
+                    if here && value.as_fixed().is_some() =>
+                {
+                    Ok(())
+                }
+                atom if here && cast_spell_filter_admitted(&Pred(vec![atom.clone()])) => Ok(()),
+                _ => unaudited("stack target description"),
+            }
+        })
+    }
+
+    /// CR 115.9b: what another spell or ability targets, read as it is now.
+    fn targeted(&self, things: &[TargetKind]) -> Result<(), KirError> {
+        if things.is_empty() {
+            return unaudited("a target of nothing");
+        }
+        things.iter().try_for_each(|kind| match &kind.place {
+            Place::Players { who } if kind.is.is_empty() && self.player(who) => Ok(()),
+            Place::Battlefield if kind.is == Pred::source() => Ok(()),
+            _ => self.admits(kind),
+        })
     }
 
     /// One conjunct about a permanent.

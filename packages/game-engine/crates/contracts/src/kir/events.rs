@@ -286,19 +286,10 @@ pub enum EventPattern {
     /// CR 509.1h, 509.3g: no blockers were declared for this attacker.
     AttacksUnblocked { attacker: Pred },
     /// CR 601.2i: a player casts a spell. The spell is matched on its frozen
-    /// characteristics on the stack.
+    /// characteristics on the stack and on its targets as it becomes cast.
     Cast {
         caster: PlayerExpr,
         spell: Pred,
-        /// CR 115.1, 601.2c: "a spell that targets this [permanent]": the
-        /// source is among the permanents the spell targets as it becomes
-        /// cast.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        targets_source: bool,
-        /// CR 115.1, 601.2c: "a spell that targets a [filtered permanent]":
-        /// some permanent the spell targets as it becomes cast matches.
-        #[serde(default, skip_serializing_if = "Pred::is_empty")]
-        target: Pred,
         /// CR 601.2a: the zone the spell was cast from matches, "your"
         /// zones read against the ability's controller. (D) At most one of
         /// `from` and `not_from` is set.
@@ -592,10 +583,7 @@ impl EventPattern {
                     f(required);
                 }
             }
-            Self::Cast { spell, target, .. } => {
-                f(spell);
-                f(target);
-            }
+            Self::Cast { spell, .. } => f(spell),
             Self::BlockingPair {
                 attacker, blocker, ..
             } => {
@@ -693,12 +681,7 @@ impl EventPattern {
                     || including.as_ref().is_some_and(filter)
                     || defender.as_ref().is_some_and(destination)
             }
-            Cast {
-                caster,
-                spell,
-                target,
-                ..
-            } => named(caster) || filter(spell) || filter(target),
+            Cast { caster, spell, .. } => named(caster) || filter(spell),
             Copy {
                 copier: player,
                 spell: object,
@@ -822,11 +805,17 @@ impl EventPattern {
         match self {
             Self::AnyOf { first, second } => first.casts_source() && second.casts_source(),
             event => {
-                matches!(event, Self::Cast { caster, spell, targets_source: false, target, .. }
-                if *caster == PlayerExpr::you(Context::Triggered)
-                    && *spell == Pred::source() && target.is_empty())
+                matches!(event, Self::Cast { caster, spell, .. }
+                if *caster == PlayerExpr::you(Context::Triggered) && *spell == Pred::source())
             }
         }
+    }
+
+    /// CR 607.2d: "a spell of the chosen color".
+    pub(crate) fn reads_chosen_color(&self) -> bool {
+        self.object().is_some_and(|object| {
+            check::any_atom(object, &|atom| matches!(atom, Atom::SourceChosenColor {}))
+        })
     }
 
     /// CR 702.29c: "when you discard (or cycle) this card", which triggers

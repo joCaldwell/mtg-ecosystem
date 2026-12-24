@@ -2,7 +2,7 @@
 
 use mtg_contracts::kir;
 
-use super::{host_of, only, pattern, player_match, subject, tiers, unbound};
+use super::{host_of, only, player_match, subject, tiers, unbound};
 use crate::ast;
 use crate::compose::{
     Atom, BeginningStep, Card, Context, EventPattern, Failure, PlayerExpr, Pred, SetExpr, Shape,
@@ -11,46 +11,10 @@ use crate::compose::{
 };
 use crate::operands::one_filter as one;
 
-/// CR 115.1, 601.2c: "a spell that targets this [permanent]" or "a spell
-/// that targets a [filtered permanent]" is the cast event without the
-/// target clause, which then names the source or reads some permanent
-/// the spell targets as it became cast.
 pub(super) fn cast(
-    card: &Card<'_>,
     trigger: &ast::Trigger,
     cast: &ast::TriggerCast,
 ) -> Result<EventPattern, Failure> {
-    if let ast::TriggerCastWhat::ObjectFilter(what) = &*cast.what
-        && let Some(ast::DamageHistoryPredicateSourceTo::ObjectRef(targets)) =
-            what.targets.as_deref()
-    {
-        let target = match targets.as_ref() {
-            ast::ObjectRef::SelfObject(_) => Some(None),
-            ast::ObjectRef::This(_) if crate::references::names_source(targets) => Some(None),
-            other => one(other).map(Some),
-        };
-        if let Some(target) = target {
-            let target = target.map(lower_event_filter).transpose()?;
-            let mut what = what.clone();
-            what.targets = None;
-            let mut stripped = (*cast).clone();
-            stripped.what = Box::new(ast::TriggerCastWhat::ObjectFilter(what));
-            let (mut event, _) = pattern(card, &ast::Trigger::Cast(Box::new(stripped)))?;
-            let EventPattern::Cast {
-                targets_source,
-                target: slot,
-                ..
-            } = &mut event
-            else {
-                return Err(unsupported("compose.block", "trigger:targets:event"));
-            };
-            match target {
-                Some(target) => *slot = target,
-                None => *targets_source = true,
-            }
-            return Ok(event);
-        }
-    }
     tiers(
         trigger,
         None,

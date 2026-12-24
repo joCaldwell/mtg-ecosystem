@@ -11,7 +11,8 @@ use crate::engine::{
     chosen_cost,
 };
 use crate::query::{self, Attacked, ObjectFacts, PlayerView, Tri, player_in};
-use mtg_contracts::kir::{self, Atom, EventObjectRole, EventPattern, Pred, Ref};
+use mtg_contracts::kir::{self, Atom, EventObjectRole, EventPattern, Place, Pred, Ref, TargetKind};
+use mtg_view::Candidate;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 
@@ -120,6 +121,7 @@ pub(super) fn spent_on(txn: &RulesTxn, spell: &Pred, cast: &CastOccurrence, you:
             Some(&mana_value),
             you.into(),
             &identity,
+            &|_| false,
         ),
     })
 }
@@ -362,7 +364,7 @@ pub(in crate::engine) fn cast_spell_holds(
     };
     player_in(caster, Some(cast.caster), players)
         && cast_zone_holds(*from, *not_from, cast.cast_from, players.you)
-        && cast_facts_hold(
+        && cast_as_holds(
             txn,
             spell,
             cast.stack_id,
@@ -370,7 +372,46 @@ pub(in crate::engine) fn cast_spell_holds(
             players,
             live,
             identity,
+            &|atom| match atom {
+                Atom::Targets { things, only } => {
+                    cast_targets_hold(txn, things, *only, cast, players, identity)
+                }
+                _ => false,
+            },
         )
+}
+
+/// CR 115.9b-c, 601.2c: whether a spell targets one of `things` as it becomes
+/// cast, and with `only`, nothing else. A card in another zone, or a target
+/// that left while costs were paid, is none.
+fn cast_targets_hold(
+    txn: &RulesTxn,
+    things: &[TargetKind],
+    only: bool,
+    cast: &CastOccurrence,
+    players: PlayerView,
+    identity: &impl Fn(&Ref) -> Option<ObjectId>,
+) -> bool {
+    let permanent = |object: ObjectId, is: &Pred| {
+        if let Some(facts) = cast.target_facts.iter().find(|f| f.object == object) {
+            let frozen = txn.frozen_event_fact(facts);
+            return holds(is, Some(&frozen), players, object, identity);
+        }
+        (txn.current(object)).is_ok_and(|row| {
+            row.present_on_battlefield()
+                && holds(is, Some(&txn.object_facts(row)), players, object, identity)
+        })
+    };
+    (!only || cast.targets.len() == 1)
+        && cast.targets.iter().any(|target| {
+            things.iter().any(|kind| match (target, &kind.place) {
+                (Candidate::Player { player }, Place::Players { who }) => {
+                    player_in(who, Some(*player), players)
+                }
+                (Candidate::Object { object }, Place::Battlefield) => permanent(*object, &kind.is),
+                _ => false,
+            })
+        })
 }
 
 /// [`cast_spell_holds`] for the spell `facts` cast as `stack_id`.
@@ -383,6 +424,29 @@ pub(in crate::engine) fn cast_facts_hold(
     live: bool,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> bool {
+    cast_as_holds(
+        txn,
+        spell,
+        stack_id,
+        facts,
+        players,
+        live,
+        identity,
+        &|_| false,
+    )
+}
+
+/// [`cast_facts_hold`], where `told` answers a term about the cast itself.
+fn cast_as_holds(
+    txn: &RulesTxn,
+    spell: &Pred,
+    stack_id: StackId,
+    facts: &ObjectBefore,
+    players: PlayerView,
+    live: bool,
+    identity: &impl Fn(&Ref) -> Option<ObjectId>,
+    told: &impl Fn(&Atom) -> bool,
+) -> bool {
     let mana_value = txn
         .state
         .rules
@@ -392,7 +456,7 @@ pub(in crate::engine) fn cast_facts_hold(
     // CR 707.12: a cast copy of a card is no card (`token`).
     let copy = txn.state.rules.tokens.contains_key(&facts.object.card);
     let frozen = cast_facts(facts, copy, live);
-    spell_facts_hold(spell, frozen, mana_value, players, identity)
+    spell_facts_hold(spell, frozen, mana_value, players, identity, told)
 }
 
 /// CR 603.2c, 707.10: the copy matches on its stack characteristics as it
@@ -411,6 +475,7 @@ pub(super) fn copy_spell_holds(
         Some(&mana_value),
         players,
         identity,
+        &|_| false,
     )
 }
 
@@ -448,6 +513,7 @@ pub(super) fn spell_facts_hold(
     mana_value: Option<&Quantity>,
     players: PlayerView,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
+    told: &impl Fn(&Atom) -> bool,
 ) -> bool {
     let object = frozen.facts.object;
     let spell_facts = SpellFrozen {
@@ -455,8 +521,10 @@ pub(super) fn spell_facts_hold(
         mana_value,
     };
     predicate_holds(spell, Some(object), identity, &|atom| {
-        query::try_matches_atom(&spell_facts, players, atom).unwrap_or_else(|never| match never {})
-            == Tri::Yes
+        told(atom)
+            || query::try_matches_atom(&spell_facts, players, atom)
+                .unwrap_or_else(|never| match never {})
+                == Tri::Yes
     })
 }
 

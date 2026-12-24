@@ -199,11 +199,14 @@ fn validate_things(
     if t.route().is_none() {
         return cell("target", "places");
     }
-    let place = |kind: &kir::TargetKind| std::mem::discriminant::<Place>(&kind.place);
+    let repeats = |one: &Place, other: &Place| match (one, other) {
+        (Place::Stack { holds }, Place::Stack { holds: other }) => holds.overlaps(other),
+        _ => std::mem::discriminant(one) == std::mem::discriminant(other),
+    };
     if (t.things.iter().enumerate()).any(|(i, kind)| {
         t.things[..i]
             .iter()
-            .any(|earlier| place(earlier) == place(kind))
+            .any(|earlier| repeats(&earlier.place, &kind.place))
     }) {
         return cell("target", "repeated_place");
     }

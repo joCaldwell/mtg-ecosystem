@@ -95,7 +95,7 @@ fn copy_plan<'txn>(txn: &'txn RulesTxn, frame: &Resolving) -> Result<Option<Copi
             .announcement
             .clone()
             .ok_or("missing frozen spell announcement")?;
-        if let Some(live) = txn.live_stack_operand(&operand, cast.caster) {
+        if let Some(live) = txn.live_stack_operand(&operand) {
             announcement.targets.clone_from(&live.targets);
         } else if let Some((_, update)) = updates_for(txn, cast.stack_id).next_back() {
             announcement.targets.clone_from(&update.after);
@@ -108,9 +108,7 @@ fn copy_plan<'txn>(txn: &'txn RulesTxn, frame: &Resolving) -> Result<Option<Copi
             },
             announcement,
         )
-    } else if let Some(live) =
-        txn.live_stack_operand(&operand, txn.entry(frame.stack_id)?.controller)
-    {
+    } else if let Some(live) = txn.live_stack_operand(&operand) {
         let copied = match live.kind {
             StackKind::Spell => {
                 let original = live.source_id()?;
@@ -142,10 +140,7 @@ fn copy_plan<'txn>(txn: &'txn RulesTxn, frame: &Resolving) -> Result<Option<Copi
 
 fn copy_operand_present(txn: &RulesTxn, frame: &Resolving, what: Ref) -> Result<bool, String> {
     let operand = txn.stack_operand(frame, what)?;
-    Ok(operand.event_cast.is_some()
-        || txn
-            .live_stack_operand(&operand, txn.entry(frame.stack_id)?.controller)
-            .is_some())
+    Ok(operand.event_cast.is_some() || txn.live_stack_operand(&operand).is_some())
 }
 
 fn spell_copier(

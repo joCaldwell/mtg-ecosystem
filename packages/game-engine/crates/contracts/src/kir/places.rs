@@ -2,8 +2,9 @@
 use super::*;
 
 /// CR 109.2, 115.1: one kind of thing a target group may name: where it is,
-/// and what it must be there. A group lists at most one kind for each place;
-/// alternatives inside a place are one [`Atom::AnyOf`].
+/// and what it must be there. A group lists at most one kind for each place,
+/// and for each sort of object on the stack; alternatives inside a place are
+/// one [`Atom::AnyOf`].
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -67,6 +68,23 @@ impl StackPlace {
     pub fn abilities(&self) -> bool {
         self.activated || self.triggered
     }
+
+    /// The sorts either names.
+    pub fn or(self, other: Self) -> Self {
+        Self {
+            spells: self.spells || other.spells,
+            activated: self.activated || other.activated,
+            triggered: self.triggered || other.triggered,
+            chosen: self.chosen.filter(|_| self.chosen == other.chosen),
+        }
+    }
+
+    /// Whether some sort is named by both.
+    pub fn overlaps(&self, other: &Self) -> bool {
+        self.spells && other.spells
+            || self.activated && other.activated
+            || self.triggered && other.triggered
+    }
 }
 
 impl TargetKind {
@@ -121,6 +139,12 @@ pub(in crate::kir) struct FoundOn {
 }
 
 impl FoundOn {
+    const NOWHERE: Self = Self {
+        permanent: false,
+        card: false,
+        spell: false,
+        ability: false,
+    };
     const ALL: Self = Self {
         permanent: true,
         card: true,
@@ -195,6 +219,16 @@ impl Atom {
             | Self::Equipped
             | Self::AttachedTo { .. } => FoundOn::PERMANENT,
             Self::Is { .. } | Self::IsNot { .. } => FoundOn::ALL,
+            // CR 115.1: spells and abilities have targets, and abilities a source.
+            Self::Targets { .. } => FoundOn {
+                spell: true,
+                ability: true,
+                ..FoundOn::NOWHERE
+            },
+            Self::From { .. } => FoundOn {
+                ability: true,
+                ..FoundOn::NOWHERE
+            },
             // CR 400.7: the candidate's own events in this game.
             Self::History { .. } => FoundOn {
                 spell: false,

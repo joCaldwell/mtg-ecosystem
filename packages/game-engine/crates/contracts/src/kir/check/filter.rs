@@ -250,6 +250,10 @@ impl Walk<'_, '_> {
                     self.expect(object, &[RefKind::Object], "shared characteristic")?;
                 }
                 Atom::SharesValue { .. } => return unaudited("characteristic comparison set"),
+                // CR 115.9, 113.7a: asked of spells and abilities alone.
+                Atom::Targets { .. } | Atom::From { .. } => {
+                    return unaudited("a spell's or ability's term in a resolving set");
+                }
                 Atom::CommanderOf { .. } => {
                     return unaudited("commander designation outside a trigger predicate");
                 }
@@ -548,6 +552,8 @@ impl Walk<'_, '_> {
                 | Atom::Is { .. }
                 | Atom::AttachedTo { .. }
                 | Atom::History { .. }
+                | Atom::Targets { .. }
+                | Atom::From { .. }
                 | Atom::SourceChosenColor {}
                 | Atom::SourceChosenCreatureType {} => {
                     return unaudited("set filter atom");

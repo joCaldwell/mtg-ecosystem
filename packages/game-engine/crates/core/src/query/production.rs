@@ -400,7 +400,9 @@ pub(crate) fn tap_stable(filter: &Pred, counters_move: bool) -> bool {
         | Atom::NotKeyword { .. }
         | Atom::Is { .. }
         | Atom::IsNot { .. }
-        | Atom::AttachedTo { .. } => false,
+        | Atom::AttachedTo { .. }
+        | Atom::Targets { .. }
+        | Atom::From { .. } => false,
     })
 }
 

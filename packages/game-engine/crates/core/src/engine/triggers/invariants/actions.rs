@@ -14,6 +14,7 @@ use crate::engine::{
 };
 use crate::query::{PlayerView, player_in};
 use mtg_contracts::kir::{self, EventPattern};
+use mtg_view::Candidate;
 
 /// CR 602.2: a completed activation by its player, from the zone its
 /// history row records.
@@ -97,7 +98,10 @@ pub(super) fn valid_cast_facts(txn: &RulesTxn, cast: &CastOccurrence) -> Result<
         && cast
             .targets
             .iter()
-            .all(|t| txn.state.rules.cards.contains_key(&t.card)))
+            .all(|target| match target {
+                Candidate::Object { object } => txn.state.rules.cards.contains_key(&object.card),
+                _ => true,
+            }))
 }
 
 pub(super) fn validate_counter_changed(
@@ -274,15 +278,16 @@ pub(super) fn validate_spell_cast(
     // The recorded facts are the announced targets still on the
     // battlefield as the spell became cast, in order (CR 115.9b),
     // and only for an observer that read them.
-    let reads_targets = matches!(pattern, EventPattern::Cast { target, .. } if !target.is_empty());
+    let reads_targets =
+        matches!(pattern, EventPattern::Cast { spell, .. } if spell.reads_targets());
     let mut announced = cast.targets.iter();
     Ok(txn.valid_cast_facts(cast)?
         && txn.validate_frozen_announcement(cast, spell_copy::freezes_announcement(definition))?
         && (reads_targets || cast.target_facts.is_empty())
-        && cast
-            .target_facts
-            .iter()
-            .all(|f| f.zone == Zone::Battlefield && announced.any(|t| *t == f.object))
+        && cast.target_facts.iter().all(|f| {
+            f.zone == Zone::Battlefield
+                && announced.any(|t| *t == Candidate::Object { object: f.object })
+        })
         && cast.comparison_types.iter().all(CreatureTypeSet::valid)
         && match pattern {
             // CR 106.6, 603.7e: the unit's own caster controls the
@@ -294,14 +299,15 @@ pub(super) fn validate_spell_cast(
             }
             _ => {
                 cast.comparison_types.is_empty()
-                    && matches!(pattern, EventPattern::Cast { targets_source, target, .. }
-                        if (!*targets_source || source.is_some_and(|id| cast.targets.contains(&id)))
-                            && (target.is_empty() || cast.target_facts.iter().any(|f| {
-                                f.zone == Zone::Battlefield
-                                    && holds(target, Some(&branch_frozen(txn, f)), players, f.object,
-                                        &branch_identity(source, f.object))
-                            }))
-                            && cast_spell_holds(txn, pattern, cast, players, true, &branch_identity(source, cast.spell.object)))
+                    && matches!(pattern, EventPattern::Cast { .. })
+                    && cast_spell_holds(
+                        txn,
+                        pattern,
+                        cast,
+                        players,
+                        true,
+                        &branch_identity(source, cast.spell.object),
+                    )
             }
         }
         && death_controller.is_none())

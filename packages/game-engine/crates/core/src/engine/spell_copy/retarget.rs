@@ -145,7 +145,7 @@ fn retarget_request(
         return Err("snapshot retarget invocation invariant".into());
     }
     let chooser = txn.entry(frame.stack_id)?.controller;
-    let Some(entry) = txn.live_stack_operand(&operand, chooser) else {
+    let Some(entry) = txn.live_stack_operand(&operand) else {
         return Ok(None);
     };
     if !txn.is_live(chooser) {

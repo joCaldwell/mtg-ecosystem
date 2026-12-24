@@ -46,8 +46,6 @@ fn own_cast() -> EventPattern {
     EventPattern::Cast {
         caster: PlayerExpr::you(Context::Triggered),
         spell: Pred::source(),
-        targets_source: false,
-        target: Pred::default(),
         from: None,
         not_from: None,
     }
@@ -238,8 +236,6 @@ pub(super) fn lower_cast_trigger(
             EventPattern::Cast {
                 caster: you,
                 spell: Pred::default(),
-                targets_source: false,
-                target: Pred::default(),
                 from: None,
                 not_from: None,
             }
@@ -253,8 +249,6 @@ pub(super) fn lower_cast_trigger(
                 spell: Pred(vec![Atom::NotType {
                     kind: CardKind::Creature,
                 }]),
-                targets_source: false,
-                target: Pred::default(),
                 from: None,
                 not_from: None,
             }

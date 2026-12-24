@@ -44,9 +44,7 @@ fn execute_counter(
 ) -> Result<(), String> {
     let operand = txn.stack_operand(&frame, what)?;
     let target = operand.id;
-    let present = txn
-        .live_stack_operand(&operand, txn.entry(frame.stack_id)?.controller)
-        .is_some();
+    let present = txn.live_stack_operand(&operand).is_some();
     let outcome = if !operand.legal {
         InstructionOutcome::StackTargetIllegal { target }
     } else if !present {
@@ -95,9 +93,7 @@ fn authorize_counter(txn: &RulesTxn, cause: &BatchCause, group: &EventGroup) -> 
     let operand = txn.stack_operand(frame, *what)?;
     if *countering != frame.stack_id
         || operand.id != *target
-        || txn
-            .live_stack_operand(&operand, txn.entry(frame.stack_id)?.controller)
-            .is_none()
+        || txn.live_stack_operand(&operand).is_none()
         || *cause != txn.instruction_cause(frame, block)?
     {
         return Err("counter occurrence does not match resolution".into());

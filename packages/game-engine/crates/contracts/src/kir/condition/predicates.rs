@@ -345,7 +345,9 @@ pub(super) fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool 
             | Atom::SourceChosenColor {}
             | Atom::SourceChosenCreatureType {}
             | Atom::ChosenValue { .. }
-            | Atom::History { .. } => false,
+            | Atom::History { .. }
+            | Atom::Targets { .. }
+            | Atom::From { .. } => false,
         })
 }
 

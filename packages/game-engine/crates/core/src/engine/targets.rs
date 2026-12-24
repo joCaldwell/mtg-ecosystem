@@ -129,6 +129,18 @@ impl Picks {
         self.pick(at)?.target.stack()
     }
 
+    /// CR 115.9c: the different objects and players chosen.
+    pub(super) fn distinct(&self) -> Vec<Candidate<Rules>> {
+        let mut chosen = vec![];
+        for pick in self.iter() {
+            let target = pick.target.candidate();
+            if !chosen.contains(&target) {
+                chosen.push(target);
+            }
+        }
+        chosen
+    }
+
     /// CR 115.1: the objects among the targets.
     pub fn objects(&self) -> impl Iterator<Item = ObjectId> {
         self.iter().filter_map(|pick| pick.target.object())
@@ -329,14 +341,9 @@ impl RulesTxn {
             Candidate::Stack { stack } => Ok(by.itself != Some(stack)
                 && (self.state.rules.stack.iter())
                     .find(|entry| entry.id == stack)
-                    .is_some_and(|entry| {
-                        spec.things.iter().any(|kind| match &kind.place {
-                            Place::Stack { holds } => {
-                                self.stack_object_is(entry, by.controller, holds, &kind.is)
-                            }
-                            _ => false,
-                        })
-                    })),
+                    .map(|entry| self.stack_target_named(by, spec, entry, pick))
+                    .transpose()?
+                    .unwrap_or(false)),
             _ => Ok(false),
         }
     }

@@ -189,6 +189,19 @@ pub enum Atom {
     AttachedTo {
         host: Ref,
     },
+    /// CR 115.9b-c: a spell or ability that targets one of `things` as it is
+    /// now, or, with `only`, that chose no other object or player. A target
+    /// that left its zone or the game is ignored.
+    Targets {
+        things: Vec<TargetKind>,
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        only: bool,
+    },
+    /// CR 113.7a: an ability of a source that is such an object now, or was
+    /// as it last existed.
+    From {
+        source: Pred,
+    },
     /// Satisfies at least one alternative.
     AnyOf {
         alternatives: Vec<Pred>,
@@ -511,9 +524,8 @@ impl Pred {
     }
 
     /// CR 607.2d: the predicate with the source's linked "as this enters,
-    /// choose a creature type" answer read in, through [`ChosenValue::atom`].
-    /// A source with no answer is of no chosen type, so the term matches
-    /// nothing.
+    /// choose a creature type" or "choose a color" answer read in. A source
+    /// with no answer is of no chosen type, so the term matches nothing.
     pub fn with_source_choice(&self, chosen: Option<&ChosenValue>) -> Pred {
         Pred(
             self.0
@@ -523,6 +535,12 @@ impl Pred {
                         .filter(|value| matches!(value, ChosenValue::CreatureType { .. }))
                         .and_then(|value| value.atom(false))
                         .unwrap_or(Atom::AnyType { kinds: vec![] }),
+                    Atom::SourceChosenColor {} => match chosen {
+                        Some(ChosenValue::Colors { colors }) if colors.len() == 1 => {
+                            Atom::Color { color: colors[0] }
+                        }
+                        _ => Atom::AnyType { kinds: vec![] },
+                    },
                     Atom::AnyOf { alternatives } => Atom::AnyOf {
                         alternatives: alternatives
                             .iter()
@@ -705,6 +723,29 @@ impl Pred {
     pub fn only_vehicles(&self) -> bool {
         (self.0.iter())
             .any(|atom| matches!(atom, Atom::Subtype { subtype } if subtype == "Vehicle"))
+    }
+
+    /// CR 115.9b: "that targets this permanent".
+    pub fn aims_at_source(&self) -> bool {
+        let source = |kind: &TargetKind| {
+            kind.is.0.contains(&Atom::Is {
+                object: Ref::Source,
+            })
+        };
+        self.0.iter().any(|atom| match atom {
+            Atom::Targets { things, .. } => things.iter().any(source),
+            Atom::AnyOf { alternatives } => alternatives.iter().any(Self::aims_at_source),
+            _ => false,
+        })
+    }
+
+    /// CR 115.9b: whether some term asks what a spell or ability targets.
+    pub fn reads_targets(&self) -> bool {
+        self.0.iter().any(|atom| match atom {
+            Atom::Targets { .. } => true,
+            Atom::AnyOf { alternatives } => alternatives.iter().any(Self::reads_targets),
+            _ => false,
+        })
     }
 
     /// CR 120.3: everything this names can be dealt damage. One conjunct

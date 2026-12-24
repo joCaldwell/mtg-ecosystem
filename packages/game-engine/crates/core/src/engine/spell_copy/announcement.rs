@@ -118,11 +118,7 @@ fn validate_frozen_announcement(
         expected.map(|reads| publish::StackBound::Payment(*reads)),
     )?;
     last_known::validate_paid(txn, &declared.convoked_by)?;
-    Ok(cast
-        .targets
-        .iter()
-        .copied()
-        .eq(announcement.targets.object_set())
+    Ok(cast.targets == announcement.targets.distinct()
         && txn.valid_picks(
             program,
             &announcement.targets,

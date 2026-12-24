@@ -38,7 +38,7 @@ pub(crate) use matching::{
 };
 pub use matching::{
     is_controlled_permanent, matches_atom, matches_battlefield_pred, matches_pred,
-    matches_target_kind, matches_zone_pred, stack_object_matches_predicate,
+    matches_stack_pred, matches_target_kind, matches_zone_pred,
 };
 pub use view_facts::{InView, in_view};
 

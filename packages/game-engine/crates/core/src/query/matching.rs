@@ -182,7 +182,10 @@ pub(crate) fn try_matches_atom<F: TryObjectFacts>(
         Atom::Is { object: reference } => base.matches_identity(reference),
         Atom::IsNot { object: reference } => base.matches_identity(reference).negate(),
         Atom::AttachedTo { host } => base.attached_to_ref(host),
-        Atom::ChosenValue { .. } | Atom::History { .. } => Tri::Unknown,
+        Atom::ChosenValue { .. }
+        | Atom::History { .. }
+        | Atom::Targets { .. }
+        | Atom::From { .. } => Tri::Unknown,
         Atom::AnyOf { alternatives } => {
             match_alternatives(alternatives, &|atom| try_matches_atom(object, view, atom))?
         }
@@ -373,13 +376,20 @@ pub fn matches_target_kind(object: &impl ObjectFacts, you: PlayerId, kind: &Targ
     }
 }
 
-struct StackSpellFacts<'a> {
-    characteristics: &'a Characteristics,
-    mana_value: &'a Quantity,
+/// CR 109.4, 112.1, 113.1c: a spell as it is on the stack, or an ability,
+/// which has a controller and no characteristics.
+struct StackFacts<'a> {
+    spell: Option<(&'a Characteristics, &'a Quantity)>,
     controller: PlayerId,
 }
 
-impl ObjectFacts for StackSpellFacts<'_> {
+impl StackFacts<'_> {
+    fn characteristics(&self) -> Option<Cow<'_, Characteristics>> {
+        self.spell.map(|(spell, _)| Cow::Borrowed(spell))
+    }
+}
+
+impl ObjectFacts for StackFacts<'_> {
     fn zone(&self) -> Zone {
         Zone::Stack
     }
@@ -387,48 +397,42 @@ impl ObjectFacts for StackSpellFacts<'_> {
         self.controller
     }
     fn copiable(&self) -> Option<Cow<'_, Characteristics>> {
-        Some(Cow::Borrowed(self.characteristics))
+        self.characteristics()
     }
     fn structural(&self) -> Option<Cow<'_, Characteristics>> {
-        Some(Cow::Borrowed(self.characteristics))
+        self.characteristics()
     }
     fn current(&self) -> Option<Cow<'_, Characteristics>> {
-        Some(Cow::Borrowed(self.characteristics))
+        self.characteristics()
+    }
+    fn derived(&self) -> Option<Cow<'_, Characteristics>> {
+        self.characteristics()
     }
     fn mana_value(&self) -> Option<Quantity> {
-        Some(self.mana_value.clone())
+        self.spell.map(|(_, mana_value)| mana_value.clone())
     }
 }
 
-/// CR 202.3e, 601.2c, 608.2b: a stack object's characteristics and stack
-/// mana value as it is on the stack, in any alternative, and whether the
-/// chooser controls it (CR 109.5). An ability (`spell` is `None`) is read
-/// only for its controller; spell characteristics narrow spells alone
-/// (CR 113.1c, 115.1c-d).
-pub fn stack_object_matches_predicate(
+/// CR 202.3e, 601.2c, 608.2b: whether a spell (its characteristics and stack
+/// mana value), or an ability when `spell` is `None`, is what `pred`
+/// describes to `you`. `bound` answers a term that reads more than the
+/// object: its targets, or an ability's source. An ability has no
+/// characteristic, so it neither is nor isn't of one (CR 113.1c).
+pub fn matches_stack_pred<E>(
     spell: Option<(&Characteristics, &Quantity)>,
     controller: PlayerId,
-    chooser: PlayerId,
-    predicate: &Pred,
-) -> bool {
-    match spell {
-        Some((characteristics, mana_value)) => matches_pred(
-            &StackSpellFacts {
-                characteristics,
-                mana_value,
-                controller,
-            },
-            chooser,
-            predicate,
-        )
-        .is_yes(),
-        None => match_pred(predicate, &|atom| {
-            Ok::<_, Infallible>(match atom {
-                Atom::ControlledBy { player } => (player.is_you() && controller == chooser).into(),
-                _ => Tri::Yes,
-            })
+    you: PlayerId,
+    pred: &Pred,
+    bound: &impl Fn(&Atom) -> Result<Option<Tri>, E>,
+) -> Result<Tri, E> {
+    let facts = StackFacts { spell, controller };
+    match_pred(pred, &|atom| {
+        if let Some(answer) = bound(atom)? {
+            return Ok(answer);
+        }
+        Ok(match matches_atom(&facts, you.into(), atom) {
+            Tri::Unknown if spell.is_none() => Tri::No,
+            answer => answer,
         })
-        .unwrap_or_else(|never| match never {})
-        .is_yes(),
-    }
+    })
 }

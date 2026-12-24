@@ -89,7 +89,9 @@ pub(super) fn layered_predicate(
         | Atom::SharesValue { .. }
         | Atom::ChosenValue { .. }
         | Atom::AttachedTo { .. }
-        | Atom::History { .. } => false,
+        | Atom::History { .. }
+        | Atom::Targets { .. }
+        | Atom::From { .. } => false,
     })
 }
 
@@ -217,7 +219,9 @@ fn cda_pred(filter: &Pred, battlefield: bool) -> bool {
         | Atom::CommanderOf { .. }
         | Atom::SharesValue { .. }
         | Atom::AttachedTo { .. }
-        | Atom::History { .. } => false,
+        | Atom::History { .. }
+        | Atom::Targets { .. }
+        | Atom::From { .. } => false,
     })
 }
 
