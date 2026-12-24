@@ -458,7 +458,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   const boardPick = handles.some((handle) => ownField.has(handle) || opponentCards.has(handle));
   const ownBoard = !model.player.out && (!!payment.payment || current && asked?.shape.shape === 'pay' || handles.length > 0 && !pickBoard && [ownField, foes].some((all) => handles.every((handle) => all.has(handle))));
   const partner = partnerBoard(pairing, state.armed, opponentCards);
-  boardFocus.aims.current = pickBoards;
+  boardFocus.aims.current = picking ? new Set(pick!.options.map((option) => opponentCards.get(option.handle ?? '') ?? null)) : null;
   useDecisionBoard(identity, form.splitBoard, pickBoard, partner, state.past.length, shownSince, ownBoard, catching || inFlight, !current && request?.player !== view.viewer,
     !!request && request.player !== view.viewer || current && asked?.reason.reason === 'priority', current && asked?.reason.reason === 'attackers', boardFocus);
 

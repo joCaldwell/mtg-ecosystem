@@ -353,7 +353,9 @@ export function withFront(model: PlayTableModel, view: View, cards: ReadonlyMap<
     if (!piles.has(pile)) piles.set(pile, i);
     return [card.id, piles.get(pile)! + i / all.length];
   }));
-  for (const [id, attackers] of foesOf(view, cards)) foes.set(id, Math.min(...attackers.map((attacker) => stand.get(attacker) ?? Infinity)));
+  // By the first of a blocker's attackers on the board; those that share it as core has them on it.
+  const at = (attacker: string | undefined) => stand.get(attacker ?? '') ?? 0, combat = [...view.combat].sort((a, b) => at(a.attacker) - at(b.attacker));
+  for (const [id, attackers] of foesOf({ ...view, combat }, cards)) foes.set(id, at(attackers[0]));
   for (const id of places.keys()) if (!foes.has(id)) places.delete(id);
   for (const [id, place] of foes) if (!places.has(id)) places.set(id, place);
   const seats = new Map(model.opponents?.map((seat) => [seat.id, seat]));

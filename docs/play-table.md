@@ -77,7 +77,7 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
 - **Large windows (Josh, 2026-12-21).** Past 1080p, board cards, hand and preview grow
   with the window; the hand only into height the rows can spare, so no board card shrinks for it:
   stacked attachments or a reveal can take that growth back. Attackers
-  and blockers standing on your board shrink its cards, never the hand; nothing moves before blocks on your own turn (Josh, 2026-12-23). The
+  and blockers on your board shrink cards, never the hand; on your turn nothing moves before blocks (Josh, 2026-12-23). The
   playtester's opening hand is large, with every player's chip, until kept.
 - **Width (Josh, 2026-12-13).** No phones or portrait: both tables need a
   landscape window at least 64rem (1024 px, a medium iPad held sideways).
