@@ -1,6 +1,8 @@
 //! Trigger source labels, trigger ordering labels, and trigger candidate labels.
 
-use super::{block_line, identified_candidate_object, object_candidate_text, source_text, sources};
+use super::{
+    block_line, identified_candidate_object, object_candidate_text, reminders, source_text, sources,
+};
 use crate::engine::{
     CandidateLabel, DecisionSource, DecisionSourceKind, EffectHandle, EffectiveTriggerAbility,
     ObjectBefore, PendingTrigger, PlayerId, ResolutionTriggerKey, RulesTxn, TriggerHandle,
@@ -35,6 +37,15 @@ pub(super) fn trigger_order_source_label(
 }
 
 pub(super) fn trigger_source_label(
+    txn: &RulesTxn,
+    key: Option<copiable_identity::ValuesKey>,
+    ability: EffectiveTriggerAbility,
+    own: bool,
+) -> Option<std::borrow::Cow<'_, str>> {
+    printed_label(txn, key, ability, own).map(reminders::with_reminder)
+}
+
+fn printed_label(
     txn: &RulesTxn,
     key: Option<copiable_identity::ValuesKey>,
     ability: EffectiveTriggerAbility,

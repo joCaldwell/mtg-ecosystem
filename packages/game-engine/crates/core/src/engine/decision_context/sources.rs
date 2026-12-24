@@ -1,6 +1,6 @@
 //! `DecisionSource`, instruction lines, and frame/effect provenance.
 
-use super::{block_line, identified_candidate_object, triggers};
+use super::{block_line, identified_candidate_object, reminders, triggers};
 use crate::engine::{
     AbilityKey, ActivatedAbilityIdentity, DecisionContext, DecisionInstruction, DecisionSource,
     DecisionSourceKind, Definition, EffectKey, EffectiveTriggerAbility, Frame,
@@ -106,6 +106,10 @@ pub(super) fn described_face_source(
             .blocks
             .get(*blocks.get(ability? as usize)? as usize)?
             .clone(),
+    };
+    let text = match kind {
+        DecisionSourceKind::Triggered => reminders::with_reminder(text.into()).into_owned(),
+        _ => text,
     };
     Some(DecisionSource {
         kind,
@@ -512,6 +516,15 @@ pub(super) fn entry_context(
     }
 }
 
+/// The line of `entry` that asks, a trigger's as its source shows it.
+fn instruction_line(entry: &StackInstance, source_block: u32, text: &str) -> DecisionInstruction {
+    let text = match entry.kind {
+        StackKind::Triggered { .. } => reminders::with_reminder(text.into()).into_owned(),
+        _ => text.to_owned(),
+    };
+    DecisionInstruction { source_block, text }
+}
+
 fn kernel_provenance(
     txn: &RulesTxn,
     viewer: PlayerId,
@@ -541,10 +554,7 @@ fn kernel_provenance(
             .and_then(|labels| {
                 block_line(labels, entry_clause_at(entry, source_block), source_block)
             })
-            .map(|text| DecisionInstruction {
-                source_block,
-                text: text.to_owned(),
-            })
+            .map(|text| instruction_line(entry, source_block, text))
     };
     Some(DecisionContext {
         instruction,
@@ -710,12 +720,8 @@ pub(super) fn provenance(
         _ => None,
     };
     context.instruction = block.and_then(|source_block| {
-        block_line(labels, entry_clause_at(entry, source_block), source_block).map(|text| {
-            DecisionInstruction {
-                source_block,
-                text: text.to_owned(),
-            }
-        })
+        block_line(labels, entry_clause_at(entry, source_block), source_block)
+            .map(|text| instruction_line(entry, source_block, text))
     });
     Some(context)
 }
