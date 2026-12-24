@@ -109,7 +109,7 @@ export interface Row {
   readonly space?: string | null;
   /** Space waits: an amount still opens at none, which a reflex must not answer. */
   readonly spaceIdle?: boolean;
-  /** The option Y presses: the "do it" of a "you may". It is not on Space, as it may cost something. */
+  /** The option A presses: the "do it" of a "you may". It is not on Space, as it may cost something. */
   readonly yes?: string | null;
   readonly busy: boolean;
   /** A form's steppers or sections in C, before any options. */

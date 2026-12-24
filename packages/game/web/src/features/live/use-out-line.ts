@@ -7,17 +7,23 @@ import type { TrailStep } from '../../session/read-state.ts';
 const LINE_MS = 2800;
 
 /** Who has just gone out of the game and by whom, as one line held for a while, and what put the viewer out, kept to the end. */
-export function useOutLine(trail: readonly TrailStep[], view: View, seatName: (player: number) => string, cardName: (oracle: string) => string | undefined) {
+export function useOutLine(shown: readonly TrailStep[], recent: readonly TrailStep[], view: View, seatName: (player: number) => string, cardName: (oracle: string) => string | undefined) {
   const [line, setLine] = useState<{ readonly key: string; readonly text: string } | null>(null);
-  const told = useRef(new Set<number>());
+  const told = useRef<Set<number>>(null);
+  // Who was out before the table opened is no news.
+  told.current ??= new Set(view.players.flatMap((p) => p.status === 'left' ? [p.player] : []));
   const name = (player: number) => player === view.viewer ? 'you' : seatName(player);
   const [fell, setFell] = useState<ReturnType<typeof outWords>>(null);
-  const cursor = trail.at(-1)?.cursor;
+  const cursor = shown.at(-1)?.cursor;
   useEffect(() => {
     const lines: string[] = [];
-    for (const step of trail) for (const event of step.events ?? []) {
-      if (event.kind !== 'player_left' || told.current.has(event.player)) continue;
-      told.current.add(event.player);
+    // The steps as they came, up to the one on show: its own view keeps a player at the table until its moment is
+    // over, and a skip passes some by.
+    const at = recent.findIndex((step) => step.cursor === cursor);
+    for (const step of at < 0 ? shown : recent.slice(0, at + 1)) for (const event of step.events ?? []) {
+      if (event.kind !== 'player_left' || told.current!.has(event.player)
+        || !step.observation.view.players.some((p) => p.player === event.player && p.status === 'left')) continue;
+      told.current!.add(event.player);
       const words = outWords(step, step.observation.view, event.player, name, cardName), mine = event.player === view.viewer;
       if (mine) setFell(words);
       if (words) lines.push(`${mine ? 'You are' : `${seatName(event.player)} is`} out: ${mine && words.n ? `${words.n} ` : ''}${words.text}`);

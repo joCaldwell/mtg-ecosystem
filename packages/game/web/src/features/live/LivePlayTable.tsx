@@ -518,7 +518,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
     produce: !!payment.produce, undo: payment.undo, stepBack,
   });
 
-  const { line: outs, fell } = useOutLine(beats?.trail ?? NO_TRAIL, view, seatName, (oracle) => printed.get(oracle)?.name);
+  const { line: outs, fell } = useOutLine(beats?.trail ?? NO_TRAIL, beats?.recent ?? NO_TRAIL, view, seatName, (oracle) => printed.get(oracle)?.name);
 
   // The viewer's move: any decision of theirs the client does not answer.
   const yourMove = !!request && request.player === view.viewer && !autopilot.passing && !autopilot.forcing && autopilot.askState !== 'sent';
