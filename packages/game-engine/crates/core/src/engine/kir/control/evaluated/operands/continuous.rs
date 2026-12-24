@@ -6,7 +6,7 @@ use mtg_contracts::kir::{
     Resolved, SetExpr, SubtypeFamily, SubtypesValue, Verb, ZoneExpr,
 };
 
-use super::super::super::{Binding, Task, attach};
+use super::super::super::{Task, attach};
 use super::{battlefield_result, in_result_zone};
 use crate::engine::{
     InstructionOutcome, ObjectId, ResolvedChange, ResolvedEffectKind, RulesTxn, day_night,

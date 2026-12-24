@@ -6,7 +6,7 @@ use mtg_contracts::kir::{
     self, AbsentReason, Amount, Cond, Past, PlayerExpr, Ref, Resolved, StepRole,
 };
 
-use super::super::super::{Binding, Task};
+use super::super::super::Task;
 use super::measured_object;
 use crate::engine::{
     AttackDefender, EntryAttack, PlayerId, Quantity, Resolving, RulesTxn, StackInstance, condition,

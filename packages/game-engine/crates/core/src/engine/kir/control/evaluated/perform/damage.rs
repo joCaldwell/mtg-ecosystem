@@ -10,7 +10,7 @@ use mtg_contracts::{
     },
 };
 
-use super::super::super::{Binding, Stage, Task};
+use super::super::super::{Stage, Task};
 use super::super::{DamageRow, ResultObject, StepProgress, StepResult, operands};
 use crate::engine::{
     ActualJournal, Attacker, BatchCause, BatchCompletion, BodyCause, CommittedBatch, DamageGroup,

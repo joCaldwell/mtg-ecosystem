@@ -57,7 +57,7 @@ fn foundations_artifact() -> BulkArtifact {
         &arch.parser_source_sha256,
     );
     let mraw = format!(
-        r#"{{"format_version":{BULK_FORMAT_VERSION},"ir_version":{CURRENT_IR_VERSION},"rules_edition":"{RULES_EDITION}","rules_sha256":"{RULES_SHA256}","producer_build_id":"{prod}","archive_sha256":"{af}","archive_manifest_sha256":"{am}","parser_revision":"{pr}","parser_source_sha256":"{ps}","catalog":{cps},"index":{ips},"provenance":{pps},"catalog_digest":"{}","outcome_counts":{{"lowered_validated":{}}}}}"#,
+        r#"{{"format_version":{BULK_FORMAT_VERSION},"ir_version":{CURRENT_IR_VERSION},"rules_edition":"{RULES_EDITION}","rules_sha256":"{RULES_SHA256}","producer_build_id":"{prod}","archive_sha256":"{af}","archive_manifest_sha256":"{am}","parser_revision":"{pr}","parser_source_sha256":"{ps}","catalog":{cps},"index":{ips},"provenance":{pps},"names":{pps},"catalog_digest":"{}","outcome_counts":{{"lowered_validated":{}}}}}"#,
         cp.sha256,
         idx.rows.len()
     );
