@@ -96,7 +96,7 @@ fn continuous(changes: &[Change]) -> Option<String> {
 }
 
 /// CR 613.1d-e, 613.4b: the size `changes` sets the one target, or the source
-/// itself, to, and the creature types it then has: "Become 3/3 Elk". Only new
+/// itself, to, and the creature types it then has: "Become a 3/3 Elk". Only new
 /// types and colors may come before the size.
 fn set_size(
     what: &SetExpr,
@@ -130,6 +130,9 @@ fn set_size(
     if !becomes.starts_with(|c: char| c.is_ascii_digit()) {
         return None;
     }
+    if becomes.contains(' ') {
+        becomes = format!("{} {becomes}", nouns::article(&becomes));
+    }
     match what {
         SetExpr::One {
             object: Ref::Source,
@@ -139,7 +142,7 @@ fn set_size(
         } => {
             let named = nouns::target_noun(targets.get(*slot as usize)?)
                 .map(|noun| title(&format!("{} becomes {becomes}", noun.target())));
-            let short = format!("Make it {} {becomes}", nouns::article(&becomes));
+            let short = format!("Make it {becomes}");
             named.into_iter().chain([short]).find(fits)
         }
         _ => None,

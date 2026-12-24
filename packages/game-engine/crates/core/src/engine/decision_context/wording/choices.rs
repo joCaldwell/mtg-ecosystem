@@ -544,16 +544,21 @@ fn describe_library(
                     .then(|| nouns::object_noun(filter, "card"))
                     .flatten()
                     .map(|noun| (find(&noun), noun.label()));
-                // A condition without words leaves the printed instruction.
+                let separate = matches!(search.group, Some(SearchGroup::Separate { .. }));
+                // A condition without words leaves the printed instruction,
+                // as do cards that must each fill a slot of their own.
                 let printed = (ctx.instruction.as_ref())
-                    .filter(|_| compound && full.is_none())
+                    .filter(|_| separate || compound && full.is_none())
                     .map(|instruction| instruction.text.clone());
                 let long = full.take_if(|(asked, _)| asked.chars().count() > PROMPT_LIMIT);
                 let detail = types
                     .filter(|_| n != 1 && !typed)
                     .or(long.map(|(_, label)| label));
-                let detail = both(detail, found_so_far(txn, search.group.as_ref(), so_far));
-                ctx.detail = printed.or_else(|| both(detail, caption.map(Into::into)));
+                let tied = found_so_far(txn, search.group.as_ref(), so_far);
+                ctx.detail = match printed {
+                    Some(printed) => both(tied, Some(printed)),
+                    None => both(both(detail, tied), caption.map(Into::into)),
+                };
                 noun(filter, "card", n == 1)
             } else {
                 "card".into()
