@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { GALLERY_DISPLAY, HotkeySheet, PlayTable, TableDecisionBar, TableAction, TableActions, TableMenu, type GalleryDisplay, type PlayCard, type PlayCasts, type PlayFace, type PlayReveal, type PlayRows, type PlaySettings, type TableMenuItem } from '@multiverse/game-ui';
 import { seenFaceDown } from '@multiverse/game-ui/badges';
 import { bindingKey, type DecisionCompletion, type DecisionRequest, type Label } from '../../decisions/controls.ts';
+import { lateSpace } from '../../decisions/late-space.ts';
 import { castPool, libraryCards, libraryLayout } from '../../decisions/library-view.ts';
 import { poolText, type Advise, type Pilot, type PilotNamed } from '../../decisions/payment.ts';
 import type { HeldPasses, PriorityStops } from '../../decisions/priority-stops.ts';
@@ -211,19 +212,40 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   const asked = draft?.request ?? null;
   // Targets are chosen for the top entry, whose modes are announced (CR 601.2b-c).
   const modeLabels = view.stack.at(-1)?.chosen_mode_labels;
-  // Join the host's original-target wording to the displayed seat, just
-  // as for player candidates. The deciding seat already has a local label.
+  // Join the host's original-target wording to the displayed seat or whose
+  // card it is, just as for player candidates. The deciding seat already has a local label.
   const explanation = useMemo(() => {
     const said = modeSlotNames(draft?.explanation ?? null, asked, modeLabels);
     const piled = asked && said ? asked.reason.reason === 'separate_piles' ? asked.candidates.map((c) => c.candidate === 'object' ? c.object : '') : (said.candidates ?? []).flatMap((c) => c.objects ?? []) : [];
     const held = piled.map((h) => view.objects.find((o) => o.handle === h)), owner = held[0]?.owner;
     const theirs = owner !== undefined && owner !== view.viewer && held.every((o) => o?.owner === owner && o.zone.zone !== 'battlefield') ? chipNames.get(seatHandle(owner)) ?? null : null;
     const context = said && { ...said, ...(asked ? { prompt: pilePrompt(asked, said, theirs) } : {}), name: askedBy(said.name, said.source, view, model.stack?.cards ?? NO_CARDS) };
-    if (!context?.slots?.some(({ original }) => original?.player != null && !original.name)) return context;
+    // Effects on the same damage go by their cards, where each name stands for one line.
+    const lines = new Map<string, Set<string>>(), byCard = (effect: string) => { const at = view.effects?.find((e) => e.handle === effect); return at && printed.get(at.origin.oracle_id ?? '')?.name; };
+    for (const { hit } of context?.candidates ?? []) { const by = hit?.label && byCard(hit.effect); if (by) lines.set(by, (lines.get(by) ?? new Set()).add(hit.label!)); }
+    if (context && lines.size) return { ...context, candidates: context.candidates!.map((c) => {
+      const by = c.hit?.label ? byCard(c.hit.effect) : undefined;
+      return by && lines.get(by)!.size === 1 ? { ...c, text: c.text.replace(c.hit!.label!, by) } : c;
+    }) };
+    if (!context?.slots?.some(({ original }) => original)) return context;
+    // Whose the old target is tells it from its twins; its number stays only between one player's own.
+    const whose = ({ name, object, stack }: NonNullable<NonNullable<typeof context.slots>[number]['original']>) => {
+      const held = object ? view.objects.find((o) => o.handle === object) : undefined;
+      const seat = held?.zone.zone === 'battlefield' ? held.controller : stack ? view.stack.find((row) => row.handle === stack)?.controller : undefined;
+      if (!name || seat === undefined) return null;
+      const alone = held && view.objects.filter((o) => o.zone.zone === 'battlefield' && o.controller === seat && o.oracle_id === held.oracle_id).length === 1;
+      return `${seat === view.viewer ? 'your' : `${chipNames.get(seatHandle(seat)) ?? `Seat ${seat + 1}`}'s`} ${alone ? name.replace(/ · \d+$/, '') : name}`;
+    };
     let prompt = context.prompt;
     const slots = context.slots.map((slot) => {
       const old = slot.original;
-      if (old?.player == null || old.name) return slot;
+      if (!old) return slot;
+      if (old.player == null || old.name) {
+        const said = whose(old), was = `was ${old.name}`;
+        if (!said) return slot;
+        prompt = prompt.replace(was, `was ${said}`);
+        return { ...slot, name: slot.name.replace(was, `was ${said}`) };
+      }
       const seat = chipNames.get(seatHandle(old.player));
       if (!seat) return slot;
       if (context.slots?.length === 1) prompt = `${prompt} · was ${seat}`;
@@ -289,6 +311,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   const answeredFor = useRef('');
   // Set only while a pass is sent: a pass never closes a browse.
   const sendingPass = useRef(false);
+  const [late] = useState(lateSpace);
   // The request whose primary was pressed: only that press spins it.
   const pressed = useRef('');
   const requestKey = request ? `${request.player}:${request.token}` : '';
@@ -312,7 +335,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   /** Sends an answer to the current decision; false when nothing was sent. */
   function sendIntent(intent: DecisionIntent) {
     answeredFor.current = requestKey;
-    if (!autopilot.forcing) actedOnTurn?.();
+    if (!autopilot.forcing) { actedOnTurn?.(); late.acted(sendingPass.current ? leaving : /main$/.test(view.turn.step) ? null : undefined); }
     // An answer sent while browsing makes the browse serve this decision; a pass makes it serve none.
     const pass = sendingPass.current;
     setBrowse((was) => was && { ...was, served: pass ? undefined : requestKey });
@@ -357,18 +380,20 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
 
   // Combat playback has no draft. Only the host's current priority can pass.
   const live = beats?.liveDuringCombat;
+  // The turn whose main phase a pass now would leave.
+  const leaving = !view.stack.length && /main$|^beginning_combat$/.test(view.turn.step) ? view.turn.number : undefined;
   const actedOnTurn = view.turn_owner === view.viewer ? onCastsSeen : undefined;
   const pilotRequest = live ? live.decision : request;
   const autopilot = useLiveAutopilot({
     view: live?.view ?? view, request: pilotRequest, asked, current, command, stops, rules, onRulesChange, held, onHeldChange, manaWarning, pilot, printed, cardAt,
     requestKey: pilotRequest ? `${pilotRequest.player}:${pilotRequest.token}` : '', passKey, inFlight, move, send, respond, sendingPass,
-    onYield: actedOnTurn, onPassed: (token) => setMoved({ token, to: 'pass', id: '' }), holdDecisionToken: back?.holdDecisionToken,
+    onYield: () => { actedOnTurn?.(); late.acted(leaving); }, onPassed: (token) => setMoved({ token, to: 'pass', id: '' }), holdDecisionToken: back?.holdDecisionToken,
   });
   flushStops.current = autopilot.flushStops;
 
   const payment = useLivePayment({
     view, asked, draft, request, explanation, current, inFlight, identity, requestKey,
-    pick, browse, cardAt, advise, pilot, autopilot, respond, onTake: take,
+    pick, browse, cardAt, advise, pilot, autopilot, late, respond, onTake: take,
   });
 
   const stage = useLiveStage({
@@ -470,7 +495,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
     cardAt, chipNames, opponentCards, seatName, printed, departed, reachable, pick, pairing, declaring,
     declaration, state, draftStep, stepBack, take, takes, offered, openingAction, browse, setBrowse,
     send, respond, pilot, autopilot, payment, stage, stackDecision, form, bar, beatHurried: beat.hurried,
-    spaceHeld, setSpaceHeld, unseen, hold,
+    spaceHeld, setSpaceHeld, unseen, hold, late,
   });
 
   const { shown, table, rollNotice, revealNotice } = useLiveTableView({
