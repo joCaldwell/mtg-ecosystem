@@ -111,7 +111,7 @@ format-1 sessions migrate or restart explicitly, never misread).
    card the mana it makes; reserve mana is spent only when clicked. All of it is core's count. Auto fills the rest and
    is off when it wouldn't cover the cost; Undo and Esc work until Pay (Space).
    Side effects, and taps of creatures without mana of their own, are labelled
-   before commitment; Auto-pay lays such a plan out before it pays. The board holds still through
+   before commitment. The board holds still through
    casting, with staged sources dimmed in place and stacks intact. Stops govern
    priority after payment. Confirm losing floating mana by default. Scry, surveil,
    library orders, Brainstorm's put-back, inspected sets and picks among cards in

@@ -3,10 +3,10 @@ import { PlayArrowText, PlayManaSymbol, PlayManaText, PlayReplacedCost, TableCho
 import { seenFaceDown } from '@multiverse/game-ui/badges';
 import { xCost, type DecisionBinding, type DecisionCompletion, type DecisionContext, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
 import { costText } from '../../mana/cost.ts';
-import { anyManaText, finishAnswer, poolText, priceText, type PayShape, type Pilot } from '../../decisions/payment.ts';
+import { anyManaText, poolText, priceText, type PayShape, type Pilot } from '../../decisions/payment.ts';
 import { admitsTablePick, askedPrompt, countTablePick, emptyTableDraft, hasLeft, keepsTargets, namedSlots, noneLabel, noneShort, choiceNote, listNote, noneOf, offeredPass, openingTableDraft, ownTablePicks, pickProgress, promptTableOptions, shortCasts, stepProgress, tableDraftComplete, tableMost, tableSlotOrder, takenSlot, tiedTo, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { commanderNote } from '../../presentation/live-effects.ts';
-import { chargedNote, draftedPairs, pairTablePick, subjectSlots, type PairEnd, type TablePairing } from '../../decisions/table-pairing.ts';
+import { chargedNote, draftedCost, draftedPairs, pairTablePick, subjectSlots, type PairEnd, type TablePairing } from '../../decisions/table-pairing.ts';
 import { ownCreatureTypes } from '../../presentation/creature-types.ts';
 import { voteProgress } from '../../presentation/live-log-panel.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
@@ -19,7 +19,6 @@ import { answersSoFar, waitingTitle } from './choosing.ts';
 import { liveForm } from './live-form.tsx';
 import { livePicture, liveThumb } from './live-media.tsx';
 import { listNames, PAIR_WORDS, pairChoose, sourceName, type BrowseState, type DraftState, type DraftStep } from './live-table-model.ts';
-import { PaymentCost } from './PaymentStrip.tsx';
 import type { StackDecision } from './StackDecision.tsx';
 import type { LiveAutopilot } from './use-live-autopilot.ts';
 import type { LiveFormState } from './use-live-form.tsx';
@@ -297,7 +296,7 @@ export function useDecisionRow({
     const waits = !!armed && (state.pack?.flatMap((id) => subjectSlots(pairing, id).slice(0, 1)) ?? [armed]).some((slot) => !state.picks[slot.slot]?.length);
     const next = !waits || stage.galleryOpen || pairing.role === 'pair' ? null : pairing.role === 'attack' ? 'Choose whom to attack' : `Choose what ${armed!.subject.label.split(' · ')[0]} blocks`;
     const says = next ? [next, charged].filter(Boolean).join('. ') : short ?? charged;
-    return { ...words, ...(says ? { prompt: says, about: says } : {}), progress: `${pairs.length} ${pairs.length === 1 ? gesture.one : gesture.many}`,
+    return { ...words, ...(says ? { prompt: says, about: says } : {}), progress: <PlayManaText text={[`${pairs.length} ${pairs.length === 1 ? gesture.one : gesture.many}`, draftedCost(asked, pairing, state.picks)].filter(Boolean).join(' · ')} />,
       alert: declaration.retry ? 'Could not check this declaration' : null, options, commits, primary: most ? 'confirm' : 'none', busy: !current,
       // An attack given up, or a cast without its targets, is only ever a click.
       ...(waits ? { space: null } : most && explanation.empty ? { space: !empty ? 'confirm' : !none && !armed && pairing.role === 'block' ? 'none' : null } : {}),
@@ -312,39 +311,10 @@ export function useDecisionRow({
     commits.unshift({ id: 'spend', label: explanation!.submit!, disabled: !payment.ready || !answer, onSelect: () => { if (answer) respond(answer); } });
     return { progress: built.progress, content: built.options, trayed: built.trayed, primary: pilot ? 'pay' : 'spend' };
   }
-  /** Declaration production and spending from the pool. */
+  /** Spending from the pool; what makes the mana is the payment strip's. */
   function payRow(): Row | null {
     if (!asked || !draft || !request || !words || !explanation || asked.shape.shape !== 'pay') return null;
     const shape = asked.shape;
-    if (payment.production) {
-      const staged = payment.manual[0];
-      // A plan that taps creatures the player hasn't seen, or one that only
-      // starts by hand, is laid out first; the next press pays it.
-      const lay = payment.unseen || !payment.payable ? payment.auto : null;
-      const picks = payment.edited?.picks ?? [], paid = !lay && picks.length > 0 && payment.symbols.status === 'paid';
-      const says = !lay && (payment.laid || paid || payment.creatures.length > 0);
-      // One source alone can be activated by itself; anything more, or one that settles the cost, is paid as the plan the table shows.
-      const several = payment.laid || paid || picks.length > 1 || (picks.length > 0 && !staged);
-      // An attack or block cost is paid from the bar like a spell's: activating one source leads only where core has no plan around it.
-      const main = several || (pilot && payment.production.exit && (!staged || payment.readNow === null || !!lay || payment.payable)) ? 'auto' : 'activate';
-      const commits: RowAction[] = [
-        { id: 'undo', label: 'Undo', disabled: !payment.undo, onSelect: () => payment.undo?.() },
-        { id: 'finish', label: payment.production.finish, disabled: !payment.production.exit && picks.length > 0,
-          onSelect: () => respond(finishAnswer(true)) },
-        { id: 'activate', label: payment.production.activate, title: staged?.effect || undefined, disabled: !staged || several || !!payment.chooser,
-          onSelect: () => { if (staged) payment.activate(staged.plan); } },
-        // Core's plan for the whole cost, with any land staged by hand.
-        ...(pilot ? [{ id: 'auto', label: says ? payment.payLabel : 'Auto-pay', disabled: !lay && !payment.payable, onSelect: lay ?? payment.pay }] : []),
-      ];
-      return { ...words, alert: payment.attention, options: [], commits, busy: !payment.ready, primary: main,
-        ...(!payment.production.exit && { space: staged ? 'activate' : 'finish' }),
-        ...(main === 'auto' && { space: 'auto' }),
-        // The longer label is measured anew.
-        layout: says ? 'pay' : '',
-        name: payment.symbols.step ? `Pay for ${payment.symbols.step.name}` : staged?.effect || words.name, about: payLine(shape),
-        content: <><PaymentCost shape={shape} payment={payment} pool={undefined} />
-          {payment.insufficient && <span role="status">Insufficient mana</span>}</> };
-    }
     const only = shape.step.step === 'spend' ? shape.step.forced : undefined;
     const commits: RowAction[] = only?.step === 'spend'
       ? [{ id: 'spend', label: explanation.submit!, onSelect: () => respond({ answer: 'pay', pay: only }) }]
@@ -385,7 +355,7 @@ export function useDecisionRow({
     if (!request || !asked || !draft || !binding || autopilot.passing || autopilot.forcing || (catching && !payment.sources)) return setupRow();
     if (!explanation || !words) return null;
     const ballots = asked.reason.reason === 'choose_value' && asked.reason.kind === 'vote' ? voteProgress(view, chipNames) : null;
-    if (payment.produce && !payment.production) return null;
+    if (payment.produce) return null;
     if (payment.follow) return { ...words, name: payment.nameOf(payment.follow), options: [], commits: [], busy: !current };
     if (stage.even) return null;
     if (payment.orderAt) return { ...words, options: [], commits: [], busy: !current };

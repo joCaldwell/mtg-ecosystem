@@ -5,10 +5,10 @@ import { bindingKey, type DecisionCompletion, type DecisionRequest, type Label }
 import { lateSpace } from '../../decisions/late-space.ts';
 import { castPool, libraryCards, libraryLayout } from '../../decisions/library-view.ts';
 import { unasked } from '../../mana/cost.ts';
-import { poolText, type Advise, type Pilot, type PilotNamed } from '../../decisions/payment.ts';
+import { finishAnswer, poolText, type Advise, type Pilot, type PilotNamed } from '../../decisions/payment.ts';
 import type { HeldPasses, PriorityStops } from '../../decisions/priority-stops.ts';
 import { chooseTablePick, keepsTargets, onTableHandles, modeSlotNames, openingTableDraft, pilePrompt, promptTableOptions, seatHandle, tableAnswer, tableDraftComplete, tablePick, namedSlots, type TableDraft, type TableOption } from '../../decisions/table-choice.ts';
-import { dropTablePairs, tablePairing } from '../../decisions/table-pairing.ts';
+import { dropTablePairs, pairHandles, redraft, tablePairing, type TablePairing } from '../../decisions/table-pairing.ts';
 import type { QueuedCoin } from '../../presentation/coin-feed.ts';
 import type { CombatForecast } from '../../presentation/combat-forecast.ts';
 import { fromTop } from '../../presentation/library-words.ts';
@@ -29,7 +29,7 @@ import { liveThumb } from './live-media.tsx';
 import { LiveBar, type LiveBack, type PassOffer } from './LiveBar.tsx';
 import { muteOffers } from './ability-mutes.ts';
 import { useLiveDecisionBand } from './LiveDecisionBand.tsx';
-import { clickable, foesOf, handByName, MOVES, NO_CARDS, NO_RULES, partnerBoard, sharedBoard, sourceName, tableCards, withHandOrder, type BrowseState, type DraftState, type DraftStep, type LiveBeats, type Move, type TableRules } from './live-table-model.ts';
+import { clickable, declareStep, foesOf, handByName, MOVES, NO_CARDS, NO_RULES, partnerBoard, sharedBoard, sourceName, tableCards, withHandOrder, type BrowseState, type DraftState, type DraftStep, type LiveBeats, type Move, type TableRules } from './live-table-model.ts';
 import { useStackDecision } from './StackDecision.tsx';
 import { useLiveAdapter } from './use-live-adapter.ts';
 import { useOutLine } from './use-out-line.ts';
@@ -283,7 +283,10 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   // No current request (or a new one) drops the draft, pairs included.
   const identity = binding && asked && request ? JSON.stringify([bindingKey(binding), asked.candidates, asked.shape]) : '';
   const opening = asked ? openingTableDraft(asked, castPool(asked, explanation, (id) => reachable.has(id), (id) => !!cardAt(id)).length) : [];
-  const fresh = (): DraftState => ({ identity, picks: opening, focus: null, armed: null, past: [] });
+  // The attack or block last sent: Redeclare opens the question again with its picks.
+  const [declared, setDeclared] = useState<{ readonly step: string; readonly role: TablePairing['role']; readonly pairs: ReturnType<typeof pairHandles>; readonly again?: true } | null>(null);
+  const kept = () => declared?.again && asked && pairing?.role === declared.role && declared.step === declareStep(view) ? redraft(asked, pairing, declared.pairs) : null;
+  const fresh = (): DraftState => ({ identity, picks: kept() ?? opening, focus: null, armed: null, past: [] });
   const [local, setLocal] = useState<DraftState>(fresh);
   // A new decision or binding drops the draft while rendering, so a stale
   // pick can never be confirmed for one frame. A moment with no decision
@@ -339,6 +342,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   function send(picks: TableDraft): boolean {
     if (!asked || !tableDraftComplete(asked, picks)) return false;
     if (asked.reason.reason === 'attackers') setExerted([]);
+    if (pairing && pairing.role !== 'pair') setDeclared({ step: declareStep(view), role: pairing.role, pairs: pairHandles(pairing, picks) });
     if (asked.reason.reason === 'optional_attack_costs')
       setExerted(picks.flat().flatMap((i) => { const c = asked.candidates[i]; return c?.candidate === 'object' && explanation?.candidates?.[i]?.verb === 'Exert' ? [c.object] : []; }));
     return respond(tableAnswer(asked, picks));
@@ -357,10 +361,13 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   }
   function respond(response: DecisionCompletion['response']): boolean {
     if (!current || !draft || !binding) return false;
+    if (response.answer === 'cancel') setDeclared(null);
     const intent = originalDecisionIntent(draft, { binding: { ...binding }, response });
     if (intent) sendIntent(intent);
     return !!intent;
   }
+  /** Gives up a declaration that costs too much, to choose again from its picks. */
+  const redeclare = () => { if (respond(finishAnswer(true))) setDeclared((sent) => sent && { ...sent, again: true }); };
   const moveFor = (option: TableOption) => {
     const c = asked?.candidates[option.index];
     const to = c?.candidate === 'action' ? MOVES[c.action.action] : undefined;
@@ -515,7 +522,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
     cardAt, chipNames, opponentCards, seatName, printed, departed, reachable, pick, pairing, declaring,
     declaration, state, draftStep, stepBack, take, takes, offered, openingAction, browse, setBrowse,
     send, respond, pilot, autopilot, payment, stage, stackDecision, form, bar, beatHurried: beat.hurried,
-    spaceHeld, setSpaceHeld, unseen, hold, late,
+    spaceHeld, setSpaceHeld, unseen, hold, late, redeclare,
   });
 
   const { shown, table, rollNotice, revealNotice } = useLiveTableView({

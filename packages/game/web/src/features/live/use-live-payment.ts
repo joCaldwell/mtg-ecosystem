@@ -187,7 +187,7 @@ export function useLivePayment({
   /** Opens a source's outputs on the card, or closes them, keeping everything picked so far. */
   const openChooser = (id: string | null, half?: Production) =>
     setEdit((e) => ({ picks: null, ...(e?.key === identity && e), key: identity, chooser: id, half }));
-  // An attack or block tax waits for Auto-pay: the player sees it only once declaring.
+  // An attack or block tax waits for Pay: the player sees it only once declaring.
   const equivalent = !!produce?.equivalent && !!payKey && !production && !!pilot && !edited && note?.key !== payKey;
   const [adviceRead, setAdviceRead] = useState<AdviceRead | null>(null);
   const [retries, setRetries] = useState(0);
@@ -290,10 +290,8 @@ export function useLivePayment({
     // In a step that only mana already used can pay: core's plan from the waiting sources on.
     : answered && probe?.projected?.covered ? () => setEdit({ key: identity, picks: [...picks.filter(p => 'tap' in p), ...keptReserve,
       ...waits, ...offeredAs(probe.fill), ...heldPicks(probe.fill_reserve, shape?.pool ?? [])], chooser: null, before: edited?.picks ?? null }) : null;
-  // Such a creature the player has neither chosen nor been shown by Auto.
-  const unseen = !laid && creatures.some(id => !manual.some(p => p.plan.source === id) && !tapReserved.has(id));
   const payer = produce?.tap_payers[0];
-  const alternative = payer ? explanation?.candidates?.[payer.candidate]?.verb : explanation?.submit;
+  const alternative = production ? undefined : payer ? explanation?.candidates?.[payer.candidate]?.verb : explanation?.submit;
   // A payer under more than one keyword names the one core assigned it; any
   // other payer uses the spell's verb.
   const tapVerb = (id: string) => {
@@ -555,7 +553,7 @@ export function useLivePayment({
   const exiles = !!exile && !exile.rest && !payer;
   const continuing = (!payer || !!plan.length) && (delve === null || !!payer || exiles || plan.some(p => !p.mana.length)) && !insufficient && !paid?.covered && !paid?.funding && !chooser &&
     (plan.length ? (answered || !advise) && (manualRoute || exiles || offeredAdvice?.advice.kind === 'none' || !!adviceRead?.uncounted || plan.some(p => !p.mana.length))
-      : manualRoute);
+      : manualRoute && !production?.exit);
   /** Pays the picks, then goes on to the question which cards to exile. */
   const exiling = useRef<{ readonly key: string | null; readonly token: DecisionRequest['token'] } | null>(null);
   const exileCards = () => { if (!ready || !asked) return; exiling.current = { key: payKey, token: asked.token }; pay(); };
@@ -567,7 +565,7 @@ export function useLivePayment({
   });
   const finishing = !!alternative && !!explanation?.submit && !manual.length && !chooser;
   const proceed = finishing || continuing || !!alternative;
-  const paySpace = ready && produce && !production && payable ? pay : null;
+  const paySpace = ready && produce && payable ? pay : null;
   const staged = running ? plan : manual;
   // A source core's count leaves idle was not used, and must not look so.
   const used = staged.filter(p => !unpaid(p.plan.source) && !paid?.idle.includes(p.plan.source)).map(p => p.plan.source);
@@ -672,9 +670,9 @@ export function useLivePayment({
 
   return {
     payKey, sources, production, payStack, payResolving, payment, running, shape, produce, ready, nameOf, available,
-    edited, manual, chooser, stage, openChooser, resetEdit, equivalent, readNow, staging, answered, advised, suggested, fill, plan, payLabel, auto, laid, unseen, creatures,
+    edited, manual, chooser, stage, openChooser, resetEdit, equivalent, readNow, staging, answered, advised, suggested, fill, plan, payLabel, auto,
     paid, symbols, links, lines, step, probing, probe, movable, awaiting, leftOut, markOf, paysFor, reserveMana, takeReserve, poolLeft, dark, handed, tapPayers, tapReserved, tapSuggest, tapVerb, tappable, tapFor, tapsOnClick, alternative,
-    waterbend: produce?.waterbend ?? null, exile, exileCards: exiles ? exileCards : null, insufficient, undo, cancel, runPlan, chooseSource, choices, manaAmount, follow, orderAt, activate, halvesPick,
+    waterbend: produce?.waterbend ?? null, exile, exileCards: exiles ? exileCards : null, insufficient, undo, cancel, runPlan, chooseSource, choices, manaAmount, follow, orderAt, halvesPick,
     pay, finishing, continuing, proceed, payable, paySpace, staged, used, tapKey, attention, unplanned, retryAdvice,
     stays: stays?.key === requestKey && stays.text || null,
   };

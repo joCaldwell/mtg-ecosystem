@@ -38,6 +38,8 @@ export interface LiveDecisionBandInput extends DecisionRowInput {
   readonly unseen: RefObject<boolean>;
   readonly hold: () => void;
   readonly late: LateSpace;
+  /** Goes back from what an attack or block costs to choosing it. */
+  readonly redeclare: () => void;
 }
 
 /** Builds the decision band above the hand (`PaymentStrip`, `TableDecisionBar`,
@@ -46,7 +48,7 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
   const {
     scope, model, view, request, asked, explanation, current, catching, identity, requestKey,
     status, limit, inFlight, answeredFor, pressed, cardAt, state, respond,
-    autopilot, payment, stage, bar, beatHurried, spaceHeld, setSpaceHeld, unseen, hold, late,
+    autopilot, payment, stage, bar, beatHurried, spaceHeld, setSpaceHeld, unseen, hold, late, redeclare,
   } = input;
 
   const { row, refusal, stepNote } = useDecisionRow(input);
@@ -126,12 +128,12 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
       {'members' in option ? <GroupedChoice group={option} busy={row.busy} /> : rowButton(option, false)}</Fragment>)}
   </> : null;
   const barAlert = row ? stepNote ?? refusal ?? row.alert : null;
-  const strip = limit ? limit : !stage.browsed && payment.produce && !payment.production && payment.shape && explanation && !payment.equivalent ? <PaymentStrip name={explanation.name} prompt={explanation.prompt} cancelLabel={explanation.cancel}
+  const strip = limit ? limit : !stage.browsed && payment.produce && payment.shape && explanation && !payment.equivalent ? <PaymentStrip name={payment.production ? explanation.prompt : explanation.name} prompt={explanation.prompt} cancelLabel={explanation.cancel}
     shape={payment.shape} payment={payment} label={payment.payLabel} clearable={!!payment.edited?.picks?.length || !!payment.produce.tapped.length} pool={model.player.pool}
     entry={payment.payStack && !payment.payResolving ? autopilot.topEntry : undefined} view={view} cardAt={cardAt} makers={payment.payment?.makers}
     pay={payment.payable ? payment.pay : null} auto={payment.auto}
     undo={payment.undo} cancel={payment.cancel} busy={!payment.ready} alert={payment.attention} retry={payment.retryAdvice}
-    insufficient={payment.insufficient} waterbend={payment.waterbend} exile={payment.exile} alternative={payment.alternative ?? null} proceed={payment.proceed ? {
+    insufficient={payment.insufficient} waterbend={payment.waterbend} exile={payment.exile} alternative={payment.alternative ?? null} redeclare={payment.production?.exit ? { label: payment.production.finish, onSelect: redeclare } : null} proceed={payment.proceed ? {
       label: payment.exileCards ? 'Exile cards' : payment.finishing || !payment.continuing ? payment.alternative ?? 'Continue' : 'Continue', disabled: !payment.finishing && !payment.continuing,
       onSelect: payment.plan.length && !payment.finishing ? payment.exileCards ?? payment.pay : () => respond(finishAnswer(true)),
     } : null} /> : row ? <TableDecisionBar label={row.name} busy={row.busy}

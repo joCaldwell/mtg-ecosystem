@@ -256,6 +256,8 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   if (options.delve) (request.shape as { step: object }).step = { ...(request.shape as { step: object }).step, delve: options.delve };
   // `asks`: the first source paid with asks for a creature, then core asks for the rest, its {G} now in reserve.
   let paying = request; const context = read.state.observation.decision_context!;
+  // `priced`: the attack sent, core asks for its cost, and Redeclare asks for the attack again.
+  const priced = options.priced && structuredClone(request), tax = { token: 'synthetic-tax', candidates: [], reason: { reason: 'mana', source: null }, shape: { shape: 'pay', anchor: { anchor: 'declaration' }, cost: { generic: '2', colored: [] }, pool: [], step: { step: 'produce', tap_payers: [], tapped: [], sources: [], equivalent: false } } };
   // `spends`: the payment is a mana ability's own, which no plan pays.
   if (options.spends) request.reason = { reason: 'mana', source: hand[0]!.handle } as never;
   const put = (decision: object, about: object) => { read = structuredClone(read); read.next = String(BigInt(read.next) + BigInt(1));
@@ -337,6 +339,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
       commands.push(command.command.answer);
       // `spends`: paid, core next asks to spend the mana and has one way to.
       if (options.spends && commands.length === 1 && request.shape.shape === 'pay') { consumed.add(command.command_id); put({ token: 'synthetic-spend', reason: { reason: 'spend_mana', source: hand[0]!.handle }, candidates: [], shape: { ...request.shape, step: { step: 'spend', forced } } }, { candidates: [] }); }
+      if (priced) { consumed.add(command.command_id); if (commands.length === 1) put(tax, { candidates: [], slots: [], empty: null, production: { activate: 'Activate', finish: 'Redeclare', exit: true } }); else put({ ...priced, token: 'synthetic-again' }, {}); }
       if (options.refuse) { await route.fulfill({ json: { status: 'rejected', reason: 'invalid_response', command_id: command.command_id } }); return; }
       if (request.token === 'synthetic-ask') { consumed.add(command.command_id); put({ ...paying, token: 'synthetic-rest', shape: { ...paying.shape, pool: mana({ G: '1' }) } }, {}); }
       const pay = command.command.answer.pay, shape = request.shape;
@@ -524,9 +527,9 @@ test('mana of any color pays all but {C}: the payment keeps the printed symbols 
   await host(page, 'produce', { anyColor: true });
   await expect(page.getByRole('group', { name: /^1 generic, white, colorless, Any color can pay all but colorless/ })).toBeVisible();
 });
-test('an attack cost waits for Auto-pay on Space, though equivalent, which pays core\'s plan for the declaration', async ({ page }) => {
+test('an attack cost waits for Pay on Space, though equivalent, which pays core\'s plan for the declaration', async ({ page }) => {
   const proof = await host(page, 'produce', { declared: true, equivalent: true });
-  await expect(page.getByRole('button', { name: /^Auto-pay/ })).toBeEnabled();
+  await expect(page.getByTitle('Pay', { exact: true })).toBeEnabled();
   expect(proof.payments).toEqual([]);
   await page.keyboard.press('Space');
   await expect.poll(() => proof.payments).toMatchObject([{ token: 'synthetic-current-decision', plan: [1,0].map(i => ({ source: proof.names[i], option: 0, output: 0 })) }]);
@@ -547,33 +550,12 @@ test('Pay names the creatures it taps, all but those with mana of their own, aft
   await expect(pay).toBeEnabled();
   expect(proof.payments).toEqual([]);
 });
-test('Auto-pay for an attack cost shows a plan that taps creatures, one Undo takes it back, and Pay pays it', async ({ page }) => {
-  const proof = await host(page, 'produce', { declared: true, creatures: true });
-  const auto = page.getByRole('button', { name: /^Auto-pay/ }), pay = page.getByRole('button', { name: /^Pay · taps 2 creatures/ });
-  await auto.click();
-  await expect(pay).toBeEnabled();
-  await page.getByRole('button', { name: 'Undo', exact: true }).click();
-  await auto.click();
-  await expect(pay).toBeEnabled();
-  expect(proof.payments).toEqual([]);
-  // Taken off and put back, a source is the player's own pick, and Auto lays the taps again.
-  const staged = page.getByRole('button', { name: /^Choosable: Undo / });
-  await staged.first().click();
-  await expect(staged).toHaveCount(1);
-  await page.getByRole('button', { name: /^Choosable: Activate/ }).first().click();
-  await expect(staged).toHaveCount(2);
-  await auto.click();
-  await expect(pay).toBeEnabled();
-  await page.keyboard.press('Space');
-  await expect.poll(() => proof.payments).toMatchObject([{ taps: [{ candidate: 2 }], plan: [1,0].map(i => ({ source: proof.names[i], option: 0, output: 0 })) }]);
-});
 test('an attack cost paid with a land and reserve mana sends both with Space', async ({ page }) => {
   const proof = await host(page, 'produce', { declared: true, doubled: true, reserve: { R: '1' } });
   await page.getByRole('button', { name: 'Red mana, 1 in reserve, pays generic' }).click();
   await page.locator(`[data-play-id="${proof.names[1]}"]`).click();
   await expect(page.getByRole('status').filter({ hasText: '1 generic left to pay' })).toBeAttached();
-  // Auto lays the last source, then pays the plan the table shows.
-  await page.keyboard.press('Space');
+  await page.getByRole('button', { name: 'Auto', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Pay', exact: true })).toBeEnabled();
   await page.keyboard.press('Space');
   await expect.poll(() => proof.payments).toMatchObject([{ plan: [1, 0].map(i => ({ source: proof.names[i] })), reserve: [{ group: 0, amount: '1', pays: { use: 'part', part: 'generic' } }] }]);
@@ -831,12 +813,20 @@ test('a card a rule stops says why and takes no click', async ({ page }) => {
   expect(proof.commands).toEqual([]);
 });
 
-test('an attack that costs says so on the attacker before it is declared', async ({ page }) => {
+test('an attack that costs says so on the attacker and in all, and Redeclare comes back to its picks', async ({ page }) => {
   const proof = await host(page, 'attack', { priced: true });
   await page.getByRole('button', { name: /^Choosable: Attack\b/ }).first().click();
   await page.getByRole('button', { name: /^Attack with .*: Seat 2$/ }).click();
-  await expect(page.getByTitle(/^Costs .* to attack Seat 2$/)).toBeVisible();
+  const price = page.getByTitle(/^Costs .* to attack Seat 2$/), attack = page.getByRole('button', { name: 'Attack', exact: true });
+  await expect(price).toBeVisible();
+  await expect(page.getByRole('img', { name: '1 attacker · 2 generic' })).toBeVisible();
   expect(proof.commands).toEqual([]);
+  await attack.click();
+  await page.getByRole('button', { name: 'Redeclare', exact: true }).click();
+  await expect(price).toBeVisible();
+  await attack.click();
+  await expect.poll(() => proof.commands.length).toBe(3);
+  expect(proof.commands[2]).toEqual(proof.commands[0]);
 });
 
 test('a yield answers only the offered priority pass, and cancelling it is one click', async ({ page }) => {
@@ -1286,7 +1276,7 @@ test('a set kept for another seat opens its board, the earlier keep marked', asy
   await host(page, 'keep');
   await expect(page.getByRole('button', { name: "Show Seat 2's board" })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('button', { name: /Kept for Seat 2/ })).toHaveCount(1);
-  await expect(page.getByRole('region', { name: 'Test' })).toContainText('Seat 2 → yes');
+  await expect(page.getByRole('img', { name: '1 attacker · 2 generic' })).toBeVisible();
 });
 
 for (const many of [1, 2]) test(`what may stay tapped: ${many === 1 ? 'one permanent is a yes or no' : 'several say how many stay'}`, async ({ page }) => {
