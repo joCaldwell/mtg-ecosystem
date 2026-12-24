@@ -11,7 +11,7 @@ use crate::engine::{
     Act, Action, Candidate, CostChoiceAction, CostN, Decision, DecisionContext,
     DeclarationProduction, Frame, JointRule, KeywordAbility, ManaAbilityIdentity, ManaEffect,
     OrderDirection, PayStep, PlayerId, Quantity, Reason, Rules, RulesTxn, Shape, Things, Viewer,
-    battlefield_entry, face_down, payment, payments,
+    battlefield_entry, chosen_cost, face_down, payment, payments,
 };
 use mtg_contracts::kir::Stat;
 use mtg_contracts::{
@@ -296,11 +296,13 @@ pub(super) fn describe(
                 _ => "Fund this ability",
             };
             name = payment_title(txn, viewer, frame).or(name);
+            ctx.then = still_to_pay(txn, frame);
             ("Payment", prompt.into())
         }
         SpendMana { .. } => {
             commit = Some("Pay");
             name = payment_title(txn, viewer, frame).or(name);
+            ctx.then = still_to_pay(txn, frame);
             ("Payment", "Choose mana to spend".into())
         }
         _ => unreachable!("non-payment reason routed to payment::describe"),
@@ -673,6 +675,34 @@ pub(super) fn object_cost_detail(cost: &Things, count: Option<u32>, detail: Deta
     words(&filter, &format!("untapped {item}"), whose)
 }
 
+/// "Sacrifice a creature and discard a card": what the spell or ability whose
+/// mana is being paid still asks for (CR 601.2h).
+fn still_to_pay(txn: &RulesTxn, frame: &Frame) -> Option<String> {
+    let (Frame::Mana { .. } | Frame::SpendMana { .. }) = frame else {
+        return None;
+    };
+    let terms = chosen_cost::terms_to_come(txn, txn.top().ok()?).ok()?;
+    let words: Option<Vec<_>> = terms.iter().map(cost_term_words).collect();
+    words.filter(|words| !words.is_empty()).map(joined_words)
+}
+
+/// "Pay {1} and 2 life", "Sacrifice a creature and discard a card".
+fn joined_words(parts: impl IntoIterator<Item = String>) -> String {
+    let mut words = String::new();
+    for part in parts {
+        if words.is_empty() {
+            words = part;
+            continue;
+        }
+        let part = part
+            .strip_prefix("Pay ")
+            .map_or_else(|| part[..1].to_lowercase() + &part[1..], str::to_owned);
+        words += " and ";
+        words += &part;
+    }
+    words
+}
+
 /// "Pay {1} and sacrifice an artifact": a whole cost paid while something
 /// resolves.
 pub(in crate::engine) fn cost_words(cost: &mtg_contracts::kir::LockedCost) -> String {
@@ -686,20 +716,7 @@ pub(in crate::engine) fn cost_words(cost: &mtg_contracts::kir::LockedCost) -> St
         CostTerm::Life(n) => format!("Pay {n} life"),
         term => cost_term_words(term).unwrap_or_default(),
     });
-    let mut words = String::new();
-    for part in mana.into_iter().chain(terms) {
-        if words.is_empty() {
-            words = part;
-            continue;
-        }
-        // "Pay {1} and 2 life".
-        let part = part
-            .strip_prefix("Pay ")
-            .map_or_else(|| part[..1].to_lowercase() + &part[1..], str::to_owned);
-        words += " and ";
-        words += &part;
-    }
-    words
+    joined_words(mana.into_iter().chain(terms))
 }
 
 /// CR 701.17a: "Mill a card", "Mill four cards".

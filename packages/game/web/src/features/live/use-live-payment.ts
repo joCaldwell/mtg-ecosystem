@@ -566,8 +566,10 @@ export function useLivePayment({
   // mana now. Lands staged by hand turn it into that plan's Continue when one
   // is due, else hold it disabled.
   const manualRoute = !payKey || !pilot || !advise || readNow === 'failed' || !asked?.cancel;
+  // Core knows no plan, and nothing left here pays a part still owed.
+  const deadEnd = offeredAdvice?.advice.kind === 'none' && !owedParts.some(part => has(payables, part));
   const continuing = (!payer || !!plan.length) && !insufficient && !paid?.covered && !paid?.funding && !chooser &&
-    (plan.length ? (answered || !advise) && (manualRoute || offeredAdvice?.advice.kind === 'none' || !!adviceRead?.uncounted || plan.some(p => !p.mana.length))
+    (plan.length ? (answered || !advise) && (manualRoute || deadEnd || !!adviceRead?.uncounted || plan.some(p => !p.mana.length))
       : manualRoute && !production?.exit);
   const finishing = !!alternative && !!explanation?.submit && !manual.length && !chooser;
   const proceed = finishing || continuing || !!alternative;
@@ -623,7 +625,8 @@ export function useLivePayment({
     return [...kinds.values()].map(kind => {
       const use = ready ? kindUse(kind) : undefined, part = use && (step ? 'source' : partFor(use.pays));
       const pays = part === 'source' ? `for ${nameOf(step!)}` : part && partWords(part);
-      return { ...kind, word: manaWord(kind), note: manaNote(kind, true), pays: pays ?? null };
+      return { ...kind, word: manaWord(kind), note: manaNote(kind, true), pays: pays ?? null, idle: !ready || pays ? undefined
+        : told?.covered ? 'nothing left to pay' : step ? `can't pay for ${nameOf(step)}` : `can't pay what is left${kind.rule ? '' : ', only a source that asks for mana'}` };
     });
   })();
   /** The viewer's pool in a payment, what this payment tells apart first: as it is while untouched, then the reserve's

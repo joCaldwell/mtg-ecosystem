@@ -130,6 +130,8 @@ fn static_activation_bans_cover_priority_advice_planner_loyalty_and_aura_hosts()
             &g,
             &format!("can_mana 0=y; can_mana 3=y; can_act 1={a}; can_act 2={a}"),
         );
+        let stopped = if matrix { "-/1,2" } else { "-" };
+        check(&g, &format!("stopped 0={stopped}"));
         let o = g.observe_seat(0);
         for name in ["Llanowar Elves", "Kamahl, Pit Fighter", "Sol Ring"] {
             assert_eq!(

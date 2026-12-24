@@ -29,7 +29,7 @@ pub(super) fn rows(
     let mut rows = vec![];
     let restrictor = txn.stack_restrictor()?;
     let bans = txn.player_bans(viewer)?;
-    let sources = match restrictor.is_some() || !bans.is_empty() {
+    let sources = match restrictor.is_some() || !bans.is_empty() || txn.may_ban_objects() {
         true => ability_sources(txn, viewer)?,
         false => vec![],
     };
@@ -57,15 +57,26 @@ pub(super) fn rows(
                 }
             }
         }
-        let by = source(txn, viewer, effect);
-        rows.push(StoppedCasts {
-            cards: stopped(&held, |spell| txn.forbids_cast(viewer, action, spell))?,
+        rows.push(made_by(
+            source(txn, viewer, effect),
+            stopped(&held, |spell| txn.forbids_cast(viewer, action, spell))?,
             abilities,
-            text: by
-                .as_ref()
-                .map_or_else(|| "An effect forbids this".into(), |by| by.text.clone()),
-            by,
-        });
+        ));
+    }
+    // CR 602.5: the rules about the permanents themselves.
+    let mut banned: Vec<(EffectKey, Vec<ObjectHandle>)> = vec![];
+    for (handle, id) in &sources {
+        for (effect, _) in txn.object_activation_bans(*id)? {
+            let made = maker(txn, &effect);
+            match (banned.iter_mut()).find(|(other, _)| maker(txn, other) == made) {
+                Some((_, abilities)) if abilities.contains(handle) => {}
+                Some((_, abilities)) => abilities.push(handle.clone()),
+                None => banned.push((effect, vec![handle.clone()])),
+            }
+        }
+    }
+    for (effect, abilities) in banned {
+        rows.push(made_by(source(txn, viewer, &effect), vec![], abilities));
     }
     rows.push(StoppedCasts {
         cards: stopped(&held, |spell| txn.lacks_legend(viewer, spell))?,
@@ -75,6 +86,22 @@ pub(super) fn rows(
     });
     rows.retain(|row| !row.abilities.is_empty() || !row.cards.is_empty());
     Ok(rows)
+}
+
+/// The row of the rule `by` makes, in its words.
+fn made_by(
+    by: Option<DecisionSource>,
+    cards: Vec<ObjectHandle>,
+    abilities: Vec<ObjectHandle>,
+) -> StoppedCasts {
+    StoppedCasts {
+        cards,
+        abilities,
+        text: by
+            .as_ref()
+            .map_or_else(|| "An effect forbids this".into(), |by| by.text.clone()),
+        by,
+    }
 }
 
 /// The viewer's permanents, and their cards in hand and graveyard, with an

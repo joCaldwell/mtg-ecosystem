@@ -297,6 +297,10 @@ pub struct DecisionContext {
     pub fate: Option<VisiblePickFate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cancel: Option<String>,
+    /// CR 601.2h, 602.2b: while the mana of a spell or ability is paid, the rest
+    /// of its cost that takes objects not chosen yet: "Sacrifice a creature".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub then: Option<String>,
     /// Only for producing mana during an attack or block declaration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub production: Option<DeclarationProduction>,

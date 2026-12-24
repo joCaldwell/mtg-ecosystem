@@ -84,6 +84,7 @@ export function useLiveAdapter({
   // What forbids casting this card or using its abilities, in core's words; it says only at priority.
   const stopped = (id: string) => playing ? stoppedCast(explanation, id,
     (by) => sourceName(cardAt(by.object ?? '')?.face.name) ?? printed.get(by.oracle_id)?.name) : [];
+  const banned = new Set(view.objects.filter(({ zone, activation_ban }) => zone.zone === 'battlefield' && activation_ban).map(({ handle }) => handle));
   // Core's offer to unlock this door of a Room (CR 709.5e): its locked half
   // takes the click, the bar keeps the same option for the keyboard.
   const doorOption = (id: string, half: 0 | 1) => playing && !payment.sources && !payment.running && !form.splitOn
@@ -215,7 +216,8 @@ export function useLiveAdapter({
       }
       if (payment.follow === id) return { label: 'Choose mana', grouped: true };
       if (!current || !pick || ordering) return null;
-      const here = offered(id), forbidden = stopped(id), said = forbidden.map((label) => ({ label, quiet: true }));
+      // A permanent's own facts name what stops its abilities.
+      const here = offered(id), forbidden = banned.has(id) ? [] : stopped(id), said = forbidden.map((label) => ({ label, quiet: true }));
       // A card core forbids casting is dark and says why; another use of it keeps it lit, saying both.
       if (!here.length) return said.length ? { label: forbidden.join('. '), dark: true, offers: said } : null;
       const picked = here.some((option) => state.picks[option.slot]?.includes(option.index));

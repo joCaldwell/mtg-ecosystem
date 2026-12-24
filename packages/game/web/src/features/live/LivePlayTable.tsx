@@ -611,12 +611,13 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
         text={deciding || autopilot.warn || over !== null || outs || barView.setup ? null : bar.feedback} />}
     </div>
     {autopilot.warn && <dialog ref={autopilot.dialog} className={styles.warning} aria-label="Pass with mana floating?"
+      onKeyDown={(e) => { if (e.repeat && e.key === ' ') e.preventDefault(); }}
       onCancel={(e) => { e.preventDefault(); autopilot.keepMana(); }}>
       <b>Pass with mana floating?</b>
       <p>{poolText(autopilot.emptying().map(unasked))} will empty at the end of this step.</p>
       <TableActions label="Floating mana">
         <TableAction onClick={autopilot.keepMana}>Keep priority</TableAction>
-        <TableAction tone="go" onClick={() => { autopilot.clearWarn(); autopilot.warn!.go(); }}>Pass</TableAction>
+        <TableAction tone="go" keys={['Space']} onClick={() => { autopilot.clearWarn(); autopilot.warn!.go(); }}>Pass</TableAction>
       </TableActions>
     </dialog>}
     {drawers.keysOpen && <HotkeySheet groups={replay ? REPLAY_HOTKEYS : LIVE_HOTKEYS} onClose={() => drawers.setKeysOpen(false)} />}

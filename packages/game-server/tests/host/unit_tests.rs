@@ -154,8 +154,8 @@ mod autopilot {
     use mtg_contracts::Color;
 
     use mtg_core::{
-        Action, ActivatedAbilityIdentity, Answer, Candidate, ManaHint, ObjectHandle, PlayerId,
-        Reason, TurnStep,
+        Action, ActivatedAbilityIdentity, Answer, Candidate, Flag, ManaHint, ObjectHandle,
+        PlayerId, Reason, TurnStep,
     };
     use mtg_server::autopilot::*;
     use mtg_server::protocol::{PassStops, PilotWhy, Verdict};
@@ -232,18 +232,12 @@ mod autopilot {
             assert_eq!(&offered, mutes, "{name}");
             let verdict = status.open.unwrap();
             assert_eq!(verdict.token, token, "{name}");
-            let passes = matches!(
-                verdict.verdict,
-                Verdict::Pass {
-                    floating: false,
-                    ..
-                }
-            );
-            assert_eq!(passes, pass, "{name}");
+            let passes = matches!(verdict.verdict, Verdict::Pass { .. });
+            assert_eq!((passes, verdict.floating), (pass, false), "{name}");
             if name.starts_with("Pass all") {
                 assert_eq!(status.run, Some(2), "{name}");
             }
-            // With mana in the seat's pool the pass waits for the seat.
+            // With mana in the seat's pool it could still use, the pass waits for the seat.
             let mut floating = observation.clone();
             let seat = floating.view.viewer;
             let player = floating.view.players.iter_mut().find(|p| p.player == seat);
@@ -251,12 +245,20 @@ mod autopilot {
                 emptying: true,
                 ..mtg_core::VisibleMana::plain(Color::G, 1.into())
             });
-            let held = pilot.status(Some(&floating)).unwrap().open.unwrap().verdict;
-            assert_eq!(
-                matches!(held, Verdict::Pass { floating: true, .. }),
-                pass,
-                "{name}"
-            );
+            let wasted = pilot.status(Some(&floating)).unwrap().open.unwrap();
+            assert!(!wasted.floating, "{name}");
+            let answered = pilot.answer(&floating);
+            assert_eq!(answered.is_some(), pass, "{name}");
+            let candidates = &mut floating.decision.as_mut().unwrap().candidates;
+            candidates.push(Candidate::Action {
+                action: Action::Cast {
+                    card: ObjectHandle("opt".into()),
+                },
+            });
+            // A usable cast ends an idle pass, asked or not.
+            let held = pilot.status(Some(&floating)).unwrap().open.unwrap();
+            assert!(held.floating, "{name}");
+            let pass = matches!(held.verdict, Verdict::Pass { .. });
             assert_eq!(pilot.answer(&floating), None, "{name}");
             pilot.asked = Some(token.clone());
             let answered = pilot.answer(&floating);
@@ -281,6 +283,31 @@ mod autopilot {
                 assert_eq!(passes, then["pass"] == true, "{name}, then");
             }
         }
+    }
+
+    /// Outside Full control the host refuses an optional payment the seat
+    /// has no mana for, and logs it as unpaid.
+    #[test]
+    fn host_refuses_a_payment_the_seat_cant_make() {
+        let moments: Value = serde_json::from_str(include_str!("../pass-moments.json")).unwrap();
+        let mut observation = super::opening_observation();
+        let decision = observation.decision.as_mut().unwrap();
+        decision.reason = Reason::OptionalEffect;
+        decision.candidates = [Flag::Accept, Flag::Decline]
+            .map(|flag| Candidate::Flag { flag })
+            .into();
+        let mut pilot = Autopilot {
+            stops: serde_json::from_value(moments["stops"].clone()).unwrap(),
+            ..Autopilot::default()
+        };
+        assert_eq!(pilot.answer(&observation), None);
+        observation.decision.as_mut().unwrap().mana_hint = Some(ManaHint::Insufficient);
+        let (answer, logged) = pilot.answer(&observation).unwrap();
+        let picks = vec![vec![1]];
+        assert_eq!(answer, Answer::Pick { picks });
+        assert_eq!(logged.unwrap().why, PilotWhy::Unpaid);
+        pilot.stops.as_mut().unwrap().full = true;
+        assert_eq!(pilot.answer(&observation), None);
     }
 
     /// The host announces the one payable cost outcome outside Full control.

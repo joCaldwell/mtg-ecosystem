@@ -307,7 +307,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
         passed.push({ turn: view.turn.number, step: view.turn.step, own: true, object: top?.handle ?? null, ...(top ? { named: { oracle_id: top.triggered?.oracle_id ?? null } } : {}), why, times: 1 });
       }
       await route.fulfill({ json: { protocol_version: 2, paying: !!pay, status: { yields: stops?.yields ?? [], stack: view.stack.map((e) => ({ id: e.handle ?? e.spell ?? null, key: key(e) })), passed,
-        ...(!answered && request.reason.reason === 'priority' && { open: { token: request.token, verdict: why ? { verdict: 'pass', why, floating: !!options.floating } : { verdict: 'stop', why: { kind: 'stop' } } } }) } } }); return;
+        ...(!answered && request.reason.reason === 'priority' && { open: { token: request.token, ...(options.floating && { floating: true }), verdict: why ? { verdict: 'pass', why } : { verdict: 'stop', why: { kind: 'stop' } } } }) } } }); return;
     }
     if (path.endsWith('/draft-check') && incoming.method() === 'POST') {
       if (options.unchecked) return;
@@ -746,14 +746,17 @@ test('a source with a cost used for another asks first, and taking it back leave
   await page.keyboard.press('Space');
   await expect.poll(() => proof.payments).toMatchObject([{ plan: [{ source: proof.names[5] }, { source: proof.names[4] }, { option: 0 }] }]);
 });
-test('passing cannot discard floating mana unasked, and dismissing returns priority', async ({ page }) => {
+test('passing asks about usable floating mana: Escape keeps priority, Space passes', async ({ page }) => {
   const proof = await host(page, 'priority', { floating: true });
   const dialog = page.getByRole('dialog');
   await page.getByRole('button', { name: 'Pass', exact: true }).click();
-  await dialog.getByRole('button', { name: 'Keep priority' }).click();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
   expect(proof.commands).toEqual([]);
   await page.getByRole('button', { name: 'Pass', exact: true }).click();
-  await dialog.getByRole('button', { name: 'Pass' }).click();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Space');
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[0]] }]);
 });
 // A table menu's item: a menuitem, or a plain button where the browser has native focusgroup.

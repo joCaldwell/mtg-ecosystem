@@ -55,7 +55,7 @@ export function grantLines({ granted_abilities: grants = [] }: VisibleObject): s
  * gained keywords and protections (CR 613.1f, 707.2; lost ones are struck marks), granted
  * abilities (CR 113.10a), combat restrictions, an activation ban and a choice made as it entered.
  * With its printed abilities lost, every keyword and protection it has now came from something else. */
-export function objectState(object: VisibleObject, name: (player: number) => string): string[] {
+export function objectState(object: VisibleObject, name: (player: number) => string, stopped: readonly string[] = []): string[] {
   const lost = object.printed_abilities_lost;
   const qualities = (lost ? object.protection_qualities : object.keyword_changes?.gained_qualities) ?? [];
   const gained = keywordText([...(lost ? object.keywords : object.keyword_changes?.gained) ?? [], ...(qualities.length ? [{ text: protectionText(qualities) }] : [])]);
@@ -68,7 +68,9 @@ export function objectState(object: VisibleObject, name: (player: number) => str
     ...(lines ?? []),
     granted.size ? `Granted: ${[...granted].map(([kind, n]) => `${n} ${kind} ${n === 1 ? 'ability' : 'abilities'}`).join(', ')}` : null,
     ...(object.restrictions ?? []).map((restriction) => restriction.label),
-    object.activation_ban === 'all' ? "Its activated abilities can't be activated"
+    // The rules that make the ban, where core lists them for the viewer.
+    ...object.activation_ban ? stopped : [],
+    stopped.length ? null : object.activation_ban === 'all' ? "Its activated abilities can't be activated"
       : object.activation_ban === 'non_mana' ? "Its non-mana activated abilities can't be activated" : null,
     !choice ? null : choice.chosen === 'color' ? `Chosen color: ${COLOR_WORDS[choice.color] ?? choice.color}`
       : choice.chosen === 'creature_type' ? `Chosen creature type: ${choice.kind}`

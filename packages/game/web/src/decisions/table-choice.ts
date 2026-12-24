@@ -293,10 +293,10 @@ export const shortCasts = ({ mana_hint: hint, reason, candidates }: Decision): r
  * its words, after the card that makes it where `named` knows one. */
 export function stoppedCast(context: Pick<DecisionContext, 'stopped'> | null | undefined, card: string,
   named: (by: NonNullable<DecisionContext['source']>) => string | undefined): string[] {
-  return (context?.stopped ?? []).flatMap(({ cards, abilities, by, text }) => {
+  return [...new Set((context?.stopped ?? []).flatMap(({ cards, abilities, by, text }) => {
     const name = by && named(by), what = cards.includes(card) ? 'cast' : abilities?.includes(card) ? 'use abilities' : null;
     return what ? [`Can't ${what}${name ? ` (${name})` : ''}: ${text}`] : [];
-  });
+  }))];
 }
 /** Whether core says a spell can't be paid for with none of its options either: its printed price. */
 export const noneShort = ({ mana_hint: hint }: Decision): boolean => hint?.kind === 'short_casts' && !!hint.none_short;
