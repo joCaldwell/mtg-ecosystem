@@ -136,13 +136,10 @@ pub struct EventRecipients {
 
 impl EventRecipients {
     /// CR 115.4, 120.1: the recipient announced for `slot`, whichever of a
-    /// player and a permanent its `domain` lets it be.
-    pub fn target(slot: u32, domain: &crate::TargetDomain) -> Self {
-        let who = Ref::Target { slot };
-        let player = matches!(
-            domain,
-            crate::TargetDomain::AnyDamageTarget | crate::TargetDomain::PlayerOrPlaneswalker
-        );
+    /// player and a permanent its group lets it be.
+    pub fn target(slot: u32, spec: &crate::TargetSpec) -> Self {
+        let who = Ref::Target { slot, member: None };
+        let player = spec.route() == Some(crate::TargetRoute::Entity);
         Self {
             players: player.then_some(PlayerExpr::Is { who }),
             permanents: Some(Scope::one(who)),
@@ -151,7 +148,7 @@ impl EventRecipients {
 
     /// The slot of the one announced recipient ([`Self::target`]).
     pub fn announced(&self) -> Option<u32> {
-        let who @ Ref::Target { slot } = *self.permanents.as_ref()?.named()?.0 else {
+        let who @ Ref::Target { slot, .. } = *self.permanents.as_ref()?.named()?.0 else {
             return None;
         };
         let same = self.permanents == Some(Scope::one(who))
@@ -179,7 +176,7 @@ pub enum PreventionAmount {
 /// Filters read nothing else.
 pub fn damage_source_pred_valid(filter: &Pred) -> bool {
     declaration_pred_valid(filter)
-        && !super::super::events::any_atom(filter, &|atom| {
+        && !filter.has(&|atom| {
             matches!(
                 atom,
                 Atom::Named { .. }

@@ -92,9 +92,9 @@ pub(crate) use counters::member_placement;
 use dispatch::lower_action;
 pub(super) use filters::attached_host;
 use filters::{
-    graveyard_filter, graveyard_set, measured_object, measured_properties, named_board_filter,
-    names_controller, pilot_board_set, pilot_filter_relative, pilot_measure_filter, pilot_object,
-    printed_controller,
+    card_filter, compared, graveyard_filter, graveyard_set, measured_object, measured_properties,
+    named_board_filter, names_controller, pilot_board_set, pilot_filter_relative,
+    pilot_measure_filter, pilot_object, printed_controller, than,
 };
 use players::{check_optional_chooser, optional_setter, pilot_player};
 pub(crate) use players::{each_other_player, listed_player_group};
@@ -103,8 +103,8 @@ use sentences::lower_step;
 use tap::choose_permanents;
 pub(crate) use tap::tap_x;
 use targets::{
-    graveyard_target, owned_graveyard_target, printed_set, printed_target, printed_target_zone,
-    target_reads, zoned_target,
+    announced_set, graveyard_group, graveyard_target, owned_graveyard_target, printed_set,
+    printed_target, printed_target_zone, zoned_target,
 };
 
 /// What every verb lowerer reads besides its own step.
@@ -167,17 +167,6 @@ impl<'a> StepCx<'a> {
             pick_player: None,
             choice: None,
         }
-    }
-
-    fn bind_optional_target_group(
-        &mut self,
-        what: &ast::ObjectRef,
-    ) -> Result<Option<u32>, Failure> {
-        let Ok((printed, ..)) = crate::operands::object_target_occurrence(what) else {
-            return Ok(None);
-        };
-        let reads = target_reads(self, printed, None);
-        bind_optional_target_group(self.program, self.slots, what, &reads)
     }
 
     pub(crate) fn act(&self, verb: Verb) -> Instruction {

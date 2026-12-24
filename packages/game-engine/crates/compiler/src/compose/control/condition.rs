@@ -95,8 +95,17 @@ impl Site<'_> {
                 Ok(set)
             }
             // CR 607.2a: the cards exiled with the source.
-            None => crate::compose::linked_exile::counted(filter)?
-                .map_or_else(|| reject("count_condition"), Ok),
+            None => match crate::compose::linked_exile::counted(filter)? {
+                Some(exiled) => Ok(exiled),
+                None => {
+                    match crate::operands::lower_count_with(filter, self.context, None, |filter| {
+                        crate::operands::board_filter(filter, self.context, false)
+                    })? {
+                        kir::Amount::Count { set } => Ok(set),
+                        _ => reject("count_condition"),
+                    }
+                }
+            },
         };
         let resolved = |at: &str| {
             self.resolution
@@ -119,7 +128,7 @@ impl Site<'_> {
                 && (!previous || matches!(found, Ref::EventObject { .. }))
             {
                 match &mut found {
-                    Ref::Target { slot } => now_read.set(Some(*slot)),
+                    Ref::Target { slot, .. } => now_read.set(Some(*slot)),
                     // CR 400.7e, 708.2a: the card, not the permanent it was.
                     Ref::EventObject { role }
                         if read == Read::CardNow
@@ -148,7 +157,7 @@ impl Site<'_> {
                 .target_slot_at(self.index, at)?
                 .ok_or_else(|| unsupported("compose.control", "unbound_previous_card"))?;
             if previous || siblings.is_some_and(|siblings| moved_to_hidden(siblings.nodes, slot)) {
-                return Ok(Ref::Target { slot });
+                return Ok(Ref::Target { slot, member: None });
             }
             match own {
                 None => reject("condition:object_now"),
@@ -159,7 +168,7 @@ impl Site<'_> {
                 }
                 Some(own) => {
                     own.read.set(Some(slot));
-                    Ok(Ref::Target { slot })
+                    Ok(Ref::Target { slot, member: None })
                 }
             }
         };
@@ -217,7 +226,7 @@ impl Site<'_> {
             Some(ResolvedRef::Target(_)) if own.is_none() && unmoved => self
                 .resolution
                 .target_slot_at(self.index, at)?
-                .map(|slot| Ref::Target { slot }),
+                .map(|slot| Ref::Target { slot, member: None }),
             Some(ResolvedRef::AttachedTo(_)) if self.context != Context::Spell && unmoved => {
                 Some(Ref::AttachedTo)
             }
@@ -378,7 +387,7 @@ impl Site<'_> {
                 (
                     Some(slot),
                     SetExpr::One {
-                        object: Ref::Target { slot: exiled },
+                        object: Ref::Target { slot: exiled, .. },
                     },
                 ) => *exiled == slot,
                 (Some(slot), SetExpr::Targets { slots }) => slots == &[slot],
@@ -557,7 +566,7 @@ impl Site<'_> {
             }
             _ => {
                 let slot = self.resolution.target_slot_at(self.index, at).ok()??;
-                Some(Some(Ref::Target { slot }))
+                Some(Some(Ref::target(slot)))
             }
         };
         if let Some(read) = turn_facts::mana_spent(condition, path, &cast) {
@@ -759,7 +768,7 @@ impl Site<'_> {
                     (
                         Subject::Object(_),
                         SetExpr::One {
-                            object: Ref::Target { slot },
+                            object: Ref::Target { slot, .. },
                         },
                     ) => {
                         let named = format!("{path}/subject/what");
@@ -940,7 +949,7 @@ pub(in super::super) fn compare_fixed(
 pub(super) fn negates_target(condition: &Cond, slot: u32, negated: bool) -> bool {
     match condition {
         Cond::Satisfies {
-            object: Ref::Target { slot: read },
+            object: Ref::Target { slot: read, .. },
             ..
         } => negated && *read == slot,
         Cond::Not { condition } => negates_target(condition, slot, !negated),
@@ -966,7 +975,7 @@ pub(super) fn negates_target(condition: &Cond, slot: u32, negated: bool) -> bool
 pub(super) fn acts_only_on(node: &Node, slot: u32) -> bool {
     let only = |what: &SetExpr| match what {
         SetExpr::One {
-            object: Ref::Target { slot: s },
+            object: Ref::Target { slot: s, .. },
         } => *s == slot,
         SetExpr::Targets { slots } => slots == &[slot],
         _ => false,
@@ -995,7 +1004,7 @@ fn moved_to_hidden(nodes: &[Node], slot: u32) -> bool {
                         | kir::Destination::Library { .. },
                 },
             ) if match what {
-                SetExpr::One { object: Ref::Target { slot: s } } => *s == slot,
+                SetExpr::One { object: Ref::Target { slot: s, .. } } => *s == slot,
                 SetExpr::Targets { slots } => slots == &[slot],
                 _ => false,
             }

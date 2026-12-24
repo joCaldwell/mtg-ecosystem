@@ -1,22 +1,11 @@
-/* A folded turn shows whole prints. */
-.strip { display: flex; align-items: center; gap: 4px; min-width: 0; min-block-size: 1.5rem; overflow: hidden; white-space: nowrap; }
-/* A print is narrower than its box, so a full strip narrows the boxes and keeps its "+12" whole. */
-.thumb {
-  flex: 0 1 auto;
-  min-inline-size: 1.25rem;
-  inline-size: 2rem;
-  block-size: 1.5rem;
-  border-radius: 4px;
-  object-fit: contain;
-  background: var(--game-raised);
-}
-/* Another player's card: ringed in their seat's colour, inside the same box. */
-.thumb[data-seat] {
-  inline-size: calc(2rem - 3px);
-  block-size: calc(1.5rem - 3px);
-  margin-inline: 1.5px;
-  box-shadow: 0 0 0 1.5px var(--game-panel-seat);
-}
+.entries, .replies { margin: 0; padding: 0; list-style: none; }
+.entries { padding: .1875rem .5rem .6875rem; }
+.entries > li, .replies > li { padding-block: .25rem; color: var(--game-soft); line-height: var(--game-panel-line); overflow-wrap: anywhere; }
+.action { display: block; padding-inline-start: var(--game-action-width); text-indent: calc(-1 * var(--game-action-width)); }
+.verb { text-indent: 0; display: inline-block; inline-size: calc(var(--game-action-width) - .25em); color: var(--game-muted); }
+ol.resolution { margin: 0; list-style: none; padding: .125rem 0 0 var(--game-action-width); }
+ol.resolution[data-reply] { padding-inline-start: 0; }
+ol.resolution > li { color: var(--game-muted); font-size: var(--game-text-small); padding: 0; }
 .more {
   display: grid;
   flex: none;
@@ -37,7 +26,7 @@ button.more {
   display: inline-grid;
   min-block-size: 0;
   block-size: var(--game-panel-chip);
-  margin-block-start: calc((var(--game-panel-line) - var(--game-panel-chip)) / 2);
+  margin-block-start: 0;
   border: 0;
   font-family: inherit;
   vertical-align: top;
@@ -46,13 +35,4 @@ button.more {
 button.more:hover { background: rgb(255 255 255 / .13); color: var(--game-text); }
 button.more:focus-visible { outline: 2px solid var(--game-accent); outline-offset: -2px; }
 .shown:focus { outline: none; }
-/* A chip with the brackets and stops beside it, on one line; a long name
-   shrinks the chip to its ellipsis rather than overflow the line. */
-.keep { display: inline-flex; max-inline-size: 100%; vertical-align: top; white-space: nowrap; }
-.keep > * { min-inline-size: 0; }
-/* A stop right after a chip sits against its name ("Token,"). */
-.keep[data-stop] > :last-child { padding-inline-end: 2px; }
-/* So does an opener before an imageless chip ("(Future Sight)"). */
-.keep[data-open] > :first-child > span:first-child { margin-inline-start: 0; }
-.hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .empty { margin: 0; padding: 0 8px; color: var(--game-faint); font-size: var(--game-panel-meta); line-height: var(--game-panel-row); }

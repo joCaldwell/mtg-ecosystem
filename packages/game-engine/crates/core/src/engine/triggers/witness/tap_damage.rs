@@ -1,5 +1,5 @@
 //! Tap-damage prediction for mana-production triggers.
-use crate::engine::triggers::{TriggerEventWitness, mana_producer_holds};
+use crate::engine::triggers::{TriggerEventWitness, holds};
 use crate::engine::{
     AttachmentHost, Color, CondCtx, FunctioningZone, Instruction, ManaEffect, Object, ObjectId,
     PlayerId, Quantity, RulesTxn, StackKind, mana_permanents,
@@ -16,12 +16,19 @@ enum TapStruck {
     Controller,
 }
 
-/// Whom a trigger on a tap hits, when it has no condition, limit or choice
-/// and only deals one fixed amount.
-fn tap_hit(ability: &mtg_contracts::TriggeredAbility) -> Option<(TapStruck, &Quantity)> {
+/// The one fixed amount of damage that a trigger on a tap deals.
+struct TapHit<'a> {
+    who: TapStruck,
+    amount: &'a Quantity,
+    /// Dealt by the tapped permanent, not by the trigger's source.
+    by_tapped: bool,
+}
+
+/// What a trigger on a tap deals, when it has no limit or choice and does
+/// nothing else but add mana.
+fn tap_hit(ability: &mtg_contracts::TriggeredAbility) -> Option<TapHit<'_>> {
     let condition = &ability.condition;
-    let plain = condition.intervening_if().is_none()
-        && condition.match_if().is_none()
+    let plain = condition.match_if().is_none()
         && condition.turn().is_none()
         && !condition.once_each_turn()
         && !condition.action_once_each_turn()
@@ -42,10 +49,17 @@ fn tap_hit(ability: &mtg_contracts::TriggeredAbility) -> Option<(TapStruck, &Qua
     else {
         return None;
     };
-    let ([kir::DamageHit { to, amount }], Ref::Source) = (hits.as_slice(), source) else {
+    let [kir::DamageHit { to, amount }] = hits.as_slice() else {
         return None;
     };
-    let struck = match to.as_slice() {
+    let by_tapped = match source {
+        Ref::Source => false,
+        Ref::EventObject {
+            role: EventObjectRole::Subject | EventObjectRole::ManaProducer,
+        } => true,
+        _ => return None,
+    };
+    let who = match to.as_slice() {
         [
             kir::DamageTo::Ref {
                 who:
@@ -68,14 +82,19 @@ fn tap_hit(ability: &mtg_contracts::TriggeredAbility) -> Option<(TapStruck, &Qua
                     kir::PlayerExpr::ControllerOf {
                         object:
                             Ref::EventObject {
-                                role: EventObjectRole::Subject,
+                                role: EventObjectRole::Subject | EventObjectRole::ManaProducer,
                             },
                     },
             },
         ] => TapStruck::Controller,
         _ => return None,
     };
-    plain.then_some((struck, amount.as_fixed()?))
+    let amount = amount.as_fixed()?;
+    plain.then_some(TapHit {
+        who,
+        amount,
+        by_tapped,
+    })
 }
 
 /// What triggers do as a player taps a permanent for mana.
@@ -139,7 +158,7 @@ pub(in crate::engine) fn tap_effects(
                     && (outputs.is_empty()
                         || produced
                             .is_none_or(|kind| kind.among(outputs.iter().flatten().copied())))
-                    && mana_producer_holds(txn, Some(holder), &pred, facts, players, &identity)
+                    && holds(&pred, Some(&facts), players, facts.facts.object, &identity)
             }
             _ => false,
         };
@@ -151,19 +170,25 @@ pub(in crate::engine) fn tap_effects(
             {
                 continue;
             }
-            found.keeps |= !ability.immediate_steps().is_empty()
-                && match ability.condition.intervening_if() {
-                    Some(condition) => {
-                        let ctx = CondCtx::Activation {
-                            player: object.controller,
-                            source: Some(holder),
-                            spell: None,
-                        };
-                        txn.evaluate_condition(&ctx, condition).unwrap_or(true)
-                    }
-                    None => true,
-                };
-            let Some((who, amount)) = hit else {
+            // CR 603.4: whether its condition holds; none when that can't be told.
+            let holds = match ability.condition.intervening_if() {
+                Some(condition) => {
+                    let ctx = CondCtx::Activation {
+                        player: object.controller,
+                        source: Some(holder),
+                        spell: None,
+                    };
+                    txn.evaluate_condition(&ctx, condition).ok()
+                }
+                None => Some(true),
+            };
+            found.keeps |= !ability.immediate_steps().is_empty() && holds != Some(false);
+            let Some(TapHit {
+                who,
+                amount,
+                by_tapped,
+            }) = hit.filter(|_| holds != Some(false))
+            else {
                 continue;
             };
             let hurts = match who {
@@ -172,7 +197,8 @@ pub(in crate::engine) fn tap_effects(
                 TapStruck::Controller => facts.controller == player,
             };
             if hurts {
-                found.hits.push((holder, Some(amount.clone())));
+                let by = if by_tapped { source } else { holder };
+                found.hits.push((by, holds.map(|_| amount.clone())));
             }
         }
     }
@@ -215,7 +241,12 @@ pub(in crate::engine) fn tap_damage_due(
             continue;
         };
         let ability = txn.effective_trigger(key, ability)?;
-        let Some((who, amount)) = tap_hit(&ability) else {
+        // CR 603.4, 608.2h: what a condition reads can change until then, and
+        // so can the permanent that deals the damage.
+        let conditional = ability.condition.intervening_if().is_some();
+        let Some(TapHit { who, amount, .. }) =
+            tap_hit(&ability).filter(|hit| !conditional && !hit.by_tapped)
+        else {
             continue;
         };
         let hurt = match who {

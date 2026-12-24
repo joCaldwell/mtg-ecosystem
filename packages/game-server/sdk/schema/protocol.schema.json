@@ -6313,6 +6313,44 @@
         },
         {
           "additionalProperties": false,
+          "description": "CR 601.2c: the picks of `slots` all have one key, or each a key of its\nown. One key per candidate in table order.",
+          "properties": {
+            "keys": {
+              "items": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "rule": {
+              "const": "keys",
+              "type": "string"
+            },
+            "same": {
+              "type": "boolean"
+            },
+            "slots": {
+              "items": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "rule",
+            "slots",
+            "keys",
+            "same"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "The number of nonempty slots among `slots` lies in `[min, max]`; a\nslot listed n times counts n times. It counts subjects, not picks.",
           "properties": {
             "max": {
@@ -11594,36 +11632,6 @@
       ],
       "type": "string"
     },
-    "StackTargetList": {
-      "description": "The target list of a [`VisibleStackEntry`] a reference points into.",
-      "enum": [
-        "targets",
-        "player_targets",
-        "stack_targets",
-        "entity_targets"
-      ],
-      "type": "string"
-    },
-    "StackTargetRef": {
-      "additionalProperties": false,
-      "description": "One row of a stack entry's target lists.",
-      "properties": {
-        "index": {
-          "format": "uint32",
-          "maximum": 9007199254740991,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "list": {
-          "$ref": "#/$defs/StackTargetList"
-        }
-      },
-      "required": [
-        "list",
-        "index"
-      ],
-      "type": "object"
-    },
     "StagedPayment": {
       "additionalProperties": false,
       "properties": {
@@ -14140,47 +14148,6 @@
       ],
       "type": "object"
     },
-    "VisibleEntityTarget": {
-      "oneOf": [
-        {
-          "additionalProperties": false,
-          "properties": {
-            "entity": {
-              "const": "player",
-              "type": "string"
-            },
-            "player": {
-              "format": "uint8",
-              "maximum": 255,
-              "minimum": 0,
-              "type": "integer"
-            }
-          },
-          "required": [
-            "entity",
-            "player"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "entity": {
-              "const": "object",
-              "type": "string"
-            },
-            "object": {
-              "$ref": "#/$defs/VisibleTarget"
-            }
-          },
-          "required": [
-            "entity",
-            "object"
-          ],
-          "type": "object"
-        }
-      ]
-    },
     "VisibleExileDesignation": {
       "description": "CR 702.143c, 716.3d: public exile play-permission designation.",
       "oneOf": [
@@ -15513,12 +15480,6 @@
           },
           "type": "array"
         },
-        "entity_targets": {
-          "items": {
-            "$ref": "#/$defs/VisibleEntityTarget"
-          },
-          "type": "array"
-        },
         "event_reads": {
           "description": "CR 603.2, 603.3b: a trigger's event operands, as its order choice\npermitted this viewer when it was put on the stack.",
           "items": {
@@ -15563,10 +15524,13 @@
           ]
         },
         "mode_targets": {
-          "description": "CR 601.2c, 700.2c-d: each chosen mode's targets, in `chosen_modes`\norder, as references into the target lists of this entry.",
+          "description": "CR 601.2c, 700.2c-d: each chosen mode's targets, in `chosen_modes`\norder, as positions in `targets`.",
           "items": {
             "items": {
-              "$ref": "#/$defs/StackTargetRef"
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
             },
             "type": "array"
           },
@@ -15589,30 +15553,16 @@
             "null"
           ]
         },
-        "player_targets": {
-          "items": {
-            "format": "uint8",
-            "maximum": 255,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "type": "array"
-        },
         "spell": {
           "type": [
             "string",
             "null"
           ]
         },
-        "stack_targets": {
+        "targets": {
+          "description": "CR 601.2c: every target, in printed order.",
           "items": {
             "$ref": "#/$defs/VisibleStackTarget"
-          },
-          "type": "array"
-        },
-        "targets": {
-          "items": {
-            "$ref": "#/$defs/VisibleTarget"
           },
           "type": "array"
         },
@@ -15742,27 +15692,75 @@
       ]
     },
     "VisibleStackTarget": {
-      "additionalProperties": false,
-      "properties": {
-        "announced": {
-          "type": "string"
+      "description": "CR 601.2c: one target of an object on the stack.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "entity": {
+              "const": "player",
+              "type": "string"
+            },
+            "player": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "entity",
+            "player"
+          ],
+          "type": "object"
         },
-        "current": {
-          "type": [
-            "string",
-            "null"
-          ]
+        {
+          "additionalProperties": false,
+          "properties": {
+            "entity": {
+              "const": "object",
+              "type": "string"
+            },
+            "object": {
+              "$ref": "#/$defs/VisibleTarget"
+            }
+          },
+          "required": [
+            "entity",
+            "object"
+          ],
+          "type": "object"
         },
-        "legal": {
-          "type": "boolean"
+        {
+          "additionalProperties": false,
+          "properties": {
+            "announced": {
+              "type": "string"
+            },
+            "current": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "entity": {
+              "const": "stack",
+              "type": "string"
+            },
+            "legal": {
+              "description": "CR 608.2b.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "entity",
+            "legal",
+            "announced",
+            "current"
+          ],
+          "type": "object"
         }
-      },
-      "required": [
-        "legal",
-        "announced",
-        "current"
-      ],
-      "type": "object"
+      ]
     },
     "VisibleStatic": {
       "additionalProperties": false,

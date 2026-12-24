@@ -143,6 +143,12 @@ pub fn pick_permits(
                 !candidates.contains(&id)
                     || picks.iter().flatten().filter(|x| **x == id).count() < *count as usize
             }
+            JointRule::Keys { slots, keys, same } if slots.contains(&(i as u32)) => {
+                let key = keys.get(id as usize);
+                (slots.iter().filter_map(|j| picks.get(*j as usize)))
+                    .flatten()
+                    .all(|other| (keys.get(*other as usize) == key) == *same)
+            }
             // A pick that fills slot `i` adds each listing of `i`.
             JointRule::Filled { slots, max, .. } => {
                 !picks[i].is_empty()

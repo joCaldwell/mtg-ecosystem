@@ -1,5 +1,5 @@
 import type { Answer, Decision } from '@multiverse/game-server-sdk';
-import { candidateObject, candidateOption, declareSlots, pickError, pickedWeight, seatHandle, type DecisionContext, type Label, type Option, type PickShape } from './controls.ts';
+import { candidateObject, candidateOption, declareSlots, keysHold, pickError, pickedWeight, seatHandle, type DecisionContext, type Label, type Option, type PickShape } from './controls.ts';
 import { priceText } from './payment.ts';
 
 export { seatHandle };
@@ -207,12 +207,11 @@ export function targetNote(request: Decision, { source, slots }: Pick<DecisionCo
 /** What the line a resolving spell or ability is at says about the choice it asks for: core's `detail`
  * where that settles it, which a look's only does by saying what becomes of the cards left; else the printed
  * line, without the question it opens with. Null for one that only sets an order or places looked-at cards
- * by name (scry), for a line that says no more than the question, and for core's stand-in for one, which
- * gives only a handle (`kernel_provenance`, decision_context/sources.rs). */
+ * by name (scry), and for a line that says no more than the question. */
 function resolvingNote(request: Decision, { prompt, detail, instruction }: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction'>): string | null {
   const { reason: { reason }, shape } = request, line = instruction?.text, asked = askedPrompt(request, { prompt, detail: detail ?? null });
   const said = detailNote({ prompt: asked, detail: detail ?? null });
-  if (!line || /^Choose an option for \S+\.$/.test(line) || shape?.shape === 'order' || reason === 'library_partition') return null;
+  if (!line || shape?.shape === 'order' || reason === 'library_partition') return null;
   if (said && (reason !== 'choose_inspected' || /\b(rest|other)\b/i.test(said))) return said;
   const question = [prompt, asked].find((q) => line.startsWith(`${q}. `));
   if (question) return line.slice(question.length + 2);
@@ -458,6 +457,7 @@ export function admitsTablePick(request: Decision, draft: TableDraft, option: Pi
       const filled = rule.slots.filter((i) => (all[i]?.length ?? 0) > 0).length;
       return at.length > 0 || filled + rule.slots.filter((i) => i === option.slot).length <= rule.max;
     }
+    if (rule.rule === 'keys') return !rule.slots.includes(option.slot) || keysHold(rule, all.map((picks, i) => (i === option.slot ? [...picks, option.index] : picks)));
     // Where no pick adds weight, one that breaks the rule can't be made up for.
     if (!onlyCosts(rule)) return true;
     const sum = pickedWeight(rule.weights, [...all, [option.index]]);
@@ -632,7 +632,11 @@ export function tableProgress(request: Decision, draft: TableDraft): string {
   const [done, least, most] = joint?.rule === 'filled' ? [filledSlots(joint.slots), joint.min, joint.max]
     : slots.length > 1 && slots.every((slot) => slot.max === 1) ? [filledSlots(slots.map((_, i) => i)), slots.filter((slot) => slot.min > 0).length, slots.length]
     : [draft.reduce((n, picks) => n + picks.length, 0), slots.reduce((n, slot) => n + slot.min, 0), tableMost(request)];
-  return least >= most && most <= 99 ? `${done} of ${most}` : `${done} chosen`;
+  const chosen = least >= most && most <= 99 ? `${done} of ${most}` : `${done} chosen`;
+  // CR 601.2c: "with total mana value 8 or less" says how much of it is used.
+  const cap = request.reason.reason === 'chosen_object_cost' ? undefined : shape?.rules.find((rule): rule is WeightRule => rule.rule === 'weight_at_least' && onlyCosts(rule) && rule.weights.some((weight) => BigInt(weight) < -1n));
+  const used = cap && pickedWeight(cap.weights, draft);
+  return cap && used != null ? `${chosen} · total ${-used} of ${-BigInt(cap.min)}` : chosen;
 }
 
 /** Repeated instructions show both the round and its draft, e.g. "Round 1 of 3 · 2 chosen". */

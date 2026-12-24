@@ -132,7 +132,7 @@ export function useLiveDrawers({
   const lit = useMemo(() => hot ? effectLine(effects, hot) : null, [effects, hot]);
   // The playtester's side panel: bare, filled by its feed; the bar's Effects closes it.
   const drawer = logOpen ? { open: true, id: logId, title: 'Log', bare: true, fill: true, onClose: () => setLogOpen(false),
-    content: <PlayLog turns={log.turns} names={logNames} follow={log.follow} empty={log.empty} totals={log.totals}
+    content: <PlayLog turns={log.turns} names={logNames} follow={log.follow} empty={log.empty} since={log.since}
       onLight={(line) => setLogLit(line?.lights ? { id: `log:${line.key}`, text: '', source: { name: '' }, ends: 'ongoing', endsLabel: '', duration: '', cards: line.lights.cards ?? [], seats: line.lights.seats ?? [] } : null)} /> }
     : { open: effectsOpen, id: effectsId, title: 'Effects', bare: true, fill: true, onClose: () => { setEffectsOpen(false); setHot(null); },
     content: <PlayEffects effects={effects} active={lit?.id} seats={shown.opponents} onHover={(effect) => setHot(effect?.id ?? null)}

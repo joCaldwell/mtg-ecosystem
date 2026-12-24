@@ -631,6 +631,7 @@ impl Resolution {
             let object = match reference {
                 ResolvedRef::Target(t) => kir::Ref::Target {
                     slot: u32::try_from(t.slot).ok()?,
+                    member: None,
                 },
                 ResolvedRef::EventObject(e) if kind == BlockKind::Triggered => {
                     kir::Ref::EventObject {

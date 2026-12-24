@@ -107,28 +107,16 @@ pub(super) fn option(blocks: &[ast::Ability]) -> Result<Option<CastOptionKey>, F
 /// CR 601.2c: the targets the block announces in either program, in the order
 /// the block prints them, each at the slot its account gives it.
 pub(super) fn announced(unpaid: Vec<TargetSpec>, paid: Vec<TargetSpec>) -> Vec<TargetSpec> {
-    // A counted target is several slots under one printed selection.
-    let printed = |target: &TargetSpec| -> String {
-        let id = target.selection_id.as_str();
-        id.split_once('/').map_or(id, |(first, _)| first).to_owned()
-    };
-    let mut groups: Vec<(String, Option<i64>, Vec<TargetSpec>)> = vec![];
-    for program in [&unpaid, &paid] {
-        let known = groups.len();
-        for target in program {
-            let id = printed(target);
-            match groups.iter().position(|(printed, ..)| *printed == id) {
-                Some(at) if at < known => {}
-                Some(at) => groups[at].2.push(target.clone()),
-                None => {
-                    let slot = crate::references::slot_of_selection(&id);
-                    groups.push((id, slot, vec![target.clone()]));
-                }
-            }
+    let mut all: Vec<TargetSpec> = unpaid.clone();
+    for target in &paid {
+        if !unpaid
+            .iter()
+            .any(|own| own.selection_id == target.selection_id)
+        {
+            all.push(target.clone());
         }
     }
-    groups.sort_by_key(|(_, slot, _)| *slot);
-    let mut all: Vec<TargetSpec> = groups.into_iter().flat_map(|(.., group)| group).collect();
+    all.sort_by_key(|target| crate::references::slot_of_selection(&target.selection_id));
     let ids: Vec<String> = all.iter().map(|t| t.selection_id.clone()).collect();
     for (slot, target) in (0u32..).zip(&mut all) {
         let own = if unpaid.contains(target) {
@@ -136,11 +124,17 @@ pub(super) fn announced(unpaid: Vec<TargetSpec>, paid: Vec<TargetSpec>) -> Vec<T
         } else {
             &paid
         };
-        target.announcement.distinct_from = (target.announcement.distinct_from.iter())
-            .filter_map(|prior| own.iter().find(|t| t.slot == *prior))
-            .filter_map(|prior| ids.iter().position(|id| *id == prior.selection_id))
-            .filter_map(|at| u32::try_from(at).ok())
+        let moved = |named: u32| {
+            let named = own.iter().find(|t| t.slot == named)?;
+            let at = ids.iter().position(|id| *id == named.selection_id)?;
+            u32::try_from(at).ok()
+        };
+        target.distinct_from = (target.distinct_from.iter())
+            .filter_map(|prior| moved(*prior))
             .collect();
+        if let Some(Together::Same { with, .. }) = &mut target.together {
+            *with = with.and_then(moved);
+        }
         target.slot = slot;
     }
     all

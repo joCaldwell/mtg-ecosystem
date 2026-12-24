@@ -146,12 +146,14 @@ pub(super) fn play_permission_matches(
         let base = txn.proposal_characteristics(&object, &definition.characteristics)?;
         let (spell, characteristics) =
             txn.spell_values(&object, player, definition, base.into_owned())?;
-        txn.declaration_predicate(
+        txn.static_predicate(
             filter,
             effects::Holder::permission(player, *source, selection.clone()),
-            &spell,
-            &characteristics,
-            &[],
+            &effects::Facts::draft(
+                &spell,
+                &characteristics,
+                mtg_contracts::kir::Layer::PowerToughnessModify,
+            ),
         )
     };
     Ok(match permission.scope {
@@ -384,16 +386,45 @@ pub(in crate::engine) fn land_permission(
     if object.zone == (Zone::Hand { owner: player }) {
         return Ok(None);
     }
-    let gives = |id: &PlayPermissionId| {
-        (txn.permission_riders(id).iter()).any(|rider| rider.program().is_some())
-    };
-    let taken = (txn
+    Ok(taken_land_permission(txn, player, object, face)?
+        .filter(|(id, limited)| *limited || gives(txn, id))
+        .and_then(|(id, _)| cast_uses::StaticPlace::of_permission(&id)))
+}
+
+fn gives(txn: &RulesTxn, id: &PlayPermissionId) -> bool {
+    (txn.permission_riders(id).iter()).any(|rider| rider.program().is_some())
+}
+
+/// The permission the play is made under, and whether it is one with a limit.
+fn taken_land_permission(
+    txn: &RulesTxn,
+    player: PlayerId,
+    object: &Object,
+    face: CardFace,
+) -> Result<Option<(PlayPermissionId, bool)>, String> {
+    Ok((txn
         .play_permissions(player, object, face, true)?
         .into_iter())
-    .min_by_key(|(id, limit)| (limit.is_some(), gives(id)));
-    Ok(taken
-        .filter(|(id, limit)| limit.is_some() || gives(id))
-        .and_then(|(id, _)| cast_uses::StaticPlace::of_permission(&id)))
+    .map(|(id, limit)| (id, limit.is_some()))
+    .min_by_key(|(id, limited)| (*limited, gives(txn, id))))
+}
+
+/// CR 305.1: what allows a land play from outside the hand, to name on it.
+pub(in crate::engine) fn land_permission_source(
+    txn: &RulesTxn,
+    player: PlayerId,
+    object: &Object,
+    face: CardFace,
+) -> Result<Option<String>, String> {
+    if object.zone == (Zone::Hand { owner: player }) {
+        return Ok(None);
+    }
+    let taken = taken_land_permission(txn, player, object, face)?;
+    Ok(permission_oracle_id(
+        txn,
+        taken.as_ref().map(|(id, _)| id),
+        Some(object.id.card),
+    ))
 }
 /// CR 113.7a, 611.3a: the rule a static permission was read from.
 fn static_permission_rule<'a>(txn: &'a RulesTxn, id: &PlayPermissionId) -> Option<&'a StaticRule> {

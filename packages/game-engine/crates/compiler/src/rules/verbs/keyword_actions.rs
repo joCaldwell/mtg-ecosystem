@@ -6,27 +6,21 @@ use crate::compose::vars::BoundId;
 /// CR 701.41a: support defines its targets at announcement.
 pub(super) fn support(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Instruction, Failure> {
     let count = crate::operands::fixed_count(amount).ok_or_else(|| step("support", "amount"))?;
-    let mut filter = mtg_contracts::PermanentFilter::any().with_types([CardKind::Creature]);
+    let mut filter = Pred::creatures();
     if cx.context != Context::Spell && !cx.spell_source {
-        filter.predicate = Some(Pred(vec![Atom::IsNot {
+        filter.0.push(Atom::IsNot {
             object: Ref::Source,
-        }]));
+        });
     }
-    crate::operands::optional_targets(
+    let slot = crate::operands::bind_target(
         cx.program,
         cx.slots,
         "support",
-        count,
-        TargetDomain::BattlefieldPermanent,
-        filter,
+        vec![kir::TargetKind::permanent(filter)],
     )?;
-    let on = if count == 1 {
-        SetExpr::target(0)
-    } else {
-        SetExpr::Targets {
-            slots: (0..count).collect(),
-        }
-    };
+    let target = &mut cx.program.targets[slot as usize];
+    target.number = TargetNumber::up_to(count);
+    let on = targets::announced_set(cx, slot);
     Ok(cx.act(Verb::put_counters(
         on,
         kir::CounterKind::PlusOnePlusOne,
@@ -70,6 +64,7 @@ pub(super) fn bolster(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Instr
     filter.0.push(Atom::Toughness {
         cmp: Cmp::AtMost,
         value: least,
+        base: false,
     });
     Ok(Instruction::Kernel {
         source_block: cx.source_block,
@@ -382,7 +377,7 @@ pub(super) fn fight(
         // CR 608.2c, 701.14b: a creature named earlier; whether it still is
         // one is checked as it fights.
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::permanent(cx, a)?,
-        _ => match super::filters::attached_host(cx, a, TargetRequirement::Creature)? {
+        _ => match super::filters::attached_host(cx, a, TargetRequirement::Permanent)? {
             Some(host) => host,
             None => fighter(cx, a)?,
         },
@@ -391,14 +386,14 @@ pub(super) fn fight(
     Ok(cx.act(Verb::Fight { first, second }))
 }
 
+/// CR 701.14b: a fighter that is not a creature on the battlefield at
+/// resolution deals and is dealt no damage; the runtime checks both.
 fn fighter(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<kir::Ref, Failure> {
     match object {
-        // CR 701.14a: an announced fighter must be a creature.
         ast::ObjectRef::Target(_) => Ok(kir::Ref::Target {
-            slot: printed_target(cx, object, TargetRequirement::Creature)?,
+            slot: printed_target(cx, object, TargetRequirement::Permanent)?,
+            member: None,
         }),
-        // CR 701.14b: a fighter that is not a creature on the battlefield at
-        // resolution deals and is dealt no damage; the runtime checks both.
         ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_)
             if crate::references::names_source(object) && cx.context != Context::Spell =>
         {

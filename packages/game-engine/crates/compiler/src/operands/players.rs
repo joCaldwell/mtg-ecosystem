@@ -253,7 +253,7 @@ pub(crate) fn lower_player_ref(
                 program,
                 slots,
                 &id,
-                TargetDomain::AnyPlayer,
+                vec![kir::TargetKind::player(PlayerExpr::EachPlayer)],
             )?)),
             _ => Err(operand("player", "target_player:qualified")),
         },

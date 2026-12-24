@@ -6,8 +6,8 @@ use super::{
 };
 use crate::engine::decision_context::player_name;
 use crate::engine::{
-    Candidate, Decision, DecisionContext, ObjectId, OrderDirection, PlayerId, Reason, RulesTxn,
-    Shape, Slot, Space, Viewer, VisiblePickFate, Zone,
+    Candidate, Decision, DecisionContext, ObjectId, OrderDirection, PlayerId, Quantity, Reason,
+    RulesTxn, Shape, Slot, Space, Viewer, VisiblePickFate, Zone,
 };
 use mtg_contracts::kir::{
     Atom, ChoiceBy, ChoiceDomain, Destination, Domain, LibraryPlace, Node, PlayerExpr, Pred, Ref,
@@ -267,10 +267,54 @@ fn rest(node: &Node) -> Option<String> {
     })
 }
 
+/// CR 701.68a: "Put 2 −1/−1 counters on a creature": a choice whose one
+/// action puts counters on the object it chooses.
+pub(super) fn counters_on_chosen(node: &Node) -> Option<String> {
+    let Node::Choose {
+        var,
+        chooser: ChoiceBy::Decision { player },
+        domain:
+            ChoiceDomain::Objects {
+                set:
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        filter,
+                    },
+                maximum,
+                ..
+            },
+        body,
+    } = node
+    else {
+        return None;
+    };
+    let verb @ Verb::PutCounters { parts } = sole_action(body)? else {
+        return None;
+    };
+    if !player.is_you()
+        || maximum.as_fixed().and_then(Quantity::to_u32) != Some(1)
+        || !parts.iter().all(|part| moves_chosen(&part.on, *var))
+    {
+        return None;
+    }
+    // "You control" goes without saying for the one who pays with their own.
+    let kinds = filter
+        .0
+        .iter()
+        .filter(|atom| !matches!(atom, Atom::ControlledBy { player } if player.is_you()));
+    let noun = nouns::object_noun(&Pred(kinds.cloned().collect()), "permanent")?;
+    let words = menu::counted_words(verb, &[])?;
+    Some(format!("{words} on {}", noun.one(false)))
+        .filter(|words| words.chars().count() < PROMPT_LIMIT)
+}
+
 /// CR 608.2c-d: "Untap up to 3 lands": how many of what your choice's own
 /// action takes, when the filter has words and the whole question fits. The
 /// words say "you" for the controller, so another player's choice has none.
 fn counted_action(node: &Node, min: u32, max: u32) -> Option<String> {
+    if let Some(words) = counters_on_chosen(node) {
+        return Some(words);
+    }
     let Node::Choose {
         var,
         chooser: ChoiceBy::Decision { player },
@@ -437,11 +481,22 @@ fn chosen_kinds(node: Option<&Node>, min: u32, max: u32, fits: impl Fn(&str) -> 
             Atom::Type { kind } => Some(kind_name(kind)),
             _ => None,
         });
+    // "A creature or planeswalker": one permanent of either type.
+    let either = (filter.into_iter())
+        .flat_map(|filter| &filter.0)
+        .find_map(|atom| match atom {
+            Atom::AnyType { kinds } if kinds.len() == 2 && max <= 1 => Some(format!(
+                "{} or {}",
+                kind_name(&kinds[0]),
+                kind_name(&kinds[1])
+            )),
+            _ => None,
+        });
     let bare = noun;
     let noun = match (kinds.next(), kinds.next()) {
         (Some(kind), None) if noun == "card" => format!("{kind} card"),
         (Some(kind), None) => kind.into(),
-        _ => noun.into(),
+        _ => either.unwrap_or_else(|| noun.into()),
     };
     if max <= 1 {
         return format!("{} {noun}", nouns::article(&noun));
@@ -671,9 +726,17 @@ fn describe_selection(
             } else {
                 player_name(*member)
             };
-            // Everyone chooses their own; only a keep says for whom.
+            // Everyone chooses their own; only a keep for another says for whom.
+            let own = verb == "Choose"
+                || matches!(
+                    node,
+                    Some(Node::Choose {
+                        chooser: ChoiceBy::Each { .. },
+                        ..
+                    })
+                );
             let question = |what: &str| {
-                if *member == d.player && verb == "Choose" {
+                if *member == d.player && own {
                     format!("{verb} {what}")
                 } else {
                     format!("{verb} {what} for {who}")

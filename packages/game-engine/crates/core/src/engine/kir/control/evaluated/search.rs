@@ -178,8 +178,8 @@ impl RulesTxn {
     }
 }
 
-/// CR 107.3a, 701.23a: use the same announced X for the offer,
-/// the answer and recovery. Only the main filter can have a bound.
+/// CR 107.3a, 608.2h, 701.23a: what the search is for, read the same way for
+/// the offer, the answer and recovery.
 fn measured_search_bounds(
     txn: &RulesTxn,
     task: &Task,
@@ -187,20 +187,8 @@ fn measured_search_bounds(
     search: &SearchSpec,
     maximum: u32,
 ) -> Result<SearchBounds, String> {
-    if search.filter.computed_bounds().next().is_none() {
-        return txn.search_bounds(chooser, search, maximum);
-    }
-    let Resolved::Present(filter) = txn.measured_filter(task, &search.filter)? else {
-        return Err("missing announced X in search filter".into());
-    };
-    txn.search_bounds(
-        chooser,
-        &SearchSpec {
-            filter,
-            ..search.clone()
-        },
-        maximum,
-    )
+    let binder = Binder::resolving(txn, txn.kernel_root()?, Some(task))?;
+    txn.search_bounds(&binder.for_player(chooser), chooser, search, maximum)
 }
 
 fn begin_search(

@@ -192,8 +192,8 @@ pub struct StagedPayment {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SureMana {
     pub symbols: Vec<Color>,
-    /// CR 605.4a: the mana it makes besides, one for each trigger that asks
-    /// the seat for its color.
+    /// CR 605.4a: the mana it makes besides, whose color a trigger asks the
+    /// seat for: one entry for each mana.
     pub asked: Vec<AskedMana>,
 }
 

@@ -214,7 +214,7 @@ export function rollLine(roll: RollRecord): string {
  * both the card and the player's chip. */
 export function withPlayerAttachments<M extends PlayTableModel>(model: M): M {
   const names = new Map([[model.player.id ?? 'player', model.player.name], ...(model.opponents ?? []).map((seat) => [seat.id, seat.name] as const)]);
-  const added = playerAttachments(model).map(({ card, seat }): PlayEffect => ({ id: `attached:${card.id}`, text: 'Attached',
+  const added = playerAttachments(model).map(({ card, seat, by }): PlayEffect => ({ by, id: `attached:${card.id}`, text: 'Attached',
     source: { name: card.face.name, image: card.face.image ?? null, id: card.id }, affects: names.get(seat) ?? card.enchanting!.label,
     ends: 'while', endsLabel: 'While attached', duration: 'while attached', seats: [seat], mark: { icon: 'link', tone: 'neutral' } }));
   return added.length ? { ...model, effects: [...model.effects ?? [], ...added] } : model;

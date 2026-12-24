@@ -5,6 +5,7 @@ use mtg_witness::{record, run_cases};
 
 mod descriptions;
 mod graveyard;
+mod own_numbers;
 mod resolution_selections;
 mod target_groups;
 
@@ -130,7 +131,7 @@ fn target_operands_and_independent_domains() {
                 record!("3765e8bb-e70d-4503-b8dc-1e684e434c18"),
             ],
             "0H Storm the Seedcore; 0H Verdurous Gearhulk; 0B Grizzly Bears*3; 0B Forest*9",
-            "cast 0; t -; pay 5..=8; settle; cast 1; pay 9..=13; choice; t 2,3,4; div =; settle",
+            "cast 0; t -; pay 5..=8; settle; cast 1; pay 9..=13; choice; t 4,3,2; div 2,3,4,2; settle",
             "kw 2=vigilance,trample; ctr 2:+1=2; ctr 3:+1=1; ctr 4:+1=1",
         ),
         (

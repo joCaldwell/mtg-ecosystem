@@ -15,16 +15,16 @@ mod replacement;
 mod scopes;
 mod spells;
 
+pub(super) use amounts::condition_amount;
 pub use amounts::{cda_amount, pt_modifier_amount};
-pub(super) use amounts::{condition_amount, condition_set};
-use amounts::{condition_supported, layered_predicate, predicate_in_layer, pt_operand};
+use amounts::{condition_supported, pt_operand};
 use combat::validate_combat_rule;
 pub use combat::{
     CombatAct, CombatObstacle, CombatOther, CombatRule, CombatSays, CombatWanted,
     ContributionValue, CostContribution, DamageAssignment, Declaration, UntapStepRule,
 };
-use continuous::{layer4_scope, validate_continuous, validate_define_power_toughness};
 pub(super) use continuous::{member_read, modifier_member};
+use continuous::{validate_continuous, validate_define_power_toughness};
 use damage::damage_event_valid;
 pub use damage::{
     DamageDealer, DamageEvent, DamageKindFilter, EventRecipients, PreventionAmount,
@@ -51,7 +51,7 @@ pub use replacement::{ReplacementOrigin, TokenAugmentCount, TokenChange};
 pub(in crate::kir) use replacement::{counted_change, move_subject, uncast_entrant};
 pub(crate) use scopes::declaration_pred_valid;
 pub(super) use scopes::enchants_player;
-use scopes::{action_scope_valid, declaration_scope_valid, host_bound, scope_valid};
+use scopes::{action_scope_valid, declaration_scope_valid, host_bound, scope_answered, scope_told};
 use spells::validate_spell_or_player_rule;
 pub use spells::{
     ActivationBan, ActivationProhibition, Allowance, CastOrigin, HandSizeChange, LookAudience,

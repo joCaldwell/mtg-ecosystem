@@ -75,7 +75,7 @@ pub(super) fn project(
         }
         seen.push(block);
         if let Some(gate) = level_gate(&ability.effect, &labels.blocks[..block as usize])
-            && !txn.static_condition(object, gate)?
+            && !txn.static_condition(object, gate, effects::ReadAt::Now)?
         {
             continue;
         }

@@ -8,8 +8,8 @@ use super::*;
 impl RulesTxn {
     /// CR 301.5a/d: Equipment alone qualifies, regardless of controller.
     #[inline]
-    pub(super) fn is_equipped(&self, object: &Object) -> Result<bool, String> {
-        qualifying_attachment(self, object, None)
+    pub(super) fn bears(&self, object: &Object, attachment: &str) -> Result<bool, String> {
+        bears(self, object, |kind, _| kind == attachment)
     }
 
     /// CR 700.9: the one "modified" reader, shared by the query, static and
@@ -155,37 +155,6 @@ impl RulesTxn {
         controller: PlayerId,
     ) -> Result<bool, String> {
         player_targetable_by(self, player, controller)
-    }
-
-    /// CR 115.1: the live players a spell or ability `controller` controls
-    /// may target, in turn order.
-    #[inline]
-    pub(crate) fn targetable_players(&self, controller: PlayerId) -> Result<Vec<PlayerId>, String> {
-        targetable_players(self, controller)
-    }
-
-    /// CR 115.1, 601.2c: each target slot is legal by its own domain, so
-    /// "target player or planeswalker" beside "any target" restricts only
-    /// its own slot.
-    #[inline]
-    pub(super) fn entity_target_legal(
-        &self,
-        target: TargetEntity,
-        entry: &StackInstance,
-        slot: usize,
-    ) -> Result<bool, String> {
-        entity_target_legal(self, target, entry, slot)
-    }
-
-    #[inline]
-    pub(super) fn damage_target_legal<'a>(
-        &self,
-        target: TargetEntity,
-        controller: PlayerId,
-        planeswalker_only: bool,
-        characteristics: impl FnOnce() -> Result<std::borrow::Cow<'a, Characteristics>, String>,
-    ) -> Result<bool, String> {
-        damage_target_legal(self, target, controller, planeswalker_only, characteristics)
     }
 
     /// CR 704.5m-p: check a single candidate permanent already screened by
@@ -355,7 +324,7 @@ fn equipment_may_enter(
         && !txn.protected_from(host, txn.color_layer(object)?.as_ref())?)
 }
 fn aura_enchants_player(definition: &Definition) -> bool {
-    printed_enchant(definition).is_some_and(|spec| spec.domain == TargetDomain::AnyPlayer)
+    printed_enchant(definition).is_some_and(|spec| spec.is_player())
 }
 fn attachment_legal(txn: &RulesTxn, source: ObjectId, target: ObjectId) -> Result<bool, String> {
     let definition = txn.copiable_definition(source)?;
@@ -383,24 +352,16 @@ fn enchant_allows(
     candidate: ObjectId,
     you: PlayerId,
 ) -> Result<bool, String> {
-    let Some(spec) = enchant.filter(|spec| {
-        matches!(
-            spec.domain,
-            TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
-        )
-    }) else {
+    let Some((spec, [kind])) = enchant
+        .filter(|spec| spec.permanent().is_some())
+        .map(|spec| (spec, spec.things.as_slice()))
+    else {
         return Ok(false);
     };
     if !spec.is_enchant_restriction() {
         return Err("unadmitted enchant restriction".into());
     }
-    match txn.permanent_spec_matches(
-        candidate,
-        you,
-        None,
-        spec,
-        removal::TargetBinding::default(),
-    )? {
+    match described::Binder::you(you).is_kind(txn, candidate, kind)? {
         crate::query::Tri::Yes => Ok(true),
         crate::query::Tri::No => Ok(false),
         crate::query::Tri::Unknown => Err("undecided enchant restriction".into()),
@@ -670,62 +631,6 @@ fn player_targetable_by(
             && (player == controller || !keywords.contains(&KeywordAbility::Hexproof)),
     )
 }
-fn targetable_players(txn: &RulesTxn, controller: PlayerId) -> Result<Vec<PlayerId>, String> {
-    let mut players = txn.live_players();
-    let mut keep = Vec::with_capacity(players.len());
-    for player in &players {
-        keep.push(txn.player_targetable_by(*player, controller)?);
-    }
-    let mut keep = keep.into_iter();
-    players.retain(|_| keep.next().unwrap_or(false));
-    Ok(players)
-}
-fn entity_target_legal(
-    txn: &RulesTxn,
-    target: TargetEntity,
-    entry: &StackInstance,
-    slot: usize,
-) -> Result<bool, String> {
-    let spec = txn
-        .program_for(entry)?
-        .targets
-        .get(slot)
-        .ok_or("missing entity target slot")?;
-    match (spec.route(), target) {
-        (Some(TargetRoute::Player), TargetEntity::Player { player }) => {
-            txn.player_target_legal(entry, slot, player)
-        }
-        (Some(TargetRoute::Object), TargetEntity::Object { object }) => {
-            txn.object_target_legal(entry, slot, object)
-        }
-        (Some(TargetRoute::Entity), _) => txn.damage_target_legal(
-            target,
-            entry.controller,
-            spec.domain == TargetDomain::PlayerOrPlaneswalker,
-            || txn.targeting_characteristics(entry),
-        ),
-        _ => Ok(false),
-    }
-}
-fn damage_target_legal<'a>(
-    txn: &RulesTxn,
-    target: TargetEntity,
-    controller: PlayerId,
-    planeswalker_only: bool,
-    characteristics: impl FnOnce() -> Result<std::borrow::Cow<'a, Characteristics>, String>,
-) -> Result<bool, String> {
-    Ok(txn.entity_legal(target)?
-        && match target {
-            TargetEntity::Player { player } => txn.player_targetable_by(player, controller)?,
-            TargetEntity::Object { object } => {
-                (!planeswalker_only || txn.is_battlefield_planeswalker(object))
-                    && txn.targetable_by(object, controller)?
-                    && characteristics()
-                        .and_then(|source| txn.target_barred(object, controller, &source))
-                        .is_ok_and(|barred| !barred)
-            }
-        })
-}
 fn attachment_sbas(txn: &RulesTxn, occurrences: &mut Vec<ProposedEvent>) -> Result<(), String> {
     for o in txn
         .state
@@ -813,26 +718,28 @@ fn attachment_sba_for(
 fn is_modified(txn: &RulesTxn, object: &Object, controller: PlayerId) -> Result<bool, String> {
     Ok(object.present_on_battlefield()
         && (object.counters_of(None) > Quantity::zero()
-            || qualifying_attachment(txn, object, Some(controller))?))
+            || bears(txn, object, |kind, who| {
+                kind == "Equipment" || kind == "Aura" && who == controller
+            })?))
 }
 
-/// CR 301.5a/d, 700.9: Equipment always qualifies. Only modified
-/// also asks for Auras controlled by the specified player.
-fn qualifying_attachment(
+/// Whether something attached to `object` has a subtype `fits` takes, with
+/// who controls it.
+fn bears(
     txn: &RulesTxn,
     object: &Object,
-    aura_controller: Option<PlayerId>,
+    fits: impl Fn(&str, PlayerId) -> bool,
 ) -> Result<bool, String> {
     if !object.present_on_battlefield() {
         return Ok(false);
     }
-    for attachment in txn.state.rules.objects.values() {
+    for card in txn.state.rules.objects.battlefield_cards() {
+        let attachment = &txn.state.rules.objects[card];
         if !attachment.present_on_battlefield() || !attachment.is_attached_to(object.id) {
             continue;
         }
         let current = txn.structural_characteristics(attachment.id)?;
-        let has = |name: &str| current.subtypes.iter().any(|s| s == name);
-        if has("Equipment") || has("Aura") && Some(attachment.controller) == aura_controller {
+        if (current.subtypes.iter()).any(|kind| fits(kind, attachment.controller)) {
             return Ok(true);
         }
     }

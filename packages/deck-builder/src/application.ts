@@ -1,6 +1,7 @@
 /** Public in-process application ports. No game runtime/SDK dependency. */
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
+import type { Allocation } from "./printings.ts";
 import { creditedArt } from "./art.ts";
 import type { Database } from "./sqlite.ts";
 import type { Actor } from "./actor.ts";
@@ -16,6 +17,8 @@ export type { GameServerPrincipal, GameServerRecord } from "./servers.ts";
 export const SERVER_RELAY_PATH = "/api/servers/relay";
 export type { Actor } from "./actor.ts";
 export interface DeckCapture {
+  /** Private binding data. Never part of a public decklist. */
+  deck_looks?: Record<string, (string | null)[]>;
   deck_id: number;
   revision: number;
   cards: ReadonlyArray<{ oracle_id: string; role: "card" | "commander" | "companion"; quantity: number }>;
@@ -23,6 +26,14 @@ export interface DeckCapture {
 /** Shared connection and its existing reentrant reservation, never a second DB.
  * Consumers reserve SQL only; outbound I/O must occur after reservation release. */
 export function applicationPorts(db: Database) {
+  // The native host echoes one opaque string (64 bytes at most) to permitted
+  // viewers. Pin both image revisions without sending a card's price or finish.
+  const printing = db.prepare("SELECT front, back FROM printing_catalog WHERE id=? AND oracle_id=?");
+  function cardLook(oracle: string, id: string) {
+    const row = printing.get(id, oracle);
+    if (!row?.front) return null;
+    return [id, row.front, ...(row.back ? [row.back] : [])].join("@");
+  }
   const authorizeHuman = (actor: Actor) => { requireUi(actor, "launch or resume games"); accountInfo(db, actor); };
   return {
     database: db,
@@ -34,9 +45,20 @@ export function applicationPorts(db: Database) {
       if (!Number.isSafeInteger(deckId) || deckId < 1 || !Number.isSafeInteger(revision) || revision < 0) throw new ServiceError("Deck and revision must be valid integers");
       const deck = requireDeckOwner(db, actor, deckId);
       if (deck.revision !== revision) return { state: "stale_revision", current_revision: deck.revision };
-      const cards = db.prepare("SELECT oracle_id, role, quantity FROM deck_cards WHERE deck_id=? AND maybe=0 ORDER BY oracle_id").all(deckId) as unknown as DeckCapture["cards"];
-      return { deck_id: deckId, revision, cards };
+      const rows = db.prepare("SELECT oracle_id, role, quantity, printings FROM deck_cards WHERE deck_id=? AND maybe=0 ORDER BY oracle_id")
+        .all(deckId) as unknown as (DeckCapture["cards"][number] & { printings: string })[];
+      const looks: NonNullable<DeckCapture["deck_looks"]> = {};
+      const cards = rows.map(({ printings, ...card }) => {
+        if (printings !== "[]") {
+          const copies = (JSON.parse(printings) as Allocation[]).flatMap(p =>
+            Array<string | null>(p.quantity).fill(cardLook(card.oracle_id, p.id)));
+          if (copies.some(Boolean)) looks[card.oracle_id] = copies;
+        }
+        return card;
+      });
+      return { deck_id: deckId, revision, cards, ...(Object.keys(looks).length && { deck_looks: looks }) };
     },
+    cardLook,
     /** Every list card (no maybes) of the actor's own decks. Callers hold `sql`. */
     ownedDeckCards(actor: Actor): Array<{ deck_id: number; oracle_id: string; role: DeckCapture["cards"][number]["role"]; quantity: number }> {
       authorizeHuman(actor);

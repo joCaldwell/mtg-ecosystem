@@ -241,8 +241,7 @@ pub(in crate::engine::decision_context) fn zone_cast_offer(
     })
 }
 
-/// CR 305.1: the card whose permission this land play uses up or takes
-/// something from.
+/// CR 305.1: the card whose permission this land play is made under.
 pub(in crate::engine::decision_context) fn land_permission_oracle_id(
     txn: &RulesTxn,
     viewer: PlayerId,
@@ -254,8 +253,7 @@ pub(in crate::engine::decision_context) fn land_permission_oracle_id(
         _ => return None,
     };
     let object = txn.current(txn.resolve_handle(viewer, object).ok()?).ok()?;
-    let place = engine_casting::land_permission(txn, viewer, object, face).ok()??;
-    txn.key_oracle_id(place.key).ok()?
+    engine_casting::land_permission_source(txn, viewer, object, face).ok()?
 }
 
 /// CR 108.3, 608.2g: name another player's card only for a chooser

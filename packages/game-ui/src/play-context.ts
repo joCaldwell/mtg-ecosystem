@@ -6,6 +6,7 @@ import type { PlayCard, PlayFace } from './play-model.ts';
 
 export interface PlayContextValue {
   readonly adapter: PlayAdapter;
+  readonly cards: ReadonlyMap<string, PlayCard>;
   readonly settings: PlaySettings;
   readonly selected: ReadonlySet<string>;
   readonly select: (ids: readonly string[], mode: 'replace' | 'toggle' | 'add') => void;

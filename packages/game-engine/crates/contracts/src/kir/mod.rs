@@ -34,7 +34,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::{
     Capability, CardKind, CastOption, CastOptionKey, Color, Keyword, KeywordAbility, KeywordList,
-    PaidOptions, Quantity, TargetDomain, TargetSpec, TokenRecipe,
+    PaidOptions, Quantity, TargetRoute, TargetSpec, TokenRecipe,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -57,11 +57,16 @@ mod activation;
 mod amount;
 mod check;
 mod condition;
+mod described;
 mod events;
 mod history;
 mod lasting;
 mod nodes;
+mod places;
 mod pred;
+mod readings;
+pub(crate) use described::{Compared, Knows, Plain, described, everyone};
+pub(crate) use places::FoundOn;
 mod refs;
 mod signatures;
 mod statics;
@@ -78,7 +83,10 @@ pub use events::*;
 pub use history::*;
 pub use lasting::{CombatHold, Fixed, Lasting, Lasts, Open};
 pub use nodes::*;
+pub use places::{Place, StackPlace, TargetKind};
 pub use pred::*;
+pub(in crate::kir) use readings::Site;
+pub use readings::{Moment, Needs};
 pub use refs::*;
 pub use signatures::*;
 pub use statics::*;
@@ -145,9 +153,14 @@ macro_rules! you {
 /// Pattern for the player announced as target `slot`.
 #[macro_export]
 macro_rules! target_player {
+    () => {
+        $crate::kir::PlayerExpr::Is {
+            who: $crate::kir::Ref::Target { .. },
+        }
+    };
     ($slot:pat) => {
         $crate::kir::PlayerExpr::Is {
-            who: $crate::kir::Ref::Target { slot: $slot },
+            who: $crate::kir::Ref::Target { slot: $slot, .. },
         }
     };
 }
@@ -165,9 +178,14 @@ macro_rules! event_player {
 /// Pattern for the single object announced as target `slot`.
 #[macro_export]
 macro_rules! target_object {
+    () => {
+        $crate::kir::SetExpr::One {
+            object: $crate::kir::Ref::Target { .. },
+        }
+    };
     ($slot:pat) => {
         $crate::kir::SetExpr::One {
-            object: $crate::kir::Ref::Target { slot: $slot },
+            object: $crate::kir::Ref::Target { slot: $slot, .. },
         }
     };
 }

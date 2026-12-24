@@ -191,7 +191,7 @@ const accountApi = {
   /** What the engine refuses of a hand-built board, or that it takes it. */
   checkBoard: (board: BoardStart, server_id?: string, signal?: AbortSignal) => request<{ admission: BoardAdmission }>("POST", "/api/games/board/check", { board, ...(server_id ? { server_id } : {}) }, signal),
   /** `deck_id`: the deck whose playtest the board came from. */
-  launchBoard: (board: BoardStart, opponents: Opponents, deck_id: number, request_id: string, server_id?: string) => request<GameLaunchResult<BoardAdmission>>("POST", "/api/games", { board, opponents, deck_id, request_id, ...(server_id ? { server_id } : {}) }),
+  launchBoard: (board: BoardStart, opponents: Opponents, deck_id: number, request_id: string, server_id?: string, printings?: Record<string, string>) => request<GameLaunchResult<BoardAdmission>>("POST", "/api/games", { board, opponents, deck_id, request_id, printings, ...(server_id ? { server_id } : {}) }),
   /** The token facts behind these oracle ids, for the board sent to the engine. */
   knownTokens: (ids: readonly string[], signal?: AbortSignal) => request<{ tokens: Record<string, KnownToken> }>("GET", `/api/token-printings?ids=${ids.join(",")}`, undefined, signal),
   listPrecons: () => request<{ precons: PreconSummary[] }>("GET", "/api/games/precons"),

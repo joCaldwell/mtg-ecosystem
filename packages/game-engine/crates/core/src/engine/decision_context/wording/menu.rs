@@ -2,11 +2,11 @@
 //! are menu labels only; an optional question keeps its own words.
 
 use super::{PROMPT_LIMIT, choices, colour, counter_name, nouns, offers, title};
-use crate::engine::{CreatureRestriction, Quantity, TargetDomain, TargetSpec};
+use crate::engine::{CreatureRestriction, Quantity, TargetSpec};
 use mtg_contracts::kir::{
-    Amount, Atom, CardPick, Change, ChoiceDomain, ClearedStatus, ColorsValue, CombatAct,
-    CombatObstacle, CombatOther, CombatRule, CombatSays, DayNight, EventChange, Fixed,
-    InspectSource, InspectVisibility, InstallableRule, KeywordAction, Lasting,
+    Amount, Atom, CardPick, Change, ChoiceDomain, ClearedStatus, Cmp, ColorsValue, CombatAct,
+    CombatObstacle, CombatOther, CombatRule, CombatSays, Cond, CounterKind, DayNight, Domain,
+    EventChange, Fixed, InspectSource, InspectVisibility, InstallableRule, KeywordAction, Lasting,
     LibraryPartitionDestination, Node, ObjectDesignation, PlayAction, PlayerCounterKind,
     PlayerDesignation, PlayerExpr, PlayerResult, Ref, ReplacedEvent, SetExpr, SpellCostChange,
     SpellRuleGift, SubtypeFamily, SubtypesValue, TokenPart, TokenSpec, TurnPart, ValueDomain, Verb,
@@ -139,7 +139,7 @@ fn set_size(
             object: Ref::Source,
         } => Some(format!("Become {becomes}")).filter(fits),
         SetExpr::One {
-            object: Ref::Target { slot },
+            object: Ref::Target { slot, .. },
         } => {
             let named = nouns::target_noun(targets.get(*slot as usize)?)
                 .map(|noun| title(&format!("{} becomes {becomes}", noun.target())));
@@ -190,15 +190,10 @@ fn player_action(
             who: Ref::AttachedPlayer,
         } => "Enchanted player",
         PlayerExpr::Is {
-            who: Ref::Target { slot },
+            who: Ref::Target { slot, .. },
         } => {
             let target = targets.get(*slot as usize)?;
-            if target.announcement.optional
-                || !matches!(
-                    target.domain,
-                    TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer
-                )
-            {
+            if !target.number.is_one() || !target.is_player() {
                 return None;
             }
             let noun = nouns::target_noun(target)?;
@@ -274,7 +269,7 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
     };
     let named = |action: &str, what: &SetExpr| match what {
         SetExpr::One {
-            object: Ref::Target { slot },
+            object: Ref::Target { slot, .. },
         } => target(action, *slot),
         SetExpr::Targets { slots } if slots.len() == 1 => target(action, slots[0]),
         SetExpr::Matching { zone, filter } => {
@@ -413,14 +408,14 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         Verb::AddMana { .. } => "Add mana".into(),
         Verb::Search { .. } => "Search library".into(),
         Verb::Counter { what } => match what {
-            Ref::Target { slot } => target("Counter", *slot),
+            Ref::Target { slot, .. } => target("Counter", *slot),
             _ => None,
         }
         .unwrap_or_else(|| "Counter".into()),
         Verb::AdditionalLandPlays { .. } => "Play extra lands".into(),
         Verb::Attach { what, to } => match (what, to) {
-            (Ref::Target { slot }, _) => target("Attach", *slot),
-            (_, Ref::Target { slot }) => target("Attach to", *slot),
+            (Ref::Target { slot, .. }, _) => target("Attach", *slot),
+            (_, Ref::Target { slot, .. }) => target("Attach to", *slot),
             _ => None,
         }
         .unwrap_or_else(|| "Attach".into()),
@@ -437,7 +432,7 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
             ) = (what, changes.first())
             {
                 let copied = match of {
-                    Ref::Target { slot } => target("Become a copy of", *slot),
+                    Ref::Target { slot, .. } => target("Become a copy of", *slot),
                     _ => None,
                 };
                 return Some(copied.unwrap_or_else(|| "Become a copy".into()));
@@ -629,6 +624,46 @@ pub(super) fn compound_words(node: &Node, targets: &[TargetSpec], limit: usize) 
         {
             "Change day or night".into()
         }
+        // CR 701.46a: adapt, "if this permanent has no +1/+1 counters".
+        Node::If {
+            condition:
+                Cond::Compare {
+                    left:
+                        Amount::CountersOn {
+                            object: Ref::Source,
+                            counter: Some(CounterKind::PlusOnePlusOne),
+                        },
+                    cmp: Cmp::AtMost,
+                    right,
+                },
+            then,
+            otherwise: None,
+        } if right.as_fixed() == Some(&Quantity::from(0i64))
+            && let Some(Verb::PutCounters { parts }) = then.verb()
+            && let [part] = parts.as_slice()
+            && part.counter == CounterKind::PlusOnePlusOne =>
+        {
+            format!("Adapt {}", part.amount.as_fixed()?)
+        }
+        // CR 707.2: one token copy of each of them.
+        Node::ForEach {
+            var,
+            over:
+                Domain::Objects {
+                    set:
+                        SetExpr::Matching {
+                            zone: ZoneExpr::Battlefield,
+                            filter,
+                        },
+                },
+            body,
+        } if matches!(body.verb(), Some(Verb::CreateTokens { parts, .. })
+            if matches!(parts.as_slice(), [part] if part.count.as_fixed() == Some(&Quantity::from(1i64))
+                && matches!(&part.token, TokenSpec::Copy { original: Ref::BoundVar { id }, .. } if id == var))) =>
+        {
+            let noun = nouns::object_noun(filter, "permanent")?.label();
+            format!("Copy each {}", offers::uncapitalized(&noun))
+        }
         Node::Choose { domain, body, .. } => match domain {
             ChoiceDomain::Value { kind } => match kind {
                 ValueDomain::Coin { .. } => "Flip a coin".into(),
@@ -728,7 +763,7 @@ fn token_words(part: &TokenPart, tapped: bool) -> Option<String> {
 
 /// What an instruction makes, gives or takes, with its number; `None` when
 /// the number or a part of it has no words.
-fn counted_words(verb: &Verb, targets: &[TargetSpec]) -> Option<String> {
+pub(super) fn counted_words(verb: &Verb, targets: &[TargetSpec]) -> Option<String> {
     let number = |amount: &Amount| amount.as_fixed()?.to_u32();
     let counted = |noun: &str, n: u32| nouns::Noun::plain(noun).counted(Some(n), false);
     let counters = |kind: &str, n: u32| counted(&format!("{kind} counter"), n);

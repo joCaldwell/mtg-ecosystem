@@ -2,24 +2,9 @@
 //! costs and cast history intact. CR 702.34a still applies to stack departure.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use mtg_contracts::StackTargetClass;
 use mtg_contracts::kir::{Node, Ref, Verb};
 
 impl RulesTxn {
-    #[inline]
-    pub(super) fn bind_stack_targets(&mut self, cast: Casting) -> Result<(), String> {
-        bind_stack_targets(self, cast)
-    }
-
-    #[inline]
-    pub(super) fn store_stack_targets(
-        &mut self,
-        invocation: StackId,
-        targets: Vec<StackId>,
-    ) -> Result<(), String> {
-        store_stack_targets(self, invocation, targets)
-    }
-
     #[inline]
     pub(super) fn execute_counter(
         &mut self,
@@ -51,47 +36,6 @@ impl RulesTxn {
     }
 }
 
-fn bind_stack_targets(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
-    let input = txn
-        .rules_mut()
-        .pending
-        .take()
-        .ok_or("missing stack targets")?;
-    txn.store_stack_targets(txn.top()?.id, input.stack_targets()?)?;
-    if cast.origin.is_spell() {
-        txn.rules_mut().frame = txn.announcement_mana_frame(cast)?;
-    } else {
-        txn.continue_activation_after_targets(cast)?;
-    }
-    Ok(())
-}
-fn store_stack_targets(
-    txn: &mut RulesTxn,
-    invocation: StackId,
-    targets: Vec<StackId>,
-) -> Result<(), String> {
-    let announced = if targets.is_empty() {
-        vec![]
-    } else {
-        (0..4)
-            .map(|viewer| {
-                targets
-                    .iter()
-                    .map(|&target| txn.stack_handle_id(PlayerId(viewer), target).cloned())
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .collect::<Result<Vec<_>, _>>()?
-    };
-    let top = txn
-        .rules_mut()
-        .stack
-        .last_mut()
-        .filter(|entry| entry.id == invocation)
-        .ok_or("missing stack-targeting invocation")?;
-    top.stack_targets = targets;
-    top.announced_stack_targets = announced;
-    Ok(())
-}
 fn execute_counter(
     txn: &mut RulesTxn,
     frame: Resolving,
@@ -100,10 +44,7 @@ fn execute_counter(
 ) -> Result<(), String> {
     let operand = txn.stack_operand(&frame, what)?;
     let target = operand.id;
-    let present = txn
-        .live_stack_operand(&operand, txn.entry(frame.stack_id)?.controller)
-        .is_some();
-    let domain = operand.domain;
+    let present = txn.live_stack_operand(&operand).is_some();
     let outcome = if !operand.legal {
         InstructionOutcome::StackTargetIllegal { target }
     } else if !present {
@@ -113,7 +54,6 @@ fn execute_counter(
             ProposedEvent::CounterStackObject {
                 target,
                 countering: frame.stack_id,
-                domain,
             },
             txn.instruction_cause(&frame, source_block)?,
         )? {
@@ -135,12 +75,7 @@ fn execute_counter(
 }
 fn authorize_counter(txn: &RulesTxn, cause: &BatchCause, group: &EventGroup) -> Result<(), String> {
     let EventGroup::Occurrence {
-        proposed:
-            ProposedEvent::CounterStackObject {
-                target,
-                countering,
-                domain,
-            },
+        proposed: ProposedEvent::CounterStackObject { target, countering },
     } = group
     else {
         return Err("counter requires a resolving instruction and single occurrence".into());
@@ -158,10 +93,7 @@ fn authorize_counter(txn: &RulesTxn, cause: &BatchCause, group: &EventGroup) -> 
     let operand = txn.stack_operand(frame, *what)?;
     if *countering != frame.stack_id
         || operand.id != *target
-        || operand.domain != *domain
-        || txn
-            .live_stack_operand(&operand, txn.entry(frame.stack_id)?.controller)
-            .is_none()
+        || txn.live_stack_operand(&operand).is_none()
         || *cause != txn.instruction_cause(frame, block)?
     {
         return Err("counter occurrence does not match resolution".into());
@@ -196,10 +128,8 @@ fn validate_counter_outcome(
             let entry = txn.entry(frame.stack_id)?;
             let bound = |operand: &mtg_contracts::kir::Ref| match operand {
                 mtg_contracts::kir::Ref::Source => entry.source,
-                mtg_contracts::kir::Ref::Target { slot }
-                    if frame.legal_targets.get(*slot as usize) == Some(&true) =>
-                {
-                    txn.bound_object_target(entry, *slot as usize).copied()
+                mtg_contracts::kir::Ref::Target { slot, member } => {
+                    frame.legal_object(entry, TargetUse::of(slot, member))
                 }
                 // CR 603.7c: the incarnation the trigger event named.
                 mtg_contracts::kir::Ref::EventObject { role } => entry
@@ -295,7 +225,7 @@ fn validate_counter_outcome(
                         .filter(|operand| operand.id == *target && operand.legal)
                 })
                 .ok_or("snapshot counter outcome lacks its stack operand")?;
-            let domain = operand.domain;
+            let holds = operand.holds;
             let rules = &txn.state.rules;
             // CR 701.6a, 707.10: a spell (including a copy) leaves a
             // movement. An ability only leaves the stack. Use the
@@ -331,16 +261,12 @@ fn validate_counter_outcome(
             }
             let class_matches = match movement {
                 Some(m) => {
-                    domain.stack_allows(StackTargetClass::Spell)
+                    holds.spells
                         && spell == Some(m.previous)
                         && m.from == Zone::Stack
                         && matches!(m.destination, Zone::Graveyard { .. } | Zone::Exile)
                 }
-                None => {
-                    spell.is_none()
-                        && (domain.stack_allows(StackTargetClass::ActivatedAbility)
-                            || domain.stack_allows(StackTargetClass::TriggeredAbility))
-                }
+                None => spell.is_none() && holds.abilities(),
             };
             if *target != operand.id
                 || !operand.legal

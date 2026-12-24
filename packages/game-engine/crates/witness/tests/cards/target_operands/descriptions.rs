@@ -76,5 +76,38 @@ fn a_target_answers_its_whole_description() {
             "act 0; chk offer_objs=1; t 1; pay 3,4; settle",
             "has_kw 1=lifelink",
         ),
+        (
+            "an opponent or a planeswalker, and neither you nor a creature",
+            &[
+                record!("50c13b38-9865-4c60-b2df-3fd6e3a9c6a2"),
+                record!("cc2b6e58-2d6f-495e-95f3-9496105c4cba"),
+            ],
+            "any; 0H Inferno Jet; 1B Jace Beleren; 1B Grizzly Bears; 0B Mountain*6",
+            "cast 0; req; chk offer_objs=1; chk no_offer=p0; t p1; pay 3..=8; settle",
+            "life 1=34",
+        ),
+        (
+            "a land of any color or a creature that isn't black",
+            &[
+                record!("c573c59a-5a79-4fe1-a6d8-5e0153b5c059"),
+                record!("91b46b22-8062-434b-8432-5ed1062ccaf9"),
+            ],
+            "any; 0H Befoul; 1B Khenra Eternal; 1B Grizzly Bears; 1B Swamp; 1B Sol Ring; 0B Swamp*4",
+            "cast 0; req; chk no_offer=1; chk has_offer=2; chk no_offer=4; t 3; pay 5..=8; settle",
+            "zone 3=G1",
+        ),
+        (
+            "creatures on the battlefield and creature cards in graveyards are one group",
+            &[
+                record!("f4ce6078-8c7b-4f68-b324-13130c63a983"),
+                record!("3f48f6a7-906d-4287-8440-06bfabc93b89"),
+                record!("938b4e2c-88d9-4637-bc00-e228920c9a78"),
+            ],
+            "any; 0H Angel of Serenity; 1B Grizzly Bears; 1G Dragon Hatchling; 0G Grizzly Bears; 1G Forest; \
+             1H Murder; 0B Plains*7; 1B Swamp*3",
+            "play 0 pay=6..=12 prio; choice; chk offer_objs=1,2,3; t 1,2,3; req; recover; to_choice; flag y; req; chk zone 2=E; chk zone 3=E; \
+             settle_stack; chk zone 1=E; chk zone 2=E; chk zone 3=E; pass; cast 5; t 0; pay 13..=15; settle",
+            "zone 1=H1; zone 2=H1; zone 3=H0",
+        ),
     ]);
 }

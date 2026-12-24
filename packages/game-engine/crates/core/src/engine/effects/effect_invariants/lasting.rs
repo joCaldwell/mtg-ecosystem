@@ -1,6 +1,6 @@
 //! Invariants for lasting installed rules, play permissions, combat rules, and effect durations.
 use super::continuous::acted_on_by_step;
-use super::variable_occurrence;
+use super::names_several;
 use crate::engine::{
     BoundPlayer, CondCtx, LiveRule, ObjectId, Phase, PlayerId, Quantity, ResolvedEffect,
     ResolvedEffectKind, RulesTxn, SpellGift, SpellProgram, StackId, history_query,
@@ -183,7 +183,7 @@ pub(super) fn validate_combat_effect(
                 },
                 S::Target { target },
             ) => {
-                (slots.len() >= 2 || variable_occurrence(txn, e, slots))
+                (slots.len() >= 2 || names_several(txn, e, slots))
                     && e.target_handles.len() == 4
                     && txn.state.rules.cards.contains_key(&target.card)
             }

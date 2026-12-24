@@ -210,6 +210,12 @@ impl ObjectFacts for InView<'_> {
                 }),
         )
     }
+    fn blocked(&self) -> Tri {
+        let mut attacks = self.view.combat.iter();
+        attacks
+            .any(|attack| attack.blocked && attack.attacker == self.object.handle)
+            .into()
+    }
     // Attacker links prove their blockers. A blocker whose attacker has left
     // combat is still blocking, and the view does not show that.
     fn blocking(&self) -> Tri {
