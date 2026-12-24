@@ -41,8 +41,8 @@ export interface PayStep {
 /** What the player has done to one decision's payment. */
 interface PaymentEdit {
   readonly key: string;
-  /** Null is the untouched, dotted suggestion. The first pick or chosen symbol replaces it, and from
-   * then on core spends only the reserve mana picked. Even an empty edit inhibits automatic payment. */
+  /** Null is the untouched, dotted suggestion. The first pick or chosen symbol replaces it, and until the
+   * last is taken back core spends only the reserve mana picked. Even an edit without picks inhibits automatic payment. */
   readonly picks: readonly HandPick[] | null;
   readonly chooser: string | null;
   readonly next?: NextSymbol | undefined;
@@ -176,8 +176,11 @@ export function useLivePayment({
   const handed = !!payKey && !!pilot;
   const reserve = handed && edited?.picks && !edited.pool ? reservePicks(picks.filter(isReserve), shape?.pool ?? []) : undefined;
   // Reserve mana picked for a source goes with it.
-  const stage = (next: readonly HandPick[] | null) => setEdit({ key: identity, chooser: null,
-    picks: next?.filter(p => !isReserve(p) || p.pays.use !== 'source' || next.some(q => isProduction(q) && isFor(q, (p.pays as { source: string }).source))) ?? null });
+  const stage = (next: readonly HandPick[] | null) => {
+    const kept = next?.filter(p => !isReserve(p) || p.pays.use !== 'source' || next.some(q => isProduction(q) && isFor(q, (p.pays as { source: string }).source)));
+    // With the last pick gone the payment stands as it opened: core's suggestion, which Pay pays.
+    setEdit({ key: identity, chooser: null, picks: kept?.length ? kept : null });
+  };
   const resetEdit = () => setEdit(null);
   /** Opens a source's outputs on the card, or closes them, keeping everything picked so far. */
   const openChooser = (id: string | null, half?: Production) =>

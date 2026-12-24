@@ -690,6 +690,9 @@ test('paying from stacked lands, a dual and a Talisman counts off the stack and 
   expect(proof.payments).toEqual([]);
   await page.keyboard.press('Escape');
   await expect(page.getByRole('button', { name: 'Pay · 1 damage' })).toBeHidden();
+  // With the last pick taken back, the plan the payment opened with is Pay's again.
+  await page.keyboard.press('Escape');
+  await expect(page.getByTitle('Pay', { exact: true })).toHaveAttribute('aria-keyshortcuts', 'Space');
   expect(proof.commands).toEqual([]);
   await page.getByRole('button', { name: 'Cancel cast', exact: true }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'cancel' }]);
