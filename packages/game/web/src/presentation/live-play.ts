@@ -132,8 +132,14 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     // seat never shows the table between two opening choices.
     ...(view.setup ? { handReveal: 'full' as const } : {}),
     ...(effects.length ? { effects } : {}),
+    ...(damageToCome(read.state.observation) ? { blocks: view.combat.flatMap(({ attacker, blockers }) => blockers.map((blocker) => ({ blocker, attacker }))) } : {}),
   });
 }
+
+/** Whether blocks stand and combat damage is still to be dealt (CR 509, 510):
+ * in its own step, only while a player assigns it. */
+const damageToCome = ({ view, decision }: { readonly view: View; readonly decision?: { readonly reason: { readonly reason: string } } | null }) =>
+  view.turn.step === 'declare_blockers' || view.turn.step === 'first_strike_damage' || (view.turn.step === 'combat_damage' && decision?.reason.reason === 'combat_damage');
 
 /** Only the stack's cards of one committed view, as `livePlayModel` shows
  * them: a page can bring dozens of views, and the beats need no more. */

@@ -255,9 +255,9 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   /** One local step of the draft; Esc takes the last one back. A step to
    * where the draft already stood, such as un-choosing, takes back those after it. */
   const draftStep = (next: Partial<DraftStep>) => {
-    const { picks, focus, armed } = state, to = { picks, focus, armed, ...next };
-    const stood = state.past.findIndex((was) => was.picks === to.picks && was.focus === to.focus && was.armed === to.armed);
-    setLocal({ ...state, ...to, past: stood < 0 ? [...state.past, { picks, focus, armed }] : state.past.slice(0, stood) });
+    const { picks, focus, armed, pack = null } = state, to = { picks, focus, armed, pack: 'armed' in next ? null : pack, ...next };
+    const stood = state.past.findIndex((was) => was.picks === to.picks && was.focus === to.focus && was.armed === to.armed && was.pack?.join() === to.pack?.join());
+    setLocal({ ...state, ...to, past: stood < 0 ? [...state.past, { picks, focus, armed, pack }] : state.past.slice(0, stood) });
   };
   const stepBack = (): boolean => {
     const last = state.past.at(-1);
@@ -398,7 +398,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   const drafting = (pairing?.role === 'attack' || pairing?.role === 'block') && !!request && request.token === asked?.token && picked(state.picks);
   const forecastRows = drafting && declaration.checked?.answer === 'pick' && picked(declaration.checked.picks) ? declaration.result?.forecast : forecast;
 
-  const piles = useLivePiles({ view, asked, pick, on: current && !payment.running && !payment.sources && !openingAction, fate: explanation?.fate, state, draftStep });
+  const piles = useLivePiles({ view, asked, pick, attacking, stackOf: (id) => cardAt(id)?.stackKey ?? null, on: current && !payment.running && !payment.sources && !openingAction, fate: explanation?.fate, state, draftStep });
 
   const form = useLiveForm({
     asked, labels, explanation, current, identity, pick, pairing, attacking, binding,

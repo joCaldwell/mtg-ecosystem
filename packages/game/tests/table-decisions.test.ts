@@ -5,7 +5,7 @@ import { adviceAt, autoPayState, costText, loadAdvice, paymentAnchor, paymentSou
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, unmarkTitle } from '../web/src/presentation/your-move.ts';
 import { admitsTablePick, cardOffers, pickProgress, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, castCosts, costCuts, hasLeft, noneLabel, modeSlotNames, namedSlots, offerNote, openingTableDraft, offeredPass, onTableHandles, ownTablePicks, playOffers, promptTableOptions, saysName, seatHandle, shortCasts, stepProgress, tableAnswer, tableDraftComplete, tiedTo, tablePick, tableProgress, triggerNames, type TableDraft } from '../web/src/decisions/table-choice.ts';
-import { handByName, pairChoose, undeclared, withReasons } from '../web/src/features/live/live-table-model.ts';
+import { handByName, pairChoose, undeclared, withFights, withReasons } from '../web/src/features/live/live-table-model.ts';
 import { candidateSplit, groupCards } from '../../game-ui/src/play-groups.ts';
 import { placeAll, placementSteps } from '../../game-ui/src/stage-steps.ts';
 import { ownCreatureTypes } from '../web/src/presentation/creature-types.ts';
@@ -292,9 +292,25 @@ test('trigger order, additional costs as bar options, and attack/block combat pa
   // A stack dropped where one may attack in all sends that one; with no such limit it may all go.
   const oneAttacks = { ...atk, shape: { ...atk.shape, limits: [{ most: 1, wants: 0 }] } } as Decision;
   assert.deepEqual([oneAttacks, atk].map((asked) => dropped(asked, atkPair, [], ['h-a', 'h-b'], 'seat:1')), [['h-a'], ['h-a', 'h-b']]);
+  // The number chosen on a stack goes to the player clicked, or as many as may; the same click again takes them back.
+  const packed = (asked: Decision, picks: TableDraft) => pairChoose(atkPair, asked, { picks, armed: 0, pack: ['h-a', 'h-b'] }, 'seat:1')?.picks;
+  assert.deepEqual([packed(atk, [[], []]), packed(oneAttacks, [[], []]), packed(atk, [[2], [2]])], [[[2], [2]], [[2], []], [[], []]]);
+  // From one player to another in one click, where the pack may attack both.
+  const both = combat('attack', [{ subject: 0, allowed: [2, 3], most: 1 }, { subject: 1, allowed: [2, 3], most: 1 }]);
+  assert.deepEqual(pairChoose(tablePairing(both, labels, null)!, both, { picks: [[2], [2]], armed: 0, pack: ['h-a'] }, 'b-c')?.picks, [[3], [2]]);
   // Another already declared there gives way, as to a single creature.
   assert.deepEqual(dropped(lim, limPair, limDraft, limPair.slots.map((slot) => slot.subject.handle!), 'h-a'), [limPair.slots[1]!.subject.handle]);
   assert.deepEqual(dropTablePairs(blk, blkPair, [[0]], ['b-c'], 'h-b'), [[1]]);
+});
+
+test("only what fights shows the keywords that decide it, as core has them now", () => {
+  const cards = ['h-a', 'h-b', 'b-c'].map((id) => ({ id, face: { name: id }, ...(id === 'b-c' ? { counters: [{ key: 'trample', short: 'Trample', label: 'Trample' }] } : {}) }));
+  const model = { battlefield: [[{ id: 'creatures', label: '', cards }]], hand: { cards: [] } } as unknown as Parameters<typeof withFights>[0];
+  const has = (...names: string[]) => names.map((name) => ({ name, text: name }));
+  const view = { combat: [{ attacker: 'h-a', blockers: ['b-c'] }], objects: [
+    { handle: 'h-a', keywords: has('flying', 'trample', 'first strike', 'haste') }, { handle: 'h-b', keywords: has('menace') }, { handle: 'b-c', keywords: has('trample', 'deathtouch') }] } as unknown as Parameters<typeof withFights>[1];
+  const shown = (blocking: boolean) => withFights(model, view, blocking).battlefield[0]![0]!.cards.map((card) => card.fights);
+  assert.deepEqual([shown(false), shown(true)], [[['First strike', 'Trample'], undefined, ['Deathtouch']], [['First strike', 'Trample', 'Flying'], undefined, ['Deathtouch']]]);
 });
 
 test('a cost core words at length is asked in those words', () => {
