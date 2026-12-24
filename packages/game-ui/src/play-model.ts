@@ -127,8 +127,10 @@ export interface PlayCard {
   readonly sleeved?: boolean;
   /** Treated as though it does not exist (CR 702.26b): drawn as a ghost. */
   readonly phasedOut?: boolean;
-  /** A face-down card's real face, when this viewer may see it. Only the
-   * hover preview shows it. */
+  /** The keywords that decide the fight this card is in, most telling first. */
+  readonly fights?: readonly string[];
+  /** A face-down card's real face, when this viewer may see it: the back
+   * carries its name, the hover preview shows it whole. */
   readonly hiddenFace?: PlayFace | null;
   /** The seat that controls this card. Absent, it is the seat whose area the
    * card is in (the viewer's own areas: the viewer). Visibility and

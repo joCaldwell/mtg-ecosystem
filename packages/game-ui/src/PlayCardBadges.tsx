@@ -71,6 +71,7 @@ export function cardLabel(card: PlayCard, selected: boolean, count = 1, attacks:
     card.covered?.length ? `merged with ${card.covered.map(coveredName).join(', ')}` : null,
     attacks.length > 1 ? attacks.map(({ attack, count: n }) => `${n} ${attack.label.toLowerCase()}`).join(', ')
       : card.attack ? card.attack.label : null,
+    ...(card.fights ?? []),
     ...(card.counters ?? []).map((c) => `${c.value ?? ''} ${c.label}`.trim()),
     ...(card.marks ?? []).map((m) => `${m.label}${m.value !== undefined ? ` ${m.value}` : ''}`),
     ...lockedDoors(card).map((door) => `${door.name} locked`),
@@ -106,6 +107,37 @@ export function PlayDoors({ card, open, onOpen }: { card: PlayCard; open?: (half
  * folded corner of its back. */
 export function FaceDownMark() {
   return <span className={styles.downMark} title="Face down: only you can see it" aria-hidden="true" />;
+}
+
+/** The keywords that decide the fight a card is in, along its top: those that
+ * fit in its width, then how many more, whose names the title holds. */
+export function PlayFights({ names }: { names: readonly string[] }) {
+  const row = useRef<HTMLSpanElement>(null);
+  const [shown, setShown] = useState(names.length);
+  const all = names.join();
+  useLayoutEffect(() => {
+    const el = row.current!;
+    function fit() {
+      const marks = [...el.querySelectorAll<HTMLElement>('[data-fight]')], gap = parseFloat(getComputedStyle(el).columnGap) || 0;
+      const more = el.querySelector<HTMLElement>('[data-more]')!.offsetWidth + gap;
+      let used = -gap, n = 0;
+      for (const mark of marks) {
+        used += mark.offsetWidth + gap;
+        if (used + (n + 1 < marks.length ? more : 0) > el.clientWidth + .5) break;
+        n++;
+      }
+      setShown(n);
+    }
+    fit();
+    const resize = new ResizeObserver(fit);
+    resize.observe(el);
+    return () => resize.disconnect();
+  }, [all]);
+  const rest = names.slice(shown);
+  return <span className={styles.fights} ref={row} data-play-fights="" aria-hidden="true">
+    {names.map((name, i) => <span key={name} data-fight="" data-over={i >= shown || undefined}>{name}</span>)}
+    <span data-more="" data-over={!rest.length || undefined} title={rest.join(', ')}>+{rest.length || 1}</span>
+  </span>;
 }
 
 /** The name in two lines, split where the longer one is shortest. */
@@ -208,7 +240,9 @@ export function PlayCardOverlays({ card, size, ids, attacks, spent, edge, showTe
   const play = usePlay();
   // A text face has no halves to dim: each locked door is a mark instead.
   const doorMarks = showText ? lockedDoors(card).map((door): PlayBadge => ({ key: `door:${door.name}`, short: door.name, icon: 'lock', label: `${door.name}, locked` })) : [];
-  const counters = card.counters ?? [], marks = [...play.settings.cardMarks === false ? [] : card.marks ?? [], ...doorMarks];
+  // A text face and a split's edge hold the fight's keywords among their badges, an art face along its top (PlayFights).
+  const fights = showText || edge ? (card.fights ?? []).map((name): PlayBadge => ({ key: `fight:${name}`, short: name, label: name })) : [];
+  const counters = card.counters ?? [], marks = [...fights, ...play.settings.cardMarks === false ? [] : card.marks ?? [], ...doorMarks];
   const mark = (badge: PlayBadge) => <PlayBadgeView key={badge.key} badge={badge} className={styles.mark} />;
   // Effect marks for every card in the stack, each effect once.
   const effects = play.marks ? [...new Set(ids.flatMap(play.marks.card))] : [];

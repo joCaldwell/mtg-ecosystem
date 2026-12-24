@@ -7,6 +7,7 @@ import { draftedPairs, dropped, dropTablePairs, pairTablePick, subjectSlots, typ
 import type { BeatSpeed } from '../../presentation/live-beats.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import type { View } from '../../presentation/live-printings.ts';
+import { words } from '../../presentation/live-faces.ts';
 import { isType } from '../../presentation/log-lines.ts';
 import type { TrailStep } from '../../session/read-state.ts';
 import { pickMarks } from './choosing.ts';
@@ -186,6 +187,26 @@ export function withPairs(model: PlayTableModel, pairing: TablePairing, asked: D
   const rows = (lanes: PlayTableModel['battlefield']) => lanes.map((row) => row.map((lane) => ({ ...lane, cards: lane.cards.map(card) })));
   return { ...model, battlefield: rows(model.battlefield), ...(blocks.length ? { blocks: [...model.blocks ?? [], ...blocks] } : {}),
     ...(model.opponents ? { opponents: model.opponents.map((seat) => ({ ...seat, cards: seat.cards.map(card), ...(seat.battlefield ? { battlefield: rows(seat.battlefield) } : {}) })) } : {}) };
+}
+
+/** What decides a fight, as the attackers and blockers show it. */
+const FIGHTS = ['menace', 'deathtouch', 'first strike', 'double strike', 'trample', 'indestructible'];
+
+/** The table with each attacker's and blocker's keywords that decide a fight,
+ * as core says it has them now, and those that decide who can block while the
+ * viewer chooses (`blocking`). One a mark or counter already names stays with that. */
+export function withFights(model: PlayTableModel, view: View, blocking: boolean): PlayTableModel {
+  const fighting = new Set([...view.combat.flatMap((attack) => [attack.attacker, ...attack.blockers]), ...(model.blocks ?? []).map((pair) => pair.blocker)]);
+  if (!fighting.size) return model;
+  const has = new Map(view.objects.flatMap(({ handle, keywords }) => {
+    const names = fighting.has(handle) && keywords ? [...FIGHTS, ...(blocking ? ['flying', 'reach'] : [])].filter((k) => keywords.includes(k)).map(words) : [];
+    return names.length ? [[handle, names] as const] : [];
+  }));
+  return !has.size ? model : mapCards(model, (card) => {
+    const marked = [...card.marks ?? [], ...card.counters ?? []].filter((mark) => !mark.struck).map((mark) => mark.label.toLowerCase());
+    const fights = has.get(card.id)?.filter((name) => !marked.some((label) => label.startsWith(name.toLowerCase())));
+    return fights?.length ? { ...card, fights } : card;
+  });
 }
 
 /** A declaration of attackers or blockers as sent. */
