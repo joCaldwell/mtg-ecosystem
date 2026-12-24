@@ -336,6 +336,26 @@ export function castCosts(request: Decision, context: Pick<DecisionContext, 'can
   return new Map([...said].flatMap(([card, [cost, ...more]]) => cost && !more.length ? [[card, cost]] : []));
 }
 
+/** What the spell costs with each target, by candidate, where core prices them apart
+ * (CR 601.2f): nothing when all that have a price have the same. */
+export function targetPrices(request: Decision, context: Pick<DecisionContext, 'candidates'> | null): ReadonlyMap<number, string> {
+  const prices = request.reason.reason === 'targets' ? request.candidates.flatMap((_, i) => {
+    const label = context?.candidates?.[i], price = label ? priceText(label) : '';
+    return price ? [[i, price] as const] : [];
+  }) : [];
+  return new Map(new Set(prices.map(([, price]) => price)).size > 1 ? prices : []);
+}
+
+/** Whether the payment asked now can go back to the choice of its targets, as core says. */
+export const reopensTargets = (request: Pick<Decision, 'back'> | null | undefined): boolean => (request?.back as unknown) === 'targets';
+
+/** The way back to that choice, in the words it was asked with: "Choose a creature" is "Choose another creature".
+ * Several targets, a long description and one core no longer words are "target". */
+export function anotherTarget(prompt: string | undefined): string {
+  const what = /^Choose an? (.+)$/.exec(prompt ?? '')?.[1];
+  return `Choose another ${what && what.length <= 24 ? what : 'target'}`;
+}
+
 /** What picking each object takes off the price of the spell being cast, where
  * core says so (CR 601.2f): emerge's creatures, harmonize's. */
 export function costCuts(request: Decision, context: Pick<DecisionContext, 'candidates'> | null): ReadonlyMap<string, string> {

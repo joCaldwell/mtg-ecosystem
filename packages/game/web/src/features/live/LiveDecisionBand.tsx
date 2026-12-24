@@ -110,9 +110,9 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
   const lessNote = payment.leftOut && !stage.browsed && <TableActionNote key="less"><span role="status">{payment.leftOut}</span></TableActionNote>;
   const notes = yieldNote || status || refusalNote || autoNote || staysNote || lessNote ? <>{yieldNote}{status}{refusalNote}{autoNote}{staysNote}{lessNote}</> : null;
   // R: the row's secondaries, Cancel when core allows it, the primary last.
-  const commits = row ? [...row.commits.filter((action) => action.id !== row.primary),
-    ...(request && asked?.cancel && explanation?.cancel ? [{ id: 'cancel', label: explanation.cancel, disabled: !payment.ready, onSelect: payment.cancel }] : []),
-    ...row.commits.filter((action) => action.id === row.primary)] : [];
+  const cancels = request && asked?.cancel && explanation?.cancel ? [{ id: 'cancel', label: explanation.cancel, disabled: !payment.ready, onSelect: payment.cancel }] : [];
+  const commits = row ? [...row.commits.filter((action) => action.id !== row.primary), ...(row.cancelLast ? [] : cancels),
+    ...row.commits.filter((action) => action.id === row.primary), ...(row.cancelLast ? cancels : [])] : [];
   // This decision's answer is on its way: the primary spins in place.
   const answering = inFlight && answeredFor.current === requestKey && pressed.current === requestKey;
   const rowButton = (action: RowAction, main: boolean) => {
@@ -129,7 +129,7 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
       {'members' in option ? <GroupedChoice group={option} busy={row.busy} /> : rowButton(option, false)}</Fragment>)}
   </> : null;
   const barAlert = row ? stepNote ?? refusal ?? row.alert : null;
-  const strip = limit ? limit : !stage.browsed && payment.produce && payment.shape && explanation && !payment.equivalent ? <PaymentStrip name={payment.production ? explanation.prompt : explanation.name} prompt={explanation.prompt} cancelLabel={explanation.cancel}
+  const strip = limit ? limit : !stage.browsed && !row?.cancelLast && payment.produce && payment.shape && explanation && !payment.equivalent ? <PaymentStrip name={payment.production ? explanation.prompt : explanation.name} prompt={explanation.prompt} cancelLabel={explanation.cancel}
     shape={payment.shape} payment={payment} then={explanation.then} label={payment.payLabel} clearable={!!payment.edited?.picks?.length || !!payment.produce.tapped.length} pool={model.player.pool}
     entry={payment.payStack && !payment.payResolving ? autopilot.topEntry : undefined} view={view} cardAt={cardAt} makers={payment.payment?.makers}
     pay={payment.payable ? payment.pay : null} auto={payment.auto}

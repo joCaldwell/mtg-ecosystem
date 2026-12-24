@@ -49,7 +49,8 @@
   grid-template-columns: repeat(var(--game-gallery-cols, 6), minmax(0, 1fr));
   align-content: start;
   gap: clamp(11px, 1.55cqw, 23px);
-  padding: 6px 7px 16px 5px;
+  /* The first row's marks stand over its top edge (.plan, .price). */
+  padding: 1.25rem 7px 16px 5px;
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;

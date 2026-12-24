@@ -102,6 +102,9 @@ export function objectState(object: VisibleObject, name: (player: number) => str
   ].filter((fact): fact is string => fact !== null);
 }
 
+/** Whether an activated ability of a permanent can't be used now, as core says. */
+export const switchedOff = ({ zone, activation_ban }: VisibleObject): boolean => zone.zone === 'battlefield' && !!activation_ban;
+
 const LIMITED_KINDS = { activated: 'Ability', gained: 'Gained ability', mana: 'Mana ability' } as const;
 /** A permanent's abilities with a limit, in the order its face prints them
  * (core lists the mana abilities last). One core has no line for goes by its number. */

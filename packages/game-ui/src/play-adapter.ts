@@ -78,6 +78,10 @@ export interface PlayCandidate {
   /** Offered, but not for the part of the cost chosen: it goes dark and a
    * click does nothing. `label` says why. */
   readonly dark?: boolean;
+  /** Offered, but the player can't pay for it: it goes dark, and a click still chooses it. */
+  readonly dear?: boolean;
+  /** The whole price choosing it makes, as symbols ("{3}{B}"), shown above it. */
+  readonly price?: string;
   readonly locked?: boolean;
 }
 

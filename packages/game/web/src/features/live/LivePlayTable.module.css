@@ -110,6 +110,8 @@ button.short[data-tone="quiet"] { color: var(--game-muted); opacity: .7; }
 .choiceNote { --game-mana-size: 1.125rem; flex-basis: 100%; padding: 4px 6px 2px; color: var(--game-soft); font: 500 .8125rem/1.3 var(--game-sans); }
 /* Slots whose mode lines differ in length share one measure, so the bar keeps its width as the armed slot changes. */
 .steadyNote { display: block; inline-size: 14rem; max-inline-size: 100%; }
+/* What the chosen targets make the spell cost, beside the words that it is too much. */
+.price { --game-mana-size: 1.375rem; display: inline-flex; }
 /* The decision's Gallery, held hidden in place under a browsed pile. */
 .held { block-size: 100%; }
 .held[data-held] { position: absolute; inset: 0; visibility: hidden; }
