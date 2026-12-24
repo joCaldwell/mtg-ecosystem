@@ -190,6 +190,10 @@ pub(super) fn player_counters(
             .ok_or_else(|| (site.reject)("player_counters:kind"))?,
     );
     let (cmp, n) = compared(site, comparison)?;
+    // The archive spells "has a rad counter", at least one, as exactly one.
+    if cmp == kir::Cmp::Exactly && n.to_u32() != Some(0) {
+        return Err((site.reject)("player_counters:exact"));
+    }
     let of = one_of(site, &format!("{path}/who"), who)?;
     those(site, of, &|player| {
         let held = kir::Amount::PlayerCounters { player, counter };
