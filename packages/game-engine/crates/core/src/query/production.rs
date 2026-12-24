@@ -852,7 +852,9 @@ fn cond_reads_pt(cond: &Cond) -> bool {
     match cond {
         Cond::Compare { left, right, .. } => left.needs().stats || right.needs().stats,
         Cond::Exists { set } => set_reads_pt(set),
-        Cond::Satisfies { filter, .. } => filter.needs().stats,
+        // CR 608.2i: history is read as recorded, whatever its power is now.
+        Cond::Satisfies { filter, .. } => (filter.0.iter())
+            .any(|atom| !matches!(atom, Atom::History { .. }) && atom.needs().stats),
         Cond::Not { condition } => cond_reads_pt(condition),
         Cond::All { conditions } => conditions.iter().any(cond_reads_pt),
         Cond::Among { player, players } => players_read_pt(player) || players_read_pt(players),

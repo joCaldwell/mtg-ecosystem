@@ -200,5 +200,15 @@ fn one_question_at_each_of_its_moments() {
             "play 1 pay=2,3 check; settle",
             "ctr 1:oil=2; pt 1=4/2",
         ),
+        (
+            "asking what entered this turn reads no power, so {1} is known unpayable",
+            &[
+                record!(witness_only "2be9c1e6-0226-497a-b548-21bf1cfbc286"), // Scuttletide
+                record!(witness_only "5502741a-e3b9-454e-8121-4360a6db6750"), // Mirrex
+            ],
+            "any; 0B Scuttletide; 1B Mirrex; 0H Forest*2",
+            "",
+            "can_act 0=n",
+        ),
     ]);
 }
