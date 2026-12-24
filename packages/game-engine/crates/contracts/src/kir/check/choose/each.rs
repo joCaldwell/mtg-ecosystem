@@ -4,8 +4,7 @@ use std::collections::BTreeSet;
 use crate::Capability;
 use crate::kir::check::{CardPool, KirError, RefKind, Walk, kind, unaudited};
 use crate::kir::{
-    Atom, CardTypeName, ChoiceDomain, Node, PlayerExpr, Ref, SetExpr, ValueDomain, Verb,
-    ZoneExpr,
+    Atom, CardTypeName, ChoiceDomain, Node, PlayerExpr, Ref, SetExpr, ValueDomain, Verb, ZoneExpr,
 };
 
 impl Walk<'_, '_> {

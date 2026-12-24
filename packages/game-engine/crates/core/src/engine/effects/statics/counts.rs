@@ -1,14 +1,12 @@
 //! Static membership, counts, amounts, devotion, and pre-entry condition readers (`static_members`).
 use mtg_contracts::kir::{
-    Amount, Atom, Cond, DistinctCharacteristic, Layer, Needs, PickedValue, PlayerExpr, Pred, Ref, Resolved,
-    SetExpr, ZoneExpr,
+    Amount, Atom, Cond, DistinctCharacteristic, Layer, Needs, PickedValue, PlayerExpr, Pred, Ref,
+    Resolved, SetExpr, ZoneExpr,
 };
 use mtg_contracts::{Color, PaidOptions, Quantity};
 
 use crate::engine::described::Binder;
-use crate::engine::{
-    CondCtx, Object, ObjectId, PlayerId, RulesTxn, Zone, effects, history_query,
-};
+use crate::engine::{CondCtx, Object, ObjectId, PlayerId, RulesTxn, Zone, effects, history_query};
 
 use super::{Holder, ReadAt};
 

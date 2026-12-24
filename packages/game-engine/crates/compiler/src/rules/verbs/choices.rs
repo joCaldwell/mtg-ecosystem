@@ -373,23 +373,14 @@ fn option_duration(option: &ast::Effect) -> Option<&ast::Duration> {
     }
 }
 
-/// CR 608.2d: "tap or untap target permanent". The controller chooses one
-/// of the options it is possible to perform as the instruction resolves;
-/// each option is one evaluated verb, so the kernel judges what is possible
-/// with the same feasibility as an optional instruction. Every option acts
-/// on the same announcement, so the options announce at most one new
-/// target between them.
+/// CR 608.2d: "tap or untap target permanent", "its owner puts it on the top or
+/// bottom of their library": one player chooses, as the instruction resolves,
+/// among the options it is possible to perform.
 pub(super) fn instruction_choice(
     cx: &mut StepCx<'_>,
     e: &ast::EffectChoice,
 ) -> Result<Instruction, Failure> {
     let reject = |detail| step("choice", detail);
-    if !matches!(&*e.who, ast::PlayerRef::You(_)) {
-        return Err(reject("chooser"));
-    }
-    if !(2..=usize::from(u8::MAX)).contains(&e.options.len()) {
-        return Err(reject("options"));
-    }
     // CR 611.2a: a duration printed after the options is each option's own.
     if e.duration.is_some()
         && !e
@@ -400,17 +391,30 @@ pub(super) fn instruction_choice(
         return Err(reject("duration"));
     }
     let announced = cx.program.targets.len();
-    let mut options = Vec::with_capacity(e.options.len());
-    for option in &e.options {
-        let Instruction::Kernel { node, .. } = lower_step(cx, option)?;
-        if !matches!(&node, kir::Node::Do(verb)
-                if verb.is_evaluated() || matches!(verb, Verb::Continuous(_)))
-            || kir::reads_past(&node)
-        {
-            return Err(reject("option"));
-        }
-        options.push(node);
+    let chooser = pilot_player(cx, &e.who)?;
+    choose_one(cx, chooser, announced, &e.options, lower_step)
+}
+
+/// CR 608.2d: `chooser` performs one of `options`. Every option acts on the
+/// same announcement, so they announce at most one new target between them.
+pub(super) fn choose_one<'c, T>(
+    cx: &mut StepCx<'c>,
+    chooser: PlayerExpr,
+    announced: usize,
+    options: &[T],
+    mut lower: impl FnMut(&mut StepCx<'c>, &T) -> Result<Instruction, Failure>,
+) -> Result<Instruction, Failure> {
+    let reject = |detail| step("choice", detail);
+    if !(2..=usize::from(u8::MAX)).contains(&options.len()) {
+        return Err(reject("options"));
     }
+    let options = options
+        .iter()
+        .map(|option| {
+            let Instruction::Kernel { node, .. } = lower(cx, option)?;
+            Ok(node)
+        })
+        .collect::<Result<Vec<_>, Failure>>()?;
     if cx.program.targets.len() > announced + 1 {
         return Err(reject("announcement"));
     }
@@ -420,7 +424,7 @@ pub(super) fn instruction_choice(
             // The choice binds nothing (its body is empty), so no later
             // node can read this id and its guard is released at once.
             var: cx.vars.bind().id(),
-            chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
+            chooser: kir::ChoiceBy::decision(chooser),
             domain: kir::ChoiceDomain::Instructions { options },
             body: Box::new(kir::Node::Seq(vec![])),
             keep: None,

@@ -45,9 +45,10 @@ impl Walk<'_, '_> {
             // CR 608.2c: the members of an audited group that satisfy a
             // condition `player` has already checked.
             PlayerExpr::Where { players, .. } if !single => self.control_player(players, false),
-            // Object-derived players can need an absent object's last
-            // known information (CR 608.2h). The continuation has no such
-            // lookup, and a target may already be illegal at resolution.
+            // CR 608.2h: an object's owner or controller, if it can be read.
+            player if single && Self::evaluated_singleton(player) => {
+                self.audit_evaluated_player(player)
+            }
             _ => unaudited("control player expression"),
         }
     }
@@ -82,7 +83,13 @@ impl Walk<'_, '_> {
     ) -> Result<(), KirError> {
         let iterated = self.iterated;
         self.iterated |= iterates;
-        let result = self.without_names(|walk| walk.node(node, in_control));
+        // CR 608.2c: what one choice leads to is performed once, after the
+        // steps before it.
+        let result = if in_control && !iterates {
+            self.node(node, true)
+        } else {
+            self.without_names(|walk| walk.node(node, in_control))
+        };
         self.iterated = iterated;
         result
     }

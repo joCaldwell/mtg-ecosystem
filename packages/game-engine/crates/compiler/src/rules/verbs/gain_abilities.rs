@@ -53,6 +53,26 @@ pub(super) fn lower(
     abilities: &[ast::GainedAbility],
     duration: Option<&ast::Duration>,
 ) -> Result<Instruction, Failure> {
+    // CR 608.2d: "gains your choice of [keyword] or [keyword]".
+    if let Some((at, choice)) = (abilities.iter().enumerate()).find_map(|(at, grant)| match grant {
+        ast::GainedAbility::KeywordChoice(choice) => Some((at, choice)),
+        _ => None,
+    }) {
+        if !matches!(&*choice.count, ast::Amount::Fixed(one) if one.value == 1) {
+            return Err(operand("granted_ability", "keyword_choice:count"));
+        }
+        let announced = cx.program.targets.len();
+        let chooser = pilot_player(cx, &choice.who)?;
+        return choices::choose_one(cx, chooser, announced, &choice.options, |cx, keyword| {
+            let mut abilities = abilities.to_vec();
+            abilities[at] = ast::GainedAbility::Keyword(Box::new(ast::GainedAbilityKeyword {
+                keyword: Box::new(keyword.clone()),
+                protection_attachment_exception: None,
+                cost_definition: None,
+            }));
+            lower(cx, what, &abilities, duration)
+        });
+    }
     // CR 702.34a, 611.2c: the recipients gain the ability, not a live
     // permission over a changing set of cards.
     if let [ast::GainedAbility::Keyword(grant)] = abilities

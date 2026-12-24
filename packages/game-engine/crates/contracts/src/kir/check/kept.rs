@@ -595,9 +595,8 @@ impl Walk<'_, '_> {
         // in one event, and that set may be an earlier step's result.
         let owners = !in_control && node.returned_to_owners().is_some();
         // CR 608.2c: a member reads earlier steps directly or
-        // through single-child control bodies (`control_body`);
-        // an object choice reads them in its domain only (its
-        // body is walked `nested`, without them).
+        // through control bodies performed once (`control_body`,
+        // a choice's body or option).
         let direct = final_followup
             || matches!(
                 node,
@@ -607,10 +606,7 @@ impl Walk<'_, '_> {
                     | Node::Attempt { .. }
                     | Node::IfPays { .. }
                     | Node::UnlessPays { .. }
-                    | Node::Choose {
-                        domain: ChoiceDomain::Objects { .. },
-                        ..
-                    }
+                    | Node::Choose { .. }
                     | Node::ForEach {
                         over: Domain::Players { .. },
                         ..

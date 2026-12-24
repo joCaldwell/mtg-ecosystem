@@ -498,8 +498,13 @@ pub(crate) fn read_die_result(result: &ast::AmountDiceResult) -> Result<Amount, 
 
 /// CR 701.38a-b: the votes for `word` in the enclosing vote, marked read.
 pub(crate) fn read_vote_count(word: &str) -> Result<Amount, Failure> {
-    let Some((Ref::Answer { of: kir::Answered::Var { id: var }, .. }, Named::Votes(words))) =
-        read_choice(|_, named| matches!(named, Named::Votes(_)))
+    let Some((
+        Ref::Answer {
+            of: kir::Answered::Var { id: var },
+            ..
+        },
+        Named::Votes(words),
+    )) = read_choice(|_, named| matches!(named, Named::Votes(_)))
     else {
         return Err(operand("amount", "vote-count:unbound"));
     };

@@ -7,8 +7,8 @@ use mtg_contracts::kir::{
 };
 
 use super::super::{
-    choosing, AskKind, Asked, Binding, CoinFlip, Frame, Picked, Shown, Stage, Task, attach, evaluated,
-    queries,
+    AskKind, Asked, Binding, CoinFlip, Frame, Picked, Shown, Stage, Task, attach, choosing,
+    evaluated, queries,
 };
 use super::step_kernel_task;
 use crate::engine::{ObjectId, PlayerId, Quantity, RulesTxn, Zone, publish};

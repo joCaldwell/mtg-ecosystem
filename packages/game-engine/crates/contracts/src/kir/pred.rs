@@ -449,8 +449,16 @@ impl Pred {
         )
     }
 
+    /// CR 105.2c: no color.
+    pub fn colorless() -> Self {
+        Self(COLORS.map(|color| Atom::NotColor { color }).into())
+    }
+
     /// CR 702.16a: the quality as printed and shown in prevention choices.
     pub fn protection_name(&self) -> Option<String> {
+        if *self == Self::colorless() {
+            return Some("colorless".into());
+        }
         let mut words = vec![];
         let mut atoms = self.0.as_slice();
         if let [Atom::Type { kind }, rest @ ..] = atoms {

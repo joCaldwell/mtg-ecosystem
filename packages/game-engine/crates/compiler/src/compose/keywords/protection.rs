@@ -120,6 +120,7 @@ pub(crate) fn protection(
                 result.names.push(name.to_owned());
                 continue;
             }
+            P::Colorless(_) => kir::Pred::colorless(),
             P::Multicolored(_) => kir::Pred(vec![kir::Atom::multicolored()]),
             P::Monocolored(_) => kir::Pred(vec![kir::Atom::monocolored()]),
             P::Filter(f) => {

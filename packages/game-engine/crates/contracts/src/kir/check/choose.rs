@@ -190,9 +190,9 @@ impl Walk<'_, '_> {
                     },
                 body,
                 ..
-            } => {
-                self.choose_players(node, *var, chooser, players, minimum, maximum, body, in_control)
-            }
+            } => self.choose_players(
+                node, *var, chooser, players, minimum, maximum, body, in_control,
+            ),
             // CR 608.2d: the controller divides a total among any number of
             // the matching permanents as the instruction resolves; the body
             // puts (or moves, CR 122.5) each chosen member's share.

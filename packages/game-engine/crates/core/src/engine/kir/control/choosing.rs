@@ -53,7 +53,6 @@ impl Choice<'_> {
     fn vote(&self) -> bool {
         matches!(self.chooser, ChoiceBy::Each { vote: true, .. })
     }
-
 }
 
 fn choice(node: &Node) -> Result<Choice<'_>, String> {
@@ -338,7 +337,14 @@ pub(super) fn named_chooser(
 fn stand_ins(txn: &RulesTxn) -> Result<(PlayerId, Vec<PlayerId>), String> {
     let you = txn.entry(txn.kernel_root()?.stack_id)?.controller;
     let opponents = txn.opponents(you);
-    Ok((you, if opponents.is_empty() { vec![you] } else { opponents }))
+    Ok((
+        you,
+        if opponents.is_empty() {
+            vec![you]
+        } else {
+            opponents
+        },
+    ))
 }
 
 /// CR 800.4a, 800.4g: whether nobody chooses for `player`, who has left: the
@@ -374,7 +380,9 @@ pub(super) fn name_stand_in(txn: &mut RulesTxn, mut task: Task, gone: PlayerId) 
 
 pub(super) fn naming_request(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
     let (you, others) = stand_ins(txn)?;
-    let others = others.into_iter().map(|player| Candidate::Player { player });
+    let others = others
+        .into_iter()
+        .map(|player| Candidate::Player { player });
     Ok(txn.pick(you, Reason::ResolveEntityChoice, others.collect(), 1, 1))
 }
 
@@ -557,8 +565,7 @@ pub(super) fn answer(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<
     let asked = *remaining.first().ok_or("missing member")?;
     // CR 800.4a, 800.4g: a member who left while asked is skipped, a single
     // chooser replaced, and one with nothing left to choose no longer asked.
-    let open = txn.is_live(asked.by)
-        && matches!(offered(txn, &task, &choice, asked)?, Offer::Ask);
+    let open = txn.is_live(asked.by) && matches!(offered(txn, &task, &choice, asked)?, Offer::Ask);
     if !open {
         return advance(txn, task, node);
     }

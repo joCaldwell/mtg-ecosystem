@@ -90,7 +90,8 @@ pub(super) fn lower(
     let vote = cx.vars.bind();
     let member = cx.vars.bind().id();
     let var = vote.id();
-    let chosen = crate::operands::open_choice(var, crate::operands::Named::Votes(words.clone()), false);
+    let chosen =
+        crate::operands::open_choice(var, crate::operands::Named::Votes(words.clone()), false);
     let mut nodes = Vec::new();
     let mut at = 0;
     while at < rest.len() {

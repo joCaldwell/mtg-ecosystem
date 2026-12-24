@@ -169,7 +169,11 @@ fn check_characteristics(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -
             } else if key == "kept" {
                 let shown = row.choices.iter().map(|choice| {
                     let shown = json!(choice.value);
-                    let named = shown.as_object().unwrap().iter().find(|(k, _)| *k != "chosen");
+                    let named = shown
+                        .as_object()
+                        .unwrap()
+                        .iter()
+                        .find(|(k, _)| *k != "chosen");
                     named.unwrap().1.to_string().replace('"', "")
                 });
                 assert!(shown.eq(values(rhs)), "{raw}: {:?}", row.choices);
