@@ -21,6 +21,8 @@ const BY_INVITATION_ONLY: &str = record!(witness_only "d64e96bf-6815-462c-93b4-c
 const FROSTCLIFF_SIEGE: &str = record!(witness_only "e7af31ff-fa1b-4225-b3bc-fde80ac72d0a");
 const PIRS_WHIM: &str = record!(witness_only "01c2b66a-66d1-4282-a078-b1fa737c57f4");
 const GRIMDANCER: &str = record!(witness_only "4afd88fa-f8bb-46d4-9ba7-09419e6f858c");
+const BROWBEAT: &str = record!(witness_only "11cd0c42-4148-4d82-9172-b1a1967fe319");
+const DWARVEN_DRILLER: &str = record!(witness_only "5967c3d3-2ef1-4496-b51c-23478fa77f09");
 const TEMPORAL_CLEANSING: &str = record!(witness_only "5f67698a-28db-43cd-aaf1-52371b0b47eb");
 const FANATIC_OF_XENAGOS: &str = record!(witness_only "f1072af9-9e6f-45ce-8c4b-8e678e7da8ce");
 const DALEK_EMPEROR: &str = record!(witness_only "07799012-7051-400e-adde-b54b41b80c70");
@@ -180,6 +182,27 @@ fn a_player_picks_what_happens() {
             "any; 0H Temporal Cleansing; 0B Island*4; 1B Grizzly Bears; libs Island*8",
             "cast 0; t 5; pay 1..=4; choice; chk asks=1; inst 1; settle",
             "zone 5=L1",
+        ),
+        (
+            "everyone who accepts the damage is dealt it, and nothing else happens",
+            &[BROWBEAT],
+            "any; 0H Browbeat; 0B Mountain*3; libs Island*8",
+            "cast 0; t p0; pay 1..=3; choice; flag n; flag y; flag y; flag n; settle",
+            "life 0=40; life 1=35; life 2=35; life 3=40; hand 0=0",
+        ),
+        (
+            "nobody accepts the damage",
+            &[BROWBEAT],
+            "any; 0H Browbeat; 0B Mountain*3; libs Island*8",
+            "cast 0; t p0; pay 1..=3; choice; flag n; flag n; flag n; flag n; settle",
+            "life 1=40; hand 0=3",
+        ),
+        (
+            "a target's controller accepts the damage",
+            &[DWARVEN_DRILLER],
+            "any; 0B Dwarven Driller; 1B Forest; libs Island*8",
+            "act 0; t 1; choice; chk asks=1; chk prompt 1=Take 2 damage?; flag y; settle",
+            "life 1=38; zone 1=B",
         ),
         (
             "friends and foes",

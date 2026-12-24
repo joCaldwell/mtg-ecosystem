@@ -321,6 +321,9 @@ pub(super) fn offer(prompt: &str, yes: &str, no: &str) -> Offer {
 
 /// CR 608.2d: what an offered step acts on, in the filter's own words.
 fn named_step(verb: &Verb) -> Option<String> {
+    if let Some(amount) = accepted_damage(verb) {
+        return Some(format!("Take {} damage?", amount.as_fixed()?));
+    }
     let noun = |what: &SetExpr| match what {
         SetExpr::Matching {
             zone: ZoneExpr::Battlefield,
@@ -354,6 +357,26 @@ fn named_step(verb: &Verb) -> Option<String> {
         _ => return None,
     };
     Some(words + "?").filter(|words| words.chars().count() <= PROMPT_LIMIT)
+}
+
+/// CR 608.2d: the damage dealt to each player who agreed to it.
+fn accepted_damage(verb: &Verb) -> Option<&mtg_contracts::kir::Amount> {
+    use mtg_contracts::kir::{DamageHit, DamageTo};
+    let Verb::Damage { hits, .. } = verb else {
+        return None;
+    };
+    let [DamageHit { to, amount }] = hits.as_slice() else {
+        return None;
+    };
+    matches!(
+        to.as_slice(),
+        [DamageTo::Players {
+            players: PlayerExpr::Is {
+                who: Ref::BoundVar { .. }
+            }
+        }]
+    )
+    .then_some(amount)
 }
 
 /// The specific words for a step's action, or `None` when it has none.
@@ -422,6 +445,9 @@ fn plain_words(step: &Node) -> Option<Selection> {
         Some(Destroy { .. }) => ("Destroy it?", "Destroy", "Leave in play"),
         Some(Move { to, .. }) => move_words(to),
         Some(Shuffle { .. }) => ("Shuffle the library?", "Shuffle", "Keep order"),
+        Some(verb @ Damage { .. }) if accepted_damage(verb).is_some() => {
+            ("Take damage?", "Take damage", "Refuse")
+        }
         Some(Damage { .. }) => ("Deal damage?", "Deal damage", "Skip damage"),
         Some(Attach { .. }) => ("Attach it?", "Attach", "Skip attachment"),
         Some(TransferCounters { amount, .. }) if amount.as_fixed() == Some(&Quantity::from(1)) => {

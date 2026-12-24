@@ -437,6 +437,16 @@ fn peel_capped<'e>(
                     }
                     Kind::UnlessPays { path, condition }
                 }
+                ast::Condition::HasDamageDealt(condition) => {
+                    if otherwise.is_some() {
+                        return reject("damage_acceptance");
+                    }
+                    Kind::Accepts {
+                        path,
+                        condition,
+                        unless,
+                    }
+                }
                 _ => Kind::Condition {
                     path,
                     condition,

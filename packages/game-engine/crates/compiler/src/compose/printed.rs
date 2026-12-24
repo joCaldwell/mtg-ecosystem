@@ -306,11 +306,20 @@ fn printed(text: &str, statics: bool) -> Counts {
         .iter()
         .filter(|words| words.starts_with(&["the", "next", "time"]) && words.contains(&"would"))
         .count();
+    // CR 608.2d: "any player may have [it] deal N damage to them" is part of
+    // the condition "if no one does" (an "unless") or "if a player does".
+    let offered = (clauses.iter())
+        .filter(|words| {
+            words.windows(2).any(|w| w == ["may", "have"])
+                && words.ends_with(&["damage", "to", "them"])
+        })
+        .count();
+    let refused = offered.min(phrases(&["if", "no", "one", "does"]));
     let chosen_opponents = phrases(&["for", "any", "number", "of", "opponents"]);
     Counts {
         // CR 609.4b: "mana of any type can be spent" permits the same as "you
         // may spend mana as though it were mana of any type".
-        may: words("may")
+        may: words("may") - offered
             + phrases(&["mana", "of", "any", "type", "can", "be", "spent"])
             + phrases(&["mana", "of", "any", "color", "can", "be", "spent"]),
         // "if A or if B" is one disjunctive condition (CR 602.5b).
@@ -322,14 +331,14 @@ fn printed(text: &str, statics: bool) -> Counts {
             + phrases(&["able", "to", "block"])
             + phrases(&["attacks", "or", "blocks", "each", "combat", "if", "able"])
             + phrases(&["attacks", "or", "blocks", "this", "turn", "if", "able"]))
-        .saturating_sub(would)
+        .saturating_sub(would + refused)
         .saturating_sub(phrases(&["or", "if"]))
             + while_would,
         would: would
             + next_would
             // CR 616.1: "double all damage that [sources] would deal".
             + usize::from(text.starts_with("double all damage that ") && text.contains(" would ")),
-        unless: words("unless"),
+        unless: words("unless") + refused,
         // CR 107.1: "a number between 0 and 10" prints its minimum.
         limit: phrases(&["up", "to"])
             + chosen_opponents

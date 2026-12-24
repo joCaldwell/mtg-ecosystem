@@ -316,6 +316,11 @@ impl Site<'_> {
                     pay(node)
                 }
             }
+            Kind::Accepts {
+                path,
+                condition,
+                unless,
+            } => return self.accepts(path, condition, *unless, node),
             // CR 118.12a: the named player's refusal applies the body.
             Kind::UnlessPays { path, condition } => {
                 let payer = self.payer(path, &condition.who, &node, targets)?;

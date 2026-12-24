@@ -300,13 +300,21 @@ pub(super) fn spans(
                         vec![format!("/effects/{i}/steps/{j}/prevention/after/0")],
                     ));
                 } else if let Some(last) = kept.last_mut().filter(|_| {
+                    let before = effects.get(kept_len - 1);
                     sentence.starts_with("Otherwise, ")
-                        && effects
-                            .get(kept_len - 1)
-                            .is_some_and(|sentence| sentence.otherwise.is_some())
+                        && before.is_some_and(|sentence| sentence.otherwise.is_some())
+                        || (sentence.starts_with("If no one does, ")
+                            || sentence.starts_with("If a player does, "))
+                            && before.is_some_and(|sentence| {
+                                matches!(
+                                    sentence.condition.as_deref(),
+                                    Some(ast::Condition::HasDamageDealt(_))
+                                )
+                            })
                 }) {
                     // CR 608.2c: "Otherwise, ..." prints the alternative
-                    // steps of the sentence before it.
+                    // steps of the sentence before it, and "If no one does,
+                    // ..." what depends on an offer of damage.
                     last.1 = b;
                 } else if let Some(j) = kept
                     .len()

@@ -97,6 +97,7 @@ macro_rules! may_fields {
     }};
 }
 
+mod accept;
 mod apply;
 mod condition;
 mod group_may;
@@ -170,6 +171,13 @@ enum Kind<'e> {
         path: String,
         condition: &'e ast::ConditionPays,
     },
+    /// CR 608.2d: "unless [a player] has [it] deal N damage to them", or "if a
+    /// player does".
+    Accepts {
+        path: String,
+        condition: &'e ast::ConditionHasDamageDealt,
+        unless: bool,
+    },
     /// The step's original instructions precede its replacement's.
     Instead {
         path: String,
@@ -222,7 +230,8 @@ impl Peeled<'_> {
                 Kind::Optional { .. }
                 | Kind::Attempt { .. }
                 | Kind::Pays { .. }
-                | Kind::UnlessPays { .. } => true,
+                | Kind::UnlessPays { .. }
+                | Kind::Accepts { .. } => true,
                 Kind::Condition { condition, .. } => decision_read(condition).is_some(),
                 Kind::Instead { .. } | Kind::Branch => false,
             })

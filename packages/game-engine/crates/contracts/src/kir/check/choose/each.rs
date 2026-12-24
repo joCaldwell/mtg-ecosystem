@@ -28,7 +28,7 @@ impl Walk<'_, '_> {
         {
             return unaudited("optional action feasibility");
         }
-        self.control_player(players, false)?;
+        self.control_player(players, !players.is_group())?;
         self.bind(var, RefKind::Players)?;
         // The body is performed once (`Node::performed_once_at`).
         let result = self.nested_with(body, true, false);
