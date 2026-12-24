@@ -301,7 +301,7 @@ pub(super) fn pilot_board_set(
     if let Some(placed) = crate::operands::counters_put_set(set) {
         return placed;
     }
-    if let Some(set) = referent::named_group(cx, set)? {
+    if let Some(set) = named::live(cx, set)? {
         return Ok(set);
     }
     let filter = match set {

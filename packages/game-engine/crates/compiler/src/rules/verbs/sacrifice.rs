@@ -67,7 +67,7 @@ pub(super) fn lower(
         return all(cx, player, &set.filter);
     }
     let ast::ObjectRef::Filter(selection) = what.as_ref() else {
-        let subjects = match referent::pronoun(cx, what)? {
+        let subjects = match named::live(cx, what)? {
             Some(subjects) => subjects,
             None if matches!(
                 what.as_ref(),

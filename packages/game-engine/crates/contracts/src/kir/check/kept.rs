@@ -193,7 +193,13 @@ impl StepProducer {
         self.supply
             .as_ref()
             .is_some_and(|supply| match &supply.home {
-                Home::Stay | Home::Public => reached.is_none(),
+                Home::Stay => reached.is_none(),
+                // CR 614.6: "put into a graveyard this way" leaves out what a
+                // replacement sent elsewhere.
+                Home::Public => matches!(
+                    reached,
+                    None | Some(ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. })
+                ),
                 Home::Reached(zone) => reached == Some(zone),
                 Home::Hidden => false,
             })

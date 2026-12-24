@@ -175,7 +175,7 @@ pub(super) fn lower(
             None => named::live(cx, what)?,
             Some(_) => None,
         }
-        .map_or_else(|| object_recipient(cx, what), Ok),
+        .map_or_else(|| named::acts_on(cx, what, TargetRequirement::Object), Ok),
         // CR 611.2c, 608.2c: "they" is the set an earlier step captured.
         ast::EffectGainAbilitiesWhat::Recipient(_) => card_result::recipient_result(cx, what)
             .and_then(|set| set.ok_or_else(|| operand("grant_recipient", "step_result"))),
@@ -254,22 +254,4 @@ fn protection_changes<'v>(
             .map(|p| p.changes())
             .map_err(|reason| operand("granted_protection", reason)),
     }
-}
-
-fn object_recipient(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failure> {
-    Ok(if is_set(what) {
-        referent::board_set(cx, what)?
-    } else if crate::references::names_source(what) && cx.context != Context::Spell {
-        SetExpr::source()
-    } else if let Some(set) = card_result::counted_group(cx, what) {
-        set
-    } else if let Some(set) = card_result::linked_capture(cx, crate::references::object(what)) {
-        set
-    } else if let Some(object) = attached_host(cx, what, TargetRequirement::Permanent)? {
-        SetExpr::One { object }
-    } else if let Some(set) = referent::pronoun(cx, what)? {
-        set
-    } else {
-        printed_set(cx, what, TargetRequirement::Permanent)?
-    })
 }

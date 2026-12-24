@@ -8,6 +8,6 @@ pub(super) fn phase_out(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
 ) -> Result<Instruction, Failure> {
-    let what = referent::acted_on(cx, what)?;
+    let what = named::acts_on(cx, what, TargetRequirement::Permanent)?;
     Ok(cx.act(Verb::PhaseOut { what }))
 }

@@ -184,7 +184,9 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
     cx.subject = None;
     let amount = amount?;
     if let ast::DamageTarget::Object(to) = to.as_ref()
-        && let Some(set) = referent::taken(cx, &to.r#ref)
+        && !is_set(&to.r#ref)
+        && let Some(set) = named::live(cx, &to.r#ref)?
+        && set.kept_id().is_some_and(|id| cx.kept(id).is_none())
     {
         if optional.is_some() {
             return Err(step("damage", "optional_taken_recipient"));

@@ -128,7 +128,7 @@ pub(super) fn copied_object(
     if let Some(earlier) = super::named::measured(cx, what)? {
         return Ok(earlier);
     }
-    match super::referent::mentioned(cx, what)? {
+    match super::referent::resolve(cx, what)? {
         kir::Ref::Source if cx.context == Context::Spell => {
             Err(operand("object", "pronoun:spell_source"))
         }

@@ -133,35 +133,14 @@ pub(super) fn tap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruct
             what: SetExpr::Pool { pool },
         }));
     }
-    let what = permanents(cx, what)?;
+    let what = named::acts_on(cx, what, TargetRequirement::Permanent)?;
     Ok(cx.act(Verb::Tap { what }))
 }
 
 /// Untap the named or selected permanents (CR 701.26b).
 pub(super) fn untap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruction, Failure> {
-    let what = permanents(cx, what)?;
+    let what = named::acts_on(cx, what, TargetRequirement::Permanent)?;
     Ok(cx.act(Verb::Untap { what }))
-}
-
-/// The permanents a status verb names or selects: a printed set, the source
-/// or its host, an earlier step's objects, targets, or a choice made now.
-pub(super) fn permanents(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failure> {
-    if is_set(what) {
-        return referent::board_set(cx, what);
-    }
-    if crate::references::names_source(what) && cx.context != Context::Spell {
-        return Ok(SetExpr::source());
-    }
-    if let Some(object) = attached_host(cx, what, TargetRequirement::Permanent)? {
-        return Ok(SetExpr::One { object });
-    }
-    if let Some(what) = referent::target_group(cx, what)? {
-        return Ok(what);
-    }
-    match referent::pronoun(cx, what)? {
-        Some(set) => Ok(set),
-        None => printed_set(cx, what, TargetRequirement::Permanent),
-    }
 }
 
 /// CR 508.3a, 608.2h: tap status for the declaring opponent's live set.

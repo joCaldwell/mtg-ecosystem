@@ -22,8 +22,8 @@ pub(super) use counts::{
 pub(super) use players::reported_players;
 pub(crate) use players::{PlayerResultRead, player_result_read};
 pub(super) use zones::{
-    counted_group, excluded_result, exiled_by_each, given_counters, linked_capture, public_cards,
-    recipient_result, uncast_exiled,
+    counted_group, excluded_result, exiled_by_each, linked_capture, public_cards, recipient_result,
+    set_this_way, uncast_exiled,
 };
 
 /// An unqualified mention of a card, with no characteristic or relation.
@@ -95,13 +95,6 @@ pub(super) fn reached(id: u32, zone: kir::ZoneExpr) -> SetExpr {
     }
 }
 
-/// The step result the block account resolved `object` to.
-pub(super) fn account_step_result(
-    object: &ast::ObjectRef,
-) -> Option<crate::resolution::vocabulary::ResolvedRefStepResult> {
-    crate::references::step_result(object)
-}
-
 /// The action whose result a printed "this way" names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ResultFamily {
@@ -124,6 +117,8 @@ pub(crate) enum ResultFamily {
     PutCounters,
     /// CR 400.3, 614.6: any action that puts its objects into a graveyard.
     ToGraveyard,
+    /// CR 120.1: the objects an instruction dealt damage to.
+    Damage,
 }
 
 impl ResultFamily {
@@ -147,6 +142,7 @@ impl ResultFamily {
             | (Self::Sacrifice, Verb::Sacrifice { .. })
             | (Self::RemoveCounters, Verb::RemoveCounters { .. })
             | (Self::Tap, Verb::Tap { .. })
+            | (Self::Damage, Verb::Damage { .. })
             | (Self::PutCounters, Verb::PutCounters { .. })
             | (
                 Self::ToGraveyard,
@@ -194,6 +190,16 @@ pub(crate) struct ThisWay<'a> {
 pub(crate) fn this_way(filter: &ast::ObjectFilter) -> Result<Option<ThisWay<'_>>, Failure> {
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::{Any, Your};
     use ast::ObjectRelationEventResultEvent as Event;
+    if referent::dealt_this_way(filter).is_some() {
+        let mut filter = filter.clone();
+        filter.damage_history = None;
+        return Ok(Some(ThisWay {
+            family: ResultFamily::Damage,
+            filter,
+            reached: None,
+            who: None,
+        }));
+    }
     let (family, reached, who) = match filter.relation.as_deref() {
         Some(ast::ObjectRelation::EventResult(relation)) => {
             let family = match relation.event {
@@ -328,15 +334,17 @@ impl ThisWay<'_> {
         };
         // CR 608.2h: a permanent that left the battlefield is read as it last
         // existed there, so its filter is a permanent's.
-        let permanents = matches!(step.verb, Verb::Destroy { .. } | Verb::Sacrifice { .. })
-            || self.filter.cls == Some(ast::ObjectFilterCls::Permanent)
-                && matches!(
-                    step.out_of(),
-                    Some(SetExpr::Matching {
-                        zone: kir::ZoneExpr::Battlefield,
-                        ..
-                    })
-                );
+        let permanents = matches!(
+            step.verb,
+            Verb::Destroy { .. } | Verb::Sacrifice { .. } | Verb::Damage { .. }
+        ) || self.filter.cls == Some(ast::ObjectFilterCls::Permanent)
+            && matches!(
+                step.out_of(),
+                Some(SetExpr::Matching {
+                    zone: kir::ZoneExpr::Battlefield,
+                    ..
+                })
+            );
         let mut filter = if permanents {
             crate::operands::lower_permanent_filter(&self.filter, &you)?
         } else {
@@ -411,4 +419,21 @@ fn link(cx: &mut StepCx<'_>, family: ResultFamily) -> Result<(usize, u32), Failu
         )?;
     let id = keep(cx, index);
     Ok((index, id))
+}
+
+/// CR 608.2c, 608.2h: `filter` with its "this way" read as "is one of the
+/// objects of that step", for a rule about permanents.
+pub(super) fn among_this_way(
+    cx: &mut StepCx<'_>,
+    filter: &ast::ObjectFilter,
+) -> Result<Pred, Failure> {
+    let way = this_way(filter)?.ok_or_else(|| operand("result", "unbound_event_result"))?;
+    if way.reached.is_some() || way.who.is_some() {
+        return Err(operand("result", "qualified_event_result"));
+    }
+    let mut members = crate::operands::lower_declaration_filter(&way.filter)?;
+    let (_, id) = link(cx, way.family)?;
+    let object = Ref::kept(id, kir::StepRole::Objects);
+    members.0.insert(0, Atom::Is { object });
+    Ok(members)
 }

@@ -592,7 +592,7 @@ fn dispatch_combat_and_counters(
         },
         E::RemoveFromCombat(e) => {
             reads_only(s, &["what"])?;
-            let what = referent::acted_on(cx, &e.what)?;
+            let what = named::acts_on(cx, &e.what, TargetRequirement::Permanent)?;
             Ok(cx.act(Verb::ClearStatus {
                 what,
                 status: kir::ClearedStatus::Combat,
@@ -661,7 +661,7 @@ fn dispatch_combat_and_counters(
             let on = if is_set(&e.what) {
                 pilot_board_set(cx, &e.what, None)?
             } else {
-                referent::acted_on(cx, &e.what)?
+                named::acts_on(cx, &e.what, TargetRequirement::Permanent)?
             };
             Ok(cx.act(Verb::DesignateObjects {
                 on,

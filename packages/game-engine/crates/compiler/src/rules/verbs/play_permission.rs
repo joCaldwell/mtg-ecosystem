@@ -203,9 +203,8 @@ fn from_graveyard(
                 && mention.plural.is_none()
                 && card_result::bare_card_filter(&mention.filter) =>
         {
-            let slot = referent::own_graveyard_card(cx, what)?
-                .ok_or_else(|| operand("play_permission_subject", variant(what)))?;
-            SetExpr::target(slot)
+            named::live(cx, what)?
+                .ok_or_else(|| operand("play_permission_subject", variant(what)))?
         }
         (Some(from), ast::ObjectRef::Target(target)) if target.filter.zone.is_none() => {
             let mut target = target.clone();

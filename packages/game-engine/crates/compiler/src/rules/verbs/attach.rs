@@ -65,8 +65,10 @@ pub(super) fn entry_host(cx: &mut StepCx<'_>, host: &ast::ObjectRef) -> Result<S
 /// permanent of an earlier step as their host.
 fn attach(cx: &mut StepCx<'_>, what: Ref, host: &ast::ObjectRef) -> Result<kir::Node, Failure> {
     Ok(match named::live(cx, host)? {
-        Some(hosts) => attach_to_result(what, cx.vars.bind().id(), hosts),
-        None => kir::Node::Do(Verb::Attach {
+        Some(hosts) if hosts.kept_id().is_some() => {
+            attach_to_result(what, cx.vars.bind().id(), hosts)
+        }
+        _ => kir::Node::Do(Verb::Attach {
             what,
             to: permanent(cx, host)?,
         }),

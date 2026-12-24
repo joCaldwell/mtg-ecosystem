@@ -227,19 +227,11 @@ fn lower_move(
             Scope::matching(move_subject(filter, false).ok_or_else(|| reject("move_subject"))?)
         }
         MoveExile::DealtThisWay(filter) => {
-            let members = referent::damaged_members(cx, filter)?
-                .ok_or_else(|| reject("move_subject:damage_result"))?;
-            Scope::matching(members)
+            Scope::matching(card_result::among_this_way(cx, filter)?)
         }
         // CR 400.7, 608.2c: the permanent an earlier instruction put onto
         // the battlefield, or one the text already named.
-        MoveExile::Named(what) => Scope::one(match named::live(cx, what)? {
-            Some(set) => Ref::kept(
-                (set.kept_id()).ok_or_else(|| reject("move_subject:result"))?,
-                kir::StepRole::Objects,
-            ),
-            None => referent::permanent(cx, what).map_err(|_| reject("move_subject:ambiguous"))?,
-        }),
+        MoveExile::Named(what) => Scope::one(referent::permanent(cx, what)?),
     };
     let (from, to) = match cause {
         Some(_) => (None, Some(ZoneExpr::Battlefield)),

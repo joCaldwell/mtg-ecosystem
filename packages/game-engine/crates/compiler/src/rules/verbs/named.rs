@@ -1,7 +1,7 @@
-//! CR 400.7j, 608.2c, 608.2h: the objects of an earlier step, as the block
-//! account named them. The account decides which step a mention names; what
-//! that step leaves to find is `kir::supplies`. One read for every verb: an
-//! action takes the live objects, a value takes the facts of the one object.
+//! CR 400.7j, 608.2c, 608.2h: the one reader of what a word names ([`name`]).
+//! The block account decides which target, event object or step a mention
+//! means; what a step leaves to find is `kir::supplies`. Every verb asks here
+//! what to act on ([`acts_on`]), and refuses only what a rule forbids it.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::compose::linked_exile;
@@ -29,6 +29,10 @@ enum At {
 }
 
 impl Earlier {
+    pub(super) fn permanents(&self) -> bool {
+        self.supply.permanents()
+    }
+
     /// The step's name, given now if it has none.
     pub(super) fn name(&self, cx: &mut StepCx<'_>) -> u32 {
         match self.at {
@@ -239,25 +243,125 @@ pub(super) fn linked(
     })
 }
 
-/// CR 400.7j, 603.7c, 608.2c: the live objects of the earlier step `object`
-/// names, or the one its creator's event or target was, for an action on them.
+/// What the reader of a word does with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Want {
+    /// CR 400.7j: the object as it is now, or the one it became.
+    Act,
+    /// CR 608.2h: what it is, or last was.
+    Measure,
+}
+
+/// What a word names.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Referent {
+    One(Ref),
+    Group(SetExpr),
+}
+
+impl Referent {
+    pub(super) fn set(self) -> SetExpr {
+        match self {
+            Self::One(object) => SetExpr::One { object },
+            Self::Group(set) => set,
+        }
+    }
+}
+
+/// CR 400.7, 603.7c, 608.2c, 608.2h: what `object` names: the source, a
+/// target, the event's object, or what an earlier step, the cost or the
+/// ability that created this one acted on. `None` for a description, which
+/// names nothing yet.
+pub(super) fn name(
+    cx: &mut StepCx<'_>,
+    object: &ast::ObjectRef,
+    want: Want,
+) -> Result<Option<Referent>, Failure> {
+    if want == Want::Measure {
+        return referent::facts(cx, object).map(|facts| Some(Referent::One(facts)));
+    }
+    if let Some(all) = crate::operands::each_of(object) {
+        return name(cx, all, want);
+    }
+    let group = |set| Ok(Some(Referent::Group(set)));
+    if let Some(cards) = linked_exile::cards(object) {
+        return group(linked(cx, cards)?);
+    }
+    if is_set(object) {
+        return Ok(card_result::set_this_way(cx, object)?.map(Referent::Group));
+    }
+    if let Some((set, _)) = referent::inspection(object) {
+        return group(set);
+    }
+    if let Some(set) = card_result::counted_group(cx, object)
+        .or_else(|| card_result::linked_capture(cx, references::object(object)))
+    {
+        return group(set);
+    }
+    referent::live(cx, object)
+}
+
+/// CR 608.2c, 611.2c: the objects an instruction acts on together: a set, the
+/// source, its host, what a pronoun names, or a target or choice of its own.
+pub(super) fn acts_on(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    requirement: TargetRequirement,
+) -> Result<SetExpr, Failure> {
+    if is_set(what) {
+        return referent::board_set(cx, what);
+    }
+    if references::names_source(what) && cx.context != Context::Spell {
+        return Ok(SetExpr::source());
+    }
+    if let Some(object) = attached_host(cx, what, TargetRequirement::Permanent)? {
+        return Ok(SetExpr::One { object });
+    }
+    if let Some(named) = name(cx, what, Want::Act)? {
+        if requirement == TargetRequirement::Permanent {
+            referent::on_battlefield(cx, &named)?;
+        }
+        return Ok(named.set());
+    }
+    printed_set(cx, what, requirement)
+}
+
+/// CR 400.7j, 608.2c: the live objects a back reference names.
 pub(super) fn live(
     cx: &mut StepCx<'_>,
     object: &ast::ObjectRef,
 ) -> Result<Option<SetExpr>, Failure> {
-    if let Some(cards) = linked_exile::cards(object) {
-        return linked(cx, cards).map(Some);
-    }
-    if let Some(set) = referent::taken(cx, object) {
-        return Ok(Some(set));
-    }
-    let Some(found) = earlier(cx, object)? else {
-        return Ok(None);
-    };
-    acted(cx, &found).map(Some)
+    Ok(name(cx, object, Want::Act)?.map(Referent::set))
 }
 
-/// CR 608.2c, 611.2c: [`live`], for a recipient's "they".
+/// CR 608.2c, 700.2: the one step of this mode before `end` that acted on
+/// `named` and moved it, which is where a later mention finds it (CR 400.7j).
+pub(super) fn mover(cx: &StepCx<'_>, named: Ref, end: usize) -> Result<Option<Earlier>, Failure> {
+    let start = cx.floor.instructions;
+    let steps = cx.program.instructions.get(start..end).unwrap_or_default();
+    let moved = |at: &usize| kir::references_moved_object(std::slice::from_ref(&steps[*at]), named);
+    let Some(at) = (0..steps.len()).rev().find(moved) else {
+        return Ok(None);
+    };
+    // CR 400.7: its cards are found only where that step alone put them.
+    let whole = |Instruction::Kernel { node, .. }: &Instruction| {
+        kir::step_producer_verb(node)
+            .is_some_and(|step| step.on() == Some(&SetExpr::One { object: named }))
+    };
+    let gone = || operand("object", "CR 400.7:moved");
+    if !whole(&steps[at]) {
+        return Err(gone());
+    }
+    let supply = supply(&cx.program.instructions, start + at).ok_or_else(gone)?;
+    Ok(Some(Earlier {
+        at: At::Own(start + at),
+        made: supply.enters(),
+        supply,
+        linked: false,
+    }))
+}
+
+/// CR 608.2c, 611.2c: [`name`], for a recipient's "they".
 pub(super) fn recipients(
     cx: &mut StepCx<'_>,
     what: &ast::EffectGainAbilitiesWhat,
@@ -327,21 +431,6 @@ pub(super) fn facts(
     };
     let id = found.name(cx);
     Ok(Some(past(kir::Past::Kept { id }, side)))
-}
-
-/// CR 400.7j, 608.2c: the one live object of the step `result` names, for an
-/// operand that is a single object.
-pub(super) fn one(
-    cx: &mut StepCx<'_>,
-    result: &ResolvedRefStepResult,
-) -> Result<Option<Ref>, Failure> {
-    let Some(found) = step(cx, result) else {
-        return Ok(None);
-    };
-    let set = acted(cx, &agreed(found, false)?)?;
-    Ok(set
-        .kept_id()
-        .map(|id| Ref::kept(id, kir::StepRole::Objects)))
 }
 
 /// Whether a mention's noun is "card".

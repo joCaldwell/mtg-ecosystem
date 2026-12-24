@@ -432,12 +432,7 @@ fn shuffle_part(
         ) if its_owner => {
             // CR 400.7e, 700.7: a death's "this card" can name the
             // successor. Otherwise use the same source proof as move-zone.
-            let source = PlayerExpr::OwnerOf {
-                object: Ref::Source,
-            };
-            if let Some(object) =
-                referent::successor(cx, what, &Destination::shuffled_into(source))?
-            {
+            if let Some(object) = referent::successor(cx, what)? {
                 SetExpr::One { object }
             } else if cx.event.your_dead() && crate::references::names_source(what) {
                 // CR 400.7e: its own name finds the card it became there.
@@ -775,7 +770,7 @@ fn pronoun(what: &ast::ObjectRef, selection: Option<&ast::ObjectRef>) -> bool {
         );
     };
     (matches!(what, ast::ObjectRef::Them(_)) || that_card(what, true))
-        && card_result::account_step_result(what).is_some_and(|result| {
+        && crate::references::step_result(what).is_some_and(|result| {
             result.role == StepResultRole::Selection
                 && Some(result.step) == crate::references::path(selection)
         })

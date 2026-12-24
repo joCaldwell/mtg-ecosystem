@@ -23,7 +23,7 @@ pub(super) fn lower(
     // checker admits a pump's durations (`Until::admits`).
     let unread = || operand("duration", duration.map_or_else(|| "none".into(), variant));
     let early = continuous::early_until(cx, duration, &unread)?;
-    let what = recipients(cx, what);
+    let what = named::acts_on(cx, what, TargetRequirement::Permanent);
     let (set, until) = continuous::late_until(cx, duration, early, what, &unread)?;
     let (power, toughness) = match (for_each, &bound) {
         (Some(_), Some(_)) => return Err(operand("forEach", "bound_x")),
@@ -45,28 +45,6 @@ pub(super) fn lower(
     )))
 }
 
-/// The recipients of a P/T change: a checked board set, the exact source,
-/// one announced permanent, the announced group a plural pronoun names, or
-/// the object a pronoun names (CR 608.2c).
-fn recipients(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failure> {
-    Ok(if is_set(what) {
-        referent::board_set(cx, what)?
-    } else if crate::references::names_source(what) && cx.context != Context::Spell {
-        kir::SetExpr::source()
-    } else if let Some(object) = attached_host(cx, what, TargetRequirement::Permanent)? {
-        SetExpr::One { object }
-    } else if let Some(set) = referent::event_members(what)? {
-        set
-    } else if let Some(set) = referent::pronoun(cx, what)? {
-        set
-    } else if let Some(set) = referent::target_group(cx, what)? {
-        // CR 608.2b: "they each get" names the announced group.
-        set
-    } else {
-        printed_set(cx, what, TargetRequirement::Permanent)?
-    })
-}
-
 /// CR 701.10a-c: doubling a creature's power or toughness gives it +X,
 /// where X is that creature's own value as the effect begins, sign kept
 /// (CR 107.1b). One change over the set fixed as it begins (CR 611.2c)
@@ -86,7 +64,7 @@ pub(super) fn multiply(
     let duration = required("multiply-pt", &e.duration)?;
     let until = continuous::until(cx, Some(duration), None)
         .ok_or_else(|| operand("duration", variant(duration)))?;
-    let set = recipients(cx, &e.what)?;
+    let set = named::acts_on(cx, &e.what, TargetRequirement::Permanent)?;
     let gain = |stat: kir::Stat, doubled: bool| {
         if doubled {
             Amount::SignedStatOf {
@@ -121,7 +99,7 @@ pub(super) fn switch(
 ) -> Result<Instruction, Failure> {
     let until = continuous::until(cx, Some(duration), None)
         .ok_or_else(|| operand("duration", variant(duration)))?;
-    let set = recipients(cx, what)?;
+    let set = named::acts_on(cx, what, TargetRequirement::Permanent)?;
     Ok(cx.act(continuous::effect(
         set,
         vec![kir::Change::SwitchPowerToughness],

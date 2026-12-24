@@ -85,7 +85,7 @@ pub(super) fn lower(
     if to == "your" {
         let what = what.as_ref();
         // CR 400.3: a card put into a hand goes to its owner's hand.
-        if let Some(object) = referent::successor(cx, what, &Destination::OwnerHand)? {
+        if let Some(object) = referent::successor(cx, what)? {
             if optional.is_some() {
                 return Err(step("return-to-hand", "optional"));
             }
@@ -123,7 +123,7 @@ pub(super) fn lower(
         }
         // CR 400.3: from the battlefield, the hand is its owner's too.
         if optional.is_none()
-            && let Some(what) = referent::pronoun(cx, what)?
+            && let Some(what) = named::live(cx, what)?
         {
             return Ok(cx.act(Verb::Move {
                 what,
@@ -193,6 +193,6 @@ pub(super) fn lower(
             to,
         }));
     }
-    let what = moving::which(cx, what, &to, TargetRequirement::Object)?;
+    let what = moving::which(cx, what, TargetRequirement::Object)?;
     Ok(cx.act(Verb::Move { what, to }))
 }

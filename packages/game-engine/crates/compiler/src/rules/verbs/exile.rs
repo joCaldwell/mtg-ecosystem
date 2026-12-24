@@ -187,7 +187,7 @@ fn with_counters(
     {
         SetExpr::source()
     } else if cx.event_is_source
-        && let Some(object) = referent::successor(cx, what, &to)?
+        && let Some(object) = referent::successor(cx, what)?
     {
         SetExpr::One { object }
     } else {
@@ -286,7 +286,7 @@ pub(super) fn exile_object(
         }));
     }
     let to = Destination::exile();
-    let what = moving::which(cx, what, &to, TargetRequirement::Object)?;
+    let what = moving::which(cx, what, TargetRequirement::Object)?;
     Ok(cx.act(Verb::Move { what, to }))
 }
 
