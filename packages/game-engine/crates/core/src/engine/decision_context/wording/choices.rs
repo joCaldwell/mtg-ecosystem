@@ -6,8 +6,8 @@ use super::{
 };
 use crate::engine::decision_context::player_name;
 use crate::engine::{
-    Candidate, Decision, DecisionContext, ObjectId, OrderDirection, Reason, RulesTxn, Shape, Slot,
-    Space, Viewer, VisiblePickFate, Zone,
+    Candidate, Decision, DecisionContext, ObjectId, OrderDirection, PlayerId, Reason, RulesTxn,
+    Shape, Slot, Space, Viewer, VisiblePickFate, Zone,
 };
 use mtg_contracts::kir::{
     Atom, ChoiceBy, ChoiceDomain, Destination, LibraryPlace, Node, PlayerExpr, Pred, Ref, SetExpr,
@@ -341,6 +341,21 @@ fn chosen_kinds(node: Option<&Node>, min: u32, max: u32, fits: impl Fn(&str) -> 
     }
 }
 
+/// The player whose library the cards of an order question go to: a card goes
+/// to its owner's (CR 400.3).
+fn ordered_library(txn: &RulesTxn, d: &Decision<Viewer>) -> Option<PlayerId> {
+    if !matches!(
+        d.reason,
+        Reason::OrderLibraryTop | Reason::OrderLibraryBottom
+    ) {
+        return None;
+    }
+    let Candidate::Object { object } = d.candidates.first()? else {
+        return None;
+    };
+    txn.card_owner(txn.resolve_handle(d.player, object).ok()?.card)
+}
+
 fn describe_library(
     txn: &RulesTxn,
     d: &Decision<Viewer>,
@@ -357,6 +372,14 @@ fn describe_library(
     let mut verb = None;
     let mut direction = None;
     let mut place = None;
+    // CR 401.4: another player's library is named when an effect tells the
+    // viewer to order its cards.
+    let owner = ordered_library(txn, d).filter(|owner| *owner != viewer);
+    let of = |words: &str| {
+        owner.map_or_else(String::new, |owner| {
+            format!("{words}{}'s library", player_name(owner))
+        })
+    };
     let (heading, prompt) = match &d.reason {
         OrderLibraryTop => {
             direction = Some(OrderDirection::TopFirst);
@@ -371,20 +394,29 @@ fn describe_library(
             {
                 commit = Some("Set order");
                 // CR 401.7: a shorter library takes them at its bottom.
-                let held = txn.state.rules.libraries.get(&viewer).map_or(0, Vec::len);
+                let held = (txn.state.rules.libraries)
+                    .get(&owner.unwrap_or(viewer))
+                    .map_or(0, Vec::len);
                 let at = u32::try_from(held + 1).map_or(*depth, |end| end.min(*depth));
                 place = Some(at).filter(|&place| place > 1);
                 let named = crate::engine::effects::display::from_top(at);
-                ("Library", format!("Put {named} · top first"))
+                ("Library", format!("Put {named}{} · top first", of(" in ")))
             } else {
                 commit = Some("Set order");
-                ("Library", format!("Put {n} on top · top first"))
+                (
+                    "Library",
+                    format!("Put {n} on top{} · top first", of(" of ")),
+                )
             }
         }
         OrderLibraryBottom => {
             direction = Some(OrderDirection::BottomGroupTopFirst);
             commit = Some("Set order");
-            ("Library", "Order bottom · first above the rest".into())
+            let of = of(" of ");
+            (
+                "Library",
+                format!("Order bottom{of} · first above the rest"),
+            )
         }
         LibraryPartition { destination } => {
             empty = Some("Keep all");

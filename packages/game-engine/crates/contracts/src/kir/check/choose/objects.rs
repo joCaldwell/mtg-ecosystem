@@ -48,8 +48,17 @@ impl Walk<'_, '_> {
                 {
                     return unaudited("pile choice needs the full public prefix");
                 }
-            } else if revealed && !chooser.is_you() && !self.dread_actor(chooser) {
-                return unaudited("revealed library choice needs its controller");
+            } else if let SetExpr::Revealed { var: pool, .. } = from
+                && !self.dread_actor(chooser)
+                && !match self
+                    .inspected_zone(*pool)
+                    .and_then(|zone| zone.viewer.as_ref())
+                {
+                    Some(viewer) => viewer == chooser,
+                    None => chooser.is_you(),
+                }
+            {
+                return unaudited("inspected choice by a player who can't see it");
             }
             Self::audit_choice(from, minimum, maximum)?;
             if !revealed {

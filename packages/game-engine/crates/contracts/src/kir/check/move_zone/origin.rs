@@ -92,6 +92,8 @@ pub(super) struct Origin<'a> {
     pub(super) taker: Option<PlayerExpr>,
     /// CR 108.3: whose zone chosen or inspected cards came from.
     pub(super) owner: Option<PlayerExpr>,
+    /// The one player an inspection shows the cards to.
+    pub(super) viewer: Option<PlayerExpr>,
     /// Why the set itself can't be read, whatever the destination.
     pub(super) refusal: Option<KirError>,
 }
@@ -110,6 +112,7 @@ impl<'a> Origin<'a> {
             looked: false,
             taker: None,
             owner: None,
+            viewer: None,
             refusal: None,
         }
     }
@@ -194,6 +197,7 @@ impl Walk<'_, '_> {
                 Origin {
                     looked: self.looked.contains(var),
                     owner: shown.map(|zone| zone.player.clone()),
+                    viewer: shown.and_then(|zone| zone.viewer.clone()),
                     ..Origin::new(Named::Shown, if hand { At::Hand } else { At::Hidden }).of(
                         if shown.is_some_and(|zone| zone.player.is_you()) {
                             Whose::You

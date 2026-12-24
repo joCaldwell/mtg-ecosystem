@@ -250,13 +250,17 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
     // hand, graveyard or library (`selection::inspected_destination`).
     let inspected = match referent::inspection(what) {
         Some((set, owner)) => {
-            let library =
-                matches!(&set, SetExpr::Revealed { var, .. } if references::library_cards(*var));
-            Some((set, owner, library))
+            let var = match &set {
+                SetExpr::Revealed { var, .. } => Some(*var),
+                _ => None,
+            };
+            let library = var.is_some_and(references::library_cards);
+            Some((set, owner, library, var.and_then(references::looker)))
         }
-        None => selection::rest(what)?.map(|(set, owner)| (set, owner, true)),
+        None => selection::rest(what)?
+            .map(|rest| (rest.set, rest.owner, true, references::looker(rest.pool))),
     };
-    if let Some((set, owner, library)) = inspected {
+    if let Some((set, owner, library, looker)) = inspected {
         if tapped.is_some() {
             return Err(step("move-zone", "entry_modifier"));
         }
@@ -264,12 +268,14 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
             || match who.as_deref() {
                 None => false,
                 Some(ast::PlayerRef::You(_)) => true,
-                Some(who) => referent::player(cx, who)?.as_ref() != Some(&owner),
+                Some(who) => {
+                    referent::player(cx, who)?.as_ref() != Some(looker.as_ref().unwrap_or(&owner))
+                }
             }
         {
             return Err(step("move-zone", "mover"));
         }
-        let to = selection::inspected_destination(to, *order, &owner, library)?;
+        let to = selection::inspected_destination(to, *order, &owner, looker.as_ref(), library)?;
         return Ok(cx.act(Verb::Move { what: set, to }));
     }
     // CR 406.2, 608.2c: the cards an exile left once some were cast. Cards
@@ -313,6 +319,14 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
     if who.is_some() || controller.is_some() {
         return Err(step("move-zone", "mover"));
     }
+    if library::zone_is(to, ast::Zone::Hand, Some(&Owner::Your), None)
+        && let Some(what) = your_cards(cx, what)?
+    {
+        return Ok(cx.act(Verb::Move {
+            what,
+            to: Destination::OwnerHand,
+        }));
+    }
     if let Some(from) = printed_target_zone(what)
         && from.zone == ast::Zone::Graveyard
     {
@@ -355,6 +369,24 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
     }
     let what = moving::which(cx, what, &to, TargetRequirement::Permanent)?;
     Ok(cx.act(Verb::Move { what, to }))
+}
+
+/// CR 400.3, 608.2c: cards of yours that "put into your hand" names without
+/// asking: the card announced once in your graveyard ("it"), or "all"
+/// matching cards an earlier instruction put in a public zone.
+fn your_cards(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<SetExpr>, Failure> {
+    if let ast::ObjectRef::All(all) = what {
+        let Some((set, filter, true)) = card_result::public_cards(cx, &all.filter)? else {
+            return Ok(None);
+        };
+        let filter = crate::operands::lower_card_filter(&filter)?;
+        return Ok(Some(selection::matching(set, filter)));
+    }
+    Ok(
+        referent::own_graveyard_card(cx, what)?.map(|slot| SetExpr::One {
+            object: Ref::Target { slot },
+        }),
+    )
 }
 
 /// A place of the moved card's owner, by the words "its owner's".

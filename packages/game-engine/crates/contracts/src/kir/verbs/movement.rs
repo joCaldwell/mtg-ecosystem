@@ -86,12 +86,17 @@ pub enum LibraryPlace {
 }
 
 /// Who orders cards that go to one place of a library together.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum LibraryOrder {
     /// CR 401.4: their owner.
     #[default]
     Owner,
+    /// The player an effect tells to put them there "in any order". Their
+    /// owner never learns that order.
+    By {
+        player: PlayerExpr,
+    },
     Random,
 }
 
@@ -231,6 +236,26 @@ impl Destination {
         Self::library(LibraryPlace::Shuffled { whose })
     }
 
+    /// The player other than their owner who orders cards that go there.
+    pub fn orderer(&self) -> Option<&PlayerExpr> {
+        match self {
+            Self::Library {
+                order: LibraryOrder::By { player },
+                ..
+            } => Some(player),
+            _ => None,
+        }
+    }
+
+    /// The same library place, with `player` ordering the cards.
+    #[must_use]
+    pub fn ordered_by(mut self, player: PlayerExpr) -> Self {
+        if let Self::Library { order, .. } = &mut self {
+            *order = LibraryOrder::By { player };
+        }
+        self
+    }
+
     pub fn is_top(&self) -> bool {
         matches!(
             self,
@@ -247,7 +272,7 @@ impl Destination {
             self,
             Self::Library {
                 at: LibraryPlace::Top | LibraryPlace::Bottom | LibraryPlace::Nth { .. },
-                order: LibraryOrder::Owner,
+                order: LibraryOrder::Owner | LibraryOrder::By { .. },
             }
         )
     }

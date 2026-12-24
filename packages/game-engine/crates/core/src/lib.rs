@@ -87,7 +87,7 @@ pub use engine::{
     validate_pod,
 };
 pub use engine::{
-    AttachmentChange, DamageSettlement, LandPlayChange, LibraryChange, LibraryEnd,
+    AttachmentChange, DamageSettlement, LandPlayChange, LibraryChange, LibraryEnd, LibraryOrdering,
     LibraryPlacement, ManaActivationEvidence, ManaBucket, ManaChange, ManaCredit,
     ManaProductionFacts, StackChange, TokenCreation, TurnChange,
 };

@@ -159,8 +159,8 @@ fn apply_occurrence_leaf(
             owner,
             cards,
             end,
-            random,
-        } => _txn.apply_library_placement(*owner, cards, *end, *random)?,
+            order,
+        } => _txn.apply_library_placement(*owner, cards, *end, *order)?,
         ProposedEvent::PartitionLibraryTop {
             player,
             looked,

@@ -214,36 +214,22 @@ fn resolution_moves_privacy_commander_aura_and_random_selection() {
         "seed=11; empty; 0B Haunted Fengraf; 0B Forest*3; 0G Grizzly Bears; 0G Typhoid Rats; 0L Island; 1L Island",
     );
     exec(&mut g, "use 0 pay=1,2,3 prio");
-    for _ in 0..4096 {
-        let mut enc = serde_json::to_value(&g.state.rules.frame).unwrap();
-        if enc["task"]["stage"]["progress"] == "random_choice" {
-            let orig = g.state.rules.frame.clone();
-            let pool = enc["task"]["stage"]["pool"]["objects"].clone();
-            enc["task"]["stage"] = serde_json::json!({"stage": "choose", "chooser": PlayerId(0), "remaining": pool, "minimum": 1, "maximum": 1});
-            g.state.rules.frame = serde_json::from_value(enc).unwrap();
-            assert_eq!(g.validate_state().unwrap_err(), "invalid kernel suspension");
-            g.state.rules.frame = orig;
-            exec(&mut g, "settle");
-            assert_eq!(
-                [4, 5]
-                    .iter()
-                    .filter(|&&c| g.card_zone(c) == Some(Zone::Hand { owner: PlayerId(0) }))
-                    .count(),
-                1
-            );
-            return;
-        }
-        match g.advance(Budget::new(1)) {
-            Advance::Suspended { .. } => {}
-            Advance::AwaitingDecision(d)
-                if d.reason == Reason::Priority && !g.state.rules.stack.is_empty() =>
-            {
-                g.reply(&d, default_answer(&d))
-            }
-            other => panic!("{other:?}"),
-        }
-    }
-    panic!("random return never resolved");
+    crate::pause_at_random_pick(&mut g);
+    let mut enc = serde_json::to_value(&g.state.rules.frame).unwrap();
+    let orig = g.state.rules.frame.clone();
+    let pool = enc["task"]["stage"]["pool"]["objects"].clone();
+    enc["task"]["stage"] = serde_json::json!({"stage": "choose", "chooser": PlayerId(0), "remaining": pool, "minimum": 1, "maximum": 1});
+    g.state.rules.frame = serde_json::from_value(enc).unwrap();
+    assert_eq!(g.validate_state().unwrap_err(), "invalid kernel suspension");
+    g.state.rules.frame = orig;
+    exec(&mut g, "settle");
+    assert_eq!(
+        [4, 5]
+            .iter()
+            .filter(|&&c| g.card_zone(c) == Some(Zone::Hand { owner: PlayerId(0) }))
+            .count(),
+        1
+    );
 }
 
 /// CR 708.5, 707.2: a question names the card it moves only to a player who

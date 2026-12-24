@@ -537,13 +537,22 @@ impl Walk<'_, '_> {
                     && (from.named != Named::Source || triggered)
             }
             Place::Top | Place::Bottom | Place::Nth if from.named == Named::Shown => {
-                // CR 401.4: the owner orders the cards, so another player's
-                // are admitted only from a hand, which that owner knows.
-                if from.whose != Whose::You && from.at != At::Hand {
+                // CR 401.4, 701.20e: whoever orders the cards sees them. A
+                // hand's owner knows it; another player's private look at a
+                // library is ordered by that player.
+                let seen = match (&from.viewer, to.orderer()) {
+                    (None, _) => true,
+                    (Some(viewer), Some(orderer)) => viewer == orderer,
+                    (Some(viewer), None) => {
+                        from.at == At::Hand || from.owner.as_ref() == Some(viewer)
+                    }
+                };
+                if !seen {
                     return unaudited("foreign ordered library");
                 }
                 true
             }
+            Place::Top | Place::Bottom | Place::Nth if to.orderer().is_some() => false,
             // CR 401.1, 404.1, 701.24c: a set of a hand is all of it, even
             // if no card moves. A death's card is where it went.
             Place::Shuffled => match from.named {

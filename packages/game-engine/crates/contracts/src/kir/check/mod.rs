@@ -246,13 +246,15 @@ struct CardPool {
     creature: bool,
 }
 
-/// CR 401.4, 701.20e: whose cards an inspected variable shows.
+/// CR 401.4, 701.20e: whose cards an inspected variable shows, and to whom.
 #[derive(Clone)]
 struct InspectedZone {
     var: u32,
     player: PlayerExpr,
     /// Their hand, not their library.
     hand: bool,
+    /// The one player who sees them; `None` when every player does.
+    viewer: Option<PlayerExpr>,
 }
 
 struct Walk<'a, 'e> {

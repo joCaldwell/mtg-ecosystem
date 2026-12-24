@@ -19,33 +19,9 @@ impl Walk<'_, '_> {
         if visibility == InspectVisibility::Unshown {
             return self.manifest_prefix(var, viewer, source, body);
         }
-        // CR 701.20e: a look shows cards only to the controller,
-        // who stays the one viewer while the body is performed.
-        if visibility == InspectVisibility::Private && !viewer.is_you() && !self.dread_actor(viewer)
-        {
-            return unaudited("private inspection viewer");
-        }
-        // The inspected player is the controller, an announced target or
-        // the owner of one, or the trigger event's player (CR 115.1, 608.2c).
-        let actor = self.action.as_ref().map(|(id, _)| *id);
-        let event_player = match source {
-            InspectSource::LibraryTop { player, .. } | InspectSource::Hand { player } => {
-                self.supplies_event_player(player)
-            }
-            _ => false,
-        };
-        let inspected = |player: &PlayerExpr| {
-            player.is_you()
-                || matches!(player, PlayerExpr::Is { who: Ref::BoundVar { id } } if Some(*id) == actor)
-                || player.target_slot().is_some()
-                || event_player
-                || matches!(
-                    player,
-                    PlayerExpr::OwnerOf {
-                        object: Ref::Target { .. }
-                    }
-                )
-        };
+        // CR 701.20e: a look shows cards to one player, who stays the one
+        // viewer while the body is performed.
+        self.inspected_player(viewer)?;
         let until = match source {
             InspectSource::LibraryTop {
                 player,
@@ -84,10 +60,7 @@ impl Walk<'_, '_> {
                     }
                     self.player(player)?;
                 } else {
-                    self.single_player(player)?;
-                }
-                if !(group || inspected(player)) {
-                    return unaudited("inspected library subject");
+                    self.inspected_player(player)?;
                 }
                 self.inspected_count(count, until.is_some())?;
                 // CR 701.20a: only a reveal runs "until" a match.
@@ -97,29 +70,33 @@ impl Walk<'_, '_> {
                 until.as_ref()
             }
             InspectSource::Hand { player } => {
-                self.single_player(player)?;
-                if !inspected(player) {
-                    return unaudited("inspected hand subject");
-                }
+                self.inspected_player(player)?;
                 None
             }
-            // CR 701.20a: revealing cards an enclosing inspection
-            // already bound.
+            // CR 701.20a: revealing cards an enclosing inspection already
+            // bound, or picked in a hand.
             InspectSource::Objects { set } => {
-                if visibility != InspectVisibility::Public
-                    || !matches!(set, SetExpr::Revealed { .. })
-                {
+                if visibility != InspectVisibility::Public {
                     return unaudited("inspected objects");
                 }
-                self.control_set(set)?;
+                match set {
+                    SetExpr::Revealed { .. } => self.control_set(set)?,
+                    SetExpr::Pool {
+                        pool: Ref::BoundVar { id },
+                    } if self.scan || self.card_pool(*id).is_some_and(|pool| pool.hand) => {
+                        self.set(set)?;
+                    }
+                    _ => return unaudited("inspected objects"),
+                }
                 None
             }
         };
         self.bind(var, RefKind::Inspected)?;
         let single = matches!(source, InspectSource::LibraryTop { player, count, until: None }
             if !player.is_group() && count.as_fixed() == Some(&Quantity::from(1)))
-            || matches!(source, InspectSource::Objects { set: SetExpr::Revealed { var, .. } }
-                if self.single_vars.contains(var));
+            || matches!(source, InspectSource::Objects {
+                set: SetExpr::Revealed { var, .. } | SetExpr::Pool { pool: Ref::BoundVar { id: var } },
+            } if self.single_vars.contains(var));
         self.pick(var, single, visibility == InspectVisibility::Public);
         // CR 701.20a: the found cards are revealed library cards;
         // their filter reads no hidden or private state.
@@ -134,17 +111,28 @@ impl Walk<'_, '_> {
         }
         let outer = self.inspected_zones.len();
         let zone = match source {
-            InspectSource::LibraryTop { player, .. } => Some((player, false)),
-            InspectSource::Hand { player } => Some((player, true)),
-            InspectSource::Objects { .. } => None,
+            InspectSource::LibraryTop { player, .. } => Some((player.clone(), false)),
+            InspectSource::Hand { player } => Some((player.clone(), true)),
+            InspectSource::Objects { set } => match set {
+                SetExpr::Revealed { var, .. } => self
+                    .inspected_zone(*var)
+                    .map(|zone| (zone.player.clone(), zone.hand)),
+                SetExpr::Pool {
+                    pool: Ref::BoundVar { id },
+                } => (self.card_pool(*id))
+                    .and_then(|pool| pool.owner.clone())
+                    .map(|owner| (owner, true)),
+                _ => None,
+            },
         };
-        let own = matches!(zone, Some((player, false)) if player.is_you());
+        let own = matches!(&zone, Some((player, false)) if player.is_you());
         if let Some((player, hand)) = zone.filter(|(player, _)| !player.is_group()) {
             for var in std::iter::once(var).chain(until.map(|until| until.found)) {
                 self.inspected_zones.push(InspectedZone {
                     var,
                     player: player.clone(),
                     hand,
+                    viewer: (visibility == InspectVisibility::Private).then(|| viewer.clone()),
                 });
             }
         }
@@ -175,6 +163,19 @@ impl Walk<'_, '_> {
         }
         self.bound.pop();
         result
+    }
+
+    /// CR 115.1, 608.2c, 608.2h: the one player who inspects, or whose cards
+    /// are inspected, read from public facts as the inspection begins.
+    fn inspected_player(&mut self, player: &PlayerExpr) -> Result<(), KirError> {
+        self.single_player(player)?;
+        if self.scan || self.dread_actor(player) {
+            return Ok(());
+        }
+        if !Self::evaluated_singleton(player) {
+            return unaudited("inspecting player");
+        }
+        self.audit_evaluated_player(player)
     }
 
     /// CR 107.3a, 608.2h: how many cards an inspection shows: a fixed

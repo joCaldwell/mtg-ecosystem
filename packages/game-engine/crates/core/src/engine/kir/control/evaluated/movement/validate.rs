@@ -122,13 +122,13 @@ fn move_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>, 
     };
     if controller.is_none() {
         return Ok(next_library_order(txn, task, objects, orders)?.map(
-            |(owner, cards, reason)| {
+            |(_, cards, reason, orderer)| {
                 let count = cards.len() as u32;
                 let candidates = cards
                     .into_iter()
                     .map(|object| Candidate::Object { object })
                     .collect();
-                txn.order(owner, reason, candidates, count)
+                txn.order(orderer, reason, candidates, count)
             },
         ));
     }

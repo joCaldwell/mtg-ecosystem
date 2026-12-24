@@ -29,6 +29,16 @@ pub enum FaceChange {
     RevealFront,
 }
 
+/// CR 401.4: what chose the order of cards put on an end of a library.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LibraryOrdering {
+    Owner,
+    /// Another player, whose order the owner doesn't learn.
+    Other,
+    Random,
+}
+
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "proposal", rename_all = "snake_case", deny_unknown_fields)]
@@ -68,14 +78,14 @@ pub enum ProposedEvent {
         cards: Vec<ObjectId>,
     },
     /// CR 401.4, 400.7: put `cards`, already in `owner`'s library, on its
-    /// `end`, top first in this order or, with `random`, in an order drawn
-    /// as the event applies. The cards need not be contiguous. This is not
-    /// a zone change: they keep their incarnations.
+    /// `end`, top first in this order or, at random, in an order drawn as
+    /// the event applies. The cards need not be contiguous. This is not a
+    /// zone change: they keep their incarnations.
     PlaceInLibrary {
         owner: PlayerId,
         cards: Vec<ObjectId>,
         end: LibraryEnd,
-        random: bool,
+        order: LibraryOrdering,
     },
     /// Settle both parts of an inspected library prefix in one occurrence.
     PartitionLibraryTop {

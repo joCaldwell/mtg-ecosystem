@@ -50,27 +50,11 @@ pub fn optional_feasible(node: &Node) -> bool {
         // CR 700.3, 701.20a: an optional split or the reveal and
         // split together depends only on a nonempty public prefix.
         node if node.pile_source().is_some() => true,
+        // CR 701.20a, 701.20e: a look or a reveal needs only a card to show,
+        // whatever it is.
         Node::Inspect {
-            var,
-            source: InspectSource::LibraryTop { until: None, .. },
-            visibility: InspectVisibility::Public,
-            body,
-            ..
-        } if matches!(body.as_ref(), Node::Seq(steps)
-            if matches!(steps.as_slice(), [split] if split.pile_source() == Some(*var))) =>
-        {
-            true
-        }
-        // CR 701.20a: a reveal "until" needs only a card to reveal, whatever
-        // it finds.
-        Node::Inspect {
-            source:
-                InspectSource::LibraryTop {
-                    player,
-                    until: Some(_),
-                    ..
-                },
-            visibility: InspectVisibility::Public,
+            source: InspectSource::LibraryTop { player, .. } | InspectSource::Hand { player },
+            visibility: InspectVisibility::Public | InspectVisibility::Private,
             ..
         } => !player.is_group(),
         // CR 701.20a: revealing cards already looked at is possible

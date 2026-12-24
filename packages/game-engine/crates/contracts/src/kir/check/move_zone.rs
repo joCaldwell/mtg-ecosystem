@@ -225,8 +225,15 @@ impl Walk<'_, '_> {
             Destination::Library { at, order } => {
                 // CR 401.4: only cards put together on the bottom are ever
                 // printed in a random order.
-                if *order == LibraryOrder::Random && *at != LibraryPlace::Bottom {
-                    return unaudited("library order");
+                match order {
+                    LibraryOrder::Random if *at != LibraryPlace::Bottom => {
+                        return unaudited("library order");
+                    }
+                    LibraryOrder::By { .. } if matches!(at, LibraryPlace::Shuffled { .. }) => {
+                        return unaudited("library order");
+                    }
+                    LibraryOrder::By { player } => self.control_player(player, true)?,
+                    LibraryOrder::Owner | LibraryOrder::Random => {}
                 }
                 match at {
                     // CR 401.7: the first card from the top is the top.

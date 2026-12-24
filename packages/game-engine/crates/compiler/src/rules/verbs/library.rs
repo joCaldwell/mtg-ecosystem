@@ -333,8 +333,7 @@ pub(super) fn shuffle(
 ) -> Result<Instruction, Failure> {
     let own = match who {
         ast::PlayerRef::You(_) => Owner::Your,
-        ast::PlayerRef::TargetPlayer(_) => Owner::Their,
-        _ => return Err(step("shuffle", "library")),
+        _ => Owner::Their,
     };
     if optional
         || !(library_of(library, who, None)
@@ -343,6 +342,9 @@ pub(super) fn shuffle(
         return Err(step("shuffle", "library"));
     }
     let player = pilot_player(cx, who)?;
+    if player.is_group() {
+        return Err(step("shuffle", "library"));
+    }
     Ok(cx.act(Verb::Shuffle { player }))
 }
 
