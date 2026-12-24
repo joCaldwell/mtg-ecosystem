@@ -1,4 +1,4 @@
-import type { PlayLogCard, PlayLogCounts, PlayLogLine, PlayLogPart, PlayLogRun, PlayLogTurn } from '@multiverse/game-ui';
+import type { PlayLogCard, PlayLogLine, PlayLogPart, PlayLogRun, PlayLogTurn } from '@multiverse/game-ui';
 import { facePair } from '@multiverse/game-ui/badges';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { facesOf } from './live-faces.ts';
@@ -6,10 +6,8 @@ import { lit } from './live-log-details.ts';
 import { turnOf } from './live-log-drafts.ts';
 import type { LiveLog, ShownTurns } from './live-log.ts';
 import { faceSaying, isRoom, printedCards, printedFaces, seatHandle, seatTones, textOnlyImages, type CardImages, type TokenPrintings, type View } from './live-printings.ts';
-import { cardKey, plural, type LogEntry, type LogPart, type Shows, type VisibleObject } from './log-lines.ts';
+import { cardKey, type LogEntry, type LogPart, type Shows, type VisibleObject } from './log-lines.ts';
 
-const ZERO: PlayLogCounts = { drawn: 0, lands: 0, spells: 0 };
-const addCounts = (a: PlayLogCounts, b: Partial<PlayLogCounts> | undefined): PlayLogCounts => (b ? { drawn: a.drawn + (b.drawn ?? 0), lands: a.lands + (b.lands ?? 0), spells: a.spells + (b.spells ?? 0) } : a);
 export const lineText = (parts: readonly PlayLogPart[]): string => parts.map((part) => (typeof part === 'string' ? part : 'word' in part ? part.word : 'more' in part ? lineText(part.more) : part.name)).join('');
 
 /** While a vote is open its record is last, even on a fresh resume. */
@@ -31,7 +29,7 @@ export interface LiveLogPanel {
   readonly seats: readonly (readonly [name: string, tone: number])[];
   readonly follow: string | null;
   readonly empty: string;
-  readonly totals: { readonly label: string; readonly 'aria-label': string; readonly counts: PlayLogCounts };
+  readonly since: string | null;
 }
 
 /** A card named by Oracle identity alone (a revealed card): it has no
@@ -83,7 +81,7 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
   const here = new Set(view.objects.flatMap((o) => (o.zone.zone === 'battlefield' ? [o.handle] : [])));
   const marks = (e: LogEntry) => ({ ...(e.adds ? { adds: e.adds } : {}), ...(e.on ? { on: [...e.on].sort() } : {}) });
   const line = (e: LogEntry, first: Map<string, string>): PlayLogLine => ({
-    key: e.key, parts: parts(e.parts, first), ...marks(e), ...(e.details ? { lights: lit(e, here) } : e.lights ? { lights: { cards: e.lights } } : {}),
+    key: e.key, cast: e.cast, resolved: e.resolved, parts: parts(e.parts, first), ...marks(e), ...(e.details ? { lights: lit(e, here) } : e.lights ? { lights: { cards: e.lights } } : {}),
     ...(e.digest ? { digest: lineText(parts(e.digest, first)) } : {}),
     ...(e.details ? { details: e.details.map((d) => ({ key: d.key, parts: d.parts.flatMap((p) => openPart(p, first)), lights: lit(d, here), ...marks(d) })) } : {}),
   });
@@ -94,25 +92,15 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
     if (last && last.turn === entry.turn) last.entries.push(entry);
     else groups.push({ turn: entry.turn, entries: [entry] });
   }
-  let totals = ZERO;
   const shown: ShownTurns = { ...log?.turns, ...(view.setup ? {} : { [view.turn.number]: { owner: view.turn_owner, round: view.turn.round } }) };
   const owner = (turn: number) => shown[turn]?.owner;
   // A turn nothing showed (a vote or roll in a gap) reads as the next one shown; keys run in turn order.
   const roundOf = (turn: number) => Object.entries(shown).find(([number]) => Number(number) >= turn)?.[1].round ?? view.turn.round;
   const rows = groups.map(({ turn, entries: lines }): PlayLogTurn => {
-    const every = lines.flatMap((e) => [e, ...e.details ?? []]);
-    const counts = every.reduce((c, e) => addCounts(c, e.counts), ZERO);
-    totals = addCounts(totals, counts);
-    const yours = lines.filter((e) => e.player === view.viewer);
-    const mulligans = yours.filter((e) => e.mulligan).length, kept = [...yours].reverse().find((e) => e.kept !== undefined)?.kept;
-    const m = mulligans ? plural(mulligans, 'mulligan') : '';
-    const summary = kept !== undefined ? (m ? `Kept ${kept}, ${m}` : `Kept ${kept}`) : m || lineText(parts(lines.at(-1)!.parts));
     return {
       key: `${turn}-${lines[0]!.key}`,
       label: !turn ? 'Opening' : view.players.length < 2 || owner(turn) === undefined ? `Turn ${turn}` : owner(turn) === view.viewer ? 'You' : `Seat ${owner(turn)! + 1}`,
-      ...(turn ? {} : { summary }),
-      counts,
-      played: every.flatMap((e) => (e.played ? [{ card: card(e.played), seat: seat(e.player) }] : [])),
+      ...(turn && owner(turn) !== undefined ? { seat: seat(owner(turn)!) } : {}),
       runs: () => {
         const runs: { player: number; seat: number; name: string; lines: PlayLogLine[]; hidden: number }[] = [], first = new Map<string, string>();
         for (const e of lines) {
@@ -142,10 +130,8 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
     turns: view.players.length < 2 ? rows : rounds(groups.map((g) => g.turn), rows, roundOf),
     seats: view.players.filter((p) => p.player !== view.viewer).map((p) => [`Seat ${p.player + 1}`, tones.get(p.player) ?? 0] as const),
     follow: entries.at(-1)?.key ?? null,
-    empty: from !== null ? `Since ${from}` : 'Nothing yet',
-    totals: from !== null
-      ? { label: `Since ${from}`, 'aria-label': `Game totals since ${from}`, counts: totals }
-      : { label: 'Game', 'aria-label': 'Game totals', counts: totals },
+    empty: 'Nothing yet',
+    since: from && `Since ${from}`,
   };
 }
 
@@ -158,8 +144,7 @@ function rounds(turns: readonly number[], rows: readonly PlayLogTurn[], roundOf:
     if (!members.length) return;
     const inner = members;
     out.push({
-      key: `round-${inner[0]!.key}`, label: `Round ${round}`, counts: inner.reduce((c, t) => addCounts(c, t.counts), ZERO),
-      played: inner.flatMap((t) => t.played), runs: () => [], turns: inner,
+      key: `round-${inner[0]!.key}`, label: `Round ${round}`, runs: () => [], turns: inner,
     });
     members = [];
   };

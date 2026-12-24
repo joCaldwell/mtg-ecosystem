@@ -211,7 +211,7 @@ export interface PlayStackInfo {
    * with its own kind and text, and as a text face when there is no art. */
   readonly ability?: boolean;
   /** The controller's seat colour (0 the viewer, 1–5 as PlaySeat.tone) and
-   * name: the colour is the section's edge, the name its spoken label. */
+   * name for the controller label. */
   readonly tone: number;
   readonly controller: string;
   /** What the stack section names it, when not the face's name: an
