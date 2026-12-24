@@ -12222,6 +12222,19 @@
             "keyword"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "keyword": {
+              "const": "win_clash",
+              "type": "string"
+            }
+          },
+          "required": [
+            "keyword"
+          ],
+          "type": "object"
         }
       ]
     },

@@ -123,6 +123,7 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::SetDayNight(_)
         | E::AddPhases(_)
         | E::AddTurns(_)
+        | E::Clash(_)
         | E::LoseUnspentMana(_)
         | E::SkipTime(_)
         | E::Variant4(_)
@@ -166,7 +167,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::UnlockDoor(_)
         | E::LockOrUnlockDoor(_)
         | E::EmpowerJace(_)
-        | E::Clash(_)
         | E::Vote(_)
         | ast::SecretChoice(_)
         | E::CreateRole(_)
@@ -831,6 +831,7 @@ fn dispatch_control_and_misc(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Ins
             emblem::lower(cx, e)
         }
         E::AddPhases(phases) => add_phases::lower(cx, phases),
+        E::Clash(clash) => clash::lower(cx, s, clash),
         E::PayCost(pay) => pay_any::lower(cx, s, pay),
         E::AddTurns(turns) => add_turns::lower(cx, turns),
         // CR 106.4: "that player loses all unspent mana".

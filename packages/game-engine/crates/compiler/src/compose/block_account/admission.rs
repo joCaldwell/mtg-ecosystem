@@ -294,6 +294,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::ChooseFriendOrFoe(_)
                 | ast::SecretChoice(_)
                 | E::Vote(_)
+                | E::Clash(_)
                 | E::Variant105(_)
                 | E::Variant111(_)
         ),
@@ -562,6 +563,7 @@ fn admitted_condition(condition: &ast::Condition) -> bool {
             | C::Status(_)
             | C::TurnOf(_)
             | C::VoteResult(_)
+            | C::ClashResult(_)
             | C::Variant28(_)
             | C::WasAttacked(_)
             | C::WasCast(_)

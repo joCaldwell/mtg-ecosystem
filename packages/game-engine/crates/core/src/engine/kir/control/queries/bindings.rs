@@ -564,6 +564,11 @@ fn signed_control_amount(txn: &RulesTxn, task: &Task, amount: &Amount) -> Result
             Resolved::Present(objects) => Quantity::from(objects.len() as i64),
             Resolved::Absent(_) => Quantity::zero(),
         }),
+        // CR 701.20a, 701.30d: the total over cards every player sees.
+        Amount::Total {
+            set: set @ SetExpr::Revealed { .. },
+            stat,
+        } => txn.total_stat(txn.control_objects(task, set)?, *stat),
         // CR 608.2h: a player filter's member reads its own history.
         Amount::History { query } => {
             use mtg_contracts::kir::HistoryPlayer as P;

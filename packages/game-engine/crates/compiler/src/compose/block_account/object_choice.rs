@@ -91,6 +91,14 @@ pub(super) fn chosen(paths: &AbilityPaths<'_>, path: &str, plural: bool) -> Opti
     }
 }
 
+/// CR 701.38b: the vote for objects before `path`, whose leaders it names.
+pub(super) fn vote(paths: &AbilityPaths<'_>, path: &str) -> Option<String> {
+    let step = before(paths, discourse::mode_step(path)?)?;
+    matches!(paths.effect(&step)?, ast::Effect::Vote(vote)
+        if matches!(&*vote.choices, ast::VoteChoices::Objects(_)))
+    .then_some(step)
+}
+
 /// Where the instruction at `step` prints its [`acted_operand`].
 fn operand_path(step: &str, effect: &ast::Effect) -> String {
     match effect {

@@ -735,6 +735,7 @@ pub(super) fn player_action(
             (action, &t.who)
         }
         T::CommitsCrime(t) => (Action::CommitCrime, &t.who),
+        T::Clashes(t) if t.won.is_some() => (Action::WinClash, &t.who),
         _ => return None,
     })
 }
@@ -746,7 +747,11 @@ pub(super) fn acts(
     who: &ast::PlayerRef,
 ) -> Result<EventPattern, Failure> {
     let name = trigger.tag();
-    if let Some(field) = trigger.first_unread_field(&["who"]) {
+    let read: &[&str] = match action {
+        kir::KeywordAction::WinClash => &["who", "won"],
+        _ => &["who"],
+    };
+    if let Some(field) = trigger.first_unread_field(read) {
         return Err(trigger_field(name, field));
     }
     let player = player_match(who).ok_or_else(|| trigger_field(name, "who"))?;

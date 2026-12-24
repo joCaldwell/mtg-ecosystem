@@ -1,5 +1,5 @@
 //! The movement outside the evaluated zone change: the resolving spell's
-//! own shuffle or exile (CR 400.3, 608.2n).
+//! own shuffle, exile or return to hand (CR 400.3, 608.2n).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::super::*;
 
@@ -16,8 +16,8 @@ impl RulesTxn {
         move_and_shuffle_owner_library(self, object, destination, cause)
     }
 
-    /// CR 608.2n, 701.24c: move the resolving spell itself to exile or its
-    /// owner's library (applying its stack-departure replacement if any, then
+    /// CR 608.2n, 701.24c: move the resolving spell itself to exile, its
+    /// owner's hand or their library (applying its stack-departure replacement if any, then
     /// shuffling), and finish resolution.
     #[inline]
     pub(in crate::engine) fn move_resolving_spell(
@@ -97,6 +97,17 @@ fn move_resolving_spell(
                     &[object],
                     counters,
                     &BTreeMap::new(),
+                )?;
+            }
+            Destination::OwnerHand => {
+                let owner = txn.state.rules.cards[&object.card].owner;
+                let destination = Zone::Hand { owner };
+                txn.commit(
+                    ProposedEvent::Move {
+                        object,
+                        destination,
+                    },
+                    cause,
                 )?;
             }
             _ => return Err("resolving spell departure has no audited destination".into()),

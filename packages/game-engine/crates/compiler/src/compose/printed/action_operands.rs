@@ -712,9 +712,9 @@ fn leading_subject(who: &ast::PlayerRef, prior: &[&str]) -> bool {
 /// after "faces a villainous choice —" or the "or" between its options.
 fn villainous_option(head: &[&str]) -> Option<usize> {
     let faced = |at: usize| head[..=at].ends_with(&["a", "villainous", "choice"]);
-    let start = (0..head.len()).rfind(|at| faced(*at));
-    let between = (1..head.len()).rfind(|at| head[at - 1..=*at] == [",", "or"]);
-    start.max(between)
+    let start = (0..head.len()).rfind(|at| faced(*at))?;
+    let between = (start + 2..head.len()).rfind(|at| head[at - 1..=*at] == [",", "or"]);
+    Some(between.unwrap_or(start))
 }
 
 fn proves_recipient(

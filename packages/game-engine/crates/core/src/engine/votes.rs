@@ -35,17 +35,25 @@ pub struct VoteRecord {
     source: CapturedSource,
     /// The resolution that holds this vote; private, never published.
     stack: StackId,
+    /// The words, or what the objects were called as the vote began.
     options: Vec<String>,
+    /// The objects voted for, one for each option; none between words.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    objects: Vec<ObjectId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     ballots: Vec<ChoiceAnswer>,
 }
 
 impl RulesTxn {
-    /// Opens the resolving instruction's vote between `options`; returns
-    /// its id.
+    /// Opens the resolving instruction's vote between `options`, the names of
+    /// `objects` when it is for objects; returns its id.
     #[inline]
-    pub(in crate::engine) fn begin_vote(&mut self, options: Vec<String>) -> Result<u64, String> {
-        begin_vote(self, options)
+    pub(in crate::engine) fn begin_vote(
+        &mut self,
+        options: Vec<String>,
+        objects: Vec<ObjectId>,
+    ) -> Result<u64, String> {
+        begin_vote(self, options, objects)
     }
 
     /// Records one voter's answer in vote `id`.
@@ -59,12 +67,12 @@ impl RulesTxn {
     }
 
     /// The ballots of vote `id`, when it is the resolving instruction's own
-    /// vote between `words`.
+    /// vote between `words`, or for objects without them.
     #[inline]
     pub(in crate::engine) fn own_ballots(
         &self,
         id: u64,
-        words: &[String],
+        words: Option<&[String]>,
     ) -> Result<&[ChoiceAnswer], String> {
         own_ballots(self, id, words)
     }
@@ -87,7 +95,11 @@ impl RulesTxn {
     }
 }
 
-fn begin_vote(txn: &mut RulesTxn, options: Vec<String>) -> Result<u64, String> {
+fn begin_vote(
+    txn: &mut RulesTxn,
+    options: Vec<String>,
+    objects: Vec<ObjectId>,
+) -> Result<u64, String> {
     let source = random_outcomes::capture_source(txn)?;
     let stack = txn.kernel_root()?.stack_id;
     let rules = txn.rules_mut();
@@ -100,6 +112,7 @@ fn begin_vote(txn: &mut RulesTxn, options: Vec<String>) -> Result<u64, String> {
         source,
         stack,
         options,
+        objects,
         ballots: vec![],
     });
     Ok(id)
@@ -113,7 +126,7 @@ fn cast_ballot(txn: &mut RulesTxn, id: u64, ballot: ChoiceAnswer) -> Result<(), 
         .find(|record| record.id == id)
         .ok_or("missing vote record")?;
     // CR 701.38a: each voter votes once, for one of the options.
-    if !names_option(&ballot, &record.options)
+    if record.option(&ballot).is_none()
         || (record.ballots.iter()).any(|cast| cast.for_ == ballot.for_)
     {
         return Err("invalid ballot".into());
@@ -122,24 +135,39 @@ fn cast_ballot(txn: &mut RulesTxn, id: u64, ballot: ChoiceAnswer) -> Result<(), 
     Ok(())
 }
 
-fn names_option(ballot: &ChoiceAnswer, options: &[String]) -> bool {
-    matches!(ballot.picked, Picked::Option(index) if (index as usize) < options.len())
+impl VoteRecord {
+    /// The option `ballot` is for.
+    fn option(&self, ballot: &ChoiceAnswer) -> Option<u32> {
+        let index = match (&ballot.picked, ballot.picked.objects()) {
+            (Picked::Option(index), _) if self.objects.is_empty() => *index,
+            (_, [object]) => {
+                let at = self.objects.iter().position(|option| option == object)?;
+                u32::try_from(at).ok()?
+            }
+            _ => return None,
+        };
+        ((index as usize) < self.options.len()).then_some(index)
+    }
 }
 
-fn public_ballot(ballot: &ChoiceAnswer) -> Option<Ballot> {
-    match ballot.picked {
-        Picked::Option(choice) => Some(Ballot {
-            voter: ballot.for_,
-            choice,
-        }),
-        _ => None,
-    }
+/// CR 701.38a, 701.38b: the ballots for the objects with the most votes, ties
+/// included.
+pub(in crate::engine) fn leading(ballots: &[ChoiceAnswer]) -> Vec<ChoiceAnswer> {
+    let votes = |ballot: &ChoiceAnswer| {
+        let same = |other: &&ChoiceAnswer| other.picked == ballot.picked;
+        ballots.iter().filter(same).count()
+    };
+    let most = ballots.iter().map(votes).max();
+    (ballots.iter())
+        .filter(|ballot| Some(votes(ballot)) == most)
+        .cloned()
+        .collect()
 }
 
 fn own_ballots<'a>(
     txn: &'a RulesTxn,
     id: u64,
-    words: &[String],
+    words: Option<&[String]>,
 ) -> Result<&'a [ChoiceAnswer], String> {
     let record = txn
         .state
@@ -151,7 +179,9 @@ fn own_ballots<'a>(
     if record.stack != txn.kernel_root()?.stack_id {
         return Err("vote record of another resolution".into());
     }
-    if record.options != words {
+    if words.is_some_and(|words| record.options != words)
+        || words.is_none() == record.objects.is_empty()
+    {
         return Err("vote record words differ from its node".into());
     }
     Ok(&record.ballots)
@@ -181,7 +211,13 @@ fn votes(txn: &RulesTxn, viewer: PlayerId) -> Vec<Vote> {
             turn: entry.turn,
             source: random_outcomes::public_source(txn, &entry.source, viewer),
             options: entry.options.clone(),
-            ballots: entry.ballots.iter().filter_map(public_ballot).collect(),
+            ballots: (entry.ballots.iter())
+                .filter_map(|ballot| {
+                    let voter = ballot.for_;
+                    let choice = entry.option(ballot)?;
+                    Some(Ballot { voter, choice })
+                })
+                .collect(),
         })
         .collect()
 }
@@ -190,13 +226,17 @@ fn validate_votes(txn: &RulesTxn) -> Result<(), String> {
     let rules = &txn.state.rules;
     let mut next = 0;
     for entry in &rules.votes {
-        let options_valid = entry.options.len() == 2
-            && entry.options.iter().all(|word| !word.is_empty())
-            && entry.options[0] != entry.options[1];
+        let distinct = entry.objects.iter().collect::<BTreeSet<_>>().len();
+        let options_valid = entry.options.iter().all(|word| !word.is_empty())
+            && if entry.objects.is_empty() {
+                entry.options.len() == 2 && entry.options[0] != entry.options[1]
+            } else {
+                entry.options.len() == entry.objects.len() && distinct == entry.objects.len()
+            };
         let ballots_valid = entry.ballots.iter().enumerate().all(|(at, ballot)| {
             usize::from(ballot.for_.0) < rules.players.len()
                 && ballot.by == Some(ballot.for_)
-                && names_option(ballot, &entry.options)
+                && entry.option(ballot).is_some()
                 && entry.ballots[..at]
                     .iter()
                     .all(|earlier| earlier.for_ != ballot.for_)

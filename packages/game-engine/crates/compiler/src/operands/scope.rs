@@ -681,6 +681,10 @@ pub(crate) fn names_chosen(what: &ast::ObjectRef) -> bool {
     if pile(what) {
         return open_objects(|chosen| chosen.pile) == Some(true);
     }
+    // CR 701.38b: the enclosing vote's "each [object] with the most votes".
+    if let ast::ObjectRef::VoteLeaders(_) = what {
+        return open_objects(|_| ()).is_some();
+    }
     let what = each_of(what).unwrap_or(what);
     matches!(
         what,

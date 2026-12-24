@@ -14,6 +14,14 @@ impl Walk<'_, '_> {
         match action {
             KeywordAction::Tempt => self.tempt(actor, participant, body),
             KeywordAction::ManifestDread => self.manifest_dread(actor, participant, body),
+            // CR 701.30d: winning is all there is to do.
+            KeywordAction::WinClash => {
+                if !matches!(body, Node::Seq(steps) if steps.is_empty()) {
+                    return kind("a won clash does nothing itself");
+                }
+                self.expect(participant, &[RefKind::Player], "keyword action player")
+                    .map(drop)
+            }
             _ => self.object_action(actor, participant, action, body),
         }
     }

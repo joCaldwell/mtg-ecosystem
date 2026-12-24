@@ -320,6 +320,12 @@ impl Walker<'_> {
             {
                 self.refer(path.to_owned(), step_result(step, StepResultRole::Selection));
             }
+            // CR 701.38b: "each [object] with the most votes".
+            Reference::Object(ObjectRef::VoteLeaders(_))
+                if let Some(vote) = object_choice::vote(self.paths, path) =>
+            {
+                self.refer(path.to_owned(), step_result(vote, StepResultRole::Selection));
+            }
             // CR 115.1d, 608.2c: "Choose two target creature cards ...
             // return the chosen cards": the one target group the block
             // declared, which the target proof ties to its occurrence.

@@ -89,6 +89,31 @@ impl Walk<'_, '_> {
                 body,
                 ..
             } => self.choose_vote(*var, *member, players, start, words, body),
+            // CR 701.38a, 701.38b: or for one of the objects of a public set.
+            // The body reads those with the most votes, ties included.
+            Node::Choose {
+                var,
+                chooser:
+                    ChoiceBy::Each {
+                        member,
+                        players: players @ PlayerExpr::EachPlayer,
+                        decider: None,
+                        start: Some(start),
+                        vote: true,
+                        ..
+                    },
+                domain:
+                    domain @ ChoiceDomain::Objects {
+                        minimum, maximum, ..
+                    },
+                body,
+                ..
+            } if start.is_you()
+                && minimum.as_fixed() == Some(&Quantity::from(1))
+                && maximum == minimum =>
+            {
+                self.choose_each_objects(*var, *member, players, None, domain, true, body)
+            }
             // CR 101.4, 608.2d, 608.2f: "each player may [act]". Each live
             // member says yes or no in APNAP order; the members who said
             // yes are bound together as `var` for a body performed once.
@@ -169,7 +194,10 @@ impl Walk<'_, '_> {
                 domain,
                 body,
                 ..
-            } => self.choose_each_objects(*var, *member, players, decider.as_ref(), domain, body),
+            } => {
+                let decider = decider.as_ref();
+                self.choose_each_objects(*var, *member, players, decider, domain, false, body)
+            }
             Node::Choose {
                 domain: ChoiceDomain::PerType { .. },
                 ..

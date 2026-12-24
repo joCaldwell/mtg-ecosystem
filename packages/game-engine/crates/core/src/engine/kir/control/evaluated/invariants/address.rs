@@ -10,7 +10,7 @@ use super::super::super::{
     Binding, ChoiceAnswer, Picked, REPEAT_LIMIT, Shown, Stage, Task, attach, bound_player, in_turn,
 };
 use super::super::random_choice;
-use crate::engine::{PlayerId, Quantity, RulesTxn, resolution_triggers};
+use crate::engine::{PlayerId, Quantity, RulesTxn, resolution_triggers, votes};
 
 impl RulesTxn {
     #[inline]
@@ -241,7 +241,7 @@ fn validate_choose_binding(
             if !vote_records.insert(*record) {
                 return Err("two votes bind one record".into());
             }
-            if txn.own_ballots(*record, words)? != answers {
+            if txn.own_ballots(*record, Some(words))? != answers {
                 return Err("vote binding differs from its record".into());
             }
             scope.insert(*var, kir::RefKind::Votes { words: words.len() });
@@ -281,6 +281,21 @@ fn validate_choose_binding(
                     .is_some_and(|(_, candidates)| candidates.contains(id)))
                 {
                     return Err("invalid attachment binding".into());
+                }
+            }
+            // CR 701.38a: a finished vote binds its own record's leaders.
+            if matches!(chooser, kir::ChoiceBy::Each { vote: true, .. }) {
+                let Some(Binding::Answers {
+                    answers,
+                    vote: Some(record),
+                }) = task.bindings.get(var)
+                else {
+                    return Err("invalid vote binding".into());
+                };
+                if !vote_records.insert(*record)
+                    || votes::leading(txn.own_ballots(*record, None)?) != *answers
+                {
+                    return Err("vote binding differs from its record".into());
                 }
             }
             // CR 608.2d: a random pick takes at most its fixed count.

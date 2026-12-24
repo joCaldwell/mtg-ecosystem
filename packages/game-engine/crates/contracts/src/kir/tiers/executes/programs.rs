@@ -181,12 +181,9 @@ pub(super) fn validate_program(
     if p.instructions
         .iter()
         .enumerate()
-        .any(|(index, instruction)| {
+        .any(|(index, Instruction::Kernel { node, .. })| {
             context == Context::Spell
-                && instruction
-                    .verb()
-                    .and_then(kir::Verb::spell_departure)
-                    .is_some()
+                && node.spell_departure().is_some()
                 && (index + 1 != p.instructions.len()
                     || p.resolution != SpellResolution::Instructions)
         })

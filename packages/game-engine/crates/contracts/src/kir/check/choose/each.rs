@@ -86,6 +86,7 @@ impl Walk<'_, '_> {
         result
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn choose_each_objects(
         &mut self,
         var: u32,
@@ -93,6 +94,7 @@ impl Walk<'_, '_> {
         players: &PlayerExpr,
         decider: Option<&PlayerExpr>,
         domain: &ChoiceDomain,
+        vote: bool,
         body: &Node,
     ) -> Result<(), KirError> {
         self.control_player(players, false)?;
@@ -133,6 +135,17 @@ impl Walk<'_, '_> {
         };
         let mut cards = None;
         let result = match set {
+            // CR 701.38a: every voter picks among the same public objects.
+            SetExpr::Matching {
+                zone: zone @ (ZoneExpr::Battlefield | ZoneExpr::Graveyard { .. }),
+                filter,
+            } if vote => {
+                cards = (*zone != ZoneExpr::Battlefield).then_some(false);
+                (self.set(set)).and_then(|()| match self.scan {
+                    true => Ok(()),
+                    false => self.reads(zone, filter),
+                })
+            }
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,

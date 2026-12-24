@@ -49,6 +49,11 @@ pub(super) fn step_action_completion(
     {
         return txn.return_kernel(task.resume);
     }
+    if let Stage::FinishPlayerAction { player, .. } = task.stage
+        && txn.node_at(&task)?.0.done_by().is_some()
+    {
+        super::super::evaluated::record_players(txn, &task, vec![player])?;
+    }
     let completion = Box::new(task.completion(txn)?);
     let actual = txn.commit(
         ProposedEvent::CompleteAction { completion },
@@ -155,7 +160,10 @@ pub(super) fn step_perform_node(
                 chosen: None,
             },
         )
-    } else if action == KeywordAction::ManifestDread {
+    } else if matches!(
+        action,
+        KeywordAction::ManifestDread | KeywordAction::WinClash
+    ) {
         // CR 608.2b: a target with no controller to act leaves
         // nothing to perform.
         return txn.return_kernel(task.resume);
@@ -174,6 +182,12 @@ pub(super) fn step_perform_node(
     // CR 701.54a: The Ring comes before the choice of its bearer.
     if action == KeywordAction::Tempt {
         txn.grant_ring(player)?;
+    }
+    // CR 701.30d: a win has no steps of its own.
+    if action == KeywordAction::WinClash {
+        task.stage = finish;
+        txn.install_kernel(task);
+        return Ok(());
     }
     let mut body = task.child(0).with_player(actor, player)?;
     task.stage = finish;
@@ -543,6 +557,12 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
             body,
             ..
         } => txn.performable(task, body)?,
+        // CR 608.2d, 701.30b: with no opponent left there is no clash; the
+        // instructions after the choice are done with whoever is chosen.
+        Node::Choose {
+            domain: ChoiceDomain::Players { players, .. },
+            ..
+        } => !txn.control_players(task, players)?.is_empty(),
         // CR 608.2d: a value from a nonempty domain can always be chosen.
         Node::Choose {
             domain: ChoiceDomain::Value { .. },

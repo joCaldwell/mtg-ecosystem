@@ -187,6 +187,8 @@ pub enum KeywordAction {
     Proliferate,
     /// CR 700.13: a spell or ability targeted something of an opponent's.
     CommitCrime,
+    /// CR 701.30d.
+    WinClash,
 }
 
 impl KeywordAction {

@@ -326,6 +326,14 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
         {
             verbs::step_member_result(txn, task, id, members)?;
         }
+        // CR 608.2n: the spell itself leaves as its last instruction.
+        Node::Do(verb)
+            if let Some(to) = verb.spell_departure()
+                && txn.entry(txn.kernel_root()?.stack_id)?.kind.is_spell() =>
+        {
+            let (to, frame) = (to.clone(), txn.kernel_root()?.clone());
+            txn.move_resolving_spell(frame, block, &to)?;
+        }
         Node::Do(verb) if verb.is_evaluated() => {
             txn.evaluate_step(task, verb, block)?;
         }

@@ -143,6 +143,16 @@ pub fn optional_feasible(node: &Node) -> bool {
         // CR 122.5, 608.2d: core moves a counter only when both ends are
         // live permanents and the first holds the counters.
         Node::Do(Verb::TransferCounters { .. }) => true,
+        // CR 608.2d, 701.30b: you can choose an opponent while you have one.
+        Node::Choose {
+            domain: ChoiceDomain::Players {
+                minimum, players, ..
+            },
+            body,
+            ..
+        } if minimum.as_fixed() == Some(&Quantity::from(1)) && players.is_opponents_of_you() => {
+            optional_feasible(body)
+        }
         // CR 608.2d: a value is chosen from a domain the checker keeps
         // nonempty, so the choice is always possible.
         Node::Choose {

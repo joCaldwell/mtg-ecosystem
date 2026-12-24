@@ -659,6 +659,24 @@ impl Site<'_> {
                     right: kir::Amount::Fixed { value },
                 }
             }
+            // CR 701.30d: "if you win" of the clash printed just before it.
+            C::ClashResult(clash)
+                if path == top
+                    && matches!(*clash.who, ast::PlayerRef::You(_))
+                    && let Some(siblings) = siblings
+                    && let Some(last) = siblings.nodes.len().checked_sub(1)
+                    && siblings.nodes[last].done_by().is_some() =>
+            {
+                let kir::Past::Kept { id } = siblings.past(last) else {
+                    return Ok(None);
+                };
+                Cond::Among {
+                    player: PlayerExpr::you(self.context),
+                    players: PlayerExpr::Is {
+                        who: Ref::kept(id, kir::StepRole::Player),
+                    },
+                }
+            }
             C::PutActionHistory(put) if let Some(siblings) = siblings => {
                 self.put_this_way(path, put, siblings)?
             }

@@ -691,7 +691,8 @@ pub(super) fn compound_words(node: &Node, targets: &[TargetSpec], limit: usize) 
             | KeywordAction::Shuffle
             | KeywordAction::Search
             | KeywordAction::Proliferate
-            | KeywordAction::CommitCrime => inner(body, limit)?,
+            | KeywordAction::CommitCrime
+            | KeywordAction::WinClash => inner(body, limit)?,
         },
         Node::Optional { chooser, node, .. } if chooser.is_you() => inner(node, limit)?,
         Node::BindObjects { body, .. } | Node::ForEach { body, .. } => inner(body, limit)?,

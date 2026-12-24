@@ -15,6 +15,7 @@ pub(crate) use attach::attach_to_result;
 pub(crate) mod card_result;
 mod choices;
 mod choose_object;
+mod clash;
 mod coin;
 mod combat;
 mod continuous;

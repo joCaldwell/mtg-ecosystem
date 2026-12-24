@@ -78,6 +78,7 @@ pub enum TableKeywordAction {
     Tempt,
     ManifestDread,
     Exert,
+    WinClash,
 }
 
 impl TableKeywordAction {
@@ -92,6 +93,7 @@ impl TableKeywordAction {
             Kir::Tempt => Self::Tempt,
             Kir::ManifestDread => Self::ManifestDread,
             Kir::Exert => Self::Exert,
+            Kir::WinClash => Self::WinClash,
             Kir::Scry | Kir::Shuffle | Kir::Search | Kir::Proliferate | Kir::CommitCrime => {
                 return None;
             }

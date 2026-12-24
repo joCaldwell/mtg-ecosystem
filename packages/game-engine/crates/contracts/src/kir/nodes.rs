@@ -210,7 +210,8 @@ pub enum ChoiceBy {
     /// `vote` the choices are votes (CR 701.38a): each is entered in the
     /// public record of votes as it is made. A player who has left casts
     /// nothing and their vote is not reassigned (CR 800.4a); a ballot cast
-    /// before its voter left still counts.
+    /// before its voter left still counts. A vote for objects binds the ones
+    /// with the most votes, ties included, or none when nobody voted.
     Each {
         member: u32,
         players: PlayerExpr,

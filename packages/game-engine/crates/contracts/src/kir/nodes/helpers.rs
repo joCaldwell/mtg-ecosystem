@@ -489,7 +489,42 @@ impl Node {
                 domain: ChoiceDomain::Players { .. },
                 ..
             }
-        )
+        ) || self.done_by().is_some()
+    }
+
+    /// CR 608.2c, 701.30d: the address below this node of the player action
+    /// it ends with, whose player "if you win" reads.
+    pub fn done_by(&self) -> Option<Vec<u32>> {
+        let mut below = vec![];
+        let mut node = self;
+        loop {
+            node = match node.unnamed() {
+                Self::Perform {
+                    action: crate::kir::KeywordAction::WinClash,
+                    ..
+                } => return Some(below),
+                Self::Choose {
+                    domain: ChoiceDomain::Players { .. },
+                    body,
+                    ..
+                }
+                | Self::Inspect { body, .. }
+                | Self::Optional { node: body, .. }
+                | Self::If {
+                    then: body,
+                    otherwise: None,
+                    ..
+                } => {
+                    below.push(0);
+                    body
+                }
+                Self::Seq(steps) => {
+                    below.push(u32::try_from(steps.len().checked_sub(1)?).ok()?);
+                    steps.last()?
+                }
+                _ => return None,
+            };
+        }
     }
 
     /// CR 608.2c: these control steps expose only a number to later siblings.

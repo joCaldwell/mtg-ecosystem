@@ -314,7 +314,27 @@ pub(super) fn begin(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<(
             if asked.is_empty() {
                 return Err("a vote has no voter".into());
             }
-            Some(txn.begin_vote(words.clone())?)
+            Some(txn.begin_vote(words.clone(), vec![])?)
+        }
+        // CR 609.3: with nothing to vote for there is no vote.
+        ChoiceDomain::Objects { set, .. } if choice.vote() => {
+            let objects = ordered(
+                txn,
+                txn.entry(txn.kernel_root()?.stack_id)?.controller,
+                txn.control_objects(&task, set)?,
+            );
+            if objects.is_empty() {
+                return txn.return_kernel(task.resume);
+            }
+            let named = |object: &ObjectId| {
+                let names = txn.object_names(txn.current(*object)?)?;
+                Ok(match names.is_empty() {
+                    true => "a face-down permanent".to_owned(),
+                    false => names.join(" // "),
+                })
+            };
+            let names = objects.iter().map(named).collect::<Result<_, String>>()?;
+            Some(txn.begin_vote(names, objects)?)
         }
         _ => None,
     };
@@ -471,6 +491,12 @@ fn advance(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<(), String
             txn.install_kernel(task);
             return Ok(());
         }
+        if let (Offer::Only(picked), Stage::Ask(AskKind::Choosing { vote, .. })) =
+            (&offer, &task.stage)
+            && let Some(record) = *vote
+        {
+            txn.cast_ballot(record, asked.answered(picked.clone()))?;
+        }
         let (remaining, answers) = progress(&mut task)?;
         match offer {
             Offer::Ask => {}
@@ -531,6 +557,9 @@ fn finish(txn: &mut RulesTxn, mut task: Task, choice: &Choice<'_>) -> Result<(),
         if accepted.is_empty() {
             return txn.return_kernel(task.resume);
         }
+    }
+    if vote.is_some() && matches!(choice.domain, ChoiceDomain::Objects { .. }) {
+        answers = votes::leading(&answers);
     }
     // CR 609.3: a value nobody could name is read by nothing.
     if answers.is_empty() && matches!(choice.domain, ChoiceDomain::Value { .. }) {
@@ -879,7 +908,7 @@ pub(super) fn validate(txn: &RulesTxn, task: &Task, node: &Node) -> Result<(), S
         // before its voter left stays (CR 800.4a).
         (Some(record), ChoiceDomain::Words { words })
             if choice.vote()
-                && txn.own_ballots(*record, words)? == answers
+                && txn.own_ballots(*record, Some(words))? == answers
                 && (0..4)
                     .map(PlayerId)
                     .filter(|seat| txn.is_live(*seat))
@@ -887,6 +916,11 @@ pub(super) fn validate(txn: &RulesTxn, task: &Task, node: &Node) -> Result<(), S
                         remaining.iter().any(|asked| asked.for_ == seat)
                             || answers.iter().any(|answer| answer.for_ == seat)
                     }) =>
+        {
+            Ok(())
+        }
+        (Some(record), ChoiceDomain::Objects { .. })
+            if choice.vote() && txn.own_ballots(*record, None)? == answers =>
         {
             Ok(())
         }

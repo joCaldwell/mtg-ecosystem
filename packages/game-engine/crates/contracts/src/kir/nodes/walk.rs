@@ -374,6 +374,20 @@ impl Node {
         }
     }
 
+    /// CR 608.2n: [`Verb::spell_departure`] of this instruction, done
+    /// outright or under one "if".
+    pub fn spell_departure(&self) -> Option<&crate::kir::Destination> {
+        match self.unnamed() {
+            Self::If {
+                then,
+                otherwise: None,
+                ..
+            } => then.verb(),
+            node => node.verb(),
+        }?
+        .spell_departure()
+    }
+
     /// Whether the kernel's control task performs this instruction: a
     /// control node, a named action (its entry is recorded there), or an
     /// action that reads an entry.

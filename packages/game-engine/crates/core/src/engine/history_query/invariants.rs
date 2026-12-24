@@ -371,6 +371,7 @@ fn validate_keyword_action_fact<'a>(
                 action,
                 mtg_contracts::kir::KeywordAction::Tempt
                     | mtg_contracts::kir::KeywordAction::ManifestDread
+                    | mtg_contracts::kir::KeywordAction::WinClash
             )
             || chosen.is_some() && !action.chooses_object()
             || !completed.insert(origin)

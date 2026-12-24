@@ -59,6 +59,7 @@ macro_rules! may_fields {
             E::Attach($effect) => $fields,
             E::Blight($effect) => $fields,
             E::CardType($effect) => $fields,
+            E::Clash($effect) => $fields,
             E::Choice($effect) => $fields,
             E::Connive($effect) => $fields,
             E::CopyCard($effect) => $fields,

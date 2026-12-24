@@ -529,6 +529,14 @@ impl Task {
             (Ref::Controller { .. }, KeywordAction::Tempt | KeywordAction::ManifestDread) => {
                 Some(txn.entry(txn.kernel_root()?.stack_id)?.controller)
             }
+            (who, KeywordAction::WinClash) => {
+                match txn
+                    .control_players(self, &mtg_contracts::kir::PlayerExpr::Is { who: *who })?[..]
+                {
+                    [player] => Some(player),
+                    _ => None,
+                }
+            }
             (target @ Ref::Target { .. }, KeywordAction::ManifestDread) => {
                 match txn.control_players(
                     self,

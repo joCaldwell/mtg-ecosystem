@@ -164,7 +164,7 @@ ex|{"do":{"verb":"partition_library_top","player":$YS,"amount":{"amount":"fixed"
 type|{"choose":{"var":0,"chooser":{"by":"each","member":90,"players":{"player":"each_player"},"vote":true,"start":$YS},"domain":{"domain":"words","words":["a"]},"body":$G1S}}
 type|{"choose":{"var":0,"chooser":{"by":"each","member":90,"players":{"player":"each_player"},"vote":true,"start":$YS},"domain":{"domain":"words","words":["a","a"]},"body":$G1S}}
 type|{"choose":{"var":0,"chooser":{"by":"each","member":90,"players":{"player":"each_player"},"vote":true,"start":$YS},"domain":{"domain":"words","words":["a","b"]},"body":{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"votes","var":0,"word":2}}}}}
-type|{"choose":{"var":0,"chooser":{"by":"each","member":90,"players":{"player":"each_player"},"vote":true,"start":$YS},"domain":{"domain":"objects","set":$BC,"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"1"}},"body":$G1S}}
+type|{"choose":{"var":0,"chooser":{"by":"each","member":90,"players":{"player":"each_player"},"vote":true,"start":$YS},"domain":{"domain":"objects","set":$BC,"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"2"}},"body":$G1S}}
 scope|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"votes","var":0,"word":1}}}
 "#,
         &e,

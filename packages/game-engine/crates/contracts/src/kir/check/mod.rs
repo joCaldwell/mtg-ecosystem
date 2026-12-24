@@ -327,6 +327,9 @@ struct Walk<'a, 'e> {
     /// CR 701.62a: the actor of the enclosing manifest dread, who alone
     /// looks at and chooses among its cards.
     dread: Option<u32>,
+    /// CR 608.2n: the instruction is the program's last and moves the
+    /// resolving spell itself.
+    departs: bool,
     player_filter: bool,
     /// Members bound by enclosing `PlayerExpr::Where` filters, the only
     /// binders a [`HistoryPlayer::BoundVar`] reads.
@@ -473,6 +476,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             looked: vec![],
             manifested: vec![],
             dread: None,
+            departs: false,
             player_filter: false,
             filter_members: Vec::new(),
             names: Names::default(),
@@ -509,6 +513,7 @@ impl<'a, 'e> Walk<'a, 'e> {
 
     /// One instruction of a program; `last` when none follows it.
     fn instruction(&mut self, node: &Node, last: bool) -> Result<(), KirError> {
+        self.departs = last && node.spell_departure().is_some();
         if self.gathers(node) {
             self.gathering(node)?;
         } else if node.kept().is_some() || self.joins(node) {

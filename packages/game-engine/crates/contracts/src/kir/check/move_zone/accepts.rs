@@ -53,7 +53,7 @@ const CLOSED: &[Closed] = {
         (
             &[Spell],
             &[Stack],
-            &[&[P::ExileUntil, P::Hand, P::Graveyard, P::Battlefield]],
+            &[&[P::ExileUntil, P::Graveyard, P::Battlefield]],
         ),
         (
             &[Spell],

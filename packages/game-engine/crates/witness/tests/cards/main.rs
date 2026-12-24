@@ -15,6 +15,7 @@ mod cast_prohibitions;
 mod changeling;
 mod characteristic_pt;
 mod chosen_colour;
+mod clash;
 mod coin_flips;
 mod colour_counts;
 mod combat_forecast;

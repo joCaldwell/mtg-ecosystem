@@ -42,6 +42,9 @@ impl Walk<'_, '_> {
             {
                 Ok(())
             }
+            PlayerExpr::Union { members } if !single => members
+                .iter()
+                .try_for_each(|player| self.control_player(player, false)),
             // CR 608.2c: the members of an audited group that satisfy a
             // condition `player` has already checked.
             PlayerExpr::Where { players, .. } if !single => self.control_player(players, false),

@@ -158,6 +158,18 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
                 },
             ..
         }) => return ("Choose a source of damage", "Choose", "Choose none"),
+        // CR 701.38b: a vote for one of several objects.
+        Some(Node::Choose {
+            chooser: ChoiceBy::Each { vote: true, .. },
+            domain: ChoiceDomain::Objects { .. },
+            ..
+        }) => {
+            let prompt = match from_battlefield(node) {
+                true => "Vote for a permanent",
+                false => "Vote for a card",
+            };
+            return (prompt, "Vote", "No vote");
+        }
         // CR 608.2c: what is chosen stays; the rest are acted on.
         Some(Node::Choose {
             chooser: ChoiceBy::Decision { .. },
