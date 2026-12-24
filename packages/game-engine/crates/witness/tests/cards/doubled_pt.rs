@@ -13,28 +13,24 @@ use mtg_witness::{check, exec, record, setup};
 const UNNATURAL_GROWTH: &str = record!("7324abaa-48da-439d-9339-b0ea5eea612e");
 /// "Double the power of target creature until end of turn."
 const UNLEASH_FURY: &str = record!("4eaa100c-f1ef-4a2b-9370-5dad7f3a95f2");
+/// "Double the power of each other creature you control until end of turn.
+/// Those creatures gain vigilance until end of turn."
+const RHONAS: &str = record!("fc4f2cdb-966c-4576-8b37-b3d138f5710e");
 /// "Defender" (0/3).
 const WALL_OF_WOOD: &str = record!("aa5e6894-8c97-46f8-a0fd-07c6db51e9a7");
 
 fn checked(g: &Game) {
     assert_restorable(g);
     assert_recoverable(g.into());
-    // Every seat pairs each member with its own delta, whatever order its
-    // handles put the members in.
-    let mut held = vec![];
+    // Every seat sees each member of each effect, whatever order its handles
+    // put the members in.
+    let mut want = vec![];
     for e in g.state.rules.effects.iter() {
-        if let ResolvedEffectKind::Continuous {
-            targets, changes, ..
-        } = &e.kind
-        {
-            for change in changes {
-                if let ResolvedChange::PowerToughness { deltas } = change {
-                    held.extend(targets.iter().copied().zip(deltas.iter().cloned()));
-                }
-            }
+        if let ResolvedEffectKind::Continuous { targets, .. } = &e.kind {
+            want.extend(targets.iter().copied());
         }
     }
-    held.sort_by_key(|(object, _)| *object);
+    want.sort();
     for seat in 0..4 {
         let mut shown = vec![];
         for e in g.visible_effects(PlayerId(seat)).unwrap() {
@@ -46,7 +42,6 @@ fn checked(g: &Game) {
             }
         }
         shown.sort();
-        let want: Vec<_> = held.iter().map(|(object, _)| *object).collect();
         assert_eq!(shown, want, "seat {seat}");
     }
 }
@@ -61,6 +56,18 @@ fn doubling_reads_each_creatures_own_value() {
                 ("to BeginCombat; settle", "pt 2=6/6; pt 10=4/6"),
                 ("play 11 t=2 pay=3", "pt 2=9/9; pt 10=4/6"),
             ][..],
+        ),
+        (
+            &[RHONAS, record!("650bf82e-7f83-470c-bf4a-34281bfe9341")][..],
+            "any; 0H God-Eternal Rhonas; 0H Battlegrowth; 0B Grizzly Bears; 0B Storm Crow; 0B Forest*6; 1B Grizzly Bears",
+            &[
+                ("play 1 t=2 pay=4", "ctr 2:+1=1; pt 2=3/3"),
+                (
+                    "play 0 pay=5..=9; settle",
+                    "pt 0=5/5; pt 2=6/3; pt 3=2/2; pt 10=2/2; has_kw 2=vigilance; has_kw 3=vigilance; no_kw 0=vigilance",
+                ),
+                ("next_turn", "pt 2=3/3; pt 3=1/2; no_kw 2=vigilance"),
+            ],
         ),
         (
             &[UNLEASH_FURY, WALL_OF_WOOD][..],
