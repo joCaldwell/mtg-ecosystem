@@ -107,7 +107,7 @@ try {
     ...before.cards.map(card => card.name),
     ...before.proposals.flatMap(proposal => proposal.items.map(item => item.card_name)),
   ]);
-  const basicCards = await (await fetch(`${origin}/api/search?q=t%3Abasic&filter=off`, { headers: { Cookie: "checks_user=1" } })).json();
+  const { cards: basicCards } = await (await fetch(`${origin}/api/search?q=t%3Abasic&filter=off`, { headers: { Cookie: "checks_user=1" } })).json();
   const lateCard = basicCards.find(card => !deckNames.has(card.name));
   assert(lateCard, "fixture needs a basic card outside the deck and its proposals");
   const currentCard = cards[0];

@@ -25,7 +25,7 @@ const api = async (path, init = {}, user = 1) => {
 };
 const post = (path, body, user = 1) => api(path, { method: "POST", body: JSON.stringify(body) }, user);
 const deck = async () => (await api("/api/decks/2")).state;
-const oracle = async (name) => (await api(`/api/search?q=${encodeURIComponent(name)}`)).find((c) => c.name === name).oracle_id;
+const oracle = async (name) => (await api(`/api/search?q=${encodeURIComponent(name)}`)).cards.find((c) => c.name === name).oracle_id;
 const PHONE = { width: 390, height: 844, touch: true, mobile: true };
 const notes = { blocked: new Set(), imageFailures: new Set() };
 

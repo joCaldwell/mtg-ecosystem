@@ -38,9 +38,9 @@ export function EngineEditor({ engine, onClose }: { engine?: Engine; onClose: ()
     const abort = new AbortController();
     const timer = setTimeout(() => {
       api
-        .search(q, deckId, true, abort.signal)
+        .search(q, { deckId, limit: 8 }, abort.signal)
         .then((found) => {
-          if (!abort.signal.aborted) setResponse({ key: searchKey, cards: found.slice(0, 8), error: null });
+          if (!abort.signal.aborted) setResponse({ key: searchKey, cards: found.cards, error: null });
         })
         .catch((e: unknown) => {
           if (abort.signal.aborted) return;
