@@ -181,10 +181,10 @@ const SPELLED: Readonly<Record<string, number>> = { two: 2, three: 3 };
  * something is due, so the cost itself is asked. A discard, which core words
  * by the most it takes ("Discard two cards"), says what it allows. */
 export function askedPrompt(request: Decision, { prompt, detail, source }: Pick<DecisionContext, 'prompt' | 'detail'> & Partial<Pick<DecisionContext, 'source'>>): string {
-  // CR 106.6: how much mana this adds, and what its source lets it pay for.
-  if (request.reason.reason === 'mana_color' && request.shape.shape === 'pick') {
+  // CR 106.6: how much mana this adds, and what its source lets it pay for, one color or split.
+  if (request.reason.reason === 'mana_color') {
     const { amount } = request.reason, only = /\bSpend this mana only (to [^.]+)\./.exec(source?.text ?? '')?.[1];
-    const said = amount && amount !== '1' && request.candidates.every((c) => c.candidate === 'color') ? `Add ${numberWord(amount)} mana of one color` : prompt;
+    const said = amount && amount !== '1' && request.shape.shape === 'pick' && request.candidates.every((c) => c.candidate === 'color') ? `Add ${numberWord(amount)} mana of one color` : prompt;
     return only ? `${said} (only ${only})` : said;
   }
   const said = TAKES.has(request.reason.reason) && detail && STAND_INS.has(prompt) ? detail : prompt;

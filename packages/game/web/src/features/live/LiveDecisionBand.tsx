@@ -100,7 +100,8 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
   const refusalNote = refusal && !row && <TableActionNote key="refused" alert><b role="status">{refusal}</b></TableActionNote>;
   // It comes with core's answer: above the bar, where it moves none of its buttons.
   const autoNote = payment.unplanned && !stage.browsed && <TableActionNote key="auto"><span role="status">Auto can't plan this. Tap your mana yourself</span></TableActionNote>;
-  const notes = yieldNote || status || refusalNote || autoNote ? <>{yieldNote}{status}{refusalNote}{autoNote}</> : null;
+  const staysNote = payment.stays && <TableActionNote key="stays"><span role="status"><PlayManaText text={payment.stays} /></span></TableActionNote>;
+  const notes = yieldNote || status || refusalNote || autoNote || staysNote ? <>{yieldNote}{status}{refusalNote}{autoNote}{staysNote}</> : null;
   // R: the row's secondaries, Cancel when core allows it, the primary last.
   const commits = row ? [...row.commits.filter((action) => action.id !== row.primary),
     ...(request && asked?.cancel && explanation?.cancel ? [{ id: 'cancel', label: explanation.cancel, disabled: !payment.ready, onSelect: payment.cancel }] : []),
