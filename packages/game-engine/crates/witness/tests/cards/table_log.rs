@@ -116,7 +116,7 @@ fn library_ends_shuffles_and_effect_taps_reach_every_seat() {
         "4163aa30-7e3d-424f-b003-f4a300f0071e",
         "b34bb2dc-c1af-4d77-b0b3-a0fb342a5fc6",
     ]);
-    let rows: [Row; 18] = [
+    let rows: [Row; 19] = [
         // Ether Well: a red creature may go to the bottom instead of the top.
         (&[ETHER_WELL], format!("{well} Kamahl, Pit Fighter"), "play 0 t=6 pay=1..=4 prio; to_choice; recover; flag y; settle",
             "lib_order 1=5,6", vec![Told::End(Some(LibraryEnd::Bottom))]),
@@ -160,6 +160,9 @@ fn library_ends_shuffles_and_effect_taps_reach_every_seat() {
         // Mossbridge Troll regenerates, then is tapped by it.
         (&[record!("87aa466e-7985-40ff-bef6-dcae35fe0106")], "0B Mossbridge Troll; 0H Murder; 0B Swamp*3; libs Forest*4".into(),
             "play 1 t=0 pay=2..=4", "zone 0=B; tap 0=y", vec![Told::Kept("regenerated", false), Told::Tap(1, true)]),
+        // Darksteel Myr outlives lethal damage, told once for that damage.
+        (&[record!("f90fe86c-5cca-483b-93c2-6e856fa01c88")], "0H Lightning Bolt; 0B Mountain; 1B Darksteel Myr; libs Forest*6".into(),
+            "play 0 t=2 pay=1 check; next_turn", "zone 2=B", vec![Told::Kept("indestructible", false)]),
         // Hyena Umbra is named though Gaze of Granite destroys it anyway.
         (&[record!("354affb3-1be7-4a9e-91da-2989eb54f62d"), record!("103d9ad0-d655-4bd5-a899-e9f8869e333d")],
             "0B Grizzly Bears; 0H Hyena Umbra; 0H Gaze of Granite; 0B Plains; 0B Swamp*4; 0B Forest; libs Forest*4".into(),
@@ -222,4 +225,57 @@ fn no_opponent_is_told_a_merged_permanents_library_order() {
         });
         assert_eq!(told[0][1..], told[1][1..]);
     }
+}
+
+/// CR 401.4, 402.3, 701.20e: every seat is told of the act; only the owner who
+/// chose an order gets it, and only the player who looks gets the cards.
+#[test]
+fn an_order_and_a_look_reach_only_the_seat_that_may_know_them() {
+    use VisibleTableEvent as E;
+    let told = |card, board: &str, script: &str| {
+        let mut g = setup(&[card], board);
+        g.capture_table_events(|g| exec(g, script)).map(|events| {
+            let kept = |e: &E| matches!(e, E::LibraryPlaced { .. } | E::LookedAt { .. });
+            let looked = |e: &E| matches!(e, E::Revealed { looked: true, .. });
+            let events = events.into_iter().filter(|e| kept(e) || looked(e));
+            events.collect::<Vec<_>>()
+        })
+    };
+    let ids = |names: &[&str]| -> Vec<String> {
+        let id = |name| oracle_id(FixtureCatalog::Witness.get(), name).to_owned();
+        names.iter().map(|name| id(name)).collect()
+    };
+    // Goblin Ringleader shows four cards to all; its controller arranges them.
+    let [owner, others @ ..] = told(
+        record!("4100e486-0d27-436c-8429-76bc2c1a26ab"),
+        "any; empty; 0H Goblin Ringleader; 0B Mountain*4; 0L Swamp; 0L Forest; 0L Island; 0L Plains",
+        "play 0 pay=1..=4 prio; to_choice; orderc 8,5,7,6; settle",
+    );
+    let placed = |cards, ordered| {
+        vec![E::LibraryPlaced {
+            owner: PlayerId(0),
+            end: LibraryEnd::Bottom,
+            count: 4,
+            cards,
+            ordered,
+        }]
+    };
+    let mut cards = ids(&["Plains", "Swamp", "Island", "Forest"]);
+    assert_eq!(owner, placed(cards.clone(), true));
+    cards.sort();
+    assert_eq!(others, [(); 3].map(|()| placed(cards.clone(), false)));
+    // Extortion's controller looks at a hand.
+    let [looker, others @ ..] = told(
+        record!("8841fdb9-0565-4ef5-814c-293c14242741"),
+        "empty; 0H Extortion; 0B Swamp*5; 1H Forest",
+        "cast 0; t p1; pay 1..=5; choice",
+    );
+    let from = Zone::Hand { owner: PlayerId(1) };
+    assert!(matches!(&looker[..], [E::Revealed { cards, .. }] if *cards == ids(&["Forest"])));
+    let act = E::LookedAt {
+        viewer: PlayerId(0),
+        player: PlayerId(1),
+        from,
+    };
+    assert_eq!(others, [(); 3].map(|()| vec![act.clone()]));
 }

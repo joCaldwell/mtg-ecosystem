@@ -186,7 +186,7 @@ pub(in crate::engine::decision_context) fn zone_cast_offer(
     action: &Action<Viewer>,
 ) -> Option<ZoneCastOffer> {
     let action = proposals::CastAction::of(action, |handle| txn.resolve_handle(viewer, handle));
-    let action = action.ok()?.filter(|cast| !cast.face_down)?;
+    let action = action.ok()??;
     let (cast, prices) = proposals::propose(txn, viewer, action, proposals::Prices::First).ok()?;
     let (id, face) = (cast.original_object, cast.face);
     let object = identified_candidate_object(txn, viewer, id)?;
@@ -201,7 +201,10 @@ pub(in crate::engine::decision_context) fn zone_cast_offer(
         proposals::open_price(txn, way.ok()?.first()?).ok()?
     };
     let price = quote().filter(|price| {
-        let shown = if printed_route {
+        // CR 702.37c, 708.4: no printed cost says what a face-down cast takes.
+        let shown = if cast.face_down {
+            true
+        } else if printed_route {
             txn.proposal_definition(ObjectId { face, ..id }, false)
                 .is_ok_and(|d| {
                     let printed = &d.characteristics;
@@ -217,7 +220,7 @@ pub(in crate::engine::decision_context) fn zone_cast_offer(
         };
         shown && txn.open_target_cut(cast.source(), viewer, cast.cast_from) == Ok(OpenCut::None)
     });
-    if printed_route {
+    if printed_route || cast.face_down {
         return Some(ZoneCastOffer {
             keyword: None,
             price: Some(price?),

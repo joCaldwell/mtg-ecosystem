@@ -71,8 +71,9 @@ pub(in crate::engine) enum Beat {
         bool,
         Option<library::Place>,
     ),
-    /// CR 401.4: owner, end, count and each seat's already shown names.
-    Placed(PlayerId, LibraryEnd, u32, Box<[Vec<String>; 4]>),
+    /// CR 401.4: owner, end, count, each seat's already shown names, and
+    /// whether the owner's are in the order they chose.
+    Placed(PlayerId, LibraryEnd, u32, Box<[Vec<String>; 4]>, bool),
     Shuffled(PlayerId),
     /// CR 701.26: one occurrence's permanents and their new status.
     Tap(Vec<ObjectId>, bool),
@@ -624,6 +625,7 @@ impl TableEvents {
 
     pub(in crate::engine) fn project(&mut self, before: &RulesTxn, after: &RulesTxn) {
         self.settle_controls();
+        self.settle_survivors(after);
         let mut marked = [const { None }; 4];
         for queued in self.pending.drain(..) {
             for (seat, (events, marked)) in self.published.iter_mut().zip(&mut marked).enumerate() {
@@ -906,11 +908,12 @@ impl Beat {
                     depth,
                 }
             }
-            Self::Placed(owner, end, count, ref names) => Event::LibraryPlaced {
+            Self::Placed(owner, end, count, ref names, ordered) => Event::LibraryPlaced {
                 owner,
                 end,
                 count,
                 cards: names[seat.0 as usize].clone(),
+                ordered: ordered && seat == owner,
             },
             Self::Shuffled(player) => Event::Shuffled { player },
             Self::Tap(ref ids, tapped) => Event::TapChanged {
@@ -1090,8 +1093,17 @@ impl Beat {
             }
             Self::PileChosen(player, pile) => Event::PileChosen { player, pile },
             Self::Reveal(ref r) => {
-                if r.audience != kir::Shown::All && r.audience != kir::Shown::Only(seat) {
-                    return None;
+                match r.audience {
+                    kir::Shown::Nobody => return None,
+                    // CR 701.20e: that a player looks is no secret; what they see is.
+                    kir::Shown::Only(viewer) if viewer != seat => {
+                        return Some(Event::LookedAt {
+                            viewer,
+                            player: r.player,
+                            from: r.from,
+                        });
+                    }
+                    kir::Shown::Only(_) | kir::Shown::All => {}
                 }
                 // A source is named by its handle outside a hidden zone: its
                 // current object after the advance, else the object as it

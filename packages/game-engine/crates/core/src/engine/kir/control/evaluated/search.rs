@@ -625,8 +625,13 @@ fn complete_search(
             },
             txn.search_cause(&task)?,
         )?;
-        if let Some(object) = top.filter(|_| search.reveal) {
-            txn.remember_revealed_library_top(object);
+        if let Some(object) = top {
+            if search.reveal {
+                txn.remember_revealed_library_top(object);
+            } else {
+                // CR 701.23a: the searcher alone knows what they put there.
+                txn.remember_looked_library_cards(chooser, &[object]);
+            }
         }
         return txn.complete_evaluated(
             &task,
