@@ -287,7 +287,7 @@ test('a pause at a limit waits for the row of bot spells, and their list stands 
   if (shots) await page.screenshot({ path: `${shots}/pause.png` });
 });
 
-test('a replaced price is said after the one that counts; casts from the graveyard wait behind Choices, one with X at its printed price', async ({ page }) => {
+test('a replaced price is said after the one that counts; casts from the graveyard wait behind Choices, one with its X', async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   const { publish, last } = await host(page);
   await expect(page.getByText('Round 3', { exact: false }).first()).toBeVisible();
@@ -306,7 +306,7 @@ test('a replaced price is said after the one that counts; casts from the graveya
   if (shots) await page.screenshot({ path: `${shots}/price.png` });
   const many = Array.from({ length: 12 }, (_, i) => `yard-${i}`);
   ask('yard', 'priority', [{ candidate: 'action', action: { action: 'pass' } }, ...many.map((object) => ({ candidate: 'action', action: { action: 'cast', card: object } }))],
-    { name: 'Test', prompt: 'Choose', candidates: [{ text: 'pass', verb: 'Choose' }, ...many.map((object, i) => ({ text: `Cast ${i ? 'Lightning Bolt' : 'Volcanic Geyser'} from your graveyard`, source: { kind: 'spell', object, oracle_id: i ? BOLT.oracle_id : X_BOLT, text: '' }, ...(i ? { mana: red('0', 1) } : {}) }))] },
+    { name: 'Test', prompt: 'Choose', candidates: [{ text: 'pass', verb: 'Choose' }, ...many.map((object, i) => ({ text: `Cast ${i ? 'Lightning Bolt' : 'Volcanic Geyser'} from your graveyard`, source: { kind: 'spell', object, oracle_id: i ? BOLT.oracle_id : X_BOLT, text: '' }, mana: red('0', 1), ...(i ? {} : { x: 1 }) }))] },
     (view) => { view.priority = 0; view.players[0]!.graveyard.push(...many); view.objects.push(...many.map((handle, i) => ({ ...structuredClone(find(view, 'g-p1')), handle, zone: { zone: 'graveyard', owner: 0 }, oracle_id: i ? BOLT.oracle_id : X_BOLT, names: [i ? 'Lightning Bolt' : 'Volcanic Geyser'] }) as VisibleObject)); });
   const geyser = page.getByRole('button', { name: 'Cast Volcanic Geyser from your graveyard X, red' }), choices = page.getByRole('button', { name: 'Choices' });
   await expect(choices).toBeVisible();
