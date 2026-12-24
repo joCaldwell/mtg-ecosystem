@@ -1,7 +1,7 @@
 import { useMemo, type Dispatch, type SetStateAction } from 'react';
 import { spokenMana, type PlayAdapter, type PlayCard, type PlayMenuItem, type PlayMenuTarget, type PlayPlace } from '@multiverse/game-ui';
-import type { DecisionBinding, DecisionRequest } from '../../decisions/controls.ts';
-import { cardOffers, namedSlots, playOffers, shortCasts, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import type { DecisionBinding, DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
+import { cardOffers, namedSlots, playOffers, shortCasts, stoppedCast, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { dropped, dropTablePairs, subjectSlots, type TablePairing } from '../../decisions/table-pairing.ts';
 import { partWords } from '../../presentation/live-mana.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
@@ -20,6 +20,8 @@ export interface LiveAdapterInput {
   readonly model: LiveTableModel;
   readonly view: View;
   readonly asked: DecisionRequest | null;
+  /** Core's words for `asked`. */
+  readonly explanation: DecisionContext | null;
   readonly draft: LiveDecisionDraft | null;
   readonly binding: DecisionBinding | null;
   readonly current: boolean;
@@ -59,7 +61,7 @@ const paysWords = (symbols: readonly string[]) => symbols.map((symbol) => /^\d+$
  * drag-and-drop combat and hand plays, in-place split steppers, candidates
  * and click dispatch. */
 export function useLiveAdapter({
-  own, model, view, asked, draft, binding, current, identity, handIds, setHandOrder,
+  own, model, view, asked, explanation, draft, binding, current, identity, handIds, setHandOrder,
   pick, pairing, declaring, attacking, ordering, state, draftStep, take, takes, offered,
   move, browse, setBrowse, autopilot, payment, stage, form, piles, goHome, stackMenu, printed, cardAt, rules, onRulesChange,
 }: LiveAdapterInput): PlayAdapter {
@@ -79,6 +81,9 @@ export function useLiveAdapter({
     playing && ids.length === 1 && handIds.includes(ids[0]!) && !place.seat && !place.card
     && (place.zone === 'battlefield' ? offered(ids[0]!) : place.zone === 'stack' ? playOffers(asked, offered(ids[0]!), 'cast') : []).length > 0;
   const handKey = handIds.join(' ');
+  // What forbids casting this card, in core's words; it says only at priority.
+  const stopped = (id: string) => playing ? stoppedCast(explanation, id,
+    (by) => sourceName(cardAt(by.object ?? '')?.face.name) ?? printed.get(by.oracle_id)?.name) : [];
   // Core's offer to unlock this door of a Room (CR 709.5e): its locked half
   // takes the click, the bar keeps the same option for the keyboard.
   const doorOption = (id: string, half: 0 | 1) => playing && !payment.sources && !payment.running && !form.splitOn
@@ -113,7 +118,7 @@ export function useLiveAdapter({
           if (picked && !takes(same, false)) return [];
           return [{ id: `offer:${option.index}`, label: option.label, ...(picked ? { detail: 'Chosen' } : shortCasts(asked).includes(option.index) ? { detail: 'Not enough mana' } : {}),
             ...(option.detail ? { title: option.detail } : {}), disabled: !takes(same), onSelect: () => take(same) }];
-        }), ...autopilot.verdict && onRulesChange ? muteItems(here, autopilot.pilotStatus?.abilities ?? [], rules.mutes,
+        }), ...stopped(id).map((label, i): PlayMenuItem => ({ id: `stopped:${i}`, label, disabled: true })), ...autopilot.verdict && onRulesChange ? muteItems(here, autopilot.pilotStatus?.abilities ?? [], rules.mutes,
           (key) => printed.get(key.oracle)?.name ?? sourceName(cardAt(id)?.face.name) ?? 'Ability', (mutes) => onRulesChange({ ...rules, mutes })) : []];
       }
       // On a stack of attackers it moves the number standing on it, or with none the whole stack.
@@ -208,8 +213,9 @@ export function useLiveAdapter({
       }
       if (payment.follow === id) return { label: 'Choose mana', grouped: true };
       if (!current || !pick || ordering) return null;
-      const here = offered(id);
-      if (!here.length) return null;
+      const here = offered(id), forbidden = stopped(id), said = forbidden.map((label) => ({ label, quiet: true }));
+      // A card core forbids casting is dark and says why; another use of it keeps it lit, saying both.
+      if (!here.length) return said.length ? { label: forbidden.join('. '), dark: true, offers: said } : null;
       const picked = here.some((option) => state.picks[option.slot]?.includes(option.index));
       // One pick from a Gallery tile's copies: the picked copy alone answers, so the tile gives it back.
       if (pick.single && !picked && (stage.tileCopies.current.get(id) ?? []).some((copy) => copy !== id && offered(copy).some((o) => state.picks[o.slot]?.includes(o.index)))) return null;
@@ -236,7 +242,7 @@ export function useLiveAdapter({
       const action = actions.length === 1 && actions[0] ? [actions[0], mine.map(({ at }) => at).join(', ')].filter(Boolean).join(' ') : undefined;
       return { label: places.length ? `${verb} ${places.join(', ')}` : verbs.length > 1 && mine.length ? mine.map(({ at, name }) => `${at}. ${name}`).join(' ') : verb, picked, ...(action ? { short: action } : {}),
         ...(count > 1 ? { count } : {}), ...(payment.payment && pick.single ? { grouped: true } : {}), ...(quiet || !picked && piles.idle?.has(id) ? { quiet: true } : {}),
-        ...(offers.length ? { offers } : {}), ...(uses.size ? { uses: [...uses.values()] } : {}) };
+        ...(offers.length || said.length ? { offers: [...offers, ...said] } : {}), ...(uses.size ? { uses: [...uses.values()] } : {}) };
     },
     door: (id, half) => doorOption(id, half)?.label ?? null,
     openDoor: (id, half) => { const option = doorOption(id, half); if (option) take([option]); },
@@ -261,6 +267,7 @@ export function useLiveAdapter({
       if (!current || !pick || !asked) return;
       if (pile) { pile.click(); return; }
       const here = offered(id);
+      if (!here.length) return;
       // Several candidates on one card (two costs of one spell, two
       // triggers of one object) each stay selectable by index from the bar.
       // In an open pile, any seat's, they open in the card's menu, at the
@@ -272,5 +279,5 @@ export function useLiveAdapter({
       }
       take(here);
     },
-  }), [own, current, pick, pairing, declaring, asked, state, draft, binding, payment.sources, payment.running, payment.ready, payment.staging, payment.readNow, payment.probe, payment.probing, payment.advised, payment.payment, payment.edited, payment.follow, view, autopilot.canYield, rules, onRulesChange, autopilot.verdict, autopilot.pilotStatus, printed, handKey, pileCards, browse, piles.key, form.formDraft, goHome]);
+  }), [own, current, pick, pairing, declaring, asked, explanation, state, draft, binding, payment.sources, payment.running, payment.ready, payment.staging, payment.readNow, payment.probe, payment.probing, payment.advised, payment.payment, payment.edited, payment.follow, view, autopilot.canYield, rules, onRulesChange, autopilot.verdict, autopilot.pilotStatus, printed, handKey, pileCards, browse, piles.key, form.formDraft, goHome]);
 }

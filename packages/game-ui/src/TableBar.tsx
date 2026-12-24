@@ -240,8 +240,9 @@ export function TableSteps({ label, steps, onStep, chip, more }: {
  * under reduced motion); remount it to cue again. `tone` `warn` rings it,
  * such as while every stop holds. It hugs its words and, like the status
  * in its place, resizes from the last one's size (useBarFlow). */
-export function TableBarPrimary({ keys, cue, tone, children, className, ref, ...props }: ComponentPropsWithoutRef<'button'> & {
-  keys?: readonly string[] | undefined; ref?: ButtonRef; cue?: boolean | undefined; tone?: 'warn' | undefined;
+export function TableBarPrimary({ keys, keysIdle, cue, tone, children, className, ref, ...props }: ComponentPropsWithoutRef<'button'> & {
+  /** `keysIdle` keeps only their room while another button takes the key. */
+  keys?: readonly string[] | undefined; keysIdle?: boolean | undefined; ref?: ButtonRef; cue?: boolean | undefined; tone?: 'warn' | undefined;
 }) {
   const box = useRef<HTMLButtonElement | null>(null);
   useBarFlow(box, fitWords);
@@ -255,7 +256,7 @@ export function TableBarPrimary({ keys, cue, tone, children, className, ref, ...
   }, []);
   const own = useCallback((element: HTMLButtonElement | null) => { box.current = element; ref?.(element); }, [ref]);
   return <button ref={own} type="button" className={`${styles.go} ${className ?? ''}`} data-cue={cue || undefined} data-tone={tone} {...props}>
-    <span className={styles.goFrame} data-flow=""><span className={styles.goText}>{children}</span>{keys && <span className={styles.goKeys} data-spare={1}><TableKeys keys={keys} /></span>}</span>
+    <span className={styles.goFrame} data-flow=""><span className={styles.goText}>{children}</span>{keys && <span className={styles.goKeys} data-spare={1} data-idle={keysIdle || undefined}><TableKeys keys={keys} /></span>}</span>
   </button>;
 }
 

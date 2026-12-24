@@ -12,7 +12,7 @@ const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
 /** Mana as core lists it: one entry per color. */
 const mana = (amounts: Record<string, string>) => Object.entries(amounts).map(([key, amount]) => ({ key, color: key as 'G', amount }));
-async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'target' | 'replace' | 'players' | 'triggers' | 'sacrifice' | 'stay', options: { forecast?: object[]; signets?: boolean; drafted?: Record<string, object[]>; unmet?: boolean; was?: boolean; looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; spends?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; anyColor?: boolean; doubled?: boolean; watching?: boolean; umbras?: boolean; hit?: boolean; piles?: boolean; leaves?: boolean; declared?: boolean; asks?: boolean; tappers?: 'G' | 'GW'; short?: boolean | 'unplanned'; creatures?: boolean; full?: boolean; modes?: string[]; many?: number; nothing?: boolean; optional?: boolean; pairs?: boolean; reserve?: Record<string, string>; stop?: SeatResume['stop']; yard?: boolean; walker?: boolean } = {}) {
+async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'target' | 'replace' | 'players' | 'triggers' | 'sacrifice' | 'stay', options: { forecast?: object[]; signets?: boolean; drafted?: Record<string, object[]>; unmet?: boolean; was?: boolean; looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; spends?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; anyColor?: boolean; doubled?: boolean; watching?: boolean; umbras?: boolean; hit?: boolean; piles?: boolean; leaves?: boolean; declared?: boolean; asks?: boolean; tappers?: 'G' | 'GW'; short?: boolean | 'unplanned'; creatures?: boolean; full?: boolean; modes?: string[]; many?: number; nothing?: boolean; optional?: boolean; pairs?: boolean; reserve?: Record<string, string>; stop?: SeatResume['stop']; yard?: boolean; walker?: boolean; stopped?: boolean; priced?: boolean } = {}) {
   let read = { ...structuredClone(opening.resume), ...options.stop && { lifecycle: { status: 'resource_paused' }, stop: options.stop } } as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
@@ -146,6 +146,8 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     })),
   };
   if (options.short === true) request.mana_hint = { kind: 'insufficient' };
+  if (options.stopped) read.state.observation.decision_context!.stopped = [{ cards: [hand[1]!.handle], text: 'Only one spell each turn.' }];
+  if (options.priced && request.shape.shape === 'declare') Object.assign(request.shape, { pairs: [{ row: 0, candidate: 2, charge: 1, wants: 0 }], prices: [{ row: 0, charge: 1, mana: { generic: '2', colored: [] } }] });
   read.state.observation.decision = request;
   if (options.forecast) Object.assign(read.state.observation, { combat_forecast: options.forecast });
   // Seat 2 chooses for the viewer, who only watches; core names the fate.
@@ -777,10 +779,13 @@ test('at priority a graveyard cast puts up no bar, payable or not, and is cast f
   const proof = await host(page, 'priority', { yard: true });
   await expect(page.getByRole('button', { name: 'Pass', exact: true })).toBeVisible();
   await expect(page.getByText('Act or pass priority')).toHaveCount(0);
+  const pass = page.getByRole('button', { name: 'Pass', exact: true });
+  await expect(pass).toHaveAttribute('aria-keyshortcuts', 'Space');
   // A card's choices put the bar up, and Space leaves that step alone.
   await page.locator('[data-play-hand] [data-play-card][data-candidate]').click();
   const choice = page.getByRole('button', { name: 'play_land', exact: true });
   await expect(choice).toBeVisible();
+  await expect(pass).not.toHaveAttribute('aria-keyshortcuts', 'Space');
   await page.locator('[data-play-table]').focus();
   await page.keyboard.press('Space');
   await page.waitForTimeout(200);
@@ -789,9 +794,29 @@ test('at priority a graveyard cast puts up no bar, payable or not, and is cast f
   await expect(choice).toHaveCount(0);
   const pile = page.getByRole('button', { name: /^Graveyard, 2 cards.*1 to choose\. Open$/ });
   await pile.press('Enter');
+  // The open pile's Close holds Space, so Pass shows no key.
+  await expect(pass).not.toHaveAttribute('aria-keyshortcuts', 'Space');
   // The pile's top is the card short on mana.
   await page.getByLabel('Graveyard', { exact: true }).locator('[data-play-card][data-candidate]').press('Enter');
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[1]] }]);
+});
+
+test('a card a rule stops says why and takes no click', async ({ page }) => {
+  const proof = await host(page, 'priority', { stopped: true });
+  const card = page.getByRole('button', { name: /^Can't cast: Only one spell each turn\./ });
+  await expect(card).toHaveAttribute('aria-disabled', 'true');
+  await card.click({ force: true });
+  await page.waitForTimeout(200);
+  await expect(page.getByRole('button', { name: 'Back', exact: true })).toHaveCount(0);
+  expect(proof.commands).toEqual([]);
+});
+
+test('an attack that costs says so on the attacker before it is declared', async ({ page }) => {
+  const proof = await host(page, 'attack', { priced: true });
+  await page.getByRole('button', { name: /^Choosable: Attack\b/ }).first().click();
+  await page.getByRole('button', { name: /^Attack with .*: Seat 2$/ }).click();
+  await expect(page.getByTitle(/^Costs .* to attack Seat 2$/)).toBeVisible();
+  expect(proof.commands).toEqual([]);
 });
 
 test('a yield answers only the offered priority pass, and cancelling it is one click', async ({ page }) => {

@@ -146,5 +146,7 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
   const prompt = strip || notes ? <>{strip}{notes && <TableActions className={strip ? `${styles.row} ${styles.over}` : styles.row} label="Table status">{notes}</TableActions>}</> : null;
   // In play the band is always there, at one height, so nothing in it moves the cards.
   const band = model.handReveal === 'full' ? prompt : <div className={styles.band}>{prompt}</div>;
-  return { band, deciding: !!strip || (bar.primary.kind === 'status' && !!bar.primary.move) };
+  // Pass shows "Space" only while Space presses it, not a row's button or nothing at all.
+  const passIdle = bar.primary.kind === 'pass' && !bar.primary.disabled && (!spacePass || space !== spacePass);
+  return { band, passIdle, deciding: !!strip || (bar.primary.kind === 'status' && !!bar.primary.move) };
 }

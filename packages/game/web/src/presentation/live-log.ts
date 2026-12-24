@@ -2,7 +2,7 @@ import { sampleRound } from './rounds.ts';
 import type { Observation, VisibleTableEvent } from '@multiverse/game-server-sdk';
 import { aimsOf, fileLines, missed, retargets, type Aimed, type OpenResolution } from './live-log-details.ts';
 import { Lines, turnOf, type Offer, type ZoneName } from './live-log-drafts.ts';
-import { answered, attached, chosen, combat, copied, counted, damaged, designated, kept, keyworded, manaAdded, opening, phased, scheduled, piled, handed, looked, placed, players, prevented, revealed, rolls, searched, stayed, tapped, topped, turned } from './live-log-events.ts';
+import { answered, attached, chosen, combat, copied, counted, damaged, designated, kept, keyworded, manaAdded, opening, phased, scheduled, piled, handed, looked, placed, players, prevented, revealed, rolls, searched, stayed, tapped, topped, turned, uncountered } from './live-log-events.ts';
 import { accountHidden, emitMoves, pairMoves } from './live-log-moves.ts';
 import { abilities, departures, rowName } from './live-log-stack.ts';
 import type { View } from './live-printings.ts';
@@ -42,6 +42,8 @@ export interface LiveLog {
   /** Each turn's owner and round, as core's events and the views showed them. */
   readonly turns: ShownTurns;
   readonly entries: readonly LogEntry[];
+  /** Who an effect made win, and the printed card it came from where it has one (CR 104.2b), at core's event. */
+  readonly won?: { readonly player: number; readonly oracle_id: string | null };
   /** The resolution core paused, for a choice. */
   readonly open: OpenResolution | null;
   /** This seat's open "you may", by its buttons' words. */
@@ -139,6 +141,7 @@ function advance(log: LiveLog, cursor: string, view: View, sent: readonly Visibl
   const name = (row: View['stack'][number], at: View) => lines.called.get(row.handle ?? '') ?? rowName(row, at);
   const placed = lines.build(cursor), filed = sent && before ? fileLines(log.entries, log.open, placed, { cursor, before, view, events, causes: lines.causes, name, aimed: log.aimed })
     : { entries: placed.length ? [...log.entries, ...placed.map((p) => p.entry).reduce(alike, [])] : log.entries, open: missed(log.open, view) };
+  const win = events.flatMap((e) => (e.kind === 'game_won' ? [{ player: e.player, oracle_id: e.oracle_id ?? null }] : [])).at(-1) ?? log.won;
   const entries = filed.entries.length > MAX_ENTRIES ? filed.entries.slice(-MAX_ENTRIES) : filed.entries;
   const began = Object.fromEntries(events.flatMap((e) => (e.kind === 'turn_began' ? [[e.number, { owner: e.player, round: e.round }]] : [])));
   const turns = view.setup ? log.turns : { ...log.turns, ...began, [view.turn.number]: { owner: view.turn_owner, round: view.turn.round } };
@@ -146,7 +149,7 @@ function advance(log: LiveLog, cursor: string, view: View, sent: readonly Visibl
     const name = row.handle && !row.spell && row.cast_complete ? lines.called.get(row.handle) ?? rowName(row, view) : undefined;
     return name ? [[row.handle!, name] as const] : [];
   }));
-  return { rounds: sampleRound(log, cursor, view, sent, placed), scope: log.scope, cursor, view, since, rolled, casting, called, aimed: aimsOf(view.stack, view, name, log.aimed), turns, entries, open: filed.open, offer: {}, begun: null };
+  return { rounds: sampleRound(log, cursor, view, sent, placed), ...(win ? { won: win } : {}), scope: log.scope, cursor, view, since, rolled, casting, called, aimed: aimsOf(view.stack, view, name, log.aimed), turns, entries, open: filed.open, offer: {}, begun: null };
 }
 
 /** What changed on the table between two views of the game. */
@@ -173,7 +176,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   answered(lines, view, events, offer);
   combat(lines, before, view, was, now, events);
   handed(lines, view, was, events);
-  placed(lines, events);
+  placed(lines, view, events);
   keyworded(lines, before, view, was, now, events);
   tapped(lines, before, view, was, now, events);
   stayed(lines, was, now, events);
@@ -184,7 +187,8 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   topped(lines, view, events);
   searched(lines, view, events, offer);
   for (const { player, parts } of retargets(before, view, (row, at) => lines.called.get(row.handle ?? '') ?? rowName(row, at))) lines.add(player, parts);
-  attached(lines, before, was, now, events);
+  attached(lines, before, view, was, now, events);
+  uncountered(lines, before, view, events, (row, at) => lines.called.get(row.handle ?? '') ?? rowName(row, at));
   lines.at = undefined;
   return casting;
 }

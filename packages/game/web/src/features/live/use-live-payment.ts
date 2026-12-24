@@ -24,8 +24,8 @@ const isFor = (pick: HandPick, id: string) => isProduction(pick) ? pick.plan.sou
 const PAUSED = 'Payment paused';
 /** One kind of the reserve's mana; `group` is its place in the payment's pool, if this payment may spend it. */
 type ManaKind = Omit<PoolMana, 'until'> & { readonly key: string; readonly group?: number | undefined };
-/** The rule on mana this payment makes, which core tells only that it has one. */
-const MADE = { key: 'made', label: 'Spend only on some costs', short_label: 'for some costs' };
+/** The rule on mana this payment makes, in core's words for its source. */
+const madeRule = (label: string | undefined) => ({ key: `made:${label}`, label: label ?? 'Spend only on some costs', short_label: 'for some costs' });
 /** The cost symbol the player chose to pay next: its part, and which of that color's symbols. */
 export interface NextSymbol { readonly part: CostPart; readonly at: number }
 /** A source's own cost, asked for before the source is used. */
@@ -487,10 +487,12 @@ export function useLivePayment({
     // With a symbol chosen, only the outputs that can pay it; each pays the part a click would.
     const uses = usesOf(chooser), useOf = (p: Production) => uses.find(({ mana }) => mana.from === 'step' && mana.option === p.plan.option && (mana.output ?? null) === (p.plan.output ?? null));
     const all = available.get(chooser) ?? [], able = next ? all.filter(p => has(useOf(p)?.pays ?? [], next.part)) : step ? all.filter(p => useOf(p)?.funds) : all, options = able.length ? able : all;
-    const alike = all.every(p => p.ability.restricted && p.ability.eligible);
+    const alike = all.every(p => p.ability.restricted && p.ability.eligible && p.ability.rule === all[0]!.ability.rule);
+    // What restricted mana may be spent on, in core's words (CR 106.6).
+    const limit = (p: Production) => p.ability.rule?.replace(/^Spend /, '') ?? 'restricted';
     const best = options.find(o => staging?.recommended.some(r => r.source === chooser && r.option === o.plan.option && (r.output ?? null) === (o.plan.output ?? null)));
     for (const p of best ? [best, ...options.filter(o => o !== best)] : options) choices.push({ mana: p.mana,
-      label: [optionCostText(p.ability), p.effect, p.ability.restricted && !alike && (p.ability.eligible ? 'restricted' : 'restricted · not for this cost'),
+      label: [optionCostText(p.ability), p.effect, p.ability.restricted && !alike && (p.ability.eligible ? limit(p) : `${limit(p)} · not for this cost`),
         !p.mana.length && (addsNothing(p.ability) ? 'Adds no mana now' : 'Choose on activation')].filter(Boolean).join(' · '),
       choose: () => { const use = useOf(p); commitHalves(named(p, use && !(funding && use.funds) ? partFor(use.pays) : null)); } });
   } else if ((follow || orderAt) && pick && asked && !edited) {
@@ -591,7 +593,7 @@ export function useLivePayment({
         if (!color) continue;
         const made = from.from === 'step' ? staged.find(p => p.plan.source === from.source)?.ability : undefined;
         const key = from.from === 'pool' ? pool[from.group]!.key : made?.kinds?.[color] ?? color;
-        const kind = kinds.get(key) ?? { key, color, amount: '0', rule: made?.restricted ? MADE : undefined, marks: made?.marks, group: undefined };
+        const kind = kinds.get(key) ?? { key, color, amount: '0', rule: made?.restricted ? madeRule(made.rule) : undefined, marks: made?.marks, group: undefined };
         kinds.set(key, { ...kind, amount: String(BigInt(kind.amount) + BigInt(amount)) });
       }
     }
