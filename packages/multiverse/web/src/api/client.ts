@@ -28,7 +28,7 @@ import type {
   MemoryView, Revision,
   Jobs,
   Currency, Store, PriceSource, PriceStatus,
-  SearchResult,
+  SearchPage, SearchResult, SearchSort,
   GameServerRecord, PairingDetails,
   listBlocked, moderationQueue, relations, ModerationAction,
   FeedItem, JoinState, myPlaygroups, playgroupPage, playgroupInbox, previewLink, createLink,
@@ -80,7 +80,17 @@ export type Visibility = DeckState["deck"]["visibility"];
 export type DeckListState = Pick<DeckState, "cards" | "slots" | "tags" | "computed" | "proposals" | "log"> & {
   deck: Pick<DeckState["deck"], "id" | "category">;
 };
+export type { SearchSort };
 export type CardData = SearchResult;
+export interface SearchOptions {
+  deckId?: number;
+  /** In a deck, only cards within its colour identity. */
+  filterIdentity?: boolean;
+  /** Tokens and emblems too, first. */
+  tokens?: boolean;
+  sort?: SearchSort;
+  limit?: number;
+}
 export type DeckCard = DeckState["cards"][number];
 export type Slot = DeckState["slots"][number];
 export type Tag = DeckState["tags"][number];
@@ -473,12 +483,12 @@ const accountApi = {
   resolveCard: (name: string) =>
     request<{ matches: CardRow[]; suggestions: string[] }>("GET", `/api/resolve?${new URLSearchParams({ name })}`),
   /** With `tokens`, tokens and emblems that match come first. */
-  search: (q: string, deckId?: number, filterIdentity = true, signal?: AbortSignal, tokens = false) => {
-    const params = new URLSearchParams({ q });
+  search: (q: string, { deckId, filterIdentity = true, tokens = false, sort = "match", limit = 30 }: SearchOptions = {}, signal?: AbortSignal) => {
+    const params = new URLSearchParams({ q, sort, limit: String(limit) });
     if (deckId !== undefined) params.set("deck", String(deckId));
     if (!filterIdentity) params.set("filter", "off");
     if (tokens) params.set("tokens", "on");
-    return request<CardData[]>("GET", `/api/search?${params}`, undefined, signal);
+    return request<SearchPage>("GET", `/api/search?${params}`, undefined, signal);
   },
 };
 export type SleeveDesign = ReturnType<typeof uiPreferences>["sleeve_designs"][number];

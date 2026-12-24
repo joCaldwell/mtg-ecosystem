@@ -1,8 +1,8 @@
 import { requireDeck } from "../deck/service.ts";
 import type { Actor } from "../actor.ts";
 import type { Database } from "../sqlite.ts";
-import { ACCOUNT_QUERY_LIMITS, ANONYMOUS_QUERY_LIMITS, parse, SearchError } from "./parse.ts";
-import { compile } from "./compile.ts";
+import { ACCOUNT_QUERY_LIMITS, ANONYMOUS_QUERY_LIMITS, parse, nameText, SearchError } from "./parse.ts";
+import { compile, escapeLike } from "./compile.ts";
 import { priceResolver, type ResolvedPrice } from "../prices.ts";
 
 export { SearchError };
@@ -33,7 +33,20 @@ const RESULT_COLUMNS =
   "oracle_id, name, mana_cost, cmc, type_line, oracle_text, power, toughness, loyalty, color_identity, " +
   `commander_legality, is_commander, image_small, image_normal, image_art_crop, artist, retired`;
 
+export interface SearchPage {
+  cards: SearchResult[];
+  /** Every match, including those past the limit. */
+  total: number;
+}
+
+/** `match` puts the card named as typed first, then names starting with the text. */
+export const SEARCH_SORTS = ["match", "name", "mana", "price", "cheap"] as const;
+export type SearchSort = (typeof SEARCH_SORTS)[number];
+/** The most one search returns. */
+export const MAX_RESULTS = 500;
+
 export interface SearchOptions {
+  sort?: SearchSort;
   anonymousLimits?: boolean;
   limit?: number;
   // Bitmask of the deck's color identity. When set, cards outside this
@@ -67,10 +80,11 @@ const TOKEN_CARDS = `WITH facts AS (
 
 /** Card facts are global; a viewer without an account searches them too (§18.6),
  * priced USD/lowest. A deck context is the owner's. */
-export function search(db: Database, actor: Actor | null, query: string, opts: SearchOptions = {}): SearchResult[] {
+export function search(db: Database, actor: Actor | null, query: string, opts: SearchOptions = {}): SearchPage {
   if (opts.deckId !== undefined) requireDeck(db, actor!, opts.deckId);
   const prices = priceResolver(db, actor);
-  const { sql, params } = compile(parse(query, actor && !opts.anonymousLimits ? ACCOUNT_QUERY_LIMITS : ANONYMOUS_QUERY_LIMITS), { deckId: opts.deckId, prices: { USD: priceResolver(db, actor, "USD").sql("cards.oracle_id"), EUR: priceResolver(db, actor, "EUR").sql("cards.oracle_id") } });
+  const parsed = parse(query, actor && !opts.anonymousLimits ? ACCOUNT_QUERY_LIMITS : ANONYMOUS_QUERY_LIMITS);
+  const { sql, params } = compile(parsed, { deckId: opts.deckId, prices: { USD: priceResolver(db, actor, "USD").sql("cards.oracle_id"), EUR: priceResolver(db, actor, "EUR").sql("cards.oracle_id") } });
   const clauses = [sql, opts.deckId === undefined ? "retired = 0" :
     "(retired = 0 OR oracle_id IN (SELECT oracle_id FROM deck_cards WHERE deck_id = ?))"];
   if (opts.deckId !== undefined) params.push(opts.deckId);
@@ -94,9 +108,23 @@ export function search(db: Database, actor: Actor | null, query: string, opts: S
     const tokens = opts.tokens ? (db.prepare(`${TOKEN_CARDS} SELECT ${RESULT_COLUMNS}, 1 AS token FROM cards ${where}
       ORDER BY name = ? COLLATE NOCASE DESC, name LIKE ? || '%' DESC, instr(name, ' // ') > 0, name LIMIT ?`)
       .all(...params, typed, typed, limit) as unknown as SearchResult[]) : [];
-    const cards = tokens.length < limit ? db.prepare(`SELECT ${RESULT_COLUMNS} FROM cards ${where} ORDER BY name LIMIT ?`)
-      .all(...params, limit - tokens.length) as unknown as SearchResult[] : [];
-    return prices.resolve([...tokens, ...cards]);
+    // Cards Commander does not allow follow the rest, unless named exactly.
+    const text = nameText(parsed), price = prices.sql("cards.oracle_id");
+    const orders: Record<SearchSort, [order: string, ...named: string[]]> = {
+      match: [`name = ? COLLATE NOCASE DESC, oracle_id IN (SELECT oracle_id FROM card_names WHERE name_norm = ?) DESC,
+        commander_legality = 'legal' DESC, name LIKE ? ESCAPE '\\' DESC`, text, text.toLowerCase().normalize("NFC"), `${escapeLike(text)}%`],
+      name: ["commander_legality = 'legal' DESC"],
+      mana: ["commander_legality = 'legal' DESC, cmc"],
+      price: [`commander_legality = 'legal' DESC, ${price} DESC NULLS LAST`],
+      cheap: [`commander_legality = 'legal' DESC, ${price} ASC NULLS LAST`],
+    };
+    const [order, ...named] = orders[opts.sort ?? "match"];
+    const room = limit - tokens.length;
+    const cards = room > 0 ? db.prepare(`SELECT ${RESULT_COLUMNS} FROM cards ${where} ORDER BY ${order}, name COLLATE NOCASE LIMIT ?`)
+      .all(...params, ...named, room) as unknown as SearchResult[] : [];
+    const matching = cards.length < room ? cards.length
+      : (db.prepare(`SELECT count(*) AS n FROM cards ${where}`).get(...params) as { n: number }).n;
+    return { cards: prices.resolve([...tokens, ...cards]), total: tokens.length + matching };
   } catch (e) {
     // The limits above should keep SQLite inside its own; if not, it is still the query's fault.
     if (e instanceof Error && /Expression tree is too large|too many terms|LIKE or GLOB pattern too complex/i.test(e.message))

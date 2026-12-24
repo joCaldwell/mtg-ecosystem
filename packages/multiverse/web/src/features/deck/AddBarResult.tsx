@@ -1,32 +1,40 @@
 import { memo } from "react";
 import type { AnnotatedResult } from "../../domain/search.ts";
-import { CardResult, Price } from "../../mtg/index.ts";
-import { Chip } from "../../ui/index.ts";
+import { ManaCost, Price } from "../../mtg/index.ts";
+import { Mark } from "./list/Mark.tsx";
+import styles from "./AddBarResult.module.css";
 
 export interface AddBarResultProps {
   result: AnnotatedResult;
   id: string;
+  index: number;
   highlighted: boolean;
-  onPick: (shift: boolean) => void;
-  onHighlight: () => void;
+  onHighlight: (index: number) => void;
 }
 
-export const AddBarResult = memo(function AddBarResult({ result, id, highlighted, onPick, onHighlight }: AddBarResultProps) {
-  const { card, inDeck, onMaybe, proposed, lastRejection, memories, legal, unplayable } = result;
-  // The owner's own words beat the card text: they are why it is not here.
-  const said = lastRejection?.reason.trim();
+/** What to know before opening it, in a word; the preview says the rest. */
+function status({ inDeck, onMaybe, legal, proposed, lastRejection }: AnnotatedResult): string | null {
+  if (inDeck) return "in deck";
+  if (onMaybe) return "maybe list";
+  if (!legal) return "not legal";
+  if (proposed) return "proposed";
+  return lastRejection ? "rejected" : null;
+}
+
+/** One line of the results: picking it shows the card beside the list. */
+export const AddBarResult = memo(function AddBarResult({ result, id, index, highlighted, onHighlight }: AddBarResultProps) {
+  const { card, inDeck, onMaybe, unplayable, legal } = result;
+  const word = status(result);
   return (
-    <CardResult card={card} id={id} highlighted={highlighted} onPick={onPick} onHighlight={onHighlight}
-      end={<Price currency={card.currency} cents={card.cents} />}
-      flags={<>
-        {!legal && <Chip tone="cut">not legal in Commander</Chip>}
-        {legal && unplayable && <Chip tone="warn">not playable in live games yet</Chip>}
-        {inDeck && <Chip>in deck</Chip>}
-        {onMaybe && <Chip>maybe list</Chip>}
-        {proposed && <Chip tone="agent">proposed</Chip>}
-        {memories > 0 && <Chip tone="agent">memory</Chip>}
-        {lastRejection && <Chip tone="cut">Previously rejected</Chip>}
-      </>}
-      note={said ? { text: `You said: “${said}”`, tone: "cut" } : undefined} />
+    <div id={id} role="option" aria-selected={highlighted} className={styles.row}
+      data-here={inDeck || onMaybe || undefined} onClick={() => onHighlight(index)}>
+      <span className={styles.label}>
+        <span className={styles.name}>{card.name}</span>
+        {word && <span className={styles.status}>{word}</span>}
+        {legal && unplayable && <Mark kind="unplayable" />}
+      </span>
+      <span><ManaCost cost={card.mana_cost} /></span>
+      <Price currency={card.currency} cents={card.cents} column />
+    </div>
   );
 });

@@ -20,6 +20,12 @@ export type Node =
 
 export class SearchError extends AppError {}
 
+/** The bare words a card's name must contain, as typed: "sol ring" in `sol ring t:artifact`. */
+export function nameText(node: Node): string {
+  if (node.kind === "name") return node.value.trim();
+  return node.kind === "and" ? node.children.map(nameText).filter(Boolean).join(" ") : "";
+}
+
 type Token =
   | { t: "(" }
   | { t: ")" }

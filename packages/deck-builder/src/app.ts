@@ -85,7 +85,7 @@ import {
 } from "./memory.ts";
 import { priceStatus, priceResolver, getPriceSource, setPriceSource } from "./prices.ts";
 import type { Jobs } from "./jobs.ts";
-import { SearchError, search } from "./search/index.ts";
+import { MAX_RESULTS, SEARCH_SORTS, SearchError, search } from "./search/index.ts";
 import { deckState, publicDeckState } from "./state.ts";
 import { listPublicDecks, recordView, type PublicDeckSort } from "./discover.ts";
 import { setPublishDecisions, setVisibility } from "./sharing.ts";
@@ -695,9 +695,12 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   publicRoute(/^\/api\/search$/, (actor, _p, _b, url) => {
     const q = url.searchParams.get("q") ?? "";
     const deckParam = url.searchParams.get("deck");
+    const sort = SEARCH_SORTS.find((s) => s === (url.searchParams.get("sort") ?? "match"));
+    if (!sort) throw new ServiceError(`Sort by one of: ${SEARCH_SORTS.join(", ")}`);
     try {
       return search(db, actor, q, {
-        limit: Math.min(num(url.searchParams.get("limit") ?? 30), 100),
+        sort,
+        limit: Math.min(num(url.searchParams.get("limit") ?? 30), MAX_RESULTS),
         deckId: deckParam ? num(deckParam) : undefined,
         filterByDeckIdentity: url.searchParams.get("filter") !== "off",
         tokens: url.searchParams.get("tokens") === "on",

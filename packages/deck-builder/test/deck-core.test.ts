@@ -12,6 +12,7 @@ import { OWNER } from "./actors.ts";
 import { knownTokens, tokenPrintings } from "../src/deck/tokens.ts";
 import { ServiceError } from "../src/errors.ts";
 import { FIXTURES } from "./fixtures.ts";
+import { search } from "../src/search/index.ts";
 import { AGENT, add, cut, newDeck, testDb } from "./helpers.ts";
 
 const db = testDb();
@@ -153,6 +154,17 @@ test("proposals validate items/reasons/duplicates/prose, rule atomically as grou
   assert.throws(() => createProposal(db, AGENT, s, { items: [{ action: "add", oracle_id: "id-squadron-hawk", reason: "x" }] }), /already in the deck/);
   createProposal(db, AGENT, s, { items: [{ action: "add", oracle_id: "id-forest", reason: "Land." }, { action: "add", oracle_id: "id-relentless-rats", reason: "Rat." }] });
   assert.ok(listProposals(db, OWNER, { status: "open" }).length >= 2);
+});
+
+test("a search leads with the card named as typed, then names starting with the text, and counts every match", () => {
+  const db = testDb();
+  const extra = (name: string, commander = "legal") => ({ ...FIXTURES[0]!, oracle_id: `id-${name}`, name, legalities: { commander } });
+  ingestCards(db, [...FIXTURES, extra("Absolute Law"), extra("Sol Grail"), extra("Solar Flare", "not_legal"), extra("A Sol Ring Copy")]);
+  const found = (query: string) => search(db, OWNER, query).cards.map((c) => c.name);
+  assert.deepEqual(found("sol"), ["Sol Grail", "Sol Ring", "A Sol Ring Copy", "Absolute Law", "Solar Flare"]);
+  assert.equal(found("sol ring")[0], "Sol Ring");
+  assert.equal(found("solar flare")[0], "Solar Flare");
+  assert.equal(search(db, OWNER, "sol", { limit: 2 }).total, 5);
 });
 
 // CR 903.3: a legendary creature, Vehicle, or Spacecraft with a power/toughness box.

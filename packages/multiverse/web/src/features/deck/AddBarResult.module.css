@@ -1,0 +1,46 @@
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--s-5);
+  min-block-size: var(--h-button);
+  padding-inline: var(--s-4);
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  cursor: pointer;
+}
+
+.row:hover { background: var(--hover); }
+
+.row[aria-selected="true"] {
+  border-color: var(--line);
+  background: var(--sel-bg);
+}
+
+.label {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+  min-inline-size: 0;
+}
+
+/* A long name gives way to the words beside it; the preview has it in full. */
+.name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row[data-here] .name { color: var(--muted); }
+
+.status {
+  flex: none;
+  color: var(--faint);
+  font-size: var(--text-sm);
+}
+
+@media (max-width: 1099px) { .row { min-block-size: var(--tap); } }
+
+@media (forced-colors: active) {
+  .row[aria-selected="true"] { border-color: Highlight; }
+}

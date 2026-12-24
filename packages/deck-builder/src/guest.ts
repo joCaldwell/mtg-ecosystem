@@ -5,7 +5,7 @@ import type { Database } from "./sqlite.ts";
 import { ServiceError } from "./errors.ts";
 import { deckState, type DeckState } from "./state.ts";
 import { dealtDeck } from "./playtest/service.ts";
-import { search } from "./search/index.ts";
+import { MAX_RESULTS, SEARCH_SORTS, search } from "./search/index.ts";
 import { applyChanges } from "./deck/membership.ts";
 import { addCard, patchCard, removeCard } from "./deck/card-edit.ts";
 import { updateBrief } from "./deck/brief.ts";
@@ -49,7 +49,8 @@ const action = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("slot"), key: key.optional(), patch: slot.partial() }),
   z.strictObject({ kind: z.literal("deleteTag"), key }),
   z.strictObject({ kind: z.literal("deleteSlot"), key }),
-  z.strictObject({ kind: z.literal("search"), query: z.string().max(1000), filter: z.boolean(), tokens: z.boolean() }),
+  z.strictObject({ kind: z.literal("search"), query: z.string().max(1000), filter: z.boolean(), tokens: z.boolean(),
+    sort: z.enum(SEARCH_SORTS), limit: z.int().min(1).max(MAX_RESULTS) }),
   z.strictObject({ kind: z.literal("export"), options: z.strictObject({
     categories: z.boolean().optional(), includeMaybe: z.boolean().optional(), oracleIds: z.array(oid).max(300).optional(),
   }) }),
@@ -117,7 +118,7 @@ export function guestDeck(db: Database, body: unknown) {
     };
     let imported;
     switch (a.kind) {
-      case "search": return search(db, actor, a.query, { deckId: id, filterByDeckIdentity: a.filter, tokens: a.tokens, limit: 30, anonymousLimits: true });
+      case "search": return search(db, actor, a.query, { deckId: id, filterByDeckIdentity: a.filter, tokens: a.tokens, sort: a.sort, limit: a.limit, anonymousLimits: true });
       case "export": return exportDeck(db, actor, id, a.options);
       case "table": return { cards: dealtDeck(db, actor, id).cards };
       case "preview": return projectDiff(diffImport(db, actor, id, a.text));

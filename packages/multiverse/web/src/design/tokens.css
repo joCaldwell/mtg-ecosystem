@@ -320,9 +320,13 @@
   --toast-message-max: 440px;
   --toolbar-add-min: 248px;
   --toolbar-add-w: 300px;
-  /* The add field's results: wide enough for the key hints and the colour
-     scope on one footer line. */
+  /* The add field's panel: a message alone, then the results beside the
+     highlighted card. It grows with the window; the card stops at the width
+     of its stored picture. */
   --add-drop-min-w: 460px;
+  --add-drop-w: max(1080px, 42vw);
+  --add-drop-h: 64dvh;
+  --add-drop-card-w: clamp(180px, 25dvh, 488px);
   --toolbar-search-w: 240px;
   --toolbar-search-max: 400px;
   --toolbar-tags-w: 140px;
