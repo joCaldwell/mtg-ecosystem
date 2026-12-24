@@ -145,6 +145,9 @@
 .rows[data-compact] .rowRest { display: none; }
 .rows:is([data-wraps], [data-compact]) .rowDot { display: none; }
 .rows[data-wraps] .rowSub { display: -webkit-box; white-space: normal; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+/* Which target each sentence has is never cut. */
+.rows[data-wraps] .rowSub[data-modes] { display: block; }
+.rows[data-wraps] [data-modes] .rowRest { overflow: visible; white-space: normal; }
 
 /* Objects being ordered: dashed rows between "Resolves first" and "Resolves last";
    past the section's share they scroll. */

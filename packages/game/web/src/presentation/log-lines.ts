@@ -115,6 +115,14 @@ export function lossWords(view: View, { player, life, counters, lost, lost_to_or
     default: return ['Left the game'];
   }
 }
+/** What won the game, where its last views say: an effect's win leaves players who have not lost (CR 104.2b), and one effect
+ * may have beaten all the others. Null when they fell one by one, as the log says of each. */
+export function wonBy(view: View, winner: number): 'an effect' | { readonly oracle_id: string } | null {
+  const others = view.players.filter(({ player }) => player !== winner);
+  if (others.some(({ lost, status }) => !lost && status === 'live')) return 'an effect';
+  const source = others.length > 1 && others[0]!.lost === 'effect' ? others[0]!.lost_to_oracle_id : null;
+  return source && others.every((p) => p.lost === 'effect' && p.lost_to_oracle_id === source) ? { oracle_id: source } : null;
+}
 export const isType = (object: VisibleObject, type: string) => typed(object)?.kind === type || (typed(object)?.additional_types ?? []).some((t) => t === type);
 
 /** Only collapse repeated names when the same printing can represent them. */

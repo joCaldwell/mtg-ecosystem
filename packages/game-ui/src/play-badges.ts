@@ -57,6 +57,11 @@ export function blockedBadge(names: readonly string[], will = false): PlayBadge 
     label: `${will ? 'Will be blocked' : 'Blocked'}${names.length ? ` by ${names.join(', ')}` : ''}` };
 }
 
+/** What attacks a planeswalker, by name; `will` while the attack is still drafted. */
+export function attackedBadge(names: readonly string[], will = false): PlayBadge {
+  return { key: 'attacked', short: `Attacked ×${names.length}`, tone: 'bad', choice: true, label: `${will ? 'Will be attacked' : 'Attacked'} by ${names.join(', ')}` };
+}
+
 /** The permanent's designation, also named in its preview facts. */
 export const RING_BEARER: PlayBadge = { key: 'ring-bearer', short: 'Ring', label: 'Ring-bearer' };
 
