@@ -177,15 +177,13 @@ pub enum PreventionAmount {
 pub fn damage_source_pred_valid(filter: &Pred) -> bool {
     declaration_pred_valid(filter)
         && !filter.has(&|atom| {
-            matches!(
-                atom,
-                Atom::Named { .. } | Atom::NotNamed { .. } | Atom::Chosen { .. }
-            )
+            matches!(atom, Atom::Named { .. } | Atom::NotNamed { .. })
         })
 }
 
 fn damage_scope_valid(scope: &Scope, d: &crate::Definition) -> bool {
-    host_bound(scope, d) && scope.filter().is_none_or(|p| damage_source_pred_valid(&p))
+    host_bound(scope, d)
+        && (scope.filter()).is_none_or(|p| damage_source_pred_valid(&p) && answers_linked(&p, d))
 }
 
 pub(super) fn damage_event_valid(event: &DamageEvent, d: &crate::Definition) -> bool {

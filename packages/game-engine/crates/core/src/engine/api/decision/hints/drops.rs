@@ -359,6 +359,7 @@ impl<'t> Reach<'t> {
             Cond::Among { .. }
             | Cond::CurrentPhase { .. }
             | Cond::DayNight { .. }
+            | Cond::ChoseWord { .. }
             | Cond::DeclaredAttackers { .. }
             // CR 305.2, 400.7: a source that is still there entered when it did.
             | Cond::Measured {

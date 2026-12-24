@@ -12,6 +12,10 @@ impl Walk<'_, '_> {
     /// What a replacement record or a ban names as its instruction resolves.
     pub(super) fn replaced_names(&mut self, named: &[Ref]) -> Result<(), KirError> {
         for object in named {
+            // CR 607.2d, 608.2h: a value is saved as the effect is created.
+            if matches!(self.reference(object)?, RefKind::Value(_)) {
+                continue;
+            }
             self.expect(
                 object,
                 &[
@@ -395,7 +399,7 @@ impl Walk<'_, '_> {
                 return Ok(false);
             }
         }
-        let rest = rest.without_named_controllers();
+        let rest = rest.without_named_controllers().without_answers();
         Ok(readable(&rest) && !names_object(&rest))
     }
 }

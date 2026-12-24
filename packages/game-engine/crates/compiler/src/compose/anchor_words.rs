@@ -234,70 +234,72 @@ pub(super) fn part_line(
     }
 }
 
-/// CR 614.12c: an option links only a triggered ability here; it is read
-/// as that ability printed under its anchor word.
+/// CR 614.12c: an option's ability, read as printed under its anchor word.
 fn option_ability(
     ability: ast::AbilityAnchorWordsOptionsItemAbility,
     word: &str,
 ) -> Result<ast::Ability, Failure> {
-    let ast::AbilityAnchorWordsOptionsItemAbility::Triggered(triggered) = ability else {
-        return Err(unsupported("compose.kind", "anchor-words:option-kind"));
+    use ast::AbilityAnchorWordsOptionsItemAbility as Option;
+    let unworded = |printed: &std::option::Option<String>| match printed {
+        None => Ok(Some(word.to_owned())),
+        Some(_) => Err(unsupported("compose.kind", "anchor-words:option-word")),
     };
-    let ast::AbilityAnchorWordsOptionsItemAbilityTriggered {
-        ability_word,
-        trigger,
-        condition,
-        effects,
-        limit,
-        variable_constraints,
-        action_limit,
-    } = *triggered;
-    if ability_word.is_some() {
-        return Err(unsupported("compose.kind", "anchor-words:option-word"));
-    }
-    Ok(ast::Ability::Triggered(Box::new(ast::AbilityTriggered {
-        ability_word: Some(word.to_owned()),
-        trigger,
-        condition,
-        effects,
-        limit,
-        variable_constraints,
-        action_limit,
-    })))
+    Ok(match ability {
+        Option::Triggered(ability) => {
+            let ast::AbilityAnchorWordsOptionsItemAbilityTriggered {
+                ability_word,
+                trigger,
+                condition,
+                effects,
+                limit,
+                variable_constraints,
+                action_limit,
+            } = *ability;
+            ast::Ability::Triggered(Box::new(ast::AbilityTriggered {
+                ability_word: unworded(&ability_word)?,
+                trigger,
+                condition,
+                effects,
+                limit,
+                variable_constraints,
+                action_limit,
+            }))
+        }
+        Option::Static(ability) => {
+            let ast::AbilityAnchorWordsOptionsItemAbilityStatic {
+                ability_word,
+                effect,
+            } = *ability;
+            ast::Ability::Static(Box::new(ast::AbilityStatic {
+                ability_word: unworded(&ability_word)?,
+                effect,
+            }))
+        }
+        Option::Activated(_) => {
+            return Err(unsupported("compose.kind", "anchor-words:option-kind"));
+        }
+    })
 }
 
-/// CR 614.12c, 607.2m: links the triggered abilities an option block added
-/// to `definition` (beside `before`) to word `word` of the choice at static
-/// ability `choice`. The block must add at least one triggered ability and
-/// change nothing else.
-pub(super) fn link_option(
-    definition: &mut Definition,
-    before: &Definition,
+/// CR 614.12c, 607.2m: the condition that word `word` of the choice at static
+/// ability `choice` is the answer.
+pub(super) fn condition(
+    definition: &Definition,
     choice: usize,
     word: usize,
-) -> Result<(), Failure> {
-    let first = before.triggered.len();
-    let mut rest = definition.clone();
-    rest.triggered.truncate(first);
-    if definition.triggered.len() <= first || rest != *before {
-        return Err(unsupported("compose.kind", "anchor-words:option-shape"));
-    }
-    let added = (first..definition.triggered.len())
-        .map(|index| u32::try_from(index).map_err(|_| invalid("triggered", "index range")))
-        .collect::<Result<Vec<_>, _>>()?;
-    match definition
-        .static_abilities
-        .get_mut(choice)
-        .map(|ability| &mut ability.effect)
-    {
-        Some(StaticEffect::ChooseOnEntry { choice }) => (choice.anchors)
-            .get_mut(word)
-            .ok_or_else(|| invalid("anchor-words", "option out of range"))?
-            .triggered
-            .extend(added),
-        _ => return Err(invalid("anchor-words", "choice is not an anchor choice")),
-    }
-    Ok(())
+) -> Result<kir::Cond, Failure> {
+    let Some(StaticEffect::ChooseOnEntry { choice }) =
+        (definition.static_abilities.get(choice)).map(|ability| &ability.effect)
+    else {
+        return Err(invalid("anchor-words", "choice is not an anchor choice"));
+    };
+    let word = (choice.domain.words())
+        .and_then(|words| words.get(word))
+        .ok_or_else(|| invalid("anchor-words", "option out of range"))?;
+    Ok(kir::Cond::ChoseWord {
+        link: choice.link,
+        word: word.clone(),
+    })
 }
 
 /// Re-root the printed evidence for an ability split from a containing block.

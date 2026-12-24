@@ -209,7 +209,7 @@ pub(super) fn validate_combat_effect(
                     except: other,
                 },
             ) => {
-                filter == saved
+                filter.answered_as(saved)
                     && e.target_handles.is_empty()
                     && of.is_some() == player.is_some()
                     && player

@@ -186,7 +186,8 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
     let entry = txn.entry(frame.stack_id)?;
     Ok(match set {
         SetExpr::DamageSources { filter } => {
-            let sources = txn.damage_sources(filter, entry.controller)?;
+            let filter = txn.told_in_frame(frame, Some(task), filter)?;
+            let sources = txn.damage_sources(&filter, entry.controller)?;
             sources.into_keys().collect()
         }
         // The checker proves that each part names a distinct public zone.

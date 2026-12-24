@@ -82,11 +82,33 @@ impl RulesTxn {
         task: &Task,
         of: &Ref,
     ) -> Result<Option<kir::PickedValue>, String> {
+        self.value_in_frame(self.kernel_root()?, Some(task), of)
+    }
+
+    /// [`Self::named_value`] of the resolution `frame`, at `task` if it has
+    /// come to one.
+    pub(in crate::engine) fn value_in_frame(
+        &self,
+        frame: &Resolving,
+        task: Option<&Task>,
+        of: &Ref,
+    ) -> Result<Option<kir::PickedValue>, String> {
         let Some(link) = of.answer_link() else {
-            return Ok(task.answer(of).cloned());
+            return Ok(task.and_then(|task| task.answer(of)).cloned());
         };
-        let entry = self.entry(self.kernel_root()?.stack_id)?;
+        let entry = self.entry(frame.stack_id)?;
         Ok(self.source_facts(entry)?.kept().value(link).cloned())
+    }
+
+    /// CR 608.2h: `is` as an effect of the resolution `frame` saves it, with
+    /// each answer it reads in its place.
+    pub(in crate::engine) fn told_in_frame(
+        &self,
+        frame: &Resolving,
+        task: Option<&Task>,
+        is: &kir::Pred,
+    ) -> Result<kir::Pred, String> {
+        is.answered(&mut |of| self.value_in_frame(frame, task, of).map(Some))
     }
 }
 

@@ -247,7 +247,10 @@ pub(super) fn phase_begins(
         use ast::TriggerVariant37Whose::TurnOwner as Whose;
         let active = match *phase.whose {
             ast::TriggerVariant37Whose::PlayerRef(ref who)
-                if matches!(**who, ast::PlayerRef::EnchantedPlayer(_)) =>
+                if matches!(
+                    **who,
+                    ast::PlayerRef::EnchantedPlayer(_) | ast::PlayerRef::ChosenPlayer(_)
+                ) =>
             {
                 player_match(who).ok_or_else(|| trigger_field(name, "whose"))?
             }

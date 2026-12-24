@@ -238,7 +238,7 @@ fn printed_terms(
 /// The chosen-cost action supplies the zone and controller (CR 118.1).
 /// Preserve conjunctions and alternatives from the printed qualifier.
 pub(crate) fn lower_cost_permanent_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
-    let site = FilterSite::new(PlayerExpr::you(Context::Activated));
+    let site = FilterSite::linked(PlayerExpr::you(Context::Activated));
     if let Ok(pred) = lower_filter_for(filter, &site) {
         return Ok(pred);
     }

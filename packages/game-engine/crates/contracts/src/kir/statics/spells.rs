@@ -74,6 +74,25 @@ impl PlayerAction {
             Self::GainLife | Self::LoseLife | Self::LoseGame | Self::WinGame => true,
         }
     }
+
+    /// CR 607.2d: the action with the answers the source keeps read in.
+    pub fn with_kept(&self, kept: &impl Fn(u32) -> Option<PickedValue>) -> Self {
+        let mut told = self.clone();
+        if let Self::Cast { spells, .. } = &mut told {
+            *spells = spells.with_kept(kept);
+        }
+        told
+    }
+
+    /// Whether a permanent whose card is `d` may say this.
+    pub(super) fn static_admitted(&self, d: &crate::Definition) -> bool {
+        match self {
+            Self::Cast { spells, .. } => {
+                answers_linked(spells, d) && spells.told_characteristics()
+            }
+            _ => self.admitted(),
+        }
+    }
 }
 
 /// CR 101.2: "[players] can't [action]." "Life total can't change" is two
@@ -812,7 +831,7 @@ pub(super) fn validate_spell_or_player_rule(
         }
         StaticRule::ActivationCost { .. } => false,
         StaticRule::PlayerRestriction(PlayerRestriction { player, action }) => {
-            on_battlefield && player_is_bound(player) && action.admitted()
+            on_battlefield && player_is_bound(player) && action.static_admitted(definition)
         }
         StaticRule::PlayerKeywords { player, keywords } => {
             on_battlefield

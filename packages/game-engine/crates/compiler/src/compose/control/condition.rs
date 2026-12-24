@@ -966,7 +966,8 @@ pub(super) fn negates_target(condition: &Cond, slot: u32, negated: bool) -> bool
         | Cond::Past { .. }
         | Cond::DeclaredAttackers { .. }
         | Cond::CurrentPhase { .. }
-        | Cond::DayNight { .. } => false,
+        | Cond::DayNight { .. }
+        | Cond::ChoseWord { .. } => false,
     }
 }
 

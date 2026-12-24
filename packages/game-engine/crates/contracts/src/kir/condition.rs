@@ -321,6 +321,15 @@ impl Checker<'_> {
             ),
             // The game always answers it; an entry and a duration read it
             // from no printing.
+            Cond::ChoseWord { .. } => {
+                require(
+                    matches!(
+                        self.site,
+                        CondSite::Static { .. } | CondSite::Rule { source: true }
+                    ),
+                    "chosen_word",
+                )
+            }
             Cond::DayNight { .. } => require(
                 !matches!(
                     self.site,

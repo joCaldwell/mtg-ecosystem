@@ -306,6 +306,7 @@ impl Walk<'_, '_> {
             | Ref::EventPlayer { .. }
             | Ref::EventObject { .. }
             | Ref::BoundVar { .. }
+            | Ref::Answer { .. }
             | Ref::Past {
                 role: StepRole::Player,
                 ..

@@ -9,7 +9,7 @@ use crate::engine::{
     copiable_identity, history_query, spell_gifts, triggers,
 };
 use crate::query::GrantedRef;
-use mtg_contracts::kir::{Change, EntryChoice, Layer, SpellRuleGift, StaticRule};
+use mtg_contracts::kir::{Change, Layer, SpellRuleGift, StaticRule};
 
 pub(super) fn granted_activated_abilities(
     txn: &RulesTxn,
@@ -31,23 +31,9 @@ pub(super) fn object_triggered_abilities(
     let mut abilities = vec![];
     let definition = txn.copiable_definition(object)?;
     if !definition.triggered.is_empty() && !txn.printed_abilities_lost(object)? {
-        // CR 614.12c, 607.2m: an ability an anchor word marks exists only
-        // while that word is this object's entry choice; with no live
-        // object there is no choice, so it does not exist.
-        let kept = txn.kept(txn.current(object)?);
-        let anchored: Vec<_> = (definition.entry_choices())
-            .filter(|choice| !choice.anchors.is_empty())
-            .collect();
         let values = txn.copiable_values(copiable_identity::CopiableView::Live(object))?;
         for (index, definition) in definition.triggered.iter().enumerate() {
             let index = u32::try_from(index).map_err(|_| "trigger ability index limit")?;
-            let unchosen = |choice: &&EntryChoice| {
-                let word = choice.linked_word(index);
-                word.is_some_and(|word| !kept.has_word(choice.link, word))
-            };
-            if anchored.iter().any(unchosen) {
-                continue;
-            }
             let (ability, key) = match FaceDown::ability_origin(txn, txn.current(object)?, index)? {
                 Some((origin, index)) => {
                     (EffectiveTriggerAbility::FaceDown { origin, index }, None)

@@ -436,6 +436,7 @@ impl Walk<'_, '_, '_> {
             | Cond::Designated { .. }
             | Cond::Past { .. }
             | Cond::DayNight { .. }
+            | Cond::ChoseWord { .. }
             | Cond::CurrentPhase { .. } => self
                 .value(&Bound::Flag, |walk| Ok(walk.read_leaf(cond)?.map(flag)))?
                 .map(|value| value != Quantity::zero()),

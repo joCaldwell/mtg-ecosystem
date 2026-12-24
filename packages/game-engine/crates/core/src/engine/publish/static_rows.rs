@@ -2,7 +2,7 @@
 use super::*;
 use mtg_contracts::kir::{Atom, Cmp, Cond, Lasting, Open, Pred, Ref, StaticEffect};
 
-/// CR 711.2, 717.2–3. The compiler's compose/class::gate stores either
+/// CR 614.12c, 711.2, 717.2–3. The compiler's compose/class::gate stores either
 /// the gate itself or All(gate, printed condition). Only the gate decides
 /// whether this line belongs to the permanent.
 fn level_gate<'a>(effect: &'a StaticEffect, preceding: &[String]) -> Option<&'a Cond> {
@@ -19,6 +19,9 @@ fn level_gate<'a>(effect: &'a StaticEffect, preceding: &[String]) -> Option<&'a 
         Cond::All { conditions } => conditions.first()?,
         _ => condition,
     };
+    if matches!(first, Cond::ChoseWord { .. }) {
+        return Some(first);
+    }
     // Only Class bars produce this predicate on a static. The bar itself
     // labels an activation, while the static labels the body line.
     if let Cond::Satisfies {

@@ -487,6 +487,18 @@ fn eligible_cost_objects(
     if reserve_source_tap && !txn.source_tap_payable(player, source)? {
         return Ok(vec![]);
     }
+    // CR 607.2d: "a creature of the chosen type".
+    let told;
+    let cost = if cost.filter.reads_kept_answer() {
+        let kept = txn.kept(txn.current(source)?);
+        told = ChosenObjectCost {
+            filter: (cost.filter).with_kept(&|link| kept.value(link).cloned()),
+            ..cost.clone()
+        };
+        &told
+    } else {
+        cost
+    };
     // CR 702.78a: it shares a color with the spell being cast.
     let colored;
     let cost = if cost.filter.0.iter().any(Atom::shares_source_color) {

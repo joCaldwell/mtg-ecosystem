@@ -237,6 +237,11 @@ impl Reader<'_> {
         match self {
             Self::Static(holder) => match scope {
                 Scope::Source => same_incarnation(object, holder.id),
+                Scope::Matching { filter, .. } if filter.reads_kept_answer() => {
+                    let kept = txn.kept(holder);
+                    let filter = filter.with_kept(&|link| kept.value(link).cloned());
+                    fits(&filter, Some(holder.id))
+                }
                 Scope::Matching { filter, .. } => fits(filter, Some(holder.id)),
             },
             Self::Installed { bound, .. } => {
@@ -428,7 +433,7 @@ pub(super) fn bound_destination(to: &Ref, bound: &Bindings) -> Option<DamageReci
         Bound::One {
             entity: TargetEntity::Player { player },
         } => Some(DamageRecipient::Player { player: *player }),
-        Bound::Objects { .. } => None,
+        Bound::Objects { .. } | Bound::Value { .. } => None,
     }
 }
 

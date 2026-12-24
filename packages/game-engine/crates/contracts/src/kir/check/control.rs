@@ -106,19 +106,13 @@ impl Walk<'_, '_> {
     /// performed it (core `TokenOrigin`, `EffectOrigin`). That names one
     /// performance only outside a body performed once for each member
     /// (`Node::performed_once_at`). The body of one choice, flip, roll or
-    /// vote is performed once: tokens and continuous effects there save what
-    /// they read of it as they begin (CR 608.2h, 611.2c-d); a rule or a
-    /// replacement would read it later.
+    /// vote is performed once: tokens and effects there save what they read of
+    /// it as they begin (CR 608.2h, 611.2c-d).
     pub(super) fn nested_durable(&self, verb: &Verb) -> Result<(), KirError> {
         // CR 608.2c: every pass of a repeat makes a fixed recipe's same
         // tokens (`Node::repeated_recipe_at`), each pass its own creation.
         if self.iterated || (self.repeated && !verb.fixed_token_recipe()) {
             return unaudited("durable result inside an iteration body");
-        }
-        if !matches!(verb, Verb::Continuous(_) | Verb::CreateTokens { .. })
-            && super::bound_reads(&Node::Do(verb.clone())).is_none_or(|reads| !reads.is_empty())
-        {
-            return unaudited("lasting rule reads the choice it is made in");
         }
         Ok(())
     }

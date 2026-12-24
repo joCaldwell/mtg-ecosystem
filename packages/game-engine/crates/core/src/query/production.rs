@@ -626,7 +626,7 @@ fn cond_stable(cond: &Cond, counters_move: bool, may_leave: &impl Fn(&Pred) -> b
         | Cond::Past { .. }
         | Cond::DeclaredAttackers { .. } => false,
         // CR 605.1a: no mana ability changes the phase, or makes it day or night.
-        Cond::CurrentPhase { .. } | Cond::DayNight { .. } => true,
+        Cond::CurrentPhase { .. } | Cond::DayNight { .. } | Cond::ChoseWord { .. } => true,
     }
 }
 
@@ -880,7 +880,8 @@ fn cond_reads_pt(cond: &Cond) -> bool {
         Cond::Past { .. }
         | Cond::DeclaredAttackers { .. }
         | Cond::CurrentPhase { .. }
-        | Cond::DayNight { .. } => false,
+        | Cond::DayNight { .. }
+        | Cond::ChoseWord { .. } => false,
     }
 }
 

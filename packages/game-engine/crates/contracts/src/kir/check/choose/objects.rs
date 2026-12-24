@@ -204,7 +204,8 @@ impl Walk<'_, '_> {
             // CR 609.7a: "a source of your choice".
             self.pred(filter)?;
             if !self.scan
-                && (!chooser.is_you() || !damage_source_pred_valid(filter) || names_object(filter))
+                && (!chooser.is_you() || !damage_source_pred_valid(&filter.without_answers())
+                    || names_object(&filter.without_answers()))
             {
                 return unaudited("damage source choice");
             }

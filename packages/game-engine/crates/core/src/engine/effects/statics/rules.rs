@@ -393,7 +393,10 @@ fn player_restrictions(
             StaticRule::PlayerRestriction(PlayerRestriction {
                 player: who,
                 action,
-            }) if txn.static_player(who, txn.seats(source), player) => Some(action.clone()),
+            }) if txn.static_player(who, txn.seats(source), player) => {
+                let kept = txn.kept(source);
+                Some(action.with_kept(&|link| kept.value(link).cloned()))
+            }
             _ => None,
         })
         .collect()

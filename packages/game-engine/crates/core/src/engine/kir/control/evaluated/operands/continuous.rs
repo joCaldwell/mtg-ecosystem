@@ -387,10 +387,14 @@ fn nested_continuous_kind(
         };
         resolved.push(change);
     }
+    let announced_x = match changes.iter().any(RulesTxn::reads_announced_x) {
+        true => txn.announced_x(txn.entry(txn.kernel_root()?.stack_id)?)?,
+        false => None,
+    };
     Ok(Some(ResolvedEffectKind::Continuous {
         targets,
         changes: resolved,
-        announced_x: None,
+        announced_x,
     }))
 }
 

@@ -163,6 +163,8 @@ pub fn cost_characteristic_predicate(filter: &Pred, battlefield: bool) -> bool {
         Atom::Tapped | Atom::Untapped | Atom::FaceUp | Atom::FaceDown => battlefield,
         // CR 113.3: a permanent's abilities, read live and kept likewise.
         Atom::Keyword { .. } | Atom::NotKeyword { .. } if battlefield => true,
+        // CR 607.2d: read from the permanent whose ability it is.
+        atom if atom.reads_kept() => battlefield,
         // CR 702.78a: read as the colors the spell has once it is proposed.
         atom if atom.shares_source_color() => battlefield,
         // CR 506.4, 509.1h: a permanent's combat status, read live as the

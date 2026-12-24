@@ -352,7 +352,7 @@ fn banned_spells(filter: &ast::ObjectFilter) -> Result<Pred, String> {
     filter.cls = None;
     let spells =
         lower_static_filter(&filter).map_err(|e| format!("prohibit:cast:spells:{}", e.reason))?;
-    if !spells.characteristics_only() {
+    if !spells.told_characteristics() {
         return Err("player_restriction:cast:spell_filter".into());
     }
     Ok(spells)

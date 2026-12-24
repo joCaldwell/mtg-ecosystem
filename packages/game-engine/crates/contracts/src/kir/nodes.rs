@@ -87,6 +87,13 @@ pub enum Cond {
     DayNight {
         is: DayNight,
     },
+    /// CR 614.12c, 607.2m: whether `word` is the source's last answer to its
+    /// choosing ability `link`: whether the abilities that anchor word marks
+    /// exist.
+    ChoseWord {
+        link: u32,
+        word: String,
+    },
     Not {
         condition: Box<Cond>,
     },

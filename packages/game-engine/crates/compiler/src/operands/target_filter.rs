@@ -74,7 +74,7 @@ pub(super) fn described(
     ];
     if let Some(field) = present_fields(filter)
         .into_iter()
-        .find(|field| !TERMS.contains(field))
+        .find(|field| !TERMS.contains(field) && !CHOSEN_TERMS.contains(field))
     {
         return Err(operand("target_filter", field));
     }

@@ -168,6 +168,14 @@ impl Walk<'_, '_, '_> {
             (_, Cond::DeclaredAttackers { .. }) => {
                 return Err("declared attackers are read with their witness".into());
             }
+            (CondCtx::Static { source, .. }, Cond::ChoseWord { link, word }) => {
+                Some(txn.kept(source).has_word(*link, word))
+            }
+            (CondCtx::Rule { source, .. }, Cond::ChoseWord { link, word }) => Some(
+                (source.and_then(|id| txn.current(id).ok()))
+                    .is_some_and(|source| txn.kept(source).has_word(*link, word)),
+            ),
+            (_, Cond::ChoseWord { .. }) => return Err("a chosen word has no reader here".into()),
             (_, Cond::DayNight { is }) => Some(txn.state.rules.day_night == Some(*is)),
             (_, Cond::CurrentPhase { phase, ordinal }) => Some(txn.in_phase(*phase, *ordinal)),
             (_, Cond::Past { .. }) => return Err("decision has no reader at this site".into()),

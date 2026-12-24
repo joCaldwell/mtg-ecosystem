@@ -27,7 +27,8 @@ impl Cond {
             | Self::Past { .. }
             | Self::DeclaredAttackers { .. }
             | Self::CurrentPhase { .. }
-            | Self::DayNight { .. } => Ok(()),
+            | Self::DayNight { .. }
+            | Self::ChoseWord { .. } => Ok(()),
         }
     }
 
@@ -323,7 +324,8 @@ impl Node {
                 | Self::Optional { .. }
                 | Self::Attempt { .. }
                 | Self::UnlessPays { .. }
-                | Self::IfPays { .. } => true,
+                | Self::IfPays { .. }
+                | Self::Inspect { .. } => true,
                 // CR 705.1, 706.1: one flip or roll performs its body once;
                 // CR 608.2d: so does one decided value; `index` names the one
                 // option chosen between instructions.

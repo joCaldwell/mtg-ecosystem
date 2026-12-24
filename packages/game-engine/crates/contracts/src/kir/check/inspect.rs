@@ -152,7 +152,8 @@ impl Walk<'_, '_> {
             // CR 700.3: only a prefix of a fixed size is split into piles.
             self.public_prefix = fixed_count(count).map(|count| (var, count));
         }
-        let result = self.nested(body, true);
+        // CR 608.2c: a look or a reveal performs its body once.
+        let result = self.nested_with(body, true, false);
         self.public_prefix = previous;
         if looked {
             self.looked.pop();

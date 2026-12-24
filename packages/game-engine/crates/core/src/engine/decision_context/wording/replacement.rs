@@ -180,13 +180,18 @@ pub(in crate::engine::decision_context) fn anchor_source(
     if !definition.entry_choices().any(|other| other == choice) {
         return None;
     }
-    let marked = choice.anchors.get(usize::from(index))?;
-    let ability = *marked.triggered.first()?;
-    let kind = DecisionSourceKind::Triggered;
-    let source = txn.described_face_source(viewer, card, Some(definition), kind, Some(ability))?;
+    let word = choice.domain.words()?.get(usize::from(index))?;
+    let marked = (definition.static_abilities.iter())
+        .position(|ability| ability.effect.anchor() == Some((choice.link, word)))?;
+    let labels = definition.source_labels.as_ref()?;
     Some(DecisionSource {
+        kind: DecisionSourceKind::Effect,
+        oracle_id: txn.visible_ability_oracle_id(card).ok()?.into(),
         object: None,
-        ..source
+        ability: None,
+        text: (labels.blocks)
+            .get(*labels.statics.get(marked)? as usize)?
+            .clone(),
     })
 }
 

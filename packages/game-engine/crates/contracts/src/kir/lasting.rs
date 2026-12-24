@@ -209,6 +209,10 @@ impl Change {
             }
             SubtypesValue::Chosen { of } => of.answer_var().is_some() && at(&[H::Captured]),
         };
+        let linked = |subtypes: &SubtypesValue, kind| {
+            matches!(subtypes, SubtypesValue::Chosen { of }
+                if to.printed.is_some_and(|d| Links::of(d).answers(of, kind)))
+        };
         match self {
             // CR 613.4c, 613.8a: live opponents and counters on objects are
             // independent of layer-7 results.
@@ -391,12 +395,8 @@ impl Change {
                 family: SubtypeFamily::Creature,
                 subtypes,
             } => {
-                let linked = matches!(subtypes, SubtypesValue::Chosen { of }
-                if to.printed.is_some_and(|d| {
-                    Links::of(d).answers(of, ValueKind::CreatureType)
-                }));
                 creatures
-                    && (linked
+                    && (linked(subtypes, ValueKind::CreatureType)
                         || named(subtypes, is_creature_subtype)
                         || *op == ChangeOp::Set
                             && at(&[H::Attached, H::Set, H::Captured])
@@ -414,15 +414,17 @@ impl Change {
                 family: SubtypeFamily::Land,
                 subtypes,
             } => {
+                let linked = linked(subtypes, ValueKind::LandType);
                 has(CardKind::Land)
                     && match op {
                         ChangeOp::Add => {
                             at(&[H::Attached, H::Set, H::Elsewhere, H::Captured])
-                                && named(subtypes, is_land_subtype)
+                                && (linked || named(subtypes, is_land_subtype))
                         }
                         ChangeOp::Set => {
                             at(&[H::Source, H::Attached, H::Set, H::Captured])
-                                && (named(subtypes, is_basic_land_type)
+                                && (linked
+                                    || named(subtypes, is_basic_land_type)
                                     || subtypes.listed().is_some_and(<[String]>::is_empty))
                         }
                     }

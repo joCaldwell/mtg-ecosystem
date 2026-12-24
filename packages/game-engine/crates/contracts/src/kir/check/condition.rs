@@ -219,6 +219,7 @@ impl Walk<'_, '_> {
                 Ok(())
             }
             Cond::CurrentPhase { .. } | Cond::DayNight { .. } => Ok(()),
+            Cond::ChoseWord { .. } => kind("a word outside a static's condition"),
             // Your life total is always readable.
             Cond::Measured {
                 measure: crate::kir::Measure::LifeAboveStarting {},

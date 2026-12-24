@@ -162,7 +162,7 @@ pub(super) fn compose_face(
         let refs = resolution.block_refs(block)?;
         // The block is one ability: one id space for its bound variables.
         let vars = VarIds::default();
-        // CR 614.12c: an anchor option may only add its triggered abilities.
+        // CR 614.12c: an anchor option may only add its abilities.
         let before = matches!(anchors[block], Some(anchor_words::Anchor::Option { .. }))
             .then(|| definition.clone());
         let first_trigger = definition.triggered.len();
@@ -198,7 +198,17 @@ pub(super) fn compose_face(
                     .get(choice)
                     .copied()
                     .ok_or_else(|| unsupported("compose.kind", "anchor-words:unlinked"))?;
-                anchor_words::link_option(&mut definition, &before, choice, *word)
+                let gate = anchor_words::condition(&before, choice, *word)?;
+                let label = source_block(block)?;
+                class::gate(
+                    &mut definition,
+                    &mut labels,
+                    before,
+                    "anchor-words",
+                    gate,
+                    label,
+                    vec![],
+                )
             }
             (Some(anchor_words::Anchor::CostPaid { cost }), _) => {
                 let cost = anchor_choices

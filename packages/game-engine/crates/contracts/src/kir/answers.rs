@@ -82,19 +82,6 @@ pub struct EntryChoice {
     pub link: u32,
     pub chooser: ChoiceBy,
     pub domain: ChoiceDomain,
-    /// CR 614.12c, 607.2m: for each word of a choice of words, the abilities
-    /// that exist only while it is the permanent's answer.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub anchors: Vec<Anchored>,
-}
-
-/// CR 614.12c: the abilities one anchor word marks, by their places in the
-/// definition's lists.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Anchored {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub triggered: Vec<u32>,
 }
 
 impl EntryChoice {
@@ -108,15 +95,7 @@ impl EntryChoice {
                 },
             }),
             domain,
-            anchors: vec![],
         }
-    }
-
-    /// CR 614.12c: the word whose choice keeps triggered ability `index`, if
-    /// an anchor word marks it.
-    pub fn linked_word(&self, index: u32) -> Option<&str> {
-        let at = (self.anchors.iter()).position(|anchor| anchor.triggered.contains(&index))?;
-        self.domain.words()?.get(at).map(String::as_str)
     }
 }
 
@@ -284,6 +263,33 @@ impl Pred {
     /// Whether a term reads an answer the source keeps.
     pub fn reads_kept_answer(&self) -> bool {
         self.has(&Atom::reads_kept)
+    }
+
+    /// The terms that read no answer: what an effect that saves the answers
+    /// as it is created asks later.
+    pub fn without_answers(&self) -> Self {
+        let reads_none = |atom: &&Atom| atom.answer_read().is_none();
+        Self(
+            (self.0.iter().filter(reads_none))
+                .map(|atom| match atom {
+                    Atom::AnyOf { alternatives } => Atom::AnyOf {
+                        alternatives: (alternatives.iter()).map(Self::without_answers).collect(),
+                    },
+                    atom => atom.clone(),
+                })
+                .collect(),
+        )
+    }
+
+    /// Whether `saved` is this with a value in the place of each answer read.
+    pub fn answered_as(&self, saved: &Self) -> bool {
+        self.0.len() == saved.0.len()
+            && (self.0.iter().zip(&saved.0)).all(|(printed, saved)| match (printed, saved) {
+                (Atom::AnyOf { alternatives: a }, Atom::AnyOf { alternatives: b }) => {
+                    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.answered_as(b))
+                }
+                _ => printed == saved || printed.answer_read().is_some(),
+            })
     }
 
     /// Adds each answer its terms read, with the kind each names.

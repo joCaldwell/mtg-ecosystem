@@ -69,6 +69,7 @@ fn valid_bindings(
         && bound.iter().all(|binding| match &binding.to {
             // CR 609.7a: the source a player chose, or what an earlier
             // instruction affected.
+            replacement::Bound::Value { .. } => matches!(binding.of, Ref::Answer { .. }),
             replacement::Bound::Objects { objects } if !departs => {
                 matches!(binding.of, Ref::BoundVar { .. } | Ref::Past { .. })
                     && !objects.is_empty()

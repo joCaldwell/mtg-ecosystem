@@ -325,9 +325,15 @@ fn printed(text: &str, statics: bool) -> Counts {
         .saturating_sub(would)
         .saturating_sub(phrases(&["or", "if"]))
             + while_would,
-        would: would + next_would,
+        would: would
+            + next_would
+            // CR 616.1: "double all damage that [sources] would deal".
+            + usize::from(text.starts_with("double all damage that ") && text.contains(" would ")),
         unless: words("unless"),
-        limit: phrases(&["up", "to"]) + chosen_opponents,
+        // CR 107.1: "a number between 0 and 10" prints its minimum.
+        limit: phrases(&["up", "to"])
+            + chosen_opponents
+            + text.matches("number between 0 and ").count(),
         unbounded_targets: phrases(&["any", "number", "of", "target"])
             + phrases(&["any", "number", "of", "targets"]),
         // CR 509.1b: "can block any number of creatures" is a blocking

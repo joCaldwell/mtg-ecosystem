@@ -350,7 +350,8 @@ fn happens_to(event: &ReplacedEvent, bound: &replacement::Bindings) -> Option<Ve
         } => Some(vec![*object]),
         replacement::Bound::One {
             entity: TargetEntity::Player { .. },
-        } => None,
+        }
+        | replacement::Bound::Value { .. } => None,
         replacement::Bound::Objects { objects } => Some(objects.clone()),
     }
 }

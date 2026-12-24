@@ -109,7 +109,7 @@ pub(in crate::engine) fn unnamed_rest(
     scope
         .controllers()
         .all(|who| bound.player(who) == Some(controller))
-        .then(|| rest.without_named_controllers())
+        .then(|| bound.told(&rest.without_named_controllers()))
 }
 
 /// One replacement effect that exists now: a functioning static ability's or

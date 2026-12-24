@@ -180,33 +180,23 @@ fn entry_choice_valid(
             if domain.answer() == Some(RefKind::Player)
                 && everyone(players)
                 && !players.is_you() => {}
-        // CR 614.12c: two distinct words, each marking abilities of this
-        // definition that no other word marks.
+        // CR 614.12c: two distinct words, each marking abilities.
         ChoiceDomain::Words { words } => {
-            let marked = |anchor: &Anchored| {
-                !anchor.triggered.is_empty()
-                    && (anchor.triggered.iter()).all(|&i| (i as usize) < definition.triggered.len())
+            let marked = |word: &String| {
+                (definition.static_abilities.iter()).any(|ability| {
+                    ability.effect.anchor() == Some((choice.link, word))
+                })
             };
-            let [first, second] = &choice.anchors[..] else {
-                return Err("entry-choice:anchor");
-            };
-            if words.len() != 2
-                || words[0] == words[1]
+            if !matches!(&words[..], [first, second] if first != second)
                 || words.iter().any(|word| word.trim().is_empty())
-                || !marked(first)
-                || !marked(second)
-                || first.triggered.iter().any(|i| second.triggered.contains(i))
+                || !words.iter().all(marked)
             {
                 return Err("entry-choice:anchor");
             }
-            return Ok(());
         }
         _ => return Err("entry-choice"),
     }
-    match choice.anchors.is_empty() {
-        true => Ok(()),
-        false => Err("entry-choice:anchor"),
-    }
+    Ok(())
 }
 
 pub(super) fn validate_entry(

@@ -181,6 +181,29 @@ pub enum StaticEffect {
     },
 }
 
+impl StaticEffect {
+    /// CR 614.12c, 607.2m: the anchor word that marks this ability, and the
+    /// choice it is an answer to.
+    pub fn anchor(&self) -> Option<(u32, &String)> {
+        let (Self::Continuous(Lasting {
+            hold: Open { condition, .. },
+            ..
+        })
+        | Self::Rule { condition, .. }) = self
+        else {
+            return None;
+        };
+        let first = match condition.as_ref()? {
+            Cond::All { conditions } => conditions.first()?,
+            condition => condition,
+        };
+        match first {
+            Cond::ChoseWord { link, word } => Some((*link, word)),
+            _ => None,
+        }
+    }
+}
+
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "rule", rename_all = "snake_case", deny_unknown_fields)]

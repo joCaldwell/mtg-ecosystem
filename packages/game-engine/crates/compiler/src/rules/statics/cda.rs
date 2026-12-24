@@ -313,6 +313,8 @@ fn cda_set(filter: &ast::ObjectFilter) -> Result<SetExpr, Failure> {
                     PlayerExpr::opponents_of(PlayerExpr::static_controller())
                 }
                 Some(Owner::AllPlayers | Owner::EachPlayer | Owner::Any) => PlayerExpr::EachPlayer,
+                Some(Owner::PlayerRef(who)) => crate::operands::chosen_player(who, true)
+                    .ok_or_else(|| gap("cda-pt:zone-owner"))?,
                 _ => return Err(gap("cda-pt:zone-owner")),
             };
             match zone {

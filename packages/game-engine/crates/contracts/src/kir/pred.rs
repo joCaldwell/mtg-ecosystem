@@ -594,6 +594,19 @@ impl Pred {
         self.0.iter().all(Atom::is_characteristic)
     }
 
+    /// Whether it reads characteristics alone once what it says of a chosen
+    /// value is told: each such value names one.
+    pub fn told_characteristics(&self) -> bool {
+        (self.0.iter()).all(|atom| match atom {
+            Atom::Chosen { .. } => true,
+            Atom::AnyOf { alternatives } => {
+                !alternatives.is_empty()
+                    && alternatives.iter().all(Self::told_characteristics)
+            }
+            atom => atom.is_characteristic(),
+        })
+    }
+
     /// CR 109.1: the description without "other": whoever reads the rest
     /// leaves the source out.
     pub fn others(&self) -> Pred {
