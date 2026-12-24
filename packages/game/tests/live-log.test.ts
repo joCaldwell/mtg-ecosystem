@@ -612,7 +612,7 @@ test('a resolution names its keyword actions once, with the cards they put somew
   assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events: [{ kind: 'resolving', handle: 'k', passed: [0, 1] }, by('resolution'), put(0), put(1), did({ keyword: 'mill', count: '2' }, ['m0', 'm1']),
     put(2), did({ keyword: 'surveil', count: '1' }, []), { kind: 'library_placed', owner: 1, end: 'bottom', count: 1, cards: [] }, did({ keyword: 'scry', looked: 2 }, []),
     did({ keyword: 'unknown' }, []), ended('k', { successor: 'g' })] }])),
-    ['You: [Zap] resolved · Seat 2 milled 2 cards, Seat 2 surveiled, Seat 2 scried 2', '  Seat 2 milled 2 cards: [Alpha], [Bear]', '  Seat 2 surveiled, put [Elf] into the graveyard',
+    ['You: [Zap] resolved · Seat 2 milled 2 cards, Seat 2 surveiled, Seat 2 scried 2 (1 to the bottom)', '  Seat 2 milled 2 cards: [Alpha], [Bear]', '  Seat 2 surveiled, put [Elf] into the graveyard',
       '  Seat 2 scried 2, put 1 card on the bottom of the library']);
 });
 test('one resolution reads its replaced exiles as one line, its permanent and player counters and the entry choice of a permanent', () => {
@@ -714,7 +714,7 @@ test('a resolution says the library end core proves, the cards put there it name
   const [a, b] = steps(view({ stack: [k], objects: [card('r', 'relic', field), card('b', 'bear', field, 1)] }), view({ objects: [card('r', 'relic', field, 0, { tapped: true })] }));
   const events = [by('resolution'), { kind: 'moved', from: field, to: { zone: 'library', owner: 1 }, previous: 'b', position: 'bottom' },
     { kind: 'library_placed', owner: 0, end: 'top', count: 2, cards: ['bolt'] }, { kind: 'tap_changed', objects: ['r'], tapped: true }, ended('k', { destination: null }), { kind: 'kept_tapped', player: 0, objects: ['r'] }] as Event[];
-  assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events }])), ['You: [Relic] ability resolved · put Bear into the library, put Zap and 1 more on top of the library, tapped Relic',
+  assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events }])), ['You: [Relic] ability resolved · put Bear on the bottom of the library, put Zap and 1 more on top of the library, tapped Relic',
     "  Seat 2's [Bear] was put on the bottom of the library", '  Put [Zap] and 1 more on top of the library', '  Tapped [Relic]', 'You: Kept [Relic] tapped']);
   // CR 401.7: at neither end, cards that went in together share a depth, in no order: one line, its summary saying it too.
   const [c, d] = steps(view({ stack: [k], objects: [card('b', 'bear', field, 1), card('e', 'elf', field, 1)] }), view());
