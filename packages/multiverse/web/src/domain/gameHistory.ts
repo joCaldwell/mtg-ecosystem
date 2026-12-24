@@ -12,6 +12,7 @@ export interface DeckRecord { deckId: number; last: number; won: number; lost: n
 export function deckRecords(games: readonly Pick<GameHistoryItem, "deckId" | "ended" | "outcome">[]): DeckRecord[] {
   const records = new Map<number, DeckRecord>();
   for (const game of games) {
+    if (game.deckId === undefined) continue;
     const record = records.get(game.deckId) ?? { deckId: game.deckId, last: 0, won: 0, lost: 0, drawn: 0 };
     record.last = Math.max(record.last, game.ended);
     const result = gameResult(game);

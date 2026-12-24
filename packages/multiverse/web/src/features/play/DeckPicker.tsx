@@ -28,7 +28,7 @@ export function DeckPicker({ index, decks, current, precons, blocked, records, e
   excluded: string[]; onClose(): void; onPick(key: string): void; onImport(): void;
 }) {
   const phone = useIsPhone();
-  const [source, setSource] = useState("mine");
+  const [source, setSource] = useState(current.startsWith("precon:") || !decks.length ? "precons" : "mine");
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("all");
   const [colors, setColors] = useState("");
@@ -47,13 +47,13 @@ export function DeckPicker({ index, decks, current, precons, blocked, records, e
     (!query || [deck.name, ...deck.commanders, mine ? folder.name(deck.id) : ""].some(name => name.toLowerCase().includes(query))) &&
     [...colors].every(color => deck.color_identity?.includes(color)));
   const random = rows.filter(deck => keyOf(deck) !== current && !excluded.includes(keyOf(deck)) && !why(deck));
-  const match = index > 0 && mine && category === "all" && !folder.active && !query && !colors;
+  const match = index > 0 && !query && !colors && (!mine || (category === "all" && !folder.active));
   return <Dialog title={index ? `Choose Bot ${index}’s deck` : "Choose your deck"} width="gallery" placement={phone ? "sheet" : "center"} onClose={onClose}
     bodyClassName={styles.picker}>
     <div className={styles.bar}>
-      {index > 0 && <Segmented label="Deck library" value={source} onChange={setSource} options={[
+      <Segmented label="Deck library" value={source} onChange={setSource} options={[
         { value: "mine", label: `My decks ${decks.length}` }, { value: "precons", label: pool ? `Precons ${pool.length}` : "Precons" },
-      ]} />}
+      ]} />
       <div className={styles.search}>
         <Icon name="search" size={16} />
         <TextField data-autofocus type="search" aria-label="Search decks" placeholder={mine && folder.control ? "Search decks, commanders or folders" : "Search by deck or commander"}
@@ -72,7 +72,7 @@ export function DeckPicker({ index, decks, current, precons, blocked, records, e
       {!index && <>
         <Button icon={<Icon name="dice" />} title={random.length ? "Pick another deck from these results" : "No other playable decks match these filters"}
           disabled={!random.length} onClick={() => onPick(keyOf(randomDeck(random)!))}>Random deck</Button>
-        <Button icon={<Icon name="import" />} onClick={onImport}>Import deck</Button>
+        {mine && <Button icon={<Icon name="import" />} onClick={onImport}>Import deck</Button>}
       </>}
     </div>
     <div className={styles.grid} key={JSON.stringify([source, query, colors, category, folder.value])}>
@@ -81,9 +81,10 @@ export function DeckPicker({ index, decks, current, precons, blocked, records, e
         <span className={styles.caption}><strong>Match your deck</strong><span className={styles.note}>Follows your choice if you switch decks</span></span>
       </button>}
       {!mine && !pool ? precons.error ? <ErrorLine action={{ label: "Try again", onAction: precons.reload }}>Couldn't load precons.</ErrorLine> : <Loading /> :
-        !rows.length ? <p>No matching decks</p> : rows.map(deck => {
+        !rows.length && !match ? <p>No matching decks</p> : rows.map(deck => {
           const key = keyOf(deck), reason = why(deck), record = mine ? played.get(deck.id) : undefined;
-          return <button key={key} type="button" className={styles.tile} data-blocked={reason && ""} aria-current={current === key || undefined}
+          const count = "replacements" in deck ? deck.replacements : null;
+          return <button key={key} type="button" disabled={!mine && !!reason} className={styles.tile} data-blocked={reason && ""} aria-current={current === key || undefined}
             title={`${deck.name} — ${commanderNames(deck)}`} onClick={() => onPick(key)}>
             <DeckThumbnail cards={deck.commander_art} className={styles.art} />
             {deck.color_identity != null && <span className={styles.identity}><ColorIdentity colors={deck.color_identity} /></span>}
@@ -91,6 +92,7 @@ export function DeckPicker({ index, decks, current, precons, blocked, records, e
               <strong>{deck.name}</strong>
               <span className={styles.facts}>{reason ? <span className={styles.reason}>{reason}</span>
                 : record ? <><span>Played {playedWhen(record.last)}</span><WinLoss record={record} /></> : <span>{commanderNames(deck)}</span>}</span>
+              {!!count && <span className={styles.note}>{count === 1 ? "1 card becomes a basic land" : `${count} cards become basic lands`}</span>}
             </span>
           </button>;
         })}

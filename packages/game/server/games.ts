@@ -4,7 +4,7 @@ import { ServiceError, type Actor, type ApplicationPorts } from "@mtg-ecosystem/
 import type { BoardStart } from "@multiverse/game-server-sdk";
 import type { BoardAdmission, GameAdmission, GameBoard, GameCoordinatorOptions, GameDiagnosticEvent, GameDeck, GameIdentity, GameOpening, SeatChoice, SeatDeck, GameLaunchResult, GameRecord, GameServersView, GameStopTarget, HostedHumanSeat, HumanSeatResult, NativeGameAdapter, Opponents, NativeGameProxyRequest, NativeGameProxyResponse, ReplayDecisionLocator } from "../shared/contracts.ts";
 import { openGame, REPORT_NOTE_MAX, reportable } from "../shared/open-game.ts";
-import { createAdmissionChecker, ended, hash, identityMismatch, publicIdentity, sameIdentity, unavailable, type DiagnosticContext } from "./games-admission.ts";
+import { createAdmissionChecker, ended, hash, playedDecks, identityMismatch, publicIdentity, sameIdentity, unavailable, type DiagnosticContext } from "./games-admission.ts";
 import { createSpeculativeManager, deckKeyOf, seatsInputHash } from "./games-speculative.ts";
 import { createGameSupervisor } from "./games-supervision.ts";
 import { precon, precons } from "./precons.ts";
@@ -40,8 +40,8 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     return "state" in body ? body : { ...body, sha256: hash(body) };
   }
   /** Each seat's deck as it is now: the owner's decks at their revisions,
-   * precons (bots only) as listed. */
-  function seatDecks(actor: Actor, seats: readonly SeatChoice[]): [GameDeck, ...SeatDeck[]] | Stale {
+   * precons as listed. */
+  function seatDecks(actor: Actor, seats: readonly SeatChoice[]): SeatDeck[] | Stale {
     const decks: SeatDeck[] = [];
     for (const seat of seats) {
       const deck = "precon" in seat ? precon(seat.precon) : capture(actor, seat.deck_id, seat.revision);
@@ -49,7 +49,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       if ("state" in deck) return deck;
       decks.push(deck);
     }
-    return decks as [GameDeck, ...SeatDeck[]];
+    return decks;
   }
   /** A board stands on its own, so its deck is only named, at whatever revision it has. */
   function currentDeck(actor: Actor, deckId: number): GameDeck {
@@ -98,7 +98,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   function insertLaunch(actor: Actor, requestId: string, inputHash: string, record: GameRecord, title: string | null = null): void {
     db.prepare("INSERT INTO game_launches(id,user_id,request_id,input_hash,record_json,title) VALUES(?,?,?,?,?,?)").run(record.id, actor.user_id, requestId, inputHash, JSON.stringify(record), title);
   }
-  const newRecord = (deck: GameDeck, bots: GameRecord["bots"], identity: GameIdentity, server: string | undefined, at = now()): GameRecord =>
+  const newRecord = (deck: SeatDeck, bots: GameRecord["bots"], identity: GameIdentity, server: string | undefined, at = now()): GameRecord =>
     ({ id: randomBytes(16).toString("hex"), deck, bots, identity, state: "provisioning", pause: null, outcome: null, created_at: at, updated_at: at, human_waiting_since: null, consumers_stopped: false, ...(server ? { server } : {}) });
   const diagnostic = (event: GameDiagnosticEvent) => {
     if (!/^[a-f0-9]{32}$/.test(event.game_id)) return;
@@ -238,9 +238,8 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
           if (name) db.prepare("UPDATE game_launches SET title=? WHERE id=?").run(name, claimed.record.id);
           return claimed;
         }
-        // A bot's precon is recorded as the host filled it.
-        const bots = latest.slice(1).map((deck, i) => "precon" in deck ? { precon: deck.precon, cards: played[i + 1]!, sha256: hash(played[i + 1]) } : deck) as GameRecord["bots"];
-        const record = newRecord(latest[0], bots, admitted.identity, server);
+        const [player, ...bots] = playedDecks(latest, played);
+        const record = newRecord(player, bots, admitted.identity, server);
         insertLaunch(actor, requestId, inputHash, record, name);
         return { kind: "fresh", record };
       }));
@@ -573,7 +572,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       // binding. Recheck ownership after I/O before releasing any capability.
       const current = await sql(() => read(actor, id));
       if (current.state !== "active" || adapterFor(current) !== native) throw new ServiceError("Games are unavailable right now. Try again in a minute.", 503);
-      return { deck_id: current.deck.deck_id, bootstrap_file: delivered.bootstrap_file, ...(validOpeningReads(delivered.opening) ? { opening: delivered.opening } : {}) };
+      return { ...("deck_id" in current.deck ? { deck_id: current.deck.deck_id } : {}), bootstrap_file: delivered.bootstrap_file, ...(validOpeningReads(delivered.opening) ? { opening: delivered.opening } : {}) };
     },
     /** The owner's board game as a board, or why not now: stopped by a rules
      * error or at a limit, the last one before it. Changes nothing. */
