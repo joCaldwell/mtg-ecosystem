@@ -4,11 +4,11 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::query::production::{
-    BoardReads, Holder, admits_noncreature, damage_moves_counters, gives_mana_from_graveyard,
-    moves_no_counter, own_change, pred_reads_pt, set_reads_pt, static_interference, tap_stable,
+    BoardReads, Holder, admits_noncreature, damage_moves_counters, moves_no_counter, own_change,
+    pred_reads_pt, set_reads_pt, static_interference, tap_stable,
 };
 use crate::query::{CharacteristicsFacts, PlayerView, Tri, matches_atom, player_in};
-use mana::{BoardProduction, board_interference};
+use mana::{BoardProduction, board_interference, leaving_frees_mana};
 use mana_permanents::ManaReader;
 use mtg_contracts::kir::{
     Amount, Atom, Change, EventPattern, Lasting, PlayerAction, PlayerRestriction, ProducedType,
@@ -347,14 +347,11 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
         .flat_map(|(_, ability)| &ability.costs.0)
         .any(|term| matches!(term, CostTerm::PlaceCounters { .. }))
         || places;
-    whole.holding.retain(|object| object.controller == player);
-    // One that gives more from the graveyard holds it back until it leaves.
+    let mut holding = vec![];
     for &(id, _) in &sources {
         let object = txn.current(id).ok()?;
-        for card in object.components() {
-            if gives_mana_from_graveyard(txn.physical_definition(card.card).ok()?) {
-                whole.holding.push(object);
-            }
+        if leaving_frees_mana(txn, object).ok()? {
+            holding.push(object);
         }
     }
     let account = &txn.state.rules.players[player.0 as usize];
@@ -381,6 +378,7 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
             id,
             abilities,
             &whole,
+            &holding,
             &mut rules,
             &mut optimistic,
             &mut groups,
@@ -420,6 +418,7 @@ fn source_ceiling_groups(
     id: ObjectId,
     abilities: Vec<(mana_permanents::ManaSlot, ManaAbility)>,
     whole: &BoardProduction<'_>,
+    holding: &[&Object],
     rules: &mut Vec<ManaUnitRule>,
     optimistic: &mut Bound,
     groups: &mut Vec<(ObjectId, bool, Alternatives, Bound)>,
@@ -453,14 +452,13 @@ fn source_ceiling_groups(
         {
             continue;
         }
-        if !whole.holding.is_empty() && takes_any(txn, player, id, &ability.costs, &whole.holding)?
-        {
+        if !holding.is_empty() && takes_any(txn, player, id, &ability.costs, holding)? {
             return None;
         }
         // A step may do anything; one that only the player can judge may make
         // more mana, and any may end what holds the rest back.
         if ability.then.is_some()
-            && (!whole.holding.is_empty()
+            && (!holding.is_empty()
                 || mana_permanents::step_effects(ability.instructions()).0 == ManaSteps::Unknown)
         {
             return None;

@@ -2,7 +2,10 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::payments::ManaUse;
-use crate::query::production::{BoardReads, OwnChange, follows_creatures, moves_no_counter};
+use crate::query::production::{
+    BoardReads, OwnChange, follows_creatures, gives_mana_from_graveyard, holds_mana_back,
+    moves_no_counter,
+};
 use mana_permanents::ManaReader;
 use mtg_contracts::MAX_MANA_BUNDLES;
 use mtg_contracts::kir::Lasting;
@@ -146,6 +149,13 @@ fn search_chosen_funding(
         if production.is_empty() {
             continue;
         }
+        // The plans read every other producer as it is now, so one whose
+        // sacrifice lets the others make more ends the proof.
+        if production.iter().any(|output| output.sacrifices_source)
+            && leaving_frees_mana(txn, object)?
+        {
+            return Ok(FundingVerdict::Unproven);
+        }
         let mut next = plans.clone();
         for (shortfall, spent) in plans {
             // This permanent can supply one of its mana abilities.
@@ -219,8 +229,6 @@ pub(super) struct BoardProduction<'a> {
     pub lands_read_pt: bool,
     /// CR 605.1b: each permanent's trigger that adds mana to a tap for mana.
     pub triggers: Vec<(&'a Object, &'a TriggeredAbility)>,
-    /// Each permanent whose static may hold its controller's mana back.
-    pub holding: Vec<&'a Object>,
     /// CR 615.5: replaced damage can put counters on a permanent.
     pub places_counters: bool,
 }
@@ -404,13 +412,12 @@ fn check_battlefield_interference<'a>(
     mut follows: bool,
     battlefield: Vec<(&'a Object, &'a Definition, Vec<&'a ManaAbility>)>,
 ) -> Result<Option<BoardProduction<'a>>, String> {
-    use crate::query::production::{Holder, holds_mana_back, own_change, static_interference};
+    use crate::query::production::{Holder, own_change, static_interference};
     use mtg_contracts::kir::StaticEffect;
 
     let mut reads_battlefield = false;
     let mut changes_counted_facts = false;
     let mut triggers = vec![];
-    let mut holding = vec![];
     for (object, definition, abilities) in battlefield {
         let held = triggers.len();
         triggers.extend(
@@ -422,9 +429,6 @@ fn check_battlefield_interference<'a>(
             return Ok(None);
         }
         for effect in txn.static_abilities_in(object, FunctioningZone::Battlefield)? {
-            if !proof && holds_mana_back(effect) {
-                holding.push(object);
-            }
             follows |= follows_creatures(effect);
             // Every source may be a producer in the unbounded ceiling.
             if static_interference(effect, Holder::Bound, board, |_| true, |_| Some(()))
@@ -465,10 +469,24 @@ fn check_battlefield_interference<'a>(
             reads: board,
             lands_read_pt,
             triggers,
-            holding,
             places_counters,
         }),
     )
+}
+
+/// CR 113.6b, 611.3a: whether this permanent's controller could make more
+/// mana from other sources once a payment has taken it: a static of its own
+/// ends, or one of its cards begins to work from the graveyard.
+pub(super) fn leaving_frees_mana(txn: &RulesTxn, object: &Object) -> Result<bool, String> {
+    if (txn.static_abilities_in(object, FunctioningZone::Battlefield)?).any(holds_mana_back) {
+        return Ok(true);
+    }
+    for card in object.components() {
+        if gives_mana_from_graveyard(txn.physical_definition(card.card)?) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// CR 305.6, 605.1a: whether this permanent, with these printed or borrowed
