@@ -163,6 +163,9 @@ export interface PlayCard {
    * as a stolen creature): a small dot in the owner's colour. The host also
    * names it among `facts` ("Owned by Seat 2"); the client never works it out. */
   readonly owner?: PlayOwner | null;
+  /** Whose creature this is where several seats' stand in one front row: its
+   * edge takes the seat's colour, as an attacker's takes that of the seat it attacks. */
+  readonly side?: PlayOwner;
   /** The seat this card attacks: the card shows `short` (such as "→ 2", or
    * "→ Jace" for its planeswalker) in the seat's colour, and pointing at the card lights the seat. */
   readonly attack?: PlayAttack | null;
@@ -470,6 +473,9 @@ export interface PlayTableModel {
    * because an attackers' row can come in front any moment: the hand keeps
    * its size when it does. */
   readonly rowsAhead?: number;
+  /** The front row is other players' creatures come to fight on this board:
+   * it takes nothing from the hand. */
+  readonly fronted?: boolean;
   readonly hand: PlayZone;
   readonly piles: readonly PlayPile[];
   readonly stack?: PlayZone | null;
