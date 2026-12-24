@@ -23,7 +23,10 @@ try {
   await button(page, "Saved in this browser").waitFor();
   const url = page.url();
   await other.goto(url);
-  for (const tab of [page, other]) await button(tab, "Edit the thesis").click();
+  for (const tab of [page, other]) {
+    await button(tab, "Brief").click();
+    await button(tab, "Edit the thesis").click();
+  }
   await page.locator("textarea").fill("First edit");
   await other.locator("textarea").fill("Second edit");
   await button(page, "Save").click();
@@ -33,6 +36,7 @@ try {
   await other.waitForURL(next => next.href !== url);
   for (const [tab, value] of [[page, "First edit"], [other, "Second edit"]]) {
     await tab.reload();
+    await button(tab, "Brief").click();
     await tab.getByText(value, { exact: true }).first().waitFor();
     await tab.getByText("Sol Ring", { exact: true }).first().waitFor();
   }

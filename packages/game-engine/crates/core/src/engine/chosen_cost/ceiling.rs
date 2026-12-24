@@ -4,11 +4,11 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::query::production::{
-    BoardReads, Holder, admits_noncreature, damage_moves_counters, gives_mana_from_graveyard,
-    moves_no_counter, own_change, pred_reads_pt, set_reads_pt, static_interference, tap_stable,
+    BoardReads, Holder, admits_noncreature, damage_moves_counters, moves_no_counter, own_change,
+    pred_reads_pt, set_reads_pt, static_interference, tap_stable,
 };
 use crate::query::{CharacteristicsFacts, PlayerView, Tri, matches_atom, player_in};
-use mana::{BoardProduction, EffectEnd, board_interference, effect_end};
+use mana::{BoardProduction, EffectEnd, board_interference, effect_end, leaving_frees_mana};
 use mana_permanents::ManaReader;
 use mtg_contracts::kir::{
     Amount, Atom, Change, EventPattern, Lasting, PlayerAction, PlayerRestriction, ProducedType,
@@ -347,16 +347,14 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
         .flat_map(|(_, ability)| &ability.costs.0)
         .any(|term| matches!(term, CostTerm::PlaceCounters { .. }))
         || places;
-    whole.holding.retain(|object| object.controller == player);
-    // One that gives more from the graveyard holds it back until it leaves.
+    let mut holding = vec![];
     for &(id, _) in &sources {
         let object = txn.current(id).ok()?;
-        for card in object.components() {
-            if gives_mana_from_graveyard(txn.physical_definition(card.card).ok()?) {
-                whole.holding.push(object);
-            }
+        if leaving_frees_mana(txn, object, &whole.holding).ok()? {
+            holding.push(object);
         }
     }
+    whole.holding = holding;
     let account = &txn.state.rules.players[player.0 as usize];
     let mut pool = Bound::default();
     let mut optimistic = Bound::default();
