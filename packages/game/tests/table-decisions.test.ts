@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Decision, DecisionContext, Observation } from '@multiverse/game-server-sdk';
-import { adviceAt, autoPayState, costText, loadAdvice, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor, planEffects, productions } from '../web/src/decisions/payment.ts';
+import { costText } from '../web/src/presentation/live-mana.ts';
+import { adviceAt, autoPayState, loadAdvice, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor, planEffects, productions } from '../web/src/decisions/payment.ts';
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, unmarkTitle } from '../web/src/presentation/your-move.ts';
 import { admitsTablePick, cardOffers, pickProgress, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, castCosts, costCuts, hasLeft, noneLabel, modeSlotNames, namedSlots, offerNote, openingTableDraft, offeredPass, onTableHandles, ownTablePicks, playOffers, promptTableOptions, saysName, seatHandle, shortCasts, stepProgress, tableAnswer, tableDraftComplete, tiedTo, tablePick, tableProgress, triggerNames, type TableDraft } from '../web/src/decisions/table-choice.ts';
@@ -617,7 +618,7 @@ test('auto-pay starts only from advice for the open decision and ends when the h
   const sources = paymentSources(produce('t1', {}, ['land-a', 'lotus']))!;
   assert.deepEqual(sources.map((s) => [s.index, s.handle]), [[0, 'land-a'], [1, 'lotus']]);
   assert.deepEqual(paymentAnchor(first, view(true)), stack);
-  assert.equal(costText(cost), '{3}{G}');
+  assert.equal(costText({ ...cost, parts: [{ amount: '2', by: { from: 'snow' } }] }), '{3}{S}{S}{G}');
   assert.equal(poolText(pool({ G: '9007199254740993' })), '9007199254740993 G');
 });
 

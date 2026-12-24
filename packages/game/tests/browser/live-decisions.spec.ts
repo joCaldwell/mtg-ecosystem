@@ -300,7 +300,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
       const pay = command.command.answer.pay, shape = request.shape;
       if (pay?.step === 'tap' && shape.shape === 'pay' && shape.step.step === 'produce') {
         // Core reopens the symbols tapped for, and puts a tap that names none on the first it lists.
-        const due = [...shape.cost.colored, ...Array<string>(Number(shape.cost.generic)).fill('generic'), ...shape.step.tapped.map(({ pay }) => pay && typeof pay.symbol === 'object' ? pay.symbol.color : 'generic')];
+        const due = [...shape.cost.colored, ...Array<string>(Number(shape.cost.generic)).fill('generic'), ...shape.step.tapped.map(({ pay }) => pay && typeof pay.symbol === 'object' && 'color' in pay.symbol ? pay.symbol.color : 'generic')];
         const tapped = pay.picks.map((p: { candidate: number; pay?: object }) => ({ pay: { via: 'convoke', symbol: { color: 'G' } }, ...p }));
         for (const { pay: { symbol } } of tapped) due.splice(due.indexOf(symbol.color ?? symbol), 1);
         request.shape = { ...shape, cost: { generic: String(due.filter(c => c === 'generic').length), colored: due.filter(c => c !== 'generic') as never }, step: { ...shape.step, tapped } };

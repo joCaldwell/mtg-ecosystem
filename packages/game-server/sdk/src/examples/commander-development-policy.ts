@@ -12,7 +12,7 @@ function quantity(value: string): bigint {
 }
 function whiteCost(cost: ManaCost): bigint {
   const generic = quantity(cost.generic);
-  if (generic < 0n || cost.colored.some(color => color !== 'W')) return fail();
+  if (generic < 0n || cost.parts?.length || cost.colored.some(color => color !== 'W')) return fail();
   return generic + BigInt(cost.colored.length);
 }
 /**

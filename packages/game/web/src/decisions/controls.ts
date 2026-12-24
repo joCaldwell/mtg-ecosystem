@@ -1,5 +1,6 @@
 import type { DecisionContext, Decision, Answer } from '@multiverse/game-server-sdk';
 import { parseQuantity } from './quantity.ts';
+import { costTotal } from '../presentation/live-mana.ts';
 import { priceText } from './payment.ts';
 export type { DecisionContext } from '@multiverse/game-server-sdk';
 
@@ -361,7 +362,7 @@ export function decisionSurface(
           return { id: key, label: rule ? `${color} (restricted${alike.length > 1 ? ` ${alike.indexOf(i) + 1}` : ''})` : color,
             detail: `Available ${amount}${rule ? `; ${rule.short_label}` : ''}`, maximum: amount };
         }),
-        total: String(BigInt(shape.cost.generic) + BigInt(shape.cost.colored.length)),
+        total: String(costTotal(shape.cost)),
       });
   }
 }

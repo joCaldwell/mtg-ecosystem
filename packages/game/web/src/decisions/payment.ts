@@ -1,9 +1,9 @@
 import type { Answer, AutopilotRequest, AutopilotResult, Decision, DecisionContext, Observation, PassStops, PaymentAdviceResponse } from '@multiverse/game-server-sdk';
-import { livePool } from '../presentation/live-mana.ts';
+import { costText, costTotal, livePool, partKey } from '../presentation/live-mana.ts';
 export type PlannedMana = NonNullable<NonNullable<AutopilotRequest['pay']>['plan']>[number];
 /** Reserve mana the player picked for one part of the payment. */
 export type ReservePick = NonNullable<NonNullable<AutopilotRequest['pay']>['reserve']>[number];
-/** One colored symbol of the cost, or its generic mana. */
+/** One colored symbol of the cost, its generic mana, or mana only some mana pays. */
 export type CostPart = NonNullable<PlannedMana['pays']>;
 /** Core's judgement of the staged plan (view/src/pay_staged.rs). */
 export type StagedPayment = NonNullable<PaymentAdviceResponse['staged']>;
@@ -69,16 +69,18 @@ export function finishAnswer(undo: boolean): Answer {
   return { answer: 'pay', pay: { step: 'finish', undo_on_failure: undo } };
 }
 
-/** A part of the cost as its symbol's token; generic is `generic`. */
-export const partSymbol = (part: CostPart, generic: string) => part === 'generic' ? generic : part.color;
-export const samePart = (a: CostPart, b: CostPart) => partSymbol(a, 'generic') === partSymbol(b, 'generic');
-/** The parts a cost still owes, colors first, each once. */
-export const costParts = (cost: ManaCost): CostPart[] => [...[...new Set(cost.colored)].map((color) => ({ color })), ...(cost.generic === '0' ? [] : ['generic' as const])];
+export const samePart = (a: CostPart, b: CostPart) => partKey(a) === partKey(b);
+/** The parts a cost still owes, those the least mana pays first, each once. */
+export const costParts = (cost: ManaCost): CostPart[] => [...(cost.parts ?? []).flatMap(({ amount, by }) => amount === '0' ? [] : [{ only: by }]),
+  ...[...new Set(cost.colored)].map((color) => ({ color })), ...(cost.generic === '0' ? [] : ['generic' as const])];
+/** Whether mana pays a part of the cost, not a planned source's own cost. */
+export const paysPart = (pays: PaidRow['pays']): pays is CostPart => pays === 'generic' || !('source' in pays);
 /** Mana core counted, and what it pays: a part of the cost, or a planned source's own cost. */
 export type PaidRow = PaymentProgress['left'][number] & { readonly pays: CostPart | { readonly source: string } };
 /** All that `progress` pays, by the parts of the `owed` cost it was told in. */
 export function paidRows(progress: PaymentProgress, owed: ManaCost): PaidRow[] {
   return [...progress.colored.flatMap((paid, i) => paid ? [{ ...paid, pays: { color: owed.colored[i]! } }] : []),
+    ...(progress.parts ?? []).flatMap((paid, i) => paid.map((mana) => ({ ...mana, pays: { only: owed.parts![i]!.by } }))),
     ...progress.generic.map((paid) => ({ ...paid, pays: 'generic' as const })),
     ...progress.funded.flatMap(({ source, paid }) => paid.map((mana) => ({ ...mana, pays: { source } })))];
 }
@@ -89,7 +91,7 @@ export function heldMana(rows: readonly PaidRow[], pool: ManaPool, made?: Produc
     const key = made ? from.from === 'step' && from.source === made.plan.source && color ? made.ability.kinds?.[color] ?? color : null
       : from.from === 'pool' ? pool[from.group]?.key : null;
     if (!key) return [];
-    return pays === 'generic' || 'color' in pays ? [{ key, amount, pays: { use: 'part', part: pays } }]
+    return paysPart(pays) ? [{ key, amount, pays: { use: 'part', part: pays } }]
       : pool.find(mana => mana.key === key)?.rule ? [] : [{ key, amount, pays: { use: 'source', source: pays.source } }];
   });
 }
@@ -111,21 +113,17 @@ export function anyManaText({ any_mana, cost }: PayShape): string | null {
   if (!any_mana) return null;
   return any_mana.spend === 'any_type' ? 'Any type can pay' : `Any color can pay${cost.colored.includes('C') ? ' all but {C}' : ''}`;
 }
-/** "{4}{G}{U}", core's exact generic amount included. */
-export function costText(cost: ManaCost): string {
-  return `${cost.generic !== '0' || !cost.colored.length ? `{${cost.generic}}` : ''}${cost.colored.map((color) => `{${color}}`).join('')}`;
-}
 /** What an option costs now, as core labels it: "{X}{R}" keeps each {X} still to
  * choose (CR 107.3a), and says what reductions take off it. Empty when core names no price. */
 export function priceText({ x = 0, mana, less }: Pick<NonNullable<DecisionContext['candidates']>[number], 'x' | 'mana' | 'less'>): string {
-  const rest = mana && (!x || mana.generic !== '0' || mana.colored.length) ? costText(mana) : '';
+  const rest = mana && (!x || costTotal(mana)) ? costText(mana) : '';
   return `${'{X}'.repeat(x)}${rest}${x && less != null ? ` · {${less}} less` : ''}`;
 }
 type HybridSymbol = NonNullable<ManaOption['hybrid']>[number];
-/** A hybrid or Phyrexian symbol's token as printed: `B/G`, `2/W`, `B/P` (CR 107.4e-f). */
+/** A hybrid or Phyrexian symbol's token as printed: `B/G`, `2/W`, `B/P`, `G/U/P` (CR 107.4e-f). */
 export function hybridToken(symbol: HybridSymbol): string {
-  const [a, b] = symbol.colors.map(c => c === 'pay_two_life' ? 'P' : c === 'pay_two_generic' ? '2' : c);
-  return b === '2' ? `2/${a}` : `${a}/${b}`;
+  const halves = symbol.colors.map(c => c === 'pay_two_life' ? 'P' : c === 'pay_two_generic' ? '2' : c);
+  return halves.sort((a, b) => Number(b === '2') - Number(a === '2')).join('/');
 }
 type HybridPayment = HybridSymbol['colors'][number];
 const colorHalf = (half: HybridPayment): half is ManaColor => half !== 'pay_two_life' && half !== 'pay_two_generic';
@@ -158,7 +156,7 @@ export function hybridPick(decision: Decision, halves: readonly HybridPayment[])
 /** A mana option's own cost, hybrid symbols included; empty when it has none. */
 export function optionCostText(option: ManaOption): string {
   const hybrid = (option.hybrid ?? []).map(h => `{${hybridToken(h)}}`).join('');
-  const mana = option.cost && (option.cost.generic !== '0' || option.cost.colored.length || !hybrid) ? costText(option.cost) : '';
+  const mana = option.cost && (costTotal(option.cost) || !hybrid) ? costText(option.cost) : '';
   return mana + hybrid;
 }
 /** "3 G, 1 U"; mana with a rule says so. */

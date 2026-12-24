@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { MANA_NAMES, PLAY_MANA, type PlayCard, type PlayManaChoice, type PlayManaColor, type PlayManaPool, type PlayReserveMana } from '@multiverse/game-ui';
+import { PLAY_MANA, type PlayCard, type PlayManaChoice, type PlayManaColor, type PlayManaPool, type PlayReserveMana } from '@multiverse/game-ui';
 import type { DecisionCompletion, DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
-import { adviceAt, announce, autoPayState, costParts, costText, finishAnswer, hybridPick, hybridToken, loadAdvice, optionCostText, paidRows, partSymbol, paymentAnchor, anchorKey, paymentSources, planEffects, productions, reservePicks, heldMana, heldPicks, samePart, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type CostPart, type PaidRow, type Pilot, type PlannedMana, type Production, type HeldMana } from '../../decisions/payment.ts';
+import { adviceAt, announce, autoPayState, costParts, finishAnswer, hybridPick, hybridToken, loadAdvice, optionCostText, paidRows, paysPart, paymentAnchor, anchorKey, paymentSources, planEffects, productions, reservePicks, heldMana, heldPicks, samePart, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type CostPart, type PaidRow, type Pilot, type PlannedMana, type Production, type HeldMana } from '../../decisions/payment.ts';
+import { costSymbols, costText, partKey, partSymbol, partWords } from '../../presentation/live-mana.ts';
 import type { TableOption, TablePick } from '../../decisions/table-choice.ts';
 import type { LiveDecisionDraft } from '../../session/live-decision.ts';
 import type { View } from '../../presentation/live-printings.ts';
@@ -187,7 +188,7 @@ export function useLivePayment({
   const has = (parts: readonly CostPart[], part: CostPart) => parts.some(p => samePart(p, part));
   const owedParts = remaining ? costParts(remaining) : [];
   // A symbol chosen before core said the last pick pays it falls away, or to the one of its color still owed.
-  const chosen = edited?.next, due = chosen && remaining ? chosen.part === 'generic' ? Number(remaining.generic !== '0') : remaining.colored.filter(c => samePart({ color: c }, chosen.part)).length : 0;
+  const chosen = edited?.next, due = chosen && remaining ? costSymbols(remaining).filter(({ part, symbol }) => symbol !== '0' && samePart(part, chosen.part)).length : 0;
   const next: NextSymbol | null = chosen && due ? { ...chosen, at: Math.min(chosen.at, due - 1) } : null, funding = !next && told?.funding ? told.funding : null;
   const rows = paid && owed ? paidRows(paid, owed) : [];
   /** What each source still only suggested would pay. */
@@ -462,12 +463,12 @@ export function useLivePayment({
   const markOf = (id: string): string | null => {
     const own = staged.find(p => p.plan.source === id), picked = own?.plan.pays, tap = tapReserved.get(id)?.pay;
     const paying = (own ? rows : planned).filter(r => r.from.from === 'step' && r.from.source === id), row = paying[0];
-    const generic = paying.reduce((sum, r) => r.pays === 'generic' ? sum + BigInt(r.amount) : sum, 0n)
-      || Math.max(1, Math.min(own?.mana.length ?? 1, Number(remaining?.generic ?? 1)));
-    if (picked) return partSymbol(picked, String(generic));
+    const amount = (part: CostPart) => String(paying.reduce((sum, r) => paysPart(r.pays) && samePart(r.pays, part) ? sum + BigInt(r.amount) : sum, 0n)
+      || Math.max(1, Math.min(own?.mana.length ?? 1, Number(remaining && costSymbols(remaining).find(s => samePart(s.part, part))?.symbol) || 1)));
+    if (picked) return partSymbol(picked, amount(picked));
     if (tap) return partSymbol(tap.symbol, '1');
     if (!row) return null;
-    if (row.pays === 'generic' || 'color' in row.pays) return partSymbol(row.pays, String(generic));
+    if (paysPart(row.pays)) return partSymbol(row.pays, amount(row.pays));
     const { source } = row.pays, funded = fill.find(p => p.plan.source === source), symbols: readonly string[] = funded ? optionCostText(funded.ability).match(/[^{}]+(?=})/g) ?? [] : [];
     return row.color && symbols.includes(row.color) ? row.color : symbols[0] ?? null;
   };
@@ -493,7 +494,7 @@ export function useLivePayment({
     }
     return [...kinds.values()].map(kind => {
       const use = poolUse(kind), part = use && ready ? funding && use.funds ? 'source' : partFor(use.pays) : null;
-      const pays = part === 'source' ? 'the source waiting for mana' : part && (part === 'generic' ? 'generic' : MANA_NAMES[part.color].toLowerCase());
+      const pays = part === 'source' ? 'the source waiting for mana' : part && partWords(part);
       return { ...kind, pays: pays ?? null };
     });
   })();
@@ -520,8 +521,8 @@ export function useLivePayment({
   const links = [...rows.map(({ from, pays }) => ({
     card: from.from === 'step' ? from.source : from.from === 'tap' ? objectAt(from.candidate) : null,
     reserve: from.from === 'pool' ? pool[from.group]?.key ?? null : null,
-    part: pays === 'generic' || 'color' in pays ? partSymbol(pays, 'generic') : null, source: typeof pays === 'object' && 'source' in pays ? pays.source : null,
-  })), ...[...tapReserved].map(([card, { pay }]) => ({ card, reserve: null, part: pay ? partSymbol(pay.symbol, 'generic') : null, source: null }))];
+    part: paysPart(pays) ? partKey(pays) : null, source: paysPart(pays) ? null : pays.source,
+  })), ...[...tapReserved].map(([card, { pay }]) => ({ card, reserve: null, part: pay ? partKey(pay.symbol) : null, source: null }))];
   /** What the bar shows of the cost: the symbols still owed, the one paid next and which can be chosen. */
   const symbols = { owed, remaining, paid: !!told?.covered, tapped: produce?.tapped ?? [],
     funding: funding && costText(funding), chosen: !!next,
