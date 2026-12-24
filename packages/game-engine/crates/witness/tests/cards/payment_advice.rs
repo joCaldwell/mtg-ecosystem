@@ -782,6 +782,17 @@ fn payment_advice_pays_what_it_names() {
             "",
         ),
         (
+            // CR 111.3, 611.3a: a token's own text gives haste, which only the
+            // Elves' mana needs and no tap takes away.
+            &[
+                record!(witness_only "4b11e435-5888-4e3b-a255-db817392163f"),
+                ring[3],
+            ][..],
+            "any; 0H Mabel, Heir to Cragflame; 0H Llanowar Elves; 0H Grizzly Bears; 0B Mountain; 0B Plains; 0B Forest*5",
+            "play 0 pay=3,4,5; play 1 pay=6; use T0 t=1 pay=7,8; cast 2",
+            "chk tap 1=y",
+        ),
+        (
             // CR 302.6: only the Elves' mana needs haste.
             &ring[..],
             "any; 0H Llanowar Elves; 0H Grizzly Bears; 0B Invigorating Hot Spring; 0B Lotus Ring; 0B Forest*6",
