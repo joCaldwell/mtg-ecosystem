@@ -123,6 +123,9 @@ pub fn spend(
     cost: &ManaCost,
     available: &BTreeMap<Color, Quantity>,
 ) -> Option<BTreeMap<Color, Quantity>> {
+    if !cost.parts.is_empty() {
+        return None;
+    }
     let mut free = available.clone();
     let mut spending = BTreeMap::<Color, Quantity>::new();
     for color in &cost.colored {
@@ -152,12 +155,12 @@ pub fn funding(
     cost: &ManaCost,
 ) -> Option<(Vec<ObjectHandle>, BTreeMap<Color, Quantity>)> {
     let view = &observation.view;
-    let mut funds = view
-        .players
-        .iter()
-        .find(|p| p.player == view.viewer)?
-        .mana
-        .clone();
+    let payer = view.players.iter().find(|p| p.player == view.viewer)?;
+    let mut funds = (payer.mana.iter())
+        .filter(|mana| mana.rule.is_none())
+        .cloned()
+        .collect::<mtg_core::ManaPool>()
+        .available();
     let mut lands = view
         .objects
         .iter()

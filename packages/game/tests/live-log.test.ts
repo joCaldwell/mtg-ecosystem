@@ -38,7 +38,7 @@ function card(handle: string, oracle: string, zone: Zone, owner = 0, extra: Part
   };
 }
 const seat = (player: number, over: Partial<Player> = {}): Player =>
-  ({ player, life: '40', hand_count: 7, library_count: 80, graveyard: [], mana: {}, status: 'live', ...over });
+  ({ player, life: '40', hand_count: 7, library_count: 80, graveyard: [], mana: [], status: 'live', ...over });
 function view(over: Partial<Omit<View, 'turn'>> & { turn?: number; round?: number; lands?: number; step?: View['turn']['step'] } = {}): View {
   const { turn = 3, round = 1, lands = 0, step = 'precombat_main', ...rest } = over;
   return {

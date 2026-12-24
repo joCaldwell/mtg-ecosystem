@@ -32,10 +32,10 @@ pub struct ResolutionPayment {
 impl ResolutionPayment {
     /// CR 702.24a: the hybrid symbols still to be chosen, one choice for each
     /// time the cost is paid. Until the last one the price holds those chosen.
-    fn hybrid_left(
+    fn hybrid_left<'a>(
         &self,
-        requirement: &mtg_contracts::kir::ManaRequirement,
-    ) -> Option<[HybridPayment; 2]> {
+        requirement: &'a mtg_contracts::kir::ManaRequirement,
+    ) -> Option<&'a [HybridPayment]> {
         let times = (self.times.as_ref()).map_or(1, |n| n.to_usize().unwrap_or(0));
         (requirement.hybrid_choices()).filter(|_| self.cost.colored.len() < times)
     }
@@ -58,9 +58,10 @@ impl RulesTxn {
         task: kir::Task,
         payer: PlayerId,
         cost: ManaCost,
+        any: bool,
         times: Option<Quantity>,
     ) -> Result<(), String> {
-        begin_kernel_payment(self, task, payer, cost, times)
+        begin_kernel_payment(self, task, payer, cost, any, times)
     }
 
     #[inline]
@@ -168,6 +169,7 @@ fn begin_kernel_payment(
     task: kir::Task,
     payer: PlayerId,
     cost: ManaCost,
+    any: bool,
     times: Option<Quantity>,
 ) -> Result<(), String> {
     if cost.generic.is_negative() {
@@ -183,7 +185,11 @@ fn begin_kernel_payment(
             resume,
             payer,
             cost,
-            stage: ResolutionPaymentStage::Offer,
+            // CR 107.3f: "any amount" asks for the amount alone; none is 0.
+            stage: match any {
+                true => ResolutionPaymentStage::AnnounceX,
+                false => ResolutionPaymentStage::Offer,
+            },
             receipts: vec![],
             x: None,
             times,
@@ -202,12 +208,9 @@ fn resolution_payment_request(
             let mut candidates = match payment.hybrid_left(&requirement) {
                 None => vec![Candidate::Flag { flag: Flag::Accept }],
                 Some(choices) => choices
-                    .into_iter()
+                    .iter()
                     .map(|payment| {
-                        let mut cost = ManaCost {
-                            generic: Quantity::zero(),
-                            colored: vec![],
-                        };
+                        let mut cost = ManaCost::default();
                         payment.add_to(&mut cost);
                         Candidate::CostOutcome {
                             cost,
@@ -290,6 +293,9 @@ fn resolution_payment_step(
             let Frame::Kernel { task } = txn.saved_frame(payment.resume)? else {
                 return Err("missing kernel payment parent".into());
             };
+            if value.is_zero() && txn.node_at(task)?.0.pays_any() {
+                return txn.finish_kernel_payment(payment.resume, None, true);
+            }
             let (_, _, requirement) = txn.kernel_mana_requirement(payment.resume)?;
             payment.cost = txn.bind_resolution_mana(task, &requirement, Some(value))?;
             payment.x = Some(value.clone());
@@ -323,26 +329,17 @@ fn resolution_payment_step(
             payment.stage = ResolutionPaymentStage::Spend;
         }
         (Answer::Pay { pay }, ResolutionPaymentStage::Spend) => {
-            let (unrestricted, restricted) = pay.spending().ok_or("expected mana allocation")?;
             let use_on = resolution_use(txn, &payment)?;
-            let restricted =
-                txn.resolve_restricted_spend(payment.payer, use_on.clone(), restricted)?;
-            txn.validate_spending(
-                payment.payer,
-                &payment.cost,
-                use_on,
-                unrestricted,
-                &restricted,
-            )?;
+            let spending = txn.selected_mana(payment.payer, &use_on, pay)?;
+            txn.validate_spending(payment.payer, &payment.cost, &use_on, &spending)?;
             let (_, source_block, _) = txn.kernel_mana_requirement(payment.resume)?;
             let batch = txn.settle_resolution_cost(
                 &frame,
                 source_block,
                 ProposedEvent::PayManaSelected {
                     player: payment.payer,
-                    cost: payment.cost,
-                    spending: unrestricted.clone(),
-                    restricted,
+                    cost: use_on.due(&payment.cost),
+                    spending,
                 },
             )?;
             return txn.finish_kernel_payment(payment.resume, Some((&batch, payment.x)), true);
@@ -397,6 +394,7 @@ fn validate_resolution_payment(
     } else if let Some(choices) = requirement.hybrid_choices() {
         payment.cost.generic == Quantity::zero()
             && payment.hybrid_left(&requirement).is_none()
+            && payment.cost.parts.is_empty()
             && payment.cost.colored.len()
                 == (payment.times.as_ref()).map_or(1, |n| n.to_usize().unwrap_or(0))
             && (payment.cost.colored.iter())
@@ -406,15 +404,13 @@ fn validate_resolution_payment(
         // change the board the amount was read from. Verify the static
         // symbols and carry on with the locked generic amount.
         let fixed = requirement.generic.as_fixed();
-        let once = ManaCost {
-            generic: fixed.cloned().unwrap_or_default(),
-            colored: requirement.colored.clone(),
-        };
+        let once = requirement.of(fixed.cloned().unwrap_or_default());
         let price = match &payment.times {
             Some(times) => once.times(times)?,
             None => once,
         };
         payment.cost.colored == price.colored
+            && payment.cost.parts == price.parts
             && fixed.is_none_or(|_| price.generic == payment.cost.generic)
     };
     if *frame != txn.kernel_root()?.suspended()
@@ -524,8 +520,7 @@ fn revalidate_resolution_payment_departure(txn: &mut RulesTxn) -> Result<(), Str
     }
     match &txn.state.rules.frame {
         Frame::ManaAbility { activation }
-            if activation.stage == mana_permanents::ManaStage::Color
-                && txn.is_live(activation.player) =>
+            if activation.paid_source().is_some() && txn.is_live(activation.player) =>
         {
             return Ok(());
         }
@@ -546,7 +541,6 @@ pub(super) fn resolution_use(
     payment: &ResolutionPayment,
 ) -> Result<payments::ManaUse, String> {
     let (_, _, requirement) = txn.kernel_mana_requirement(payment.resume)?;
-    Ok(payments::ManaUse::Resolution {
-        x_cost: requirement.contains_x,
-    })
+    let marks = payments::CostMarks::of(&payment.cost).with_x(requirement.contains_x);
+    payments::ManaUse::other(txn, payment.payer, marks)
 }

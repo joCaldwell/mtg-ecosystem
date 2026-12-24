@@ -160,10 +160,7 @@ pub(crate) struct SourceFace {
 }
 
 pub(crate) fn mana_cost(text: &str) -> Result<ManaCost, Failure> {
-    let mut cost = ManaCost {
-        generic: Quantity::zero(),
-        colored: vec![],
-    };
+    let mut cost = ManaCost::default();
     let mut rest = text;
     while !rest.is_empty() {
         let token = rest
@@ -177,6 +174,7 @@ pub(crate) fn mana_cost(text: &str) -> Result<ManaCost, Failure> {
             "R" => cost.colored.push(Color::R),
             "G" => cost.colored.push(Color::G),
             "C" => cost.colored.push(Color::C),
+            "S" => cost.add_part(ManaPart::snow()),
             digits if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) => {
                 let q: Quantity = digits.parse().map_err(|e| invalid("source.mana_cost", e))?;
                 cost.generic.add(&q);

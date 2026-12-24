@@ -116,14 +116,12 @@ fn modal_triggered_and_activated_abilities_selection_validation_and_removal() {
         name: None,
         functioning_zone: FunctioningZone::Battlefield,
         x_mana: 0,
+        spend_only: None,
         tap_generic: false,
         hybrid_mana: vec![],
         restriction: None,
         cost: ActivationCost(vec![CostTerm::Mana {
-            cost: ManaCost {
-                generic: 1.into(),
-                colored: vec![],
-            },
+            cost: ManaCost::new(1, vec![]),
         }]),
         program: trig.program,
         modal: trig.modal,

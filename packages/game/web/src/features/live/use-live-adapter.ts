@@ -3,6 +3,7 @@ import { spokenMana, type PlayAdapter, type PlayCard, type PlayMenuItem, type Pl
 import type { DecisionBinding, DecisionRequest } from '../../decisions/controls.ts';
 import { cardOffers, playOffers, shortCasts, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { dropped, dropTablePairs, subjectSlots, type TablePairing } from '../../decisions/table-pairing.ts';
+import { partWords } from '../../presentation/live-mana.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import type { PrintedSource, View } from '../../presentation/live-printings.ts';
 import type { LiveDecisionDraft } from '../../session/live-decision.ts';
@@ -184,7 +185,7 @@ export function useLiveAdapter({
       if (payment.sources) {
         // The one symbol on a used card says which part of the cost it pays.
         const pays = payment.markOf(id), says = pays ? `, pays ${paysWords(pays)}` : '';
-        if (payment.dark(id)) return { label: `Can't pay ${paysWords(payment.symbols.next!.part === 'generic' ? '0' : payment.symbols.next!.part.color)}`, grouped: true, dark: true };
+        if (payment.dark(id)) return { label: `Can't pay ${partWords(payment.symbols.next!.part)}`, grouped: true, dark: true };
         if (!payment.insufficient && payment.tapsOnClick(id)) return payment.tapReserved.has(id)
           ? { label: `Undo ${payment.tapVerb(id)}${says}`, grouped: true, quiet: true, pays }
           : payment.tappable(id) ? { label: payment.tapVerb(id), grouped: true, ...(payment.tapSuggest.has(id) && { suggest: payment.tapSuggest.get(id)! }) } : null;

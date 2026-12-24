@@ -1,6 +1,6 @@
 //! Copy-value manipulation (`CopiedValues`) and copy-exception characteristic/keyword transforms.
 use mtg_contracts::kir::{Change, CopyException, Supertype};
-use mtg_contracts::{CardKind, Characteristics, ClauseAt, Definition, Keyword, ManaCost, Quantity};
+use mtg_contracts::{CardKind, Characteristics, ClauseAt, Definition, Keyword, ManaCost};
 
 use crate::engine::{CardId, FaceDown, GainedAbilityLocation, ObjectId, RulesTxn, layers, tokens};
 
@@ -389,10 +389,7 @@ pub(super) fn change_characteristics(
             }
             CopyException::Colors { colors } => characteristics.colors = colors.clone(),
             CopyException::NoManaCost {} => {
-                characteristics.mana_cost = ManaCost {
-                    generic: Quantity::zero(),
-                    colored: Vec::new(),
-                };
+                characteristics.mana_cost = ManaCost::default();
                 characteristics.hybrid_mana.clear();
                 characteristics.mana_cost_x = 0;
                 characteristics.front_face_mana_value = None;

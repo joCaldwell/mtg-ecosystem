@@ -389,10 +389,9 @@ impl CastOption {
     /// The mana this option pays: {0} when it names none, to which a cost
     /// increase still adds (CR 118.7, 118.9d).
     pub fn mana_paid(&self) -> ManaCost {
-        self.mana.clone().unwrap_or_else(|| ManaCost {
-            generic: 0.into(),
-            colored: vec![],
-        })
+        self.mana
+            .clone()
+            .unwrap_or_else(|| ManaCost::new(0, vec![]))
     }
 
     /// The mana cost, when the option pays nothing else.

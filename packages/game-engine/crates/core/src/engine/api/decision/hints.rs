@@ -8,24 +8,27 @@ use mtg_contracts::mana_spend::payable;
 /// What a player could pay one total with. It is an upper bound: each source
 /// counts once toward every set of colours that holds one it offers. Overlap
 /// (a creature that both convokes and makes mana) can only hide a hint.
-struct Purse {
+struct Purse<'t> {
+    txn: &'t RulesTxn,
+    player: PlayerId,
     mana: Bound,
     /// CR 702.66a: cards delve could exile.
     grave: usize,
     spend: Option<mtg_contracts::kir::SpendAs>,
 }
 
-impl Purse {
+impl<'t> Purse<'t> {
     fn new(
-        txn: &RulesTxn,
+        txn: &'t RulesTxn,
         player: PlayerId,
         (delve, keywords): (bool, payments::TapKeywords),
-        permission: Option<&casting::PlayPermissionId>,
+        spend: Option<mtg_contracts::kir::SpendAs>,
         // CR 118.3: the source an activation taps for {T}.
         tapping: Option<ObjectId>,
-        mut mana: Bound,
+        supply: &chosen_cost::Supply,
     ) -> Option<Self> {
         let mut waterbend = keywords.waterbend;
+        let mut taps = vec![];
         for (id, pays) in payments::tap_candidates_for(txn, player, keywords).ok()? {
             if tapping == Some(id) {
                 continue;
@@ -40,25 +43,28 @@ impl Purse {
             let colors: Vec<_> = (pays.iter())
                 .filter_map(|pay| match pay.symbol {
                     CostPart::Color(color) => Some(color),
-                    CostPart::Generic => None,
+                    CostPart::Generic | CostPart::Only(_) => None,
                 })
                 .collect();
-            mana.add(Bound::tap(&colors))?;
+            taps.push((id, Bound::tap(&colors)));
         }
+        let mana = supply.beside_taps(tapping, taps)?;
         let grave = if delve {
             txn.graveyard(player).len()
         } else {
             0
         };
         Some(Self {
+            txn,
+            player,
             mana,
             grave,
-            spend: txn.permission_spend(permission),
+            spend,
         })
     }
 
     /// The bound for the spell or ability being announced.
-    fn announced(txn: &RulesTxn, entry: &StackInstance) -> Option<Self> {
+    fn announced(txn: &'t RulesTxn, entry: &StackInstance) -> Option<Self> {
         let ceiling = chosen_cost::mana_ceiling(txn, entry.controller)?;
         let supply = ceiling.for_use(|| txn.announced_mana_use(entry));
         let tapping = tapped_source(txn, entry)?;
@@ -69,19 +75,49 @@ impl Purse {
                 txn.stack_definition(entry).ok()?.delve,
                 payments::open_tap_keywords(txn, entry).ok()?,
             ),
-            entry.permission(),
+            txn.announced_mana_use(entry).ok()?.spend(),
             tapping,
-            match tapping {
-                Some(source) => supply.reserving(source),
-                None => supply.all,
-            },
+            &supply,
         )
     }
 
     /// Whether `total` provably can't be paid.
     fn short(&self, total: &ManaCost) -> Option<bool> {
-        bound_short(&payable(total, self.spend), self.mana, self.grave)
+        let due = payable(total, self.spend);
+        short(self.txn, self.player, &due, self.mana, self.grave)
     }
+}
+
+/// [`bound_short`], or no source of `player` is what a part of `cost` asks for
+/// (CR 107.4h).
+fn short(
+    txn: &RulesTxn,
+    player: PlayerId,
+    cost: &ManaCost,
+    mana: Bound,
+    grave: usize,
+) -> Option<bool> {
+    let asks = cost.asks();
+    if asks.is_empty() {
+        return bound_short(cost, mana, grave);
+    }
+    let rules = &txn.state.rules;
+    let pool = &rules.players[usize::from(player.0)].mana;
+    let mut found = pool
+        .iter()
+        .fold(SourceMarks::NONE, |found, unit| found.union(unit.kind.from));
+    for object in rules.objects.values() {
+        let usable = match object.zone {
+            Zone::Battlefield => object.controller == player,
+            Zone::Hand { owner } | Zone::Graveyard { owner } => owner == player,
+            _ => false,
+        };
+        if usable {
+            let source = txn.characteristics(object.id).ok()?;
+            found = found.union(SourceMarks::of(&source));
+        }
+    }
+    Some(asks.among(found) != asks || bound_short(cost, mana, grave)?)
 }
 
 /// CR 118.3: the source, for an activation that taps it.
@@ -250,7 +286,7 @@ fn offer_short(txn: &RulesTxn, d: &Decision<Rules>, cost: &ManaCost) -> Option<b
             Candidate::CostOutcome { cost, .. } => total.colored.extend(&cost.colored),
             _ => {}
         }
-        if !bound_short(&total, mana, 0)? {
+        if !short(txn, d.player, &total, mana, 0)? {
             return Some(false);
         }
     }
@@ -272,18 +308,18 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
             }
             _ => false,
         };
-        let mana = chosen_cost::mana_ceiling(txn, player)?
-            .for_use(|| payments::payment_use(txn))
-            .all;
+        let use_on = payments::payment_use(txn).ok()?;
+        let spend = use_on.spend();
+        let supply = chosen_cost::mana_ceiling(txn, player)?.for_use(|| Ok(use_on));
         let insufficient = if announced {
             let entry = txn.top().ok()?;
             let delve = entry.kind.is_spell() && txn.stack_definition(entry).ok()?.delve;
             let keywords = payments::entry_tap_keywords(txn, entry).ok()?;
             let tapping = tapped_source(txn, entry)?;
             let ways = (delve, keywords);
-            Purse::new(txn, player, ways, entry.permission(), tapping, mana)?.short(cost)?
+            Purse::new(txn, player, ways, spend, tapping, &supply)?.short(cost)?
         } else {
-            bound_short(cost, mana, 0)?
+            short(txn, player, cost, supply.all, 0)?
         };
         return insufficient.then_some(ManaHint::Insufficient);
     }
@@ -314,16 +350,21 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
                 let activated = txn.object_activated(*object, *ability).ok()?;
                 let (cost, open) = txn.activation_bound(*object, player, activated).ok()??;
                 let cost = open.least(cost)?;
-                let supply = ceiling.for_use(|| {
-                    payments::activation_mana_use(txn, *object, None, activated.x_mana > 0)
-                });
-                let (tapping, available) = if activated.cost.taps_source() {
-                    (Some(*object), supply.reserving(*object))
-                } else {
-                    (None, supply.all)
-                };
+                let marks = payments::CostMarks::of(&cost).with_x(activated.x_mana > 0);
+                let use_on = payments::ManaUse::activation(
+                    txn,
+                    player,
+                    *object,
+                    None,
+                    activated.keyword,
+                    marks,
+                )
+                .ok()?;
+                let spend = use_on.spend();
+                let supply = ceiling.for_use(|| Ok(use_on));
+                let tapping = activated.cost.taps_source().then_some(*object);
                 let ways = (false, payments::activation_tap_keywords(activated));
-                let purse = Purse::new(txn, player, ways, None, tapping, available)?;
+                let purse = Purse::new(txn, player, ways, spend, tapping, &supply)?;
                 return purse.short(&cost)?.then_some(i as u32);
             }
             // CR 116.2: the quote leaves out hybrid and Phyrexian symbols,
@@ -340,8 +381,10 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
             };
             if let Some((kind, object)) = special {
                 let cost = txn.special_action_cost(kind, player, object).ok()?;
-                let supply = ceiling.for_use(|| face_down::special_action_use(txn, kind, object));
-                return bound_short(&cost, supply.all, 0)?.then_some(i as u32);
+                let use_on = face_down::special_action_use(txn, player, kind, object).ok()?;
+                let due = use_on.due(&cost);
+                let supply = ceiling.for_use(|| Ok(use_on));
+                return short(txn, player, &due, supply.all, 0)?.then_some(i as u32);
             }
             let action = proposals::CastAction::of(action, |object| Ok(*object)).ok()??;
             cast_short(txn, player, &ceiling, action)?.then_some(i as u32)
@@ -379,8 +422,9 @@ fn short_options(txn: &RulesTxn, entry: &StackInstance, purse: &Purse) -> Option
         let mut declared = entry.declaration.clone();
         declared.options = Some(vec![ChosenOption::once(key.clone())]);
         // CR 702.103b: the Aura has its own mana and tap keywords.
-        let aura = match optional_costs::as_announced(txn, entry, &declared).ok()? {
-            Some(aura) => Some(Purse::announced(&aura, aura.top().ok()?)?),
+        let aura = optional_costs::as_announced(txn, entry, &declared).ok()?;
+        let aura = match &aura {
+            Some(aura) => Some(Purse::announced(aura, aura.top().ok()?)?),
             None => None,
         };
         let (total, open) = txn.quote_declared(entry, |own| *own = declared).ok()?;
@@ -451,22 +495,16 @@ fn cast_short(
         }
         false => None,
     };
-    let permission = cast.play_permission.as_ref();
     let purse = |object: &Object| {
         let (face, card) = ((cast.face, cast.face_down), cast.original_object);
         let printed = &def.characteristics;
-        let values = casting::proposal_values(txn, object, face.0, face.1, player, printed);
-        let spell = values.ok()?.into_owned();
+        let spell = casting::proposal_values(txn, object, face.0, face.1, player, printed).ok()?;
         // CR 611.2f, 611.3a: the tap keywords it would have as cast now.
         let keywords = payments::proposed_tap_keywords(txn, player, card, def, &spell).ok()?;
-        let supply = ceiling.for_use(|| {
-            Ok(payments::ManaUse::Spell {
-                spell,
-                x_cost: def.announces_x() || def.cast_options.iter().any(|option| option.x > 0),
-            })
-        });
-        let keywords = (def.delve, keywords);
-        Purse::new(txn, player, keywords, permission, None, supply.all)
+        let use_on = payments::ManaUse::proposed(txn, &cast, object, def).ok()?;
+        let spend = use_on.spend();
+        let supply = ceiling.for_use(|| Ok(use_on));
+        Purse::new(txn, player, (def.delve, keywords), spend, None, &supply)
     };
     let object = txn.current(cast.original_object).ok()?;
     let plain = purse(object)?;

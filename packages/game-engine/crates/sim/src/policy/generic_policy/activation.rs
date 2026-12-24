@@ -338,8 +338,7 @@ impl Strategy<'_> {
         // Nothing runs out when an ability costs nothing: once a turn is enough.
         // A symbol paid with life (CR 107.4f) leaves no mana but isn't free.
         if hybrid.is_empty()
-            && cost.colored.is_empty()
-            && cost.generic == Quantity::zero()
+            && cost.is_zero()
             && (terms.0.iter()).all(|term| matches!(term, mtg_contracts::CostTerm::Mana { .. }))
         {
             self.memory.payment.failed[usize::from(v.viewer.0)].push(action.clone());

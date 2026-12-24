@@ -283,6 +283,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::Variant104(_)
                 | E::AddPhases(_)
                 | E::AddTurns(_)
+                | E::LoseUnspentMana(_)
                 | E::SkipTime(_)
                 | E::Variant4(_)
                 | E::Vote(_)
@@ -406,7 +407,9 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::Modify(_)
             | S::LevelBand(_)
             | S::LookPermission(_)
+            | S::ManaSpending(_)
             | S::OptionalUntap(_)
+            | S::PaymentRestriction(_)
             | S::PlayRevealed(_)
             | S::PlayPermission(_)
             | S::PlayPermissionChoice(_)
@@ -426,7 +429,10 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
 }
 
 fn admitted_trigger(trigger: &ast::Trigger) -> bool {
-    if matches!(trigger, ast::Trigger::TapsForMana(_)) {
+    if matches!(
+        trigger,
+        ast::Trigger::TapsForMana(_) | ast::Trigger::AddsManaFromAbility(_)
+    ) {
         return true;
     }
     use ast::Trigger as T;
@@ -559,6 +565,7 @@ fn admitted_cost(cost: &ast::Cost) -> bool {
             | C::Choice(_)
             | C::Exile(_)
             | C::Mana(_)
+            | C::ManaAmount(_)
             | C::Energy(_)
             | C::PayLife(_)
             | C::PutCounters(_)

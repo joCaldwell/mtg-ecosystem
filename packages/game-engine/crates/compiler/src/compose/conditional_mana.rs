@@ -98,9 +98,16 @@ pub(super) fn lower(
             return Err(reject());
         }
         let branch = core_sentence(vec![leaf.clone()], None)?;
-        lower_mana_ability(costs, std::slice::from_ref(&branch), None, block, None)
-            .map_err(|_| reject())?
-            .ok_or_else(reject)
+        lower_mana_ability(
+            costs,
+            std::slice::from_ref(&branch),
+            ManaGate::default(),
+            None,
+            block,
+            None,
+        )
+        .map_err(|_| reject())?
+        .ok_or_else(reject)
     };
     let mut ability = production(original)?;
     let replacement = production(instead)?.production;
@@ -118,26 +125,21 @@ pub(super) fn lower(
         if player(&format!("{path}/who"))? != Some(PlayerExpr::you(Context::Activated)) {
             return Err(reject());
         }
-        ManaReplacementCondition::LandPlayedThisTurn
+        kir::Cond::lands_played()
     } else if linked_exile::read_exists(condition) {
         // CR 607.2a: "if a card is exiled with this land".
-        ManaReplacementCondition::Controlled {
-            condition: kir::Cond::Exists {
-                set: kir::SetExpr::LinkedExile {
-                    filter: kir::Pred::default(),
-                },
+        kir::Cond::Exists {
+            set: kir::SetExpr::LinkedExile {
+                filter: kir::Pred::default(),
             },
         }
     } else {
-        let condition =
-            activation_restrictions::condition(path, condition, player).map_err(|_| reject())?;
-        ManaReplacementCondition::Controlled { condition }
+        activation_restrictions::condition(path, condition, player).map_err(|_| reject())?
     };
-    ability.production = ManaProduction::Instead {
+    ability.production.instead = Some(Box::new(ManaInstead {
         condition,
-        original: Box::new(ability.production),
-        replacement: Box::new(replacement),
-    };
+        production: replacement,
+    }));
     Ok(Some(ability))
 }
 

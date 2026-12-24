@@ -212,6 +212,7 @@ pub(super) fn trigger_object_mentions(
         T::Sacrifices(_) => &[("what", Role::Sacrificed)],
         T::Cast(_) | T::Copy(_) => &[("what", Role::CastSpell)],
         T::TapsForMana(_) => &[("what", Role::ManaProducer)],
+        T::AddsManaFromAbility(_) => &[("abilitySource", Role::ManaProducer)],
         T::Recipient(t) if t.trigger == ast::TriggerRecipientTrigger::Crews => {
             &[("recipient", Role::AbilitySource)]
         }
@@ -669,6 +670,12 @@ impl Walker<'_> {
             E::Exile(e) => head!(e, e.who.as_deref(), e.for_each.is_some()),
             E::Destroy(e) => head!(e, None, e.for_each.is_some()),
             E::RemoveCounters(e) => head!(e, None, e.for_each.is_some()),
+            // CR 107.3f: the amount of mana its payer chose and paid.
+            E::PayCost(e) => head!(
+                e,
+                Some(&*e.who),
+                !matches!(e.costs.as_slice(), [ast::Cost::ManaAmount(_)])
+            ),
             _ => return Err(no("amount:quantity:unsupported-producer")),
         };
         if iterated {

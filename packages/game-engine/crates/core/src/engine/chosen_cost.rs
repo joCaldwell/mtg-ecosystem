@@ -25,7 +25,8 @@ mod record;
 mod validate;
 
 pub(super) use ceiling::{
-    Bound, ManaCeiling, bound_short, life_ceiling, life_in_reach, mana_ceiling, power_may_rise,
+    Bound, ManaCeiling, Supply, bound_short, life_ceiling, life_in_reach, mana_ceiling,
+    power_may_rise, uses_staying,
 };
 pub(super) use choose::{coverable, pay_chosen_costs, pick_reason, reverse_unpayable_choice};
 pub(super) use mana::{ChosenFunding, FundingVerdict};
@@ -348,9 +349,10 @@ pub(super) fn take_all(
     selected: &mut [Vec<ObjectId>],
 ) -> Result<(), String> {
     let terms = txn.choosing_terms(entry)?;
+    let payer = (entry.controller, entry.source_id()?);
     for (index, term) in terms.iter().enumerate().take(selected.len()) {
         if term.chosen_object().is_some_and(|cost| cost.takes_all()) {
-            selected[index] = left_for(txn, entry, &terms, selected, index)?;
+            selected[index] = left_for(txn, payer, &terms, selected, index)?;
         }
     }
     Ok(())
@@ -674,7 +676,7 @@ fn can_choose_cost<A: LifeAmount>(
             mana,
             ChosenFunding {
                 player,
-                use_on: txn.activation_mana_use(source, None)?,
+                use_on: txn.activation_mana_use(player, source)?,
                 cost,
                 eligible: &eligible,
                 reserved_tap: terms.taps_source().then_some(source),
@@ -711,12 +713,12 @@ pub(super) fn picks_payable(
         let payable = match term.chosen_object() {
             // CR 601.2h: a random cost is drawn from what the others leave.
             Some(cost) if cost.random && picked.is_empty() => {
-                let pool = left_for(txn, entry, terms, selected, index)?;
+                let pool = left_for(txn, (player, source), terms, selected, index)?;
                 pool.len() >= cost.locked_count()? as usize
             }
             // CR 601.2h: it is filled once every other group is picked.
             Some(cost) if cost.takes_all() => {
-                *picked == left_for(txn, entry, terms, selected, index)?
+                *picked == left_for(txn, (player, source), terms, selected, index)?
                     || picked.is_empty() && terms.len() < txn.choosing_terms(entry)?.len()
             }
             Some(cost) => {
@@ -742,14 +744,13 @@ pub(super) fn picks_payable(
 /// cost gives up. Ascending.
 pub(super) fn left_for(
     txn: &RulesTxn,
-    entry: &StackInstance,
+    (player, source): (PlayerId, ObjectId),
     terms: &[CostTerm],
     selected: &[Vec<ObjectId>],
     index: usize,
 ) -> Result<Vec<ObjectId>, String> {
     let cost =
         (terms.get(index).and_then(CostTerm::chosen_object)).ok_or("missing unasked cost")?;
-    let (player, source) = (entry.controller, entry.source_id()?);
     let mut pool = txn.eligible_cost_objects(player, source, cost, false, true)?;
     for (other, (term, picked)) in terms.iter().zip(selected).enumerate() {
         let gone = |other: &ChosenObjectCost| rivals(other, cost);

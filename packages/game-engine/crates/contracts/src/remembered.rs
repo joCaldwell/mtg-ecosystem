@@ -9,7 +9,7 @@ use crate::{
     },
 };
 use crate::{
-    StaticEffect,
+    ManaTest, SourceMarks, StaticEffect,
     kir::{EntryChoiceSpec, Pred},
 };
 use serde::Serialize;
@@ -72,6 +72,9 @@ impl Definition {
             let value = json(ability);
             collect_linked(&value, facts);
             collect_paid(&value, facts);
+            if keeps_effect(&value) {
+                facts.insert(RememberedFact::Effect);
+            }
         }
         for ability in &self.activated {
             let value = json(ability);
@@ -112,15 +115,52 @@ fn reads_its_own_event(ability: &TriggeredAbility) -> bool {
     }
 }
 
-/// CR 601.2h, 702.44a: whether a rule in `value`, an ability or a whole card,
-/// reads which colors of mana were spent.
-pub fn reads_colors_spent(value: &impl Serialize) -> bool {
-    let value = json(value);
-    let spent = json(&HistoryField::ManaSpent { color: None });
-    has_form(&value, "aggregate", &HistoryAggregate::Colors {})
-        || any_object(&value, &|object| {
-            object.get("field") == spent.get("field") && object.contains_key("color")
-        })
+/// CR 601.2h, 702.44a: what a rule in `value`, an ability or a whole card,
+/// asks about the mana that was spent: whether its color matters, and which
+/// kinds of source.
+pub fn spent_mana_read(value: &impl Serialize) -> (bool, SourceMarks) {
+    // Most text asks nothing, and writing it is far cheaper than walking it.
+    let text = serde_json::to_string(value).expect("an ability serializes");
+    let asks = [
+        r#""mana_spent""#,
+        r#""aggregate":"colors""#,
+        r#""aggregate":"same_color""#,
+        r#""by":{"#,
+        r#""spend_only""#,
+    ];
+    if !asks.iter().any(|form| text.contains(form)) {
+        return (false, SourceMarks::NONE);
+    }
+    let value = serde_json::from_str(&text).expect("an ability deserializes");
+    let field = json(&HistoryField::ManaSpent {
+        test: ManaTest::ANY,
+    });
+    let colors = std::cell::Cell::new(
+        has_form(&value, "aggregate", &HistoryAggregate::Colors {})
+            || has_form(&value, "aggregate", &HistoryAggregate::SameColor {}),
+    );
+    let marks = std::cell::Cell::new(SourceMarks::NONE);
+    any_object(&value, &|object| {
+        if object.get("field") == field.get("field")
+            && let Some(test) = object.get("test")
+        {
+            let test: ManaTest = serde_json::from_value(test.clone()).expect("a mana test");
+            colors.set(colors.get() || !test.colors.is_empty());
+            marks.set(marks.get().union(test.from.into_iter().collect()));
+        }
+        // What pays a cost: {S}, or what "Spend only" says.
+        let pays = [
+            object.get("by"),
+            object.get("spend_only").and_then(|only| only.get("mana")),
+        ];
+        for test in pays.into_iter().flatten() {
+            if let Ok(test) = serde_json::from_value::<ManaTest>(test.clone()) {
+                marks.set(marks.get().union(test.from.into_iter().collect()));
+            }
+        }
+        false
+    });
+    (colors.get(), marks.get())
 }
 
 fn json(value: &impl Serialize) -> Value {

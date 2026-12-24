@@ -10,7 +10,7 @@ use mtg_contracts::{
     },
 };
 
-use super::super::{AskKind, Frame, FrameLink, Stage, Task, optional_answered};
+use super::super::{AskKind, Frame, FrameLink, Stage, Task, evaluated, optional_answered};
 use crate::engine::{
     BatchCause, Candidate, CommittedBatch, EventGroup, Flag, ObjectId, PlayerId, ProposedEvent,
     Quantity, RulesTxn, StackKind, activation_payment, payments, triggers,
@@ -361,13 +361,15 @@ pub(super) fn step_payment_node(
                 return txn.decide(task, node, false, false);
             }
             let locked = txn.bind_resolution_mana(&task, cost, None)?;
-            if cost.colored.is_empty()
+            if (cost.colored.is_empty() && cost.parts.is_empty())
                 || txn.can_pay_for(
                     player,
                     &locked,
-                    payments::ManaUse::Resolution {
-                        x_cost: cost.contains_x,
-                    },
+                    payments::ManaUse::other(
+                        txn,
+                        player,
+                        payments::CostMarks::of(&locked).with_x(cost.contains_x),
+                    )?,
                 )?
                 || txn
                     .state
@@ -376,7 +378,7 @@ pub(super) fn step_payment_node(
                     .values()
                     .any(|object| txn.validate_mana_activation(player, object.id).is_ok())
             {
-                txn.begin_kernel_payment(task, player, locked, times)?;
+                txn.begin_kernel_payment(task, player, locked, node.pays_any(), times)?;
             } else {
                 txn.decide(task, node, false, false)?;
             }
@@ -430,10 +432,7 @@ fn bind_resolution_mana(
         _ if x.is_some() => return Err("payment X without its binder".into()),
         _ => task,
     };
-    let once = ManaCost {
-        generic: txn.control_amount(task, &requirement.generic)?,
-        colored: requirement.colored.clone(),
-    };
+    let once = requirement.of(txn.control_amount(task, &requirement.generic)?);
     Ok(match txn.resolution_times(task)? {
         Some(times) => once.times(&times)?,
         None => once,
@@ -555,6 +554,22 @@ pub(super) fn action_spent(txn: &RulesTxn) -> Result<bool, String> {
     Ok(resolving_action(txn)?.is_some_and(|used| txn.state.rules.action_uses.contains(&used)))
 }
 
+/// CR 608.2c: the mana of one "pay any amount of mana", for its own name or
+/// added to its loop's.
+fn record_paid(txn: &mut RulesTxn, task: &Task, node: &Node, paid: bool) -> Result<(), String> {
+    let amount = match node {
+        Node::IfPays { x: Some(x), .. } if paid => super::super::bound_number(task, x.var)?,
+        _ => Quantity::zero(),
+    };
+    let mut around = task.clone();
+    around.path.pop();
+    if task.path.is_empty() || !txn.node_at(&around)?.0.pays_any() {
+        return evaluated::record_number(txn, task, amount);
+    }
+    around.iterations.pop();
+    evaluated::add_number(txn, &around, &amount)
+}
+
 fn decide(
     txn: &mut RulesTxn,
     task: Task,
@@ -575,6 +590,9 @@ fn decide(
         _ => return Err("invalid kernel decision node".into()),
     };
     txn.record_decision(&task, decision)?;
+    if node.pays_any() {
+        record_paid(txn, &task, node, perform)?;
+    }
     // CR 603.2h: taking the indicated action spends the turn's allowance
     // before the action is performed. A payment has been made by now; a
     // trigger its own events caused is declined as it resolves.

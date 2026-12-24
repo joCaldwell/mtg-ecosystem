@@ -4152,11 +4152,10 @@
       "additionalProperties": false,
       "properties": {
         "colors": {
+          "description": "Its two ways to pay, or the three of `{G/U/P}`.",
           "items": {
             "$ref": "#/$defs/HybridPayment"
           },
-          "maxItems": 2,
-          "minItems": 2,
           "type": "array"
         }
       },
@@ -4682,7 +4681,7 @@
       ]
     },
     "CostPart": {
-      "description": "A part of a mana cost: a symbol of one color, or the generic mana.",
+      "description": "A part of a mana cost: a symbol of one color, the generic mana, or mana that\nonly some mana pays ([`mtg_contracts::ManaPart`]).",
       "oneOf": [
         {
           "enum": [
@@ -4699,6 +4698,18 @@
           },
           "required": [
             "color"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "only": {
+              "$ref": "#/$defs/ManaTest"
+            }
+          },
+          "required": [
+            "only"
           ],
           "type": "object"
         }
@@ -6160,6 +6171,47 @@
       ],
       "type": "string"
     },
+    "GroupSpend": {
+      "additionalProperties": false,
+      "description": "How much of one entry of `Shape::Pay.pool` is spent.",
+      "properties": {
+        "amount": {
+          "$ref": "#/$defs/ExactQuantity"
+        },
+        "group": {
+          "description": "Zero-based index into the pool.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "group",
+        "amount"
+      ],
+      "type": "object"
+    },
+    "GroupSpendOutbound": {
+      "additionalProperties": false,
+      "description": "How much of one entry of `Shape::Pay.pool` is spent.",
+      "properties": {
+        "amount": {
+          "$ref": "#/$defs/ExactQuantity"
+        },
+        "group": {
+          "description": "Zero-based index into the pool.",
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "group",
+        "amount"
+      ],
+      "type": "object"
+    },
     "HybridPayment": {
       "anyOf": [
         {
@@ -6778,6 +6830,7 @@
     },
     "ManaCost": {
       "additionalProperties": false,
+      "description": "The mana of a cost. What reads it whole asks [`Self::total`] or\n[`Self::is_zero`], which count its parts too.",
       "properties": {
         "colored": {
           "items": {
@@ -6787,6 +6840,13 @@
         },
         "generic": {
           "$ref": "#/$defs/ExactQuantity"
+        },
+        "parts": {
+          "description": "Each `by` and `reducible` once, each amount positive.",
+          "items": {
+            "$ref": "#/$defs/ManaPart"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -6914,6 +6974,24 @@
         },
         {
           "additionalProperties": false,
+          "description": "A step after the mana that no other effect here names, in words.",
+          "properties": {
+            "effect": {
+              "const": "step",
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "effect",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "properties": {
             "effect": {
               "const": "other",
@@ -6950,24 +7028,22 @@
         },
         {
           "additionalProperties": false,
-          "description": "Mana already floating: a restricted bucket, or unrestricted mana.",
+          "description": "Mana already floating, by its index in the decision's `ManaPool`.",
           "properties": {
-            "bucket": {
-              "format": "uint32",
-              "maximum": 9007199254740991,
-              "minimum": 0,
-              "type": [
-                "integer",
-                "null"
-              ]
-            },
             "from": {
               "const": "pool",
               "type": "string"
+            },
+            "group": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
             }
           },
           "required": [
-            "from"
+            "from",
+            "group"
           ],
           "type": "object"
         },
@@ -7107,31 +7183,6 @@
       "additionalProperties": false,
       "description": "One mana ability of a source, as it would act now (CR 605.3).",
       "properties": {
-        "buckets": {
-          "additionalProperties": false,
-          "description": "With `eligible`: by color, the [`VisibleRestrictedMana::key`] its mana\nwill have.",
-          "properties": {
-            "B": {
-              "type": "string"
-            },
-            "C": {
-              "type": "string"
-            },
-            "G": {
-              "type": "string"
-            },
-            "R": {
-              "type": "string"
-            },
-            "U": {
-              "type": "string"
-            },
-            "W": {
-              "type": "string"
-            }
-          },
-          "type": "object"
-        },
         "cost": {
           "anyOf": [
             {
@@ -7160,6 +7211,48 @@
           },
           "type": "array"
         },
+        "kinds": {
+          "additionalProperties": false,
+          "description": "By color, the [`VisibleMana::key`] its mana will have in this payment,\nwhere that isn't just its color.",
+          "properties": {
+            "B": {
+              "type": "string"
+            },
+            "C": {
+              "type": "string"
+            },
+            "G": {
+              "type": "string"
+            },
+            "R": {
+              "type": "string"
+            },
+            "U": {
+              "type": "string"
+            },
+            "W": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "left": {
+          "description": "CR 602.5b: how often it can still be activated, where a limit on each\nturn, its source's counters or, without a tap, its source leaving says so.",
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "marks": {
+          "description": "CR 106.3: what this payment's cost, or a card the payer may look at,\nasks of a mana's source that this source is.",
+          "items": {
+            "$ref": "#/$defs/SourceMark"
+          },
+          "type": "array"
+        },
         "outputs": {
           "description": "The mana each choosable production adds, one entry per choice;\n`PayAnswer::Activate.output` names one. Empty when the choices are\ntoo many to list (the color is then asked as the ability resolves).",
           "items": {
@@ -7175,8 +7268,20 @@
           "type": "boolean"
         },
         "reversible": {
-          "description": "CR 734.1: a cancelled payment reverses this activation; false when\nit is kept whole (life paid, a rider such as damage).",
+          "description": "CR 734.1: a cancelled payment reverses this activation; false when\nit is kept whole (life paid, a further step such as damage).",
           "type": "boolean"
+        },
+        "taps": {
+          "description": "CR 106.12: activating it taps its source for mana.",
+          "type": "boolean"
+        },
+        "then": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ManaSteps"
+            }
+          ],
+          "description": "What its steps after the mana mean to its controller; `effects` lists\nthem."
         }
       },
       "required": [
@@ -7185,45 +7290,33 @@
       ],
       "type": "object"
     },
-    "ManaPool": {
+    "ManaPart": {
       "additionalProperties": false,
+      "description": "Mana of a cost that only some mana pays, and that no color says: {S}\n(CR 107.4h), or what \"Spend only [mana]\" covers.",
       "properties": {
-        "restricted": {
-          "description": "Eligible buckets in canonical rule and color order (CR 106.6).",
-          "items": {
-            "$ref": "#/$defs/VisibleRestrictedMana"
-          },
-          "type": "array"
+        "amount": {
+          "$ref": "#/$defs/ExactQuantity"
         },
-        "unrestricted": {
-          "additionalProperties": false,
-          "properties": {
-            "B": {
-              "$ref": "#/$defs/ExactQuantity"
-            },
-            "C": {
-              "$ref": "#/$defs/ExactQuantity"
-            },
-            "G": {
-              "$ref": "#/$defs/ExactQuantity"
-            },
-            "R": {
-              "$ref": "#/$defs/ExactQuantity"
-            },
-            "U": {
-              "$ref": "#/$defs/ExactQuantity"
-            },
-            "W": {
-              "$ref": "#/$defs/ExactQuantity"
-            }
-          },
-          "type": "object"
+        "by": {
+          "$ref": "#/$defs/ManaTest"
+        },
+        "reducible": {
+          "description": "CR 118.7: it is generic mana, which a cost reduction takes off.",
+          "type": "boolean"
         }
       },
       "required": [
-        "unrestricted"
+        "amount",
+        "by"
       ],
       "type": "object"
+    },
+    "ManaPool": {
+      "description": "The mana a payment may spend, each entry a kind that can matter to it, in\ncanonical order: without a rule first (CR 106.6).",
+      "items": {
+        "$ref": "#/$defs/VisibleMana"
+      },
+      "type": "array"
     },
     "ManaSource": {
       "additionalProperties": false,
@@ -7258,6 +7351,50 @@
       ],
       "type": "object"
     },
+    "ManaSteps": {
+      "description": "What the steps of a mana ability after its mana mean to the player who\nactivates it, the best first.",
+      "oneOf": [
+        {
+          "enum": [
+            "none",
+            "harmless"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "costly",
+          "description": "They cost the player something.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "Only the player can judge them.",
+          "type": "string"
+        }
+      ]
+    },
+    "ManaTest": {
+      "additionalProperties": false,
+      "properties": {
+        "colors": {
+          "items": {
+            "$ref": "#/$defs/Color"
+          },
+          "type": "array"
+        },
+        "from": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceMark"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
     "ManaText": {
       "description": "CR 605.3b, 611.3a: what the whole text of a permanent's copiable values\nmay change about the mana a payment makes, whether or not that text is\nactive now.",
       "oneOf": [
@@ -7274,6 +7411,26 @@
         {
           "const": "unproved",
           "description": "It may change more, or read it.",
+          "type": "string"
+        }
+      ]
+    },
+    "ManaUntil": {
+      "description": "CR 500.5, 500.5a, 514.2: when unspent mana is lost, soonest first.",
+      "oneOf": [
+        {
+          "const": "step",
+          "description": "As the step or phase it was made in ends.",
+          "type": "string"
+        },
+        {
+          "const": "combat",
+          "description": "As the combat phase ends.",
+          "type": "string"
+        },
+        {
+          "const": "turn",
+          "description": "As the cleanup step ends.",
           "type": "string"
         }
       ]
@@ -7754,84 +7911,22 @@
         },
         {
           "additionalProperties": false,
+          "description": "In the pool's order, each entry once.",
           "properties": {
             "step": {
               "const": "spend",
               "type": "string"
             },
-            "unrestricted": {
-              "additionalProperties": false,
-              "properties": {
-                "B": {
-                  "$ref": "#/$defs/ExactQuantity"
-                },
-                "C": {
-                  "$ref": "#/$defs/ExactQuantity"
-                },
-                "G": {
-                  "$ref": "#/$defs/ExactQuantity"
-                },
-                "R": {
-                  "$ref": "#/$defs/ExactQuantity"
-                },
-                "U": {
-                  "$ref": "#/$defs/ExactQuantity"
-                },
-                "W": {
-                  "$ref": "#/$defs/ExactQuantity"
-                }
-              },
-              "type": "object"
-            }
-          },
-          "required": [
-            "step",
-            "unrestricted"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "restricted": {
+            "units": {
               "items": {
-                "$ref": "#/$defs/RestrictedSpend"
+                "$ref": "#/$defs/GroupSpend"
               },
               "type": "array"
-            },
-            "step": {
-              "const": "spend_restricted",
-              "type": "string"
-            },
-            "unrestricted": {
-              "additionalProperties": false,
-              "properties": {
-                "B": {
-                  "$ref": "#/$defs/ExactQuantity"
-                },
-                "C": {
-                  "$ref": "#/$defs/ExactQuantity"
-                },
-                "G": {
-                  "$ref": "#/$defs/ExactQuantity"
-                },
-                "R": {
-                  "$ref": "#/$defs/ExactQuantity"
-                },
-                "U": {
-                  "$ref": "#/$defs/ExactQuantity"
-                },
-                "W": {
-                  "$ref": "#/$defs/ExactQuantity"
-                }
-              },
-              "type": "object"
             }
           },
           "required": [
             "step",
-            "unrestricted",
-            "restricted"
+            "units"
           ],
           "type": "object"
         }
@@ -7918,84 +8013,22 @@
         },
         {
           "additionalProperties": false,
+          "description": "In the pool's order, each entry once.",
           "properties": {
             "step": {
               "const": "spend",
               "type": "string"
             },
-            "unrestricted": {
-              "additionalProperties": false,
-              "properties": {
-                "B": {
-                  "$ref": "#/$defs/ExactQuantity"
-                },
-                "C": {
-                  "$ref": "#/$defs/ExactQuantity"
-                },
-                "G": {
-                  "$ref": "#/$defs/ExactQuantity"
-                },
-                "R": {
-                  "$ref": "#/$defs/ExactQuantity"
-                },
-                "U": {
-                  "$ref": "#/$defs/ExactQuantity"
-                },
-                "W": {
-                  "$ref": "#/$defs/ExactQuantity"
-                }
-              },
-              "type": "object"
-            }
-          },
-          "required": [
-            "step",
-            "unrestricted"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "restricted": {
+            "units": {
               "items": {
-                "$ref": "#/$defs/RestrictedSpendOutbound"
+                "$ref": "#/$defs/GroupSpendOutbound"
               },
               "type": "array"
-            },
-            "step": {
-              "const": "spend_restricted",
-              "type": "string"
-            },
-            "unrestricted": {
-              "additionalProperties": false,
-              "properties": {
-                "B": {
-                  "$ref": "#/$defs/ExactQuantity"
-                },
-                "C": {
-                  "$ref": "#/$defs/ExactQuantity"
-                },
-                "G": {
-                  "$ref": "#/$defs/ExactQuantity"
-                },
-                "R": {
-                  "$ref": "#/$defs/ExactQuantity"
-                },
-                "U": {
-                  "$ref": "#/$defs/ExactQuantity"
-                },
-                "W": {
-                  "$ref": "#/$defs/ExactQuantity"
-                }
-              },
-              "type": "object"
             }
           },
           "required": [
             "step",
-            "unrestricted",
-            "restricted"
+            "units"
           ],
           "type": "object"
         }
@@ -8007,6 +8040,16 @@
           "additionalProperties": false,
           "description": "`equivalent`: every legal way to pay leaves the same board (design\nE): an empty pool, no tap payment, undo or delve, and sources whose\noptions are one mana each, free of costs, side effects and spend\nrestrictions, of which exactly one multiset pays.",
           "properties": {
+            "delve": {
+              "description": "CR 601.2h, 702.66a: how many cards in the payer's graveyard could\npay this spell's generic mana, from the first question on. They\nare chosen after `PayAnswer::Finish`, which asks for them once the\nmana made can pay the rest.",
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "equivalent": {
               "type": "boolean"
             },
@@ -8391,6 +8434,16 @@
           "description": "The mana still floating once the plan has paid, except reserve mana\npicked for a source that still waits: such a source isn't in `funded`.",
           "items": {
             "$ref": "#/$defs/PaidMana"
+          },
+          "type": "array"
+        },
+        "parts": {
+          "description": "Per owed part that only some mana pays, in order: what pays it.",
+          "items": {
+            "items": {
+              "$ref": "#/$defs/PaidMana"
+            },
+            "type": "array"
           },
           "type": "array"
         },
@@ -10525,24 +10578,18 @@
         "amount": {
           "$ref": "#/$defs/ExactQuantity"
         },
-        "bucket": {
-          "description": "Index into the decision's `ManaPool.restricted`; absent for\nunrestricted mana.",
+        "group": {
+          "description": "Index into the decision's `ManaPool`.",
           "format": "uint32",
           "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "color": {
-          "$ref": "#/$defs/Color"
+          "type": "integer"
         },
         "pays": {
           "$ref": "#/$defs/ReserveUse"
         }
       },
       "required": [
-        "color",
+        "group",
         "pays",
         "amount"
       ],
@@ -10555,25 +10602,19 @@
         "amount": {
           "$ref": "#/$defs/ExactQuantity"
         },
-        "bucket": {
-          "description": "Index into the decision's `ManaPool.restricted`; absent for\nunrestricted mana.",
+        "group": {
+          "description": "Index into the decision's `ManaPool`.",
           "format": "uint32",
           "maximum": 9007199254740991,
           "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "color": {
-          "$ref": "#/$defs/Color"
+          "type": "integer"
         },
         "pays": {
           "$ref": "#/$defs/ReserveUse"
         }
       },
       "required": [
-        "color",
+        "group",
         "pays",
         "amount"
       ],
@@ -10618,47 +10659,6 @@
           "type": "object"
         }
       ]
-    },
-    "RestrictedSpend": {
-      "additionalProperties": false,
-      "description": "One bucket allocation submitted in `PayAnswer::SpendRestricted`.",
-      "properties": {
-        "amount": {
-          "$ref": "#/$defs/ExactQuantity"
-        },
-        "bucket": {
-          "description": "Zero-based index into `Shape::Pay.pool.restricted`.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "bucket",
-        "amount"
-      ],
-      "type": "object"
-    },
-    "RestrictedSpendOutbound": {
-      "additionalProperties": false,
-      "description": "One bucket allocation submitted in `PayAnswer::SpendRestricted`.",
-      "properties": {
-        "amount": {
-          "$ref": "#/$defs/ExactQuantity"
-        },
-        "bucket": {
-          "description": "Zero-based index into `Shape::Pay.pool.restricted`.",
-          "format": "uint32",
-          "maximum": 9007199254740991,
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "bucket",
-        "amount"
-      ],
-      "type": "object"
     },
     "ResumeState": {
       "oneOf": [
@@ -11394,6 +11394,20 @@
           "type": "object"
         }
       ]
+    },
+    "SourceMark": {
+      "description": "CR 106.3: what a mana's source was as the mana was made, where a card asks.",
+      "enum": [
+        "snow",
+        "artifact",
+        "creature",
+        "land",
+        "basic",
+        "treasure",
+        "cave",
+        "desert"
+      ],
+      "type": "string"
     },
     "SpendAs": {
       "description": "CR 609.4b, 118.14: how freely mana pays for a spell cast this way.\nWider spending sorts later.",
@@ -12416,26 +12430,20 @@
           "additionalProperties": false,
           "description": "Named as in [`ReservePick`].",
           "properties": {
-            "bucket": {
-              "format": "uint32",
-              "maximum": 9007199254740991,
-              "minimum": 0,
-              "type": [
-                "integer",
-                "null"
-              ]
-            },
-            "color": {
-              "$ref": "#/$defs/Color"
-            },
             "from": {
               "const": "pool",
               "type": "string"
+            },
+            "group": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
             }
           },
           "required": [
             "from",
-            "color"
+            "group"
           ],
           "type": "object"
         }
@@ -14263,6 +14271,76 @@
       ],
       "type": "object"
     },
+    "VisibleMana": {
+      "additionalProperties": false,
+      "description": "CR 106.4a-b: some mana of one kind. Pools are public. In a payment, mana\nthat nothing can tell apart is one entry, without `until` and `emptying`.",
+      "properties": {
+        "amount": {
+          "$ref": "#/$defs/ExactQuantity"
+        },
+        "color": {
+          "$ref": "#/$defs/Color"
+        },
+        "emptying": {
+          "description": "CR 106.4, 500.5: it is lost as the current step ends.",
+          "type": "boolean"
+        },
+        "key": {
+          "description": "The same in every pool for the same kind: the color for mana that\nnothing sets apart.",
+          "type": "string"
+        },
+        "marks": {
+          "description": "CR 106.3: what its source was.",
+          "items": {
+            "$ref": "#/$defs/SourceMark"
+          },
+          "type": "array"
+        },
+        "rule": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VisibleManaRule"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "until": {
+          "$ref": "#/$defs/ManaUntil"
+        }
+      },
+      "required": [
+        "key",
+        "color",
+        "amount"
+      ],
+      "type": "object"
+    },
+    "VisibleManaRule": {
+      "additionalProperties": false,
+      "description": "CR 106.6: what mana may be spent on, and what spending it does.",
+      "properties": {
+        "key": {
+          "description": "Opaque: equal for equal rules.",
+          "type": "string"
+        },
+        "label": {
+          "description": "Full display text for the mana pool chip.",
+          "type": "string"
+        },
+        "short_label": {
+          "description": "Short display text for spend controls (\"for spells or abilities\").",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "label",
+        "short_label"
+      ],
+      "type": "object"
+    },
     "VisibleMoveReason": {
       "description": "CR 122.1h finality, 903.9b commander; any other\neffect names its source only when this viewer can see it.",
       "oneOf": [
@@ -14913,31 +14991,6 @@
           },
           "type": "object"
         },
-        "emptying_mana": {
-          "additionalProperties": false,
-          "description": "CR 106.4, 500.5, 514.2: the mana by color, restricted units included,\nthe engine empties from this pool as the current step ends; mana kept\nuntil end of turn stays out of it until a cleanup step ends. Absent\nwhen nothing would empty.",
-          "properties": {
-            "B": {
-              "$ref": "#/$defs/ExactQuantity"
-            },
-            "C": {
-              "$ref": "#/$defs/ExactQuantity"
-            },
-            "G": {
-              "$ref": "#/$defs/ExactQuantity"
-            },
-            "R": {
-              "$ref": "#/$defs/ExactQuantity"
-            },
-            "U": {
-              "$ref": "#/$defs/ExactQuantity"
-            },
-            "W": {
-              "$ref": "#/$defs/ExactQuantity"
-            }
-          },
-          "type": "object"
-        },
         "exile": {
           "description": "Public viewer handles, grouped by physical owner (CR406.1–3).",
           "items": {
@@ -14999,29 +15052,11 @@
           ]
         },
         "mana": {
-          "additionalProperties": false,
-          "description": "Unrestricted mana only; restricted units are in `restricted_mana`.",
-          "properties": {
-            "B": {
-              "$ref": "#/$defs/ExactQuantity"
-            },
-            "C": {
-              "$ref": "#/$defs/ExactQuantity"
-            },
-            "G": {
-              "$ref": "#/$defs/ExactQuantity"
-            },
-            "R": {
-              "$ref": "#/$defs/ExactQuantity"
-            },
-            "U": {
-              "$ref": "#/$defs/ExactQuantity"
-            },
-            "W": {
-              "$ref": "#/$defs/ExactQuantity"
-            }
+          "description": "CR 106.4a-b: players announce the mana left in their pools, so pools\nare public, with what the mana may be spent on (CR 106.6). Without a\nrule first, each in canonical order.",
+          "items": {
+            "$ref": "#/$defs/VisibleMana"
           },
-          "type": "object"
+          "type": "array"
         },
         "monarch": {
           "type": "boolean"
@@ -15031,13 +15066,6 @@
           "maximum": 255,
           "minimum": 0,
           "type": "integer"
-        },
-        "restricted_mana": {
-          "description": "CR 106.4a-b: players announce the mana left in their pools, so pools\nare public. CR 106.6: restricted units keep their canonical order.",
-          "items": {
-            "$ref": "#/$defs/VisibleRestrictedMana"
-          },
-          "type": "array"
         },
         "status": {
           "$ref": "#/$defs/PlayerStatus"
@@ -15077,38 +15105,6 @@
       },
       "required": [
         "does"
-      ],
-      "type": "object"
-    },
-    "VisibleRestrictedMana": {
-      "additionalProperties": false,
-      "description": "CR 106.6: a restricted mana bucket in a visible pool or payment shape.",
-      "properties": {
-        "amount": {
-          "$ref": "#/$defs/ExactQuantity"
-        },
-        "color": {
-          "$ref": "#/$defs/Color"
-        },
-        "key": {
-          "description": "Opaque canonical key for matching buckets across consecutive pools.",
-          "type": "string"
-        },
-        "label": {
-          "description": "Full display text for the mana pool chip.",
-          "type": "string"
-        },
-        "short_label": {
-          "description": "Short display text for spend controls (\"for spells or abilities\").",
-          "type": "string"
-        }
-      },
-      "required": [
-        "key",
-        "color",
-        "amount",
-        "label",
-        "short_label"
       ],
       "type": "object"
     },

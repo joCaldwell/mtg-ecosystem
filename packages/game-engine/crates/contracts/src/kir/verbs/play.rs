@@ -99,10 +99,7 @@ impl PermissionCost {
 
     /// CR 118.9: "without paying its mana cost".
     pub fn free() -> Self {
-        Self::mana(crate::ManaCost {
-            generic: crate::Quantity::zero(),
-            colored: vec![],
-        })
+        Self::mana(crate::ManaCost::default())
     }
 
     /// CR 118.9: "for [mana] rather than its mana cost".

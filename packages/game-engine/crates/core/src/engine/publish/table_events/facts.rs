@@ -95,13 +95,7 @@ pub(super) fn mana(
     else {
         return None;
     };
-    let mut amounts = BTreeMap::<Color, Quantity>::new();
-    for bucket in &production.buckets {
-        amounts.entry(bucket.color).or_default().add(&bucket.amount);
-    }
-    let mana: Vec<_> = amounts
-        .into_iter()
-        .filter(|(_, amount)| *amount > Quantity::zero())
+    let mana: Vec<_> = (production.units.by_color().into_iter())
         .map(|(color, amount)| VisibleAddedMana { color, amount })
         .collect();
     let source = (production.source, before.zone(production.source));

@@ -264,13 +264,7 @@ pub(super) fn produced_type_holds(
     production: &ManaProductionFacts,
 ) -> bool {
     required.is_none_or(|required| {
-        required.among(
-            production
-                .buckets
-                .iter()
-                .filter(|bucket| bucket.amount > Quantity::zero())
-                .map(|bucket| bucket.color),
-        )
+        required.among((production.units.iter()).map(|unit| unit.kind.color))
     })
 }
 

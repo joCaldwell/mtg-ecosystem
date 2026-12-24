@@ -244,9 +244,7 @@ impl RulesTxn {
                         steps: StepCounts::default(),
                         failed_draw: false,
                         life: prepared.config.initial_life(PlayerId(p)),
-                        mana: BTreeMap::new(),
-                        kept_mana: BTreeMap::new(),
-                        restricted_mana: vec![],
+                        mana: ManaUnits::new(),
                         status: PlayerStatus::Live,
                         last_known: None,
                     })
@@ -434,7 +432,7 @@ impl RulesTxn {
             .rules
             .players
             .get(player.0 as usize)
-            .map(|p| p.mana.get(&color).cloned().unwrap_or_default())
+            .map(|p| (p.mana).sum(|kind| kind.rule.is_none() && kind.color == color))
     }
     /// CR 608.2d: whether an instruction of a resolving spell or stack
     /// ability asks the pending question, rather than a mana ability
@@ -498,50 +496,63 @@ impl Game {
             ..
         }) = self.advance(Budget::unlimited())
         {
-            // CR 106.6: unrestricted mana short of the cost spends the
-            // restricted units this purchase can use as well.
-            let Ok(remaining) = self.payment_pool(player, &cost) else {
-                let mut need = cost;
-                for (color, n) in &pool.unrestricted {
-                    spend_toward(&mut need, *color, n);
-                }
-                let restricted = (pool.restricted.into_iter().enumerate())
-                    .filter_map(|(i, unit)| {
-                        let amount = spend_toward(&mut need, unit.color, &unit.amount);
-                        (amount > Quantity::zero()).then_some(mtg_view::RestrictedSpend {
-                            bucket: i as u32,
-                            amount,
-                        })
-                    })
-                    .collect();
-                let pay = PayAnswer::SpendRestricted {
-                    unrestricted: (pool.unrestricted.into_iter())
-                        .filter(|(_, n)| *n > Quantity::zero())
-                        .collect(),
-                    restricted,
-                };
-                self.respond(player, id, Answer::Pay { pay }).unwrap();
-                self.advance(Budget::unlimited());
-                return;
-            };
-            let unrestricted = pool
-                .unrestricted
-                .into_iter()
-                .filter_map(|(color, mut amount)| {
-                    amount.subtract(&remaining.get(&color).cloned().unwrap_or_default());
-                    (amount > Quantity::zero()).then_some((color, amount))
+            // CR 106.6: mana with a rule pays only what the rest leaves.
+            let left = self.payment_pool(player, &cost).ok();
+            let mut need = cost;
+            let mut funds: Vec<_> = pool.funds().collect();
+            let mut tested = vec![Quantity::zero(); funds.len()];
+            for (_, fund, amount) in mtg_contracts::mana_spend::pay_parts(&mut need, &mut funds) {
+                tested[fund].add(&amount);
+            }
+            let units = (0u32..)
+                .zip(&pool.0)
+                .filter_map(|(group, mana)| {
+                    let amount = match &left {
+                        Some(_) if mana.rule.is_some() => return None,
+                        Some(left) => {
+                            let mut spent = mana.amount.clone();
+                            spent.subtract(&left.get(&mana.color).cloned().unwrap_or_default());
+                            spent
+                        }
+                        None => {
+                            let mut spent = tested[group as usize].clone();
+                            let rest = &funds[group as usize].amount;
+                            spent.add(&spend_toward(&mut need, mana.color, rest));
+                            spent
+                        }
+                    };
+                    (amount > Quantity::zero()).then_some(mtg_view::GroupSpend { group, amount })
                 })
                 .collect();
-            self.respond(
-                player,
-                id,
-                Answer::Pay {
-                    pay: PayAnswer::Spend { unrestricted },
-                },
-            )
-            .unwrap();
+            let pay = PayAnswer::Spend { units };
+            self.respond(player, id, Answer::Pay { pay }).unwrap();
             self.advance(Budget::unlimited());
         }
+    }
+
+    /// Finishes the open mana window and pays, first with mana that has a rule
+    /// (CR 106.6).
+    #[cfg(any(test, feature = "testkit"))]
+    pub fn finish_with_ruled_mana(&mut self) {
+        for _ in 0..2 {
+            let Advance::AwaitingDecision(d) = self.advance(Budget::unlimited()) else {
+                panic!("no payment")
+            };
+            let Shape::Pay {
+                cost, pool, step, ..
+            } = &d.shape
+            else {
+                panic!("no payment: {d:?}")
+            };
+            let pay = match step {
+                PayStep::Produce { .. } => PayAnswer::Finish {
+                    undo_on_failure: true,
+                },
+                PayStep::Spend { .. } => pool.spend(cost).expect("enough mana"),
+            };
+            self.respond(d.player, d.id, Answer::Pay { pay }).unwrap();
+        }
+        self.advance(Budget::unlimited());
     }
 }
 

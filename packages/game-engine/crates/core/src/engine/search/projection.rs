@@ -6,7 +6,6 @@ use crate::engine::history_query::{
     HistoryLedger, HistoryRecord,
 };
 use mtg_contracts::kir::HistoryCombatRole;
-use mtg_contracts::mana_spend::RestrictedMana;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -192,7 +191,7 @@ enum ProjectedHistoryFact {
         step: TurnStep,
         active: PlayerId,
         mana_value: Quantity,
-        spent: BTreeMap<Color, Quantity>,
+        spent: ManaUnits,
         paid_costs: Vec<ChosenOption>,
     },
     Life {
@@ -444,11 +443,8 @@ pub(super) struct BattlefieldHistory {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct PlayerHistory {
-    pub(super) mana: BTreeMap<Color, Quantity>,
-    /// CR 106.4: public, like the pool it marks.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub(super) kept_mana: BTreeMap<Color, Quantity>,
-    pub(super) restricted_mana: Vec<RestrictedMana>,
+    /// CR 106.4a-b, 106.6: public, with the rules future payments apply.
+    pub(super) mana: ManaUnits,
     pub(super) steps: StepCounts,
 }
 
@@ -745,13 +741,7 @@ fn project_sampled_world(
         .players
         .iter()
         .map(|row| PlayerHistory {
-            mana: row.mana.clone(),
-            kept_mana: rules.players[usize::from(row.player.0)].kept_mana.clone(),
-            // CR 106.4a-b and 106.6: the permitted pool includes the
-            // same bound restriction that future payments must apply.
-            restricted_mana: rules.players[usize::from(row.player.0)]
-                .restricted_mana
-                .clone(),
+            mana: rules.players[usize::from(row.player.0)].mana.clone(),
             steps: rules.players[usize::from(row.player.0)].steps,
         })
         .collect::<Vec<_>>()

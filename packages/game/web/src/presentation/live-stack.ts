@@ -2,6 +2,7 @@ import type { PaidAction } from '@multiverse/game-server-sdk';
 import { commanderTaxMark } from '@multiverse/game-ui/badges';
 import type { PlayCard, PlayFace, PlayStackInfo, PlayStackTarget, PlayZone } from '@multiverse/game-ui';
 import { COLOR_WORDS, faceOf } from './live-faces.ts';
+import { costText } from './live-mana.ts';
 import { anonymousTrigger, artOf, departedSource, emblemName, namedApart, seatHandle, sourceOracle, type CardImages, type Printings, type View, type VisibleObject } from './live-printings.ts';
 import { MAX_NAMES } from './log-lines.ts';
 
@@ -171,12 +172,6 @@ function boundLine(action: CostChoiceAction | null | undefined, names: string): 
   return `Removed ${counters(amount, counter ? `${counter} ` : '')} from ${names}`;
 }
 
-/** "{1}{G}", as the decision bar writes an offer's mana (decisions/payment.ts
- * `costText`; presentation may not import decisions). */
-function manaText(cost: { readonly generic: string; readonly colored: readonly string[] }): string {
-  return `${cost.generic !== '0' || !cost.colored.length ? `{${cost.generic}}` : ''}${cost.colored.map((color) => `{${color}}`).join('')}`;
-}
-
 type EventReads = NonNullable<View['stack'][number]['event_reads']>;
 type Departed = NonNullable<Extract<EventReads[number], { kind: 'object' }>['was']>;
 
@@ -245,7 +240,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
   const id = entry.handle ?? entry.spell ?? `stack:${cursor}:${index}`;
   // CR 601.2b: announced options, including alternative costs, in core's order and words.
   const costs = (entry.declared ?? []).map(({ label, mana, times, player }) =>
-    `${label}${player != null ? ` to ${name(player)}` : ''}${mana ? ` ${manaText(mana)}` : ''}${times > 1 ? ` ×${times}` : ''}`);
+    `${label}${player != null ? ` to ${name(player)}` : ''}${mana ? ` ${costText(mana)}` : ''}${times > 1 ? ` ×${times}` : ''}`);
   // Life paid for a Phyrexian symbol is in the paid life line already.
   const payments = entry.hybrid_colors?.filter((choice) => choice !== 'pay_two_life' || entry.paid_costs?.life == null)
     .map((choice) => choice === 'pay_two_life' ? '2 life' : choice === 'pay_two_generic' ? '2 generic mana' : COLOR_WORDS[choice]);

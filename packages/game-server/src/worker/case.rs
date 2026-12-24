@@ -252,8 +252,15 @@ fn in_words(at: &ReplayCursor, seat: PlayerId, answer: &Answer) -> Result<String
             PayAnswer::Tap { picks } => (picks.iter())
                 .map(|pick| format!("tap {} for {}", name(&pick.candidate), plain(&pick.pay)))
                 .collect(),
-            PayAnswer::Spend { unrestricted } => (unrestricted.iter())
-                .map(|(color, amount)| format!("spend {amount} {color:?}"))
+            PayAnswer::Spend { units } => (units.iter())
+                .map(|unit| {
+                    let mana = match &decision.shape {
+                        Shape::Pay { pool, .. } => pool.0.get(unit.group as usize),
+                        _ => None,
+                    };
+                    let color = mana.map_or(String::new(), |mana| format!(" {:?}", mana.color));
+                    format!("spend {}{color}", unit.amount)
+                })
                 .collect(),
             _ => vec![plain(pay)],
         },

@@ -332,17 +332,19 @@ fn validate_effect_node_match(
         // out is not leaving (CR 702.26d), so the skip stays.
         (
             Node::Do(Verb::InstallRule {
-                rule: rule @ mtg_contracts::kir::InstallableRule::UntapSkip { next, .. },
+                rule: rule @ mtg_contracts::kir::InstallableRule::UntapSkip { next, yours, .. },
                 until,
             }),
             ResolvedEffectKind::UntapSkip {
                 target,
                 next: saved,
+                of,
             },
         ) => {
             once && *until == e.duration.until
                 && until.admits(&Lasts::Rule(rule))
                 && next == saved
+                && *of == yours.then_some(e.origin.controller)
                 && e.target_handles.len() == 4
                 && txn
                     .current(*target)

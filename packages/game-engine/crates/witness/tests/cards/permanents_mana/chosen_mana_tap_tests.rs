@@ -55,7 +55,7 @@ fn forge_activation(g: &Game, edit: impl FnOnce(&mut serde_json::Value)) -> Stri
 fn forge_order(g: &Game, selected: &[ObjectId]) -> String {
     forge_activation(g, |a| {
         a["stage"] = serde_json::json!("order");
-        a["order"] = serde_json::json!({"spending": {}, "restricted": [], "selected": selected, "order": null});
+        a["order"] = serde_json::json!({"spending": [], "selected": selected, "order": null});
     })
 }
 
