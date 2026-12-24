@@ -41,10 +41,11 @@ pub(super) fn evaluated(what: &ObjectRef) -> bool {
 }
 
 /// The event whose one selected object "the sacrificed creature", "the
-/// exiled card", "the revealed card" or "the discarded card" names
-/// (CR 701.21a, 118.8, 701.20a, 701.9a). A discard selects only when its
-/// player chooses the card (CR 701.9b) and it is not optional, repeated or
-/// done for each of a group; the lowering reads it only when one card moved.
+/// exiled card", "the revealed card", "the discarded card" or "the creature
+/// tapped this way" names (CR 701.21a, 118.8, 701.20a, 701.9a). An
+/// instruction's discard selects only when its player chooses the card
+/// (CR 701.9b) and it is not optional, repeated or done for each of a group;
+/// the lowering reads it, or a cost's, only when one object was acted on.
 pub(super) fn selected_event(
     cost: Option<&Cost>,
     effect: Option<&Effect>,
@@ -54,9 +55,11 @@ pub(super) fn selected_event(
         (Some(Cost::Sacrifice(cost)), _) => evaluated(&cost.what).then_some(Event::Sacrifice),
         (Some(Cost::Exile(cost)), _) => evaluated(&cost.what).then_some(Event::Exile),
         (Some(Cost::Reveal(cost)), _) => evaluated(&cost.what).then_some(Event::Reveal),
+        (Some(Cost::TapObjects(cost)), _) => evaluated(&cost.what).then_some(Event::Tap),
+        (Some(Cost::Return(cost)), _) => evaluated(&cost.what).then_some(Event::Return),
         (_, Some(Effect::Sacrifice(effect))) => evaluated(&effect.what).then_some(Event::Sacrifice),
         (Some(Cost::Discard(cost)), _) => {
-            chosen_discard(&cost.what, cost.random).then_some(Event::Discard)
+            chosen_discard(&cost.what, None).then_some(Event::Discard)
         }
         (_, Some(Effect::Discard(effect)))
             if effect.optional.is_none()
@@ -68,6 +71,30 @@ pub(super) fn selected_event(
         }
         _ => None,
     }
+}
+
+/// The event a printed "the [event]ed card" or "[event]ed this way" names an
+/// instruction's objects by (CR 406.2, 608.2c, 701.8a, 701.9a, 701.17a,
+/// 701.21a, 701.26a).
+pub(super) fn performed(effect: &Effect) -> Option<ast::ObjectRelationEventResultEvent> {
+    use ast::ObjectRelationEventResultEvent as Event;
+    Some(match effect {
+        Effect::Exile(_) => Event::Exile,
+        Effect::ScanLibrary(scan) if scan.operation == ast::EffectScanLibraryOperation::Exile => {
+            Event::Exile
+        }
+        Effect::MoveZone(effect) => match effect.to.zone {
+            ast::Zone::Exile => Event::Exile,
+            ast::Zone::Hand | ast::Zone::Battlefield => Event::Return,
+            _ => return None,
+        },
+        Effect::ReturnToHand(_) => Event::Return,
+        Effect::Sacrifice(_) => Event::Sacrifice,
+        Effect::Discard(_) => Event::Discard,
+        Effect::Mill(_) => Event::Mill,
+        Effect::Destroy(_) => Event::Destroy,
+        _ => return None,
+    })
 }
 
 fn chosen_discard(what: &ast::CostDiscardWhat, random: Option<bool>) -> bool {
@@ -179,6 +206,16 @@ pub(super) fn produced(effect: &Effect) -> Option<Produced> {
         // is; a later "from it" chooses among its cards, and "that card"
         // names the chosen ones (CR 608.2d).
         effect if inspects_hand(effect) => Some(Produced::InPlace),
+        // CR 701.40a, 701.62a: a manifested card is a new face-down creature.
+        Effect::Variant27(_) | Effect::ManifestDread(_) => Some(Produced::Battlefield),
+        // CR 608.2c: "those tokens" are what every pass of a loop made.
+        Effect::ForEach(each) => match each.effects.as_slice() {
+            [sentence] => match sentence.steps.as_slice() {
+                [step] => produced(step).filter(|made| *made != Produced::InPlace),
+                _ => None,
+            },
+            _ => None,
+        },
         Effect::ChooseObject(effect)
             if matches!(
                 effect.what.as_ref(),
@@ -187,7 +224,8 @@ pub(super) fn produced(effect: &Effect) -> Option<Produced> {
         {
             Some(Produced::InPlace)
         }
-        Effect::CopyCard(_)
+        Effect::Airbend(_)
+        | Effect::CopyCard(_)
         | Effect::CreateToken(_)
         | Effect::Draw(_)
         | Effect::Exile(_)
@@ -260,7 +298,8 @@ pub(super) fn finds(effect: &Effect) -> bool {
 /// object for the next instruction (CR 400.7, 702.26b, d).
 pub(super) fn blocks_prior_object(effect: &Effect) -> bool {
     match effect {
-        Effect::Discard(_)
+        Effect::Airbend(_)
+        | Effect::Discard(_)
         | Effect::Exile(_)
         | Effect::MoveZone(_)
         | Effect::ReturnToHand(_)

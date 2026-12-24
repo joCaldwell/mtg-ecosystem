@@ -4,7 +4,7 @@
     {"answer": {"answer": "pick", "picks": [[1]]}, "decision_id": 1, "player": 0},
     {"answer": {"answer": "pick", "picks": [[0]]}, "decision_id": 2, "player": 0},
     {"answer": {"answer": "pay", "pay": {"step": "finish", "undo_on_failure": false}}, "decision_id": 3, "player": 0},
-    {"answer": {"answer": "pay", "pay": {"step": "spend", "unrestricted": {"U": "1"}}}, "decision_id": 4, "player": 0},
+    {"answer": {"answer": "pay", "pay": {"step": "spend", "units": [{"group": 0, "amount": "1"}]}}, "decision_id": 4, "player": 0},
     {"answer": {"answer": "pick", "picks": [[0]]}, "decision_id": 5, "player": 0},
     {"answer": {"answer": "pick", "picks": [[0]]}, "decision_id": 6, "player": 1},
     {"answer": {"answer": "pick", "picks": [[0]]}, "decision_id": 7, "player": 2},
@@ -21,7 +21,7 @@
       {"answer": {"answer": "pick", "picks": [[1]]}, "decision_id": 1, "player": 0},
       {"answer": {"answer": "pick", "picks": [[0]]}, "decision_id": 2, "player": 0},
       {"answer": {"answer": "pay", "pay": {"step": "finish", "undo_on_failure": false}}, "decision_id": 3, "player": 0},
-      {"answer": {"answer": "pay", "pay": {"step": "spend", "unrestricted": {"U": "1"}}}, "decision_id": 4, "player": 0},
+      {"answer": {"answer": "pay", "pay": {"step": "spend", "units": [{"group": 0, "amount": "1"}]}}, "decision_id": 4, "player": 0},
       {"answer": {"answer": "pick", "picks": [[0]]}, "decision_id": 5, "player": 0},
       {"answer": {"answer": "pick", "picks": [[0]]}, "decision_id": 7, "player": 1}
     ]

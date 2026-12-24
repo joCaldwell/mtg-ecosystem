@@ -134,15 +134,18 @@ fn valid_look_tops(
 ) -> Result<bool, String> {
     // A mana cost can sacrifice the look source or a permanent suppressing
     // it. The journal authenticates the original grant in that case. Its
-    // saved boundary must still be the exact pre-announcement top.
+    // saved boundary must still be the exact pre-announcement top. CR 800.4a:
+    // a player who left can have taken the source or the library along.
+    let left = |player: PlayerId| !txn.is_live(player);
     if mana
         .iter()
         .any(|r| r.sacrificed || r.chosen_sacrifice.is_some())
+        || txn.state.rules.original_seating.iter().any(|&p| left(p))
     {
         return Ok(saved.windows(2).all(|w| w[0].0 < w[1].0)
             && saved
                 .iter()
-                .all(|&(p, id)| announcement_top(txn, p, prior) == Some(id)));
+                .all(|&(p, id)| left(p) || announcement_top(txn, p, prior) == Some(id)));
     }
     Ok(saved == txn.look_tops(prior)?)
 }
@@ -192,8 +195,8 @@ fn visible_to(txn: &RulesTxn, viewer: PlayerId, object: &Object) -> bool {
     // public observation journal preserves legitimately announced identity.
     if txn.state.rules.stack.iter().any(|entry| {
         entry.source == Some(object.id)
-            && entry.cast_from == object.zone
-            && matches!(entry.cast_from, Zone::Hand { owner } if owner == entry.controller)
+            && (entry.source_facts.as_ref()).is_some_and(|fact| fact.zone == object.zone)
+            && matches!(object.zone, Zone::Hand { owner } if owner == entry.controller)
             && matches!(&entry.kind, StackKind::Activated { ability: ActivatedAbilityIdentity::Printed { index }, .. }
                     if txn.card_definition(object.id.card).is_ok_and(|d| d.activated.get(*index as usize).is_some_and(|a| a.functioning_zone == FunctioningZone::Hand)))
     }) {

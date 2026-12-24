@@ -12,10 +12,14 @@ impl VerbDesc for Player {
             Verb::Discard {
                 player,
                 amount,
+                up_to,
                 random,
                 what,
             } => {
                 walk.player(player)?;
+                if *up_to && (*random || what.is_some()) {
+                    return kind("up to a number of named or random cards");
+                }
                 if let Some(amount) = amount {
                     walk.amount(amount)?;
                 }
@@ -51,6 +55,7 @@ impl VerbDesc for Player {
             } => walk.single_player(player),
             Verb::GameResult { player, .. }
             | Verb::AddTurns { player, .. }
+            | Verb::LoseMana { player }
             | Verb::Skip { player, .. } => walk.player(player),
             // CR 114.4: each ability functions in the command zone.
             Verb::CreateEmblem {
@@ -104,12 +109,14 @@ impl VerbDesc for Player {
                                         | Verb::Discard { .. }
                                         | Verb::Sacrifice {
                                             player: PlayerExpr::EachPlayer,
-                                            what: SetExpr::Captured {},
+                                            what: SetExpr::Past { reached: None, .. },
                                             count: None,
+                                            up_to: false,
                                         }
                                         | Verb::SetDesignation { .. }
                                         | Verb::AddPhases { .. }
                                         | Verb::AddTurns { .. }
+                                        | Verb::LoseMana { .. }
                                         | Verb::Skip { .. }
                                 )
                             })
@@ -126,7 +133,7 @@ impl VerbDesc for Player {
                 }
                 Ok(())
             }
-            Verb::AddPhases { .. } | Verb::EndTurn {} => Ok(()),
+            Verb::AddPhases { .. } | Verb::EndTurn {} | Verb::SetDayNight { .. } => Ok(()),
             _ => foreign(verb),
         }
     }
@@ -148,6 +155,7 @@ impl VerbDesc for Player {
                     amount,
                     random,
                     what,
+                    ..
                 },
             )) => {
                 walk.audit_evaluated_player(player)?;
@@ -184,9 +192,10 @@ impl VerbDesc for Player {
                     },
                     // CR 104.2b, 104.3e: any denoted player; the core reads "can't
                     // win" and "can't lose" where the result lands.
-                    Verb::GameResult { .. } | Verb::CreateEmblem { .. } | Verb::EndTurn {} => {
-                        Ok(())
-                    }
+                    Verb::GameResult { .. }
+                    | Verb::CreateEmblem { .. }
+                    | Verb::EndTurn {}
+                    | Verb::SetDayNight { .. } => Ok(()),
                     // CR 208.3, 701.12g: the source's own power or toughness.
                     Verb::ExchangeLife {
                         player,
@@ -201,6 +210,7 @@ impl VerbDesc for Player {
                         walk.audit_evaluated_player(player)
                     }
                     Verb::AddTurns { .. } => kind("no turn added"),
+                    Verb::LoseMana { player } => walk.audit_evaluated_player(player),
                     Verb::Skip {
                         player,
                         what,
@@ -219,7 +229,11 @@ impl VerbDesc for Player {
 
     fn nested(&self, _walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
-            Verb::AddPhases { .. } | Verb::AddTurns { .. } | Verb::Skip { .. } => Ok(()),
+            Verb::AddPhases { .. }
+            | Verb::AddTurns { .. }
+            | Verb::LoseMana { .. }
+            | Verb::Skip { .. }
+            | Verb::SetDayNight { .. } => Ok(()),
             _ => nested_default(verb),
         }
     }
@@ -246,6 +260,7 @@ impl VerbDesc for Player {
                 amount,
                 random,
                 what: None,
+                ..
             } => {
                 if *random {
                     out.insert(Capability::RandomPlayerDiscardV1);
@@ -275,8 +290,12 @@ impl VerbDesc for Player {
             Verb::GameResult { .. }
             | Verb::AddPhases { .. }
             | Verb::AddTurns { .. }
+            | Verb::LoseMana { .. }
             | Verb::Skip { .. }
             | Verb::EndTurn {} => {}
+            Verb::SetDayNight { .. } => {
+                out.insert(Capability::DayNightV1);
+            }
             Verb::CreateEmblem { .. } => {
                 out.insert(Capability::EmblemsV1);
             }

@@ -1,18 +1,20 @@
 //! Bounded host search lifecycle. Rules remain in the opaque sampled core;
 //! candidate generation and every rollout policy consume permitted views only.
+//!
+//! Modules:
+//! - `replay`: semantic worklist replay and structural manifest validation.
+//! - `trial`: world construction, single-trial execution, and action-plan stepping.
 use super::{
-    search_candidates::{self, ActionPlan, Candidate, CandidateSet, TargetPlan},
+    search_candidates::{self, ActionPlan, Candidate, CandidateSet},
     search_policy, search_sampler,
 };
 use mtg_contracts::{Catalog, Quantity};
-use mtg_core::{
-    Advance, Answer, Budget, Observation, PayAnswer, PlayerId, PlayerStatus, QueryResult,
-    QueryValue, Reason, RootHandleMap, SampleBuildOutcome, SampledGame, SearchCapture,
-    WorldProposal,
-};
+use mtg_core::{PlayerId, PlayerStatus, SearchCapture, WorldProposal};
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
+use std::collections::VecDeque;
 use std::{
-    collections::{BTreeSet, VecDeque},
+    collections::BTreeSet,
     fs,
     sync::{
         Arc, Mutex,
@@ -22,6 +24,12 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+
+mod replay;
+mod trial;
+
+pub use replay::replay_report;
+use trial::{build_world, run_trial, world_job};
 
 /// Version 2: cast candidates no longer carry a mode (Phase 3B-1).
 pub const REPORT_VERSION: u32 = 2;
@@ -289,573 +297,6 @@ pub struct SearchReport {
     pub stop_reason: Option<String>,
 }
 
-// One private executor vocabulary shares the exact rollout body. The real-Game
-// implementation exists only in diagnostic tests; production still instantiates
-// this code only for the opaque permitted-world SampledGame wrapper.
-trait TrialExecutor: Sized {
-    fn fork(&self) -> Self;
-    fn rule_boundary(&self) -> u64;
-    fn advance(&mut self, budget: Budget) -> Advance;
-    fn observe(&self, viewer: PlayerId, budget: Budget) -> QueryResult;
-    fn check_player_response(
-        &self,
-        viewer: PlayerId,
-        token: mtg_core::DecisionToken,
-        response: Answer,
-        budget: Budget,
-    ) -> QueryResult;
-    fn resume_work(&self, work: mtg_core::Work, budget: Budget) -> QueryResult;
-    fn submit_validated(&mut self, receipt: mtg_core::ValidatedResponse) -> Result<(), String>;
-    fn state_digest(&self) -> Result<String, String>;
-}
-macro_rules! trial_executor {
-    ($kind:ty, $submit:ident) => {
-        impl TrialExecutor for $kind {
-            fn fork(&self) -> Self {
-                <$kind>::fork(self)
-            }
-            fn rule_boundary(&self) -> u64 {
-                <$kind>::rule_boundary(self)
-            }
-            fn advance(&mut self, budget: Budget) -> Advance {
-                <$kind>::advance(self, budget)
-            }
-            fn observe(&self, viewer: PlayerId, budget: Budget) -> QueryResult {
-                <$kind>::observe(self, viewer, budget)
-            }
-            fn check_player_response(
-                &self,
-                viewer: PlayerId,
-                token: mtg_core::DecisionToken,
-                response: Answer,
-                budget: Budget,
-            ) -> QueryResult {
-                <$kind>::check_player_response(self, viewer, token, response, budget)
-            }
-            fn resume_work(&self, work: mtg_core::Work, budget: Budget) -> QueryResult {
-                <$kind>::resume_work(self, work, budget)
-            }
-            fn submit_validated(
-                &mut self,
-                receipt: mtg_core::ValidatedResponse,
-            ) -> Result<(), String> {
-                <$kind>::$submit(self, receipt)
-            }
-            fn state_digest(&self) -> Result<String, String> {
-                <$kind>::state_digest(self)
-            }
-        }
-    };
-}
-trial_executor!(SampledGame, submit_validated);
-#[cfg(test)]
-trial_executor!(mtg_core::Game, submit);
-
-fn complete_query<G: TrialExecutor>(
-    game: &G,
-    control: &Control,
-    counts: &mut TrialCounts,
-    timings: &mut TrialTimings,
-    call: impl FnOnce() -> QueryResult,
-) -> Result<QueryValue, String> {
-    let started = Instant::now();
-    let result = (|| {
-        control.check()?;
-        counts.query()?;
-        let mut result = call();
-        loop {
-            match result {
-                QueryResult::Complete(value) => return Ok(value),
-                QueryResult::Rejected(reason) => return Err(format!("query_rejected:{reason:?}")),
-                QueryResult::Incomplete {
-                    work,
-                    required_minimum,
-                } => {
-                    control.check()?;
-                    counts.query()?;
-                    if required_minimum > QUANTUM {
-                        return Err("resource:unsupported_query_quantum".into());
-                    }
-                    result = game.resume_work(work, Budget::new(QUANTUM));
-                }
-            }
-        }
-    })();
-    timings.query_micros += started.elapsed().as_micros();
-    result
-}
-
-fn observation<G: TrialExecutor>(
-    game: &G,
-    viewer: PlayerId,
-    control: &Control,
-    counts: &mut TrialCounts,
-    timings: &mut TrialTimings,
-) -> Result<Observation, String> {
-    match complete_query(game, control, counts, timings, || {
-        game.observe(viewer, Budget::new(QUANTUM))
-    })? {
-        QueryValue::Observation(value) => Ok(value),
-        _ => Err("unexpected observation query result".into()),
-    }
-}
-fn respond<G: TrialExecutor>(
-    game: &mut G,
-    observation: &Observation,
-    response: Answer,
-    control: &Control,
-    counts: &mut TrialCounts,
-    timings: &mut TrialTimings,
-) -> Result<(), String> {
-    let token = observation
-        .decision
-        .as_ref()
-        .ok_or("missing sampled decision")?
-        .id
-        .clone();
-    let value = complete_query(game, control, counts, timings, || {
-        game.check_player_response(
-            observation.view.viewer,
-            token,
-            response,
-            Budget::new(QUANTUM),
-        )
-    })?;
-    let QueryValue::Validated(receipt) = value else {
-        return Err("unexpected validation query result".into());
-    };
-    control.check()?;
-    let apply_started = Instant::now();
-    let submitted = game.submit_validated(receipt);
-    timings.apply_micros += apply_started.elapsed().as_micros();
-    submitted?;
-    counts.accepted_inputs = counts
-        .accepted_inputs
-        .checked_add(1)
-        .ok_or("resource:counter_overflow")?;
-    Ok(())
-}
-fn evaluations(
-    observation: &Observation,
-    terminal: Option<Option<PlayerId>>,
-) -> Vec<PlayerEvaluation> {
-    observation
-        .view
-        .players
-        .iter()
-        .map(|player| {
-            let utility = match terminal {
-                Some(Some(winner)) => Quantity::from(if winner == player.player {
-                    1_000_000
-                } else {
-                    -1_000_000
-                }),
-                Some(None) => Quantity::zero(),
-                None if player.status != PlayerStatus::Live => Quantity::from(-1_000_000),
-                None => {
-                    let mut value = player.life.clone();
-                    value.add(&Quantity::from(i64::from(player.hand_count)));
-                    for object in observation
-                        .view
-                        .objects
-                        .iter()
-                        .filter(|o| o.controller == player.player && crate::policy::in_play(o))
-                    {
-                        if let Some(power) = object
-                            .characteristics
-                            .as_ref()
-                            .and_then(|c| c.power.as_ref())
-                            .filter(|p| **p > Quantity::zero())
-                        {
-                            value.add(power);
-                        }
-                    }
-                    value
-                }
-            };
-            PlayerEvaluation {
-                player: player.player,
-                public_status: player.status,
-                utility,
-            }
-        })
-        .collect()
-}
-struct PlanRecipe {
-    targets: TargetPlan,
-    mana: Vec<mtg_core::ObjectHandle>,
-    spending: std::collections::BTreeMap<mtg_contracts::Color, Quantity>,
-    invocation: bool,
-}
-struct PlanSteps {
-    initial: Answer,
-    initial_sent: bool,
-    targets: TargetPlan,
-    mana_sources: VecDeque<mtg_core::ObjectHandle>,
-    spending: std::collections::BTreeMap<mtg_contracts::Color, Quantity>,
-    invocation: bool,
-    complete: bool,
-}
-impl PlanSteps {
-    fn recipe(candidate: &Candidate) -> PlanRecipe {
-        let (targets, mana, spending, invocation) = match &candidate.plan {
-            ActionPlan::Cast {
-                targets,
-                mana_sources,
-                spending,
-                ..
-            } => (
-                targets.clone(),
-                mana_sources.clone(),
-                spending.clone(),
-                true,
-            ),
-            ActionPlan::Activate {
-                targets,
-                mana_sources,
-                spending,
-                ..
-            } => (
-                targets.clone(),
-                mana_sources.clone(),
-                spending.clone(),
-                true,
-            ),
-            _ => (TargetPlan::None, vec![], Default::default(), false),
-        };
-        PlanRecipe {
-            targets,
-            mana,
-            spending,
-            invocation,
-        }
-    }
-    fn new(candidate: &Candidate, map: &RootHandleMap) -> Result<Self, String> {
-        let PlanRecipe {
-            targets,
-            mana,
-            spending,
-            invocation,
-        } = Self::recipe(candidate);
-        Ok(Self {
-            initial: map.answer(&map.captured_decision()?.pick_one(
-                &mtg_core::Candidate::Action {
-                    action: search_policy::initial_action(&candidate.plan),
-                },
-            )?)?,
-            initial_sent: false,
-            targets: targets.mapped(map)?,
-            mana_sources: mana
-                .iter()
-                .map(|h| map.object(h))
-                .collect::<Result<_, _>>()?,
-            spending,
-            invocation,
-            complete: false,
-        })
-    }
-    fn next(&mut self, observation: &Observation) -> Result<Option<Answer>, String> {
-        if self.complete {
-            return Ok(None);
-        }
-        let request = observation
-            .decision
-            .as_ref()
-            .ok_or("root staged action lost its decision")?;
-        if !self.initial_sent {
-            if !matches!(request.reason, Reason::Priority) {
-                return Err("root action did not start at ordinary priority".into());
-            }
-            self.initial_sent = true;
-            return Ok(Some(self.initial.clone()));
-        }
-        if !self.invocation {
-            self.complete = true;
-            return Ok(None);
-        }
-        let entry = observation
-            .view
-            .stack
-            .first()
-            .ok_or("root invocation disappeared before paid completion")?;
-        if entry.cast_complete {
-            self.complete = true;
-            return Ok(None);
-        }
-        Ok(Some(match request.reason {
-            Reason::Targets { .. } => search_policy::target_answer(&self.targets, request)?,
-            Reason::Mana { .. } => match self.mana_sources.pop_front() {
-                Some(object) => crate::policy::payment_source(request, object)?,
-                None => Answer::Pay {
-                    pay: PayAnswer::Finish {
-                        undo_on_failure: true,
-                    },
-                },
-            },
-            Reason::SpendMana { .. } => Answer::Pay {
-                pay: PayAnswer::Spend {
-                    unrestricted: self.spending.clone(),
-                },
-            },
-            _ => return Err("unexpected root announcement continuation".into()),
-        }))
-    }
-}
-fn run_trial(
-    base: &SampledGame,
-    map: &RootHandleMap,
-    candidate: &Candidate,
-    viewer: PlayerId,
-    catalog: &Catalog,
-    control: &Control,
-) -> (TrialCounts, TrialOutcome, TrialTimings) {
-    run_trial_body(
-        base,
-        || PlanSteps::new(candidate, map),
-        viewer,
-        catalog,
-        control,
-    )
-}
-fn run_trial_body<G: TrialExecutor>(
-    base: &G,
-    initialize_plan: impl FnOnce() -> Result<PlanSteps, String>,
-    viewer: PlayerId,
-    catalog: &Catalog,
-    control: &Control,
-) -> (TrialCounts, TrialOutcome, TrialTimings) {
-    let inclusive_started = Instant::now();
-    let mut timings = TrialTimings::default();
-    let mut counts = TrialCounts::default();
-    let fork_started = Instant::now();
-    let mut game = base.fork();
-    timings.fork_micros = fork_started.elapsed().as_micros();
-    let beginning = game.rule_boundary();
-    let mut root_complete = false;
-    let result = (|| -> Result<TrialOutcome, String> {
-        let mut plan = initialize_plan()?;
-        loop {
-            control.check()?;
-            counts.advance()?;
-            let advance_started = Instant::now();
-            let next = game.advance(Budget::new(QUANTUM));
-            timings.advance_micros += advance_started.elapsed().as_micros();
-            counts.rule_steps = game
-                .rule_boundary()
-                .checked_sub(beginning)
-                .ok_or("sample boundary moved backwards")?;
-            match next {
-                Advance::Suspended { .. } => continue,
-                Advance::Fault(reason) => return Ok(TrialOutcome::EngineFault { reason }),
-                Advance::Finished { winner } => {
-                    let view = observation(&game, viewer, control, &mut counts, &mut timings)?;
-                    let eval_started = Instant::now();
-                    let values = evaluations(&view, Some(Some(winner)));
-                    timings.evaluation_micros += eval_started.elapsed().as_micros();
-                    let digest_started = Instant::now();
-                    let digest = game.state_digest();
-                    timings.full_state_digest_micros += digest_started.elapsed().as_micros();
-                    return Ok(TrialOutcome::Terminal {
-                        winner: Some(winner),
-                        evaluations: values,
-                        state_sha256: digest?,
-                    });
-                }
-                Advance::Draw => {
-                    let view = observation(&game, viewer, control, &mut counts, &mut timings)?;
-                    let eval_started = Instant::now();
-                    let values = evaluations(&view, Some(None));
-                    timings.evaluation_micros += eval_started.elapsed().as_micros();
-                    let digest_started = Instant::now();
-                    let digest = game.state_digest();
-                    timings.full_state_digest_micros += digest_started.elapsed().as_micros();
-                    return Ok(TrialOutcome::Terminal {
-                        winner: None,
-                        evaluations: values,
-                        state_sha256: digest?,
-                    });
-                }
-                Advance::AwaitingDecision(request) => {
-                    if counts.accepted_inputs >= HORIZON {
-                        let view = observation(&game, viewer, control, &mut counts, &mut timings)?;
-                        let eval_started = Instant::now();
-                        let values = evaluations(&view, None);
-                        timings.evaluation_micros += eval_started.elapsed().as_micros();
-                        let digest_started = Instant::now();
-                        let digest = game.state_digest();
-                        timings.full_state_digest_micros += digest_started.elapsed().as_micros();
-                        return Ok(TrialOutcome::Horizon {
-                            evaluations: values,
-                            state_sha256: digest?,
-                        });
-                    }
-                    // Trusted host uses only chooser identity from the raw
-                    // request; the policy receives the scoped observation.
-                    let view =
-                        observation(&game, request.player, control, &mut counts, &mut timings)?;
-                    let policy_started = Instant::now();
-                    let chosen = (|| -> Result<Answer, String> {
-                        if let Some(response) = plan.next(&view)? {
-                            Ok(response)
-                        } else {
-                            root_complete = true;
-                            search_policy::choose(catalog, &view, &mut || control.check())
-                        }
-                    })();
-                    timings.policy_micros += policy_started.elapsed().as_micros();
-                    let response = chosen?;
-                    respond(
-                        &mut game,
-                        &view,
-                        response,
-                        control,
-                        &mut counts,
-                        &mut timings,
-                    )?;
-                }
-            }
-        }
-    })();
-    let outcome = match result {
-        Ok(outcome) => outcome,
-        Err(reason) if reason.starts_with("resource:") => {
-            TrialOutcome::ResourceTruncated { reason }
-        }
-        Err(reason) if !root_complete => TrialOutcome::InfeasibleCandidate { reason },
-        Err(reason) => TrialOutcome::PolicyFailure { reason },
-    };
-    let disposal_started = Instant::now();
-    drop(game);
-    timings.disposal_micros = disposal_started.elapsed().as_micros();
-    timings.inclusive_trial_micros = inclusive_started.elapsed().as_micros();
-    (counts, outcome, timings)
-}
-fn build_world(
-    catalog: &Catalog,
-    capture: &SearchCapture,
-    proposal: WorldProposal,
-    control: &Control,
-    calls: &mut u64,
-) -> Result<(SampledGame, RootHandleMap), String> {
-    control.check()?;
-    *calls += 1;
-    let mut result = SampledGame::build(catalog.clone(), capture, proposal, Budget::new(QUANTUM));
-    loop {
-        match result {
-            SampleBuildOutcome::Complete { game, root_map } => return Ok((game, root_map)),
-            SampleBuildOutcome::Rejected(reason) => {
-                return Err(format!("world_rejected:{reason:?}"));
-            }
-            SampleBuildOutcome::Incomplete {
-                work,
-                required_minimum,
-            } => {
-                control.check()?;
-                if *calls >= CORE_CALL_LIMIT || required_minimum > QUANTUM {
-                    return Err("resource:world_build_limit".into());
-                }
-                *calls += 1;
-                result = work.resume(Budget::new(QUANTUM));
-            }
-        }
-    }
-}
-fn world_job(
-    catalog: &Catalog,
-    capture: &SearchCapture,
-    proposal: WorldProposal,
-    candidates: &[Candidate],
-    control: &Control,
-    extra: bool,
-) -> WorldResult {
-    let world_index = proposal.world_index;
-    let assignment_digest = proposal
-        .assignment_digest()
-        .unwrap_or_else(|_| "invalid-assignment".into());
-    let mut trials = vec![];
-    let mut build_calls = 0;
-    let mut base_disposal_micros = 0;
-    let build_started = Instant::now();
-    let built = if extra && !control.extras_open() {
-        Err("not_started:soft_extra_admission_stop".into())
-    } else {
-        build_world(catalog, capture, proposal, control, &mut build_calls)
-    };
-    let build_micros = build_started.elapsed().as_micros();
-    match built {
-        Ok((base, map)) => {
-            for (candidate_index, candidate) in candidates.iter().enumerate() {
-                let (counts, result, timings) = if extra && !control.extras_open() {
-                    (
-                        TrialCounts::default(),
-                        TrialOutcome::NotStarted {
-                            reason: "soft_extra_admission_stop".into(),
-                        },
-                        TrialTimings::default(),
-                    )
-                } else if let Err(reason) = control.check() {
-                    (
-                        TrialCounts::default(),
-                        TrialOutcome::NotStarted { reason },
-                        TrialTimings::default(),
-                    )
-                } else {
-                    run_trial(
-                        &base,
-                        &map,
-                        candidate,
-                        capture.data().context.observation.view.viewer,
-                        catalog,
-                        control,
-                    )
-                };
-                trials.push(TrialResult {
-                    world_index,
-                    assignment_digest: assignment_digest.clone(),
-                    candidate_index,
-                    candidate_id: candidate.candidate_id.clone(),
-                    counts,
-                    timings,
-                    result,
-                });
-            }
-            let dispose_started = Instant::now();
-            drop(base);
-            base_disposal_micros = dispose_started.elapsed().as_micros();
-        }
-        Err(reason) => {
-            for (candidate_index, candidate) in candidates.iter().enumerate() {
-                let result =
-                    if reason.starts_with("not_started:") || reason.starts_with("resource:") {
-                        TrialOutcome::NotStarted {
-                            reason: reason.clone(),
-                        }
-                    } else {
-                        TrialOutcome::InvalidWorld {
-                            reason: reason.clone(),
-                        }
-                    };
-                trials.push(TrialResult {
-                    world_index,
-                    assignment_digest: assignment_digest.clone(),
-                    candidate_index,
-                    candidate_id: candidate.candidate_id.clone(),
-                    counts: TrialCounts::default(),
-                    timings: TrialTimings::default(),
-                    result,
-                });
-            }
-        }
-    }
-    WorldResult {
-        world_index,
-        assignment_digest,
-        build_calls,
-        build_micros,
-        base_disposal_micros,
-        trials,
-    }
-}
 pub fn memory() -> Result<(u64, u64), String> {
     let status = fs::read_to_string("/proc/self/status")
         .map_err(|e| format!("RSS measurement unavailable: {e}"))?;
@@ -1008,174 +449,21 @@ pub fn run_cancellable(
         })?;
     components.candidate_generation_micros = candidate_started.elapsed().as_micros();
     let sampling_started = Instant::now();
-    let mut proposals = vec![];
-    let mut world_specs = vec![];
-    let mut assignments = BTreeSet::new();
-    let mut attempts = 0u64;
-    let mut shortfall = None;
-    'worlds: for index in 0..DESIRED_WORLDS {
-        for attempt in 0..search_sampler::MAX_DISTINCT_ATTEMPTS {
-            attempts += 1;
-            let proposal = match search_sampler::propose(
-                &capture,
-                &request.public_job_seed,
-                index as u64,
-                attempt,
-                &mut || control.check(),
-            ) {
-                Ok(proposal) => proposal,
-                Err(reason) => {
-                    shortfall = Some(reason);
-                    break 'worlds;
-                }
-            };
-            let assignment_digest = proposal.assignment_digest()?;
-            if assignments.insert(assignment_digest.clone()) {
-                world_specs.push(WorldSpec {
-                    world_index: index as u64,
-                    sampling_attempt: attempt,
-                    assignment_digest,
-                });
-                proposals.push(proposal);
-                break;
-            }
-            if attempt + 1 == search_sampler::MAX_DISTINCT_ATTEMPTS {
-                shortfall = Some(
-                    "distinct assignment retry bound reached; support cardinality not established"
-                        .into(),
-                );
-                break 'worlds;
-            }
-        }
-    }
+    let (proposals, world_specs, attempts, mut shortfall) =
+        sample_distinct_worlds(&capture, &request.public_job_seed, &control)?;
     components.sampling_micros = sampling_started.elapsed().as_micros();
     let produced = proposals.len();
     let pool_started = Instant::now();
-    let pinned = Mutex::new(Vec::new());
-    let mut worlds = vec![];
-    let mut worker_faults = vec![];
-    let monitor_done = AtomicBool::new(false);
-    thread::scope(|scope| {
-        let monitor_control = control.clone();
-        let done = &monitor_done;
-        let monitor = scope.spawn(move || {
-            while !done.load(Ordering::SeqCst) {
-                match memory() {
-                    Ok((rss, peak)) if rss > MEMORY_BYTES || peak > MEMORY_BYTES => {
-                        monitor_control.stop("memory_limit")
-                    }
-                    Err(_) => monitor_control.stop("rss_unavailable"),
-                    _ => {}
-                }
-                thread::sleep(Duration::from_millis(5));
-            }
-        });
-        let (send, receive) = mpsc::sync_channel::<(WorldProposal, bool)>(DESIRED_WORLDS);
-        let receive = Arc::new(Mutex::new(receive));
-        let (results, outcomes) =
-            mpsc::sync_channel::<Result<WorldResult, String>>(DESIRED_WORLDS + WORKERS);
-        let mut workers = vec![];
-        for cpu_id in request.worker_cpu_ids {
-            let queue = receive.clone();
-            let results = results.clone();
-            let control = control.clone();
-            let candidates = &candidates.candidates;
-            let capture = &capture;
-            let pinned = &pinned;
-            workers.push(scope.spawn(move || {
-                // Official safe API: https://docs.rs/core_affinity/0.8.3/core_affinity/
-                // The parent/root manifest supplies four verified physical cores.
-                if !core_affinity::set_for_current(core_affinity::CoreId { id: cpu_id }) {
-                    control.stop("worker_affinity_failed");
-                    let _ = results.send(Err(format!("failed to pin worker CPU{cpu_id}")));
-                    return;
-                }
-                if let Ok(mut ids) = pinned.lock() {
-                    ids.push(cpu_id);
-                }
-                loop {
-                    let job = match queue.lock() {
-                        Ok(queue) => queue.recv(),
-                        Err(_) => {
-                            control.stop("worker_queue_poisoned");
-                            return;
-                        }
-                    };
-                    let Ok((proposal, extra)) = job else { break };
-                    let result = world_job(catalog, capture, proposal, candidates, &control, extra);
-                    if results.send(Ok(result)).is_err() {
-                        break;
-                    }
-                }
-            }));
-        }
-        drop(results);
-        let first = std::cmp::min(MINIMUM_WORLDS, produced);
-        let mut remaining = proposals.into_iter();
-        for proposal in remaining.by_ref().take(first) {
-            if send.send((proposal, false)).is_err() {
-                control.stop("worker_queue_closed");
-                break;
-            }
-        }
-        let mut received = 0;
-        while received < first {
-            if control.check().is_err() {
-                break;
-            }
-            match outcomes.recv_timeout(Duration::from_millis(5)) {
-                Ok(Ok(world)) => {
-                    worlds.push(world);
-                    received += 1
-                }
-                Ok(Err(error)) => {
-                    worker_faults.push(error);
-                    control.stop("worker_fault")
-                }
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-                Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    control.stop("workers_disconnected");
-                    break;
-                }
-            }
-        }
-        let initial_trials = worlds
-            .iter()
-            .flat_map(|world| world.trials.iter().cloned())
-            .collect::<Vec<_>>();
-        let minimum = received == MINIMUM_WORLDS
-            && aggregates(&candidates.candidates, &initial_trials)
-                .iter()
-                .all(|a| a.minimum_met);
-        if minimum && control.check().is_ok() {
-            for proposal in remaining {
-                if send.send((proposal, true)).is_err() {
-                    control.stop("worker_queue_closed");
-                    break;
-                }
-            }
-        } else if shortfall.is_none() {
-            shortfall = Some("minimum phase incomplete; no extra worlds admitted".into())
-        }
-        drop(send);
-        for worker in workers {
-            if worker.join().is_err() {
-                worker_faults.push("worker panicked".into());
-                control.stop("worker_panic")
-            }
-        }
-        for outcome in outcomes.try_iter() {
-            match outcome {
-                Ok(world) => worlds.push(world),
-                Err(error) => worker_faults.push(error),
-            }
-        }
-        monitor_done.store(true, Ordering::SeqCst);
-        if monitor.join().is_err() {
-            worker_faults.push("RSS monitor panicked".into());
-            control.stop("rss_monitor_panic")
-        }
-    });
+    let (pinned, mut worlds, worker_faults) = run_worker_pool(
+        catalog,
+        &capture,
+        &request,
+        &candidates.candidates,
+        &control,
+        proposals,
+        produced,
+        &mut shortfall,
+    );
     components.pool_lifecycle_micros = pool_started.elapsed().as_micros();
     let aggregation_started = Instant::now();
     worlds.sort_by_key(|world| world.world_index);
@@ -1268,357 +556,190 @@ pub fn run_cancellable(
     Ok(report)
 }
 
-/// Reconstruct the recorded completed worklist without wall deadlines. This is
-/// semantic verification, not a second performance measurement. Diagnostic
-/// stops remain explicitly unverified and never count as useful rollouts.
-pub fn replay_report(
-    catalog: &Catalog,
-    capture: &SearchCapture,
-    report: &SearchReport,
-) -> Result<serde_json::Value, String> {
-    if report.report_version != REPORT_VERSION
-        || report.workload != WORKLOAD
-        || report.context_id != capture.context_id()
-        || report.scheduling_policy != SCHEDULING_POLICY
-        || report.selection_policy != "fixed-first-eight-only-v1"
-        || report.sampler_rng != search_sampler::ASSIGNMENT_RNG
-        || report.rollout_policy != search_policy::ROLLOUT_POLICY
-        || report.desired_worlds != DESIRED_WORLDS
-        || report.request.request_version != 1
-        || report.request.root_index >= 12
-    {
-        return Err("search report identity mismatch".into());
-    }
-    let candidates =
-        search_candidates::generate(catalog, &capture.data().context.observation, &mut || Ok(()))?;
-    if candidates != report.candidate_policy {
-        return Err("search candidate manifest differs from permitted root".into());
-    }
-    if report.world_specs.len() != report.produced_distinct_worlds
-        || report.produced_distinct_worlds > DESIRED_WORLDS
-    {
-        return Err("search world manifest cardinality".into());
-    }
-    validate_report_manifest(report, &candidates)?;
-    let control = Control {
-        started: Instant::now(),
-        cancellation: Cancellation::default(),
-        stopped: AtomicBool::new(false),
-        reason: Mutex::new(None),
-        operations: AtomicU64::new(0),
-        enforce_deadline: false,
-    };
-    let mut seen = BTreeSet::new();
-    let mut verified = 0usize;
-    let mut diagnostic = 0usize;
-    for (index, spec) in report.world_specs.iter().enumerate() {
-        if spec.world_index != index as u64
-            || spec.sampling_attempt >= search_sampler::MAX_DISTINCT_ATTEMPTS
-        {
-            return Err("search world index/attempt mismatch".into());
-        }
-        // A declared attempt cannot skip a distinct earlier hypothesis. This
-        // binds the retained worklist to the frozen sampler, rather than merely
-        // proving that each selected world was possible to generate.
-        for earlier in 0..spec.sampling_attempt {
-            let skipped = search_sampler::propose(
-                capture,
-                &report.request.public_job_seed,
-                spec.world_index,
-                earlier,
-                &mut || Ok(()),
-            )?;
-            if !seen.contains(&skipped.assignment_digest()?) {
-                return Err("search sampling skipped an earlier distinct assignment".into());
-            }
-        }
-        let proposal = search_sampler::propose(
-            capture,
-            &report.request.public_job_seed,
-            spec.world_index,
-            spec.sampling_attempt,
-            &mut || Ok(()),
-        )?;
-        if proposal.assignment_digest() != Ok(spec.assignment_digest.clone())
-            || !seen.insert(spec.assignment_digest.clone())
-        {
-            return Err("search assignment identity/uniqueness mismatch".into());
-        }
-        let trials = report
-            .trials
-            .iter()
-            .filter(|t| t.world_index == spec.world_index)
-            .collect::<Vec<_>>();
-        if trials.is_empty() {
-            continue;
-        }
-        let mut candidate_indices = BTreeSet::new();
-        let mut build_calls = 0;
-        let (base, map) = build_world(catalog, capture, proposal, &control, &mut build_calls)?;
-        for trial in trials {
-            if trial.assignment_digest != spec.assignment_digest
-                || trial.candidate_index >= candidates.candidates.len()
-                || !candidate_indices.insert(trial.candidate_index)
-                || trial.candidate_id != candidates.candidates[trial.candidate_index].candidate_id
-            {
-                return Err("search recorded trial identity mismatch".into());
-            }
-            if matches!(
-                trial.result,
-                TrialOutcome::NotStarted { .. } | TrialOutcome::ResourceTruncated { .. }
-            ) {
-                if matches!(trial.result, TrialOutcome::NotStarted { .. })
-                    && trial.counts != TrialCounts::default()
-                {
-                    return Err("unstarted trial claims executed work".into());
-                }
-                diagnostic += 1;
-                continue;
-            }
-            let (counts, outcome, _) = run_trial(
-                &base,
-                &map,
-                &candidates.candidates[trial.candidate_index],
-                capture.data().context.observation.view.viewer,
-                catalog,
-                &control,
-            );
-            if counts != trial.counts || outcome != trial.result {
-                return Err(format!(
-                    "search semantic replay differs world{} candidate{}",
-                    trial.world_index, trial.candidate_index
-                ));
-            }
-            verified += 1;
-        }
-    }
-    if report
-        .trials
-        .iter()
-        .any(|t| t.world_index >= report.produced_distinct_worlds as u64)
-    {
-        return Err("trial references absent world".into());
-    }
-    let all = aggregates(&candidates.candidates, &report.trials);
-    let first = aggregates(
-        &candidates.candidates,
-        &report
-            .trials
-            .iter()
-            .filter(|t| t.world_index < MINIMUM_WORLDS as u64)
-            .cloned()
-            .collect::<Vec<_>>(),
-    );
-    if all != report.aggregates
-        || first != report.selection_aggregates
-        || report.minimum_met != first.iter().all(|a| a.minimum_met)
-    {
-        return Err("search aggregate proof mismatch".into());
-    }
-    let chosen = select_candidate(
-        &first,
-        usize::from(capture.data().context.observation.view.viewer.0),
-    );
-    if report.chosen_candidate_index != chosen
-        || report.chosen_candidate_id
-            != chosen.map(|i| candidates.candidates[i].candidate_id.clone())
-        || report.chosen_plan != chosen.map(|i| candidates.candidates[i].plan.clone())
-    {
-        return Err("search chosen action differs from fixed fair-phase evaluation".into());
-    }
+/// Proposals with their specs, the sampling attempts made, and why sampling stopped short.
+type SampledWorlds = (Vec<WorldProposal>, Vec<WorldSpec>, u64, Option<String>);
 
-    Ok(
-        serde_json::json!({"status":"semantic_worklist_verified","verified_trials":verified,"unverified_diagnostic_stops":diagnostic,"measurements":"not_remeasured","context_id":capture.context_id()}),
-    )
+fn sample_distinct_worlds(
+    capture: &SearchCapture,
+    seed: &[u8; 32],
+    control: &Control,
+) -> Result<SampledWorlds, String> {
+    let mut proposals = vec![];
+    let mut world_specs = vec![];
+    let mut assignments = BTreeSet::new();
+    let mut attempts = 0u64;
+    let mut shortfall = None;
+    'worlds: for index in 0..DESIRED_WORLDS {
+        for attempt in 0..search_sampler::MAX_DISTINCT_ATTEMPTS {
+            attempts += 1;
+            let proposal =
+                match search_sampler::propose(capture, seed, index as u64, attempt, &mut || {
+                    control.check()
+                }) {
+                    Ok(proposal) => proposal,
+                    Err(reason) => {
+                        shortfall = Some(reason);
+                        break 'worlds;
+                    }
+                };
+            let assignment_digest = proposal.assignment_digest()?;
+            if assignments.insert(assignment_digest.clone()) {
+                world_specs.push(WorldSpec {
+                    world_index: index as u64,
+                    sampling_attempt: attempt,
+                    assignment_digest,
+                });
+                proposals.push(proposal);
+                break;
+            }
+            if attempt + 1 == search_sampler::MAX_DISTINCT_ATTEMPTS {
+                shortfall = Some(
+                    "distinct assignment retry bound reached; support cardinality not established"
+                        .into(),
+                );
+                break 'worlds;
+            }
+        }
+    }
+    Ok((proposals, world_specs, attempts, shortfall))
 }
 
-/// Structural claims are checked before expensive semantic replay. Diagnostic
-/// timings and resource stops remain measurements, never reconstructed facts.
-fn validate_report_manifest(
-    report: &SearchReport,
-    candidates: &CandidateSet,
-) -> Result<(), String> {
-    let count = candidates.candidates.len();
-    let mut worlds = BTreeSet::new();
-    let mut previous = None;
-    let mut by_world = std::collections::BTreeMap::<u64, usize>::new();
-    for trial in &report.trials {
-        let key = (trial.world_index, trial.candidate_index);
-        if previous.is_some_and(|p| p >= key)
-            || trial.world_index >= report.produced_distinct_worlds as u64
-            || trial.candidate_index >= count
-            || trial.candidate_id != candidates.candidates[trial.candidate_index].candidate_id
-            || trial.counts.accepted_inputs > HORIZON
-            || trial
-                .counts
-                .advance_calls
-                .checked_add(trial.counts.query_calls)
-                .is_none_or(|calls| calls > CORE_CALL_LIMIT)
-        {
-            return Err("search trial worklist or hard cap mismatch".into());
+#[allow(clippy::too_many_arguments)]
+fn run_worker_pool(
+    catalog: &Catalog,
+    capture: &SearchCapture,
+    request: &SearchRequest,
+    candidates: &[Candidate],
+    control: &Arc<Control>,
+    proposals: Vec<WorldProposal>,
+    produced: usize,
+    shortfall: &mut Option<String>,
+) -> (Mutex<Vec<usize>>, Vec<WorldResult>, Vec<String>) {
+    let pinned = Mutex::new(Vec::new());
+    let mut worlds = vec![];
+    let mut worker_faults = vec![];
+    let monitor_done = AtomicBool::new(false);
+    thread::scope(|scope| {
+        let monitor_control = control.clone();
+        let done = &monitor_done;
+        let monitor = scope.spawn(move || {
+            while !done.load(Ordering::SeqCst) {
+                match memory() {
+                    Ok((rss, peak)) if rss > MEMORY_BYTES || peak > MEMORY_BYTES => {
+                        monitor_control.stop("memory_limit")
+                    }
+                    Err(_) => monitor_control.stop("rss_unavailable"),
+                    _ => {}
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+        });
+        let (send, receive) = mpsc::sync_channel::<(WorldProposal, bool)>(DESIRED_WORLDS);
+        let receive = Arc::new(Mutex::new(receive));
+        let (results, outcomes) =
+            mpsc::sync_channel::<Result<WorldResult, String>>(DESIRED_WORLDS + WORKERS);
+        let mut workers = vec![];
+        for cpu_id in request.worker_cpu_ids {
+            let queue = receive.clone();
+            let results = results.clone();
+            let control = control.clone();
+            let pinned = &pinned;
+            workers.push(scope.spawn(move || {
+                // Official safe API: https://docs.rs/core_affinity/0.8.3/core_affinity/
+                // The parent/root manifest supplies four verified physical cores.
+                if !core_affinity::set_for_current(core_affinity::CoreId { id: cpu_id }) {
+                    control.stop("worker_affinity_failed");
+                    let _ = results.send(Err(format!("failed to pin worker CPU{cpu_id}")));
+                    return;
+                }
+                if let Ok(mut ids) = pinned.lock() {
+                    ids.push(cpu_id);
+                }
+                loop {
+                    let job = match queue.lock() {
+                        Ok(queue) => queue.recv(),
+                        Err(_) => {
+                            control.stop("worker_queue_poisoned");
+                            return;
+                        }
+                    };
+                    let Ok((proposal, extra)) = job else { break };
+                    let result = world_job(catalog, capture, proposal, candidates, &control, extra);
+                    if results.send(Ok(result)).is_err() {
+                        break;
+                    }
+                }
+            }));
         }
-        previous = Some(key);
-        worlds.insert(trial.world_index);
-        *by_world.entry(trial.world_index).or_default() += 1;
-    }
-    let mut component_worlds = BTreeSet::new();
-    for component in &report.world_components {
-        if !component_worlds.insert(component.world_index)
-            || component.build_calls > CORE_CALL_LIMIT
-        {
-            return Err("search world component identity/cap mismatch".into());
+        drop(results);
+        let first = std::cmp::min(MINIMUM_WORLDS, produced);
+        let mut remaining = proposals.into_iter();
+        for proposal in remaining.by_ref().take(first) {
+            if send.send((proposal, false)).is_err() {
+                control.stop("worker_queue_closed");
+                break;
+            }
         }
-    }
-    let attempts = report
-        .world_specs
-        .iter()
-        .try_fold(0u64, |total, spec| {
-            total.checked_add(spec.sampling_attempt.checked_add(1)?)
-        })
-        .ok_or("search sampling counter overflow")?;
-    let desired = report.produced_distinct_worlds == DESIRED_WORLDS
-        && report.trials.len() == DESIRED_WORLDS * count
-        && report.trials.iter().all(|trial| trial.result.useful());
-    if by_world.values().any(|n| *n != count)
-        || report.completed_world_jobs != worlds.len()
-        || component_worlds != worlds
-        || report.requested_pairs != DESIRED_WORLDS * count
-        || report.desired_complete != desired
-        || report.sampling_attempts < attempts
-        || report.sampling_attempts > attempts + search_sampler::MAX_DISTINCT_ATTEMPTS
-        || (report.produced_distinct_worlds == DESIRED_WORLDS
-            && report.sampling_attempts != attempts)
-        || report.hard_latency_met != (report.elapsed_micros <= u128::from(HARD_MS) * 1000)
-        || report.p95_root_target_met != (report.elapsed_micros <= 3_000_000)
-        || report.memory_met != (report.maximum_process_rss_bytes <= MEMORY_BYTES)
-    {
-        return Err("search report coverage, counters or claimed thresholds differ".into());
-    }
-    Ok(())
+        let mut received = 0;
+        while received < first {
+            if control.check().is_err() {
+                break;
+            }
+            match outcomes.recv_timeout(Duration::from_millis(5)) {
+                Ok(Ok(world)) => {
+                    worlds.push(world);
+                    received += 1
+                }
+                Ok(Err(error)) => {
+                    worker_faults.push(error);
+                    control.stop("worker_fault")
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    control.stop("workers_disconnected");
+                    break;
+                }
+            }
+        }
+        let initial_trials = worlds
+            .iter()
+            .flat_map(|world| world.trials.iter().cloned())
+            .collect::<Vec<_>>();
+        let minimum = received == MINIMUM_WORLDS
+            && aggregates(candidates, &initial_trials)
+                .iter()
+                .all(|a| a.minimum_met);
+        if minimum && control.check().is_ok() {
+            for proposal in remaining {
+                if send.send((proposal, true)).is_err() {
+                    control.stop("worker_queue_closed");
+                    break;
+                }
+            }
+        } else if shortfall.is_none() {
+            *shortfall = Some("minimum phase incomplete; no extra worlds admitted".into())
+        }
+        drop(send);
+        for worker in workers {
+            if worker.join().is_err() {
+                worker_faults.push("worker panicked".into());
+                control.stop("worker_panic")
+            }
+        }
+        for outcome in outcomes.try_iter() {
+            match outcome {
+                Ok(world) => worlds.push(world),
+                Err(error) => worker_faults.push(error),
+            }
+        }
+        monitor_done.store(true, Ordering::SeqCst);
+        if monitor.join().is_err() {
+            worker_faults.push("RSS monitor panicked".into());
+            control.stop("rss_monitor_panic")
+        }
+    });
+    (pinned, worlds, worker_faults)
 }
 
 #[cfg(test)]
 mod schedule_equivalence;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn stopped_report() -> SearchReport {
-        let mut s = r#"{"report_version":$V,"workload":"$W","context_id":"context","request":{"request_version":1,"root_index":0,"public_job_seed":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"worker_cpu_ids":[0,1,2,3]},"scheduling_policy":"$S","candidate_policy":{"policy":"$C","candidates":[{"candidate_id":"pass","plan":{"action":"pass"}}],"truncated_at_limit":false,"coalesced_basic_hand_copies":0,"standalone_mana_actions_omitted":true},"sampler_rng":"$R","rollout_policy":"$P","desired_worlds":$D,"produced_distinct_worlds":1,"sampling_attempts":1,"world_specs":[{"world_index":0,"sampling_attempt":0,"assignment_digest":"world"}],"sampling_shortfall":"resource:deadline","requested_pairs":$D,"completed_world_jobs":1,"trials":[{"world_index":0,"assignment_digest":"world","candidate_index":0,"candidate_id":"pass","counts":$K,"timings":$T,"result":{"outcome":"not_started","reason":"resource:deadline"}}],"aggregates":[],"selection_policy":"fixed-first-eight-only-v1","selection_aggregates":[],"chosen_candidate_index":null,"chosen_candidate_id":null,"chosen_plan":null,"components":$M,"world_components":[{"world_index":0,"build_calls":0,"build_micros":0,"base_disposal_micros":0}],"actual_worker_cpu_ids":[0,1,2,3],"worker_faults":[],"elapsed_micros":5000001,"maximum_process_rss_bytes":1000,"strategy_operations":1,"minimum_met":false,"desired_complete":false,"hard_latency_met":false,"p95_root_target_met":false,"memory_met":true,"stop_reason":"deadline"}"#.to_owned();
-        for (a, b) in [
-            ("$V", REPORT_VERSION.to_string()),
-            ("$W", WORKLOAD.into()),
-            ("$S", SCHEDULING_POLICY.into()),
-            ("$C", search_candidates::CANDIDATE_POLICY.into()),
-            ("$R", search_sampler::ASSIGNMENT_RNG.into()),
-            ("$P", search_policy::ROLLOUT_POLICY.into()),
-            ("$D", DESIRED_WORLDS.to_string()),
-            (
-                "$K",
-                serde_json::to_string(&TrialCounts::default()).unwrap(),
-            ),
-            (
-                "$T",
-                serde_json::to_string(&TrialTimings::default()).unwrap(),
-            ),
-            (
-                "$M",
-                serde_json::to_string(&RootTimings::default()).unwrap(),
-            ),
-        ] {
-            s = s.replace(a, &b);
-        }
-        serde_json::from_str(&s).unwrap()
-    }
-
-    #[test]
-    fn search_job_manifest_and_reference_verifier_validate_strictly() {
-        let valid = stopped_report();
-        validate_report_manifest(&valid, &valid.candidate_policy).unwrap();
-        let edits: [fn(&mut SearchReport); 12] = [
-            |r| r.trials.clear(),
-            |r| r.trials.push(r.trials[0].clone()),
-            |r| r.trials[0].candidate_id = "other".into(),
-            |r| r.trials[0].counts.accepted_inputs = HORIZON + 1,
-            |r| {
-                (
-                    r.trials[0].counts.query_calls,
-                    r.trials[0].counts.advance_calls,
-                ) = (u64::MAX, 1)
-            },
-            |r| r.world_components.clear(),
-            |r| r.completed_world_jobs = 0,
-            |r| r.requested_pairs += 1,
-            |r| r.desired_complete = true,
-            |r| r.hard_latency_met = true,
-            |r| r.memory_met = false,
-            |r| r.sampling_attempts = 0,
-        ];
-        for f in edits {
-            let mut m: SearchReport =
-                serde_json::from_value(serde_json::to_value(&valid).unwrap()).unwrap();
-            f(&mut m);
-            assert!(validate_report_manifest(&m, &m.candidate_policy).is_err());
-        }
-        let cat = mtg_compiler::catalog::embedded_catalog("match").unwrap();
-        let root = super::super::search_roots::prepare(&cat, 0).unwrap();
-        let cap = super::super::search_roots::capture(&root.game, root.case.viewer).unwrap();
-        let mut rep = stopped_report();
-        rep.context_id = cap.context_id().into();
-        rep.candidate_policy =
-            search_candidates::generate(&cat, &cap.data().context.observation, &mut || Ok(()))
-                .unwrap();
-        let prop = |att| {
-            search_sampler::propose(&cap, &rep.request.public_job_seed, 0, att, &mut || Ok(()))
-                .unwrap()
-                .assignment_digest()
-                .unwrap()
-        };
-        let a0 = prop(0);
-        rep.world_specs[0].assignment_digest = a0.clone();
-        rep.trials = rep
-            .candidate_policy
-            .candidates
-            .iter()
-            .enumerate()
-            .map(|(i, c)| TrialResult {
-                world_index: 0,
-                assignment_digest: a0.clone(),
-                candidate_index: i,
-                candidate_id: c.candidate_id.clone(),
-                counts: TrialCounts::default(),
-                timings: TrialTimings::default(),
-                result: TrialOutcome::NotStarted {
-                    reason: "resource:deadline".into(),
-                },
-            })
-            .collect();
-        rep.requested_pairs = DESIRED_WORLDS * rep.candidate_policy.candidates.len();
-        rep.aggregates = aggregates(&rep.candidate_policy.candidates, &rep.trials);
-        rep.selection_aggregates = aggregates(&rep.candidate_policy.candidates, &rep.trials);
-        let proof = replay_report(&cat, &cap, &rep).unwrap();
-        assert!(
-            proof["verified_trials"] == 0
-                && proof["unverified_diagnostic_stops"] == rep.trials.len()
-        );
-        rep.chosen_candidate_index = Some(0);
-        assert!(replay_report(&cat, &cap, &rep).is_err());
-        rep.chosen_candidate_index = None;
-        let a1 = prop(1);
-        assert_ne!(a0, a1);
-        (
-            rep.world_specs[0].sampling_attempt,
-            rep.world_specs[0].assignment_digest,
-            rep.sampling_attempts,
-        ) = (1, a1.clone(), 2);
-        rep.trials
-            .iter_mut()
-            .for_each(|t| t.assignment_digest = a1.clone());
-        assert!(
-            replay_report(&cat, &cap, &rep)
-                .unwrap_err()
-                .contains("skipped an earlier distinct")
-        );
-    }
-}

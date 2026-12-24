@@ -9,19 +9,21 @@ use super::*;
 
 /// CR 709.5, 113.7a: once-each-turn tracking keys on the values an ability
 /// came from, and an unlock changes them, so a Room half with a per-turn
-/// trigger or activation allowance is refused by name.
+/// trigger, activation, mana ability or permission is refused by name.
 pub(super) fn admitted(halves: [&Definition; 2]) -> Result<(), Failure> {
     for half in halves {
         let triggers = half.triggered.iter().any(|ability| {
             ability.condition.once_each_turn() || ability.condition.action_once_each_turn()
         });
-        let activations = half.activated.iter().any(|ability| {
-            ability
-                .restriction
-                .as_ref()
-                .is_some_and(|r| r.once_each_turn || r.times_each_turn.is_some())
+        let activations = half
+            .activated
+            .iter()
+            .any(|ability| ability.limit().is_some())
+            || (half.mana_abilities.iter()).any(|ability| ability.limit.is_some());
+        let permissions = half.static_abilities.iter().any(|ability| {
+            matches!(&ability.effect, StaticEffect::Rule { rule, .. } if rule.per_turn_uses())
         });
-        if triggers || activations {
+        if triggers || activations || permissions {
             return Err(unsupported("room", "room:per-turn-allowance"));
         }
     }
@@ -52,7 +54,7 @@ pub(super) fn start(
         .splice(0..0, left.static_abilities.iter().cloned());
     definition
         .keywords
-        .splice(0..0, left.keywords.iter().copied());
+        .splice(0..0, left.keywords.iter().cloned());
     definition
         .protection_qualities
         .splice(0..0, left.protection_qualities.iter().cloned());
@@ -92,9 +94,11 @@ pub(super) fn states(root: &Definition, mut both: Definition) -> RoomStates {
         source_labels: Some(SourceLabels::default()),
         cast_options: vec![],
         only_from_graveyard: false,
+        cast_restriction: None,
         face_down: None,
         rebound: None,
         delve: false,
+        spend_only: None,
         convoke: false,
         improvise: false,
         opening_hand_action: None,
@@ -103,10 +107,7 @@ pub(super) fn states(root: &Definition, mut both: Definition) -> RoomStates {
         name: String::new(),
         characteristics: Characteristics {
             hybrid_mana: vec![],
-            mana_cost: ManaCost {
-                generic: Quantity::zero(),
-                colored: vec![],
-            },
+            mana_cost: ManaCost::default(),
             mana_cost_x: 0,
             colors: vec![],
             front_face_mana_value: None,

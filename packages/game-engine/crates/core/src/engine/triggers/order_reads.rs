@@ -100,22 +100,35 @@ impl TriggerReads {
         &self,
         txn: &RulesTxn,
         viewer: PlayerId,
+        witness: &TriggerEventWitness,
+        binding: &EventBinding,
     ) -> Vec<TriggerEventRead<H, O>> {
         let mut reads = Vec::new();
         for (&role, members) in &self.objects {
             let mut read: Vec<_> = members
                 .iter()
-                .filter_map(|object| object.project(txn, viewer))
+                .filter_map(|read| {
+                    let (object, gone) = read.project(txn, viewer)?;
+                    // `gone` is this view's test. A permanent still in play
+                    // may be face down, so only a real departure names it.
+                    let was = (txn.current(read.object).is_err())
+                        .then(|| binding.last_facts(role, read.object))
+                        .flatten()
+                        .and_then(|facts| decision_context::departed_object(txn, facts));
+                    Some((object, gone, was))
+                })
                 .collect();
             read.sort_unstable();
-            reads.extend(read.into_iter().map(|(object, gone)| {
-                let (role_key, label, saw) = mtg_view::event_object_role_display(role);
+            reads.extend(read.into_iter().map(|(object, gone, was)| {
+                let (role_key, ..) = mtg_view::event_object_role_display(role);
+                let (_, label, saw) = mtg_view::event_object_role_display(told(role, witness));
                 TriggerEventRead::Object {
                     role: role_key,
                     label,
                     saw,
                     object: O::from(object),
                     gone,
+                    was,
                 }
             }));
         }
@@ -327,8 +340,15 @@ impl OrderReads {
         }
     }
 
-    fn project(&self, txn: &RulesTxn, viewer: PlayerId, label: &mut CandidateLabel) {
-        label.event_reads.extend(self.event.project(txn, viewer));
+    fn project(
+        &self,
+        txn: &RulesTxn,
+        viewer: PlayerId,
+        trigger: &PendingTrigger,
+        label: &mut CandidateLabel,
+    ) {
+        let reads = (self.event).project(txn, viewer, &trigger.witness, &trigger.binding);
+        label.event_reads.extend(reads);
         label.trigger_source = self.bearer.as_ref().and_then(|object| {
             let (object, gone) = object.project(txn, viewer)?;
             Some(TriggerSourceRef {
@@ -336,6 +356,29 @@ impl OrderReads {
                 gone,
             })
         });
+    }
+}
+
+/// CR 400.7: the object a card became is told by the move that made it; a
+/// group's by the move all its members made.
+fn told(role: EventObjectRole, witness: &TriggerEventWitness) -> EventObjectRole {
+    if role != EventObjectRole::ZoneChangeSuccessor {
+        return role;
+    }
+    match witness {
+        TriggerEventWitness::Grouped { members, .. } => {
+            let mut moves = members.iter().map(|member| told(role, &member.witness));
+            let first = moves.next().unwrap_or(role);
+            if moves.all(|next| next == first) {
+                first
+            } else {
+                role
+            }
+        }
+        witness if witness.dies() => EventObjectRole::Died,
+        witness if witness.enters() => EventObjectRole::Entered,
+        witness if witness.leaves() => EventObjectRole::LeftBattlefield,
+        _ => role,
     }
 }
 
@@ -410,6 +453,6 @@ fn trigger_option_label(
     trigger: &PendingTrigger,
 ) -> CandidateLabel {
     let mut label = txn.trigger_order_source_label(viewer, trigger);
-    trigger.order_reads.project(txn, viewer, &mut label);
+    (trigger.order_reads).project(txn, viewer, trigger, &mut label);
     label
 }

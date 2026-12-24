@@ -18,6 +18,7 @@ export function anonymousTrigger(trigger: View['stack'][number]['triggered']): s
 /** The permitted view a live table renders. */
 export type View = Observation['view'];
 export type VisibleObject = View['objects'][number];
+export type VisibleKeyword = NonNullable<VisibleObject['keywords']>[number];
 export type ZoneName = VisibleObject['zone']['zone'];
 export type Printed = Pick<PresentationArtifact['cards'][number], 'oracle_id' | 'faces'>;
 
@@ -34,6 +35,8 @@ export interface TokenPrinting {
   readonly colors: string;
   readonly keywords?: readonly string[];
   readonly image_normal: string | null;
+  /** Only a two-faced token's. */
+  readonly image_back?: string;
 }
 
 /** Each creator card's token printings, by its oracle id. */
@@ -77,15 +80,39 @@ const keywordKey = (keywords: readonly string[]) => keywords.map((k) => k.toLowe
 
 const subtypeName = (t: TokenPrinting) => t.type_line.endsWith(` — ${t.name}`);
 
+/** A two-faced token printing ("Incubator // Phyrexian") as its front and its back. */
+function tokenSides({ keywords: _, image_back, ...t }: TokenPrinting): readonly TokenPrinting[] {
+  const names = t.name.split(' // '), lines = t.type_line.split(' // '), texts = t.oracle_text.split('\n//\n');
+  return names.length !== 2 ? [] : names.map((name, i) => ({ ...t, name, type_line: lines[i] ?? '', oracle_text: (texts[i] ?? '').replace(`${name}\n`, ''),
+    ...(i ? { power: null, toughness: null, image_normal: image_back ?? null } : {}) }));
+}
+
 /** A creator's token printings by the token's name: TokenRecipe::token_name
- * keeps explicit names or joins the subtypes and "Token". */
-export const namedPrintings = (related: readonly TokenPrinting[], name: string) =>
-  related.filter((t) => t.name === name || (subtypeName(t) && `${t.name} Token` === name));
+ * keeps explicit names or joins the subtypes and "Token". One side of a
+ * two-faced printing stands in where no whole one has the name. */
+export const namedPrintings = (related: readonly TokenPrinting[], name: string) => {
+  const named = (t: TokenPrinting) => t.name === name || (subtypeName(t) && `${t.name} Token` === name);
+  const whole = related.filter(named);
+  return whole.length ? whole : related.flatMap(tokenSides).filter(named);
+};
+
+/** The faces of a two-faced token (CR 111.10i) as printed, front then back:
+ * their names, and their printing where its creator's tokens have it. A
+ * token that has become a copy of something else has only that. */
+export function tokenFaces({ token, faces, names, copied_oracle_id }: VisibleObject, tokens: TokenPrintings) {
+  const up = faces?.active_face === 'back' ? 1 : 0, own = faces && [faces.front_name, faces.back_name];
+  if (!token || !own || copied_oracle_id || !names?.includes(own[up]!)) return;
+  const related = tokens.get(token.creator_oracle_id ?? '') ?? [], printed = own.map((name) => name.replace(/ Token$/, ''));
+  const print = related.find((t) => t.name === printed.join(' // ')), sides = print && tokenSides(print);
+  return { up, faces: printed.map((name, i) => ({ name, print: sides?.[i] })) } as const;
+}
 
 /** A unique exact printing survives changes to live characteristics. */
 export function tokenPrinting(object: VisibleObject, tokens: TokenPrintings): TokenPrinting | undefined {
-  const { token, characteristics: c } = object;
-  if (!token?.creator_oracle_id) return;
+  const { token, characteristics: c } = object, two = tokenFaces(object, tokens);
+  if (two) return two.faces[two.up]!.print;
+  // Two-faced but showing neither of its names: a copy of something else.
+  if (!token?.creator_oracle_id || object.faces) return;
   const related = tokens.get(token.creator_oracle_id);
   if (!related) return;
   let candidates = namedPrintings(related, token.name);
@@ -103,7 +130,7 @@ export function tokenPrinting(object: VisibleObject, tokens: TokenPrintings): To
   // same stats and colours, counters and continuous effects must not hide
   // the art. Otherwise require corroboration from the visible object.
   if (candidates.some((t) => !t.keywords)) return;
-  const key = keywordKey(token.keywords);
+  const key = keywordKey(token.keywords.map((k) => k.name));
   const matches = candidates.filter((t) => keywordKey(t.keywords!) === key);
   const t = matches[0];
   if (!t || matches.length !== 1) return;
@@ -150,6 +177,7 @@ export interface PrintedSource {
   readonly oracle_id: string;
   readonly name: string;
   readonly image: string | null;
+  readonly text?: string | null;
 }
 
 /** Single-face printed cards from producer metadata, for a decision source
@@ -160,7 +188,7 @@ export interface PrintedSource {
 export function printedSources(metadata: PresentationArtifact | null, images: CardImages = textOnlyImages, zone: ZoneName = 'hand'): ReadonlyMap<string, PrintedSource> {
   return new Map((metadata?.cards ?? []).flatMap((card) => {
     const face = card.faces.length === 1 ? card.faces[0] : undefined;
-    return face ? [[card.oracle_id, { oracle_id: card.oracle_id, name: face.name, image: face.image_url ? images(face.image_url, zone) : null }] as const] : [];
+    return face ? [[card.oracle_id, { oracle_id: card.oracle_id, name: face.name, image: face.image_url ? images(face.image_url, zone) : null, text: face.oracle_text }] as const] : [];
   }));
 }
 
@@ -196,21 +224,28 @@ export const sourceOracle = (row: { readonly oracle_id?: string | null; readonly
 /** What names a stack entry once its object may have left: its ability's
  * source, or what the host kept with a pass (`PilotNamed`). */
 export type NamedSource = TokenNamed & NonNullable<Parameters<typeof sourceOracle>[0]>
-  & { readonly names?: readonly string[] | null; readonly face_down?: boolean; readonly label?: string | null; readonly emblem?: string | null };
+  & { readonly names?: readonly string[] | null; readonly face_down?: boolean; readonly label?: string | null; readonly emblem?: string | null; readonly text?: string | null };
 
 /** A Room with neither door unlocked has no name (CR 709.5). */
 export const LOCKED_ROOM = 'Locked Room';
 /** Whether a card's printed faces are a Room's two halves. */
 export const isRoom = (faces: readonly { readonly type_line: string | null }[]) => faces.length === 2 && faces.every((half) => half.type_line?.includes('Room'));
 
+/** The one face that prints an ability's line: the side that was up when it triggered or was activated (CR 113.7a). */
+export const faceSaying = <F>(faces: readonly F[], line: string | null | undefined, text: (face: F) => string | null | undefined): F | undefined => {
+  const some = line ? faces.filter((f) => text(f)?.includes(line)) : [];
+  return some.length === 1 ? some[0] : undefined;
+};
+
 /** The face of an ability's source without its object, which may have left:
- * its printed card's faces by the names it had (all, joined and with no text,
- * when unknown), or a token by the name and creator its ability kept. */
+ * its printed card's faces by the names it had or the line it keeps (all,
+ * joined and with no text, when unknown), or a token by the name and creator its ability kept. */
 export function departedSource(source: NamedSource, printed: Printings, images: CardImages, emblems?: View['emblems']): PlayFace | null {
   const bare = source.label ?? (source.emblem ? emblemName(source.emblem, emblems, printed) : source.face_down ? 'Face-down' : null);
   if (bare) return { name: bare };
   const all = printed.cards.get(sourceOracle(source) ?? '')?.faces ?? [];
-  const known = all.filter((f) => source.names?.includes(f.name)), faces = known.length ? known : all, first = faces[0];
+  const known = all.filter((f) => source.names?.includes(f.name)), side = faceSaying(all, source.text, (f) => f.oracle_text);
+  const faces = known.length ? known : side ? [side] : all, first = faces[0];
   if (!first) return departedToken(source, printed.tokens, images);
   const url = first.image_url ?? all[0]?.image_url;
   const locked = source.names?.length === 0 && isRoom(all);

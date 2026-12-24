@@ -111,8 +111,8 @@
   font: 500 .6875rem/1.2 var(--game-sans); font-variant-numeric: tabular-nums;
   opacity: .7;
 }
-/* An idle key keeps a whole cap, so it never reads as cut off. */
-.keysIdle kbd { background: rgb(255 255 255 / .063); opacity: .45; }
+/* Another button takes the key: only its room stays, so no button moves as it passes between them. */
+.keysIdle kbd { visibility: hidden; }
 .note { display: inline-flex; align-items: center; gap: .3em; color: var(--game-muted); font: 500 .8125rem/1.3 var(--game-sans); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .note b { color: var(--game-text); font-weight: 650; }
 .note[data-alert] b { color: var(--game-action-alert); }
@@ -309,7 +309,7 @@
 @keyframes tray-fade-start { to { --game-tray-fade-start: var(--game-tray-fade); } }
 @keyframes tray-fade-end { from { --game-tray-fade-end: var(--game-tray-fade); } }
 /* Over the void's rim, the tray is a sliver of the same dark. */
-/* Over a void, the content waits for the rim to open, then fades in once
+/* Over a void, the content fades in once as the rim opens
    (TableVoid sets data-void-shown). Hidden content takes no pointer; the
    bar itself still does, so nothing under it catches a click meant for it. */
 .bar[data-void]:not([data-void-shown]) > *, .row[data-void]:not([data-void-shown]) > * { opacity: 0; pointer-events: none; }
@@ -401,8 +401,11 @@ button.choice:focus-visible { outline: 2px solid var(--game-text); outline-offse
 }
 button.choice:disabled:not([data-locked]) { background: rgb(255 255 255 / .05); color: var(--game-disabled); cursor: default; }
 button.choice[data-locked] { cursor: default; }
+.choice[data-short] { color: var(--game-muted); }
 .choiceText { flex: 1; min-inline-size: 0; }
-.choiceCost { flex: none; display: inline-flex; }
+.choiceWith { display: block; color: var(--game-muted); font-size: .8125rem; }
+.choiceCost { flex: none; display: inline-flex; gap: .375rem; }
+.choiceCost s { margin-inline-start: 0; }
 .choiceBox {
   flex: none;
   display: inline-grid;

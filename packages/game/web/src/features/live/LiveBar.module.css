@@ -7,41 +7,59 @@
 .dots { display: inline-flex; gap: 4px; }
 .dot { inline-size: 5px; block-size: 5px; border-radius: 50%; background: var(--game-seat-0); }
 .dot[data-side="others"] { background: var(--game-warn); }
-/* A combat step's stops in words: room for the longest, so a press moves nothing. */
-.state { display: inline-flex; align-items: center; justify-content: flex-end; gap: 8px; min-inline-size: 7.5rem; }
-/* The primary hugs its words from the track's edge, its keys and ▾ right
-   after them; the room beside the track is the slot's, so the track never
-   moves. A name too long for the room wraps (TableBarPrimary). */
-.act { contain: inline-size; display: flex; flex: 1 1 0; align-items: center; min-inline-size: 15rem; }
-.primary { display: flex; align-items: center; max-inline-size: 100%; }
+.stopMenu {
+  --game-switch-column: 4rem;
+  min-inline-size: 19rem;
+  max-block-size: calc(100dvh - 64px);
+  padding-inline: 9px;
+  font: 400 var(--game-text-body)/1.3 var(--game-sans);
+}
+.stopMenu[data-narrow] { min-inline-size: 14rem; }
+.stopMenu hr { border-block-start: 1px solid var(--game-line); margin-inline: 7px; }
+.sides { display: flex; justify-content: flex-end; margin-inline-end: -4px; flex: 1; color: var(--game-muted); font-size: var(--game-text-small); }
+.sides > span, .sideLabel { display: inline-flex; align-items: center; gap: 6px; }
+.sides > span { width: var(--game-switch-column); justify-content: center; }
+/* Pass and its menu keep their width. A long source yields to its kind. */
+.act { contain: inline-size; display: flex; flex: 1 1 0; align-items: center; gap: 9px; min-inline-size: 15rem; }
+.primary { display: flex; flex: none; align-items: center; max-inline-size: 100%; }
 .primary > * { min-inline-size: 0; }
-/* The notes take the room the lead leaves, from the turn: the ↷ chip beside
-   it, a notice before that. Only a name longer than that room ends in an
-   ellipsis, its whole text on hover. Short of room for both, the notice (why
-   play stopped) keeps its words first; the ↷ chip always its mark and image. */
+.act:has(.warning) .primary:has([data-tone="good"]) { max-inline-size: 45%; }
+.context { container-type: inline-size; min-inline-size: 0; flex: 1; color: var(--game-soft); font: 500 var(--game-text-body)/15px var(--game-sans); }
+.warning { display: block; color: var(--game-warn); }
+.warning > *, .stack > span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.warning > strong:only-child, .stack:only-child > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.warning > span { font-size: var(--game-text-small); }
+.warning > span > :last-child { display: none; }
+@container (width < 10rem) {
+  .warning > span > :first-child { display: none; }
+  .warning > span > :last-child { display: inline; }
+}
+.stack { display: flex; align-items: flex-end; gap: .25em; white-space: nowrap; }
+.warning + .stack { font-size: var(--game-text-small); }
 .notes { display: flex; flex: 1 1 0; align-items: center; justify-content: flex-end; gap: 6px; min-inline-size: 0; }
-.notes > * { flex: 0 1 auto; min-inline-size: 0; }
-.notes > .notice { flex-shrink: 0; max-inline-size: 100%; }
-.notes:has(> .passedChip) > .notice { max-inline-size: calc(100% - 3.5rem - 6px); }
-.notes > .passedChip { min-inline-size: 2.75rem; max-inline-size: none; }
-.notes > .passedChip:has(img) { min-inline-size: 3.5rem; }
-.passedChip [data-form='bare'] { max-inline-size: 0; margin-inline-start: -6px; }
+.notes > .notice { min-inline-size: 0; }
+.notes > .passedChip { flex: none; }
 .full { flex: none; }
 .next { flex: 0 1 auto; max-inline-size: 9rem; }
 .clip { min-inline-size: 0; overflow: hidden; line-height: 1.3; text-overflow: ellipsis; }
-/* A notice wraps to two lines before it clips; a paused pass's name sits
-   small above one line. The chip grows within the bar's height. */
+/* A step stop wraps to two lines before it clips. */
 .notes > .notice:is(span, button) { block-size: auto; min-block-size: var(--game-step-height); padding-block: 3px; white-space: normal; }
 .notice .clip { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.15; overflow-wrap: anywhere; }
 .notice .oneLine { display: block; white-space: nowrap; }
-.noticeLines { display: grid; gap: 1px; min-inline-size: 0; }
-.noticeLines > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.noticeLines > span { line-height: 1.15; }
-.noticeLines > small { font-size: 0.6875rem; line-height: 1.1; opacity: .8; }
-@media (max-width: 87.5rem) { .notice:has(> .noticeLines) > [aria-hidden] { display: none; } }
 
-/* The ↷ chip flashes once as the host passes again for the viewer. */
-.passedChip { position: relative; }
-.flash { position: absolute; inset: 0; border-radius: inherit; background: var(--game-accent); opacity: 0; pointer-events: none; animation: flash .9s ease-out; }
-@keyframes flash { 15% { opacity: .35; } }
-@media (prefers-reduced-motion: reduce) { .flash { animation-duration: .4s; animation-timing-function: steps(1, end); } }
+/* The report's form hangs from the bar's end, over the board, its drawers and
+   its card preview. It takes no room, so nothing on the table moves. */
+.corner { position: relative; z-index: 34; flex: none; block-size: 0; }
+.corner > * { position: absolute; inset-block-start: -.375rem; inset-inline-end: 1rem; }
+
+/* Read-only replay phase track: keep step contrast without stop hover or disabled dimming. */
+.readOnlyTrack { display: contents; }
+.readOnlyTrack button:disabled { opacity: 1; }
+.readOnlyTrack button:hover:not([aria-current]) { background: transparent; color: var(--game-disabled); }
+.readOnlyTrack button[data-passed]:hover:not([aria-current]) { color: var(--game-muted); }

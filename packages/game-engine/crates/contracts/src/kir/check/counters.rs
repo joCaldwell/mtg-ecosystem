@@ -175,6 +175,17 @@ impl VerbDesc for Counters {
                 match (designation, on) {
                     // CR 723.3a checks for a prepare spell at resolution.
                     (ObjectDesignation::Prepared, _) => {}
+                    // CR 702.170c, 702.185a: the cards an earlier step exiled.
+                    (
+                        ObjectDesignation::Exiled {
+                            designation:
+                                crate::ExileDesignation::Plotted | crate::ExileDesignation::Warped,
+                        },
+                        SetExpr::Past {
+                            reached: Some(ZoneExpr::Exile),
+                            ..
+                        },
+                    ) => {}
                     (
                         ObjectDesignation::RingBearer,
                         SetExpr::Pool {
@@ -200,6 +211,13 @@ impl VerbDesc for Counters {
                             object: Ref::Target { slot },
                         },
                     ) if walk.creature_target(*slot)? => {}
+                    (ObjectDesignation::Goaded, SetExpr::Targets { slots }) => {
+                        for slot in slots {
+                            if !walk.creature_target(*slot)? {
+                                return unaudited("goaded set of noncreatures");
+                            }
+                        }
+                    }
                     (
                         ObjectDesignation::Goaded,
                         SetExpr::Matching {
@@ -209,20 +227,11 @@ impl VerbDesc for Counters {
                     ) if filter.only_creatures() => {}
                     // CR 608.2c, 701.15a: "goad each creature that had
                     // counters put on it this way" reads the placement.
-                    (
-                        ObjectDesignation::Goaded,
-                        SetExpr::Pool {
-                            pool:
-                                Ref::StepResult {
-                                    step,
-                                    role: StepRole::Objects,
-                                },
-                        },
-                    ) if walk
-                        .step_projection(*step, StepRole::Objects)?
-                        .placed_on
-                        .as_ref()
-                        .is_some_and(|on| walk.chosen_creatures(on)) => {}
+                    (ObjectDesignation::Goaded, on @ SetExpr::Past { .. })
+                        if walk.acted_creatures(on) => {}
+                    (ObjectDesignation::Goaded, SetExpr::Past { .. }) => {
+                        return unaudited("goaded set of noncreatures");
+                    }
                     // `bind_objects` proves a goaded snapshot is of creatures.
                     (ObjectDesignation::Goaded, on)
                         if walk.chosen_creatures(on) || walk.counted_permanents(on) => {}
@@ -307,7 +316,9 @@ impl VerbDesc for Counters {
                 _ => false,
             } && match counter {
                 CounterSelection::Named(kind) => kind.admitted(),
-                CounterSelection::Chosen { var } => walk.value_choice == Some(*var),
+                CounterSelection::Chosen { var } => {
+                    walk.value_choice.is_some_and(|(v, _)| v == *var)
+                }
             } =>
             {
                 Ok(Tiers::EXECUTES)
@@ -467,7 +478,7 @@ impl Walk<'_, '_> {
                 | Ref::AttachedTo
                 | Ref::EventObject { .. }
                 | Ref::BoundVar { .. }
-                | Ref::CostResult { .. } => {}
+                | Ref::Past { of: Past::Cost, .. } => {}
                 Ref::Target { .. } => self.audit_counter_targets(on)?,
                 _ => return unaudited("counter recipient"),
             },
@@ -476,12 +487,9 @@ impl Walk<'_, '_> {
                 filter,
             } => self.audited_relative_filter(filter)?,
             SetExpr::Pool {
-                pool: Ref::BoundVar { .. } | Ref::StepResult { .. },
+                pool: Ref::BoundVar { .. },
             } => {}
-            SetExpr::LiveResult {
-                zone: ResultZone::Battlefield,
-                ..
-            } => {}
+            on if self.earlier_permanents(on) => {}
             SetExpr::EventMembers { role } => self.event_members(*role)?,
             SetExpr::TappedFor { .. } => {}
             SetExpr::Targets { .. } => self.audit_counter_targets(on)?,
@@ -549,7 +557,7 @@ pub(crate) fn counter_capabilities(counter: &CounterKind, out: &mut BTreeSet<Cap
         }
         CounterKind::Keyword { keyword } => {
             out.insert(Capability::KeywordCountersV1);
-            out.extend(crate::intrinsic_keyword_capability(*keyword));
+            out.extend(keyword.facts().capability);
         }
         CounterKind::Loyalty => {
             out.insert(Capability::PlaneswalkerV1);

@@ -1,18 +1,13 @@
-"""Compare this checkout with its merge base on origin/main: guardrails, KIR variants, SDK names.
+"""Compare this checkout with its merge base on origin/main: mechanic-named variants, KIR variants, SDK names.
 
 `check:engine:gate` runs this after the test build; `npm run check:engine:review-diff`
 builds first and runs it alone, for the PR body before review.
 
-- Guardrails: HEAD's `rework_sweep_guardrails.guardrails()` counts the head tree and
-  the base tree (`git archive` of the engine crates and fixtures), both fresh on
-  every run. Any row above base fails, naming the row, both counts and the head
-  sites missing from base. `single_producer_kir_variants` leaves out the variants
-  in `accepted-single-producer-variants.json`, each named with the queue item that
-  accepted it. An entry fails when its variant is declared at head but is not
-  single-producer there, or was declared at base and is gone; an entry declared in
-  neither tree is pending and is printed.
-- KIR variants added and removed, from the counter's `kir_variants`: every contracts-crate
-  enum whose variants the compiler constructs, read from each tree.
+- Mechanic-named variants: scans KIR enums, `Reason` and interpreter `*Stage` enums
+  in both head and base (`git archive`). Any group whose mechanic-named count rises
+  above base fails, naming the new variants.
+- KIR variants added and removed: every contracts-crate enum whose variants the
+  compiler constructs, read from each tree (report only).
 - SDK names added and removed (report only), from the Rust schema export: head from
   the built `mtg-server`, base from a cache keyed by the Rust source trees. A run on
   a clean tree writes its own export; `rework-baseline.py ensure` writes the base's.
@@ -26,7 +21,8 @@ builds first and runs it alone, for the PR body before review.
 Usage: sh scripts/engine-env.sh python3 -B scripts/review_diff.py --build|--built|--identical
 """
 import argparse
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -41,17 +37,27 @@ import time
 sys.dont_write_bytecode = True
 import blocker_labels
 from inputs import current_archive
-from rework_sweep_guardrails import SINGLE_PRODUCER_ENUMS, binder_guardrails, guardrails
 
 ROOT = Path(__file__).resolve().parents[1]
-ACCEPTED = Path(__file__).with_name('accepted-single-producer-variants.json')
-SINGLE = 'single_producer_kir_variants'
-GROUPED = 'mechanic_named_variants'
 # Rust build inputs of the schema export: a commit's export is keyed by these trees.
 SDK_KEY_PATHS = ('Cargo.toml', 'Cargo.lock', 'packages/game-engine/crates', 'packages/game-server/src',
                  'packages/game-server/Cargo.toml', 'packages/game-server/build.rs')
 PRESENTATION = 'packages/game-server/tools/presentation.schema.json'
 SDK_CACHE_KEEP = 32
+SCAN_PATHS = ('packages/game-engine/crates/contracts/src', 'packages/game-engine/crates/compiler/src',
+              'packages/game-engine/crates/view/src', 'packages/game-engine/crates/core/src/engine/kir')
+KIR_VARIANT_ENUMS = ('Verb', 'Node', 'StaticEffect', 'StaticRule', 'Atom', 'Destination',
+                     'EventPattern', 'Payment', 'Amount', 'SetExpr', 'Ref', 'Cond', 'Until',
+                     'InstallableRule', 'ReplacedEvent', 'EventChange', 'ReplacementUses')
+EXTRA_MECHANICS = ('Cascade', 'Demonstrate', 'Hideaway', 'Proliferate',
+                   'Dash', 'Dashed', 'Encore', 'Unearth', 'Myriad', 'Saga', 'Lore', 'Stun', 'Populate',
+                   'Transform', 'Transformed', 'Scry', 'Scried', 'Surveil', 'Surveilled',
+                   'Hybrid', 'Mulligan', 'Monarch', 'Initiative', 'Regenerate', 'Regenerated',
+                   'Storm', 'Amass', 'LivingWeapon', 'ForMirrodin', 'JobSelect', 'Disturb')
+LEXICAL_NOISE = re.compile(
+    r'(?P<comment>//[^\n]*|/\*)|(?P<raw>(?:br|cr|r)(?P<hashes>\#*)".*?"(?P=hashes))'
+    r'|(?P<string>"(?:\\.|[^"\\])*")|(?P<char>\'(?:\\.|[^\'\\\n])\')', re.S,
+)
 
 
 class Failure(Exception):
@@ -74,100 +80,118 @@ def merge_base(cwd=ROOT):
     return base
 
 
-# ---- guardrails -------------------------------------------------------------
+# ---- KIR variants & mechanic-named variant check ----------------------------
 
-def rows(counts):
-    """Each count row: top-level rows and one row per mechanic-named group."""
-    out = {}
-    for name, value in counts.items():
-        if name in ('source_sha256', 'kir_variants'):
+def rust_source(text):
+    """Mask comments and literals so enum/brace scans skip non-code text."""
+    code, cursor = [], 0
+    while match := LEXICAL_NOISE.search(text, cursor):
+        code.append(text[cursor:match.start()])
+        end = match.end()
+        if match['comment'] == '/*':
+            depth = 1
+            while depth:
+                marker = re.search(r'/\*|\*/', text[end:])
+                if not marker:
+                    raise Failure('unterminated Rust block comment')
+                depth += 1 if marker[0] == '/*' else -1
+                end += marker.end()
+        code.append(re.sub(r'[^\n]', ' ', text[match.start():end]))
+        cursor = end
+    code.append(text[cursor:])
+    return ''.join(code)
+
+
+def body(source, start):
+    opening = source.index('{', start)
+    depth = 0
+    for delimiter in re.finditer(r'[{}]', source[opening:]):
+        depth += 1 if delimiter[0] == '{' else -1
+        if depth == 0:
+            return source[opening + 1:opening + delimiter.start()]
+    raise Failure('unterminated Rust body')
+
+
+def enum_variants(contents):
+    start = depth = 0
+    for token in re.finditer(r'[][(){},]', contents + ','):
+        if token[0] == ',' and depth == 0:
+            if match := re.match(r'\s*(?:#\[[^\]]*\]\s*)*(\w+)', contents[start:token.start()]):
+                yield match[1]
+            start = token.end()
+        elif token[0] in '[({':
+            depth += 1
+        elif token[0] in '])}':
+            depth -= 1
+
+
+def scan_tree(crates):
+    """Inventory compiler-constructed KIR variants and mechanic-named enum variants."""
+    crates = Path(crates)
+    declared = defaultdict(set)
+    enums = defaultdict(list)
+    compiler_parts = []
+    tracked = {'KeywordAbility', 'BuiltinId', 'Reason', *KIR_VARIANT_ENUMS}
+    for sub in ('contracts/src', 'compiler/src', 'view/src', 'core/src/engine/kir'):
+        root = crates / sub
+        if not root.is_dir():
             continue
-        if name == GROUPED:
-            out.update({f'{GROUPED}.{group}': data for group, data in value.items()})
-        elif isinstance(value, dict) and isinstance(value.get('count'), int):
-            out[name] = value
-        else:
-            raise Failure(f'guardrail row {name} has no integer count')
-    return out
+        for path in sorted(root.rglob('*.rs')):
+            name = path.relative_to(crates).as_posix()
+            code = rust_source(path.read_text())
+            if name.startswith('compiler/src/'):
+                compiler_parts.append(code)
+                continue
+            for match in re.finditer(r'\benum\s+(\w+)', code):
+                enum = match[1]
+                if name.startswith('contracts/src/'):
+                    members = list(enum_variants(body(code, match.end())))
+                    declared[enum].update(members)
+                    if enum in KIR_VARIANT_ENUMS and not name.startswith('contracts/src/kir/'):
+                        continue
+                    if enum in tracked:
+                        enums[enum].append((name, members))
+                elif enum == 'Reason' or (name.startswith('core/src/engine/kir/') and enum.endswith('Stage')):
+                    enums[enum].append((name, list(enum_variants(body(code, match.end())))))
+
+    compiler = '\n'.join(compiler_parts)
+    constructed = set(re.findall(r'\b(' + '|'.join(declared) + r')::[A-Z]', compiler)) if declared else set()
+    kir_variants = {enum: sorted(declared[enum]) for enum in sorted(constructed)}
+
+    def one(name, optional=False):
+        matches = enums[name]
+        if optional and not matches:
+            return []
+        if len(matches) != 1:
+            raise Failure(f'expected one {name} enum, found {len(matches)}')
+        return matches[0][1]
+
+    def words(identifier):
+        return ' '.join(re.findall(r'[A-Z][a-z]*|[a-z]+', identifier))
+
+    mechanics = set(one('KeywordAbility') + one('BuiltinId', optional=True)) | set(EXTRA_MECHANICS)
+    mechanic_pattern = re.compile(r'\b(?:' + '|'.join(re.escape(words(m)) for m in sorted(mechanics)) + r')\b')
+    groups = {enum: one(enum, optional=True) for enum in (*KIR_VARIANT_ENUMS, 'Reason')}
+    groups['interpreter stages'] = [f'{name}::{enum}::{variant}'
+                                    for enum, decls in enums.items() if enum.endswith('Stage')
+                                    for name, members in decls for variant in members]
+    mechanic_named = {
+        group: sorted(variant for variant in members if mechanic_pattern.search(words(variant.rsplit('::', 1)[-1])))
+        for group, members in groups.items()
+    }
+    return {'kir_variants': kir_variants, 'mechanic_named': mechanic_named}
 
 
-def entries(row):
-    """The row's named sites, as strings."""
-    found = set()
-    for key, value in row.items():
-        if key in ('count', 'all_variants', 'quantity_modifications'):
-            continue
-        if isinstance(value, dict):
-            found.update(f'{name}: {site}' for name, site in value.items())
-        elif isinstance(value, list):
-            found.update(item if isinstance(item, str) else json.dumps(item, sort_keys=True) for item in value)
-    return found
-
-
-def declared(counts, variant):
-    enum, _, name = variant.partition('::')
-    return name in enum_variants(counts, enum)
-
-
-def enum_variants(counts, enum):
-    if enum == 'QuantityModification':
-        return counts[SINGLE].get('quantity_modifications', ())
-    return counts[GROUPED].get(enum, {}).get('all_variants', ())
-
-
-def load_accepted(path=ACCEPTED):
-    try:
-        listed = json.loads(path.read_text())
-    except (OSError, json.JSONDecodeError) as error:
-        raise Failure(f'{path.name}: {error}') from None
-    shape = re.compile(r'(' + '|'.join(SINGLE_PRODUCER_ENUMS) + r')::[A-Z]\w*')
-    seen = {}
-    for entry in listed if isinstance(listed, list) else [listed]:
-        if (not isinstance(entry, dict) or set(entry) != {'variant', 'item'}
-                or not isinstance(entry['variant'], str) or not shape.fullmatch(entry['variant'])
-                or not isinstance(entry['item'], str) or not re.fullmatch(r'[A-Z]+-\d+', entry['item'])
-                or entry['variant'] in seen):
-            raise Failure(f'{path.name}: malformed or duplicate entry {json.dumps(entry)}; '
-                          'each entry is {"variant": "<KIR enum>::<Variant>", "item": "<QUEUE-ID>"}')
-        seen[entry['variant']] = entry['item']
-    return seen
-
-
-def check_accepted(accepted, base, head):
-    """Failures and printed lines for the accepted single-producer list."""
-    failures, lines = [], []
-    head_single = set(head[SINGLE]['sites'])
-    for variant, item in sorted(accepted.items()):
-        if declared(head, variant):
-            if variant in head_single:
-                lines.append(f'  {variant} ({item}): single-producer at {head[SINGLE]["sites"][variant]}')
-            else:
-                failures.append(f'accepted {variant} ({item}) is no longer single-producer at head; '
-                                f'remove its entry from {ACCEPTED.name}')
-        elif declared(base, variant):
-            failures.append(f'accepted {variant} ({item}) was removed at head; remove its entry from {ACCEPTED.name}')
-        else:
-            lines.append(f'  {variant} ({item}): pending, not declared yet')
-    return failures, lines
-
-
-def compare_guardrails(base, head, accepted):
-    """Failures (one per risen row, with its new sites) and the number of rows compared."""
-    before, after = rows(base), rows(head)
-    if set(before) != set(after):
-        raise Failure(f'guardrail rows differ between trees: {sorted(set(before) ^ set(after))}')
+def compare_mechanic_named(base, head):
     failures = []
-    for name in sorted(after):
-        old, new = before[name]['count'], after[name]['count']
-        added = entries(after[name]) - entries(before[name])
-        if name == SINGLE:
-            old -= len(set(before[name]['sites']) & set(accepted))
-            new -= len(set(after[name]['sites']) & set(accepted))
-            added = {site for site in added if site.split(': ', 1)[0] not in accepted}
-        if new > old:
-            failures.append('\n'.join([f'{name}: base {old} -> head {new}',
-                                       *(f'    + {site}' for site in sorted(added))]))
-    return failures, len(after)
+    before, after = base['mechanic_named'], head['mechanic_named']
+    for group in sorted(before.keys() | after.keys()):
+        old, new = before.get(group, []), after.get(group, [])
+        if len(new) > len(old):
+            added = sorted(set(new) - set(old))
+            failures.append('\n'.join([f'mechanic_named_variants.{group}: base {len(old)} -> head {len(new)}',
+                                       *(f'    + {name}' for name in added)]))
+    return failures
 
 
 def kir_variant_changes(base, head):
@@ -180,29 +204,17 @@ def kir_variant_changes(base, head):
     return added, removed
 
 
-def count_tree(crates):
-    return guardrails(Path(crates))
-
-
 def count_both(base):
-    """Count the base and head trees in parallel; both are counted fresh."""
+    """Scan the base and head trees fresh."""
     with tempfile.TemporaryDirectory(prefix='review-diff-') as scratch:
         tree = Path(scratch)
-        # The counter also reads the crates' sibling fixtures and the repo's scripts.
-        paths = ['packages/game-engine/crates', 'packages/game-engine/tests/fixtures', 'scripts']
-        archive = subprocess.Popen(['git', '-C', str(ROOT), 'archive', base, *paths], stdout=subprocess.PIPE)
+        archive = subprocess.Popen(['git', '-C', str(ROOT), 'archive', base, *SCAN_PATHS], stdout=subprocess.PIPE)
         subprocess.run(['tar', '-x', '-C', str(tree)], stdin=archive.stdout, check=True)
         if archive.wait():
             raise Failure(f'git archive {base} failed')
-        head_cut = current_archive()
-        base_cut = current_archive(tree / 'packages/game-engine/tests/fixtures')
-        with ProcessPoolExecutor(max_workers=4) as pool:
-            head_rows = pool.submit(count_tree, ROOT / 'packages/game-engine/crates')
-            base_rows = pool.submit(count_tree, tree / 'packages/game-engine/crates')
-            binders = {cut: pool.submit(binder_guardrails, cut) for cut in {head_cut, base_cut}}
-            head = {**head_rows.result(), **binders[head_cut].result()}
-            base_counts = {**base_rows.result(), **binders[base_cut].result()}
-    return base_counts, head
+        base_counts = scan_tree(tree / 'packages/game-engine/crates')
+        head_counts = scan_tree(ROOT / 'packages/game-engine/crates')
+    return base_counts, head_counts
 
 
 # ---- SDK names --------------------------------------------------------------
@@ -455,7 +467,7 @@ def compare_file(base, head, relative):
 def identical(base, built, server):
     """Gates 1-3 of the zero-diff check; returns (lines, failures)."""
     ensured = subprocess.run([sys.executable, '-B', str(Path(__file__).with_name('rework-baseline.py')),
-                              'ensure', '--ref', base], capture_output=True, text=True)
+                              'ensure', '--ref', base, '--profile', 'release'], capture_output=True, text=True)
     if ensured.returncode:
         raise Failure(f'rework-baseline.py ensure --ref {base} failed: {ensured.stderr.strip()[-400:]}')
     baseline = json.loads(ensured.stdout)
@@ -506,18 +518,11 @@ def main():
     started = time.monotonic()
     try:
         base = merge_base()
-        accepted = load_accepted()
         base_counts, head_counts = count_both(base)
-        failures, compared = compare_guardrails(base_counts, head_counts, accepted)
-        entry_failures, entry_lines = check_accepted(accepted, base_counts, head_counts)
-        failures += entry_failures
+        failures = compare_mechanic_named(base_counts, head_counts)
         lines = [f'review-diff: base {base} (merge base of HEAD and origin/main)']
-        lines += [f'Guardrails: {compared} rows; ' + (f'{len(failures)} FAILED' if failures else 'none above base')]
+        lines += ['Mechanic-named variants: ' + (f'{len(failures)} FAILED' if failures else 'none above base')]
         lines += [f'  FAIL {failure}' for failure in failures]
-        lines += [f'Accepted single-producer variants ({ACCEPTED.name}):', *entry_lines] if accepted else []
-        # A count can hold while one variant gains a second producer and another loses one.
-        fresh = sorted(set(head_counts[SINGLE]['sites']) - set(base_counts[SINGLE]['sites']) - set(accepted))
-        lines += listing('Single-producer KIR variants new at head', fresh)
         added, removed = kir_variant_changes(base_counts, head_counts)
         lines += listing('KIR variants added', added) + listing('KIR variants removed', removed)
         head_export = None

@@ -32,15 +32,14 @@ pub(super) fn cant(
         ast::ObjectRef::Each(set) => referent::dealt_this_way(&set.filter),
         _ => None,
     };
-    let (damage, object) = match hit {
-        Some(filter) => {
-            let (damage, members) = referent::damaged_members(cx, filter)?
-                .ok_or_else(|| step("cant", "regenerate_damage_result"))?;
-            (Some(damage), Scope::matching(members))
-        }
-        None => (None, destroyed(cx, what)?),
+    let object = match hit {
+        Some(filter) => Scope::matching(
+            referent::damaged_members(cx, filter)?
+                .ok_or_else(|| step("cant", "regenerate_damage_result"))?,
+        ),
+        None => destroyed(cx, what)?,
     };
-    let verb = Verb::InstallRule {
+    Ok(cx.act(Verb::InstallRule {
         rule: InstallableRule::CantBeReplaced {
             event: ReplacedEvent::Destroy {
                 object,
@@ -48,11 +47,7 @@ pub(super) fn cant(
             },
         },
         until: kir::Until::EndOfTurn,
-    };
-    Ok(match damage {
-        Some(damage) => cx.after(damage, verb),
-        None => cx.act(verb),
-    })
+    }))
 }
 
 fn destroyed(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Scope, Failure> {

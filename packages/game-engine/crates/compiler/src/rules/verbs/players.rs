@@ -33,6 +33,7 @@ pub(super) fn pilot_player(
         // CR 608.2c, 608.2h: "that player" or "they" is the player the
         // block account resolved it to.
         ast::PlayerRef::ThatPlayer(_)
+        | ast::PlayerRef::ThePlayer(_)
         | ast::PlayerRef::They(_)
         | ast::PlayerRef::AttackingPlayer(_)
         | ast::PlayerRef::DefendingPlayer(_)
@@ -40,9 +41,10 @@ pub(super) fn pilot_player(
         | ast::PlayerRef::PreventionEventPlayer(_) => {
             referent::player(cx, who)?.ok_or_else(|| operand("player", "unresolved"))
         }
-        ast::PlayerRef::Controller(relation) => Ok(PlayerExpr::ControllerOf {
-            object: pilot_object(cx, &relation.of)?,
-        }),
+        ast::PlayerRef::Controller(relation) => {
+            let object = pilot_object(cx, &relation.of)?;
+            Ok(referent::controller_of(cx, object))
+        }
         ast::PlayerRef::Owner(relation) => Ok(PlayerExpr::OwnerOf {
             object: pilot_object(cx, &relation.of)?,
         }),
@@ -103,6 +105,23 @@ pub(super) fn pilot_player(
         },
         who => lower_player_ref(cx.program, cx.slots, who.clone(), cx.context),
     }
+}
+
+/// CR 608.2c: whether `named` ("they", "that player") is each player of
+/// the group `who` in turn. The member is bound only to compare the two.
+pub(super) fn names_each(
+    cx: &mut StepCx<'_>,
+    who: &ast::PlayerRef,
+    named: &ast::PlayerRef,
+) -> Result<bool, Failure> {
+    let path =
+        crate::references::player_path(who).ok_or_else(|| operand("player", "member_unplaced"))?;
+    let vars = cx.vars;
+    let bound = vars.bind_named(&path);
+    let member = PlayerExpr::Is {
+        who: Ref::BoundVar { id: bound.id() },
+    };
+    Ok(pilot_player(cx, named)? == member && pilot_player(cx, who)? == member)
 }
 
 /// CR 608.2c: a controller and an opponent cannot be the same player, so

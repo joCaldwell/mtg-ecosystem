@@ -20,6 +20,25 @@ pub enum TokenCreationSpec {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FaceChange {
+    /// CR 701.27, 712.15: expose the other printed face on the same object.
+    OtherPrintedFace,
+    /// CR 708.8: reveal the front face of a face-down permanent.
+    RevealFront,
+}
+
+/// CR 401.4: what chose the order of cards put on an end of a library.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LibraryOrdering {
+    Owner,
+    /// Another player, whose order the owner doesn't learn.
+    Other,
+    Random,
+}
+
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "proposal", rename_all = "snake_case", deny_unknown_fields)]
@@ -39,7 +58,11 @@ pub enum ProposedEvent {
     },
     ChangeFace {
         object: ObjectId,
-        change: mtg_contracts::kir::FaceChange,
+        change: FaceChange,
+    },
+    /// CR 732.1: it becomes day or night.
+    SetDayNight {
+        to: mtg_contracts::kir::DayNight,
     },
     /// CR 702.140c, 731.2: the resolving `spell` merges over or under
     /// `object`.
@@ -55,14 +78,14 @@ pub enum ProposedEvent {
         cards: Vec<ObjectId>,
     },
     /// CR 401.4, 400.7: put `cards`, already in `owner`'s library, on its
-    /// `end`, top first in this order or, with `random`, in an order drawn
-    /// as the event applies. The cards need not be contiguous. This is not
-    /// a zone change: they keep their incarnations.
+    /// `end`, top first in this order or, at random, in an order drawn as
+    /// the event applies. The cards need not be contiguous. This is not a
+    /// zone change: they keep their incarnations.
     PlaceInLibrary {
         owner: PlayerId,
         cards: Vec<ObjectId>,
         end: LibraryEnd,
-        random: bool,
+        order: LibraryOrdering,
     },
     /// Settle both parts of an inspected library prefix in one occurrence.
     PartitionLibraryTop {
@@ -114,6 +137,9 @@ pub enum ProposedEvent {
         /// CR 508.4: the tokens enter attacking.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         attacking: Option<EntryAttack>,
+        /// CR 122.6, 614.1c: each token enters with these counters.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        counters: Vec<CounterAmount>,
     },
     RemovePlayerCounters {
         player: PlayerId,
@@ -180,9 +206,7 @@ pub enum ProposedEvent {
     PayManaSelected {
         player: PlayerId,
         cost: ManaCost,
-        spending: BTreeMap<Color, Quantity>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        restricted: Vec<RestrictedMana>,
+        spending: ManaUnits,
     },
     /// CR 401.7: `depth` 1 is the top.
     PutInOwnerLibrary {
@@ -230,8 +254,12 @@ pub enum ProposedEvent {
     Untap {
         object: ObjectId,
     },
+    /// CR 106.4: as the step ends (CR 500.5) or, with `all`, because an
+    /// effect says so.
     ClearMana {
         player: PlayerId,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        all: bool,
     },
     LandPlayed {
         player: PlayerId,
@@ -252,7 +280,7 @@ pub enum ProposedEvent {
     AddMana {
         player: PlayerId,
         source: ObjectId,
-        buckets: Vec<ManaBucket>,
+        units: ManaUnits,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         activation: Option<ManaActivationEvidence>,
     },

@@ -203,6 +203,7 @@ mod autopilot {
             let opened = observation.decision.as_mut().unwrap();
             opened.mana_hint = (case["short_cast"] == true).then(|| ManaHint::ShortCasts {
                 candidates: vec![2],
+                none_short: false,
             });
             opened.candidates.truncate(2);
             if opened.mana_hint.is_some() {
@@ -246,8 +247,10 @@ mod autopilot {
             let mut floating = observation.clone();
             let seat = floating.view.viewer;
             let player = floating.view.players.iter_mut().find(|p| p.player == seat);
-            let mana = &mut player.unwrap().emptying_mana;
-            mana.insert(Color::G, mtg_contracts::Quantity::from_u64(1));
+            player.unwrap().mana.push(mtg_core::VisibleMana {
+                emptying: true,
+                ..mtg_core::VisibleMana::plain(Color::G, 1.into())
+            });
             let held = pilot.status(Some(&floating)).unwrap().open.unwrap().verdict;
             assert_eq!(
                 matches!(held, Verdict::Pass { floating: true, .. }),
@@ -1072,7 +1075,7 @@ mod lifecycle {
         sync::atomic::{AtomicBool, Ordering},
     };
 
-    fn binding() -> Binding {
+    pub(super) fn binding() -> Binding {
         let p = match_profile("commander-foundations-v1").unwrap();
         Binding {
             version: 1,
@@ -1186,7 +1189,7 @@ mod policy {
         o["decision"]["candidates"] = json!([{"candidate": "action", "action": {"action": "activate_mana", "object": "prism"}}]);
         let mut seats = super::seats("bot,person,person,person");
         let mut answer = |sources: serde_json::Value| {
-            o["decision"]["shape"] = json!({"shape": "pay", "cost": {"generic": "0", "colored": ["U"]}, "pool": {"unrestricted": {}},
+            o["decision"]["shape"] = json!({"shape": "pay", "cost": {"generic": "0", "colored": ["U"]}, "pool": [],
                 "step": {"step": "produce", "sources": sources, "tap_payers": [], "tapped": [], "equivalent": false}});
             let observation = serde_json::from_value(o.clone()).unwrap();
             let v = serde_json::to_value(seats.decide(0, &observation, 0).unwrap()).unwrap();
@@ -1282,6 +1285,52 @@ mod policy {
         assert_eq!(cancelled, ["[[0]]", "null", "[[1]]"]);
         let returned = [&priority, &attack, &priority, &attack, &priority].map(|d| play(2, d));
         assert_eq!(returned, ["[[0]]", "[]", "[[0]]", "[]", "[[1]]"]);
+    }
+    // CR 103.5: a hand with no land goes back until the next would be under
+    // five cards, and the bottom never takes the only land.
+    #[test]
+    fn practice_mulligans_a_hand_with_no_land_down_to_five() {
+        use {mtg_server::practice::Practice, serde_json::json};
+        let bot = Automation::parse("bot,person,person,person@0").unwrap();
+        let mut seats = Practice::seats(bot, &super::fixture_catalog().into());
+        let mut o = serde_json::to_value(super::opening_observation()).unwrap();
+        let spell = o["view"]["objects"][0]["characteristics"].clone();
+        let mut hand = vec![];
+        let mut land = json!(null);
+        for card in o["view"]["objects"].as_array_mut().unwrap() {
+            if card["zone"]["zone"] == "hand" {
+                land = std::mem::replace(&mut card["characteristics"], spell.clone());
+                hand.push(json!({"candidate": "object", "object": card["handle"]}));
+            }
+        }
+        let mut answer = |o: &serde_json::Value| {
+            let answer = seats.decide(0, &serde_json::from_value(o.clone()).unwrap(), 0);
+            serde_json::to_value(answer.unwrap()).unwrap()
+        };
+        let mut flags = |o: &mut serde_json::Value| {
+            [0, 1, 2, 3].map(|bottom| {
+                o["decision"]["reason"]["mulligans_taken"] = bottom.into();
+                o["decision"]["reason"]["bottom_if_mulligan"] = bottom.into();
+                answer(o)["picks"][0][0].as_u64().unwrap()
+            })
+        };
+        let (keep, mulligan) = (0, 1);
+        assert_eq!(flags(&mut o), [mulligan, mulligan, mulligan, keep]);
+        let last = &hand.last().unwrap()["object"];
+        for card in o["view"]["objects"].as_array_mut().unwrap() {
+            if card["handle"] == *last {
+                card["characteristics"] = land.clone();
+            }
+        }
+        assert_eq!(flags(&mut o), [keep; 4]);
+        let only = hand.len() - 1;
+        let items: Vec<_> = (0..hand.len()).collect();
+        o["decision"]["reason"] = json!({"reason": "bottom_opening"});
+        o["decision"]["candidates"] = json!(hand);
+        o["decision"]["shape"] = json!({"shape": "order", "items": items, "min": 2, "max": 2});
+        let order = answer(&o)["order"].clone();
+        assert_eq!(order.as_array().unwrap().len(), 2);
+        assert!(!order.as_array().unwrap().contains(&json!(only)));
     }
     // Two targets that must differ (CR 115.3): each slot's first candidate
     // collides, so the alternatives start with a distinct pair.
@@ -2702,6 +2751,29 @@ mod worker {
             recovered.step(now(&recovered), pause_and_resume).unwrap();
         }
         drop(recovered);
+        // The match as test material: the same board, from the start, and nothing in a checkout.
+        let game = &temp.0.0;
+        let saved = game.join("registry/matches/a1");
+        fs::create_dir_all(&saved).unwrap();
+        std::os::unix::fs::symlink(temp.pod(), saved.join("worker")).unwrap();
+        fs::write(saved.join("catalog.json"), canonical(&cards).unwrap()).unwrap();
+        let mut binding = super::lifecycle::binding();
+        binding.id = "a1".into();
+        for (name, body) in [
+            ("owner.lock", ""),
+            ("binding.json", &*canonical(&binding).unwrap()),
+        ] {
+            fs::write(game.join(name), body).unwrap();
+            fs::set_permissions(game.join(name), fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("board13-case");
+        assert!(case(game, &checkout, usize::MAX).is_err() && !checkout.exists());
+        // Outside the game.
+        let out = super::TempDir::new("mtg-case");
+        case(game, &out.join("out"), usize::MAX).unwrap();
+        let written = fs::read_dir(out.join("out")).unwrap().count();
+        let made = fs::read_to_string(out.join("out/board.json")).ok();
+        assert_eq!((written, &made), (2, &kept));
         let mut worker = open(None).unwrap();
         pick(&mut worker, 99, false);
         worker.forced_fault = Some(worker.state_sha256().unwrap());
@@ -3093,6 +3165,7 @@ mod worker {
         const SPHERE: &str = "0bd8917c-bec4-4603-bc3f-8e0c2afae56a";
         const CROW: &str = "000d5588-5a4c-434e-988d-396632ade42c";
         const ADEPT: &str = "fd9b5462-6578-4bf6-8026-23eaf5af3eee";
+        const CRUISE: &str = "5b6bdf5a-2742-4851-92cd-a857a3852836";
         type Staged = &'static [(usize, Option<CostPart>)];
         struct Row {
             spell: &'static str,
@@ -3107,7 +3180,7 @@ mod worker {
             left: Option<&'static [Color]>,
         }
         let row = |spell, board, staged, reserve, auto, left: Option<&'static [Color]>| Row {
-            floats: spell != ADEPT,
+            floats: ![ADEPT, CRUISE].contains(&spell),
             spell,
             board,
             staged,
@@ -3133,6 +3206,8 @@ mod worker {
                 Some(&[]),
             ),
             row(SPHERE, &[], &[], Some(None), true, Some(&[])),
+            // CR 702.66a: lands alone pay for a delve spell, so it exiles nothing.
+            row(CRUISE, &[(ISLAND, false); 8], &[], None, true, Some(&[])),
             // The Mountain funds the Signet; the reserve isn't touched.
             row(
                 CROW,
@@ -3203,7 +3278,11 @@ mod worker {
                 0 if row.floats => serde_json::json!({"B": "1"}),
                 _ => serde_json::json!({}),
             };
-            let seats = [0, 1, 2, 3].map(|seat| board_seat(seat, row.spell, mana(seat)));
+            let mut seats = [0, 1, 2, 3].map(|seat| board_seat(seat, row.spell, mana(seat)));
+            let seat = seats[0]["playing"].as_object_mut().unwrap();
+            let mut buried = seat["hand"][0].clone();
+            buried["handle"] = "buried".into();
+            seat["graveyard"] = vec![buried].into();
             let handles: Vec<_> = (0..row.board.len()).map(|i| format!("land{i}")).collect();
             let lands: Vec<_> = (row.board.iter().zip(&handles))
                 .map(|((id, _), handle)| {
@@ -3213,7 +3292,7 @@ mod worker {
                 .collect();
             let board = board_start(&seats, &lands);
             let ir = include_str!("../../../game-engine/tests/fixtures/expected-witness-ir.json");
-            let extra = [ISLAND, MOUNTAIN, SIGNET, SPHERE, CROW, ADEPT];
+            let extra = [ISLAND, MOUNTAIN, SIGNET, SPHERE, CROW, ADEPT, CRUISE];
             let cards = board_cards(ir, &extra, &board);
             let start = MatchStart::Board {
                 board: Box::new(board),
@@ -3262,8 +3341,7 @@ mod worker {
                 .collect();
             let reserve: Option<Vec<_>> = row.reserve.map(|pick| {
                 let pick = pick.map(|part| ReservePick {
-                    color: B,
-                    bucket: None,
+                    group: 0,
                     pays: mtg_core::ReserveUse::Part { part },
                     amount: 1.into(),
                 });
@@ -3316,13 +3394,15 @@ mod worker {
                 let object = view.objects.iter().find(|o| o.handle == *handle);
                 object.is_some_and(|o| !o.tapped)
             };
+            let mut graves = view.objects.iter().map(|o| &o.zone);
+            let grave = mtg_core::Zone::Graveyard { owner: PlayerId(0) };
+            assert!(graves.any(|zone| *zone == grave), "row {n}");
             let kept: Vec<_> = taken.iter().map(untapped).collect();
             let expected: Vec<_> = row.board.iter().map(|(_, kept)| *kept).collect();
             assert_eq!(kept, expected, "row {n}");
             let progress = progress.unwrap();
             let told: Vec<_> = progress.left.iter().filter_map(|mana| mana.color).collect();
-            let pool = (view.players[0].mana.iter()).filter(|(_, amount)| !amount.is_zero());
-            let floats: Vec<_> = pool.map(|(color, _)| *color).collect();
+            let floats: Vec<_> = view.players[0].mana.iter().map(|mana| mana.color).collect();
             assert!(progress.covered, "row {n}");
             assert_eq!((&told[..], &floats[..]), (left, left), "row {n}");
         }
@@ -4156,6 +4236,246 @@ mod worker {
                 }
             }
         }
+    }
+
+    #[test]
+    fn branch_forks_verified_decision_through_lifecycle_and_recovers() {
+        use mtg_server::{
+            lifecycle::{check, private_dir},
+            protocol::{AutopilotRequest, PassStops, StackRule},
+            registry::MatchRegistry,
+            worker::{BranchRequest, branch},
+        };
+
+        let root = super::TempDir::new("mtg-branch");
+        let (src_id, dst_id, bad_id) = ("1".repeat(32), "2".repeat(32), "3".repeat(32));
+        let (src_root, dst_root, bad_root) = (
+            root.0.join(&src_id),
+            root.0.join(&dst_id),
+            root.0.join(&bad_id),
+        );
+        private_dir(&src_root).unwrap();
+        let mut binding = super::lifecycle::binding();
+        binding.id = src_id.clone();
+        let profile = mtg_core::match_profile(&binding.profile).unwrap();
+        let cat = profile.catalog();
+        let cfg = MatchStart::Decks(
+            mtg_core::MatchConfig::for_profile(&profile.name, [7u8; 32], PlayerId(0)).unwrap(),
+        );
+        for (name, body) in [
+            ("binding.json", canonical(&binding).unwrap()),
+            ("config.json", canonical(&cfg).unwrap()),
+            ("owner.lock", String::new()),
+        ] {
+            fs::write(src_root.join(name), body).unwrap();
+            fs::set_permissions(src_root.join(name), fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let mut reg = MatchRegistry::open(&src_root.join("registry")).unwrap();
+        let item = reg
+            .create(
+                &src_id,
+                cat,
+                &cfg,
+                &src_root.join("operator.json"),
+                |d, c, g| {
+                    Worker::create(d, c.clone(), g.clone(), &src_id, Instant::now()).map(|_| ())
+                },
+            )
+            .unwrap();
+        drop(reg);
+
+        let open =
+            |dir: &Path, id: &str| Worker::recover(dir, cat.clone(), id, Instant::now()).unwrap();
+        let send = |w: &mut Worker, s: u8, n: u64, body| {
+            w.submit(s, request(w, s, n, body), now(w)).unwrap()
+        };
+        let empty = PassStops {
+            own: vec![],
+            others: vec![],
+            stack: StackRule::Others,
+            attacked: false,
+            idle: true,
+            full: false,
+            yields: vec![],
+            rules: vec![],
+            mutes: vec![],
+        };
+        let pilot = |stops, answer| AutopilotRequest {
+            protocol_version: mtg_server::protocol::PROTOCOL_VERSION,
+            stops,
+            answer,
+            pay: None,
+        };
+        let mk_req = |id: &str, c, tok| BranchRequest {
+            version: 1,
+            target_id: id.into(),
+            human_origin: binding.human_origin.clone(),
+            cursor: Counter::new(c),
+            decision_token: tok,
+        };
+
+        let mut w = open(&item.worker_directory, &src_id);
+        w.set_automation(super::seats("person,bot,bot,bot"));
+        while w.automate().unwrap() {}
+        let (_, keep_cmd) = keep(&w, 1);
+        w.submit(0, keep_cmd, now(&w)).unwrap();
+
+        let (mut auto_loc, mut chosen) = (None, None);
+        for step in 0..40u64 {
+            while w.automate().unwrap() {}
+            let Some(obs) = observe(&w.game, 0).ok().filter(|o| o.decision.is_some()) else {
+                break;
+            };
+            let offer = obs.decision.unwrap();
+            if auto_loc.is_none()
+                && obs.view.setup.is_none()
+                && matches!(offer.reason, mtg_core::Reason::Priority)
+            {
+                let c = w.host.viewer_cursors[0];
+                w.set_autopilot(0, pilot(Some(empty.clone()), Some(offer.id.clone())))
+                    .unwrap();
+                while w.automate().unwrap() {}
+                if w.open_decision(0).as_ref() != Some(&offer.id) {
+                    auto_loc = Some((c, offer.id));
+                    w.set_autopilot(0, pilot(None, None)).unwrap();
+                    continue;
+                }
+            }
+            let legal: Vec<_> = (0..offer.candidates.len())
+                .map(|i| Answer::Pick {
+                    picks: vec![vec![i as u32]],
+                })
+                .filter(|a| offer.check(a).is_ok())
+                .collect();
+            if obs.view.setup.is_none() && legal.len() >= 2 {
+                let view_c = w.host.viewer_cursors[0];
+                w.clock(ClockControl::Pause, now(&w)).unwrap();
+                w.clock(ClockControl::Resume, now(&w)).unwrap();
+                let post_c = w.host.viewer_cursors[0];
+                assert!(post_c > view_c);
+                chosen = Some((view_c, post_c, offer.id.clone(), legal[1].clone()));
+                send(
+                    &mut w,
+                    0,
+                    100 + step,
+                    CommandBody::Decision {
+                        token: offer.id,
+                        answer: legal[0].clone(),
+                    },
+                );
+                break;
+            }
+            let ans = mtg_server::policy::alternatives(&offer)
+                .into_iter()
+                .next()
+                .unwrap();
+            send(
+                &mut w,
+                0,
+                200 + step,
+                CommandBody::Decision {
+                    token: offer.id,
+                    answer: ans,
+                },
+            );
+        }
+        let (view_c, resume_c, tok, alt_ans) = chosen.expect("recorded human choice");
+        for s in 1..=3u8 {
+            send(&mut w, s, 500 + u64::from(s), CommandBody::Concede);
+        }
+        while w.automate().unwrap() {}
+        assert!(matches!(w.host.phase, WorkerPhase::Finished { .. }));
+        let (src_head, src_bind, src_op) = (
+            w.head.clone(),
+            fs::read(src_root.join("binding.json")).unwrap(),
+            fs::read(src_root.join("operator.json")).unwrap(),
+        );
+        drop(w);
+
+        for (c, t) in [
+            (view_c, mtg_core::DecisionToken("v0-d999999".into())),
+            (view_c + 999, tok.clone()),
+        ]
+        .into_iter()
+        .chain(auto_loc)
+        {
+            assert!(
+                mtg_server::worker::branch(&src_root, &bad_root, mk_req(&bad_id, c, t)).is_err()
+                    && !bad_root.exists()
+            );
+        }
+
+        // Branch via post-lifecycle resume cursor, verify ordinary lifecycle binding/registry/seat export,
+        // hold against auto-pass stops, diverge on alternate choice, recover, reject practice-of-practice, and keep source intact.
+        let out = branch(&src_root, &dst_root, mk_req(&dst_id, resume_c, tok.clone())).unwrap();
+        assert!(
+            out.initial_boundary > 0
+                && fs::metadata(&dst_root).unwrap().permissions().mode() & 0o777 == 0o700
+        );
+        assert_ne!(fs::read(dst_root.join("operator.json")).unwrap(), src_op);
+
+        let mut dst_binding = binding.clone();
+        dst_binding.id = dst_id.clone();
+        assert!(cfg.same_but_seed(&check(&dst_binding).unwrap()));
+        let dst_reg = MatchRegistry::open(&dst_root.join("registry")).unwrap();
+        let [dst_item] = dst_reg.load_all_matches().unwrap().try_into().ok().unwrap();
+        assert_eq!(
+            (&dst_item.match_id, &dst_item.metadata.catalog_sha256),
+            (&dst_id, &out.catalog_sha256)
+        );
+        dst_reg
+            .export_seat(
+                &dst_id,
+                0,
+                &dst_binding.human_origin,
+                &dst_root.join("operator.json"),
+                &dst_root.join("seat-0.json"),
+            )
+            .unwrap();
+        assert_eq!(
+            fs::metadata(dst_root.join("seat-0.json"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+        drop(dst_reg);
+
+        let mut p = Worker::open(
+            &dst_item.worker_directory,
+            cat.clone(),
+            cfg.clone(),
+            &dst_id,
+            Instant::now(),
+        )
+        .unwrap();
+        p.set_automation(super::seats("person,bot,bot,bot"));
+        while p.automate().unwrap() {}
+        p.set_autopilot(0, pilot(Some(empty), None)).unwrap();
+        assert!(p.autopilot_status(0).unwrap().open.is_none());
+        while p.automate().unwrap() {}
+        assert_eq!(p.open_decision(0).as_ref(), Some(&tok));
+        send(
+            &mut p,
+            0,
+            9001,
+            CommandBody::Decision {
+                token: tok.clone(),
+                answer: alt_ans,
+            },
+        );
+        while p.automate().unwrap() {}
+        let diverged = p.head.clone();
+        assert!(diverged.sequence > 1 && diverged.boundary >= out.initial_boundary);
+        drop(p);
+
+        assert_eq!(open(&dst_item.worker_directory, &dst_id).head, diverged);
+        assert!(
+            branch(&dst_root, &bad_root, mk_req(&bad_id, 1, tok)).is_err() && !bad_root.exists()
+        );
+        assert_eq!(fs::read(src_root.join("binding.json")).unwrap(), src_bind);
+        assert_eq!(open(&item.worker_directory, &src_id).head, src_head);
     }
 }
 

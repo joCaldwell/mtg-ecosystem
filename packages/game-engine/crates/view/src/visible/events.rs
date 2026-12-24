@@ -169,6 +169,25 @@ pub enum LibraryEnd {
     Bottom,
 }
 
+/// What a [`VisibleTableEvent::ScheduleChanged`] gave its player.
+#[mtg_de::via_value]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum VisibleScheduleChange {
+    /// CR 500.7.
+    ExtraTurns { count: u32 },
+    /// CR 500.8: in the order they come, in the current turn.
+    ExtraPhases {
+        phases: Vec<mtg_contracts::kir::PhaseKind>,
+    },
+    /// CR 614.10.
+    Skip {
+        what: mtg_contracts::kir::TurnPart,
+        times: mtg_contracts::kir::SkipTimes,
+        during: mtg_contracts::kir::SkipDuring,
+    },
+}
+
 /// Cosmetic events local to one viewer's delta, in rules order.
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -176,9 +195,9 @@ pub enum LibraryEnd {
 pub enum VisibleTableEvent {
     /// The cause of the results after it, until the next `batch` or the end of
     /// this delivery's events; the same cause may repeat. `pushed`,
-    /// `resolving`, `optional_answered`, `departed`, `revealed`, `piles_separated`,
-    /// `pile_chosen`, `turn_began` and `skipped` stand on their own: a `batch` says nothing
-    /// about them and they do not end it. Sent only before a result this seat
+    /// `resolving`, `optional_answered`, `schedule_changed`, `departed`, `revealed`,
+    /// `piles_separated`, `pile_chosen`, `kept_tapped`, `turn_began` and `skipped` stand on their own: a
+    /// `batch` says nothing about them and they do not end it. Sent only before a result this seat
     /// sees, or when a continuous effect begins.
     Batch {
         cause: VisibleBatchCause,
@@ -195,10 +214,26 @@ pub enum VisibleTableEvent {
         extra: bool,
     },
     /// CR 614.10: `player` skipped this turn or step. It comes before the turn
-    /// or step the game went on to.
+    /// or step the game went on to. `source` is the permanent that made them,
+    /// named as in `damage_dealt`; an effect that had resolved has none.
     Skipped {
         player: PlayerId,
         what: mtg_contracts::kir::TurnPart,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<ObjectHandle>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        oracle_id: Option<String>,
+    },
+    /// CR 500.7, 500.8, 614.10: a resolving effect gave `player` extra turns
+    /// or phases, or something to skip. Whether an extra turn is itself
+    /// skipped is decided only as it would begin (CR 614.10).
+    ScheduleChanged {
+        player: PlayerId,
+        change: VisibleScheduleChange,
+    },
+    /// CR 732.1: it became day or night, from the other one or from neither.
+    DayNightChanged {
+        to: mtg_contracts::kir::DayNight,
     },
     /// CR 602.2a, 603.3: the viewer's stack identity at announcement.
     /// Targets and costs may still be undecided.
@@ -230,6 +265,10 @@ pub enum VisibleTableEvent {
         answer: Option<String>,
         player: PlayerId,
         accepted: bool,
+        /// The number the player chose: a payment's X, how many cards to draw
+        /// or how much to divide. `answer` says it too.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        number: Option<Quantity>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         source: Option<StackHandle>,
     },
@@ -270,13 +309,16 @@ pub enum VisibleTableEvent {
         depth: Option<u32>,
     },
     /// CR 401.4: `count` cards already in `owner`'s library were put on its
-    /// `end`. `cards` names, by oracle id and sorted, only those this seat
-    /// was already shown; never the order they went in.
+    /// `end`. `cards` names, by oracle id, only those this seat was already
+    /// shown: sorted, or with `ordered` in the order they went in, top first.
+    /// Only the owner who chose that order gets it.
     LibraryPlaced {
         owner: PlayerId,
         end: LibraryEnd,
         count: u32,
         cards: Vec<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        ordered: bool,
     },
     /// CR 701.24a: `player` shuffled their library during play.
     Shuffled {
@@ -289,9 +331,19 @@ pub enum VisibleTableEvent {
         objects: Vec<ObjectHandle>,
         tapped: bool,
     },
+    /// CR 502.3: permanents `player` chose not to untap in their untap step,
+    /// in this seat's handle order. What a limit leaves tapped sends none.
+    KeptTapped {
+        player: PlayerId,
+        objects: Vec<ObjectHandle>,
+    },
     TokenCreated {
         creator: PlayerId,
         object: ObjectHandle,
+        /// Its name as it was created, for a token gone before any view
+        /// shows it; absent when it had none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
     },
     /// CR 723.3c: the controller of a prepared permanent creates its copy in exile.
     PrepareCopyCreated {
@@ -341,7 +393,9 @@ pub enum VisibleTableEvent {
         combat: bool,
     },
     /// CR 701.8, 614.8: a permanent that would have been destroyed stayed
-    /// on the battlefield. Handle only: a face-down one stays unnamed.
+    /// on the battlefield. Damage an indestructible creature outlives (CR
+    /// 704.5g-h) sends one, after the last hit of that damage. Handle only: a
+    /// face-down one stays unnamed.
     DestructionReplaced {
         object: ObjectHandle,
         by: VisibleDestructionBy,
@@ -423,7 +477,8 @@ pub enum VisibleTableEvent {
     /// CR 701.20a, 701.20c, 701.20e, 708.9: `player`'s cards shown from
     /// `from`, named only by oracle id, once per reveal action, again on a
     /// repeat. Every seat gets a reveal; a look at another player's hand or
-    /// library reaches the looker alone (`looked`, 701.20e). A player's own
+    /// library reaches the looker alone (`looked`, 701.20e), and every other
+    /// seat gets `looked_at` instead. A player's own
     /// private looks emit nothing. Like every event it is absent from resume
     /// reads, from seats whose view did not change, from replayed rows and
     /// from a view too large to carry it, so no reveal is guaranteed here.
@@ -434,6 +489,13 @@ pub enum VisibleTableEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         source: Option<ObjectHandle>,
         looked: bool,
+    },
+    /// CR 402.3, 701.20e: `viewer` looked at cards of `player` in `from`, a
+    /// hand or library, which this seat did not see. Never which or how many.
+    LookedAt {
+        viewer: PlayerId,
+        player: PlayerId,
+        from: Zone,
     },
     /// CR 701.17a, 701.50a: `player` completed `action`, after the moves it
     /// made. `objects` are this seat's handles, in its handle order: the

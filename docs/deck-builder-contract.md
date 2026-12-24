@@ -37,10 +37,6 @@ Tokens and emblems are excluded from normal deck membership and card search.
 
 ## 5. Decks
 
-### 5.1 Model
-
-Decks carry lifecycle state, cards, slots, tags, brief and power metadata.
-
 ### 5.2 Lifecycle and editing permissions
 
 Lifecycle transitions (`paper`, `theorycrafted`, `archived`) are owner-only.
@@ -118,7 +114,7 @@ Stored agent prose writes card references as `[[Card Name]]`. Unresolved names f
 
 ## 12. Archidekt and Moxfield interop
 
-Paste-only import and export interop; no live external deck-site API calls.
+Paste-only interop, no live deck-site APIs.
 
 ## 17. Accounts, modes and roles
 
@@ -139,6 +135,8 @@ Personal tokens are `dbk_` + 32 random bytes, stored SHA-256 hashed.
 
 - UI-only export covers owned rows without auth secrets.
 - Typed-handle-confirmed deletion removes owned data atomically; foreign content keeps non-login user-0 tombstones.
+- Game titles and round summaries are private to the owner and deleted with the game. Only the host supplies results.
+- A reported game's data outlives the owner deleting the game, not the account. The browser learns only sent or failed; games with a second human can't be reported.
 - Never commit personal contact information.
 
 ## 18. Sharing
@@ -165,14 +163,15 @@ Cross-owner forks copy only list (maybes without notes), slots, thesis, constrai
 
 ### 18.5 Pages
 
-- `/u/<handle>`: handle, name (handle until chosen or on a Public deck), join month, banner, avatar, Public decks and latest 100 comments on visible, comments-enabled Public decks. No playgroups or presence. No comments for agents or blockers. Without Public decks use `noindex`.
+- Show others the handle until a display name is chosen.
+- `/u/<handle>`: handle, name, join month, banner, avatar, Public decks and latest 100 comments on visible, comments-enabled Public decks. No playgroups or presence. No comments for agents or blockers. Without Public decks use `noindex`.
 - Choose banner and avatar independently from server-offered credited Scryfall printings.
 
 ### 18.6 Without an account
 
-Anonymous hosted endpoints: `GET /api/public/decks`, `GET /api/public/decks/:slug`, `/export`, `GET /api/public/users/:handle`, `GET /api/public/playgroup-links/:code` (a missing code charges the claim limiter), `GET/HEAD /api/card-images/public/{grid|art}/{face}/{printing}@{revision}`, deckless `/api/search`, `/api/resolve`, `/api/cards/:id/table`.
+Anonymous hosted endpoints include stateless `POST /api/guest/deck` (browser-owned snapshots, no account access or durable writes), `GET /api/public/decks`, `GET /api/public/decks/:slug`, `/export`, `GET /api/public/users/:handle`, `GET /api/public/playgroup-links/:code` (a missing code charges the claim limiter), `GET/HEAD /api/card-images/public/{grid|art}/{face}/{printing}@{revision}`, deckless `/api/search`, `/api/resolve`, `/api/token-printings`, `/api/cards/:id/table`.
 
-`GET /api/public/decks` (Browse) lists Public decks only, as tiles drawn from the §18.3 allowlist; copies count people who forked it across owners. Filters: `q` (name/card/handle), `name`, `creator`, `commander` (oracle ID), repeated `include`/`exclude` (exact card names), `complete` (100 cards), `colors` (WUBRG or C), `max_cents`, `bracket`. See `PublicDeckQuery` for pagination and sorting.
+`GET /api/public/decks` lists Public tiles (§18.3). Copies count distinct cross-owner forkers. Filters: `q` (name/card/handle), `name`, `creator`, `commander` (oracle ID), repeated `include`/`exclude` (exact card names), `complete` (100 cards), `colors` (WUBRG or C), `max_cents`, `bracket`. Pagination/sorting follow `PublicDeckQuery`.
 
 ### 18.7 Agents
 

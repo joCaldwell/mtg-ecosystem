@@ -9,17 +9,12 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<ChosenObjectCost, Failure> {
         ast::Cost::Sacrifice(_) => unsupported("cost", "unsupported complete sacrifice filter"),
         _ => unsupported("compose.cost", "unsupported complete chosen-object cost"),
     };
+    if let Some(cost) = takes_all(cost)? {
+        return Ok(cost);
+    }
     let (mut action, what) = match cost {
-        // CR 601.2h: this cost belongs after the other terms. This
-        // activation path only orders terms in the first payment phase.
-        ast::Cost::Discard(discard) if discard.random == Some(true) => {
-            return Err(unsupported(
-                "compose.cost",
-                "random discard requires the later cost-payment phase",
-            ));
-        }
-        ast::Cost::Discard(discard) => match (&*discard.what, discard.random) {
-            (ast::CostDiscardWhat::ObjectRef(what), None) => (Discard, &**what),
+        ast::Cost::Discard(discard) => match &*discard.what {
+            ast::CostDiscardWhat::ObjectRef(what) => (Discard, &**what),
             _ => return Err(gap()),
         },
         ast::Cost::Reveal(reveal) if reveal.from.is_none() => (Reveal, &*reveal.what),
@@ -44,6 +39,7 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<ChosenObjectCost, Failure> {
         }
         _ => return Err(gap()),
     };
+    let random = matches!(cost, ast::Cost::Discard(discard) if discard.random.is_some());
     let (quality, count) = chosen_quantity(what).ok_or_else(gap)?;
     let mut filter = quality.clone();
     let another = match filter.other.take() {
@@ -101,12 +97,47 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<ChosenObjectCost, Failure> {
         return Err(gap());
     }
     Ok(ChosenObjectCost {
+        random,
         minimum_power: None,
         action,
         filter,
         count,
         another,
     })
+}
+
+/// CR 118.3, 601.2h, 701.9a, 701.21a: "Discard your hand" and "sacrifice all
+/// [quality] you control": every such card or permanent, chosen by nobody.
+fn takes_all(cost: &ast::Cost) -> Result<Option<ChosenObjectCost>, Failure> {
+    let (action, filter) = match cost {
+        ast::Cost::Discard(discard)
+            if discard.random.is_none() && matches!(*discard.what, ast::CostDiscardWhat::Hand) =>
+        {
+            (Discard, Pred::default())
+        }
+        ast::Cost::Sacrifice(sacrifice) => {
+            let ast::ObjectRef::All(all) = &*sacrifice.what else {
+                return Ok(None);
+            };
+            let mut filter = (*all.filter).clone();
+            if filter.control.take() != Some(ast::ObjectFilterControl::You) {
+                return Ok(None);
+            }
+            (
+                Sacrifice,
+                crate::operands::lower_cost_permanent_filter(&filter)?,
+            )
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(ChosenObjectCost {
+        random: false,
+        minimum_power: None,
+        action,
+        filter,
+        count: CostQuantity::All,
+        another: false,
+    }))
 }
 
 /// CR 602.2b, 701.26a: "Tap any number of other untapped creatures you
@@ -128,11 +159,7 @@ fn total_power(what: &ast::ObjectRef) -> Option<ChosenObjectCost> {
     let [ast::GroupConstraint::AttributeSum(sum)] = constraints.as_slice() else {
         return None;
     };
-    let any_number = matches!(
-        &**count,
-        ast::Amount::Chosen(chosen) if chosen.minimum == 0 && chosen.maximum.is_none()
-    );
-    if !any_number
+    if !any_number(count)
         || sum.attribute != ast::ObjectFilterImplicitComparisonAttribute::Power
         || sum.comparison.op != ast::ComparisonOp::Ge
         || strings(&filter.status) != ["untapped"]
@@ -150,6 +177,7 @@ fn total_power(what: &ast::ObjectRef) -> Option<ChosenObjectCost> {
     let yours = candidates.control.take() == Some(ast::ObjectFilterControl::You);
     let filter = crate::operands::lower_cost_permanent_filter(&candidates).ok()?;
     (others && yours && filter == Pred::creatures()).then(|| ChosenObjectCost {
+        random: false,
         minimum_power: Some(minimum),
         action: Tap,
         filter,

@@ -192,7 +192,7 @@ pub(super) fn member_loop(
     Ok(Instruction::Kernel {
         node: kir::Node::ForEach {
             var,
-            over: kir::Domain::Players { players },
+            over: kir::Domain::players(players),
             body: Box::new(node),
         },
         source_block,

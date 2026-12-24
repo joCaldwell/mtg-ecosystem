@@ -16,3 +16,10 @@ export const starting = (game: GameRecord): boolean => game.state === "paused" &
 export function opened({ admission, game }: Pick<GameLaunchResult<{ state: string; launch_ready?: boolean }>, "admission" | "game">): GameRecord | undefined {
   return admission.state === "supported" && admission.launch_ready && game && (game.state === "active" || starting(game)) ? game : undefined;
 }
+
+/** A report keeps the whole game, every hand included, so only a non-practice
+ * game whose other seats have no person behind them can be reported. */
+export const reportable = (game: Pick<GameRecord, "opponents" | "practice">): boolean =>
+  !game.practice && (game.opponents ?? []).every(mode => mode === "bot" || mode === "passive");
+/** The most characters a report's note holds. */
+export const REPORT_NOTE_MAX = 2_000;

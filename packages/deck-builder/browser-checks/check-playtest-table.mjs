@@ -156,7 +156,8 @@ try {
     await prompt.getByRole("button", { name: "3", exact: true }).click();
     await look(3).waitFor();
     await page.keyboard.press("b");
-    await button("Game").click();
+    await button("Settings").click();
+    await page.getByRole("menuitem", { name: "Table actions" }).click();
     await page.getByRole("menuitem", { name: /^Draw several/ }).click();
     await prompt.getByRole("spinbutton").fill("2");
     await page.keyboard.press("Escape");
@@ -250,7 +251,7 @@ try {
     await openTable();
     const panel = page.getByRole("complementary", { name: "Play on with rules" }), start = panel.getByRole("button", { name: "Start game" });
     const openPanel = async () => {
-      await page.getByRole("button", { name: "Game", exact: true }).click();
+      await page.getByRole("button", { name: "Settings", exact: true }).click();
       await page.getByRole("menuitem", { name: "Play on with rules…" }).click();
     };
     const before = await api("GET");
@@ -277,7 +278,7 @@ try {
     assert.equal((await api("GET")).session.past.length, before.session.past.length + 2);
     await page.evaluate(async () => {
       const read = async (path, init) => (await fetch(path, init)).json();
-      const [card] = await read("/api/search?identity=off&q=" + encodeURIComponent('!"Keruga, the Macrosage"')), decks = await read("/api/decks");
+      const { cards: [card] } = await read("/api/search?identity=off&q=" + encodeURIComponent('!"Keruga, the Macrosage"')), decks = await read("/api/decks");
       const { id } = (decks.decks ?? decks).find((deck) => deck.name === "Kinnan Midrange");
       await read(`/api/decks/${id}/cards`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ oracle_id: card.oracle_id, role: "companion" }) });
     });

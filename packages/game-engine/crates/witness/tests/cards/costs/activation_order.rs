@@ -85,15 +85,14 @@ fn cost_ordering_changes_kresh_capture_coalesces_bears_and_replays_replacement()
         keyword: None,
         name: None,
         x_mana: 0,
+        spend_only: None,
+        tap_generic: false,
         functioning_zone: FunctioningZone::Battlefield,
         hybrid_mana: vec![],
         restriction: None,
         cost: ActivationCost(vec![
             CostTerm::Mana {
-                cost: ManaCost {
-                    generic: 1.into(),
-                    colored: vec![],
-                },
+                cost: ManaCost::new(1, vec![]),
             },
             CostTerm::TapSource,
             CostTerm::Object {
@@ -101,6 +100,7 @@ fn cost_ordering_changes_kresh_capture_coalesces_bears_and_replays_replacement()
                     action: ChosenCostAction::Discard,
                     filter: Default::default(),
                     count: mtg_contracts::CostQuantity::fixed(1),
+                    random: false,
                     minimum_power: None,
                     another: false,
                 }),

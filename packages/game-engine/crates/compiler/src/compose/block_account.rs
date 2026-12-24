@@ -54,8 +54,7 @@
 //! relation field's player word (`relation:<field>=<word>`); a
 //! nested ability other than a quoted grant, or a delayed or reflexive
 //! trigger whose instructions take unproved relations or bound values;
-//! only a reflexive body after fixed mana payment or the source's death-event
-//! exile may name its own targets (CR 603.7, 603.12). A pronoun inside a delayed trigger whose event
+//! only a reflexive body may name its own targets (CR 603.7, 603.12). A pronoun inside a delayed trigger whose event
 //! has an object (CR 603.7c); more than one binding or an unannounced X; a
 //! keyword cost of a static keyword; a payer chosen at resolution ("unless
 //! any player pays"); intrinsic payment choices; an entry, alternative-cost
@@ -143,6 +142,7 @@ mod nested;
 mod object_choice;
 mod object_evidence;
 mod object_refs;
+mod others;
 mod player_refs;
 mod related;
 mod relations;
@@ -211,27 +211,6 @@ type FaceAccount = (Vec<resolution::BlockResolution>, Vec<ast::Ability>);
 /// A face's typed blocks and what an anchor-word split made of each.
 pub(super) type SplitBlocks = (Vec<ast::Ability>, Vec<Option<super::anchor_words::Anchor>>);
 
-/// CR 106.4, 106.6: mana kept until end of turn is unrestricted; a spend
-/// restriction or rider on it is refused before any sentence or operand
-/// is read.
-fn kept_unit_rule(abilities: &[ast::Ability]) -> Result<(), Failure> {
-    let mut restricted = false;
-    for ability in abilities {
-        ability.visit_steps(|_, step| {
-            restricted |= matches!(step, ast::Effect::AddMana(add)
-                if add.kept_until.is_some()
-                    && (add.restriction.is_some() || add.riders.is_some()));
-        });
-    }
-    if restricted {
-        return Err(unsupported(
-            "compose.block",
-            "mana:kept-until:spend-restriction",
-        ));
-    }
-    Ok(())
-}
-
 fn face_account(
     source: &SourceFace,
     face: &ParseResult,
@@ -244,7 +223,6 @@ fn face_account(
         return Ok(Err(no("face:abilities")));
     };
     copy_retarget::join_copy_retargets(&mut typed);
-    kept_unit_rule(&typed)?;
     if typed.len() != face.lines.len() {
         return Ok(Err(no("face:line-count")));
     }
@@ -252,12 +230,15 @@ fn face_account(
     let entry_choices = entry_choices(&typed);
     let cost_object = cost_object(&typed);
     // CR 107.3a: X is announced for the mana cost, a required "pay X
-    // life" or a required "X [objects]" term.
+    // life", "waterbend {X}" or a required "X [objects]" term.
     let x_cost = source.mana_cost.contains("{X}")
         || typed.iter().any(|ability| {
             matches!(ability, ast::Ability::AdditionalCost(cost)
             if cost.optional.is_none() && cost.costs.iter().any(|cost| {
-                crate::rules::pays_x_life(cost) || super::costs::counts_x(cost)
+                crate::rules::pays_x_life(cost)
+                    || super::costs::counts_x(cost)
+                    || matches!(cost, ast::Cost::Waterbend(bend)
+                        if bend.symbols.iter().any(|symbol| symbol == "X"))
             }))
         });
     let linked_reads: Vec<_> = (0..typed.len())
@@ -304,7 +285,7 @@ fn face_account(
             &tree,
             &line.node_starts,
             permanent,
-            aura(&source.type_line),
+            Some(&source.type_line),
             x_cost,
             true,
             &linked,
@@ -336,7 +317,7 @@ fn face_account(
             Ok(spans) => spans,
             Err(decline) => return Ok(Err(decline)),
         };
-        if let Err(decline) = printed_symbols(&fields, &tree, line, &spans, &paths, &refs) {
+        if let Err(decline) = printed_symbols(&fields, &tree, line, &spans) {
             return Ok(Err(decline));
         }
         if let Err(reason) = super::printed::action_operands(typed, &line.text, &spans) {
@@ -426,8 +407,6 @@ fn printed_symbols(
     tree: &Tree<'_>,
     line: &ingest::SourceLine,
     spans: &BlockResolutionSpans,
-    paths: &AbilityPaths<'_>,
-    refs: &[RefEntry],
 ) -> Proof<()> {
     use ast::PrintedSymbol;
 
@@ -482,41 +461,43 @@ fn printed_symbols(
             else {
                 return Err(no("symbols:outside-clause"));
             };
-            let mut conditions = line
-                .node_starts
-                .iter()
-                .filter(|(_, position)| **position == Some(start))
-                .flat_map(|(path, _)| {
-                    tree.nodes(path).filter_map(move |node| match node {
-                        ast::AbilityNode::Condition(
-                            condition @ ast::Condition::ManaSpentToCast(_),
-                        ) => Some((path, condition)),
-                        _ => None,
+            // CR 107.4, 601.2h: "if {U}{B} was spent" and "the amount of
+            // {S} spent" print what they ask about, one run of symbols.
+            let mut run_start = start;
+            while text[..run_start].ends_with('}')
+                && let Some(before) = text[..run_start].rfind('{')
+            {
+                run_start = before;
+            }
+            let mut run_end = index + 1;
+            while text[run_end..].starts_with('{')
+                && let Some(more) = text[run_end..].find('}')
+            {
+                run_end += more + 1;
+            }
+            let run = &text[run_start..run_end];
+            let spent: Vec<_> = (line.node_starts.iter())
+                .filter(|(_, position)| {
+                    position.is_some_and(|at| {
+                        (run_start..run_end).contains(&at)
+                            || text.get(at..run_start) == Some("the amount of ")
                     })
-                });
-            if let Some((path, condition)) = conditions.next() {
-                // CR 107.4a,c, 601.2h: prove the comparison's own printed
-                // occurrence before counting the other symbols in this clause.
-                if conditions.next().is_some()
-                    || start < *a
+                })
+                .flat_map(|(path, _)| {
+                    tree.nodes(path)
+                        .filter_map(move |node| Some((path, spent_symbols(node)?)))
+                })
+                .collect();
+            if !spent.is_empty() {
+                let named: String = spent.iter().map(|(_, symbols)| symbols.as_str()).collect();
+                if named != run
+                    || run_start < *a
                     || index >= *b
-                    || text[index + 1..].trim_start().starts_with('{')
-                    || symbol_factor(&text[..start])? != 1
-                    || !owned_fields
-                        .iter()
-                        .any(|field| fields.owns_symbol(field, path, &nested_fields(field)))
-                    || !spent_mana_symbol(
-                        turn_facts::spell_cast(condition, kir::HistoryWindow::CommittedCast)
-                            .or_else(|| {
-                                turn_facts::entry_mana(
-                                    paths.trigger("/trigger"),
-                                    refs,
-                                    path,
-                                    condition,
-                                )
-                            }),
-                        &text[start..=index],
-                    )
+                    || symbol_factor(&text[..run_start])? != 1
+                    || !(spent.iter()).all(|(path, _)| {
+                        (owned_fields.iter())
+                            .any(|field| fields.owns_symbol(field, path, &nested_fields(field)))
+                    })
                 {
                     return Err(no("symbols:unread"));
                 }
@@ -576,24 +557,44 @@ fn printed_symbols(
     Ok(())
 }
 
-fn spent_mana_symbol(check: Option<turn_facts::Check>, symbol: &str) -> bool {
-    let Some(turn_facts::Check {
-        query:
-            kir::HistoryQuery {
-                aggregate:
-                    kir::HistoryAggregate::Sum {
-                        field: kir::HistoryField::ManaSpent { color: Some(color) },
-                    },
-                ..
-            },
-        cmp: kir::Cmp::AtLeast,
-        value,
-    }) = check
-    else {
-        return false;
-    };
-    value == Quantity::from(1)
-        && ingest::mana_cost(symbol).is_ok_and(|cost| cost.colored == [color])
+/// The symbols a node about mana spent prints for what it asks about.
+fn spent_symbols(node: ast::AbilityNode<'_>) -> Option<String> {
+    use ast::ConditionManaSpentToCastMana as Mana;
+    match node {
+        ast::AbilityNode::Condition(ast::Condition::ManaSpentToCast(mana)) => {
+            let symbol = match mana.mana {
+                Mana::White => "{W}",
+                Mana::Blue => "{U}",
+                Mana::Black => "{B}",
+                Mana::Red => "{R}",
+                Mana::Green => "{G}",
+                Mana::Colorless => "{C}",
+                Mana::Snow => "{S}",
+                Mana::Any | Mana::Colored | Mana::SameColor => return None,
+            };
+            let ast::Amount::Fixed(count) = &*mana.comparison.value else {
+                return None;
+            };
+            Some(symbol.repeat(usize::try_from(count.value).ok()?))
+        }
+        // "if {U}{B} was spent" is one run for both conditions.
+        ast::AbilityNode::Condition(ast::Condition::Conditions(all))
+            if all.condition == ast::ConditionConditionsCondition::AllOf =>
+        {
+            (all.conditions.iter())
+                .map(|each| spent_symbols(ast::AbilityNode::Condition(each)))
+                .collect()
+        }
+        ast::AbilityNode::Condition(ast::Condition::Not(not)) => {
+            spent_symbols(ast::AbilityNode::Condition(&not.of))
+        }
+        ast::AbilityNode::Amount(ast::Amount::ManaSpent(spent))
+            if spent.quantity == ast::AmountManaSpentQuantity::Snow =>
+        {
+            Some("{S}".into())
+        }
+        _ => None,
+    }
 }
 
 /// CR 107.14. Prove the whole Pay clause independently of any award.

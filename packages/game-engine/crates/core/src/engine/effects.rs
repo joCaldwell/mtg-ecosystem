@@ -10,7 +10,7 @@ use super::*;
 mod characteristics;
 pub(crate) use characteristics::distinct_values;
 pub(super) use characteristics::entry_effect;
-mod damage;
+pub(in crate::engine) mod damage;
 mod damage_invariants;
 pub(in crate::engine) mod display;
 mod effect_invariants;
@@ -33,7 +33,7 @@ pub enum ResolvedChange {
     },
     SwitchPowerToughness,
     AddKeywords {
-        keywords: Vec<KeywordAbility>,
+        keywords: Vec<Keyword>,
     },
     QualityProtection {
         qualities: Vec<Pred>,
@@ -44,9 +44,7 @@ pub enum ResolvedChange {
     ForbidKeywords {
         keywords: Vec<KeywordAbility>,
     },
-    RemoveAllAbilities {
-        except_own_grants: bool,
-    },
+    RemoveAllAbilities,
     GrantAbility {
         step: u32,
     },
@@ -54,19 +52,60 @@ pub enum ResolvedChange {
         op: ChangeOp,
         colors: Vec<Color>,
     },
-    AddTypes {
-        kinds: Vec<CardKind>,
+    /// CR 613.1d: a layer-4 change. A chosen subtype is saved as listed
+    /// (CR 608.2h).
+    Types {
+        types: Change,
     },
-    Subtypes {
-        op: ChangeOp,
-        family: SubtypeFamily,
-        subtypes: Vec<String>,
-    },
-    AllCreatureTypes,
     Controller {
         player: PlayerId,
     },
     Owners,
+    /// CR 701.12b: each captured object goes to the player in its place.
+    Exchange {
+        controllers: Vec<PlayerId>,
+    },
+}
+
+/// CR 613.1b: who a resolved control change gives its captured objects to.
+#[derive(Clone, Copy)]
+pub(super) struct ControlChange<'a> {
+    pub(super) targets: &'a [ObjectId],
+    to: ControlTo<'a>,
+}
+
+#[derive(Clone, Copy)]
+enum ControlTo<'a> {
+    Player(PlayerId),
+    /// CR 108.3: each object's own owner.
+    Owners,
+    /// The player in each object's place.
+    Each(&'a [PlayerId]),
+}
+
+impl ControlChange<'_> {
+    /// CR 800.4a: each object and the player who gets it, without a player
+    /// who has left the game.
+    pub(super) fn grants(self, txn: &RulesTxn) -> impl Iterator<Item = (ObjectId, PlayerId)> {
+        let grant = move |(place, &object): (usize, &ObjectId)| {
+            let player = match self.to {
+                ControlTo::Player(player) => player,
+                ControlTo::Owners => txn.state.rules.cards[&object.card].owner,
+                ControlTo::Each(players) => *players.get(place)?,
+            };
+            txn.is_live(player).then_some((object, player))
+        };
+        self.targets.iter().enumerate().filter_map(grant)
+    }
+}
+
+impl ResolvedChange {
+    pub(in crate::engine) fn type_change(&self) -> Option<&Change> {
+        match self {
+            Self::Types { types } => Some(types),
+            _ => None,
+        }
+    }
 }
 
 /// CR 613.4c: one member's signed power and toughness delta.
@@ -76,13 +115,12 @@ pub struct VisiblePtDelta {
     pub power: Quantity,
     pub toughness: Quantity,
 }
-use crate::engine::layers::types::Layer4;
 use mtg_contracts::kir::{
-    Allowance, Amount, Atom, Change, ChangeOp, Cmp, CombatRule, CombatScope, Cond, EventChange,
-    HandSizeChange, Layer, Node, PlayAction, PlayZone, PlayerExpr, Pred, Ref, ReplacedEvent, Scope,
-    SetExpr, SpellCostChange, StaticRule, StepRole, SubtypeFamily, Until, Verb, ZoneExpr,
+    Amount, Change, ChangeOp, CombatScope, DamageEvent, EventChange, Fixed, Lasting, Layer, Node,
+    PlayAction, PlayHolder, PlayZone, PlayerExpr, Pred, Ref, ReplacedEvent, SetExpr,
+    SpellCostChange, StaticRule, Until, Verb, ZoneExpr,
 };
-pub(in crate::engine) use statics::Holder;
+pub(in crate::engine) use statics::{Holder, UntapStepSet, live_battlefield_rules};
 
 macro_rules! effect_id {
     ($name:ident,$ty:ty) => {
@@ -153,6 +191,10 @@ pub struct EffectOrigin {
     /// whose static holds the program that created the effect.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub granted: Option<GrantedOrigin>,
+    /// CR 611.3d: the play permission that gave it, by its place on the
+    /// face `source_key` names; the program is that permission's rider.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission: Option<u32>,
     /// CR 113.7a, 712.15: the program key of the stack item that created the
     /// effect: a granted ability's grantor values, else its source's.
     pub source_key: copiable_identity::ValuesKey,
@@ -215,6 +257,25 @@ impl ResolvedEffect {
         !matches!(self.duration.until, Until::EndOfTurn | Until::EndOfCombat)
     }
 
+    /// CR 611.2a: the player whose next turn an effect "during [their] next
+    /// turn" waits for.
+    pub(in crate::engine) fn next_turn_of(&self) -> Option<PlayerId> {
+        if self.duration.until != Until::DuringNextTurn {
+            return None;
+        }
+        match &self.kind {
+            ResolvedEffectKind::PlayerRestriction { players, .. } => match players.as_slice() {
+                [player] => Some(*player),
+                _ => None,
+            },
+            ResolvedEffectKind::Combat {
+                affects: CombatScope::Matching { of, .. },
+                ..
+            } => *of,
+            _ => None,
+        }
+    }
+
     /// CR 514.2: "until end of turn" effects end in this cleanup step. One
     /// lasting until the end of its controller's next turn ends in the
     /// cleanup step of a later turn that player takes. CR 800.4j: a turn
@@ -238,6 +299,44 @@ impl ResolvedEffect {
             }
             _ => None,
         }
+    }
+}
+/// CR 608.2h, 611.2c: the captured objects `event` can happen to, when it
+/// names them and can happen to nothing else.
+fn happens_to(event: &ReplacedEvent, bound: &replacement::Bindings) -> Option<Vec<ObjectId>> {
+    let of = match event {
+        ReplacedEvent::Move { object, .. } | ReplacedEvent::Destroy { object, .. } => {
+            object.named()?.0
+        }
+        ReplacedEvent::Damage(DamageEvent {
+            to: Some(to),
+            involving: None,
+            ..
+        }) => {
+            let (of, _) = to.permanents.as_ref()?.named()?;
+            match &to.players {
+                None => of,
+                Some(PlayerExpr::Is { who }) if who == of => of,
+                Some(_) => return None,
+            }
+        }
+        ReplacedEvent::Damage(_)
+        | ReplacedEvent::DrawCard { .. }
+        | ReplacedEvent::GainLife { .. }
+        | ReplacedEvent::LoseLife { .. }
+        | ReplacedEvent::Mill { .. }
+        | ReplacedEvent::PutCounters { .. }
+        | ReplacedEvent::ProduceMana
+        | ReplacedEvent::CreateTokens { .. } => return None,
+    };
+    match bound.get(of)? {
+        replacement::Bound::One {
+            entity: TargetEntity::Object { object },
+        } => Some(vec![*object]),
+        replacement::Bound::One {
+            entity: TargetEntity::Player { .. },
+        } => None,
+        replacement::Bound::Objects { objects } => Some(objects.clone()),
     }
 }
 impl ResolvedEffectKind {
@@ -283,6 +382,38 @@ impl ResolvedEffectKind {
             | Self::MaximumHandSize { .. }
             | Self::SpellRule { .. }
             | Self::DamageCantBePrevented { .. } => std::borrow::Cow::default(),
+        }
+    }
+    /// CR 400.7, 611.2c: the only objects this effect can act on, so it does
+    /// nothing once all have left; `None` if it isn't limited to certain
+    /// objects. Unlike [`Self::bound_objects`] it leaves out damage sources
+    /// and redirection recipients: damage from a source that has left still
+    /// matters (CR 609.7a, 608.2h).
+    pub(super) fn only_objects(&self) -> Option<std::borrow::Cow<'_, [ObjectId]>> {
+        match self {
+            Self::Continuous { targets, .. } => Some(targets.into()),
+            Self::PlayPermission { objects, .. } => (!objects.is_empty()).then(|| objects.into()),
+            Self::Replacement {
+                replacement, bound, ..
+            } => happens_to(&replacement.event, bound).map(Into::into),
+            Self::CantBeReplaced { event, bound } => happens_to(event, bound).map(Into::into),
+            Self::ActivationProhibition { target, .. }
+            | Self::UntapSkip { target, .. }
+            | Self::Copy { target, .. }
+            | Self::Combat {
+                affects: CombatScope::Target { target },
+                ..
+            } => Some(std::slice::from_ref(target).into()),
+            Self::Combat {
+                affects: CombatScope::Matching { .. },
+                ..
+            }
+            | Self::AdditionalLandPlays { .. }
+            | Self::PlayerRestriction { .. }
+            | Self::PlayerKeywords { .. }
+            | Self::MaximumHandSize { .. }
+            | Self::SpellRule { .. }
+            | Self::DamageCantBePrevented { .. } => None,
         }
     }
     /// The objects an effect-creation event's footprint records (`batch.rs`
@@ -354,11 +485,15 @@ impl ResolvedEffectKind {
     pub(super) fn produced_by(&self, verb: &Verb) -> bool {
         match self {
             Self::Continuous { .. }
-                if verb.entry_changes().is_some() || matches!(verb, Verb::ExchangeLife { .. }) =>
+                if verb.entry_changes().is_some()
+                    || matches!(
+                        verb,
+                        Verb::ExchangeLife { .. } | Verb::ExchangeControl { .. }
+                    ) =>
             {
                 true
             }
-            Self::Continuous { .. } | Self::Copy { .. } => matches!(verb, Verb::Continuous { .. }),
+            Self::Continuous { .. } | Self::Copy { .. } => matches!(verb, Verb::Continuous(_)),
             Self::Replacement { .. } => matches!(verb, Verb::InstallReplacement { .. }),
             Self::PlayPermission { .. } => matches!(verb, Verb::GrantPlay { .. }),
             Self::AdditionalLandPlays { .. } => matches!(verb, Verb::AdditionalLandPlays { .. }),
@@ -373,19 +508,22 @@ impl ResolvedEffectKind {
             | Self::SpellRule { .. } => matches!(verb, Verb::InstallRule { .. }),
         }
     }
-    /// CR 613.1b: the captured objects and the player a resolved control
-    /// change gives them to; `None` gives each to its owner (CR 108.3).
-    pub(super) fn control_change(&self) -> Option<(&[ObjectId], Option<PlayerId>)> {
+    /// CR 613.1b: this effect's change of control.
+    pub(super) fn control_change(&self) -> Option<ControlChange<'_>> {
         let Self::Continuous {
             targets, changes, ..
         } = self
         else {
             return None;
         };
-        changes.iter().find_map(|change| match change {
-            ResolvedChange::Controller { player } => Some((targets.as_slice(), Some(*player))),
-            ResolvedChange::Owners => Some((targets.as_slice(), None)),
-            _ => None,
+        changes.iter().find_map(|change| {
+            let to = match change {
+                ResolvedChange::Controller { player } => ControlTo::Player(*player),
+                ResolvedChange::Owners => ControlTo::Owners,
+                ResolvedChange::Exchange { controllers } => ControlTo::Each(controllers),
+                _ => return None,
+            };
+            Some(ControlChange { targets, to })
         })
     }
 }
@@ -457,9 +595,11 @@ pub enum ResolvedEffectKind {
     /// CR 502.3, 400.7: this captured incarnation doesn't untap during its
     /// controller's untap step (`Verb::InstallRule`). A `next` rule is spent
     /// as that step's untap commits; either ends as the permanent leaves.
+    /// `of`: only in that player's untap step, whoever controls it then.
     UntapSkip {
         target: ObjectId,
         next: bool,
+        of: Option<PlayerId>,
     },
     /// CR 614.17, 701.19c: no effect that watches exactly `event` applies
     /// (`Verb::InstallRule`).
@@ -494,11 +634,13 @@ pub enum ResolvedEffectKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         spend: Option<mtg_contracts::kir::SpendAs>,
         action: PlayAction,
+        #[serde(default, skip_serializing_if = "PlayHolder::is_you")]
+        holder: PlayHolder,
     },
 }
 /// What a spell rule gives each spell it applies to (`kir::SpellRuleGift`).
 #[mtg_de::via_value]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "gift", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SpellGift {
     /// CR 113.7a, 113.10a: the cast trigger of the install step `step` of
@@ -510,6 +652,15 @@ pub enum SpellGift {
     /// CR 702.51a, 702.126a.
     TapPayment {
         keyword: mtg_contracts::kir::TapKeyword,
+    },
+    /// CR 601.3b.
+    AsThoughFlash,
+    /// CR 601.2f, 608.2h: the change, `times` over if the rule counted
+    /// something as it was installed.
+    Cost {
+        change: SpellCostChange,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        times: Option<Quantity>,
     },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -619,23 +770,25 @@ fn latest_setter<T>(setters: impl Iterator<Item = (Stamp, T)>) -> Option<T> {
 
 /// The duration a resolving instruction gives the effect it creates: its
 /// verb's own `until`, otherwise this turn (CR 514.2).
-fn instruction_until(instruction: &Instruction) -> Until {
-    match instruction {
-        Instruction::Kernel {
-            node:
-                Node::Do(
-                    Verb::Continuous { until, .. }
-                    | Verb::InstallReplacement { until, .. }
-                    | Verb::InstallRule { until, .. }
-                    | Verb::SetCombatRules { until, .. }
-                    | Verb::GrantPlay { until, .. },
-                ),
-            ..
-        } => until.clone(),
-        Instruction::Kernel {
-            node: Node::Do(verb),
-            ..
-        } if verb.entry_changes().is_some() || matches!(verb, Verb::ExchangeLife { .. }) => {
+fn instruction_until(verb: Option<&Verb>) -> Until {
+    match verb {
+        Some(
+            Verb::Continuous(Lasting {
+                hold: Fixed { until, .. },
+                ..
+            })
+            | Verb::InstallReplacement { until, .. }
+            | Verb::InstallRule { until, .. }
+            | Verb::SetCombatRules { until, .. }
+            | Verb::GrantPlay { until, .. },
+        ) => until.clone(),
+        Some(verb)
+            if verb.entry_changes().is_some()
+                || matches!(
+                    verb,
+                    Verb::ExchangeLife { .. } | Verb::ExchangeControl { .. }
+                ) =>
+        {
             Until::Indefinite
         }
         _ => Until::EndOfTurn,

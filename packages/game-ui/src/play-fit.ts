@@ -25,6 +25,8 @@ export interface FitLane {
   readonly covered?: number;
   /** Slots right after a wholly tapped one: past touching, each shifts RATIO times as far. */
   readonly afterTapped?: number;
+  /** The joins right after an attacker, a tapped one's counted RATIO times: they overlap last. */
+  readonly attackerJoins?: number;
 }
 
 /** A player's chip in the band above the battlefield, the viewer's among
@@ -80,6 +82,8 @@ export interface FitResult {
   readonly handScroll: boolean;
   /** Per row and lane: the gap between card slots, negative when the lane overlaps. */
   readonly gaps: readonly (readonly number[])[];
+  /** The gap after an attacker, which the next card covers only once the others overlap all they may. */
+  readonly attackerGaps: readonly (readonly number[])[];
   /** Per row: it overlaps as far as it may and still wraps its lanes. */
   readonly wraps: readonly boolean[];
   /** Per seat: its width, an equal share of its row. */
@@ -99,6 +103,7 @@ export const FIT = {
   readable: 100, // auto shows two rows when the host's rows, empty, would hold cards narrower than this
   card: 150, // a card wider than this, in hand or in play, only uses room the table has over
   overlapShown: .38, // the least of each overlapped battlefield card shown
+  attackerShown: .85, // of an attacker, so its picture, size and target stay in view, before a mat's cards shrink for it
   handMin: 64,
   pad: 12, // .layout padding and column gap
   inset: 16, // space under the hand
@@ -252,20 +257,47 @@ function overlapJoins(lane: FitLane): number {
 /** Slot gaps per lane: FIT.slotGap, or less where a row is still too wide
  * at this card size. Past touching, the gap after an untapped card; each
  * slot then hides the same share of the one before it, down to showing
- * FIT.overlapShown of each card, a tapped card's whole width counted. A row
- * still too wide there wraps its lanes. */
-function laneGaps(rows: FitInput['rows'], width: number, card: number): Pick<FitResult, 'gaps' | 'wraps'> {
+ * FIT.overlapShown of each card, a tapped card's whole width counted.
+ * Attackers are covered only once the other cards show no more than that. A
+ * row still too wide wraps its lanes. */
+function laneGaps(rows: FitInput['rows'], width: number, card: number, opponent = false): Pick<FitResult, 'gaps' | 'attackerGaps' | 'wraps'> {
   const most = -card * (1 - FIT.overlapShown);
   const each = rows.map((row) => {
     const need = across(row, card);
     const joins = row.reduce((sum, lane) => sum + Math.max(0, lane.slots - 1), 0);
-    if (need <= width || !joins) return { gap: FIT.slotGap, wrap: false };
+    const even = (gap: number, wrap = false) => ({ gap, attacker: gap, wrap });
+    if (need <= width) return even(FIT.slotGap);
+    // A row of singletons in separate lanes can only fit by shrinking.
+    if (!joins) return even(FIT.slotGap, opponent);
     const touching = need - FIT.slotGap * joins;
-    if (touching <= width) return { gap: FIT.slotGap - (need - width) / joins, wrap: false };
-    const gap = (width - touching) / row.reduce((sum, lane) => sum + overlapJoins(lane), 0);
-    return gap < most ? { gap: most, wrap: true } : { gap, wrap: false };
+    if (touching <= width) return even(FIT.slotGap - (need - width) / joins);
+    const attackers = row.reduce((sum, lane) => sum + (lane.attackerJoins ?? 0), 0);
+    const others = row.reduce((sum, lane) => sum + overlapJoins(lane), 0) - attackers;
+    const gap = others > 0 ? Math.max(most, (width - touching) / others) : most;
+    const attacker = attackers > 0 ? Math.min(0, (width - touching - gap * others) / attackers) : gap;
+    if (attacker >= most && touching + gap * others + attacker * attackers <= width + .5) return { gap, attacker, wrap: false };
+    // Once scrolling is unavoidable, leave room for a count or compact power/toughness.
+    return even(opponent ? Math.max(most, 26 - card) : most, true);
   });
-  return { gaps: rows.map((row, r) => row.map(() => Math.floor(each[r]!.gap))), wraps: each.map(({ wrap }) => wrap) };
+  const gaps = (key: 'gap' | 'attacker') => rows.map((row, r) => row.map(() => Math.floor(each[r]![key])));
+  return { gaps: gaps('gap'), attackerGaps: gaps('attacker'), wraps: each.map(({ wrap }) => wrap) };
+}
+
+/** Keep opponents at the height their rows allow until overlap runs out.
+ * Their attackers keep FIT.attackerShown in view down to FIT.least cards, or
+ * all of them as `text`, whose name is at a tapped card's far edge. The viewer
+ * keeps full faces down to FIT.min, like the focused board. */
+export function fitMat(lanes: FitInput['rows'], width: number, height: number, setting: FitInput['rowSetting'], opponent: boolean, text = false) {
+  const rows = joinRows(lanes, setting === 3 ? 3 : 2);
+  const limit = Math.floor((rowShare(height, rows.length) - FIT.laneBlock) / RATIO);
+  const least = 32;
+  let card = Math.max(least, limit);
+  while (card > least && rowsHeight(rows, card) > height) card--;
+  if (!opponent) while (card > FIT.min && rows.some(row => across(row, card) > width)) card--;
+  let gaps = laneGaps(rows, width, card, opponent);
+  const covered = () => rows.some((row, r) => row.some((lane, i) => lane.attackerJoins && gaps.attackerGaps[r]![i]! < (text ? 0 : -card * (1 - FIT.attackerShown))));
+  while (card > least && (gaps.wraps.some(Boolean) || card > FIT.least && covered())) gaps = laneGaps(rows, width, --card, opponent);
+  return { card, rows: rows.length, ...gaps };
 }
 
 interface SeatFrame { rows: number[][]; widths: number[]; cells: boolean }
@@ -363,7 +395,7 @@ export function fitCards(input: FitInput): FitResult {
   const most = grownHand(unprompted - FIT.promptTall - FIT.rowGap - band, setting === 2 ? Math.min(2, table.rows) : table.rows, table.tucked);
   // The opening hand sits under the band.
   let hand = input.opening ? handLayout(input, band) : handLayout(input, 0, most);
-  if (input.opening) return { card: base, spare: 0, gaps: rows.map((row) => row.map(() => FIT.slotGap)), wraps: rows.map(() => false), ...seatResult, rows: rows.length, hand: hand.hand, handStep: hand.step, handScroll: hand.scroll };
+  if (input.opening) return { card: base, spare: 0, gaps: rows.map((row) => row.map(() => FIT.slotGap)), attackerGaps: rows.map((row) => row.map(() => FIT.slotGap)), wraps: rows.map(() => false), ...seatResult, rows: rows.length, hand: hand.hand, handStep: hand.step, handScroll: hand.scroll };
   // The prompt's row comes out of the board first; once the board's rows
   // at FIT.min are still too tall, out of the hand, by at most the prompt's
   // own height and never under FIT.handMin (a board that overflows without

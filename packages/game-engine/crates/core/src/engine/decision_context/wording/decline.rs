@@ -1,6 +1,8 @@
 //! Declining a move of an inspected card (CR 400.7, 608.2c, 701.20b).
-use super::*;
-use mtg_contracts::kir::{Amount, InspectSource};
+
+use super::{choices, offers};
+use crate::engine::{RulesTxn, kir};
+use mtg_contracts::kir::{Amount, InspectSource, Node, SetExpr, Verb};
 
 /// The next move of exactly the same revealed incarnations still applies
 /// if they never left. Otherwise only an undisturbed single top card has
@@ -17,15 +19,13 @@ pub(super) fn unmoved(txn: &RulesTxn, task: &kir::Task, what: &SetExpr) -> Optio
     if !filter.is_empty() {
         return None;
     }
-    let (root, _) = txn.resolving_node(txn.kernel_root().ok()?).ok()?;
-    if let Some((&index, parent)) = task.path().split_last()
-        && let Node::Seq(steps) = root.at(parent)?
-        && let Some(Node::Do(Verb::Move { what: next, to })) = steps.get(index as usize + 1)
+    if let Some(Node::Do(Verb::Move { what: next, to })) = offers::next_step(txn, task)
         && next == what
     {
-        return Some(offers::destination(to));
+        return Some(choices::destination(to));
     }
 
+    let (root, _) = txn.resolving_node(txn.kernel_root().ok()?).ok()?;
     let mut node = root;
     let mut top = false;
     for &index in task.path() {

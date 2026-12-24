@@ -6,19 +6,9 @@ impl Walk<'_, '_> {
     /// successor. Recursion into other sets and amounts uses the ordinary
     /// reference walk. Creation grants must capture the whole fresh batch.
     pub(super) fn battlefield_recipient(&mut self, what: &SetExpr) -> Result<(), KirError> {
-        self.live_recipient(what, false)
-    }
-
-    /// A continuous effect's recipients, which may also be a mass
-    /// return's successors, fixed when the effect begins (CR 611.2c).
-    pub(super) fn continuous_recipient(&mut self, what: &SetExpr) -> Result<(), KirError> {
-        self.live_recipient(what, true)
-    }
-
-    fn live_recipient(&mut self, what: &SetExpr, continuous: bool) -> Result<(), KirError> {
-        let SetExpr::LiveResult {
-            step,
-            zone: ResultZone::Battlefield,
+        let SetExpr::Past {
+            of: Past::Kept { id },
+            reached: Some(ZoneExpr::Battlefield),
             filter,
         } = what
         else {
@@ -27,18 +17,35 @@ impl Walk<'_, '_> {
         if self.scan {
             return self.set(what);
         }
-        let producer = self.step_projection(*step, StepRole::Objects)?;
-        if !filter.0.is_empty()
-            || producer.result_zone != Some(ResultZone::Battlefield)
-            || !(producer.battlefield_producer || continuous && producer.mass_return)
-            || (producer
-                .signature
-                .is_some_and(|s| s.verb == EvaluatedVerb::CreateTokens)
-                && *step as usize + 1 != self.steps.len())
-        {
+        self.kept_projection(*id, StepRole::Objects)?;
+        if !filter.is_empty() || !self.earlier_permanents(what) {
             return unaudited("live battlefield recipient");
         }
         Ok(())
+    }
+
+    /// A set whose members are counted or tested, not acted on: an earlier
+    /// action's objects are then read as it happened (CR 608.2i).
+    pub(super) fn tested_set(&mut self, set: &SetExpr) -> Result<(), KirError> {
+        match set {
+            SetExpr::Past {
+                of,
+                reached,
+                filter,
+            } => self.counted_past(*of, reached.as_ref(), filter),
+            set => self.set(set),
+        }
+    }
+
+    /// CR 608.2h: [`Self::tested_set`], for a value read of each member.
+    pub(super) fn measured_set(&mut self, set: &SetExpr) -> Result<(), KirError> {
+        if !self.scan
+            && let Some(id) = set.kept_id()
+            && !self.producer(id).is_some_and(StepProducer::shows_objects)
+        {
+            return unaudited("result without public card characteristics");
+        }
+        self.tested_set(set)
     }
 
     pub(super) fn set(&mut self, set: &SetExpr) -> Result<(), KirError> {
@@ -61,25 +68,25 @@ impl Walk<'_, '_> {
                 }
                 Ok(())
             }
-            SetExpr::Captured {} if self.scan => {
-                self.reads_capture = true;
-                Ok(())
-            }
-            SetExpr::Captured {} if self.capture => Ok(()),
-            SetExpr::Captured {} => scope("captured objects outside a delayed ability"),
+            // CR 603.7c: a created trigger reads what it took as it is.
+            set if self.takes(set) => Ok(()),
             // CR 607.2a: only an ability of the linked object reads its
             // exiled cards; a delayed or reflexive ability it creates later
             // is not one of the pair.
-            SetExpr::LinkedExile { filter } if !filter.is_empty() => {
-                unaudited("filtered linked exile outside a borrowed-abilities change")
-            }
             SetExpr::LinkedExile { .. } if self.nested_trigger => {
                 scope("linked exile read inside a delayed or reflexive ability")
             }
-            SetExpr::LinkedExile { .. }
+            SetExpr::LinkedExile { filter }
                 if self.scan
                     || matches!(self.env.context, Context::Activated | Context::Triggered) =>
             {
+                for atom in &filter.0 {
+                    match atom {
+                        Atom::OwnedBy { player } if player.is_you() => self.player(player)?,
+                        atom if self.scan => self.pred(&Pred(vec![atom.clone()]))?,
+                        atom => Self::library_card_atom(atom, false)?,
+                    }
+                }
                 self.reads_links = true;
                 self.linked_cards = true;
                 Ok(())
@@ -131,23 +138,35 @@ impl Walk<'_, '_> {
                 union_shape(parts)?;
                 parts.iter().try_for_each(|part| self.set(part))
             }
-            SetExpr::LiveResult { step, zone, filter } => {
+            SetExpr::Past {
+                of,
+                reached,
+                filter,
+            } => {
+                let Past::Kept { id } = of else {
+                    return unaudited("a cost's objects as a set");
+                };
                 self.pred(filter)?;
-                self.expect(
-                    &Ref::StepResult {
-                        step: *step,
-                        role: StepRole::Objects,
-                    },
-                    &[RefKind::Pool],
-                    "result",
-                )?;
-                if !self.scan
-                    && self.steps[*step as usize]
-                        .as_ref()
-                        .and_then(|producer| producer.result_zone)
-                        != Some(*zone)
-                {
+                if !self.exiled_from_hand(*id, reached.as_ref()) {
+                    self.expect(
+                        &Ref::kept(*id, StepRole::Objects),
+                        &[RefKind::Pool],
+                        "result",
+                    )?;
+                }
+                if self.scan {
+                    return Ok(());
+                }
+                let producer = self.kept_projection(*id, StepRole::Objects)?;
+                // CR 400.7j, 701.17c: where they went tells what kind of
+                // object the filter reads.
+                let cards = producer.left_cards();
+                let told_apart = filter.is_empty() || reached.is_some() || cards;
+                if !told_apart || !producer.finds(reached.as_ref()) {
                     return unaudited("live result destination");
+                }
+                if cards {
+                    return Self::library_card_filter(filter);
                 }
                 Ok(())
             }
@@ -188,108 +207,125 @@ impl Walk<'_, '_> {
                     .iter()
                     .try_for_each(|atom| Self::library_card_atom(atom, true))
             }
-            SetExpr::Result {
-                step,
-                filter,
-                destination,
-            } => {
-                let member = std::mem::take(&mut self.member_steps);
-                // A direct sequence member reads the shared result.
-                // A sequence inside a player group has per-player steps.
-                let group = self.player_group;
-                if member {
-                    self.player_group = None;
+        }
+    }
+
+    /// CR 400.7j: whether the step `id` is a hand choice whose card, exiled
+    /// face up, is public in the zone `reached`.
+    fn exiled_from_hand(&self, id: u32, reached: Option<&ZoneExpr>) -> bool {
+        !self.scan
+            && reached == Some(&ZoneExpr::Exile)
+            && self.producer(id).is_some_and(|producer| {
+                producer.verb() == Some(EvaluatedVerb::Search) && producer.finds(reached)
+            })
+    }
+
+    /// CR 608.2c, 608.2h: the objects of an earlier action as it happened,
+    /// for a reader that counts or tests them.
+    fn counted_past(
+        &mut self,
+        of: Past,
+        reached: Option<&ZoneExpr>,
+        filter: &Pred,
+    ) -> Result<(), KirError> {
+        let Past::Kept { id } = of else {
+            return unaudited("a cost's objects as a set");
+        };
+        if filter.is_empty() && self.exiled_from_hand(id, reached) {
+            return Ok(());
+        }
+        let member = std::mem::take(&mut self.member_steps);
+        // A direct sequence member reads the shared result.
+        // A sequence inside a player group has per-player steps.
+        let group = self.player_group;
+        if member {
+            self.player_group = None;
+        }
+        let read = self.expect(
+            &Ref::kept(id, StepRole::Objects),
+            &[RefKind::Pool],
+            "result",
+        );
+        self.member_steps = member;
+        self.player_group = group;
+        read?;
+        let producer = self.producer(id);
+        let verb = producer.and_then(StepProducer::verb);
+        let to = producer.and_then(|producer| producer.reaches().cloned());
+        let left = producer.is_some_and(StepProducer::left_battlefield);
+        // How many there were needs no characteristic.
+        let to_hand = matches!(reached, Some(ZoneExpr::Hand { .. }));
+        let counted = to_hand || reached == Some(&ZoneExpr::Battlefield) && filter.is_empty();
+        if !self.scan
+            && !counted
+            && (reached.is_some() || !filter.is_empty())
+            && !producer.is_some_and(StepProducer::shows_objects)
+        {
+            return unaudited("result without public card characteristics");
+        }
+        match reached {
+            None => {}
+            Some(ZoneExpr::Graveyard { of }) => {
+                self.player(of)?;
+                if !self.scan && !of.is_you() && self.player_target(of)?.is_none() {
+                    return unaudited("result destination owner");
                 }
-                let read = self.expect(
-                    &Ref::StepResult {
-                        step: *step,
-                        role: StepRole::Objects,
-                    },
-                    &[RefKind::Pool],
-                    "result",
-                );
-                self.member_steps = member;
-                self.player_group = group;
-                read?;
-                if !self.scan
-                    && !self
-                        .steps
-                        .get(*step as usize)
-                        .and_then(Option::as_ref)
-                        .is_some_and(|producer| {
-                            producer.signature.is_some_and(|s| {
-                                s.object_result_read == ObjectUse::ReadCurrentOrLastKnown
-                            })
-                        })
-                {
-                    return unaudited("result without public card characteristics");
-                }
-                match destination {
-                    None => {}
-                    Some(ZoneExpr::Graveyard { of }) => {
-                        self.player(of)?;
-                        if !self.scan && !of.is_you() && self.player_target(of)?.is_none() {
-                            return unaudited("result destination owner");
-                        }
-                    }
-                    Some(ZoneExpr::Graveyards)
-                        if self.scan
-                            || self
-                                .steps
-                                .get(*step as usize)
-                                .and_then(Option::as_ref)
-                                .and_then(|p| p.signature)
-                                .is_some_and(|s| {
-                                    matches!(s.verb, EvaluatedVerb::Destroy | EvaluatedVerb::Mill)
-                                }) => {}
-                    // CR 608.2h: the members a face-up exile put into exile,
-                    // only after a step whose result zone is exile (the
-                    // test `LiveResult` uses). A member a replacement put
-                    // elsewhere instead is not one (CR 614.6).
-                    Some(ZoneExpr::Exile) => {
-                        if !self.scan
-                            && self
-                                .steps
-                                .get(*step as usize)
-                                .and_then(Option::as_ref)
-                                .and_then(|producer| producer.result_zone)
-                                != Some(ResultZone::Exile)
-                        {
-                            return unaudited("result destination");
-                        }
-                    }
-                    Some(_) => return unaudited("result destination"),
-                }
-                // CR 111.1, 608.2h: a destroyed, sacrificed or exiled
-                // permanent keeps its last-known controller and whether it
-                // is a token, which the filter may test; a discarded card's
-                // controller is its owner, who discarded it (CR 108.4a).
-                // A scan, which knows no producers, admits both.
-                let producer = self.steps.get(*step as usize).and_then(Option::as_ref);
-                let verb = producer.and_then(|p| p.signature).map(|s| s.verb);
-                let permanents = self.scan
+            }
+            Some(ZoneExpr::Graveyards)
+                if self.scan
                     || matches!(
                         verb,
-                        Some(EvaluatedVerb::Destroy | EvaluatedVerb::Sacrifice)
-                    )
-                    || verb == Some(EvaluatedVerb::Move)
-                        && producer.and_then(|p| p.result_zone) == Some(ResultZone::Exile);
-                let controlled = permanents || verb == Some(EvaluatedVerb::Discard);
-                let mut printed = vec![];
-                for atom in &filter.0 {
-                    match atom {
-                        Atom::ControlledBy { player }
-                            if controlled && Self::evaluated_singleton(player) =>
-                        {
-                            self.player(player)?;
-                        }
-                        Atom::Token | Atom::NotToken if permanents => {}
-                        atom => printed.push(atom.clone()),
-                    }
+                        Some(
+                            EvaluatedVerb::Destroy
+                                | EvaluatedVerb::Mill
+                                | EvaluatedVerb::Move
+                                | EvaluatedVerb::Sacrifice
+                                | EvaluatedVerb::Discard
+                        )
+                    ) => {}
+            // CR 608.2h: the members a face-up exile put into exile, only
+            // after a step that reaches exile, as an acting read asks. A
+            // member a replacement put elsewhere is not one (CR 614.6).
+            Some(ZoneExpr::Exile) if self.scan || to == Some(ZoneExpr::Exile) => {}
+            // CR 400.7: how many of a step's objects entered.
+            Some(ZoneExpr::Battlefield)
+                if self.scan || counted && to == Some(ZoneExpr::Battlefield) => {}
+            // CR 400.2: everyone saw how many objects went to a hand.
+            Some(ZoneExpr::Hand { of })
+                if self.scan
+                    || of.is_you()
+                        && verb == Some(EvaluatedVerb::Move)
+                        && filter.0.iter().all(|atom| *atom == Atom::NotToken) =>
+            {
+                self.player(of)?;
+            }
+            Some(_) => return unaudited("result destination"),
+        }
+        // CR 111.1, 608.2h: a destroyed, sacrificed or exiled
+        // permanent keeps its last-known controller and whether it
+        // is a token, which the filter may test; a discarded card's
+        // controller is its owner, who discarded it (CR 108.4a).
+        // A scan, which knows no producers, admits both.
+        let permanents = self.scan
+            || matches!(
+                verb,
+                Some(EvaluatedVerb::Destroy | EvaluatedVerb::Sacrifice)
+            )
+            || verb == Some(EvaluatedVerb::Move) && (to == Some(ZoneExpr::Exile) || left);
+        let controlled = permanents || verb == Some(EvaluatedVerb::Discard);
+        let mut printed = vec![];
+        for atom in &filter.0 {
+            match atom {
+                Atom::ControlledBy { player }
+                    if controlled && Self::evaluated_singleton(player) =>
+                {
+                    self.player(player)?;
                 }
-                Self::library_card_filter(&Pred(printed))
+                Atom::Token | Atom::NotToken if permanents || to_hand => {}
+                atom => printed.push(atom.clone()),
             }
         }
+        Self::library_card_filter(&Pred(printed))
     }
 
     pub(super) fn event_members(&self, role: EventObjectRole) -> Result<(), KirError> {
@@ -336,8 +372,8 @@ impl Walk<'_, '_> {
             | SetExpr::Pool {
                 pool: Ref::BoundVar { .. },
             } => Ok(()),
-            SetExpr::Captured {} if self.capture => Ok(()),
-            SetExpr::Revealed { .. } => Ok(()),
+            set if self.takes(set) => Ok(()),
+            SetExpr::Revealed { .. } | SetExpr::LinkedExile { .. } => Ok(()),
             SetExpr::One {
                 object: Ref::Target { slot },
             } if !matches!(

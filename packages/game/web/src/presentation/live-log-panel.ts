@@ -5,12 +5,12 @@ import { facesOf } from './live-faces.ts';
 import { lit } from './live-log-details.ts';
 import { turnOf } from './live-log-drafts.ts';
 import type { LiveLog, ShownTurns } from './live-log.ts';
-import { printedCards, printedFaces, seatHandle, seatTones, textOnlyImages, type CardImages, type TokenPrintings, type View } from './live-printings.ts';
-import { cardKey, plural, type LogEntry, type LogPart, type VisibleObject } from './log-lines.ts';
+import { faceSaying, isRoom, printedCards, printedFaces, seatHandle, seatTones, textOnlyImages, type CardImages, type TokenPrintings, type View } from './live-printings.ts';
+import { cardKey, plural, type LogEntry, type LogPart, type Shows, type VisibleObject } from './log-lines.ts';
 
 const ZERO: PlayLogCounts = { drawn: 0, lands: 0, spells: 0 };
 const addCounts = (a: PlayLogCounts, b: Partial<PlayLogCounts> | undefined): PlayLogCounts => (b ? { drawn: a.drawn + (b.drawn ?? 0), lands: a.lands + (b.lands ?? 0), spells: a.spells + (b.spells ?? 0) } : a);
-const lineText = (parts: readonly PlayLogPart[]): string => parts.map((part) => (typeof part === 'string' ? part : 'word' in part ? part.word : 'more' in part ? lineText(part.more) : part.name)).join('');
+export const lineText = (parts: readonly PlayLogPart[]): string => parts.map((part) => (typeof part === 'string' ? part : 'word' in part ? part.word : 'more' in part ? lineText(part.more) : part.name)).join('');
 
 /** While a vote is open its record is last, even on a fresh resume. */
 export function voteProgress(view: View, names: ReadonlyMap<string, string>): string | null {
@@ -37,11 +37,15 @@ export interface LiveLogPanel {
 /** A card named by Oracle identity alone (a revealed card): it has no
  * object, so its zone is unknown and the image follows the private-zone rule,
  * as printedSources does. A several-faced card shows its first face, named by
- * all of them, and turns to the second in the preview. */
-export function oracleCard(printed: ReturnType<typeof printedCards>, images: CardImages, oracle_id: string): PlayLogCard {
-  const faces = printedFaces(printed, images, oracle_id);
-  const pair = faces.length ? facePair(faces, 0) : { face: { name: 'Unidentified card' } };
-  const face = faces.length > 1 ? { ...pair.face, name: faces.map((f) => f.name).join(' // ') } : pair.face;
+ * all of them, and turns to the second in the preview; `shows` picks one side. */
+export function oracleCard(printed: ReturnType<typeof printedCards>, images: CardImages, oracle_id: string, shows?: Shows): PlayLogCard {
+  const faces = printedFaces(printed, images, oracle_id), urls = printed.cards.get(oracle_id)?.faces.map((f) => f.image_url) ?? [];
+  // Only a card with a picture on each side has a front: a split card or an adventurer is one side.
+  const at = shows === 'front' ? (urls.length > 1 && urls[0] && urls[1] && urls[0] !== urls[1] ? 0 : -1)
+    : !shows ? -1 : 'says' in shows ? faces.indexOf(faceSaying(faces, shows.says, (f) => f.text)!)
+    : faces.filter((f) => shows.includes(f.name)).length === 1 ? faces.findIndex((f) => shows.includes(f.name)) : -1;
+  const pair = faces.length ? facePair(faces, Math.max(0, at)) : { face: { name: 'Unidentified card' } };
+  const face = at < 0 && faces.length > 1 ? { ...pair.face, name: faces.map((f) => f.name).join(' // ') } : pair.face;
   return { key: oracle_id, name: face.name, image: face.image ?? null, preview: () => ({ id: `log:${oracle_id}`, face, otherFace: pair.otherFace ?? null }) };
 }
 
@@ -52,28 +56,35 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
   const seat = (player: number) => (player === view.viewer ? 0 : tones.get(player) ?? 0);
   const card = (object: VisibleObject, first = new Map<string, string>(), half?: 'left' | 'right'): PlayLogCard => {
     // Only a player who may look at a face-down card has its name (CR 708.5): core sends the rest none.
-    const { face, hiddenFace } = facesOf(object, printed, images), room = object.copied_oracle_id ?? object.oracle_id;
-    const door = half && room ? printedFaces(printed, images, room)[half === 'left' ? 0 : 1]?.name : undefined;
+    const { face, hiddenFace } = facesOf(object, printed, images), top = object.copied_oracle_id ?? object.oracle_id;
+    // CR 709.5: a Room keeps its doors under a card merged over it. A copy of that pile names only its top card.
+    const under = half && [top, ...object.merged?.map((c) => c.oracle_id) ?? []].find((id) => id && isRoom(printed.cards.get(id)?.faces ?? []));
+    const door = half && (under ? printedFaces(printed, images, under)[half === 'left' ? 0 : 1]!.name : `${face.name} (${half} door)`);
+    const covered = under && under !== top ? named(under) : null;
     // A token's size and types, as `first` logged it, tell it from its namesakes.
     const key = object.token && !object.face_down ? first.get(object.handle) ?? JSON.stringify([cardKey(object), face.stats, face.typeLine]) : cardKey(object);
     first.set(object.handle, key);
     return {
       key,
-      name: door ?? (hiddenFace ? `${hiddenFace.name} (face down)` : face.name), image: (hiddenFace ?? face).image,
-      preview: () => ({ id: `log:${object.handle}`, face, ...(hiddenFace ? { faceDown: true, hiddenFace } : {}) }),
+      name: door ?? (hiddenFace ? `${hiddenFace.name} (face down)` : face.name), image: (covered ?? hiddenFace ?? face).image,
+      preview: covered?.preview ?? (() => ({ id: `log:${object.handle}`, face, ...(hiddenFace ? { faceDown: true, hiddenFace } : {}) })),
     };
   };
-  const named = (oracle_id: string) => oracleCard(printed, images, oracle_id);
+  const named = (oracle_id: string, shows?: Shows) => oracleCard(printed, images, oracle_id, shows);
   const part = (p: LogPart, first?: Map<string, string>): PlayLogPart => (typeof p === 'string' ? p : 'object' in p ? card(p.object, first, p.half) : 'word' in p ? { word: p.word, seat: seat(p.player) }
-    : 'more' in p ? ` and ${p.count + p.rest} more` : named(p.oracle_id));
+    : 'more' in p ? ` and ${p.count + p.rest} more` : named(p.oracle_id, p.shows));
+  const parts = (ps: readonly LogPart[], first?: Map<string, string>) => ps.flatMap((p): PlayLogPart[] => {
+    if (typeof p !== 'object' || !('oracle_id' in p) || !p.lead) return [part(p, first)];
+    return printed.cards.has(p.oracle_id) ? [p.lead, named(p.oracle_id, p.shows)] : [];
+  });
   /** A line under another opens its long list in place. */
   const openPart = (p: LogPart, first: Map<string, string>): PlayLogPart[] => (typeof p === 'object' && 'more' in p
-    ? [', ', { more: p.more.map((m) => part(m, first)), count: p.count }, ...(p.rest ? [` and ${p.rest} more`] : [])] : [part(p, first)]);
+    ? [', ', { more: p.more.map((m) => part(m, first)), count: p.count }, ...(p.rest ? [` and ${p.rest} more`] : [])] : parts([p], first));
   const here = new Set(view.objects.flatMap((o) => (o.zone.zone === 'battlefield' ? [o.handle] : [])));
   const marks = (e: LogEntry) => ({ ...(e.adds ? { adds: e.adds } : {}), ...(e.on ? { on: [...e.on].sort() } : {}) });
   const line = (e: LogEntry, first: Map<string, string>): PlayLogLine => ({
-    key: e.key, parts: e.parts.map((p) => part(p, first)), ...marks(e), ...(e.details ? { lights: lit(e, here) } : e.lights ? { lights: { cards: e.lights } } : {}),
-    ...(e.digest ? { digest: lineText(e.digest.map((p) => part(p, first))) } : {}),
+    key: e.key, parts: parts(e.parts, first), ...marks(e), ...(e.details ? { lights: lit(e, here) } : e.lights ? { lights: { cards: e.lights } } : {}),
+    ...(e.digest ? { digest: lineText(parts(e.digest, first)) } : {}),
     ...(e.details ? { details: e.details.map((d) => ({ key: d.key, parts: d.parts.flatMap((p) => openPart(p, first)), lights: lit(d, here), ...marks(d) })) } : {}),
   });
   const entries = winner === undefined ? log?.entries ?? [] : [...log?.entries ?? [], { key: 'won', turn: turnOf(view), player: winner, parts: ['Won the game'] }];
@@ -95,7 +106,7 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
     const yours = lines.filter((e) => e.player === view.viewer);
     const mulligans = yours.filter((e) => e.mulligan).length, kept = [...yours].reverse().find((e) => e.kept !== undefined)?.kept;
     const m = mulligans ? plural(mulligans, 'mulligan') : '';
-    const summary = kept !== undefined ? (m ? `Kept ${kept}, ${m}` : `Kept ${kept}`) : m || lineText(lines.at(-1)!.parts.map((p) => part(p)));
+    const summary = kept !== undefined ? (m ? `Kept ${kept}, ${m}` : `Kept ${kept}`) : m || lineText(parts(lines.at(-1)!.parts));
     return {
       key: `${turn}-${lines[0]!.key}`,
       label: !turn ? 'Opening' : view.players.length < 2 || owner(turn) === undefined ? `Turn ${turn}` : owner(turn) === view.viewer ? 'You' : `Seat ${owner(turn)! + 1}`,

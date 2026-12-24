@@ -22,10 +22,10 @@ mod tokens;
 
 use amounts::source_stat;
 pub(crate) use amounts::{
-    CounterHolder, fixed_positive_amount, fixed_product, lower_count, lower_count_with,
-    lower_counter_amount, lower_devotion, lower_for_each, lower_greatest, lower_history_amount,
-    lower_other_casts_mana_value, lower_x_binding, lower_zone_destination, measured_attribute,
-    object_counter_kind, signed_fixed, source_counter_amount,
+    CounterHolder, attribute_stat, fixed_positive_amount, fixed_product, lower_count,
+    lower_count_with, lower_counter_amount, lower_devotion, lower_for_each, lower_greatest,
+    lower_history_amount, lower_number, lower_other_casts_mana_value, lower_x_binding,
+    measured_attribute, object_counter_kind, signed_fixed, source_counter_amount,
 };
 pub(crate) use extremum::{GreatestAmong, greatest_among};
 pub(crate) use filters::{
@@ -34,8 +34,8 @@ pub(crate) use filters::{
     lower_object_filter, measured_property, one_filter, present_fields, type_alternatives,
 };
 use filters::{
-    filter_property, lower_color_cardinality, lower_control, lower_counter_constraints, name_atoms,
-    only_field,
+    excluded_object, filter_property, lower_color_cardinality, lower_control,
+    lower_counter_constraints, name_atoms, only_field,
 };
 pub(crate) use players::{
     filtered_players, lower_player_count, lower_player_ref, named_player_counter,
@@ -62,9 +62,10 @@ use target_filter::{combat_history, target_properties};
 pub(crate) use target_filter::{lower_target_filter, zone_change_history};
 use targets::cross_zone_arms;
 pub(crate) use targets::{
-    ChosenCards, TargetReads, TargetRequirement, battlefield, bind_graveyard_target,
-    bind_optional_target_group, bind_printed_target, bind_target, chosen_cards,
-    object_target_occurrence, optional_targets, target_occurrence, target_zone,
+    ChosenCards, TargetReads, TargetRequirement, battlefield, bind_any_target,
+    bind_graveyard_target, bind_optional_target_group, bind_printed_target, bind_target,
+    chosen_cards, object_target_occurrence, optional_targets, target_occurrence, target_zone,
+    zoned_card_filter,
 };
 pub(crate) use tokens::lower_token_recipe;
 
@@ -133,17 +134,17 @@ pub(crate) fn card_kind(kind: &str, name: &str) -> Result<CardKind, Failure> {
     spelled(kind).ok_or_else(|| operand(name, format!("type:{kind}")))
 }
 
-/// CR 702.147a: a grant of the marker alone would omit its attack trigger.
-pub(crate) fn check_keyword_grant(name: &str) -> Result<(), Failure> {
-    if name == "decayed" {
-        return Err(operand("granted_keyword", name));
-    }
-    Ok(())
-}
-
 /// The unit variant whose serde spelling is `name`.
 pub(crate) fn spelled<T: serde::de::DeserializeOwned>(name: &str) -> Option<T> {
     T::deserialize(serde::de::value::StrDeserializer::<serde::de::value::Error>::new(name)).ok()
+}
+
+/// CR 732.1: day or night as a printed effect or event names it.
+pub(crate) fn day_night(to: ast::TriggerDayNightChangesTo) -> kir::DayNight {
+    match to {
+        ast::TriggerDayNightChangesTo::Day => kir::DayNight::Day,
+        ast::TriggerDayNightChangesTo::Night => kir::DayNight::Night,
+    }
 }
 
 /// CR 500.1, 505.1: the kind of phase a printed "combat phase" or "main

@@ -39,7 +39,17 @@
 //! effect, fixed when the effect is created (CR 109.5). Its source is that
 //! source's incarnation (CR 400.7), absent once it has left, phased out
 //! (CR 702.26d) or left the game with its owner (CR 800.4a).
+//!
+//! - `amounts`: amount, set, and board-filter admission per condition site.
+//! - `predicates`: `Satisfies` and derived-facts, card, and permanent predicate admission.
+//! - `history`: turn-history and committed-cast condition admission.
 use super::*;
+
+mod amounts;
+mod history;
+mod predicates;
+
+pub(crate) use predicates::object_facts_pred;
 
 /// CR 608.2c, 608.2h: what a resolving instruction's scope reads. The
 /// kernel node checker implements it over the instruction it checks.
@@ -51,10 +61,10 @@ pub trait ResolutionScope {
     fn set(&self, set: &SetExpr) -> Result<(), KirError>;
     /// Whether the frame reads `filter` on the object `object` names.
     fn object(&self, object: &Ref, filter: &Pred) -> Result<(), KirError>;
-    /// CR 118.12: whether sibling `step`, earlier in the same sequence, is a
-    /// decision step whose record the resolving frame keeps; `Ok(true)` when
-    /// an `If` guards that decision ([`super::decided_step`]).
-    fn decision(&self, step: u32) -> Result<bool, KirError>;
+    /// CR 118.12: whether `of` is an earlier step whose decision the
+    /// resolving frame keeps; `Ok(true)` when an `If` guards that decision
+    /// ([`super::decided_step`]).
+    fn decision(&self, of: Past) -> Result<bool, KirError>;
     /// Whether the frame can read both sides of a player membership test.
     fn membership(
         &self,
@@ -102,15 +112,12 @@ pub enum CondSite<'a> {
     /// CR 608.2c: a resolving instruction's "if", read in its scope.
     Resolution { scope: &'a dyn ResolutionScope },
     /// CR 611.2b: the bound of an "as long as" duration, read after each
-    /// event batch with the effect's source and controller. `recipient` is
-    /// the target slot whose announced object is the effect's one captured
-    /// recipient (CR 611.2c), the only host an attachment atom names there.
-    /// `single` says the effect captures at most one recipient, which the
-    /// bound may then read as [`Ref::Recipient`].
-    Duration {
-        recipient: Option<u32>,
-        single: bool,
-    },
+    /// event batch with the effect's source and controller. `source` says
+    /// the source is a permanent's: a spell's is never on the battlefield.
+    /// `single` says each saved effect has at most one recipient
+    /// (CR 611.2c), which the bound may then read as [`Ref::Recipient`],
+    /// the only host an attachment atom names there.
+    Duration { source: bool, single: bool },
 }
 
 /// Whether the site reads `cond`; see the module table.
@@ -142,6 +149,13 @@ pub fn check_cond(site: CondSite<'_>, cond: &Cond) -> Result<(), KirError> {
 pub fn check_trigger_gate(pattern: &EventPattern, cond: &Cond) -> Result<(), KirError> {
     require(pattern.supports_trigger_gate(), "trigger gate event")?;
     check_cond(CondSite::Trigger { pattern }, cond)
+}
+
+/// Whether an activation of a permanent's ability reads `amount`.
+pub(crate) fn activation_reads(amount: &Amount) -> Result<(), KirError> {
+    let site = CondSite::Activation { source: true };
+    let absent = Checker { site, vars: vec![] }.amount(amount)?;
+    require(!absent, "amount")
 }
 
 fn unread(what: &str) -> KirError {
@@ -201,7 +215,8 @@ impl Checker<'_> {
                 // The resolving frame reads a committed cast through its
                 // own history audit (CR 702.33d: this spell's).
                 if !matches!(self.site, CondSite::Resolution { .. })
-                    && let Some((query, value)) = committed_cast(left, *cmp, right)
+                    && let Some((query, value)) = history::committed_cast(left, *cmp, right)
+                    && !query.cast_number()
                 {
                     return self.committed_cast(query, value, negated);
                 }
@@ -220,53 +235,15 @@ impl Checker<'_> {
                     object: Ref::Source,
                 },
             } if let CondSite::Trigger { pattern } = self.site => trigger_source(pattern),
-            Cond::Exists { set } => match (self.site, attachment_condition(set, self.site)) {
-                (CondSite::Static | CondSite::Rule { source: true }, Some(rest)) => self.set(&rest),
-                _ => self.set(set),
-            },
-            Cond::Among { player, players } if *player == PlayerExpr::active() => match self.site {
-                CondSite::Static | CondSite::Rule { .. } => {
-                    require(super::statics::player_is_bound(players), "active_player")
+            Cond::Exists { set } => {
+                match (self.site, predicates::attachment_condition(set, self.site)) {
+                    (CondSite::Static | CondSite::Rule { source: true }, Some(rest)) => {
+                        self.set(&rest)
+                    }
+                    _ => self.set(set),
                 }
-                CondSite::Resolution { scope } => scope.membership(player, players, negated),
-                CondSite::Entry | CondSite::Duration { .. } => Err(unread("active_player")),
-                // CR 601.2, 603.4, 800.4j: the cast records its caster
-                // even if that caster later leaves the game. This compares
-                // identities and needs no further facts about the caster.
-                CondSite::Trigger { pattern }
-                    if *players == PlayerExpr::event(EventPlayerRole::Caster) =>
-                {
-                    require(
-                        pattern
-                            .alternatives()
-                            .all(|event| matches!(event, EventPattern::Cast { .. })),
-                        "player",
-                    )
-                }
-                _ => self.player(players),
-            },
-            Cond::Among { player, players } => match self.site {
-                // CR 508.5, 603.4: one recorded defender per attacker.
-                // A grouped declaration need not name that player.
-                CondSite::Trigger { pattern }
-                    if *player == PlayerExpr::event(EventPlayerRole::DefendingPlayer)
-                        && *players == PlayerExpr::you(Context::Triggered) =>
-                {
-                    require(
-                        pattern.alternatives().all(|event| {
-                            matches!(
-                                event,
-                                EventPattern::Attacks { .. }
-                                    | EventPattern::AttacksUnblocked { .. }
-                                    | EventPattern::BecomesBlocked { .. }
-                            )
-                        }),
-                        "player",
-                    )
-                }
-                CondSite::Resolution { scope } => scope.membership(player, players, negated),
-                _ => Err(unread("player_membership")),
-            },
+            }
+            Cond::Among { player, players } => self.among(player, players, negated),
             // CR 726.3, 702.131c, 602.5: at activation test only the activator.
             Cond::Designated {
                 players,
@@ -300,9 +277,9 @@ impl Checker<'_> {
             // CR 118.12 nor 608.2c says what "doesn't" or "can't" means
             // then. Only "does" is read through a guarded decision: a
             // negated, declined or unable read of one is refused.
-            Cond::Decision { step, is } => match self.site {
+            Cond::Past { of, is } => match self.site {
                 CondSite::Resolution { scope } => {
-                    let guarded = scope.decision(*step)?;
+                    let guarded = scope.decision(*of)?;
                     require(
                         !guarded || (!negated && *is == StepDecision::Accepted),
                         "guarded_decision_negative",
@@ -329,11 +306,73 @@ impl Checker<'_> {
                     ),
                 "current_phase",
             ),
+            // The game always answers it; an entry and a duration read it
+            // from no printing.
+            Cond::DayNight { .. } => require(
+                !matches!(
+                    self.site,
+                    CondSite::Entry | CondSite::Duration { .. } | CondSite::SpellAnnouncement
+                ),
+                "day_night",
+            ),
             Cond::Measured {
                 measure,
                 cmp,
                 value,
             } => self.measured(measure, *cmp, value),
+        }
+    }
+
+    fn among(
+        &self,
+        player: &PlayerExpr,
+        players: &PlayerExpr,
+        negated: bool,
+    ) -> Result<(), KirError> {
+        if *player == PlayerExpr::active() {
+            return match self.site {
+                CondSite::Static | CondSite::Rule { .. } => {
+                    require(super::statics::player_is_bound(players), "active_player")
+                }
+                CondSite::Resolution { scope } => scope.membership(player, players, negated),
+                CondSite::Entry | CondSite::Duration { .. } => Err(unread("active_player")),
+                // CR 601.2, 603.4, 800.4j: the cast records its caster
+                // even if that caster later leaves the game. This compares
+                // identities and needs no further facts about the caster.
+                CondSite::Trigger { pattern }
+                    if *players == PlayerExpr::event(EventPlayerRole::Caster) =>
+                {
+                    require(
+                        pattern
+                            .alternatives()
+                            .all(|event| matches!(event, EventPattern::Cast { .. })),
+                        "player",
+                    )
+                }
+                _ => self.player(players),
+            };
+        }
+        match self.site {
+            // CR 508.5, 603.4: one recorded defender per attacker.
+            // A grouped declaration need not name that player.
+            CondSite::Trigger { pattern }
+                if *player == PlayerExpr::event(EventPlayerRole::DefendingPlayer)
+                    && *players == PlayerExpr::you(Context::Triggered) =>
+            {
+                require(
+                    pattern.alternatives().all(|event| {
+                        matches!(
+                            event,
+                            EventPattern::Attacks { .. }
+                                | EventPattern::AttacksUnblocked { .. }
+                                | EventPattern::BecomesBlocked { .. }
+                        )
+                    }),
+                    "player",
+                )
+            }
+            CondSite::Resolution { scope } => scope.membership(player, players, negated),
+            _ => Err(unread("player_membership")),
         }
     }
 
@@ -376,411 +415,6 @@ impl Checker<'_> {
         require(!(event && negated), "negated_absent")
     }
 
-    /// Whether the amount can read as absent, or why the site can't read it.
-    fn amount(&self, amount: &Amount) -> Result<bool, KirError> {
-        if let Amount::Fixed { .. } = amount {
-            return Ok(false);
-        }
-        if let Amount::Distinct {
-            set,
-            characteristic: DistinctCharacteristic::Power,
-        } = amount
-        {
-            require(
-                matches!(self.site, CondSite::Trigger { .. }),
-                "distinct_power_site",
-            )?;
-            let SetExpr::Matching {
-                zone: ZoneExpr::Battlefield,
-                filter,
-            } = set
-            else {
-                return Err(unread("distinct_power_set"));
-            };
-            // CR 208.3, 613.4: each member must have fully derived power.
-            require(filter.only_creatures(), "distinct_power_of_noncreatures")?;
-            self.board(filter)?;
-            return Ok(false);
-        }
-        match self.site {
-            CondSite::Resolution { scope } => scope.amount(amount, &self.vars),
-            CondSite::Duration { .. } => Err(unread("duration_amount")),
-            // CR 119.1, 614.12: each existential member is a live seat
-            // with public life and counters, including before the entrant moves.
-            CondSite::Static | CondSite::Entry
-                if let Amount::LifeOf {
-                    player:
-                        PlayerExpr::Is {
-                            who: Ref::BoundVar { id },
-                        },
-                }
-                | Amount::PlayerCounters {
-                    player:
-                        PlayerExpr::Is {
-                            who: Ref::BoundVar { id },
-                        },
-                    ..
-                } = amount =>
-            {
-                require(self.vars.contains(id), "player")
-            }
-            CondSite::Static => require(super::statics::condition_amount(amount), "static_amount"),
-            CondSite::Entry => match amount {
-                Amount::Count {
-                    set:
-                        SetExpr::Matching {
-                            zone: ZoneExpr::Battlefield,
-                            filter,
-                        },
-                } => require(super::statics::entry_pred(filter), "entry_count"),
-                // CR 102.3: the number of opponents.
-                Amount::CountPlayers { players } if players.is_opponents_of_you() => Ok(()),
-                _ => Err(unread("entry_amount")),
-            },
-            CondSite::Trigger { .. }
-            | CondSite::Activation { .. }
-            | CondSite::SpellAnnouncement
-            | CondSite::Rule { .. } => match amount {
-                Amount::Count { set } => self.set(set),
-                // CR 119.1: a player's life total.
-                Amount::LifeOf { player } => self.player(player),
-                // CR 122.1: the counters a player has.
-                Amount::PlayerCounters { player, .. } => self.player(player),
-                // CR 208.1, 208.3: the total power of matching creatures. Only
-                // a creature has power, so the filter must admit only
-                // creatures; a noncreature member would have none to add.
-                Amount::Total {
-                    set:
-                        SetExpr::Matching {
-                            zone: ZoneExpr::Battlefield,
-                            filter,
-                        },
-                    stat: Stat::Power,
-                } => {
-                    require(filter.only_creatures(), "total_power_of_noncreatures")?;
-                    self.board(filter)
-                }
-                // CR 102.2-102.3, 608.2h: the greatest value of `of` for
-                // one player of a domain, each bound in turn as `var`.
-                Amount::Greatest {
-                    var,
-                    over: Domain::Players { players },
-                    of,
-                } => {
-                    require(
-                        designation_domain(players) && !self.vars.contains(var),
-                        "player_domain",
-                    )?;
-                    let mut vars = self.vars.clone();
-                    vars.push(*var);
-                    return Checker {
-                        site: self.site,
-                        vars,
-                    }
-                    .amount(of);
-                }
-                // CR 202.3, 208.3: the greatest mana value among matching
-                // permanents, or power or toughness among creatures.
-                greatest @ Amount::Greatest { .. }
-                    if let Some((
-                        SetExpr::Matching {
-                            zone: ZoneExpr::Battlefield,
-                            filter,
-                        },
-                        stat,
-                    )) = greatest.greatest_stat() =>
-                {
-                    require(
-                        stat == Stat::ManaValue || filter.only_creatures(),
-                        "greatest_stat_of_noncreatures",
-                    )?;
-                    self.board(filter)
-                }
-                // CR 205.2a, 404: the card types among a graveyard's cards.
-                Amount::Distinct {
-                    set:
-                        SetExpr::Matching {
-                            zone: ZoneExpr::Graveyard { of },
-                            filter,
-                        },
-                    characteristic: DistinctCharacteristic::CardType,
-                } => {
-                    self.player(of)?;
-                    require(card_pred(filter), "graveyard_filter")
-                }
-                // CR 107.3m, 603.4: a self-entry trigger reads the X of the
-                // spell that became its source, zero for any other entry.
-                value
-                    if value.is_announced_x()
-                        && matches!(self.site, CondSite::Trigger { pattern }
-                        if *pattern == EventPattern::self_enters()) =>
-                {
-                    Ok(())
-                }
-                // CR 608.2h, 702.30a: the source's control interval, absent
-                // when "you" no longer control it.
-                Amount::UpkeepsInControl {
-                    object: Ref::Source,
-                    player,
-                } if let CondSite::Trigger { pattern } = self.site => {
-                    trigger_source(pattern)?;
-                    self.player(player)?;
-                    return Ok(true);
-                }
-                // CR 122.1–2, 603.4, 608.2h: both reads need a public
-                // battlefield appearance. A missing appearance is absent.
-                Amount::CountersOn { object, counter }
-                    if let CondSite::Trigger { pattern } = self.site =>
-                {
-                    require(
-                        counter.as_ref().is_none_or(super::CounterKind::admitted),
-                        "counter_kind",
-                    )?;
-                    match object {
-                        Ref::Source => require(
-                            pattern.functioning_zone() == Some(crate::FunctioningZone::Battlefield),
-                            "source_zone",
-                        )?,
-                        Ref::EventObject { role } => departure_role(pattern, *role)?,
-                        _ => return Err(unread("counter_object")),
-                    }
-                    return Ok(true);
-                }
-                // CR 122.1: counters of one kind on a battlefield static's
-                // own permanent. A count of all kinds is rejected first.
-                Amount::CountersOn {
-                    object: Ref::Source,
-                    counter: Some(counter),
-                } if matches!(self.site, CondSite::Rule { source: true }) => {
-                    require(*counter != super::CounterKind::Loyalty, "counter_kind")
-                }
-                // CR 700.5: the static's controller's devotion.
-                Amount::Devotion { player, colors }
-                    if matches!(self.site, CondSite::Rule { .. }) =>
-                {
-                    require(
-                        player.is_you()
-                            && !colors.is_empty()
-                            && colors.iter().all(|c| *c != super::Color::C),
-                        "devotion",
-                    )
-                }
-                Amount::History { query } => self.history(query),
-                _ => Err(unread("amount")),
-            },
-        }?;
-        Ok(false)
-    }
-
-    /// CR 400.2, 402.3: a public set the current-state reader counts.
-    fn set(&self, set: &SetExpr) -> Result<(), KirError> {
-        match self.site {
-            CondSite::Resolution { scope } => scope.set(set),
-            CondSite::Static => {
-                if let SetExpr::Matching { filter, .. } = set {
-                    attachment_hosts(filter, Subject::Board)?;
-                }
-                require(super::statics::condition_set(set), "static_set")
-            }
-            // CR 611.2b: a battlefield set the duration reader counts.
-            CondSite::Duration { .. } => match set {
-                SetExpr::Matching {
-                    zone: ZoneExpr::Battlefield,
-                    filter,
-                } => self.board(filter),
-                _ => Err(unread("set")),
-            },
-            CondSite::Entry => match set {
-                SetExpr::Matching {
-                    zone: ZoneExpr::Battlefield,
-                    filter,
-                } => require(super::statics::entry_pred(filter), "entry_count"),
-                _ => Err(unread("entry_set")),
-            },
-            CondSite::Trigger { .. }
-            | CondSite::Activation { .. }
-            | CondSite::SpellAnnouncement
-            | CondSite::Rule { .. } => match set {
-                SetExpr::Matching {
-                    zone: ZoneExpr::Battlefield,
-                    filter,
-                } => self.board(filter),
-                // CR 404.2: every graveyard is public.
-                SetExpr::Matching {
-                    zone: ZoneExpr::Graveyards,
-                    filter,
-                } if matches!(self.site, CondSite::Rule { .. }) => {
-                    require(card_pred(filter), "graveyard_filter")
-                }
-                SetExpr::Matching {
-                    zone: ZoneExpr::Graveyard { of },
-                    filter,
-                } => {
-                    self.player(of)?;
-                    require(card_pred(filter), "graveyard_filter")
-                }
-                SetExpr::Matching {
-                    zone: ZoneExpr::Hand { of },
-                    filter,
-                } => {
-                    self.player(of)?;
-                    // CR 402.3: a hand's size is public, its cards are not.
-                    require(filter.0.is_empty(), "hidden_zone")
-                }
-                // CR 401.3: so is a library's.
-                SetExpr::Matching {
-                    zone: ZoneExpr::Library { of },
-                    filter,
-                } if matches!(self.site, CondSite::Rule { .. }) => {
-                    self.player(of)?;
-                    require(filter.0.is_empty(), "hidden_zone")
-                }
-                // CR 607.2a, 406.3: the cards in exile linked to the source
-                // of a mana ability; a face-down card is counted, unseen.
-                SetExpr::LinkedExile { filter }
-                    if filter.is_empty()
-                        && matches!(self.site, CondSite::Activation { source: true }) =>
-                {
-                    Ok(())
-                }
-                _ => Err(unread("set")),
-            },
-        }
-    }
-
-    /// CR 109.5, 613: a battlefield filter over derived facts. A controller
-    /// is "you", an opponent, any player or one bound player; identity names
-    /// only the source.
-    fn board(&self, filter: &Pred) -> Result<(), KirError> {
-        let mut controllers = Vec::new();
-        collect_controllers(filter, &mut controllers);
-        for player in controllers {
-            if !designation_domain(player) {
-                self.player(player)?;
-            }
-        }
-        let subject = match self.site {
-            CondSite::Duration { recipient, .. } => Subject::DurationBoard { recipient },
-            _ => Subject::Board,
-        };
-        attachment_hosts(filter, subject)?;
-        // CR 608.2h: a comparison with the greatest stat among permanents
-        // is measured once, before the set is read.
-        if subject == Subject::Board {
-            for bound in filter.computed_bounds() {
-                require(bound.greatest_stat().is_some(), "board_filter")?;
-                self.amount(bound)?;
-            }
-        }
-        require(facts_pred(filter, 0, subject), "board_filter")
-    }
-
-    /// Whether the read can be absent, or why the site can't read it.
-    fn satisfies(&self, object: &Ref, filter: &Pred) -> Result<bool, KirError> {
-        require(!filter.0.is_empty(), "satisfies")?;
-        match (self.site, object) {
-            // CR 717.2a: the bar and its grant read only the source's level.
-            (CondSite::Static | CondSite::Activation { source: true }, Ref::Source)
-                if matches!(
-                    filter.0.as_slice(),
-                    [Atom::ClassLevel {
-                        cmp: Cmp::Exactly | Cmp::AtLeast,
-                        level: 1..
-                    }]
-                ) =>
-            {
-                Ok(false)
-            }
-            // CR 701.37b, 110.5: a persistent marker or the tap status,
-            // independent of continuous layers.
-            (CondSite::Static, Ref::Source)
-                if filter.0.iter().all(|atom| {
-                    matches!(
-                        atom,
-                        Atom::Designated {
-                            designation: ObjectDesignation::Monstrous
-                        } | Atom::Tapped
-                            | Atom::Untapped
-                    )
-                }) =>
-            {
-                Ok(false)
-            }
-            // CR 506.4, 110.5, 208.1: the source's own facts. At a trigger's
-            // match the source may have left the battlefield.
-            // CR 702.62b: and its own counters of one kind, read live in
-            // the zone it functions in ("if this card is suspended").
-            (CondSite::Trigger { pattern }, Ref::Source) => {
-                trigger_source(pattern)?;
-                let rest = Pred(
-                    filter
-                        .0
-                        .iter()
-                        .filter(|atom| {
-                            !matches!(atom, Atom::Counters { counter: Some(_), value, .. }
-                                if !value.is_negative())
-                        })
-                        .cloned()
-                        .collect(),
-                );
-                require(
-                    rest.0.is_empty() || facts_pred(&rest, 0, Subject::Source),
-                    "source_filter",
-                )?;
-                Ok(true)
-            }
-            // CR 603.4, 608.2h: an event object every branch binds on the
-            // battlefield, measured as it is now or as it last existed at
-            // both checks, against fixed or source-stat bounds.
-            (CondSite::Trigger { pattern }, Ref::EventObject { role })
-                if pattern.supplies_battlefield_object(*role) =>
-            {
-                require(
-                    facts_pred(filter, 0, Subject::EventObject),
-                    "event_object_filter",
-                )?;
-                Ok(true)
-            }
-            // CR 603.10a, 400.7: every branch must bind the same public
-            // departure role. Only characteristics kept for that appearance
-            // are readable, at collection and again at resolution (CR 603.4).
-            (CondSite::Trigger { pattern }, Ref::EventObject { role }) => {
-                departure_role(pattern, *role)?;
-                require(
-                    facts_pred(filter, 0, Subject::Departure),
-                    "departure_filter",
-                )?;
-                Ok(true)
-            }
-            // CR 611.2b, 400.7: the effect's source incarnation; absent
-            // once it is gone.
-            (CondSite::Duration { .. }, Ref::Source) => {
-                require(facts_pred(filter, 0, Subject::Source), "source_filter")?;
-                Ok(true)
-            }
-            // CR 611.2b, 400.7a: "until you lose control of it": the one
-            // captured recipient, the spell and then the permanent it became.
-            (CondSite::Duration { single: true, .. }, Ref::Recipient) => {
-                require(facts_pred(filter, 0, Subject::Source), "recipient_filter")?;
-                Ok(true)
-            }
-            (
-                CondSite::Activation { source: true } | CondSite::Rule { source: true },
-                Ref::Source,
-            ) => {
-                require(facts_pred(filter, 0, Subject::Source), "source_filter")?;
-                Ok(false)
-            }
-            // CR 608.2b, 608.2h: an object the resolving frame bound; read
-            // as unsatisfied, never absent, once it is gone.
-            (CondSite::Resolution { scope }, object) => {
-                scope.object(object, filter)?;
-                Ok(false)
-            }
-            _ => Err(unread("satisfies")),
-        }
-    }
-
     /// CR 602.5: the activation measures. A resolving "if" and a static's
     /// "as long as" read the life total against the starting one alone
     /// (CR 103.4, 604.2, 608.2c).
@@ -806,136 +440,44 @@ impl Checker<'_> {
             let rest: Vec<_> = filter.0.iter().filter(|a| **a != controller).collect();
             rest.len() + 1 == filter.0.len()
                 && !rest.is_empty()
-                && rest.iter().all(|a| permanent_atom(a))
+                && rest.iter().all(|a| predicates::permanent_atom(a))
         };
         let ok = match measure {
             Measure::SharedName { filter } => yours(filter),
             Measure::SourceEnteredThisTurn {} => source && *value == Quantity::from(1),
-            Measure::LifeAboveStarting {} => true,
+            Measure::LifeAboveStarting {} | Measure::LandsPlayed {} => true,
         };
         require(ok, "measure")
-    }
-
-    /// CR 500, 601.2i: turn history the site's reader measures.
-    fn history(&self, query: &HistoryQuery) -> Result<(), KirError> {
-        if matches!(query.player, HistoryPlayer::BoundVar { .. })
-            && !matches!(self.site, CondSite::Resolution { .. })
-        {
-            return Err(unread("history:bound_player"));
-        }
-        if *query == HistoryQuery::temptations()
-            && matches!(
-                self.site,
-                CondSite::Trigger { .. } | CondSite::Resolution { .. } | CondSite::Rule { .. }
-            )
-        {
-            return Ok(());
-        }
-        match self.site {
-            // CR 611.3a: the controller's own history, read continuously.
-            CondSite::Static => require(query.static_read(), "history"),
-            // CR 903.8: casts from the command zone, or a turn window.
-            CondSite::Rule { .. } if query.command_zone_casts() => Ok(()),
-            // CR 608.2i, 800.4i: damage already dealt to one opponent
-            // still counts if they left the game before resolution.
-            CondSite::Resolution { .. } => {
-                require(
-                    query.window == HistoryWindow::Turn
-                        && query.event.sampled()
-                        && match query.player {
-                            HistoryPlayer::Controller | HistoryPlayer::BoundVar { .. } => true,
-                            HistoryPlayer::Opponents => {
-                                matches!(query.event, HistoryEvent::Damage { .. })
-                                    && matches!(
-                                        query.aggregate,
-                                        HistoryAggregate::Exists {}
-                                            | HistoryAggregate::MaxPerPlayer {
-                                                field: Some(HistoryField::Amount {})
-                                            }
-                                    )
-                            }
-                            HistoryPlayer::Any
-                            | HistoryPlayer::EventPlayer
-                            | HistoryPlayer::CandidateController => false,
-                        },
-                    "history",
-                )?;
-                self.turn_history(query, super::HistoryReader::Shared)
-            }
-            CondSite::Entry | CondSite::Duration { .. } => Err(unread("history")),
-            CondSite::Trigger { .. } => self.turn_history(query, super::HistoryReader::Trigger),
-            CondSite::Activation { .. } | CondSite::SpellAnnouncement | CondSite::Rule { .. } => {
-                require(
-                    !matches!(query.aggregate, HistoryAggregate::DistinctDefenders {}),
-                    "history",
-                )?;
-                self.turn_history(query, super::HistoryReader::Activation)
-            }
-        }
-    }
-
-    /// CR 500: a turn-relative window over the controller's seats.
-    fn turn_history(
-        &self,
-        query: &HistoryQuery,
-        reader: super::HistoryReader,
-    ) -> Result<(), KirError> {
-        require(
-            matches!(
-                query.window,
-                HistoryWindow::Turn | HistoryWindow::PreviousTurn | HistoryWindow::Combat
-            ) && match query.player {
-                HistoryPlayer::CandidateController | HistoryPlayer::EventPlayer => false,
-                HistoryPlayer::BoundVar { .. } => reader == super::HistoryReader::Shared,
-                HistoryPlayer::Any | HistoryPlayer::Controller | HistoryPlayer::Opponents => true,
-            },
-            "history",
-        )?;
-        query.check_at(reader)
-    }
-
-    /// CR 400.7d, 601.2, 603.4, 707.10: a cast trigger reads its event's
-    /// cast. Self-entry reads the completing spell for a positive paid
-    /// cost test and the cast for origin or mana.
-    fn committed_cast(
-        &self,
-        query: &HistoryQuery,
-        value: &Quantity,
-        negated: bool,
-    ) -> Result<(), KirError> {
-        let CondSite::Trigger { pattern } = self.site else {
-            return Err(unread("committed_cast"));
-        };
-        let paid = !negated
-            && query
-                .paid_options()
-                .is_some_and(|paid| *query == HistoryQuery::paid_cost(paid.clone()));
-        let own_entry = *pattern == EventPattern::self_enters()
-            && (*query == HistoryQuery::own_cast()
-                || (!negated
-                    && *query == HistoryQuery::own_cast_from(super::HistoryZone::OwnHand))
-                || paid
-                || query.entry_mana_test(Cmp::AtLeast, value));
-        let event_paid = matches!(pattern, EventPattern::Cast { .. }) && paid;
-        require(
-            *value == Quantity::from(1) && (own_entry || event_paid),
-            "committed_cast",
-        )?;
-        query.check_at(super::HistoryReader::Trigger)
     }
 }
 
 impl Cond {
-    /// CR 122.1, 611.2b: a bound that reads only the counters on the one
-    /// object its effect captured ("for as long as it has a vow counter on
-    /// it").
-    pub fn reads_recipient_counters(&self) -> bool {
-        matches!(self, Cond::Satisfies { object: Ref::Recipient, filter } if counter_facts(filter))
+    /// CR 110.5: whether this is false once its source untaps.
+    pub fn requires_tapped_source(&self) -> bool {
+        match self {
+            Cond::All { conditions } => conditions.iter().any(Self::requires_tapped_source),
+            Cond::Satisfies {
+                object: Ref::Source,
+                filter,
+            } => filter.0.contains(&Atom::Tapped),
+            _ => false,
+        }
     }
 
-    /// CR 400.7d, 614.12: only a fixed entry placement reads this cast
-    /// test. The ordinary entry site has no completing spell binding.
-    pub fn entry_cast_test(&self) -> Option<(&HistoryQuery, bool)> {
+    /// CR 614.12: what a fixed entry placement can read of the past: the
+    /// entrant's own cast, or damage dealt to opponents this turn. The
+    /// placement happens if the comparison comes out as the last value says.
+    pub fn entry_history_test(&self) -> Option<(&HistoryQuery, Cmp, &Quantity, bool)> {
+        self.entry_cast_test().or_else(|| {
+            let (query, cmp, value) = HistoryQuery::compared(self)?;
+            (query.entry_damage() && cmp == Cmp::AtLeast && *value == Quantity::from(1))
+                .then_some((query, cmp, value, true))
+        })
+    }
+
+    /// CR 400.7d, 614.12: only an entry placement reads this cast test. The
+    /// ordinary entry site has no completing spell binding.
+    pub fn entry_cast_test(&self) -> Option<(&HistoryQuery, Cmp, &Quantity, bool)> {
         let (test, positive) = match self {
             Cond::Not { condition } => (condition.as_ref(), false),
             _ => (self, true),
@@ -943,334 +485,19 @@ impl Cond {
         let Cond::Compare { left, cmp, right } = test else {
             return None;
         };
-        let (query, value) = committed_cast(left, *cmp, right)?;
+        if let (Amount::History { query }, Amount::Fixed { value }) = (left, right)
+            && query.cast_number()
+            && query.named_cast().is_none()
+        {
+            return Some((query, *cmp, value, positive));
+        }
+        let (query, value) = history::committed_cast(left, *cmp, right)?;
         ((*query == HistoryQuery::own_cast_from(HistoryZone::OwnHand)
             || (positive
                 && query
                     .paid_options()
                     .is_some_and(|paid| *query == HistoryQuery::paid_cost(paid.clone()))))
             && *value == Quantity::from(1))
-        .then_some((query, positive))
-    }
-}
-
-/// A committed-cast comparison, the only form a committed-cast query has.
-fn committed_cast<'a>(
-    left: &'a Amount,
-    cmp: Cmp,
-    right: &'a Amount,
-) -> Option<(&'a HistoryQuery, &'a Quantity)> {
-    match (left, right) {
-        (Amount::History { query }, Amount::Fixed { value })
-            if query.window == HistoryWindow::CommittedCast && cmp == Cmp::AtLeast =>
-        {
-            Some((query, value))
-        }
-        (Amount::History { query }, _) | (_, Amount::History { query })
-            if query.window == HistoryWindow::CommittedCast =>
-        {
-            // Any other shape is rejected by `history`.
-            None
-        }
-        _ => None,
-    }
-}
-
-fn departure_role(pattern: &EventPattern, role: super::EventObjectRole) -> Result<(), KirError> {
-    require(
-        (matches!(
-            role,
-            super::EventObjectRole::Died | super::EventObjectRole::LeftBattlefield
-        ) && pattern.supplies_object(role))
-            || pattern.may_supply_object(role),
-        "departure_role",
-    )
-}
-
-/// CR 107.1b, 208.3: a fixed value, or the source's power or toughness
-/// (signed or not), or a sum of those.
-fn source_bound(value: &Amount, depth: usize) -> bool {
-    match value {
-        Amount::Fixed { .. } => true,
-        Amount::StatOf {
-            object: Ref::Source,
-            stat,
-        }
-        | Amount::SignedStatOf {
-            object: Ref::Source,
-            stat,
-        } => matches!(stat, super::Stat::Power | super::Stat::Toughness),
-        Amount::Sum { terms } => {
-            depth == 0 && (2..=4).contains(&terms.len()) && terms.iter().all(|t| source_bound(t, 1))
-        }
-        _ => false,
-    }
-}
-
-fn collect_controllers<'p>(filter: &'p Pred, out: &mut Vec<&'p PlayerExpr>) {
-    for atom in &filter.0 {
-        if let Atom::ControlledBy { player } = atom {
-            out.push(player);
-        }
-    }
-}
-
-/// CR 301.5a, 303.4b: strip the one top-level attachment relation
-/// answered by the static source. Only battlefield rules read its host.
-fn attachment_condition(set: &SetExpr, site: CondSite<'_>) -> Option<SetExpr> {
-    let SetExpr::Matching {
-        zone: ZoneExpr::Battlefield,
-        filter,
-    } = set
-    else {
-        return None;
-    };
-    let host = |atom: &Atom| {
-        matches!(atom, Atom::AttachedTo { host: Ref::Source })
-            || matches!(
-                (site, atom),
-                (
-                    CondSite::Rule { source: true },
-                    Atom::Is {
-                        object: Ref::AttachedTo
-                    }
-                )
-            )
-    };
-    (filter.0.iter().filter(|atom| host(atom)).count() == 1).then(|| {
-        SetExpr::battlefield(Pred(
-            filter
-                .0
-                .iter()
-                .filter(|atom| !host(atom))
-                .cloned()
-                .collect(),
-        ))
-    })
-}
-
-/// Where a facts predicate is read: over each permanent of a battlefield
-/// count, of a duration's battlefield set, or over the source alone.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Subject {
-    Board,
-    DurationBoard {
-        recipient: Option<u32>,
-    },
-    Source,
-    Departure,
-    /// A live event object, which may also be bounded by the source's stats.
-    EventObject,
-}
-
-/// CR 301.5, 303.4b, 611.2c: an attachment atom names a host only at the
-/// top level of a duration's battlefield set, where that host is the
-/// effect's captured recipient, or of a static's battlefield Exists, where
-/// it is the source ([`attachment_condition`] strips that one before this).
-fn attachment_hosts(filter: &Pred, subject: Subject) -> Result<(), KirError> {
-    fn nested(filter: &Pred) -> bool {
-        filter.0.iter().any(|atom| match atom {
-            Atom::AttachedTo { .. } => true,
-            Atom::AnyOf { alternatives } => alternatives.iter().any(nested),
-            _ => false,
-        })
-    }
-    for atom in &filter.0 {
-        match atom {
-            Atom::AttachedTo { host } => match (subject, host) {
-                (Subject::DurationBoard { recipient: Some(r) }, Ref::Target { slot })
-                    if r == *slot => {}
-                (Subject::DurationBoard { .. }, _) => return Err(unread("attached_to:host")),
-                _ => return Err(unread("attached_to:site")),
-            },
-            Atom::AnyOf { alternatives } if alternatives.iter().any(nested) => {
-                return Err(unread("attached_to:site"));
-            }
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
-/// CR 122.1: tests of an object's own counters and of nothing else.
-fn counter_facts(filter: &Pred) -> bool {
-    !filter.0.is_empty()
-        && filter.0.iter().all(|atom| {
-            matches!(atom, Atom::Counters { counter, value, .. }
-                if super::pred::counter_test_valid(counter.as_ref(), value))
-        })
-}
-
-/// CR 613: the atoms the derived-facts reader answers for a permanent. In
-/// a count, a top-level controller is any one bound player and only
-/// "another" names the source; nested controllers and the source's own
-/// facts read only "you", an opponent or any player.
-fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
-    filter.0.len() <= 16
-        && filter.0.iter().all(|atom| match atom {
-            Atom::ClassLevel { .. } => false,
-            Atom::Type { .. }
-            | Atom::NotType { .. }
-            | Atom::Legendary
-            | Atom::NotLegendary
-            | Atom::Basic
-            | Atom::NotBasic
-            | Atom::ManaCostX {}
-            | Atom::Color { .. }
-            | Atom::NotColor { .. } => true,
-            Atom::AnyType { kinds } => !kinds.is_empty(),
-            Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => {
-                crate::cast_subtype::subtype_spelling(subtype)
-            }
-            Atom::Power { value, .. } | Atom::Toughness { value, .. }
-                if subject == Subject::EventObject =>
-            {
-                source_bound(value, 0)
-            }
-            // Bound by `Checker::board`.
-            Atom::Power { value, .. }
-            | Atom::Toughness { value, .. }
-            | Atom::ManaValue { value, .. } => {
-                value.as_fixed().is_some()
-                    || (subject == Subject::Board && value.greatest_stat().is_some())
-            }
-            Atom::AnyOf { alternatives } => {
-                depth < 8
-                    && alternatives.len() >= 2
-                    && alternatives
-                        .iter()
-                        .all(|p| !p.0.is_empty() && facts_pred(p, depth + 1, subject))
-            }
-            // CR 109.5, 400.7: "other than this": identity against the
-            // trigger's source incarnation.
-            Atom::IsNot {
-                object: Ref::Source,
-            } if matches!(subject, Subject::Departure | Subject::EventObject) => true,
-            Atom::FaceUp | Atom::FaceDown => matches!(subject, Subject::Board | Subject::Departure),
-            // CR 603.10a, 608.2h: only a departure retains the last-known
-            // keywords in ObjectBefore for both intervening-if reads.
-            _ if subject == Subject::EventObject
-                || (subject == Subject::Departure
-                    && !matches!(atom, Atom::Keyword { .. } | Atom::NotKeyword { .. })) =>
-            {
-                false
-            }
-            atom if atom.unreadable_attack() => false,
-            Atom::Designated { .. }
-            | Atom::Tapped
-            | Atom::Untapped
-            | Atom::Attacking { .. }
-            | Atom::Unblocked
-            | Atom::Blocking
-            | Atom::Token
-            | Atom::NotToken
-            | Atom::Keyword { .. }
-            | Atom::NotKeyword { .. } => true,
-            // CR 201.2: the copiable names (CR 707.2), on the board only.
-            // A source or bound object read here may be gone (CR 608.2h),
-            // and its last-known facts carry no names, so "named" there
-            // rejects rather than reading unsatisfied.
-            Atom::Named { .. } | Atom::NotNamed { .. } => subject != Subject::Source,
-            // Bound by `Checker::board`.
-            Atom::ControlledBy { .. } if depth == 0 && subject != Subject::Source => true,
-            Atom::ControlledBy { player } => player.is_you() || designation_domain(player),
-            // CR 903.3, 903.3d: "your commander", or "a commander" of any
-            // player.
-            Atom::CommanderOf { player } => player.is_you() || designation_domain(player),
-            // "another": a count never names the source itself, which
-            // `Cond::Satisfies` reads.
-            Atom::IsNot { object } => subject != Subject::Source && *object == Ref::Source,
-            // CR 611.2b, 400.7: a duration's set may be the source
-            // incarnation itself, "for as long as this remains on the
-            // battlefield".
-            Atom::Is { object } => {
-                matches!(subject, Subject::DurationBoard { .. }) && *object == Ref::Source
-            }
-            // Bound by `attachment_hosts`.
-            Atom::AttachedTo { .. } => {
-                depth == 0 && matches!(subject, Subject::DurationBoard { .. })
-            }
-            Atom::OwnedBy { .. }
-            | Atom::SharesValue { .. }
-            | Atom::Counters { .. }
-            | Atom::Equipped
-            | Atom::Modified
-            | Atom::SourceChosenColor {}
-            | Atom::SourceChosenCreatureType {}
-            | Atom::ChosenValue { .. }
-            | Atom::History { .. } => false,
-        })
-}
-
-/// CR 608.2h: the atoms the facts reader answers for one object a resolving
-/// frame bound, as it is now or as it last existed; a controller reads only
-/// "you", an opponent or any player, as for the source. Last-known facts do
-/// not record combat (CR 506.4), so a combat status rejects.
-pub(crate) fn object_facts_pred(filter: &Pred) -> bool {
-    fn combat(filter: &Pred) -> bool {
-        filter.0.iter().any(|atom| match atom {
-            Atom::Attacking { .. } | Atom::Unblocked | Atom::Blocking => true,
-            Atom::AnyOf { alternatives } => alternatives.iter().any(combat),
-            _ => false,
-        })
-    }
-    !filter.0.is_empty() && !combat(filter) && facts_pred(filter, 0, Subject::Source)
-}
-
-/// CR 404.2: a graveyard card's types and subtypes.
-fn card_pred(filter: &Pred) -> bool {
-    filter.0.iter().all(|atom| match atom {
-        Atom::Type { .. }
-        | Atom::NotType { .. }
-        | Atom::AnyType { .. }
-        | Atom::Subtype { .. }
-        // CR 201.2: a graveyard card's names (CR 709.4a, 712.6a).
-        | Atom::Named { .. }
-        | Atom::NotNamed { .. } => true,
-        Atom::AnyOf { alternatives } => {
-            alternatives.len() >= 2 && alternatives.iter().all(|p| !p.0.is_empty() && card_pred(p))
-        }
-        _ => false,
-    })
-}
-
-/// The characteristic and status atoms the activation measures read with
-/// fully derived facts (CR 613).
-fn permanent_atom(atom: &Atom) -> bool {
-    match atom {
-        Atom::Type { .. }
-        | Atom::NotType { .. }
-        | Atom::AnyType { .. }
-        | Atom::Subtype { .. }
-        | Atom::NotSubtype { .. }
-        | Atom::Legendary
-        | Atom::NotLegendary
-        | Atom::Basic
-        | Atom::NotBasic
-        | Atom::ManaCostX {}
-        | Atom::Named { .. }
-        | Atom::NotNamed { .. }
-        | Atom::Color { .. }
-        | Atom::NotColor { .. }
-        | Atom::Token
-        | Atom::NotToken
-        | Atom::Designated { .. }
-        | Atom::Tapped
-        | Atom::Untapped
-        | Atom::FaceUp
-        | Atom::FaceDown
-        | Atom::Keyword {
-            keyword: KeywordAbility::Flying,
-        } => true,
-        Atom::Power { value, .. } | Atom::Toughness { value, .. } => {
-            value.as_fixed().is_some_and(|v| !v.is_negative())
-        }
-        Atom::AnyOf { alternatives } => {
-            alternatives.len() >= 2
-                && alternatives
-                    .iter()
-                    .all(|p| !p.0.is_empty() && p.0.iter().all(permanent_atom))
-        }
-        _ => false,
+        .then_some((query, *cmp, value, positive))
     }
 }

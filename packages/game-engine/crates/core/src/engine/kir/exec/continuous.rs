@@ -26,7 +26,7 @@
 //!
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::super::*;
-use mtg_contracts::kir::{Amount, Change, CopyException, Stat};
+use mtg_contracts::kir::{Amount, Change, CopyException, Fixed, Lasting, Stat, SubtypesValue};
 
 impl RulesTxn {
     /// A change with nothing to read, as it resolves for `members`
@@ -133,7 +133,9 @@ fn fixed_resolved_change(
         },
         Change::ColorProtection { colors } => match colors.listed() {
             Some(_) => ResolvedChange::AddKeywords {
-                keywords: change.possible_keywords(),
+                keywords: (change.possible_keywords().into_iter())
+                    .map(Keyword::from)
+                    .collect(),
             },
             None => return Ok(None),
         },
@@ -143,9 +145,7 @@ fn fixed_resolved_change(
         Change::ForbidKeywords { keywords } => ResolvedChange::ForbidKeywords {
             keywords: keywords.clone(),
         },
-        Change::RemoveAllAbilities { except_own_grants } => ResolvedChange::RemoveAllAbilities {
-            except_own_grants: *except_own_grants,
-        },
+        Change::RemoveAllAbilities => ResolvedChange::RemoveAllAbilities,
         Change::Colors { op, colors } => match colors.listed() {
             Some(colors) => ResolvedChange::Colors {
                 op: *op,
@@ -154,26 +154,23 @@ fn fixed_resolved_change(
             // CR 608.2d: read only by `nested_continuous_kind`.
             None => return Ok(None),
         },
-        Change::AddTypes { kinds } => ResolvedChange::AddTypes {
-            kinds: kinds.clone(),
-        },
+        // CR 608.2d: read only by `nested_continuous_kind`.
         Change::Subtypes {
-            op,
-            family,
-            subtypes,
-        } => ResolvedChange::Subtypes {
-            op: *op,
-            family: *family,
-            subtypes: subtypes.clone(),
+            subtypes: SubtypesValue::Chosen { .. },
+            ..
+        } => return Ok(None),
+        Change::AddSupertype { .. }
+        | Change::RemoveSupertype { .. }
+        | Change::AddTypes { .. }
+        | Change::Subtypes { .. }
+        | Change::AllCreatureTypes
+        | Change::SetCardTypes { .. }
+        | Change::RemoveCardTypes { .. } => ResolvedChange::Types {
+            types: change.clone(),
         },
-        Change::AllCreatureTypes => ResolvedChange::AllCreatureTypes,
         Change::SwitchPowerToughness => ResolvedChange::SwitchPowerToughness,
         Change::Controller { .. } | Change::Copy { .. } => return Ok(None),
-        Change::GrantAbility { .. }
-        | Change::AbilitiesOf { .. }
-        | Change::AddSupertype { .. }
-        | Change::SetCardTypes { .. }
-        | Change::RemoveCardTypes { .. } => {
+        Change::GrantAbility { .. } | Change::AbilitiesOf { .. } => {
             return Err("resolving continuous change has no audited executor".into());
         }
     }))
@@ -198,6 +195,7 @@ fn reads_announced_x(change: &Change) -> bool {
                 of: Ref::AnnouncedX,
             } => true,
             Amount::Times { of, .. } => reads(of),
+            Amount::Sum { terms } => terms.iter().any(reads),
             _ => false,
         }
     }
@@ -212,7 +210,11 @@ fn continuous_kind(
     frame: &Resolving,
     verb: &Verb,
 ) -> Result<Option<ResolvedEffectKind>, String> {
-    let Verb::Continuous { what, changes, .. } = verb else {
+    let Verb::Continuous(Lasting {
+        hold: Fixed { what, .. },
+        changes,
+    }) = verb
+    else {
         return Err("unexpected continuous effect".into());
     };
     let entry = txn.entry(frame.stack_id)?;
@@ -250,8 +252,15 @@ fn continuous_kind(
             object: Ref::AttachedTo,
         } => txn.source_host(entry)?.into_iter().collect(),
         // CR 603.7c, 611.2c: fix the layer-2 recipient from the delayed
-        // invocation's live captured incarnation as the effect begins.
-        SetExpr::Captured {} => txn.resolution_capture_members(frame)?,
+        // invocation's live taken incarnation as the effect begins.
+        SetExpr::Past {
+            of: Past::Kept { id },
+            reached: None,
+            ..
+        } => match txn.taken_entry(frame, *id)? {
+            Some(taken) => taken.live(txn).collect(),
+            None => return Err("continuous effect over an untaken entry".into()),
+        },
         SetExpr::Matching { zone, filter } => txn.kernel_set(frame, zone, filter)?.0,
         // CR 608.2b: only the announced objects still legal, every member
         // of a variable occurrence included.
@@ -277,23 +286,8 @@ fn continuous_kind(
     if targets.is_empty() {
         return Ok(None);
     }
-    // CR 608.2b, 400.7: an announced original still legal, or the source,
-    // still on the battlefield, is copied.
     if let [Change::Copy { of, exceptions }] = changes.as_slice() {
-        let original = match of {
-            Ref::Target { slot } => {
-                let slot = *slot as usize;
-                if frame.legal_targets.get(slot) != Some(&true) {
-                    return Ok(None);
-                }
-                Some(
-                    *txn.bound_object_target(entry, slot)
-                        .ok_or("missing copy original")?,
-                )
-            }
-            Ref::Source => Some(entry.source_id()?),
-            _ => return Err("unaudited copy original".into()),
-        };
+        let original = txn.copied_original(frame, None, of)?;
         return txn.copy_effect(&targets, original, exceptions, entry);
     }
     let announced_x = if changes.iter().any(RulesTxn::reads_announced_x) {
@@ -325,42 +319,12 @@ fn continuous_kind(
                 }
                 ResolvedChange::Controller { player: *player }
             }
-            // CR 608.2h, 611.2c: a count or X is read once, as the
-            // effect begins; the delta keeps that value. CR 107.1b,
-            // 701.10b: a member's own stat is read for each member, sign
-            // kept, before any member changes.
             Change::PowerToughness { power, toughness } => {
-                let shared = |delta: &Amount, axis| -> Result<Option<Quantity>, String> {
-                    if delta.is_recipient_signed_stat(axis) {
-                        return Ok(None);
-                    }
-                    txn.continuous_amount(frame, delta).map(Some)
-                };
-                let same_count = power == toughness
-                    && !power.is_recipient_signed_stat(Stat::Power)
-                    && !toughness.is_recipient_signed_stat(Stat::Toughness);
-                let power = shared(power, Stat::Power)?;
-                let toughness = if same_count {
-                    power.clone()
-                } else {
-                    shared(toughness, Stat::Toughness)?
-                };
-                let deltas = targets
-                    .iter()
-                    .map(|&member| {
-                        let c = txn.characteristics(member)?;
-                        let own = |shared: &Option<Quantity>, stat: Option<&Quantity>| {
-                            shared
-                                .clone()
-                                .unwrap_or_else(|| stat.cloned().unwrap_or_default())
-                        };
-                        Ok(VisiblePtDelta {
-                            power: own(&power, c.power.as_ref()),
-                            toughness: own(&toughness, c.toughness.as_ref()),
-                        })
-                    })
-                    .collect::<Result<_, String>>()?;
-                ResolvedChange::PowerToughness { deltas }
+                let read = |delta: &Amount| txn.continuous_amount(frame, delta).map(Some);
+                match pump(txn, &targets, power, toughness, read)? {
+                    Some(pump) => pump,
+                    None => return Ok(None),
+                }
             }
             // CR 611.2d: a shared base stat is read once; setting power or
             // toughness keeps a negative value (CR 107.1b, 613.4b).
@@ -401,10 +365,10 @@ fn copy_effect(
     let [target] = targets else {
         return Err("copy effect names one recipient".into());
     };
-    let Some(original) = original.filter(|&o| txn.is_battlefield_object(o)) else {
+    let Some(original) = original else {
         return Ok(None);
     };
-    let mut values = CopiedValues::of(txn, original)?;
+    let mut values = CopiedValues::known(txn, original)?;
     for exception in exceptions {
         match exception {
             // CR 707.9a, 113.7a: the printed activated ability resolving,
@@ -446,16 +410,61 @@ fn continuous_amount(
         return Ok(value.clone());
     }
     let (negated, magnitude) = amount.sign_split();
-    // CR 107.1b: a pump's count is never negative.
-    let mut value = txn.kernel_amount(frame, magnitude)?.max(Quantity::zero());
-    if negated {
-        value = {
-            let mut result = Quantity::zero();
-            result.subtract(&value);
-            result
-        };
+    Ok(signed_delta(negated, txn.kernel_amount(frame, magnitude)?))
+}
+
+/// CR 608.2h, 611.2c: a count or X is read once, as the effect begins; the
+/// delta keeps that value. CR 107.1b, 701.10b-c: a member's own stat is read
+/// for each member, sign kept, before any member changes. `None` when
+/// `read` finds nothing to count.
+pub(in crate::engine::kir) fn pump(
+    txn: &RulesTxn,
+    members: &[ObjectId],
+    power: &Amount,
+    toughness: &Amount,
+    read: impl Fn(&Amount) -> Result<Option<Quantity>, String>,
+) -> Result<Option<ResolvedChange>, String> {
+    let values = |amount: &Amount, stat| -> Result<Option<Vec<Quantity>>, String> {
+        if !amount.is_recipient_signed_stat(stat) {
+            return Ok(read(amount)?.map(|value| vec![value; members.len()]));
+        }
+        let own = members.iter().map(|&member| {
+            let c = txn.characteristics(member)?;
+            let own = match stat {
+                Stat::Power => c.power,
+                _ => c.toughness,
+            };
+            Ok(own.unwrap_or_default())
+        });
+        own.collect::<Result<_, String>>().map(Some)
+    };
+    let Some(powers) = values(power, Stat::Power)? else {
+        return Ok(None);
+    };
+    let toughnesses = match toughness == power {
+        true => powers.clone(),
+        false => match values(toughness, Stat::Toughness)? {
+            Some(toughnesses) => toughnesses,
+            None => return Ok(None),
+        },
+    };
+    let deltas = powers
+        .into_iter()
+        .zip(toughnesses)
+        .map(|(power, toughness)| VisiblePtDelta { power, toughness })
+        .collect();
+    Ok(Some(ResolvedChange::PowerToughness { deltas }))
+}
+
+/// CR 107.1b: a pump's count is never negative; the delta takes its sign.
+pub(in crate::engine::kir) fn signed_delta(negated: bool, count: Quantity) -> Quantity {
+    let count = count.max(Quantity::zero());
+    if !negated {
+        return count;
     }
-    Ok(value)
+    let mut delta = Quantity::zero();
+    delta.subtract(&count);
+    delta
 }
 fn kernel_continuous(
     txn: &mut RulesTxn,
@@ -463,7 +472,11 @@ fn kernel_continuous(
     verb: &Verb,
     source_block: u32,
 ) -> Result<(), String> {
-    let Verb::Continuous { until, .. } = verb else {
+    let Verb::Continuous(Lasting {
+        hold: Fixed { until, .. },
+        ..
+    }) = verb
+    else {
         return Err("unexpected continuous effect verb".into());
     };
     let Some(kind) = txn.continuous_kind(&frame, verb)? else {

@@ -21,4 +21,6 @@ test('a stretch of one line, or of one pair, reads once with a count; another li
   // Lines that open fold only when they came to the same.
   const zapped = (key, digest) => ({ ...line(key, 'Zap resolved'), digest, details: [line(`${key}.0`, 'Bears died')] });
   assert.deepEqual(text([zapped('a', '1 died'), zapped('b', '1 died'), zapped('c', '2 died')]), ['Zap resolved ×2', 'Zap resolved']);
+  // The amount is one line's, never the run's.
+  assert.deepEqual(foldLines([zapped('a', '6 damage to Seat 2'), zapped('b', '6 damage to Seat 2')]).map((l) => l.digest), ['each time 6 damage to Seat 2']);
 });

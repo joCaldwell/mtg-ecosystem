@@ -15,6 +15,7 @@ pub(crate) fn declaration_pred_valid(filter: &Pred) -> bool {
         | Atom::NotLegendary
         | Atom::Basic
         | Atom::NotBasic
+        | Atom::Snow
         | Atom::ManaCostX {}
         | Atom::Color { .. }
         | Atom::NotColor { .. }
@@ -86,14 +87,10 @@ pub(super) fn declaration_scope_valid(
 }
 
 /// CR 301.5, 303.4: only an Aura or an Equipment is attached to an object,
-/// so only one names its host. The host is whatever the source is attached
+/// so only one, or a card cast as one, names its host. The host is whatever the source is attached
 /// to; the compiler matches "enchanted" or "equipped" to the subtype.
 pub(super) fn host_bound(scope: &Scope, d: &crate::Definition) -> bool {
-    scope.attachment().is_none()
-        || d.characteristics
-            .subtypes
-            .iter()
-            .any(|s| s == "Aura" || s == "Equipment")
+    scope.attachment().is_none() || d.attaches()
 }
 
 pub(super) fn scope_valid(scope: &Scope, d: &crate::Definition, layer: Layer) -> bool {
@@ -107,7 +104,7 @@ pub(super) fn scope_valid(scope: &Scope, d: &crate::Definition, layer: Layer) ->
 
 /// CR 303.4m: an object-only Aura or Equipment cannot supply this player.
 pub(in crate::kir) fn enchants_player(d: &crate::Definition) -> bool {
-    d.characteristics.has_supported_aura_subtypes()
+    d.characteristics.is_aura()
         && d.spell.as_ref().is_some_and(|spell| {
             spell
                 .targets

@@ -13,27 +13,21 @@ use super::*;
 pub(super) struct Library;
 
 impl VerbDesc for Library {
-    fn step(&self, verb: &Verb) -> StepFacts {
-        StepFacts {
-            result_zone: match verb {
-                Verb::ExileLibraryTop { .. } => Some(ResultZone::Exile),
-                Verb::Mill { .. } => Some(ResultZone::MillDestination),
-                Verb::Search { search, .. } if search.battlefield_result() => {
-                    Some(ResultZone::Battlefield)
-                }
-                _ => None,
-            },
-            ..StepFacts::default()
-        }
-    }
-
     fn operands(&self, walk: &mut Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
+            // CR 607.2a: only an ability of the source exiles cards with it.
+            Verb::ExileLibraryTop { linked: true, .. }
+                if !walk.scan
+                    && !matches!(walk.env.context, Context::Activated | Context::Triggered) =>
+            {
+                unaudited("linked library exile outside an ability of its object")
+            }
             // CR 701.57a, 702.85a: the found cards are counted.
             Verb::ExileLibraryTop {
                 player,
                 amount,
                 until: Some(until),
+                linked: _,
             } => {
                 walk.player(player)?;
                 walk.amount(amount)?;
@@ -47,6 +41,7 @@ impl VerbDesc for Library {
                 player,
                 amount,
                 until: None,
+                linked: _,
             }
             | Verb::PartitionLibraryTop { player, amount, .. } => {
                 walk.player(player)?;
@@ -107,10 +102,7 @@ impl VerbDesc for Library {
                     Capability::FixedMillProgramV1
                 });
             }
-            Verb::Search { search, .. } if search.from != SelectionZone::Library => {
-                out.insert(Capability::ResolutionCardChoiceV1);
-            }
-            Verb::Search { search, .. } if search.to == Destination::OwnerLibraryTop => {
+            Verb::Search { search, .. } if search.to.is_top() => {
                 out.insert(Capability::SearchLibraryTopV1);
             }
             Verb::Search { search, .. } if search.to == Destination::OneTappedRestOwnerHand => {
@@ -156,10 +148,8 @@ impl Walk<'_, '_> {
             PlayerExpr::ControllerOf {
                 object: Ref::Target { slot },
             } => self.target_records_controller(*slot),
-            // CR 603.7c, 608.2h: a departed target's captured controller.
-            PlayerExpr::ControllerOf {
-                object: Ref::Captured,
-            } => self.captured_facts == Some(true),
+            // CR 603.7c, 608.2h: the controller a departed target had.
+            PlayerExpr::ControllerOf { object } => self.took_controller(object),
             _ => false,
         }
     }
@@ -197,12 +187,6 @@ impl Walk<'_, '_> {
         // CR 122.6: no search route gives its entrants counters.
         if !search.to.entry_counters().is_empty() {
             return unaudited("entry counters on a search");
-        }
-        if search.from != SelectionZone::Library {
-            return self.audit_selection(player, search);
-        }
-        if search.optional {
-            return unaudited("optional library search");
         }
         let target_controller = self.library_player(player)?;
         // Only the search's main filter is measured. Separate slots and
@@ -277,83 +261,15 @@ impl Walk<'_, '_> {
             }
             // CR 701.24b: this search includes the shuffle of everything
             // except its one found card, followed by positioning that card.
-            Destination::OwnerLibraryTop
-                if !target_controller && search.maximum.as_fixed() == Some(&Quantity::from(1)) =>
-            {
+            Destination::Library {
+                at: LibraryPlace::Top,
+                ..
+            } if !target_controller && search.maximum.as_fixed() == Some(&Quantity::from(1)) => {
                 return Ok(());
             }
             _ => return unaudited("search destination"),
         }
         Ok(())
-    }
-
-    /// CR 608.2c-d, 400.7: the acting player chooses up to `maximum` cards of
-    /// their own hand or graveyard while resolving and moves them together.
-    /// Nothing is revealed. Only a "may" or "up to" choice can take fewer
-    /// cards than it can move.
-    fn audit_selection(&self, player: &PlayerExpr, search: &SearchSpec) -> Result<(), KirError> {
-        // CR 406.2-3: only a single announced or event player chooses
-        // graveyard cards to exile face up.
-        // CR 607.2a: a face-up linked exile is admitted as a plain one.
-        let to = self.linked_as_plain(&search.to);
-        let to = to.as_ref().unwrap_or(&search.to);
-        let exile = *to == Destination::exile()
-            && search.from == SelectionZone::Graveyard
-            && !search.optional;
-        let admitted = if exile {
-            player
-                .target_slot()
-                .is_some_and(|slot| self.target_player(slot))
-                || self.supplies_event_player(player)
-        } else if search.returns_from_graveyard() {
-            self.you_or_chosen_opponent(player)
-        } else {
-            // A group acts only on libraries (CR 101.4).
-            !player.is_group() && !self.library_player(player)?
-        };
-        if !admitted || search.reveal || search.group.is_some() {
-            return unaudited("resolution card choice player");
-        }
-        Self::library_card_filter(&search.filter)?;
-        Self::fixed_at_least(&search.maximum, 1, "card choice maximum")?;
-        // CR 401.4, 609.3: the hand itself bounds a required ordered
-        // choice, even when the printed number exceeds its size.
-        if search.from == SelectionZone::Hand && search.to == Destination::OwnerLibraryTop {
-            if search.optional
-                || !search.filter.is_empty()
-                || search
-                    .maximum
-                    .as_fixed()
-                    .and_then(Quantity::to_u32)
-                    .is_none()
-            {
-                return unaudited("ordered hand selection");
-            }
-            return Ok(());
-        }
-        if search
-            .maximum
-            .as_fixed()
-            .is_none_or(|max| max.to_u32().is_none_or(|max| max > 7))
-        {
-            return kind("card choice maximum exceeds its bound");
-        }
-        match (search.from, &search.to) {
-            (
-                SelectionZone::Hand | SelectionZone::Graveyard,
-                Destination::Battlefield { controller, .. },
-            ) if controller == player => Ok(()),
-            _ if exile => Ok(()),
-            (SelectionZone::Graveyard, Destination::OwnerHand) => Ok(()),
-            // CR 607.2a: an ability exiles a chosen card from its
-            // controller's hand, linked to its source.
-            (SelectionZone::Hand, Destination::ExileLinkedToSource { face_down: false })
-                if matches!(self.env.context, Context::Triggered | Context::Activated) =>
-            {
-                Ok(())
-            }
-            _ => unaudited("resolution card choice destination"),
-        }
     }
 
     /// CR 701.24a: a player shuffles their own library.
@@ -440,6 +356,7 @@ impl Walk<'_, '_> {
             | Atom::NotLegendary
             | Atom::Basic
             | Atom::NotBasic
+            | Atom::Snow
             | Atom::ManaCostX {}
             | Atom::Color { .. }
             | Atom::NotColor { .. } => {}
@@ -501,7 +418,7 @@ impl Walk<'_, '_> {
 /// "that card" and "the rest" would each be one per player, which no binding
 /// holds; what follows may read only the move's result.
 pub(super) fn moves_every_revealed_card(var: u32, body: &Node, to: &Destination) -> bool {
-    match body {
+    match body.unnamed() {
         Node::Seq(steps) => steps.split_first().is_some_and(|(first, rest)| {
             moves_every_revealed_card(var, first, to)
                 && rest

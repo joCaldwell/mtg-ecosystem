@@ -2,13 +2,15 @@
 use super::*;
 mod draw;
 mod invariants;
+mod kept;
+pub(in crate::engine) use kept::{KeptSteps, NamedStep, nothing_kept};
 mod operands;
 use mtg_contracts::kir::{
-    self, Absent, AbsentReason, Atom, DamageHit, DamageTo, Distribution, Evaluated, EvaluatedVerb,
-    OperandSlot, PlayAction, QuantityDomain, Resolved, ResultZone, Stat, StepDecision, StepRole,
-    Until,
+    self, Absent, AbsentReason, Atom, Evaluated, EvaluatedVerb, OperandSlot, Past, PlayAction,
+    Resolved, Side, StepDecision, StepRole,
 };
 pub(in crate::engine::kir) use operands::denoted_players_in_frame;
+pub(in crate::engine) use operands::result_zone;
 mod hidden;
 use hidden::{departed_facts, hidden_zone};
 mod movement;
@@ -20,8 +22,8 @@ use play::PlayProgress;
 mod random_choice;
 mod search;
 pub(super) use search::SearchProgress;
-
-type StepKey = (Vec<u32>, Vec<u32>);
+mod taken;
+pub(in crate::engine) use taken::Taken;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -72,14 +74,37 @@ pub(super) fn record_number(
     task: &Task,
     amount: Quantity,
 ) -> Result<(), String> {
-    operands::record_evaluated_result(
-        txn,
+    txn.record_result(
         task,
         StepResult {
             amount: Some(amount),
             ..StepResult::default()
         },
     )
+}
+
+/// CR 608.2c: adds what one payer paid to the number of `task`'s loop.
+pub(super) fn add_number(txn: &mut RulesTxn, task: &Task, amount: &Quantity) -> Result<(), String> {
+    txn.add_result(
+        task,
+        &StepResult {
+            amount: Some(amount.clone()),
+            ..StepResult::default()
+        },
+    )
+}
+
+/// CR 608.2c: the permanents one instruction acted on, still the objects
+/// they were.
+pub(super) fn record_acted_on(
+    txn: &mut RulesTxn,
+    task: &Task,
+    mut objects: Vec<ObjectId>,
+) -> Result<(), String> {
+    objects.retain(|&object| txn.is_battlefield_object(object));
+    objects.sort_unstable();
+    let result = operands::battlefield_result(txn, &objects)?;
+    txn.record_result(task, result)
 }
 
 /// CR 608.2c, 608.2d: the players who chose to act, read by "for each
@@ -89,69 +114,13 @@ pub(super) fn record_players(
     task: &Task,
     players: Vec<PlayerId>,
 ) -> Result<(), String> {
-    operands::record_evaluated_result(
-        txn,
+    txn.record_result(
         task,
         StepResult {
             players,
             ..StepResult::default()
         },
     )
-}
-
-// JSON cannot encode the compound addresses as map keys.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "Vec<(StepKey, StepResult)>")]
-pub(super) struct StepResults(BTreeMap<StepKey, StepResult>);
-
-impl Serialize for StepResults {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(&self.0)
-    }
-}
-
-impl TryFrom<Vec<(StepKey, StepResult)>> for StepResults {
-    type Error = &'static str;
-    fn try_from(rows: Vec<(StepKey, StepResult)>) -> Result<Self, Self::Error> {
-        let mut map = BTreeMap::new();
-        for (key, result) in rows {
-            if map.insert(key, result).is_some() {
-                return Err("duplicate step result address");
-            }
-        }
-        Ok(Self(map))
-    }
-}
-
-/// CR 118.12: each decision step's does / doesn't / can't, read by a later
-/// sibling's `Cond::Decision`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "Vec<(StepKey, StepDecision)>")]
-pub(super) struct StepDecisions(BTreeMap<StepKey, StepDecision>);
-
-impl StepDecisions {
-    pub(super) fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-}
-
-impl Serialize for StepDecisions {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(&self.0)
-    }
-}
-
-impl TryFrom<Vec<(StepKey, StepDecision)>> for StepDecisions {
-    type Error = &'static str;
-    fn try_from(rows: Vec<(StepKey, StepDecision)>) -> Result<Self, Self::Error> {
-        let mut map = BTreeMap::new();
-        for (key, decision) in rows {
-            if map.insert(key, decision).is_some() {
-                return Err("duplicate step decision address");
-            }
-        }
-        Ok(Self(map))
-    }
 }
 
 /// CR 120.4, 800.4a: one merged damage recipient and the hits (indices in

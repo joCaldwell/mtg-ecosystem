@@ -33,8 +33,8 @@
 //! Pinned Comprehensive Rules 2026-11-06:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::{
-    Capability, CardKind, CastOption, CastOptionKey, Color, KeywordAbility, PaidOptions, Quantity,
-    TargetDomain, TargetSpec, TokenRecipe,
+    Capability, CardKind, CastOption, CastOptionKey, Color, Keyword, KeywordAbility, KeywordList,
+    PaidOptions, Quantity, TargetDomain, TargetSpec, TokenRecipe,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -59,33 +59,40 @@ mod check;
 mod condition;
 mod events;
 mod history;
+mod lasting;
 mod nodes;
 mod pred;
 mod refs;
 mod signatures;
 mod statics;
+mod supplies;
 pub(crate) mod tiers;
 mod verbs;
 
 pub use activation::*;
 pub use amount::*;
 pub use check::*;
+pub(crate) use condition::activation_reads;
 pub use condition::{CondSite, ResolutionScope, check_cond, check_trigger_gate};
 pub use events::*;
 pub use history::*;
+pub use lasting::{CombatHold, Fixed, Lasting, Lasts, Open};
 pub use nodes::*;
 pub use pred::*;
 pub use refs::*;
 pub use signatures::*;
 pub use statics::*;
+pub use supplies::*;
 pub use tiers::*;
 pub(crate) use tiers::{inspect_executable_source, validate_detached};
 pub use verbs::*;
 mod creature_types;
+mod subtype_plural;
 pub use creature_types::{
     CreatureType, basic_land_types, is_basic_land_type, is_creature_subtype, is_land_subtype,
-    land_subtype_named, subtype_card_type,
+    land_subtype_named, nonbasic_land_types, subtype_card_type,
 };
+pub use subtype_plural::subtype_plural;
 
 // ---------------------------------------------------------------------------
 // Constructors
@@ -113,21 +120,15 @@ impl Context {
 // Patterns
 // ---------------------------------------------------------------------------
 
-/// Pattern for an instruction that is one kernel verb. `kernel!(Draw { .. })`
-/// ignores the source block; `kernel!(Draw { .. } @ 0)` matches it too.
+/// Pattern for the [`crate::Instruction::verb`] of an instruction that is one
+/// verb, whether or not a later step names it: `kernel!(Draw { .. })`.
 #[macro_export]
 macro_rules! kernel {
     ($verb:ident { $($fields:tt)* }) => {
-        $crate::Instruction::Kernel {
-            node: $crate::kir::Node::Do($crate::kir::Verb::$verb { $($fields)* }),
-            ..
-        }
+        Some($crate::kir::Verb::$verb { $($fields)* })
     };
-    ($verb:ident { $($fields:tt)* } @ $block:pat) => {
-        $crate::Instruction::Kernel {
-            node: $crate::kir::Node::Do($crate::kir::Verb::$verb { $($fields)* }),
-            source_block: $block,
-        }
+    ($verb:ident ( $($fields:tt)* )) => {
+        Some($crate::kir::Verb::$verb($($fields)*))
     };
 }
 

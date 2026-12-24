@@ -108,7 +108,7 @@ const sameToken = (a: Token, b: OutToken) => a.name === printedName(b) && a.lege
 
 export function keepBoard({ session, started, kept: { board, dropped }, round, cards: read, printings, decks, game, newId }: KeptGame): { action: BoardAction; rows: LostRow[]; moment: { turn: string; phase: string } } {
   const f = session.frame;
-  const { seats: outSeats, active, battlefield, lands_played, monarch, step, turn: engineTurn, unexplained: _told, ...restOfBoard } = board;
+  const { seats: outSeats, active, battlefield, day_night, lands_played, monarch, step, turn: engineTurn, unexplained: _told, ...restOfBoard } = board;
   nothingLeft(restOfBoard);
   const rows: LostRow[] = [], made = new Map<string, TableCard>(), cards: Record<string, TableCard> = { ...read, ...session.cards };
 
@@ -301,6 +301,8 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
     else if (exiled && exiled !== "face_up") {
       if ("foretold" in exiled) Object.assign(more, { face_down: true, foretold: exiled.foretold.this_turn ? now
         : was?.foretold && (was.foretold.turn !== turn || was.foretold.seat !== now.seat) ? was.foretold : { turn: turn - 1, seat: owner } });
+      // The playtest has no mark for a card cast from exile on a later turn (CR 702.170d, 702.185b).
+      else if ("plotted" in exiled || "warped" in exiled) lose(at, DROPPED.play_permission);
       else {
         more.on_adventure = true;
         if (exiled.on_adventure.by != null && seatOf(exiled.on_adventure.by) !== owner) lose(at, DROPPED.play_permission);
@@ -368,7 +370,7 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
     moment: { turn: `${board.active ? `Seat ${board.active + 1}'s` : "your"} turn${numbered ? ` ${turn}` : ""}`, phase },
     rows,
     action: { type: "board", made: [...made.values()], frame: {
-      objects, life, player, opponents, turn, active: now.seat,
+      objects, life, player, opponents, turn, active: now.seat, day_night: day_night ?? "neither",
       phase: (Object.keys(STEPS) as Frame["phase"][]).find((phase) => STEPS[phase] === step) ?? "main",
       zones: { library: zone("library"), hand: zone("hand"), command: zone("command"), companion: zone("companion"), graveyard: zone("graveyard"), exile, stack: [],
         battlefield: [...f.zones.battlefield.filter((id) => onField.has(id)), ...[...onField].filter((id) => !f.zones.battlefield.includes(id))] },

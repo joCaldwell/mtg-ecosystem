@@ -59,6 +59,9 @@ pub enum Atom {
     Basic,
     #[serde(deserialize_with = "no_operands")]
     NotBasic,
+    /// CR 205.4g.
+    #[serde(deserialize_with = "no_operands")]
+    Snow,
     /// CR 107.3, 202.1: the object's mana cost contains `{X}`, read from
     /// the printed cost, whatever X was announced.
     ManaCostX {},
@@ -255,6 +258,19 @@ impl Atom {
         matches!(self, Self::Attacking { defender: Some(test) } if !test.filter_readable())
     }
 
+    /// CR 702.78a: "that shares a color with it", of the source.
+    pub fn shares_source_color(&self) -> bool {
+        matches!(
+            self,
+            Atom::SharesValue {
+                characteristic: SharedCharacteristic::Color,
+                set: SetExpr::One {
+                    object: Ref::Source
+                }
+            }
+        )
+    }
+
     /// CR 607.2a: comparison with any member of this source's linked exile.
     pub fn shares_linked_name(&self) -> bool {
         matches!(
@@ -304,6 +320,7 @@ impl Atom {
             Self::NotLegendary => !c.legendary,
             Self::Basic => c.basic,
             Self::NotBasic => !c.basic,
+            Self::Snow => c.snow,
             Self::ManaCostX {} => c.mana_cost_x > 0,
             Self::Color { color } => c.colors.contains(color),
             Self::NotColor { color } => !c.colors.contains(color),
@@ -326,6 +343,7 @@ impl Atom {
             | Self::NotLegendary
             | Self::Basic
             | Self::NotBasic
+            | Self::Snow
             | Self::ManaCostX {} => true,
             Self::AnyOf { alternatives } => {
                 !alternatives.is_empty() && alternatives.iter().all(Pred::characteristics_only)
@@ -378,12 +396,7 @@ impl Pred {
             words.push(match atom {
                 Atom::Legendary => "legendary".into(),
                 Atom::Basic => "basic".into(),
-                Atom::Subtype { subtype } if words.is_empty() => match subtype.as_str() {
-                    "Elf" => "Elves".into(),
-                    "Dwarf" => "Dwarves".into(),
-                    "Plains" | "Fish" | "Sheep" => subtype.clone(),
-                    _ => format!("{subtype}s"),
-                },
+                Atom::Subtype { subtype } if words.is_empty() => subtype_plural(subtype)?,
                 Atom::Subtype { subtype } => subtype.clone(),
                 Atom::NotSubtype { subtype } if !words.is_empty() => format!("non-{subtype}"),
                 Atom::AnyOf { .. } if *atom == Atom::multicolored() => "multicolored".into(),
@@ -398,6 +411,17 @@ impl Pred {
     /// CR 702.16a,g: fixed characteristic qualities. A lone color has
     /// its own keyword. Even inside an alternative, X is outside this surface.
     pub fn valid_protection(qualities: &[Self]) -> bool {
+        !qualities.is_empty()
+            && qualities.iter().enumerate().all(|(i, q)| {
+                q.fixed_quality()
+                    && !matches!(q.0.as_slice(), [Atom::Color { .. }])
+                    && !qualities[..i].contains(q)
+            })
+    }
+
+    /// Whether it is a quality an object has or not by its characteristics
+    /// alone, whatever X was.
+    pub fn fixed_quality(&self) -> bool {
         fn fixed(pred: &Pred) -> bool {
             !pred.is_empty()
                 && pred.0.iter().all(|atom| match atom {
@@ -406,13 +430,16 @@ impl Pred {
                     _ => true,
                 })
         }
-        !qualities.is_empty()
-            && qualities.iter().enumerate().all(|(i, q)| {
-                q.characteristics_only()
-                    && fixed(q)
-                    && !matches!(q.0.as_slice(), [Atom::Color { .. }])
-                    && !qualities[..i].contains(q)
-            })
+        self.characteristics_only() && fixed(self)
+    }
+
+    /// CR 702.11d, 702.16a: the words after "from": a colour's name or
+    /// [`Self::protection_name`].
+    pub fn quality_words(&self) -> Option<String> {
+        match self.0.as_slice() {
+            [Atom::Color { color }] => Some(color.word().to_owned()),
+            _ => self.protection_name(),
+        }
     }
 
     /// True when the predicate has no atoms and admits every object.
@@ -550,6 +577,10 @@ pub enum ZoneExpr {
     Library {
         of: PlayerExpr,
     },
+    /// CR 408.3, 903.3d: the cards in the command zone this player owns.
+    Command {
+        of: PlayerExpr,
+    },
     #[serde(deserialize_with = "no_operands")]
     Exile,
     #[serde(deserialize_with = "no_operands")]
@@ -576,22 +607,6 @@ impl ZoneExpr {
     pub fn is_battlefield(&self) -> bool {
         matches!(self, Self::Battlefield)
     }
-}
-
-/// The public destination whose exact successor a later instruction names.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum ResultZone {
-    Battlefield,
-    Exile,
-    /// CR 400.7h: the spell a casting effect put onto the stack.
-    Stack,
-    /// CR 701.17c, 400.7j: each card a mill moved, in the public zone its
-    /// own move reached (its owner's graveyard, or exile when a replacement
-    /// sent it there, CR 614.1a), while it is still that object there.
-    MillDestination,
 }
 
 /// A cost paid by tapping permanents whose payers an ability reads.
@@ -621,9 +636,6 @@ pub enum SetExpr {
     /// CR 400.7, 603.2c, 608.2c: the matched members in this event role,
     /// restricted to their original incarnations still on the battlefield.
     EventMembers { role: EventObjectRole },
-    /// CR 400.7, 603.7c: the incarnations captured when this ability was
-    /// created, restricted to members still in the producer's expected zone.
-    Captured {},
     /// CR 607.2a, 607.3, 400.7: the cards now in exile that the linked
     /// exile instruction of this object put there, read by the invocation's
     /// source incarnation; every such card, and none of an earlier object.
@@ -636,11 +648,16 @@ pub enum SetExpr {
     /// CR 400.7, 702.51c: the exact permanents tapped to pay this cost of
     /// the spell, or of the spell that became this permanent.
     TappedFor { cost: TapCost },
-    /// CR 400.7j: live successors that reached this public destination,
-    /// and that match `filter` as the verb is performed (CR 608.2h).
-    LiveResult {
-        step: u32,
-        zone: ResultZone,
+    /// CR 608.2c, 608.2h: the objects of an earlier action that reached
+    /// `reached` (any public zone without it) and match `filter`. The slot
+    /// decides how they are read. A slot that acts on them takes each object
+    /// the action made, or the object itself if it moved nothing, only while
+    /// it is still that object there (CR 400.7j). A slot that counts or tests
+    /// them takes them as it happened (CR 608.2i): none need still be there.
+    Past {
+        of: Past,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reached: Option<ZoneExpr>,
         #[serde(default, skip_serializing_if = "Pred::is_empty")]
         filter: Pred,
     },
@@ -658,15 +675,6 @@ pub enum SetExpr {
     DamageSources {
         #[serde(default, skip_serializing_if = "Pred::is_empty")]
         filter: Pred,
-    },
-    /// Characteristic reads of the actual publicly moved cards (CR 608.2h).
-    /// Only count and existence readers accept this set.
-    Result {
-        step: u32,
-        filter: Pred,
-        /// The destination recorded by the action, even if the object later left it.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        destination: Option<ZoneExpr>,
     },
     /// CR 608.2c, 700.1: "A and B" for an action that acting on an object
     /// twice does not repeat, read as one set: each part evaluated as the
@@ -714,6 +722,12 @@ impl Pred {
     /// CR 308.2: a bare subtype cannot prove creature membership.
     pub fn only_creatures(&self) -> bool {
         self.creature_filter(false)
+    }
+
+    /// CR 109.2: "Zombies you control" means creatures, as a keyword that
+    /// says "this creature" reads its holder.
+    pub fn names_creatures(&self) -> bool {
+        self.creature_filter(true)
     }
 
     /// CR 109.2, 308.2: a modifier may name a creature type alone
@@ -781,6 +795,21 @@ impl SetExpr {
             _ => None,
         }
     }
+    /// The live objects of the saved entry `id`, wherever public they are.
+    pub fn kept(id: u32) -> Self {
+        Self::Past {
+            of: Past::Kept { id },
+            reached: None,
+            filter: Pred::default(),
+        }
+    }
+    /// The entry [`Self::kept`] reads, whatever zone or filter narrows it.
+    pub fn kept_id(&self) -> Option<u32> {
+        match self {
+            Self::Past { of, .. } => of.kept_id(),
+            _ => None,
+        }
+    }
     pub fn target(slot: u32) -> Self {
         Self::One {
             object: Ref::Target { slot },
@@ -817,6 +846,7 @@ pub(crate) fn bound_reads_announced_x(value: &Amount) -> bool {
             minuend,
             subtrahend,
         } => bound_reads_announced_x(minuend) || bound_reads_announced_x(subtrahend),
+        Amount::Times { of, .. } => bound_reads_announced_x(of),
         _ => value.is_announced_x(),
     }
 }

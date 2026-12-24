@@ -1,5 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { PlayCard } from '@multiverse/game-ui';
+import { nothingToChoose } from '../features/live/live-table-model.ts';
+import { Recording } from '../presentation/replay.ts';
+import { ReplayTable } from '../features/live/ReplayTable.tsx';
+import { useLayoutEffect, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { PlayCard, PlayEffect } from '@multiverse/game-ui';
 import type { TrailStep } from '../session/read-state.ts';
 import type { ReadSession, ReadSnapshot } from '../session/controller.ts';
 import { departedCandidate, faceOf } from '../presentation/live-faces.ts';
@@ -10,6 +13,8 @@ import { galleryDisplay, GameSurface, TableAction, TableActionNote, TableMinWidt
 import { LivePlayTable } from '../features/live/LivePlayTable.tsx';
 import { LimitPause } from '../features/live/LimitPause.tsx';
 import { ConcedeDialog } from '../features/live/ConcedeDialog.tsx';
+import { usePlayback } from './use-playback.ts';
+import { useCasts } from './use-casts.ts';
 import { useTokenPrintings } from './use-token-printings.ts';
 import { LiveStartingBar, type LiveBack } from '../features/live/LiveBar.tsx';
 import { connectionLabel, waitingMessage } from '../session/status.ts';
@@ -17,16 +22,18 @@ import type { LiveDecisionDraft } from '../session/live-decision.ts';
 import { CommandStatus, commandMessage } from '../features/opening/CommandStatus.tsx';
 import { loadRules, loadStops, saveRules, saveStops, type PassRules } from '../session/effects/priority-stops.ts';
 import { keepHand, keepLog, keepPasses, takeHand, takeLog, takePasses, type HeldPasses } from '../session/effects/kept-table.ts';
-import { loadManaWarning, saveManaWarning, loadCardMarks, loadEffectMarks, loadEffectsPanel, loadMoveSound, loadRows, loadTextCards, saveCardMarks, saveEffectMarks, saveEffectsPanel, saveMoveSound, saveRows, saveTextCards, loadResolutionSpeed, saveResolutionSpeed, loadGallery, saveGallery } from '../session/effects/table-display.ts';
+import { loadManaWarning, saveManaWarning, loadCardMarks, loadEffectMarks, loadEffectsPanel, loadMoveSound, loadMats, saveMats, loadRows, loadTextCards, saveCardMarks, saveEffectMarks, saveEffectsPanel, saveMoveSound, saveRows, saveTextCards, loadResolutionSpeed, saveResolutionSpeed, loadGallery, saveGallery } from '../session/effects/table-display.ts';
 import { observeCoins, type CoinFeed } from '../presentation/coin-feed.ts';
 import { ZONE_NAMES } from '../presentation/live-log-drafts.ts';
 import { liveLogPanel, oracleCard } from '../presentation/live-log-panel.ts';
 import { observeLog, type LiveLog } from '../presentation/live-log.ts';
-import { dismissReveal, observeReveals, type RevealFeed } from '../presentation/reveal-feed.ts';
+import { isType, wonBy } from '../presentation/log-lines.ts';
+import { dismissReveal, observeReveals, revealPace, type RevealFeed } from '../presentation/reveal-feed.ts';
 
 /** Connection states worth a line on a table that is already showing. */
 const TROUBLE = new Set(['retrying', 'rate-limited', 'unavailable', 'disconnected', 'unauthorized', 'incompatible', 'blocked', 'locks-unavailable']);
 import styles from './LiveSessionTable.module.css';
+const NO_EFFECTS: readonly PlayEffect[] = [];
 
 /** Fixed-layout felt surface and top bar shown immediately on Start click and
  * while opening a live game before the first observation arrives. */
@@ -50,7 +57,7 @@ const leave = (back: LiveBack | undefined) => back && { label: back.label, href:
 
 /** Shared standalone/product composition. Host owns routing; one session owns
  * all authorization, reads, discovery, journal and command effects. */
-export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyActions, diagnostics = false, stopped, closed = false, images = textOnlyImages, tokenPrintings, requestFetch, account, back: way, startHand }: {
+export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyActions, diagnostics = false, stopped, closed = false, images = textOnlyImages, tokenPrintings, requestFetch, account, back: way, startHand, savedRecording, initialReplay }: {
   readonly session: ReadSession<File>; readonly snapshot: ReadSnapshot;
   readonly headingLevel?: 1 | 2; readonly emptyActions?: ReactNode; readonly diagnostics?: boolean;
   /** The host's word for a game that is not live ("Paused", "Seat 4 wins"):
@@ -71,6 +78,10 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   /** The way out of the game, at the start of the table's bar. */
   readonly back?: LiveBack | undefined;
   readonly startHand?: readonly string[] | undefined;
+  /** Archived read-only recording loaded from the server for a finished game. */
+  readonly savedRecording?: Recording | undefined;
+  /** Initial replay position when opened from Play history/recap. */
+  readonly initialReplay?: number | string | undefined;
 }) {
   const Heading = headingLevel === 1 ? 'h1' : 'h2';
   const interactive = stopped === undefined;
@@ -84,26 +95,66 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const coinPrompt = observation && request?.player === observation.view.viewer ? request.token : null;
   const [coinFeed, setCoinFeed] = useState<CoinFeed | null>(null);
   const coinScope = snapshot.read && observation ? JSON.stringify([snapshot.read.match_id, observation.view.viewer]) : null;
-  useEffect(() => {
-    setCoinFeed((feed) => coinScope && observation
-      ? observeCoins(feed, coinScope, observation.view.random_outcomes ?? [], coinPrompt)
-      : feed?.queue.length ? { ...feed, queue: [] } : feed);
-  }, [observation, coinScope, coinPrompt]);
   const coin = coinFeed?.scope === coinScope ? coinFeed.queue[0] : undefined;
   // The log reads every committed view since this tab opened the table.
   const [log, setLog] = useState<LiveLog | null>(null);
   // A product tab keeps it, and the passes held, across a reload or Resume.
   const kept = useRef<{ readonly scope: string; readonly log: LiveLog | null; readonly passes: HeldPasses | null } | null>(null);
-  if (account && coinScope && kept.current?.scope !== coinScope) kept.current = { scope: coinScope, log: takeLog(coinScope), passes: takePasses(coinScope) };
+  if (!savedRecording && account && coinScope && kept.current?.scope !== coinScope) kept.current = { scope: coinScope, log: takeLog(coinScope), passes: takePasses(coinScope) };
   // Every tab keeps the order its hand was dragged into.
   const keptHand = useRef<{ readonly scope: string; readonly order: readonly string[] | null } | null>(null);
-  if (coinScope && keptHand.current?.scope !== coinScope) keptHand.current = { scope: coinScope, order: takeHand(coinScope) };
-  useEffect(() => { if (coinScope) setLog((was) => observeLog(was?.scope === coinScope ? was : kept.current?.log ?? null, coinScope, snapshot.trail)); }, [snapshot.trail, coinScope]);
-  const latestLog = useRef(log);
-  // Set once shown: a kept log that cannot be drawn is not kept again.
-  useEffect(() => { latestLog.current = account && log?.scope === coinScope ? log : null; });
+  if (!savedRecording && coinScope && keptHand.current?.scope !== coinScope) keptHand.current = { scope: coinScope, order: takeHand(coinScope) };
+  const recording = useMemo(() => savedRecording ?? (coinScope && way?.recap ? new Recording() : null), [savedRecording, coinScope, !!way?.recap]);
+  const [review, setReview] = useState<{ recording: Recording; position: number } | null>(() => {
+    if (!savedRecording || initialReplay === undefined) return null;
+    const position = initialReplay === 'start' ? 0
+      : typeof initialReplay === 'number' ? savedRecording.timeline().rounds.get(initialReplay)
+      : savedRecording.steps.findIndex(step => step.cursor === initialReplay);
+    return position === undefined || position < 0 ? null : { recording: savedRecording, position };
+  });
+  if (review && review.recording !== recording) setReview(null);
+  const position = recording && review?.recording === recording ? review.position : null;
+  const seek = useCallback((position: number) => {
+    if (recording) setReview({ recording, position });
+  }, [recording]);
+  // Commit a submitted human decision to the replay only once the host
+  // consumes it: rejected, cancelled or abandoned moves are never marked.
+  const pendingChoice = useRef<{ recording: Recording; token: string; confirm(): void } | null>(null);
+  const [replaySaved, setReplaySaved] = useState(Boolean(savedRecording));
+  const savedRev = useRef(-1);
+  useLayoutEffect(() => {
+    const pending = pendingChoice.current;
+    if (!savedRecording) recording?.append(snapshot.trail, pending?.token);
+    if (pending && (pending.recording !== recording || snapshot.command.phase === 'ready')) {
+      pendingChoice.current = null;
+      if (pending.recording === recording && snapshot.command.disposition === 'consumed') pending.confirm();
+    }
+  }, [savedRecording, recording, snapshot.trail, snapshot.command]);
+  useEffect(() => { if (!savedRecording && log?.scope === coinScope) recording?.remember(log); }, [savedRecording, recording, log, coinScope]);
+  // Archive the finished game's recording on the server immediately (even if
+  // recap is never opened), and update if a late final decision confirms.
   useEffect(() => {
-    const save = () => { if (latestLog.current) keepLog(latestLog.current); };
+    if (savedRecording || !outcome || !recording || !way?.saveReplay || !snapshot.read?.outcome || recording.steps.length < 2) return;
+    const version = recording.version;
+    if (savedRev.current === version) return;
+    savedRev.current = version;
+    const finalRead = snapshot.read;
+    const finalMeta = snapshot.metadata;
+    let active = true;
+    void way.saveReplay((startIndex = 0) => recording.pack(finalRead, finalMeta, startIndex)).then(ok => {
+      if (active && ok) setReplaySaved(true);
+    }, () => {});
+    return () => { active = false; };
+  }, [savedRecording, outcome, recording, snapshot.read, snapshot.metadata, snapshot.trail, snapshot.command, way?.saveReplay]);
+  function openRecap() {
+    setReview(null);
+    if (!recording || recording.steps.length < 2) return way?.recap?.(winner);
+    const { rounds, partial } = recording.timeline();
+    way?.recap?.(winner, { rounds: [...rounds.keys()], partial, saved: Boolean(savedRecording || replaySaved), watch: (round) => seek(round === undefined ? 0 : rounds.get(round) ?? 0) });
+  }
+  const latestLog = useRef<(() => LiveLog) | null>(null);
+  useEffect(() => {
+    const save = () => { if (latestLog.current) keepLog(latestLog.current()); };
     addEventListener('pagehide', save);
     return () => { removeEventListener('pagehide', save); save(); };
   }, []);
@@ -114,12 +165,15 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   }, [account, coinScope]);
   // Reveals read the same steps' events; the table shows the oldest for a beat.
   const [revealFeed, setRevealFeed] = useState<RevealFeed | null>(null);
-  useEffect(() => { if (coinScope) setRevealFeed((was) => observeReveals(was, coinScope, snapshot.trail)); }, [snapshot.trail, coinScope]);
   const view = observation?.view;
   // The host's passes name tokens that can have left before this page's first view.
   const [passed, setPassed] = useState<readonly NamedSource[]>([]);
+  // The host's word on the open decision: whether it answers for the viewer.
+  const [judged, setJudged] = useState<{ readonly token: string; readonly host: boolean } | null>(null);
   const pilot = useCallback<typeof session.autopilot>(async (ask, signal) => {
     const result = await session.autopilot(ask, signal);
+    const open = result?.status?.open;
+    if (open) setJudged((was) => { const host = open.verdict.verdict === 'pass'; return was?.token === open.token && was.host === host ? was : { token: open.token, host }; });
     const named = result?.status?.passed.flatMap((pass) => [pass.named, pass.until].flatMap((n) => n?.creator_oracle_id ? [n] : []));
     if (named?.length) setPassed(named);
     return result;
@@ -129,10 +183,13 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const creators = useMemo(() => [...passed, ...(cause?.creator_oracle_id ? [cause] : []), ...(candidates ?? []).flatMap((label) =>
     label.departed_creator_oracle_id ? [{ creator_oracle_id: label.departed_creator_oracle_id, source_name: label.text }] : [])],
     [passed, cause, candidates]);
-  const tokens = useTokenPrintings(tokenPrintings, snapshot.trail, creators, requestFetch);
+  const tokens = useTokenPrintings(tokenPrintings, savedRecording ? savedRecording.steps : snapshot.trail, creators, requestFetch);
   const winner = outcome?.outcome === 'win' ? outcome.player : undefined;
-  const logPanel = useMemo(() => view ? liveLogPanel(log?.scope === coinScope ? log : null, view, snapshot.metadata, images, tokens, winner) : null,
-    [log, coinScope, view, snapshot.metadata, images, tokens, winner]);
+  const logPanel = useMemo(() => {
+    if (!view || position !== null) return null;
+    const shownLog = savedRecording ? savedRecording.at(savedRecording.steps.length - 1).log : log?.scope === coinScope ? log : null;
+    return liveLogPanel(shownLog, view, snapshot.metadata, images, tokens, winner);
+  }, [savedRecording, position === null, log, coinScope, view, snapshot.metadata, images, tokens, winner]);
   function dismissCoin(id: number) {
     setCoinFeed((feed) => feed?.queue[0]?.outcome.id === id ? { ...feed, queue: feed.queue.slice(1) } : feed);
   }
@@ -153,6 +210,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const [effectMarks, setEffectMarks] = useState(() => loadEffectMarks(account));
   const [manaWarning, setManaWarning] = useState(() => loadManaWarning(account));
   const [moveSound, setMoveSound] = useState(() => loadMoveSound(account));
+  const [mats, setMats] = useState(() => loadMats(account));
   const [rows, setRows] = useState(() => loadRows(account));
   const [cardMarks, setCardMarks] = useState(() => loadCardMarks(account));
   const [textCards, setTextCards] = useState(() => loadTextCards(account));
@@ -162,9 +220,6 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   // game that has an outcome drops its own rules from storage.
   const game = snapshot.read?.match_id ?? null;
   const ended = !!snapshot.read?.outcome;
-  // The table reads the outcome before the host's record says so: nothing is
-  // left to end then, and what is left to end keeps its question.
-  const back = way && { ...way, ...(ended || closed ? { end: undefined, rulesOff: undefined, keepBoard: undefined } : { playtest: undefined }) };
   const [rules, setRules] = useState<{ readonly game: string | null; readonly rules: PassRules }>(() => ({ game, rules: loadRules(account, game) }));
   if (rules.game !== game) setRules({ game, rules: loadRules(account, game) });
   useEffect(() => { if (ended) saveRules(account, game, rules.rules, true); }, [ended, account, game]);
@@ -188,9 +243,88 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     draft = { context: currentContext, request, explanation: observation?.decision_context ?? null }; setCaptured(draft);
   }
   const openingEnabled = interactive && currentContext !== null && JSON.stringify(currentContext) === JSON.stringify(draft?.context);
-  const model = useMemo(() => snapshot.read ? livePlayModel(snapshot.read, snapshot.metadata, images, tokens) : null, [snapshot.read, snapshot.metadata, images, tokens]);
-  const printed = useMemo(() => printedSources(snapshot.metadata, images), [snapshot.metadata, images]);
   const prints = useMemo(() => printedCards(snapshot.metadata, tokens), [snapshot.metadata, tokens]);
+  const warmAttack = useMemo(() => {
+    const loads = new WeakMap<TrailStep, Promise<void>>();
+    return (step: TrailStep) => {
+      const cached = loads.get(step);
+      if (cached) return cached;
+      const { view } = step.observation;
+      const urls = new Set<string>();
+      if (!textCards) for (const { attacker, defender } of view.combat) {
+        if (defender !== view.viewer) continue;
+        const src = faceOf(view.objects.find(o => o.handle === attacker), prints, images).image;
+        if (src) urls.add(src);
+      }
+      const ready = Promise.allSettled([...urls].map(src => {
+        const image = new Image();
+        image.fetchPriority = 'high';
+        image.referrerPolicy = 'no-referrer';
+        image.src = src;
+        return image.decode();
+      })).then(() => {});
+      loads.set(step, ready);
+      return ready;
+    };
+  }, [prints, images, textCards]);
+  // Boards the table doesn't show load their creatures' faces before they
+  // attack: on a first game the attack's own wait is too short for that.
+  const faced = useRef(new Set<string>());
+  useEffect(() => {
+    if (!textCards) for (const o of view?.objects ?? []) {
+      if (o.zone.zone !== 'battlefield' || o.controller === view?.viewer || !isType(o, 'creature') || faced.current.has(o.handle)) continue;
+      const src = faceOf(o, prints, images).image;
+      if (!src) continue;
+      faced.current.add(o.handle);
+      const image = new Image();
+      image.referrerPolicy = 'no-referrer';
+      image.src = src;
+    }
+  }, [view, prints, images, textCards]);
+  // What put the viewer out, ended the game or stopped it at a limit still shows before that does.
+  const playback = usePlayback(snapshot.trail, speed, !observation || (!ended && (!interactive || closed || snapshot.connection !== 'ready')),
+    limit ? 'limit' : !request || request.player !== view?.viewer ? 'none' : judged?.token !== request.token ? 'unjudged' : judged.host ? 'host' : 'viewer', warmAttack);
+  const frame = playback.step;
+  // The log follows the step on screen, never ahead of it.
+  useEffect(() => { if (!savedRecording && coinScope) setLog((was) => observeLog(was?.scope === coinScope ? was : kept.current?.log ?? null, coinScope, playback.past)); }, [savedRecording, snapshot.trail, frame?.cursor, coinScope]);
+  const recorded = useRef<string | null>(null);
+  useEffect(() => {
+    if (savedRecording || !way?.record || !log || log.scope !== coinScope) return;
+    // A finished game is whole at once, whatever the table still has to show.
+    const { rounds, cursor } = outcome ? observeLog(log, coinScope, playback.all) : log;
+    if (!rounds) return;
+    // Flush closed rounds together, including the last only once its view
+    // has reached the log. A resume may bring several in a single paint.
+    const end = outcome && cursor === snapshot.trail.at(-1)?.cursor ? rounds.length : rounds.length - 1;
+    const head = rounds[end - 1];
+    if (!head || recorded.current === head.cursor) return;
+    const start = rounds.findIndex(r => r.cursor === recorded.current) + 1;
+    const batch = rounds.slice(start, end);
+    if (end === rounds.length) batch[batch.length - 1] = { ...head, final: true };
+    way.record(batch);
+    recorded.current = head.cursor;
+  }, [savedRecording, log, coinScope, outcome, snapshot.trail, way?.record]);
+  // Set once shown: a kept log that cannot be drawn is not kept again.
+  // It is kept whole, whatever the table still has to show.
+  useEffect(() => { latestLog.current = !savedRecording && account && coinScope && log?.scope === coinScope ? () => observeLog(log, coinScope, playback.all) : null; });
+  // The table reads the outcome before the host's record says so: nothing is
+  // left to end then, and what is left to end keeps its question. The way
+  // back to the playtest comes once the end itself shows.
+  const back = way && { ...way, ...(way.recap && { recap: openRecap }), ...(ended || closed ? { end: undefined, rulesOff: undefined, keepBoard: undefined } : {}), ...((!ended && !closed) || frame ? { playtest: undefined } : {}) };
+  const displayed = frame?.observation ?? observation;
+  const model = useMemo(() => {
+    const read = snapshot.read;
+    if (!read) return null;
+    return livePlayModel(frame ? { ...read, outcome: null, next: frame.cursor, state: { status: 'available', observation: frame.observation } } : read,
+      snapshot.metadata, images, tokens);
+  }, [snapshot.read, frame, snapshot.metadata, images, tokens]);
+  // An effect joins its panel once the spell that made it has played.
+  const effects = useRef<{ readonly cursor?: string | undefined; readonly now?: readonly PlayEffect[] | undefined; readonly was?: readonly PlayEffect[] | undefined }>({});
+  if (effects.current.cursor !== frame?.cursor || effects.current.now !== model?.effects) effects.current = { cursor: frame?.cursor, now: model?.effects,
+    was: effects.current.cursor === frame?.cursor ? effects.current.was : effects.current.now };
+  const heldEffects = playback.stack ? effects.current.was ?? NO_EFFECTS : model?.effects;
+  const shown = useMemo(() => model && heldEffects !== model.effects ? { ...model, effects: heldEffects ?? NO_EFFECTS } : model, [model, heldEffects]);
+  const printed = useMemo(() => printedSources(snapshot.metadata, images), [snapshot.metadata, images]);
   const emblems = view?.emblems;
   const passedSource = useCallback((named: NamedSource) => departedSource(named, prints, images, emblems), [prints, images, emblems]);
   // Each committed view's stack zone, once per view, for the resolution beats.
@@ -205,28 +339,43 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
       return stacks.get(step)!;
     };
   }, [prints, images]);
-  const beats = useMemo(() => ({ trail: snapshot.trail, stackAt, speed, onSpeedChange: (next: typeof speed) => { setSpeed(next); saveResolutionSpeed(account, next); } }),
-    [snapshot.trail, stackAt, speed, account]);
+  const beats = useMemo(() => ({ trail: playback.trail, recent: snapshot.trail, until: playback.until, onStackIdle: playback.onStackIdle, brief: playback.brief, liveDuringCombat: frame ? observation : null, stackAt, speed, onSpeedChange: (next: typeof speed) => { setSpeed(next); saveResolutionSpeed(account, next); } }),
+    [playback.trail.at(-1), snapshot.trail, playback.until, playback.onStackIdle, playback.brief, frame, observation, stackAt, speed, account]);
+  const { casts, clear: clearCasts } = useCasts(snapshot.trail, coinScope, playback, stackAt, speed, textCards);
   const shownReveal = revealFeed?.scope === coinScope ? revealFeed.queue[0] : undefined;
+  // A question about more than priority may need the cards its own step revealed.
+  const asked = !frame && request?.player === view?.viewer && request?.reason.reason !== 'priority' ? snapshot.trail.at(-1)?.cursor ?? null : null;
+  const pace = shownReveal && revealPace(revealFeed!, asked);
   const reveal = useMemo(() => {
     if (!shownReveal) return undefined;
     const { id, player, looked, from, cards, source } = shownReveal;
-    return { id, player, looked, zone: ZONE_NAMES[from], source: source && faceOf(source, prints, images).name, cards: cards.map((oracle) => oracleCard(prints, images, oracle)) };
+    return { id, player, looked, pace, zone: ZONE_NAMES[from], source: source && faceOf(source, prints, images).name, cards: cards.map((oracle) => oracleCard(prints, images, oracle)) };
   },
-    [shownReveal, prints, images]);
+    [shownReveal, pace, prints, images]);
   const departed = useCallback((handle: string, oracle?: string | null, name?: string) => departedCandidate(prints, images, handle, oracle, name), [prints, images]);
+  // Rolls and reveals come with the step that made them.
+  useEffect(() => {
+    setCoinFeed((feed) => coinScope && displayed
+      ? observeCoins(feed, coinScope, displayed.view.random_outcomes ?? [], frame ? null : coinPrompt)
+      : feed?.queue.length ? { ...feed, queue: [] } : feed);
+  }, [displayed, coinScope, coinPrompt, frame]);
+  useEffect(() => {
+    if (coinScope) setRevealFeed((was) => observeReveals(was, coinScope, playback.past));
+  }, [snapshot.trail, frame?.cursor, coinScope]);
   const coinSources = useMemo(() => coin ? printedSources(snapshot.metadata, images, 'battlefield') : undefined,
     [coin, snapshot.metadata, images]);
   const connected = interactive && snapshot.connection === 'ready';
   const onRetry = () => { if (interactive) void session.retryCommand(); };
   // An ended game says who won in the bar; a stale connection line or seat
   // still "deciding" would only mislead.
-  const over = outcome ? outcome.outcome === 'draw' ? 'Draw' : outcome.player === (snapshot.binding?.viewer ?? view?.viewer) ? 'You win' : `Seat ${outcome.player + 1} wins`
+  const by = outcome?.outcome === 'win' && view ? wonBy(view, outcome.player) : null;
+  const how = by && (by === 'an effect' ? ' by an effect' : ` by ${prints.cards.get(by.oracle_id)?.faces[0]?.name ?? 'an effect'}`);
+  const over = outcome ? outcome.outcome === 'draw' ? 'Draw' : `${outcome.player === (snapshot.binding?.viewer ?? view?.viewer) ? 'You win' : `Seat ${outcome.player + 1} wins`}${how ?? ''}`
     : stopped ?? (limit ? limit.go_on ? 'Paused' : 'Stopped' : null);
   // Before a table shows: still on the way to one, or stopped (a game that ended says who won).
   const waiting: ReturnType<typeof waitingMessage> = stopped ? { title: stopped, busy: false } : waitingMessage(snapshot);
   // The row above the hand says what needs saying: a connection that is not
-  // ready, the rules outcome and the choice status. The rest sits in ⋯.
+  // ready, the rules outcome and the choice status. The rest sits under Connection.
   const notes = [
     // Only a connection problem shows on a table: the brief re-verify after
     // each choice ('authenticating', 'pending') would blink on every move.
@@ -239,31 +388,63 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     {diagnostics && snapshot.read?.lifecycle && <>, host status: {snapshot.read.lifecycle.status.replaceAll('_', ' ')}</>}
     {snapshot.metadataMissing && <>, printed card details unavailable</>}
   </>;
-  return <TableMinWidth back={leave(back)}><GameSurface className={styles.liveSurface}>{model && observation && logPanel
-    ? <div className={styles.table}><div className={styles.hidden} role="status" aria-live="polite"><h2>{over ?? connectionLabel(snapshot)}</h2></div><LivePlayTable key={coinScope} model={model} view={observation.view} forecast={observation.combat_forecast} startHand={startHand} keptHand={keptHand.current?.order} onHandOrder={holdHand} draft={draft} request={request} enabled={openingEnabled}
-        limit={limit && ((flushStops) => <LimitPause stop={limit} running={snapshot.read?.lifecycle?.status === 'running'} card={cause ? passedSource(cause)?.name ?? null : null}
-          owner={!limit.go_on || limit.go_on.player === observation.view.viewer} waiting={model.opponents?.find((seat) => seat.id === seatHandle(limit.go_on?.player ?? -1))?.name ?? `Seat ${(limit.go_on?.player ?? 0) + 1}`}
+  const display = {
+    stops, onStopsChange: (next) => { setStops(next); saveStops(account, next); },
+    manaWarning, onManaWarningChange: (on: boolean) => { setManaWarning(on); saveManaWarning(account, on); },
+    moveSound, onMoveSoundChange: (on: boolean) => { setMoveSound(on); saveMoveSound(account, on); },
+    effectsAuto, onEffectsAutoChange: (on: boolean) => { setEffectsAuto(on); saveEffectsPanel(account, on); },
+    effectMarks, onEffectMarksChange: (on: boolean) => { setEffectMarks(on); saveEffectMarks(account, on); },
+    mats, onMatsChange: (count) => { setMats(count); saveMats(account, count); },
+    rows, onRowsChange: (next) => { setRows(next); saveRows(account, next); },
+    cardMarks, onCardMarksChange: (next) => { setCardMarks(next); saveCardMarks(account, next); },
+    textCards, onTextCardsChange: (next) => { setTextCards(next); saveTextCards(account, next); },
+    gallery, onGalleryChange: (next) => { setGallery(next); saveGallery(account, next); },
+  } satisfies Partial<React.ComponentProps<typeof LivePlayTable>>;
+  // A replay has no session actions, pass pilot, command binding or live draft.
+  const past = useMemo(() => ended && position !== null ? recording?.at(position) : null, [ended, recording, position]);
+  if (past && recording && position !== null && snapshot.read) {
+    const { cursor, observation } = past.step;
+    const historical = livePlayModel({ ...snapshot.read, next: cursor, outcome: null, state: { status: 'available', observation } }, snapshot.metadata, images, tokens)!;
+    const panel = liveLogPanel(past.log, observation.view, snapshot.metadata, images, tokens, position === recording.steps.length - 1 ? winner : undefined);
+    const exit = { label: 'Back to recap', go: openRecap };
+    return <TableMinWidth back={leave(exit)}><GameSurface className={styles.liveSurface}><div className={styles.table}>
+      <ReplayTable {...display} stackAt={stackAt} model={historical} view={observation.view} forecast={observation.combat_forecast}
+        log={panel} printed={printed}
+        recording={recording} index={position} seek={seek} exit={openRecap}
+        playFromHere={way?.playFromHere} playFromHereBusy={way?.playFromHereBusy} />
+    </div></GameSurface></TableMinWidth>;
+  }
+  const submitIntent = (intent: Parameters<typeof session.submitIntent>[0]) => {
+    const before = session.getSnapshot().command;
+    void session.submitIntent(intent);
+    const after = session.getSnapshot().command;
+    // Submission synchronously enters sending. Dropped or stale intents leave the command untouched.
+    if (after === before || after.phase !== 'sending') return;
+    pendingChoice.current = recording && observation?.decision?.token === intent.context.token && !nothingToChoose(observation.decision)
+      ? { recording, token: intent.context.token, confirm: () => recording.mark(observation, intent.response, prints) } : null;
+  };
+  return <TableMinWidth back={leave(back)}><GameSurface className={styles.liveSurface}>{shown && displayed && logPanel
+    ? <div className={styles.table}><div className={styles.hidden} role="status" aria-live="polite"><h2>{(frame ? null : over) ?? connectionLabel(snapshot)}</h2></div><LivePlayTable key={coinScope} model={shown} view={displayed.view} forecast={displayed.combat_forecast} startHand={startHand} keptHand={keptHand.current?.order} onHandOrder={holdHand} draft={frame ? null : draft} request={frame ? null : request} enabled={!frame && openingEnabled}
+        limit={frame || !limit ? null : ((flushStops) => <LimitPause stop={limit} running={snapshot.read?.lifecycle?.status === 'running'} card={cause ? passedSource(cause)?.name ?? null : null}
+          owner={!limit.go_on || limit.go_on.player === displayed.view.viewer} waiting={shown.opponents?.find((seat) => seat.id === seatHandle(limit.go_on?.player ?? -1))?.name ?? `Seat ${(limit.go_on?.player ?? 0) + 1}`}
           back={back} onGoOn={async (to) => { await flushStops(); return session.goOn(to); }} />)}
         status={notes.length ? notes : null} command={snapshot.command} printed={printed} passedSource={passedSource}
         coin={coin} coinSources={coinSources} onCoinDone={dismissCoin}
-        reveal={reveal} onRevealDone={(id) => setRevealFeed((feed) => feed && dismissReveal(feed, id))} onIntent={intent => { void session.submitIntent(intent); }}
-        stops={stops} onStopsChange={(next) => { setStops(next); saveStops(account, next); }}
+        reveal={reveal} onRevealDone={(id) => setRevealFeed((feed) => feed && dismissReveal(feed, id))} onIntent={submitIntent}
         held={kept.current?.passes ?? null} onHeldChange={holdPasses}
         rules={rules.rules} onRulesChange={(next) => { setRules({ game, rules: next }); saveRules(account, game, next, ended); }}
-        manaWarning={manaWarning} onManaWarningChange={(on) => { setManaWarning(on); saveManaWarning(account, on); }}
-        moveSound={moveSound} onMoveSoundChange={(on) => { setMoveSound(on); saveMoveSound(account, on); }}
-        effectsAuto={effectsAuto} onEffectsAutoChange={(on) => { setEffectsAuto(on); saveEffectsPanel(account, on); }}
-        effectMarks={effectMarks} onEffectMarksChange={(on) => { setEffectMarks(on); saveEffectMarks(account, on); }} log={logPanel}
-        rows={rows} onRowsChange={(next) => { setRows(next); saveRows(account, next); }}
-        cardMarks={cardMarks} onCardMarksChange={(next) => { setCardMarks(next); saveCardMarks(account, next); }}
-        textCards={textCards} onTextCardsChange={(next) => { setTextCards(next); saveTextCards(account, next); }}
-        gallery={gallery} onGalleryChange={(next) => { setGallery(next); saveGallery(account, next); }}
-        checkDraft={session.checkDraft} advise={interactive && !limit ? session.paymentAdvice : undefined} pilot={interactive ? pilot : undefined} back={back} menuNote={menuNote} over={over} ended={ended} winner={winner}
-        beats={beats} departed={departed}
+        {...display} log={logPanel}
+        checkDraft={session.checkDraft} advise={interactive && !limit ? session.paymentAdvice : undefined} pilot={interactive ? pilot : undefined} back={back} over={frame ? null : over} ended={!frame && ended} winner={frame ? undefined : winner}
+        beats={beats} departed={departed} casts={casts} onCastsSeen={clearCasts}
         // The session, not the shown snapshot: a kept final table has no running seat to release.
-        menu={session.getSnapshot().connection === 'idle' ? [] : [
-          ...(concedable ? [{ kind: 'action', id: 'concede', label: 'Concede…', onSelect: () => setConceding({ from: null, refused: null }) } as const, { kind: 'separator', id: 'concede-rule' } as const] : []),
-          { kind: 'action', id: 'release', label: 'Release seat and clear view', onSelect: session.stop },
+        menu={[
+          { kind: 'disclosure', id: 'connection', label: 'Connection', items: [
+            { kind: 'text', id: 'status', label: menuNote },
+            ...(session.getSnapshot().connection === 'idle' ? [] : [
+              { kind: 'action', id: 'release', label: 'Release seat and clear view', onSelect: session.stop } as const,
+            ]),
+          ] },
+          ...(concedable ? [{ kind: 'action', id: 'concede', label: 'Concede…', onSelect: () => setConceding({ from: null, refused: null }) } as const] : []),
         ]} />
         {conceding && <ConcedeDialog busy={sent === null} refused={conceding.refused} onClose={() => setConceding(null)}
           onConcede={() => { const at = session.concedeAt();

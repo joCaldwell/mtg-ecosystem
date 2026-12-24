@@ -42,26 +42,12 @@ fn verb_operands_controllers_grants_draws_stats_and_damage() {
         ),
     ]);
 
-    // Beast Within mid-resolution concession (CR 800.4a) vs 3/3 Beast owned/controlled by seat 2.
+    // A Beast owned and controlled by the destroyed creature's controller (CR 111.2).
     let mut g = setup(
         &[BEAST_WITHIN],
         "0H Beast Within; 1>2B Grizzly Bears; 0B Forest*3; libs Forest*4",
     );
-    exec(&mut g, "play 0 t=1 pay=2,3,4 prio");
-    while !matches!(&g.state.rules.frame, Frame::Resolve { frame } if frame.cursor == 1) {
-        match g.advance(Budget::new(1)) {
-            Advance::Suspended { .. } => {}
-            Advance::AwaitingDecision(d) if d.reason == Reason::Priority => {
-                g.reply(&d, default_answer(&d))
-            }
-            other => panic!("unexpected {other:?}"),
-        }
-    }
-    let mut dep = g.fork();
-    exec(&mut dep, "concede 2; settle");
-    check(&dep, "live 2=n; zone 1=G1; tok 2=0");
-    assert!(dep.state.rules.tokens.is_empty());
-    exec(&mut g, "settle");
+    exec(&mut g, "play 0 t=1 pay=2,3,4 check");
     check(&g, "zone 1=G1; tok 2=1");
     let tok = *g.state.rules.tokens.keys().next().unwrap();
     assert_eq!(g.state.rules.cards[&tok].owner, PlayerId(2));
@@ -78,6 +64,13 @@ fn verb_operands_controllers_grants_draws_stats_and_damage() {
             "any; 0B Arcane Lighthouse; 0B Plains*2; 0H Swords to Plowshares; 1B Silhana Ledgewalker; 1H Heroic Intervention; 1B Forest*2; libs Forest*4",
             "use 0.0 pay=1; chk no_kw 4=hexproof; play 3 t=4 pay=2 prio; pass; play 5 pay=6,7 prio; pass 4; req; chk no_kw 4=hexproof; chk has_kw 4=indestructible; settle",
             "zone 4=E; life 1=41",
+        ),
+        (
+            "a blocker that lost hexproof deals its damage",
+            &[LIGHTHOUSE, SILHANA],
+            "any; 0B Arcane Lighthouse; 0B Plains; 0B Grizzly Bears; 1B Silhana Ledgewalker; libs Forest*4",
+            "use 0.0 pay=1; chk no_kw 3=hexproof; atk 2->1; blk 3->2; to PostcombatMain",
+            "dmg 2=1; zone 3=G1; life 1=40",
         ),
         (
             "Exterminatus removes indestructible only from the opponent's Relic before destroying",

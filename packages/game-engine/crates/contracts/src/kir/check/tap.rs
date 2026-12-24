@@ -17,13 +17,11 @@ impl VerbDesc for Status {
                 union::status_parts(parts)?;
                 parts.iter().try_for_each(|part| walk.set(part))
             }
-            Verb::Tap { what } | Verb::PhaseOut { what } | Verb::ClearStatus { what, .. } => {
-                walk.set(what)
-            }
+            Verb::Tap { what }
+            | Verb::PhaseOut { what }
+            | Verb::ChangeFace { what }
+            | Verb::ClearStatus { what, .. } => walk.set(what),
             Verb::Untap { what } => walk.battlefield_recipient(what),
-            Verb::ChangeFace { what, .. } => {
-                walk.expect(what, &[RefKind::Object], "object").map(drop)
-            }
             _ => foreign(verb),
         }
     }
@@ -47,15 +45,6 @@ impl VerbDesc for Status {
                 }
                 Ok(Tiers::EXECUTES)
             }
-            // CR 701.26b: only untap reads such an arrival.
-            Evaluated::TapStatus {
-                what:
-                    SetExpr::LiveResult {
-                        zone: ResultZone::Battlefield,
-                        ..
-                    },
-                ..
-            } if matches!(verb, Verb::Untap { .. }) => Ok(Tiers::EXECUTES),
             // CR 400.7, 608.2c: the live battlefield object of the event,
             // acted on only while it is the same incarnation.
             Evaluated::TapStatus {
@@ -71,6 +60,12 @@ impl VerbDesc for Status {
                         object: Ref::EventObject { role },
                     },
                 ..
+            }
+            | Evaluated::ChangeFace {
+                what:
+                    SetExpr::One {
+                        object: Ref::EventObject { role },
+                    },
             } if walk
                 .env
                 .event
@@ -81,18 +76,11 @@ impl VerbDesc for Status {
             // CR 702.26b: the same battlefield permanent operands as a tap.
             Evaluated::TapStatus { what, .. }
             | Evaluated::PhaseOut { what }
+            | Evaluated::ChangeFace { what }
             | Evaluated::ClearStatus { what, .. } => {
                 walk.check_tap_status(what)?;
                 Ok(Tiers::EXECUTES)
             }
-            // CR 701.27a,g: a permanent's own ability transforms that permanent.
-            Evaluated::ChangeFace {
-                what: Ref::Source,
-                change: FaceChange::OtherPrintedFace,
-            } if matches!(walk.env.context, Context::Activated | Context::Triggered) => {
-                Ok(Tiers::EXECUTES)
-            }
-            Evaluated::ChangeFace { .. } => unaudited("face change operand"),
             _ => foreign(verb),
         }
     }
@@ -183,23 +171,6 @@ impl Walk<'_, '_> {
             } => self.battlefield_target_set(std::slice::from_ref(slot)),
             SetExpr::Targets { slots } => self.battlefield_target_set(slots),
             _ if self.chosen_permanents(what) || self.counted_permanents(what) => Ok(()),
-            // CR 608.2c, 611.2c: "them" is the set the immediately
-            // preceding continuous step captured, every member a
-            // battlefield incarnation.
-            SetExpr::Pool {
-                pool:
-                    Ref::StepResult {
-                        step,
-                        role: StepRole::Objects,
-                    },
-            } if *step as usize + 1 == self.steps.len()
-                && self.steps[*step as usize]
-                    .as_ref()
-                    .and_then(|p| p.signature)
-                    .is_some_and(|s| s.verb == EvaluatedVerb::Continuous) =>
-            {
-                Ok(())
-            }
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
@@ -215,9 +186,7 @@ fn tap_capabilities(what: &SetExpr, out: &mut BTreeSet<Capability>) {
         SetExpr::One { .. }
             | SetExpr::Matching { .. }
             | SetExpr::Targets { .. }
-            | SetExpr::Pool {
-                pool: Ref::StepResult { .. }
-            }
+            | SetExpr::Past { .. }
     ) {
         out.insert(Capability::TapPermanentV1);
     }
@@ -225,11 +194,7 @@ fn tap_capabilities(what: &SetExpr, out: &mut BTreeSet<Capability>) {
 
 fn untap_capabilities(what: &SetExpr, out: &mut BTreeSet<Capability>) {
     match what {
-        SetExpr::One { .. }
-        | SetExpr::LiveResult {
-            zone: ResultZone::Battlefield,
-            ..
-        } => {
+        SetExpr::One { .. } => {
             out.insert(Capability::UntapPermanentV1);
         }
         SetExpr::Matching { .. }
@@ -239,17 +204,10 @@ fn untap_capabilities(what: &SetExpr, out: &mut BTreeSet<Capability>) {
         {
             out.insert(Capability::UntapControllerLandsV1);
         }
-        SetExpr::Matching { .. }
-        | SetExpr::Targets { .. }
-        | SetExpr::Pool {
-            pool: Ref::StepResult { .. },
-        } => {
+        SetExpr::Matching { .. } | SetExpr::Targets { .. } | SetExpr::Past { .. } => {
             out.insert(Capability::UntapPermanentV1);
         }
         SetExpr::Pool { .. }
-        | SetExpr::Result { .. }
-        | SetExpr::LiveResult { .. }
-        | SetExpr::Captured {}
         | SetExpr::LinkedExile { .. }
         | SetExpr::DamageSources { .. }
         | SetExpr::TappedFor { .. }

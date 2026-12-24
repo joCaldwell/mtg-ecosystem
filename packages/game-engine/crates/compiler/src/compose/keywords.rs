@@ -10,8 +10,6 @@
 //! payment and links life gain to the resulting actual loss.
 //!
 //! Located gaps:
-//! - Bestow (702.103) needs alternative stack characteristics, Aura entry
-//!   and the fallback to the creature when attachment becomes illegal.
 //! - Storm (702.40) with multiple or other target domains needs more
 //!   retargeting shapes. Alternate and modal forms need frozen selections.
 //! - Offspring (702.175) needs a copy with a power and toughness exception.
@@ -19,9 +17,9 @@
 //!   payments into spell copies with independent optional retargeting.
 //! - Splice (702.47) needs a private hand reveal during announcement and
 //!   rules-text composition before targets and the cost lock.
-//! - Nonmana flashback beyond fixed life payment or sacrificing a fixed
-//!   number of creatures or lands of one basic land type needs a broader
-//!   graveyard-cast payment contract.
+//! - Nonmana flashback beyond fixed life payment, tapping a fixed number of
+//!   permanents, or sacrificing a fixed number of creatures or lands of one
+//!   basic land type needs a broader graveyard-cast payment contract.
 //! - Enchant player (702.5d) needs an attachment host that can retain a
 //!   player through entry, state-based actions and multiplayer departure.
 //! - Unproved enchant qualities need proof of the same predicate in the
@@ -35,65 +33,57 @@ mod affinity;
 mod cast_costs;
 mod catalog;
 mod enchant;
+mod gift;
 mod printed;
 mod protection;
+mod recipes;
 mod triggered_cast;
 mod triggered_combat;
 mod triggered_death;
 mod triggered_entry;
 mod ward_grants;
 
-pub(super) use activated::{
-    counter_activation, crew, cycling, encore, equip, graveyard_copy, graveyard_copy_kind,
-    ninjutsu, reinforce, scavenge, transmute, typecycling, unearth,
+use activated::{
+    counter_activation, craft, crew, cycling, encore, equip, graveyard_copy, ninjutsu, reinforce,
+    scavenge, transmute, typecycling, unearth,
 };
-use activated::{equip_ability, equip_filter, equip_spelling};
-use affinity::only;
-pub(super) use affinity::{affinity, affinity_atoms, undaunted};
+pub(super) use activated::{equip_quality, materials};
+use affinity::{affinity, affinity_atoms, only, split_second, undaunted};
+use cast_costs::{NUMBERS, casualty, suspended};
 pub(super) use cast_costs::{
-    alternative_mana, announced_zones, cast_option, dash, discard_to_cast, escape, evoke,
-    face_down, flashback, foretell, keyword_mana, madness, miracle, mode_cost, mode_cost_instance,
-    optional_cost, suspend,
+    alternative_cost, cast_option, discard_to_cast, escape, face_down, flashback, foretell,
+    harmonize, keyword_mana, madness, miracle, mode_cost, mode_cost_instance, numbered_alternative,
+    optional_cost, permanent_cost, plot, suspend,
 };
-use cast_costs::{casualty, printed_mana, single_mana, spelled_keyword_mana};
-use catalog::{LANDWALK, TABLE, TRIGGERED, amount};
+pub(crate) use cast_costs::{given_option, printed_mana};
+use catalog::amount;
+pub(crate) use catalog::parameters;
 pub(super) use catalog::{
-    admit, deck_construction, deck_construction_line, is_triggered, lower, missing_machinery,
-    proves_complex_keyword, unproved_form,
+    deck_construction_line, missing_machinery, proves_complex_keyword, unproved_form,
 };
-pub(crate) use catalog::{bare, basic_landwalk, landwalk, parameters};
 use enchant::enchant_restriction;
 pub(super) use enchant::{enchant, enchant_form};
-pub(super) use printed::{
-    LineToken, lex_line, printed, printed_with_grants, triggered_instances_printed,
-    triggered_printed,
-};
+pub(super) use gift::{gift, gift_trigger};
+pub(super) use printed::{LineToken, lex_line, printed};
 pub(crate) use protection::protection;
+use recipes::Piece;
+pub(crate) use recipes::{Instance, Recipe, alone, expand, named};
+pub(super) use recipes::{casts, links_exile, once_each_turn, quality_phrase};
 pub(crate) use triggered_cast::cast_keyword_trigger;
-use triggered_cast::lower_cast_trigger;
 pub(super) use triggered_cast::paid_copies;
-use triggered_combat::lower_combat_trigger;
-pub(super) use triggered_death::echo;
-use triggered_death::lower_death_trigger;
-use triggered_entry::lower_entry_trigger;
-pub(super) use triggered_entry::{
-    exiles_linked, paid_tokens, partner_with, sunburst, token_equipment, triggered_static,
-    vanishing,
+use triggered_cast::{cast_trigger, own_cast_trigger};
+use triggered_combat::combat_trigger;
+use triggered_death::{cumulative_upkeep, death_trigger, echo};
+pub(super) use triggered_entry::paid_tokens;
+use triggered_entry::{
+    bloodthirst, counters_or, devour, enters_with, entry_trigger, fading, is_x, partner_with,
+    sunburst, token_equipment, umbra_armor, vanishing,
 };
 pub(crate) use ward_grants::Holder;
-pub(super) use ward_grants::{granted, ward, ward_printed};
+use ward_grants::ward;
 
 fn target(domain: TargetDomain, filter: Option<PermanentFilter>) -> TargetSpec {
-    TargetSpec {
-        slot: 0,
-        selection_id: "attachment-host".into(),
-        chooser: Chooser::Controller,
-        stage: EvaluationStage::Announcement,
-        domain,
-        announcement: Default::default(),
-        filter,
-        mode: None,
-    }
+    TargetSpec::enchant(domain, filter)
 }
 
 fn trigger_on(pattern: EventPattern, program: SpellProgram) -> TriggeredAbility {
@@ -138,6 +128,7 @@ fn source_copy(
         }],
         tapped,
         attacking,
+        counters: vec![],
     })
 }
 
@@ -157,14 +148,18 @@ fn payments(keyword: CastKeyword, cost: &CastOption) -> Amount {
     }
 }
 
-/// CR 603.7c: capture all the tokens actually made by the first instruction.
-fn delayed_created(block: u32, step: BeginningStep, verb: Verb) -> Instruction {
+/// CR 603.7c: `verb` reads, as its name 0, all the tokens the creator's step
+/// `of` actually made.
+fn delayed_created(block: u32, step: BeginningStep, of: u32, verb: Verb) -> Instruction {
     kernel(
         kir::Node::Delayed {
             event: kir::DelayedEvent::step(step, PlayerExpr::EachPlayer, None),
-            capture_from: Some(0),
-            capture_event_object: None,
-            capture_target: None,
+            take: vec![kir::Take {
+                id: 0,
+                from: kir::TakeFrom::Past {
+                    of: kir::Past::Kept { id: of },
+                },
+            }],
             program: Box::new(
                 SpellProgram::instructions(SpellTiming::Instant)
                     .with_instructions([Instruction::act(verb, block)]),
@@ -184,26 +179,26 @@ fn kernel(node: kir::Node, block: u32) -> Instruction {
 
 /// "[What] gets +P/+T until end of turn" (CR 611.2a, 613.4c).
 fn pump(what: kir::SetExpr, power: u32, toughness: u32) -> kir::Node {
-    kir::Node::Do(kir::Verb::Continuous {
+    kir::Node::Do(kir::Verb::continuous(
         what,
-        changes: vec![kir::Change::PowerToughness {
+        kir::Until::EndOfTurn,
+        vec![kir::Change::PowerToughness {
             power: kir::Amount::fixed(i64::from(power)),
             toughness: kir::Amount::fixed(i64::from(toughness)),
         }],
-        until: kir::Until::EndOfTurn,
-    })
+    ))
 }
 
 /// CR 608.2h, 611.2c: "[what] gets +X/+X until end of turn", X counted once.
 fn counted_pump(what: kir::SetExpr, amount: kir::Amount) -> kir::Node {
-    kir::Node::Do(kir::Verb::Continuous {
+    kir::Node::Do(kir::Verb::continuous(
         what,
-        changes: vec![kir::Change::PowerToughness {
+        kir::Until::EndOfTurn,
+        vec![kir::Change::PowerToughness {
             power: amount.clone(),
             toughness: amount,
         }],
-        until: kir::Until::EndOfTurn,
-    })
+    ))
 }
 
 /// "N for each [counted thing]" (CR 608.2h).
@@ -216,32 +211,4 @@ fn times(n: u32, of: kir::Amount) -> kir::Amount {
             of: Box::new(of),
         }
     }
-}
-
-/// The complete defining trigger of one printed triggered keyword.
-/// "This creature" forms apply to creature cards only; "this permanent"
-/// forms to permanent cards. Pinned rules text:
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-pub(super) fn triggered(
-    holder: Holder,
-    keyword: &ast::KeywordInstance,
-    block: u32,
-) -> Result<TriggeredAbility, Failure> {
-    let n = amount(keyword).unwrap_or(1);
-    if let Some(ability) = lower_cast_trigger(holder, keyword, block) {
-        return Ok(ability);
-    }
-    if let Some(ability) = lower_combat_trigger(holder, keyword, n, block) {
-        return Ok(ability);
-    }
-    if let Some(ability) = lower_entry_trigger(holder, keyword, n, block)? {
-        return Ok(ability);
-    }
-    if let Some(ability) = lower_death_trigger(holder, keyword, n, block)? {
-        return Ok(ability);
-    }
-    Err(unsupported(
-        "keyword",
-        format!("keyword:{}:source", keyword.keyword),
-    ))
 }

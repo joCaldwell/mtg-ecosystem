@@ -1,4 +1,5 @@
 use super::*;
+use mtg_contracts::kir::{Lasting, Open};
 
 impl RulesTxn {
     /// Layer 4 (CR 613.1d). A printed characteristic-defining ability
@@ -316,9 +317,10 @@ fn proposal_characteristics<'a>(
     let setters = txn.land_type_setters(None);
     let mut colors = vec![];
     for (source, key, effect) in txn.indexed_battlefield_statics(None) {
-        let StaticEffect::Continuous {
-            affects, changes, ..
-        } = effect
+        let StaticEffect::Continuous(Lasting {
+            hold: Open { scope: affects, .. },
+            changes,
+        }) = effect
         else {
             continue;
         };
@@ -811,12 +813,11 @@ fn published_effect_keys(txn: &RulesTxn) -> Vec<EffectKey> {
             // CR 611.2f: a spent `next` spell rule no longer waits for a
             // spell; only the spell it named reads it.
             ResolvedEffectKind::SpellRule { spent_by, .. } => spent_by.is_none(),
-            // CR 400.7: a permission to play listed cards does nothing once
-            // each has left, whoever could see them.
-            ResolvedEffectKind::PlayPermission { objects, .. } => {
-                objects.is_empty() || objects.iter().any(|&id| txn.current(id).is_ok())
-            }
-            _ => true,
+            // CR 400.7: an effect on certain objects does nothing once each
+            // has left, whoever could see them.
+            kind => kind
+                .only_objects()
+                .is_none_or(|objects| objects.iter().any(|&id| txn.current(id).is_ok())),
         })
         .map(|e| e.id)
         .collect();
@@ -894,19 +895,16 @@ fn create_resolved_effect(
 pub(in crate::engine) fn entry_effect(
     txn: &mut RulesTxn,
     successor: ObjectId,
-    block: u32,
 ) -> Result<Box<ResolvedEffect>, String> {
-    let frame = txn.kernel_root()?.clone();
-    let entry = txn.entry(frame.stack_id)?;
-    let changes = txn
-        .program_for(entry)?
-        .instructions
-        .get(frame.cursor as usize)
-        .and_then(Instruction::verb)
-        .and_then(Verb::entry_changes)
-        .ok_or("entry effect without a move")?;
+    let Frame::Kernel { task } = &txn.state.rules.frame else {
+        return Err("entry effect outside a move".into());
+    };
+    let (node, block) = txn.node_at(task)?;
+    let changes =
+        (node.verb().and_then(Verb::entry_changes)).ok_or("entry effect without a move")?;
     let kind = entry_kind(changes, successor)?;
-    let effect = resolved_effect(txn, (&frame, &[]), kind, &Until::Indefinite, block)?;
+    let (frame, path) = (txn.kernel_root()?.clone(), task.path().to_vec());
+    let effect = resolved_effect(txn, (&frame, &path), kind, &Until::Indefinite, block)?;
     damage::install_entry_effect(txn, effect, successor)
 }
 
@@ -936,9 +934,15 @@ fn resolved_effect(
 ) -> Result<ResolvedEffect, String> {
     let handles = match &txn.entry(frame.stack_id)?.kind {
         StackKind::Activated { source_handles, .. }
-        | StackKind::Triggered { source_handles, .. } => source_handles.clone(),
+        | StackKind::Triggered { source_handles, .. }
+        | StackKind::Body {
+            by:
+                BodyCause::ManaAbility { source_handles, .. }
+                | BodyCause::ManaTrigger { source_handles },
+            ..
+        } => source_handles.clone(),
         StackKind::Spell => txn.entry(frame.stack_id)?.effect_source_handles.clone(),
-        StackKind::Replacement { .. } => {
+        StackKind::Body { .. } => {
             return Err("a replacement's body creates no lasting effect".into());
         }
     };
@@ -968,6 +972,7 @@ fn resolved_effect(
         origin: EffectOrigin {
             activated_ability,
             granted,
+            permission: None,
             source_key,
             own_key: publish::visibility::borrowing_key(txn, entry)?,
             face,

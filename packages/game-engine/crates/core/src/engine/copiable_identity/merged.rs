@@ -3,6 +3,8 @@
 //!
 //! Abilities keep the order their components joined, the permanent's own
 //! first, so a later merge on either side moves no ability a record names.
+//! Unlocking a Room's door does move the abilities merged with it (CR 709.5),
+//! so a record names an ability by its component and its index there.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::{SourceClause, SourceLabels};
@@ -21,6 +23,10 @@ pub(crate) enum ComponentValues {
 pub(crate) struct MergedDefinition {
     pub(crate) definition: Definition,
     top: Option<ValuesKey>,
+    /// CR 702.140e, 709.5: the permanent's own values, or those it is a copy
+    /// of, if they are a Room's: it keeps both doors under any card, as the
+    /// shared type line's abilities are the Room's.
+    room: Option<ValuesKey>,
     triggered: Vec<(ComponentValues, u32)>,
     activated: Vec<(ComponentValues, u32)>,
     mana: Vec<(ComponentValues, u32)>,
@@ -40,6 +46,11 @@ impl MergedDefinition {
     /// CR 731.2a: the key of the values on top; none while face down.
     pub(super) fn top(&self) -> Option<ValuesKey> {
         self.top
+    }
+
+    /// CR 709.5: the key of the Room whose doors this permanent has.
+    pub(super) fn room(&self) -> Option<ValuesKey> {
+        self.room
     }
 
     /// The component values that printed ability `index` of `list`, and its
@@ -69,6 +80,12 @@ impl MergedDefinition {
         Self {
             top: match values {
                 ComponentValues::Printed(key) => Some(key),
+                ComponentValues::FaceDown(_) => None,
+            },
+            // Only a battlefield Room's key has a lock state, and a mutating
+            // card is never a Room (CR 702.140a).
+            room: match values {
+                ComponentValues::Printed(key) => key.lock.map(|_| key),
                 ComponentValues::FaceDown(_) => None,
             },
             triggered: own(definition.triggered.len()),
@@ -147,7 +164,7 @@ impl MergedDefinition {
             .append(&mut added.protection_qualities);
         base.capabilities.append(&mut added.capabilities);
         for keyword in added.keywords {
-            if !base.keywords.contains(&keyword) {
+            if keyword.joins(&base.keywords) {
                 base.keywords.push(keyword);
             }
         }
@@ -165,13 +182,10 @@ impl MergedDefinition {
         if changes.is_empty() {
             return;
         }
-        if changes.iter().any(CopyException::sets_power_toughness) {
-            let kept = self.definition.static_abilities.iter().map(|ability| {
-                !matches!(ability.effect, StaticEffect::DefinePowerToughness { .. })
-            });
-            let mut kept = kept.collect::<Vec<_>>().into_iter();
-            self.statics.retain(|_| kept.next().unwrap_or(true));
-        }
+        let kept = (self.definition.static_abilities.iter())
+            .map(|ability| !changes.iter().any(|c| c.replaces(&ability.effect)));
+        let mut kept = kept.collect::<Vec<_>>().into_iter();
+        self.statics.retain(|_| kept.next().unwrap_or(true));
         change_face(&mut self.definition, changes);
     }
 }

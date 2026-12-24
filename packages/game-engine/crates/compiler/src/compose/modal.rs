@@ -89,7 +89,7 @@ fn conditional(
         (Header::Spell, "this spell's additional cost was paid")
             if super::costs::this_spell_cost_paid(clause) =>
         {
-            if !site.optional_placement {
+            if !site.optional_sentence {
                 return Err(unsupported_modal("conditional-count-cost"));
             }
             ModalCountCondition::ChosenOption {
@@ -521,14 +521,19 @@ pub(super) fn lower(
         )?;
         control::admitted(
             &peeled,
-            &mode.instructions[base..],
+            &mode.instructions,
+            base,
             &control_env(Context::Spell, FunctioningZone::Stack, &mode.targets, None),
         )
     };
+    // CR 608.2c: the chosen modes are one program, so each mode's names
+    // differ from the others'.
+    let _names = site.vars.names.scope();
     let mut modes = Vec::with_capacity(options.len());
     for index in 0..options.len() {
         let mut mode = SpellProgram::instructions(timing);
         append(&mut mode, index)?;
+        site.vars.names.reserve(names::nodes(&mode.instructions));
         modes.push(mode);
     }
     declaration(modes, declared, timing, site, mode_cost, |indexes| {
@@ -567,6 +572,7 @@ pub(super) fn lower_ability<A: Clone + PartialEq>(
     program: impl Fn(&mut A) -> &mut SpellProgram,
 ) -> Result<(A, ModalSpell), Failure> {
     let declared = printed(effects, line, header, site)?;
+    let _names = site.vars.names.scope();
     let mut base: Option<A> = None;
     let mut modes = Vec::with_capacity(declared.options.len());
     for option in declared.options {
@@ -576,6 +582,7 @@ pub(super) fn lower_ability<A: Clone + PartialEq>(
             SpellProgram::instructions(SpellTiming::Instant),
         );
         *program(&mut ability) = SpellProgram::instructions(mode.timing);
+        site.vars.names.reserve(names::nodes(&mode.instructions));
         match &base {
             None => base = Some(ability),
             Some(first) if *first == ability => {}

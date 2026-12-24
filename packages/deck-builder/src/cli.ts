@@ -5,6 +5,8 @@ import { catalogFaces, syncImages } from "./image-sync.ts";
 import { s3Store } from "./s3-store.ts";
 import { runJob } from "./jobs.ts";
 import { openDb, DEFAULT_DB_PATH } from "./db.ts";
+import { gameReports } from "./game-reports.ts";
+import { Database } from "./sqlite.ts";
 import { formatPrice, priceResolver } from "./prices.ts";
 import { refreshCardData } from "./refresh.ts";
 import { search, SearchError } from "./search/index.ts";
@@ -78,10 +80,10 @@ async function main() {
         process.exit(1);
       }
       try {
-        const results = search(db, localActor(), query, { limit: 20 });
+        const { cards, total } = search(db, localActor(), query, { limit: 20 });
         console.log(priceSourceLine(priceResolver(db, localActor())));
-        for (const c of results) console.log(formatCard(c) + "\n");
-        console.log(`${results.length} result(s)${results.length === 20 ? " (limit 20)" : ""}`);
+        for (const c of cards) console.log(formatCard(c) + "\n");
+        console.log(`${cards.length} of ${total} result(s)`);
       } catch (e) {
         if (e instanceof SearchError) {
           console.error(`Search error: ${e.message}`);
@@ -92,8 +94,15 @@ async function main() {
       db.close();
       break;
     }
+    case "reports": {
+      // Read-only beside the running site: openDb would migrate the file.
+      const db = new Database(DEFAULT_DB_PATH, { readOnly: true });
+      try { for (const line of gameReports(db)) console.log(line); }
+      finally { db.close(); }
+      break;
+    }
     default:
-      console.error("Usage: cli.ts <refresh [--force] | backup | restore <file> | search <query>>");
+      console.error("Usage: cli.ts <refresh [--force] | backup | restore <file> | search <query> | reports>");
       process.exit(1);
   }
 }

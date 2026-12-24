@@ -18,11 +18,13 @@ use vars::VarIds;
 
 mod abilities;
 mod activation_restrictions;
-mod alternate_spell;
 mod anchor_words;
 pub(crate) mod attached_player;
 mod block_account;
+mod branched;
 pub(crate) mod cast_options;
+mod cast_restriction;
+mod changed_text;
 mod class;
 mod clauses;
 pub(crate) mod condition;
@@ -35,7 +37,10 @@ mod fuse;
 mod inspection;
 pub(crate) mod keywords;
 pub(crate) mod linked_exile;
+mod mana_steps;
+pub(crate) mod meanings;
 mod modal;
+pub(crate) mod names;
 mod opening_hand;
 mod printed;
 mod printed_alternative;
@@ -45,9 +50,11 @@ mod quoted;
 pub(super) mod resolution_triggers;
 mod room;
 mod sagas;
+pub(crate) mod takes;
 pub(crate) mod turn_facts;
 pub(crate) use turn_facts::{
-    departure, history_amount, moves_this_turn, player_history, reads_player_history,
+    departure, history_amount, mana_spent, moves_this_turn, player_history, reads_player_history,
+    spent_amount,
 };
 pub(crate) mod vars;
 
@@ -61,7 +68,7 @@ use quoted::{
     QuotedSite, ResolvingQuotes, granted_keyword, quoted_abilities, quoted_ability, quoted_path,
     replaced_draw,
 };
-pub(crate) use quoted::{resolving_quoted, token_labels};
+pub(crate) use quoted::{TokenText, resolving_quoted, token_labels};
 
 /// Facts about the printed card that block tables may consult. A table never
 /// sees sibling blocks, so a row cannot depend on the rest of the card.
@@ -69,17 +76,19 @@ pub(super) struct Card<'a> {
     pub kind: CardKind,
     pub additional_types: &'a [CardKind],
     pub subtypes: &'a [String],
+    /// CR 702.103a: a bestow card, whose permanent can be an Aura.
+    pub bestows: bool,
     /// CR 709.5j: the door this face is, on a Room.
     pub door: Option<kir::SplitHalf>,
 }
 impl Card<'_> {
     /// CR 301.5, 303.4: an Equipment is attached as equipment and an Aura as
-    /// an enchantment, including an Aura with kindred creature types.
+    /// an enchantment.
     pub fn attaches_as(&self, kind: ast::ObjectRefVariant29Ref) -> bool {
         match kind {
-            ast::ObjectRefVariant29Ref::Enchanted => self
-                .kind
-                .supports_aura(self.additional_types, self.subtypes),
+            ast::ObjectRefVariant29Ref::Enchanted => {
+                self.bestows || self.subtypes.iter().any(|s| s == "Aura")
+            }
             ast::ObjectRefVariant29Ref::Equipped => self.subtypes == ["Equipment"],
         }
     }
@@ -118,10 +127,9 @@ fn attachment_words(card: &Card<'_>, ability: &ast::Ability) -> Result<(), Failu
     let mut mismatched = false;
     ability.visit_operands(|_, node| {
         if let ast::AbilityNode::Object(ast::ObjectRef::Variant29(host)) = node {
-            mismatched |= !card
-                .subtypes
-                .iter()
-                .any(|s| s == attachment_subtype(host.r#ref));
+            let printed = attachment_subtype(host.r#ref);
+            mismatched |= !card.subtypes.iter().any(|s| s == printed)
+                && !(card.bestows && host.r#ref == ast::ObjectRefVariant29Ref::Enchanted);
         }
     });
     if mismatched {
@@ -287,6 +295,7 @@ fn control_env<'a>(
         // Definition admission decides it, as for X.
         in_combat: true,
         cast_options: &[],
+        given: None,
         linked_type: true,
         // Definition admission decides it, as for X.
         aura: true,
@@ -298,7 +307,7 @@ fn control_env<'a>(
         // Definition admission decides it, as for X.
         divided: true,
         single_cost_object: false,
-        exiles_graveyard_source: false,
+        exiles_source: false,
         chosen_counter_removal: false,
         granted: false,
     }
@@ -379,9 +388,31 @@ fn compose_card(
             printed_lines(source, face, card.verified_faces)?;
         }
     }
+    let definition = match changed_text::texts(&card.faces)? {
+        None => compose_text(archive, &mut card, deferred)?,
+        Some(texts) => {
+            card.faces = texts.printed;
+            let printed = compose_text(archive, &mut card, deferred.as_deref_mut())?;
+            card.faces = texts.changed;
+            let changed = compose_text(archive, &mut card, deferred)?;
+            changed_text::join(texts.keyword, texts.recorded, printed, changed)?
+        }
+    };
+    definition
+        .validate_for_archive(archive)
+        .map_err(|e| unsupported("composition", e))?;
+    Ok(definition)
+}
+
+/// The definition of the text in `card.faces`, taken from there.
+fn compose_text(
+    archive: &AcceptedArchive,
+    card: &mut ingest::CardSource,
+    mut deferred: Option<&mut Blockers>,
+) -> Result<Definition, Failure> {
     // Rust accounts for every reference; a card it cannot account for is
     // rejected at the shape it declined.
-    let (mut resolution, typed_faces) = block_account::account(&mut card)?;
+    let (mut resolution, typed_faces) = block_account::account(card)?;
     if resolution.face_count() != card.faces.len() || typed_faces.len() != card.faces.len() {
         return Err(invalid("resolution", "missing or duplicated resolved face"));
     }
@@ -401,14 +432,14 @@ fn compose_card(
     // CR 702.102: the halves a fused lowering reads again.
     // CR 709.5: the halves a Room's both-unlocked lowering reads again.
     let fused_input =
-        (fuse::printed(&card) || card.is_room()).then(|| (card.faces.clone(), typed_faces.clone()));
+        (fuse::printed(card) || card.is_room()).then(|| (card.faces.clone(), typed_faces.clone()));
     let mut lowered = Vec::new();
     let faces = std::mem::take(&mut card.faces).into_iter().zip(typed_faces);
     for (index, (face, typed_blocks)) in faces.enumerate() {
         resolution.select_face(index)?;
         let result = compose_face(
             archive,
-            &card,
+            card,
             index,
             face,
             typed_blocks,
@@ -440,17 +471,7 @@ fn compose_card(
         .pop()
         .ok_or_else(|| invalid("faces", "no lowered face"))?;
     if let Some(mut back) = back {
-        let keywords: Vec<_> = front
-            .keywords
-            .iter()
-            .chain(&back.keywords)
-            .copied()
-            .collect();
-        keywords::printed(
-            &card.source,
-            &keywords,
-            !front.protection_qualities.is_empty() || !back.protection_qualities.is_empty(),
-        )?;
+        keywords::printed(&card.source, &front, Some(&back))?;
         match card.layout {
             // CR 202.3b, 712.6d: the back face's mana value uses the front
             // face's mana cost.
@@ -488,7 +509,7 @@ fn compose_card(
         front.back_face = Some(Box::new(back));
         if let Some((faces, typed)) = fused_input {
             let room = card.is_room();
-            let both = continued_face(archive, &card, &mut resolution, &front, faces, typed, room)?;
+            let both = continued_face(archive, card, &mut resolution, &front, faces, typed, room)?;
             if room {
                 front.room = Some(Box::new(room::states(&front, both)));
             } else {
@@ -497,11 +518,8 @@ fn compose_card(
         }
         front.capabilities = front.requirements();
     } else {
-        keywords::printed_with_grants(&card.source, &front)?;
+        keywords::printed(&card.source, &front, None)?;
     }
-    front
-        .validate_for_archive(archive)
-        .map_err(|e| unsupported("composition", e))?;
     Ok(front)
 }
 

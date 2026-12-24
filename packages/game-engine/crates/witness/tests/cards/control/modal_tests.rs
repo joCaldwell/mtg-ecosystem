@@ -77,7 +77,7 @@ fn fixed_count_target_filtered_farewell_and_x_modal_spells() {
     cast_modes(&mut g, &[0b001, 0b010, 0b100], 0b010);
     exec(&mut g, "req; chk reason=Targets; restore; chk offer_objs=4");
     assert!(
-        g.top().unwrap().mode_mask == Some(0b010)
+        g.top().unwrap().declaration.modes == Some(0b010)
             && g.observe_seat(1).view.stack.last().unwrap().mode_mask == Some(0b010)
     );
     exec(&mut g, "t 4; pay 1..=3; settle; chk zone 4=G1");
@@ -136,6 +136,7 @@ fn repeated_modes() {
     let armor = record!("e5fa232a-c8f2-4532-88bf-60d1223181b0");
     let righteous = record!("ee28937b-7ead-45ad-8448-35c51a09fb32");
     let twincast = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
+    let eldrazi = record!("01160cb5-6d83-4317-9522-74083b3a83bb");
     let white = "any; 0H Righteous Confluence; 0B Plains*5";
     let summon = "req; chk offer_slot 0=3..3; chk offer_modes=4; mode 0,0,2; pay 1..=5";
     let knights = "tok 0:Knight Token=2; life 0=45";
@@ -150,6 +151,14 @@ fn repeated_modes() {
             "dmg 5=1; life 1=38; life 2=36",
         ),
         ([righteous, twincast], white, summon, [0, 0, 2], knights),
+        // CR 608.2c: each "it" is what its own mode's exile left there.
+        (
+            [eldrazi, twincast],
+            "any; 0H Eldrazi Confluence; 0B Sol Ring*3; 1B Glorious Anthem",
+            "mode 1,1,2; t 3 | 4; pay 1..=2",
+            [1, 1, 2],
+            "tap 3=y; tap 4=y; ctrl 3=0; ctrl 4=1; tok 0=1",
+        ),
         // CR 707.10c, 608.2b: the copy changes one target. Both targets
         // of the original are now illegal, so only the copy gains life.
         (
@@ -187,26 +196,38 @@ fn repeated_modes() {
     }
 }
 
-/// CR 601.2b-c: the bot reads the targets of the announced modes or cost.
+/// CR 601.2b-c, 603.3d: the bot reads the targets of the announced modes or
+/// cost and of the face that is up, and answers a "when you do" trigger.
 #[test]
 fn the_bot_targets_for_the_announced_program() {
     let cards = [
         record!("2da232d8-580f-4116-b977-2c59cd21b5a4"),
         record!("1cadb1e1-19b6-4ce5-8eb5-7851cec7dfa3"),
+        record!("82b6a283-9897-4ce1-8de3-e7579cc9b75b"),
+        record!(witness_only "bfa60dd1-fcc8-4126-ab7a-4695c74f5bce"),
+        record!("6ca2a89e-7032-4864-b4e9-66f3178f90ab"),
     ];
-    let board = "any; 0H Hull Breach; 0H Dreamtail Heron; 0B Forest; 0B Mountain; 0B Island*4; 0B Grizzly Bears; 1B Sol Ring; libs Island*4";
+    let board = "any; 0H Hull Breach; 0H Dreamtail Heron; 0B Forest; 0B Mountain; 0B Island*4; 0B Grizzly Bears; 1B Sol Ring; 0H Ruthless Lawbringer; 0H Murder; 0B Bereaved Survivor; 0G Essence Warden; 0B Swamp*2; 0B Plains; libs Island*4";
     for (cast, rest) in [
         ("cast 0", "pay 2,3; settle; chk zone 9=G1"),
         (
             "cast 1; add_cost mutate",
             "pay 4..=7; choice; inst 0; settle_order; chk pt 8=3/4",
         ),
+        (
+            "play 10 pay=14..=16 prio; to_choice; pickc 12",
+            "settle; chk zone 9=G1",
+        ),
+        (
+            "play 11 t=8 pay=14..=16; settle; atk 12->1; to_choice",
+            "to_choice; pick 0; settle; chk zone 8=B",
+        ),
     ] {
         let mut g = setup(&cards, board);
         let catalog = g.prepared.catalog.clone();
         let mut bot = Strategy::new(&catalog, Policy::Develop, [0; 4]);
         exec(&mut g, cast);
-        while !matches!(g.req().reason, Reason::Mana { .. }) {
+        while !matches!(g.req().reason, Reason::Mana { .. } | Reason::Priority) {
             let d = g.req();
             let answer = bot.choose_with_game(&g.observe_seat(0), &g).unwrap();
             g.reply(&d, answer);

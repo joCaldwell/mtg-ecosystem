@@ -3,6 +3,7 @@
 //! cards moved into or out of a graveyard.
 //! CR 110.2a, 111.8, 122.6, 400.7e, 603.2, 603.4, 603.6c, 603.10a, 608.2h, 702.79a, 702.93a, 800.4a, 903.9a.
 use super::*;
+use mtg_core::{Advance, Budget, CoreInputIdentity, InputProcessingFact};
 use mtg_witness::{check, exec, record, run_cases, setup};
 
 const MICHELANGELO: &str = record!("e0e3feb8-2add-41c9-839c-587af6ca8f93");
@@ -22,6 +23,10 @@ const RIVER_KELPIE: &str = record!("ef5c93ae-91e0-4edb-b8a3-1171a3694bb8");
 const GOD_ETERNAL_OKETRA: &str = record!("3b03358d-f87e-4939-afc9-5ee3f044146a");
 const MURDEROUS_RIDER: &str = record!("1080c5b5-6651-4c6a-93e6-099fbe389e26");
 const SWORDS: &str = record!("b1544f21-7e98-461b-aed5-e748b0168c52");
+const BANISHING_LIGHT: &str = record!("f28b21a6-f7ce-437a-8c5b-0423cb55cefb");
+const PESTILENCE_DEMON: &str = record!("2572add6-c0b1-44bd-8713-1e94e3fe69d6");
+const HYENA_UMBRA: &str = record!("354affb3-1be7-4a9e-91da-2989eb54f62d");
+const TRAGIC_ARROGANCE: &str = record!("8a29bd35-33ef-4317-9fe5-8aaff5d7d64d");
 const DREAMTAIL_HERON: &str = record!("1cadb1e1-19b6-4ce5-8eb5-7851cec7dfa3");
 
 #[test]
@@ -48,6 +53,13 @@ fn dead_creatures_return_to_hand_or_battlefield_and_read_lki() {
             "0H Demonic Vigor; 1B Grizzly Bears; 0H Lightning Bolt; 0B Swamp; 0B Mountain; libs Island*6",
             "play 0 t=1 pay=3 check; play 2 t=1 pay=4 prio; settle",
             "zone 1=H1; zone 0=G0",
+        ),
+        (
+            "an Aura that watches its host's controller is quiet as the host dies",
+            &[record!("32638d03-c101-42f0-8a4b-8c6290257a28")],
+            "0H Festering Wound; 1B Grizzly Bears; 0H Lightning Bolt; 0B Swamp*2; 0B Mountain; libs Island*6",
+            "play 0 t=1 pay=3,4 check; play 2 t=1 pay=5 check",
+            "zone 0=G0; zone 1=G1",
         ),
         (
             "two return triggers move one card once",
@@ -277,4 +289,133 @@ fn dead_creatures_return_to_hand_or_battlefield_and_read_lki() {
         "play 2 t=0 pay=4,5,6 check; play 1 t=0 pay=3 check",
         "zone 0=B; ctrl 0=0; ctr 0:+1=1",
     );
+}
+
+/// CR 608.2h, 707.2, 708.9: once it has left, a trigger's creature is named by its last
+/// name and size, a Clone's too, alike for every seat; a face-down one still in play stays unnamed.
+#[test]
+fn a_trigger_names_the_creature_that_left() {
+    let mut g = setup(
+        &[
+            record!("5f4ff27f-ebc1-4a86-8b0b-eeea470a25fb"), // Stalking Vengeance
+            record!("b5516bc9-ec8d-4323-8748-96c49d7d0622"), // Deadly Tempest
+            record!("0aae277e-e58e-4115-b5fd-0459451e17ec"), // Willbender
+            record!("241d00bf-3301-4385-b559-d50565603dcc"), // Stonehoof Chieftain
+            crate::permanent_copies::CLONE,
+        ],
+        "any; 0B Stalking Vengeance; 0B Grizzly Bears*2; 0H Giant Growth; 0H Willbender; 0H Clone; 0H Deadly Tempest; 0B Forest; \
+         0B Island*7; 0B Swamp*6; 0B Stonehoof Chieftain; 0H Willbender; 0B Island*3; 1H Lightning Bolt; 1B Mountain; libs Island*6",
+    );
+    exec(
+        &mut g,
+        "cast_down 4; pay 8,9,10; settle; play 5 pay=11,12,13,14 prio; to_choice; pickc 1; settle; \
+         play 3 t=2 pay=7 check; play 6 pay=15..=20 prio; choice; chk reason=0:OrderTriggers",
+    );
+    let asked = &serde_json::json!(g.observe_seat(0).decision_context)["candidates"][1];
+    assert_eq!(asked["event_reads"][0]["was"]["power"], "5");
+    exec(&mut g, "order 0,1,2,3; t p1; t p1; t p1; t p1");
+    for was in "Grizzly Bears 2/2,Willbender 2/2,Grizzly Bears 5/5,Grizzly Bears 2/2".split(',') {
+        let reads = format!("chk reads 0=died:{was}; chk reads 1=died:{was}");
+        exec(&mut g, &format!("req; {reads}; pass 4"));
+    }
+    exec(
+        &mut g,
+        "settle; cast_down 22; pay 23,24,25; settle; to_turn 1; to_turn 0; atk 22->1; req; chk reads 1=attacked:22; pass; \
+         play 26 t=22 pay=27 prio; pass 4; req; chk reads 1=attacked:Willbender 2/2; restore; chk reads 0=attacked:Willbender 2/2; settle",
+    );
+}
+
+/// CR 104.3a, 800.4a: a player who concedes after another's answer was accepted leaves once
+/// that answer has been followed, so it isn't asked again and nothing returns while it waits.
+#[test]
+fn an_accepted_answer_stands_when_another_player_leaves() {
+    run_cases(&[
+        (
+            "a declared attack",
+            &[],
+            "any; 0B Grizzly Bears; libs Island*8",
+            "atk 0->1; concede 2; recover; to PostcombatMain",
+            "life 1=38; tap 0=y",
+        ),
+        (
+            "a choice, as a permanent returns the card it exiled",
+            &[BANISHING_LIGHT, TRAGIC_ARROGANCE],
+            "any; 3H Banishing Light; 3B Plains*3; 1B Colossal Dreadmaw; 1B Grizzly Bears*2; 2H Tragic Arrogance; 2B Plains*5; libs Island*8",
+            "to_main 3; play 0 pay=1,2,3 prio; to_choice; t 4; settle; chk zone 4=E; to_main 2; play 7 pay=8,9,10,11,12 prio; pass 4; req; chk offer_objs=5,6; \
+             leaves; pickc 6; leaves; concede 3; recover; settle",
+            "zone 4=B; zone 5=G1; zone 6=B",
+        ),
+        (
+            "the last pass on an Aura spell, as its creature's owner leaves",
+            &[record!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330")],
+            "any; 0H Pacifism; 1B Grizzly Bears; 0B Plains*2; libs Island*8",
+            "play 0 t=1 pay=2,3 prio; pass 4; concede 1; recover; settle",
+            "live 1=n; zone 0=G0; zone 1=gone",
+        ),
+    ]);
+}
+
+/// CR 616.1, 704.3: the answer chooses which Umbra saves the Elves, and its step also makes
+/// the conceding player lose. Their concession is then done, whether or not the game goes on.
+/// CR 104.3a, 104.4a: when it makes every other player lose, the game is a draw.
+#[test]
+fn a_concession_is_settled_when_the_answer_makes_the_player_lose() {
+    for (lives, ends) in [
+        ("life 2=3", None),
+        ("life 1=3; life 2=3; life 3=3", Some(Some(PlayerId(0)))),
+        ("life 0=3; life 1=3; life 3=3", Some(None)),
+    ] {
+        let mut g = setup(
+            &[PESTILENCE_DEMON, HYENA_UMBRA],
+            &format!(
+                "any; {lives}; 0B Pestilence Demon; 0B Llanowar Elves; 0H Hyena Umbra*2; 0B Plains*2; 0B Swamp*3; libs Island*6"
+            ),
+        );
+        exec(
+            &mut g,
+            "play 2 t=1 pay=4; play 3 t=1 pay=5; use 0 pay=6; use 0 pay=7; use 0 pay=8 prio; to_choice; pick 0; concede 2",
+        );
+        let report = g.advance_with_report(Budget::unlimited());
+        let result = match report.advance {
+            Advance::Finished { winner } => Some(Some(winner)),
+            Advance::Draw => Some(None),
+            Advance::AwaitingDecision(_) => None,
+            other => panic!("unexpected {other:?}"),
+        };
+        assert_eq!(result, ends);
+        let conceded = |fact: &InputProcessingFact| {
+            matches!(fact.identity, CoreInputIdentity::Concession { .. })
+        };
+        assert_eq!(
+            report
+                .processed
+                .iter()
+                .filter(|fact| conceded(fact))
+                .count(),
+            1
+        );
+        exec(&mut g, "recover; chk live 2=n");
+    }
+}
+
+/// CR 104.2a, 104.3a: a concession that leaves one player wins them the game, though the
+/// spell about to resolve would make them lose.
+#[test]
+fn the_last_opponent_to_concede_does_not_win() {
+    let mut g = setup(
+        &[record!("c6207f6a-a624-4754-88f5-dbe700c841ff")],
+        "any; life 0=2; 1H Sign in Blood; 1B Swamp*2; libs Island*8",
+    );
+    exec(
+        &mut g,
+        "concede 2; concede 3; to_main 1; play 0 t=p0 pay=1,2 prio; pass 2; concede 1",
+    );
+    let ended = g.advance(Budget::unlimited());
+    assert!(matches!(
+        ended,
+        Advance::Finished {
+            winner: PlayerId(0)
+        }
+    ));
+    exec(&mut g, "recover");
 }

@@ -9,6 +9,16 @@ const BIOMASS_MUTATION: &str = record!("2dbe8aaa-2e34-4552-8da7-cf8ecbbaa7b6");
 pub(super) const DRUDGE_SKELETONS: &str = record!("c180ed02-07f4-4538-9bea-8c249234a8e2");
 pub(super) const GLORIOUS_ANTHEM: &str = record!("e3886fe8-9b76-4613-8891-4ec74657c087");
 const THINK_TWICE: &str = record!("fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4");
+/// A mana ability only a power of 4 allows, beside sizes that count Forests or
+/// untapped permanents.
+const COUNTED_SIZES: [&str; 6] = [
+    record!("7973820b-fdaf-46ec-9e3e-d4c0e77b5067"),
+    record!("32083c9f-04c6-4b6f-9e24-cc8f3cae3e3e"),
+    record!("af4b67c5-53dc-4e4d-9ec4-fa51cc3cd49a"),
+    record!("1d725121-e50c-42f0-9128-56802f07c89e"),
+    record!("08c7db90-c0cf-4482-b7ee-bb033e5996d2"),
+    record!("0595b074-8f25-469d-9e82-ed60c4a7a2cd"),
+];
 const MANA_LEAK: &str = record!("c61fe162-2202-4e56-9ba0-393547f9875f");
 
 fn read(g: &mut Game, seat: u8) -> Observation {
@@ -82,13 +92,14 @@ fn source_index(d: &Decision<Viewer>, src: &ObjectHandle) -> Option<u32> {
 }
 
 /// CR 107.4e, 605.3a: activates one planned source, announces its hybrid
-/// symbols as planned, then pays its own mana cost as automatic payments do.
+/// symbols as planned, names its colors, then pays its own mana cost as
+/// automatic payments do. Whether a color was left to the seat comes last.
 fn activate(
     g: &mut Game,
     view: &Observation,
     step: &PlannedMana,
     run: &mut mtg_core::ManaRun,
-) -> Observation {
+) -> (Observation, bool) {
     run.activated(&step.source);
     let d = view.decision.as_ref().unwrap();
     let mut next = Answer::Pay {
@@ -99,10 +110,13 @@ fn activate(
         },
     };
     let mut view = view.clone();
+    let mut asked = false;
     loop {
         answer(g, &view, next);
         view = read(g, 0);
-        let Some(d) = &view.decision else { return view };
+        let Some(d) = &view.decision else {
+            return (view, asked);
+        };
         if let Reason::ManaCostChoices = d.reason {
             let planned = mtg_contracts::HybridOutcome::of(step.hybrid.clone());
             let pick = d.candidates.iter().position(|c| {
@@ -112,14 +126,16 @@ fn activate(
             next = Answer::Pick { picks };
             continue;
         }
-        if let Reason::ManaColor { .. } = d.reason {
-            next = Answer::Pick {
+        if let Reason::ManaColor { source, .. } = &d.reason {
+            let named = run.name(source.as_ref(), d);
+            asked |= named.is_none();
+            next = named.unwrap_or_else(|| Answer::Pick {
                 picks: vec![vec![0]],
-            };
+            });
             continue;
         }
         let Shape::Pay { cost, pool, .. } = &d.shape else {
-            return view;
+            return (view, asked);
         };
         let pay = match &d.reason {
             Reason::Mana { source: Some(_) } => Finish {
@@ -131,7 +147,7 @@ fn activate(
                 run.reached(source.as_ref());
                 run.spend(source.as_ref(), cost, pool).expect("source paid")
             }
-            _ => return view,
+            _ => return (view, asked),
         };
         next = Answer::Pay { pay };
     }
@@ -161,7 +177,7 @@ fn payment_advice_plans_spells_abilities_and_resolution_payments() {
     let plan: Vec<_> = activations.into_iter().map(Into::into).collect();
     let mut run = mana_run(&g, &view, &plan, &taps);
     for step in &plan {
-        view = activate(&mut g, &view, step, &mut run);
+        (view, _) = activate(&mut g, &view, step, &mut run);
     }
     for expect_finish in [true, false] {
         let Some(PaymentAdvice::Answer {
@@ -182,12 +198,7 @@ fn payment_advice_plans_spells_abilities_and_resolution_payments() {
                 }
             );
         } else {
-            assert!(matches!(
-                next,
-                Answer::Pay {
-                    pay: Spend { .. } | PayAnswer::SpendRestricted { .. }
-                }
-            ));
+            assert!(matches!(next, Answer::Pay { pay: Spend { .. } }));
         }
         answer(&mut g, &view, next);
         view = read(&mut g, 0);
@@ -244,7 +255,7 @@ fn payment_advice_plans_spells_abilities_and_resolution_payments() {
 /// CR 302.6: a haste grant changes no land. CR 605.3a: a Signet is paid with
 /// mana the cost's coloured symbols don't need, whichever colour the fixed
 /// rule spends first. CR 601.2h: a plan leaves the other costs payable and
-/// the seat's to choose, and delve, which changes the mana due, gets none.
+/// the seat's to choose, and delve exiles nothing.
 /// CR 118.3, 122.1: a land's counter is spent only when nothing else pays.
 /// CR 106.12a-b, 702.140e: extra mana is counted only when it is sure, and an
 /// opponent's doubler or a merged creature stops no plan. Creatures are
@@ -304,6 +315,19 @@ fn payment_advice_pays_what_it_names() {
     ];
     let thief = "cast 0; mana 3.0=1; mana 4.0=1; mana 5.0=1; mana 6.0=1; finish; choice; t 10; settle; act 2; \
         t 0; mana 7.0=0; mana 8.0=0; mana 9.0=0; finish; settle; chk ctrl 10=0; to_turn 0; to_main 0; cast 1";
+    let asked = [
+        record!("cf14d4e5-5965-45ad-97f7-26facf2884b5"),
+        record!("bf71c210-8fef-4eda-a943-8c52cbae6159"),
+        record!("8b755881-a72d-4e21-a369-d2924eb4585a"),
+        record!(witness_only "38538aff-b6f9-4c30-992e-7fd78da3c44a"),
+    ];
+    let grow = "cast 0; t 2; pay 2,3; settle; to_main 1; to_main 0; cast 1";
+    let tested = [
+        record!("5607bc18-f3b7-40b0-b97d-2e06affa99ac"),
+        record!("8de3eabe-9a8f-4865-beef-a4888c081d39"),
+        record!("5b2460a5-6ae5-4cad-ba94-1a9e98e6e4c0"),
+        record!("43dac6fa-4cdf-49ec-9e11-2e5e8f9f928b"),
+    ];
     for (cards, board, steps, after) in [
         (
             &[
@@ -324,6 +348,39 @@ fn payment_advice_pays_what_it_names() {
             &[record!(witness_only "b9ac4856-5cdb-479f-b0f5-7fa0b232a5ff")][..],
             "any; 0B Bottomless Pool; 0B Island*5",
             "unlock_right 0",
+            "",
+        ),
+        (
+            // CR 601.2h, 702.153a: the owed creature is chosen by its power,
+            // which no tap changes; one that also makes mana is still there.
+            &[record!("1167fe30-32b8-4381-8067-a05cd345977b")][..],
+            "any; 0H A Little Chat; 0B Island*2; 0B Llanowar Elves; 0B Grizzly Bears",
+            "cast 0; add_cost casualty",
+            "pickc 3",
+        ),
+        (
+            // CR 702.66a: lands alone pay; the seat may still exile cards.
+            &[record!("5b6bdf5a-2742-4851-92cd-a857a3852836")][..],
+            "any; 0H Treasure Cruise; 0B Island*8; 0G Forest*2; libs Forest*6",
+            "cast 0; req",
+            "pick -; pay",
+        ),
+        (
+            // CR 702.78a: two creatures that share a color with the spell.
+            &[
+                record!("d6b67c7e-3b24-4f60-8e3a-c6ca45229d7f"),
+                record!("05eccdee-84f8-42d5-b79c-36d081656915"),
+                record!("50608184-90d3-43d2-a221-deb186c78323"),
+            ][..],
+            "any; 0H Flame Jab; 0B Wort, the Raidmother; 0B Goblin Piker*2; 0B Mountain",
+            "cast 0; add_cost 0; t p1",
+            "pickc 2,3",
+        ),
+        (
+            // CR 601.2h: a card that asks which mana was spent is paid for too.
+            &[record!("d4c13349-2faa-46ec-bd8e-80a4e59ef407")][..],
+            "any; 0H Henge Walker; 0B Island*2; 0B Swamp",
+            "cast 0",
             "",
         ),
         (
@@ -386,6 +443,23 @@ fn payment_advice_pays_what_it_names() {
         (
             &[signet, record!("d04356f1-0e1a-4689-8e54-f88c4c6dd936")][..],
             "any; 0H Nivix Guildmage; 0B Mountain; 0B Izzet Signet",
+            "cast 0",
+            "",
+        ),
+        (
+            // CR 106.7: what an opponent's land could produce stays the same.
+            &[
+                record!("27b047e3-0d41-45e2-98e9-9391d7923a1e"),
+                record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
+            ][..],
+            "any; 0H Grizzly Bears; 0B Exotic Orchard; 0B Lotus Petal; 1B Forest",
+            "cast 0",
+            "",
+        ),
+        // CR 605.3a: a converter without a tap makes each missing colour.
+        (
+            &[record!("3c9535a2-7995-42de-a56f-0a445f2dd697")][..],
+            "any; 0H Infest; 0B Manaforge Cinder; 0B Island*3",
             "cast 0",
             "",
         ),
@@ -555,9 +629,16 @@ fn payment_advice_pays_what_it_names() {
         ),
         (
             // CR 605.4a: the enchanted Forest asks for a color as it is tapped.
-            &[record!("cf14d4e5-5965-45ad-97f7-26facf2884b5")][..],
+            &asked[..],
             "any; 0H Fertile Ground; 0H Grizzly Bears; 0B Forest*2; libs Forest*6",
-            "cast 0; t 2; pay 2,3; settle; to_main 1; to_main 0; cast 1",
+            grow,
+            "",
+        ),
+        (
+            // CR 107.4b: whatever color it asks for pays generic.
+            &asked[..],
+            "any; 0H Fertile Ground; 0H Bonded Horncrest; 0B Forest*2; 0B Mountain; libs Forest*6",
+            grow,
             "",
         ),
         (
@@ -677,6 +758,16 @@ fn payment_advice_pays_what_it_names() {
             "chk reason=0:ChosenObjectCost; chk tap 1=n; pickc 1",
         ),
         (
+            // CR 601.2g-h: what makes the mana is then sacrificed with the rest.
+            &[
+                record!("7d69be1e-701a-4bcb-a83e-38b4174f7828"),
+                record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
+            ][..],
+            "any; 0H Kaervek's Spite; 0H Forest; 0B Swamp*2; 0B Lotus Petal",
+            "cast 0; t p1",
+            "chk reason=0:OrderCosts; pick 0; req; chk hand 0=0; chk zone 2=G0; chk zone 4=G0",
+        ),
+        (
             // CR 611.2b: the stolen Sol Ring goes home once the Thief is sacrificed.
             &ring[..],
             "any; 0H Master Thief; 0H Rampaging Ceratops; 0B Lotus Ring; 0B Lotus Petal*7; 1B Sol Ring",
@@ -689,6 +780,17 @@ fn payment_advice_pays_what_it_names() {
             "any; 0H Grizzly Bears; 0B Raised by Giants; 0B Forest*2",
             "cast 0",
             "",
+        ),
+        (
+            // CR 111.3, 611.3a: a token's own text gives haste, which only the
+            // Elves' mana needs and no tap takes away.
+            &[
+                record!(witness_only "4b11e435-5888-4e3b-a255-db817392163f"),
+                ring[3],
+            ][..],
+            "any; 0H Mabel, Heir to Cragflame; 0H Llanowar Elves; 0H Grizzly Bears; 0B Mountain; 0B Plains; 0B Forest*5",
+            "play 0 pay=3,4,5; play 1 pay=6; use T0 t=1 pay=7,8; cast 2",
+            "chk tap 1=y",
         ),
         (
             // CR 302.6: only the Elves' mana needs haste.
@@ -739,6 +841,74 @@ fn payment_advice_pays_what_it_names() {
             "play 0 pay=3,4; cast 1; add_cost mutate; t T0; pay 5..=8; choice; inst 0; settle_order; cast 2",
             "",
         ),
+        (
+            &COUNTED_SIZES[..],
+            "any; 0H Grizzly Bears; 0B Fanatic of Rhonas; 0B Forest; 1B Dungrove Elder",
+            "cast 0",
+            "",
+        ),
+        (
+            // CR 611.3a: each tap shrinks Maraxus, so only {T}: Add {G} is sure.
+            &COUNTED_SIZES[..],
+            "any; 0H Selvala, Heart of the Wilds; 0B Fanatic of Rhonas; 0B Maraxus of Keld; 0B Forest; 0B Island",
+            "cast 0",
+            "",
+        ),
+        (
+            // No tap changes how many Forests there are.
+            &COUNTED_SIZES[..],
+            "any; 0H Colossal Dreadmaw; 0B Fanatic of Rhonas; 0B Dungrove Elder; 0B Forest*4",
+            "cast 0",
+            "",
+        ),
+        (
+            // CR 605.3b: giving up the Petal for {W} ends no {T}: Add {G}.
+            &[
+                COUNTED_SIZES[0],
+                record!("4a2fea39-99d6-4766-9f2c-0a63925349cb"),
+                record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
+            ][..],
+            "any; 0H Selesnya Evangel; 0B Fanatic of Rhonas; 0B Lotus Petal",
+            "cast 0",
+            "",
+        ),
+        (
+            // CR 107.4h: the snow lands are held for {S}{S}.
+            &tested[..],
+            "any; 0B Chillerpillar; 0B Training Grounds; 0B Snow-Covered Island*2; 0B Island*2",
+            "act 0",
+            "",
+        ),
+        (
+            &tested[..],
+            "any; 0H Myr Superion; 0B Swamp*2; 0B Llanowar Elves*2",
+            "cast 0",
+            "",
+        ),
+        (
+            // The Forest leaves nothing over.
+            &[record!("7c427c3d-ecd8-45ef-bebd-8f10f4a311db")][..],
+            "any; 0H Llanowar Elves; 0B Gaea's Cradle; 0B Grizzly Bears*4; 0B Forest*2",
+            "cast 0",
+            "chk tap 1=n",
+        ),
+        (
+            // One source of 18 mana.
+            &[record!("7c427c3d-ecd8-45ef-bebd-8f10f4a311db")][..],
+            "any; 0H Colossal Dreadmaw; 0B Gaea's Cradle; 0B Grizzly Bears*18",
+            "cast 0",
+            "",
+        ),
+        (
+            // The other card in hand needs both Swamps.
+            &[
+                record!("c97361b5-af16-4a7b-af85-a429dbaf4ad2"),
+                record!("c6207f6a-a624-4754-88f5-dbe700c841ff"),
+            ][..],
+            "any; 0H Mind Stone; 0H Sign in Blood; 0B Swamp*2; 0B Mountain*3",
+            "cast 0",
+            "chk tap 2=n; chk tap 3=n",
+        ),
     ] {
         let mut g = setup(cards, board);
         exec(&mut g, steps);
@@ -764,7 +934,7 @@ fn payment_advice_pays_what_it_names() {
                         view = read(&mut g, 0);
                     }
                     for step in &plan {
-                        view = activate(&mut g, &view, step, &mut run);
+                        (view, _) = activate(&mut g, &view, step, &mut run);
                     }
                 }
                 PaymentAdvice::Answer { answer: next, .. } => {
@@ -817,6 +987,184 @@ fn payment_advice_pays_what_it_names() {
         let staged = staged(&g, &view, &hand, &advised, &taps);
         assert!(staged.projected.is_some_and(|after| after.covered));
         assert_eq!(staged.fill, [step(handle(kept), 0, Some(0))], "{other}");
+    }
+    // CR 107.4b, 605.4a: the lands tapped where a tap asks for a color, and
+    // whether the seat is asked.
+    let mut enchanted = asked.to_vec();
+    enchanted.extend([
+        flare,
+        record!("58a2d15f-1b4b-4303-b524-8cc0d1b3e7d2"),
+        record!("8dc067bf-f78f-4ac4-b6e7-b305c42cf0bc"),
+        record!("43a86d36-9653-4498-a533-8b30b919cdbf"),
+    ]);
+    let gift = "cast 0; t 2; pay 2..=4; settle; to_main 1; to_main 0; cast 1";
+    let flared = [
+        flare,
+        record!("046f5783-cc7b-416a-8cf6-2bcef9c2cc1a"),
+        asked[2],
+        record!("00ef1c55-dea1-4564-bd57-66de86cba4df"),
+        record!(witness_only "0cd28580-d718-4d0b-96e3-a836c2911c27"),
+    ];
+    let stone = [
+        record!("d4c13349-2faa-46ec-bd8e-80a4e59ef407"),
+        record!("c97361b5-af16-4a7b-af85-a429dbaf4ad2"),
+        asked[3],
+    ];
+    for (cards, board, steps, tapped) in [
+        // Any color pays the generic mana that the Mountain leaves.
+        (
+            &enchanted[..],
+            "0H Mana Flare; 0B Forest*2; 0B Mountain",
+            grow,
+            Some((&[2, 4][..], false)),
+        ),
+        // Only red pays.
+        (
+            &enchanted[..],
+            "0H Mana Flare; 0B Forest*2",
+            grow,
+            Some((&[2, 3], false)),
+        ),
+        // The spell counts the colors spent, so each is the seat's to name.
+        (
+            &enchanted[..],
+            "0H Painful Truths; 0B Forest*2; 0B Swamp",
+            grow,
+            Some((&[2, 4], true)),
+        ),
+        // One mana stays, in the color the seat names.
+        (
+            &enchanted[..],
+            "0H Llanowar Elves; 0B Forest; 0B Island",
+            grow,
+            Some((&[2], true)),
+        ),
+        // No color is {C}.
+        (
+            &enchanted[..],
+            "0H Matter Reshaper; 0B Forest*2; 0B Mountain",
+            grow,
+            None,
+        ),
+        // An Aura that gives the land an ability of its own, for two of one
+        // color: all three lands for {3}{R}, two of them for {2}{R}.
+        (
+            &enchanted[..],
+            "0H Gift of Paradise; 0H Bonded Horncrest; 0B Forest; 0B Mountain; 0B Swamp",
+            gift,
+            Some((&[2, 3, 4], false)),
+        ),
+        (
+            &enchanted[..],
+            "0H Gift of Paradise; 0H Mana Flare; 0B Forest; 0B Mountain; 0B Swamp",
+            gift,
+            Some((&[2, 3], false)),
+        ),
+        // The land that awaken makes a creature is tapped last.
+        (
+            &[record!("7b4aa101-3c8a-44b3-9d87-91a4fe4fbae4")],
+            "0H Ruinous Path; 0B Swamp*8; 1B Grizzly Bears",
+            "cast 0; add_cost awaken; t 9,1; req",
+            Some((&[2, 3, 4, 5, 6, 7, 8], false)),
+        ),
+        // CR 107.4f: a symbol paid with life leaves no mana to plan for.
+        (
+            &[record!("b33d2b77-f068-4fdc-a1a8-0353a35e3973")],
+            "0H Tezzeret's Gambit; 0B Island*6",
+            "cast 0; hyb life; req",
+            Some((&[1, 2, 3], false)),
+        ),
+        // Generic mana takes {C} first, unless the hand asks for {C}.
+        (
+            &stone[..],
+            "0H Henge Walker; 0B Island*3; 0B Mind Stone",
+            "cast 0; req",
+            Some((&[1, 2, 4], false)),
+        ),
+        (
+            &stone[..],
+            "0H Henge Walker; 0H Matter Reshaper; 0B Island*3; 0B Mind Stone",
+            "cast 0; req",
+            Some((&[2, 3, 4], false)),
+        ),
+        // Mana Flare gives {G} or {U} for the Chamber's {G}{U}.
+        (
+            &flared[..],
+            "0H Cultivate; 0B Simic Growth Chamber; 0B Forest; 1B Mana Flare",
+            "cast 0",
+            Some((&[1], false)),
+        ),
+        // Both lands could give the third {G}, but only one the second {W}.
+        (
+            &flared[..],
+            "0H Titanic Ultimatum; 0B Selesnya Sanctuary; 0B Simic Growth Chamber; 0B Mountain; 1B Mana Flare",
+            "cast 0",
+            Some((&[1, 2, 3], false)),
+        ),
+    ] {
+        let aura = if steps == grow {
+            "0H Fertile Ground; "
+        } else {
+            ""
+        };
+        let mut g = setup(cards, &format!("any; {aura}{board}; libs Forest*6"));
+        exec(&mut g, steps);
+        let mut view = read(&mut g, 0);
+        let plan = advice(&g, &view).map(|advice| match advice {
+            PaymentAdvice::Plan { activations, .. } => activations,
+            PaymentAdvice::Answer { .. } => panic!("{board}"),
+        });
+        let plan: Option<Vec<PlannedMana>> =
+            plan.map(|plan| plan.into_iter().map(Into::into).collect());
+        assert_eq!(plan.is_some(), tapped.is_some(), "{board}");
+        let (Some(plan), Some((lands, asks))) = (plan, tapped) else {
+            continue;
+        };
+        let mut lands: Vec<_> = (lands.iter())
+            .map(|n| g.handle_for(PlayerId(0), g.obj(*n)).unwrap())
+            .collect();
+        let mut sources: Vec<_> = plan.iter().map(|step| step.source.clone()).collect();
+        lands.sort();
+        sources.sort();
+        assert_eq!(sources, lands, "{board}");
+        assert_eq!(staged(&g, &view, &[], &plan, &[]).fill.len(), lands.len());
+        let (mut run, mut asked) = (mana_run(&g, &view, &plan, &[]), false);
+        for step in &plan {
+            let seat;
+            (view, seat) = activate(&mut g, &view, step, &mut run);
+            asked |= seat;
+        }
+        assert_eq!(asked, asks, "{board}");
+        assert!(
+            matches!(advice(&g, &view), Some(PaymentAdvice::Answer { .. })),
+            "{board}"
+        );
+    }
+    // Picked by hand for generic mana, the land that asks makes the red too.
+    // With {C} paid by hand, whatever that land asks for pays generic.
+    let flare_board = "0H Fertile Ground; 0H Mana Flare; 0B Forest*2";
+    let reshaper = "0H Fertile Ground; 0H Matter Reshaper; 0B Forest; 0B Darksteel Citadel";
+    for (board, n, part) in [
+        (flare_board, 2, mtg_core::CostPart::Generic),
+        (reshaper, 3, mtg_core::CostPart::Color(Color::C)),
+    ] {
+        let mut g = setup(&enchanted, &format!("any; {board}; libs Forest*6"));
+        exec(&mut g, grow);
+        let view = read(&mut g, 0);
+        let mut pick = step(g.handle_for(PlayerId(0), g.obj(n)).unwrap(), 0, Some(0));
+        pick.pays = Some(part);
+        let made = surely_made(&g.prepared.catalog, &view);
+        let (d, picks) = (view.decision.as_ref().unwrap(), [pick]);
+        let staging = mtg_core::Staging::new(d, &picks, &[], None, &made).unwrap();
+        let Some(PaymentAdvice::Plan { activations, .. }) =
+            advice_around(&g.prepared.catalog, &view, &staging)
+        else {
+            panic!("expected plan")
+        };
+        let rest: Vec<_> = activations.into_iter().map(Into::into).collect();
+        assert_eq!(rest.len(), 1, "{board}");
+        let judged = staging.judge(&rest, &[]).unwrap();
+        assert!(judged.projected.unwrap().covered, "{board}");
     }
     // CR 118.3, 601.2h: both Bears tapped for mana leave escalate nothing to tap.
     let board = "any; 0H Collective Effort; 0B Grizzly Bears*2; 0B Cryptolith Rite; 0B Plains*3; 1B Colossal Dreadmaw; 1B Glorious Anthem";
@@ -926,6 +1274,11 @@ fn payment_advice_pays_what_it_names() {
             "any; 0B Bloodsworn Steward; 0C! Llanowar Elves; 0B Lotus Ring; 0B Forest*5; 0H Rampaging Ceratops",
             "play 1 pay=6; use 2 t=0 pay=3,4,5; cast 8; req",
         ),
+        (
+            &COUNTED_SIZES[..],
+            "any; 0H Colossal Dreadmaw; 0B Fanatic of Rhonas; 0B Maraxus of Keld; 0B Forest*4",
+            "cast 0; req",
+        ),
         // CR 118.3: only a creature could pay, or the last one made mana.
         (
             &chosen_tap[..],
@@ -956,6 +1309,12 @@ fn payment_advice_pays_what_it_names() {
             "mana 1; req; cast 0; req",
         ),
         (
+            // The enchanted Forest hurts whoever controls it.
+            &[record!(witness_only "a60422e8-f2f4-4c37-a0f4-eedad27eb08c")][..],
+            "any; life 0=2; 0H Psychic Venom; 0H Grizzly Bears; 0B Island*2; 0B Forest*2",
+            "play 0 t=4 pay=2,3; chk attach 0=4; cast 1; req",
+        ),
+        (
             // CR 707.2: a Clone of the merged Vorinclex shows only the Heron
             // on top, but taps lands for more all the same.
             &[
@@ -973,44 +1332,100 @@ fn payment_advice_pays_what_it_names() {
         exec(&mut g, steps);
         assert_no_advice(&g, PlayerId(0));
     }
-    let mut g = setup(
-        &[record!("5b6bdf5a-2742-4851-92cd-a857a3852836")],
-        "any; 0H Treasure Cruise; 0B Island*8; 0G Forest",
-    );
-    exec(&mut g, "cast 0; req");
-    assert_no_advice(&g, PlayerId(0));
 }
 
-/// CR 107.4e, 605.3a, 702.21a: a filter needs funding, and ward has its own payment.
+/// CR 107.4e, 605.3a, 702.21a: a filter needs funding, and ward has its own
+/// payment. An offer to pay is marked only when no way to accept it can be paid,
+/// and a spell's own price beside another one only when it can't be paid.
 #[test]
-fn mana_hints_for_filter_lands_and_ward() {
+fn mana_hints_for_filter_lands_ward_and_x() {
     use mtg_core::ManaHint;
     let filter = &[
         record!(witness_only "61b85077-64aa-4bcc-890d-2d88da9543c0"),
         record!(witness_only "20faefbd-059c-4aae-81e3-31683bf9f7bf"),
     ][..];
     let ward = &[record!("b68cf4e6-205e-40b6-b28b-f4b7d8af7017")][..];
+    let offers = &[
+        ward[0],
+        record!("0baabe39-72ae-47bd-a095-cbf7eb8a6361"),
+        record!("8f5c52d2-0583-4c94-a043-15b2118877fa"),
+        crate::where_x::ESPER_SENTINEL,
+    ][..];
+    let guard = "any; 0H Unsummon; 0B Island; 1B Tomakul Honor Guard";
+    let ziggurat = format!("{guard}; 0B Island; 0B Ancient Ziggurat");
+    let ring = format!("{guard}; 0B Sol Ring");
+    let extort = "any; 0H Unsummon; 0B Syndic of Tithes; 0B Island*2";
+    let either = format!("{extort}; 0B Plains");
     let alone = "any; 0H Jaddi Offshoot; 0B Wooded Bastion";
     let funded = format!("{alone}; 0B Forest");
-    for (cards, board, steps, short) in [
-        (filter, alone, "cast 0", true),
-        (filter, &funded, "cast 0", false),
+    let short = || Some(ManaHint::Insufficient);
+    let highest = |x: i64| Some(ManaHint::HighestX { x: x.into() });
+    let ballista = &[record!("4b515bb0-f275-4400-8032-3173b799ab40")][..];
+    let mutation = &[record!("2dbe8aaa-2e34-4552-8da7-cf8ecbbaa7b6")][..];
+    let rats = &[record!("104095ed-55e3-408e-bf70-4fe06bb16d2f")][..];
+    let golem = &[record!("29b925e9-1e98-471c-9b23-e0372ac86485")][..];
+    let chord = &[record!("6789a170-f2c5-4fc0-8a45-2b2361e67410")][..];
+    let daze = &[record!("70486bee-6ee7-41ea-b834-8caf4699302b")][..];
+    let island = "any; 0H Daze; 0H Grizzly Bears; 0B Forest*2; 0B Island";
+    let second = format!("{island}; 0B Island");
+    let own_price = ManaHint::ShortCasts {
+        candidates: vec![],
+        none_short: true,
+    };
+    for (cards, board, steps, hint) in [
+        (daze, island, "cast 1; pay 2,3; cast 0", Some(own_price)),
+        (daze, &second, "cast 1; pay 2,3; cast 0", None),
+        (filter, alone, "cast 0", short()),
+        (filter, &funded, "cast 0", None),
         (
-            ward,
-            "any; 0H Unsummon; 0B Island; 1B Tomakul Honor Guard",
-            "cast 0; t 2; pay 1; choice; opt y",
-            true,
+            ballista,
+            "0H Walking Ballista; 0B Forest*5",
+            "cast 0",
+            highest(2),
         ),
+        (
+            mutation,
+            "0H Biomass Mutation; 0B Forest*5",
+            "cast 0",
+            highest(3),
+        ),
+        (
+            rats,
+            "0B Crypt Rats; 0B Swamp*2; 0B Forest*2",
+            "act 0",
+            highest(2),
+        ),
+        // CR 702.51a: the Elves tap for mana or for convoke.
+        (
+            chord,
+            "0H Chord of Calling; 0B Forest*5; 0B Llanowar Elves; 0B Grizzly Bears",
+            "cast 0",
+            highest(4),
+        ),
+        // CR 107.4h: no source of theirs is snow.
+        (
+            golem,
+            "any; 0H Icehide Golem; 0B Island*2",
+            "cast 0",
+            short(),
+        ),
+        (ward, guard, "cast 0; t 2; pay 1; choice; opt y", short()),
+        // CR 118.12: the offer says so already, whoever's turn it is.
+        (offers, &ziggurat, "cast 0; t 2; pay 1; choice", short()),
+        (offers, &ring, "cast 0; t 2; pay 1; choice", None),
+        (
+            offers,
+            "any; 0H Unsummon; 0B Island; 1B Esper Sentinel; 1B Island; libs Island*9",
+            "to_main 1; pass 3; cast 0; t 2; pay 1; choice",
+            short(),
+        ),
+        (offers, extort, "cast 0; t 1; pay 2; choice", short()),
+        (offers, &either, "cast 0; t 1; pay 2; choice", None),
     ] {
         let mut g = setup(cards, board);
         exec(&mut g, steps);
         let d = read(&mut g, 0).decision.unwrap();
-        assert!(matches!(d.shape, Shape::Pay { .. }));
-        assert_eq!(
-            d.mana_hint,
-            short.then_some(ManaHint::Insufficient),
-            "{board}"
-        );
+        assert_eq!(d.mana_hint, hint, "{board}");
         assert_recoverable((&g).into());
     }
 }
@@ -1041,10 +1456,31 @@ fn mana_hints_match_the_payment_that_follows() {
         record!(witness_only "3adb7681-977f-4a32-9ec8-51481b958268"),
         record!(witness_only "c23e5b80-08d2-4e24-9908-fe2aa4f30f6f"),
         crate::ring::ESCAPE,
+        record!("91179937-6f55-4d1b-8f06-2efe1c8fea7a"),
         record!("29062094-594d-4557-9496-11a15d7e3bb0"),
+        record!("fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4"),
+        record!("68ca91ba-31fb-47e0-9b32-e4f3504cbbca"),
+        record!("579cbd92-797f-4cdf-91ed-fca7a523eae5"),
+        record!("1b3d7fce-e9fe-4176-9d9a-472415826cdd"),
         record!("69d4ecac-4735-4667-bfc1-c8800b436d08"),
         record!("f1266a1b-bae6-4ded-b4d5-7586a5b6c5d0"),
         record!("1861e642-21d5-4232-89f3-b5557f2946c1"),
+        record!("5f2628e3-e29a-4d77-bc27-6e1ce240d192"),
+        record!("ee6099b0-fb1f-42f1-b862-7708c6e36d05"),
+        record!("eaabd151-2160-4bff-82c0-3fa88659be98"),
+        record!("68954295-54e3-4303-a6bc-fc4547a4e3a3"),
+        record!("faa0055b-c1d2-4ce7-875f-41b4be8030bd"),
+        record!("4eafe717-4ba4-4901-8c67-11757230eb54"),
+        record!("4ea488b2-5ba0-4565-b928-570c8e03b926"),
+        record!("043f869d-b11c-4c0d-9591-2bf0df7bde55"),
+        record!("7e64b1dc-a238-4bff-98ff-2bea44340568"),
+        record!("4245ee98-2d4c-49d1-8d07-80760cae2bf9"),
+        GLORIOUS_ANTHEM,
+        COUNTED_SIZES[0],
+        COUNTED_SIZES[1],
+        COUNTED_SIZES[2],
+        COUNTED_SIZES[3],
+        COUNTED_SIZES[5],
     ];
     let stolen = "step=Untap; 1L Grizzly Bears; 0B Stolen Strategy; libs Island*6; 0B Mountain";
     let haven = "0B Haven of the Spirit Dragon; 0B Mountain";
@@ -1092,13 +1528,39 @@ fn mana_hints_match_the_payment_that_follows() {
             "cast 0; add_cost evoke",
             false,
         ),
+        // CR 702.140a: mutate isn't offered without a creature to target.
+        ("0H Dreamtail Heron; 0B Island*4", "", "cast 0", true),
+        (zealot, "", "cast 0", true),
+        ("0G Think Twice; 0B Island*2", "", "cast 0", true),
+        ("0G Think Twice; 0B Island*3", "", "cast 0", false),
         (
-            "0H Dreamtail Heron; 0B Island*4",
+            "0H Safehold Elite; 0B Mountain*2",
             "",
-            "cast 0; add_cost -",
+            "cast 0; hyb W",
             true,
         ),
-        (zealot, "", "cast 0", true),
+        // CR 702.180a: what the tapped creature takes off is generic.
+        (
+            "0G Channeled Dragonfire; 0B Grizzly Bears; 0B Mountain; 0B Forest*4",
+            "",
+            "cast 0; pick -; t p1",
+            true,
+        ),
+        // CR 702.180a: harmonize casts it only from the graveyard.
+        (
+            "0H Synchronized Charge; 0B Grizzly Bears; 0B Forest",
+            "",
+            "cast 0; t 1",
+            true,
+        ),
+        // CR 702.119a: emerge takes off the mana value of a creature.
+        ("0H Elder Deep-Fiend; 0B Island*7", "", "cast 0", true),
+        (
+            "0H Elder Deep-Fiend; 0B Thunderbreak Regent; 0B Island*3",
+            "",
+            "cast 0; add_cost emerge; pickc 1",
+            false,
+        ),
         // CR 609.4b: any color pays for an opponent's exiled card.
         (stolen, "to Main", "cast 0", true),
         (&format!("{stolen}*2"), "to Main", "cast 0", false),
@@ -1126,6 +1588,33 @@ fn mana_hints_match_the_payment_that_follows() {
             "cast 0",
             false,
         ),
+        // CR 119.4: mana abilities gain the life flashback pays.
+        (
+            "life 0=2; 0G Deep Analysis; 0B Island; 0B Pristine Talisman*2",
+            "",
+            "cast 0; t p0",
+            false,
+        ),
+        // CR 611.3a: a size that counts hides no shortage, and power that may
+        // still grow no way to pay.
+        (
+            "0H Grizzly Bears; 0B Fanatic of Rhonas; 1B Benalish Honor Guard",
+            "mana 1; pick 0; to PostcombatMain",
+            "cast 0",
+            true,
+        ),
+        (
+            "0H Grizzly Bears; 0B Selvala, Heart of the Wilds; 0B Maraxus of Keld; 0B Island",
+            "",
+            "cast 0",
+            true,
+        ),
+        (
+            "0H Maraxus of Keld; 0B Selvala, Heart of the Wilds; 0B Dungrove Elder; 0B Forest*4",
+            "",
+            "cast 0",
+            false,
+        ),
         // CR 605.3b, 611.3a: the Tower can sacrifice what bans the Ring.
         (
             &format!("{own_ban}; 0B Phyrexian Tower"),
@@ -1140,13 +1629,75 @@ fn mana_hints_match_the_payment_that_follows() {
             "cast 0",
             true,
         ),
+        // CR 113.6b, 702.10b: Anger gives haste once the Tower has sacrificed it.
+        (
+            "0H Grizzly Bears; 0H Llanowar Elves; 0B Forest; 0B Anger; 0B Mountain; 0B Phyrexian Tower",
+            "cast 1; pay 2; settle_stack",
+            "cast 0; mana 5.1; pickc 3; mana 1; pay -; settle_stack; chk zone 0=B",
+            false,
+        ),
+        // CR 601.2f, 605.3a: a creature the Tower takes first lowers the cost
+        // that counts creature cards in the graveyard, by that one.
+        (
+            "0H Ghoultree; 0B Grizzly Bears; 0B Phyrexian Tower; 0B Forest*5",
+            "",
+            "mana 2; pick 1; pickc 1; cast 0; pay 3..=7; settle_stack; chk zone 0=B",
+            false,
+        ),
+        (
+            "0H Ghoultree; 0B Grizzly Bears; 0B Phyrexian Tower; 0B Forest*4",
+            "",
+            "cast 0",
+            true,
+        ),
+        // CR 602.5, 605.1a: "Activate only as an instant" gives its mana before
+        // the cast.
+        (
+            "0G Think Twice; 0B Lion's Eye Diamond",
+            "",
+            "mana 1; col U; cast 0",
+            false,
+        ),
+        // CR 611.3a, 700.5, 702.176a: a permanent that only stops being a
+        // creature hides no shortage, but may make mana while it is one.
+        (
+            "0H Grizzly Bears; 0B Forest; 1B Heliod, God of the Sun",
+            "",
+            "cast 0",
+            true,
+        ),
+        (
+            "0H Grizzly Bears; 0B Forest; 0B Heliod, God of the Sun; 0B Cryptolith Rite; 0B Glorious Anthem*2",
+            "",
+            "cast 0",
+            false,
+        ),
+        (
+            "0H Grizzly Bears; 0H Overlord of the Mistmoors; 0B Plains*4; 0B Forest",
+            "cast 1; add_cost impending; pay 2..=5; settle_stack; to PostcombatMain",
+            "cast 0",
+            true,
+        ),
+        // CR 118.9, 608.2g: the resolving trigger's {1}{U}, not {3}{U}{U}.
+        (
+            "step=Upkeep; 0L Devastation Tide; 0B Island",
+            "to_choice; flag accept; to_choice",
+            "cast 0",
+            true,
+        ),
+        (
+            "step=Upkeep; 0L Devastation Tide; 0B Island*2",
+            "to_choice; flag accept; to_choice",
+            "cast 0",
+            false,
+        ),
     ] {
         let mut g = setup(&cards, &format!("any; {board}"));
         exec(&mut g, steps);
         let d = read(&mut g, 0).decision.unwrap();
         let card = g.handle_for(d.player, g.obj(0)).unwrap();
         let mut offers = (0u32..).zip(&d.candidates).filter(|(_, c)| match c {
-            Candidate::AdditionalCost { .. } => true,
+            Candidate::CastOption { .. } => true,
             Candidate::Action {
                 action:
                     Action::Cast { card: o }
@@ -1163,7 +1714,7 @@ fn mana_hints_match_the_payment_that_follows() {
             _ => false,
         });
         let marked = offers.all(|(i, _)| {
-            matches!(&d.mana_hint, Some(ManaHint::ShortCasts { candidates })
+            matches!(&d.mana_hint, Some(ManaHint::ShortCasts { candidates, .. })
                 if candidates.contains(&i))
         });
         assert_eq!(marked, short, "{board}");
@@ -1175,8 +1726,59 @@ fn mana_hints_match_the_payment_that_follows() {
     }
 }
 
+/// CR 107.4e, 608.2g: the one hybrid outcome a player can pay is named alike
+/// for a cast with priority and for one a resolving ability offers.
+#[test]
+fn the_only_payable_hybrid_outcome_is_named_for_either_cast() {
+    use mtg_core::ManaHint;
+    let cards = [
+        record!("36b67014-0507-4976-ad52-a2a36676197d"),
+        record!("11838086-db2f-4588-ae18-4129c9e2b67d"),
+    ];
+    let board = "0B Swamp*4; 1G Lightning Bolt; 1B Grizzly Bears; 0H Lightning Bolt; \
+        0B Toshiro Umezawa; 0B Mountain";
+    for (zone, steps) in [
+        ("0H", "cast 0"),
+        ("0G", "cast 7; t 6; pay 9; choice; t 0; choice; cast 0"),
+    ] {
+        let mut g = setup(&cards, &format!("any; {zone} Memory Plunder; {board}"));
+        exec(&mut g, steps);
+        let d = read(&mut g, 0).decision.unwrap();
+        let Some(ManaHint::CostOutcomes { short, only }) = &d.mana_hint else {
+            panic!("{zone}: {:?}", d.mana_hint)
+        };
+        let only = only.expect("one outcome left");
+        assert_eq!((short.len(), short.contains(&only)), (4, false), "{zone}");
+        assert_recoverable((&g).into());
+        exec(&mut g, "hyb B,B,B,B; t 5; pay 1..=4");
+    }
+}
+
+/// CR 119.7, 605.3a: a mana ability can end what forbids paying life.
+#[test]
+fn life_a_mana_ability_opens_is_not_marked_short() {
+    use mtg_core::ManaHint;
+    let mut g = setup(
+        &[
+            record!("64cf5d59-7bcd-4b0b-a160-c8468d4c0f60"),
+            record!("bcd2f70c-36c2-44b2-9d4b-1000e9bb62b6"),
+            record!("1861e642-21d5-4232-89f3-b5557f2946c1"),
+        ],
+        "any; 0H Vault Skirge; 0B Platinum Emperion; 0B Phyrexian Tower; libs Island*6",
+    );
+    exec(&mut g, "cast 0");
+    let hint = read(&mut g, 0).decision.unwrap().mana_hint;
+    let (short, only) = (vec![], None);
+    assert!(hint.is_none_or(|hint| hint == ManaHint::CostOutcomes { short, only }));
+    exec(
+        &mut g,
+        "hyb life; mana 2.1; pickc 1; pay -; settle; chk zone 0=B; chk life 0=38",
+    );
+}
+
 /// CR 605.1b, 602.5b, 122.1: a mana trigger, a use each turn and counters left
 /// bound the mana: the first card is out of reach, the second takes all of it.
+/// CR 611.2b: no payment here ends what either Rubinia stole.
 #[test]
 fn mana_hints_count_triggers_and_sources_that_stay() {
     use mtg_core::ManaHint;
@@ -1188,11 +1790,21 @@ fn mana_hints_count_triggers_and_sources_that_stay() {
         record!("69fd4ddf-9ed8-4c56-bef3-9944daf05e4f"),
         record!("14c8f55d-d177-4c25-a931-ebeb9e6062a0"),
         record!(witness_only "526cd570-046e-402a-986c-f6ece68eec47"),
+        record!("bd3eeaba-964b-49ea-bb11-5875a78b8a4c"),
+        record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
     ];
     for (board, stages) in [
         (
+            "0H Coiling Oracle; 0H Grizzly Bears; 0B Forest*2; 0B Llanowar Elves; 0B Rubinia Soulsinger; \
+             1B Rubinia Soulsinger; 1B Grizzly Bears; libs Forest*6",
+            &[
+                ("to_main 1; use 6 t=4; to_main 0", [true, false]),
+                ("use 5 t=7", [true, false]),
+            ][..],
+        ),
+        (
             "0H Coiling Oracle; 0H Grizzly Bears; 0H Wild Growth; 0B Forest*2",
-            &[("cast 2; t 3; pay 4; settle_stack", [true, false])][..],
+            &[("cast 2; t 3; pay 4; settle_stack", [true, false])],
         ),
         (
             "0H Sweltering Suns; 0H Grizzly Bears; 0H Mana Bloom; 0B Forest*4",
@@ -1216,7 +1828,7 @@ fn mana_hints_count_triggers_and_sources_that_stay() {
                     matches!(c, Candidate::Action { action: Action::Cast { card } } if *card == hand)
                 });
                 let offer = offer.expect("a cast offer") as u32;
-                matches!(&d.mana_hint, Some(ManaHint::ShortCasts { candidates })
+                matches!(&d.mana_hint, Some(ManaHint::ShortCasts { candidates, .. })
                     if candidates.contains(&offer))
             });
             assert_eq!(marked, *short, "{board}: {steps}");
@@ -1258,6 +1870,75 @@ fn both_payment_steps_say_which_mana_may_pay() {
     }
 }
 
+/// Pays by hand with `plan`, each source, option, output and the part it was
+/// picked for: the first offer, what the preview said and the pool's keys.
+fn pay_by_hand(
+    g: &mut Game,
+    plan: &[(u32, u32, u32, Option<CostPart>)],
+) -> (Decision<Viewer>, mtg_core::PaymentProgress, Vec<String>) {
+    let mut view = read(g, 0);
+    let made = surely_made(&g.prepared.catalog, &view);
+    let first = view.decision.clone().unwrap();
+    let plan: Vec<_> = (plan.iter())
+        .map(|&(n, option, output, pays)| PlannedMana {
+            source: g.handle_for(PlayerId(0), g.obj(n)).unwrap(),
+            option,
+            output: Some(output),
+            hybrid: vec![],
+            pays,
+        })
+        .collect();
+    let staging = mtg_core::Staging::new(&first, &plan, &[], Some(&[]), &made).unwrap();
+    let paid = staging.judge(&[], &[]).unwrap().paid;
+    assert!(paid.covered);
+    let mut run = mtg_core::ManaRun::new(&staging);
+    for step in &plan {
+        (view, _) = activate(g, &view, step, &mut run);
+    }
+    let undo_on_failure = true;
+    let pay = Finish { undo_on_failure };
+    answer(g, &view, Answer::Pay { pay });
+    view = read(g, 0);
+    let Shape::Pay { cost, pool, .. } = &view.decision.as_ref().unwrap().shape else {
+        panic!("mana to spend")
+    };
+    run.reached(None);
+    let pay = run.spend(None, cost, pool).unwrap();
+    let kinds = pool.0.iter().map(|mana| mana.key.clone()).collect();
+    answer(g, &view, Answer::Pay { pay });
+    (first, paid, kinds)
+}
+
+/// CR 107.4h, 601.2h: which of the lands pays matters to Berg Strider, so the
+/// offer isn't all one payment, and each land pays the part it was picked for.
+#[test]
+fn a_source_a_card_asks_about_is_picked_and_pays() {
+    let cards = [
+        record!("9bdd68e7-7787-4579-a128-09e78fdbf0e2"),
+        record!("5b2460a5-6ae5-4cad-ba94-1a9e98e6e4c0"),
+    ];
+    let mut g = setup(
+        &cards,
+        "any; 0H Berg Strider; 0B Snow-Covered Island; 0B Island*5; 1B Grizzly Bears",
+    );
+    exec(&mut g, "cast 0");
+    let (blue, any) = (CostPart::Color(Color::U), CostPart::Generic);
+    let plan = [(1, any), (2, blue), (3, any), (4, any), (5, any)]
+        .map(|(land, part)| (land, 0, 0, Some(part)));
+    let (first, _, kinds) = pay_by_hand(&mut g, &plan);
+    assert!(matches!(
+        first.shape,
+        Shape::Pay {
+            step: PayStep::Produce {
+                equivalent: false,
+                ..
+            },
+            ..
+        }
+    ));
+    assert_eq!(kinds.len(), 2);
+}
+
 /// CR 106.6, 601.2h: of two kinds of restricted mana, a part is paid by the
 /// one the seat picked for it, though the other was made first.
 #[test]
@@ -1270,43 +1951,18 @@ fn the_picked_restricted_mana_pays() {
     let lands = "0B Haven of the Spirit Dragon; 0B Ancient Ziggurat; 0B Forest";
     let mut g = setup(&cards, &format!("any; 0H Woodland Changeling; {lands}"));
     exec(&mut g, "cast 0");
-    let mut view = read(&mut g, 0);
-    let made = surely_made(&g.prepared.catalog, &view);
-    let first = view.decision.clone().unwrap();
     let green = CostPart::Color(Color::G);
     let plan = [
         (2, 0, 4, None),
         (3, 0, 0, Some(CostPart::Generic)),
         (1, 1, 4, Some(green)),
-    ]
-    .map(|(n, option, output, pays)| PlannedMana {
-        source: g.handle_for(PlayerId(0), g.obj(n)).unwrap(),
-        option,
-        output: Some(output),
-        hybrid: vec![],
-        pays,
-    });
-    let staging = mtg_core::Staging::new(&first, &plan, &[], Some(&[]), &made).unwrap();
-    let paid = staging.judge(&[], &[]).unwrap().paid;
+    ];
+    let (first, paid, kinds) = pay_by_hand(&mut g, &plan);
+    let source = g.handle_for(PlayerId(0), g.obj(2)).unwrap();
     let ziggurat = mtg_core::ManaFrom::Step {
-        source: plan[0].source.clone(),
+        source: source.clone(),
     };
-    assert!(paid.covered);
     assert!(matches!(&paid.left[..], [left] if left.from == ziggurat));
-    let mut run = mtg_core::ManaRun::new(&staging);
-    for step in &plan {
-        view = activate(&mut g, &view, step, &mut run);
-    }
-    let undo_on_failure = true;
-    let pay = Finish { undo_on_failure };
-    answer(&mut g, &view, Answer::Pay { pay });
-    view = read(&mut g, 0);
-    let Shape::Pay { cost, pool, .. } = &view.decision.as_ref().unwrap().shape else {
-        panic!("mana to spend")
-    };
-    run.reached(None);
-    let pay = run.spend(None, cost, pool).unwrap();
-    answer(&mut g, &view, Answer::Pay { pay });
     // Each option says the key its mana then has in the pool.
     let Shape::Pay {
         step: PayStep::Produce { sources, .. },
@@ -1315,11 +1971,9 @@ fn the_picked_restricted_mana_pays() {
     else {
         panic!("sources to activate")
     };
-    let offer = source_index(&first, &plan[0].source);
+    let offer = source_index(&first, &source);
     let offer = sources.iter().find(|s| Some(s.candidate) == offer).unwrap();
-    let floating = read(&mut g, 0).view.players[0].restricted_mana.clone();
-    let keys: Vec<_> = floating.iter().map(|mana| &mana.key).collect();
-    assert_eq!(keys, [&offer.options[0].buckets[&Color::G]]);
+    assert!(kinds.contains(&offer.options[0].kinds[&Color::G]));
 }
 
 /// CR 605.3a: two reserve picks for one source's own cost, the player's and
@@ -1342,8 +1996,7 @@ fn two_picks_for_one_source_pay_together() {
         pays: None,
     }];
     let mut picks = vec![mtg_core::ReservePick {
-        color: Color::B,
-        bucket: None,
+        group: 0,
         pays: mtg_core::ReserveUse::Source {
             source: source.clone(),
         },
@@ -1363,10 +2016,7 @@ fn two_picks_for_one_source_pay_together() {
     let Shape::Pay { cost, pool, .. } = &decision.shape else {
         panic!("mana to make")
     };
-    let own = mtg_contracts::ManaCost {
-        generic: 2.into(),
-        colored: vec![],
-    };
+    let own = mtg_contracts::ManaCost::new(2, vec![]);
     let mut run = mtg_core::ManaRun::new(&staging);
     run.activated(&source);
     run.reached(Some(&source));
@@ -1423,4 +2073,31 @@ fn one_click_pays_generic_from_a_land_of_two_colors() {
             .collect();
         assert_eq!(clicked, colors, "{name}");
     }
+}
+
+/// CR 119.4, 605.3a: Auto leaves alone what costs life and doesn't tap; the
+/// player picks it again while it still helps.
+#[test]
+fn a_source_that_costs_life_is_picked_by_hand_and_again() {
+    let mut g = setup(
+        &[
+            record!("826d4279-1576-4898-a1c2-26fd547fb0d0"),
+            record!("ab9f03b4-eb67-4709-904d-abf4d491f0ee"),
+        ],
+        "any; 0B Treasonous Ogre; 0H Ash Zealot",
+    );
+    exec(&mut g, "cast 1; req");
+    assert_no_advice(&g, PlayerId(0));
+    let view = read(&mut g, 0);
+    let ogre = PlannedMana {
+        source: g.handle_for(PlayerId(0), g.obj(0)).unwrap(),
+        option: 0,
+        output: Some(0),
+        hybrid: vec![],
+        pays: None,
+    };
+    let once = staged(&g, &view, std::slice::from_ref(&ogre), &[], &[]);
+    assert!(!once.paid.covered && once.uses.iter().any(|open| !open.pays.is_empty()));
+    let twice = staged(&g, &view, &[ogre.clone(), ogre], &[], &[]);
+    assert!(twice.paid.covered);
 }

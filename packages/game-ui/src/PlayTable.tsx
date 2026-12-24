@@ -1,27 +1,31 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { defaultLook, Playmat, TableLookContext } from './TableLook.tsx';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { PlayContext, type PlayContextValue } from './play-context.ts';
 import { guardAdapter, viewerModel, type PlayAdapter, type PlayMenuTarget, type PlaySettings } from './play-adapter.ts';
 import type { PlayEffect } from './play-effect-model.ts';
-import { candidateSplit } from './play-groups.ts';
-import type { PlayDrawer, PlayFace, PlayTableModel, PlayZone } from './play-model.ts';
+import { Board, PlayPanorama, type Panorama } from './PlayPanorama.tsx';
+import type { PlayBlock, PlayDrawer, PlayFace, PlayTableModel, PlayZone } from './play-model.ts';
 import type { PlayRollOutcome } from './PlayRollNotice.tsx';
 import type { PlayReveal } from './PlayRevealNotice.tsx';
+import { PlayCastsView, type PlayCasts } from './PlayCasts.tsx';
 import { TableVoid } from './TableVoid.tsx';
 import { PlaySeatView } from './PlaySeat.tsx';
 import { PlayHorizon } from './PlayHorizon.tsx';
+import { PlayBlockLines } from './PlayBlockLines.tsx';
 import { PlayStackArrows, type PlayStackDot, type PlayStackOrder } from './PlayStack.tsx';
 import { PlayStackButton, type StackPeek } from './PlayStackButton.tsx';
 import { PlayManaPoolView } from './PlayMana.tsx';
 import mana from './PlayMana.module.css';
-import { joinRows } from './play-fit.ts';
 import { useRailNames } from './play-table-motion.ts';
-import { Battlefield, HandView, laneOrder, LaneView, moveFocus, OpeningField, PlayTableRail } from './PlayTableZones.tsx';
+import { HandView, moveFocus, OpeningField, PlayTableRail } from './PlayTableZones.tsx';
 import { PlayTableDrawer, PlayTableNotices, PlayTablePopups } from './PlayTablePanels.tsx';
 import { useOverlayBox, usePreviewDock, useStageBox, useTableStage } from './use-play-placements.ts';
 import { useStackDrawer, useTableLayout, useTableSeats } from './use-play-layout.ts';
 import { menuTitle, useTableControls, useTableEffects, useTableHover } from './use-play-table.ts';
 import surface from './surface.module.css';
 import styles from './PlayTable.module.css';
+
+const NO_BLOCKS: readonly PlayBlock[] = [];
 
 export interface PlayTableProps {
   model: PlayTableModel;
@@ -65,6 +69,8 @@ export interface PlayTableProps {
   onOverlayDismiss?: (() => void) | undefined;
   dockHeight?: number | undefined;
   drawer?: PlayDrawer | null | undefined;
+  /** Opponent boards above the viewer, in the order chosen at this table. */
+  panorama?: Panorama | undefined;
   /** The seat whose board is shown at full size in place of the viewer's,
    * or null for the viewer's own. Uncontrolled when undefined. View state
    * only: the table never asks the host to keep it. */
@@ -79,6 +85,10 @@ export interface PlayTableProps {
   rollNotice?: { outcome: PlayRollOutcome; early: boolean; clear?: boolean; onLand?: (id: number) => void; onDone: (id: number) => void } | null | undefined;
   /** Cards a player revealed, shown under their seat chip after any roll. */
   revealNotice?: { reveal: PlayReveal; onDone: (id: number) => void } | null | undefined;
+  /** What other players cast: a row over the felt, then a list beside the hand. */
+  casts?: PlayCasts | null | undefined;
+  /** The viewer puts that list away. */
+  onCastsDismiss?: (() => void) | undefined;
   /** A right-click on empty table space (not a card, pile, seat or
    * control): the host opens its table menu at the pointer. */
   onTableMenu?: ((x: number, y: number) => void) | undefined;
@@ -108,16 +118,18 @@ export interface PlayStage {
  * panel, hover preview, card menu and side drawer. The host supplies the
  * model and decides what every gesture means. */
 export function PlayTable({ model: given, adapter: host, settings, selected, onSelectionChange, onHoverChange, alternate = false, renderText,
-  label = 'Table', stackSlot, stackOrder, stackAction, stackDots, turn, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, focus, onFocusChange, keepFocus = false, highlight, rollNotice, revealNotice, onTableMenu, stage: given_stage = null }: PlayTableProps) {
+  label = 'Table', stackSlot, stackOrder, stackAction, stackDots, turn, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, panorama, focus, onFocusChange, keepFocus = false, highlight, rollNotice, revealNotice, casts, onCastsDismiss, onTableMenu, stage: given_stage = null }: PlayTableProps) {
   const root = useRef<HTMLDivElement>(null), stageRef = useRef<HTMLDivElement>(null), listedRef = useRef<PlayZone | null>(null);
+  const [draggedSeat, setDraggedSeat] = useState<string | null>(null);
   const [peek, setPeek] = useState<StackPeek | null>(null);
   const view = useMemo(() => viewerModel(host, given), [host, given]);
-  const model = view.model, actable = view.actable;
+  const model = view.model, actable = view.actable, side = model.player.id, viewer = model.viewer;
+  const mine = useCallback((seat: string | undefined) => seat === undefined || side === undefined || seat === side || seat === viewer, [side, viewer]);
   const adapter = useMemo(() => guardAdapter(host, actable), [host, actable]);
   const { focusId, setFocus, dragging, draggingStack, setDragging, over, setOver, pointed, setPointed, menu, setMenu, counters, setCounters, pendingCounters, shown, setShown, dock, setDock, frameHeight, setFrameHeight, timer, showing, shownRef, access, cards, hoverChange, select } = useTableControls({
     model, view, actable, selected, onSelectionChange, onHoverChange, focus, onFocusChange,
   });
-  const { lit, hover, inspect, hold, beginDrag, registerDrop, refocus, pointerOver } = useTableHover({
+  const { lit, hover, inspect, hold, yields, beginDrag, registerDrop, refocus, pointerOver } = useTableHover({
     root, model, settings, setShown, timer, showing, shownRef, hoverChange, setDragging, setOver,
   });
   const openMenu = useCallback((target: PlayMenuTarget, x: number, y: number, element: HTMLElement) => {
@@ -140,9 +152,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const { light, lighting, effectLit, marks, tip, showTip, tipEffects, tipRef, tipBox } = useTableEffects({ root, model, settings, highlight });
   const stackZone = model.stack?.id ?? null;
   const context = useMemo<PlayContextValue>(() => ({
-    adapter, settings, selected, select, hover, inspect, openMenu, openPileMenu, stackZone, dragging, draggingStack, beginDrag, registerDrop, over, openCounters,
-    counting: counters?.id ?? null, renderText, actable, lit: effectLit, light, marks, tip: showTip,
-  }), [adapter, settings, selected, select, hover, inspect, openMenu, openPileMenu, stackZone, dragging, draggingStack, beginDrag, registerDrop, over, openCounters, counters, renderText, actable, effectLit, light, marks, showTip]);
+    adapter, settings, selected, select, hover, yields, inspect, openMenu, openPileMenu, stackZone, dragging, draggingStack, beginDrag, registerDrop, over, openCounters,
+    counting: counters?.id ?? null, renderText, actable, mine, lit: effectLit, light, marks, tip: showTip,
+  }), [adapter, settings, selected, select, hover, yields, inspect, openMenu, openPileMenu, stackZone, dragging, draggingStack, beginDrag, registerDrop, over, openCounters, counters, renderText, actable, mine, effectLit, light, marks, showTip]);
 
   const opening = model.handReveal === 'full';
   const revealShown = Boolean(revealNotice && !rollNotice && !overlay && !opening);
@@ -150,7 +162,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     root, overlay: Boolean(overlay), onOverlayDismiss, opening, prompt: Boolean(prompt), revealShown,
   });
   const { shownSeat, seats, litSeats, attached, selectedSeats, rollSeat, rollAnchor, landedDiceId, setLandedDiceId, rollAnnouncement, announceRoll, listOpen, setListOpen, fit, fitted, plain, sizing } = useTableSeats({
-    model, view, adapter, settings, access, cards, selected, focusId, opening, lighting, rollNotice, band, box, tableWidth, promptRow, revealShown, revealRoom, noticeRow, setNoticeRoom,
+    model, view, adapter, settings, access, cards, selected, focusId, visibleSeats: panorama?.seats, opening, lighting, rollNotice, band, box, tableWidth, promptRow, revealShown, revealRoom, noticeRow, setNoticeRoom,
   });
   const [stageBox, setStageBox] = useState<CSSProperties | null>(null);
   usePreviewDock({ root, layout, stageRef, shown, setShown, setDock, model, box, cards, alternate, frameHeight, stageBox, givenStage: given_stage });
@@ -163,12 +175,15 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const menuItems = menu ? (menu.pile ? adapter.pileMenu?.(menu.pile) ?? [] : adapter.menu(menu.target)) : [];
   const menuGone = menu !== null && menuItems.length === 0;
   useEffect(() => { if (menuGone) setMenu(null); }, [menuGone]);
+  // A roll can come from a card on another board. Follow the roller, not the anchor.
+  const roller = rollNotice?.outcome.seat ?? rollSeat;
+  const look = useContext(TableLookContext);
   const board = shownSeat?.seat, zones = board?.zones ?? model.player.zones, piles = board?.piles ?? model.piles;
   const railRef = useRef<HTMLElement>(null);
   useRailNames(railRef, zones.map((zone) => [...zone.cards.map((card) => `${card.id}:${card.face.name}`), ...(zone.emblems ?? []).map((emblem) => `${emblem.name}:${emblem.text}`)].join(',')).join('|'));
   const matTone = useRef(1);
   if (board) matTone.current = board.tone ?? 1;
-  const [front = [], ...rest] = board?.battlefield ?? model.battlefield, stack = model.stack;
+  const stack = model.stack;
   // Only the player opens and closes the stack: emptying leaves it as it is.
   const listed = stack && listOpen ? stack : null;
   const { stackButton, asideRef, listId, closeList, focusList } = useStackDrawer({ listed, listedRef, setListOpen });
@@ -205,10 +220,11 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
       <div ref={layout} className={styles.layout} style={sizing} data-play-layout="" data-reveal={model.handReveal ?? 'peek'} data-seats={seats.length > 0 || undefined} data-prompt={prompted || undefined}
         data-stage={stage ? stage.open ? 'open' : 'shut' : undefined}>
         <div className={styles.felt} aria-hidden="true" data-play-felt="" data-seat={board ? '' : undefined}
-          style={{ '--game-seat': `var(--game-seat-${matTone.current})` } as CSSProperties} />
+          style={{ '--game-seat': `var(--game-seat-${matTone.current})` } as CSSProperties}>{!panorama && <Playmat seat={board ? 'opponent' : 'viewer'} />}</div>
         {seats.length > 0 && <div ref={band} className={styles.seats} role="group" aria-label="Players" data-play-seats="">
           {seats.map(({ seat, shown, readOnly, self, player, handle }, i) => <PlaySeatView key={seat.id} seat={seat} attached={attached.filter((on) => on.seat === seat.id)}
             width={fit?.seatWidths[i]} cells={fit?.seatCells} plain={plain} lit={lit === seat.id || selectedSeats.has(seat.id) || Boolean(litSeats?.has(seat.id)) || (!rollAnchor && rollSeat === seat.id)} self={self} shown={shown} readOnly={readOnly} handle={handle}
+            visible={panorama?.seats.includes(seat.id) ?? false} onDragSeat={panorama && !self && seat.battlefield ? setDraggedSeat : undefined}
             onShow={shown && (self || player) ? undefined : self || shown ? () => setFocus(null) : seat.battlefield && !seat.out ? () => setFocus(seat.id) : undefined} />)}
         </div>}
         {seats.length > 0 && <PlayHorizon band={band}
@@ -217,12 +233,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
           {hand}
           {prompt && <div className={styles.openingPrompt} data-play-opening-prompt=""><TableVoid>{prompt}</TableVoid></div>}
         </OpeningField> : <>
-          <Battlefield seat={board} order={[front, ...rest].flat().map((lane) => `${lane.id}=${laneOrder(lane, candidateSplit(adapter))}`).join('|')}>
-            {joinRows([front, ...rest], fit?.rows ?? (settings.rows === 2 ? 2 : 3))
-              .map((row, r) => <div key={r} className={styles.row} data-play-row="">
-                {row.map((lane, i) => <LaneView key={lane.id} lane={lane} seat={board?.id} gap={fit?.gaps[r]?.[i]} wrap={fit?.wraps[r]} />)}
-              </div>)}
-          </Battlefield>
+          {panorama ? <PlayPanorama model={model} panorama={panorama} onHome={() => setFocus(null)} dragged={draggedSeat} />
+            : <Board seat={board} rows={board?.battlefield ?? model.battlefield} fit={fit} />}
           {prompted && <div ref={promptRef} className={styles.prompt} data-play-prompt=""><TableVoid>{prompt}</TableVoid></div>}
           <div className={styles.handRow}>{hand}</div>
           {model.player.pool && <PlayManaPoolView className={mana.shelf} pool={model.player.pool} label={`${model.player.name}: mana pool`}
@@ -230,9 +242,12 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         </>}
         <PlayTableRail railRef={railRef} label={`${board?.name ?? model.player.name}: command zone and piles`} board={board} zones={zones} piles={piles}
           overlayOpen={Boolean(overlay) && overlayPlacement !== 'dock'} overlayAnchor={overlayAnchor} />
-        <PlayTableNotices layout={layout} rollNotice={rollNotice} revealNotice={revealNotice} turn={turn} overlay={overlay}
-          rollAnchor={rollAnchor} rollSeat={rollSeat} landedDiceId={landedDiceId} setLandedDiceId={setLandedDiceId}
-          rollAnnouncement={rollAnnouncement} announceRoll={announceRoll} setRevealRoom={setRevealRoom} />
+        <TableLookContext.Provider value={roller && roller !== model.player.id ? defaultLook : look}>
+          <PlayTableNotices layout={layout} rollNotice={rollNotice} revealNotice={revealNotice} turn={turn} overlay={overlay}
+            rollAnchor={rollAnchor} rollSeat={rollSeat} landedDiceId={landedDiceId} setLandedDiceId={setLandedDiceId}
+            rollAnnouncement={rollAnnouncement} announceRoll={announceRoll} setRevealRoom={setRevealRoom} />
+        </TableLookContext.Provider>
+        {casts && !opening && <PlayCastsView casts={casts} layout={layout} onDismiss={onCastsDismiss} />}
         {stage && <div className={styles.veil} aria-hidden="true" />}
         {stage && <div ref={stageRef} className={styles.stage} data-open={stage.open || undefined} data-from={origin ? '' : undefined} inert={!stage.open} aria-hidden={!stage.open || undefined}
           style={stageBox ?? { opacity: 0 }}>{stage.content}</div>}
@@ -249,6 +264,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         menuItems={menuItems} pendingCounters={pendingCounters} openCounters={openCounters} refocus={refocus} setMenu={setMenu}
         counters={counters} counterCard={counterCard} setCounters={setCounters} adapter={adapter} model={model}
         alternate={alternate} hold={hold} setFrameHeight={setFrameHeight} />
+      {!opening && <PlayBlockLines table={root} blocks={model.blocks ?? NO_BLOCKS} />}
       {peek && stack && <PlayStackArrows table={root} source={peek.source} cards={[...stack.cards, ...stackOrder?.cards ?? []]} shown={[peek.shown]} />}
     </div>
     {stack && stackSlot?.(<PlayStackButton zone={stack} order={stackOrder} open={Boolean(listed)} list={listId} button={stackButton} action={stackAction}

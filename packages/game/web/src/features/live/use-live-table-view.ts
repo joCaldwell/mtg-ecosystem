@@ -1,17 +1,20 @@
 import { useMemo, useState } from 'react';
-import type { PlayCard, PlayReveal, PlayTableModel } from '@multiverse/game-ui';
+import type { PlayCard, PlayPile, PlayReveal, PlayTableModel } from '@multiverse/game-ui';
 import type { DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
-import { castCosts, seatHandle, type TableDraft, type TablePick } from '../../decisions/table-choice.ts';
+import { castCosts, costCuts, seatHandle, type TableDraft, type TablePick } from '../../decisions/table-choice.ts';
 import type { TablePairing } from '../../decisions/table-pairing.ts';
 import { coinPromptInterrupts, type QueuedCoin } from '../../presentation/coin-feed.ts';
-import { seatForecasts, type CombatForecast } from '../../presentation/combat-forecast.ts';
+import { seatForecasts, walkerForecast, type CombatForecast } from '../../presentation/combat-forecast.ts';
 import { heldSeat } from '../../presentation/live-beats.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import { decisionImage, type PrintedSource, type View } from '../../presentation/live-printings.ts';
-import { declareStep, undeclared, withAttackers, withCosts, withCurrent, withMove, withPairs, withReasons, withSlotMarks, withTapped, type Declaration, type Move } from './live-table-model.ts';
+import { declareStep, mapCards, undeclared, withAttackers, withAway, withCosts, withCurrent, withCuts, withFights, withMove, withPairs, withReasons, withSlotMarks, withTapped, type Declaration, type Move } from './live-table-model.ts';
 import type { LivePayment } from './use-live-payment.ts';
 
 export interface LiveTableViewInput {
+  readonly visibleSeats: readonly string[] | undefined;
+  /** The seat whose board shows in place of the viewer's, outside Panorama. */
+  readonly focus: string | null;
   readonly own: string;
   readonly model: LiveTableModel;
   readonly ordered: PlayTableModel;
@@ -33,11 +36,13 @@ export interface LiveTableViewInput {
   /** The open pick is among permanents on the battlefield. */
   readonly boardPick: boolean;
   readonly picks: TableDraft;
+  /** The attackers the viewer last chose to exert. */
+  readonly exerted: readonly string[];
   readonly move: Move | null;
   readonly payment: LivePayment;
   readonly acting: number | null;
   readonly passing: boolean;
-  readonly beat: { readonly stack: readonly PlayCard[] | null; readonly owed: Parameters<typeof heldSeat>[1] };
+  readonly beat: { readonly stack: readonly PlayCard[] | null; readonly owed: Parameters<typeof heldSeat>[1]; readonly landing: ReadonlySet<string>; readonly skipRollThrough: number; readonly onRollLand: (id: number) => void };
   readonly ended: boolean;
   readonly forecast: readonly CombatForecast[] | undefined;
   /** The viewer picks attackers: any seat may come to have a forecast. */
@@ -52,14 +57,15 @@ export interface LiveTableViewInput {
 /** Builds the display table model (attackers row, drafted pairs/marks/taps,
  * beat-held seat stats and stack) plus coin/dice and reveal notices. */
 export function useLiveTableView({
-  own, model, ordered, view, cards, cardAt, aliases, chipNames, seatName, tones,
-  request, asked, explanation, current, inFlight, pick, pairing, boardPick, picks, move, payment,
+  visibleSeats, focus, own, model, ordered, view, cards, cardAt, aliases, chipNames, seatName, tones,
+  request, asked, explanation, current, inFlight, pick, pairing, boardPick, picks, exerted, move, payment,
   acting, passing, beat, ended, forecast, attacking, coin, coinSources, onCoinDone, reveal, onRevealDone,
 }: LiveTableViewInput) {
   const bottoming = asked?.reason.reason === 'bottom_opening';
   // Pairs are drawn only while their decision is current.
   const costed = asked && (current || inFlight) ? asked : null;
-  const fronted = useMemo(() => withAttackers(costed ? withCosts(ordered, castCosts(costed, explanation)) : ordered, view, cards), [ordered, view, cards, costed, explanation]);
+  const fronted = useMemo(() => withAway(withAttackers(costed ? withCuts(withCosts(ordered, castCosts(costed, explanation)), costCuts(costed, explanation)) : ordered, view, cards, visibleSeats),
+    view, cards, new Set(visibleSeats ? [own, ...visibleSeats] : [focus ?? own])), [ordered, view, cards, costed, explanation, visibleSeats, focus, own]);
   // The card a choice is about, such as a land entering, rings as what the
   // viewer is answering; it is not a pick.
   const about = current ? explanation?.about ?? pick?.subject?.handle ?? null : null;
@@ -86,19 +92,21 @@ export function useLiveTableView({
   if (declaring ? declared?.asked !== asked || declared.picks !== picks || declared.pairing !== pairing : declared && !undeclared(declared, view))
     setDeclared(declaring ? { step: declareStep(view), pairing: declaring, asked: asked!, picks } : null);
   const pairs = current && pairing && asked ? { pairing, asked, picks } : declared;
+  // Declaring again, or while core asks what to exert, no earlier answer shows.
+  const exerting = declaring || current && asked?.reason.reason === 'optional_attack_costs' ? [] : exerted;
 
   const shown = useMemo(() => {
-    const base: PlayTableModel = pairs ? withPairs(fronted, pairs.pairing, pairs.asked, pairs.picks)
+    const base: PlayTableModel = pairs ? withPairs(fronted, pairs.pairing, pairs.asked, pairs.picks, exerting)
       : about ? withCurrent(fronted, about)
       : (() => {
         // Cards chosen for the bottom sit lower and dimmer, as in the playtester.
         const bottom = current && bottoming && pick ? new Set(picks.flat().flatMap((index) => pick.options.filter((o) => o.index === index).map((o) => o.handle))) : null;
         return bottom?.size ? { ...fronted, hand: { ...fronted.hand, cards: fronted.hand.cards.map((card) => bottom.has(card.id) ? { ...card, setAside: true } : card) } } : fronted;
       })();
-    const marked = withSlotMarks(withReasons(base, choosing ? view : null, done.filter((id) => id !== about)), { view, chipNames, tones, request, current, pick, asked, explanation, picks, aliases });
+    const marked = withSlotMarks(withReasons(withFights(base, view, !!current && pairing?.role === 'block'), choosing ? view : null, done.filter((id) => id !== about)), { view, chipNames, tones, request, current, pick, asked, explanation, picks, aliases });
     const paying = payment.poolLeft && marked.player.pool ? { ...marked, player: { ...marked.player, pool: payment.poolLeft } } : marked;
     return withTapped(withMove(paying, move), new Set([...payment.used, ...costTaps, ...payment.tapReserved.keys()]), payment.payment?.tapped ?? null);
-  }, [current, fronted, pairing, declared, asked, picks, bottoming, pick, payment.tapKey, JSON.stringify(payment.poolLeft), move, payment.payment, aliases, explanation, chipNames, view.choosing, tones, request, choosing, answered]);
+  }, [current, fronted, pairing, declared, exerted, asked, picks, bottoming, pick, payment.tapKey, JSON.stringify(payment.poolLeft), move, payment.payment, aliases, explanation, chipNames, view.choosing, tones, request, choosing, answered]);
 
   // The table waits on another seat: its chip says so.
   const table = useMemo(() => {
@@ -107,13 +115,23 @@ export function useLiveTableView({
     // Life and hand size a beat has still to land read as they were until then.
     const held = beat.owed.size ? { ...waits, player: heldSeat(waits.player, beat.owed),
       ...(waits.opponents ? { opponents: waits.opponents.map((seat) => heldSeat(seat, beat.owed)) } : {}) } : waits;
+    // A pile takes a card once it has landed there.
+    const pile = (of: PlayPile): PlayPile => {
+      const ids = of.ids?.filter((id) => !beat.landing.has(id));
+      if (!ids || ids.length === of.ids!.length) return of;
+      return { ...of, ids, count: of.count - of.ids!.length + ids.length, top: ids.length ? model.pileCards.get(of.id)?.find((card) => card.id === ids.at(-1)) ?? null : null };
+    };
+    const piled = beat.landing.size ? { ...held, piles: held.piles.map(pile),
+      ...(held.opponents ? { opponents: held.opponents.map((seat) => seat.piles ? { ...seat, piles: seat.piles.map(pile) } : seat) } : {}) } : held;
     const said = seatForecasts(ended ? undefined : forecast, model.commanders);
     const seat = <T extends { readonly id?: string }>(of: T) => ({ ...of, forecast: said.get(of.id ?? own) ?? null });
-    const told = said.size || attacking ? { ...held, player: seat(held.player), ...(held.opponents ? { opponents: held.opponents.map(seat) } : {}) } : held;
+    const told = said.size || attacking ? { ...piled, player: seat(piled.player), ...(piled.opponents ? { opponents: piled.opponents.map(seat) } : {}) } : piled;
+    const walkers = ended ? [] : forecast?.filter((row) => row.permanent) ?? [];
+    const foretold = walkers.length ? mapCards(told, (card) => walkerForecast(card, walkers)) : told;
     // An ended game's stack never resolves: the finished table shows none.
     const stackCards = ended ? [] : beat.stack;
-    return stackCards && told.stack ? { ...told, stack: { ...told.stack, cards: stackCards } } : told;
-  }, [shown, acting, beat.stack, beat.owed, ended, forecast, attacking, model.commanders, own]);
+    return stackCards && foretold.stack ? { ...foretold, stack: { ...foretold.stack, cards: stackCards } } : foretold;
+  }, [shown, acting, beat.stack, beat.owed, beat.landing, model.pileCards, ended, forecast, attacking, model.commanders, own]);
 
   const flip = coin?.outcome;
   const flipSource = flip?.source;
@@ -122,14 +140,14 @@ export function useLiveTableView({
   const flipSeat = flip ? seatHandle(flip.player) : '';
   const flipPlayer = flipSeat === own ? model.player.name : model.opponents?.find((seat) => seat.id === flipSeat)?.name;
   const rollNotice = coin && flip && onCoinDone ? {
-    outcome: { id: flip.id, coins: flip.kind === 'coin' ? flip.coins : [],
+    outcome: { id: flip.id, instant: flip.id <= beat.skipRollThrough, coins: flip.kind === 'coin' ? flip.coins : [],
       dice: flip.kind === 'dice' ? flip.dice.map((die) => ({ sides: die.sides, value: die.natural })) : undefined, seat: flipSeat, player: flipPlayer ?? `Seat ${flip.player + 1}`,
       source: { card: flipCard?.id ?? null, name: flipCard?.face.name ?? flipPrinted?.name ?? null,
         image: decisionImage(flipCard, flipPrinted) } },
     early: coinPromptInterrupts(coin.prompt, current && request?.player === view.viewer ? request.token : null, passing),
     // A choice among permanents or a payment: the notice never stands in its way.
     clear: current && !passing && (!!pairing || boardPick || !!payment.payment || asked?.shape.shape === 'pay'),
-    onDone: onCoinDone,
+    onLand: beat.onRollLand, onDone: onCoinDone,
   } : null;
   const revealNotice = reveal && onRevealDone ? { reveal: { ...reveal, seat: seatHandle(reveal.player), player: seatName(reveal.player) }, onDone: onRevealDone } : null;
 

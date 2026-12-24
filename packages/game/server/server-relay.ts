@@ -83,7 +83,7 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
   function offer(connection: Connection, hello: Hello): SiteMessage {
     const required = !qualified(hello);
     const waiting_for_games = required && !!options.release && (options.updateBlocked(connection.server, connection.user)
-      || [...connection.pending.values()].some(({ op, speculative }) => op === "admit" || op === "check_board" || op === "claim" || (op === "ensure" && !speculative) || op === "stop"));
+      || [...connection.pending.values()].some(({ op, speculative }) => op === "admit" || op === "check_board" || op === "branch" || op === "claim" || (op === "ensure" && !speculative) || op === "stop"));
     return { type: "update", required, waiting_for_games, release: required && !waiting_for_games ? options.release ?? null : null };
   }
   const heartbeat = setInterval(() => void (async () => {
@@ -126,6 +126,12 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
       lifecycle_qualified: hello.lifecycle_qualified,
       admit: async (decks, signal) => await call("admit", { decks }, signal) as Awaited<ReturnType<NativeGameAdapter["admit"]>>,
       checkBoard: async (board, signal) => await call("check_board", { board }, signal) as Awaited<ReturnType<NativeGameAdapter["checkBoard"]>>,
+      branch: async (source, target, locator, signal) => {
+        const result = await call("branch", { source, target, locator }, signal) as { catalog_sha256?: unknown; initial_boundary?: unknown } | null;
+        if (!result || typeof result !== "object" || typeof result.catalog_sha256 !== "string" || !/^[a-f0-9]{64}$/.test(result.catalog_sha256)
+          || typeof result.initial_boundary !== "number" || !Number.isSafeInteger(result.initial_boundary) || result.initial_boundary < 1) throw failure();
+        return { catalog_sha256: result.catalog_sha256, initial_boundary: result.initial_boundary };
+      },
       ensure: async (game, signal, board) => { await call("ensure", { game, board }, signal); },
       status: async (game, signal) => await call("status", { game }, signal) as Awaited<ReturnType<NativeGameAdapter["status"]>>,
       ensureWithStatus: async (game, opts, signal) => {
@@ -144,6 +150,7 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
         if (!result?.answer || !result.started) throw failure();
         return result;
       },
+      lastAnswer: async (game, signal) => await call("last_answer", { game }, signal) as number,
       proxy: async (game, proxied, signal) => unpack(await call("proxy", { game, request: proxied }, signal)),
       humanBootstrap: async (game, signal) => {
         const bytes = await call("bootstrap", { game }, signal);

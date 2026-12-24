@@ -56,10 +56,11 @@ pub(super) fn target_reads<'a>(
 ) -> TargetReads<'a> {
     let event_stat = |amount: &ast::Amount| match crate::operands::measured_attribute(amount)? {
         (object @ (ast::ObjectRef::That(_) | ast::ObjectRef::It(_)), stat) => {
-            match referent::resolve(cx, object).ok()? {
-                object @ Ref::EventObject { .. } => Some(Amount::StatOf { object, stat }),
-                _ => None,
-            }
+            let role = references::object(object)?.event_object_role()?;
+            (cx.event.supplies_object(role)).then_some(Amount::StatOf {
+                object: Ref::EventObject { role },
+                stat,
+            })
         }
         _ => None,
     };

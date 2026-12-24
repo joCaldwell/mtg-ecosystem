@@ -95,39 +95,15 @@ impl<'a, 'e> Walk<'a, 'e> {
         })
     }
 
-    pub(super) fn step_projection(
-        &self,
-        step: u32,
-        role: StepRole,
-    ) -> Result<&StepProducer, KirError> {
-        let Some(Some(producer)) = self.steps.get(step as usize) else {
-            return scope(format!("step {step} has no dominating projection"));
-        };
-        if self.member_steps {
-            return scope("a player member reads an earlier step only as its result set");
+    /// CR 608.2h: a read that measures an object of an earlier action says
+    /// which side of the action it means; any other read has none.
+    pub(super) fn sided(&self, reference: &Ref, measured: bool) -> Result<(), KirError> {
+        match reference {
+            Ref::Past { side, .. } if side.is_some() != measured => {
+                kind("the side of an earlier action's object")
+            }
+            _ => Ok(()),
         }
-        if !self.direct_sequence_member
-            || !producer
-                .signature
-                .map_or(role == producer.control_role, |s| {
-                    s.projections.contains(&role)
-                })
-        {
-            return scope(format!("step {step} does not supply {role:?} here"));
-        }
-        if self.player_group.is_some()
-            && !(role == StepRole::Objects
-                && producer
-                    .signature
-                    .is_some_and(|s| s.verb == EvaluatedVerb::CreateTokens))
-            && !(role == StepRole::Amount
-                && producer
-                    .signature
-                    .is_some_and(|s| s.verb == EvaluatedVerb::Discard))
-        {
-            return scope("unproved player member result");
-        }
-        Ok(producer)
     }
 
     pub(super) fn reference(&mut self, reference: &Ref) -> Result<RefKind, KirError> {
@@ -137,8 +113,8 @@ impl<'a, 'e> Walk<'a, 'e> {
                 Ref::Target { slot } => {
                     self.out.target_slots.insert(*slot);
                 }
-                Ref::StepResult { step, .. } => {
-                    self.step_reads.insert(*step);
+                Ref::Past { of, .. } => {
+                    self.past_reads.insert(*of);
                 }
                 Ref::EventObject { .. } | Ref::EventPlayer { .. } => {
                     if let Some(found) = &mut self.event_subject {
@@ -148,7 +124,6 @@ impl<'a, 'e> Walk<'a, 'e> {
                 Ref::BoundVar { id } => {
                     self.bound_reads.insert(*id);
                 }
-                Ref::Captured => self.reads_capture = true,
                 _ => {}
             }
             if let Some(reads) = &mut self.absent_reads {
@@ -281,7 +256,11 @@ impl<'a, 'e> Walk<'a, 'e> {
             // one object, the resolving invocation reads it, from last known
             // information once it has left (CR 608.2h). A trigger pays no
             // cost.
-            Ref::CostResult { role } => {
+            Ref::Past {
+                of: Past::Cost,
+                role,
+                ..
+            } => {
                 let removal_amount = *role == StepRole::Amount
                     && self.env.context == Context::Activated
                     && !self.env.granted
@@ -300,14 +279,25 @@ impl<'a, 'e> Walk<'a, 'e> {
                     StepRole::Amount => RefKind::Number,
                 }
             }
-            Ref::StepResult { step, role } => {
-                let producer = self.step_projection(*step, *role)?;
+            Ref::ChosenOpponent => {
+                let entering = self.env.context == Context::Triggered
+                    && self.env.event == Some(&EventPattern::self_enters());
+                if !(entering || self.env.context == Context::Spell)
+                    || !self.env.cast_options.iter().any(|o| o.opponent)
+                {
+                    return scope("no opponent was chosen for this object's cast");
+                }
+                RefKind::Player
+            }
+            Ref::Past {
+                of: Past::Kept { id },
+                role,
+                ..
+            } => {
+                let producer = self.kept_projection(*id, *role)?;
                 // CR 401.2: a generic pool reads the prior objects, never
                 // the public successors a library search supplies.
-                if producer
-                    .signature
-                    .is_some_and(|s| s.verb == EvaluatedVerb::Search)
-                {
+                if producer.verb() == Some(EvaluatedVerb::Search) {
                     return unaudited("search result outside a live battlefield recipient");
                 }
                 match role {
@@ -323,8 +313,6 @@ impl<'a, 'e> Walk<'a, 'e> {
             }
             Ref::AttachedTo => RefKind::Object,
             Ref::AttachedPlayer => return scope("enchanted player outside event or static scope"),
-            // CR 603.7c: a departed target is read only as its controller.
-            Ref::Captured => return scope("captured target outside its controller"),
             // CR 400.7f, 603.6e, 704.5m: an Aura's host-departure trigger
             // finds the card the Aura became in its owner's graveyard.
             Ref::SourceSuccessor
@@ -334,8 +322,16 @@ impl<'a, 'e> Walk<'a, 'e> {
             {
                 RefKind::Object
             }
+            // CR 400.7j: a cost's exile finds the card it exiled.
+            Ref::SourceSuccessor
+                if self.env.exiles_source
+                    && self.env.context == Context::Activated
+                    && self.env.source_zone == crate::FunctioningZone::Battlefield =>
+            {
+                RefKind::Object
+            }
             Ref::SourceSuccessor => {
-                return scope("source successor outside an Aura's host-departure trigger");
+                return scope("source successor outside a departure that names it");
             }
             Ref::EventObject { role } => {
                 if self.env.event.is_none() || self.env.context != Context::Triggered {
@@ -419,9 +415,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             PlayerExpr::Is { who } => self
                 .expect(who, &[RefKind::Player, RefKind::Players], "player")
                 .map(drop),
-            PlayerExpr::ControllerOf {
-                object: Ref::Captured,
-            } if self.captured_facts == Some(true) => Ok(()),
+            PlayerExpr::ControllerOf { object } if self.took_controller(object) => Ok(()),
             PlayerExpr::ControllerOf { object } => self
                 .expect(
                     object,
@@ -492,6 +486,31 @@ impl<'a, 'e> Walk<'a, 'e> {
         Ok(())
     }
 
+    /// What a later step may know of the objects `var` names: whether they
+    /// are at most one, and whether every player saw them.
+    pub(super) fn pick(&mut self, var: u32, single: bool, shown: bool) {
+        for (known, vars) in [
+            (single, &mut self.single_vars),
+            (shown, &mut self.shown_vars),
+        ] {
+            if known {
+                vars.insert(var);
+            } else {
+                vars.remove(&var);
+            }
+        }
+    }
+
+    /// What an enclosing choice or count took as `id`, when it took cards.
+    pub(super) fn card_pool(&self, id: u32) -> Option<&CardPool> {
+        self.card_pools.iter().rev().find(|pool| pool.var == id)
+    }
+
+    /// The one player's library or hand that `id` shows cards of.
+    pub(super) fn inspected_zone(&self, id: u32) -> Option<&InspectedZone> {
+        (self.inspected_zones.iter().rev()).find(|zone| zone.var == id)
+    }
+
     /// CR 608.2d: only a battlefield selection proves that every
     /// member of a bound pool is a permanent.
     pub(super) fn chosen_permanents(&self, what: &SetExpr) -> bool {
@@ -500,10 +519,12 @@ impl<'a, 'e> Walk<'a, 'e> {
     }
 
     /// CR 608.2c, 608.2h: the battlefield snapshot of the enclosing
-    /// [`Node::BindObjects`], never a graveyard one.
+    /// [`Node::BindObjects`], never a graveyard one, or the permanents an
+    /// earlier step acted on or put there.
     pub(super) fn counted_permanents(&self, what: &SetExpr) -> bool {
         matches!(what, SetExpr::Pool { pool: Ref::BoundVar { id } }
-            if self.counted_pool == Some(*id) && !self.graveyard_pools.contains(id))
+            if self.counted_pool == Some(*id) && self.card_pool(*id).is_none())
+            || self.earlier_permanents(what)
     }
 
     /// CR 109.2, 608.2d, 701.15a: a pool chosen from among creatures.

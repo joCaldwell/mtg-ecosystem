@@ -7,13 +7,16 @@ import styles from "./Dialog.module.css";
 
 export interface DialogProps {
   title: ReactNode;
+  /** The body supplies its own toolbar and close button. Keep the accessible title. */
+  hideHeader?: boolean;
   onClose: () => void;
   /** An inner inspection view can go back before Escape closes the sheet. */
   onEscape?: () => void;
   /** A pending write keeps the dialog open until the result is known. */
   busy?: boolean;
-  /** `sm` is the confirmation: narrow, a smaller question, soft body text. */
-  width?: "sm" | "md" | "lg" | "wide";
+  /** `sm` is the confirmation: narrow, a smaller question, soft body text.
+   *  `gallery` fits five deck covers across. */
+  width?: "sm" | "md" | "lg" | "wide" | "gallery";
   /** `sheet` rises from the bottom edge at full width: the touch form (DESIGN.md). */
   placement?: "center" | "sheet" | "drawer";
   children: ReactNode;
@@ -31,7 +34,7 @@ export interface ArtRef {
 }
 
 /** Native modal semantics keep the surrounding document inert and restore focus. */
-export function Dialog({ title, onClose, onEscape, busy = false, width = "md", placement = "center", children, footer, bodyClassName, art }: DialogProps) {
+export function Dialog({ title, hideHeader, onClose, onEscape, busy = false, width = "md", placement = "center", children, footer, bodyClassName, art }: DialogProps) {
   const titleId = useId();
   const panel = useRef<HTMLDialogElement>(null);
   const pressedOutside = useRef(false);
@@ -83,12 +86,12 @@ export function Dialog({ title, onClose, onEscape, busy = false, width = "md", p
         </div>
       ) : null}
       <div className={styles.main}>
-        <div className={styles.head}>
+        {hideHeader ? <h2 id={titleId} className="visually-hidden">{title}</h2> : <div className={styles.head}>
           <h2 id={titleId} className={styles.title}>{title}</h2>
           <IconButton label="Close" size={placement !== "center" ? "touch" : "sm"} onClick={onClose} disabled={busy}>
             <Icon name="close" />
           </IconButton>
-        </div>
+        </div>}
         <div className={cx(styles.body, bodyClassName)}>{children}</div>
         {footer ? <div className={styles.footer}>{footer}</div> : null}
       </div>

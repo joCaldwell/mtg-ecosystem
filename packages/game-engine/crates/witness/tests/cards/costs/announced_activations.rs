@@ -93,7 +93,7 @@ fn hybrid_x_and_phyrexian_activated_announcements() {
         &mut g,
         "req; chk reason=Targets; restore; t 5; chk cost=2+R,G",
     );
-    assert_eq!(g.top().unwrap().x, Some(2.into()));
+    assert_eq!(g.top().unwrap().declaration.x, Some(2.into()));
     exec(
         &mut g,
         "pay 1..=4; settle; chk pt 5=4/2; chk has_kw 5=Trample",
@@ -143,13 +143,10 @@ fn simulator_develop_announces_x_and_hybrid_phyrexian_activations() {
 
     let mut spider = mtg_witness::lower(SILKLASH_SPIDER);
     spider.activated[0].cost = ActivationCost(vec![CostTerm::Mana {
-        cost: ManaCost {
-            generic: 0.into(),
-            colored: vec![],
-        },
+        cost: ManaCost::new(0, vec![]),
     }]);
     spider.activated[0].hybrid_mana = vec![ColorHybridSymbol {
-        colors: [HybridPayment::Mana(Color::G), HybridPayment::PayTwoLife],
+        colors: vec![HybridPayment::Mana(Color::G), HybridPayment::PayTwoLife],
     }];
     spider.capabilities = spider.requirements();
     spider.validate().unwrap();
@@ -243,6 +240,40 @@ fn develop_uses_a_free_ability_once_a_turn() {
         ),
         std::array::from_fn::<_, 17, _>(|use_| use_ < 16)
     );
+}
+
+/// CR 119.4, 119.8, 734.1: Develop plans no mana ability for the life a cost
+/// takes, so it tries a cost only such an ability makes payable once a turn.
+#[test]
+fn develop_tries_an_unpayable_life_cost_once() {
+    const EMPERION: &str = "0B Platinum Emperion; 0B Ashnod's Altar";
+    let cards = [
+        record!("776341cb-d2ec-423f-9250-92dc8bd8d503"),
+        record!("1b3d7fce-e9fe-4176-9d9a-472415826cdd"),
+        record!("579cbd92-797f-4cdf-91ed-fca7a523eae5"),
+        record!("1ff62220-be95-4901-b8d8-812b9a1a1b0a"),
+        record!("4d18bcba-a346-445e-a182-6cc30b7e066d"),
+        record!("bcd2f70c-36c2-44b2-9d4b-1000e9bb62b6"),
+    ];
+    for board in [
+        "life 0=2; 0H Bitter Triumph; 0B Swamp*2; 0B Pristine Talisman; 1B Grizzly Bears",
+        &format!("0G Deep Analysis; 0B Island*2; {EMPERION}"),
+        &format!("0B Greed; 0B Swamp; {EMPERION}"),
+    ] {
+        let mut g = setup(&cards, &format!("any; {board}; libs Island*8"));
+        let prepared = g.prepared.clone();
+        let mut bot = Strategy::new(&prepared.catalog, Policy::Develop, [0; 4]);
+        let passed = (0..24).any(|_| {
+            let d = g.req();
+            if d.player != PlayerId(0) {
+                return true;
+            }
+            let answer = bot.choose_with_game(&g.observe_seat(0), &g).unwrap();
+            g.reply(&d, answer);
+            false
+        });
+        assert!(passed, "Develop never passed: {board}");
+    }
 }
 
 /// CR 712.6d: a transformed permanent has only its back face's abilities.

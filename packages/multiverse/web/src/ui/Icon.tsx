@@ -4,6 +4,10 @@ import type { SVGAttributes } from "react";
 // the same weight.
 const folder = "M1.5 4a1 1 0 011-1H6l1.5 2h6a1 1 0 011 1v6a1 1 0 01-1 1h-11a1 1 0 01-1-1z";
 const PATHS = {
+  lock: "M4 7h8q1 0 1 1v5q0 1-1 1H4q-1 0-1-1V8q0-1 1-1M5 7V5a3 3 0 0 1 6 0v2M8 10v1",
+  unlock: "M4 7h8q1 0 1 1v5q0 1-1 1H4q-1 0-1-1V8q0-1 1-1M10 7V4a2.5 2.5 0 0 1 5 0M8 10v1",
+  shuffle: "M1.5 4H3c4 0 5 8 9 8h2m-2-2 2 2-2 2M1.5 12H3c1.3 0 2.3-.8 3.4-2.1M9.4 6.1C10.4 4.8 11 4 12 4h2m-2-2 2 2-2 2",
+  dice: "M4 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2M5 5h.2M11 5h.2M8 8h.2M5 11h.2M11 11h.2",
   bot: "M2 5h12v9H2zM8 5V2M6.5 2h3M5.5 8v3M10.5 8v3",
   folder,
   group: "M2 2.5h9 M5 5.5h9 M2 10h9 M5 13h9",
@@ -23,6 +27,7 @@ const PATHS = {
   // The left rail itself: a panel with its divider, the chevron says which way it moves.
   sidebarCollapse: "M3 2.5h10a1 1 0 011 1v9a1 1 0 01-1 1H3a1 1 0 01-1-1v-9a1 1 0 011-1z M6 2.5v11 M11 6L9 8l2 2",
   sidebarExpand: "M3 2.5h10a1 1 0 011 1v9a1 1 0 01-1 1H3a1 1 0 01-1-1v-9a1 1 0 011-1z M6 2.5v11 M9 6l2 2-2 2",
+  pencil: "M2 14l3.5-.8L14 4.7 11.3 2 2.8 10.5z M9.5 3.8l2.7 2.7",
   close: "M4 4l8 8 M12 4l-8 8",
   check: "M3 8.5l3.2 3.2L13 4.8",
   plus: "M8 3v10 M3 8h10",

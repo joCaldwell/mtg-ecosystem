@@ -11,21 +11,7 @@ const ASHNODS_ALTAR: &str = record!("4d18bcba-a346-445e-a182-6cc30b7e066d");
 const BEASTMASTER_ASCENSION: &str = record!("11b5308d-5bc0-4782-875f-a28be36e665d");
 
 fn mana(generic: i64, colored: &[Color]) -> ManaCost {
-    ManaCost {
-        generic: Quantity::from(generic),
-        colored: colored.to_vec(),
-    }
-}
-
-fn quote_cost(g: &Game, oid: &str) -> ManaCost {
-    let obs = g.observe_seat(0);
-    let card = obs
-        .view
-        .objects
-        .iter()
-        .find(|o| o.oracle_id == oid)
-        .unwrap();
-    g.quote_cast_cost(PlayerId(0), &card.handle, None).unwrap()
+    ManaCost::new(Quantity::from(generic), colored.to_vec())
 }
 
 /// CR 508.1c, 601.2f, 604.1, 613: live static rule conditions on Bolt Bend (layer-7c power),
@@ -33,14 +19,13 @@ fn quote_cost(g: &Game, oid: &str) -> ManaCost {
 /// (death this turn), and cost locking when sacrificing the flyer to Ashnod's Altar during payment.
 #[test]
 fn static_rule_conditions_and_locked_cost_during_payment() {
-    // Cost reduction rows: (card, board, change_script, stack_script, oid, before, after).
-    for (rec, board, change, stack, oid, before, after) in [
+    // Cost reduction rows: (card, board, change_script, stack_script, before, after).
+    for (rec, board, change, stack, before, after) in [
         (
             BOLT_BEND,
             "any; seed=29; 0H Bolt Bend; 0B Grizzly Bears; 0H Giant Growth; 0B Forest; 0H Giant Growth; 0B Forest; libs Island*8",
             "play 2 t=1 pay=3 check",
             "play 4 t=1 pay=5 prio; recover",
-            "c20a96f7-aa5a-4c15-b8b1-806685c99b27",
             mana(3, &[Color::R]),
             mana(0, &[Color::R]),
         ),
@@ -49,7 +34,6 @@ fn static_rule_conditions_and_locked_cost_during_payment() {
             "any; seed=29; 0H Winged Words; 0B Storm Crow; 0H Murder; 0B Swamp*3; libs Island*8",
             "play 2 t=1 pay=3,4,5 check",
             "",
-            "c623aeb1-e6d4-48fe-bd2a-a7a6729aa4df",
             mana(1, &[Color::U]),
             mana(2, &[Color::U]),
         ),
@@ -58,7 +42,6 @@ fn static_rule_conditions_and_locked_cost_during_payment() {
             "any; seed=29; 0H Bone Picker; 0B Grizzly Bears; 0H Murder; 0B Swamp*3; libs Island*8",
             "play 2 t=1 pay=3,4,5 check",
             "",
-            "2edf106d-f504-430e-ad9c-50fc95b0ad9c",
             mana(3, &[Color::B]),
             mana(0, &[Color::B]),
         ),
@@ -69,7 +52,7 @@ fn static_rule_conditions_and_locked_cost_during_payment() {
                 exec(&mut g, change);
             }
             exec(&mut g, stack);
-            assert_eq!(quote_cost(&g, oid), expected, "{oid} changed={changed}");
+            assert_eq!(g.own_price(0), Some(expected), "{board} changed={changed}");
         }
     }
 

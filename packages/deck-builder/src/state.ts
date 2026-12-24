@@ -1,3 +1,4 @@
+import { PUBLIC_NAME } from "./handles.ts";
 import { withReadContext } from "./read-context.ts";
 import type { Actor } from "./actor.ts";
 // The composite deck view: one payload with everything the deck page needs,
@@ -88,7 +89,7 @@ export function publicDeckState(db: Database, viewer: Actor | null, slug: string
   const view = getDeck(db, reader, row.id, { pricesFor: viewer, withoutPending: true });
   const brief = getBrief(db, reader, row.id);
   const power = getPower(db, reader, row.id);
-  const owner = db.prepare("SELECT handle, display_name FROM users WHERE id = ?").get(row.user_id) as { handle: string; display_name: string };
+  const owner = db.prepare(`SELECT handle, ${PUBLIC_NAME} AS display_name FROM users u WHERE id = ?`).get(row.user_id) as { handle: string; display_name: string };
   const ownAssessment = power.history.find(a => a.author_via === "ui" && a.author_user_id === row.user_id) ?? null;
   const editKind = new Map((db.prepare("SELECT id, kind FROM document_edits WHERE deck_id = ?").all(row.id) as { id: number; kind: string }[]).map(r => [r.id, r.kind]));
   // An undo of a hidden entry repeats it, so it is hidden with it.

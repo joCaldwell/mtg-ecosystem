@@ -24,19 +24,22 @@ export function App() {
   return (
     <ErrorBoundary><ToastProvider><a className="skip-link" href="#main-content" onClick={(e) => { e.preventDefault(); document.getElementById("main-content")?.focus(); }}>Skip to main content</a><Suspense fallback={<Loading />}>
       <SessionProvider open={open}>
-        {route.page === "join" ? <CardProviders><JoinPage code={route.code} key={route.code} /></CardProviders>
-          : route.page === "shared" || route.page === "user" || route.page === "browse" ? <Shared route={route} />
-          : <AppProviders><SignedIn route={route} /></AppProviders>}
+        <AppRoute route={route} />
       </SessionProvider>
     </Suspense></ToastProvider></ErrorBoundary>
   );
 }
 
-/** Browse, a shared deck and a profile are in the app when signed in, and
- *  shared pages in their own frame when not. */
-function Shared({ route }: { route: Route }) {
+/** Keeps one AppProviders/SignedIn tree mounted across all signed-in routes
+ *  (including Browse, shared decks and profiles) so changing pages never tears
+ *  down the sidebar, folders or event stream. */
+function AppRoute({ route }: { route: Route }) {
   const { session } = useSession();
-  if (session.mode === "local" || session.user) return <AppProviders><SignedIn route={route} /></AppProviders>;
-  return <CardProviders>{route.page === "shared" ? <PublicDeckPage slug={route.slug} comments={route.comments} key={route.slug} />
-    : route.page === "user" ? <PublicProfilePage handle={route.handle} key={route.handle} /> : <PublicBrowse />}</CardProviders>;
+  if (route.page === "join") return <CardProviders><JoinPage code={route.code} key={route.code} /></CardProviders>;
+  const publicSignedOut = (route.page === "shared" || route.page === "user" || route.page === "browse") && session.mode !== "local" && !session.user;
+  if (publicSignedOut) {
+    return <CardProviders>{route.page === "shared" ? <PublicDeckPage slug={route.slug} comments={route.comments} key={route.slug} />
+      : route.page === "user" ? <PublicProfilePage handle={route.handle} key={route.handle} /> : <PublicBrowse />}</CardProviders>;
+  }
+  return <AppProviders><SignedIn route={(route.page === "deck" || route.page === "playtest") && route.deckId < 0 ? { page: "decks" } : route} /></AppProviders>;
 }

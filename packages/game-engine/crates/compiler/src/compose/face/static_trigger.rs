@@ -24,21 +24,36 @@ pub(super) fn lower_static_block(
         definition.static_abilities.push(cda?);
         labels.statics.push(label);
         return Ok(true);
-    } else if let Some(cda) = rules::every_creature_type_cda(effect) {
-        cda?;
+    } else if rules::every_creature_type_cda(effect) {
         if !definition.characteristics.can_have_creature_types() {
             return Err(unsupported("static", "static:cda-types:noncreature"));
         }
         definition.characteristics.all_creature_types = true;
         return Ok(true);
+    } else if let Some(change) = rules::defined_characteristic(effect) {
+        if let Some(ability) = rules::define(change?, definition) {
+            definition.static_abilities.push(ability);
+            labels.statics.push(label);
+        }
+        return Ok(true);
     } else if let Some(cost) = printed_alternative::lower(effect) {
+        let cost = cost?;
         // CR 118.9a: one alternative cost per card.
-        if cast_options::has_alternative(definition) {
+        if cost.alternative() && cast_options::has_alternative(definition) {
             return Err(unsupported("static", "static:alternative-cost:second"));
         }
-        definition.cast_options.push(cost?);
+        definition.cast_options.push(cost);
+    } else if let Some(restriction) = cast_restriction::lower(effect) {
+        if definition.cast_restriction.replace(restriction?).is_some() {
+            return Err(unsupported("static", "static:cast-restriction:second"));
+        }
     } else if let ast::StaticEffect::BeginOnBattlefield(action) = &**effect {
         definition.opening_hand_action = Some(opening_hand::begin(action, definition)?);
+    } else if let ast::StaticEffect::PaymentRestriction(paid) = &**effect {
+        let only = turn_facts::spend_only(&paid.restriction)?;
+        if definition.spend_only.replace(only).is_some() {
+            return Err(unsupported("static", "static:payment-restriction:second"));
+        }
     } else if let ast::StaticEffect::Reveal(reveal) = &**effect {
         definition.opening_hand_action = Some(opening_hand::reveal(reveal, label, definition)?);
     } else {
@@ -98,7 +113,7 @@ pub(super) fn lower_chapter_block(
         index: idx,
         typed: &face.typed_blocks[idx],
         context: Context::Triggered,
-        optional_placement: false,
+        optional_sentence: false,
         vars: block.vars,
         trigger: None,
     };
@@ -162,7 +177,7 @@ pub(super) fn lower_triggered_block(
         index: idx,
         typed: &face.typed_blocks[idx],
         context: Context::Triggered,
-        optional_placement: false,
+        optional_sentence: false,
         vars: block.vars,
         trigger: None,
     };
@@ -228,6 +243,7 @@ pub(super) fn lower_triggered_block(
             control::admitted(
                 &peeled,
                 &ability.program.instructions,
+                0,
                 &control_env(
                     Context::Triggered,
                     ability.functioning_zone,

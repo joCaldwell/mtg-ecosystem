@@ -43,21 +43,6 @@ fn audited_quality(spell: &Pred) -> Result<(), KirError> {
 }
 
 impl VerbDesc for Play {
-    /// CR 400.7h, 608.2g: the spell one resolution cast put onto the stack.
-    fn step(&self, verb: &Verb) -> StepFacts {
-        StepFacts {
-            result_zone: matches!(
-                verb,
-                Verb::Play {
-                    any_number: false,
-                    ..
-                }
-            )
-            .then_some(ResultZone::Stack),
-            ..StepFacts::default()
-        }
-    }
-
     fn operands(&self, walk: &mut Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
             Verb::GrantPlay { what, .. } => walk.set(what),
@@ -101,14 +86,15 @@ impl VerbDesc for Play {
             Evaluated::GrantPlay {
                 what,
                 action,
+                holder,
                 cost,
                 spend,
                 until,
             } => {
                 let exile = matches!(
                     what,
-                    SetExpr::LiveResult {
-                        zone: ResultZone::Exile,
+                    SetExpr::Past {
+                        reached: Some(ZoneExpr::Exile),
                         ..
                     }
                 ) && match until {
@@ -146,12 +132,16 @@ impl VerbDesc for Play {
                         _ => false,
                     };
                 // CR 118.9: an exiled card is played for its own mana cost or
-                // "without paying its mana cost", with nothing to spend.
-                let free = exile && cost.is_some_and(PermissionCost::is_free);
-                if free && (spend.is_some() || matches!(until, Until::AsLongAs { .. })) {
-                    return unaudited("free play permission");
+                // for stated mana, with no rider on how it is spent.
+                let stated =
+                    exile && cost.is_some_and(|cost| cost.valid() && cost.stated_mana().is_some());
+                if holder == PlayHolder::Owner && !(exile && *until == Until::Indefinite) {
+                    return unaudited("an owner's play permission");
                 }
-                if let Some(cost) = cost.filter(|_| !free) {
+                if stated && (spend.is_some() || matches!(until, Until::AsLongAs { .. })) {
+                    return unaudited("play permission for stated mana");
+                }
+                if let Some(cost) = cost.filter(|_| !stated) {
                     if !cost.own_mana_flashback() {
                         return unaudited("play permission cost");
                     }
@@ -192,12 +182,6 @@ impl VerbDesc for Play {
             // card an enclosing inspection shows; each is read as it is
             // offered. CR 601.3e: the quality is `spell`'s, so a zone or an
             // inspection offers every card.
-            // A cast paying its own mana cost is not executed yet; free and
-            // alternative-cost casts are (CR 118.9).
-            Evaluated::Play {
-                cost: PlayCost::Printed,
-                ..
-            } => unaudited("resolution cast paying its mana cost"),
             // CR 305.1: a land is no spell, so its play can't ask for a quality.
             Evaluated::Play {
                 action: PlayAction::Play,
@@ -206,7 +190,16 @@ impl VerbDesc for Play {
             } if !spell.is_empty() => unaudited("resolution play quality"),
             Evaluated::Play { what, spell, .. } => {
                 let admitted = match what {
-                    SetExpr::LiveResult { zone, .. } => *zone == ResultZone::Exile,
+                    SetExpr::Past {
+                        of: Past::Kept { id },
+                        reached: None,
+                        ..
+                    } => {
+                        // CR 707.12: the copies an earlier step made.
+                        walk.producer(*id).and_then(StepProducer::verb)
+                            == Some(EvaluatedVerb::CopyCard)
+                    }
+                    SetExpr::Past { reached, .. } => *reached == Some(ZoneExpr::Exile),
                     SetExpr::One {
                         object: Ref::Target { .. },
                     }
@@ -225,11 +218,9 @@ impl VerbDesc for Play {
                         filter.is_empty() && except.is_none()
                     }
                     SetExpr::Matching { .. }
-                    | SetExpr::Captured {}
                     | SetExpr::EventMembers { .. }
                     | SetExpr::DamageSources { .. }
                     | SetExpr::TappedFor { .. }
-                    | SetExpr::Result { .. }
                     | SetExpr::Union { .. } => false,
                 };
                 if !admitted {
@@ -237,7 +228,7 @@ impl VerbDesc for Play {
                 }
                 // CR 701.57a, 702.85a: the pool already asks the quality the
                 // exiled card was found by.
-                if !matches!(what, SetExpr::LiveResult { filter, .. } if filter == spell) {
+                if !matches!(what, SetExpr::Past { filter, .. } if filter == spell) {
                     audited_quality(spell)?;
                 }
                 Ok(Tiers::EXECUTES)
@@ -259,7 +250,7 @@ impl VerbDesc for Play {
                 out.insert(Capability::ResolutionCastV1);
             }
             Verb::GrantPlay { what, .. } => {
-                out.insert(if matches!(what, SetExpr::LiveResult { .. }) {
+                out.insert(if matches!(what, SetExpr::Past { .. }) {
                     Capability::ExilePlayPermissionV1
                 } else {
                     Capability::GraveyardPlayPermissionV1

@@ -1,4 +1,4 @@
-import { useState, type PointerEvent, type ReactNode } from 'react';
+import { useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { usePlay } from './play-context.ts';
 import type { PlayCard } from './play-model.ts';
 import {
@@ -81,12 +81,18 @@ function Counts({ counts, label, all }: { counts: PlayLogCounts; label?: string;
 /** Pointing at a card shows it in the table's preview. */
 function useTablePreview(card: PlayLogCard) {
   const play = usePlay();
+  const missed = useRef(false);
+  const enter = (e: PointerEvent<HTMLElement>) => {
+    const shown = e.pointerType !== 'touch' && card.preview?.();
+    missed.current = !!shown && play.yields(e.currentTarget);
+    if (shown && !missed.current) play.hover(shown, e.currentTarget, true);
+  };
   return {
-    onPointerEnter: (e: PointerEvent<HTMLElement>) => {
-      const shown = card.preview?.();
-      if (shown && e.pointerType !== 'touch') play.hover(shown, e.currentTarget, true);
-    },
-    onPointerLeave: () => play.hover(null, null),
+    // The preview's id on its name keeps the preview through table updates.
+    'data-play-id': card.preview?.()?.id,
+    onPointerEnter: enter,
+    onPointerMove: (e: PointerEvent<HTMLElement>) => { if (missed.current) enter(e); },
+    onPointerLeave: (e: PointerEvent<HTMLElement>) => { missed.current = false; if (!play.yields(e.currentTarget)) play.hover(null, null); },
   };
 }
 

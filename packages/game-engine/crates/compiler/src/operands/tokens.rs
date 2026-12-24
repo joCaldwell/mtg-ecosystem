@@ -1,4 +1,20 @@
 use super::*;
+use crate::compose::{TokenText, keywords};
+
+/// How many mana, activated, triggered and static abilities `printed` has.
+fn ability_counts(printed: &PrintedAbilities) -> [usize; 4] {
+    [
+        printed.mana_abilities.len(),
+        printed.activated.len(),
+        printed.triggered.len(),
+        printed.static_abilities.len(),
+    ]
+}
+
+fn given_since(before: [usize; 4], printed: &PrintedAbilities) -> [usize; 4] {
+    let now = ability_counts(printed);
+    std::array::from_fn(|i| now[i] - before[i])
+}
 
 /// CR 111.3-111.4: a specified token's recipe, with exactly its printed
 /// name, supertypes, types, colours, subtypes, power and toughness and
@@ -17,7 +33,7 @@ pub(crate) fn lower_token_recipe(
         supertypes,
         types,
         subtypes,
-        keywords,
+        keywords: listed,
         abilities,
         // The token's entry, not its characteristics (`rules::verbs::tokens`).
         tapped: _,
@@ -63,51 +79,34 @@ pub(crate) fn lower_token_recipe(
         _ => return Err(operand("token_stat", "missing_power_or_toughness")),
     };
     let colors = colors.iter().map(color).collect();
-    // CR 702.73a: a token with changeling is every creature type.
-    let changeling = |keyword: &ast::KeywordInstance| {
-        keyword.keyword == "changeling" && crate::compose::keywords::bare(keyword)
+    // CR 111.3: a token has each keyword as a printed card does. CR 702.73a:
+    // one with changeling is every creature type.
+    let mut printed = PrintedAbilities::default();
+    let mut parts = vec![];
+    let mut all_creature_types = false;
+    let holder = keywords::Holder {
+        creature: kind == CardKind::Creature || subtypes.iter().any(|s| s == "Vehicle"),
+        permanent: true,
     };
-    let all_creature_types = match keywords.iter().filter(|k| changeling(k)).count() {
-        0 => false,
-        1 => true,
-        _ => {
-            return Err(unsupported("effects.token.keywords", "repeated changeling"));
+    for keyword in listed {
+        let recipe = keywords::expand(&keywords::Instance {
+            keyword,
+            holder,
+            block: 0,
+            line: None,
+            mana_value: None,
+        })?;
+        if keyword.keyword == "changeling" && !all_creature_types {
+            all_creature_types = true;
+            continue;
         }
-    };
-    // CR 702.16a, 702.14c: a token's fixed-colour protection and basic
-    // landwalk lower through the printed creature's mappings.
-    let keywords = keywords
-        .iter()
-        .filter(|k| !changeling(k))
-        .map(|k| {
-            if k.keyword == "landwalk" {
-                return crate::compose::keywords::landwalk(kind, k).map(|w| vec![w]);
-            }
-            if k.keyword == "protection" && crate::compose::keywords::parameters(k) == ["from"] {
-                let p = crate::compose::keywords::protection(k.from.as_deref().unwrap_or_default())
-                    .map_err(|why| {
-                        unsupported("effects.token.keywords", format!("protection:{why}"))
-                    })?;
-                if !p.qualities.is_empty() || p.dynamic.is_some() {
-                    return Err(unsupported("effects.token.keywords", "protection:quality"));
-                }
-                return Ok(p.keywords);
-            }
-            if !crate::compose::keywords::bare(k) {
-                return Err(unsupported(
-                    "effects.token.keywords",
-                    "parameterized keyword",
-                ));
-            }
-            KeywordAbility::deserialize(
-                serde::de::value::StrDeserializer::<serde::de::value::Error>::new(&k.keyword),
-            )
-            .map(|k| vec![k])
-            .map_err(|_| unsupported("effects.token.keywords", "unsupported keyword"))
-        })
-        .collect::<Result<Vec<_>, _>>()?
-        .concat();
-    let mut printed = PrintedAbilities::of_keywords(keywords);
+        let before = ability_counts(&printed);
+        recipe.on_token(&mut printed)?;
+        let given = given_since(before, &printed);
+        if given != [0; 4] {
+            parts.push((TokenText::Keyword(keyword), given));
+        }
+    }
     // CR 113.10a, 605.1a: a quoted ability lowers in the resolving quoted
     // frame, its source the token; a mana ability stays one, and a static
     // lowers as a printed static does (CR 111.4).
@@ -115,12 +114,15 @@ pub(crate) fn lower_token_recipe(
         let ast::GainedAbility::Quoted(quoted) = grant else {
             return Err(operand("token", "abilities:unquoted"));
         };
+        let before = ability_counts(&printed);
         match crate::compose::resolving_quoted(&quoted.ability)? {
             QuotedAbility::Mana(ability) => printed.mana_abilities.push(ability),
             QuotedAbility::Activated(ability) => printed.activated.push(ability),
             QuotedAbility::Triggered(ability) => printed.triggered.push(ability),
             QuotedAbility::Static(lowered) => printed.static_abilities.extend(lowered),
         }
+        let given = given_since(before, &printed);
+        parts.push((TokenText::Quote(&quoted.ability), given));
     }
     // CR 604.3a, 208.2a: the creating effect may grant one
     // characteristic-defining ability, which defines both stats the recipe
@@ -152,8 +154,9 @@ pub(crate) fn lower_token_recipe(
         colors,
         power,
         toughness,
-        labels: crate::compose::token_labels(abilities.as_deref().unwrap_or_default()),
+        labels: crate::compose::token_labels(&parts),
         abilities: printed,
+        back: None,
     };
     recipe
         .validate()

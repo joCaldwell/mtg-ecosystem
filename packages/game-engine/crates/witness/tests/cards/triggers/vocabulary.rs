@@ -128,17 +128,33 @@ fn trigger_vocabulary_monarch_linked_exile_amass_and_gy_permissions() {
     // Monarch draws on end step and transfers on combat damage.
     let mut g = setup(
         &[THORN],
-        "any; step=Main2; 0H Thorn of the Black Rose; 1B Grizzly Bears; 0B Swamp*4; libs Island*6",
+        "any; step=Main2; 0H Thorn of the Black Rose; 1B Grizzly Bears*2; 0B Swamp*4; libs Island*6",
     );
-    exec(&mut g, "play 0 pay=2,3,4,5 check; chk monarch=0");
+    exec(&mut g, "play 0 pay=3,4,5,6 check; chk monarch=0");
     drive(&mut g, &[], |g| g.top().is_ok_and(|e| e.source.is_none()));
     exec(&mut g, "recover; settle; chk hand 0=1");
     drive(&mut g, &[], |g| {
         g.state.rules.active == Some(PlayerId(1)) && g.turn().step == TurnStep::BeginningCombat
     });
-    exec(&mut g, "atk 1->0");
-    drive(&mut g, &[], |g| g.top().is_ok_and(|e| e.source.is_none()));
-    exec(&mut g, "recover; settle; chk monarch=1");
+    // CR 603.3b, 726.2: one player's two creatures make the same trigger twice, so no order is asked.
+    exec(
+        &mut g,
+        "atk 1->0,2->0; blk -; to_pending; req; chk stack=2; recover; settle; chk monarch=1",
+    );
+    // Master Thief dies in combat, so the Cathodion it took would make seat 2 the monarch.
+    let mut g = setup(
+        &[
+            record!("a32b8502-7427-48a5-a880-14516ff2fe77"),
+            record!("fcd4f816-2de1-4b30-82fb-cb87f45747ea"),
+            record!("9684447a-5955-4bc7-8ad0-8bb8b316873b"), // Throne of the High City
+        ],
+        "any; 0H Master Thief; 2B Cathodion; 0B Grizzly Bears; 1B Throne of the High City; 1B Mountain*4; 1B Colossal Dreadmaw; 0B Island*4; libs Forest*12",
+    );
+    exec(
+        &mut g,
+        "play 0 pay=9..=12 prio; to_choice; t 1; settle; to_main 1; use 3 pay=4..=7 prio; settle; chk monarch=1; to_main 0; \
+         atk 0->1,1->1,2->1; blk 8->0; to_pending; req; chk reason=1:OrderTriggers",
+    );
 
     // Amass chooses an Army at resolution and adds a second subtype.
     let mut g = setup(

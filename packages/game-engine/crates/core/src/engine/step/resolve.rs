@@ -57,9 +57,11 @@ impl RulesTxn {
 
 fn finish_spell(txn: &mut RulesTxn, id: StackId, resolved: bool) -> Result<(), RuleError> {
     // CR 611.2b: an "as long as" effect whose bound never held during
-    // its resolution does nothing.
-    if !txn.state.rules.pending_effects.is_empty() {
-        txn.rules_mut().pending_effects.clear();
+    // its resolution does nothing. Others wait for a later turn.
+    let unmet =
+        |e: &ResolvedEffect| matches!(e.duration.until, mtg_contracts::kir::Until::AsLongAs { .. });
+    if txn.state.rules.pending_effects.iter().any(unmet) {
+        txn.rules_mut().pending_effects.retain(|e| !unmet(e));
     }
     let stack = txn.entry(id)?;
     if !stack.kind.is_spell() {
@@ -80,22 +82,29 @@ fn finish_spell(txn: &mut RulesTxn, id: StackId, resolved: bool) -> Result<(), R
         } else {
             Zone::Graveyard { owner }
         };
-        if destination == Zone::Battlefield
-            && txn
-                .copiable_definition(source)?
-                .characteristics
-                .has_supported_aura_subtypes()
-        {
-            let target = if let Some(&player) = stack.player_targets.first() {
-                AttachmentHost::Player { player }
-            } else {
-                AttachmentHost::Object(*stack.targets.first().ok_or("missing Aura target")?)
-            };
-            txn.finish_spell_aura_entry(source, controller, target, id)?;
+        let host = || match stack.player_targets.first() {
+            Some(&player) => Ok(AttachmentHost::Player { player }),
+            None => (stack.targets.first().copied())
+                .map(AttachmentHost::Object)
+                .ok_or("missing Aura target"),
+        };
+        let printed = &txn.copiable_definition(source)?.characteristics;
+        let host = if destination != Zone::Battlefield {
+            None
+        } else if attachments::bestowed(txn, txn.current(source)?) {
+            // CR 702.103e: with nothing to enchant it stops being bestowed.
+            let host = host()?;
+            (txn.aura_may_enter(source, host, controller)?).then_some(host)
+        } else {
+            (printed.is_aura()).then(host).transpose()?
+        };
+        if let Some(host) = host {
+            txn.finish_spell_aura_entry(source, controller, host, id)?;
         } else {
             // CR 702.88a: a rebound static may exile the departing card.
             let completion = match destination {
-                Zone::Battlefield => txn.paid_permanent_completion(stack)?.is_some(),
+                Zone::Battlefield => (txn.paid_permanent_completion(stack)?)
+                    .is_some_and(|completion| completion.delayed.is_some()),
                 _ => resolved && txn.stack_definition(stack)?.rebound.is_some(),
             };
             let facts = completion.then(|| txn.object_before(source)).transpose()?;
@@ -135,18 +144,13 @@ fn paid_permanent_completion<'txn>(
     txn: &'txn RulesTxn,
     spell: &StackInstance,
 ) -> Result<Option<&'txn mtg_contracts::PermanentCompletion>, String> {
-    if spell.paid.is_none() && !txn.is_spell_copy(spell) {
+    if spell.payment.paid.is_none() && !txn.is_spell_copy(spell) {
         return Ok(None);
     }
     Ok(txn
         .stack_definition(spell)?
         .alternative()
-        .filter(|(key, _)| {
-            spell
-                .selected_additional_costs
-                .as_ref()
-                .is_some_and(|paid| paid.contains(key))
-        })
+        .filter(|(key, _)| spell.declaration.chose(*key))
         .and_then(|(_, option)| option.completion.as_ref()))
 }
 fn complete_spell_resolution(
@@ -174,14 +178,11 @@ fn payment_pool(
     cost: &ManaCost,
 ) -> Result<BTreeMap<Color, Quantity>, payments::PaymentError> {
     use payments::PaymentError;
-    let pool = txn
-        .state
-        .rules
-        .players
-        .get(player.0 as usize)
+    let pool = (txn.state.rules.players.get(player.0 as usize))
         .ok_or(PaymentError::Invariant("missing paying player"))?
         .mana
-        .clone();
+        .only(|kind| kind.rule.is_none())
+        .by_color();
     RulesTxn::deduct_payment_cost(pool, cost)
 }
 fn deduct_payment_cost(
@@ -194,6 +195,9 @@ fn deduct_payment_cost(
     }
     if pool.values().any(Quantity::is_negative) {
         return Err(PaymentError::Invariant("negative mana pool"));
+    }
+    if !cost.parts.is_empty() {
+        return Err(PaymentError::InsufficientMana);
     }
     for color in &cost.colored {
         let n = pool.entry(*color).or_default();

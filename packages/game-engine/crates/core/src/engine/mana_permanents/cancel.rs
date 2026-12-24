@@ -40,10 +40,8 @@ fn backable(txn: &RulesTxn) -> Result<bool, String> {
         Frame::Mana { cast }
             if cast.mana_activations.is_empty()
                 && cast.spending.is_none()
-                && cast.spending_restricted.is_empty()
                 && cast.delve.is_none()
-                && cast.tap_payment.is_none()
-                && cast.sacrifices.is_empty() =>
+                && cast.tap_payment.is_none() =>
         {
             cast
         }
@@ -51,9 +49,8 @@ fn backable(txn: &RulesTxn) -> Result<bool, String> {
     };
     let entry = txn.top()?;
     Ok(cast.stack_id == entry.id
-        && cast.resume.is_none()
-        && entry.paid.is_none()
-        && !entry.hybrid_colors.is_empty()
+        && entry.payment.paid.is_none()
+        && !entry.declaration.hybrid.is_empty()
         && txn.bound_target_count(entry) == 0
         && txn.cancellable()?)
 }
@@ -69,10 +66,10 @@ fn back_to_hybrid(txn: &mut RulesTxn) -> Result<(), String> {
         .clone();
     let entry = txn.rules_mut().stack.last_mut().ok_or("missing entry")?;
     // Both kinds lock after their announcement (CR 601.2f, 602.2b).
-    entry.hybrid_colors.clear();
-    entry.cost_lock = None;
+    entry.declaration.hybrid.clear();
+    entry.payment.lock = None;
     if entry.kind.is_spell() {
-        entry.total_cost = zero_mana_cost();
+        entry.payment.total = zero_mana_cost();
     }
     txn.continue_announcement(cast)?;
     Ok(txn.stabilize()?)
@@ -97,16 +94,15 @@ fn cancellable(txn: &RulesTxn) -> Result<bool, String> {
     {
         return Ok(false);
     }
-    // A cast during resolution resumes that resolution. A special action
-    // and a declaration's costs abandon to where they began; a declinable
-    // resolution payment, once started, abandons as a decline.
+    // CR 608.2g: a cast during resolution goes back to the instruction that
+    // offered it. A special action and a declaration's costs abandon to where
+    // they began; a declinable resolution payment, once started, abandons as
+    // a decline.
     Ok(match mana_root(txn)? {
         Frame::Priority => !matches!(txn.state.rules.frame, Frame::Priority),
         Frame::SpecialAction { .. } | Frame::DeclarationPayment { .. } => true,
         Frame::ResolutionPayment { payment, .. } => txn.resolution_payment_cancellable(payment)?,
-        root => root
-            .announcement()
-            .is_some_and(|cast| cast.resume.is_none()),
+        root => root.announcement().is_some(),
     })
 }
 

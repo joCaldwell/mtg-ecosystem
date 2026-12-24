@@ -84,6 +84,13 @@ impl DerivedObject<'_> {
         self.proposed_face.is_none() && self.object.exiled_face_down.is_some()
     }
 
+    /// CR 702.103d: the values of the Aura a proposed spell would be, when it
+    /// is read as that one.
+    fn as_aura(&self) -> Option<Cow<'_, Characteristics>> {
+        let face = self.proposed_face.filter(|_| self.object.bestowed)?;
+        (self.game.proposal_types(self.object, &face.characteristics)).ok()
+    }
+
     fn layered(&self) -> bool {
         self.proposed_face.is_none()
             && (self.object.zone == Zone::Battlefield
@@ -155,6 +162,9 @@ impl ObjectFacts for DerivedObject<'_> {
                 .game
                 .object_designations(self.object)
                 .map_or(Tri::Unknown, |d| d.has(designation).into()),
+            Exiled { designation } => {
+                ExilePermission::has(self.object.exile_permission, designation).into()
+            }
         }
     }
     fn face_down(&self) -> Tri {
@@ -189,7 +199,7 @@ impl ObjectFacts for DerivedObject<'_> {
     // CR 611.3a, 613.1d: layer 4 in every zone (`Scope::zone`).
     fn structural(&self) -> Option<Cow<'_, Characteristics>> {
         if !self.layered() || self.exiled_face_down() {
-            return self.copiable();
+            return self.as_aura().or_else(|| self.copiable());
         }
         self.game.structural_characteristics(self.object.id).ok()
     }
@@ -198,13 +208,13 @@ impl ObjectFacts for DerivedObject<'_> {
     // in other zones (CR 611.3a).
     fn current(&self) -> Option<Cow<'_, Characteristics>> {
         if !self.layered() || self.exiled_face_down() {
-            return self.copiable();
+            return self.as_aura().or_else(|| self.copiable());
         }
         self.game.color_layer(self.object.id).ok()
     }
     fn derived(&self) -> Option<Cow<'_, Characteristics>> {
         if self.proposed_face.is_some() || self.exiled_face_down() {
-            return self.copiable();
+            return self.as_aura().or_else(|| self.copiable());
         }
         self.game
             .characteristics(self.object.id)
@@ -213,11 +223,11 @@ impl ObjectFacts for DerivedObject<'_> {
     }
     fn has_keyword(&self, keyword: KeywordAbility) -> Tri {
         if let Some(face) = self.proposed_face {
-            return face.keywords.contains(&keyword).into();
+            return face.keywords.has_any(keyword).into();
         }
         self.game
-            .has_keyword(self.object.id, keyword)
-            .map_or(Tri::Unknown, Tri::from)
+            .current_keywords(self.object.id)
+            .map_or(Tri::Unknown, |held| held.has_any(keyword).into())
     }
     fn controller_is_live(&self) -> Tri {
         self.game.is_live(self.object.controller).into()
@@ -275,7 +285,13 @@ impl ObjectFacts for BeforeFacts<'_> {
         self.fact.designations.level_matches(cmp, level).into()
     }
     fn designated(&self, designation: mtg_contracts::kir::ObjectDesignation) -> Tri {
-        self.fact.effective_designations.has(designation).into()
+        match designation {
+            mtg_contracts::kir::ObjectDesignation::Exiled { designation } => {
+                ExilePermission::has(self.fact.exile_permission, designation)
+            }
+            _ => self.fact.effective_designations.has(designation),
+        }
+        .into()
     }
     fn face_down(&self) -> Tri {
         self.fact.face_down.is_some().into()
@@ -302,7 +318,7 @@ impl ObjectFacts for BeforeFacts<'_> {
         Some(Cow::Borrowed(&self.fact.characteristics))
     }
     fn has_keyword(&self, keyword: KeywordAbility) -> Tri {
-        self.fact.keywords.contains(&keyword).into()
+        self.fact.keywords.has_any(keyword).into()
     }
     fn controller_is_live(&self) -> Tri {
         self.game.is_live(self.fact.controller).into()

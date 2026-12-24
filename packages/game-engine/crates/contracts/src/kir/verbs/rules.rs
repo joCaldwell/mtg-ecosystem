@@ -541,38 +541,16 @@ pub enum InstallableRule {
     /// installed doesn't untap during its controller's untap step. A `next`
     /// rule is spent by the first such step to begin (Vorinclex, Voice of
     /// Hunger); otherwise it lasts its "as long as" bound (Tidebinder Mage).
-    UntapSkip { affects: SetExpr, next: bool },
+    /// `yours`: the step is that of the player who installs it, whoever
+    /// controls the permanent then ("during your next untap step").
+    UntapSkip {
+        affects: SetExpr,
+        next: bool,
+        #[serde(default, skip_serializing_if = "crate::kir::is_false")]
+        yours: bool,
+    },
     /// CR 614.17, 701.19c: no effect that watches exactly this event applies:
     /// a regenerated destruction for "can't be regenerated". What the event
     /// names is bound as the rule is installed.
     CantBeReplaced { event: ReplacedEvent },
-}
-
-impl InstallableRule {
-    /// CR 611.2a, 514.2, 800.4m: the durations each installed rule is
-    /// admitted with. Player rules last until cleanup, the controller's next
-    /// turn or game end. A player restriction can also last through that
-    /// next turn. Damage, spell and replacement rules last until cleanup. An
-    /// activation ban lasts until its controller's next turn begins (detain,
-    /// CR 701.35a); an untap skip has its `next` step or an "as long as"
-    /// bound (CR 611.2b). The checker, the stored-effect invariant and restore read
-    /// this one predicate.
-    pub fn admits_until(&self, until: &Until) -> bool {
-        match self {
-            Self::Player(_) if *until == Until::EndOfControllerNextTurn => true,
-            Self::Player(_) | Self::PlayerKeywords { .. } | Self::MaximumHandSize { .. } => {
-                matches!(
-                    until,
-                    Until::EndOfTurn | Until::ControllerNextTurn | Until::Indefinite
-                )
-            }
-            Self::DamageCantBePrevented { .. }
-            | Self::SpellRule(_)
-            | Self::CantBeReplaced { .. } => *until == Until::EndOfTurn,
-            Self::Activation(_) => *until == Until::ControllerNextTurn,
-            // A `next` rule ends at its step or as its permanent leaves.
-            Self::UntapSkip { next: true, .. } => *until == Until::Indefinite,
-            Self::UntapSkip { next: false, .. } => matches!(until, Until::AsLongAs { .. }),
-        }
-    }
 }

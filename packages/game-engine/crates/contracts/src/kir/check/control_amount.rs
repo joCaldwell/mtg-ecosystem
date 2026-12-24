@@ -51,14 +51,13 @@ impl Walk<'_, '_> {
             // A control step's numeric projection is local to this sequence.
             Amount::Var {
                 of:
-                    Ref::StepResult {
-                        step,
+                    Ref::Past {
+                        of: Past::Kept { id },
                         role: StepRole::Amount,
+                        ..
                     },
             } if self
-                .steps
-                .get(*step as usize)
-                .and_then(Option::as_ref)
+                .producer(*id)
                 .is_some_and(|producer| producer.signature.is_none()) =>
             {
                 Ok(())
@@ -69,7 +68,7 @@ impl Walk<'_, '_> {
                 of: Ref::BoundVar { id },
             } if self.bound_kind(*id) == Some(RefKind::Number) => Ok(()),
             Amount::Count {
-                set: SetExpr::Result { .. },
+                set: SetExpr::Past { .. },
             } => Ok(()),
             Amount::Count {
                 set:
@@ -122,6 +121,11 @@ impl Walk<'_, '_> {
                 object: Ref::Source,
                 ..
             } => Ok(()),
+            // CR 122.1, 608.2h: the source's counters, read the same way.
+            Amount::CountersOn {
+                object: Ref::Source,
+                counter,
+            } if counter.as_ref().is_none_or(CounterKind::admitted) => Ok(()),
             // CR 701.38b: a word's tally of the enclosing vote, a positive
             // multiple of it, or it plus a fixed margin ("gets more votes").
             Amount::Votes { .. } => Ok(()),

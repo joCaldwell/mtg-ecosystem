@@ -233,14 +233,16 @@ impl Resolution {
                 "resolution does not cover the AST blocks",
             ));
         }
-        for (ability, block) in abilities.iter().zip(blocks) {
+        for (index, (ability, block)) in abilities.iter().zip(blocks).enumerate() {
             let kind = match ability {
                 ast::Ability::Spell(_) => BlockKind::Spell,
                 ast::Ability::Activated(_) | ast::Ability::Loyalty(_) => BlockKind::Activated,
                 ast::Ability::Triggered(_) | ast::Ability::Chapter(_) => BlockKind::Triggered,
                 _ => continue,
             };
-            if !source_exclusions::proved(kind, ability, block) {
+            // CR 607.2a: a card "exiled with this" is never the source.
+            let linked = crate::compose::linked_exile::read_operands(abilities, index);
+            if !source_exclusions::proved(kind, ability, block, &linked) {
                 return Err(unsupported(
                     "resolution",
                     format!("ref:other:unproved:{}", kind.name()),
@@ -446,6 +448,7 @@ impl Resolution {
         let blocks = self.blocks()?;
         let mut canonical = typed.to_vec();
         for (index, ability) in canonical.iter_mut().enumerate() {
+            let linked = crate::compose::linked_exile::read_operands(typed, index);
             let block = blocks.get(index).ok_or_else(|| {
                 unsupported("resolution", "resolution does not cover the AST blocks")
             })?;
@@ -464,6 +467,8 @@ impl Resolution {
                         && r.scope.as_deref().is_none_or(reflexive)
                         && matches!(&*r.r#ref, ResolvedRef::Source(_)))
                 });
+                // CR 607.2a: the source of a linked read is this object.
+                let source = source || linked.iter().any(|read| path.starts_with(read));
                 if !source {
                     return Err(unsupported(path, "ref:self:unbound_source"));
                 }
@@ -579,16 +584,13 @@ impl Resolution {
         let Some(RefEntry::Ref(payer)) = only(copy) else {
             return Ok(false);
         };
-        Ok(payer.scope.is_none()
-            && match only(from) {
-                Some(RefEntry::Ref(r)) => r.scope.is_none() && r.r#ref == payer.r#ref,
-                Some(RefEntry::Evaluated(e)) => {
-                    e.scope.is_none()
-                        && matches!(&*payer.r#ref, ResolvedRef::StepResult(p)
-                    if p.step == from && p.role == vocabulary::StepResultRole::Selection)
-                }
-                _ => false,
-            })
+        // Both rows are one ability's: the block's, or one quoted ability's.
+        Ok(match only(from) {
+            Some(RefEntry::Ref(r)) => r.scope == payer.scope && r.r#ref == payer.r#ref,
+            Some(RefEntry::Evaluated(_)) => matches!(&*payer.r#ref, ResolvedRef::StepResult(p)
+                if p.step == from && p.role == vocabulary::StepResultRole::Selection),
+            _ => false,
+        })
     }
 
     /// CR 109.5, 603.2, 608.2d: the kernel player a printed player operand
@@ -633,14 +635,18 @@ impl Resolution {
                         role: object_role(&e.role)?,
                     }
                 }
+                ResolvedRef::EventStackObject(_) if kind == BlockKind::Triggered => {
+                    kir::Ref::EventStackObject
+                }
                 _ => return None,
             };
             Some(kir::PlayerExpr::ControllerOf { object })
         };
         Ok(block.refs.iter().find_map(|entry| match entry {
+            // The account names no scope for an evaluated player; its path is
+            // absolute, and the object it is read from is scoped below.
             RefEntry::Evaluated(e)
                 if e.path == path
-                    && in_scope(&e.scope)
                     && matches!(nodes.player(path), Some(ast::PlayerRef::Controller(_))) =>
             {
                 block.refs.iter().find_map(|entry| match entry {
@@ -804,6 +810,7 @@ pub(crate) fn player_role_label(role: kir::EventPlayerRole) -> &'static str {
         Role::ControllerOfEventObject => "controller-of-event-object",
         Role::ActivePlayer => "active-player",
         Role::TargetingPlayer => "targeting-player",
+        Role::ActingPlayer => "acting-player",
     }
 }
 
@@ -873,7 +880,9 @@ pub(crate) fn object_role_label(role: kir::EventObjectRole) -> &'static str {
         Role::LeftBattlefield => "leaves-battlefield",
         Role::ZoneChangeSuccessor => "zone-change-successor",
         Role::TurnedFaceUp => "turned-face-up",
+        Role::Transformed => "transformed",
         Role::Spared => "spared",
+        Role::Subject => "subject",
     }
 }
 
@@ -894,30 +903,19 @@ pub(crate) fn object_role(label: &str) -> Option<kir::EventObjectRole> {
         .find(|&role| object_role_label(role) == label)
 }
 
-/// CR 608.2c: "the sacrificed creature", "the revealed card": one object
-/// a contextual event acted on, with no player or period of its own.
-pub(crate) fn contextual_result(
+/// CR 608.2c: the event of "the cards exiled this way" or "the exiled
+/// card", with no player or period of its own.
+pub(crate) fn event_result(
     related: &ast::ObjectRefRelated,
 ) -> Option<ast::ObjectRelationEventResultEvent> {
     match related.relation.as_ref() {
         ast::ObjectRelation::EventResult(event)
-            if related.number == ast::ObjectRefCopyResultNumber::Singular
-                && event.scope == ast::ObjectRelationEventResultScope::Contextual
-                && event.period.is_none()
-                && event.who.is_none() =>
+            if event.period.is_none() && event.who.is_none() =>
         {
             Some(event.event)
         }
         _ => None,
     }
-}
-
-/// CR 406.2, 608.2c: "the cards exiled this way" or "the exiled card",
-/// with no player or period of its own.
-pub(crate) fn exile_event_result(related: &ast::ObjectRefRelated) -> bool {
-    matches!(related.relation.as_ref(), ast::ObjectRelation::EventResult(event)
-        if event.event == ast::ObjectRelationEventResultEvent::Exile
-            && event.period.is_none() && event.who.is_none())
 }
 
 pub(crate) fn entry_path(entry: &RefEntry) -> &str {

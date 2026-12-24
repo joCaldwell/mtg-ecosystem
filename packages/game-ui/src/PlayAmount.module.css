@@ -1,7 +1,18 @@
 /* On a card: centred in the band PlayCard.module.css keeps for it
    (--game-amount-at, --game-amount-h), above the power/toughness corner and below the
    badge column and name line. */
+.room {
+  position: absolute;
+  z-index: 4;
+  inset-block-end: var(--game-amount-at);
+  inset-inline: 0;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
 .amount {
+  flex: none;
+  pointer-events: auto;
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
@@ -14,12 +25,6 @@
   color: var(--game-text);
   font: 700 .875rem/1 var(--game-sans);
   font-variant-numeric: tabular-nums;
-  position: absolute;
-  z-index: 4;
-  inset-block-end: var(--game-amount-at);
-  inset-inline: 0;
-  inline-size: max-content;
-  margin-inline: auto;
   font-size: clamp(.6875rem, calc(var(--game-w) * .13), .9375rem);
 }
 .amount > button {
@@ -48,3 +53,21 @@
 }
 .amount[data-zero] .value { color: var(--game-muted, #b0b0b0); }
 .value:focus-visible { box-shadow: 0 0 0 2px var(--game-text); }
+
+/* How many of a stack are chosen: the card's own ring marks it. It keeps to the
+   part of the card the next one leaves in view, and on a small card gives up
+   its buttons, then its word: the number alone still opens the picker. */
+.room[data-pile] { container-type: inline-size; inset-inline-end: calc(-1 * var(--game-amount-shift, 0px)); }
+.room[data-pile] > .amount { box-shadow: 0 .25rem .75rem rgb(0 0 0 / .5); font-weight: 600; }
+.room[data-pile] .value { min-inline-size: 1.9em; padding: .25em .3em; background: rgb(255 255 255 / .1); cursor: pointer; }
+.room[data-pile] .value:hover { background: rgb(255 255 255 / .2); }
+.room > .amount[data-take] { pointer-events: none; font-size: clamp(.6875rem, calc(var(--game-w) * .105), .875rem); }
+.room > .amount[data-take] .value { padding-inline: .6em; background: none; color: inherit; white-space: nowrap; }
+@container (max-width: 4.75rem) {
+  .room[data-pile] > .amount > button { inline-size: 1.125rem; }
+  .room[data-pile] .value { min-inline-size: 1.5em; padding-inline: .125em; }
+}
+@container (max-width: 4rem) {
+  .room[data-pile] > .amount > button, .word { display: none; }
+  .room[data-pile] .value { min-inline-size: 1.9em; }
+}

@@ -844,10 +844,10 @@ fn sync_visible_player_in_place(
         counters,
         player,
         status,
+        lost,
+        lost_to_oracle_id,
         life,
         mana,
-        restricted_mana,
-        emptying_mana,
         hand_count,
         library_count,
         cant_lose_life,
@@ -858,9 +858,13 @@ fn sync_visible_player_in_place(
     target.library_shuffles = *library_shuffles;
     target.player = *player;
     target.status = *status;
+    target.lost = *lost;
     target.hand_count = *hand_count;
     target.library_count = *library_count;
     target.cant_lose_life = *cant_lose_life;
+    if old.lost_to_oracle_id != *lost_to_oracle_id {
+        target.lost_to_oracle_id.clone_from(lost_to_oracle_id);
+    }
     if old.temptations != *temptations {
         target.temptations.clone_from(temptations);
     }
@@ -883,12 +887,6 @@ fn sync_visible_player_in_place(
     if old.mana != *mana {
         target.mana.clone_from(mana);
     }
-    if old.restricted_mana != *restricted_mana {
-        target.restricted_mana.clone_from(restricted_mana);
-    }
-    if old.emptying_mana != *emptying_mana {
-        target.emptying_mana.clone_from(emptying_mana);
-    }
     if old.keywords != *keywords {
         target.keywords.clone_from(keywords);
     }
@@ -910,6 +908,7 @@ fn sync_visible_object_in_place(
         entry_selection,
         entered_this_turn,
         mana_ability_used,
+        limited_abilities,
         attached_to,
         attached_player,
         attachments,
@@ -917,6 +916,8 @@ fn sync_visible_object_in_place(
         face_down_abilities,
         protection_qualities,
         keyword_changes,
+        printed_abilities_lost,
+        basic_land_types_set,
         granted_abilities,
         statics,
         gained_abilities,
@@ -928,6 +929,7 @@ fn sync_visible_object_in_place(
         plus_one_counters,
         loyalty_counters,
         loyalty_used_this_turn,
+        permission_used_this_turn,
         counters,
         characteristics,
         names,
@@ -946,11 +948,14 @@ fn sync_visible_object_in_place(
     target.exiled_until_it_leaves = *exiled_until_it_leaves;
     target.exile_permission = *exile_permission;
     target.phased_out = *phased_out;
+    target.printed_abilities_lost = *printed_abilities_lost;
+    target.basic_land_types_set = *basic_land_types_set;
     target.entered_this_turn = *entered_this_turn;
     target.mana_ability_used = *mana_ability_used;
     target.mana_text = *mana_text;
     target.attached_player = *attached_player;
     target.loyalty_used_this_turn = *loyalty_used_this_turn;
+    target.permission_used_this_turn = *permission_used_this_turn;
     target.attack_ready = *attack_ready;
     target.owner = *owner;
     target.controller = *controller;
@@ -1006,6 +1011,9 @@ fn sync_visible_object_in_place(
     }
     if old.statics != *statics {
         target.statics.clone_from(statics);
+    }
+    if old.limited_abilities != *limited_abilities {
+        target.limited_abilities.clone_from(limited_abilities);
     }
     if old.gained_abilities != *gained_abilities {
         target.gained_abilities.clone_from(gained_abilities);
@@ -1910,8 +1918,8 @@ impl StoredPermittedView {
             all_safe &= self.stack.write_canonical_checked(writer)?;
         }
         put(writer, &mut meta_len, b"]")?;
-        // VisibleTurn fields in exact lexical order: coming, extra, lands_played, number, round,
-        // schedule, step.
+        // VisibleTurn fields in exact lexical order: coming, day_night, extra, lands_played, number, round,
+        // schedule, skips, step, without.
         let VisibleTurn {
             number,
             round,
@@ -1919,13 +1927,19 @@ impl StoredPermittedView {
             lands_played,
             schedule: mtg_view::PhaseSchedule { begun, to_come },
             extra,
+            day_night,
             coming,
+            skips,
+            without,
         } = &**turn;
         put(writer, &mut meta_len, b",\"turn\":{")?;
         if !coming.is_empty() {
             put(writer, &mut meta_len, b"\"coming\":")?;
             put_canonical(writer, &mut meta_len, &mut all_safe, coming)?;
             put(writer, &mut meta_len, b",")?;
+        }
+        if let Some(now) = day_night {
+            put(writer, &mut meta_len, day_night_field(*now))?;
         }
         if *extra {
             put(writer, &mut meta_len, b"\"extra\":true,")?;
@@ -1960,8 +1974,17 @@ impl StoredPermittedView {
                 put(writer, &mut meta_len, b"}")?;
             }
         }
-        put(writer, &mut meta_len, b"]},\"step\":")?;
+        put(writer, &mut meta_len, b"]}")?;
+        if !skips.is_empty() {
+            put(writer, &mut meta_len, b",\"skips\":")?;
+            put_canonical(writer, &mut meta_len, &mut all_safe, skips)?;
+        }
+        put(writer, &mut meta_len, b",\"step\":")?;
         put(writer, &mut meta_len, step_json(*step))?;
+        if !without.is_empty() {
+            put(writer, &mut meta_len, b",\"without\":")?;
+            put_canonical(writer, &mut meta_len, &mut all_safe, without)?;
+        }
         put(writer, &mut meta_len, b"},\"turn_owner\":")?;
         put_u64(writer, &mut meta_len, u64::from(turn_owner.0))?;
         put(writer, &mut meta_len, b",\"viewer\":")?;
@@ -2150,7 +2173,10 @@ impl StoredPermittedView {
             lands_played,
             schedule: mtg_view::PhaseSchedule { begun, to_come },
             extra,
+            day_night,
             coming,
+            skips,
+            without,
         } = &**turn;
         len = len
             .saturating_add(u64_len(u64::from(*lands_played)))
@@ -2161,8 +2187,21 @@ impl StoredPermittedView {
                 .saturating_add(10) // `"coming":,`
                 .saturating_add(payload_charge(coming));
         }
+        if let Some(now) = day_night {
+            len = len.saturating_add(day_night_field(*now).len());
+        }
         if *extra {
             len = len.saturating_add(13); // `"extra":true,`
+        }
+        if !skips.is_empty() {
+            len = len
+                .saturating_add(9) // `,"skips":`
+                .saturating_add(payload_charge(skips));
+        }
+        if !without.is_empty() {
+            len = len
+                .saturating_add(11) // `,"without":`
+                .saturating_add(payload_charge(without));
         }
         for entries in [begun, to_come] {
             for (i, entry) in entries.iter().enumerate() {
@@ -3241,27 +3280,46 @@ fn write_player_slice<W: Write>(out: &mut W, players: &[PlayerId]) -> Result<(),
     out.write_all(b"]").map_err(|e| e.to_string())
 }
 
+/// `VisibleTurn::day_night` as the canonical JSON has it.
+fn day_night_field(now: mtg_contracts::kir::DayNight) -> &'static [u8] {
+    match now {
+        mtg_contracts::kir::DayNight::Day => b"\"day_night\":\"day\",",
+        mtg_contracts::kir::DayNight::Night => b"\"day_night\":\"night\",",
+    }
+}
 fn write_turn<W: Write>(out: &mut W, turn: &VisibleTurn) -> Result<(), String> {
+    let VisibleTurn {
+        number,
+        round,
+        step,
+        lands_played,
+        schedule: mtg_view::PhaseSchedule { begun, to_come },
+        extra,
+        day_night,
+        coming,
+        skips,
+        without,
+    } = turn;
     out.write_all(b"{").map_err(|e| e.to_string())?;
-    if !turn.coming.is_empty() {
+    if !coming.is_empty() {
         out.write_all(b"\"coming\":").map_err(|e| e.to_string())?;
-        write_canonical_field(out, &turn.coming)?;
+        write_canonical_field(out, coming)?;
         out.write_all(b",").map_err(|e| e.to_string())?;
     }
-    if turn.extra {
+    if let Some(now) = day_night {
+        out.write_all(day_night_field(*now))
+            .map_err(|e| e.to_string())?;
+    }
+    if *extra {
         out.write_all(b"\"extra\":true,")
             .map_err(|e| e.to_string())?;
     }
     write!(
         out,
-        "\"lands_played\":{},\"number\":{},\"round\":{},\"schedule\":",
-        turn.lands_played, turn.number, turn.round
+        "\"lands_played\":{lands_played},\"number\":{number},\"round\":{round},\"schedule\":"
     )
     .map_err(|e| e.to_string())?;
-    for (key, entries) in [
-        ("{\"begun\":[", &turn.schedule.begun),
-        ("],\"to_come\":[", &turn.schedule.to_come),
-    ] {
+    for (key, entries) in [("{\"begun\":[", begun), ("],\"to_come\":[", to_come)] {
         out.write_all(key.as_bytes()).map_err(|e| e.to_string())?;
         for (i, tp) in entries.iter().enumerate() {
             if i != 0 {
@@ -3272,8 +3330,17 @@ fn write_turn<W: Write>(out: &mut W, turn: &VisibleTurn) -> Result<(), String> {
             out.write_all(b"}").map_err(|e| e.to_string())?;
         }
     }
-    out.write_all(b"]},\"step\":").map_err(|e| e.to_string())?;
-    serde_json::to_writer(&mut *out, &turn.step).map_err(|e| e.to_string())?;
+    out.write_all(b"]}").map_err(|e| e.to_string())?;
+    if !skips.is_empty() {
+        out.write_all(b",\"skips\":").map_err(|e| e.to_string())?;
+        write_canonical_field(out, skips)?;
+    }
+    out.write_all(b",\"step\":").map_err(|e| e.to_string())?;
+    serde_json::to_writer(&mut *out, step).map_err(|e| e.to_string())?;
+    if !without.is_empty() {
+        out.write_all(b",\"without\":").map_err(|e| e.to_string())?;
+        write_canonical_field(out, without)?;
+    }
     out.write_all(b"}").map_err(|e| e.to_string())
 }
 

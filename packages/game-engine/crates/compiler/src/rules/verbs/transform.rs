@@ -1,9 +1,8 @@
 //! "Transform" (CR 701.27).
 use super::*;
 
-/// CR 701.27a,g: "transform this [permanent]" in the permanent's own
-/// activated or triggered ability. The control layer peels "you may"
-/// (CR 608.2d). Transforming another object, a set, or from a spell rejects.
+/// CR 701.27a: turn the named, targeted or chosen permanents over. The
+/// control layer peels "you may" (CR 608.2d).
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
@@ -14,16 +13,16 @@ pub(super) fn lower(
     if !matches!(who, ast::PlayerRef::You(_)) {
         return Err(step("transform", "player"));
     }
-    if !crate::references::names_source(what)
-        || !matches!(cx.context, Context::Activated | Context::Triggered)
-    {
-        return Err(step("transform", "operand"));
-    }
     if optional {
         return Err(step("transform", "optional"));
     }
-    Ok(cx.act(Verb::ChangeFace {
-        what: Ref::Source,
-        change: kir::FaceChange::OtherPrintedFace,
-    }))
+    let what = match what {
+        ast::ObjectRef::Filter(choice) if matches!(&*choice.count, ast::Amount::Chosen(n) if n.minimum == 0 && n.maximum.is_none()) => {
+            SetExpr::Pool {
+                pool: choose_permanents(cx, choice, PlayerExpr::you(cx.context), true)?,
+            }
+        }
+        _ => tap::permanents(cx, what)?,
+    };
+    Ok(cx.act(Verb::ChangeFace { what }))
 }

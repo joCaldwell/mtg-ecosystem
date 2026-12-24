@@ -87,6 +87,19 @@ impl RulesTxn {
         result_cards(self, task, step, filter, destination)
     }
 
+    /// CR 608.2h: the facts of each object [`Self::result_cards`] finds: a
+    /// permanent as it last was, a card as it is, or as it was seen.
+    #[inline]
+    pub(super) fn result_facts(
+        &self,
+        task: &Task,
+        step: u32,
+        filter: &Pred,
+        destination: Option<&ZoneExpr>,
+    ) -> Result<Resolved<Vec<ObjectBefore>>, String> {
+        result_facts(self, task, step, filter, destination)
+    }
+
     #[inline]
     pub(super) fn begin_discard(
         &mut self,
@@ -124,7 +137,7 @@ impl RulesTxn {
         remaining: &[PlayerId],
         chosen: &[(PlayerId, ObjectId)],
         count: &Quantity,
-        amount: &Amount,
+        amount: (Option<&Amount>, bool),
     ) -> Result<(), String> {
         validate_private_choices(self, task, player, remaining, chosen, count, amount)
     }
@@ -170,6 +183,41 @@ impl RulesTxn {
     ) -> Result<(), String> {
         perform_mill(self, task, players, amount, block)
     }
+}
+
+#[inline]
+fn result_cards(
+    txn: &RulesTxn,
+    task: &Task,
+    step: u32,
+    filter: &Pred,
+    destination: Option<&ZoneExpr>,
+) -> Result<Resolved<Vec<ObjectId>>, String> {
+    Ok(
+        match result_members(txn, task, step, filter, destination, false)? {
+            Resolved::Present(found) => {
+                Resolved::Present(found.into_iter().map(|(id, _)| id).collect())
+            }
+            Resolved::Absent(reason) => Resolved::Absent(reason),
+        },
+    )
+}
+#[inline]
+fn result_facts(
+    txn: &RulesTxn,
+    task: &Task,
+    step: u32,
+    filter: &Pred,
+    destination: Option<&ZoneExpr>,
+) -> Result<Resolved<Vec<ObjectBefore>>, String> {
+    Ok(
+        match result_members(txn, task, step, filter, destination, true)? {
+            Resolved::Present(found) => {
+                Resolved::Present(found.into_iter().filter_map(|(_, facts)| facts).collect())
+            }
+            Resolved::Absent(reason) => Resolved::Absent(reason),
+        },
+    )
 }
 
 fn public_move_characteristics(
@@ -230,30 +278,34 @@ fn finish_destruction(
     }
     let link = frame.procedure.ok_or("destruction outside its step")?;
     let task = txn.procedure_task(link)?.clone();
-    super::operands::record_evaluated_result(txn, &task, result)?;
+    txn.record_result(&task, result)?;
     txn.finish_evaluated_procedure(frame, InstructionOutcome::SetMoved { movements })
 }
 
-fn result_cards(
+/// The members of the step `id` that `filter` and `destination` admit, with
+/// their facts when `measured`.
+#[allow(clippy::type_complexity)]
+fn result_members(
     txn: &RulesTxn,
     task: &Task,
-    step: u32,
+    id: u32,
     filter: &Pred,
     destination: Option<&ZoneExpr>,
-) -> Result<Resolved<Vec<ObjectId>>, String> {
-    let (Some(result), verb) = txn.read_result_set_by(task, step)? else {
+    measured: bool,
+) -> Result<Resolved<Vec<(ObjectId, Option<ObjectBefore>)>>, String> {
+    let Some(result) = txn.kept_result(task, id)? else {
         return Ok(Resolved::Absent(AbsentReason::NotPerformed));
     };
-    // CR 109.4, 608.2h: a destroy or sacrifice result counts permanents as
-    // they last existed, and so does a move's whose filter names their
-    // controller, which a card in its new zone no longer has. Any other
-    // reader counts the card in its new zone (CR 400.7).
-    let names_controller = filter
-        .0
-        .iter()
-        .any(|atom| matches!(atom, Atom::ControlledBy { .. }));
-    let read_last_known = matches!(verb, EvaluatedVerb::Destroy | EvaluatedVerb::Sacrifice)
-        || verb == EvaluatedVerb::Move && names_controller;
+    let verb = txn
+        .kept_verb(task, id)?
+        .ok_or("numeric step has no result set")?;
+    // CR 109.2, 608.2h: a destroy or sacrifice result counts permanents as
+    // they last existed, and so does a move's that says which ("creatures
+    // exiled this way"). "Cards exiled this way" counts the cards in their new
+    // zone (CR 400.7), and so does every reader of a card from another zone.
+    let to_hand = matches!(destination, Some(ZoneExpr::Hand { .. }));
+    let read_last_known = matches!(verb, Verb::Destroy { .. } | Verb::Sacrifice { .. })
+        || matches!(verb, Verb::Move { .. }) && !filter.0.is_empty() && !to_hand;
     let any_graveyard = matches!(destination, Some(ZoneExpr::Graveyards));
     let destination = match destination {
         None | Some(ZoneExpr::Graveyards) => None,
@@ -261,11 +313,14 @@ fn result_cards(
             Resolved::Present(owner) => Some(Zone::Graveyard { owner }),
             Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
         },
+        Some(ZoneExpr::Hand { of }) => match txn.measured_player(task, of)? {
+            Resolved::Present(owner) => Some(Zone::Hand { owner }),
+            Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
+        },
         // CR 614.6: a member a replacement put elsewhere instead is
         // not one. A commander exiled is in exile until the next
         // state-based check (CR 903.9a), so it is one.
-        Some(ZoneExpr::Exile) => Some(Zone::Exile),
-        Some(_) => return Err("unsupported result destination".into()),
+        Some(fixed) => Some(super::operands::result_zone(fixed)?),
     };
     // CR 109.5: "you" is the resolving controller; any other controller
     // term names the players it denotes now.
@@ -307,8 +362,18 @@ fn result_cards(
         {
             continue;
         }
-        if filter.0.is_empty() {
-            matching.push(prior);
+        // CR 111.7: a token is still in the hand it was put into until
+        // state-based actions are next checked.
+        if to_hand {
+            let object = successor.ok_or("missing result card successor")?;
+            if printed.0.is_empty() || !txn.state.rules.tokens.contains_key(&object.card) {
+                matching.push((object, None));
+            }
+            continue;
+        }
+        let known = |facts: &ObjectBefore| measured.then(|| facts.clone());
+        if filter.0.is_empty() && !measured {
+            matching.push((prior, None));
         } else if let Some(facts) = permanent {
             // CR 608.2h: a permanent that left the battlefield is read as it
             // last existed there, under its last-known controller, never as
@@ -318,7 +383,8 @@ fn result_cards(
                 .is_none_or(|players| players.contains(&facts.controller))
                 && txn.damage_fact_matches(&printed, you, None, facts)
             {
-                matching.push(successor.ok_or("missing result card successor")?);
+                let successor = successor.ok_or("missing result card successor")?;
+                matching.push((successor, known(facts)));
             }
         } else if let Some(facts) = &member.public_card {
             let object = successor.ok_or("missing result card successor")?;
@@ -342,12 +408,17 @@ fn result_cards(
                 .is_none_or(|players| players.contains(&facts.controller))
                 && txn.damage_fact_matches(&printed, you, None, facts)
             {
-                matching.push(object);
+                matching.push((object, known(facts)));
             }
         }
     }
     Ok(Resolved::Present(matching))
 }
+/// CR 107.1c: no bound beyond what the player has.
+pub(super) fn any_number() -> Quantity {
+    i64::from(u32::MAX).into()
+}
+
 fn begin_discard(
     txn: &mut RulesTxn,
     mut task: Task,
@@ -433,6 +504,7 @@ fn validate_sample(txn: &RulesTxn, task: &Task, state: &StepProgress) -> Result<
         Evaluated::Discard {
             player,
             amount: Some(amount),
+            up_to: false,
             random: true,
             what: None,
         },
@@ -440,7 +512,14 @@ fn validate_sample(txn: &RulesTxn, task: &Task, state: &StepProgress) -> Result<
     else {
         return Err("missing random discard signature".into());
     };
-    txn.validate_private_choices(task, player, remaining, chosen, count, amount)?;
+    txn.validate_private_choices(
+        task,
+        player,
+        remaining,
+        chosen,
+        count,
+        (Some(amount), false),
+    )?;
     if let Some(progress) = progress {
         let p = *remaining.first().ok_or("random selection without a seat")?;
         if txn.is_live(p) {
@@ -456,7 +535,7 @@ fn validate_private_choices(
     remaining: &[PlayerId],
     chosen: &[(PlayerId, ObjectId)],
     count: &Quantity,
-    amount: &Amount,
+    (amount, up_to): (Option<&Amount>, bool),
 ) -> Result<(), String> {
     let live_remaining: Vec<_> = remaining
         .iter()
@@ -471,23 +550,25 @@ fn validate_private_choices(
     };
     if !players.ends_with(&live_remaining)
         || *count <= Quantity::zero()
-        || (matches!(
-            amount,
-            Amount::Fixed { .. }
+        || match amount {
+            Some(
+                amount @ (Amount::Fixed { .. }
                 | Amount::Var {
-                    of: Ref::AnnouncedX
-                }
-        ) && txn.evaluated_amount(task, amount)? != Resolved::Present(count.clone()))
+                    of: Ref::AnnouncedX,
+                }),
+            ) => txn.evaluated_amount(task, amount)? != Resolved::Present(count.clone()),
+            Some(_) => false,
+            None => *count != any_number(),
+        }
     {
         return Err("invalid hidden choice progress".into());
     }
     let processed = &players[..players.len() - live_remaining.len()];
+    let most = count.to_u32().unwrap_or(u32::MAX) as usize;
+    let took = |p: PlayerId| chosen.iter().filter(|(q, _)| *q == p).count();
     let expected = processed.iter().copied().flat_map(|p| {
-        let wanted = txn
-            .action_hand(p)
-            .len()
-            .min(count.to_u32().unwrap_or(u32::MAX) as usize);
-        std::iter::repeat_n(p, wanted)
+        let wanted = txn.action_hand(p).len().min(most);
+        std::iter::repeat_n(p, if up_to { took(p).min(wanted) } else { wanted })
     });
     if !chosen
         .iter()
@@ -558,11 +639,28 @@ fn perform_library_exile(
         );
         movements.push(movement.clone());
     }
+    link_library_exile(txn, task, &batch)?;
     txn.complete_evaluated(
         task,
         Some(result),
         [InstructionOutcome::SetMoved { movements }],
     )
+}
+/// CR 607.2a: the cards a linked library exile just put into exile are
+/// exiled with the ability's source.
+fn link_library_exile(
+    txn: &mut RulesTxn,
+    task: &Task,
+    batch: &CommittedBatch,
+) -> Result<(), String> {
+    let (node, _) = txn.node_at(task)?;
+    if !matches!(
+        node.verb(),
+        Some(kir::Verb::ExileLibraryTop { linked: true, .. })
+    ) {
+        return Ok(());
+    }
+    txn.link_exiled_batch(batch)
 }
 fn perform_library_exile_until(
     txn: &mut RulesTxn,
@@ -599,6 +697,7 @@ fn perform_library_exile_until(
                         }],
                     },
                 )?;
+                link_library_exile(txn, task, &batch)?;
                 let mut moved = false;
                 for receipt in &batch.occurrences {
                     let Some(movement) = &receipt.actual.movement else {

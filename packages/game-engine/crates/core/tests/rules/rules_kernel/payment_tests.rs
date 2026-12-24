@@ -43,7 +43,9 @@ fn casting_mana_stages_rejections_forgeries_and_m3_foundation_contracts() {
     rej_cast(&mut mid, 0);
 
     announce(&mut g, 0);
-    assert!(g.state.rules.stack[0].paid.is_none() && g.state.rules.players[0].mana.is_empty());
+    assert!(
+        g.state.rules.stack[0].payment.paid.is_none() && g.state.rules.players[0].mana.is_empty()
+    );
     let empty_m =
         matches!(&g.state.rules.frame, Frame::Mana { cast } if cast.mana_activations.is_empty());
     assert!(empty_m);
@@ -68,12 +70,11 @@ fn casting_mana_stages_rejections_forgeries_and_m3_foundation_contracts() {
     let before = g.snapshot().unwrap();
     assert!(g.respond(p(0), orig_id, finish_pay(true)).is_err() && g.snapshot().unwrap() == before);
     assert!((1..4).all(|s| g.decision_for(p(s)).unwrap().is_none()));
-    let muts: [fn(&mut Snapshot); 7] = [
+    let muts: [fn(&mut Snapshot); 6] = [
         |s| cast_mut(s).mana_activations[0].player = p(1),
-        |s| cast_mut(s).mana_activations[0].credits[0].buckets[0].color = G,
-        |s| cast_mut(s).mana_activations[0].credits[0].buckets[0].amount = q(2),
+        |s| cast_mut(s).mana_activations[0].credits[0].units = colors(&[(G, 1)]),
+        |s| cast_mut(s).mana_activations[0].credits[0].units = colors(&[(U, 2)]),
         |s| cast_mut(s).mana_activations[0].source.object.incarnation = 1,
-        |s| cast_mut(s).mana_activations[0].credits[0].absent.clear(),
         |s| cast_mut(s).undo_mana = true,
         |s| cast_mut(s).mana_activations.clear(),
     ];
@@ -83,7 +84,7 @@ fn casting_mana_stages_rejections_forgeries_and_m3_foundation_contracts() {
     let Frame::Mana { mut cast } = m3.state.rules.frame.clone() else {
         panic!()
     };
-    cast.spending = Some([(U, q(1))].into());
+    cast.spending = Some(m3.state.rules.players[0].mana.clone());
     let (frame, prio) = (m3.state.rules.frame.clone(), m3.state.rules.priority);
     let want = AnnouncementCompleted {
         stack_id: cast.stack_id,
@@ -95,8 +96,8 @@ fn casting_mana_stages_rejections_forgeries_and_m3_foundation_contracts() {
     );
     assert!(m3.state.rules.frame == frame && m3.state.rules.priority == prio);
     assert_eq!(
-        m3.top().unwrap().paid.as_ref(),
-        Some(&m3.top().unwrap().total_cost)
+        m3.top().unwrap().payment.paid.as_ref(),
+        Some(&m3.top().unwrap().payment.total)
     );
     assert_eq!(m3.mana(p(0), U), Some(q(0)));
     let (st, tr) = (m3.state.clone(), m3.trace.clone());
@@ -109,11 +110,16 @@ fn casting_mana_stages_rejections_forgeries_and_m3_foundation_contracts() {
     let adv = g.advance(Budget::new(1));
     let spend_q =
         matches!(adv, Advance::AwaitingDecision(d) if matches!(d.reason, Reason::SpendMana { .. }));
-    assert!(spend_q && g.state.rules.stack[0].paid.is_none() && g.mana(p(0), U) == Some(q(1)));
-    ans(&mut g, Some(0), spend_pay([(U, q(1))].into()));
+    assert!(
+        spend_q && g.state.rules.stack[0].payment.paid.is_none() && g.mana(p(0), U) == Some(q(1))
+    );
+    let pay = spend_pay(&g.req(), [(U, q(1))].into());
+    ans(&mut g, Some(0), pay);
     let d = g.req();
     assert!(
-        d.player == p(0) && d.reason == Reason::Priority && g.state.rules.stack[0].paid.is_some()
+        d.player == p(0)
+            && d.reason == Reason::Priority
+            && g.state.rules.stack[0].payment.paid.is_some()
     );
     assert!(g.state.rules.objects[&sr_land(0)].tapped && g.mana(p(0), U) == Some(q(0)));
     assert_replay_eq(&g);
@@ -199,28 +205,18 @@ fn mana_response_queries_reject_priority_target_and_foreign_handle_actions() {
 }
 
 #[test]
-fn ordered_reversal_restores_sources_and_exact_pool_shape() {
+fn ordered_reversal_restores_sources_and_the_pool() {
     let cause = BatchCause::CastReversal {
         stack_id: StackId(0),
         player: p(0),
     };
     let credit = |g: &mut Game, src: ObjectId| -> ManaActivationReceipt {
         let before = g.object_before(src).unwrap();
-        let bucket = ManaBucket {
-            color: U,
-            amount: q(1),
-            restriction: None,
-            kept: false,
-        };
-        let absent: std::collections::BTreeSet<_> =
-            (!g.state.rules.players[0].mana.contains_key(&U))
-                .then_some(U)
-                .into_iter()
-                .collect();
+        let units = colors(&[(U, 1)]);
         let add = ProposedEvent::AddMana {
             player: p(0),
             source: src,
-            buckets: vec![bucket.clone()],
+            units: units.clone(),
             activation: None,
         };
         let b = commit_ord(
@@ -233,12 +229,12 @@ fn ordered_reversal_restores_sources_and_exact_pool_shape() {
             member: 0,
         };
         let cr = serde_json::json!({
-            "occurrence": b.occurrences[1].id, "player": p(0), "buckets": [bucket], "absent": absent,
+            "occurrence": b.occurrences[1].id, "player": p(0), "units": units,
         });
         let ab = ManaAbilityIdentity::<ObjectId>::Intrinsic { color: U };
         let val = serde_json::json!({
             "player": p(0), "source": before, "credits": [cr], "own_tap": tap,
-            "own_tap_facts": g.object_before(src).unwrap(), "spent": {},
+            "own_tap_facts": g.object_before(src).unwrap(), "spent": [],
             "sacrificed": false, "ability": ab, "cost_events": [tap],
         });
         serde_json::from_value(val).unwrap()
@@ -251,13 +247,12 @@ fn ordered_reversal_restores_sources_and_exact_pool_shape() {
     let (r1, r2) = (credit(&mut g, first), credit(&mut g, second));
     let batch = commit_ord(&mut g, cause.clone(), vec![rev(&r2), rev(&r1)]);
     assert!(batch.rules == ["734.1", "734.2"] && batch.before.objects.len() == 2);
-    assert_eq!(batch.before.players[0].mana[&U], q(2));
-    assert_eq!(batch.occurrences[1].before.players[0].mana[&U], q(1));
+    assert_eq!(batch.before.players[0].mana, colors(&[(U, 2)]));
+    assert_eq!(
+        batch.occurrences[1].before.players[0].mana,
+        colors(&[(U, 1)])
+    );
     assert!(g.state.rules.players[0].mana.is_empty());
     assert!(!g.current(first).unwrap().tapped && !g.current(second).unwrap().tapped);
     assert_eq!(g.current(second).unwrap().controller, p(1));
-    g.state.rules.players[0].mana.insert(U, q(0));
-    let r = credit(&mut g, first);
-    g.commit(rev(&r), cause).unwrap();
-    assert_eq!(g.state.rules.players[0].mana[&U], q(0));
 }

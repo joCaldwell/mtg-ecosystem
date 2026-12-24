@@ -169,6 +169,7 @@ impl SampleBuildWork {
         game.rules_mut().libraries.clear();
         game.rules_mut().graveyards = Shared::default();
         game.rules_mut().monarch = projection.monarch;
+        game.rules_mut().day_night = view.turn.day_night;
         game.rules_mut().citys_blessing = projection.citys_blessing.clone();
         game.rules_mut().timestamps =
             TimestampAllocator::after_projection(projection.timestamp_count);
@@ -186,6 +187,10 @@ impl SampleBuildWork {
                 ..PhaseSchedule::printed_at(view.turn.step)
             },
             extra: view.turn.extra.then_some(ExtraTurnId(0)),
+            // A root is before its turn's only combat, so that is still to come.
+            skipped: (view.turn.without.iter().copied())
+                .filter(|what| *what != mtg_contracts::kir::TurnPart::Combat)
+                .collect(),
             ..TurnState::new(view.turn.number, view.turn.round, view.turn.step)
         });
         game.rules_mut().priority = view.viewer;
@@ -221,13 +226,14 @@ impl SampleBuildWork {
             p.counters = row.counters.clone();
             p.steps = history.steps;
             p.mana = history.mana.clone();
-            p.kept_mana = history.kept_mana.clone();
-            p.restricted_mana = history.restricted_mana.clone();
             p.status = row.status;
             // A fresh search root has no in-flight invocation or triggers
             // that could retain a reference to an already departed player.
-            p.last_known =
-                (row.status == PlayerStatus::Left).then(|| PlayerLastKnown::without_cards(p));
+            p.last_known = (row.status == PlayerStatus::Left).then(|| PlayerLastKnown {
+                lost: row.lost,
+                lost_to_oracle_id: row.lost_to_oracle_id.clone(),
+                ..PlayerLastKnown::without_cards(p)
+            });
         }
         for row in &view.commanders {
             let owner = row.history.owner;
@@ -458,6 +464,7 @@ impl SampleBuildWork {
                     copy: super::projection::install_copy(history.copy.as_ref(), &self.mapping)?,
                     copy_ends: None,
                     merged: Vec::new(),
+                    bestowed: history.bestowed,
                     deathtouch_damage: false,
                     entry_haste: false,
                     id: object,
@@ -563,8 +570,9 @@ impl SampleBuildWork {
             return Err(invariant("emblem projection differs from public grants"));
         }
         projection.install_history(&mut self.game, &self.mapping)?;
-        // The proposal matched these positions; the viewer keeps them. A
-        // seat looks only at other libraries, so its own rows were public.
+        // The proposal matched these positions; the viewer keeps them. Its
+        // own rows were public: a card it put on top unseen comes with a
+        // shuffle, and `known_suffix` rejects that history.
         let viewer = self.capture.data().context.observation.view.viewer;
         for known in &self.capture.data().known_library_tops {
             let rules = &self.game.state.rules;
@@ -582,6 +590,14 @@ impl SampleBuildWork {
                 }
             } else {
                 seats[viewer.0 as usize].looked_library.insert(id);
+            }
+        }
+        for row in &self.capture.data().context.observation.view.objects {
+            for used in row.limited_abilities.iter().filter(|a| a.used) {
+                let object = *(self.mapping.get(&row.handle.0))
+                    .ok_or_else(|| invariant("object with a used ability"))?;
+                stack_costs::install_use(&mut self.game, object, used.ability)
+                    .map_err(invariant)?;
             }
         }
         self.game.refresh_visibility().map_err(invariant)?;
@@ -751,7 +767,7 @@ impl RootHandleMap {
         sampled.candidates.clone_from(&captured.candidates);
         // The hint names sampled candidate positions; restate them in the
         // captured order the candidates were just restored to.
-        if let Some(ManaHint::ShortCasts { candidates }) = &mut sampled.mana_hint {
+        if let Some(ManaHint::ShortCasts { candidates, .. }) = &mut sampled.mana_hint {
             for c in candidates.iter_mut() {
                 *c = map
                     .indices

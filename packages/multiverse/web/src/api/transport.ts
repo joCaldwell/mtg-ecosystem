@@ -1,3 +1,5 @@
+import { guestMode } from "./guest-mode.ts";
+
 let dispatch: typeof fetch = (input, init) => globalThis.fetch(input, init);
 
 /** The lazy live-game route installs its scheduler into the shared transport. */
@@ -30,6 +32,13 @@ export class ApiError extends Error {
   shown = false;
   constructor(status: number, error: string) { super(error); this.status = status; this.error = error; }
 }
+/** A failure of the shared service rules run in this browser (they carry the
+ * server's status), or of its storage, as the API would report it. */
+export function localError(error: unknown, storage: string): ApiError {
+  if (error instanceof ApiError) return error;
+  const status = (error as { status?: unknown } | null)?.status;
+  return error instanceof Error && typeof status === "number" ? new ApiError(status, browserError(status, error.message)) : new ApiError(0, storage);
+}
 
 export async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   // Only these synchronous commands persist receipts. Never retry credential
@@ -42,7 +51,7 @@ export async function request<T>(method: string, path: string, body?: unknown, s
   const send = async (): Promise<T> => {
     const res = await dispatch(path, {
       method,
-      credentials: "same-origin",
+      credentials: path === "/api/guest/deck" || (guestMode && path.startsWith("/api/search?")) ? "omit" : "same-origin",
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,
       signal,
@@ -85,4 +94,61 @@ export async function request<T>(method: string, path: string, body?: unknown, s
 export function errorWords(error: unknown): string {
   if (error instanceof ApiError) { error.shown = true; return error.message; }
   return "Something went wrong. Try again.";
+}
+
+async function gzipBytes(bytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer> | null> {
+  if (typeof CompressionStream !== "function") return null;
+  const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream("gzip"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+/** Upload a replay payload within both wire and expanded limits, trimming
+ * oldest steps if needed. Quiet: failures degrade gracefully without toasts. */
+export async function postGzipReplay<T>(
+  path: string,
+  pack: (startIndex?: number) => { readonly steps: readonly unknown[]; readonly pools: Record<string, readonly unknown[]> } | null,
+  limits: { compressed: number; expanded: number; pool: number },
+): Promise<{ status: number; data: T | null }> {
+  const first = pack(0);
+  if (!first || first.steps.length < 2) return { status: 0, data: null };
+  const total = first.steps.length;
+  const encoder = new TextEncoder();
+  let start = 0;
+  let body: Uint8Array<ArrayBuffer> | null = null;
+  let compressed = false;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const candidate = attempt === 0 ? first : pack(start);
+    if (!candidate || candidate.steps.length < 2) return { status: 0, data: null };
+    const raw = encoder.encode(JSON.stringify(candidate));
+    const largest = Math.max(...Object.values(candidate.pools).map(rows => rows.length));
+    let ratio = Math.min(limits.expanded / raw.length, limits.pool / largest);
+    if (ratio >= 1) {
+      const gz = await gzipBytes(raw);
+      const chosen = gz ?? raw;
+      if (chosen.length <= limits.compressed) {
+        body = chosen;
+        compressed = gz !== null;
+        break;
+      }
+      ratio = limits.compressed / chosen.length;
+    }
+    if (start >= total - 2) return { status: 413, data: null };
+    const keep = Math.max(2, Math.floor((total - start) * ratio * .88));
+    start = Math.min(total - 2, Math.max(start + 1, total - keep));
+  }
+  if (!body) return { status: 413, data: null };
+  try {
+    const res = await dispatch(path, {
+      method: "POST",
+      signal: AbortSignal.timeout(15_000),
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json", ...(compressed ? { "Content-Encoding": "gzip" } : {}) },
+      body,
+    });
+    const isJson = res.headers.get("content-type")?.split(";")[0].trim() === "application/json";
+    const data = res.ok && isJson ? await res.json().catch(() => null) as T | null : null;
+    return { status: res.status, data };
+  } catch {
+    return { status: 0, data: null };
+  }
 }

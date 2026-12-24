@@ -1,17 +1,20 @@
 import { gameApplication } from "../server/index.ts";
 import { playableList } from "../server/playable.ts";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { gzipSync } from "node:zlib";
 import { applicationPorts } from "@mtg-ecosystem/deck-builder/application";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createGameCoordinator } from "../server/games.ts";
 import { openGame } from "../shared/open-game.ts";
+import { REPLAY_SCHEMA_VERSION, type StoredReplay } from "../web/src/presentation/replay-format.ts";
 import { gameStatus } from "../web/src/hosted/status.ts";
 import type { BoardStart } from "@multiverse/game-server-sdk";
 import type { GameCoordinatorOptions, GameDiagnosticSink, GameIdentity, GameRecord, NativeGameAdapter, NativeGameStatus, Opponents } from "../shared/contracts.ts";
 import { newDeck, testDb, add } from "../../deck-builder/test/helpers.ts";
 import { OWNER, agent } from "../../deck-builder/test/actors.ts";
-import { exportAccount, accountScopes } from "../../deck-builder/src/accounts.ts";
+import { exportAccount, accountScopes, deleteAccount } from "../../deck-builder/src/accounts.ts";
 
 const identity: GameIdentity = { catalog_sha256: "b".repeat(64), profile: "fixture", engine_build_id: "fixture-engine", server_build_id: "fixture-server" };
 function fixture(diagnostic?: GameDiagnosticSink, extra: Partial<GameCoordinatorOptions> = {}) {
@@ -23,12 +26,13 @@ function fixture(diagnostic?: GameDiagnosticSink, extra: Partial<GameCoordinator
   let status: NativeGameStatus = { identity, consumers: ["running", "running", "running"], human_waiting_since: null, human_clock_expired: false, rule_fault: false, limit_stop: null, outcome: null, catalog_sha256: "c".repeat(64) };
   let admitHook: (() => void | Promise<void>) | undefined;
   let ensureHook: (() => void | Promise<void>) | undefined;
-  let clock = 500;
+  let clock = 500, answers = 40;
   const adapter: NativeGameAdapter = {
     identity, lifecycle_qualified: true,
     async admit(decks) { await admitHook?.(); return { state: "supported", identity, decks: decks.map(d => d.cards) }; },
     async checkBoard() { return { state: "checked", identity, refusals: [] }; },
     async board() { throw new Error("no board"); },
+    async lastAnswer() { return ++answers; },
     async ensure(game) { ensured.push(game); matches.add(game.id); await ensureHook?.(); },
     async status() { return status; },
     async stop(_game, reason) { stops.push(reason); },
@@ -67,21 +71,45 @@ test("capture preserves Oracle roles/quantities only, excludes maybes, freezes d
     assert.ok(accountScopes(f.db).some(s => s.table === "game_launches"));
     assert.equal(JSON.stringify(exportAccount(f.db, OWNER)).includes("human-seat-only"), false);
     const grant = await f.coordinator.humanSeat(OWNER, result.game!.id);
+    assert.equal(grant.deck_id, f.id);
     assert.equal(grant.bootstrap_file, "human-seat-only");
     assert.equal(JSON.stringify(await f.coordinator.list(OWNER)).includes("human-seat-only"), false);
+  } finally { await f.coordinator.close(); f.db.close(); }
+});
+test("a reported game's data outlives its owner's delete and goes with the account; a foreign or two-person game is refused", async () => {
+  const f = fixture(), second = { ...OWNER, user_id: 2 }, report = "report_request_0001";
+  try {
+    f.db.exec("INSERT INTO users(id,handle,display_name) VALUES (2,'second','Second'); UPDATE decks SET user_id=2");
+    const { id } = (await f.coordinator.launch(second, f.seats(), key)).game!;
+    // Opening fixes the answer; a second Send after a lost reply is the same report.
+    assert.deepEqual(await f.coordinator.report(second, id, report), { sent: false });
+    for (const note of ["It stuck", "It stuck here"]) assert.deepEqual(await f.coordinator.report(second, id, report, note), { sent: true });
+    assert.deepEqual(f.db.prepare("SELECT game_id,answer,note FROM game_reports").all().map(r => ({ ...r })), [{ game_id: id, answer: 41, note: "It stuck here" }]);
+    await assert.rejects(f.coordinator.report(OWNER, id, "report_request_0002", ""), { status: 404 });
+    await f.coordinator.endGame(second, id); await f.coordinator.tick();
+    f.db.prepare("UPDATE game_launches SET record_json=json_set(record_json,'$.opponents',json('[\"person\"]'))").run();
+    await assert.rejects(f.coordinator.report(second, id, "report_request_0002", ""), { status: 409 });
+    await f.coordinator.removeGame(second, id); await f.coordinator.tick();
+    assert.deepEqual([(await f.coordinator.list(second)).length, f.stops.includes("owner_deleted")], [0, false]);
+    deleteAccount(f.db, second, "second"); await f.coordinator.tick();
+    assert.equal(f.stops.filter(reason => reason === "owner_deleted").length, 1);
   } finally { await f.coordinator.close(); f.db.close(); }
 });
 test("request retries and concurrent retries deduplicate; changed input conflicts", async () => {
   const f = fixture();
   try {
     const revision = f.revision();
-    const [a, b] = await Promise.all([f.coordinator.launch(OWNER, f.seats(revision), key), f.coordinator.launch(OWNER, f.seats(revision), key)]);
+    const launch = () => f.coordinator.launch(OWNER, f.seats(revision), key, undefined, " Friday ");
+    const [a, b] = await Promise.all([launch(), launch()]);
+    assert.equal((await f.coordinator.get(OWNER, a.game!.id)).title, "Friday");
+    await f.coordinator.renameGame(OWNER, a.game!.id, "Saturday");
     assert.equal(a.game!.id, b.game!.id); assert.equal(f.matches.size, 1);
     await assert.rejects(f.coordinator.launch(OWNER, f.seats(revision + 1), key), { status: 409 });
     await assert.rejects(f.coordinator.launch(OWNER, f.seats(revision), key + "other"), { status: 409 });
     // Original receipt remains valid after a mutable deck revision changes.
     add(f.db, f.id, "id-seedborn");
-    assert.equal((await f.coordinator.launch(OWNER, f.seats(revision), key)).game!.id, a.game!.id);
+    assert.equal((await launch()).game!.id, a.game!.id);
+    assert.equal((await f.coordinator.list(OWNER))[0]?.title, "Saturday");
   } finally { await f.coordinator.close(); f.db.close(); }
 });
 
@@ -175,6 +203,13 @@ test("native typed completion persists and stops consumers; human clock expiry i
     f.setStatus({ outcome: { kind: "win", winner: 2 }, consumers: ["stopped", "stopped", "stopped"] });
     await f.coordinator.tick();
     assert.deepEqual((await f.coordinator.get(OWNER, game.id)).outcome, { kind: "win", winner: 2 });
+    const round = { round: 3, cursor: "10", seats: [{ seat: 0, life: 17, out: false }] };
+    await f.coordinator.recordRounds(OWNER, game.id, [round]);
+    await f.coordinator.recordRounds(OWNER, game.id, [{ ...round, cursor: "9", seats: [{ seat: 0, life: 25, out: false }] }]);
+    await f.coordinator.renameGame(OWNER, game.id, "Friday night");
+    assert.equal((await f.coordinator.history(OWNER))[0]?.title, "Friday night");
+    assert.deepEqual((await f.coordinator.recap(OWNER, game.id)).rounds, [round]);
+    await assert.rejects(f.coordinator.recordRounds(OWNER, game.id, [{ ...round, seats: [{ seat: 8, life: 17, out: false }] }]));
     // The human seat still reads the final view for a moment, then its host stops.
     f.adapter.proxy = async () => ({ status: 200, body: "final-view" });
     const read = { method: "GET" as const, path: `/v1/matches/${game.id}/events`, body: "", authorization: "" };
@@ -315,6 +350,8 @@ test("the playable list is served only as release.json pins it, and marks the de
   const f = fixture();
   add(f.db, f.id, "id-forest", { quantity: 98 });
   const other = newDeck(f.db); add(f.db, other, "id-atraxa", { role: "commander" }); add(f.db, other, "id-counterspell"); add(f.db, other, "id-forest", { quantity: 98 });
+  const pair = newDeck(f.db); add(f.db, pair, "id-atraxa", { role: "commander" }); add(f.db, pair, "id-solring", { role: "commander" }); add(f.db, pair, "id-forest", { quantity: 98 });
+  const twice = newDeck(f.db); add(f.db, twice, "id-atraxa", { role: "commander", quantity: 2 }); add(f.db, twice, "id-forest", { quantity: 98 });
   const bytes = new TextEncoder().encode(JSON.stringify({ oracle_ids: ["id-atraxa", "id-forest", "id-solring"] }));
   const asset = { url: "https://example.invalid/playable.json", sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length };
   assert.equal(await playableList(asset, async () => bytes.map(b => b === 0x61 ? 0x62 : b))(), null);
@@ -327,7 +364,9 @@ test("the playable list is served only as release.json pins it, and marks the de
     assert.equal(list.headers.get("etag"), `"${asset.sha256}"`);
     assert.deepEqual((await list.json()).oracle_ids, ["id-atraxa", "id-forest", "id-solring"]);
     assert.equal((await fetch(base + "/api/games/playable", { headers: { "If-None-Match": `"${asset.sha256}"` } })).status, 304);
-    assert.deepEqual((await fetch(base + "/api/games/playable/decks").then(r => r.json())).deck_ids, [f.id]);
+    const marked = await fetch(base + "/api/games/playable/decks").then(r => r.json());
+    assert.deepEqual(marked.deck_ids, [f.id, pair]);
+    assert.deepEqual(marked.blocked, [{ deck_id: other, reason: "cards", count: 1 }, { deck_id: twice, reason: "copies", count: 2 }]);
   } finally { await app.close(); await f.coordinator.close(); f.db.close(); }
 });
 test("public presentation artifact still requires owner UI, active identity and post-I/O authority", async () => {
@@ -405,5 +444,135 @@ test("speculative pre-creation requires all-bot opponents, seals state until lau
     assert.equal(f.stops.filter(r => r === "owner_deleted").length, 1);
     await new Promise(r => setTimeout(r, 100));
     assert.equal(f.stops.filter(r => r === "owner_deleted").length, 2);
+  } finally { await f.coordinator.close(); f.db.close(); }
+});
+
+test("archived replay: owner/UI boundary, late completion, untrusted rejection, non-lossy update, reopen and cascade", async () => {
+  const f = fixture(), foreign = { ...OWNER, user_id: 2 };
+  try {
+    f.db.exec("INSERT INTO users(id,handle,display_name) VALUES (2,'other','Other')");
+    const opening = JSON.parse(readFileSync(new URL("../fixtures/foundations-opening/opening-seat0.json", import.meta.url), "utf8")).resume;
+    const pres = JSON.parse(readFileSync(new URL("../fixtures/foundations-opening/presentation.json", import.meta.url), "utf8"));
+    const { id } = (await f.coordinator.launch(OWNER, f.seats(), key)).game!;
+    const obs0 = opening.state.observation;
+    const obs1 = { ...obs0, view: { ...obs0.view, setup: null, turn: { ...obs0.view.turn, number: 1, round: 1 } }, decision: { ...obs0.decision, token: "tok-final" } };
+    const obs2 = { ...obs1, view: { ...obs1.view, turn: { ...obs1.view.turn, number: 5, round: 2 } }, decision: null, decision_context: null };
+    const { objects, stack, players, commanders } = obs0.view;
+    const indices = (items: unknown[]) => items.map((_, i) => i);
+    const refs = { objects: indices(objects), stack: indices(stack), players: indices(players), commanders: indices(commanders) };
+    const meta = { ...pres, catalog_sha256: "c".repeat(64), cards: pres.cards.map((c: any) => ({ ...c, faces: c.faces.map((face: any) => ({ ...face, image_url: null })) })) };
+    const packed: StoredReplay = {
+      schema_version: REPLAY_SCHEMA_VERSION,
+      read: { match_id: id, viewer: 0, profile: identity.profile, catalog_sha256: "c".repeat(64), protocol_version: 2, engine_build_id: identity.engine_build_id, server_build_id: identity.server_build_id, next: "3", outcome: { outcome: "win", player: 0 } },
+      partial: false,
+      metadata: meta,
+      pools: { objects, stack, players, commanders },
+      steps: [
+        { cursor: "1", observation: { ...obs0, view: { ...obs0.view, ...refs } }, events: [] },
+        { cursor: "2", observation: { ...obs1, view: { ...obs1.view, ...refs } }, events: [] },
+        { cursor: "3", observation: { ...obs2, view: { ...obs2.view, ...refs } }, events: [] },
+      ],
+      choices: [],
+    };
+    const gz = (p: unknown) => gzipSync(Buffer.from(JSON.stringify(p), "utf8"));
+    // Active game refuses save until host confirms completion.
+    await assert.rejects(f.coordinator.saveReplay(OWNER, id, gz(packed), true), { status: 409 });
+    // Host completes -> saveReplay reconciles late completion without trusting upload.
+    f.setStatus({ outcome: { kind: "win", winner: 0 } });
+    assert.deepEqual(await f.coordinator.saveReplay(OWNER, id, gz(packed), true), { saved: true, kept: false });
+    // Owner recap gets lightweight summary; foreign and agent calls are refused.
+    assert.deepEqual((await f.coordinator.recap(OWNER, id)).replay, { rounds: [0, 1, 2], partial: false });
+    await assert.rejects(f.coordinator.getReplay(foreign, id), { status: 404 });
+    await assert.rejects(f.coordinator.saveReplay(foreign, id, gz(packed), true), { status: 404 });
+    await assert.rejects(f.coordinator.getReplay(agent("a"), id), { status: 403 });
+    // Reject external art URL, other-seat observation, and mismatched outcome.
+    const extArt = structuredClone(packed); (extArt.metadata!.cards[0]!.faces[0]! as any).image_url = "https://evil.example/a.jpg";
+    await assert.rejects(f.coordinator.saveReplay(OWNER, id, gz(extArt), true), { status: 400 });
+    const otherSeat = structuredClone(packed); (otherSeat.steps[0]!.observation.view as any).viewer = 1;
+    await assert.rejects(f.coordinator.saveReplay(OWNER, id, gz(otherSeat), true), { status: 400 });
+    const wrongWin = structuredClone(packed); (wrongWin.read as any).outcome = { outcome: "draw" };
+    await assert.rejects(f.coordinator.saveReplay(OWNER, id, gz(wrongWin), true), { status: 400 });
+    const badIndex = structuredClone(packed);
+    Reflect.set(badIndex.steps[1]!.observation.view, "stack", [stack.length]);
+    await assert.rejects(f.coordinator.saveReplay(OWNER, id, gz(badIndex), true), { status: 400 });
+    // Late final decision updates cleanly; a partial upload cannot overwrite full replay.
+    const withChoice: StoredReplay = { ...packed, choices: [["tok-final", "Pass"]] };
+    assert.deepEqual(await f.coordinator.saveReplay(OWNER, id, gz(withChoice), true), { saved: true, kept: false });
+    const partialUpload: StoredReplay = { ...packed, partial: true, steps: packed.steps.slice(1) };
+    assert.deepEqual(await f.coordinator.saveReplay(OWNER, id, gz(partialUpload), true), { saved: false, kept: true });
+    // Verified read preserves cursors, decision token, and choices; export encodes blob cleanly.
+    const stored = JSON.parse((await f.coordinator.getReplay(OWNER, id)).json) as StoredReplay;
+    assert.deepEqual(stored.steps.map(s => s.cursor), ["1", "2", "3"]);
+    assert.equal(stored.steps[1]!.observation.decision?.token, "tok-final");
+    assert.deepEqual(stored.choices, [["tok-final", "Pass"]]);
+    assert.equal(typeof exportAccount(f.db, OWNER).tables.game_replays[0]!.payload, "string");
+    // HTTP replay route enforces owner/UI/no-store boundary and gzip round-trip.
+    const { createApp } = await import("../../deck-builder/src/app.ts");
+    let actor: typeof OWNER | null = OWNER;
+    const app = createApp(f.db, { mode: "local", resolveUiActor: () => actor, application: gameApplication({ native: f.adapter, browser_session_qualified: false }) });
+    await new Promise<void>(resolve => app.server.listen(0, "127.0.0.1", resolve));
+    try {
+      const addr = app.server.address(); assert.ok(addr && typeof addr !== "string");
+      const base = `http://127.0.0.1:${addr.port}`;
+      const got = await fetch(`${base}/api/games/${id}/replay`);
+      assert.equal(got.status, 200); assert.equal(got.headers.get("cache-control"), "no-store");
+      assert.deepEqual(((await got.json()) as StoredReplay).choices, [["tok-final", "Pass"]]);
+      actor = foreign; assert.equal((await fetch(`${base}/api/games/${id}/replay`)).status, 404);
+      actor = agent("a"); assert.equal((await fetch(`${base}/api/games/${id}/replay`)).status, 403);
+      actor = null; assert.equal((await fetch(`${base}/api/games/${id}/replay`)).status, 401);
+      actor = OWNER;
+      const put = await fetch(`${base}/api/games/${id}/replay`, { method: "POST", headers: { "Content-Type": "application/json", "Content-Encoding": "gzip" }, body: gz(withChoice) });
+      assert.equal(put.status, 200); assert.equal(put.headers.get("cache-control"), "no-store");
+      // A recording from before a required view field existed must stay out of the table.
+      const older = structuredClone(withChoice);
+      Reflect.deleteProperty(older.steps[1]!.observation.view, "players");
+      f.db.prepare("UPDATE game_replays SET payload=? WHERE game_id=?").run(gz(older), id);
+      assert.equal((await fetch(`${base}/api/games/${id}/replay`)).status, 404);
+    } finally { await app.close(); }
+    // Deleting the game cascades game_replays cleanly.
+    f.advance(40_000); await f.coordinator.tick();
+    await f.coordinator.removeGame(OWNER, id);
+    assert.equal(f.db.prepare("SELECT COUNT(*) n FROM game_replays").get()!.n, 0);
+  } finally { await f.coordinator.close(); f.db.close(); }
+});
+
+test("branching a finished game creates isolated practice, hides it from history/recap/reports, and cleans up only practice after final viewing", async () => {
+  const f = fixture(), deletedIds: string[] = [];
+  let failBranch = false;
+  f.adapter.branch = async (src, dst, loc) => {
+    if (failBranch) throw new Error("invalid locator");
+    assert.equal(loc.game_id, src.id); assert.notEqual(dst.id, src.id);
+    return { catalog_sha256: "c".repeat(64), initial_boundary: 17 };
+  };
+  const origStop = f.adapter.stop;
+  f.adapter.stop = async (g, r, s) => { if (r === "owner_deleted") deletedIds.push(g.id); return origStop(g, r, s); };
+  try {
+    const src = (await f.coordinator.launch(OWNER, f.seats(), key)).game!;
+    await assert.rejects(f.coordinator.branch(OWNER, src.id, "5", "v0-d2", "branch_req_000001"), { status: 409 });
+    f.setStatus({ outcome: { kind: "win", winner: 0 } });
+    await f.coordinator.tick();
+    assert.equal((await f.coordinator.get(OWNER, src.id)).consumers_stopped, false);
+    failBranch = true;
+    const ensuredBefore = f.ensured.length;
+    await assert.rejects(f.coordinator.branch(OWNER, src.id, "5", "v0-d2", "branch_req_000002"), { status: 409 });
+    assert.deepEqual([f.ensured.length, (await f.coordinator.list(OWNER)).length], [ensuredBefore, 1]);
+    failBranch = false; f.setStatus({ outcome: null });
+    const p = (await f.coordinator.branch(OWNER, src.id, "5", "v0-d2", "branch_req_000003")).game!;
+    assert.notEqual(p.id, src.id); assert.equal(p.state, "active");
+    assert.deepEqual(p.practice, { game_id: src.id, cursor: "5", decision_token: "v0-d2" });
+    assert.equal((await f.coordinator.get(OWNER, src.id)).consumers_stopped, true);
+    await assert.rejects(f.coordinator.launch(OWNER, f.seats(), "launch_req_blocked1"), { status: 409 });
+    await assert.rejects(f.coordinator.branch(OWNER, p.id, "1", "v0-d2", "branch_req_000004"), { status: 409 });
+    await assert.rejects(f.coordinator.recap(OWNER, p.id), { status: 404 });
+    await assert.rejects(f.coordinator.recordRounds(OWNER, p.id, [{ round: 1, cursor: "1", seats: [{ seat: 0, life: 40, out: false }] }]), { status: 409 });
+    await assert.rejects(f.coordinator.report(OWNER, p.id, "report_practice_01"), { status: 409 });
+    f.setStatus({ outcome: { kind: "win", winner: 1 } });
+    await f.coordinator.tick();
+    assert.deepEqual((await f.coordinator.history(OWNER)).map(h => h.id), [src.id]);
+    assert.equal(deletedIds.includes(p.id), false);
+    f.advance(31_000); await f.coordinator.tick(); await f.coordinator.tick();
+    await assert.rejects(f.coordinator.get(OWNER, p.id), { status: 404 });
+    assert.deepEqual([deletedIds.includes(p.id), deletedIds.includes(src.id)], [true, false]);
+    assert.deepEqual((await f.coordinator.get(OWNER, src.id)).outcome, { kind: "win", winner: 0 });
   } finally { await f.coordinator.close(); f.db.close(); }
 });

@@ -8,9 +8,10 @@ import { Button, Dot, ErrorLine, Icon, MultiSelect, TextArea, TextField } from "
 import type { PlaytestController } from "./usePlaytest.ts";
 import styles from "./PlaytestNotes.module.css";
 
-/** The side drawer: the deck's checks or the chosen card's tags, a playtest
- * observation and the memories already linked to that card or the deck. Card
- * names in them carry the session's art. Card state lives on the card. */
+/** The side drawer: the deck's checks or the chosen card's tags and, with an
+ * account, a playtest observation and the memories already linked to that card
+ * or the deck. Card names in them carry the session's art. Card state lives on
+ * the card. */
 export function PlaytestNotes({
   controller: c,
   deck,
@@ -25,14 +26,15 @@ export function PlaytestNotes({
   const s = c.view!.session,
     f = s.frame,
     object = objectId ? f.objects[objectId] : null,
-    card = object ? s.cards[object.oracle_id] : null;
+    card = object ? s.cards[object.oracle_id] : null,
+    guest = s.deck_id < 0;
   const [tagDeck, setTagDeck] = useState(deck);
   useEffect(() => setTagDeck(deck), [deck]);
   const entry =
     card && tagDeck.cards.find((x) => x.oracle_id === card.oracle_id);
   const history = useQuery<{ memories: Memory[] }>(
-    () =>
-      card
+    async () =>
+      guest ? { memories: [] } : card
         ? api.cardHistory(s.deck_id, card.oracle_id)
         : api.listMemories({ scope: "deck", deck: s.deck_id }),
     [s.deck_id, card?.oracle_id],
@@ -44,7 +46,7 @@ export function PlaytestNotes({
     [savingMemory, setSavingMemory] = useState(false);
   const target = card ? card.oracle_id : null;
   useEffect(() => {
-    if (!c.ui.draft.text && c.ui.draft.oracle_id !== target)
+    if (!guest && !c.ui.draft.text && c.ui.draft.oracle_id !== target)
       c.editUi({
         draft: {
           ...c.ui.draft,
@@ -134,9 +136,8 @@ export function PlaytestNotes({
               />
             ) : (
               <p className={styles.muted}>
-                {object.token
-                  ? "Tokens have no deck-card entry. Save a card-linked observation instead."
-                  : "This card is no longer in the saved deck. Card-linked observations are still available."}
+                {object.token ? "Tokens have no deck-card entry." : "This card is no longer in the saved deck."}
+                {!guest && (object.token ? " Save a card-linked observation instead." : " Card-linked observations are still available.")}
               </p>
             )}
             {tagError && <ErrorLine>{tagError}</ErrorLine>}
@@ -161,7 +162,7 @@ export function PlaytestNotes({
         ) : (
           <p className={styles.check}><Dot tone="add" /><span className={styles.checkTitle}>Deck checks are clear</span></p>
         )}
-        <div className={styles.observation}>
+        {!guest && <div className={styles.observation}>
           {draftCard ? <CardRef name={draftCard.name} /> : <span className={styles.about}><Icon name="decks" size={14} />Whole deck</span>}
           {c.ui.draft.text && c.ui.draft.oracle_id !== target && (
             <Button size="sm" onClick={() => c.editUi({ draft: { ...c.ui.draft, oracle_id: target, request_id: crypto.randomUUID() } })}>
@@ -186,7 +187,7 @@ export function PlaytestNotes({
               {savingMemory ? "Saving…" : "Save"}
             </button>
           </div>
-        </div>
+        </div>}
         {history.error && <ErrorLine action={{ label: "Try again", onAction: history.reload }}>Couldn't load the deck's memories. {history.error}</ErrorLine>}
         {memories.map((m) => (
           <article key={m.id} className={styles.memory}>

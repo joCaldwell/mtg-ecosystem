@@ -61,7 +61,6 @@ impl Frame {
             | Frame::AnnounceX { .. }
             | Frame::AnnounceCounterRemoval { .. }
             | Frame::HybridCost { .. }
-            | Frame::SacrificeCost { .. }
             | Frame::ChosenObjectCost { .. }
             | Frame::ResolutionPayment { .. }
             | Frame::SpecialAction { .. }
@@ -120,7 +119,6 @@ impl Frame {
             | Frame::Mana { .. }
             | Frame::SpendMana { .. }
             | Frame::Payment { .. }
-            | Frame::SacrificeCost { .. }
             | Frame::ChosenObjectCost { .. }
             | Frame::SpecialAction { .. }
             | Frame::DeclarationPayment { .. } => true,

@@ -1,0 +1,9 @@
+/* The font's own arrow keeps its room and its word, unseen: fonts centre it on
+   small letters, so it hangs low beside capitals and figures. The drawing over
+   it stands on the baseline, in hundredths of the text's size. Its box is 1px
+   high there, so a browser rounds it to whole pixels just as it does the text. */
+.arrow { white-space: nowrap; }
+.glyph { opacity: 0; }
+/* Two classes, so a control's own icon size does not reach it. */
+.arrow > .drawn { flex: none; display: inline-block; inline-size: 1em; block-size: 1px; margin-inline-end: -1em; vertical-align: baseline; overflow: visible; fill: none; stroke: currentColor; stroke-width: 5; }
+.drawn path { font-size: 100px; transform: translateY(-.5cap); }

@@ -51,12 +51,13 @@ pub(in crate::engine) fn apply(
     let skip = |txn: &mut RulesTxn, parts: Vec<&order::SkippedPart>| {
         if let Some(events) = &mut txn.table_events {
             for part in parts {
-                events.push(publish::table_events::Beat::Skipped(part.player, part.what));
+                events.push(publish::table_events::Beat::Skipped(part.clone()));
             }
         }
     };
     skip(txn, turns);
     if !began.is_empty() {
+        txn.rules_mut().previous_turn_owner = Some(previous_owner);
         begin_turn(txn);
         // CR 502.1: the turn begins before anything phases in.
         if let Some(events) = &mut txn.table_events {
@@ -94,12 +95,7 @@ pub(in crate::engine) fn apply(
 /// What starts afresh with each turn. It reads the turn that begins.
 fn begin_turn(txn: &mut RulesTxn) {
     let number = txn.state.rules.turn.number;
-    if !txn.state.rules.mana_ability_uses.is_empty() {
-        txn.rules_mut().mana_ability_uses.clear();
-    }
-    if !txn.state.rules.activation_uses.is_empty() {
-        txn.rules_mut().activation_uses.clear();
-    }
+    stack_costs::end_turn_uses(txn);
     if !txn.state.rules.trigger_uses.is_empty() {
         txn.rules_mut().trigger_uses.clear();
     }
@@ -110,9 +106,9 @@ fn begin_turn(txn: &mut RulesTxn) {
     txn.rules_mut().history.rotate(number);
     txn.retire_random_outcomes(number);
     txn.retire_votes(number);
-    let permissions = &txn.state.rules.play_permission_uses;
-    if permissions.iter().any(|uses| !uses.is_empty()) {
-        txn.rules_mut().play_permission_uses = std::array::from_fn(|_| vec![]);
+    let casts = &txn.state.rules.cast_uses;
+    if casts.iter().any(|uses| !uses.is_empty()) {
+        txn.rules_mut().cast_uses = std::array::from_fn(|_| vec![]);
     }
     let active = txn.state.rules.active;
     if active.is_some() {
@@ -143,6 +139,20 @@ fn expire_at_step_start(txn: &mut RulesTxn, began: &[PlayerId]) -> Vec<EffectId>
             |o| o.designations.goaders.iter().any(|p| began.contains(p)),
             |o| o.designations.goaders.retain(|p| !began.contains(p)),
         );
+    }
+    // CR 611.2a, 800.4m: an effect "during a player's next turn" ends with
+    // that turn. A waiting one starts with it, or never does if the player
+    // left before it.
+    let during = |e: &ResolvedEffect| e.next_turn_of();
+    if !began.is_empty() && txn.state.rules.effects.iter().any(|e| during(e).is_some()) {
+        txn.rules_mut().effects.retain(|e| during(e).is_none());
+    }
+    let due = |e: &ResolvedEffect| during(e).is_some_and(|p| began.contains(&p));
+    if txn.state.rules.pending_effects.iter().any(due) {
+        let owner = txn.state.rules.turn_owner;
+        let rules = txn.rules_mut();
+        (rules.pending_effects).retain(|e| !due(e) || during(e) == Some(owner));
+        effects::damage::start_pending(rules, due);
     }
     if txn.state.rules.effects.is_empty() {
         return vec![];

@@ -133,6 +133,7 @@ fn project_player<O: for<'a> From<&'a HandleId<b'o'>>>(
     let checked_count =
         |count| u32::try_from(count).map_err(|_| "zone count resource limit".to_string());
     let sources = index.map(|index| index.static_sources.as_slice());
+    let unspent = emptying::Unspent::of(txn, player, false)?;
     Ok(VisiblePlayer {
         monarch: txn.state.rules.monarch == Some(player),
         citys_blessing: txn.state.rules.citys_blessing.contains(&player),
@@ -154,14 +155,15 @@ fn project_player<O: for<'a> From<&'a HandleId<b'o'>>>(
             .unwrap_or_default(),
         player,
         status: p.status,
+        lost: p.last_known.as_ref().and_then(|last| last.lost),
+        lost_to_oracle_id: (p.last_known.as_ref()).and_then(|last| last.lost_to_oracle_id.clone()),
         life: p.life.clone(),
-        mana: p.mana.clone(),
-        restricted_mana: p
-            .restricted_mana
-            .iter()
-            .map(|u| effects::display::format_restricted_mana(u, viewer, player))
+        mana: (p.mana.iter())
+            .map(|unit| VisibleMana {
+                emptying: unspent.loses(&unit.kind),
+                ..effects::display::format_mana(unit, viewer, player)
+            })
             .collect(),
-        emptying_mana: p.emptying_pool(txn.state.rules.turn.step),
         hand_count: checked_count(hand_count)?,
         library_count: checked_count(library_count)?,
         cant_lose_life: txn
@@ -170,7 +172,7 @@ fn project_player<O: for<'a> From<&'a HandleId<b'o'>>>(
         keywords: txn
             .player_keywords(player, sources)?
             .into_iter()
-            .map(mtg_view::keyword_wire)
+            .map(|keyword| keyword.name().to_owned())
             .collect(),
     })
 }
@@ -390,10 +392,13 @@ fn row_has_no_foreign_handles(row: &VisibleObject<HandleId<b'o'>, HandleId<b'e'>
         entry_selection: _,
         entered_this_turn: _,
         mana_ability_used: _,
+        limited_abilities: _,
         attached_player: _,
         keywords: _,
         protection_qualities: _,
         keyword_changes: _,
+        printed_abilities_lost: _,
+        basic_land_types_set: _,
         statics: _,
         gained_abilities: _,
         copy_exceptions: _,
@@ -404,6 +409,7 @@ fn row_has_no_foreign_handles(row: &VisibleObject<HandleId<b'o'>, HandleId<b'e'>
         plus_one_counters: _,
         loyalty_counters: _,
         loyalty_used_this_turn: _,
+        permission_used_this_turn: _,
         counters: _,
         characteristics: _,
         names: _,

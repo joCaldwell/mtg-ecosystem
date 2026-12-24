@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fitCards } from "../src/play-fit.ts";
+import { FIT, fitCards, fitMat } from "../src/play-fit.ts";
 
 const lane = (slots, tapped = 0, tucked = 0, attached = tucked) => ({ slots, tapped, tucked, attached });
 // Layout boxes of 1280x800, 1440x900 and 1920x1080 windows under the app header.
@@ -53,4 +53,11 @@ test("a crowded front row shrinks its cards before it wraps", () => {
   // Rise of the Dark Realms' 19 piles at 1024 with a drawer open.
   const rows = [[lane(19)], [lane(5)], [lane(4)]];
   assert.ok(!fitCards({ width: 1024 - 308, handWidth: 1024, height: 668, hand: 7, opening: false, rows }).wraps.some(Boolean));
+});
+
+test("in Panorama an attacker stays in view while the cards beside it give way", () => {
+  // Three tapped attackers, one that stays untapped, and two cards at home, in a third of a 1920 window.
+  const creatures = { ...lane(6, 3), afterTapped: 3, attackerJoins: 3 * 1.396 + 1 }, lands = lane(3, 1);
+  const { card, gaps, attackerGaps } = fitMat([[creatures], [lands]], 440, 250, "auto", true);
+  assert.ok(card >= FIT.min && gaps[0][0] < attackerGaps[0][0] && attackerGaps[0][0] >= -card * (1 - FIT.attackerShown), `${card} ${gaps[0][0]} ${attackerGaps[0][0]}`);
 });

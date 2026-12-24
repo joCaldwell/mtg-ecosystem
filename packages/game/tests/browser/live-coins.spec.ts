@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import type { Observation, SeatResume, StreamPage } from '@multiverse/game-server-sdk';
+import type { Observation, SeatResume, StreamPage, VisibleTableEvent } from '@multiverse/game-server-sdk';
 import { PRESENTATION_PRODUCER_SHA256, PRESENTATION_SCHEMA_SHA256 } from '../../node_modules/@multiverse/game-server-sdk/generated/presentation-identity.ts';
 import opening from '../current-opening.ts';
 
@@ -14,7 +14,7 @@ const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixt
 const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const shots = process.env.COIN_SHOTS;
 
-test.use({ trace: 'off', screenshot: 'off', video: 'off' });
+test.use({ trace: 'off', screenshot: 'off', video: 'off', reducedMotion: 'no-preference' });
 
 test('a published lost call queues beside its source or under the seat strip', async ({ page }, info) => {
   await page.clock.install();
@@ -48,19 +48,23 @@ test('a published lost call queues beside its source or under the seat strip', a
   const presentation = JSON.stringify(metadata);
   const digest = createHash('sha256').update(presentation).digest('hex');
   const publications: StreamPage['entries'] = [];
-  function publish(ids: number[], update?: (next: Observation) => void) {
+  let wakeEvents: (() => void) | null = null;
+  const notifyEvents = () => { const wake = wakeEvents; wakeEvents = null; wake?.(); };
+  page.once('close', notifyEvents);
+  function publish(ids: number[], update?: (next: Observation) => void, events: VisibleTableEvent[] = []) {
     const next = structuredClone(observation);
     next.view.random_outcomes = [outcome(0), ...ids.map(outcome)];
     update?.(next);
     const cursor = String(BigInt(read.next) + BigInt(publications.length + 1));
-    publications.push({ cursor, publication: { kind: 'view_replaced', observation: next } });
+    publications.push({ cursor, publication: { kind: 'view_replaced', observation: next, events } });
+    notifyEvents();
   }
 
   await page.route('**/client-config.json', (route) => route.fulfill({ json: {
     client_config_version: 1, server_origin: 'http://127.0.0.1:18741',
   } }));
   await page.route(`**/presentation/${digest}.json`, (route) => route.fulfill({ body: presentation, contentType: 'application/json' }));
-  await page.route('**/v1/**', (route) => {
+  await page.route('**/v1/**', async (route) => {
     const url = new URL(route.request().url()), path = url.pathname;
     if (path.endsWith('/manifest')) return route.fulfill({ json: {
       ...identity, profile: opening.profile, decks: [deck, deck, deck, deck], starting_player: 0,
@@ -72,8 +76,12 @@ test('a published lost call queues beside its source or under the seat strip', a
     if (path.endsWith('/resume')) return route.fulfill({ json: read });
     if (path.endsWith('/events')) {
       const after = url.searchParams.get('after') ?? read.next;
+      if (!publications.some((item) => BigInt(item.cursor) > BigInt(after))) {
+        await new Promise<void>(resolve => { wakeEvents = resolve; });
+      }
+      if (page.isClosed()) return;
       const entries = publications.filter((item) => BigInt(item.cursor) > BigInt(after));
-      return route.fulfill({ json: { protocol_version, entries, next: entries.at(-1)?.cursor ?? after, has_more: false } });
+      return route.fulfill({ json: { protocol_version, entries, next: entries.at(-1)?.cursor ?? after, has_more: false } }).catch(() => {});
     }
     return route.fulfill({ status: 404, json: {} });
   });
@@ -91,7 +99,13 @@ test('a published lost call queues beside its source or under the seat strip', a
   const seat = page.getByRole('button', { name: "Show Seat 2's board" });
   await seat.click();
   await expect(panel).toHaveCount(0);
-  publish([1]);
+  // A life change from this flip cannot give away its result.
+  view.players[0]!.life = '37';
+  publish([1], undefined, [{ kind: 'life_changed', player: 0, previous: '40', current: '37' }]);
+  await expect(panel.getByText('Flipping…')).toBeVisible();
+  await expect(page.getByRole('button', { name: /^You life 40\b/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^You life 37\b/ })).toBeVisible();
+  expect(await panel.getByText('Flipping…').isVisible()).toBe(false);
   await expect(panel.getByText('Tails', { exact: true })).toBeVisible();
   await expect(panel.getByText('called heads', { exact: true })).toBeVisible();
   await expect(panel.getByText('Lost', { exact: true })).toBeVisible();
@@ -123,6 +137,7 @@ test('a published lost call queues beside its source or under the seat strip', a
   await expect(panel.getByText('called tails', { exact: true })).toBeVisible();
   await expect(flipperSeat).toHaveAttribute('data-lit', 'true');
   await expect(sourceSeat).not.toHaveAttribute('data-lit', 'true');
+  await page.clock.fastForward(6500);
   await expect(panel).toHaveCount(0, { timeout: 6500 });
 
   // A new human prompt expires the notice but leaves its toss time intact.
@@ -143,6 +158,7 @@ test('a published lost call queues beside its source or under the seat strip', a
   await expect(page.getByRole('button', { name: 'Pass', exact: true })).toBeVisible();
   await expect(toss).toHaveCount(1);
   await expect(page.getByRole('status').filter({ hasText: 'Mana Crypt, Seat 2, Tails, called heads, Lost' })).toHaveCount(1);
+  await page.clock.fastForward(2000);
   await expect(panel).toHaveCount(0, { timeout: 2000 });
 
   // A die uses the same notice and the published natural result.
@@ -166,13 +182,21 @@ test('a published lost call queues beside its source or under the seat strip', a
   await panel.focus();
   publish([1, 2, 3, 5], (next) => {
     next.decision = { player: 0, token: 'v0-d2', reason: { reason: 'spend_mana', source: null }, candidates: [],
-      shape: { shape: 'pay', cost: { generic: '1', colored: [] }, pool: { unrestricted: { C: '1' } }, step: { step: 'spend', forced: null } } };
+      shape: { shape: 'pay', cost: { generic: '1', colored: [] }, pool: [{ key: 'C', color: 'C', amount: '1' }], step: { step: 'spend', forced: null } } };
     next.decision_context = { name: 'Payment', prompt: 'Pay {1}', submit: 'Pay', candidates: [] };
   });
   await expect(seat).toHaveAttribute('aria-pressed', 'false');
   await expect(page.getByRole('status').filter({ hasText: 'Mana Crypt, Seat 2, Tails, called heads, Lost' })).toHaveCount(1);
+  await page.clock.fastForward(1000);
   await expect(panel).toHaveCount(0, { timeout: 1000 });
   await expect(page.getByRole('region', { name: 'Live table', exact: true })).toBeFocused();
   publish([1, 2, 3, 5]);
   await expect(seat).toHaveAttribute('aria-pressed', 'true');
+
+  // A revealed card can be pointed at, and its notice waits meanwhile.
+  publish([1, 2, 3, 5], undefined, [{ kind: 'revealed', player: 1, from: { zone: 'hand', owner: 1 }, cards: [card.oracle_id], source: null, looked: false }]);
+  const revealed = page.getByRole('region', { name: /revealed/ });
+  await revealed.getByRole('button', { name: card.name }).hover();
+  await page.clock.fastForward(6000);
+  await expect(revealed).toBeVisible();
 });

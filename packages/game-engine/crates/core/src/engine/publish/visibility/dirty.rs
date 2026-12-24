@@ -61,10 +61,12 @@ pub(super) fn frame_clean(f: &Frame) -> bool {
 pub(super) fn stack_clean(r: &RulesTables) -> bool {
     r.detached.is_empty()
         && r.stack.iter().all(|e| {
-            !(matches!(e.cast_from, Zone::Hand { .. })
-                && matches!(e.kind, StackKind::Activated { .. }))
+            !(matches!(e.kind, StackKind::Activated { .. })
+                && (e.source_facts.as_ref())
+                    .is_some_and(|fact| matches!(fact.zone, Zone::Hand { .. })))
                 && !e
-                    .chosen_payment
+                    .declaration
+                    .paid
                     .iter()
                     .any(chosen_cost::PaidObject::is_revealed)
         })
@@ -92,6 +94,24 @@ pub(super) fn compute_dirty_cards(
         {
             dirty.insert(entry.source.card);
         }
+    }
+    if rules.activation_uses != old.rules.activation_uses {
+        let changed = (rules.activation_uses).symmetric_difference(&old.rules.activation_uses);
+        dirty.extend(changed.map(|used| used.source.card));
+    }
+    if rules.cast_uses != old.rules.cast_uses {
+        let uses = [&rules.cast_uses, &old.rules.cast_uses];
+        dirty.extend((uses.into_iter().flatten().flatten()).map(|used| used.limited.source.card));
+    }
+    // CR 702.103b: the options chosen for a spell can make it another card type.
+    if !Shared::same(&rules.stack, &old.rules.stack) {
+        let spells = (rules.stack.iter()).filter(|entry| entry.kind == StackKind::Spell);
+        dirty.extend(spells.filter_map(|entry| {
+            let before = old.rules.stack.iter().find(|old| old.id == entry.id);
+            let same =
+                before.is_some_and(|old| old.declaration.options == entry.declaration.options);
+            entry.source.filter(|_| !same).map(|spell| spell.card)
+        }));
     }
     // CR 613.2a / 611.2c: a resolved effect that begins or ends marks its
     // targeted objects in `effect_dirty` so any static source whose derived
@@ -178,6 +198,7 @@ pub(super) fn compute_board_clean(
             && rules.turn.number == old.rules.turn.number
             && rules.active == old.rules.active
             && rules.monarch == old.rules.monarch
+            && rules.day_night == old.rules.day_night
             && rules
                 .players
                 .iter()

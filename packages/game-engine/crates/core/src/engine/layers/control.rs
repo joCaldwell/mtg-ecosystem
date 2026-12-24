@@ -15,7 +15,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::super::ability_layers::first_layer;
 use super::super::*;
-use mtg_contracts::kir::{Layer, Scope};
+use mtg_contracts::kir::{Lasting, Layer, Open, Scope};
 
 /// One layer-2 effect.
 struct ControlEff<'a> {
@@ -25,11 +25,7 @@ struct ControlEff<'a> {
 }
 
 enum ControlKind<'a> {
-    /// `None`: each target's owner (CR 108.3).
-    Resolved {
-        targets: &'a [ObjectId],
-        player: Option<PlayerId>,
-    },
+    Resolved(ControlChange<'a>),
     Static {
         source: &'a Object,
         affects: &'a Scope,
@@ -83,21 +79,21 @@ fn derived_controllers(txn: &RulesTxn) -> Result<BTreeMap<ObjectId, PlayerId>, S
         .collect();
     let mut effects = vec![];
     for effect in &txn.state.rules.effects {
-        if let Some((targets, player)) = effect.kind.control_change()
-            && player.is_none_or(|player| txn.is_live(player))
-        {
+        if let Some(change) = effect.kind.control_change() {
             effects.push(ControlEff {
                 order: (effect.timestamp, 1, 0, effects.len()),
-                kind: ControlKind::Resolved { targets, player },
+                kind: ControlKind::Resolved(change),
             });
         }
     }
     for (source, _, effect) in txn.indexed_battlefield_statics(None) {
-        let StaticEffect::Continuous {
-            affects,
+        let StaticEffect::Continuous(Lasting {
+            hold: Open {
+                scope: affects,
+                condition,
+            },
             changes,
-            condition,
-        } = effect
+        }) = effect
         else {
             continue;
         };
@@ -140,10 +136,9 @@ fn control_application(
     match &effect.kind {
         // CR 611.2c, 613.7b: fixed recipients and an unconditional
         // assignment.
-        ControlKind::Resolved { targets, player } => Ok(targets
-            .iter()
-            .filter(|t| state.contains_key(t))
-            .map(|t| (*t, player.unwrap_or(txn.state.rules.cards[&t.card].owner)))
+        ControlKind::Resolved(change) => Ok(change
+            .grants(txn)
+            .filter(|(object, _)| state.contains_key(object))
             .collect()),
         ControlKind::Static { source, affects } => {
             if affects.attachment().is_none() {

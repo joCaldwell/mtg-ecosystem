@@ -1,7 +1,9 @@
 //! CR 113.7a, 113.10a: the ability a grant names, read from the face that
 //! defines it.
-use mtg_contracts::kir::{Change, GrantedAbility, StaticEffect, Verb};
-use mtg_contracts::{ActivatedAbility, Color, Definition, ManaAbility, TriggeredAbility};
+use mtg_contracts::kir::{Change, GrantedAbility, Lasting, StaticEffect, Verb};
+use mtg_contracts::{
+    ActivatedAbility, Color, Definition, ManaAbility, StaticAbility, TriggeredAbility,
+};
 use mtg_view::{BorrowedPosition, GrantedAbilityId};
 use std::{collections::BTreeMap, sync::LazyLock};
 
@@ -12,6 +14,7 @@ pub enum GrantedRef<'a> {
     Mana(&'a ManaAbility),
     Activated(&'a ActivatedAbility),
     Triggered(&'a TriggeredAbility),
+    Static(&'a StaticAbility),
 }
 
 impl<'a> From<&'a GrantedAbility> for GrantedRef<'a> {
@@ -20,6 +23,7 @@ impl<'a> From<&'a GrantedAbility> for GrantedRef<'a> {
             GrantedAbility::Mana(a) => Self::Mana(a),
             GrantedAbility::Activated(a) => Self::Activated(a),
             GrantedAbility::Triggered(a) => Self::Triggered(a),
+            GrantedAbility::Static(a) => Self::Static(a),
         }
     }
 }
@@ -71,12 +75,14 @@ pub fn granted_ability<'a, O, E>(
             .ok_or("missing granting static")?
             .effect
         {
-            StaticEffect::Continuous { changes, .. } => changes.get(change as usize),
+            StaticEffect::Continuous(Lasting { changes, .. }) => changes.get(change as usize),
             _ => None,
         },
         GrantedAbilityId::Effect { step, change, .. } => {
             match definition.grant_steps().get(step as usize) {
-                Some((_, Verb::Continuous { changes, .. })) => changes.get(change as usize),
+                Some((_, Verb::Continuous(Lasting { changes, .. }))) => {
+                    changes.get(change as usize)
+                }
                 _ => return Err("missing resolving grant step".into()),
             }
         }

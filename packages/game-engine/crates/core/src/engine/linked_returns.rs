@@ -62,6 +62,17 @@ impl RulesTxn {
         link_exile_return(self, source, exiled, movement, linked_ability)
     }
 
+    /// CR 607.2a, 608.2c: each card `batch` actually put into exile is
+    /// linked to the resolving ability's source; one a replacement sent
+    /// elsewhere is not.
+    #[inline]
+    pub(in crate::engine) fn link_exiled_batch(
+        &mut self,
+        batch: &CommittedBatch,
+    ) -> Result<(), String> {
+        link_exiled_batch(self, batch)
+    }
+
     /// CR 406.3, 607.2a: see [`StaticRule::LinkedExileLook`].
     #[inline]
     pub(super) fn grant_linked_looks(
@@ -143,6 +154,18 @@ fn linked_card_present(txn: &RulesTxn, exiled: ObjectId) -> bool {
                 .get(&exiled.card)
                 .is_some_and(|t| t.is_token(o))
     })
+}
+fn link_exiled_batch(txn: &mut RulesTxn, batch: &CommittedBatch) -> Result<(), String> {
+    let source = txn.entry(txn.kernel_root()?.stack_id)?.source_id()?;
+    for occurrence in &batch.occurrences {
+        for movement in occurrence.actual.movement.iter() {
+            if movement.destination == Zone::Exile {
+                let moved = Some(occurrence.id.clone());
+                txn.link_exile_return(source, movement.successor, moved, true);
+            }
+        }
+    }
+    Ok(())
 }
 fn link_exile_return(
     txn: &mut RulesTxn,
@@ -545,9 +568,14 @@ fn next_linked_entry_question(
             .copied()
             .filter(|(object, _)| found.contains(object))
             .collect();
-        if let Some(question) =
-            txn.next_entry_question(player, &found, &hosts, &paid, &revealed, None)?
-        {
+        if let Some(question) = txn.next_entry_question(
+            player,
+            &found,
+            &hosts,
+            &paid,
+            &revealed,
+            &kir::EntryTerms::default(),
+        )? {
             return Ok(Some((player, question)));
         }
     }
@@ -589,15 +617,14 @@ fn linked_return_step(txn: &mut RulesTxn, mut group: PendingReturn) -> Result<()
         .map(|link| link.exiled)
         .filter(|object| txn.linked_card_present(*object))
         .collect();
-    let entering = txn.search_entrants(&found, &group.hosts, None)?;
+    let terms = kir::EntryTerms::default();
+    let entering = txn.search_entrants(&found, &group.hosts, &terms)?;
     if !entering.is_empty() {
         txn.commit_entry_group(
             BatchCause::LinkedReturn,
             None,
             &entering,
-            (false, None),
-            &[],
-            None,
+            &terms,
             &group.paid,
             &group.revealed,
             vec![],

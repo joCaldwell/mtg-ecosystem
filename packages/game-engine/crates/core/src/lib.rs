@@ -79,16 +79,17 @@ pub use engine::{
     VisibleDamageEffectCandidate, VisibleDuration, VisibleEffect, VisibleEffectSource,
     VisibleEmblem, VisibleEntityTarget, VisibleGrantedAbility, VisibleObject, VisiblePaidCosts,
     VisiblePaidCounters, VisiblePaidObject, VisiblePendingTrigger, VisiblePile, VisiblePlayer,
-    VisibleSetup, VisibleSetupPhase, VisibleSetupPlayer, VisibleStackEntry, VisibleStackOutcome,
-    VisibleStackTarget, VisibleTableEvent, VisibleTarget, VisibleToken, VisibleTriggerAbility,
-    VisibleTriggered, Vote, Work, WorldProposal, Zone, ZoneAction, ZoneRedirect, admit_dynamic_pod,
-    distinct_payment_choices, granted_triggered, inspect_dynamic_deck, json_integers_js_safe,
-    match_profile, playable_oracle_ids, policy_digest, validate_pod,
+    VisibleScheduleChange, VisibleSetup, VisibleSetupPhase, VisibleSetupPlayer, VisibleStackEntry,
+    VisibleStackOutcome, VisibleStackTarget, VisibleTableEvent, VisibleTarget, VisibleToken,
+    VisibleTriggerAbility, VisibleTriggered, Vote, Work, WorldProposal, Zone, ZoneAction,
+    ZoneRedirect, admit_dynamic_pod, distinct_payment_choices, granted_triggered,
+    inspect_dynamic_deck, json_integers_js_safe, match_profile, playable_oracle_ids, policy_digest,
+    validate_pod,
 };
 pub use engine::{
-    AttachmentChange, DamageSettlement, LandPlayChange, LibraryChange, LibraryEnd,
-    LibraryPlacement, ManaActivationEvidence, ManaBucket, ManaChange, ManaCredit,
-    ManaProductionFacts, StackChange, TokenCreation, TurnChange,
+    AttachmentChange, DamageSettlement, LandPlayChange, LibraryChange, LibraryEnd, LibraryOrdering,
+    LibraryPlacement, ManaActivationEvidence, ManaChange, ManaCredit, ManaProductionFacts,
+    StackChange, TokenCreation, TurnChange,
 };
 pub use engine::{
     BOARD_PROFILE, BoardAdmissionError, BoardCard, BoardCommander, BoardCopyOf, BoardDrop,
@@ -99,18 +100,19 @@ pub use engine::{
 };
 pub use engine::{
     ChooseValueKind, CostZone, DoorHalf, EffectMark, EffectMarkIcon, EffectMarkTone,
-    GrantedAbilityKind, LibraryPartitionEnd, RestrictedSpend, TapPayKind, ViewCardFace,
-    ViewFaceLayout, VisibleActivationBan, VisibleCharacteristics, VisibleCopyExceptions,
+    GrantedAbilityKind, GroupSpend, LibraryPartitionEnd, TapPayKind, ViewCardFace, ViewFaceLayout,
+    VisibleActivationBan, VisibleCharacteristics, VisibleCopyExceptions,
     VisibleCreatureRestriction, VisibleCreatureRestrictionKind, VisibleEffectKind,
-    VisibleEntrySelection, VisibleExileDesignation, VisibleObjectDesignation, VisiblePickFate,
-    VisiblePlayerRule, VisibleRestrictedMana, VisibleUnmet, card_type_name_label,
-    counter_kind_label, event_object_role_display, keyword_wire,
+    VisibleEntrySelection, VisibleExileDesignation, VisibleKeyword, VisibleMana, VisibleManaRule,
+    VisibleObjectDesignation, VisiblePickFate, VisiblePlayerRule, VisibleUnmet,
+    card_type_name_label, counter_kind_label, event_object_role_display,
 };
+pub use engine::{ChosenOption, Declaration, OptionRef, Proposal};
 pub use engine::{CombatForecast, CombatForecastResult, CommanderDamageForecast, ForecastLoss};
 pub use engine::{CounterChange, CounterCost, CounterHolder};
 pub use mtg_view::BorrowedPosition;
 pub use mtg_view::{
-    CostChoiceAction, GainedAbilityLocation, first_legal_pick, pick_feasible, pick_permits,
+    CostChoiceAction, GainedAbilityLocation, first_legal_pick, greedy, pick_feasible, pick_permits,
 };
 pub use mtg_view::{
     CostPart, FundedSource, MadeMana, ManaFrom, ManaRun, ManaUses, PaidMana, PaymentAnchor,

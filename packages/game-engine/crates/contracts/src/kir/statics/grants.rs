@@ -1,3 +1,4 @@
+use super::super::lasting::{Holder, Holders};
 use super::*;
 
 /// CR 113.10a, 602.1, 613.1f: the admitted quoted activated abilities. Each
@@ -39,7 +40,7 @@ pub fn granted_activated_supported(affects: &Scope, a: &crate::ActivatedAbility)
 /// CR 607.2a, 613.1f: a static that gives the abilities of the cards exiled
 /// with it. Tapping for a cost must not change who has them, and card types
 /// alone name the cards, so no reader needs more than their own values.
-pub(super) fn borrowed_abilities_supported(
+pub(in crate::kir) fn borrowed_abilities_supported(
     affects: &Scope,
     of: &SetExpr,
     definition: &crate::Definition,
@@ -92,19 +93,12 @@ pub fn borrowed_activated_supported(a: &crate::ActivatedAbility) -> bool {
 /// [`borrowed_activated_supported`] for a mana ability (CR 605.1a). A spend
 /// effect's trigger is indexed by a printed face, so it stays with its card.
 pub fn borrowed_mana_supported(a: &crate::ManaAbility) -> bool {
-    let replacement = match &a.production {
-        crate::ManaProduction::Instead {
-            condition: crate::ManaReplacementCondition::Controlled { condition },
-            ..
-        } => Some(condition),
-        _ => None,
-    };
     !a.production.reads_source_chosen()
-        && !replacement
-            .into_iter()
+        && !a.production.reads_source_type()
+        && !(a.production.conditions())
             .chain(&a.condition)
             .any(reads_linked)
-        && !a.riders.iter().any(super::super::uses_links)
+        && !a.steps().any(super::super::uses_links)
         && a.spend_restriction
             .as_ref()
             .is_none_or(|r| !r.reads_creature_type_choice() && r.on_spend.is_none())
@@ -148,16 +142,14 @@ pub(in crate::kir) fn change_reads_linked(change: &Change) -> bool {
 /// CR 113.10a, 603.1-603.4: a granted trigger functions on the battlefield
 /// and its source is the holder. A static condition gates the grant in
 /// layer 6 (CR 611.3a, 613.1f), so the trigger exists only while it holds
-/// as the event occurs (CR 603.2). A look-back event under a condition is
-/// refused: it would need the condition read before the event (CR 603.10a).
-/// A limit or
-/// turn window (use rows are keyed by printed index), an intervening "if",
-/// modes, a chapter, an event that reads an attachment and a trigger its
+/// as the event occurs (CR 603.2), or just before a look-back event
+/// (CR 603.10a).
+/// A limit on its action (its rows are keyed by printed index), modes, a
+/// chapter, an event that reads an attachment and a trigger its
 /// program creates in a shape [`granted_creator_refused`] names
 /// (CR 603.7, 603.12) are not granted.
-pub fn granted_triggered_supported(condition: Option<&Cond>, a: &crate::TriggeredAbility) -> bool {
-    condition.is_none_or(|_| !a.condition.event().is_some_and(EventPattern::looks_back))
-        && held_trigger_supported(a, crate::FunctioningZone::Battlefield)
+pub fn granted_triggered_supported(a: &crate::TriggeredAbility) -> bool {
+    held_trigger_supported(a, crate::FunctioningZone::Battlefield)
 }
 
 /// CR 114.4: an emblem's triggered ability functions in the command zone
@@ -195,16 +187,20 @@ pub fn emblem_static_supported(a: &crate::StaticAbility) -> bool {
         && match &a.effect {
             // Core reads these on battlefield permanents in layers 6 and
             // 7c with the owner as "you" and no card source.
-            StaticEffect::Continuous {
-                affects:
-                    Scope::Matching {
-                        zone: ZoneExpr::Battlefield,
-                        filter,
-                        ..
+            StaticEffect::Continuous(Lasting {
+                hold:
+                    Open {
+                        scope:
+                            Scope::Matching {
+                                zone: ZoneExpr::Battlefield,
+                                filter,
+                                ..
+                            },
+                        condition: None,
                     },
                 changes,
-                condition: None,
-            } => {
+            }) => {
+                let to = Holders::resolved(Holder::FromEmblem);
                 // CR 613.6: no card carries a layer-4 set to later layers,
                 // so a type change is the effect's only layer.
                 let typed = changes.iter().any(|c| c.layer() == Layer::Type);
@@ -212,16 +208,7 @@ pub fn emblem_static_supported(a: &crate::StaticAbility) -> bool {
                     && (!typed
                         || (layer4_scope(filter)
                             && changes.iter().all(|c| c.layer() == Layer::Type)))
-                    && changes.iter().all(|change| match change {
-                        Change::AddSupertype {
-                            supertype: Supertype::Legendary,
-                        } => true,
-                        change if change.grants_unquoted() => true,
-                        Change::PowerToughness { power, toughness } => {
-                            power.as_fixed().is_some() && toughness.as_fixed().is_some()
-                        }
-                        _ => false,
-                    })
+                    && changes.iter().all(|c| c.admitted(changes, &to))
             }
             StaticEffect::Rule {
                 rule:
@@ -266,8 +253,9 @@ pub fn emblem_static_supported(a: &crate::StaticAbility) -> bool {
         }
 }
 
-/// CR 113.10a, 603.4: a held trigger lacks a printed ability index for
-/// turn limits. Only grants in exile support an intervening condition.
+/// CR 113.10a, 114.4: a trigger its holder does not print. An emblem's has
+/// no source object, so neither an intervening "if" (CR 603.4) nor a limit
+/// is read for it, and a limit on the action needs a printed ability.
 pub(in crate::kir) fn held_trigger_supported(
     a: &crate::TriggeredAbility,
     zone: crate::FunctioningZone,
@@ -284,21 +272,23 @@ pub(in crate::kir) fn held_trigger_supported(
                 && matches!(
                     a.program.instructions.as_slice(),
                     [crate::Instruction::Kernel {
-                        node: Node::Delayed {
-                            capture_event_object: Some(EventObjectRole::CombatCounterpart),
-                            capture_from: None,
-                            ..
-                        },
+                        node: Node::Delayed { take, .. },
                         ..
-                    }]
+                    }] if matches!(take.as_slice(), [Take {
+                        from: TakeFrom::Event { role: EventObjectRole::CombatCounterpart },
+                        ..
+                    }])
                 )
                 && event.supplies_battlefield_object(EventObjectRole::CombatCounterpart)))
         && a.chapter.is_none()
         && a.modal.is_none()
-        && (zone == crate::FunctioningZone::Exile || a.condition.intervening_if().is_none())
-        && !a.condition.once_each_turn()
+        && (zone != crate::FunctioningZone::Command
+            || (a.condition.intervening_if().is_none() && !a.condition.once_each_turn()))
+        && (a.condition.intervening_if()).is_none_or(|condition| {
+            super::super::check_cond(super::super::CondSite::Trigger { pattern: event }, condition)
+                .is_ok()
+        })
         && !a.condition.action_once_each_turn()
-        && a.condition.turn().is_none()
         // CR 113.7a, 303.4: the source is the holder, never an Aura, so the
         // event must check as a non-attachment source's would.
         && super::super::events::check_event(event, false, false).is_ok()
@@ -322,8 +312,8 @@ pub fn granted_program_creates_trigger(program: &crate::SpellProgram) -> bool {
 
 /// CR 603.7c, 603.7e, 603.12: a trigger a granted creator cannot make. Its
 /// delayed trigger takes the granted ability's source and controller and may
-/// capture only the tokens this program creates; a reflexive trigger, a
-/// trigger inside a created trigger and every other capture are refused.
+/// take only the tokens this program creates; a reflexive trigger, a
+/// trigger inside a created trigger and every other take are refused.
 pub fn granted_creator_refused(program: &crate::SpellProgram) -> bool {
     program
         .instructions
@@ -332,20 +322,20 @@ pub fn granted_creator_refused(program: &crate::SpellProgram) -> bool {
             node.any_along(Edges::RESOLUTION, &mut |node| match node {
                 Node::Reflexive { .. } => true,
                 Node::Delayed {
-                    capture_from,
-                    capture_event_object,
-                    capture_target,
+                    take,
                     program: created,
                     ..
                 } => {
-                    capture_event_object.is_some()
-                        || capture_target.is_some()
-                        || granted_program_creates_trigger(created)
-                        || capture_from.is_some_and(|producer| {
-                            program
-                                .instructions
-                                .get(producer as usize)
-                                .is_none_or(|i| i.controller_creation().is_none())
+                    granted_program_creates_trigger(created)
+                        || take.iter().any(|take| {
+                            !take.kept().is_some_and(|(_, of)| {
+                                program.instructions.iter().any(
+                                    |crate::Instruction::Kernel { node, .. }| {
+                                        node.kept() == Some(of)
+                                            && node.controller_creation().is_some()
+                                    },
+                                )
+                            })
                         })
                 }
                 _ => false,
@@ -382,7 +372,8 @@ pub fn granted_mana_supported(
     let stable = affects.filter().is_none_or(|filter| !untap_status(&filter));
     stable && condition.is_none() && {
         super::super::immediate_mana_payment_supported(a)
-                && a.costs.taps_source()
+                && (a.costs.taps_source()
+                    || a.costs.has_source_object_cost(crate::ChosenCostAction::Sacrifice))
                 && a.costs.chosen().is_none()
                 && a.costs.mana().is_none()
                 // CR 107.4e: hybrid symbols are mana costs too.
@@ -396,26 +387,25 @@ pub fn granted_mana_supported(
                 && a.costs
                     .life()
                     .is_none_or(|life| *life >= Quantity::from(1))
-                && a.restriction.is_none()
+                && a.limit.is_none()
+                && a.window.is_none()
+                && a.timing.is_none()
                 && a.condition.is_none()
-                && a.riders.is_empty()
+                && a.then.is_none()
                 // CR 106.6: the holder carries no creature-type choice, and
                 // a spend effect's trigger is indexed by a printed face.
                 && a.spend_restriction.as_ref().is_none_or(|r| {
                     r.valid_production() && !r.reads_creature_type_choice() && r.on_spend.is_none()
                 })
                 && !a.production.reads_source_chosen()
+                && !a.production.reads_source_type()
                 && super::super::mana_production_supported(&a.production)
     }
 }
 
 /// CR 113.6b, 611.3, 613.1f: the owner binds "you". Only read
 /// battlefield facts settled before the ability layer.
-pub(super) fn graveyard_grant(
-    affects: &Scope,
-    changes: &[Change],
-    condition: Option<&Cond>,
-) -> bool {
+pub(super) fn graveyard_grant(affects: &Scope, condition: Option<&Cond>) -> bool {
     fn guard(c: &Cond) -> bool {
         match c {
             Cond::All { conditions } => !conditions.is_empty() && conditions.iter().all(guard),
@@ -433,13 +423,4 @@ pub(super) fn graveyard_grant(
         if predicate_in_layer(filter, Layer::Ability)
             && filter.0.contains(&Atom::ControlledBy { player: PlayerExpr::static_controller() }))
         && condition.is_none_or(guard)
-        && changes.iter().all(|c| {
-            c.grants_unquoted()
-                || matches!(
-                    c,
-                    Change::GrantAbility {
-                        ability: GrantedAbility::Mana(_)
-                    }
-                )
-        })
 }

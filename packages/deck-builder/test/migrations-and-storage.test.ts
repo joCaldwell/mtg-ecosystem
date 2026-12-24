@@ -63,7 +63,7 @@ const v21Schema = readFileSync(new URL("./schema/v21.sql", import.meta.url), "ut
 /** A file as the last schema-21 build made it (test/schema/v21.sql). */
 const v21Db = (path: string) => { const db = new Database(path, { timeout: 5000 }); db.exec(v21Schema); return db; };
 const identity = { catalog_sha256: "a".repeat(64), profile: "synthetic", engine_build_id: "e", server_build_id: "s" };
-test("a version 21 file takes steps 22 to 29 to a new file's exact shape and keeps its rows; older versions are refused untouched", () => {
+test("a version 21 file takes steps 22 to 30 to a new file's exact shape and keeps its rows; older versions are refused untouched", () => {
   const path = join(dir, "v21.db"), old = v21Db(path);
   ingestCards(old, FIXTURES);
   old.exec(`INSERT INTO decks(id,user_id,name,category) VALUES (7,1,'Kept deck','paper');
@@ -72,7 +72,7 @@ test("a version 21 file takes steps 22 to 29 to a new file's exact shape and kee
     INSERT INTO ownership_evidence(oracle_id,status,basis,author,author_label) VALUES ('id-forest','owned','Have tag','migration','migration');`);
   const record = { id: "kept-match", identity, consumers_stopped: false };
   old.prepare("INSERT INTO game_launches(id,user_id,request_id,input_hash,record_json) VALUES(?,?,?,?,?)").run(record.id, 1, "req", "in", JSON.stringify(record));
-  const before = { decks: rows(old, "decks"), cards: rows(old, "deck_cards"), launches: rows(old, "game_launches") };
+  const before = { decks: rows(old, "decks"), cards: rows(old, "deck_cards"), launches: rows(old, "game_launches").map(row => ({ ...row, title: null })) };
   old.close();
 
   const upgraded = openDb(path), fresh = openDb(":memory:");

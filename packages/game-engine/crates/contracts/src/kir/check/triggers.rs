@@ -1,29 +1,8 @@
 //! Delayed and reflexive trigger node checking (CR 603.7, 603.12).
+use super::kept::TakenEntry;
 use super::*;
 
-/// CR 603.7c: what a delayed or reflexive body may read of its creator's
-/// capture.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Captured {
-    Nothing,
-    /// [`SetExpr::Captured`]: the captured incarnations.
-    Objects,
-    /// [`Ref::Captured`]: a departed target's facts, which name its
-    /// controller when its domain records one (CR 608.2h).
-    Facts {
-        records_controller: bool,
-    },
-}
-
-fn resolution_trigger_body(program: &SpellProgram) -> Result<&Node, KirError> {
-    let [Instruction::Kernel { node, .. }] = program.instructions.as_slice() else {
-        return unaudited("resolution trigger instruction count");
-    };
-    resolution_trigger_shell(program)?;
-    Ok(node)
-}
-
-/// CR 603.12: a reflexive trigger is its own ability, whose
+/// CR 603.7, 603.12: a created trigger is its own ability, whose
 /// instructions each pass the ordinary audit.
 pub(super) fn resolution_trigger_instructions(
     program: &SpellProgram,
@@ -43,8 +22,6 @@ fn resolution_trigger_shell(program: &SpellProgram) -> Result<(), KirError> {
     if program.resolution != SpellResolution::Instructions
         || program.timing != SpellTiming::Instant
         || program.functioning_zone != FunctioningZone::Stack
-        // A variable occurrence's optional slot is its minimum (CR 115.6).
-        || (program.has_optional_targets() && program.variable_target_count().is_none())
     {
         return unaudited("resolution trigger program shell");
     }
@@ -118,16 +95,12 @@ impl Walk<'_, '_> {
     pub(super) fn delayed_node(
         &mut self,
         event: &DelayedEvent,
-        capture_from: Option<u32>,
-        capture_event_object: Option<EventObjectRole>,
-        capture_target: Option<u32>,
+        take: &[Take],
         program: &SpellProgram,
         in_control: bool,
     ) -> Result<(), KirError> {
         if self.scan {
-            if let Some(slot) = capture_target {
-                self.reference(&Ref::Target { slot })?;
-            }
+            self.scan_takes(take)?;
             if event.watched_target().is_some() {
                 self.delayed_event(event)?;
             } else if self.event_subject.is_some() {
@@ -142,338 +115,183 @@ impl Walk<'_, '_> {
         if !program.targets.is_empty() {
             return unaudited("delayed trigger targets");
         }
-        if capture_event_object.is_some()
-            && (capture_from.is_some() || event.watched_target().is_some())
-            || capture_target.is_some()
-                && (capture_from.is_some() || capture_event_object.is_some())
+        // CR 603.7c: a death watch takes the target it watches.
+        if let Some(slot) = event.watched_target()
+            && !matches!(take, [take] if take.from == TakeFrom::Target { slot })
         {
-            return unaudited("delayed trigger has multiple capture producers");
-        }
-        // CR 603.7c: a death watch captures the target it watches.
-        if event.watched_target().is_some() && event.watched_target() != capture_target {
-            return unaudited("delayed watch must capture its watched target");
+            return unaudited("delayed watch must take its watched target");
         }
         let condition = self.delayed_event(event)?;
-        let child = resolution_trigger_body(program)?;
-        if matches!(event.pattern, EventPattern::Cast { .. }) {
-            if capture_from.is_some()
-                || capture_target.is_some()
-                || capture_event_object.is_some()
+        let children = resolution_trigger_instructions(program)?;
+        if matches!(event.pattern, EventPattern::Cast { .. })
+            && (!take.is_empty()
                 || !matches!(
-                    child,
-                    Node::Do(Verb::CopyStackObject {
+                    children.as_slice(),
+                    [Node::Do(Verb::CopyStackObject {
                         what: Ref::EventStackObject,
                         ..
-                    })
-                )
-            {
-                return unaudited("delayed cast copy body");
-            }
-            self.resolution_trigger_children(
-                program,
-                &[child],
-                Captured::Nothing,
-                condition.as_ref(),
-            )?;
-            self.resolution_trigger();
-            return Ok(());
-        }
-        if let Some(slot) = capture_target.filter(|_| event.watched_target().is_none()) {
-            return self.delayed_target_capture(slot, program, child);
-        }
-        if let Some(role) = capture_event_object {
-            return self.delayed_event_object_capture(role, program, child);
-        }
-        if condition.is_some() && capture_from.is_some() {
-            return unaudited("delayed watch with a prior result capture");
-        }
-        self.delayed_body_audit(event, capture_from, condition.as_ref(), program, child)?;
-        self.resolution_trigger();
-        Ok(())
-    }
-
-    fn delayed_target_capture(
-        &mut self,
-        slot: u32,
-        program: &SpellProgram,
-        child: &Node,
-    ) -> Result<(), KirError> {
-        self.reference(&Ref::Target { slot })?;
-        let domain = self.domain(slot)?;
-        // CR 603.7c, 608.2h: any other target is captured as the
-        // facts the creator's frame recorded; the body reads them
-        // only as [`Ref::Captured`].
-        if !domain.is_battlefield_permanent() {
-            let records_controller = domain.records_controller();
-            self.resolution_trigger_child(program, child, Captured::Facts { records_controller })?;
-            self.resolution_trigger();
-            return Ok(());
-        }
-        // CR 603.7c, 400.7: only the captured permanent, while it
-        // is still the incarnation the creator targeted.
-        if !matches!(
-            child,
-            Node::Do(Verb::Destroy {
-                what: SetExpr::Captured {},
-                ..
-            })
-        ) {
-            return unaudited("delayed target capture body");
-        }
-        self.resolution_trigger_child(program, child, Captured::Objects)?;
-        self.resolution_trigger();
-        Ok(())
-    }
-
-    fn delayed_event_object_capture(
-        &mut self,
-        role: EventObjectRole,
-        program: &SpellProgram,
-        child: &Node,
-    ) -> Result<(), KirError> {
-        // CR 603.7c/e: the intrinsic creator proves the identity
-        // and zone. The delayed body reads only the captured set.
-        let supplies = |battlefield: bool| {
-            self.env.event.is_some_and(|condition| {
-                let pattern = condition;
-                if battlefield {
-                    pattern.supplies_battlefield_object(role)
-                } else {
-                    pattern.supplies_object(role)
-                }
-            })
-        };
-        // CR 400.7e: a death's successor card, in the public
-        // zone the trigger saw it go to.
-        let public_successor =
-            role == EventObjectRole::ZoneChangeSuccessor && !supplies(true) && supplies(false);
-        if self.env.context != Context::Triggered
-            || (self.env.granted
-                && !(self.env.source_zone == FunctioningZone::Command
-                    && role == EventObjectRole::CombatCounterpart))
-            || !(supplies(true) || public_successor)
+                    })]
+                ))
         {
-            return unaudited(
-                "delayed capture needs an intrinsic trigger's battlefield event object",
-            );
+            return unaudited("delayed cast copy body");
         }
-        let uses_capture = match child {
-            // CR 400.3: the captured card goes to its owner's hand.
-            Node::Do(Verb::Move {
-                what: SetExpr::Captured {},
-                to: Destination::OwnerHand,
-            }) => public_successor,
-            // CR 110.2a, 400.7e: the captured card enters
-            // under the trigger's controller or its owner.
-            Node::Do(Verb::Move {
-                what: SetExpr::Captured {},
-                to:
-                    Destination::Battlefield {
-                        face_down: None,
-                        controller,
-                        tapped: false,
-                        counters,
-                        attacking: None,
-                    },
-            }) if counters.is_empty() && controller.is_you() => public_successor,
-            _ if public_successor => child.returns_captured_members(),
-            Node::Do(Verb::Sacrifice {
-                player: PlayerExpr::EachPlayer,
-                count: None,
-                what: SetExpr::Captured {},
-            }) => true,
-            Node::Do(Verb::Destroy {
-                what: SetExpr::Captured {},
-                ..
-            }) => true,
-            Node::Do(Verb::Continuous {
-                what: what @ SetExpr::Captured {},
-                changes,
-                ..
-            }) => ContinuousKind::of(what, changes) == ContinuousKind::Control,
-            // CR 120.1, 603.7c: the single bound incarnation is
-            // the recipient of the directed damage instruction.
-            Node::ForEach {
-                var,
-                over:
-                    Domain::Objects {
-                        set: SetExpr::Captured {},
-                    },
-                body,
-            } => matches!(
-                body.as_ref(),
-                Node::Do(Verb::Damage { hits, .. })
-                    if matches!(hits.as_slice(), [hit]
-                        if hit.to == [DamageTo::Ref { who: Ref::BoundVar { id: *var } }])
-            ),
-            _ => false,
-        };
-        if !uses_capture {
-            return unaudited("delayed event capture body");
+        if !take.is_empty()
+            && event.turn == Some(NamedTurn::This)
+            && event.watched_target().is_none()
+        {
+            return unaudited("delayed watch with a prior result");
         }
-        self.resolution_trigger_child(program, child, Captured::Objects)?;
+        let taken = self.taken_entries(take, None)?;
+        let event = condition.as_ref().unwrap_or(&event.pattern);
+        self.resolution_trigger_children(program, &children, taken, Some(event))?;
         self.resolution_trigger();
         Ok(())
     }
 
-    fn delayed_body_audit(
-        &mut self,
-        event: &DelayedEvent,
-        capture_from: Option<u32>,
-        condition: Option<&EventPattern>,
-        program: &SpellProgram,
-        child: &Node,
-    ) -> Result<(), KirError> {
-        match (capture_from, child) {
-            (Some(_), child) if child.returns_captured_members() => {
-                // CR 603.7c: restore proves the exiled identities
-                // from recent movement history. The next global end
-                // step keeps that producer within the retained turns.
-                if *event != DelayedEvent::step(BeginningStep::End, PlayerExpr::EachPlayer, None) {
-                    return unaudited("exiled capture needs the next end step");
+    /// What a created trigger's takes read of the ability creating it.
+    fn scan_takes(&mut self, take: &[Take]) -> Result<(), KirError> {
+        for take in take {
+            match take.from {
+                TakeFrom::Past { of } => {
+                    self.past_reads.insert(of);
                 }
-                self.resolution_trigger_child(program, child, Captured::Objects)?;
+                TakeFrom::Target { slot } => {
+                    self.reference(&Ref::Target { slot })?;
+                }
+                TakeFrom::SourceSuccessor => {
+                    self.reference(&Ref::SourceSuccessor)?;
+                }
+                TakeFrom::Event { .. } | TakeFrom::Became => {}
             }
-            // CR 603.7c: the enclosing program proves the capture's
-            // producer. The child checks its verb and capture read normally.
-            (
-                Some(_),
-                Node::Do(
-                    Verb::Move {
-                        what: SetExpr::Captured {},
-                        ..
-                    }
-                    | Verb::Sacrifice {
-                        what: SetExpr::Captured {},
-                        ..
-                    },
-                ),
-            ) => {
-                self.resolution_trigger_child(program, child, Captured::Objects)?;
-            }
-            (
-                None,
-                Node::Do(Verb::Discard {
-                    player,
-                    amount: Some(amount),
-                    random: true,
-                    what: None,
-                }),
-            ) if *player == PlayerExpr::you(Context::Triggered)
-                && amount.as_fixed().is_some_and(|n| *n > Quantity::zero()) =>
-            {
-                self.resolution_trigger_child(program, child, Captured::Nothing)?;
-            }
-            (None, Node::Do(Verb::Draw { player, amount }))
-                if player.is_you() && amount.as_fixed().is_some_and(|n| *n > Quantity::zero()) =>
-            {
-                self.resolution_trigger_children(program, &[child], Captured::Nothing, condition)?;
-            }
-            // CR 104.3e: the controller loses the game.
-            (
-                None,
-                Node::Do(Verb::GameResult {
-                    player,
-                    result: PlayerResult::Loses,
-                }),
-            ) if player.is_you() => {
-                self.resolution_trigger_child(program, child, Captured::Nothing)?;
-            }
-            // CR 106.4, 701.22a: the controller's own mana or scry.
-            // The step event is the mana's origin (CR 605.1b).
-            (
-                None,
-                Node::Do(Verb::AddMana { player, .. } | Verb::PartitionLibraryTop { player, .. }),
-            ) if *player == PlayerExpr::you(Context::Triggered)
-                && event.turn != Some(NamedTurn::This) =>
-            {
-                self.resolution_trigger_children(
-                    program,
-                    &[child],
-                    Captured::Nothing,
-                    Some(&event.pattern),
-                )?;
-            }
-            // CR 400.7e, 603.7c: the watched death supplies the
-            // one successor card to the ordinary move checker.
-            (
-                None,
-                Node::Do(Verb::Move {
-                    what:
-                        SetExpr::One {
-                            object:
-                                Ref::EventObject {
-                                    role: EventObjectRole::ZoneChangeSuccessor,
-                                },
-                        },
-                    ..
-                }),
-            ) if event.watched_target().is_some() => {
-                self.resolution_trigger_children(program, &[child], Captured::Nothing, condition)?;
-            }
-            (None, Node::Do(Verb::Damage { .. })) if condition.is_some() => {
-                self.resolution_trigger_children(program, &[child], Captured::Nothing, condition)?;
-            }
-            (
-                None,
-                Node::Do(
-                    Verb::CreateTokens { .. }
-                    | Verb::Destroy {
-                        what:
-                            SetExpr::One {
-                                object: Ref::Source,
-                            },
-                        ..
-                    }
-                    | Verb::Sacrifice {
-                        what:
-                            SetExpr::One {
-                                object: Ref::Source,
-                            },
-                        ..
-                    },
-                ),
-            ) => self.resolution_trigger_child(program, child, Captured::Nothing)?,
-            _ => return unaudited("delayed trigger body"),
         }
         Ok(())
+    }
+
+    /// CR 603.7c: everything a created trigger holds, each under its name.
+    /// `performed`: the step whose movement the trigger holds as its event.
+    pub(super) fn taken_entries(
+        &mut self,
+        take: &[Take],
+        performed: Option<Past>,
+    ) -> Result<Vec<TakenEntry>, KirError> {
+        let mut ids = BTreeSet::new();
+        (take.iter())
+            .map(|&Take { id, from }| {
+                if !ids.insert(id) {
+                    return scope("created trigger takes two entries under one name");
+                }
+                self.taken_entry(id, from, performed)
+            })
+            .collect()
+    }
+
+    /// CR 603.7c: what a created trigger holds of `from` under its name `id`.
+    fn taken_entry(
+        &mut self,
+        id: u32,
+        from: TakeFrom,
+        performed: Option<Past>,
+    ) -> Result<TakenEntry, KirError> {
+        match from {
+            TakeFrom::Past { of } => {
+                let proved = of.kept_id().and_then(|id| {
+                    let exiled = || {
+                        let zone = (self.producer(id)?.reaches()).filter(|_| performed == Some(of));
+                        (zone? == &ZoneExpr::Exile).then_some((true, Home::Public))
+                    };
+                    self.names.provable(id).or_else(exiled)
+                });
+                let Some((one, home)) = proved else {
+                    return unaudited("delayed trigger takes an unproved step");
+                };
+                Ok(TakenEntry::objects(id, one, home))
+            }
+            TakeFrom::Event { role } => {
+                let home = self.event_entry(role)?;
+                Ok(TakenEntry::objects(id, true, home))
+            }
+            TakeFrom::Target { slot } => {
+                self.reference(&Ref::Target { slot })?;
+                let domain = self.domain(slot)?;
+                // CR 603.7c, 608.2h: a permanent is taken as the incarnation
+                // the creator targeted, any other target as the facts its
+                // frame recorded.
+                Ok(if domain.is_battlefield_permanent() {
+                    TakenEntry::objects(id, true, Home::Stay)
+                } else {
+                    TakenEntry::facts(id, domain.records_controller())
+                })
+            }
+            TakeFrom::SourceSuccessor => {
+                self.reference(&Ref::SourceSuccessor)?;
+                Ok(TakenEntry::objects(id, true, Home::Public))
+            }
+            // Only a keyword's own trigger takes it ([`Node::rebound`],
+            // [`Node::delayed_permanent_move`]).
+            TakeFrom::Became => unaudited("delayed trigger takes its own spell"),
+        }
+    }
+
+    /// CR 603.7c, 603.7e: the enclosing trigger's object in `role`, whose
+    /// identity and zone its creator proves: a permanent, or the card a
+    /// permanent became in a public zone (CR 400.7e).
+    fn event_entry(&self, role: EventObjectRole) -> Result<Home, KirError> {
+        let granted = self.env.granted
+            && !(self.env.source_zone == FunctioningZone::Command
+                && role == EventObjectRole::CombatCounterpart);
+        let home = (self.env.event)
+            .filter(|_| self.env.context == Context::Triggered && !granted)
+            .and_then(|event| {
+                if event.supplies_battlefield_object(role) {
+                    Some(Home::Stay)
+                } else {
+                    (role == EventObjectRole::ZoneChangeSuccessor && event.supplies_object(role))
+                        .then_some(Home::Public)
+                }
+            });
+        match home {
+            Some(home) => Ok(home),
+            None => unaudited("delayed trigger needs an intrinsic trigger's battlefield object"),
+        }
     }
 
     pub(super) fn reflexive_node(
         &mut self,
         when: &ReflexiveWhen,
+        take: &[Take],
         program: &SpellProgram,
         in_control: bool,
     ) -> Result<(), KirError> {
         if self.scan {
-            if let ReflexiveWhen::Performed { step } = when {
-                self.step_reads.insert(*step);
+            if let ReflexiveWhen::Did { of } = when {
+                self.past_reads.insert(*of);
             }
+            self.scan_takes(take)?;
             if self.event_subject.is_some() {
                 self.program(program)?;
             }
             return Ok(());
         }
-        if in_control || self.env.context != Context::Triggered {
+        if in_control {
             return unaudited("reflexive trigger control scope");
         }
-        match when {
+        let performed = match when {
             // Admitted only as its payment's body (`IfPays`).
             ReflexiveWhen::Paid => {
                 return unaudited("reflexive trigger outside its payment");
             }
-            // CR 603.12: "When you do" names the action immediately
-            // before it, the controller's own action whose result
-            // amount counts it (`performed_producer`).
-            ReflexiveWhen::Performed { step } => {
-                if *step as usize + 1 != self.steps.len() {
+            // CR 603.12: "When you do" names an earlier action, the
+            // controller's own, whose result amount counts it
+            // (`performed_producer`).
+            ReflexiveWhen::Did { of } => {
+                if of.kept_id() != self.names.latest {
                     return unaudited("reflexive trigger producer adjacency");
                 }
-                let Some(producer) = self.steps.get(*step as usize).and_then(Option::as_ref) else {
+                let Some(producer) = of.kept_id().and_then(|id| self.producer(id)) else {
                     return unaudited(signatures::PerformedRejection::Producer.detail());
                 };
                 let (moves, singleton_move, zone) = match producer.performed {
-                    Ok(moves) => (moves, producer.singleton_move, producer.result_zone),
+                    Ok(moves) => (moves, producer.one(), producer.reaches().cloned()),
                     Err(rejection) => return unaudited(rejection.detail()),
                 };
                 // The witness carries the one movement, which must
@@ -482,18 +300,20 @@ impl Walk<'_, '_> {
                     let Some(zone) = zone.filter(|_| singleton_move) else {
                         return unaudited("reflexive movement requires one moved object");
                     };
-                    self.set(&SetExpr::LiveResult {
-                        step: *step,
-                        zone,
+                    self.set(&SetExpr::Past {
+                        of: *of,
+                        reached: Some(zone),
                         filter: Pred::default(),
                     })?;
                 }
+                moves.then_some(*of)
             }
-        }
+        };
         // CR 603.12: like a paid body, each instruction passes the
         // ordinary audit.
         let children = resolution_trigger_instructions(program)?;
-        self.resolution_trigger_children(program, &children, Captured::Nothing, None)?;
+        let taken = self.taken_entries(take, performed)?;
+        self.resolution_trigger_children(program, &children, taken, None)?;
         self.resolution_trigger();
         Ok(())
     }
@@ -505,26 +325,19 @@ impl Walk<'_, '_> {
         self.out.tiers = Tiers::EXECUTES;
     }
 
-    fn resolution_trigger_child(
-        &mut self,
-        program: &SpellProgram,
-        child: &Node,
-        capture: Captured,
-    ) -> Result<(), KirError> {
-        self.resolution_trigger_children(program, &[child], capture, None)
-    }
-
+    /// The text of a created trigger, which starts with the entries `taken`.
     pub(super) fn resolution_trigger_children(
         &mut self,
         program: &SpellProgram,
         children: &[&Node],
-        capture: Captured,
+        taken: Vec<TakenEntry>,
         event: Option<&EventPattern>,
     ) -> Result<(), KirError> {
         crate::kir::tiers::validate_resolution_targets(program).map_err(KirError::Unaudited)?;
         let env = Env {
             in_combat: event.is_some_and(EventPattern::only_in_combat),
             cast_options: self.env.cast_options,
+            given: None,
             linked_type: false,
             aura: false,
             granted: false,
@@ -535,12 +348,14 @@ impl Walk<'_, '_> {
             announced_x: false,
             divided: program.division.is_some(),
             single_cost_object: false,
-            exiles_graveyard_source: false,
+            exiles_source: false,
             chosen_counter_removal: false,
         };
         let mut used = BTreeSet::new();
-        for child in children {
-            let admitted = check_with_capture(child, &env, Some(capture))?;
+        let mut names = Names::taking(taken);
+        for (index, child) in children.iter().enumerate() {
+            let last = index + 1 == children.len();
+            let admitted = check_step(child, &env, true, &mut names, last)?;
             used.extend(admitted.target_slots);
             self.out.tiers = self.out.tiers.meet(admitted.tiers);
             self.out.capabilities.extend(admitted.capabilities);

@@ -70,6 +70,7 @@ fn apply_move(
     let mut proposed = destination;
     let mut entering = draft(txn, proposed)?;
     let mut copied = None;
+    let mut counters = None;
     let mut attacking = None;
     // CR 616.1c: entering as a copy is applied before any other replacement
     // of the entry.
@@ -79,7 +80,7 @@ fn apply_move(
     if let Some(given) = given {
         // CR 614.6: without its gift it goes to the graveyard instead.
         if given.paid {
-            copied = given.enter(&mut entering);
+            (copied, counters) = given.enter(&mut entering);
         } else {
             proposed = Zone::Graveyard { owner };
         }
@@ -119,6 +120,10 @@ fn apply_move(
     let bodies = replacement::body::move_bodies(settled, *object, redirect.as_ref())?;
     let revealed = replacement::body::reveals(settled, redirect.as_ref())?;
     let given = replacement::body::entry_counters(settled, redirect.as_ref())?;
+    let modifiers = battlefield_entry::EntryModifiers {
+        given: counters,
+        ..modifiers
+    };
     let modifiers = match given.as_slice() {
         [] => modifiers,
         counters => battlefield_entry::EntryModifiers {
@@ -407,6 +412,15 @@ fn settle_arrival(
                     after_turn: Some(txn.state.rules.turn.number),
                 });
             }
+            // CR 702.170a.
+            HandExiled::Plotted {} => {
+                entering.exile_permission = Some(ExilePermission {
+                    player,
+                    designation: ExileDesignation::Plotted,
+                    action: mtg_contracts::kir::PlayAction::Cast,
+                    after_turn: Some(txn.state.rules.turn.number),
+                });
+            }
             HandExiled::WithCounters { counter, amount } => {
                 exile_counters
                     .entry(counter)
@@ -438,7 +452,7 @@ fn settle_arrival(
             entering,
             None,
             exile_counters,
-            &BTreeMap::new(),
+            &[],
             timestamp,
         );
         for placed in txn.defer_replacement(placements)? {

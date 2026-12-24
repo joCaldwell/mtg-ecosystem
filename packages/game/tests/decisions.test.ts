@@ -72,8 +72,14 @@ test('decision surface labels replacements, sources, stack items, modes, costs, 
   // Twin triggers that saw different defenders each name theirs.
   const twin = (player: number) => ({ text: 'Twin', source: { kind: 'triggered' as const, ability: 0, oracle_id: 'synthetic', object: 'copy-a', text: 'Trigger' }, event_reads: [{ kind: 'player' as const, label: 'Defending player', player, role: 'defending_player' as const }] });
   assert.deepEqual([0, 1].map((i) => candidateOption(replacement, labels, { ...words, candidates: [twin(1), twin(2)] }, i).detail), ['Defending player: Seat 2 · Trigger', 'Defending player: Seat 3 · Trigger']);
-  // What a trigger saw starts its line with a capital.
-  assert.equal(candidateOption(replacement, labels, { ...words, candidates: [{ ...twin(1), event_reads: [{ kind: 'object' as const, label: 'It', object: 'copy-a', saw: 'saw {} enter' }] }] } as never, 0).detail, 'Saw Same label enter: Trigger');
+  // What a trigger saw starts its line with a capital; its own source, named already, is left out, and an amount is said.
+  const saw = (object: string) => ({ ...twin(1), source: { ...twin(1).source, object }, event_reads: [{ kind: 'object' as const, label: 'It', object: 'copy-a', saw: 'saw {} enter' }, { kind: 'amount', amount: '3' }] });
+  assert.deepEqual(['src', 'copy-a'].map((object) => candidateOption(replacement, labels, { ...words, candidates: [saw(object)] } as never, 0).detail), ['Amount: 3 · Saw Same label enter: Trigger', 'Amount: 3 · Trigger']);
+  const died = ['gone', 'copy-a'].map((object, i) => ({ kind: 'object' as const, label: 'Died', object, saw: 'saw {} die', role: ['died', 'zone_change_successor'][i] }));
+  const diedWas = (...was: (object | null)[]) => candidateOption(replacement, labels, { ...words, candidates: [{ ...twin(1), source: { ...twin(1).source, object: 'src' }, event_reads: died.map((read, i) => ({ ...read, was: was[i] })) }] } as never, 0).detail;
+  // CR 608.2h: a creature that left goes by its last name and size, once, though the card it became is named or left too.
+  const bear = (size: string) => ({ name: 'Bear', power: size, toughness: size });
+  assert.deepEqual([diedWas(), diedWas(bear('2')), diedWas(bear('5'), { name: 'Card' }), diedWas(null, { name: 'Card' })], ['Saw Same label die: Trigger', 'Saw Bear (2/2) die: Trigger', 'Saw Bear (5/5) die: Trigger', 'Saw Card die: Trigger']);
 
   // Number source + stack candidate labeling
   const num: DecisionRequest = { ...base, reason: { reason: 'announce_x' }, candidates: [], shape: { shape: 'number', min: '0', max: null } };
@@ -109,14 +115,15 @@ test('decision surface labels replacements, sources, stack items, modes, costs, 
 
   // Mana abilities, additional costs, modes, cost order, back-face priority
   const costs: DecisionRequest = { ...base, reason: { reason: 'additional_costs' } as unknown as DecisionRequest['reason'],
-    candidates: [{ candidate: 'additional_cost', id: 'cost-1', mana: { generic: '0', colored: [] } }, { candidate: 'mana_ability', ability: { ability: 'printed', index: 0 } }] as unknown as DecisionRequest['candidates'],
-    shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1], min: 1, max: 1, repeat: false }], rules: [] } };
+    candidates: [{ candidate: 'cast_option', option: 0, label: 'Synthetic cost text', mana: { generic: '0', colored: [] }, source: 'copy-a' }, { candidate: 'mana_ability', ability: { ability: 'printed', index: 0 } }, { candidate: 'cast_option', option: 1, label: 'Gift a card', player: 2 }] as unknown as DecisionRequest['candidates'],
+    shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1, 2], min: 1, max: 1, repeat: false }], rules: [] } };
   const costSurface = decisionSurface(costs, labels, { ...words, candidates: [
     { text: 'Synthetic cost text', source: { kind: 'spell' as const, oracle_id: 'o', object: 'copy-a', text: 'Synthetic cost text' } },
     { text: 'Synthetic mana text', source: { kind: 'mana_ability' as const, oracle_id: 'o', object: 'copy-b', text: 'Synthetic mana text' } },
+    { text: 'Gift a card' },
   ] });
   assert.ok(costSurface.status === 'supported' && costSurface.control.kind === 'choice');
-  assert.deepEqual(costSurface.control.options.map(o => [o.label, o.detail, o.object]), [['Synthetic cost text', 'Synthetic cost text', 'copy-a'], ['Synthetic mana text', 'Synthetic mana text', 'copy-b']]);
+  assert.deepEqual(costSurface.control.options.map(o => [o.label, o.detail, o.object, o.bare]), [['Synthetic cost text (Same label)', 'Synthetic cost text', 'copy-a', 'Synthetic cost text (Same label)'], ['Synthetic mana text', 'Synthetic mana text', 'copy-b', undefined], ['Promise Seat 3 a card', 'Gift a card', undefined, 'Promise Seat 3 a card']]);
 
   const costOrder: Decision = { ...structuredBase, reason: { reason: 'order_costs' },
     candidates: [{ candidate: 'cost_term', order: [0, 1] }, { candidate: 'cost_term', order: [1, 0] }],
@@ -136,7 +143,7 @@ test('decision surface labels replacements, sources, stack items, modes, costs, 
   ] };
   const offers = decisionSurface(graveyard, [{ oracle_id: 'self', name: 'Aura' }, { oracle_id: 'grant', name: 'Wizard' }], { ...words, candidates: [
     { text: 'Cast Aura', source: { kind: 'spell', oracle_id: 'self', text: '' }, permission_oracle_id: 'self', mana: { generic: '1', colored: ['B'] }, terms: ['Pay 3 life', 'Discard a card'] },
-    { text: 'Flashback', permission_oracle_id: 'grant', mana: { generic: '1', colored: ['U'] } },
+    { text: 'Flashback', ordinal: 1, permission_oracle_id: 'grant', mana: { generic: '1', colored: ['U'] } },
   ] });
   assert.ok(offers.status === 'supported' && offers.control.kind === 'choice');
   assert.deepEqual(offers.control.options.map((o) => o.label), ['Cast Aura {1}{B} · Pay 3 life, Discard a card', 'Flashback (Wizard) {1}{U}']);
@@ -163,7 +170,7 @@ test('distribute and payment preserve exact quantities, bounds and finish polici
   assert.deepEqual(completeValues(dist, [['0', '3'], ['1', '2']]), { answer: 'distribute', amounts: ['3', '2'] });
 
   const cost = { generic: '9007199254740993', colored: ['U' as const] };
-  const pool = { unrestricted: { U: '2', C: '9007199254740994' } };
+  const pool = [{ key: 'U', color: 'U' as const, amount: '2' }, { key: 'C', color: 'C' as const, amount: '9007199254740994' }];
   const pay: Decision = { ...structuredBase, reason: { reason: 'mana', source: null }, shape: { shape: 'pay', cost, pool, step: { step: 'produce', tap_payers: [], tapped: [], sources: [{ candidate: 1, options: [] }], equivalent: false } } };
   for (const [id, expected] of [['1', { step: 'activate', source: 1 }], ['finish', { step: 'finish', undo_on_failure: false }], ['finish-undo', { step: 'finish', undo_on_failure: true }]] as const) {
     assert.deepEqual(completeDecision(pay, [], { ...emptyDraft, selected: [id] }), { answer: 'pay', pay: expected });
@@ -174,20 +181,20 @@ test('distribute and payment preserve exact quantities, bounds and finish polici
   assert.deepEqual(completeDecision(pay, [], { ...emptyDraft, selected: ['finish-undo'] }, declaration),
     { answer: 'pay', pay: { step: 'finish', undo_on_failure: true } });
   const spend: Decision = { ...pay, shape: { shape: 'pay', cost, pool, step: { step: 'spend' } } };
-  assert.deepEqual(completeValues(spend, [['U', '1'], ['C', '9007199254740993']]), { answer: 'pay', pay: { step: 'spend', unrestricted: { U: '1', C: '9007199254740993' } } });
+  assert.deepEqual(completeValues(spend, [['U', '1'], ['C', '9007199254740993']]), { answer: 'pay', pay: { step: 'spend', units: [{ group: 0, amount: '1' }, { group: 1, amount: '9007199254740993' }] } });
   assert.equal(completeValues(spend, [['U', '0'], ['C', '9007199254740994']]), null);
-  // CR 106.6: a restricted bucket pays alongside unrestricted mana.
-  const unit = { key: 'u0', color: 'U' as const, amount: '1', label: 'Spend only to pay costs while an effect resolves', short_label: 'for costs while resolving' };
-  const restricted: Decision = { ...pay, shape: { shape: 'pay', cost: { generic: '1', colored: ['U'] }, pool: { unrestricted: { C: '1' }, restricted: [unit] }, step: { step: 'spend' } } };
-  assert.deepEqual(completeValues(restricted, [['C', '1'], ['restricted:0', '1']]), { answer: 'pay', pay: { step: 'spend_restricted', unrestricted: { C: '1' }, restricted: [{ bucket: 0, amount: '1' }] } });
+  // CR 106.6: mana with a rule pays alongside mana without one.
+  const unit = { key: 'U#0', color: 'U' as const, amount: '1', rule: { key: '0', label: 'Spend only to pay costs while an effect resolves', short_label: 'for costs while resolving' } };
+  const restricted: Decision = { ...pay, shape: { shape: 'pay', cost: { generic: '1', colored: ['U'] }, pool: [{ key: 'C', color: 'C', amount: '1' }, unit], step: { step: 'spend' } } };
+  assert.deepEqual(completeValues(restricted, [['C', '1'], ['U#0', '1']]), { answer: 'pay', pay: { step: 'spend', units: [{ group: 0, amount: '1' }, { group: 1, amount: '1' }] } });
 });
 
-test('colours and seats read by name', () => {
-  const pick: Decision = { ...base, reason: { reason: 'mana_color', source: null }, candidates: [{ candidate: 'color', color: 'G' }, { candidate: 'player', player: 1 }],
-    shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1], min: 1, max: 1, repeat: false }], rules: [] } };
-  const surface = decisionSurface(pick, [{ handle: 'seat:1', name: 'Ana' }], { ...words, candidates: [{ text: 'Green' }, { text: 'Player 2' }] });
+test('colours, basic land types and seats read by name', () => {
+  const pick: Decision = { ...base, reason: { reason: 'mana_color', source: null }, candidates: [{ candidate: 'color', color: 'G' }, { candidate: 'player', player: 1 }, { candidate: 'basic_land_type', kind: 'island' }],
+    shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1, 2], min: 1, max: 1, repeat: false }], rules: [] } };
+  const surface = decisionSurface(pick, [{ handle: 'seat:1', name: 'Ana' }], { ...words, candidates: [{ text: 'Green' }, { text: 'Player 2' }, { text: 'Island' }] });
   assert.ok(surface.status === 'supported' && surface.control.kind === 'choice');
-  assert.deepEqual(surface.control.options.map(o => [o.label, o.color ?? null]), [['Green', 'G'], ['Ana', null]]);
+  assert.deepEqual(surface.control.options.map(o => [o.label, o.color ?? null]), [['Green', 'G'], ['Ana', null], ['Island', 'U']]);
 });
 
 test('an untap choice stops advertising untapped cards unless nothing is tapped', () => {

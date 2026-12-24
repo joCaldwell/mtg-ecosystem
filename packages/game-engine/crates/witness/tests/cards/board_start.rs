@@ -38,9 +38,14 @@ const HERMIT: &str = record!("69d2e5f3-2f4d-4a36-bcd5-181164ecd894");
 const GARDENER: &str = record!("15dca6a7-8367-4b86-a86c-e44f10fb3c53");
 const BORROWER: &str = record!("c7b044c3-3cfa-407e-bf20-2875e8e04b7b");
 const HERON: &str = record!("1cadb1e1-19b6-4ce5-8eb5-7851cec7dfa3");
+const CHARLATAN: &str = record!("a9b08567-398a-46ba-b0e8-ade65fec83c6");
+const LION: &str = record!("e3c8cdf7-a26a-45eb-9498-99b618cfba99");
 const MURDER: &str = record!("938b4e2c-88d9-4637-bc00-e228920c9a78");
 const FIRESINGER: &str = record!("1bf505a7-292e-4642-83b6-8ff41ebe5d51");
 const OX: &str = record!("19b4cf0b-e1e4-4e50-80bc-673bc6ef8bb8");
+const DJINN: &str = record!("7dbb540f-ee96-4115-b6ef-28ffc73da8b7");
+const TIGER: &str = record!("94c9aea7-564d-4fc8-ae14-7b22cba18b95");
+const SATYR: &str = record!("aedcd2fb-813a-4915-b7b9-ac7479863462");
 const DEMON_BOLT: &str = record!("6e786f0b-e2cb-40ee-96bc-81945a0b35a3");
 const TRANSFORMATION: &str = record!("a492a323-df8a-40fd-bff0-50091baa7700");
 const ANGER: &str = record!("eaabd151-2160-4bff-82c0-3fa88659be98");
@@ -135,6 +140,7 @@ fn sent_as(config: &ScenarioConfig) -> BoardStart {
         step: config.initial.turn_step,
         lands_played: 0,
         monarch: None,
+        day_night: None,
         battlefield: battlefield.collect(),
         unexplained: vec![],
     }
@@ -439,6 +445,43 @@ fn a_back_a_face_down_card_and_an_exiled_card_play_on() {
     }
 }
 
+/// CR 702.170d, 702.185b: a plotted and a warped card keep the turn they wait for.
+#[test]
+fn a_card_exiled_to_be_cast_plays_on() {
+    let places = "2E Djinn of Fool's Fall; 2E Red Tiger Mechan; 2B Mountain*4; libs Island*2";
+    let (cards, mut board) = on_board(&[DJINN, TIGER], places);
+    for (this_turn, castable) in [(false, "y"), (true, "n")] {
+        let exile = &mut player(&mut board, 2).exile;
+        exile[0].exiled = Some(BoardExile::Plotted { this_turn });
+        exile[1].exiled = Some(BoardExile::Warped { this_turn });
+        let mut g = start(&cards, &board);
+        assert_eq!(exported(&g).board, board);
+        let [djinn, tiger] =
+            ["Djinn of Fool's Fall", "Red Tiger Mechan"].map(|name| id(&g, &cards, 2, name));
+        let script =
+            format!("req; chk can_cast {djinn}={castable}; chk can_cast {tiger}={castable}");
+        exec(&mut g, &script);
+        g.checked_recoverable();
+    }
+}
+
+/// CR 702.103b, f: a card with bestow that a board attaches is an Aura until its host leaves.
+#[test]
+fn an_attached_card_with_bestow_plays_on() {
+    let places = "2B Grizzly Bears; 2B Boon Satyr; 2H Murder; libs Island*2";
+    let (cards, mut board) = on_board(&[SATYR, MURDER], places);
+    board.battlefield[1].attached_to = host("0");
+    player(&mut board, 2).mana = [(Color::B, 3.into())].into();
+    let mut g = start(&cards, &board);
+    assert_eq!(exported(&g).board, board);
+    run(
+        &mut g,
+        &cards,
+        "chk pt [Grizzly Bears]=6/4; chk no_pt [Boon Satyr]=y; cast [Murder]; t [Grizzly Bears]; finish; settle_stack; chk zone [Grizzly Bears]=G2; \
+         chk attach [Boon Satyr]=-; chk pt [Boon Satyr]=4/2; recover",
+    );
+}
+
 /// CR 701.54: the Ring a board gives works as one a card gave.
 #[test]
 fn the_ring_and_its_bearer_play_on() {
@@ -516,7 +559,17 @@ fn tokens_load_with_what_their_facts_say_and_nothing_enters() {
     player(&mut board, 2).mana.insert(Color::R, 1.into());
     let red_devil = ("Devil", Color::R);
     let [devil, _] = [(); 2].map(|()| add_token(&mut board, red_devil, Some(1), DIES, &[corridor]));
-    let spirit = add_token(&mut board, ("Spirit", Color::W), Some(1), "Flying", &[]);
+    let text = "Flying, islandwalk";
+    let spirit = add_token(&mut board, ("Spirit", Color::W), Some(1), text, &[]);
+    let BoardPermanentKind::Token(facts) = &mut board.battlefield.last_mut().unwrap().kind else {
+        panic!()
+    };
+    // Card data lists the family beside the name.
+    facts.keywords = Some(
+        ["Flying", "Landwalk", "Islandwalk"]
+            .map(String::from)
+            .into(),
+    );
     let horror = add_token(&mut board, ("Horror", Color::B), Some(3), "", &[carver]);
     let loaded = board.battlefield.last_mut().unwrap();
     loaded.tapped = true;
@@ -533,7 +586,7 @@ fn tokens_load_with_what_their_facts_say_and_nothing_enters() {
     check(
         &g,
         &format!(
-            "stack=0; triggers=0; life 2=40; tok 2=5; kw {spirit}=Flying; pt {spirit}=1/1; pt {horror}=4/4; tap {horror}=y; dmg {horror}=1; ctr {horror}:+1/+1=1"
+            "stack=0; triggers=0; life 2=40; tok 2=5; kw {spirit}=Flying,Islandwalk; pt {spirit}=1/1; pt {horror}=4/4; tap {horror}=y; dmg {horror}=1; ctr {horror}:+1/+1=1"
         ),
     );
     g.checked_recoverable();
@@ -857,7 +910,7 @@ fn a_mutated_commander_loads_exports_and_leaves_as_both_cards() {
     assert_eq!(under(&g, 0), ["Dreamtail Heron", "Essence Warden"]);
     let (swamps, forests) = (swamp + 2, forest + 2);
     let script = format!(
-        "chk hand 2=2; chk pt {warden}=4/5; chk dmg {warden}=2; chk attach {boots}={warden}; chk kw {warden}=Flying,Haste,Hexproof; recover; \
+        "chk hand 2=2; chk pt {warden}=4/5; chk dmg {warden}=2; chk attach {boots}={warden}; chk kw {warden}=Flying,Haste,Hexproof,Mutate; recover; \
              cast {bears}; pay {forest},{}; settle; chk life 2=41; cast {murder}; t {warden}; pay {swamp}..={swamps}; choice; order 0,1; choice; restore; flag cmd; settle; \
              chk zone {heron}=G2; chk zone {warden}=C2; cast {warden}; req; chk cost=4+G; pay {forests}..={}; settle; chk zone {warden}=B",
         forest + 1,
@@ -897,7 +950,10 @@ fn piles_load_by_their_top_and_only_as_a_game_makes_them() {
     let out = exported(&start(&cards, &token));
     assert_eq!(out.dropped, []);
     let g = loaded_as_sent(&cards, &out.board);
-    check(&g, &format!("tok 2=1; pt {spirit}=1/1; kw {spirit}=Flying"));
+    check(
+        &g,
+        &format!("tok 2=1; pt {spirit}=1/1; kw {spirit}=Flying,Mutate"),
+    );
 
     let mut prepared = built("Blazing Firesinger");
     cover(&mut prepared, 0);
@@ -935,7 +991,7 @@ fn piles_load_by_their_top_and_only_as_a_game_makes_them() {
     let swamp = ids(&g, &cards, 2, "Swamp")[0];
     let script = format!(
         "cast [Insatiable Hemophage]; add_cost mutate; t [Thelonite Hermit]; pay {swamp}..={}; choice; inst 0; settle_order; \
-         restore; chk face_down [Thelonite Hermit]=n; chk pt [Thelonite Hermit]=3/3; chk kw [Thelonite Hermit]=Deathtouch,Flying; chk hand 2=1",
+         restore; chk face_down [Thelonite Hermit]=n; chk pt [Thelonite Hermit]=3/3; chk kw [Thelonite Hermit]=Deathtouch,Flying,Mutate; chk hand 2=1",
         swamp + 2
     );
     run(&mut g, &cards, &script);
@@ -944,6 +1000,40 @@ fn piles_load_by_their_top_and_only_as_a_game_makes_them() {
     let again = loaded_as_sent(&cards, &out.board);
     let names = ["Insatiable Hemophage", "?", "Dreamtail Heron"];
     assert_eq!([under(&g, 0), under(&again, 0)], [names, names]);
+
+    // CR 701.37b, 702.140e: a copy of a pile exports as one of its top card,
+    // with none of the facts only a card under that one can have.
+    let places = "2B Dreamtail Heron*2; 2B Shameless Charlatan; 2B Grizzly Bears; 2B Fleecemane Lion; 2B Dark Impostor; 2C Clone; 2H Clone; libs Island*2";
+    let (cards, mut board) = on_board(&[HERON, CHARLATAN, LION, DARK_IMPOSTOR, CLONE], places);
+    cover(&mut board, 1);
+    cover(&mut board, 0);
+    board.battlefield[1].exiled_with = exiled(&[]);
+    player(&mut board, 2).mana = [Color::U, Color::G, Color::W]
+        .map(|c| (c, 20.into()))
+        .into();
+    let mut g = start(&cards, &board);
+    let [a, b] = ids(&g, &cards, 2, "Clone")[..] else {
+        panic!("not two Clones");
+    };
+    let script = format!(
+        "cast {a}; finish; choice; pickc [Fleecemane Lion]; settle_stack; cast {b}; finish; choice; pickc [Dark Impostor]; settle_stack; \
+         act {a}; finish; settle_stack; chk ctr {a}:+1=1"
+    );
+    run(&mut g, &cards, &script);
+    let out = exported(&g);
+    let source = Some(oracle_id(&cards, "Clone"));
+    let lost = [4, 5].map(|row| {
+        let at = BoardSubject::Card(out.board.battlefield[row].handle.clone());
+        dropped(at, source, DropKind::CopiedValues)
+    });
+    assert_eq!(out.dropped, lost);
+    loaded_as_sent(&cards, &out.board);
+    // CR 701.37b: it stays monstrous as an exact copy of what can't be.
+    let script = format!("act_grant {a}; t [Grizzly Bears]; finish; settle_stack; chk pt {a}=3/3");
+    run(&mut g, &cards, &script);
+    let out = exported(&g);
+    assert_eq!(out.dropped, lost);
+    loaded_as_sent(&cards, &out.board);
 }
 
 /// Start `board` and see that it exports as it was sent.
@@ -1423,6 +1513,37 @@ fn a_token_copy_made_in_a_game_exports_and_is_copied_again() {
         "cast {counterpart}; t T0; finish; settle_stack; act T1; finish; settle_stack; chk pt T1=4/6; recover"
     );
     run(&mut again, &cards, &script);
+}
+
+/// CR 111.10i, 702.145c, 732.1: a kept board keeps that it is night, the
+/// werewolf it turned and an Incubator, front face up and turned.
+#[test]
+fn a_night_with_an_incubator_exports_and_loads() {
+    const BEAST: &str = record!("7fbb9547-a805-4768-8574-e283e64600a4");
+    const RUFFIAN: &str = record!("73a3b9a1-37a0-469a-9557-8c118a1ee78f");
+    const CELESTUS: &str = record!("c0ad2b5f-066b-424b-bddf-d3014731e599");
+    let places = "2H Converter Beast; 2B Tavern Ruffian; 2B The Celestus; libs Island*2";
+    let (cards, mut board) = on_board(&[BEAST, RUFFIAN, CELESTUS], places);
+    player(&mut board, 2).mana = [(Color::G, 20.into())].into();
+    let mut g = start(&cards, &board);
+    run(
+        &mut g,
+        &cards,
+        "cast [Converter Beast]; finish; settle_stack; act [The Celestus]; finish; to_choice; flag n; settle_stack",
+    );
+    let night = "chk pt [Tavern Ruffian]=6/5; chk tok 2:Incubator Token=1";
+    let mut again = start(&cards, &exported(&g).board);
+    run(
+        &mut again,
+        &cards,
+        &format!("{night}; chk ctr T0:+1=5; act T0; finish; settle_stack; chk pt T0=5/5; recover"),
+    );
+    let mut turned = start(&cards, &exported(&again).board);
+    run(
+        &mut turned,
+        &cards,
+        "chk pt [Tavern Ruffian]=6/5; chk pt T0=5/5; chk subtypes T0=Phyrexian; recover",
+    );
 }
 
 /// CR 607.2a, 707.2, 707.8, 707.9a: no card these copy is in the game, and

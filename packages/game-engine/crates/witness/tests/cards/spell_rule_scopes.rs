@@ -15,19 +15,6 @@ const SAGE_OF_THE_BEYOND: &str = record!("fc74f6a6-9064-4e1b-8dc1-446192bbc448")
 const MOROPHON: &str = record!("bf418a2f-e639-4e52-9cad-5a0713a1829b");
 const THINK_TWICE: &str = record!("fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4");
 
-fn quote(g: &Game, card: u32) -> ManaCost {
-    let oid = &g.state.rules.cards[&CardId(card)].oracle_id;
-    let obs = g.observe_seat(0);
-    let handle = &obs
-        .view
-        .objects
-        .iter()
-        .find(|o| o.zone == Zone::Hand { owner: PlayerId(0) } && &o.oracle_id == oid)
-        .unwrap()
-        .handle;
-    g.quote_cast_cost(PlayerId(0), handle, None).unwrap()
-}
-
 /// The cost the offer to cast a card carries.
 fn offered_cost(g: &Game, card: u32) -> Option<ManaCost> {
     let oid = &g.state.rules.cards[&CardId(card)].oracle_id;
@@ -41,10 +28,8 @@ fn offered_cost(g: &Game, card: u32) -> Option<ManaCost> {
 #[test]
 fn a_spell_rule_reads_the_spell_as_it_is_cast() {
     use Color::{B, G};
-    let cost = |generic: i64, colored: &[Color]| ManaCost {
-        generic: Quantity::from(generic),
-        colored: colored.to_vec(),
-    };
+    let cost =
+        |generic: i64, colored: &[Color]| ManaCost::new(Quantity::from(generic), colored.to_vec());
 
     // Goreclaw reads printed power (Dreadmaw 6, Bears 2) and CDA power (Dungrove Elder = 4 Forests).
     let g = setup(
@@ -52,9 +37,9 @@ fn a_spell_rule_reads_the_spell_as_it_is_cast() {
         "any; seed=70; 0B Goreclaw, Terror of Qal Sisma; 0H Colossal Dreadmaw; 0H Grizzly Bears; \
          0H Dungrove Elder; 0B Forest*4; libs Island*8",
     );
-    assert_eq!(quote(&g, 1), cost(2, &[G, G]));
-    assert_eq!(quote(&g, 2), cost(1, &[G]));
-    assert_eq!(quote(&g, 3), cost(0, &[G]));
+    assert_eq!(g.own_price(1), Some(cost(2, &[G, G])));
+    assert_eq!(g.own_price(2), Some(cost(1, &[G])));
+    assert_eq!(g.own_price(3), Some(cost(0, &[G])));
     assert_eq!(offered_cost(&g, 1), Some(cost(2, &[G, G])));
     assert_eq!(offered_cost(&g, 2), None);
     g.checked_recoverable();
@@ -65,9 +50,9 @@ fn a_spell_rule_reads_the_spell_as_it_is_cast() {
         "any; seed=70; 0B Bosk Banneret; 0H Everbark Shaman; 0H Vampire Nighthawk; \
          0H Colossal Dreadmaw; libs Island*8",
     );
-    assert_eq!(quote(&g, 1), cost(3, &[G]));
-    assert_eq!(quote(&g, 2), cost(0, &[B, B]));
-    assert_eq!(quote(&g, 3), cost(4, &[G, G]));
+    assert_eq!(g.own_price(1), Some(cost(3, &[G])));
+    assert_eq!(g.own_price(2), Some(cost(0, &[B, B])));
+    assert_eq!(g.own_price(3), Some(cost(4, &[G, G])));
     g.checked_recoverable();
 
     // Urza's Incubator (named Dinosaur) reduces Dreadmaw by {2}, not Grizzly Bears.
@@ -80,8 +65,8 @@ fn a_spell_rule_reads_the_spell_as_it_is_cast() {
         &mut g,
         "play 0 pay=3,4,5 prio; choice; ctype Dinosaur; settle",
     );
-    assert_eq!(quote(&g, 1), cost(2, &[G, G]));
-    assert_eq!(quote(&g, 2), cost(1, &[G]));
+    assert_eq!(g.own_price(1), Some(cost(2, &[G, G])));
+    assert_eq!(g.own_price(2), Some(cost(1, &[G])));
     g.checked_recoverable();
 
     // Spellbreaker Behemoth stops Counterspell on Dreadmaw (6) but not Grizzly Bears (2).

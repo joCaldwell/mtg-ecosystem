@@ -46,9 +46,10 @@ fn player_names(player: &PlayerExpr, named: Ref) -> bool {
 
 fn zone_names(zone: &ZoneExpr, named: Ref) -> bool {
     match zone {
-        ZoneExpr::Graveyard { of } | ZoneExpr::Hand { of } | ZoneExpr::Library { of } => {
-            player_names(of, named)
-        }
+        ZoneExpr::Graveyard { of }
+        | ZoneExpr::Hand { of }
+        | ZoneExpr::Library { of }
+        | ZoneExpr::Command { of } => player_names(of, named),
         ZoneExpr::Anywhere
         | ZoneExpr::Battlefield
         | ZoneExpr::Graveyards
@@ -65,21 +66,15 @@ fn set_names(set: &SetExpr, named: Ref) -> bool {
         SetExpr::Revealed { filter, .. } | SetExpr::DamageSources { filter } => {
             pred_names(filter, named)
         }
-        SetExpr::Result {
-            filter,
-            destination,
-            ..
+        SetExpr::Past {
+            filter, reached, ..
         } => {
             pred_names(filter, named)
-                || destination
-                    .as_ref()
-                    .is_some_and(|zone| zone_names(zone, named))
+                || reached.as_ref().is_some_and(|zone| zone_names(zone, named))
         }
         SetExpr::Union { parts } => parts.iter().any(|part| set_names(part, named)),
         // The compact indices carry no explicit Ref operand.
         SetExpr::Targets { .. }
-        | SetExpr::LiveResult { .. }
-        | SetExpr::Captured {}
         | SetExpr::LinkedExile { .. }
         | SetExpr::TappedFor { .. }
         | SetExpr::EventMembers { .. } => false,
@@ -108,6 +103,7 @@ fn pred_names(pred: &Pred, named: Ref) -> bool {
         | Atom::NotLegendary
         | Atom::Basic
         | Atom::NotBasic
+        | Atom::Snow
         | Atom::ManaCostX {}
         | Atom::Named { .. }
         | Atom::NotNamed { .. }

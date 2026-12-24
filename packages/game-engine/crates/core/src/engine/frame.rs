@@ -52,7 +52,6 @@ macro_rules! frame_walk {
                         BatchCompletion::Fight { frame } => visit($Held::Invocation(frame.stack_id)),
                         BatchCompletion::StateBased { resume: _, checked: _, kept: _ }
                         | BatchCompletion::Combat { toughness_sources: _ }
-                        | BatchCompletion::Mana { activation: _ }
                         | BatchCompletion::Evaluated { resume: _ } => {}
                     }
                 }
@@ -78,7 +77,6 @@ macro_rules! frame_walk {
                 | Frame::AdditionalCosts { cast: _ }
                 | Frame::AnnounceX { cast: _ } | Frame::AnnounceCounterRemoval { cast: _ }
                 | Frame::HybridCost { cast: _ }
-                | Frame::SacrificeCost { cast: _ }
                 | Frame::ChosenObjectCost { cast: _, counter_source: _ }
                 | Frame::EntityTargets { cast: _ }
                 | Frame::Divide { cast: _ }
@@ -186,7 +184,6 @@ macro_rules! frame_parent {
             Self::SettleBatch { batch } => match &$($mutable)? batch.completion {
                 BatchCompletion::StateBased { resume, .. } => Some(resume),
                 BatchCompletion::Instruction { frame } => procedure_link!($($mutable)? frame),
-                BatchCompletion::Mana { activation } => Some(&$($mutable)? activation.resume),
                 BatchCompletion::Evaluated { resume } => Some(resume),
                 BatchCompletion::Combat { .. } | BatchCompletion::Fight { .. } => None,
             },
@@ -211,7 +208,6 @@ macro_rules! frame_parent {
             | Self::AdditionalCosts { cast }
             | Self::AnnounceX { cast } | Self::AnnounceCounterRemoval { cast }
             | Self::HybridCost { cast }
-            | Self::SacrificeCost { cast }
             | Self::ChosenObjectCost { cast, .. }
             | Self::EntityTargets { cast }
             | Self::Divide { cast }
@@ -291,7 +287,6 @@ impl Frame {
             | Frame::AnnounceX { cast }
             | Frame::AnnounceCounterRemoval { cast }
             | Frame::HybridCost { cast }
-            | Frame::SacrificeCost { cast }
             | Frame::ChosenObjectCost { cast, .. }
             | Frame::EntityTargets { cast }
             | Frame::Divide { cast }
@@ -516,6 +511,74 @@ impl RulesTxn {
     pub(crate) fn retire_returned_frames(&mut self) -> Result<(), String> {
         retire_returned_frames(self)
     }
+
+    /// CR 605.4a, 610.3: a return or a mana ability's events under way finish
+    /// even when the payment they interrupted does not. Takes the topmost such
+    /// event, with its question, off that payment, which is then installed.
+    #[inline]
+    pub(in crate::engine) fn part_interrupting_event(
+        &mut self,
+    ) -> Result<Option<replacement::body::Work>, String> {
+        part_interrupting_event(self)
+    }
+
+    /// Puts what [`Self::part_interrupting_event`] took back on what is now
+    /// installed.
+    #[inline]
+    pub(in crate::engine) fn rejoin_interrupting_event(
+        &mut self,
+        above: replacement::body::Work,
+    ) -> Result<(), String> {
+        rejoin_interrupting_event(self, above)
+    }
+}
+
+fn part_interrupting_event(txn: &mut RulesTxn) -> Result<Option<replacement::body::Work>, String> {
+    let mut event = &txn.state.rules.frame;
+    if let Frame::ReplacementOrder { order } = event {
+        event = txn.saved_frame(order.resume)?;
+    }
+    let interrupts = match event {
+        Frame::LinkedReturn { .. } | Frame::ManaTrigger { .. } => true,
+        Frame::ManaAbility { activation } => activation.stage == mana_permanents::ManaStage::Steps,
+        _ => false,
+    };
+    if !interrupts {
+        return Ok(None);
+    }
+    txn.retire_returned_frames()?;
+    let depth = |frame: &Frame| frame.parent().map(|link| link.0);
+    let rules = txn.rules_mut();
+    let mut payment = depth(&rules.frame).ok_or("an event interrupted no payment")?;
+    if matches!(rules.frame, Frame::ReplacementOrder { .. }) {
+        payment = depth(&rules.frames[payment]).ok_or("an event interrupted no payment")?;
+    }
+    let frames = rules.frames.split_off(payment + 1);
+    let below = rules
+        .frames
+        .pop()
+        .ok_or("an event interrupted no payment")?;
+    Ok(Some(replacement::body::Work {
+        frame: std::mem::replace(&mut rules.frame, below),
+        frames,
+        pending: rules.pending.take(),
+    }))
+}
+fn rejoin_interrupting_event(
+    txn: &mut RulesTxn,
+    above: replacement::body::Work,
+) -> Result<(), String> {
+    txn.retire_returned_frames()?;
+    let rules = txn.rules_mut();
+    let below = std::mem::replace(&mut rules.frame, above.frame);
+    rules.pending = above.pending;
+    rules.frames.push(below);
+    for mut frame in above.frames {
+        frame.parent_mut().ok_or("missing saved parent")?.0 = rules.frames.len() - 1;
+        rules.frames.push(frame);
+    }
+    rules.frame.parent_mut().ok_or("missing saved parent")?.0 = rules.frames.len() - 1;
+    Ok(())
 }
 
 fn saved_frame(txn: &RulesTxn, link: FrameLink) -> Result<&Frame, String> {
@@ -594,10 +657,6 @@ pub fn retained_effect_frame<'a>(frames: &'a [Frame], mut frame: &'a Frame) -> &
         frame = match frame {
             Frame::ManaAbility { activation } => &frames[activation.resume.0],
             Frame::ManaTrigger { mana } => &frames[mana.resume.0],
-            Frame::SettleBatch { batch } => match &batch.completion {
-                BatchCompletion::Mana { activation } => &frames[activation.resume.0],
-                _ => return frame,
-            },
             Frame::ManaSourceChoice { resume, .. }
             | Frame::Stabilize { resume, .. }
             | Frame::LegendRule { resume, .. } => &frames[resume.0],

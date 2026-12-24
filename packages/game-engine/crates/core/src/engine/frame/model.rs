@@ -14,20 +14,20 @@ pub struct Casting {
     /// CR 401.5: the only library tops the continuing look can show during announcement.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub look_tops: Vec<(PlayerId, ObjectId)>,
+    /// CR 601.2h: what was picked so far for the costs paid with chosen
+    /// objects, a group for each; only while those questions are asked.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub sacrifices: Vec<ObjectId>,
+    pub picks: Vec<Vec<ObjectId>>,
     #[serde(default, skip_serializing_if = "AnnouncementOrigin::is_spell")]
     pub origin: AnnouncementOrigin,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub spending: Option<BTreeMap<Color, Quantity>>,
+    pub spending: Option<ManaUnits>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delve: Option<Vec<ObjectId>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     /// CR 702.51a, 702.126a: the permanents reserved to tap for the cost,
     /// each with the keyword and symbol it pays.
     pub tap_payment: Option<Vec<(ObjectId, mtg_view::TapPay)>>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub spending_restricted: Vec<RestrictedMana>,
     pub stack_id: StackId,
     pub original_object: ObjectId,
     /// CR 734.1: the card's place in the graveyard or library it was cast
@@ -69,6 +69,10 @@ pub struct Resolving {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub target_facts: Vec<Option<TargetFacts>>,
     pub outcomes: Vec<InstructionOutcome>,
+    /// CR 608.2c: what the named steps so far did, for the later words that
+    /// read them.
+    #[serde(default, skip_serializing_if = "kir::nothing_kept")]
+    pub(in crate::engine) kept: kir::KeptSteps,
 }
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -128,9 +132,6 @@ pub enum Frame {
         cast: Casting,
     },
     HybridCost {
-        cast: Casting,
-    },
-    SacrificeCost {
         cast: Casting,
     },
     ChosenObjectCost {

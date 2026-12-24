@@ -1,3 +1,4 @@
+use super::super::branched::Branch;
 use super::*;
 
 /// CR 608.2c: a block's closing "[if C,] repeat this process [N times]",
@@ -100,12 +101,21 @@ pub(in super::super) fn peel(effects: &[ast::Sentence]) -> Result<Peeled<'_>, Fa
     peel_at(effects, "")
 }
 
+/// [`peel`] for one of a spell's two programs: what its cost decides is
+/// printed text to keep whole or to leave out, not a condition.
+pub(in super::super) fn peel_branch(
+    effects: &[ast::Sentence],
+    branch: Option<Branch>,
+) -> Result<Peeled<'_>, Failure> {
+    peel_capped(effects, "", None, branch)
+}
+
 /// [`peel`] for a triggered ability's own sentences, whose X the block may
 /// cap (`capped_payment`).
 pub(in super::super) fn peel_triggered(
     block: &ast::AbilityTriggered,
 ) -> Result<Peeled<'_>, Failure> {
-    peel_capped(&block.effects, "", capped_payment(block))
+    peel_capped(&block.effects, "", capped_payment(block), None)
 }
 
 /// [`peel`] for sentences at `root` in the block's tree: a quoted ability's
@@ -114,13 +124,14 @@ pub(in super::super) fn peel_at<'e>(
     effects: &'e [ast::Sentence],
     root: &str,
 ) -> Result<Peeled<'e>, Failure> {
-    peel_capped(effects, root, None)
+    peel_capped(effects, root, None, None)
 }
 
 fn peel_capped<'e>(
     effects: &'e [ast::Sentence],
     root: &str,
     cap: Option<(usize, &'e ast::Amount)>,
+    branch: Option<Branch>,
 ) -> Result<Peeled<'e>, Failure> {
     let (effects, repeat) = repeat_tail(effects, root)?;
     if repeat.is_some() && effects.iter().any(|s| s.otherwise.is_some()) {
@@ -147,6 +158,9 @@ fn peel_capped<'e>(
     // CR 701.38a: after a vote, every sentence reads its tally and lowers
     // inside it (`rules::verbs::vote`), keeping its own condition.
     let mut voted = false;
+    // CR 608.2c: the wrap of the printed "if" that may govern the sentence
+    // after it, and the first sentence it governs.
+    let mut governor: Option<(usize, usize)> = None;
     while let Some((index, sentence)) = printed.next() {
         // CR 611.2e: peeling a test on the entrant off its characteristic
         // statement would make that change unconditional on the Move.
@@ -185,7 +199,11 @@ fn peel_capped<'e>(
                 outcome,
                 reader: format!("{root}/effects/{}/condition", index + 1),
                 who,
+                otherwise: (printed.peek())
+                    .and_then(|(_, next)| next.otherwise.as_deref())
+                    .map(|other| other.on),
             });
+            governor = None;
             continue;
         }
         let core_index = sentences.len();
@@ -196,21 +214,69 @@ fn peel_capped<'e>(
             steps: sentence_steps,
             otherwise,
             bindings,
-            after_conditional: None,
-        } = sentence
-        else {
-            return reject("afterConditional");
+            after_conditional,
+        } = sentence;
+        let governed = match governor.take() {
+            Some((wrap, first)) => governs(effects, root, (first, index))?.then_some((wrap, first)),
+            None if after_conditional.is_some() => return reject("afterConditional"),
+            None => None,
         };
+        let decided = branch
+            .zip(condition.as_deref())
+            .and_then(|(branch, condition)| branch.decides(condition))
+            .map(|holds| holds != (*condition_kind == Some(ast::SentenceConditionKind::Unless)));
+        let (condition, condition_kind, condition_position, sentence_steps, otherwise, list) =
+            match (decided, otherwise) {
+                (None, _) => (
+                    condition,
+                    condition_kind,
+                    condition_position,
+                    sentence_steps,
+                    otherwise,
+                    "steps",
+                ),
+                (Some(_), _) if payment.is_some() || voted => {
+                    return reject("cost_program_shape");
+                }
+                (Some(true), _) => (&None, &None, &None, sentence_steps, &None, "steps"),
+                (Some(false), Some(other))
+                    if other.on != ast::SentenceOtherwiseOn::ConditionTrue =>
+                {
+                    (&None, &None, &None, &other.steps, &None, "otherwise/steps")
+                }
+                (Some(false), Some(_)) => return reject("otherwise:condition-true"),
+                (Some(false), None) => continue,
+            };
         let mut steps = Vec::with_capacity(sentence_steps.len());
         let peeled_wraps = wraps.len();
+        // CR 118.12: a later sentence reads whether this one's required
+        // action was taken.
+        if required_action(sentence).is_some()
+            && !matches!(condition.as_deref(), Some(ast::Condition::Pays(_)))
+            && let Some((_, next)) = printed.peek()
+            && next.condition.as_deref().and_then(decision_read).is_some()
+            && decision_sentence(index + 1, |at| effects.get(at)) == Some(index)
+        {
+            wraps.push(Wrap {
+                sentence: core_index,
+                last: core_index,
+                start: 0,
+                end: 1,
+                depth: 2,
+                kind: Kind::Attempt {
+                    path: format!("{root}/effects/{index}/steps/0"),
+                },
+            });
+        }
         for (j, step) in sentence_steps.iter().enumerate() {
             peel_step(
                 step,
-                &format!("{root}/effects/{index}/steps/{j}"),
+                &format!("{root}/effects/{index}/{list}/{j}"),
                 core_index,
                 &mut steps,
                 &mut wraps,
                 &prefixes,
+                branch,
             )?;
         }
         if let Some(other) = otherwise {
@@ -218,7 +284,6 @@ fn peel_capped<'e>(
                 return reject("otherwise:condition-true");
             }
             if voted
-                || payment.is_some()
                 || condition.is_none()
                 || *condition_kind != Some(ast::SentenceConditionKind::If)
                 || steps.is_empty()
@@ -235,6 +300,7 @@ fn peel_capped<'e>(
                     &mut steps,
                     &mut wraps,
                     &prefixes,
+                    branch,
                 )?;
             }
             // CR 608.2c: keep both printed lists intact even if one step
@@ -242,6 +308,7 @@ fn peel_capped<'e>(
             for (start, end) in [(0, split), (split, steps.len())] {
                 wraps.push(Wrap {
                     sentence: core_index,
+                    last: core_index,
                     start,
                     end,
                     depth: 0,
@@ -269,6 +336,7 @@ fn peel_capped<'e>(
                 &mut steps,
                 &mut wraps,
                 &prefixes,
+                branch,
             )?;
             wraps[may].end = steps.len();
         }
@@ -286,7 +354,7 @@ fn peel_capped<'e>(
             let producer = index
                 .checked_sub(1)
                 .filter(|_| reflexive_reader(sentence))
-                .filter(|before| sole_action(&effects[*before]));
+                .filter(|before| sole_action(&effects[*before], governed.is_some()));
             let Some(before) = producer else {
                 return Err(unsupported(
                     "effects.steps",
@@ -322,10 +390,17 @@ fn peel_capped<'e>(
             continue;
         }
         voted = condition.is_none() && matches!(sentence_steps.last(), Some(ast::Effect::Vote(_)));
+        if let Some((wrap, first)) = governed {
+            wraps[wrap].last = core_index;
+            wraps[wrap].end = steps.len();
+            governor = Some((wrap, first));
+        }
         // CR 608.2c: where the condition is printed does not change it.
         if let Some(kind) = payment.take() {
+            governor = otherwise.is_none().then_some((wraps.len(), index));
             wraps.push(Wrap {
                 sentence: core_index,
+                last: core_index,
                 start: 0,
                 end: steps.len(),
                 depth: 0,
@@ -365,8 +440,10 @@ fn peel_capped<'e>(
             if steps.is_empty() {
                 return reject("empty_condition");
             }
+            governor = (!unless && otherwise.is_none()).then_some((wraps.len(), index));
             wraps.push(Wrap {
                 sentence: core_index,
+                last: core_index,
                 start: 0,
                 end: steps.len(),
                 depth: 0,
@@ -401,6 +478,44 @@ fn peel_capped<'e>(
         wraps,
         repeat,
     })
+}
+
+/// CR 608.2c: whether the "if" that governs sentences `first..index` also
+/// governs the sentence at `index`. One with a condition of its own stands
+/// alone. Another is governed when it names what a governed instruction made,
+/// chose or did, or is the "When you do" of one: without the condition there
+/// is no such thing. "[Do this] if C. Then it fights" conditions only its own
+/// sentence. Any other sentence that refers back could be read either way
+/// and rejects, unless its target is first named under a leading "if".
+fn governs(
+    effects: &[ast::Sentence],
+    root: &str,
+    (first, index): (usize, usize),
+) -> Result<bool, Failure> {
+    let sentence = &effects[index];
+    if sentence.condition.is_some() {
+        return Ok(false);
+    }
+    let made = |step: &str| {
+        (first..index).any(|at| {
+            step.strip_prefix(&format!("{root}/effects/{at}"))
+                .is_some_and(|rest| rest.starts_with('/'))
+        })
+    };
+    // "The rest" are left of the group a sentence inside looked at.
+    let rest = || {
+        !prefix_inspections(&effects[first..index]).is_empty()
+            && crate::references::names_remainder(sentence)
+    };
+    if reflexive_reader(sentence) || crate::references::names_result(sentence, made) || rest() {
+        Ok(true)
+    } else if sentence.after_conditional.is_none() || effects[first].condition_position.is_some() {
+        Ok(false)
+    } else if crate::references::names_target_of(sentence, &effects[first..index]) {
+        Ok(true)
+    } else {
+        reject("afterConditional")
+    }
 }
 
 /// A sentence that is only "you may choose a <value>", with no condition.
@@ -457,6 +572,10 @@ fn prefix_choice(step: &ast::Effect, prefixes: &[String]) -> bool {
     let pool = match what.as_ref() {
         ast::ObjectRef::Filter(selected) => selected.filter.from_among.as_deref(),
         ast::ObjectRef::FromPool(selected) => Some(selected.pool.as_ref()),
+        ast::ObjectRef::CardExtractionGroup(group) => match group.source.as_deref() {
+            Some(ast::ObjectRefCardExtractionGroupSource::Pool(source)) => Some(&*source.pool),
+            _ => None,
+        },
         _ => None,
     };
     pool.and_then(crate::references::objects_step)
@@ -635,24 +754,22 @@ fn reflexive_reader(sentence: &ast::Sentence) -> bool {
         condition_position: None,
         otherwise: None,
         bindings: None,
-        after_conditional: None,
+        after_conditional: _,
         steps,
     } if matches!(steps.as_slice(), [ast::Effect::CreateReflexiveTrigger(trigger)]
         if crate::compose::resolution_triggers::performed_by_you(trigger)))
 }
 
-/// A sentence that is one unconditioned action, which a following "When
-/// you do" can read (CR 603.12).
-fn sole_action(sentence: &ast::Sentence) -> bool {
+/// A sentence that is one action, which a following "When you do" can read
+/// (CR 603.12): with no condition, or the one that governs both.
+fn sole_action(sentence: &ast::Sentence, governed: bool) -> bool {
     matches!(sentence, ast::Sentence {
-        condition: None,
-        condition_kind: None,
-        condition_position: None,
+        condition,
         otherwise: None,
         bindings: None,
-        after_conditional: None,
         steps,
-    } if matches!(steps.as_slice(), [step]
+        ..
+    } if (condition.is_none() || governed) && matches!(steps.as_slice(), [step]
         if !matches!(step, ast::Effect::CreateReflexiveTrigger(_))))
 }
 
@@ -665,6 +782,7 @@ fn peel_step<'e>(
     steps: &mut Vec<(ast::Effect, &'e ast::Effect)>,
     wraps: &mut Vec<Wrap<'e>>,
     prefixes: &[String],
+    branch: Option<Branch>,
 ) -> Result<(), Failure> {
     let start = steps.len();
     match step {
@@ -699,6 +817,7 @@ fn peel_step<'e>(
                     steps,
                     wraps,
                     prefixes,
+                    branch,
                 )?;
             }
         }
@@ -726,6 +845,7 @@ fn peel_step<'e>(
             let at = wraps.len();
             wraps.push(Wrap {
                 sentence,
+                last: sentence,
                 start,
                 end: start,
                 depth: 1,
@@ -741,9 +861,30 @@ fn peel_step<'e>(
                     steps,
                     wraps,
                     prefixes,
+                    branch,
                 )?;
             }
             wraps[at].end = steps.len();
+        }
+        // CR 601.2c: this program has only the side its cost chose.
+        ast::Effect::SelfReplacement(replacement)
+            if by_cost(replacement)
+                && let Some(holds) =
+                    branch.and_then(|branch| branch.decides(&replacement.condition)) =>
+        {
+            let sides = sides(replacement)?;
+            if sides.choice {
+                return reject("cost_program_shape");
+            }
+            for child in if holds {
+                sides.alternatives
+            } else {
+                sides.original
+            } {
+                let path = crate::references::step_path(child)
+                    .ok_or_else(|| unsupported("compose.control", "cost_program_shape"))?;
+                peel_step(child, &path, sentence, steps, wraps, prefixes, branch)?;
+            }
         }
         // CR 614.15: select the event before applying either alternative.
         ast::Effect::SelfReplacement(replacement) => {
@@ -761,6 +902,7 @@ fn peel_step<'e>(
             );
             wraps.push(Wrap {
                 sentence,
+                last: sentence,
                 start,
                 end: steps.len(),
                 depth: 2,
@@ -775,6 +917,7 @@ fn peel_step<'e>(
                 if end - start > 1 {
                     wraps.push(Wrap {
                         sentence,
+                        last: sentence,
                         start,
                         end,
                         depth: 3,
@@ -794,6 +937,7 @@ fn peel_step<'e>(
                 play.instruction.condition = None;
                 wraps.push(Wrap {
                     sentence,
+                    last: sentence,
                     start,
                     end: start + 1,
                     depth: 2,
@@ -808,6 +952,7 @@ fn peel_step<'e>(
             if let Some(who) = peel_may(&mut core, path) {
                 wraps.push(Wrap {
                     sentence,
+                    last: sentence,
                     start,
                     end: start + 1,
                     depth: 2,

@@ -138,7 +138,10 @@ pub(crate) fn copy_change(
                 });
             }
             if !added.is_empty() {
-                out.push(kir::CopyException::Subtypes { add: added });
+                out.push(kir::CopyException::Subtypes {
+                    add: added,
+                    set_creature_types: false,
+                });
             }
             if out.is_empty() {
                 return Err(refuse("types"));
@@ -150,8 +153,15 @@ pub(crate) fn copy_change(
             let mut keywords = Vec::new();
             for gain in &change.abilities {
                 let ast::GainedAbility::Quoted(quote) = gain else {
-                    keywords
-                        .push(crate::rules::gained_keyword(gain).map_err(|_| refuse("ability"))?);
+                    let (names, abilities) = crate::rules::gained_keyword(gain, 0)
+                        .and_then(crate::compose::keywords::Recipe::given)
+                        .map_err(|_| refuse("ability"))?;
+                    keywords.extend(names);
+                    exceptions.extend((abilities.into_iter()).map(|ability| {
+                        kir::CopyException::Ability {
+                            ability: Box::new(ability),
+                        }
+                    }));
                     continue;
                 };
                 // CR 707.9a: only the entering static supplies a quote site.
@@ -184,6 +194,11 @@ pub(crate) fn copy_change(
             &change.toughness,
             refuse,
         )?]),
+        ast::CopyCharacteristicChange::Colors(change)
+            if change.operation == ast::TypeChangeChosenSubtypeOperation::Set =>
+        {
+            copy_colors(&change.colors, refuse).map(|colors| vec![colors])
+        }
         ast::CopyCharacteristicChange::Colors(_) => Err(refuse("colors")),
         ast::CopyCharacteristicChange::Name(_) => Err(refuse("name")),
     }
@@ -192,9 +207,9 @@ pub(crate) fn copy_change(
 /// CR 707.9b, 707.9a: the exceptions of a token copy's printed "except"
 /// clause ("except it isn't legendary", "except it's a 1/1 Soldier
 /// creature in addition to its other types", "except it has flying"), the
-/// same exceptions [`copy_change`] makes. Colours, a set type line, a
-/// computed power or toughness and quoted abilities reject through
-/// `refuse`.
+/// same exceptions [`copy_change`] makes. Subtypes with no "in addition"
+/// replace the creature types (CR 205.1a). Set card types, a computed power
+/// or toughness and quoted abilities reject through `refuse`.
 pub(crate) fn token_copy_change(
     change: &ast::CopyModification,
     refuse: &dyn Fn(&str) -> Failure,
@@ -224,7 +239,7 @@ pub(crate) fn token_copy_change(
         copy_exceptions: None,
         types,
         subtypes,
-        colors: None,
+        colors,
         power,
         toughness,
         in_addition,
@@ -233,12 +248,15 @@ pub(crate) fn token_copy_change(
         return Err(refuse("characteristics"));
     };
     let mut out = Vec::new();
-    if types.is_some() || subtypes.is_some() {
-        if *in_addition != Some(ast::BecomeSpecInAddition::Types) {
-            return Err(refuse("set-types"));
-        }
-    } else if in_addition.is_some() {
-        return Err(refuse("characteristics"));
+    let set_creature_types = in_addition.is_none();
+    match in_addition {
+        None if types.is_none() => {}
+        Some(ast::BecomeSpecInAddition::Types) if types.is_some() || subtypes.is_some() => {}
+        None => return Err(refuse("set-types")),
+        Some(_) => return Err(refuse("characteristics")),
+    }
+    if let Some(colors) = colors {
+        out.push(copy_colors(colors, refuse)?);
     }
     if let Some(types) = types {
         out.push(kir::CopyException::Types {
@@ -252,11 +270,13 @@ pub(crate) fn token_copy_change(
         });
     }
     if let Some(subtypes) = subtypes {
+        let family = set_creature_types.then_some(CardKind::Creature);
         out.push(kir::CopyException::Subtypes {
             add: subtypes
                 .iter()
-                .map(|name| copy_subtype(name, None, refuse))
+                .map(|name| copy_subtype(name, family, refuse))
                 .collect::<Result<_, _>>()?,
+            set_creature_types,
         });
     }
     match (power, toughness) {
@@ -283,6 +303,18 @@ fn copy_subtype(
         Some(kind) if family.is_none_or(|family| family == kind) => Ok(name.to_owned()),
         _ => Err(refuse(&format!("subtype:{name}"))),
     }
+}
+
+/// CR 707.9b, 105.1: a copy exception that sets the copy's colors.
+fn copy_colors(
+    colors: &[ast::Color],
+    refuse: &dyn Fn(&str) -> Failure,
+) -> Result<kir::CopyException, Failure> {
+    let colors: Vec<_> = colors.iter().map(crate::operands::color).collect();
+    if colors.is_empty() || colors.contains(&Color::C) {
+        return Err(refuse("colors"));
+    }
+    Ok(kir::CopyException::Colors { colors })
 }
 
 /// CR 707.9b, 707.9d: a copy exception's constant base power and

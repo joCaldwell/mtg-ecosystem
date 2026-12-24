@@ -25,11 +25,16 @@ impl RulesTxn {
 fn tapped_for(txn: &RulesTxn) -> Result<Vec<ObjectId>, String> {
     let entry = txn.entry(txn.kernel_root()?.stack_id)?;
     match &entry.kind {
-        StackKind::Spell => Ok(entry.convoked_by.iter().map(|row| row.object).collect()),
+        StackKind::Spell => Ok(entry
+            .declaration
+            .convoked_by
+            .iter()
+            .map(|row| row.object)
+            .collect()),
         StackKind::Triggered { witness, .. } => {
             super::super::entry_convoked(txn, entry.source_id()?, witness)
         }
-        StackKind::Activated { .. } | StackKind::Replacement { .. } => {
+        StackKind::Activated { .. } | StackKind::Body { .. } => {
             Err("only a spell is convoked".into())
         }
     }
@@ -150,6 +155,7 @@ fn departed_offers(txn: &RulesTxn) -> Result<Vec<&PaidPermanent>, String> {
     };
     let entry = txn.entry(txn.kernel_root()?.stack_id)?;
     Ok(entry
+        .declaration
         .convoked_by
         .iter()
         .filter(|row| own.contains(&row.object) && txn.current(row.object).is_err())

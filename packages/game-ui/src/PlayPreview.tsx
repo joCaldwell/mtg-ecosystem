@@ -3,11 +3,15 @@ import type { PlayCandidate } from './play-adapter.ts';
 import type { PlayEffect } from './play-effect-model.ts';
 import { attachmentTree } from './play-groups.ts';
 import type { PlayCard } from './play-model.ts';
-import { PlayBadgeView, PlayDoors, PlayFaceView, useTextFace } from './PlayCard.tsx';
+import { limitedState, limitedText } from './play-badges.ts';
+import { PlayFaceView, useTextFace } from './PlayCardFace.tsx';
+import { PlayBadgeView, PlayDoors } from './PlayCardBadges.tsx';
 import { PlayEffectLines } from './PlayEffects.tsx';
+import { PlayArrowText } from './PlayArrow.tsx';
 import { PlayManaText } from './PlayMana.tsx';
 import { FIT } from './play-fit.ts';
 import { boxAt, freeSpot, PREVIEW_W, roomUnder, type PreviewBox, type PreviewStage } from './preview-place.ts';
+import { TableSleeve } from './TableLook.tsx';
 import styles from './PlayPreview.module.css';
 
 /** The least size, in px, a preview's rules text steps down to before the face grows taller. */
@@ -115,17 +119,19 @@ function placeBeside(lines: HTMLElement, { left, top, width, most, floor, bounds
  * that card here until the pointer leaves these lines, and `onHold` keeps the preview open meanwhile. All that is
  * under the image moves beside it when the window ends first. It is not a
  * popover, so host shortcuts keep working on the hovered card. */
-export function PlayPreview({ card, covered, dock, alternate, effects, offers, onHold, onMeasure }: {
+export function PlayPreview({ card, covered, dock, alternate, effects, offers, uses, onHold, onMeasure }: {
   card: PlayCard;
   /** Which of its covered cards the keyboard is on. */
   covered?: number | undefined;
   dock: PreviewDock;
   /** Show the other face (Shift held). */
   alternate: boolean;
-  /** The table's ongoing effects: those on the shown card are listed. */
+  /** The table's ongoing effects: those on the shown card, and those it holds on others, are listed. */
   effects?: readonly PlayEffect[] | undefined;
   /** What choosing the card does now, as the host words it (PlayCandidate.offers). */
   offers?: PlayCandidate['offers'];
+  /** Its limited abilities choosing it can use now (PlayCandidate.uses). */
+  uses?: PlayCandidate['uses'];
   onHold?: ((held: boolean) => void) | undefined;
   /** The height with everything under the face, while it shows `card` itself, before paint. */
   onMeasure?: ((height: number) => void) | undefined;
@@ -139,20 +145,24 @@ export function PlayPreview({ card, covered, dock, alternate, effects, offers, o
   const shown = (under ?? current).face;
   const face = !under && alternate && current.otherFace ? current.otherFace : shown;
   const counters = current.counters ?? [], marks = (current.marks ?? []).filter((m) => m.key !== 'cost' || current !== card || !offers?.length); // its offer names the cost
+  // Several of one keyword need not repeat it: the face above says it.
+  const limited = current.limited ?? [], shared = limited.length > 1 && limited.every(({ word }) => word === limited[0]!.word);
   const stats = under ? null : current.liveStats ?? current.manualStats;
+  // What it holds on others while something lasts (CR 611.2b), after what is on it.
   const on = effects?.filter((effect) => effect.cards?.includes(current.id)) ?? [];
+  const holds = effects?.filter((effect) => effect.ends === 'while' && effect.source.id === current.id && effect.cards?.length && !on.includes(effect)) ?? [];
   // Only rules text and a stack object's modes, X and costs (card and core text)
   // show mana as symbols; other facts can carry a player's own name.
   const rules = new Set([...current.rules ?? [], ...current.onStack?.lines ?? []]);
   // A chosen mode's fact ends with its targets, which stay text.
   const factText = (fact: string) => {
     const mode = current.onStack?.modes?.find(({ text }) => fact.startsWith(`${text} → `))?.text;
-    return mode ? <><PlayManaText text={mode} />{fact.slice(mode.length)}</> : rules.has(fact) ? <PlayManaText text={fact} /> : fact;
+    return mode ? <><PlayManaText text={mode} /><PlayArrowText text={fact.slice(mode.length)} /></> : rules.has(fact) ? <PlayManaText text={fact} /> : fact;
   };
   // A face-down card is the real face for a viewer allowed to see it
   // (CR 708.5), otherwise its back; either way marked with the type line and
   // stats the host states for it face down (a 2/2, or a listed Forest land).
-  const { faceDown: down, hiddenFace } = under ?? current;
+  const { faceDown: down, hiddenFace, sleeved } = under ?? current;
   const real = down ? hiddenFace : face;
   // Drawn as text (text cards, no art, or art that failed or is still being asked for), the face prints the line the image fact stands in for.
   const { textFace, onFail } = useTextFace(real?.image), [artText, setArtText] = useState(false), text = !!real && (textFace(real) || artText);
@@ -194,7 +204,7 @@ export function PlayPreview({ card, covered, dock, alternate, effects, offers, o
     <div ref={frame} className={styles.frame}>
       <div ref={faceBox} className={styles.card} data-tapped={!under && current.tapped || undefined}>
         {real ? <PlayFaceView face={real} textOnly={!!real && textFace(real)} className={styles.face} priority="high" onFail={onFail} onText={setArtText} />
-          : <span className={styles.back} />}
+          : sleeved ? <TableSleeve /> : <span className={styles.back} />}
         {real && !under && !text && face === shown && <PlayDoors card={current} />}
         {down && <span className={styles.downMark}>Face-down{shown.typeLine && <small>{shown.typeLine}</small>}</span>}
         {stats && (down || face === shown) && <span className={styles.stats}>{stats}</span>}
@@ -214,15 +224,21 @@ export function PlayPreview({ card, covered, dock, alternate, effects, offers, o
               <PlayManaText text={`${door.name}, locked${door.cost ? ` ${door.cost}` : ''}`} />
             </li>)}
           </ul>}
+          {limited.length > 0 && <ul className={styles.limited}>
+            {limited.map((ability) => <li key={ability.id} data-used={ability.used || undefined} data-now={(current === card && uses?.includes(ability.id)) || undefined}>
+              <span><PlayManaText text={limitedText(shared ? { ...ability, word: undefined } : ability)} /></span>
+              <b>{limitedState(ability)}</b>
+            </li>)}
+          </ul>}
           {facts.length > 0 && <ul className={styles.facts}>
             {facts.map((fact, i) => <li key={i}>{factText(fact)}</li>)}
           </ul>}
-          {on.length > 0 && <PlayEffectLines effects={on} card={current.id} className={styles.effects} />}
+          {on.length + holds.length > 0 && <PlayEffectLines effects={[...on, ...holds]} card={current.id} className={styles.effects} />}
           {current.otherFace && !current.faceDown && <p className={styles.hint}>{alternate && !under ? `Showing ${face.name}` : `Shift: ${current.otherFace.name}`}</p>}
         </div>
         {pile.length > 0 && <ul className={styles.pile} aria-label="Merged" data-play-chips="">
           {pile.map((part, i) => <li key={i} data-active={focus === i || undefined} onPointerEnter={() => setFocus(i)}>
-            {part.faceDown && !part.hiddenFace ? <span className={styles.thumb}><span className={styles.back} /></span>
+            {part.faceDown && !part.hiddenFace ? <span className={styles.thumb}>{part.sleeved ? <TableSleeve /> : <span className={styles.back} />}</span>
               : <span className={styles.thumb}><PlayFaceView face={{ ...(part.hiddenFace ?? part.face), text: null, typeLine: null, manaCost: null, stats: null }} /></span>}
             <span className={styles.words}>
               <b>{(part.hiddenFace ?? part.face).name}{[part.hiddenFace && 'Face-down', part.tag].filter(Boolean).map((tag) => <Fragment key={tag as string}> <small>{tag}</small></Fragment>)}</b>

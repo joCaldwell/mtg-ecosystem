@@ -11,9 +11,13 @@ type CountPromptProps = {
   onSubmit: (count: number) => void;
   onClose: (escaped: boolean) => void;
 } & ({
-  /** The table overlay handles outside presses. Start with the whole stack. */
+  /** The table overlay handles outside presses. Starts with `start`, else the whole stack. */
   stepper?: false;
   max: number;
+  min?: 0;
+  start?: number;
+  /** Whether `max` is all there are; absent, it is. */
+  all?: boolean;
 } | {
   /** The host keeps the draft across changes of library action. */
   stepper: true;
@@ -33,7 +37,8 @@ type CountPromptProps = {
  * which Enter presses. */
 export function CountPrompt(props: CountPromptProps) {
   const { title, verb, max = 1000, onSubmit, onClose, stepper } = props;
-  const [draft, setDraft] = useState(String(max));
+  const { min = 1, start = max, all = true } = stepper ? {} : props;
+  const [draft, setDraft] = useState(String(start));
   const value = stepper ? props.value : draft;
   const onChange = stepper ? props.onChange : setDraft;
   const disabled = stepper && props.disabled;
@@ -59,8 +64,8 @@ export function CountPrompt(props: CountPromptProps) {
   }, [stepper, keep]);
 
   const n = Number(value);
-  const ok = Number.isInteger(n) && n >= 1 && n <= max;
-  const step = (delta: number) => onChange(String(Math.min(max, Math.max(1, (Number.isInteger(n) ? n : 0) + delta))));
+  const ok = Number.isInteger(n) && n >= min && n <= max;
+  const step = (delta: number) => onChange(String(Math.min(max, Math.max(min, (Number.isInteger(n) ? n : 0) + delta))));
   return <form ref={root} className={`${float.surface} ${styles.prompt}`} role="dialog" aria-label={title}
     onSubmit={(e) => { e.preventDefault(); if (ok && !disabled) onSubmit(n); }}
     onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Escape') { e.preventDefault(); onClose(true); } }}>
@@ -72,12 +77,12 @@ export function CountPrompt(props: CountPromptProps) {
     <div className={float.chips}>
       {QUICK.filter((q) => q <= max).map((q) => <button key={q} type="button" data-current={q === n || undefined}
         disabled={disabled} onClick={() => onSubmit(q)}>{q}</button>)}
-      {!stepper && max > QUICK.length && <button type="button" data-current={max === n || undefined} onClick={() => onSubmit(max)}>All</button>}
+      {!stepper && max > QUICK.length && <button type="button" data-current={max === n || undefined} onClick={() => onSubmit(max)}>{all ? 'All' : max}</button>}
     </div>
     <div className={float.line}>
       <span className={float.stepper}>
-        <button type="button" aria-label="One fewer" title="One fewer" disabled={!ok || n <= 1} onClick={() => step(-1)}><PlayIcon name="minus" /></button>
-        <input ref={input} type="number" min={1} max={max} inputMode="numeric"
+        <button type="button" aria-label="One fewer" title="One fewer" disabled={!ok || n <= min} onClick={() => step(-1)}><PlayIcon name="minus" /></button>
+        <input ref={input} type="number" min={min} max={max} inputMode="numeric"
           aria-label={stepper ? props.field ?? `Number of cards to ${verb.toLowerCase()}` : `${title}: how many`}
           value={value} onChange={(e) => onChange(e.target.value)} onFocus={(e) => e.currentTarget.select()} />
         <button type="button" aria-label="One more" title="One more" disabled={ok && n >= max} onClick={() => step(1)}><PlayIcon name="plus" /></button>

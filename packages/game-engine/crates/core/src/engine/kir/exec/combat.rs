@@ -75,7 +75,7 @@ fn combat_rule_kinds(
                     // CR 107.3a, 608.2h: the announced X is fixed now, and a
                     // price of {0} is no price.
                     *mana = mana.times(&txn.kernel_amount(frame, &by)?)?;
-                    if mana.generic == Quantity::zero() && mana.colored.is_empty() {
+                    if mana.is_zero() {
                         continue;
                     }
                 }
@@ -129,13 +129,14 @@ fn combat_rule_kinds(
         }
         Scope::Target {
             target:
-                SetExpr::Pool {
-                    pool: Ref::StepResult { step, .. },
+                SetExpr::Past {
+                    of: Past::Kept { id },
+                    ..
                 },
         } => {
             let task = task.ok_or("missing member result")?;
             return Ok(txn
-                .step_objects(task, *step)?
+                .kept_objects(task, *id)?
                 .into_iter()
                 .filter(|&target| txn.is_battlefield_object(target))
                 .map(|target| kind(Scope::Target { target }))

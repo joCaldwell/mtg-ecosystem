@@ -263,14 +263,12 @@ pub(crate) fn lower_static_filter(filter: &ast::ObjectFilter) -> Result<Pred, Fa
     let mut plain = filter.clone();
     let each = plain.all_of.take();
     let any = plain.any_of.take();
-    let mut other = plain.other.take();
+    plain.other = None;
+    let mut other = excluded_object(filter)?;
     let chosen_color = plain.chosen_color.take();
-    if other == Some(false) {
-        return Err(operand("filter", "other:false"));
-    }
     if excludes_this(&plain) {
         plain.other_than = None;
-        other = Some(true);
+        other = Some(kir::Ref::Source);
     }
     let mut pred = lower_filter_for(&plain, &FilterSite::linked(PlayerExpr::static_controller()))?;
     if let Some(chosen) = chosen_color {
@@ -300,11 +298,7 @@ pub(crate) fn lower_static_filter(filter: &ast::ObjectFilter) -> Result<Pred, Fa
             .collect::<Result<_, _>>()?;
         pred.0.push(Atom::AnyOf { alternatives });
     }
-    if other.is_some() {
-        pred.0.push(Atom::IsNot {
-            object: kir::Ref::Source,
-        });
-    }
+    pred.0.extend(other.map(|object| Atom::IsNot { object }));
     Ok(pred)
 }
 
@@ -384,10 +378,8 @@ fn lower_filter_at(filter: &ast::ObjectFilter, site: &FilterSite) -> Result<Pred
     let mut plain = filter.clone();
     let each = plain.all_of.take();
     let any = plain.any_of.take();
-    let other = plain.other.take();
-    if other == Some(false) {
-        return Err(operand("filter", "other:false"));
-    }
+    plain.other = None;
+    let other = excluded_object(filter)?;
     let mut pred = lower_filter_for(&plain, site)?;
     if let Some(children) = each {
         if children.is_empty() {
@@ -407,10 +399,6 @@ fn lower_filter_at(filter: &ast::ObjectFilter, site: &FilterSite) -> Result<Pred
             .collect::<Result<_, _>>()?;
         pred.0.push(Atom::AnyOf { alternatives });
     }
-    if other.is_some() {
-        pred.0.push(Atom::IsNot {
-            object: kir::Ref::Source,
-        });
-    }
+    pred.0.extend(other.map(|object| Atom::IsNot { object }));
     Ok(pred)
 }

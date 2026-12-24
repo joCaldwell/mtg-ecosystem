@@ -23,6 +23,8 @@ pub struct BoardStart {
     /// By the active player, this turn.
     pub lands_played: u32,
     pub monarch: Option<PlayerId>,
+    /// CR 732.1: neither when absent.
+    pub day_night: Option<mtg_contracts::kir::DayNight>,
     /// Oldest first (CR 613.7).
     pub battlefield: Vec<BoardPermanent>,
     /// Facts of the whole board; a player's or a card's are on its own row.
@@ -93,6 +95,14 @@ pub enum BoardExile {
         by: Option<PlayerId>,
     },
     Foretold {
+        this_turn: bool,
+    },
+    /// CR 702.170a.
+    Plotted {
+        this_turn: bool,
+    },
+    /// CR 702.185b.
+    Warped {
         this_turn: bool,
     },
     FaceDown,
@@ -236,7 +246,6 @@ pub enum UnexplainedFact {
     Companion,
     Initiative,
     Dungeon,
-    DayNight,
 }
 
 /// What a permanent's controller chose as it entered, with every legal
@@ -421,7 +430,7 @@ pub enum DropKind {
     /// CR 702.26: it phases in at another time than a game started from the
     /// board gives it, or never.
     PhaseIn,
-    /// An ability of it that works once a turn was used this turn.
+    /// An ability of it that works once, or once a turn, was used.
     UsedThisTurn,
 }
 

@@ -42,7 +42,7 @@ impl Walker<'_> {
             &Tree::new(&typed, None),
             &starts,
             self.permanent,
-            false,
+            self.line,
             false,
             false,
             &[],
@@ -105,7 +105,7 @@ impl Walker<'_> {
             &tree,
             &starts,
             true,
-            false,
+            None,
             false,
             false,
             &[],
@@ -263,8 +263,8 @@ impl Walker<'_> {
     /// CR 603.12: a reflexive body chooses targets on its own stack
     /// entry. Keep its slots and antecedents local to that ability. It
     /// is a whole sentence after the one it reads; the compiler links
-    /// the two (`compose::control::peel`) and names a spell source's
-    /// rejection (CR 603.7d).
+    /// the two (`compose::control::peel`). What an earlier step left keeps
+    /// its name there (CR 603.7c), a target of the creating ability does not.
     pub(super) fn walk_reflexive(&mut self, index: usize, path: &str, you: You) -> Proof<()> {
         let sentence = path
             .strip_prefix("/effects/")
@@ -285,8 +285,10 @@ impl Walker<'_> {
         body.copies.clear();
         body.permanent_targets.clear();
         body.named.retain(|(named, at)| {
-            matches!(named, Named::TriggerRole { .. })
-                || (matches!(named, Named::Source) && at == "/trigger/what")
+            matches!(
+                named,
+                Named::TriggerRole { .. } | Named::Produced { .. } | Named::Selection
+            ) || (matches!(named, Named::Source) && at == "/trigger/what")
         });
         // CR 603.12, 608.2h: after "you may sacrifice [an object]",
         // the payment is the body's event, and its sacrificed
@@ -298,6 +300,8 @@ impl Walker<'_> {
                 self.paths.sentence(&format!("/effects/{index}")),
             ) && super::super::control::reflexive_sacrifice(payment, reader)
             {
+                body.named
+                    .retain(|(_, at)| !at.starts_with(&format!("{paid}/")));
                 body.named.push((
                     Named::TriggerRole {
                         role: EventObjectRole::Sacrificed,
@@ -312,10 +316,11 @@ impl Walker<'_> {
         body.resolve_players()?;
         let inner = format!("{path}/effects/");
         let entries: Vec<RefEntry> = body.out.drain(before..).collect();
-        // CR 603.12, 608.2c: what the body itself announced or made.
+        // CR 603.7c, 603.12, 608.2c: what the body itself announced or
+        // made, or an earlier step left.
         let own = |path: &str, r: &ResolvedRef| match r {
             ResolvedRef::Target(target) => body.names_body_target(path, target.slot, &inner),
-            ResolvedRef::StepResult(result) => result.step.starts_with(&inner),
+            ResolvedRef::StepResult(_) => true,
             ResolvedRef::BoundVar(var) => var.id.starts_with(&inner),
             _ => false,
         };

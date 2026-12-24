@@ -116,6 +116,12 @@ impl NameCatalog {
 }
 
 impl NameClaims {
+    /// Add a later row's claims after this one's.
+    pub(in crate::ingest) fn append(&mut self, mut later: Self) {
+        self.positive.append(&mut later.positive);
+        self.absent.append(&mut later.absent);
+    }
+
     pub(super) fn known(&mut self, name: String, partner: bool) {
         self.positive
             .push((name, if partner { CARD } else { CARD | TOKEN }));

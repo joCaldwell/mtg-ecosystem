@@ -196,6 +196,7 @@ pub(super) fn project_or_reuse_stored_object(
         entry_selection,
         entered_this_turn,
         mana_ability_used,
+        limited_abilities,
         attached_to,
         attached_player,
         attachments,
@@ -203,6 +204,8 @@ pub(super) fn project_or_reuse_stored_object(
         face_down_abilities,
         protection_qualities,
         keyword_changes,
+        printed_abilities_lost,
+        basic_land_types_set,
         granted_abilities,
         statics,
         gained_abilities,
@@ -214,6 +217,7 @@ pub(super) fn project_or_reuse_stored_object(
         plus_one_counters,
         loyalty_counters,
         loyalty_used_this_turn,
+        permission_used_this_turn,
         counters,
         characteristics,
         names,
@@ -237,6 +241,7 @@ pub(super) fn project_or_reuse_stored_object(
         && *phased_out == object.phased_out.is_some()
         && *entered_this_turn == (object.battlefield_entry_turn == Some(turn_number))
         && *loyalty_used_this_turn == (object.loyalty_used_turn == Some(turn_number))
+        && *permission_used_this_turn == cast_uses::used_up(txn, object)
         && *marked_damage == object.marked_damage
         && *plus_one_counters == object.plus_one_counters
         && *loyalty_counters == object.loyalty_counters
@@ -271,10 +276,13 @@ pub(super) fn project_or_reuse_stored_object(
         && *oracle_id == expected_oracle_id
         && *merged == object_core::visible_components(txn, viewer, object)?
         && *mana_ability_used == core.mana_ability_used
+        && *limited_abilities == core.limited_abilities
         && *keywords == core.keywords
         && *face_down_abilities == core.face_down_abilities
         && *protection_qualities == core.protection_qualities
         && *keyword_changes == core.keyword_changes
+        && *printed_abilities_lost == core.printed_abilities_lost
+        && *basic_land_types_set == core.basic_land_types_set
         && *statics == core.statics
         && *restrictions == core.restrictions
         && *activation_ban == core.activation_ban
@@ -418,12 +426,15 @@ fn project_exiled_face_down<H, E>(
         // CR 406.3a, 702.75a, 702.143a: a card exiled face down has no name.
         names: Some(vec![]),
         mana_ability_used: None,
+        limited_abilities: vec![],
         token: None,
         mana_text: None,
         keywords: vec![],
         face_down_abilities: vec![],
         protection_qualities: vec![],
         keyword_changes: None,
+        printed_abilities_lost: false,
+        basic_land_types_set: false,
         granted_abilities: vec![],
         statics: vec![],
         gained_abilities: vec![],
@@ -437,6 +448,7 @@ fn project_exiled_face_down<H, E>(
         plus_one_counters: Quantity::zero(),
         loyalty_counters: Quantity::zero(),
         loyalty_used_this_turn: false,
+        permission_used_this_turn: false,
         counters: vec![],
         attack_ready: false,
         designations: Default::default(),
@@ -501,6 +513,8 @@ fn project_visible_object<H: Clone + Ord, E>(
         face_down_abilities,
         protection_qualities,
         keyword_changes,
+        printed_abilities_lost,
+        basic_land_types_set,
         granted,
         statics,
         restrictions,
@@ -510,6 +524,7 @@ fn project_visible_object<H: Clone + Ord, E>(
         copied_oracle_id,
         copy_exceptions,
         gained,
+        limited_abilities,
         mana_ability_used,
         characteristics,
         names,
@@ -562,6 +577,8 @@ fn project_visible_object<H: Clone + Ord, E>(
         face_down_abilities,
         protection_qualities,
         keyword_changes,
+        printed_abilities_lost,
+        basic_land_types_set,
         granted_abilities: offered
             .into_iter()
             .map(|(_, id, meta)| mtg_view::VisibleGrantedAbility {
@@ -585,10 +602,15 @@ fn project_visible_object<H: Clone + Ord, E>(
         merged: object_core::visible_components(txn, viewer, object)?,
         gained_abilities: gained.into_iter().filter(|_| identified).collect(),
         copy_exceptions: copy_exceptions.filter(|_| identified),
+        limited_abilities: limited_abilities
+            .into_iter()
+            .filter(|_| identified)
+            .collect(),
         mana_ability_used,
         plus_one_counters: object.plus_one_counters.clone(),
         loyalty_counters: object.loyalty_counters.clone(),
         loyalty_used_this_turn: object.loyalty_used_turn == Some(txn.state.rules.turn.number),
+        permission_used_this_turn: cast_uses::used_up(txn, object),
         counters: object
             .counters
             .iter()

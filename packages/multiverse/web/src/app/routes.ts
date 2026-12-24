@@ -15,7 +15,7 @@ export type Route =
   | { page: "playtest"; deckId: number }
   /** `server` is the picked host: one of the owner's servers, or "site". */
   | { page: "play"; deckId?: number; server?: string }
-  | { page: "live-game"; gameId: string }
+  | { page: "live-game"; gameId: string; replay?: string | number }
   | { page: "servers"; deckId?: number; server?: string }
   | { page: "server-connect"; deckId?: number; server?: string }
   | { page: "playgroup"; id: number }
@@ -43,8 +43,17 @@ export function parseRoute(pathname: string, search = ""): Route {
     return { page, ...(selected === null ? {} : { deckId: Number(selected) }), ...(server === null ? {} : { server }) };
   }
   const liveGame = path.match(/^\/play\/games\/([a-f0-9]{32})$/);
-  if (liveGame) return { page: "live-game", gameId: liveGame[1] };
-  const playtest = path.match(/^\/deck\/(\d+)\/playtest$/);
+  if (liveGame) {
+    const params = new URLSearchParams(search);
+    const replayParam = params.get("replay"), cursor = params.get("replayCursor");
+    if (cursor !== null) return replayParam === null && /^[1-9]\d{0,19}$/.test(cursor)
+      ? { page: "live-game", gameId: liveGame[1], replay: cursor } : { page: "missing" };
+    if (replayParam === null) return { page: "live-game", gameId: liveGame[1] };
+    if (replayParam === "start") return { page: "live-game", gameId: liveGame[1], replay: "start" };
+    if (/^(?:0|[1-9]\d{0,4})$/.test(replayParam) && Number(replayParam) <= 10_000) return { page: "live-game", gameId: liveGame[1], replay: Number(replayParam) };
+    return { page: "missing" };
+  }
+  const playtest = path.match(/^\/deck\/(-?[1-9]\d*)\/playtest$/);
   if (playtest) return { page: "playtest", deckId: Number(playtest[1]) };
   const group = path.match(/^\/playgroups\/([1-9]\d{0,14})$/);
   if (group) return { page: "playgroup", id: Number(group[1]) };
@@ -52,7 +61,7 @@ export function parseRoute(pathname: string, search = ""): Route {
   if (join) return { page: "join", code: join[1] };
   const review = path.match(/^\/deck\/(\d+)\/review$/);
   if (review) return { page: "review", deckId: Number(review[1]) };
-  const deck = path.match(/^\/deck\/(\d+)$/);
+  const deck = path.match(/^\/deck\/(-?[1-9]\d*)$/);
   if (deck) return { page: "deck", deckId: Number(deck[1]), ...(new URLSearchParams(search).get("import") === "1" ? { importing: true } : {}) };
   if (path === "/inbox") {
     const entry = new URLSearchParams(search).get("entry");
@@ -83,7 +92,12 @@ export function href(route: Route): string {
     case "deck": return `/deck/${route.deckId}${route.importing ? "?import=1" : ""}`;
     case "review": return `/deck/${route.deckId}/review`;
     case "inbox": return `/inbox${route.entry ? `?${new URLSearchParams({ entry: route.entry })}` : ""}`;
-    case "live-game": return `/play/games/${route.gameId}`;
+    case "live-game": {
+      const path = `/play/games/${route.gameId}`;
+      if (route.replay === undefined) return path;
+      const key = typeof route.replay === "string" && route.replay !== "start" ? "replayCursor" : "replay";
+      return `${path}?${key}=${route.replay}`;
+    }
     case "playtest": return `/deck/${route.deckId}/playtest`;
     case "playgroup": return `/playgroups/${route.id}`;
     case "join": return `/join/${route.code}`;

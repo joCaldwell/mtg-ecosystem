@@ -21,7 +21,7 @@ const HUMAN = "http://127.0.0.1:8791";
 async function until(condition: () => boolean | Promise<boolean>, what: string) {
   for (const started = Date.now(); !await condition();) {
     if (Date.now() - started > 5_000) throw new Error(`Timed out waiting for ${what}`);
-    await new Promise(resolve => setTimeout(resolve, 20));
+    await new Promise(resolve => setTimeout(resolve, 5));
   }
 }
 
@@ -44,6 +44,7 @@ async function fixture(limits: Partial<Record<keyof typeof RELAY_LIMITS, number>
     async admit(d) { calls.push("admit"); return { state: "supported", identity, decks: d.map(deck => deck.cards) }; },
     async checkBoard() { return { state: "checked", identity, refusals: [] }; },
     async board(game) { calls.push(`export:${game.id}`); return { before: "pause", started: { turn: 3 }, answer: { state: "ready", export: { board: { turn: 9 }, dropped: [] } } } as never; },
+    async lastAnswer(game) { calls.push(`answer:${game.id}`); return 41; },
     async ensure(game, _signal, board) { calls.push(`ensure:${game.id}`); if (board) calls.push(`board:${JSON.stringify([board, game.opponents])}`); },
     async status() { return status; },
     async stop(_game, reason) { stops.push(reason); },
@@ -54,7 +55,7 @@ async function fixture(limits: Partial<Record<keyof typeof RELAY_LIMITS, number>
   const saved = process.env.DECKBUILDER_PUBLIC_ORIGIN;
   process.env.DECKBUILDER_PUBLIC_ORIGIN = "http://127.0.0.1:8787";
   const app = createApp(db, { mode: "hosted", resolveUiActor: () => OWNER, application: gameApplication({
-    browser_session_qualified: false, supervision_interval_ms: 40, operation_timeout_ms: 2_000,
+    browser_session_qualified: false, supervision_interval_ms: 15, operation_timeout_ms: 2_000,
     self_hosted: { build_qualified: () => site.qualified ?? true, release: site.release ?? null, limits },
   }) });
   await new Promise<void>(resolve => app.server.listen(0, "127.0.0.1", resolve));
@@ -77,7 +78,7 @@ async function fixture(limits: Partial<Record<keyof typeof RELAY_LIMITS, number>
   return {
     db, deck, key, server, base, api, revision, seats, record, calls, stops, logs, updates, connect, pair, local,
     /** Resolves once the server said hello and the site holds its adapter. */
-    online: async (id: string) => { await until(() => (db.prepare("SELECT last_seen_at FROM game_servers WHERE id=?").get(id) as { last_seen_at: string | null }).last_seen_at !== null, "hello"); await new Promise(r => setTimeout(r, 50)); },
+    online: async (id: string) => { await until(async () => ((await api("/api/games/servers").then(r => r.json()) as GameServersView).servers.find(s => s.id === id)?.status === "online"), "hello"); },
     setStatus: (s: Partial<NativeGameStatus>) => { status = { ...status, ...s }; },
     async close() {
       for (const bridge of bridges) bridge.abort();
@@ -139,14 +140,14 @@ test("an owner's game runs on their server over the relay, pauses while it is aw
     const paused = f.record(game.id);
     assert.equal(paused.pause, "native_unavailable"); assert.equal(paused.outcome, null); assert.ok(paused.absent_since != null);
     assert.equal((await f.api(`/api/games/${game.id}/resume`, { method: "POST", body: "{}" }).then(r => r.json())).admission.reason, "server_offline");
-    await new Promise(resolve => setTimeout(resolve, 60));
+    await new Promise(resolve => setTimeout(resolve, 30));
 
     // Reconnecting resumes the same match by itself.
     const ensures = f.calls.filter(c => c === `ensure:${game.id}`).length;
     const again = f.connect();
     await until(() => f.record(game.id).state === "active", "resume after reconnect");
     const resumed = f.record(game.id);
-    assert.equal(resumed.absent_since, null); assert.ok((resumed.absent_ms ?? 0) >= 60); assert.ok(resumed.resumed_at! >= paused.absent_since!);
+    assert.equal(resumed.absent_since, null); assert.ok((resumed.absent_ms ?? 0) >= 30); assert.ok(resumed.resumed_at! >= paused.absent_since!);
     assert.ok(f.calls.filter(c => c === `ensure:${game.id}`).length > ensures);
     assert.equal(resumed.id, game.id);
 
@@ -169,10 +170,10 @@ test("replies to the site's own requests never spend the relay's frame budget", 
     // Thirty reads in flight answer far faster than five frames a second,
     // and so do the late answers to thirty reads the browser gave up on.
     const echo = f.local.proxy!;
-    f.local.proxy = async (g, request, signal) => { if (request.path.includes("slow")) await new Promise(r => setTimeout(r, 200)); return echo(g, request, signal); };
+    f.local.proxy = async (g, request, signal) => { if (request.path.includes("slow")) await new Promise(r => setTimeout(r, 60)); return echo(g, request, signal); };
     const read = (path = "observation", signal?: AbortSignal) => f.api(`/api/games/${game.id}/native/v1/${path}`, { headers: { Authorization: `Bearer ${"e".repeat(64)}` }, signal }).then(r => r.status, () => 0);
-    await Promise.all(Array.from({ length: 30 }, () => read("slow", AbortSignal.timeout(50))));
-    await new Promise(r => setTimeout(r, 400));
+    await Promise.all(Array.from({ length: 30 }, () => read("slow", AbortSignal.timeout(20))));
+    await new Promise(r => setTimeout(r, 120));
     for (let round = 0; round < 2; round++) assert.deepEqual(await Promise.all(Array.from({ length: 30 }, () => read())), Array(30).fill(200));
     assert.ok(!f.logs.some(line => line.startsWith("Lost the connection"))); assert.ok(!f.stops.includes("shutdown"));
     await bridge.stop();
@@ -222,12 +223,12 @@ test("think time runs on the site's clock, whatever the server's clock says", as
     assert.ok(game.human_waiting_since! >= before && game.human_waiting_since! <= Date.now());
     // The same wait keeps its site time on later sweeps.
     const seen = game.human_waiting_since;
-    await new Promise(r => setTimeout(r, 120));
+    await new Promise(r => setTimeout(r, 50));
     assert.equal(f.record(id).human_waiting_since, seen);
     // A clock far behind does not time the human out early.
     f.setStatus({ human_waiting_since: 5 });
     await until(() => f.record(id).host_waiting_since === 5, "second wait");
-    await new Promise(r => setTimeout(r, 120));
+    await new Promise(r => setTimeout(r, 50));
     game = f.record(id);
     assert.equal(game.state, "active"); assert.ok(game.human_waiting_since! > seen!);
     f.setStatus({ human_waiting_since: null });
@@ -240,7 +241,7 @@ test("the Servers view shows status and games; pause, restart and remove act on 
   const release = { build: "a".repeat(40), release: 100, bytes: 123, sha256: "d".repeat(64),
     url: "https://github.com/joCaldwell/mtg-ecosystem/releases/download/server-aaaaaaaaaaaa/multiverse-server-linux-x64.tar.gz" };
   const site = { qualified: true, release };
-  const f = await fixture({ heartbeat_ms: 50 }, site);
+  const f = await fixture({ heartbeat_ms: 20 }, site);
   try {
     const view = async () => await f.api("/api/games/servers").then(r => r.json()) as GameServersView;
     const other = f.pair("Laptop");
@@ -264,11 +265,11 @@ test("the Servers view shows status and games; pause, restart and remove act on 
     assert.deepEqual(await f.api(`/api/games/servers/${f.server.id}/pause`, { method: "POST", body: "{}" }).then(r => r.json()), { paused: 1 });
     let game = f.record(id);
     assert.equal(game.state, "paused"); assert.equal(game.pause, "owner_paused"); assert.equal(game.consumers_stopped, true); assert.ok(f.stops.includes("owner_paused"));
-    await new Promise(r => setTimeout(r, 150));
+    await new Promise(r => setTimeout(r, 60));
     assert.equal(f.record(id).state, "paused");
     assert.equal((await f.api(`/api/games/${id}/resume`, { method: "POST", body: "{}" }).then(r => r.json())).game.state, "active");
     game = f.record(id);
-    assert.equal(game.absent_since, null); assert.ok((game.absent_ms ?? 0) >= 150);
+    assert.equal(game.absent_since, null); assert.ok((game.absent_ms ?? 0) >= 60);
 
     // Restart ends the connection; the server stops its seats, reconnects at
     // once and the game resumes by itself.
@@ -307,12 +308,15 @@ test("the owner ends a game with no result and removes it, an away server catchi
     await f.online(f.server.id);
     // Online: the seats stop now; a live game cannot be removed, an ended one cannot end again.
     const first = await launch("self_hosted_end_01");
+    // A report opened but never sent does not keep the game.
+    assert.deepEqual(await f.api(`/api/games/${first}/report`, { method: "POST", body: JSON.stringify({ request_id: "report_request_0001" }) }).then(r => r.json()), { sent: false });
+    assert.ok(f.calls.includes(`answer:${first}`));
     assert.equal((await remove(first)).status, 409);
     assert.equal((await end(first)).status, 200);
     let game = f.record(first);
     assert.deepEqual([game.state, game.pause, game.outcome, game.consumers_stopped], ["interrupted", "owner_ended", null, true]);
     assert.equal(count("owner_ended"), 1); assert.equal((await end(first)).status, 409);
-    await new Promise(r => setTimeout(r, 120));
+    await new Promise(r => setTimeout(r, 50));
     assert.equal(f.record(first).state, "interrupted");
     assert.deepEqual((await f.api("/api/games/servers").then(r => r.json()) as GameServersView).servers[0]!.games.map(g => g.id), [first]);
     assert.equal((await remove(first)).status, 200);
@@ -332,7 +336,7 @@ test("the owner ends a game with no result and removes it, an away server catchi
     assert.deepEqual([f.record(second).state, f.record(second).pause], ["interrupted", "owner_ended"]);
     await bridge.stop();
     assert.equal((await remove(second)).status, 200);
-    await new Promise(r => setTimeout(r, 120));
+    await new Promise(r => setTimeout(r, 50));
     assert.equal(jobs(), 1);
     f.connect();
     await until(() => count("owner_deleted") === 2 && jobs() === 0, "deletion on reconnect");
@@ -341,7 +345,7 @@ test("the owner ends a game with no result and removes it, an away server catchi
 const sha = (bytes: string | Buffer) => createHash("sha256").update(bytes).digest("hex");
 /** A download like scripts/server-release.mjs builds: ustar, with build.json
  * listing every file. `tamper` edits the tree after build.json is written. */
-function pack(dir: string, name: string, build: string, release: number, marker: string, tamper?: (root: string) => void, tarArgs: string[] = []) {
+async function pack(dir: string, name: string, build: string, release: number, marker: string, tamper?: (root: string) => void, tarArgs: string[] = []) {
   const root = join(dir, name, "multiverse-server");
   mkdirSync(join(root, "bin"), { recursive: true });
   mkdirSync(join(root, "app"));
@@ -355,26 +359,27 @@ function pack(dir: string, name: string, build: string, release: number, marker:
   const files = ["bin/mtg-server", "marker", "multiverse-server", "bin/node", "app/self-hosted-main.mjs"].map(path => ({ path, sha256: sha(readFileSync(join(root, path))) }));
   writeFileSync(join(root, "build.json"), JSON.stringify({ build, release, identity, payload_sha256: payloadDigest(files), node: "26.11.1", files }));
   tamper?.(root);
-  execFileSync("tar", ["--format=ustar", ...tarArgs, "-czf", join(dir, `${name}.tgz`), "-C", join(dir, name), "multiverse-server"]);
+  await promisify(execFile)("tar", ["--format=ustar", ...tarArgs, "-czf", join(dir, `${name}.tgz`), "-C", join(dir, name), "multiverse-server"]);
   return readFileSync(join(dir, `${name}.tgz`));
 }
 
 test("the supervisor verifies the offered archive and restarts in place with the previous build intact", async () => {
   const dir = mkdtempSync(join(tmpdir(), "mv-update-"));
   const build = "d".repeat(40);
-  const archives = new Map<string, Buffer>([
-    ["good", pack(dir, "good", build, 2_000, "new")],
-    ["link", pack(dir, "link", build, 2_000, "new", root => symlinkSync("/etc/passwd", join(root, "extra")))],
-    ["extra", pack(dir, "extra", build, 2_000, "new", root => writeFileSync(join(root, "extra"), "x"))],
-    ["edited", pack(dir, "edited", build, 2_000, "new", root => writeFileSync(join(root, "marker"), "evil"))],
-    ["dotdot", pack(dir, "dotdot", build, 2_000, "new", undefined, ["-P", "--transform", "s,^multiverse-server/marker,multiverse-server/../marker,"])],
-    ["gnu", pack(dir, "gnu", build, 2_000, "new", undefined, ["--format=gnu"])],
+  const packed = await Promise.all([
+    pack(dir, "good", build, 2_000, "new").then(b => ["good", b] as const),
+    pack(dir, "link", build, 2_000, "new", root => symlinkSync("/etc/passwd", join(root, "extra"))).then(b => ["link", b] as const),
+    pack(dir, "extra", build, 2_000, "new", root => writeFileSync(join(root, "extra"), "x")).then(b => ["extra", b] as const),
+    pack(dir, "edited", build, 2_000, "new", root => writeFileSync(join(root, "marker"), "evil")).then(b => ["edited", b] as const),
+    pack(dir, "dotdot", build, 2_000, "new", undefined, ["-P", "--transform", "s,^multiverse-server/marker,multiverse-server/../marker,"]).then(b => ["dotdot", b] as const),
+    pack(dir, "gnu", build, 2_000, "new", undefined, ["--format=gnu"]).then(b => ["gnu", b] as const),
+    pack(dir, "installed", "c".repeat(40), 1_000, "old").then(b => ["installed", b] as const),
   ]);
+  const archives = new Map<string, Buffer>(packed.filter(([k]) => k !== "installed"));
   const http = createServer((req, res) => res.end(archives.get(req.url!.slice(1, -7))));
   await new Promise<void>(resolve => http.listen(0, "127.0.0.1", resolve));
   const address = http.address(); assert.ok(address && typeof address !== "string");
   const offer = (name: string) => ({ build, release: 2_000, url: `http://127.0.0.1:${address.port}/${name}.tar.gz`, sha256: sha(archives.get(name)!), bytes: archives.get(name)!.length });
-  pack(dir, "installed", "c".repeat(40), 1_000, "old");
   const root = join(dir, "multiverse-server");
   execFileSync("tar", ["-xzf", join(dir, "installed.tgz"), "-C", dir]);
   const current = verifyInstall(root), inode = statSync(root).ino, launcher = statSync(join(root, "multiverse-server")).ino;
@@ -462,7 +467,7 @@ test("speculative relay ensure claims in one round trip, evicts on host TTL, and
         return { status: 404, body: "{}" };
       },
     };
-    const bridge = f.connect(f.key, adapter, { speculative_ttl_ms: 150 });
+    const bridge = f.connect(f.key, adapter, { speculative_ttl_ms: 80 });
     await f.online(f.server.id);
     assert.equal((await f.api("/api/games/admission", { method: "POST", body: JSON.stringify({ seats: f.seats(), server_id: f.server.id }) }).then(r => r.json())).admission.state, "supported");
     await until(() => f.calls.some(c => c.startsWith("ensure:")), "speculative ensure");

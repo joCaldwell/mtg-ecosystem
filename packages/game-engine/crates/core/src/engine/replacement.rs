@@ -17,22 +17,33 @@
 //! once answered, replays that same step with every answer given so far.
 //! Effects of one kind commute and leave the same effects eligible afterward,
 //! so they apply in instance order without a question.
+//!
+//! Modules:
+//! - `body`: execution of replacement-effect instruction bodies.
+//! - `bound`: bound permanent and player references for installed replacements.
+//! - `invariants`: restore invariants for suspended replacement-order frames.
+//! - `matching`: active replacement enumeration, rule readers, and permanent matching.
+//! - `merged`: merged-permanent zone departure ordering.
+//! - `movement`: zone-move replacement offers, entry rules, and move settlement.
+//! - `order`: replacement-order suspension, decision building, answer parsing, and replay.
+//! - `quantity`: counted-event replacement settlement (draws, life, mills, counters, mana).
+//! - `tokens`: token-creation replacement settlement.
+//!
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use mtg_contracts::QuantityModification;
-use mtg_contracts::kir::PlayerAction;
-use mtg_contracts::kir::{
-    CounterKind, EntryChoiceSpec, EventChange, EventPlayerRole, ReplacedEvent, ReplacedKind,
-    ReplacementOrigin, ReplacementUses,
-};
+use mtg_contracts::kir::{CounterKind, EntryChoiceSpec, EventChange, ReplacedEvent, ReplacedKind};
 pub mod body;
 mod bound;
+mod invariants;
 mod matching;
 mod merged;
 mod movement;
+mod order;
+mod quantity;
 mod tokens;
 pub use bound::{Bindings, Bound};
 pub(super) use bound::{bind, installed};
+use invariants::validate_replacement_order;
 pub(super) use matching::{
     ActiveReplacement, LiveRule, Reader, active_replacements, applied_replacement, binds_permanent,
     installed_replacements, live_replacements, live_rule, live_rules, unnamed_rest,
@@ -40,7 +51,19 @@ pub(super) use matching::{
 };
 pub(super) use merged::settle_merged;
 pub use movement::MoveOffer;
-pub(super) use movement::{entry_rules, paid_move_destination, settle_move};
+pub(super) use movement::{EntryGiver, entry_rules, paid_move_destination, settle_move};
+pub(super) use order::commander_answers;
+use order::{
+    defer_replacement, entry_copy, entry_value, order_answer, recorded_token_entry_answer,
+    replacement_answer, replacement_candidates, replacement_order_request, replacement_order_step,
+    replacement_resume, revalidate_replacement_departure, suspend_for_replacement_order,
+    token_entry_answer,
+};
+use quantity::{
+    apply_life_gain, apply_life_loss, has_counter_rules, live_quantity_rules, record_quantity,
+    replace_life_gain, replace_life_loss, replace_quantity,
+};
+pub(super) use quantity::{replace_draw, replace_entry_quantity};
 pub(super) use tokens::{TokenRow, token_quantities};
 
 /// Choose one of the effects eligible for this member of the event (CR
@@ -261,6 +284,40 @@ pub struct OrderAnswer {
     pub chosen: ReplacementAnswer,
 }
 
+impl OrderRequest {
+    /// Its possible answers, in the order offered. None are listed for the
+    /// choices made as a permanent enters, which no payment waits for.
+    pub(super) fn answers(&self) -> Vec<ReplacementAnswer> {
+        match &self.choice {
+            ReplacementChoice::Order {
+                offered, optional, ..
+            } => (offered.iter().copied().map(Some))
+                .chain(optional.then_some(None))
+                .map(|key| ReplacementAnswer::Order { key })
+                .collect(),
+            ReplacementChoice::Move { offer } if offer.commander_consent => {
+                [Some(movement::COMMANDER), None]
+                    .map(|key| ReplacementAnswer::Move { key })
+                    .into()
+            }
+            ReplacementChoice::Move { offer } => (offer.candidates.iter())
+                .map(|candidate| ReplacementAnswer::Move {
+                    key: Some(candidate.key),
+                })
+                .collect(),
+            ReplacementChoice::Destroy { offered } => (offered.iter())
+                .map(|&effect| ReplacementAnswer::Destroy { effect })
+                .collect(),
+            ReplacementChoice::Arrange { cards, .. } => vec![ReplacementAnswer::Arrange {
+                order: cards.clone(),
+            }],
+            ReplacementChoice::Entry { .. }
+            | ReplacementChoice::EntryCopy { .. }
+            | ReplacementChoice::EntryQuestion { .. } => vec![],
+        }
+    }
+}
+
 /// The suspended choice and the step it replays. `deferred` is the
 /// authorized input that step had consumed; it is journaled already and is
 /// handed back to the replayed step unchanged.
@@ -275,6 +332,13 @@ pub struct PendingOrder {
     pub resume: FrameLink,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deferred: Option<Box<DeferredOrderInput>>,
+}
+
+impl PendingOrder {
+    /// The input the step it replays had taken.
+    pub(super) fn input(&self) -> Option<&PendingInput> {
+        self.deferred.as_ref().map(|deferred| &deferred.input)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -308,86 +372,17 @@ pub(super) struct QuantitySettlement {
     pub(super) body: Option<StackInstance>,
 }
 
-/// How a counted event changes: by an amount, or to nothing.
-fn quantity_change<'a>(rule: &ActiveReplacement<'a>) -> Option<Option<&'a QuantityModification>> {
-    match &rule.replacement.change {
-        EventChange::Amount { change } => Some(Some(change)),
-        EventChange::Nothing => Some(None),
-        _ => None,
-    }
-}
-
-fn applies(
-    txn: &RulesTxn,
-    rule: &ActiveReplacement<'_>,
-    member: &QuantityMember<'_>,
-    produced_by_effect: bool,
-) -> Result<bool, String> {
-    let player_is = |who, player| rule.reader.player_in(txn, who, player);
-    Ok(match (&rule.replacement.event, member) {
-        (ReplacedEvent::GainLife { player: who }, QuantityMember::GainLife { player, .. })
-        | (ReplacedEvent::LoseLife { player: who }, QuantityMember::LoseLife { player })
-        | (ReplacedEvent::Mill { player: who }, QuantityMember::Mill { player }) => {
-            player_is(who, *player)
-        }
-        (
-            ReplacedEvent::DrawCard {
-                player: who,
-                except_first_in_draw_step,
-            },
-            QuantityMember::DrawCard {
-                player,
-                first_in_draw_step,
-                ..
-            },
-        ) => player_is(who, *player) && !(*except_first_in_draw_step && *first_in_draw_step),
-        (ReplacedEvent::ProduceMana, QuantityMember::Mana { activator, .. }) => {
-            *activator == rule.reader.you()
-        }
-        (
-            ReplacedEvent::PutCounters {
-                counter,
-                by,
-                on,
-                origin,
-            },
-            QuantityMember::Counters {
-                holder,
-                controller,
-                placer,
-                counter: kind,
-                seen,
-                ..
-            },
-        ) => {
-            counter.as_ref().is_none_or(|c| c == *kind)
-                // CR 614.16: an effect-only clause matches what a resolving
-                // effect or another replacement produces.
-                && (*origin == ReplacementOrigin::Any || produced_by_effect)
-                && (by.as_ref())
-                    .is_none_or(|by| placer.is_some_and(|placer| player_is(by, placer)))
-                && match *holder {
-                    TargetEntity::Player { player } => {
-                        on.players.as_ref().is_some_and(|who| player_is(who, player))
-                    }
-                    TargetEntity::Object { object } => match &on.permanents {
-                        Some(scope) if controller.is_some() => {
-                            (rule.reader).permanent_now(seen.unwrap_or(txn), scope, object)?
-                        }
-                        _ => false,
-                    },
-                }
-        }
-        _ => false,
-    })
-}
-
 impl RulesTxn {
     /// The functioning quantity replacements on the battlefield, in instance
     /// order (CR 604.1, 611.3a).
     #[inline]
     fn live_quantity_rules(&self) -> Result<Vec<ActiveReplacement<'_>>, String> {
         live_quantity_rules(self)
+    }
+
+    /// Whether anything live replaces life gain.
+    pub(super) fn life_gain_replaced(&self) -> Result<bool, String> {
+        Ok(!active_replacements(self, &[ReplacedKind::GainLife])?.is_empty())
     }
 
     /// Whether a static replaces the placing of counters.
@@ -407,7 +402,7 @@ impl RulesTxn {
         original: &Quantity,
         produced_by_effect: bool,
     ) -> Result<QuantityApplication, RuleError> {
-        replace_quantity(self, member, original, produced_by_effect, None)
+        replace_quantity(self, member, original, produced_by_effect)
     }
 
     /// CR 119.10: settle one source's positive gain against the prior and
@@ -581,1131 +576,4 @@ impl RulesTxn {
     pub(super) fn validate_replacement_order(&self) -> Result<(), String> {
         validate_replacement_order(self)
     }
-}
-
-fn live_quantity_rules(txn: &RulesTxn) -> Result<Vec<ActiveReplacement<'_>>, String> {
-    active_replacements(
-        txn,
-        &[
-            ReplacedKind::GainLife,
-            ReplacedKind::LoseLife,
-            ReplacedKind::Mill,
-            ReplacedKind::DrawCard,
-            ReplacedKind::ProduceMana,
-            ReplacedKind::PutCounters,
-        ],
-    )
-}
-/// The live effects a saved order may offer.
-fn live_order_keys(txn: &RulesTxn) -> Result<Vec<ReplacementKey>, String> {
-    let mut keys = tokens::live_token_keys(txn)?;
-    keys.extend(txn.live_quantity_rules()?.iter().map(|rule| rule.key));
-    Ok(keys)
-}
-fn has_counter_rules(txn: &RulesTxn) -> Result<bool, String> {
-    Ok(!active_replacements(txn, &[ReplacedKind::PutCounters])?.is_empty())
-}
-pub(super) fn replace_quantity(
-    txn: &RulesTxn,
-    member: QuantityMember<'_>,
-    original: &Quantity,
-    produced_by_effect: bool,
-    entry_addition: Option<&Quantity>,
-) -> Result<QuantityApplication, RuleError> {
-    let settled = settle_quantity(txn, member, original, produced_by_effect, entry_addition)?;
-    match settled.body {
-        None => Ok(settled.application),
-        Some(_) => Err("this event cannot be replaced by instructions".into()),
-    }
-}
-
-/// CR 614.6, 616.1: whether every order of `eligible` has one outcome that
-/// nobody declines, and which applies then.
-fn free_choice(member: &QuantityMember<'_>, eligible: &[&ActiveReplacement<'_>]) -> Option<usize> {
-    if (eligible.iter()).any(|rule| rule.replacement.then.is_some() || rule.replacement.optional) {
-        return (eligible.len() == 1 && !eligible[0].replacement.optional).then_some(0);
-    }
-    // CR 119.10: a gain replaced by nothing cannot be increased. Every order
-    // with a skip ends at zero.
-    let skip = |rule: &&ActiveReplacement<'_>| rule.replacement.change == EventChange::Nothing;
-    if matches!(member, QuantityMember::GainLife { .. })
-        && let Some(skip) = eligible.iter().position(skip)
-    {
-        return Some(skip);
-    }
-    let first = quantity_change(eligible[0]);
-    let commute = |rule: &&ActiveReplacement<'_>| match (quantity_change(rule), first) {
-        (Some(Some(a)), Some(Some(b))) => a.commutes_with(b),
-        (a, b) => a == b,
-    };
-    eligible.iter().all(commute).then_some(0)
-}
-
-/// CR 616.1: who chooses among the effects on `member`, now of `amount`.
-fn order_request(
-    member: &QuantityMember<'_>,
-    amount: &Quantity,
-    applied: Vec<ReplacementKey>,
-    eligible: &[&ActiveReplacement<'_>],
-) -> Result<OrderRequest, String> {
-    let (chooser, holder, shown, detail) = match *member {
-        QuantityMember::Counters {
-            holder,
-            controller,
-            counter,
-            shown,
-            damage_source,
-            ..
-        } => (
-            controller.ok_or("replacement needs a controlled permanent")?,
-            holder,
-            shown,
-            QuantityOrder::Counters {
-                counter: counter.clone(),
-                amount: amount.clone(),
-                damage_source,
-            },
-        ),
-        QuantityMember::GainLife { player, source } => (
-            player,
-            TargetEntity::Player { player },
-            None,
-            QuantityOrder::GainLife {
-                amount: amount.clone(),
-                source,
-            },
-        ),
-        QuantityMember::LoseLife { player } => (
-            player,
-            TargetEntity::Player { player },
-            None,
-            QuantityOrder::LoseLife {
-                amount: amount.clone(),
-            },
-        ),
-        QuantityMember::Mill { player } => (
-            player,
-            TargetEntity::Player { player },
-            None,
-            QuantityOrder::Mill {
-                amount: amount.clone(),
-            },
-        ),
-        QuantityMember::DrawCard { player, .. } => (
-            player,
-            TargetEntity::Player { player },
-            None,
-            QuantityOrder::Draw,
-        ),
-        QuantityMember::Mana { .. } => {
-            return Err("quantity replacements must commute for this event".into());
-        }
-    };
-    Ok(OrderRequest {
-        chooser,
-        holder,
-        shown,
-        choice: ReplacementChoice::Order {
-            detail,
-            applied,
-            offered: eligible.iter().map(|rule| rule.key).collect(),
-            optional: eligible.iter().all(|rule| rule.replacement.optional),
-        },
-    })
-}
-
-fn settle_quantity(
-    txn: &RulesTxn,
-    member: QuantityMember<'_>,
-    original: &Quantity,
-    produced_by_effect: bool,
-    entry_addition: Option<&Quantity>,
-) -> Result<QuantitySettlement, RuleError> {
-    let mut amount = original.clone();
-    let mut body = None;
-    let inherited = match member {
-        QuantityMember::DrawCard { inherited, .. } => inherited,
-        _ => &[],
-    };
-    let mut applied: Vec<ReplacementKey> = vec![];
-    if *original > Quantity::zero() {
-        let rules = txn.live_quantity_rules()?;
-        // CR 616.1e: the placement already includes the external addition.
-        // Refuse a real order choice until it can participate in the offer.
-        if let Some(amount) = entry_addition {
-            let add = QuantityModification::Add {
-                amount: amount.clone(),
-            };
-            for rule in &rules {
-                if applies(txn, rule, &member, produced_by_effect)?
-                    && !matches!(quantity_change(rule), Some(Some(change)) if change.commutes_with(&add))
-                {
-                    return Err("entry counter addition requires replacement ordering".into());
-                }
-            }
-        }
-        loop {
-            // CR 614.16: an effect-only rule can apply after another
-            // replacement puts counters, even if the original event wasn't an effect.
-            let effect = produced_by_effect || !applied.is_empty();
-            // CR 614.5: what already changed this event or the one it is part of.
-            let spent = || (body::lineage(txn).iter()).chain(inherited).chain(&applied);
-            let mut eligible: Vec<&ActiveReplacement<'_>> = vec![];
-            for rule in &rules {
-                if spent().all(|key| *key != rule.key)
-                    && !eligible.iter().any(|other| rule.interchangeable(other))
-                    && applies(txn, rule, &member, effect)?
-                {
-                    eligible.push(rule);
-                }
-            }
-            if eligible.is_empty() {
-                break;
-            }
-            let chosen = match free_choice(&member, &eligible) {
-                Some(index) => eligible[index],
-                None => {
-                    let request =
-                        order_request(&member, &amount, spent().copied().collect(), &eligible)?;
-                    let ReplacementAnswer::Order { key } = txn.replacement_answer(request)? else {
-                        return Err("expected a replacement order answer".into());
-                    };
-                    let Some(key) = key else {
-                        break;
-                    };
-                    (eligible.iter().find(|rule| rule.key == key))
-                        .ok_or("replacement answer outside its offer")?
-                }
-            };
-            let before: Vec<_> = inherited.iter().chain(&applied).copied().collect();
-            body = body::of_effect(txn, &chosen.key, body::descent(txn, &before), |_| {
-                let (player, amount) = match member {
-                    QuantityMember::DrawCard { player, .. } => {
-                        ((EventPlayerRole::DrawingPlayer, player), None)
-                    }
-                    QuantityMember::GainLife { player, .. } => (
-                        (EventPlayerRole::GainingPlayer, player),
-                        Some(amount.clone()),
-                    ),
-                    _ => return Err("this event has no instructions instead".into()),
-                };
-                Ok(triggers::EventBinding::replaced(Some(player), [], amount))
-            })?;
-            amount = match quantity_change(chosen).ok_or("a counted event changes its count")? {
-                Some(change) => change.apply(&amount),
-                None => Quantity::zero(),
-            };
-            applied.push(chosen.key);
-            // CR 121.6b: the next event is a child draw, with its
-            // own library and history, never a multiplied instruction.
-            if amount == Quantity::zero() || matches!(member, QuantityMember::DrawCard { .. }) {
-                break;
-            }
-        }
-    }
-    let (holder, counter, player) = match member {
-        QuantityMember::Counters {
-            holder, counter, ..
-        } => match holder {
-            TargetEntity::Object { object } => (Some(object), Some(counter.clone()), None),
-            TargetEntity::Player { player } => (None, Some(counter.clone()), Some(player)),
-        },
-        QuantityMember::DrawCard { player, .. }
-        | QuantityMember::LoseLife { player }
-        | QuantityMember::Mill { player } => (None, None, Some(player)),
-        QuantityMember::GainLife { player, source } => (source, None, Some(player)),
-        QuantityMember::Mana {
-            source, recipient, ..
-        } => (Some(source), None, Some(recipient)),
-    };
-    Ok(QuantitySettlement {
-        application: QuantityApplication {
-            holder,
-            counter,
-            player,
-            original: original.clone(),
-            amount,
-            applied,
-        },
-        body,
-    })
-}
-pub(super) fn replace_draw(
-    txn: &RulesTxn,
-    player: PlayerId,
-    inherited: &[ReplacementKey],
-) -> Result<QuantitySettlement, RuleError> {
-    let rules = &txn.state.rules;
-    let member = QuantityMember::DrawCard {
-        player,
-        first_in_draw_step: rules.turn.step == TurnStep::Draw
-            && rules.active == Some(player)
-            && !rules.history.drew_in_step(player),
-        inherited,
-    };
-    settle_quantity(txn, member, &Quantity::from(1), false, None)
-}
-fn replace_life_gain(
-    txn: &RulesTxn,
-    player: PlayerId,
-    source: Option<ObjectId>,
-    amount: &Quantity,
-) -> Result<QuantitySettlement, RuleError> {
-    // CR 119.7: a gain the player can't make doesn't happen and isn't an
-    // event, so no replacement applies to it (CR 614.1) and nothing
-    // triggers; the total stays as it was.
-    if txn.player_restricted(player, PlayerAction::GainLife)? {
-        return Ok(QuantitySettlement {
-            application: QuantityApplication {
-                holder: source,
-                player: Some(player),
-                counter: None,
-                original: amount.clone(),
-                amount: Quantity::zero(),
-                applied: vec![],
-            },
-            body: None,
-        });
-    }
-    let member = QuantityMember::GainLife { player, source };
-    settle_quantity(txn, member, amount, false, None)
-}
-fn apply_life_gain(
-    txn: &mut RulesTxn,
-    QuantitySettlement { application, body }: QuantitySettlement,
-) -> Result<LifeChange, String> {
-    let player = application.player.ok_or("missing life gain recipient")?;
-    let life = &mut txn.rules_mut().players[player.0 as usize].life;
-    let previous = life.clone();
-    life.add(&application.amount);
-    let change = LifeChange {
-        player,
-        previous,
-        current: life.clone(),
-        source: application.holder,
-    };
-    txn.record_quantity(application);
-    body::queue(txn, body)?;
-    Ok(change)
-}
-fn replace_life_loss(
-    txn: &RulesTxn,
-    player: PlayerId,
-    amount: &Quantity,
-) -> Result<QuantityApplication, RuleError> {
-    // CR 119.8: a loss the player can't take doesn't happen, so nothing
-    // replaces it.
-    if txn.player_restricted(player, PlayerAction::LoseLife)? {
-        return Ok(QuantityApplication {
-            holder: None,
-            player: Some(player),
-            counter: None,
-            original: amount.clone(),
-            amount: Quantity::zero(),
-            applied: vec![],
-        });
-    }
-    txn.replace_quantity(QuantityMember::LoseLife { player }, amount, false)
-}
-fn apply_life_loss(
-    txn: &mut RulesTxn,
-    application: QuantityApplication,
-) -> Result<LifeChange, String> {
-    let player = application.player.ok_or("missing life loss recipient")?;
-    let (previous, current) =
-        txn.rules_mut().players[player.0 as usize].lose_life(&application.amount);
-    txn.record_quantity(application);
-    Ok(LifeChange {
-        player,
-        previous,
-        current,
-        source: None,
-    })
-}
-fn replacement_answer(
-    txn: &RulesTxn,
-    request: OrderRequest,
-) -> Result<ReplacementAnswer, RuleError> {
-    if let Some(answer) = txn
-        .replacement_answers
-        .as_deref()
-        .unwrap_or(&[])
-        .iter()
-        .find(|answer| answer.request == request)
-    {
-        return Ok(answer.chosen.clone());
-    }
-    if !txn.is_live(request.chooser) || txn.replacement_candidates(&request)?.is_empty() {
-        return Err("unanswerable replacement order".into());
-    }
-    Err(RuleError::ReplacementOrder(Box::new(request)))
-}
-fn defer_replacement<T>(txn: &mut RulesTxn, result: Result<T, RuleError>) -> Result<T, String> {
-    match result {
-        Err(RuleError::ReplacementOrder(request)) => {
-            txn.replacement_request = Some(request);
-            Err("rule step awaits a replacement choice".into())
-        }
-        result => result.map_err(String::from),
-    }
-}
-fn entry_value(
-    txn: &RulesTxn,
-    holder: ObjectId,
-    chooser: PlayerId,
-    shown: Option<ObjectId>,
-    spec: EntryChoiceSpec,
-) -> Result<EntrySelection, RuleError> {
-    let request = OrderRequest {
-        chooser,
-        holder: TargetEntity::Object { object: holder },
-        shown,
-        choice: ReplacementChoice::Entry { spec },
-    };
-    let ReplacementAnswer::Entry { selection } = txn.replacement_answer(request)? else {
-        return Err("expected a replacement entry answer".into());
-    };
-    Ok(selection)
-}
-fn entry_copy(
-    txn: &RulesTxn,
-    holder: ObjectId,
-    chooser: PlayerId,
-    candidates: Vec<ObjectId>,
-    optional: bool,
-    copying: Option<ObjectId>,
-) -> Result<Option<ObjectId>, RuleError> {
-    let request = OrderRequest {
-        chooser,
-        holder: TargetEntity::Object { object: holder },
-        shown: None,
-        choice: ReplacementChoice::EntryCopy {
-            candidates,
-            optional,
-            copying,
-        },
-    };
-    let ReplacementAnswer::EntryCopy { original } = txn.replacement_answer(request)? else {
-        return Err("expected an entry copy answer".into());
-    };
-    Ok(original)
-}
-fn token_entry_request(
-    holder: ObjectId,
-    chooser: PlayerId,
-    question: kir::EntryQuestion,
-) -> OrderRequest {
-    OrderRequest {
-        chooser,
-        holder: TargetEntity::Object { object: holder },
-        shown: None,
-        choice: ReplacementChoice::EntryQuestion { question },
-    }
-}
-fn token_entry_answer(
-    txn: &RulesTxn,
-    holder: ObjectId,
-    chooser: PlayerId,
-    question: kir::EntryQuestion,
-) -> Result<kir::EntryAnswer, RuleError> {
-    let request = token_entry_request(holder, chooser, question);
-    let ReplacementAnswer::EntryQuestion { given: answer } = txn.replacement_answer(request)?
-    else {
-        return Err("expected a card-entry answer".into());
-    };
-    Ok(answer)
-}
-fn recorded_token_entry_answer(
-    txn: &RulesTxn,
-    holder: ObjectId,
-    chooser: PlayerId,
-    question: kir::EntryQuestion,
-) -> Option<kir::EntryAnswer> {
-    let request = token_entry_request(holder, chooser, question);
-    txn.replacement_answers
-        .as_deref()
-        .unwrap_or(&[])
-        .iter()
-        .find(|answer| answer.request == request)
-        .and_then(|answer| match &answer.chosen {
-            ReplacementAnswer::EntryQuestion { given: answer } => Some(answer.clone()),
-            _ => None,
-        })
-}
-fn replacement_candidates(
-    txn: &RulesTxn,
-    request: &OrderRequest,
-) -> Result<Vec<Candidate<Rules>>, String> {
-    Ok(match &request.choice {
-        ReplacementChoice::Order {
-            offered, optional, ..
-        } => offered
-            .iter()
-            .map(|key| offered_effect(txn, key))
-            .chain(optional.then_some(Ok(Candidate::Flag {
-                flag: Flag::Decline,
-            })))
-            .collect::<Result<_, _>>()?,
-        ReplacementChoice::Move { offer } => offer
-            .candidates
-            .iter()
-            .map(|candidate| Candidate::Replacement {
-                choice: candidate.option(),
-            })
-            .collect(),
-        ReplacementChoice::Entry {
-            spec: EntryChoiceSpec::Player { opponent },
-        } => txn
-            .apnap_seats()
-            .filter(|&p| txn.is_live(p) && (!opponent || request.chooser != p))
-            .map(|player| Candidate::Player { player })
-            .collect(),
-        ReplacementChoice::Entry { spec } => {
-            match ChoiceAsk::of(spec).ok_or("an entry choice has no listed answers")? {
-                ChoiceAsk::Color { options } => options
-                    .into_iter()
-                    .map(|color| Candidate::Color { color })
-                    .collect(),
-                ChoiceAsk::CreatureType { options } => options
-                    .into_iter()
-                    .map(|kind| Candidate::CreatureType { kind })
-                    .collect(),
-                // CR 614.12c: one candidate per printed anchor word, in print order.
-                ChoiceAsk::Word { options } => (0..options.len())
-                    .map(|index| u8::try_from(index).map(|index| Candidate::Instruction { index }))
-                    .collect::<Result<_, _>>()
-                    .map_err(|_| "too many anchor words")?,
-            }
-        }
-        ReplacementChoice::EntryCopy { candidates, .. } => candidates
-            .iter()
-            .map(|&object| Candidate::Object { object })
-            .collect(),
-        ReplacementChoice::EntryQuestion { question } => {
-            txn.unshown_entry_question_decision(request.chooser, question.clone())
-                .candidates
-        }
-        ReplacementChoice::Destroy { offered } => offered
-            .iter()
-            .map(|&effect| Candidate::Replacement {
-                choice: ReplacementOption::Destroy { effect },
-            })
-            .collect(),
-        ReplacementChoice::Arrange { cards, .. } => (0..cards.len())
-            .map(|index| u8::try_from(index).map(|index| Candidate::Instruction { index }))
-            .collect::<Result<_, _>>()
-            .map_err(|_| "too many merged cards")?,
-    })
-}
-fn offered_effect(txn: &RulesTxn, key: &ReplacementKey) -> Result<Candidate<Rules>, String> {
-    let ReplacementKey::Effect { effect } = *key else {
-        return Err("a counted event is replaced by an effect".into());
-    };
-    let source = match effect {
-        EffectKey::Resolved { id } => installed_replacements(txn)
-            .find(|(row, ..)| row.id == id)
-            .map(|(row, ..)| row.origin.source),
-        EffectKey::StaticAbility { source, .. } => Some(source),
-        _ => None,
-    };
-    Ok(Candidate::Replacement {
-        choice: ReplacementOption::Effect {
-            effect,
-            source: source.filter(|source| txn.current(*source).is_ok()),
-        },
-    })
-}
-fn record_quantity(txn: &mut RulesTxn, application: QuantityApplication) {
-    // CR 614.11: "the next time" is used up.
-    let used = |effect: &effects::ResolvedEffect| {
-        let key = ReplacementKey::Effect {
-            effect: EffectKey::Resolved { id: effect.id },
-        };
-        matches!(&effect.kind, ResolvedEffectKind::Replacement { replacement, .. }
-            if replacement.uses == ReplacementUses::Next)
-            && application.applied.contains(&key)
-    };
-    if txn.state.rules.effects.iter().any(used) {
-        txn.rules_mut().effects.retain(|effect| !used(effect));
-    }
-    // Counter settlement checks the committed amount even if no quantity
-    // replacement applied. The trace still projects replacement lineage.
-    if application.counter.is_some() || !application.applied.is_empty() {
-        txn.quantity_log.push(application);
-    }
-}
-fn replacement_order_request(
-    txn: &RulesTxn,
-    order: &PendingOrder,
-) -> Result<Option<Decision<Rules>>, String> {
-    let Some(request) = &order.request else {
-        return Ok(None);
-    };
-    if let ReplacementChoice::Move { offer } = &request.choice
-        && offer.commander_consent
-    {
-        let permanent = request.object().ok_or("missing commander subject")?;
-        return Ok(Some(txn.commander_decision(
-            permanent,
-            offer.component.unwrap_or(permanent).card,
-            offer.proposed,
-            commander_answers(order),
-        )));
-    }
-    // CR 614.12a: the token doesn't exist yet, so no slot names it.
-    if let ReplacementChoice::EntryQuestion { question } = &request.choice {
-        return Ok(Some(txn.unshown_entry_question_decision(
-            request.chooser,
-            question.clone(),
-        )));
-    }
-    let mut candidates = txn.replacement_candidates(request)?;
-    let affected = match request.holder {
-        TargetEntity::Player { .. } => Some(request.holder),
-        TargetEntity::Object { .. } => request.shown.map(|object| TargetEntity::Object { object }),
-    };
-    if matches!(request.choice, ReplacementChoice::Arrange { .. }) {
-        let count = candidates.len() as u32;
-        let reason = Reason::Replacement { affected };
-        return Ok(Some(txn.order(request.chooser, reason, candidates, count)));
-    }
-    let allowed = (0..candidates.len() as u32).collect();
-    // CR 707.5: "you may" lets the chooser pick no original.
-    let min = match request.choice {
-        ReplacementChoice::EntryCopy { optional: true, .. } => 0,
-        _ => 1,
-    };
-    let subject = request.shown.map(|object| {
-        candidates.push(Candidate::Object { object });
-        candidates.len() as u32 - 1
-    });
-    Ok(Some(txn.decision(
-        request.chooser,
-        Reason::Replacement { affected },
-        candidates,
-        Shape::Pick {
-            slots: vec![Slot {
-                role: SlotRole::Choice,
-                subject,
-                allowed,
-                min,
-                max: 1,
-                repeat: false,
-            }],
-            rules: vec![],
-        },
-    )))
-}
-pub(super) fn commander_answers(order: &PendingOrder) -> Vec<(ObjectId, bool)> {
-    order
-        .answers
-        .iter()
-        .filter_map(|answer| {
-            let (ReplacementChoice::Move { offer }, ReplacementAnswer::Move { key }) =
-                (&answer.request.choice, &answer.chosen)
-            else {
-                return None;
-            };
-            offer
-                .commander_consent
-                .then_some((offer.component.or(answer.request.object())?, key.is_some()))
-        })
-        .collect()
-}
-
-/// Whether `order` holds each of `cards` once.
-fn arranges(cards: &[ObjectId], order: &[ObjectId]) -> bool {
-    let set: BTreeSet<_> = order.iter().collect();
-    order.len() == cards.len() && set == cards.iter().collect()
-}
-
-fn order_answer(request: &OrderRequest, input: &PendingInput) -> Result<OrderAnswer, String> {
-    if input.player != request.chooser {
-        return Err("wrong replacement order chooser".into());
-    }
-    if let ReplacementChoice::EntryCopy {
-        candidates,
-        optional,
-        ..
-    } = &request.choice
-    {
-        let original = match input.objects()?.as_slice() {
-            [] if *optional => None,
-            [object] if candidates.contains(object) => Some(*object),
-            _ => return Err("entry copy answer outside its offer".into()),
-        };
-        return Ok(OrderAnswer {
-            request: request.clone(),
-            chosen: ReplacementAnswer::EntryCopy { original },
-        });
-    }
-    if let ReplacementChoice::Arrange { cards, .. } = &request.choice {
-        let order = input.rows()?.into_iter().map(|row| match row {
-            Candidate::Instruction { index } => cards.get(usize::from(*index)).copied(),
-            _ => None,
-        });
-        let order: Vec<_> = order
-            .collect::<Option<_>>()
-            .ok_or("arranged card outside its offer")?;
-        if !arranges(cards, &order) {
-            return Err("invalid order of a merged permanent's cards".into());
-        }
-        return Ok(OrderAnswer {
-            request: request.clone(),
-            chosen: ReplacementAnswer::Arrange { order },
-        });
-    }
-    if let ReplacementChoice::EntryQuestion { question } = &request.choice {
-        let given = RulesTxn::entry_question_answer(question, input)?;
-        return Ok(OrderAnswer {
-            request: request.clone(),
-            chosen: ReplacementAnswer::EntryQuestion { given },
-        });
-    }
-    let chosen = match (&request.choice, input.one()?) {
-        (
-            ReplacementChoice::Order { offered, .. },
-            Candidate::Replacement {
-                choice: ReplacementOption::Effect { effect, .. },
-            },
-        ) if offered.contains(&ReplacementKey::Effect { effect: *effect }) => {
-            ReplacementAnswer::Order {
-                key: Some(ReplacementKey::Effect { effect: *effect }),
-            }
-        }
-        (
-            ReplacementChoice::Order { optional: true, .. },
-            Candidate::Flag {
-                flag: Flag::Decline,
-            },
-        ) => ReplacementAnswer::Order { key: None },
-        (ReplacementChoice::Move { offer }, Candidate::Replacement { choice })
-            if !offer.commander_consent =>
-        {
-            let candidate = offer
-                .candidates
-                .iter()
-                .find(|candidate| candidate.option() == *choice)
-                .ok_or("move replacement answer outside its offer")?;
-            ReplacementAnswer::Move {
-                key: Some(candidate.key),
-            }
-        }
-        (ReplacementChoice::Move { offer }, _) if offer.commander_consent => {
-            let accept = input.flag(Flag::CommandZone)?;
-            ReplacementAnswer::Move {
-                key: accept.then_some(movement::COMMANDER),
-            }
-        }
-        (ReplacementChoice::Entry { spec }, Candidate::Color { color })
-            if spec.admits_color(*color) =>
-        {
-            ReplacementAnswer::Entry {
-                selection: EntrySelection::Color { color: *color },
-            }
-        }
-        (
-            ReplacementChoice::Entry {
-                spec: EntryChoiceSpec::CreatureType,
-            },
-            Candidate::CreatureType { kind },
-        ) => ReplacementAnswer::Entry {
-            selection: EntrySelection::CreatureType { kind: *kind },
-        },
-        (
-            ReplacementChoice::Entry {
-                spec: EntryChoiceSpec::Player { opponent },
-            },
-            Candidate::Player { player },
-        ) if !opponent || *player != request.chooser => ReplacementAnswer::Entry {
-            selection: EntrySelection::Player { player: *player },
-        },
-        (
-            ReplacementChoice::Entry {
-                spec: EntryChoiceSpec::Anchor { options },
-            },
-            Candidate::Instruction { index },
-        ) if usize::from(*index) < options.len() => ReplacementAnswer::Entry {
-            selection: EntrySelection::Anchor {
-                word: options[usize::from(*index)].word.clone(),
-            },
-        },
-        (
-            ReplacementChoice::Destroy { offered },
-            Candidate::Replacement {
-                choice: ReplacementOption::Destroy { effect },
-            },
-        ) if offered.contains(effect) => ReplacementAnswer::Destroy { effect: *effect },
-        _ => return Err("invalid replacement answer".into()),
-    };
-    Ok(OrderAnswer {
-        request: request.clone(),
-        chosen,
-    })
-}
-fn replacement_resume(txn: &mut RulesTxn, link: FrameLink) -> Result<Frame, RuleError> {
-    if link.0.checked_add(1) != Some(txn.state.rules.frames.len()) {
-        return Err("replacement order resume is not the top frame".into());
-    }
-    txn.rules_mut()
-        .frames
-        .pop()
-        .ok_or_else(|| "missing replacement order resume".into())
-}
-fn replacement_order_step(txn: &mut RulesTxn, mut order: PendingOrder) -> Result<(), RuleError> {
-    if let Some(request) = &order.request {
-        let input = txn
-            .rules_mut()
-            .pending
-            .take()
-            .ok_or("missing replacement order answer")?;
-        order.answers.push(RulesTxn::order_answer(request, &input)?);
-    }
-    let resume = txn.replacement_resume(order.resume)?;
-    txn.rules_mut().frame = resume.clone();
-    if order.request.is_none()
-        && let Some(input) = &order.deferred
-        && txn.frame_decision()?.is_some()
-        && txn.validate_pending(&input.input).is_err()
-    {
-        return Ok(());
-    }
-    txn.rules_mut().pending = order.deferred.map(|deferred| deferred.input);
-    txn.replacement_answers = if order.answers.is_empty() {
-        None
-    } else {
-        Some(order.answers.into())
-    };
-    txn.step_frame(resume)
-}
-fn revalidate_replacement_departure(txn: &mut RulesTxn) -> Result<(), String> {
-    let Frame::ReplacementOrder { order } = &txn.state.rules.frame else {
-        return Ok(());
-    };
-    let mut order = (**order).clone();
-    if let Some(request) = order.request.take()
-        && let Some(input) = txn.rules_mut().pending.take()
-    {
-        order
-            .answers
-            .push(RulesTxn::order_answer(&request, &input)?);
-    }
-    let rules = live_order_keys(txn)?;
-    order.answers.retain_mut(|answer| {
-        let request = &mut answer.request;
-        let holder = request.object();
-        txn.is_live(request.chooser)
-            && request
-                .shown
-                .is_none_or(|object| txn.current(object).is_ok())
-            && match (&mut request.choice, &answer.chosen) {
-                (
-                    ReplacementChoice::Order {
-                        offered, optional, ..
-                    },
-                    ReplacementAnswer::Order { key },
-                ) => {
-                    offered.retain(|key| rules.contains(key));
-                    match key {
-                        Some(key) => offered.contains(key),
-                        None => *optional && !offered.is_empty(),
-                    }
-                }
-                (ReplacementChoice::Entry { .. }, ReplacementAnswer::Entry { .. }) => true,
-                // CR 707.5: an original that left is asked about again.
-                (
-                    ReplacementChoice::EntryCopy { .. },
-                    ReplacementAnswer::EntryCopy { original },
-                ) => original.is_none_or(|object| txn.current(object).is_ok()),
-                (ReplacementChoice::Move { .. }, ReplacementAnswer::Move { .. })
-                | (ReplacementChoice::Arrange { .. }, ReplacementAnswer::Arrange { .. }) => request
-                    .object()
-                    .is_some_and(|object| txn.current(object).is_ok()),
-                // CR 616.1: a replacement that left is offered no more. With
-                // one left, the replay applies it without asking.
-                (ReplacementChoice::Destroy { offered }, ReplacementAnswer::Destroy { effect }) => {
-                    holder.is_some_and(|object| {
-                        let live = destruction::live_keys(txn, object).unwrap_or_default();
-                        offered.retain(|key| live.contains(key));
-                        offered.len() > 1 && offered.contains(effect)
-                    })
-                }
-                // CR 303.4g: a chosen host or revealed card that left is
-                // asked about again on the replay.
-                (
-                    ReplacementChoice::EntryQuestion { .. },
-                    ReplacementAnswer::EntryQuestion { given: answer },
-                ) => match answer {
-                    kir::EntryAnswer::Attach {
-                        host: AttachmentHost::Object(object),
-                    }
-                    | kir::EntryAnswer::Reveal { card: Some(object) } => {
-                        txn.current(*object).is_ok()
-                    }
-                    kir::EntryAnswer::Attach {
-                        host: AttachmentHost::Player { player },
-                    } => txn.is_live(*player),
-                    kir::EntryAnswer::Give { objects } => {
-                        objects.iter().all(|object| txn.current(*object).is_ok())
-                    }
-                    // CR 508.4a: a chosen defender that left is asked about
-                    // again on the replay.
-                    kir::EntryAnswer::Attack { defender } => {
-                        txn.is_live(defender.player)
-                            && defender
-                                .planeswalker
-                                .is_none_or(|object| txn.current(object).is_ok())
-                    }
-                    _ => true,
-                },
-                _ => false,
-            }
-    });
-    txn.rules_mut().frame = Frame::ReplacementOrder {
-        order: Box::new(order),
-    };
-    Ok(())
-}
-fn suspend_for_replacement_order(
-    txn: &mut RulesTxn,
-    request: OrderRequest,
-) -> Result<(), RuleError> {
-    if !txn.state.rules.pending_concessions.is_empty() {
-        return Err("replacement order during a departure".into());
-    }
-    let mut order = match &txn.state.rules.frame {
-        Frame::ReplacementOrder { order } => {
-            let mut order = (**order).clone();
-            if let Some(previous) = order.request.take() {
-                let input = txn
-                    .rules_mut()
-                    .pending
-                    .take()
-                    .ok_or("missing replacement order answer")?;
-                order
-                    .answers
-                    .push(RulesTxn::order_answer(&previous, &input)?);
-            }
-            order
-        }
-        frame => {
-            let frame = frame.clone();
-            let deferred = match txn.rules_mut().pending.take() {
-                Some(input) => {
-                    let journal = &txn.state.audit.journal;
-                    let journal_index = journal
-                        .len()
-                        .checked_sub(1)
-                        .filter(|&index| journal[index] == input.input)
-                        .ok_or("replacement order input outside the journal")?;
-                    Some(Box::new(DeferredOrderInput {
-                        journal_index,
-                        input,
-                    }))
-                }
-                None => None,
-            };
-            PendingOrder {
-                request: None,
-                answers: vec![],
-                resume: txn.save_frame(frame),
-                deferred,
-            }
-        }
-    };
-    if order.answers.iter().any(|answer| answer.request == request) {
-        return Err("replacement order asked twice".into());
-    }
-    order.request = Some(request);
-    txn.rules_mut().frame = Frame::ReplacementOrder {
-        order: Box::new(order),
-    };
-    let rules = txn.rules_mut();
-    rules.rule_steps = rules
-        .rule_steps
-        .checked_add(1)
-        .ok_or_else(|| RuleError::resource("execution boundary resource limit"))?;
-    Ok(())
-}
-fn validate_replacement_order(txn: &RulesTxn) -> Result<(), String> {
-    let Frame::ReplacementOrder { order } = &txn.state.rules.frame else {
-        return Ok(());
-    };
-    if order.resume.0.checked_add(1) != Some(txn.state.rules.frames.len())
-        || matches!(
-            txn.saved_frame(order.resume)?,
-            Frame::ReplacementOrder { .. }
-        )
-    {
-        return Err("replacement order resume is not the top frame".into());
-    }
-    let mut requests = Vec::with_capacity(order.answers.len() + 1);
-    for request in order
-        .request
-        .iter()
-        .chain(order.answers.iter().map(|answer| &answer.request))
-    {
-        let valid = match &request.choice {
-            ReplacementChoice::Order {
-                detail:
-                    QuantityOrder::Counters {
-                        counter,
-                        amount,
-                        damage_source,
-                    },
-                ..
-            } => {
-                let damaged = match request.holder {
-                    TargetEntity::Player { player } => {
-                        player == request.chooser
-                            && request.shown.is_none()
-                            && *counter == (DamageRecipient::Player { player }).damage_counter()
-                    }
-                    TargetEntity::Object { .. } => *counter == CounterKind::MinusOneMinusOne,
-                };
-                *amount > Quantity::zero() && (damage_source.is_none() || damaged)
-            }
-            ReplacementChoice::Order { detail, .. } => {
-                request.holder
-                    == (TargetEntity::Player {
-                        player: request.chooser,
-                    })
-                    && request.shown.is_none()
-                    && match detail {
-                        QuantityOrder::GainLife { amount, .. }
-                        | QuantityOrder::LoseLife { amount }
-                        | QuantityOrder::Mill { amount } => *amount > Quantity::zero(),
-                        _ => true,
-                    }
-            }
-            ReplacementChoice::Destroy { offered } => match request.object() {
-                Some(object) => destruction::offer_is_live(txn, object, offered)?,
-                None => false,
-            },
-            ReplacementChoice::Arrange { cards, .. } => request
-                .object()
-                .and_then(|object| txn.current(object).ok())
-                .is_some_and(|row| {
-                    cards.len() > 1 && cards.iter().all(|card| row.merged.contains(card))
-                }),
-            _ => request.object().is_some(),
-        };
-        if !valid || requests.contains(&request) {
-            return Err("invalid or duplicate replacement request".into());
-        }
-        requests.push(request);
-    }
-    if let Some(request) = &order.request {
-        if !txn.is_live(request.chooser) || txn.replacement_candidates(request)?.is_empty() {
-            return Err("invalid replacement chooser or offer".into());
-        }
-        if let ReplacementChoice::Move { offer } = &request.choice
-            && !offer.valid()
-        {
-            return Err("invalid move replacement offer".into());
-        }
-        // CR 614.5: an effect that has applied may have left since.
-        if let ReplacementChoice::Order {
-            offered,
-            applied,
-            optional,
-            ..
-        } = &request.choice
-        {
-            let rules = live_order_keys(txn)?;
-            let distinct = offered.iter().collect::<BTreeSet<_>>().len() == offered.len();
-            if !distinct
-                || offered.len() + usize::from(*optional) < 2
-                || (offered.iter()).any(|key| !rules.contains(key) || applied.contains(key))
-            {
-                return Err("invalid replacement order".into());
-            }
-        }
-    } else if txn.state.rules.pending.is_some() {
-        return Err("replacement replay has an unexpected answer".into());
-    }
-    for answer in &order.answers {
-        let valid = match (&answer.request.choice, &answer.chosen) {
-            (
-                ReplacementChoice::Order {
-                    offered, optional, ..
-                },
-                ReplacementAnswer::Order { key },
-            ) => key.map_or(*optional, |key| offered.contains(&key)),
-            (ReplacementChoice::Move { offer }, ReplacementAnswer::Move { key }) => {
-                offer.valid()
-                    && key.map_or(offer.commander_consent, |key| {
-                        offer
-                            .candidates
-                            .iter()
-                            .any(|candidate| candidate.key == key)
-                    })
-            }
-            (
-                ReplacementChoice::Entry { spec },
-                ReplacementAnswer::Entry {
-                    selection: EntrySelection::Color { color },
-                },
-            ) => spec.admits_color(*color),
-            (
-                ReplacementChoice::Entry {
-                    spec: EntryChoiceSpec::CreatureType,
-                },
-                ReplacementAnswer::Entry {
-                    selection: EntrySelection::CreatureType { .. },
-                },
-            ) => true,
-            (
-                ReplacementChoice::Entry {
-                    spec: EntryChoiceSpec::Anchor { options },
-                },
-                ReplacementAnswer::Entry {
-                    selection: EntrySelection::Anchor { word },
-                },
-            ) => options.iter().any(|option| option.word == *word),
-            (
-                ReplacementChoice::Entry {
-                    spec: EntryChoiceSpec::Player { opponent },
-                },
-                ReplacementAnswer::Entry {
-                    selection: EntrySelection::Player { player },
-                },
-            ) => {
-                txn.state.rules.players.get(player.0 as usize).is_some()
-                    && (!opponent || *player != answer.request.chooser)
-            }
-            (
-                ReplacementChoice::EntryCopy {
-                    candidates,
-                    optional,
-                    ..
-                },
-                ReplacementAnswer::EntryCopy { original },
-            ) => original.map_or(*optional, |object| candidates.contains(&object)),
-            (
-                ReplacementChoice::EntryQuestion { question },
-                ReplacementAnswer::EntryQuestion { given: answer },
-            ) => RulesTxn::entry_answer_offered(question, answer),
-            (ReplacementChoice::Destroy { offered }, ReplacementAnswer::Destroy { effect }) => {
-                offered.contains(effect)
-            }
-            (ReplacementChoice::Arrange { cards, .. }, ReplacementAnswer::Arrange { order }) => {
-                arranges(cards, order)
-            }
-            _ => false,
-        };
-        if !valid {
-            return Err("invalid recorded replacement answer".into());
-        }
-    }
-    if let Some(deferred) = &order.deferred {
-        // Recomputed offers can discard answers, but their journal
-        // entries remain. The deferred input keeps its original ordinal.
-        let journal = &txn.state.audit.journal;
-        let index = deferred.journal_index;
-        if index >= journal.len() || journal[index] != deferred.input.input {
-            return Err("replacement order input disagrees with the journal".into());
-        }
-    }
-    Ok(())
 }

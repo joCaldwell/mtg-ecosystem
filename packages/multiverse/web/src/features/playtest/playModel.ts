@@ -1,4 +1,4 @@
-import { EXILED_FACE_DOWN, attachedKind, attackedShort, blockingBadge, citysBlessingBadge, commanderDamageBadge, commanderTaxMark, damageBadge, handBadge, playerKeywordBadge, counterBadge as sharedCounterBadge, exiledFaceDown, facePair, foretoldMark, fusedHalves, goadedBadge, MONSTROUS, PREPARED, printedStats, RING_BEARER, classLevelMark, temptationsBadge, withPlayerAttachments } from "@multiverse/game-ui/badges";
+import { EXILED_FACE_DOWN, attachedKind, attackedShort, blockingBadge, citysBlessingBadge, commanderDamageBadge, commanderTaxMark, damageBadge, exiledMark, handBadge, playerKeywordBadge, counterBadge as sharedCounterBadge, exiledFaceDown, facePair, fusedHalves, goadedBadge, MONSTROUS, PREPARED, printedStats, RING_BEARER, classLevelMark, temptationsBadge, withPlayerAttachments } from "@multiverse/game-ui/badges";
 import type { PlayBadge, PlayCard, PlayCovered, PlayDoor, PlayEffect, PlayEffectMark, PlayFace, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayStackTarget, PlayTableModel, PlayZone } from "@multiverse/game-ui";
 import { ownFace, playedCard } from "@mtg-ecosystem/deck-builder/playtest";
 import type { PlaytestView, TableCard, TableObject, TableRow, Zone } from "../../api/client.ts";
@@ -237,7 +237,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
   function covered(id: string, bare: boolean): PlayCovered {
     const o = f.objects[id]!, face = playFace(s.cards[o.oracle_id]!, ownFace(o));
     const tags = [o.role === "commander" ? "Commander" : null, o.face_down ? null : copyOf(s.cards, o)?.label].filter((x) => !!x), tag = tags.length ? { tag: tags.join(" · ") } : {};
-    return o.face_down ? { face: EXILED_FACE_DOWN, faceDown: true, hiddenFace: face, ...tag }
+    return o.face_down ? { face: EXILED_FACE_DOWN, faceDown: true, sleeved: o.owner === 0, hiddenFace: face, ...tag }
       : { face, ...tag, ...(bare || !face.text ? {} : { rules: face.text.split("\n") }) };
   }
   function card(id: string): PlayCard {
@@ -249,7 +249,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     if (bottom >= 0) marks.push({ key: "bottom", short: `Bottom ${bottom + 1}`, label: `Bottom, position ${bottom + 1}`, tone: "bad" });
     if (zone === "hand" && options.drawn.includes(id)) marks.push({ key: "new", short: "New", label: "Just drawn", tone: "good" });
     // A foretold card may be cast from the next turn on, any seat's (CR 702.143a).
-    if (obj.foretold) marks.push(foretoldMark(obj.foretold.turn, f.turn !== obj.foretold.turn || f.active !== obj.foretold.seat));
+    if (obj.foretold) marks.push(exiledMark("foretold", obj.foretold.turn, f.turn !== obj.foretold.turn || f.active !== obj.foretold.seat));
     if (onField && obj.damage) marks.push(damageBadge(obj.damage));
     if (onField && obj.blocking) marks.push(blockingBadge(obj.blocking.map(nameOf)));
     // Recorded by hand, never enforced (CR 701.15, 701.37b, 717.2b, 723.3a).
@@ -302,8 +302,8 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     const manual = obj.power != null || obj.toughness != null ? `${obj.power ?? "—"}/${obj.toughness ?? "—"}` : null;
     // A copy's picture prints its own size, so what it copies is said.
     const { power, toughness } = playedFace(s.cards, obj), copiedStats = copy && power != null && toughness != null ? `${power}/${toughness}` : null;
-    // A face-down permanent reads as a 2/2 with no name; its real face is the
-    // owner's, shown only in the preview.
+    // A face-down permanent reads as a 2/2 with no name; its real face shows
+    // in the preview, its name on the back only for the side you play.
     const stats = down ? liveStats(FACE_DOWN_STATS, obj) ?? "2/2" : onField ? liveStats(playedFace(s.cards, obj), obj) ?? copiedStats : null;
     // The planeswalker it attacks, named on its mark.
     const at = obj.attacking_permanent?.id ? f.objects[obj.attacking_permanent.id] : undefined;
@@ -331,6 +331,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       liveStats: stats,
       facts,
       faceDown: down,
+      ...(down && { sleeved: obj.owner === 0 }),
       ...(onField && obj.phased_out ? { phasedOut: true } : {}),
       ...(doors ? { doors } : {}),
       // Identical permanents group, tapped or not (the tapped ones lie turned
@@ -518,7 +519,7 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
       // Graveyard and exile above the library, which sits nearest the hand.
       { id: `graveyard${suffix}`, label: "Graveyard", count: owned("graveyard").length, top: top("graveyard"), ids: owned("graveyard"), topMenu: true },
       { id: `exile${suffix}`, label: "Exile", count: owned("exile").length, top: top("exile"), ids: owned("exile"), topMenu: true },
-      { id: `library${suffix}`, label: "Library", count: library.length,
+      { id: `library${suffix}`, label: "Library", sleeved: seat === 0, count: library.length,
         top: revealed ? card(library[0]!) : null, revealed,
         dragId: !looking ? library[0] ?? null : null },
     ] satisfies PlayPile[]).map((pile) => (seat ? { ...pile, seat: seatId(seat) } : pile));
@@ -584,5 +585,6 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
     piles: pilesOf(side, ""),
     stack: { id: "stack", label: "Stack", cards: f.zones.stack.map(card) },
     ...(f.effects?.length ? { effects: effectsOf(view) } : {}),
+    blocks: f.zones.battlefield.flatMap((id) => (f.objects[id].blocking ?? []).map((attacker) => ({ blocker: id, attacker }))),
   });
 }

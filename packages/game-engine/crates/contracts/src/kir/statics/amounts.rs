@@ -18,7 +18,10 @@ pub(super) fn layered_predicate(
         } if test.filter_reads_board() => false,
         // CR 709.5c: unlocked-door predicates stay refused.
         Atom::Designated {
-            designation: ObjectDesignation::Goaded | ObjectDesignation::Unlocked { .. },
+            designation:
+                ObjectDesignation::Goaded
+                | ObjectDesignation::Unlocked { .. }
+                | ObjectDesignation::Exiled { .. },
         } => false,
         Atom::Type { .. } | Atom::NotType { .. } | Atom::AnyType { .. } => layer > Layer::Type,
         // CR 613.8a-c: resolved animation can change creature subtypes in
@@ -30,6 +33,7 @@ pub(super) fn layered_predicate(
         | Atom::NotLegendary
         | Atom::Basic
         | Atom::NotBasic
+        | Atom::Snow
         | Atom::ManaCostX {}
         | Atom::Designated {
             designation:
@@ -62,12 +66,10 @@ pub(super) fn layered_predicate(
             player_is_bound(player)
         }
         Atom::ManaValue { value, .. } => value.as_fixed().is_some(),
-        // CR 122.1, 613.1f: an ability-layer or later effect can read the
+        // CR 122.1: counters are no characteristic, so no layer changes the
         // count of a named counter, or of counters of every kind ("with a
-        // counter on it"), without inspecting the recipient's abilities.
-        Atom::Counters { counter, value, .. } => {
-            layer >= Layer::Ability && counter_test_valid(counter.as_ref(), value)
-        }
+        // counter on it").
+        Atom::Counters { counter, value, .. } => counter_test_valid(counter.as_ref(), value),
         // CR 700.9, 613.8: counters, and attachments' subtypes and
         // controllers, settle before the ability layer applies.
         Atom::Modified => layer >= Layer::Ability,
@@ -105,9 +107,7 @@ pub(in crate::kir) fn condition_set(set: &SetExpr) -> bool {
         SetExpr::One { object } => *object == Ref::Source,
         SetExpr::Pool { .. }
         | SetExpr::Targets { .. }
-        | SetExpr::Result { .. }
-        | SetExpr::LiveResult { .. }
-        | SetExpr::Captured {}
+        | SetExpr::Past { .. }
         | SetExpr::LinkedExile { .. }
         | SetExpr::DamageSources { .. }
         | SetExpr::TappedFor { .. }
@@ -170,6 +170,7 @@ fn cda_pred(filter: &Pred, battlefield: bool) -> bool {
         | Atom::NotLegendary
         | Atom::Basic
         | Atom::NotBasic
+        | Atom::Snow
         | Atom::ManaCostX {}
         // CR 201.2, 613.1a: names are layer-1 values; no CDA changes one.
         | Atom::Named { .. }
@@ -181,7 +182,10 @@ fn cda_pred(filter: &Pred, battlefield: bool) -> bool {
         Atom::ControlledBy { player } => battlefield && player_is_bound(player),
         Atom::OwnedBy { player } => player_is_bound(player),
         Atom::Designated {
-            designation: ObjectDesignation::Goaded | ObjectDesignation::Unlocked { .. },
+            designation:
+                ObjectDesignation::Goaded
+                | ObjectDesignation::Unlocked { .. }
+                | ObjectDesignation::Exiled { .. },
         } => false,
         Atom::Designated {
             designation:
@@ -232,6 +236,7 @@ fn cda_set(set: &SetExpr) -> bool {
         ZoneExpr::Hand { of } => player_is_bound(of) && filter.0.is_empty(),
         ZoneExpr::Anywhere
         | ZoneExpr::Library { .. }
+        | ZoneExpr::Command { .. }
         | ZoneExpr::Exile
         | ZoneExpr::Stack
         | ZoneExpr::NotBattlefield => false,
@@ -338,11 +343,11 @@ fn counted_amount(amount: &Amount) -> bool {
     }
 }
 
-// CR 613.4c: scaling by a positive constant preserves the underlying read
-// and its binding. A nonpositive factor remains unsupported.
+// CR 613.4c: scaling by a constant, "-1/-1 for each" included, preserves the
+// underlying read and its binding.
 pub(super) fn pt_operand(mut amount: &Amount) -> &Amount {
     while let Amount::Times { factor, of } = amount
-        && *factor > Quantity::zero()
+        && *factor != Quantity::zero()
     {
         amount = of;
     }

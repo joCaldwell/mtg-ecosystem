@@ -39,45 +39,48 @@ pub(super) fn lower(cx: &mut StepCx<'_>, e: &ast::EffectAttach) -> Result<Instru
     })
 }
 
-/// CR 608.2c: both a named and a chosen attachment can refer to
-/// the previous instruction's token as their host.
-fn attach(cx: &mut StepCx<'_>, what: Ref, host: &ast::ObjectRef) -> Result<kir::Node, Failure> {
-    Ok(match card_result::step_result(cx, host)? {
-        Some((
-            SetExpr::Pool {
-                pool: Ref::StepResult { step, .. },
-            },
-            _,
-        )) if matches!(
-            cx.program.instructions.last().and_then(Instruction::verb),
-            Some(Verb::CreateTokens { .. })
-        ) =>
+/// CR 301.5e, 303.4i: the permanent an entry names as the entrant's host.
+/// One of several is chosen as the instruction resolves.
+pub(super) fn entry_host(cx: &mut StepCx<'_>, host: &ast::ObjectRef) -> Result<SetExpr, Failure> {
+    if let Some(found) = named::live(cx, host)? {
+        return Ok(found);
+    }
+    if let Some(object) = attached_host(cx, host, TargetRequirement::Permanent)? {
+        return Ok(SetExpr::One { object });
+    }
+    Ok(match host {
+        ast::ObjectRef::Filter(choice)
+            if crate::operands::fixed_count(&choice.count) == Some(1) && choice.up_to.is_none() =>
         {
-            attach_to_result(what, cx.vars.bind().id(), step)
+            let pool = choose_permanents(cx, choice, PlayerExpr::you(cx.context), false)?;
+            SetExpr::Pool { pool }
         }
-        Some(_) => return Err(step("attach", "host_result")),
-        None => match card_result::joined_token(cx, host)? {
-            Some(step) => attach_to_result(what, cx.vars.bind().id(), step),
-            None => kir::Node::Do(Verb::Attach {
-                what,
-                to: permanent(cx, host)?,
-            }),
+        _ => SetExpr::One {
+            object: permanent(cx, host)?,
         },
     })
 }
 
+/// CR 608.2c: both a named and a chosen attachment can refer to the
+/// permanent of an earlier step as their host.
+fn attach(cx: &mut StepCx<'_>, what: Ref, host: &ast::ObjectRef) -> Result<kir::Node, Failure> {
+    Ok(match named::live(cx, host)? {
+        Some(hosts) => attach_to_result(what, cx.vars.bind().id(), hosts),
+        None => kir::Node::Do(Verb::Attach {
+            what,
+            to: permanent(cx, host)?,
+        }),
+    })
+}
+
 /// CR 301.5c, 603.3a: the Equipment's current controller chooses the
-/// host if a replacement multiplied the earlier step's token.
-pub(crate) fn attach_to_result(what: Ref, var: u32, step: u32) -> kir::Node {
+/// host if a replacement multiplied the tokens of the step that made `hosts`.
+pub(crate) fn attach_to_result(what: Ref, var: u32, hosts: SetExpr) -> kir::Node {
     kir::Node::Choose {
         var,
         chooser: kir::ChoiceBy::decision(PlayerExpr::ControllerOf { object: what }),
         domain: kir::ChoiceDomain::Objects {
-            set: SetExpr::LiveResult {
-                step,
-                zone: kir::ResultZone::Battlefield,
-                filter: kir::Pred::default(),
-            },
+            set: hosts,
             minimum: kir::Amount::fixed(1),
             maximum: kir::Amount::fixed(1),
         },

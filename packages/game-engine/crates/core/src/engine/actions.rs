@@ -44,15 +44,38 @@ pub enum StackKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         condition: Option<ConditionEvidence>,
     },
-    /// CR 614.6, 615.5: what a replacement or prevention effect does right
-    /// after its event. It is never on the stack.
-    Replacement {
+    /// Instructions that run at once and are never on the stack
+    /// ([`replacement::body`]).
+    Body {
         program: Box<SpellProgram>,
-        /// The event the effect changed.
+        /// The event a replacement effect changed; empty for a mana ability.
         binding: triggers::EventBinding,
+        by: BodyCause,
+    },
+}
+
+/// Whose instructions a body performs.
+#[mtg_de::via_value]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "cause", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BodyCause {
+    /// CR 614.6, 615.5: what a replacement or prevention effect does right
+    /// after its event.
+    Replacement {
         /// CR 614.5: the effects that changed that event, this one last.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         applied: Vec<ReplacementKey>,
+    },
+    /// CR 605.3b, 608.2c: what a mana ability does after adding its mana.
+    /// `index` is its place on the face the entry's source key names.
+    ManaAbility {
+        index: u32,
+        source_handles: Vec<publish::StoredObjectHandle>,
+    },
+    /// CR 605.4a, 608.2c: what a triggered mana ability does after adding
+    /// its mana.
+    ManaTrigger {
+        source_handles: Vec<publish::StoredObjectHandle>,
     },
 }
 impl StackKind {
@@ -69,7 +92,7 @@ impl StackKind {
             Self::Spell => Some(StackTargetClass::Spell),
             Self::Activated { .. } => Some(StackTargetClass::ActivatedAbility),
             Self::Triggered { .. } => Some(StackTargetClass::TriggeredAbility),
-            Self::Replacement { .. } => None,
+            Self::Body { .. } => None,
         }
     }
 
@@ -116,7 +139,7 @@ impl StackKind {
         match self {
             Self::Activated { grantor, .. } => grantor.as_deref().map(|record| &record.grantor),
             Self::Triggered { grantor, .. } => grantor.as_deref(),
-            Self::Spell | Self::Replacement { .. } => None,
+            Self::Spell | Self::Body { .. } => None,
         }
     }
 
@@ -127,7 +150,7 @@ impl StackKind {
             Self::Activated { source_handles, .. } | Self::Triggered { source_handles, .. } => {
                 source_handles
             }
-            Self::Spell | Self::Replacement { .. } => return false,
+            Self::Spell | Self::Body { .. } => return false,
         };
         self.grantor_facts()
             .is_some_and(|grantor| grantor.granted_by(source, handles))
@@ -143,7 +166,7 @@ impl StackKind {
                 ability: EffectiveTriggerAbility::Granted { key, .. },
                 ..
             } => Some(*key),
-            Self::Triggered { .. } | Self::Spell | Self::Replacement { .. } => None,
+            Self::Triggered { .. } | Self::Spell | Self::Body { .. } => None,
         }
     }
 }
@@ -427,7 +450,7 @@ fn bound_target_count(_txn: &RulesTxn, entry: &StackInstance) -> usize {
 }
 fn top_has_target_domain(txn: &RulesTxn) -> Result<bool, String> {
     let top = txn.top()?;
-    if top.mode_mask.is_none()
+    if top.declaration.modes.is_none()
         && let Some(modal) = txn.modal_declaration(top)?
     {
         let source = txn.targeting_characteristics(top)?;
@@ -436,7 +459,7 @@ fn top_has_target_domain(txn: &RulesTxn) -> Result<bool, String> {
             top.controller,
             &source,
             Some(top.source_id()?),
-            top.selected_additional_costs.as_deref().unwrap_or_default(),
+            top.declaration.options.as_deref().unwrap_or_default(),
             // CR 603.3d: a modal trigger's mode targets read its event too.
             Some(top),
         );
@@ -596,21 +619,21 @@ fn has_distinct_targets(
     let Some(spec) = specs.get(selected.len()) else {
         return Ok(true);
     };
-    // The checker pairs distinct slots of one route: objects ("another
-    // target") or players ("each mode must target a different player").
-    let candidates: Vec<TargetEntity> = if spec.route() == Some(TargetRoute::Player) {
-        txn.eligible_players(&spec.domain, player)?
-            .into_iter()
-            .map(|player| TargetEntity::Player { player })
-            .collect()
-    } else {
-        txn.state
-            .rules
-            .objects
-            .values()
-            .map(|object| TargetEntity::Object { object: object.id })
-            .collect()
+    // Distinct slots compare objects ("another target"), players ("each
+    // mode must target a different player") or both ("any other target").
+    let players = match spec.route() {
+        Some(TargetRoute::Player) => txn.eligible_players(&spec.domain, player)?,
+        Some(TargetRoute::Entity) => txn.targetable_players(player)?,
+        _ => vec![],
     };
+    let mut candidates: Vec<TargetEntity> = players
+        .into_iter()
+        .map(|player| TargetEntity::Player { player })
+        .collect();
+    if spec.route() != Some(TargetRoute::Player) {
+        let objects = txn.state.rules.objects.values();
+        candidates.extend(objects.map(|object| TargetEntity::Object { object: object.id }));
+    }
     for candidate in candidates {
         if spec
             .announcement
@@ -754,7 +777,7 @@ fn validate_activation(
     {
         return Err("activation restriction is not met".into());
     }
-    txn.check_activation_source_terms(player, object, &ability.cost)?;
+    activation_life::check_offered_terms(txn, player, object, ability)?;
     if let Some(cost) = ability.cost.chosen() {
         // CR 601.2f, 602.2b: use the same fixed quote as the announcement.
         // Let the payment window check a cost that still needs an answer,
@@ -980,7 +1003,10 @@ fn validate_resolving_children(
     txn.validate_additional_cost_entry(txn.entry(frame.stack_id)?)?;
     txn.validate_condition_cache(frame)?;
     txn.validate_target_facts(frame)?;
-    txn.validate_departed_captures(frame)?;
+    // The step being performed proves its own resolution's entries.
+    if !(txn.kernel_root()).is_ok_and(|root| root.stack_id == frame.stack_id) {
+        txn.validate_kept(frame)?;
+    }
     let entry = txn.entry(frame.stack_id)?;
     let program = txn.program_for(entry)?;
     if frame.entrant_draw.is_some() {
@@ -1042,7 +1068,7 @@ fn validate_resolving_children(
         {
             return Err("snapshot resolving owner/child binding".into());
         }
-    } else if txn.invocation_lives(entry) && !matches!(entry.kind, StackKind::Replacement { .. }) {
+    } else if txn.invocation_lives(entry) && !matches!(entry.kind, StackKind::Body { .. }) {
         return Err("snapshot detached invocation invariant".into());
     }
     Ok(())
@@ -1050,7 +1076,7 @@ fn validate_resolving_children(
 fn revalidate_actions_departure(txn: &mut RulesTxn) -> Result<(), String> {
     if (matches!(
         txn.state.rules.frame,
-        Frame::ResolutionChoice { .. } | Frame::SacrificeCost { .. }
+        Frame::ResolutionChoice { .. } | Frame::ChosenObjectCost { .. }
     ) || matches!(&txn.state.rules.frame, Frame::Kernel { task } if task.has_library_choice() || task.has_play_choice()))
         && txn
             .state

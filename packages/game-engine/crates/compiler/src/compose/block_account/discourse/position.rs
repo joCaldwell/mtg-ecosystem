@@ -13,7 +13,7 @@ pub(super) fn order(at: &str) -> (bool, Vec<usize>) {
 
 /// CR 700.2, 608.2c: find the step inside the mode, retaining its
 /// prefix so equal step indices in different modes stay distinct.
-pub(super) fn mode_step(path: &str) -> Option<&str> {
+pub(in super::super) fn mode_step(path: &str) -> Option<&str> {
     let (mode, local) = mode_split(path);
     // CR 608.2d: a resolution choice also has /options/N, but its
     // alternatives are direct effects of the enclosing step. Only a
@@ -59,7 +59,7 @@ pub(super) fn acts_on(p: &str) -> bool {
 }
 
 /// CR 700.2: a path's sentence, within its mode.
-pub(super) fn sentence_of(p: &str) -> String {
+pub(in super::super) fn sentence_of(p: &str) -> String {
     let (option, rest) = mode_split(p);
     option.to_owned() + &rest.split('/').take(3).collect::<Vec<_>>().join("/")
 }

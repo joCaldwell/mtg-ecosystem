@@ -1,10 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type KeyboardEvent as KeyEvent, type ReactNode } from 'react';
-import { PlayCardView, PlayFaceView } from './PlayCard.tsx';
+import { PlayCardView } from './PlayCard.tsx';
+import { PlayFaceView } from './PlayCardFace.tsx';
 import { FloatSelect } from './FloatSelect.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayManaText } from './PlayMana.tsx';
 import { PlayContext, usePlay } from './play-context.ts';
 import { useDrop } from './play-drag.tsx';
+import { writing } from './play-dismiss.ts';
 import type { PlayCard } from './play-model.ts';
 import { TableAction, TableDecisionBar } from './TableActions.tsx';
 import { fitGallerySize, galleryCols, GALLERY_SIZES, type GalleryDisplay } from './gallery-display.ts';
@@ -80,7 +82,7 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
 
   // It opens with the keys on its cards, a search with them in its box; `/`
   // finds while it is shown.
-  useEffect(() => { (search ? find.current : root.current)?.focus({ preventScroll: true }); }, []);
+  useEffect(() => { if (!writing(root.current?.ownerDocument)) (search ? find.current : root.current)?.focus({ preventScroll: true }); }, []);
   useEffect(() => {
     const doc = root.current?.ownerDocument;
     if (!doc) return;
@@ -175,6 +177,15 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
         <PlayIcon name="search" />
         <input ref={find} type="search" aria-label="Search cards" placeholder="Search cards" value={query} onChange={(e) => setQuery(e.target.value)}
           data-search={search || undefined} data-esc-stage={(search && !query) || undefined} onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            const first = list.current?.querySelector<HTMLElement>('[data-play-card]');
+            // Down goes to the cards; Enter takes the only one found, and never gives it back.
+            if (first && (e.key === 'ArrowDown' || e.key === 'Enter' && query && shown.length === 1)) {
+              e.preventDefault();
+              if (e.key === 'ArrowDown') first.focus();
+              else if (!e.repeat && first.dataset.candidate !== 'picked') first.click();
+              return;
+            }
             // A search's empty box leaves Escape to the stage, which closes it.
             if (e.key !== 'Escape' || (search && !query)) return;
             e.preventDefault();

@@ -1,6 +1,7 @@
 import type { DecisionContext, Decision, Answer } from '@multiverse/game-server-sdk';
 import { parseQuantity } from './quantity.ts';
-import { costText } from './payment.ts';
+import { costTotal } from '../mana/cost.ts';
+import { priceText } from './payment.ts';
 export type { DecisionContext } from '@multiverse/game-server-sdk';
 
 export type DecisionRequest = Decision;
@@ -34,12 +35,14 @@ export interface Option {
   readonly id: string;
   readonly label: string;
   readonly detail: string;
+  /** A cost option's label without its mana, for a row that shows the mana apart. */
+  readonly bare?: string;
   /** The handle of the table object this option names, for its image. */
   readonly object?: string;
   /** The printed card behind a source-backed option, for its image when the
    * viewer is permitted the card but not an object handle. */
   readonly oracle?: string;
-  /** A colour candidate's colour, for its mana symbol. */
+  /** A colour candidate's colour, or the mana a basic land type taps for (CR 305.6), for its mana symbol. */
   readonly color?: Extract<Candidate, { candidate: 'color' }>['color'];
 }
 export interface ChoiceRow extends Option {
@@ -134,11 +137,13 @@ export function sourceName(labels: readonly Label[], source: DecisionSource): st
   return shown || (labels.find((l) => l.oracle_id === source.oracle_id)?.name ?? null);
 }
 type CandidateLabel = NonNullable<DecisionContext['candidates']>[number];
-/** What a choice of X pays: a spell's printed mana cost with X in it, else its
- * additional cost with one (CR 601.2b); or an activated ability's own cost, the
+/** What a choice of X pays: the mana cost with X in it that a spell is cast
+ * for, printed or `declared` in its place (CR 118.9), else its additional cost
+ * with one (CR 601.2b); or an activated ability's own cost, the
  * host's ability text up to its colon (CR 602.1a) less an ability word; null
  * when that text shows none, as with a keyword. */
-export function xCost(source: DecisionSource | null | undefined, manaCost: string | null | undefined): string | null {
+export function xCost(source: DecisionSource | null | undefined, printed: string | null | undefined, declared?: readonly { readonly label: string; readonly instead?: boolean }[] | null): string | null {
+  const instead = declared?.find((option) => option.instead), manaCost = instead ? /(?:\{[^{}]+\})+/.exec(instead.label)?.[0] : printed;
   if (source?.kind === 'activated' || source?.kind === 'mana_ability') return /^(?:[A-Z][^{}:"(—]* — )?([^:"(]+): /.exec(source.text)?.[1] ?? null;
   if (source?.kind !== 'spell') return null;
   if (manaCost?.includes('{X}')) return manaCost;
@@ -147,15 +152,25 @@ export function xCost(source: DecisionSource | null | undefined, manaCost: strin
 }
 
 /** What a pending trigger saw, from the event objects core permits its
- * chooser (CR 603.3b): "saw Forest enter". An object the table cannot name is
- * "a card"; players are `toldApart`'s, and amounts are not said. */
-export function triggerSaw(label: CandidateLabel | undefined, nameOf: (handle: string) => string | null): string | null {
-  const said = (label?.event_reads ?? []).flatMap((read) => {
+ * chooser (CR 603.3b): "saw Forest enter". One that has left goes by its last
+ * name and size (CR 608.2h); one the table cannot name is "a card"; players are
+ * `toldApart`'s, amounts stand apart, and `own`, its source, goes unsaid, as does
+ * the spell itself of its own cast trigger. */
+export function triggerSaw(label: CandidateLabel | undefined, nameOf: (handle: string) => string | null, own?: string | null): string | null {
+  const reads = (label?.event_reads ?? []).filter((read) => read.kind !== 'object' || read.object !== own);
+  const named = (read: Extract<(typeof reads)[number], { kind: 'object' }>) => {
+    const { name, power, toughness } = read.was ?? { name: nameOf(read.object) };
+    return name && power != null && toughness != null ? `${name} (${power}/${toughness})` : name;
+  };
+  const said = reads.flatMap((read) => {
     if (read.kind === 'object') {
-      const name = nameOf(read.object) ?? 'a card';
-      return [read.saw ? read.saw.replace('{}', name) : `saw ${name}`];
+      const name = named(read);
+      // CR 400.7: a creature and the card it became died once; a named one says so, the creature first.
+      const became = read.role === 'zone_change_successor';
+      if ((!name || became) && reads.some((other) => other.kind === 'object' && other.saw === read.saw && became !== (other.role === 'zone_change_successor') && named(other))) return [];
+      return [read.saw ? read.saw.replace('{}', name ?? 'a card') : `saw ${name ?? 'a card'}`];
     }
-    if (read.kind === 'stack') { const name = nameOf(read.stack); return name ? [`saw ${name}`] : []; }
+    if (read.kind === 'stack') { const name = nameOf(read.stack); return name && !(own && name === nameOf(own)) ? [`saw ${name}`] : []; }
     return [];
   });
   return said.length ? [...new Set(said)].join(', ') : null;
@@ -170,6 +185,7 @@ function toldApart(label: CandidateLabel | undefined, all: readonly CandidateLab
     .map((read) => `${read.label}: ${nameOf(seatHandle(read.player)) ?? `Seat ${read.player + 1}`}`).join(', ');
 }
 type Candidate = Decision['candidates'][number];
+const LAND_MANA = { plains: 'W', island: 'U', swamp: 'B', mountain: 'R', forest: 'G' } as const;
 function unreachable(value: never): never {
   throw new Error(`Unhandled wire variant ${JSON.stringify(value)}`);
 }
@@ -196,29 +212,41 @@ export function candidateOption(
   const source = label?.source;
   const object = label?.hit ? label.hit.damage_source.current : c?.candidate === 'stack' ? c.stack : candidateObject(c) ?? source?.object;
   const seat = c?.candidate === 'player' ? nameOf(seatHandle(c.player)) : null;
-  const name = seat || label?.text || '';
-  const ordinal = label?.ordinal ? ` · ${label.ordinal}` : '';
-  const mana = label?.mana ? ` ${costText(label.mana)}` : '';
+  // CR 702.174a: one row for each opponent a gift can be promised to.
+  const promised = c?.candidate === 'cast_option' && c.player != null ? nameOf(seatHandle(c.player)) ?? `Seat ${c.player + 1}` : null;
+  const gift = promised && (/^Gift (.+)$/.exec(label?.text ?? '')?.[1] ?? label?.text);
+  const name = promised ? `Promise ${promised}${gift ? ` ${gift}` : ''}` : seat || label?.text || '';
+  const price = label && priceText(label), mana = price ? ` ${price}` : '';
   const terms = label?.terms?.length ? ` · ${label.terms.join(', ')}` : '';
+  // CR 601.2b: what picking this object takes off the price.
+  const less = label?.less != null && !label.x ? ` · {${label.less}} less` : '';
   const oracle = label?.departed_oracle_id ?? label?.departed_creator_oracle_id ?? (label?.hit ? null : source?.oracle_id);
-  const permission = label?.permission_oracle_id;
-  const grantor = permission && permission !== source?.oracle_id ? labels.find((l) => l.oracle_id === permission)?.name : null;
-  // A borrowed ability names the card it is printed on (CR 607.2a).
-  const grant = c?.candidate === 'action' && c.action.action === 'activate_ability' && c.action.ability.ability === 'granted' ? c.action.ability.grant : null;
-  const lender = grant?.grant === 'borrowed' ? nameOf(grant.member) : grantor;
+  // A borrowed ability names the card it is printed on (CR 607.2a); a cast permission, the card that gives it.
+  const lenderOf = (i: number) => {
+    const c = request.candidates[i], { permission_oracle_id: permission, source } = context?.candidates?.[i] ?? {};
+    const grant = c?.candidate === 'action' && c.action.action === 'activate_ability' && c.action.ability.ability === 'granted' ? c.action.ability.grant : null;
+    const giver = c?.candidate === 'cast_option' ? c.source : grant?.grant === 'borrowed' ? grant.member : null;
+    return giver ? nameOf(giver) : permission && permission !== source?.oracle_id ? labels.find((l) => l.oracle_id === permission)?.name : null;
+  };
+  const lender = lenderOf(index);
+  // Core numbers options it words the same; one whose lender or player tells it apart needs no number.
+  const twin = () => !lender || context?.candidates?.some((other, i) => i !== index && other.text === label?.text && lenderOf(i) === lender);
+  const ordinal = label?.ordinal && !promised && twin() ? ` · ${label.ordinal}` : '';
   const bearer = label?.trigger_source ? nameOf(label.trigger_source.object) : null;
-  const told = triggerSaw(label, nameOf);
+  // Its own source is named already, unless what it saw tells it from another trigger of that source.
+  const twins = context?.candidates?.some((other, i) => i !== index && other.source?.object === source?.object && other.source?.text === source?.text);
+  const told = triggerSaw(label, nameOf, twins ? null : source?.object);
+  const amounts = (label?.event_reads ?? []).flatMap((read) => (read.kind === 'amount' ? [`Amount: ${read.amount}`] : []));
   const saw = bearer && bearer !== name ? [`on ${bearer}`, told].filter(Boolean).join(' ') : told && told[0]!.toUpperCase() + told.slice(1);
   const line = [saw, label?.hit?.label ?? source?.text].filter(Boolean).join(': ');
-  const detail = [toldApart(label, context?.candidates ?? [], nameOf), line].filter(Boolean).join(' · ');
+  const detail = [promised ? label?.text : null, toldApart(label, context?.candidates ?? [], nameOf), ...amounts, line].filter(Boolean).join(' · ');
+  const named = name + ordinal + (lender ? ` (${lender})` : '');
   return {
-    id: String(index), label: name + ordinal + (lender ? ` (${lender})` : '') + mana + terms, detail,
+    id: String(index), label: named + mana + terms + less, detail, ...(c?.candidate === 'cast_option' ? { bare: named + terms } : {}),
     ...(object ? { object } : {}), ...(oracle ? { oracle } : {}),
-    ...(c?.candidate === 'color' ? { color: c.color } : {}),
+    ...(c?.candidate === 'color' ? { color: c.color } : c?.candidate === 'basic_land_type' ? { color: LAND_MANA[c.kind] } : {}),
   };
 }
-/** Spend field ids for restricted pool buckets, by index; colour ids are single letters. */
-const RESTRICTED = 'restricted:';
 export function decisionSurface(
   request: Decision,
   labels: readonly Label[],
@@ -328,23 +356,14 @@ export function decisionSurface(
         ...base,
         kind: 'quantities',
         maxDigits: 65536,
-        fields: [
-          ...Object.entries(shape.pool.unrestricted).map(([color, maximum]) => ({
-            id: color,
-            label: color,
-            detail: `Available ${maximum}`,
-            maximum,
-          })),
-          // CR 106.6: each restricted bucket core says this payment may use.
-          ...(shape.pool.restricted ?? []).map((unit, i, all) => ({
-            id: `${RESTRICTED}${i}`,
-            // Same-colour buckets are numbered in the pool's canonical order.
-            label: `${unit.color} (restricted${all.filter((u) => u.color === unit.color).length > 1 ? ` ${all.slice(0, i + 1).filter((u) => u.color === unit.color).length}` : ''})`,
-            detail: `Available ${unit.amount}; ${unit.short_label}`,
-            maximum: unit.amount,
-          })),
-        ],
-        total: String(BigInt(shape.cost.generic) + BigInt(shape.cost.colored.length)),
+        // CR 106.6: core lists only what this payment may use.
+        fields: shape.pool.map(({ key, color, amount, rule }, i, all) => {
+          // Same-colour mana with different rules is numbered in the pool's order.
+          const alike = all.flatMap((m, at) => m.rule && m.color === color ? [at] : []);
+          return { id: key, label: rule ? `${color} (restricted${alike.length > 1 ? ` ${alike.indexOf(i) + 1}` : ''})` : color,
+            detail: `Available ${amount}${rule ? `; ${rule.short_label}` : ''}`, maximum: amount };
+        }),
+        total: String(costTotal(shape.cost)),
       });
   }
 }
@@ -519,15 +538,11 @@ function answerFor(control: LocalControl, draft: LocalDraft): Answer | null {
         : null;
     case 'pay': {
       if (shape.step.step === 'spend') {
-        const spent = (draft.values ?? []).filter(([, v]) => v !== '0');
-        const unrestricted = Object.fromEntries(spent.filter(([id]) => !id.startsWith(RESTRICTED)));
-        // Buckets stay in core's canonical pool order, zero amounts left out.
-        const restricted = (shape.pool.restricted ?? []).flatMap((_unit, i) => {
-          const amount = spent.find(([id]) => id === `${RESTRICTED}${i}`)?.[1];
-          return amount ? [{ bucket: i, amount }] : [];
-        });
-        return { answer: 'pay',
-          pay: restricted.length ? { step: 'spend_restricted', unrestricted, restricted } : { step: 'spend', unrestricted } };
+        // In the pool's order, zero amounts left out.
+        return { answer: 'pay', pay: { step: 'spend', units: shape.pool.flatMap(({ key }, group) => {
+          const amount = draftValue(draft, key);
+          return amount && amount !== '0' ? [{ group, amount }] : [];
+        }) } };
       }
       const id = draft.selected[0]!;
       return {
@@ -614,10 +629,9 @@ export function draftError(control: LocalControl, draft: LocalDraft): string | n
     if (shape.buckets.some((b, i) => BigInt(answer.amounts[i]!) < BigInt(b.min)))
       return 'An allocation is below its minimum.';
   }
-  if (shape.shape === 'pay' && answer.answer === 'pay' && (answer.pay.step === 'spend' || answer.pay.step === 'spend_restricted')) {
-    const pay = answer.pay;
-    const spent = (color: string) => BigInt(pay.unrestricted[color as keyof typeof pay.unrestricted] ?? '0')
-      + (pay.step === 'spend_restricted' ? pay.restricted.filter((unit) => shape.pool.restricted?.[unit.bucket]?.color === color).reduce((n, unit) => n + BigInt(unit.amount), 0n) : 0n);
+  if (shape.shape === 'pay' && answer.answer === 'pay' && answer.pay.step === 'spend') {
+    const { units } = answer.pay;
+    const spent = (color: string) => units.reduce((n, { group, amount }) => shape.pool[group]?.color === color ? n + BigInt(amount) : n, 0n);
     for (const color of new Set(shape.cost.colored)) {
       if (spent(color) < BigInt(shape.cost.colored.filter((c) => c === color).length))
         return `Spend the required ${color} mana.`;

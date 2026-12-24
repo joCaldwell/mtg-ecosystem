@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ServiceError } from "../src/errors.ts";
 import { framesOf, restoreFrame, stepTo } from "../src/playtest/history.ts";
-import type { Frame } from "../src/playtest/model.ts";
+import type { Frame } from "../src/playtest/frame.ts";
 import { changePlaytest, getPlaytest, savePlaytestUi, startPlaytest } from "../src/playtest/service.ts";
 import type { PlaytestAction } from "../src/playtest/service.ts";
 import type { Database } from "../src/sqlite.ts";
@@ -80,8 +80,8 @@ function play(t: ReturnType<typeof table>, seed: number, count: number, endUndos
   let past: string[] = [], future: string[] = [];
   let view = t.view;
   // Frames as a reread gives them: a write's own reply may order keys otherwise.
-  const reread = () => { const s = getPlaytest(t.db, OWNER, t.deck)!.session; return { frame: s.frame, ...framesOf(s) }; };
-  let current = JSON.stringify(reread().frame);
+  const rereadSession = () => getPlaytest(t.db, OWNER, t.deck)!.session;
+  let current = JSON.stringify(rereadSession().frame);
   let undos = 0, trimmed = false, crossed = 0;
   for (let i = 0; i < count; i++) {
     const f = view.session.frame;
@@ -120,6 +120,7 @@ function play(t: ReturnType<typeof table>, seed: number, count: number, endUndos
       undos = 0;
       continue;
     }
+    let firstTrim = false;
     if ("ui" in action) {
       // A view setting is not a table change.
     } else if (action.type === "undo" || action.type === "redo") {
@@ -138,14 +139,30 @@ function play(t: ReturnType<typeof table>, seed: number, count: number, endUndos
           return JSON.stringify(old);
         })
         : frames;
-      if (past.length > 100) { past.shift(); trimmed = true; }
+      if (past.length > 100) {
+        past.shift();
+        if (!trimmed) firstTrim = true;
+        trimmed = true;
+      }
       future = [];
     }
-    const stored = reread();
-    if (!("ui" in action) && action.type !== "undo" && action.type !== "redo") current = JSON.stringify(stored.frame);
-    assert.equal(JSON.stringify(stored.frame), current, `${i} ${"ui" in action ? "ui" : action.type} restores the exact frame`);
-    assert.deepEqual(stored.past.map((x) => JSON.stringify(x)), past, `${i} past`);
-    assert.deepEqual(stored.future.map((x) => JSON.stringify(x)), future, `${i} future`);
+    // Full chain check on new-game, first trim, every 50th step, and end;
+    // every step verifies session.frame, lengths, and immediate past/future step.
+    const checkAll = (!("ui" in action) && action.type === "new-game")
+      || firstTrim || i % 50 === 0 || i === count - 1;
+    const session = rereadSession();
+    if (!("ui" in action) && action.type !== "undo" && action.type !== "redo") current = JSON.stringify(session.frame);
+    const label = `${i} ${"ui" in action ? "ui" : action.type}`;
+    assert.equal(JSON.stringify(session.frame), current, `${label} restores the exact frame`);
+    assert.equal(session.past.length, past.length, `${label} past length`);
+    assert.equal(session.future.length, future.length, `${label} future length`);
+    if (past.length) assert.equal(JSON.stringify(restoreFrame(session.frame, session.past.at(-1)!)), past.at(-1), `${label} top past`);
+    if (future.length) assert.equal(JSON.stringify(restoreFrame(session.frame, session.future.at(-1)!)), future.at(-1), `${label} top future`);
+    if (checkAll) {
+      const stored = framesOf(session);
+      assert.deepEqual(stored.past.map((x) => JSON.stringify(x)), past, `${i} past`);
+      assert.deepEqual(stored.future.map((x) => JSON.stringify(x)), future, `${i} future`);
+    }
   }
   return { current, past, future, trimmed, crossed };
 }

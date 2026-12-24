@@ -24,7 +24,8 @@ pub(super) fn stack_reference(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Res
     match referent::resolve(cx, what)? {
         Ref::EventObject {
             role: kir::EventObjectRole::CastSpell,
-        } => Ok(Ref::EventStackObject),
+        }
+        | Ref::EventStackObject => Ok(Ref::EventStackObject),
         reference @ Ref::Target { slot }
             if cx
                 .program

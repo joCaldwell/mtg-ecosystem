@@ -18,14 +18,8 @@ fn picks_payments_and_viewer_schema_enforce_constraints() {
         any_mana: None,
         life: None,
         damage_due: None,
-        cost: ManaCost {
-            generic: 1.into(),
-            colored: vec![Color::G],
-        },
-        pool: ManaPool {
-            unrestricted: [(Color::G, 2.into()), (Color::R, 3.into())].into(),
-            restricted: vec![],
-        },
+        cost: ManaCost::new(1, vec![Color::G]),
+        pool: ManaPool::plain(&[(Color::R, 3.into()), (Color::G, 2.into())].into()),
         step: PayStep::Produce {
             sources: vec![ManaSource {
                 candidate: 3,
@@ -34,6 +28,8 @@ fn picks_payments_and_viewer_schema_enforce_constraints() {
             }],
             tap_payers: vec![],
             tapped: vec![],
+            waterbend: None,
+            delve: None,
             equivalent: false,
         },
     };
@@ -57,12 +53,14 @@ fn picks_payments_and_viewer_schema_enforce_constraints() {
         (2, 1, false),
         (3, 0, false),
     ] {
-        let u = [(Color::G, g), (Color::R, r)]
-            .into_iter()
-            .filter(|(_, n)| *n > 0)
-            .map(|(c, n)| (c, n.into()))
+        let units = [(0, r), (1, g)].into_iter().filter(|(_, n)| *n > 0);
+        let units = units
+            .map(|(group, n)| GroupSpend {
+                group,
+                amount: n.into(),
+            })
             .collect();
-        assert_eq!(ok(&pay, PayAnswer::Spend { unrestricted: u }), want);
+        assert_eq!(ok(&pay, PayAnswer::Spend { units }), want);
     }
     let schema = serde_json::to_string(&schemars::schema_for!(Decision<Viewer>)).unwrap();
     let json: serde_json::Value = serde_json::from_str(&schema).unwrap();

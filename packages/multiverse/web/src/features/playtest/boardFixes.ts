@@ -3,7 +3,7 @@ import { MANA_NAMES } from "@multiverse/game-ui/badges";
 import type { BoardRefusal, PlaytestAction, PlaytestView, TableObject, Zone } from "../../api/client.ts";
 import { dealtCards, effectAsked, engineCounter, engineSeats, exiledBy, hasType, leftOut, liveSeats, looseEffect, permanentOf, pileCards, rememberedBy, saidNoEffect, seatMode, shownBy, type BoardChoices, type FaceDownKind, type Remembered } from "./boardStart.ts";
 import { faceOf } from "../../domain/table.ts";
-import { resolvesInto } from "./playAdapter.ts";
+import { resolvesInto } from "./playPicks.ts";
 import { commanderIn, counterLabel, playedName, playerState, publicNames, seatName } from "./playModel.ts";
 
 // What the rules engine refuses of a table, in the player's words, each with
@@ -55,7 +55,7 @@ const PRINTED = /^-?\d+$/;
 const TOKENS = 256, OWNED = 100;
 
 const plus = (set: ReadonlySet<string>, id: string) => new Set([...set, id]);
-const leaveOut = (id: string, label = "Remove from this game"): Fix => ({ label, out: true, choose: (c) => ({ ...c, removed: plus(c.removed, id) }) });
+const leaveOut = (id: string, label = "Leave it out of this game"): Fix => ({ label, out: true, choose: (c) => ({ ...c, removed: plus(c.removed, id) }) });
 const zoneOf = (s: Subject): Zone | null => {
   const zones = s.view.session.frame.zones;
   return (Object.keys(zones) as Zone[]).find((zone) => zones[zone].includes(permanentOf(s.view.session.frame, s.id!))) ?? null;
@@ -240,7 +240,6 @@ const FACTS: { [F in Fact]: (s: Subject) => Answer } = {
   },
   initiative: (s) => ({ reason: "The game can't use the initiative yet.", fixes: [{ label: "Clear initiative", act: { type: "designation", name: "initiative", value: false, ...seatArg(s) } }] }),
   dungeon: (s) => remove(s, "The game can't use dungeons yet."),
-  day_night: () => ({ reason: "The game can't use day and night yet.", fixes: [{ label: "Clear day and night", act: { type: "day-night", value: "neither" } }] }),
 };
 
 /** Every refusal the engine has. A new one fails the typecheck here. */
@@ -284,7 +283,7 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
     if (!id || !obj) return remove(s, "It depends on something that happened earlier.");
     const said = effectAsked(s.view.session.frame, id);
     return { reason: "Is something it did still going on (something it took, a card it lets you play), or was it unearthed?", question: true, ask: "Choose an answer",
-      fixes: [{ label: "No", choose: (c) => ({ ...c, noEffect: { ...c.noEffect, [id]: said } }) }, leaveOut(id, "Leave it out of this game")] };
+      fixes: [{ label: "No", choose: (c) => ({ ...c, noEffect: { ...c.noEffect, [id]: said } }) }, leaveOut(id)] };
   },
   remembers_choice: (s, { ask }) => {
     const { id, obj } = s;

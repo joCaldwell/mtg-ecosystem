@@ -5,6 +5,8 @@ import { createDeck, requireViewableDeck } from "../src/deck/service.ts";
 import { setVisibility } from "../src/sharing.ts";
 import { blockUser } from "../src/safety.ts";
 import { createLink, createPlaygroup, createPost, joinByLink, playgroupPage, previewLink, removeMember } from "../src/playgroups.ts";
+import { hideLogEntry } from "../src/deck/log.ts";
+import { applyChanges, undo } from "../src/deck/membership.ts";
 import { suggestChanges } from "../src/deck/proposals.ts";
 import { postComment } from "../src/comments.ts";
 import { testDb } from "./helpers.ts";
@@ -57,6 +59,14 @@ test("a Playgroups deck, suggestions and presence reach only fellow members the 
     assert.deepEqual([owner, friend, rival, stranger].map(suggests), [false, true, false, false]);
     // A change already waiting for the owner answers like any send, so pending proposals cannot be probed.
     assert.equal(suggestChanges(db, friend, slug, { changes: [{ add: "id-forest" }] }).id, null);
+    assert.throws(() => suggestChanges(db, friend, slug, { changes: [{ add: "id-forest" }, { add: "id-forest" }] }), { status: 400 });
+    const edit = applyChanges(db, owner, deck, [{ action: "add", oracle_id: "id-solring" }], { kind: "edit" })!;
+    undo(db, owner, edit);
+    db.prepare("UPDATE log SET ts=datetime('now','+1 minute') WHERE deck_id=?").run(deck);
+    const changes = () => playgroupPage(db, friend, id, () => false).playgroup.activity.filter(e => e.kind === "changed");
+    assert.ok(changes().length);
+    hideLogEntry(db, owner, edit, true);
+    assert.deepEqual(changes(), []);
     const message = createPost(db, friend, id, "See you Friday");
     createPost(db, rival, id, "Blocked");
     postComment(db, friend, slug, "Nice deck");

@@ -6,13 +6,17 @@ use mtg_witness::{exec, record, setup};
 const TRUE_CONVICTION: &str = record!("fc299c1c-50f3-492a-b6b8-a3664bb72ab7");
 const DREADMAW: &str = record!("08c7db90-c0cf-4482-b7ee-bb033e5996d2");
 const GLISTENER_ELF: &str = record!("9d95d173-5c7f-4e0c-bcdc-9b90fcd7339b");
+const SYPHONER: &str = record!(witness_only "1b27303b-756e-45b9-956f-6bbbd83d31ab");
 const DICTATE: &str = record!("3d960d33-623a-4415-ae00-f8cffbc15f5a");
 const URZAS_ARMOR: &str = record!("e5fa232a-c8f2-4532-88bf-60d1223181b0");
 const EMPERION: &str = record!("bcd2f70c-36c2-44b2-9d4b-1000e9bb62b6");
 const ANGEL: &str = record!("b148578c-c0bf-4785-b97c-4b6f83028008");
+const ALARM: &str = record!("5b2364d7-a811-4595-a1b4-224c70555ffa");
+const PATH: &str = record!("d683d985-9888-4d21-8b5f-69e69ce4a03b");
 const HERMIT: &str = record!("69d2e5f3-2f4d-4a36-bcd5-181164ecd894");
 
-/// `seat`'s rows, each as `player: damage life poison commander totals loss`.
+/// `seat`'s rows, each as `player: damage life poison commander totals loss`,
+/// a planeswalker's as `player's: damage loyalty 0`.
 fn told(rows: &[CombatForecast]) -> String {
     let row = |row: &CombatForecast| {
         let result = row.result.as_ref().map_or(" ?".to_owned(), |r| {
@@ -22,7 +26,8 @@ fn told(rows: &[CombatForecast]) -> String {
             let loses = r.loses.map_or(String::new(), |why| format!(" {why:?}"));
             format!(" {} {} {}{commanders}{loses}", r.damage, r.life, r.poison)
         });
-        format!("{}:{result}", row.player.0)
+        let of = if row.permanent.is_some() { "'s" } else { "" };
+        format!("{}{of}:{result}", row.player.0)
     };
     rows.iter().map(row).collect::<Vec<_>>().join("; ")
 }
@@ -102,7 +107,7 @@ fn foretell((cards, board, attacks, block, want): Case, opening: &str) {
 #[test]
 fn a_forecast_says_what_the_attack_then_does() {
     let lethal = "1: 2 38 0 c21 CommanderDamage";
-    let cases: [Case; 6] = [
+    let cases: [Case; 7] = [
         // A double striking trampler kills its blocker first, then hits in full.
         (
             &[TRUE_CONVICTION, DREADMAW],
@@ -117,6 +122,14 @@ fn a_forecast_says_what_the_attack_then_does() {
             &[(0, 1), (1, 1)],
             None,
             ["1: 4 36 2"; 2],
+        ),
+        // CR 702.164c: toxic's poison comes in addition to the damage.
+        (
+            &[GLISTENER_ELF, SYPHONER],
+            "0B Glistener Elf; 0B Pestilent Syphoner",
+            &[(0, 1), (1, 1)],
+            None,
+            ["1: 1 39 2"; 2],
         ),
         (
             &[EMPERION],
@@ -146,6 +159,30 @@ fn a_forecast_says_what_the_attack_then_does() {
     for case in cases {
         foretell(case, "");
     }
+    // CR 120.3c: an attacked planeswalker has its own row, drafted or declared.
+    let mut g = setup(
+        &[crate::planeswalker::JACE, DREADMAW],
+        "any; 0B Colossal Dreadmaw; 0B Grizzly Bears; 1B Jace Beleren; libs Forest*8",
+    );
+    exec(&mut g, "to DeclareAttackers");
+    let d = g.req();
+    let jace = Candidate::Object { object: g.obj(2) };
+    let on = [
+        Candidate::Player {
+            player: PlayerId(1),
+        },
+        jace,
+    ]
+    .map(|c| vec![d.index(&c).unwrap()]);
+    let draft = g.draft_combat_forecast(d.player, &on).unwrap();
+    g.reply(&d, Answer::Pick { picks: on.to_vec() });
+    g.req();
+    let rows = &g.combat_forecasts()[0];
+    assert_eq!(
+        (told(&draft), told(rows)),
+        (told(rows), "1: 6 34 0; 1's: 2 1 0".into())
+    );
+    exec(&mut g, "to Main2; chk life 1=34; chk ctr 2:loyalty=1");
     // Only its controller learns that the face-down first striker is lethal.
     let hidden: Case = (
         &[TRUE_CONVICTION, HERMIT],
@@ -155,4 +192,15 @@ fn a_forecast_says_what_the_attack_then_does() {
         ["1: 4 36 0 c23 CommanderDamage"; 2],
     );
     foretell(hidden, "cast_down 0; pay 1,2,3; settle_stack; to_turn 0");
+    // CR 704.5d: a token exiled by the spell that still asks ceases to exist first.
+    let mut g = setup(
+        &[ALARM, PATH],
+        "any; 0B Grizzly Bears; 0B Plains*3; 0H Raise the Alarm; 0H Path to Exile; libs Forest*8",
+    );
+    exec(
+        &mut g,
+        "play 4 pay=1,2; atk 0->1; cast 5; t T0; pay 3; choice; opt y; choice; chk reason=0:SearchLibrary; chk zone T0=E",
+    );
+    assert_eq!(told(&g.combat_forecasts()[0]), "1: 2 38 0");
+    exec(&mut g, "pickc -; to Main2; chk life 1=38");
 }

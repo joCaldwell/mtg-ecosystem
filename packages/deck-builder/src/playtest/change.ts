@@ -2,10 +2,14 @@
 // (the public `./playtest` export): one reducer, so the two never disagree.
 // Browser-safe: no server-only import.
 import { withoutChance } from "./chance.ts";
-import { actionSchema, applyAction, checkSaveRoom, currentRules, view } from "./model.ts";
-import type { NextGame, PlaytestAction, PlaytestSession, PlaytestView, SeatDeck, TableCard } from "./model.ts";
+import { actionSchema, applyAction, type PlaytestAction } from "./actions.ts";
+import { checkSaveRoom, currentRules, view, type PlaytestSession, type PlaytestView, type SeatDeck } from "./frame.ts";
+import type { NextGame } from "./library.ts";
+import type { TableCard } from "./object.ts";
 export { expandView } from "./lean.ts";
-export { currentRules, defaultRow, FACE_DOWN_COPY, heldSinceTurnBegan, makeOpponent, ownFace, playedCard } from "./model.ts";
+export { currentRules, makeOpponent } from "./frame.ts";
+export { defaultRow, FACE_DOWN_COPY, ownFace, playedCard } from "./object.ts";
+export { heldSinceTurnBegan } from "./players.ts";
 
 /** Counts a save, refused before the version would pass what a stored
  * session reads back (a safe integer). */

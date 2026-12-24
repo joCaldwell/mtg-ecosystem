@@ -1,3 +1,5 @@
+import { addCard, patchCard, removeCard } from "./deck/card-edit.ts";
+import { guestDeck } from "./guest.ts";
 import { saveDeckLayout } from "./folders.ts";
 import { applicationPorts, SERVER_RELAY_PATH, type ApplicationFactory } from "./application.ts";
 import { approvePairing, createPairing, listServers, pairingDetails, pairingPending, pairingState, removeServer, renameServer, verifyServerKey } from "./servers.ts";
@@ -8,7 +10,8 @@ export type { Change } from "./changes.ts";
 import { agentConnections } from "./agent-status.ts";
 import { visitBackdrop } from "./art.ts";
 import { createDemo } from "./demo.ts";
-import { uiPreferences, setSidebarCollapsed } from "./preferences.ts";
+import { changeSleeves } from "./sleeves.ts";
+import { uiPreferences, setSidebarCollapsed, saveTableLook } from "./preferences.ts";
 // The app's one HTTP server (contract §10.1): the UI, its JSON API, the live
 // event stream, and the agent endpoint, all in the process that owns the
 // database. Every request resolves a principal and both doors call the same
@@ -32,8 +35,9 @@ import { clientIp, ipBucket, securityHeaders } from "./mode.ts";
 import { allowedRequest, getMode, localActor, publicOrigin, type Mode } from "./mode.ts";
 import { createToken, listTokens, revokeToken } from "./tokens.ts";
 import { activityPage, latestActivity } from "./activity.ts";
-import { cardsNamed, requireCardById, suggestNames } from "./cards.ts";
+import { cardsNamed, suggestNames } from "./cards.ts";
 import { PKG_ROOT, SCHEMA_VERSION, withTransaction } from "./db.ts";
+import { withReadContext } from "./read-context.ts";
 import { AppError, ServiceError } from "./errors.ts";
 import { getFocus, setFocus } from "./focus.ts";
 import { removeEngine, setEngine, updateBrief } from "./deck/brief.ts";
@@ -41,9 +45,9 @@ import { compareDecks, forkDeck } from "./deck/fork.ts";
 import { applyImport, diffImport, exportDeck, exportPublicDeck, previewNewImport } from "./deck/interop.ts";
 import { ownershipEvidence } from "./deck/sourcing.ts";
 import { cardHistory, hideLogEntry, listLog, unreviewedCount } from "./deck/log.ts";
-import { applyChanges, setQuantity, undo } from "./deck/membership.ts";
+import { applyChanges, undo } from "./deck/membership.ts";
 import { knownTokens, tokenPrintings } from "./deck/tokens.ts";
-import { getPower, setPowerTarget, recordPowerAssessment } from "./deck/power.ts";
+import { deckBrackets, getPower, setPowerTarget, recordPowerAssessment } from "./deck/power.ts";
 import {
   applyReview,
   listProposals,
@@ -58,17 +62,13 @@ import {
   deleteDeck,
   deleteSlot,
   deleteTag,
-  findDeckCard,
   listDecks,
-  organizeCard,
   renameDeck,
   requireDeck,
   requireViewableDeck,
   renameTag,
   setDeckCategory,
   setDeckParent,
-  shortlistCard,
-  unshortlistCard,
   updateSlot,
 } from "./deck/service.ts";
 import { getProfile, getDocumentEdit, listDocumentEdits, ruleDocumentEdit, setProfile } from "./documents.ts";
@@ -85,7 +85,7 @@ import {
 } from "./memory.ts";
 import { priceStatus, priceResolver, getPriceSource, setPriceSource } from "./prices.ts";
 import type { Jobs } from "./jobs.ts";
-import { SearchError, search } from "./search/index.ts";
+import { MAX_RESULTS, SEARCH_SORTS, SearchError, search } from "./search/index.ts";
 import { deckState, publicDeckState } from "./state.ts";
 import { listPublicDecks, recordView, type PublicDeckSort } from "./discover.ts";
 import { setPublishDecisions, setVisibility } from "./sharing.ts";
@@ -93,7 +93,7 @@ import { createArtPrintings, publicProfile, updateProfile } from "./profiles.ts"
 import { answerInvite, createLink, createPlaygroup, createPost, deletePost, inviteByHandle, joinByLink, leavePlaygroup, linkExists, markMentionsSeen,
   myPlaygroups, playgroupInbox, playgroupPage, previewLink, removeMember, updatePlaygroup } from "./playgroups.ts";
 import { linkPreview, withPreview } from "./preview.ts";
-import { readPlaytest, startPlaytest, changePlaytest, savePlaytestUi, saveObservation, tableCard } from "./playtest/service.ts";
+import { readPlaytest, startPlaytest, changePlaytest, savePlaytestUi, saveObservation, tokenSource } from "./playtest/service.ts";
 import { logging } from "./logging.ts";
 import { CARD_IMAGE_ROUTE, imagePath } from "./image-source.ts";
 import { createCardImages, type CardImageOptions } from "./card-images.ts";
@@ -195,13 +195,19 @@ function acceptedEncodings(req: IncomingMessage): Array<"br" | "gzip"> {
   if (gzip > 0) return ["gzip"];
   return [];
 }
-function compressed(req: IncomingMessage, body: string): { encoding: "br" | "gzip"; data: Buffer } | null {
+function compressed(req: IncomingMessage, body: string, preferBrotli: boolean): { encoding: "br" | "gzip"; data: Buffer } | null {
   if (body.length < 1024) return null;
-  const preferred = acceptedEncodings(req)[0];
-  if (preferred === "br") return { encoding: "br", data: brotliCompressSync(body, { params: {
-    [zlib.BROTLI_PARAM_QUALITY]: 5, [zlib.BROTLI_PARAM_LGWIN]: 22, [zlib.BROTLI_PARAM_SIZE_HINT]: Buffer.byteLength(body) } }) };
-  if (preferred === "gzip") return { encoding: "gzip", data: gzipSync(body, { level: 3 }) };
-  return null;
+  const accepted = acceptedEncodings(req);
+  if (!accepted.length) return null;
+  // Playtest payloads are repeated undo frames where Brotli's wide window
+  // compresses ~200x; regular JSON API responses compress ~6-8x with fast gzip
+  // in sub-millisecond CPU time.
+  const encoding = preferBrotli ? accepted[0] : (accepted.includes("gzip") ? "gzip" : accepted[0]);
+  if (encoding === "br") return { encoding: "br", data: brotliCompressSync(body, { params: {
+    [zlib.BROTLI_PARAM_QUALITY]: preferBrotli ? 5 : 4,
+    ...(preferBrotli ? { [zlib.BROTLI_PARAM_LGWIN]: 22 } : {}),
+    [zlib.BROTLI_PARAM_SIZE_HINT]: Buffer.byteLength(body) } }) };
+  return { encoding: "gzip", data: gzipSync(body, { level: 3 }) };
 }
 
 export function createApp(db: Database, opts: AppOptions = {}) {
@@ -321,7 +327,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   route("POST", /^\/api\/public\/decks\/([0-9A-Za-z]+)\/suggestions$/, (actor, [slug], body) => {
     const { id, owner, deck_id } = suggestChanges(db, actor, slug, body);
     if (id != null) notify(owner, { kind: "proposal", deck_id, resources: ["deck", "decks", "inbox"] });
-    return { proposal_id: id };
+    return { ok: true };
   });
   // The join page (§18.6): signed out too.
   publicRoute(/^\/api\/public\/playgroup-links\/([0-9A-Za-z]+)$/, (viewer, [code], _b, _u, req) => (guessed(code, req), previewLink(db, viewer, code)));
@@ -332,6 +338,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     cards: (db.prepare("SELECT COUNT(*) n FROM cards").get() as { n: number }).n,
     last_ingest: (db.prepare("SELECT value FROM meta WHERE key = 'last_ingest'").get() as { value: string } | undefined)?.value ?? null,
   }));
+  route("GET", /^\/api\/decks\/brackets$/, actor => deckBrackets(db, actor));
   route("GET", /^\/api\/decks$/, (actor) => listDecks(db, actor));
   route("POST", /^\/api\/decks$/, (actor, _p, body) => withTransaction(db, () => {
     spend(actor, "deck");
@@ -399,7 +406,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     state: state(actor, forkDeck(db, actor, { slug }, String(body.name ?? ""))),
   }));
 
-  publicRoute(/^\/api\/cards\/([0-9a-z-]+)\/table$/, (viewer, [id]) => ({ card: tableCard(db, viewer, id) }));
+  publicRoute(/^\/api\/cards\/([0-9a-z-]+)\/table$/, (viewer, [id]) => ({ card: tokenSource(db, viewer, id) }));
   // Owner's private solo table: capability-layer permissions and validation.
   // History comes as steps; a write answers lean when it can.
   route("GET", /^\/api\/decks\/(\d+)\/playtest$/, (actor, [id], _body, url) => readPlaytest(db, actor, num(id), url.searchParams.get("held")));
@@ -412,43 +419,17 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   route("POST", /^\/api\/decks\/(\d+)\/cards$/, (actor, [id], body) => withTransaction(db, () => {
     const deckId = num(id);
     const oracleId = String(body.oracle_id);
-    if (body.maybe) {
-      shortlistCard(db, actor, deckId, oracleId, String(body.maybe_note ?? ""));
-      organizeCard(db, actor, deckId, oracleId, { slotId: body.slot_id, secondarySlotIds: body.secondary_slot_ids });
-    }
-    else
-      applyChanges(
-        db,
-        actor,
-        deckId,
-        [{ action: "add", oracle_id: oracleId, slot_id: body.slot_id ?? undefined, secondary_slot_ids: body.secondary_slot_ids, role: body.role, quantity: body.quantity }],
-        { kind: "edit" },
-      );
+    addCard(db, actor, deckId, oracleId, body);
     return { state: state(actor, deckId) };
   }));
   route("PATCH", /^\/api\/decks\/(\d+)\/cards\/([0-9a-z-]+)$/, (actor, [id, oid], body) => withTransaction(db, () => {
     const deckId = num(id);
-    if (body.maybe !== undefined) {
-      const row = findDeckCard(db, actor, deckId, oid);
-      if (!row) throw new ServiceError(`${requireCardById(db, oid).name} is not in this deck`, 404);
-      if (body.maybe && !row.maybe)
-        applyChanges(db, actor, deckId, [{ action: "cut", oracle_id: oid, park: true }], { kind: "edit" });
-      if (!body.maybe && row.maybe)
-        applyChanges(db, actor, deckId, [{ action: "add", oracle_id: oid }], { kind: "edit" });
-    }
-    if (body.maybe_note !== undefined) shortlistCard(db, actor, deckId, oid, String(body.maybe_note));
-    if (body.role !== undefined)
-      applyChanges(db, actor, deckId, [{ action: "role", oracle_id: oid, role: body.role }], { kind: "edit" });
-    if (body.quantity !== undefined) setQuantity(db, actor, deckId, oid, num(body.quantity));
-    if (body.slot_id !== undefined || body.secondary_slot_ids !== undefined || body.tag_ids !== undefined)
-      organizeCard(db, actor, deckId, oid, { slotId: body.slot_id, secondarySlotIds: body.secondary_slot_ids, tagIds: body.tag_ids });
+    patchCard(db, actor, deckId, oid, body.quantity === undefined ? body : { ...body, quantity: num(body.quantity) });
     return { state: state(actor, deckId) };
   }));
   route("DELETE", /^\/api\/decks\/(\d+)\/cards\/([0-9a-z-]+)$/, (actor, [id, oid]) => {
     const deckId = num(id);
-    const row = findDeckCard(db, actor, deckId, oid);
-    if (row?.maybe) unshortlistCard(db, actor, deckId, oid);
-    else applyChanges(db, actor, deckId, [{ action: "cut", oracle_id: oid, quantity: "all" }], { kind: "edit" });
+    removeCard(db, actor, deckId, oid);
     return { state: state(actor, deckId) };
   });
   route("GET", /^\/api\/decks\/(\d+)\/cards\/([0-9a-z-]+)\/history$/, (actor, [id, oid]) => ({
@@ -548,7 +529,8 @@ export function createApp(db: Database, opts: AppOptions = {}) {
 
   // ---------- documents (contract §6) ----------
   route("PUT", /^\/api\/decks\/(\d+)\/brief$/, (actor, [id], body) => {
-    updateBrief(db, actor, num(id), { thesis: body.thesis, constraints_md: body.constraints_md });
+    updateBrief(db, actor, num(id), { thesis: body.thesis, constraints_md: body.constraints_md },
+      { thesis: body.expected?.thesis, constraints_md: body.expected?.constraints_md });
     return { state: state(actor, num(id)) };
   });
   route("POST", /^\/api\/decks\/(\d+)\/engines$/, (actor, [id], body) => {
@@ -589,7 +571,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
       });
     return {
       memories: memories.slice(0, 100), has_more: memories.length > 100,
-      scopes: listDecks(db, actor).map(d => ({ id: d.id, name: d.name, category: d.category })),
+      scopes: db.prepare("SELECT id, name, category FROM decks WHERE user_id = ? ORDER BY name").all(actor.user_id) as Array<{ id: number; name: string; category: string }>,
       budgets: getBudgets(db, actor),
       global_budget: { budget: global.budget, used: global.used, omitted: global.omitted },
     };
@@ -651,6 +633,8 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     };
   };
   route("PUT", /^\/api\/preferences\/folders$/, (actor, _p, body) => saveDeckLayout(db, actor, body));
+  route("POST", /^\/api\/preferences\/sleeves$/, (actor, _p, body) => changeSleeves(db, actor, body));
+  route("PUT", /^\/api\/preferences\/table$/, (actor, _p, body) => saveTableLook(db, actor, body));
   route("GET", /^\/api\/preferences$/, actor => uiPreferences(db, actor));
   route("GET", /^\/api\/agents$/, actor => agentConnections(db, actor));
   route("GET", /^\/api\/settings$/, settings);
@@ -712,9 +696,12 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   publicRoute(/^\/api\/search$/, (actor, _p, _b, url) => {
     const q = url.searchParams.get("q") ?? "";
     const deckParam = url.searchParams.get("deck");
+    const sort = SEARCH_SORTS.find((s) => s === (url.searchParams.get("sort") ?? "match"));
+    if (!sort) throw new ServiceError(`Sort by one of: ${SEARCH_SORTS.join(", ")}`);
     try {
       return search(db, actor, q, {
-        limit: Math.min(num(url.searchParams.get("limit") ?? 30), 100),
+        sort,
+        limit: Math.min(num(url.searchParams.get("limit") ?? 30), MAX_RESULTS),
         deckId: deckParam ? num(deckParam) : undefined,
         filterByDeckIdentity: url.searchParams.get("filter") !== "off",
         tokens: url.searchParams.get("tokens") === "on",
@@ -725,9 +712,10 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     }
   });
 
-  // Signed in: a live table's token art (pre-flight 3), never a catalog dump.
-  // `ids`: a playtest's own tokens, for the board it sends the engine.
-  route("GET", /^\/api\/token-printings$/, (_actor, _p, _b, url) => {
+  // Shared token facts by oracle id, readable without an account (§18.6): the
+  // tokens a table's cards make, never a catalog dump. `ids`: a playtest's own
+  // tokens, for the board it sends the engine.
+  publicRoute(/^\/api\/token-printings$/, (_viewer, _p, _b, url) => {
     const list = (name: string) => (url.searchParams.get(name) ?? "").split(",").filter(Boolean);
     return url.searchParams.has("ids") ? knownTokens(db, list("ids")) : tokenPrintings(db, list("made_by"));
   });
@@ -876,9 +864,9 @@ export function createApp(db: Database, opts: AppOptions = {}) {
           default: return value;
         }
       });
-      const playtest = PLAYTEST_PATH.test(url.pathname), packed = playtest ? compressed(req, body) : null;
+      const playtest = PLAYTEST_PATH.test(url.pathname), packed = compressed(req, body, playtest);
       if (!packed) {
-        res.writeHead(status, { "Content-Type": "application/json", ...(playtest ? { Vary: "Accept-Encoding" } : {}) });
+        res.writeHead(status, { "Content-Type": "application/json", Vary: "Accept-Encoding" });
         return void res.end(body);
       }
       res.writeHead(status, { "Content-Type": "application/json", "Content-Encoding": packed.encoding, Vary: "Accept-Encoding", "Content-Length": packed.data.length });
@@ -994,6 +982,17 @@ export function createApp(db: Database, opts: AppOptions = {}) {
       if (mode === "hosted" && req.method === "GET" && url.pathname === "/consent.js") {
         res.writeHead(200,{"Content-Type":"text/javascript"}); return void res.end(consentScript);
       }
+      // Guest edits have no account dispatch, command receipts or change notifications.
+      if (req.method === "POST" && url.pathname === "/api/guest/deck") {
+        if (mode !== "hosted") return json(404, { error: "Guest decks require hosted mode" });
+        if (req.headers.origin !== publicOrigin()) return json(403, { error: "Origin is required" });
+        rateLimit("unauthenticated", clientIp(req));
+        rateLimit("guest", clientIp(req));
+        if ((await readRequestBody(req)).length > 640000) throw new ServiceError("Browser deck request too large", 413);
+        const body = await readJson(req);
+        if (body.action?.kind === "search") rateLimit("anonymous_search", clientIp(req));
+        return json(200, guestDeck(db, body), true);
+      }
       // Health contains shared facts only; every other API/event request needs a principal.
       const actor = url.pathname === "/api/health" ? localActor() :
         await resolveActor(req,mode);
@@ -1057,18 +1056,18 @@ export function createApp(db: Database, opts: AppOptions = {}) {
         const isCommand = r.mutates && /^\/api\/(?:decks(?:\/|$)|memories(?:\/|$)|profile(?:\/|$)|document-edits(?:\/|$)|demo$|public\/decks\/.+\/fork$)/.test(url.pathname);
         const target = url.pathname.match(/^\/api\/decks\/(\d+)/)?.[1];
         const operation = `${req.method} ${url.pathname}`;
-        const outcome = isCommand ? executeCommand(db, actor!, {
+        const outcome = isCommand ? withReadContext(() => executeCommand(db, actor!, {
           operation, input: body, idempotency_key: typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"] : undefined,
           ...(target ? { deck: () => Number(target), expected_revision: body.expected_revision, expected_edit_version: body.expected_edit_version } : {}),
         }, () => {
           const value = r.handler(actor!, m.slice(1), body, url, req);
           if (value instanceof Promise) throw new Error("Commands must finish synchronously inside the transaction");
           return value;
-        }) : null;
-        const result = outcome ? { ...(outcome.value as object), command: outcome.command } : await r.handler(r.anonymous ? actor : actor!, m.slice(1), body, url, req);
+        })) : null;
+        const result = outcome ? { ...(outcome.value as object), command: outcome.command } : await withReadContext(() => r.handler(r.anonymous ? actor : actor!, m.slice(1), body, url, req));
         // Showing or hiding UI controls changes no data any view displays, so it
         // must not make every open view refetch (a price-source change still does).
-        const preferenceOnly = url.pathname === "/api/preferences/folders" || url.pathname === "/api/settings" && Object.keys(body).length > 0 && Object.keys(body).every(k => k === "sidebar_collapsed");
+        const preferenceOnly = url.pathname === "/api/preferences/sleeves" || url.pathname === "/api/preferences/table" || url.pathname === "/api/preferences/folders" || url.pathname === "/api/settings" && Object.keys(body).length > 0 && Object.keys(body).every(k => k === "sidebar_collapsed");
         if (r.mutates && !outcome?.command.replayed && url.pathname !== "/api/account" && !quiet.has(url.pathname)) notify(actor!.user_id, {
           kind: url.pathname.split("/")[2] ?? "change",
           resources: preferenceOnly ? ["preferences"] : outcome?.command.resources ?? commandResources(operation),

@@ -212,6 +212,7 @@ impl Walk<'_, '_> {
         };
         if object != what
             || !cost.colored.is_empty()
+            || !cost.parts.is_empty()
             || !cost.hybrid_mana.is_empty()
             || !self
                 .domain(*slot)?
@@ -225,7 +226,8 @@ impl Walk<'_, '_> {
     }
 
     /// CR 118.3, 608.2h: a generic price may use nonnegative arithmetic
-    /// over public battlefield counts. Use the common control-set audit.
+    /// over public counts: permanents, graveyards and a hand's size
+    /// (CR 400.2). Use the common control-set audit.
     fn audit_board_price(&self, amount: &Amount) -> Result<(), KirError> {
         match amount {
             Amount::Fixed { value } if !value.is_negative() => Ok(()),
@@ -236,6 +238,9 @@ impl Walk<'_, '_> {
                         ..
                     },
             } => self.audit_control_set(set),
+            Amount::Count {
+                set: set @ SetExpr::Matching { .. },
+            } => self.audit_verb_count(set),
             Amount::Times { factor, of } if !factor.is_negative() => self.audit_board_price(of),
             Amount::Sum { terms } if terms.len() >= 2 => terms
                 .iter()

@@ -1,9 +1,13 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
-import { drawThrow } from './draw-throw.ts';
+import { useContext, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { TableLookContext } from './TableLook.tsx';
+import { spin } from './throw-solids.ts';
+import { drawThrow, type DieFinish } from './draw-throw.ts';
 import { diceLane, type Lane } from './free-lane.ts';
 import { HZ, sceneSize, simulate, type ThrowResult, type ThrowScene } from './table-throw.ts';
 import { PlayIcon } from './PlayIcon.tsx';
 import styles from './PlayRollNotice.module.css';
+
+export { dieFinishes } from './draw-throw.ts';
 
 interface DiceState {
   current: ThrowResult | null;
@@ -14,8 +18,9 @@ interface DiceState {
  * until Clear dice or the next turn (`turn` changes). They land in the
  * table's largest free lane, its Clear chip at the lane's corner.
  * Only keep the latest outgoing throw if someone rolls in rapid succession. */
-export function TableDice({ result, landedId, turn, onLand, onClear }: {
+export function TableDice({ result, landedId, turn, onLand, onClear, instant }: {
   result: ThrowResult | undefined;
+  instant?: boolean;
   landedId: number | null;
   turn?: unknown;
   onLand: (id: number) => void;
@@ -45,7 +50,7 @@ export function TableDice({ result, landedId, turn, onLand, onClear }: {
 
   return <>
     {[leaving, current].map((roll) => roll && (
-      <TableThrow key={roll.id} result={roll} leaving={roll === leaving} onLane={roll === current ? setLane : undefined} onFinish={() => {
+      <TableThrow key={roll.id} result={roll} instant={!!instant && roll.id === id} leaving={roll === leaving} onLane={roll === current ? setLane : undefined} onFinish={() => {
         if (roll === leaving) setDice((old) => old.leaving === roll ? { ...old, leaving: null } : old);
         else onLand(roll.id);
       }} />
@@ -60,16 +65,18 @@ export function TableDice({ result, landedId, turn, onLand, onClear }: {
 }
 
 /** Keyed by publication. Resize and removal resume the displayed pose. */
-export function TableThrow({ result, onFinish, onLane, fading, leaving = false }: {
+export function TableThrow({ result, onFinish, onLane, fading, leaving = false, instant = false }: {
   result: ThrowResult;
   onFinish: () => void;
   /** Given, the throw lands in the table's free lane, measured once and told here. */
   onLane?: ((lane: Lane) => void) | undefined;
   fading?: boolean;
   leaving?: boolean;
+  instant?: boolean;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const initial = useRef(result);
+  const skin = useRef(useContext(TableLookContext).dice);
   const playback = useRef<{ scene: ThrowScene; frame: number; lane?: Lane; unit?: number } | null>(null);
   const laneTo = useRef(onLane);
   const finish = useRef(onFinish);
@@ -106,7 +113,7 @@ export function TableThrow({ result, onFinish, onLane, fading, leaving = false }
     let exit = 0, ticket = 0;
     let density = 1;
     const draw = () => drawThrow(ctx, state.scene, state.frame, exit, at && state.unit
-      ? { x: (at.x + at.w / 2) * density, y: (at.y + at.h / 2 + 0.4 * state.unit) * density, unit: state.unit * density } : undefined);
+      ? { x: (at.x + at.w / 2) * density, y: (at.y + at.h / 2 + 0.4 * state.unit) * density, unit: state.unit * density } : undefined, skin.current);
     const resize = () => {
       const lane = state.lane;
       if (lane) {
@@ -125,7 +132,7 @@ export function TableThrow({ result, onFinish, onLane, fading, leaving = false }
     const tick = () => {
       const elapsed = performance.now() - start;
       if (leaving) exit = reduce.matches ? 1 : Math.min(1, elapsed / 360);
-      else state.frame = reduce.matches ? end : Math.min(end, Math.floor((elapsed * HZ) / 1000));
+      else if (state.frame !== end) state.frame = instant || reduce.matches ? end : Math.min(end, Math.floor((elapsed * HZ) / 1000));
       draw();
       if (leaving ? exit === 1 : state.frame === end) finish.current();
       else ticket = view.requestAnimationFrame(tick);
@@ -138,6 +145,23 @@ export function TableThrow({ result, onFinish, onLane, fading, leaving = false }
       observer.disconnect();
       view.cancelAnimationFrame(ticket);
     };
-  }, [leaving]);
+  }, [leaving, instant]);
   return <canvas ref={canvas} className={styles.throw} aria-hidden="true" data-toss={result.dice ? 'dice' : 'coin'} data-fading={fading || undefined} />;
+}
+
+// All finish samples show the same settled face, using the table renderer.
+let sample: ThrowScene | undefined;
+export function DieSample({ finish }: { finish: DieFinish }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(() => {
+    const ctx = canvas.current?.getContext('2d');
+    if (!ctx) return;
+    if (!sample) {
+      sample = simulate({ id: 129, coins: [], dice: [{ sides: 20, value: 20 }] }, 1);
+      const body = sample.bodies[0]!;
+      body.frames = [{ position: [0, 0, .92], rotation: spin(body.frames.at(-1)!.rotation, [-.7, .68, .25], .2) }];
+    }
+    drawThrow(ctx, sample, 0, 0, { unit: 112, x: 118, y: 152 }, finish);
+  }, [finish]);
+  return <canvas ref={canvas} width={256} height={256} aria-hidden="true" />;
 }

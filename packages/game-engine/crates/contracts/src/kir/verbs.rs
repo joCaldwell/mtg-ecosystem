@@ -11,19 +11,21 @@ mod rules;
 mod tokens;
 
 pub use changes::{
-    Change, ChangeOp, ColorsValue, CopyException, GrantedAbility, Layer, SubtypeFamily, Supertype,
+    Change, ChangeOp, ColorsValue, CopyException, GrantedAbility, Layer, SubtypeFamily,
+    SubtypesValue, Supertype,
 };
-pub use continuous::{CombatScope, ContinuousKind, Until};
+pub use continuous::{CombatScope, Until};
 pub use counters::{
     CounterKind, CounterPart, CounterSelection, EntryCounter, ObjectDesignation, PlayerCounterKind,
     PlayerCounters, SplitHalf, plain_counter_name,
 };
 pub use movement::{
-    AttackEntry, ClearedStatus, Destination, FaceChange, FaceDownEntry, FaceDownListing,
-    LibraryPartitionDestination, SearchGroup, SearchSpec, SelectionZone,
+    AttackEntry, ClearedStatus, Destination, EntryFace, FaceDownEntry, FaceDownListing,
+    LibraryOrder, LibraryPartitionDestination, LibraryPlace, SearchGroup, SearchSpec,
 };
 pub use play::{
-    PermissionCost, PermissionMana, PlayAction, PlayCost, PlayZone, SpendAs, TurnUseLimit,
+    PermissionCost, PermissionMana, PlayAction, PlayCost, PlayHolder, PlayZone, SpendAs,
+    TurnUseLimit,
 };
 pub use rules::{
     DelayedEvent, EventChange, InstallableRule, MoveCause, NamedTurn, ReplacedEvent, ReplacedKind,
@@ -145,6 +147,10 @@ pub enum Verb {
         player: PlayerExpr,
         count: u32,
     },
+    /// CR 106.4: each of these players loses all unspent mana.
+    LoseMana {
+        player: PlayerExpr,
+    },
     /// CR 614.10: each of these players skips `what` as it would next begin
     /// for them. One that begins first uses nothing up (CR 614.10a).
     Skip {
@@ -157,6 +163,10 @@ pub enum Verb {
     /// the turn goes straight to its cleanup step once the instructions after
     /// this one are done.
     EndTurn {},
+    /// CR 732.1: it becomes day or night for the whole game.
+    SetDayNight {
+        to: DayNight,
+    },
     Fight {
         first: Ref,
         second: Ref,
@@ -191,6 +201,12 @@ pub enum Verb {
     /// event, so an attachment whose host is in the set phases out
     /// indirectly with it.
     PhaseOut {
+        what: SetExpr,
+    },
+    /// CR 701.12a-b, 611.2a: the two permanents of `what` each come under
+    /// the control of the other's controller, with one timestamp and no end.
+    /// Nothing happens unless both are there under different controllers.
+    ExchangeControl {
         what: SetExpr,
     },
     /// CR 120.6, 506.4: the permanents lose a status that is no
@@ -267,6 +283,9 @@ pub enum Verb {
         /// CR 508.4: the tokens enter attacking.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         attacking: Option<AttackEntry>,
+        /// CR 122.6, 614.1c: each token enters with these counters.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        counters: Vec<EntryCounter>,
     },
     /// CR 701.17.
     Mill {
@@ -277,18 +296,23 @@ pub enum Verb {
     /// The moved cards are the step's public result (CR 400.7). With
     /// `until`, cards are exiled one at a time until `amount` exiled cards
     /// match it or the library is empty; each card is tested as it is in
-    /// exile (CR 701.57a, 702.85a).
+    /// exile (CR 701.57a, 702.85a). `linked` cards are "exiled with" the
+    /// ability's source (CR 607.2a).
     ExileLibraryTop {
         player: PlayerExpr,
         amount: Amount,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         until: Option<Pred>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        linked: bool,
     },
     /// CR 611.2a-c, 400.7: grant play from exile or the graveyard.
     /// A granted ability fixes its recipients as the effect begins.
     GrantPlay {
         what: SetExpr,
         action: PlayAction,
+        #[serde(default, skip_serializing_if = "PlayHolder::is_you")]
+        holder: PlayHolder,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cost: Option<PermissionCost>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -329,6 +353,9 @@ pub enum Verb {
         /// Omitting the count discards the entire hand without a choice.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         amount: Option<Amount>,
+        /// CR 107.1c, 608.2d: at most `amount`, or without one any number.
+        #[serde(default, skip_serializing_if = "is_false")]
+        up_to: bool,
         #[serde(default, skip_serializing_if = "is_false")]
         random: bool,
         /// CR 701.9a-b, 609.3: the cards to discard, with no count and no
@@ -345,6 +372,9 @@ pub enum Verb {
         player: PlayerExpr,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         count: Option<Amount>,
+        /// CR 107.1c, 608.2d: at most `count`, or without one any number.
+        #[serde(default, skip_serializing_if = "is_false")]
+        up_to: bool,
         what: SetExpr,
     },
     /// CR 106.4.
@@ -354,10 +384,9 @@ pub enum Verb {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         spend_restriction: Option<ManaUnitRule>,
         /// CR 106.4, 500.5, 514.2: "Until end of turn, you don't lose this
-        /// mana as steps and phases end." The mana empties only as a
-        /// cleanup step ends.
-        #[serde(default, skip_serializing_if = "is_false")]
-        kept_until_end_of_turn: bool,
+        /// mana as steps and phases end."
+        #[serde(default, skip_serializing_if = "crate::ManaUntil::is_step")]
+        until: crate::ManaUntil,
     },
     /// CR 701.23.
     Search {
@@ -381,11 +410,7 @@ pub enum Verb {
     /// CR 611.2a-c, 613.1, 613.7b: one resolving continuous effect. Its
     /// changes apply, each in its own layer, to the set captured as the verb
     /// is performed, for the stated duration.
-    Continuous {
-        what: SetExpr,
-        changes: Vec<Change>,
-        until: Until,
-    },
+    Continuous(Lasting<Fixed>),
     /// CR 508.1c-d, 509.1b, 611.2c: combat rules that last `until`. A named
     /// scope is one object (`One`) or every legal member of a variable
     /// occurrence (`Targets{[0]}`), one stored effect per member (CR 608.2b).
@@ -404,10 +429,10 @@ pub enum Verb {
         rule: InstallableRule,
         until: Until,
     },
-    /// CR 701.27.
+    /// CR 701.27a: every member turns its other printed face up together;
+    /// one that can't is skipped.
     ChangeFace {
-        what: Ref,
-        change: FaceChange,
+        what: SetExpr,
     },
     /// CR 701.22a, 701.25a: privately partition a library prefix. Order
     /// the unchosen cards on top and send the chosen cards to `destination`.
@@ -495,6 +520,7 @@ impl Verb {
                 Destination::ExileLinkedToSource { face_down } => Some(*face_down),
                 _ => None,
             },
+            Self::ExileLibraryTop { linked: true, .. } => Some(false),
             _ => None,
         }
     }
@@ -612,12 +638,21 @@ impl Verb {
         }
     }
 
-    /// A signed P/T change, a P/T switch or a keyword grant, alone, for a
-    /// duration its [`ContinuousKind`] admits (CR 611.2a-c, 613.1f,
-    /// 613.4c-d, 514.2).
+    pub fn continuous(what: SetExpr, until: Until, changes: Vec<Change>) -> Self {
+        Self::Continuous(Lasting {
+            hold: Fixed { what, until },
+            changes,
+        })
+    }
+
+    /// A signed P/T change, a P/T switch or a keyword grant, alone, for an
+    /// admitted duration (CR 611.2a-c, 613.1f, 613.4c-d, 514.2).
     pub fn temporary_modification(&self) -> Option<(&SetExpr, &Change)> {
         match self {
-            Self::Continuous { what, changes, .. } => match changes.as_slice() {
+            Self::Continuous(Lasting {
+                hold: Fixed { what, .. },
+                changes,
+            }) => match changes.as_slice() {
                 [change]
                     if change.grants_unquoted()
                         || matches!(
@@ -637,20 +672,21 @@ impl Verb {
     /// no announced target, so it changes every object of its set alike.
     /// Returns that set.
     pub fn uniform_continuous(&self) -> Option<&SetExpr> {
-        let Self::Continuous {
-            what,
+        let Self::Continuous(Lasting {
+            hold: Fixed { what, until },
             changes,
-            until,
-        } = self
+        }) = self
         else {
             return None;
         };
         // The changes alone, on a set that names no target.
-        let changes_only = Node::Do(Self::Continuous {
-            what: SetExpr::source(),
+        let changes_only = Node::Do(Self::Continuous(Lasting {
+            hold: Fixed {
+                what: SetExpr::source(),
+                until: until.clone(),
+            },
             changes: changes.clone(),
-            until: until.clone(),
-        });
+        }));
         target_slots(&changes_only).is_empty().then_some(what)
     }
 
@@ -667,6 +703,8 @@ impl Verb {
             Self::Tap { what }
             | Self::Untap { what }
             | Self::PhaseOut { what }
+            | Self::ChangeFace { what }
+            | Self::ExchangeControl { what }
             | Self::ClearStatus { what, .. }
             | Self::Destroy {
                 what,
@@ -679,7 +717,7 @@ impl Verb {
                     | Destination::ExileLinkedToSource { .. }
                     | Destination::ExileUntilSourceLeaves
                     | Destination::OwnerHand
-                    | Destination::OwnerLibraryShuffled
+                    | Destination::Library { .. }
                     | Destination::Battlefield { .. },
             }
             // CR 608.2g: the legal members are cast one at a time.
@@ -771,19 +809,6 @@ impl Verb {
         }
     }
 
-    /// A continuous effect's duration admitted by its kind; `None` for any
-    /// other verb.
-    pub fn continuous_admits_until(&self) -> Option<bool> {
-        match self {
-            Self::Continuous {
-                what,
-                changes,
-                until,
-            } => Some(ContinuousKind::duration_refusal(what, changes, until).is_none()),
-            _ => None,
-        }
-    }
-
     pub(crate) fn family(&self) -> VerbFamily {
         use VerbFamily as F;
         match self {
@@ -797,8 +822,10 @@ impl Verb {
             | Self::SetDesignation { .. }
             | Self::AddPhases { .. }
             | Self::AddTurns { .. }
+            | Self::LoseMana { .. }
             | Self::Skip { .. }
             | Self::EndTurn {}
+            | Self::SetDayNight { .. }
             | Self::Discard { .. } => F::Player,
             Self::GrantPlay { .. } | Self::Play { .. } | Self::AdditionalLandPlays { .. } => {
                 F::Play
@@ -829,10 +856,11 @@ impl Verb {
             | Self::Shuffle { .. }
             | Self::PartitionLibraryTop { .. } => F::Library,
             Self::AddMana { .. } => F::Mana,
-            Self::Continuous { .. }
+            Self::Continuous(_)
             | Self::SetCombatRules { .. }
             | Self::InstallReplacement { .. }
             | Self::InstallRule { .. }
+            | Self::ExchangeControl { .. }
             | Self::Attach { .. } => F::Modify,
         }
     }
@@ -856,6 +884,16 @@ pub enum PlayerResult {
     Wins,
     /// CR 104.3e, 104.5: the player leaves the game (CR 800.4a).
     Loses,
+}
+
+/// CR 732.1: the designation the whole game has; none until one is set.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum DayNight {
+    Day,
+    Night,
 }
 
 /// A phase kind [`Verb::AddPhases`] adds or [`Cond::CurrentPhase`] reads.

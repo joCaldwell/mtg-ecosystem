@@ -2,6 +2,7 @@
 mod build;
 mod hints;
 pub(in crate::engine) use build::candidate_index;
+pub(in crate::engine) use hints::most_payments;
 #[cfg(any(test, feature = "testkit"))]
 mod intent;
 mod project;
@@ -94,9 +95,6 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
         | Frame::Blockers { .. }
         | Frame::DamageChoice { .. }
         | Frame::Discard { .. } => return txn.combat_request(),
-        Frame::SacrificeCost { .. } => {
-            return txn.sacrifice_request();
-        }
         Frame::ChosenObjectCost { counter_source, .. } => {
             return txn.chosen_cost_request(*counter_source);
         }
@@ -126,22 +124,52 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
         Frame::ChooseModes { .. } => return txn.mode_decision(),
         Frame::AdditionalCosts { .. } => {
             let entry = txn.top()?;
+            if optional_costs::open_pick(txn, entry)?.is_some() {
+                return optional_costs::open_pick_decision(txn, entry);
+            }
+            let all = txn.optional_cost_declarations(entry)?;
             let declarations = txn.offered_optional_costs(entry)?;
             let candidates: Vec<_> = declarations
                 .iter()
-                .map(|(key, option)| Candidate::AdditionalCost {
-                    id: option.wire_name(*key),
-                    mana: option.mana_paid(),
+                .map(|(key, option)| Candidate::CastOption {
+                    option: (0..)
+                        .zip(&all)
+                        .find_map(|(id, (own, _))| (own == key).then_some(id))
+                        .unwrap_or_default(),
+                    label: decision_context::option_offer(option)
+                        .unwrap_or_else(|| "Cast cost".into()),
+                    mana: decision_context::plain_mana(option),
+                    instead: option.alternative(),
+                    player: key.opponent(),
+                    source: key.given().and_then(|given| given.source()),
                 })
                 .collect();
             let max = candidates.len() as u32;
-            let required = txn.required_alternative_cost(entry)?.and_then(|required| {
-                declarations
-                    .iter()
-                    .position(|(key, _)| *key == required)
-                    .map(|i| i as u32)
-            });
-            if required.is_some() || declarations.iter().any(|(_, c)| c.repeats()) {
+            // The candidates of which one is chosen, and whether it has to be.
+            let mut groups: Vec<(Vec<u32>, u32)> = vec![];
+            let mut group = |least, belongs: &dyn Fn(&optional_costs::KeyedOption<'_>) -> bool| {
+                let members = (0..).zip(&declarations).filter(|(_, row)| belongs(row));
+                let members: Vec<u32> = members.map(|(i, _)| i).collect();
+                if !members.is_empty() {
+                    groups.push((members, least));
+                }
+            };
+            let required = txn.required_option(entry)?;
+            let needed = |key: &cast::OptionRef| required.is_some_and(|required| key.is(required));
+            group(1, &|(key, _)| needed(key));
+            // CR 118.8: exactly one branch of a required choice.
+            group(1, &|(_, option)| option.branch());
+            // CR 702.174a: one opponent.
+            group(0, &|(key, _)| key.opponent().is_some() && !needed(key));
+            // CR 118.9a: one alternative cost.
+            if declarations.iter().filter(|(_, c)| c.alternative()).count() > 1 {
+                group(0, &|(_, option)| option.alternative());
+            }
+            let bound = optional_costs::aura_rules(txn, entry, &declarations)?;
+            if !groups.is_empty()
+                || !bound.is_empty()
+                || declarations.iter().any(|(_, c)| c.repeats())
+            {
                 // CR 702.33c: allow any number of selections of the
                 // repeatable cost. Other declarations stay single-use.
                 let singles = declarations
@@ -157,8 +185,11 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                         count: 1,
                     }]
                 };
+                rules.extend(bound);
                 let limits = optional_costs::repeat_limits(txn, entry, &declarations)?;
-                let allowed: Vec<_> = (0..max).filter(|i| Some(*i) != required).collect();
+                let allowed: Vec<_> = (0..max)
+                    .filter(|i| !groups.iter().any(|(members, _)| members.contains(i)))
+                    .collect();
                 let once = allowed
                     .iter()
                     .filter(|i| !declarations[**i as usize].1.repeats())
@@ -173,12 +204,12 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                     JointRule::PickedAtMost { candidates, count }
                 }));
                 let mut slots = Vec::new();
-                if let Some(index) = required {
+                for (allowed, min) in groups {
                     slots.push(Slot {
                         role: SlotRole::Choice,
                         subject: None,
-                        allowed: vec![index],
-                        min: 1,
+                        allowed,
+                        min,
                         max: 1,
                         repeat: false,
                     });
@@ -305,7 +336,7 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
         }
         Frame::DeclarationPayment { payment } => txn.declaration_payment_request(payment)?,
         Frame::ManaAbility { activation } => return txn.permanent_mana_request(activation),
-        Frame::ManaTrigger { mana } => txn.mana_child_request(mana)?,
+        Frame::ManaTrigger { mana } => return txn.mana_child_request(mana),
         Frame::CommanderReturn {
             object,
             destination,

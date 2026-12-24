@@ -1,0 +1,679 @@
+//! Action, phase, status, counter, target, activation, and sacrifice trigger patterns.
+
+use mtg_contracts::kir;
+
+use super::{host_of, only, pattern, player_match, subject, tiers, unbound};
+use crate::ast;
+use crate::compose::{
+    Atom, BeginningStep, Card, Context, EventPattern, Failure, PlayerExpr, Pred, SetExpr, Shape,
+    Subject, attached_host, cast_object, cast_trigger, class, linked_exile, lower_event_filter,
+    present_fields, shared_value, trigger_field, unsupported,
+};
+use crate::operands::one_filter as one;
+
+/// CR 115.1, 601.2c: "a spell that targets this [permanent]" or "a spell
+/// that targets a [filtered permanent]" is the cast event without the
+/// target clause, which then names the source or reads some permanent
+/// the spell targets as it became cast.
+pub(super) fn cast(
+    card: &Card<'_>,
+    trigger: &ast::Trigger,
+    cast: &ast::TriggerCast,
+) -> Result<EventPattern, Failure> {
+    if let ast::TriggerCastWhat::ObjectFilter(what) = &*cast.what
+        && let Some(ast::DamageHistoryPredicateSourceTo::ObjectRef(targets)) =
+            what.targets.as_deref()
+    {
+        let target = match targets.as_ref() {
+            ast::ObjectRef::SelfObject(_) => Some(None),
+            ast::ObjectRef::This(_) if crate::references::names_source(targets) => Some(None),
+            other => one(other).map(Some),
+        };
+        if let Some(target) = target {
+            let target = target.map(lower_event_filter).transpose()?;
+            let mut what = what.clone();
+            what.targets = None;
+            let mut stripped = (*cast).clone();
+            stripped.what = Box::new(ast::TriggerCastWhat::ObjectFilter(what));
+            let (mut event, _) = pattern(card, &ast::Trigger::Cast(Box::new(stripped)))?;
+            let EventPattern::Cast {
+                targets_source,
+                target: slot,
+                ..
+            } = &mut event
+            else {
+                return Err(unsupported("compose.block", "trigger:targets:event"));
+            };
+            match target {
+                Some(target) => *slot = target,
+                None => *targets_source = true,
+            }
+            return Ok(event);
+        }
+    }
+    tiers(
+        trigger,
+        None,
+        cast_trigger(cast, Context::Triggered),
+        || Ok(None),
+    )
+}
+
+/// CR 702.122b. The recipient is the source of the paid ability.
+pub(super) fn crews(
+    card: &Card<'_>,
+    trigger: &ast::Trigger,
+    t: &ast::TriggerRecipient,
+) -> Result<EventPattern, Failure> {
+    if let Some(field) = trigger.first_unread_field(&["what", "recipient"]) {
+        return Err(trigger_field("crews", field));
+    }
+    let source =
+        lower_event_filter(one(&t.recipient).ok_or_else(|| trigger_field("crews", "recipient"))?)?;
+    Ok(EventPattern::BecomesTapped {
+        object: subject(card, &t.what)?,
+        activator: None,
+        produced: None,
+        any_ability: false,
+        untapped: false,
+        payment: Some(mtg_contracts::kir::TapPayment {
+            keyword: mtg_contracts::KeywordAbility::Crew,
+            source,
+        }),
+    })
+}
+
+pub(super) fn taps_for_mana(
+    card: &Card<'_>,
+    trigger: &ast::Trigger,
+    tapped: &ast::TriggerTapsForMana,
+) -> Result<EventPattern, Failure> {
+    let fail = |field| trigger_field("taps-for-mana", field);
+    if let Some(field) =
+        trigger.first_unread_field(&["what", "who", "producing", "producingChosenColor"])
+    {
+        return Err(fail(field));
+    }
+    // CR 106.12a: "for {C}", "for mana of the chosen color".
+    let produced = match (tapped.producing, &tapped.producing_chosen_color) {
+        (None, None) => None,
+        (Some(symbol), None) => Some(kir::ProducedType::Is {
+            color: crate::rules::activations::mana_symbol(symbol.as_str())?,
+        }),
+        (None, Some(chosen)) if chosen.which == ast::ObjectFilterChosenColorWhich::Chosen => {
+            Some(kir::ProducedType::SourceChosen {})
+        }
+        _ => return Err(fail("producingChosenColor")),
+    };
+    let object = match tapped.what.as_ref() {
+        what if crate::references::names_source(what) => Pred::source(),
+        ast::ObjectRef::Variant29(host) => attached_host(card, host)?,
+        what => {
+            let printed = one(what).ok_or_else(|| fail("what"))?;
+            let mut plain = printed.clone();
+            let relation = shared_value(printed, &mut plain, |operand| {
+                if linked_exile::read(operand) {
+                    Ok(SetExpr::LinkedExile {
+                        filter: kir::Pred::default(),
+                    })
+                } else {
+                    Err(fail("characteristicRelations"))
+                }
+            })?;
+            let mut pred = lower_event_filter(&plain)?;
+            pred.0.extend(relation);
+            pred
+        }
+    };
+    let activator = match tapped.who.as_deref() {
+        Some(who) => player_match(who).ok_or_else(|| fail("who"))?,
+        None => PlayerExpr::EachPlayer,
+    };
+    Ok(EventPattern::BecomesTapped {
+        object,
+        activator: Some(activator),
+        produced,
+        any_ability: false,
+        payment: None,
+        untapped: false,
+    })
+}
+
+/// CR 605.1b: "Whenever a land's ability causes you to add one or more mana
+/// of the chosen color".
+pub(super) fn adds_mana(
+    trigger: &ast::Trigger,
+    added: &ast::TriggerAddsManaFromAbility,
+) -> Result<EventPattern, Failure> {
+    let fail = |field| trigger_field("adds-mana-from-ability", field);
+    if let Some(field) = trigger.first_unread_field(&["who", "abilitySource", "color", "quantity"])
+    {
+        return Err(fail(field));
+    }
+    if added.color.which != ast::ObjectFilterChosenColorWhich::Chosen
+        || added.quantity.op != ast::ComparisonOp::Ge
+        || !matches!(&*added.quantity.value, ast::Amount::Fixed(n) if n.value == 1)
+    {
+        return Err(fail("quantity"));
+    }
+    let source = one(&added.ability_source).ok_or_else(|| fail("abilitySource"))?;
+    Ok(EventPattern::BecomesTapped {
+        object: lower_event_filter(source)?,
+        activator: Some(player_match(&added.who).ok_or_else(|| fail("who"))?),
+        produced: Some(kir::ProducedType::SourceChosen {}),
+        any_ability: true,
+        payment: None,
+        untapped: false,
+    })
+}
+
+pub(super) fn counter_change(
+    card: &Card<'_>,
+    trigger: &ast::Trigger,
+    change: &ast::TriggerCounterChange,
+) -> Result<EventPattern, Failure> {
+    let name = trigger.tag();
+    let you = PlayerExpr::you(Context::Triggered);
+    tiers(trigger, None, Err(unbound()), || {
+        use ast::{CounterChangeMatch, CounterChangeRecipient, CounterChangeSingleRecipient};
+        use ast::{
+            ObjectFilterCounterConstraintsItemCounter as PrintedCounter,
+            TriggerCounterChangeDirection as Direction,
+        };
+        let shape = (change.direction, change.r#match.as_ref());
+        let per_counter = matches!(shape, (Direction::Put, CounterChangeMatch::Each(_)));
+        let placement = per_counter
+            || matches!(
+                shape,
+                (Direction::Put, CounterChangeMatch::OneOrMore(m))
+                    if m.recipients == ast::CounterChangeMatchOneOrMoreRecipients::Each
+            );
+        if per_counter && change.by.is_some() {
+            return Err(trigger_field(name, "by"));
+        }
+        if !only(trigger, &["direction", "counter", "on", "match", "by"])
+            || change.by.is_some() && !placement
+        {
+            return Ok(None);
+        }
+        let crossing = match shape {
+            _ if placement => None,
+            (Direction::Put, CounterChangeMatch::CrossesUpward(m)) => Some((
+                u32::try_from(m.threshold)
+                    .ok()
+                    .filter(|&threshold| threshold > 0)
+                    .ok_or_else(|| trigger_field(name, "match.threshold"))?,
+                true,
+            )),
+            (Direction::Remove, CounterChangeMatch::LastRemoved(_)) => Some((1, false)),
+            _ => return Err(trigger_field(name, "match")),
+        };
+        let CounterChangeRecipient::CounterChangeSingleRecipient(recipient) = &*change.on else {
+            return Err(trigger_field(name, "on"));
+        };
+        let CounterChangeSingleRecipient::Object(object) = &**recipient else {
+            return Err(trigger_field(name, "on"));
+        };
+        let counter = match &*change.counter {
+            PrintedCounter::CounterSpec(counter) => Some(
+                crate::operands::object_counter_kind(&counter.r#type)
+                    .map_err(|_| trigger_field(name, "counter"))?,
+            ),
+            PrintedCounter::Any if placement && !per_counter => None,
+            _ => return Err(trigger_field(name, "counter")),
+        };
+        let object = subject(card, &object.what)?;
+        if let Some((threshold, increasing)) = crossing {
+            return Ok(Some(EventPattern::CounterThreshold {
+                object,
+                counter: counter.ok_or_else(|| trigger_field(name, "counter"))?,
+                threshold,
+                increasing,
+            }));
+        }
+        let placer = match change.by.as_deref() {
+            None => None,
+            Some(ast::PlayerRef::You(_)) => Some(you),
+            Some(ast::PlayerRef::AnOpponent(_)) => Some(PlayerExpr::opponents(Context::Triggered)),
+            _ => return Err(trigger_field(name, "by")),
+        };
+        Ok(Some(EventPattern::CountersPlaced {
+            object,
+            counter,
+            placer,
+            per_counter,
+        }))
+    })
+}
+
+pub(super) fn phase_begins(
+    card: &Card<'_>,
+    trigger: &ast::Trigger,
+    phase: &ast::TriggerVariant37,
+) -> Result<EventPattern, Failure> {
+    let name = trigger.tag();
+    let step = match phase.phase {
+        ast::PhaseName::Upkeep => Ok(BeginningStep::Upkeep),
+        ast::PhaseName::DrawStep => Ok(BeginningStep::Draw),
+        ast::PhaseName::EndStep => Ok(BeginningStep::End),
+        // CR 507.1, 511.1: the beginning and end of combat steps.
+        ast::PhaseName::Combat => Ok(BeginningStep::BeginningOfCombat),
+        ast::PhaseName::EndOfCombat => Ok(BeginningStep::EndOfCombat),
+        // CR 505.1a: the main phase before combat, and every main
+        // phase after it. CR 505.1b: the turn's second main phase.
+        ast::PhaseName::PrecombatMain => Ok(BeginningStep::PrecombatMain),
+        ast::PhaseName::PostcombatMain => Ok(BeginningStep::PostcombatMain),
+        ast::PhaseName::SecondMain => Ok(BeginningStep::SecondMain),
+        _ => Err(unsupported(
+            "abilities.trigger.phase",
+            "unsupported beginning step",
+        )),
+    };
+    let typed = step.and_then(|step| {
+        use ast::TriggerVariant37Whose::TurnOwner as Whose;
+        let active = match *phase.whose {
+            ast::TriggerVariant37Whose::PlayerRef(ref who)
+                if matches!(**who, ast::PlayerRef::EnchantedPlayer(_)) =>
+            {
+                player_match(who).ok_or_else(|| trigger_field(name, "whose"))?
+            }
+            // CR 303.4b: "the upkeep of enchanted creature's controller".
+            ast::TriggerVariant37Whose::PlayerRef(ref who) if let Some(host) = host_of(who) => {
+                attached_host(card, host)?;
+                PlayerExpr::ControllerOf {
+                    object: kir::Ref::AttachedTo,
+                }
+            }
+            Whose(ast::TurnOwner::Your) => PlayerExpr::you(Context::Triggered),
+            Whose(ast::TurnOwner::EachPlayer) => PlayerExpr::EachPlayer,
+            Whose(ast::TurnOwner::EachOpponent) => PlayerExpr::opponents(Context::Triggered),
+            _ => {
+                return Err(unsupported(
+                    "abilities.trigger.whose",
+                    "unsupported turn relation",
+                ));
+            }
+        };
+        Ok(EventPattern::StepBegins { step, active })
+    });
+    tiers(trigger, None, typed, || Ok(None))
+}
+
+/// CR 701.26a-b: a permanent's tap status changes in either direction.
+pub(super) fn tap_change(
+    card: &Card<'_>,
+    trigger: &ast::Trigger,
+    change: &ast::TriggerVariant25,
+) -> Result<EventPattern, Failure> {
+    let untapped = change.trigger == ast::TriggerVariant25Trigger::BecomesUntapped;
+    let attached = match Subject::of(&change.what, Shape::Event) {
+        Some(Subject::Source) => Some(EventPattern::BecomesTapped {
+            object: Pred::source(),
+            activator: None,
+            produced: None,
+            any_ability: false,
+            payment: None,
+            untapped,
+        }),
+        _ => None,
+    };
+    tiers(trigger, attached, Err(unbound()), || {
+        if !only(trigger, &["what"]) {
+            return Ok(None);
+        }
+        Ok(Some(EventPattern::BecomesTapped {
+            object: subject(card, &change.what)?,
+            activator: None,
+            produced: None,
+            any_ability: false,
+            payment: None,
+            untapped,
+        }))
+    })
+}
+
+pub(super) fn becomes_class_level(
+    trigger: &ast::Trigger,
+    change: &ast::TriggerBecomesClassLevel,
+) -> Result<EventPattern, Failure> {
+    tiers(
+        trigger,
+        None,
+        Ok(EventPattern::BecomesStatus {
+            object: Pred::source(),
+            status: kir::ObjectStatus::ClassLevel(class::level(change.level)?),
+        }),
+        || Ok(None),
+    )
+}
+
+pub(super) fn becomes_monstrous(
+    trigger: &ast::Trigger,
+    change: &ast::TriggerBecomesStatus,
+) -> Result<EventPattern, Failure> {
+    tiers(trigger, None, Err(unbound()), || {
+        if !only(trigger, &["what", "status"])
+            || !matches!(
+                Subject::of(&change.what, Shape::Event),
+                Some(Subject::Source)
+            )
+        {
+            return Ok(None);
+        }
+        Ok(Some(EventPattern::BecomesStatus {
+            object: Pred::source(),
+            status: kir::ObjectStatus::Designated(kir::ObjectDesignation::Monstrous),
+        }))
+    })
+}
+
+/// CR 709.5h: "When you unlock this door": this half gets its unlocked
+/// designation, as the Room enters or later.
+pub(super) fn unlocks_door(
+    card: &Card<'_>,
+    trigger: &ast::Trigger,
+    unlock: &ast::TriggerUnlocksDoor,
+) -> Result<EventPattern, Failure> {
+    match card.door {
+        Some(half) if matches!(unlock.who.as_ref(), ast::PlayerRef::You(_)) => {
+            Ok(EventPattern::BecomesStatus {
+                object: Pred::source(),
+                status: kir::ObjectStatus::Designated(kir::ObjectDesignation::Unlocked { half }),
+            })
+        }
+        _ => Err(trigger_field(trigger.tag(), "who")),
+    }
+}
+
+pub(super) fn turned_face_up_or_mutates(
+    card: &Card<'_>,
+    trigger: &ast::Trigger,
+    change: &ast::TriggerVariant33,
+) -> Result<EventPattern, Failure> {
+    let status = match change.trigger {
+        ast::TriggerVariant33Trigger::TurnedFaceUp => kir::ObjectStatus::FaceUp,
+        // CR 702.140d: this creature is what a mutating spell merged with.
+        ast::TriggerVariant33Trigger::Mutates => kir::ObjectStatus::Mutated,
+    };
+    let attached = match Subject::of(&change.what, Shape::Event) {
+        Some(Subject::Source) => Some(EventPattern::BecomesStatus {
+            object: Pred::source(),
+            status,
+        }),
+        _ => None,
+    };
+    tiers(trigger, attached, Err(unbound()), || {
+        if status != kir::ObjectStatus::FaceUp || !only(trigger, &["what"]) {
+            return Ok(None);
+        }
+        Ok(Some(EventPattern::BecomesStatus {
+            object: subject(card, &change.what)?,
+            status,
+        }))
+    })
+}
+
+/// CR 701.27f: tested right after the permanent turned over, so the
+/// face an ability names as its own is up whenever it can trigger.
+pub(super) fn transforms(
+    card: &Card<'_>,
+    trigger: &ast::Trigger,
+    change: &ast::TriggerTransforms,
+) -> Result<EventPattern, Failure> {
+    let name = trigger.tag();
+    tiers(trigger, None, Err(unbound()), || {
+        if !only(trigger, &["what", "into"]) {
+            return Ok(None);
+        }
+        let mut object = subject(card, &change.what)?;
+        match change.into.as_deref() {
+            Some(ast::TriggerTransformsInto::Filter(into)) => object
+                .0
+                .extend(crate::operands::lower_linked_event_filter(&into.filter)?.0),
+            Some(ast::TriggerTransformsInto::Face(_)) if object != Pred::source() => {
+                return Err(trigger_field(name, "into"));
+            }
+            _ => {}
+        }
+        Ok(Some(EventPattern::BecomesStatus {
+            object,
+            status: kir::ObjectStatus::Transformed,
+        }))
+    })
+}
+
+/// CR 115.1: this object becomes the target of a spell, an ability or
+/// either, optionally one a given player controls.
+pub(super) fn becomes_target(
+    card: &Card<'_>,
+    trigger: &ast::Trigger,
+    targeted: &ast::TriggerBecomesTarget,
+) -> Result<EventPattern, Failure> {
+    let you = PlayerExpr::you(Context::Triggered);
+    tiers(trigger, None, Err(unbound()), || {
+        use kir::TargetingKind;
+        if !only(trigger, &["what", "of"]) {
+            return Ok(None);
+        }
+        let mut of = targeted.of.as_ref().clone();
+        let by = match of.control.take() {
+            None => PlayerExpr::EachPlayer,
+            Some(ast::ObjectFilterControl::You) => you,
+            Some(ast::ObjectFilterControl::Opponent) => PlayerExpr::opponents(Context::Triggered),
+            _ => return Ok(None),
+        };
+        // A filter printing exactly one class.
+        let class = |filter: &ast::ObjectFilter| {
+            (present_fields(filter) == ["cls"])
+                .then_some(filter.cls)
+                .flatten()
+        };
+        use ast::ObjectFilterCls::{Ability, Spell};
+        let kind = match (class(&of), of.all_of.as_deref()) {
+            (Some(Spell), _) => TargetingKind::Spell,
+            (Some(Ability), _) => TargetingKind::Ability,
+            (None, Some([either]))
+                if present_fields(&of) == ["all_of"]
+                    && present_fields(either) == ["any_of"]
+                    && either.any_of.as_deref().is_some_and(|any| {
+                        matches!(any, [a, b]
+                            if class(a) == Some(Spell) && class(b) == Some(Ability))
+                    }) =>
+            {
+                TargetingKind::SpellOrAbility
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some(EventPattern::BecomesTarget {
+            object: subject(card, &targeted.what)?,
+            by,
+            kind,
+        }))
+    })
+}
+
+/// CR 602.2, 605.1a: a player activates an ability of a filtered
+/// source. A source "on the battlefield", a permanent (CR 110.1) or
+/// a typed source with no zone and no "card" or "source" (CR 109.2)
+/// is matched there; otherwise every zone matches.
+pub(super) fn activates(
+    trigger: &ast::Trigger,
+    activated: &ast::TriggerActivate,
+) -> Result<EventPattern, Failure> {
+    tiers(trigger, None, Err(unbound()), || {
+        if let Some(field) = trigger.first_unread_field(&["who", "what"]) {
+            return activate_reject(field);
+        }
+        let Some(player) = player_match(&activated.who) else {
+            return activate_reject("who");
+        };
+        let what = &activated.what;
+        if what.cls != Some(ast::ObjectFilterCls::Ability)
+            || present_fields(what)
+                .iter()
+                .any(|field| !["cls", "ability_source", "mana_ability"].contains(field))
+        {
+            return activate_reject("what");
+        }
+        // A mana ability is a mana activation (CR 605.1a), which this
+        // event never sees, so the trigger must print "isn't a mana ability".
+        if what.mana_ability != Some(false) {
+            return activate_reject("mana_ability");
+        }
+        let Some(mut source) = what.ability_source.as_deref().and_then(one).cloned() else {
+            return activate_reject("source");
+        };
+        let permanent = names_permanent(&source);
+        let from = match source.zone.take().as_deref() {
+            None if permanent => Some(kir::HistoryZone::Battlefield),
+            None => None,
+            Some(ast::ZoneRef {
+                zone: ast::Zone::Battlefield,
+                position: None,
+                depth: None,
+                owner: None,
+            }) => Some(kir::HistoryZone::Battlefield),
+            Some(_) => return activate_reject("source_zone"),
+        };
+        Ok(Some(EventPattern::Activates {
+            player,
+            source: lower_event_filter(&source)?,
+            from,
+        }))
+    })
+}
+
+fn activate_reject<T>(detail: &str) -> Result<T, Failure> {
+    Err(unsupported(
+        "compose.block",
+        format!("trigger:activate:{detail}"),
+    ))
+}
+
+/// CR 109.2: a source description names a permanent when it names one
+/// ("permanent", "token") or a card type or subtype anywhere in its tree,
+/// and no part of it says "card", "spell", "source" or "ability".
+fn names_permanent(filter: &ast::ObjectFilter) -> bool {
+    use ast::ObjectFilterCls::{Permanent, Token};
+    fn nodes<'a>(filter: &'a ast::ObjectFilter, out: &mut Vec<&'a ast::ObjectFilter>) {
+        out.push(filter);
+        for child in filter.all_of.iter().chain(&filter.any_of).flatten() {
+            nodes(child, out);
+        }
+    }
+    let mut all = vec![];
+    nodes(filter, &mut all);
+    all.iter()
+        .all(|f| matches!(f.cls, None | Some(Permanent | Token)))
+        && all
+            .iter()
+            .any(|f| f.cls.is_some() || f.types.is_some() || f.subtypes.is_some())
+}
+
+/// CR 701.21a: a player's sacrifice of one object, matched on the
+/// battlefield immediately before it moved (CR 603.10a).
+pub(super) fn sacrifices(
+    card: &Card<'_>,
+    trigger: &ast::Trigger,
+    sacrificed: &ast::TriggerSacrifices,
+) -> Result<EventPattern, Failure> {
+    tiers(trigger, None, Err(unbound()), || {
+        if !only(trigger, &["who", "what"]) {
+            return Ok(None);
+        }
+        let Some(player) = player_match(&sacrificed.who) else {
+            return Ok(None);
+        };
+        let object = match sacrificed.what.as_ref() {
+            ast::TriggerCastWhat::ObjectRef(what) => subject(card, what)?,
+            ast::TriggerCastWhat::ObjectFilter(what) => lower_event_filter(&cast_object(what))?,
+        };
+        Ok(Some(EventPattern::Sacrifices { player, object }))
+    })
+}
+
+pub(super) fn coin_flip(
+    trigger: &ast::Trigger,
+    flip: &ast::TriggerCoinFlip,
+) -> Result<EventPattern, Failure> {
+    let name = trigger.tag();
+    let you = PlayerExpr::you(Context::Triggered);
+    tiers(trigger, None, Err(unbound()), || {
+        if let Some(field) = trigger.first_unread_field(&["who", "result"]) {
+            return Err(trigger_field(name, field));
+        }
+        let won = flip.result == ast::TriggerCoinFlipResult::Win;
+        Ok(Some(match flip.who.as_ref() {
+            ast::PlayerRef::You(_) => EventPattern::CoinFlip { player: you, won },
+            ast::PlayerRef::APlayer(_) => EventPattern::CoinFlip {
+                player: PlayerExpr::EachPlayer,
+                won,
+            },
+            _ => return Err(trigger_field(name, "who")),
+        }))
+    })
+}
+
+pub(super) fn keyword_action_object(
+    card: &Card<'_>,
+    trigger: &ast::Trigger,
+    done: &ast::TriggerVariant34,
+) -> Result<EventPattern, Failure> {
+    tiers(trigger, None, Err(unbound()), || {
+        if !only(trigger, &["what"]) {
+            return Ok(None);
+        }
+        let action = match done.trigger {
+            ast::TriggerVariant34Trigger::Explores => kir::KeywordAction::Explore,
+            ast::TriggerVariant34Trigger::Connives => kir::KeywordAction::Connive,
+            _ => return Ok(None),
+        };
+        Ok(Some(EventPattern::KeywordAction {
+            subject: kir::ActionSubject::Object(subject(card, &done.what)?),
+            action,
+        }))
+    })
+}
+
+/// CR 701.43a, c: only its controller exerts a permanent.
+pub(super) fn exerts(
+    card: &Card<'_>,
+    trigger: &ast::Trigger,
+    exert: &ast::TriggerExerts,
+) -> Result<EventPattern, Failure> {
+    let name = trigger.tag();
+    tiers(trigger, None, Err(unbound()), || {
+        if !only(trigger, &["who", "what"]) {
+            return Ok(None);
+        }
+        if !matches!(&*exert.who, ast::PlayerRef::You(_)) {
+            return Err(trigger_field(name, "who"));
+        }
+        let mut exerted = subject(card, &exert.what)?;
+        exerted.0.push(Atom::ControlledBy {
+            player: PlayerExpr::you(Context::Triggered),
+        });
+        Ok(Some(EventPattern::KeywordAction {
+            subject: kir::ActionSubject::Object(exerted),
+            action: kir::KeywordAction::Exert,
+        }))
+    })
+}
+
+/// CR 701.25c-d: "[player] surveils".
+pub(super) fn surveils(
+    trigger: &ast::Trigger,
+    surveil: &ast::TriggerVariant50,
+) -> Result<EventPattern, Failure> {
+    let name = trigger.tag();
+    tiers(trigger, None, Err(unbound()), || {
+        if let Some(field) = trigger.first_unread_field(&["who"]) {
+            return Err(trigger_field(name, field));
+        }
+        let player = player_match(&surveil.who).ok_or_else(|| trigger_field(name, "who"))?;
+        Ok(Some(EventPattern::KeywordAction {
+            subject: kir::ActionSubject::Player(player),
+            action: kir::KeywordAction::Surveil,
+        }))
+    })
+}

@@ -1,5 +1,5 @@
 //! CR 500.7, 603.7b, 614.10, 800.4a: extra turns, skipped turns and steps, and what waits for them.
-use mtg_contracts::kir::TurnPart;
+use mtg_contracts::kir::{PhaseKind, SkipDuring, SkipTimes, TurnPart};
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, setup};
 
@@ -38,17 +38,42 @@ fn turns(g: &mut Game, count: usize) -> String {
     (0..count).map(next).collect::<Vec<_>>().join(" ")
 }
 
-/// What every seat sees skipped during `run`.
-fn skipped(g: &mut Game, run: impl FnOnce(&mut Game)) -> Vec<(u8, TurnPart)> {
-    let seats = g.capture_table_events(run).map(|seat| {
-        let part = |e: &VisibleTableEvent| match e {
-            VisibleTableEvent::Skipped { player, what } => Some((player.0, *what)),
+/// What every seat is told during `run` of the events `part` reads.
+fn told<T: PartialEq>(
+    g: &mut Game,
+    run: impl FnOnce(&mut Game),
+    part: impl Fn(VisibleTableEvent) -> Option<T>,
+) -> Vec<T> {
+    let seats = g.capture_table_events(run);
+    let [first, rest @ ..] =
+        seats.map(|seat| seat.into_iter().filter_map(&part).collect::<Vec<_>>());
+    assert!(rest.iter().all(|seat| *seat == first));
+    first
+}
+
+/// What is skipped during `run`, and the card that did it.
+fn skipped(g: &mut Game, run: impl FnOnce(&mut Game)) -> Vec<(u8, TurnPart, Option<String>)> {
+    told(g, run, |e| match e {
+        VisibleTableEvent::Skipped {
+            player,
+            what,
+            source,
+            oracle_id,
+        } => Some((player.0, what, source.and(oracle_id))),
+        _ => None,
+    })
+}
+
+/// The turns, phases and skips `script` gives, by player.
+fn given(g: &mut Game, script: &str) -> Vec<(u8, VisibleScheduleChange)> {
+    told(
+        g,
+        |g| exec(g, script),
+        |e| match e {
+            VisibleTableEvent::ScheduleChanged { player, change } => Some((player.0, change)),
             _ => None,
-        };
-        seat.iter().filter_map(part).collect::<Vec<_>>()
-    });
-    assert!(seats.iter().all(|seat| *seat == seats[0]));
-    seats[0].clone()
+        },
+    )
 }
 
 #[test]
@@ -77,8 +102,11 @@ fn an_effect_waits_for_the_end_step_of_the_extra_turn_it_names() {
     let mut g = setup(&CARDS, "0H Final Fortune; 0B Mountain*2; libs Mountain*9");
     exec(&mut g, "play 0 check; to End; chk stack=0; restore");
     assert_eq!(turns(&mut g, 1), "0+");
-    exec(&mut g, "to End; chk stack=1; chk live 0=y; settle");
+    exec(&mut g, "to End; chk stack=1; chk live 0=y; settle; restore");
     check(&g, "live 0=n; live 1=y");
+    let card = |seat| (g.observe_seat(seat).view.players.swap_remove(0)).lost_to_oracle_id;
+    let fortune = Some("8d0adc5c-3fdd-4e22-b783-5651f8e57b65".to_owned());
+    assert!((0..4).all(|seat| card(seat) == fortune));
     assert_eq!(turns(&mut g, 2), "1 2");
 }
 
@@ -88,12 +116,14 @@ fn a_skipped_extra_turn_takes_what_waited_for_it() {
         &CARDS,
         "0H Final Fortune; 0B Mountain*2; 1B Gerrard's Hourglass Pendant; libs Mountain*9",
     );
-    exec(&mut g, "play 0 check");
+    let turn = VisibleScheduleChange::ExtraTurns { count: 1 };
+    assert_eq!(given(&mut g, "play 0 check"), [(0, turn)]);
     assert_eq!(coming(&g), "");
     let mut order = String::new();
     let parts = skipped(&mut g, |g| order = turns(g, 5));
     assert_eq!(order, "1 2 3 0 1");
-    assert_eq!(parts, [(0, TurnPart::ExtraTurn)]);
+    let pendant = Some("01591d42-4ef8-471d-beda-d31186bba6a6".into());
+    assert_eq!(parts, [(0, TurnPart::ExtraTurn, pendant)]);
     check(&g, "live 0=y");
 }
 
@@ -138,14 +168,27 @@ fn a_skipped_next_turn_may_be_an_extra_one_and_ends_no_goad() {
             .goaders
             .is_empty()
     };
-    exec(&mut g, "play 2 check; play 0 check");
+    let skip = VisibleScheduleChange::Skip {
+        what: TurnPart::Turn,
+        times: SkipTimes::Next { count: 1 },
+        during: SkipDuring::Any,
+    };
+    assert_eq!(given(&mut g, "play 2 check; play 0 check"), [(0, skip)]);
     assert_eq!(coming(&g), "1 2 3");
+    let next = Skip {
+        player: PlayerId(0),
+        what: TurnPart::Turn,
+        times: SkipTimes::Next { count: 1 },
+        during: SkipDuring::Any,
+    };
+    assert_eq!(g.observe_seat(1).view.turn.skips, [next]);
     exec(&mut g, "play 1 check");
     assert_eq!(coming(&g), "");
     let mut order = String::new();
     let parts = skipped(&mut g, |g| order = turns(g, 3));
     assert_eq!((order.as_str(), goaded(&g)), ("1 2 3", true));
-    assert_eq!(parts, [(0, TurnPart::ExtraTurn)]);
+    assert_eq!(g.observe_seat(1).view.turn.skips, []);
+    assert_eq!(parts, [(0, TurnPart::ExtraTurn, None)]);
     assert_eq!((turns(&mut g, 1).as_str(), goaded(&g)), ("0", false));
     check(&g, "live 0=y");
 }
@@ -161,16 +204,39 @@ fn all_combat_phases_of_a_turn_are_skipped_and_an_added_main_phase_is_not() {
         let phases = g.observe_seat(2).view.turn.schedule.to_come;
         phases.iter().map(|entry| entry.phase).collect::<Vec<_>>()
     };
-    exec(&mut g, "play 0 t=p0 check");
+    let skip = VisibleScheduleChange::Skip {
+        what: TurnPart::Combat,
+        times: SkipTimes::All,
+        during: SkipDuring::NextTurn,
+    };
+    assert_eq!(given(&mut g, "play 0 t=p0 check"), [(0, skip)]);
     assert!(to_come(&g).contains(&Phase::Combat));
+    let turn = g.observe_seat(2).view.turn;
+    let next_turn = Skip {
+        player: PlayerId(0),
+        what: TurnPart::Combat,
+        times: SkipTimes::All,
+        during: SkipDuring::NextTurn,
+    };
+    assert_eq!((turn.skips, turn.without), (vec![next_turn], vec![]));
     assert_eq!(turns(&mut g, 4), "1 2 3 0");
-    exec(&mut g, "to PrecombatMain; play 1 check; restore");
+    let phases = vec![PhaseKind::Combat, PhaseKind::Main];
+    let added = VisibleScheduleChange::ExtraPhases { phases };
+    let run = "to PrecombatMain; play 1 check; restore";
+    assert_eq!(given(&mut g, run), [(0, added)]);
     let main = Phase::PostcombatMain;
     assert_eq!(to_come(&g), [main, main, Phase::Ending]);
+    let no_combat = |g: &Game| {
+        let turn = g.observe_seat(2).view.turn;
+        assert_eq!((turn.skips, turn.without), (vec![], vec![TurnPart::Combat]));
+    };
+    no_combat(&g);
     let parts = skipped(&mut g, |g| {
-        exec(g, "to PostcombatMain; restore; to End; restore")
+        exec(g, "to PostcombatMain; restore");
+        no_combat(g);
+        exec(g, "to End; restore")
     });
-    assert_eq!(parts, [(0, TurnPart::Combat); 2]);
+    assert_eq!(parts, vec![(0, TurnPart::Combat, None); 2]);
     exec(&mut g, "to_turn 1; to DeclareAttackers");
 }
 
@@ -183,13 +249,22 @@ fn a_permanent_stays_phased_out_while_its_controllers_untap_step_is_skipped() {
         "0H Reality Ripple; 0B Stasis; 0B Island*2; 1B Fog Bank; libs Island*9",
     );
     exec(&mut g, "play 0 t=4 check; chk phased 4=y");
-    let mut order = String::new();
-    let parts = skipped(&mut g, |g| order = turns(g, 4));
-    assert_eq!(order, "1 2 3 0");
-    assert_eq!(parts, [1, 2, 3, 0].map(|seat| (seat, TurnPart::Untap)));
+    let without = |g: &Game| g.observe_seat(2).view.turn.without;
+    // The untap step before Stasis came did happen.
+    assert_eq!(without(&g), []);
+    let parts = skipped(&mut g, |g| {
+        for seat in ["1", "2", "3", "0"] {
+            assert_eq!(turns(g, 1), seat);
+            assert_eq!(without(g), [TurnPart::Untap]);
+        }
+    });
+    let stasis = Some("a8cf1379-0195-4e11-b994-481ef1284245".to_string());
+    let untap = |seat| (seat, TurnPart::Untap, stasis.clone());
+    assert_eq!(parts, [1, 2, 3, 0].map(untap));
     exec(
         &mut g,
-        "chk step=Upkeep; chk phased 4=y; settle; chk zone 1=G0",
+        "chk step=Upkeep; chk phased 4=y; settle; chk zone 1=G0; restore",
     );
+    assert_eq!(without(&g), [TurnPart::Untap]);
     exec(&mut g, "to_turn 1; restore; chk phased 4=n");
 }

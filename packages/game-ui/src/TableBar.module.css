@@ -106,6 +106,18 @@
   white-space: nowrap;
 }
 .label b { color: var(--game-text); font-weight: 650; }
+.dayNight {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  padding-inline-end: 4px;
+  color: var(--game-warn);
+  font: 500 var(--game-text-body)/1 var(--game-sans);
+  white-space: nowrap;
+}
+.dayNight[data-state="night"] { color: rgb(196 190 255); }
+.dayNight .icon { width: 14px; height: 14px; }
 .rule { flex: none; width: 1px; height: 20px; margin-inline: 4px; }
 /* The track is one cell: the steps, and over them any open step's parts as a
    tray. Each tray sits in its widest form's room, from its start, so parts
@@ -140,7 +152,7 @@
 }
 .substeps .step { height: calc(var(--game-step-height) - 4px); padding-inline: 7px; }
 .step[data-passed] { color: var(--game-muted); }
-.step[data-skipped]:not([aria-current]) { text-decoration: line-through rgb(255 255 255 / .3); }
+.step[data-skipped]:not([aria-current]) { text-decoration: line-through rgb(255 255 255 / .55); }
 .step:hover:not([aria-current]) { background: rgb(255 255 255 / .05); color: var(--game-soft); }
 .step[aria-current], .stepNow {
   background: var(--game-step-tile);
@@ -148,6 +160,8 @@
   font-weight: 600;
   cursor: default;
 }
+.step[aria-haspopup]:enabled { cursor: pointer; }
+.step[aria-expanded="true"]:not([aria-current]) { background: var(--game-bar-press); color: var(--game-text); }
 .step .kbd { min-width: 15px; height: 15px; font-size: 10px; }
 /* A step's marker, such as a stop, sits under its label. */
 .marker { position: absolute; inset-inline: 0; bottom: 2px; display: flex; justify-content: center; pointer-events: none; }
@@ -184,6 +198,9 @@
 .go[data-flowing] > .goFrame, .status[data-flowing] > .statusFrame { flex-shrink: 0; }
 /* Growing, the box reveals its content rather than drawing it past its edge. */
 .go[data-flowing], .status[data-flowing] { overflow: clip; }
+/* A waiting status reveals its words only: its dots stay whole at the edge. */
+.status[data-busy][data-flowing] > .statusFrame { flex-shrink: 1; overflow: clip; }
+.status[data-busy][data-flowing] > .statusFrame > * { flex: none; }
 /* The viewer's move: one short pulse (a ring, under reduced motion). */
 .go[data-cue], .status[data-cue] { animation: game-bar-cue 520ms ease-out 1; }
 @keyframes game-bar-cue { 0% { box-shadow: 0 0 0 0 rgb(255 255 255 / .55); } 100% { box-shadow: 0 0 0 9px rgb(255 255 255 / 0); } }
@@ -359,6 +376,8 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
     position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
     margin: 4px 0;
   }
+  .menuPanel[data-anchored][data-placement="below"][data-align="center"] { position-area: block-end span-all; justify-self: anchor-center; }
+  .menuPanel[data-anchored][data-placement="above"][data-align="center"] { position-area: block-start span-all; justify-self: anchor-center; }
   .menuPanel[data-anchored][data-placement="below"][data-align="start"] { position-area: block-end span-inline-end; }
   .menuPanel[data-anchored][data-placement="below"][data-align="end"] { position-area: block-end span-inline-start; }
   .menuPanel[data-anchored][data-placement="above"][data-align="start"] { position-area: block-start span-inline-end; }
@@ -394,8 +413,10 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
 .detail + .keys { margin-inline-start: 0; }
 .detail[data-tone="link"] { color: var(--game-accent); }
 .menuItem[data-tall] { height: auto; min-height: 30px; padding-block: 5px; }
-/* Pressed again and again, it keeps the room of its longest second line, so no row moves. */
-.menuItem[data-stays] { min-height: 50px; min-width: 19.5rem; }
+.switchRow { display: flex; align-items: center; padding-inline-start: 8px; color: var(--game-text); }
+.switchRow > button { width: var(--game-switch-column, 4rem); height: 35px; justify-content: center; }
+.switchRow > button:first-of-type { margin-inline-start: auto; }
+.switchRow .switch { margin-inline-start: 0; }
 .lines { display: grid; gap: 2px; min-width: 0; }
 .sub { color: var(--game-muted); font-size: var(--game-text-small); }
 /* A small square image before a row's label, such as a trigger's source. */
@@ -481,7 +502,7 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
 
 /* Settings: grouped rows (a heading only where it says something), each control
    at its row's end, and space between groups. Black like the other menus. */
-.menuPanel[data-variant="settings"] { min-width: 300px; padding: 6px 12px 8px; font-size: var(--game-text-body); }
+.menuPanel[data-variant="settings"] { min-width: 320px; max-height: calc(100dvh - 64px); padding: 6px 16px 12px; font-size: var(--game-text-body); }
 .heading {
   margin: 0;
   padding: 8px 0 4px;
@@ -501,6 +522,16 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
 [data-variant="settings"] .menuItem .keys { padding-inline-start: 16px; }
 [data-variant="settings"] .seg { background: rgb(255 255 255 / .06); }
 
+[data-variant="settings"] .menuGroup + .menuGroup {
+  margin-block-start: 7px;
+  border-block-start: 1px solid var(--game-line);
+}
+[data-variant="settings"] .menuItem[data-tall] { height: auto; padding-block: 5px; white-space: normal; }
+.disclosure { margin-inline-start: auto; width: 13px; color: var(--game-muted); }
+[aria-expanded="false"] > .disclosure { rotate: -90deg; }
+.disclosed { display: grid; padding-inline-start: 12px; }
+.disclosed .menuRow[data-text] { max-width: 21rem; white-space: normal; color: var(--game-muted); }
+
 /* Below the mockup's width the track tightens; keys stay on the hotkey sheet. */
 @media (max-width: 87.5rem) {
   .bar { column-gap: var(--game-space-3); }
@@ -519,7 +550,7 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
   .substeps > .step[aria-current] { flex: 1; justify-content: center; }
   .substeps > .stepMore { display: inline-flex; }
   .substeps:not(:has([aria-current])) { display: none; }
-  .track:has(> .stepNow) > .trackRow > .step[aria-current] { display: none; }
+  .track:has(> .stepNow) > :is(.trackRow, .trayBox) { display: none; }
   .track > .stepNow { display: inline-flex; cursor: pointer; }
   .goKeys, .goMinor[data-spare="0"] { display: none; }
   .go:not(.goMore) { padding-inline-end: 12px; }

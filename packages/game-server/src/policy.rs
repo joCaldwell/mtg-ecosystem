@@ -7,8 +7,9 @@ use mtg_contracts::{CardKind, Color, Quantity};
 use mtg_core::{
     Action, Answer, Candidate, CommittedObservation, Decision, Declare, Flag, JointRule, ManaHint,
     ObjectHandle, Observation, PayAnswer, PayStep, PermittedView, Reason, Shape, Slot, TurnStep,
-    Viewer, VisibleObject, VisiblePickFate, Zone, declare,
+    Viewer, VisibleObject, VisiblePickFate, Zone, declare, greedy,
 };
+use mtg_sim::policy::{hostile_first, is_land, mana_value, num, value};
 use std::collections::BTreeMap;
 use std::{
     sync::mpsc,
@@ -108,7 +109,7 @@ impl SeatPolicy for Scripted {
             // target is still taken.
             (Reason::Targets { .. } | Reason::AttackDestination, Shape::Pick { slots, rules }) => {
                 Ok(greedy(slots, rules, |i, _| {
-                    (hostile_first(&table, d, &slots[i].allowed), 1)
+                    (hostile_first(table.v(), d, &slots[i].allowed), 1)
                 }))
             }
             (
@@ -220,7 +221,7 @@ impl Scripted {
             self.tried.clear();
         }
         let short = match &d.mana_hint {
-            Some(ManaHint::ShortCasts { candidates }) => candidates.as_slice(),
+            Some(ManaHint::ShortCasts { candidates, .. }) => candidates.as_slice(),
             _ => &[],
         };
         let key = |action: &Action<Viewer>| match action {
@@ -506,39 +507,6 @@ fn pick_answers(
     }
 }
 
-/// Slot by slot, the planned candidates in rank order up to the wanted count,
-/// then any others the slot's minimum or the joint rules require. A decided
-/// slot is frozen so later slots complete against it.
-fn greedy(
-    slots: &[Slot],
-    rules: &[JointRule],
-    mut plan: impl FnMut(usize, &[Vec<u32>]) -> (Vec<u32>, usize),
-) -> Answer {
-    let mut picks = vec![vec![]; slots.len()];
-    for (i, slot) in slots.iter().enumerate() {
-        let (ranked, want) = plan(i, &picks);
-        let want = want.clamp(slot.min as usize, slot.max as usize);
-        if !matches!(rules, [JointRule::WeightAtLeast { .. }]) {
-            for id in ranked {
-                if picks[i].len() >= want {
-                    break;
-                }
-                if slot.allowed.contains(&id) && mtg_core::pick_permits(rules, slot, &picks, i, id)
-                {
-                    picks[i].push(id);
-                    if !mtg_core::pick_feasible(slots, rules, &mut picks, i) {
-                        picks[i].pop();
-                    }
-                }
-            }
-        }
-        if !mtg_core::first_legal_pick(slots, rules, &mut picks, i) {
-            break;
-        }
-    }
-    Answer::Pick { picks }
-}
-
 /// CR 508.1: each creature with power attacks the lowest-life opponent it
 /// may, unless an untapped creature there would kill it and survive. First,
 /// just enough of them attack each planeswalker they can remove.
@@ -552,7 +520,7 @@ fn attack(table: &Table<'_>, d: &Decision<Viewer>, problem: &Declare) -> Answer 
         if power < 1 {
             return vec![];
         }
-        let mut defenders = hostile_first(table, d, &problem.rows[i].allowed);
+        let mut defenders = hostile_first(table.v(), d, &problem.rows[i].allowed);
         defenders.retain(|&c| {
             let defender = match d.candidates.get(c as usize) {
                 Some(Candidate::Player { player }) => *player,
@@ -613,7 +581,7 @@ fn planeswalker_attacks(
         .collect();
     offered.sort_unstable();
     offered.dedup();
-    let ranked = hostile_first(table, d, &offered);
+    let ranked = hostile_first(table.v(), d, &offered);
     if let Some(&first) = ranked.first()
         && let Some(Candidate::Player { player }) = d.candidates.get(first as usize)
         && let Some(lowest) = table.v().players.iter().find(|p| p.player == *player)
@@ -703,35 +671,6 @@ fn block(table: &Table<'_>, d: &Decision<Viewer>, problem: &Declare) -> Answer {
     declare_first(problem, &plan)
 }
 
-/// Opponents' players (lowest life first) and objects (most valuable first),
-/// then the seat's own objects, then itself.
-fn hostile_first(table: &Table<'_>, d: &Decision<Viewer>, allowed: &[u32]) -> Vec<u32> {
-    let v = table.v();
-    let mut ranked = allowed.to_vec();
-    ranked.sort_by_key(|&c| match d.candidates.get(c as usize) {
-        Some(Candidate::Player { player }) if *player != v.viewer => (
-            0,
-            v.players
-                .iter()
-                .find(|p| p.player == *player)
-                .map_or(0, |p| num(&p.life)),
-        ),
-        Some(Candidate::Object { object }) => match table.object(object) {
-            Some(o) if o.controller != v.viewer => (1, -value(o)),
-            Some(o) => (2, value(o)),
-            None => (2, 0),
-        },
-        Some(Candidate::Stack { stack }) => {
-            let theirs = v
-                .stack
-                .iter()
-                .any(|e| e.handle.as_ref() == Some(stack) && e.controller != v.viewer);
-            (if theirs { 1 } else { 2 }, 0)
-        }
-        _ => (3, 0),
-    });
-    ranked
-}
 /// CR 608.2c-d: a resolution choice by what happens to the picks: its own
 /// permanents where that helps them, others' where it hurts, and as few as
 /// allowed when the seat isn't told.
@@ -756,7 +695,7 @@ fn by_fate(
     };
     let mut ranked = match fate {
         Some(Kept | Proliferated | Untapped) => by_value(table, d, allowed, true),
-        _ => hostile_first(table, d, allowed),
+        _ => hostile_first(table.v(), d, allowed),
     };
     ranked.sort_by_key(|c| !wanted(c));
     let want = ranked.iter().filter(|c| wanted(c)).count();
@@ -849,14 +788,6 @@ impl Table<'_> {
     }
 }
 
-fn num(q: &Quantity) -> i64 {
-    q.to_u32().map_or(0, i64::from)
-}
-fn is_land(o: &VisibleObject) -> bool {
-    o.characteristics
-        .as_ref()
-        .is_some_and(|c| c.has_type(CardKind::Land))
-}
 fn is_creature(o: &VisibleObject) -> bool {
     o.characteristics
         .as_ref()
@@ -871,23 +802,6 @@ fn stat(o: &VisibleObject, power: bool) -> i64 {
         c.power.as_ref().map_or(0, num)
     } else {
         c.toughness.as_ref().map_or(0, num) - num(&o.marked_damage)
-    }
-}
-fn mana_value(o: &VisibleObject) -> u64 {
-    o.characteristics.as_ref().map_or(0, |c| {
-        num(&c.mana_cost.generic).max(0) as u64
-            + c.mana_cost.colored.len() as u64
-            + c.hybrid_mana.len() as u64
-    })
-}
-/// What losing or gaining the object is worth: tokens least, lands as two.
-fn value(o: &VisibleObject) -> i64 {
-    if o.token.is_some() {
-        0
-    } else if is_land(o) {
-        2
-    } else {
-        mana_value(o) as i64
     }
 }
 /// CR 305.6: the colors a land's basic land types make.

@@ -32,27 +32,19 @@ fn input(g: &mut Game, response: Answer) {
         && let Advance::AwaitingDecision(r) = settle(g)
         && let QueryResult::Complete(QueryValue::Decision(Some(Decision {
             id: token,
-            shape:
-                Shape::Pay {
-                    cost,
-                    pool:
-                        ManaPool {
-                            unrestricted: mut pool,
-                            ..
-                        },
-                    ..
-                },
+            shape: Shape::Pay { cost, pool, .. },
             reason: Reason::SpendMana { .. },
             ..
         }))) = g.player_decision_for(r.player, Budget::unlimited())
     {
         let mut spend = BTreeMap::<_, Quantity>::new();
+        let mut left = pool.available();
         for c in cost.colored {
-            pool.get_mut(&c).unwrap().subtract(&q(1));
+            left.get_mut(&c).unwrap().subtract(&q(1));
             spend.entry(c).or_default().add(&q(1));
         }
         let mut rem = cost.generic;
-        for (c, n) in pool {
+        for (c, n) in left {
             let a = std::cmp::min(n, rem.clone());
             if a > Quantity::zero() {
                 spend.entry(c).or_default().add(&a);
@@ -61,9 +53,7 @@ fn input(g: &mut Game, response: Answer) {
         }
         assert_eq!(rem, Quantity::zero());
         let ans = Answer::Pay {
-            pay: PayAnswer::Spend {
-                unrestricted: spend,
-            },
+            pay: pool.spend_colors(&spend).unwrap(),
         };
         let QueryResult::Complete(QueryValue::Validated(rcpt)) =
             g.check_player_response(r.player, token, ans, Budget::unlimited())
@@ -352,10 +342,10 @@ fn command_tax_freeze_and_departure_invalidating_accepted_return_receipts() {
             let ann = g.snapshot().unwrap();
             assert!(Game::restore(prep.clone(), &ann).is_ok());
             reject_forged(&prep, &ann, |v| {
-                v["state"]["stack"][0]["total_cost"]["generic"] = "2".into()
+                v["state"]["stack"][0]["payment"]["total"]["generic"] = "2".into()
             });
             let fh = json!({"zone": "hand", "owner": 0});
-            reject_forged(&prep, &ann, |v| v["state"]["stack"][0]["cast_from"] = fh);
+            reject_forged(&prep, &ann, |v| v["state"]["stack"][0]["cast"]["from"] = fh);
             tap_land(&mut g, 0);
             input(&mut g, finish_pay(false));
             assert!(request(&g).1.reason == Reason::Priority && tax(&g, 0, 0) == q(2));
@@ -363,10 +353,12 @@ fn command_tax_freeze_and_departure_invalidating_accepted_return_receipts() {
             assert!(Game::restore(prep.clone(), &done).is_ok());
             let v: Value = serde_json::from_str(&done).unwrap();
             let s0 = &v["state"]["stack"][0];
-            assert!(s0["total_cost"]["generic"] == "0" && s0["paid"]["generic"] == "0");
+            assert!(
+                s0["payment"]["total"]["generic"] == "0" && s0["payment"]["paid"]["generic"] == "0"
+            );
             reject_forged(&prep, &done, |v| {
-                v["state"]["stack"][0]["total_cost"]["generic"] = "2".into();
-                v["state"]["stack"][0]["paid"]["generic"] = "2".into();
+                v["state"]["stack"][0]["payment"]["total"]["generic"] = "2".into();
+                v["state"]["stack"][0]["payment"]["paid"]["generic"] = "2".into();
             });
             pass_n(&mut g, 5);
             tap_land(&mut g, 1);

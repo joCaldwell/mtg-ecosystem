@@ -1,4 +1,5 @@
 use super::*;
+use mtg_contracts::kir::{SkipDuring, SkipTimes, TurnPart};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -147,11 +148,33 @@ pub struct VisibleTurn {
     /// CR 500.7: an effect added this turn.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub extra: bool,
+    /// CR 732.1: whether it is day or night. Absent while it is neither; once
+    /// it is one of them, the game always has exactly one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub day_night: Option<mtg_contracts::kir::DayNight>,
     /// The turns that come next, as things stand now: the extra turns waiting,
     /// then one pass around the table. Empty when the turns after this one
     /// just go around the table from its owner.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub coming: Vec<ComingTurn>,
+    /// The one-time skips not used up yet. One for this turn only is not
+    /// among them: `without` has what it skips.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skips: Vec<Skip>,
+    /// What this turn goes without as things stand now: skipped or to be
+    /// skipped, and no other one of it began or would begin. In turn order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub without: Vec<TurnPart>,
+}
+
+/// The parts of the game an effect tells a player to go past (CR 614.10).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Skip {
+    pub player: PlayerId,
+    pub what: TurnPart,
+    pub times: SkipTimes,
+    pub during: SkipDuring,
 }
 
 /// A turn that hasn't begun.

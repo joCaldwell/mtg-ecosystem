@@ -27,16 +27,25 @@ impl Walk<'_, '_> {
             // CR 701.38b: a word's tally, bound and ranged by `amount`.
             Amount::Votes { .. } => Ok(()),
             Amount::Count {
-                set: SetExpr::Result { .. },
-            } => Ok(()),
-            Amount::Count {
-                set:
-                    SetExpr::Pool {
-                        pool: Ref::StepResult { .. },
-                    },
+                set: SetExpr::Past { .. },
             } => Ok(()),
             Amount::Count { set } if self.audit_control_set(set).is_ok() => Ok(()),
             Amount::Count { set } => self.audit_counted_set(set),
+            Amount::Total {
+                set: SetExpr::Past { .. } | SetExpr::Revealed { .. },
+                ..
+            }
+            | Amount::Distinct {
+                set: SetExpr::Past { .. },
+                ..
+            }
+            | Amount::Greatest {
+                over:
+                    Domain::Objects {
+                        set: SetExpr::Past { .. },
+                    },
+                ..
+            } => Ok(()),
             greatest @ Amount::Greatest { .. }
                 if let Some((
                     SetExpr::Matching {
@@ -52,7 +61,7 @@ impl Walk<'_, '_> {
                 object:
                     Ref::Source
                     | Ref::EventObject { .. }
-                    | Ref::CostResult { .. }
+                    | Ref::Past { of: Past::Cost, .. }
                     | Ref::BoundVar { .. },
                 counter,
             } if counter.as_ref().is_none_or(CounterKind::admitted) => Ok(()),
@@ -78,8 +87,8 @@ impl Walk<'_, '_> {
                     | Ref::Target { .. }
                     | Ref::EventObject { .. }
                     | Ref::BoundVar { .. }
-                    | Ref::CostResult { .. }
-                    | Ref::StepResult {
+                    | Ref::Past { of: Past::Cost, .. }
+                    | Ref::Past {
                         role: StepRole::Objects,
                         ..
                     },
@@ -132,7 +141,7 @@ impl Walk<'_, '_> {
             // CR 102.2-102.3, 608.2h: the greatest value for one player of a
             // group; `amount` checks the member binding.
             Amount::Greatest {
-                over: Domain::Players { players },
+                over: Domain::Players { players, .. },
                 of,
                 ..
             } => {
@@ -250,6 +259,7 @@ impl Walk<'_, '_> {
                     | Ref::Target { .. }
                     | Ref::EventPlayer { .. }
                     | Ref::BoundVar { .. }
+                    | Ref::ChosenOpponent
             ),
             PlayerExpr::ControllerOf { object } | PlayerExpr::OwnerOf { object } => matches!(
                 object,
@@ -258,7 +268,7 @@ impl Walk<'_, '_> {
                     | Ref::EventObject { .. }
                     | Ref::BoundVar { .. }
                     | Ref::Target { .. }
-                    | Ref::CostResult { .. }
+                    | Ref::Past { of: Past::Cost, .. }
             ),
             PlayerExpr::Where { players, .. } => Self::evaluated_singleton(players),
             PlayerExpr::Union { members } => {
@@ -289,17 +299,18 @@ impl Walk<'_, '_> {
                     }
                 }
                 // CR 603.7c, 608.2h: as for the creator's target slot.
-                Ref::Captured if matches!(player, PlayerExpr::ControllerOf { .. }) => {
-                    if self.captured_facts == Some(true) {
-                        Ok(())
-                    } else {
-                        unaudited("player relation without object facts")
-                    }
+                object
+                    if matches!(player, PlayerExpr::ControllerOf { .. })
+                        && self.took_controller(object) =>
+                {
+                    Ok(())
                 }
                 Ref::Source
                 | Ref::EventObject { .. }
                 | Ref::BoundVar { .. }
-                | Ref::CostResult { .. } => Ok(()),
+                | Ref::Past { of: Past::Cost, .. } => Ok(()),
+                // CR 108.3, 301.5f, 303.4m: the host's owner while it is one.
+                Ref::AttachedTo if matches!(player, PlayerExpr::OwnerOf { .. }) => Ok(()),
                 // CR 113.7a, 608.2h: a granted ability's stack entry records
                 // the grantor's facts when it is put on the stack; the
                 // relation reads the grantor as it is now, or those facts.

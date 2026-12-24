@@ -29,6 +29,7 @@ pub fn check_executes_program(
 ) -> Result<(), String> {
     executes::program(p, context, zone, event, announced_x)
 }
+pub(in crate::kir) use executes::given_cost_admitted;
 pub(super) use executes::validate_resolution_targets;
 
 /// CR 113.3: the `Executes` tier of a definition: its card shell and every
@@ -54,9 +55,10 @@ pub(crate) fn validate_body(
     };
     let lasting = body.any_node(&mut |node| match node {
         Node::Delayed { .. } | Node::Reflexive { .. } => true,
+        Node::Do(verb) if verb.entry_changes().is_some() => true,
         Node::Do(verb) => matches!(
             verb,
-            Verb::Continuous { .. }
+            Verb::Continuous(_)
                 | Verb::SetCombatRules { .. }
                 | Verb::InstallReplacement { .. }
                 | Verb::InstallRule { .. }
@@ -65,10 +67,7 @@ pub(crate) fn validate_body(
                 | Verb::Play { .. }
                 | Verb::CreateEmblem { .. }
                 | Verb::ExchangeLife { .. }
-                | Verb::Move {
-                    to: Destination::BattlefieldWithEffects { .. },
-                    ..
-                }
+                | Verb::ExchangeControl { .. }
         ),
         _ => false,
     });
@@ -349,6 +348,7 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::PlayerAttachmentsV1
         | C::LinkedZoneReturnV1
         | C::PlayerDesignationV1
+        | C::DayNightV1
         | C::LibraryExileUntilV1
         | C::AnnouncedXDrawV1
         | C::AnnouncedXEffectsV1
@@ -431,7 +431,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                    event: Option<&EventPattern>,
                    announced_x: bool,
                    single_cost_object: bool,
-                   exiles_graveyard_source: bool,
+                   exiles_source: bool,
                    chosen_counter_removal: bool,
                    granted: bool,
                    in_combat: bool,
@@ -439,6 +439,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
      -> Result<(), KirError> {
         let env = Env {
             cast_options: &d.cast_options,
+            given: granted.then(|| d.option_given_with(p)).flatten(),
             in_combat,
             linked_type,
             aura: d.characteristics.subtypes.iter().any(|s| s == "Aura"),
@@ -451,12 +452,14 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
             announced_x,
             divided: p.division.is_some(),
             single_cost_object,
-            exiles_graveyard_source,
+            exiles_source,
             chosen_counter_removal,
             granted,
         };
-        for Instruction::Kernel { node, .. } in &p.instructions {
-            tiers = tiers.meet(check(node, &env)?.tiers);
+        let mut names = Names::default();
+        for (index, Instruction::Kernel { node, .. }) in p.instructions.iter().enumerate() {
+            let last = index + 1 == p.instructions.len();
+            tiers = tiers.meet(check_next(node, &env, &mut names, last)?.tiers);
         }
         Ok(())
     };
@@ -484,8 +487,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 None,
                 a.announces_x(),
                 activation_cost_object(a),
-                a.cost
-                    .has_source_object_cost(crate::ChosenCostAction::EXILE_FROM_GRAVEYARD),
+                a.cost.exiles_source(),
                 a.cost.chosen_counter_removal().is_some(),
                 false,
                 a.only_in_combat(),
@@ -510,6 +512,23 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
             )?;
         }
     }
+    for a in &d.mana_abilities {
+        if let Some(p) = &a.then {
+            add(
+                p,
+                Context::Activated,
+                FunctioningZone::Battlefield,
+                None,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                super::statics::entry_choice(d, false),
+            )?;
+        }
+    }
     // CR 113.10a, 201.5a: a granted activated ability checks as its
     // recipient's activation, where `Ref::Grantor` names the grantor.
     let granted: Vec<_> = d.granted_activated().collect();
@@ -522,8 +541,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 None,
                 a.announces_x(),
                 activation_cost_object(a),
-                a.cost
-                    .has_source_object_cost(crate::ChosenCostAction::EXILE_FROM_GRAVEYARD),
+                a.cost.exiles_source(),
                 false,
                 true,
                 a.only_in_combat(),
@@ -587,8 +605,15 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 .iter()
                 .map(|a| a.restriction.as_ref().and_then(|r| r.condition.as_ref())),
         )
-        .flatten();
-    if conditions.into_iter().any(reads_unsampled_history) {
+        .chain((d.cast_restriction.iter()).map(|r| r.condition.as_ref()))
+        .flatten()
+        .chain((d.mana_abilities.iter()).flat_map(|a| a.production.conditions()));
+    let counted = (d.mana_abilities.iter()).flat_map(|a| a.production.outputs());
+    if conditions.into_iter().any(reads_unsampled_history)
+        || counted.into_iter().any(
+            |output| matches!(&output.amount, Amount::History { query } if !query.event.sampled()),
+        )
+    {
         tiers = tiers.meet(Tiers {
             search: false,
             ..Tiers::ALL
@@ -600,21 +625,15 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
     }
     // CR 113.10a, 605.3a: each granted mana ability is checked and the
     // activation executor may offer a selection on the recipient.
-    for s in &d.static_abilities {
-        if let StaticEffect::Continuous { changes, .. } = &s.effect {
-            for change in changes {
-                if let Change::GrantAbility {
-                    ability: GrantedAbility::Mana(a),
-                } = change
-                {
-                    mana_ability_tiers(a)?;
-                    tiers = Tiers::EXECUTES;
-                }
-                if matches!(change, Change::AbilitiesOf { .. }) {
-                    tiers = Tiers::EXECUTES;
-                }
-            }
-        }
+    for a in d.granted_mana() {
+        mana_ability_tiers(a)?;
+        tiers = Tiers::EXECUTES;
+    }
+    if d.static_abilities.iter().any(|s| {
+        matches!(&s.effect, StaticEffect::Continuous(Lasting { changes, .. })
+            if changes.iter().any(|c| matches!(c, Change::AbilitiesOf { .. })))
+    }) {
+        tiers = Tiers::EXECUTES;
     }
     Ok(tiers)
 }
@@ -640,7 +659,7 @@ fn reviewed_cast_and_activation_paths(d: &Definition) -> bool {
         && !d.convoke
         && !d.delve
         && d.cast_options.is_empty()
-        && d.play_permission_cost().is_none()
+        && d.play_permission_costs().next().is_none()
         && d.face_down.is_none()
         && !d.triggered.iter().any(|t| {
             matches!(
@@ -664,8 +683,7 @@ fn reviewed_stack_activation(a: &crate::ActivatedAbility) -> bool {
     !a.announces_x()
         && a.hybrid_mana.is_empty()
         && a.restriction.is_none()
-        && !crate::cycling::typecycling_activation(a)
-        && !crate::cycling::hand_discard_draw_activation(a)
+        && !a.counts_as(crate::KeywordAbility::Cycling)
         && !a.cost.exiles_source()
         && a.cost.energy().is_none()
         && a.cost.removed_counters().is_none()

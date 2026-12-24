@@ -2,12 +2,13 @@
 use super::*;
 
 /// CR 608.2c-d, 609.3: keep the binding in scope through this step.
-/// A fixed pick keeps its printed minimum. The control peel owns "you may".
+/// A fixed pick keeps its printed minimum; `any_number` admits "any number
+/// of" (CR 107.1c). The control peel owns "you may".
 pub(super) fn choose_permanents(
     cx: &mut StepCx<'_>,
     selection: &ast::ObjectRefFilter,
     chooser: PlayerExpr,
-    tap: bool,
+    any_number: bool,
 ) -> Result<Ref, Failure> {
     let ast::ObjectRefFilter {
         filter,
@@ -25,7 +26,7 @@ pub(super) fn choose_permanents(
     let fixed = crate::operands::fixed_count(count)
         .filter(|n| *n > 0)
         .map(i64::from);
-    if fixed.is_none() && !(tap && up_to.is_none() && free_tap(selection)) {
+    if fixed.is_none() && !(any_number && up_to.is_none()) {
         return Err(operand("permanent_choice", "count"));
     }
     let set = SetExpr::battlefield(if chooser.is_you() {
@@ -93,7 +94,7 @@ pub(crate) fn tap_x(ability: &ast::Ability) -> Option<String> {
     .then(|| format!("/effects/{at}/steps/0"))
 }
 
-/// CR 608.2h: every X reader joins the tap at the account's step address.
+/// CR 608.2h: every X reader reads the tap at the account's step address.
 pub(super) fn result_x(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Option<Amount>, Failure> {
     use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
     let mut result = None;
@@ -110,18 +111,15 @@ pub(super) fn result_x(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Option
         }
     });
     let Some(from) = result else { return Ok(None) };
-    let found = card_result::result_producer(cx, &from.step, from.role)
-        .filter(|found| found.node.tap_choice().is_some())
+    let index = named::instruction(cx, &from.step)
+        .filter(|&index| {
+            let Instruction::Kernel { node, .. } = &cx.program.instructions[index];
+            node.unnamed().tap_choice().is_some()
+        })
         .ok_or_else(|| operand("tap", "x_scope"))?;
-    let (index, step) = (found.index, found.step()?);
-    if !card_result::claim(cx, index) {
-        return Err(operand("tap", "multiple_results"));
-    }
+    let id = card_result::keep(cx, index);
     Ok(Some(Amount::Var {
-        of: Ref::StepResult {
-            step,
-            role: kir::StepRole::Amount,
-        },
+        of: Ref::kept(id, kir::StepRole::Amount),
     }))
 }
 
@@ -130,88 +128,45 @@ pub(super) fn tap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruct
     if let ast::ObjectRef::Filter(choice) = what
         && matches!(&*choice.count, ast::Amount::Chosen(_) | ast::Amount::X(_))
     {
-        let pool = choose_permanents(cx, choice, PlayerExpr::you(cx.context), true)?;
+        let pool = choose_permanents(cx, choice, PlayerExpr::you(cx.context), free_tap(choice))?;
         return Ok(cx.act(Verb::Tap {
             what: SetExpr::Pool { pool },
         }));
     }
-    if is_set(what) {
-        let what = referent::board_set(cx, what)?;
-        return Ok(cx.act(Verb::Tap { what }));
-    }
-    if crate::references::names_source(what) && cx.context != Context::Spell {
-        return Ok(cx.act(Verb::Tap {
-            what: SetExpr::source(),
-        }));
-    }
-    if let Some(object) = attached_host(cx, what, TargetRequirement::Permanent)? {
-        return Ok(cx.act(Verb::Tap {
-            what: SetExpr::One { object },
-        }));
-    }
-    if let Some(what) = referent::target_group(cx, what)? {
-        return Ok(cx.act(Verb::Tap { what }));
-    }
-    if let Some(what) = card_result::continuous_result(cx, what)? {
-        return Ok(cx.act(Verb::Tap { what }));
-    }
-    if let Some(what) = card_result::acted_selection(cx, what)? {
-        return Ok(cx.act(Verb::Tap { what }));
-    }
-    if let Some(count) = cx.bind_optional_target_group(what)? {
-        return Ok(cx.act(Verb::Tap {
-            what: SetExpr::Targets {
-                slots: (0..count).collect(),
-            },
-        }));
-    }
-    let what = match referent::pronoun(cx, what)? {
-        Some(set) => set,
-        None => printed_set(cx, what, TargetRequirement::Permanent)?,
-    };
+    let what = permanents(cx, what)?;
     Ok(cx.act(Verb::Tap { what }))
 }
 
 /// Untap the named or selected permanents (CR 701.26b).
 pub(super) fn untap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruction, Failure> {
+    let what = permanents(cx, what)?;
+    Ok(cx.act(Verb::Untap { what }))
+}
+
+/// The permanents a status verb names or selects: a printed set, the source
+/// or its host, an earlier step's objects, targets, or a choice made now.
+pub(super) fn permanents(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failure> {
     if is_set(what) {
-        let what = referent::board_set(cx, what)?;
-        return Ok(cx.act(Verb::Untap { what }));
+        return referent::board_set(cx, what);
     }
     if crate::references::names_source(what) && cx.context != Context::Spell {
-        return Ok(cx.act(Verb::Untap {
-            what: SetExpr::source(),
-        }));
+        return Ok(SetExpr::source());
     }
     if let Some(object) = attached_host(cx, what, TargetRequirement::Permanent)? {
-        return Ok(cx.act(Verb::Untap {
-            what: SetExpr::One { object },
-        }));
+        return Ok(SetExpr::One { object });
     }
     if let Some(what) = referent::target_group(cx, what)? {
-        return Ok(cx.act(Verb::Untap { what }));
-    }
-    if let Some(what) = card_result::battlefield_result(cx, what)? {
-        return Ok(cx.act(Verb::Untap { what }));
-    }
-    if let Some(what) = card_result::continuous_result(cx, what)? {
-        return Ok(cx.act(Verb::Untap { what }));
-    }
-    if let Some(what) = card_result::acted_selection(cx, what)? {
-        return Ok(cx.act(Verb::Untap { what }));
+        return Ok(what);
     }
     if let Some(count) = cx.bind_optional_target_group(what)? {
-        return Ok(cx.act(Verb::Untap {
-            what: SetExpr::Targets {
-                slots: (0..count).collect(),
-            },
-        }));
+        return Ok(SetExpr::Targets {
+            slots: (0..count).collect(),
+        });
     }
-    let what = match referent::pronoun(cx, what)? {
-        Some(set) => set,
-        None => printed_set(cx, what, TargetRequirement::Permanent)?,
-    };
-    Ok(cx.act(Verb::Untap { what }))
+    match referent::pronoun(cx, what)? {
+        Some(set) => Ok(set),
+        None => printed_set(cx, what, TargetRequirement::Permanent),
+    }
 }
 
 /// CR 508.3a, 608.2h: tap status for the declaring opponent's live set.

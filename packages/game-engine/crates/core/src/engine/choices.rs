@@ -445,6 +445,15 @@ fn origin_programs<'a>(
         let d = txn.face_definition(granted.key)?;
         return ability_layers::granted_programs(d, granted.grant);
     }
+    if let Some(ability) = origin.permission {
+        let place = cast_uses::StaticPlace {
+            source: origin.source,
+            key: origin.source_key,
+            ability,
+        };
+        let program = permission_riders::gains(txn, &place);
+        return Ok(vec![program.ok_or("missing permission effect origin")?]);
+    }
     let d = txn.face_definition(origin.source_key)?;
     if let Some(ActivatedAbilityIdentity::Printed { index }) = origin.activated_ability {
         return Ok(d
@@ -458,11 +467,12 @@ fn origin_programs<'a>(
         .spell_programs()
         .chain(d.activated.iter().flat_map(|a| a.programs()))
         .chain(d.triggered.iter().flat_map(|a| a.programs()))
+        .chain((d.mana_abilities.iter()).filter_map(|a| a.then.as_deref()))
         .collect();
     // CR 603.7e, 603.12: a follow-up has the original source and its
     // own instruction cursor. Replay checks the actual invocation.
-    let followups = programs.iter().filter_map(|program| {
-        let Instruction::Kernel { node, .. } = program.instructions.last()?;
+    let instructions = programs.iter().flat_map(|program| &program.instructions);
+    let followups = instructions.filter_map(|Instruction::Kernel { node, .. }| {
         node.resolution_followup().map(|(_, program)| program)
     });
     Ok(programs.iter().copied().chain(followups).collect())

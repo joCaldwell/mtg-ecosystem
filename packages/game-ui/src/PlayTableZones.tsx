@@ -1,7 +1,8 @@
+import { TableSleeve } from './TableLook.tsx';
 import { Fragment, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type RefObject } from 'react';
 import { usePlay, type PlayContextValue } from './play-context.ts';
 import { dragQuiet, useDrop } from './play-drag.tsx';
-import { candidateSplit, decodeHandles, groupCards, pileCandidates, tappedParts, type PlayStackSplit } from './play-groups.ts';
+import { candidateSplit, decodeHandles, fitLane, groupCards, pileCandidates, tappedParts, type PlayStackSplit } from './play-groups.ts';
 import type { PlayLane, PlayPile, PlaySeat, PlayZone } from './play-model.ts';
 import { FaceDownMark, PlayCardView, PlayFaceView } from './PlayCard.tsx';
 import { seenFaceDown } from './play-badges.ts';
@@ -18,9 +19,15 @@ import styles from './PlayTable.module.css';
 export function moveFocus(table: HTMLElement, from: HTMLElement, key: string): boolean {
   const step = key === 'ArrowLeft' ? -1 : key === 'ArrowRight' ? 1 : key === 'ArrowUp' ? -1 : key === 'ArrowDown' ? 1 : 0;
   if (!step || !from.hasAttribute('data-play-card')) return false;
-  const bands = Array.from(table.querySelectorAll<HTMLElement>('[data-play-row], [data-play-hand]'))
-    .map((band) => Array.from(band.querySelectorAll<HTMLElement>('[data-play-card]')))
-    .filter((cards) => cards.length > 0);
+  // Opponents face the viewer. Their front rows form one band above ours.
+  const rivals: HTMLElement[][] = [], own: HTMLElement[][] = [];
+  for (const band of table.querySelectorAll<HTMLElement>('[data-play-row], [data-play-hand]')) {
+    const cards = band.querySelectorAll<HTMLElement>('[data-play-card]');
+    const row = band.dataset.playRow;
+    if (row) (rivals[Number(row)] ??= []).push(...cards);
+    else own.push([...cards]);
+  }
+  const bands = [...rivals.reverse(), ...own].filter(cards => cards.length > 0);
   const at = bands.findIndex((cards) => cards.includes(from));
   if (at < 0) return false;
   let to: HTMLElement | undefined;
@@ -45,7 +52,7 @@ export function focusBoardChoice(table: HTMLElement | null | undefined): void {
 }
 
 /** The battlefield background: a drag-box selects, a plain click clears. */
-export function Battlefield({ children, seat, order }: { children: ReactNode; seat?: PlaySeat | undefined;
+export function Battlefield({ children, seat, order, mat }: { mat?: boolean; children: ReactNode; seat?: PlaySeat | undefined;
   /** Every lane's slots in order (laneOrder): a change slides the whole board's cards. */
   order: string }) {
   const { select } = usePlay();
@@ -65,7 +72,7 @@ export function Battlefield({ children, seat, order }: { children: ReactNode; se
   }
   function down(e: PointerEvent<HTMLDivElement>) {
     if (e.button !== 0 || e.pointerType === 'touch') return;
-    if ((e.target as HTMLElement).closest('[data-play-card], button, input, a, [data-play-keep]')) return;
+    if ((e.target as HTMLElement).closest('[data-play-card], [data-play-amount], button, input, a, [data-play-keep]')) return;
     start.current = { x: e.clientX, y: e.clientY, additive: e.ctrlKey || e.metaKey || e.shiftKey };
     e.currentTarget.setPointerCapture(e.pointerId);
   }
@@ -91,13 +98,13 @@ export function Battlefield({ children, seat, order }: { children: ReactNode; se
     select(ids, s.additive ? 'add' : 'replace');
   }
   // Another player's board lies on their mat (the felt takes their colour).
-  return <div ref={field} className={styles.field} data-play-field="" role="group" aria-label={seat ? `${seat.name}: battlefield` : 'Battlefield'}
+  return <div ref={field} className={styles.field} data-play-field={mat ? undefined : ''} data-play-mat={mat ? '' : undefined} role="group" aria-label={seat ? `${seat.name}: battlefield` : 'Battlefield'}
     {...drop.state}
     onPointerDown={down} onPointerMove={move} onPointerUp={up}
     onPointerCancel={() => { start.current = null; setBox(null); }}
     // Lanes overlap rather than scroll; a corner button at the edge must not
     // scroll the board sideways when it takes focus.
-    onScroll={(e) => { if (e.currentTarget.scrollLeft) e.currentTarget.scrollLeft = 0; }}>
+    onScroll={(e) => { if (!mat && e.currentTarget.scrollLeft) e.currentTarget.scrollLeft = 0; }}>
     {children}
     {box && <span className={styles.box} style={box} aria-hidden="true" />}
   </div>;
@@ -110,18 +117,20 @@ export function OpeningField({ drops, children }: { drops: boolean; children: Re
   return <div ref={drop.ref} className={styles.opening} {...drop.state}>{children}</div>;
 }
 
-export function LaneView({ lane, zone = 'battlefield', gap = FIT.slotGap, wrap, seat }: {
+export function LaneView({ lane, zone = 'battlefield', gap = FIT.slotGap, attackerGap = gap, wrap, seat }: {
   lane: PlayLane; zone?: string;
   /** The shown seat whose board this lane is on. */
   seat?: string | undefined;
   /** The fitted gap between slots; below FIT.slotGap the cards overlap. */
   gap?: number | undefined;
+  /** The same after an attacker. */
+  attackerGap?: number | undefined;
   /** The row overlaps as far as it may and still wraps (play-fit wraps). */
   wrap?: boolean | undefined;
 }) {
   const drop = useDrop({ zone, lane: lane.id, ...(seat ? { seat } : {}) }, true);
   const { adapter } = usePlay();
-  const groups = groupCards(lane.cards, candidateSplit(adapter));
+  const split = candidateSplit(adapter), groups = groupCards(lane.cards, split);
   // Tapping part of a stack splits its slot (and untapping merges it),
   // replacing the focused card's node: focus follows the card to its new slot.
   const focused = useRef<string | null>(null);
@@ -137,10 +146,21 @@ export function LaneView({ lane, zone = 'battlefield', gap = FIT.slotGap, wrap, 
   });
   // Past touching, a whole tapped card's follower shifts RATIO times as far (play-fit laneGaps).
   // An empty lane has no card to take the shift back, so it takes none: a few px more would wrap the lane beside it.
-  const shift = groups.length ? Math.min(0, gap - FIT.slotGap) : 0, wide = gap < 0 ? gap * RATIO - FIT.slotGap : shift;
+  const shifts = (g: number) => { const shift = groups.length ? Math.min(0, g - FIT.slotGap) : 0; return [shift, g < 0 ? g * RATIO - FIT.slotGap : shift] as const; };
+  // While its cards are chosen, what a choice sets beside its stack moves no card before it: the lane, else
+  // centred, starts as much later as it grew, where the row has the room.
+  const width = (some: typeof groups) => {
+    const { slots, tapped, attached, covered = 0, split: parted = 0 } = fitLane(some.flatMap(({ cards }) => cards), split);
+    // A partly tapped stack's shift (splitShift) is at most 11px.
+    return `calc(${slots + (RATIO - 1) * tapped} * var(--game-card-w) + ${slots * FIT.slotGap + attached * FIT.tuck + covered * FIT.sliver + parted * 11}px)`;
+  };
+  const beside = gap === FIT.slotGap && (adapter.cardDrops || groups.some(({ ids }) => ids.some((id) => adapter.pile?.(id)))) ? groups.filter((group) => group.beside) : [];
+  const grown = beside.length > 0 && { '--game-lane-grown': width(beside), '--game-lane-cards': width(groups) };
+  const [shift, wide] = shifts(gap), [attackerShift, attackerWide] = shifts(attackerGap);
   return <div ref={drop.ref} className={styles.lane} role="group" aria-label={lane.label} data-play-lane=""
-    data-overlap={shift < 0 || undefined} data-wrap={wrap || undefined}
-    style={shift < 0 ? { '--game-lane-shift': `${shift}px`, '--game-lane-wide': `${wide}px` } as CSSProperties : undefined} {...drop.state}
+    data-overlap={shift < 0 || undefined} data-wrap={wrap || undefined} data-grown={grown ? '' : undefined}
+    style={grown ? grown as CSSProperties : shift < 0 ? { '--game-lane-shift': `${shift}px`, '--game-lane-wide': `${wide}px`,
+      '--game-attacker-shift': `${attackerShift}px`, '--game-attacker-wide': `${attackerWide}px` } as CSSProperties : undefined} {...drop.state}
     onFocus={(e) => { focused.current = (e.target as HTMLElement).closest<HTMLElement>('[data-play-card]')?.dataset.playId ?? null; }}
     onBlur={(e) => {
       // A real blur leaves the card in place; a node React removed does not count.
@@ -303,17 +323,21 @@ function PileView({ pile, open }: { pile: PlayPile; open: boolean }) {
   const choices = pileCandidates([pile], play.adapter);
   const lit = pileLit(pile, play.lit);
   // The top card is the pointer's card, as any card on the table is: again
-  // when another takes its place under a resting pointer, and after a drop
-  // once the pointer moves on (a drop brings no enter here).
+  // when another takes its place under a resting pointer (not while the
+  // keyboard is on a card), and once the pointer moves on after a drop or
+  // over a pile that was empty (neither brings an enter here).
   const button = useRef<HTMLButtonElement>(null);
   // Set while a mouse or pen is over the pile: a tap leaves `:hover` behind.
   const pointer = useRef<{ heard?: string } | null>(null);
   const enter = (element: HTMLElement) => {
-    if (!top || !pointer.current || dragQuiet(element)) return;
+    if (!top || !pointer.current || dragQuiet(element) || play.yields(element)) return;
     pointer.current.heard = top.id;
     play.hover(top, element);
   };
-  useLayoutEffect(() => { if (button.current?.matches(':hover')) enter(button.current); }, [top?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => {
+    const element = button.current;
+    if (pointer.current?.heard && element?.matches(':hover') && !element.ownerDocument.activeElement?.closest('[data-play-slot]')) enter(element);
+  }, [top?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   /** The menu by right-click or key: the pile's own, else its top card's. */
   const openMenu = (element: HTMLElement, x: number, y: number) => {
     if (hasMenu) play.openPileMenu(pile.id, x, y, element);
@@ -343,7 +367,7 @@ function PileView({ pile, open }: { pile: PlayPile; open: boolean }) {
       }}
       onPointerEnter={(e) => { if (e.pointerType !== 'touch') { pointer.current = {}; enter(e.currentTarget); } }}
       onPointerMove={(e) => { if (e.pointerType !== 'touch' && (pointer.current ??= {}).heard !== top?.id) enter(e.currentTarget); }}
-      onPointerLeave={() => { pointer.current = null; if (top) play.hover(null, null); }}>
+      onPointerLeave={(e) => { pointer.current = null; if (top && !play.yields(e.currentTarget)) play.hover(null, null); }}>
       {empty ? null
         : top && pile.revealed ? <>
           <PlayFaceView face={top.face} textOnly={text} />
@@ -353,6 +377,7 @@ function PileView({ pile, open }: { pile: PlayPile; open: boolean }) {
         // unless the viewer may look at it.
         : top && !top.faceDown ? <PlayFaceView face={top.face} textOnly={text} />
         : top && seenFaceDown(top) ? <><PlayFaceView face={seenFaceDown(top)!} textOnly={text || !seenFaceDown(top)!.image} /><FaceDownMark /></>
+        : pile.sleeved || top?.sleeved ? <TableSleeve deck />
         : <span className={styles.back} aria-hidden="true" />}
       {choices > 0 && <span className={styles.pileChoices} aria-hidden="true"><PlayIcon name="target" />{choices}</span>}
     </button>

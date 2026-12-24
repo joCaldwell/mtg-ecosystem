@@ -4,11 +4,12 @@ use super::*;
 
 /// Whether `verb` is a continuous effect one of whose changes sets the
 /// colors bound to `var`.
-fn saves_chosen_colors(verb: &Verb, var: u32) -> bool {
-    matches!(verb, Verb::Continuous { changes, .. } if changes.iter().any(|change| matches!(
+fn saves_choice(verb: &Verb, var: u32) -> bool {
+    matches!(verb, Verb::Continuous(Lasting { changes, .. }) if changes.iter().any(|change| matches!(
         change,
         Change::Colors { colors: ColorsValue::Chosen { var: read }, .. }
-        | Change::ColorProtection { colors: ColorsValue::Chosen { var: read } } if *read == var
+        | Change::ColorProtection { colors: ColorsValue::Chosen { var: read } }
+        | Change::Subtypes { subtypes: SubtypesValue::Chosen { var: read }, .. } if *read == var
     )))
 }
 
@@ -17,7 +18,7 @@ fn saves_chosen_colors(verb: &Verb, var: u32) -> bool {
 /// is fixed, so nothing it reads later depends on an enclosing choice.
 fn locks_its_reads(verb: &Verb) -> bool {
     let fixed = |amount: &Amount| amount.as_fixed().is_some();
-    matches!(verb, Verb::Continuous { what: SetExpr::Matching { .. } | SetExpr::Targets { .. } | SetExpr::Pool { .. }, changes, .. }
+    matches!(verb, Verb::Continuous(Lasting { hold: Fixed { what: SetExpr::Matching { .. } | SetExpr::Targets { .. } | SetExpr::Pool { .. }, .. }, changes })
     if changes.iter().all(|change| match change {
         Change::PowerToughness { power, toughness } => fixed(power) && fixed(toughness),
         Change::SetPowerToughness { power, toughness } => {
@@ -30,9 +31,9 @@ fn locks_its_reads(verb: &Verb) -> bool {
         | Change::QualityProtection { .. }
         | Change::RemoveKeywords { .. }
         | Change::ForbidKeywords { .. }
-        | Change::RemoveAllAbilities { .. }
-        | Change::AddSupertype { .. } | Change::AddTypes { .. }
-        | Change::Subtypes { .. }
+        | Change::RemoveAllAbilities
+        | Change::AddSupertype { .. } | Change::RemoveSupertype { .. } | Change::AddTypes { .. }
+        | Change::Subtypes { subtypes: SubtypesValue::Listed { .. }, .. }
         | Change::SetCardTypes { .. }
         | Change::RemoveCardTypes { .. }
         | Change::AllCreatureTypes
@@ -96,14 +97,13 @@ impl Walk<'_, '_> {
 
     /// Scope and type of every operand of a verb. Total over [`Verb`].
     /// The body of a single-child control node (`If`, `Optional`, `IfPays`,
-    /// `UnlessPays`): it reads the steps and decisions of its enclosing
-    /// sequence before its own position (CR 608.2c). A multi-node body is a
-    /// `Seq`, which starts its own numbering.
+    /// `UnlessPays`): it reads the entries its enclosing sequence saved
+    /// before it (CR 608.2c).
     pub(super) fn control_body(&mut self, node: &Node, in_control: bool) -> Result<(), KirError> {
         self.node(node, in_control)
     }
 
-    /// A child node with its own step numbering.
+    /// A child node that reads no entry saved outside it.
     ///
     /// Every such body is a `ForEach`, `Choose` or `Inspect` body. One
     /// walked as direct (`in_control` false) is the top-level
@@ -123,15 +123,9 @@ impl Walk<'_, '_> {
         in_control: bool,
         iterates: bool,
     ) -> Result<(), KirError> {
-        let steps = std::mem::take(&mut self.steps);
-        let decisions = std::mem::take(&mut self.decisions);
-        let member = std::mem::take(&mut self.member_steps);
         let iterated = self.iterated;
         self.iterated |= iterates;
-        let result = self.node(node, in_control);
-        self.steps = steps;
-        self.decisions = decisions;
-        self.member_steps = member;
+        let result = self.without_names(|walk| walk.node(node, in_control));
         self.iterated = iterated;
         result
     }
@@ -141,13 +135,11 @@ impl Walk<'_, '_> {
     /// when each ended, the same for every member; any other read of them is
     /// refused (core `result_seq`).
     fn player_member_body(&mut self, body: &Node, distributed: bool) -> Result<(), KirError> {
-        let decisions = std::mem::take(&mut self.decisions);
         let member = std::mem::replace(&mut self.member_steps, true);
         // A distributed action performs once, with one durable address.
         let iterated = self.iterated;
         self.iterated |= !distributed;
         let result = self.node(body, true);
-        self.decisions = decisions;
         self.member_steps = member;
         self.iterated = iterated;
         result
@@ -171,138 +163,15 @@ impl Walk<'_, '_> {
         }
         // CR 608.2d, 608.2h, 611.2c: a decided value's body is performed
         // once; a durable result there is admitted only when everything it
-        // reads of the choice is saved as it begins (the chosen colors, or
+        // reads of the choice is saved as it begins (the chosen colors or type, or
         // the affected set it locks), so its origin needs no binding.
         if self
             .value_choice
-            .is_some_and(|var| !saves_chosen_colors(verb, var) && !locks_its_reads(verb))
+            .is_some_and(|(var, _)| !saves_choice(verb, var) && !locks_its_reads(verb))
         {
             return unaudited("durable result inside a value choice that does not read it");
         }
         Ok(())
-    }
-
-    /// A `Seq`'s members, each reading the steps and decisions completed
-    /// before it; `again`, a repeat's condition, reads them all.
-    pub(super) fn sequence(
-        &mut self,
-        nodes: &[Node],
-        in_control: bool,
-        again: Option<&Cond>,
-    ) -> Result<(), KirError> {
-        let steps = std::mem::take(&mut self.steps);
-        let decisions = std::mem::take(&mut self.decisions);
-        let member = std::mem::take(&mut self.member_steps);
-        let direct = self.direct_sequence_member;
-        let mut own_until: Option<&Until> = None;
-        let result = nodes.iter().enumerate().try_for_each(|(index, node)| {
-            let final_followup = !in_control
-                && index + 1 == nodes.len()
-                && (matches!(
-                    node,
-                    Node::Reflexive {
-                        when: ReflexiveWhen::Performed { .. },
-                        ..
-                    }
-                ) || matches!(node, Node::IfPays { .. }) && node.reflexive_payment().is_some());
-            // CR 608.2c, 611.2c: a direct sequence's first member
-            // may be a continuous instruction over a battlefield
-            // query; later members read the set it captured.
-            let own_effect = !in_control
-                && index == 0
-                && matches!(
-                    node,
-                    Node::Do(Verb::Continuous {
-                        what: SetExpr::Matching {
-                            zone: ZoneExpr::Battlefield,
-                            ..
-                        },
-                        ..
-                    })
-                );
-            if own_effect && let Node::Do(Verb::Continuous { until, .. }) = node {
-                own_until = Some(until);
-            }
-            // CR 608.2c, 611.2c: a later member may be a continuous
-            // instruction over the set that first member captured
-            // ("... Untap them. They gain haste ..."), lasting as
-            // long. Core proves it at restore by that sibling effect.
-            let reads_own_effect = !in_control
-                && index > 0
-                && matches!(
-                    node,
-                    Node::Do(Verb::Continuous {
-                        what: SetExpr::Pool {
-                            pool: Ref::StepResult {
-                                step: 0,
-                                role: StepRole::Objects,
-                            },
-                        },
-                        until,
-                        ..
-                    }) if own_until == Some(until)
-                );
-            // CR 110.2a, 608.2f: the owner return still moves its whole set
-            // in one event, and that set may be an earlier step's result.
-            let owners = !in_control && node.returned_to_owners().is_some();
-            // CR 608.2c: a member reads earlier steps directly or
-            // through single-child control bodies (`control_body`);
-            // an object choice reads them in its domain only (its
-            // body is walked `nested`, without them).
-            self.direct_sequence_member = final_followup
-                || matches!(
-                    node,
-                    Node::Do(_)
-                        | Node::If { .. }
-                        | Node::Optional { .. }
-                        | Node::IfPays { .. }
-                        | Node::UnlessPays { .. }
-                        | Node::Choose {
-                            domain: ChoiceDomain::Objects { .. },
-                            ..
-                        }
-                        | Node::ForEach {
-                            over: Domain::Players { .. },
-                            ..
-                        }
-                )
-                || owners;
-            // CR 608.2c: a repeat can also be the producer in a top-level sequence.
-            let repeat = !in_control && node.repeated_flipper().is_some();
-            // A single token distribution still performs once and may
-            // read earlier results when it follows a direct action.
-            let tokens = !in_control && node.distributes_tokens();
-            // CR 106.4, 608.2c: mana joins the actions of its sequence.
-            let mana = !in_control && matches!(node, Node::Do(Verb::AddMana { .. }));
-            self.node(
-                node,
-                !(final_followup
-                    || own_effect
-                    || reads_own_effect
-                    || repeat
-                    || tokens
-                    || owners
-                    || mana),
-            )?;
-            self.steps.push(StepProducer::of(node, &nodes[..index]));
-            self.decisions
-                .push(crate::kir::decided_step(node).map(|(_, path)| !path.is_empty()));
-            Ok(())
-        });
-        // CR 608.2c: a repeat's `again` is read after the body's
-        // last step, over this pass's steps and decisions.
-        let result = result.and_then(|()| match again {
-            Some(again) => {
-                self.direct_sequence_member = true;
-                self.condition(again)
-            }
-            None => Ok(()),
-        });
-        self.steps = steps;
-        self.decisions = decisions;
-        self.member_steps = member;
-        self.direct_sequence_member = direct;
-        result
     }
 
     /// CR 104.4b, 608.2c: an uncapped repeat must end. It continues only
@@ -312,38 +181,30 @@ impl Walk<'_, '_> {
     /// leaves one library a card smaller.
     /// Any other uncapped repeat rejects as `repeat:unbounded`.
     fn repeat_terminates(nodes: &[Node], again: &Cond) -> Result<(), KirError> {
-        let library = |to: &Destination| {
-            matches!(
-                to,
-                Destination::OwnerLibraryTop
-                    | Destination::OwnerLibraryBottom
-                    | Destination::OwnerLibraryNth { .. }
-                    | Destination::OwnerLibraryBottomRandom
-                    | Destination::OwnerLibraryShuffled
-            )
-        };
+        let library = |to: &Destination| matches!(to, Destination::Library { .. });
         let takes_top = matches!(
-            nodes.first(),
-            Some(Node::Do(
-                Verb::ExileLibraryTop { until: None, .. } | Verb::Mill { .. }
-            ))
+            nodes.first().and_then(Node::verb),
+            Some(Verb::ExileLibraryTop { until: None, .. } | Verb::Mill { .. })
         );
+        let taken = nodes.first().and_then(Node::kept);
         // CR 400.7: the accepted action moves the very cards the first step
         // took, so it was performed only if that step moved one.
         let acts_on_taken = |node: &Node| match node {
-            Node::Optional { node, .. } => matches!(node.as_ref(), Node::Do(Verb::Move {
-                what: SetExpr::LiveResult { step: 0, .. },
-                to,
-            }) if !library(to)),
+            Node::Optional { node, .. } => {
+                matches!(node.unnamed(), Node::Do(Verb::Move { what, to })
+                if taken.is_some() && what.kept_id() == taken && !library(to))
+            }
             _ => false,
         };
-        let continues_on_taken = matches!(again, Cond::Decision { step, is: StepDecision::Accepted }
-            if nodes.get(*step as usize).and_then(crate::kir::decided_step)
+        let continues_on_taken = matches!(again, Cond::Past {
+            of: Past::Kept { id },
+            is: StepDecision::Accepted,
+        } if signatures::kept_step(nodes, *id).and_then(crate::kir::decided_step)
                 .is_some_and(|(decided, _)| acts_on_taken(decided)));
         // Only these steps run in the body, and none of them puts a card
         // into a library.
         let keeps_libraries = |node: &Node| match node {
-            Node::Seq(_) | Node::If { .. } | Node::Optional { .. } => true,
+            Node::Seq(_) | Node::Keep { .. } | Node::If { .. } | Node::Optional { .. } => true,
             Node::Do(Verb::Move { to, .. }) => !library(to),
             Node::Do(
                 Verb::ExileLibraryTop { .. }
@@ -392,7 +253,7 @@ impl Walk<'_, '_> {
             return unaudited("public counted set scope");
         }
         let first = match body {
-            Node::Seq(nodes) => nodes.first(),
+            Node::Seq(nodes) => nodes.first().map(Node::unnamed),
             node => Some(node),
         };
         let pool = SetExpr::Pool {
@@ -453,11 +314,18 @@ impl Walk<'_, '_> {
             self.counted_pool = Some(var);
         }
         if graveyard {
-            self.graveyard_pools.push(var);
+            self.card_pools.push(CardPool {
+                var,
+                hand: false,
+                command: false,
+                taker: None,
+                owner: None,
+                creature: false,
+            });
         }
         let result = self.nested_with(body, true, false);
         if graveyard {
-            self.graveyard_pools.pop();
+            self.card_pools.pop();
         }
         self.counted_pool = None;
         self.linked_pool = None;
@@ -530,28 +398,10 @@ impl Walk<'_, '_> {
         condition: &Cond,
         then: &Node,
         otherwise: Option<&Node>,
+        delay: bool,
     ) -> Result<(), KirError> {
         self.condition(condition)?;
-        if then.reads_outer_capture() {
-            // Every action reads the dominating Continuous result.
-            let Node::Seq(actions) = then else {
-                unreachable!()
-            };
-            if !self.direct_sequence_member
-                || self.steps.len() != 1
-                || !self.steps[0]
-                    .as_ref()
-                    .and_then(|p| p.signature)
-                    .is_some_and(|s| s.verb == EvaluatedVerb::Continuous)
-            {
-                return scope("conditional capture needs the first continuous result");
-            }
-            for action in actions {
-                self.node(action, true)?;
-            }
-        } else {
-            self.control_body(then, true)?;
-        }
+        self.control_body(then, !delay)?;
         if let Some(otherwise) = otherwise {
             self.control_body(otherwise, true)?;
         }
@@ -604,6 +454,20 @@ impl Walk<'_, '_> {
         self.control_body(child, true)
     }
 
+    /// CR 118.12, 609.3: a required action reads as done or impossible, so
+    /// one that could be done in part has no single answer.
+    pub(super) fn attempt(&mut self, actor: &PlayerExpr, child: &Node) -> Result<(), KirError> {
+        if self.scan {
+            self.player(actor)?;
+            return self.control_body(child, true);
+        }
+        self.control_player(actor, true)?;
+        if actor.is_group() || !crate::kir::attempt_feasible(child) {
+            return unaudited("required action feasibility");
+        }
+        self.control_body(child, true)
+    }
+
     pub(super) fn for_each(
         &mut self,
         node: &Node,
@@ -613,7 +477,10 @@ impl Walk<'_, '_> {
         in_control: bool,
     ) -> Result<(), KirError> {
         let bound = match over {
-            Domain::Players { players } => {
+            Domain::Players { players, from_you } => {
+                if *from_you && !node.pays_any() {
+                    return unaudited("an action in turn order starting with you");
+                }
                 // Distributed actions re-evaluate their domain instead
                 // of keeping the controller in a saved member task.
                 if over.event_controller() && !signatures::distributes_player_actions(var, body) {
@@ -632,7 +499,7 @@ impl Walk<'_, '_> {
         self.bind(var, bound)?;
         let mut distributable = true;
         let result = match (over, body) {
-            (Domain::Players { players }, body)
+            (Domain::Players { players, .. }, body)
                 if !in_control && signatures::distributes_player_actions(var, body) =>
             {
                 if matches!(body, Node::Seq(_))
@@ -677,16 +544,16 @@ impl Walk<'_, '_> {
             }
             (Domain::Players { .. }, _) => {
                 // CR 608.2d: one member needs no distribution. Only
-                // the proved recipes have a durable address here.
-                distributable = self.at_most_one_member(over);
-                let creates = self
+                // the proved actions have a durable address here.
+                distributable = self.at_most_one_member(over) || node.pays_any();
+                let once = self
                     .chosen_opponent
                     .is_some_and(|(_, member)| member == var)
-                    && body.creates_chosen_recipes();
+                    && body.durable_for(var);
                 self.nested_with(
                     body,
                     true,
-                    !(creates || node.creates_after_controller_declines()),
+                    !(once || node.creates_after_controller_declines()),
                 )
             }
             // CR 120.3, 608.2f, 608.2h: every member deals its damage,

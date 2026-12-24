@@ -9,6 +9,7 @@ const DOUBLING_SEASON: &str = record!("01546b7d-a233-4176-8843-d732074dc5b6");
 const HARDENED_SCALES: &str = record!("a1f3da21-af6d-450e-bf0b-985d158418e6");
 const GIRD_FOR_BATTLE: &str = record!("bc72d463-8818-4c19-bd5a-f47841d1adb0");
 const BATTLEGROWTH: &str = record!("650bf82e-7f83-470c-bf4a-34281bfe9341");
+const VORINCLEX: &str = record!("5a3fdf5a-bff8-4896-b288-3f43f9a72d9b");
 const FAITHFUL_WATCHDOG: &str = record!("139fb542-89fd-4b9e-87e6-ec925bcca93a");
 const CONTENTIOUS_PLAN: &str = record!("2fc6de19-9d04-422b-90bc-eee2f9f8c84c");
 const CAVERN_OF_SOULS: &str = record!("89ca686a-7c72-4d8f-9290-e89635624a83");
@@ -76,7 +77,12 @@ fn printed_life_and_draw_replacements() {
 /// instead of a move, a draw or a gain of life, and when it may be declined.
 #[test]
 fn replacements_that_do_something_else_instead() {
+    const FOUNTAIN: &str = record!("abfa5753-8c02-4e2f-8f98-b0636907293a");
+    const STUDY: &str = record!("53236dd7-845a-444c-96d5-f41ed7325d8f");
+    const SPITE: &str = record!("7d69be1e-701a-4bcb-a83e-38b4174f7828");
     const KALITAS: &str = record!("e1cfd1cb-44a5-429f-a5c1-e6d29bad1c71");
+    const ECLIPSE: &str = record!("5beb8d6e-d3c1-46a5-8516-d6bf66413cff");
+    const STRIDER: &str = record!("3adbd963-e85d-4569-963a-4472594f06f9");
     const LEYLINE: &str = record!("f4e32fc1-1b8d-441e-8e76-71f19f98e925");
     const COLOSSUS: &str = record!("1b09d0cf-403c-4a15-aeee-602a1bdaf0c1");
     const THIEF: &str = record!("f8dab16e-1d50-443e-9431-8b6f1cf61c9c");
@@ -91,6 +97,12 @@ fn replacements_that_do_something_else_instead() {
     const CANTOR: &str = record!("24472823-d33c-4d96-add1-233116f6f4f7");
     const REST: &str = record!("087f9ad7-e74f-40e2-8102-1ed2925d0418");
     const GHOUL: &str = record!("67d55b4f-944e-4376-93ed-1a240bca1eae");
+    const NECROMANCER: &str = record!("d1a6aa5f-2ad6-4bc7-82f0-4262f66af730");
+    const TAKER: &str = record!("c5c2d209-e3ef-4b0d-85f5-e7402dcf09eb");
+    const ALTAR: &str = record!("8d02b297-97c4-4379-9862-0a462400f66f");
+    const HEART: &str = record!("21d700e8-0255-418e-96a0-6fe05b3f836d");
+    const FLING: &str = record!("24227761-b50e-4b9e-93a2-e82d053b3e3d");
+    const WAND: &str = record!("3d175a59-c1b4-43b8-8a1f-f7cbcefe130e");
     mtg_witness::run_cases(&[
         (
             "Kalitas exiles an opponent's creature and makes a Zombie; yours dies",
@@ -100,11 +112,11 @@ fn replacements_that_do_something_else_instead() {
             "zone 2=G0; tok 0:Zombie Token=1; tok 1=0",
         ),
         (
-            "Leyline exiles only what goes to an opponent's graveyard",
+            "two Leylines exile only what goes to an opponent's graveyard, and ask nothing",
             &[LEYLINE],
-            "any; 0B Leyline of the Void; 1B Grizzly Bears; 0H Murder; 0B Swamp*3; libs Island*6",
-            "play 2 t=1 pay=3,4,5; settle",
-            "zone 1=E; zone 2=G0",
+            "any; 0B Leyline of the Void*2; 1B Grizzly Bears; 0H Murder; 0B Swamp*3; libs Island*6",
+            "play 3 t=2 pay=4,5,6; settle",
+            "zone 2=E; zone 3=G0",
         ),
         (
             "a milled Colossus is shuffled into its owner's library",
@@ -140,6 +152,69 @@ fn replacements_that_do_something_else_instead() {
             "any; 0B Silversmote Ghoul; 0B Wild Cantor; 1B Kalitas, Traitor of Ghet; 1B Rest in Peace; libs Island*4",
             "act 0; mana 1; req; chk reason=0:Replacement; concede 0; req; recover",
             "live 0=n; stack=0; tok 1=0",
+        ),
+        (
+            "a cost whose permanent leaves with its owner takes the activation back",
+            &[NECROMANCER, KALITAS, REST],
+            "any; 1>0B Apprentice Necromancer; 0B Swamp; 0G Grizzly Bears; 2B Kalitas, Traitor of Ghet; 2B Rest in Peace; libs Island*4",
+            "act 0; t 2; mana 1; pay -; req; chk reason=0:Replacement; concede 1; req; recover; settle",
+            "stack=0; tap 1=n; zone 2=G0; tok 2=0",
+        ),
+        (
+            "a creature tapped for convoke leaves with its owner as a sacrifice asks, and the payment starts over",
+            &[FLING, WAND, KALITAS, REST],
+            "any; 0H Fling; 2>0B Grizzly Bears; 0B Wand of the Worldsoul; 0B Mountain; 0B Grizzly Bears; 1B Kalitas, Traitor of Ghet; 1B Rest in Peace; libs Island*4",
+            "act 2; settle; cast 0; t p1; reserve 1; mana 3; finish; pickc 4; req; chk reason=0:Replacement; concede 2; recover; reserve 4; finish; pickc 4; pick 0; settle",
+            "zone 0=E; zone 4=E; life 1=38",
+        ),
+        (
+            "a question in a payment stays, with the answers given, when a player it doesn't concern leaves",
+            &[SPITE, KALITAS, REST],
+            "any; 0H Kaervek's Spite; 0B Swamp*3; 0B Grizzly Bears*2; 1B Kalitas, Traitor of Ghet; 1B Rest in Peace",
+            "cast 0; t p1; pay 1..=3; pick 0; req; pick 0; req; chk reason=0:Replacement; leaves; concede 3; recover; pick 0; settle",
+            "zone 4=E; zone 5=E; life 1=35",
+        ),
+        (
+            "a permanent sacrificed with others leaves with its owner while another asks, and the cost is paid without it",
+            &[SPITE, KALITAS, REST],
+            "any; 0H Kaervek's Spite; 0B Swamp*3; 0B Grizzly Bears; 2>0B Grizzly Bears; 0H Forest; 1B Kalitas, Traitor of Ghet; 1B Rest in Peace",
+            "cast 0; t p1; pay 1..=3; pick 0; req; chk reason=0:Replacement; leaves; concede 2; recover; pick 0; settle",
+            "zone 4=E; zone 6=E; life 1=35",
+        ),
+        (
+            "a payment an effect asks for ends unpaid when the payer leaves while its mana source asks",
+            &[STUDY, CANTOR, KALITAS, REST],
+            "any; 1B Rhystic Study; 0B Wild Cantor; 0B Forest*2; 0H Grizzly Bears; 1B Kalitas, Traitor of Ghet; 3B Rest in Peace; libs Swamp*8",
+            "cast 4; pay 2,3; choice; opt y; mana 1; req; chk reason=0:Replacement; leaves; concede 0; req; recover; opt y; settle",
+            "live 0=n; stack=0; hand 1=1",
+        ),
+        (
+            "an order that no answer lets the player finish isn't offered",
+            &[FOUNTAIN, REST, COLOSSUS],
+            "any; 0H Blood Fountain; 0H Darksteel Colossus; 0B Swamp*2; 1B Rest in Peace; libs Island*4",
+            "cast 0; pay 2; settle; act T0; pay 3; pickc 1; chk offer_count=3; pick 2; req; chk reason=0:Replacement; recover; pick 0; settle",
+            "zone T0=gone; hand 0=1; stack=0",
+        ),
+        (
+            "what a cost was paid with stays recorded when a player leaves, whoever the effect that exiled it spoke of",
+            &[FLING, ALTAR, LEYLINE],
+            "any; 0H Fling; 0B Mountain; 0B Phyrexian Altar; 2>0B Grizzly Bears*2; 1B Leyline of the Void; libs Swamp*8",
+            "cast 0; t p1; mana 2; pickc 3; req; col R; leaves; mana 1; pay -; pickc 4; req; leaves; concede 2; recover; settle",
+            "zone 0=E; stack=0; life 1=38",
+        ),
+        (
+            "and when the payer leaves, whose creature an effect of the turn exiled",
+            &[ECLIPSE, STRIDER],
+            "any; 0H Malicious Eclipse; 0B Swamp*3; 1B Woe Strider; 1B Colossal Dreadmaw*2; 1B Glorious Anthem; libs Island*10",
+            "play 0 pay=1..=3; pass; act 4; pickc 5; req; chk zone 5=E; choice; leaves; concede 1; req; recover; settle",
+            "live 1=n; stack=0",
+        ),
+        (
+            "a permanent returned during a payment still enters when the payer leaves",
+            &[TAKER, ALTAR, HEART],
+            "any; 0H Hostage Taker; 0B Island*3; 0B Swamp; 0B Phyrexian Altar; 1B Coldsteel Heart; 1B Grizzly Bears; 0H Grizzly Bears; 0B Forest*2; libs Island*4",
+            "cast 0; pay 1..=4; choice; t 6; settle; cast 8; mana 5; pickc 0; req; concede 0; req; recover; col G; settle",
+            "live 0=n; stack=0; zone 6=B; tap 6=y",
         ),
         (
             "each replaced draw looks at three cards and puts one into the hand",
@@ -184,7 +259,14 @@ fn replacements_that_do_something_else_instead() {
         &[MANIAC, SIGN],
         "any; empty; 0B Laboratory Maniac; 0H Sign in Blood; 0B Swamp*2; 0L Island",
     );
-    exec(&mut g, "play 1 t=p0 pay=2,3 prio; settle_stack");
+    exec(&mut g, "play 1 t=p0 pay=2,3 prio");
+    // CR 104.3a: not for a player who conceded as the spell began to resolve.
+    let mut conceded = g.fork();
+    exec(
+        &mut conceded,
+        "pass 4; concede 0; req; chk live 0=n; chk live 1=y",
+    );
+    exec(&mut g, "settle_stack");
     let winner = PlayerId(0);
     assert_eq!(Driver::settle(&mut g, 1), Advance::Finished { winner });
     check(&g, "hand 0=1");
@@ -197,7 +279,6 @@ fn printed_life_loss_mill_and_counter_replacements() {
     const BLOODLETTER: &str = record!("469956a2-7cd4-4695-b8f4-c841526f160d");
     const BRUVAC: &str = record!("274b999f-f193-48fd-9a4a-0fdaf535e6c3");
     const CONSTRICTOR: &str = record!("c9404d7d-a026-4082-9fcb-1ab571a136b5");
-    const VORINCLEX: &str = record!("5a3fdf5a-bff8-4896-b288-3f43f9a72d9b");
     const SIGN: &str = record!("c6207f6a-a624-4754-88f5-dbe700c841ff");
     const SCOUR: &str = record!("83101ba8-a569-4827-8c53-9ca0dfcd59a7");
     const ELF: &str = record!("9d95d173-5c7f-4e0c-bcdc-9b90fcd7339b");
@@ -287,6 +368,54 @@ fn counter_replacements_ordering_origin_apnap_and_concession() {
     crate::proliferate(&mut g, 0, &[(jace, true)], None);
     exec(&mut g, "settle; chk ctr 0:loyalty=10");
 
+    // CR 614.5, 616.1f, 616.2: "enters with an additional counter" is one more
+    // effect to order, and gives a doubler its first counter to double.
+    let watchdog = "any; 0H Faithful Watchdog; 0B Forest; 0B Plains; 0B Grumgully, the Generous; 0B Doubling Season; libs Island*6";
+    let ordered = [3, 4].map(|first| {
+        format!(
+            "play 0 pay=1,2 prio; choice; chk reason=0:Replacement; restore; pickc {first}; settle"
+        )
+    });
+    let cards = &[
+        super::counted_amounts::GRUMGULLY,
+        FAITHFUL_WATCHDOG,
+        DOUBLING_SEASON,
+    ];
+    mtg_witness::run_cases(&[
+        (
+            "a creature with no counters gets one, then it is doubled",
+            cards,
+            "any; 0H Grizzly Bears; 0B Forest*2; 0B Grumgully, the Generous; 0B Doubling Season; libs Island*6",
+            "play 0 pay=1,2 check",
+            "ctr 0:+1=2",
+        ),
+        (
+            "add, then double",
+            cards,
+            watchdog,
+            &ordered[0],
+            "ctr 0:+1=8",
+        ),
+        (
+            "double, then add",
+            cards,
+            watchdog,
+            &ordered[1],
+            "ctr 0:+1=7",
+        ),
+        (
+            "an opponent's halving gives two in either order, so nothing is asked",
+            &[
+                super::counted_amounts::GRUMGULLY,
+                FAITHFUL_WATCHDOG,
+                VORINCLEX,
+            ],
+            "any; 0H Faithful Watchdog; 0B Forest; 0B Plains; 0B Grumgully, the Generous; 1B Vorinclex, Monstrous Raider; libs Island*6",
+            "play 0 pay=1,2 check",
+            "ctr 0:+1=2",
+        ),
+    ]);
+
     // Gird for Battle: APNAP replacement ordering + concession mid-replacement rebuilds suspended order.
     let mut g = setup(
         &[GIRD_FOR_BATTLE, HARDENED_SCALES, DOUBLING_SEASON],
@@ -328,11 +457,21 @@ fn chosen_creature_type_mana_can_only_pay_the_linked_purchase() {
         let Shape::Pay { pool, .. } = &g.req().shape else {
             panic!()
         };
-        assert_eq!(pool.restricted.len(), usize::from(ok));
+        assert_eq!(pool.has_rules(), ok);
         exec(&mut g, "finish_undo");
         g.req();
         if ok {
-            assert!(g.state.rules.stack.last().unwrap().mana_uncounterable);
+            assert!(
+                g.state
+                    .rules
+                    .stack
+                    .last()
+                    .unwrap()
+                    .cast
+                    .as_ref()
+                    .unwrap()
+                    .mana_uncounterable
+            );
         } else {
             check(&g, "stack=0");
         }

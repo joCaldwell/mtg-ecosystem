@@ -144,12 +144,8 @@ fn event_trigger(
 ) -> Result<(), String> {
     let kind = d.characteristics.kind;
     let key = a.condition.reporting_key();
-    kir::check_event(
-        pattern,
-        d.characteristics.is_attachment(),
-        kir::statics::entry_choice(d, false),
-    )
-    .map_err(|e| format!("cell:trigger:{key}:{e}"))?;
+    kir::check_event(pattern, d.attaches(), kir::statics::entry_choice(d, false))
+        .map_err(|e| format!("cell:trigger:{key}:{e}"))?;
     if pattern.names_enchanted_player() && !kir::statics::enchants_player(d) {
         return cell("trigger", "enchanted_player:aura_host");
     }
@@ -209,7 +205,10 @@ fn event_trigger(
         {
             return cell("trigger", "undeclared_x_condition");
         }
-        if *pattern == kir::EventPattern::self_enters() || pattern.casts_source() {
+        if *pattern == kir::EventPattern::self_enters()
+            || pattern.casts_source()
+            || matches!(pattern, kir::EventPattern::StepBegins { .. })
+        {
             let mut paid = Vec::new();
             paid_cost_reads(condition, &mut paid);
             if paid.iter().any(|paid| !d.declares_paid(paid)) {
@@ -321,7 +320,11 @@ pub(super) fn count_linked_exile(d: &Definition) -> Result<(usize, usize), Strin
                 a.programs().collect::<Vec<_>>(),
             )
         })
-        .chain((d.activated.iter()).map(|a| (false, &a.program, a.programs().collect())));
+        .chain((d.activated.iter()).map(|a| (false, &a.program, a.programs().collect())))
+        .chain((d.mana_abilities.iter()).filter_map(|a| {
+            let program = a.then.as_deref()?;
+            Some((false, program, vec![program]))
+        }));
     for (chapter, program, programs) in abilities {
         let nodes = || {
             programs
@@ -342,27 +345,19 @@ pub(super) fn count_linked_exile(d: &Definition) -> Result<(usize, usize), Strin
     let conditions = d
         .mana_abilities
         .iter()
-        .flat_map(|ability| {
-            let replacement = match &ability.production {
-                crate::ManaProduction::Instead {
-                    condition: crate::ManaReplacementCondition::Controlled { condition },
-                    ..
-                } => Some(condition),
-                _ => None,
-            };
-            replacement.into_iter().chain(&ability.condition)
-        })
+        .flat_map(|ability| (ability.production.conditions()).chain(&ability.condition))
         .chain(
             d.activated
                 .iter()
                 .filter_map(|ability| ability.restriction.as_ref()?.condition.as_ref()),
-        );
+        )
+        .chain((d.triggered.iter()).filter_map(|ability| ability.condition.intervening_if()));
     linked_reads += conditions
         .filter(|condition| kir::statics::reads_linked(condition))
         .count();
     linked_reads += (d.static_abilities.iter())
         .filter_map(|ability| match &ability.effect {
-            kir::StaticEffect::Continuous { changes, .. } => Some(changes),
+            kir::StaticEffect::Continuous(kir::Lasting { changes, .. }) => Some(changes),
             _ => None,
         })
         .flatten()

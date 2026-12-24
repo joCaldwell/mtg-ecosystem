@@ -1,7 +1,4 @@
-use crate::{
-    FunctioningZone, Quantity, StaticEffect, TargetDomain, TargetSpec, TriggeredAbility, fixed,
-    kernel, kir,
-};
+use crate::{FunctioningZone, Quantity, StaticEffect, TriggeredAbility, fixed, kernel, kir};
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -18,31 +15,30 @@ pub enum Instruction {
 
 impl Instruction {
     /// CR 400.7j, 603.7c: the delayed body follows one battlefield
-    /// move and any effects created on the way, joined or separate.
+    /// move and any effects created on the way.
     pub fn captures_battlefield_move(range: &[Self], block: u32) -> bool {
-        use kir::{Node, Verb};
-        let Some((Self::Kernel { node, source_block }, later)) = range.split_first() else {
+        use kir::Verb;
+        let Some((first, later)) = range.split_first() else {
             return false;
         };
-        let lasting = |verb: &Verb| {
-            matches!(
-                verb,
-                Verb::Continuous { .. } | Verb::InstallReplacement { .. }
-            )
-        };
-        let nodes = match node {
-            Node::Seq(nodes) => nodes.as_slice(),
-            _ => std::slice::from_ref(node),
-        };
-        let Some((Node::Do(verb @ Verb::Move { .. }), rest)) = nodes.split_first() else {
-            return false;
-        };
-        *source_block == block
-            && kir::battlefield_producer(verb, &[])
-            && rest
-                .iter()
-                .all(|node| matches!(node, Node::Do(verb) if lasting(verb)))
-            && (later.iter()).all(|i| i.source_block() == block && i.verb().is_some_and(lasting))
+        let Self::Kernel { node, .. } = first;
+        first.source_block() == block
+            && matches!(first.verb(), Some(Verb::Move { .. }))
+            && kir::supplies(node, kir::Singles::NONE)
+                .is_some_and(|supply| supply.one && supply.enters())
+            && later.iter().all(|i| {
+                i.source_block() == block
+                    && matches!(
+                        i.verb(),
+                        Some(Verb::Continuous(_) | Verb::InstallReplacement { .. })
+                    )
+            })
+    }
+
+    /// The entry this instruction saves, when it is named.
+    pub fn kept(&self) -> Option<u32> {
+        let Self::Kernel { node, .. } = self;
+        node.kept()
     }
 
     /// CR 500.7, 603.7c: this adds one turn, the controller's, so "that
@@ -56,37 +52,13 @@ impl Instruction {
     /// under an object choice such as populate (CR 701.36a).
     pub fn token_parts_at(&self, path: &[u32]) -> Option<&[kir::TokenPart]> {
         let Self::Kernel { node, .. } = self;
-        let kir::Node::Do(kir::Verb::CreateTokens { parts, .. }) = node.at(path)? else {
+        let kir::Verb::CreateTokens { parts, .. } = node.at(path)?.verb()? else {
             return None;
         };
         (kir::TokenPart::sole_copy(parts).is_some()
             || node.performed_once_at(path).is_some()
             || node.repeated_recipe_at(path).is_some())
         .then_some(parts)
-    }
-
-    /// CR 111.1, 603.7c: the unique creation by the controller in this
-    /// action, including a single batch distributed over a player set.
-    pub fn controller_creation(&self) -> Option<(&[u32], &[kir::TokenPart])> {
-        use kir::Node;
-        let Self::Kernel { node, .. } = self;
-        let path: &[u32] = match node {
-            Node::Do(_) => &[],
-            _ if node.distributes_selection() => &[0, 0],
-            Node::ForEach {
-                over: kir::Domain::Players { .. },
-                body,
-                ..
-            } if matches!(**body, Node::Seq(_)) => &[0, 0],
-            _ if node.distributes_tokens() => &[0],
-            _ => return None,
-        };
-        match node.performed_once_at(path)? {
-            Node::Do(kir::Verb::CreateTokens {
-                controller, parts, ..
-            }) if controller.is_you() => Some((path, parts)),
-            _ => None,
-        }
     }
 
     /// One kernel verb as an instruction.
@@ -113,6 +85,7 @@ impl Instruction {
                 }],
                 tapped: false,
                 attacking: None,
+                counters: vec![],
             },
             source_block,
         )
@@ -127,32 +100,34 @@ impl Instruction {
         source_block: u32,
     ) -> Self {
         Self::act(
-            kir::Verb::Continuous {
+            kir::Verb::continuous(
                 what,
-                changes: vec![kir::Change::PowerToughness {
+                kir::Until::EndOfTurn,
+                vec![kir::Change::PowerToughness {
                     power: kir::Amount::Fixed { value: power },
                     toughness: kir::Amount::Fixed { value: toughness },
                 }],
-                until: kir::Until::EndOfTurn,
-            },
+            ),
             source_block,
         )
     }
 
     /// The set, power and toughness of a kernel end-of-turn pump.
     pub fn pumped(&self) -> Option<(&kir::SetExpr, &Quantity, &Quantity, u32)> {
-        match self {
-            kernel!(Continuous {
-                what,
+        match self.verb() {
+            kernel!(Continuous(kir::Lasting {
+                hold: kir::Fixed {
+                    what,
+                    until: kir::Until::EndOfTurn,
+                },
                 changes,
-                until: kir::Until::EndOfTurn,
-            } @ block) => match changes.as_slice() {
+            })) => match changes.as_slice() {
                 [
                     kir::Change::PowerToughness {
                         power: fixed!(power),
                         toughness: fixed!(toughness),
                     },
-                ] => Some((what, power, toughness, *block)),
+                ] => Some((what, power, toughness, self.source_block())),
                 _ => None,
             },
             _ => None,
@@ -175,7 +150,7 @@ impl Instruction {
     /// of one announced target.
     pub fn target_destroy(&self) -> Option<(u32, bool, bool, u32)> {
         let Self::Kernel { node, source_block } = self;
-        let (body, optional) = match node {
+        let (body, optional) = match node.unnamed() {
             kir::Node::Optional {
                 chooser,
                 up_to: false,
@@ -205,40 +180,6 @@ impl Instruction {
             },
             source_block,
         )
-    }
-
-    /// CR 400.7j, 603.7c: this instruction exiles battlefield objects
-    /// whose actual successors a later delayed return reads: an announced
-    /// target (also "up to one"), several announced targets, or every
-    /// battlefield match. Its outcome identifies the successors.
-    pub fn battlefield_exile_set(&self, targets: &[TargetSpec]) -> bool {
-        let Some(kir::Verb::Move {
-            what,
-            to: kir::Destination::Exile { .. },
-        }) = self.verb()
-        else {
-            return false;
-        };
-        let battlefield = |slot: &u32| {
-            targets.get(*slot as usize).is_some_and(|target| {
-                matches!(
-                    target.domain,
-                    TargetDomain::BattlefieldPermanent
-                        | TargetDomain::ControlledBattlefieldPermanent
-                )
-            })
-        };
-        match what {
-            kir::SetExpr::One {
-                object: kir::Ref::Target { slot },
-            } => battlefield(slot),
-            kir::SetExpr::Targets { slots } => !slots.is_empty() && slots.iter().all(battlefield),
-            kir::SetExpr::Matching {
-                zone: kir::ZoneExpr::Battlefield,
-                ..
-            } => true,
-            _ => false,
-        }
     }
 
     /// CR 701.26a: tap the target of `slot`.
@@ -292,6 +233,29 @@ pub struct StaticAbility {
     pub effect: StaticEffect,
 }
 
+impl StaticAbility {
+    /// CR 611.3a: "During your turn, this creature has first strike": the
+    /// keywords it gives its own holder, and while what is so.
+    pub fn held_keywords(&self) -> Option<(&[crate::Keyword], &kir::Cond)> {
+        match &self.effect {
+            StaticEffect::Continuous(kir::Lasting {
+                hold:
+                    kir::Open {
+                        scope: kir::Scope::Source,
+                        condition: Some(condition),
+                    },
+                changes,
+            }) if self.functioning_zone == FunctioningZone::Battlefield => {
+                match changes.as_slice() {
+                    [kir::Change::AddKeywords { keywords }] => Some((keywords, condition)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+}
+
 /// CR 113.10a, 611.2a: an ability a resolving instruction grants: a quoted
 /// one of a continuous change, or the cast trigger a spell rule gives.
 #[derive(Clone, Copy, Debug)]
@@ -307,13 +271,9 @@ pub enum StepAbility<'a> {
 pub fn grant_step_abilities(verb: &kir::Verb) -> impl Iterator<Item = StepAbility<'_>> {
     let triggers = match verb {
         kir::Verb::InstallRule {
-            rule:
-                kir::InstallableRule::SpellRule(kir::SpellRule {
-                    gives: kir::SpellRuleGift::Trigger { ability },
-                    ..
-                }),
+            rule: kir::InstallableRule::SpellRule(kir::SpellRule { gives, .. }),
             ..
-        } => vec![StepAbility::SpellTrigger(ability)],
+        } => (gives.trigger().map(StepAbility::SpellTrigger).into_iter()).collect(),
         kir::Verb::CreateEmblem { triggered, .. } => {
             triggered.iter().map(StepAbility::EmblemTrigger).collect()
         }
@@ -332,7 +292,7 @@ pub(crate) fn is_grant_step(verb: &kir::Verb) -> bool {
 /// change order.
 pub fn step_grants(verb: &kir::Verb) -> impl Iterator<Item = &kir::GrantedAbility> {
     let changes = match verb {
-        kir::Verb::Continuous { changes, .. } => changes.as_slice(),
+        kir::Verb::Continuous(kir::Lasting { changes, .. }) => changes.as_slice(),
         _ => &[],
     };
     changes.iter().filter_map(|change| match change {

@@ -7,11 +7,9 @@ use std::sync::LazyLock;
 
 // CR 701.58a, 702.168b: the ward is copiable (CR 708.2).
 static WARDED: LazyLock<Definition> = LazyLock::new(|| Definition {
+    keywords: vec![KeywordAbility::Ward.into()],
     triggered: vec![mtg_contracts::TriggeredAbility::ward(
-        mtg_contracts::kir::ResolutionCost::mana(ManaCost {
-            generic: 2.into(),
-            colored: vec![],
-        }),
+        mtg_contracts::kir::ResolutionCost::mana(ManaCost::new(2, vec![])),
         0,
     )],
     ..face_down_definition().clone()
@@ -21,7 +19,7 @@ static WARDED: LazyLock<Definition> = LazyLock::new(|| Definition {
 // in this game. Scenario and catalog identity pin their order on recovery.
 // A copy may outlive both the producer and the face-down permanent.
 fn listings(txn: &RulesTxn) -> &[Definition] {
-    use mtg_contracts::kir::{Destination, FaceDownEntry, Node, Verb};
+    use mtg_contracts::kir::{Destination, EntryFace, FaceDownEntry, Node, Verb};
     txn.prepared.listings.get_or_init(|| {
         let programs = (txn.prepared.cards_with_text().into_iter())
             .filter_map(|id| txn.prepared.catalog.definition_by_oracle_id(id))
@@ -33,8 +31,8 @@ fn listings(txn: &RulesTxn) -> &[Definition] {
                 if let Node::Do(Verb::Move {
                     to:
                         Destination::Battlefield {
-                            face_down:
-                                Some(FaceDownEntry {
+                            face:
+                                EntryFace::FaceDown(FaceDownEntry {
                                     listing: Some(listing),
                                     ward: false,
                                 }),
@@ -113,7 +111,7 @@ pub(super) fn commit_entry(
                 *object,
                 events::EntryOverride {
                     controller: Some(controller).filter(|player| owner != *player),
-                    face_down: Some(origin),
+                    face: faces::EnteringFace::Down(origin),
                     ..Default::default()
                 },
             )
@@ -376,12 +374,27 @@ fn printed_hybrid(
     })
 }
 
+/// What turning this permanent face up costs now; none while a hybrid symbol
+/// leaves it open.
+pub(super) fn turn_up_price(
+    txn: &RulesTxn,
+    player: PlayerId,
+    object: ObjectId,
+    route: FaceUpRoute,
+) -> Option<ManaCost> {
+    let kind = SpecialActionKind::TurnFaceUp { route };
+    let hybrid = printed_hybrid(txn, kind, object).ok()?;
+    let cost = txn.special_action_cost(kind, player, object).ok()?;
+    hybrid.is_empty().then_some(cost)
+}
+
 /// CR 106.6, 702.37e, 702.143a: a special action's cost is paid by neither
 /// a spell nor an ability, so it spends mana as a resolution payment does.
 /// CR 107.3: only a manifested card's own mana cost can have an {X}; keyword
 /// costs with one do not compile.
 pub(super) fn special_action_use(
     txn: &RulesTxn,
+    player: PlayerId,
     kind: SpecialActionKind,
     object: ObjectId,
 ) -> Result<payments::ManaUse, String> {
@@ -399,7 +412,9 @@ pub(super) fn special_action_use(
         }
         _ => false,
     };
-    Ok(payments::ManaUse::Resolution { x_cost })
+    let cost = txn.special_action_cost(kind, player, object)?;
+    let marks = payments::CostMarks::of(&cost).with_x(x_cost);
+    payments::ManaUse::special(txn, player, kind, object, marks)
 }
 
 impl RulesTxn {
@@ -539,6 +554,7 @@ fn special_action_cost(
         }
         // CR 702.143a: foretell, from its owner's hand during their turn.
         // CR 702.62a: suspend, any time its owner could begin to cast it.
+        // CR 702.170a: plot, in their main phase while the stack is empty.
         SpecialActionKind::ExileFromHand => {
             let action = definition
                 .hand_exile
@@ -555,10 +571,19 @@ fn special_action_cost(
                         return Err("exile action requires its owner's turn".into());
                     }
                     HandExileTiming::OwnersTurn => {}
+                    HandExileTiming::OwnersMainPhase => {
+                        if !txn.main_phase_action(player) {
+                            return Err(casting::OUT_OF_TIME.into());
+                        }
+                    }
                     HandExileTiming::CouldBeginToCast => {
                         txn.validate_cast_permission(player)?;
-                        casting::begin_cast_values(txn, player, o, CardFace::Front, definition)
+                        let face = (CardFace::Front, false);
+                        casting::begin_cast_values(txn, player, o, face, definition)
                             .map_err(|error| error.to_string())?;
+                        if !casting::in_time(txn, player, o, face, definition)? {
+                            return Err(casting::OUT_OF_TIME.into());
+                        }
                     }
                 }
             }
@@ -674,7 +699,7 @@ fn special_action_step(txn: &mut RulesTxn, mut payment: SpecialPayment) -> Resul
             if !txn.can_pay_for(
                 payment.player,
                 &payment.due(),
-                special_action_use(txn, payment.kind, payment.object)?,
+                special_action_use(txn, payment.player, payment.kind, payment.object)?,
             )? || !txn.can_pay_life(payment.player, &payment.life())?
             {
                 if *undo_mana {
@@ -694,12 +719,10 @@ fn special_action_step(txn: &mut RulesTxn, mut payment: SpecialPayment) -> Resul
             {
                 return txn.abandon_special_action(&payment);
             }
-            let (unrestricted, restricted) = pay.spending().ok_or("expected mana allocation")?;
-            let use_on = special_action_use(txn, payment.kind, payment.object)?;
-            let restricted =
-                txn.resolve_restricted_spend(payment.player, use_on.clone(), restricted)?;
-            let due = payment.due();
-            txn.validate_spending(payment.player, &due, use_on, unrestricted, &restricted)?;
+            let use_on = special_action_use(txn, payment.player, payment.kind, payment.object)?;
+            let spending = txn.selected_mana(payment.player, &use_on, pay)?;
+            let due = use_on.due(&payment.due());
+            txn.validate_spending(payment.player, &due, &use_on, &spending)?;
             txn.commit_batch(
                 BatchCause::SpecialAction {
                     player: payment.player,
@@ -711,8 +734,7 @@ fn special_action_step(txn: &mut RulesTxn, mut payment: SpecialPayment) -> Resul
                         proposed: ProposedEvent::PayManaSelected {
                             player: payment.player,
                             cost: due,
-                            spending: unrestricted.clone(),
-                            restricted,
+                            spending,
                         },
                     }]
                     .into_iter()
@@ -730,7 +752,7 @@ fn special_action_step(txn: &mut RulesTxn, mut payment: SpecialPayment) -> Resul
                         proposed: match payment.kind {
                             SpecialActionKind::TurnFaceUp { .. } => ProposedEvent::ChangeFace {
                                 object: payment.object,
-                                change: mtg_contracts::kir::FaceChange::RevealFront,
+                                change: FaceChange::RevealFront,
                             },
                             SpecialActionKind::ExileFromHand => ProposedEvent::Move {
                                 object: payment.object,
@@ -779,7 +801,7 @@ fn validate_special_payment(txn: &RulesTxn, payment: &SpecialPayment) -> Result<
             && !(txn.can_pay_for(
                 payment.player,
                 &payment.due(),
-                special_action_use(txn, payment.kind, payment.object)?,
+                special_action_use(txn, payment.player, payment.kind, payment.object)?,
             )? && txn.can_pay_life(payment.player, &payment.life())?))
     {
         return Err("special action payment invariant".into());

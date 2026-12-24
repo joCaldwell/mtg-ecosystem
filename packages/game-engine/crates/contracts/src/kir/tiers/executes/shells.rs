@@ -147,23 +147,15 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
         FaceLayout::ModalDoubleFaced => {
             back.characteristics.front_face_mana_value.is_none() && !adventure_subtype(back)
         }
-        // CR 712.2, 712.6d, 701.27e, 202.3b: both faces of an admitted
-        // transforming card are permanents; the back face has no mana cost
-        // and takes its mana value from the front face's mana cost. A
-        // permanent that stops being a creature leaves combat (CR 506.4).
-        // Creature/Aura pairs only enter with a chosen face and have no
-        // in-place transform instruction.
+        // CR 712.2, 712.6d, 202.3b: the back face of an admitted transforming
+        // card is a permanent; it has no mana cost and takes its mana value
+        // from the front face's mana cost. The front may be a sorcery, whose
+        // card enters with its back face up (CR 712.11).
         FaceLayout::Transforming => {
             let c = &back.characteristics;
-            permanent(d)
+            (permanent(d) || d.characteristics.kind == CardKind::Sorcery)
                 && permanent(back)
-                && (d.supports_permanent_face_change()
-                    || (d.transformed_cast().is_some()
-                        && c.is_attachment()
-                        && !d.capabilities.contains(&Capability::TransformSourceV1)
-                        && !back.capabilities.contains(&Capability::TransformSourceV1)))
-                && c.mana_cost.generic == Quantity::zero()
-                && c.mana_cost.colored.is_empty()
+                && c.mana_cost.is_zero()
                 && c.hybrid_mana.is_empty()
                 && !back.announces_x()
                 && !d.announces_x()
@@ -191,7 +183,7 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
                 && back.triggered.is_empty()
                 && back.mana_abilities.is_empty()
                 && back.static_abilities.is_empty()
-                && back.keywords.is_empty()
+                && named_only(&back.keywords)
                 && back.protection_qualities.is_empty()
         }
         // CR 709.3–4: both parts must be complete spell programs; permanent
@@ -224,7 +216,7 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
                         && half.triggered.is_empty()
                         && half.static_abilities.is_empty()
                         && half.mana_abilities.is_empty()
-                        && half.keywords.is_empty()
+                        && named_only(&half.keywords)
                         && half.protection_qualities.is_empty()
                 })
         }
@@ -294,10 +286,7 @@ fn validate_room(d: &Definition, back: &Definition, room: &RoomStates) -> Result
         || locked.characteristics
             != (Characteristics {
                 hybrid_mana: vec![],
-                mana_cost: ManaCost {
-                    generic: Quantity::zero(),
-                    colored: vec![],
-                },
+                mana_cost: ManaCost::default(),
                 mana_cost_x: 0,
                 colors: vec![],
                 front_face_mana_value: None,
@@ -354,9 +343,13 @@ fn validate_fused(d: &Definition, back: &Definition, fused: &Definition) -> Resu
         || !fused.triggered.is_empty()
         || !fused.static_abilities.is_empty()
         || !fused.mana_abilities.is_empty()
-        || !fused.keywords.is_empty()
+        || fused
+            .keywords
+            .iter()
+            .any(|k| k.name != KeywordAbility::Fuse)
         || !fused.protection_qualities.is_empty()
         || fused.only_from_graveyard
+        || fused.cast_restriction.is_some()
     {
         return Err("inconsistent fused split definition".into());
     }
@@ -372,7 +365,7 @@ fn validate_face(d: &Definition, source: Option<&serde_json::Value>) -> Result<(
     let c = &d.characteristics;
     if d.oracle_id.is_empty()
         || d.name.is_empty()
-        || c.mana_cost.generic.is_negative()
+        || !c.mana_cost.is_valid()
         || c.colors.contains(&Color::C)
         || c.color_identity.contains(&Color::C)
         || d.capabilities != d.requirements()
@@ -435,7 +428,7 @@ fn clause_in_range(d: &Definition, labels: &crate::SourceLabels, at: crate::Clau
             .get(static_ability as usize)
             .map(|s| &s.effect)
         {
-            Some(StaticEffect::Continuous { changes, .. }) => grant(changes, change),
+            Some(StaticEffect::Continuous(kir::Lasting { changes, .. })) => grant(changes, change),
             Some(StaticEffect::EnterAsCopy { exceptions, .. }) => matches!(
                 exceptions.get(change as usize),
                 Some(kir::CopyException::Ability { .. })
@@ -443,7 +436,7 @@ fn clause_in_range(d: &Definition, labels: &crate::SourceLabels, at: crate::Clau
             _ => false,
         },
         crate::ClauseAt::Step { step, change } => match d.grant_steps().get(step as usize) {
-            Some((_, Verb::Continuous { changes, .. })) => grant(changes, change),
+            Some((_, Verb::Continuous(kir::Lasting { changes, .. }))) => grant(changes, change),
             // CR 114.2: an emblem's one quote.
             Some((_, Verb::CreateEmblem { .. })) => change == 0,
             _ => false,
@@ -451,13 +444,16 @@ fn clause_in_range(d: &Definition, labels: &crate::SourceLabels, at: crate::Clau
     }
 }
 
-/// CR 715.1a–3: chapters are independent of other permanent abilities.
+/// CR 715.1a–3: chapters are independent of other permanent abilities. A
+/// double-faced card may have a Saga on either face.
 pub(super) fn check_saga_shell(d: &Definition) -> Result<(), String> {
     let c = &d.characteristics;
     if c.has_subtype("Saga")
         && (!c.is_saga()
-            || d.layout != FaceLayout::Single
-            || d.back_face.is_some()
+            || !matches!(
+                d.layout,
+                FaceLayout::Single | FaceLayout::Transforming | FaceLayout::ModalDoubleFaced
+            )
             || !d.triggered.iter().any(|a| a.chapter.is_some()))
     {
         return cell("shell", "saga");
@@ -477,12 +473,11 @@ pub(super) fn check_opening_hand(d: &Definition) -> Result<(), String> {
                         pattern: kir::EventPattern::StepBegins { .. },
                         turn: None,
                     },
-                    capture_from: None,
-                    capture_event_object: None,
+                    take,
                     ..
                 },
                 ..
-            }]
+            }] if take.is_empty()
         );
         if !delayed_step || !p.targets.is_empty() {
             return cell("opening_hand", "reveal_program");
@@ -526,7 +521,7 @@ pub(super) fn check_characteristics(d: &Definition) -> Result<(), String> {
                     && c.subtypes == ["Room"]
                     && c.additional_types.is_empty()))
                 || (s == "Vehicle" && (c.kind != CardKind::Artifact || c.subtypes != ["Vehicle"]))
-                || (matches!(s.as_str(), "Aura" | "Curse") && !c.has_supported_aura_subtypes())
+                || (s == "Aura" && !c.has_type(CardKind::Enchantment))
                 || (s == "Equipment"
                     && (c.kind != CardKind::Artifact || c.subtypes != ["Equipment"]))
                 || (c.kind != CardKind::Land && basic_land_color(s).is_some())
@@ -577,7 +572,7 @@ fn creature_toughness_ok(d: &Definition, n: &Quantity) -> bool {
     if d.static_abilities.iter().any(|a| {
         matches!(
             &a.effect,
-            kir::StaticEffect::Continuous { affects: kir::Scope::Source, changes, condition: None }
+            kir::StaticEffect::Continuous(kir::Lasting { hold: kir::Open { scope: kir::Scope::Source, condition: None }, changes })
                 if changes.iter().any(|change| matches!(change,
                     kir::Change::PowerToughness { toughness, .. }
                     if toughness.as_fixed().is_none_or(|v| *v > Quantity::zero())))
@@ -602,6 +597,7 @@ fn creature_toughness_ok(d: &Definition, n: &Quantity) -> bool {
             affects: kir::Scope::Source,
             amount,
             condition: None,
+            otherwise: None,
         } = &ability.effect
         {
             let Some(count) = amount.as_fixed() else {
@@ -615,8 +611,7 @@ fn creature_toughness_ok(d: &Definition, n: &Quantity) -> bool {
 
 pub(super) fn check_card_kind_shell(d: &Definition) -> Result<(), String> {
     let c = &d.characteristics;
-    let cast_timing = if c.kind == CardKind::Instant || d.keywords.contains(&KeywordAbility::Flash)
-    {
+    let cast_timing = if c.kind == CardKind::Instant || d.keywords.has(KeywordAbility::Flash) {
         SpellTiming::Instant
     } else {
         SpellTiming::MainPhase
@@ -627,7 +622,7 @@ pub(super) fn check_card_kind_shell(d: &Definition) -> Result<(), String> {
             && p.resolution == SpellResolution::Permanent
             && !p.has_optional_targets()
             && p.variable_target_count().is_none()
-            && (if c.has_supported_aura_subtypes() {
+            && (if c.is_aura() {
                 enchant_target(&p.targets)
             } else {
                 p.targets.is_empty()
@@ -671,8 +666,7 @@ pub(super) fn check_card_kind_shell(d: &Definition) -> Result<(), String> {
                 // CR 305.9: a land may also be exactly an artifact; it is
                 // still only played, never cast.
                 && matches!(c.additional_types.as_slice(), [] | [CardKind::Artifact])
-                && c.mana_cost.generic == Quantity::zero()
-                && c.mana_cost.colored.is_empty()
+                && c.mana_cost.is_zero()
                 && c.power.is_none()
                 && c.toughness.is_none()
                 && d.spell.is_none()
@@ -697,4 +691,9 @@ pub(super) fn check_card_kind_shell(d: &Definition) -> Result<(), String> {
         return cell("shell", name(&c.kind));
     }
     Ok(())
+}
+
+/// Keywords that bring what a spell needs, none that works on a permanent.
+fn named_only(keywords: &[Keyword]) -> bool {
+    keywords.iter().all(|k| !k.name.facts().whole)
 }

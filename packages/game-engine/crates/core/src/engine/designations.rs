@@ -4,8 +4,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{
-    Amount, Atom, Context, EventObjectRole, Node, PlayerCounterKind, PlayerDesignation, PlayerExpr,
-    Pred, Ref, SetExpr, Verb,
+    Amount, Atom, Context, EventObjectRole, Node, Past, PlayerCounterKind, PlayerDesignation,
+    PlayerExpr, Pred, Ref, SetExpr, Verb,
 };
 use std::sync::LazyLock;
 
@@ -52,12 +52,12 @@ impl RuleTriggeredAbility {
         static RADIATION: LazyLock<SpellProgram> = LazyLock::new(|| {
             let player = || PlayerExpr::you(Context::Triggered);
             let nonland_milled = || Amount::Count {
-                set: SetExpr::Result {
-                    step: 0,
+                set: SetExpr::Past {
+                    of: Past::Kept { id: 0 },
+                    reached: None,
                     filter: Pred(vec![Atom::NotType {
                         kind: CardKind::Land,
                     }]),
-                    destination: None,
                 },
             };
             program(Node::Seq(vec![
@@ -67,7 +67,8 @@ impl RuleTriggeredAbility {
                         player: player(),
                         counter: Some(PlayerCounterKind::Rad),
                     },
-                }),
+                })
+                .keep(0),
                 Node::Do(Verb::LoseLife {
                     player: player(),
                     amount: nonland_milled(),
@@ -525,6 +526,21 @@ fn designation_batch(txn: &RulesTxn) -> Result<Option<(BatchCause, EventGroup)>,
     let mut occurrences = vec![];
     for object in txn.control_objects(task, on)? {
         let Ok(o) = txn.current(object) else { continue };
+        if let ObjectDesignation::Exiled { designation: mark } = designation {
+            // CR 108.2b, 702.185a: a token is no card, and only the card
+            // whose ability it is gets warped.
+            if o.zone == Zone::Exile
+                && !txn.state.rules.tokens.contains_key(&object.card)
+                && casting::designates(txn.physical_definition(object.card)?, *mark)
+            {
+                occurrences.push(ProposedEvent::DesignateObject {
+                    object,
+                    designation: *designation,
+                    controller,
+                });
+            }
+            continue;
+        }
         if !o.present_on_battlefield() {
             continue;
         }
@@ -539,7 +555,7 @@ fn designation_batch(txn: &RulesTxn) -> Result<Option<(BatchCause, EventGroup)>,
             ObjectDesignation::Goaded => prior.goaders.contains(&controller),
             // CR 709.5f: no unlock instruction compiles; only the special
             // action and entry unlock a door.
-            ObjectDesignation::Unlocked { .. } => {
+            ObjectDesignation::Unlocked { .. } | ObjectDesignation::Exiled { .. } => {
                 return Err("unlock instructions are not admitted".into());
             }
         };
@@ -561,6 +577,35 @@ fn designation_batch(txn: &RulesTxn) -> Result<Option<(BatchCause, EventGroup)>,
     Ok(Some((txn.instruction_cause(frame, block)?, group)))
 }
 
+/// CR 702.170c-d, 702.185a: the exiled card's owner may cast it on a later
+/// turn.
+fn designate_exiled(
+    txn: &mut RulesTxn,
+    object: ObjectId,
+    designation: ExileDesignation,
+    authority: BatchAuthority<'_>,
+) -> Result<EventFacts, String> {
+    if !matches!(authority, BatchAuthority::DesignateObjects)
+        || txn.current(object)?.zone != Zone::Exile
+    {
+        return Err("designation without a bound exiled card".into());
+    }
+    let turn = txn.state.rules.turn.number;
+    let exiled = (txn.rules_mut().objects.get_mut(&object.card)).ok_or("missing exiled card")?;
+    // CR 702.170c: a card exiled face down is turned face up.
+    exiled.exiled_face_down = None;
+    exiled.exile_permission = Some(ExilePermission {
+        player: exiled.controller,
+        designation,
+        action: mtg_contracts::kir::PlayAction::Cast,
+        after_turn: Some(turn),
+    });
+    Ok(EventFacts {
+        object: Some(object),
+        ..Default::default()
+    })
+}
+
 pub(super) fn apply_designation(
     txn: &mut RulesTxn,
     proposed: &ProposedEvent,
@@ -572,6 +617,13 @@ pub(super) fn apply_designation(
     else {
         return Err("not a designation".into());
     };
+    if let ProposedEvent::DesignateObject {
+        designation: ObjectDesignation::Exiled { designation },
+        ..
+    } = proposed
+    {
+        return designate_exiled(txn, *object, *designation, authority);
+    }
     if !matches!(
         authority,
         BatchAuthority::DesignateObjects | BatchAuthority::Unlock

@@ -7,6 +7,9 @@ const MASTER_THIEF: &str = mtg_witness::record!("a32b8502-7427-48a5-a880-14516ff
 const THRULL_CHAMPION: &str = mtg_witness::record!("728f0a3f-722d-4936-ade8-31883499f56d");
 const ACT_OF_AGGRESSION: &str = mtg_witness::record!("9d7624ea-ffff-470b-928b-bbac66ddbd1c");
 const ROOTWATER_MATRIARCH: &str = mtg_witness::record!("1d260526-db57-486d-b0bc-d523139a0148");
+const MATHAS: &str = mtg_witness::record!(witness_only "1e8d9d0c-185b-4149-9ec9-74a2f2fe8764");
+const MANNEQUIN: &str = mtg_witness::record!(witness_only "d9dfdbbb-75b3-43d3-8ed6-371cb98a0124");
+const BONE_SPLINTERS: &str = mtg_witness::record!("0c936582-d4c0-4da8-bc7e-49da5a433939");
 const PACIFISM: &str = mtg_witness::record!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330");
 
 fn as_long_as(g: &Game) -> Vec<&ResolvedEffect> {
@@ -98,6 +101,29 @@ fn master_thief_and_rootwater_as_long_as_durations() {
     );
 }
 
+/// CR 603.10a, 611.2b: the bounty ends as its creature dies, and still pays.
+#[test]
+fn a_trigger_lent_for_as_long_as_looks_back_from_the_death_that_ends_it() {
+    mtg_witness::run(
+        &[MATHAS],
+        "any; 0B Mathas, Fiend Seeker; 1B Grizzly Bears; 0H Murder; 0B Swamp*3; libs Forest*8",
+        "to_choice; t 1; settle; chk ctr 1:bounty=1; cast 2; t 1; pay 3..=5; settle; recover",
+        "zone 1=G1; life 0=42; life 1=40; life 2=42; life 3=42; hand 0=1; hand 1=0; hand 2=1; hand 3=1",
+    );
+}
+
+/// CR 113.7a, 601.2c, 603.2: the creature becomes the target, then pays the
+/// spell's cost, which ends the loan; its trigger still goes on the stack.
+#[test]
+fn a_trigger_lent_for_as_long_as_survives_the_cost_that_ends_it() {
+    mtg_witness::run(
+        &[MANNEQUIN, BONE_SPLINTERS],
+        "any; 0H Makeshift Mannequin; 0H Bone Splinters; 0G Grizzly Bears; 0B Swamp*5; libs Forest*8",
+        "cast 0; t 2; pay 3..=6; settle; chk zone 2=B; chk ctr 2:mannequin=1; cast 1; t 2; pay 7; recover; pickc 2; req; chk stack=2; recover; settle; recover",
+        "zone 2=G0; zone 1=G0; stack=0",
+    );
+}
+
 #[test]
 fn a_pending_duration_starts_when_its_bound_holds_later_in_the_resolution() {
     let mut warden = mtg_witness::lower_tiers(THRULL_CHAMPION, Tiers::EXECUTES);
@@ -122,11 +148,11 @@ fn a_pending_duration_starts_when_its_bound_holds_later_in_the_resolution() {
         },
         Instruction::Kernel {
             source_block,
-            node: Node::Do(Verb::Continuous {
-                what: SetExpr::source(),
-                changes: vec![Change::Controller { player: you }],
-                until: Until::Indefinite,
-            }),
+            node: Node::Do(Verb::continuous(
+                SetExpr::source(),
+                Until::Indefinite,
+                vec![Change::Controller { player: you }],
+            )),
         },
     ]);
     warden.source_labels = None;
@@ -146,7 +172,7 @@ fn a_pending_duration_starts_when_its_bound_holds_later_in_the_resolution() {
         .start();
     exec(
         &mut g,
-        "act 0; t 1; pass; cast 2; hyb R,R; t 0; pay 3..=7; choice; chk reason=0:OptionalEffect; chk ctrl 0=1; chk ctrl 1=2",
+        "act 0; t 1; pass; cast 2; hyb R,R; t 0; pay 3..=7; choice; chk reason=0:OptionalEffect; chk ctrl 0=1; chk ctrl 1=2; leaves",
     );
     assert!(
         g.visible_effects(PlayerId(0))

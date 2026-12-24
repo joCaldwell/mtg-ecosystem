@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { DeckSummary, PublicDeckTile } from "../../api/client.ts";
-import { href, navigate, requestSignIn } from "../../app/routes.ts";
+import { href, navigate } from "../../app/routes.ts";
 import { creditedArt, type ArtFacts } from "../../domain/art.ts";
 import { ago } from "../../domain/time.ts";
 import { ColorIdentity, DeckThumbnail } from "../../mtg/index.ts";
@@ -87,8 +87,7 @@ export function HomeShowcase(props: (OwnerProps | VisitorProps) & { onNew: () =>
           <Toolbar label="Deck actions" className={styles.bar}>
             <ButtonLink variant="primary" href={href({ page: "shared", slug: props.selected.slug })}>View deck</ButtonLink>
             <Button variant="ghost" aria-haspopup="dialog" onClick={() => {
-              navigate({ page: "shared", slug: props.selected.slug });
-              requestSignIn("Sign in to copy this deck");
+              navigate({ page: "shared", slug: props.selected.slug }, { hash: "copy" });
             }}>Make a copy</Button>
           </Toolbar>}
         {owner && <dl className={styles.stats}>

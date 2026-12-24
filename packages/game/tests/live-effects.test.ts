@@ -38,10 +38,16 @@ test('liveEffect projects flat engine effects, durations, itself, unmet keywords
   const self = liveEffect(base({ origin: { source: { announced: 'a', current: 'a' }, oracle_id: 'o1', controller: 1 }, unmet: 'No hexproof now', unmet_on: [{ object: 'a', text: 'No hexproof now' }] }), names);
   assert.deepEqual([self.affects, self.by, self.unmet, self.unmetOn], ['itself', 'Seat 2', 'No hexproof now', { a: 'No hexproof now' }]);
 
+  // A turned token reads by the side that is up, though core's words keep its first name (CR 111.10i).
+  objects.t = { name: 'Phyrexian', zone: 'battlefield' };
+  assert.equal(liveEffect(base({ affects: 'Incubator Token', cards: ['t'] }), { ...names, twoFaced: () => 'Incubator Token' }).affects, 'Phyrexian');
+
   const delayed = liveEffect(base({ kind: 'delayed_trigger', text: 'Sacrifice it at the beginning of the next end step', duration: { duration: 'indefinite' }, mark: { icon: 'more', tone: 'neutral' } }), names);
   assert.deepEqual([delayed.pending, delayed.ends, delayed.endsLabel, delayed.duration, 'seats' in delayed], [true, 'until', 'When it triggers', 'when it triggers', false]);
 
   assert.equal(liveEffect(base({ duration: { duration: 'until_step_of', player: 1, step: 'upkeep' } }), names).endsLabel, 'Until Seat 2’s next upkeep');
+  const nextTurn = liveEffect(base({ duration: { duration: 'during_next_turn_of', player: 1, pending: true } }), names);
+  assert.deepEqual([nextTurn.pending, nextTurn.endsLabel], [true, 'During Seat 2’s next turn']);
   assert.equal(liveEffect(base({ duration: { duration: 'as_long_as', condition: 'you control Grizzly Bears', pending: true } }), names).endsLabel, 'While you control Grizzly Bears');
   assert.equal(liveEffect(base({ kind: 'untap_skip_next', duration: { duration: 'indefinite' } }), names).endsLabel, 'Through its controller’s next untap step');
   assert.equal(byOther(0, names), null);

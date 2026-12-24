@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Self-tests for review_diff.py: the guardrail fail rule, accepted variants, KIR and SDK lists."""
+"""Self-tests for review_diff.py: mechanic-named variants, KIR and SDK lists, merge base."""
 import copy
 from pathlib import Path
 import subprocess
@@ -9,56 +9,37 @@ import unittest
 import review_diff as rd
 
 
-def counts(single=None, closed=0, closed_names=(), groups=None):
-    """A minimal guardrail receipt with one plain row, one grouped row and the single-producer row."""
+def counts(mechanic=None, groups=None):
+    """A minimal scan receipt with KIR variants and mechanic-named groups."""
     groups = groups or {'Node': ['Seq', 'Choose'], 'Amount': ['Fixed'], 'StaticRule': ['Block']}
-    single = dict(single or {})
+    mechanic = mechanic or {}
     return {
-        'source_sha256': 'x',
         'kir_variants': {enum: sorted(members) for enum, members in groups.items()},
-        'closed_kir_vocabulary': {'count': closed, 'names': list(closed_names)},
-        'binder_fields': {'count': 0, 'fields': []},
-        'mechanic_named_variants': {
-            group: {'count': 0, 'names': [], 'all_variants': sorted(members)} for group, members in groups.items()},
-        'single_producer_kir_variants': {'count': len(single), 'sites': single},
+        'mechanic_named': {group: list(mechanic.get(group, ())) for group in groups.keys() | mechanic.keys()},
     }
 
 
-class GuardrailTests(unittest.TestCase):
-    def test_a_risen_row_fails_with_its_counts_and_new_sites(self):
-        failures, compared = rd.compare_guardrails(counts(), counts(closed=1, closed_names=['a.rs:Verb::Foo']), {})
-        self.assertEqual(compared, 6)
-        self.assertEqual(failures, ['closed_kir_vocabulary: base 0 -> head 1\n    + a.rs:Verb::Foo'])
+class MechanicNamedTests(unittest.TestCase):
+    def test_new_mechanic_named_variant_fails_while_existing_passes(self):
+        base = counts({'StaticRule': ['CastAsThoughFlash']})
+        self.assertEqual(rd.compare_mechanic_named(base, base), [])
+        head = counts({'StaticRule': ['CastAsThoughFlash'], 'Verb': ['Regenerate']})
+        self.assertEqual(
+            rd.compare_mechanic_named(base, head),
+            ['mechanic_named_variants.Verb: base 0 -> head 1\n    + Regenerate'],
+        )
 
-    def test_a_row_without_a_count_is_an_error_not_a_skip(self):
-        head = counts()
-        head['new_row'] = {'names': []}
-        with self.assertRaises(rd.Failure):
-            rd.compare_guardrails(counts(), head, {})
-
-    def test_single_producer_rise_passes_only_for_accepted_variants(self):
-        base = counts({'Amount::Half': 'c.rs:1'})
-        accepted = {'Node::Repeat': 'CAP-10'}
-        head = counts({'Amount::Half': 'c.rs:1', 'Node::Repeat': 'c.rs:9'})
-        self.assertEqual(rd.compare_guardrails(base, head, accepted)[0], [])
-        head = counts({'Amount::Half': 'c.rs:1', 'Node::Repeat': 'c.rs:9', 'Node::Other': 'c.rs:12'})
-        self.assertEqual(rd.compare_guardrails(base, head, accepted)[0],
-                         ['single_producer_kir_variants: base 1 -> head 2\n    + Node::Other: c.rs:12'])
-
-
-class AcceptedTests(unittest.TestCase):
-    def check(self, base, head):
-        return rd.check_accepted({'Node::Repeat': 'CAP-10'}, base, head)
-
-    def test_pending_entry_passes_and_prints_its_item(self):
-        failures, lines = self.check(counts(), counts())
-        self.assertEqual((failures, lines), ([], ['  Node::Repeat (CAP-10): pending, not declared yet']))
-
-    def test_entry_whose_variant_was_removed_fails(self):
-        groups = {'Node': ['Seq', 'Choose', 'Repeat'], 'Amount': ['Fixed'], 'StaticRule': ['Block']}
-        failures, _ = self.check(counts({'Node::Repeat': 'c.rs:9'}, groups=groups), counts())
-        self.assertEqual(len(failures), 1)
-        self.assertIn('was removed at head', failures[0])
+    def test_scan_tree_finds_kir_variants_and_mechanic_named_variants(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            crates = Path(scratch)
+            (crates / 'contracts/src/kir').mkdir(parents=True)
+            (crates / 'compiler/src').mkdir(parents=True)
+            (crates / 'contracts/src/keywords.rs').write_text('pub enum KeywordAbility { Flash, Flying }\n')
+            (crates / 'contracts/src/kir/verbs.rs').write_text('pub enum Verb { Draw, Regenerate }\n')
+            (crates / 'compiler/src/lib.rs').write_text('fn f() { let _ = Verb::Draw; }\n')
+            scanned = rd.scan_tree(crates)
+            self.assertEqual(scanned['kir_variants'], {'Verb': ['Draw', 'Regenerate']})
+            self.assertEqual(scanned['mechanic_named']['Verb'], ['Regenerate'])
 
 class ListingTests(unittest.TestCase):
     def test_kir_variants_added_and_removed(self):

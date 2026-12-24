@@ -9,7 +9,7 @@
 //! permission on that object.
 //! Playing a land this way is still a land play and casting still follows
 //! the card's timing and costs (CR 305.2, 601.2, 601.3).
-//! Other permission holders, other alternative or extra costs, timing riders,
+//! Other permission holders than you or the cards' owners, other alternative or extra costs, timing riders,
 //! use limits and other durations reject by name.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
@@ -40,6 +40,11 @@ pub(super) fn lower(
         if present {
             return Err(operand("play_permission", field));
         }
+    }
+    if permission.timing.is_some() {
+        let until = until(cx, duration)?;
+        return install::flash(cx, permission, until)
+            .unwrap_or_else(|| Err(operand("play_permission", "timing")));
     }
     let ast::CardPlayInstruction {
         who,
@@ -88,9 +93,6 @@ pub(super) fn lower(
         }
         Some(_) => return Err(operand("play_permission", "alternative_cost")),
     };
-    let ast::PlayerRef::You(_) = **who else {
-        return Err(operand("play_permission_holder", variant(&**who)));
-    };
     let until = until(cx, duration)?;
     // "For as long as each of them remains exiled" is one permission per
     // card, which an incarnation-bound grant already is (CR 400.7).
@@ -116,9 +118,12 @@ pub(super) fn lower(
     };
     let result = match from {
         Some(_) => None,
-        None => card_result::step_result(cx, subject)?,
+        None => named::live(cx, subject)?,
     };
-    let Some((set, _)) = result else {
+    let Some(set) = result else {
+        if !matches!(**who, ast::PlayerRef::You(_)) {
+            return Err(operand("play_permission_holder", variant(&**who)));
+        }
         if cost.is_some() {
             return Err(operand("play_permission", "alternative_cost"));
         }
@@ -129,30 +134,31 @@ pub(super) fn lower(
     };
     // CR 406.3: each of these exiles face up, or face down only cards you
     // looked at, which you may go on looking at.
-    let known = cx.result_from.is_some_and(|index| {
-        matches!(
-            cx.program.instructions[index].verb(),
-            Some(
-                Verb::ExileLibraryTop { .. }
-                    | Verb::Move {
-                        to: Destination::Exile { .. } | Destination::ExileUntilSourceLeaves,
-                        ..
-                    }
-            )
-        )
-    });
-    if !known {
+    if !matches!(
+        &set,
+        SetExpr::Past {
+            reached: Some(kir::ZoneExpr::Exile),
+            ..
+        }
+    ) {
         return Err(operand("play_permission_subject", "not_exiled_in_view"));
     }
+    let holder = match &**who {
+        ast::PlayerRef::You(_) => kir::PlayHolder::You,
+        // CR 108.3, 611.2a: "its owner may cast it", each card by its owner.
+        ast::PlayerRef::Owner(owner) if owner.of == *what => kir::PlayHolder::Owner,
+        _ => return Err(operand("play_permission_holder", variant(&**who))),
+    };
     if let ast::EffectGrantPlayPermissionDuration::AsLongAs(bound) = &**duration
         && let ast::Condition::Remains(remains) = &*bound.condition
-        && card_result::movement_mention(&remains.what, kir::ResultZone::Exile).is_none()
+        && card_result::movement_mention(&remains.what, &kir::ZoneExpr::Exile).is_none()
     {
         return Err(operand("play_permission_duration", "remains_subject"));
     }
     Ok(cx.act(Verb::GrantPlay {
         what: set,
         action,
+        holder,
         cost,
         spend,
         until,
@@ -239,6 +245,7 @@ fn from_graveyard(
     Ok(cx.act(Verb::GrantPlay {
         what,
         action,
+        holder: kir::PlayHolder::You,
         cost: None,
         spend: None,
         until,
@@ -247,7 +254,7 @@ fn from_graveyard(
 
 /// CR 514.2, 611.2a-b: the permission's end.
 fn until(
-    cx: &StepCx<'_>,
+    cx: &mut StepCx<'_>,
     duration: &ast::EffectGrantPlayPermissionDuration,
 ) -> Result<kir::Until, Failure> {
     use ast::EffectGrantPlayPermissionDuration as D;

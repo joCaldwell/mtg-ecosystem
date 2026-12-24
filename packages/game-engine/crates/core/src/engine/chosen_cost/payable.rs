@@ -1,0 +1,266 @@
+//! CR 118.3, 601.2b, 601.2h: whether a spell's costs can all be paid, each
+//! with objects of its own.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+use super::*;
+
+/// The objects a cost can be paid with, and the rules for picking them.
+type EarlyPicks = (Vec<ObjectId>, Vec<JointRule>);
+
+/// The player paying for a spell, and what every cast of it from there gives
+/// up, whatever else is announced.
+#[derive(Clone)]
+pub(in crate::engine) struct SpellPayer {
+    player: PlayerId,
+    spell: ObjectId,
+    /// The cast proposed, until the spell is on the stack.
+    proposed: Option<casting::SpellAnnouncement>,
+    owed: Vec<ChosenObjectCost>,
+}
+
+impl SpellPayer {
+    /// `route`: what the zone it is cast from takes (CR 702.133a, 702.138a).
+    pub(in crate::engine) fn new(
+        player: PlayerId,
+        spell: ObjectId,
+        definition: &Definition,
+        route: &[CostTerm],
+    ) -> Self {
+        let owed = (definition.required_objects())
+            .chain(route.iter().filter_map(CostTerm::chosen_object))
+            .cloned()
+            .collect();
+        Self {
+            player,
+            spell,
+            proposed: None,
+            owed,
+        }
+    }
+
+    /// The payer of a cast from where its card is.
+    pub(in crate::engine) fn proposed(
+        txn: &RulesTxn,
+        cast: &casting::SpellAnnouncement,
+        definition: &Definition,
+    ) -> Self {
+        let route = txn.route_terms(definition, cast.cast_from, cast.play_permission.as_ref());
+        Self {
+            proposed: Some(cast.clone()),
+            ..Self::new(cast.player, cast.original_object, definition, &route)
+        }
+    }
+
+    /// The payer of a spell on the stack.
+    pub(in crate::engine) fn of(txn: &RulesTxn, entry: &StackInstance) -> Result<Self, String> {
+        let definition = txn.stack_definition(entry)?;
+        let route = match entry.cast_zone() {
+            Some(from) => txn.route_terms(definition, from, entry.permission()),
+            None => std::borrow::Cow::Borrowed(&[][..]),
+        };
+        Ok(Self::new(
+            entry.controller,
+            entry.source_id()?,
+            definition,
+            &route,
+        ))
+    }
+
+    /// Whether every cast's own objects can be paid.
+    pub(in crate::engine) fn pays_owed(&self, txn: &RulesTxn) -> Result<bool, String> {
+        // Rival costs form classes, so each one with the later ones covers
+        // every class.
+        for (index, cost) in self.owed.iter().enumerate() {
+            if self.payments(txn, cost, &self.owed[index + 1..], true)? == Some(0) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// CR 119.4, 601.2h: whether the life and chosen objects of `option` can
+    /// be paid in full beside what the cast owes. Only the caster's own
+    /// offers read their `hand`.
+    pub(in crate::engine) fn pays(
+        &self,
+        txn: &RulesTxn,
+        option: &CastOption,
+        hand: bool,
+    ) -> Result<bool, String> {
+        for amount in option.fixed_terms().iter().filter_map(CostTerm::life) {
+            if !life_in_reach(txn, self.player, amount, false)?
+                && !life_in_reach(txn, self.player, amount, self.asks_mana(txn, option)?)?
+            {
+                return Ok(false);
+            }
+        }
+        let placeable = |term: &SpellCostTerm| {
+            (term.chosen_counter_placement()).is_none_or(|(filter, ..)| {
+                !txn.counter_cost_choices(self.player, filter).is_empty()
+            })
+        };
+        Ok(option.terms.iter().all(placeable) && self.times(txn, option, hand)? != Some(0))
+    }
+
+    /// CR 118.5, 601.2g: whether a cast with `option` leaves mana to pay, and
+    /// so time for mana abilities. A resolving instruction's cast does not say
+    /// before it is on the stack.
+    fn asks_mana(&self, txn: &RulesTxn, option: &CastOption) -> Result<bool, String> {
+        if option.alternative() || option.mana.is_some() {
+            return Ok(option.mana.is_some());
+        }
+        let stack = &txn.state.rules.stack;
+        let total = if let Some(entry) =
+            (stack.iter()).find(|entry| entry.kind.is_spell() && entry.source == Some(self.spell))
+        {
+            txn.quote_declared(entry, |_| ())?.0
+        } else if let Some(cast) = &self.proposed {
+            let (source, from) = (cast.source(), cast.cast_from);
+            let none = &cast::Declaration::default();
+            let permission = cast.play_permission.as_ref();
+            costs::price_cast(
+                txn,
+                source,
+                self.player,
+                from,
+                permission,
+                &cast.price,
+                none,
+            )?
+            .1
+        } else {
+            return Ok(false);
+        };
+        Ok(total != zero_mana_cost())
+    }
+
+    /// CR 601.2b, 601.2h: how often the payer has the objects to pay
+    /// `option`, each payment choosing its own; none when no payment is
+    /// bounded so.
+    pub(in crate::engine) fn times(
+        &self,
+        txn: &RulesTxn,
+        option: &CastOption,
+        hand: bool,
+    ) -> Result<Option<u32>, String> {
+        match option.chosen_object() {
+            Some(cost) => self.payments(txn, cost, &self.owed, hand),
+            None => Ok(None),
+        }
+    }
+
+    /// CR 601.2b, 601.2h: the objects that can be picked for `slot`, and the
+    /// rules that leave enough of them for the spell's other costs; none when
+    /// not even one can.
+    pub(in crate::engine) fn early(
+        &self,
+        txn: &RulesTxn,
+        entry: &StackInstance,
+        slot: &optional_costs::PickSlot<'_>,
+    ) -> Result<Option<EarlyPicks>, String> {
+        let cost = slot.cost;
+        let mut own = self.eligible(txn, cost)?;
+        let mut beside = vec![];
+        for rival in self.owed.iter().filter(|rival| rivals(cost, rival)) {
+            beside.push((self.eligible(txn, rival)?, rival.least_count()));
+        }
+        let slots = optional_costs::pick_slots(txn, entry)?;
+        for other in slots.iter().filter(|other| !other.same(slot)) {
+            if !rivals(cost, other.cost) {
+                continue;
+            }
+            beside.push(match other.picked {
+                Some(picked) => (picked.objects.clone(), picked.objects.len()),
+                None => (self.eligible(txn, other.cost)?, other.cost.least_count()),
+            });
+        }
+        let definition = txn.stack_definition(entry)?;
+        for other in entry.declaration.chosen() {
+            let option = (other.option.resolve(definition)).ok_or("foreign additional cost")?;
+            let rival = option.chosen_object().filter(|_| !option.picks_early());
+            if let Some(rival) = rival.filter(|rival| rivals(cost, rival)) {
+                let count = rival.least_count() * other.times as usize;
+                beside.push((self.eligible(txn, rival)?, count));
+            }
+        }
+        beside.retain(|(_, count)| *count > 0);
+        // By Hall's theorem, as in `coverable`: no set of the other costs may
+        // be left fewer objects than it needs.
+        let mut shared = vec![];
+        for set in 1_u32..1 << beside.len() {
+            let members = (0..)
+                .zip(&beside)
+                .filter(|(index, _)| set & (1 << index) != 0);
+            let mut needs = 0;
+            let mut takes = BTreeSet::new();
+            for (_, (eligible, count)) in members {
+                needs += count;
+                takes.extend(eligible.iter().copied());
+            }
+            let Some(spare) = takes.len().checked_sub(needs) else {
+                return Ok(None);
+            };
+            if spare == 0 {
+                own.retain(|id| !takes.contains(id));
+            } else {
+                shared.push((takes, spare));
+            }
+        }
+        let rules = (shared.iter())
+            .filter(|(takes, spare)| own.iter().filter(|id| takes.contains(id)).count() > *spare)
+            .map(|(takes, spare)| JointRule::WeightAtLeast {
+                weights: (own.iter())
+                    .map(|id| Quantity::from(-i64::from(takes.contains(id))))
+                    .collect(),
+                min: Quantity::from(-(*spare as i64)),
+            })
+            .collect();
+        Ok((!own.is_empty()).then_some((own, rules)))
+    }
+
+    /// CR 601.2a: the spell is on the stack as it is paid for, so it is never
+    /// its own chosen object.
+    pub(in crate::engine) fn eligible(
+        &self,
+        txn: &RulesTxn,
+        cost: &ChosenObjectCost,
+    ) -> Result<Vec<ObjectId>, String> {
+        let mut eligible = txn.eligible_cost_objects(self.player, self.spell, cost, false, true)?;
+        eligible.retain(|object| object.card != self.spell.card);
+        Ok(eligible)
+    }
+
+    fn payments(
+        &self,
+        txn: &RulesTxn,
+        cost: &ChosenObjectCost,
+        beside: &[ChosenObjectCost],
+        hand: bool,
+    ) -> Result<Option<u32>, String> {
+        let judged = |cost: &ChosenObjectCost| hand || !cost.action.takes_hand_cards();
+        let least = cost.least_count();
+        // CR 107.3a: an X count may be announced as 0.
+        if !judged(cost) || least == 0 {
+            return Ok(None);
+        }
+        let own = self.eligible(txn, cost)?;
+        let most = own.len() / least;
+        let mut groups = vec![];
+        for rival in beside.iter().filter(|c| judged(c) && rivals(cost, c)) {
+            groups.push((self.eligible(txn, rival)?, rival.least_count()));
+        }
+        let payments = if groups.is_empty() {
+            most
+        } else {
+            groups.push((own, 0));
+            let last = groups.len() - 1;
+            (1..=most)
+                .take_while(|times| {
+                    groups[last].1 = least * times;
+                    coverable(&groups)
+                })
+                .last()
+                .unwrap_or(0)
+        };
+        Ok(Some(u32::try_from(payments).unwrap_or(u32::MAX)))
+    }
+}

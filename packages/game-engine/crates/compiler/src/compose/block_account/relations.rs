@@ -45,7 +45,7 @@ pub(super) fn relation(field: &str, word: &str, pregame: Pregame) -> Relation {
         | ("during" | "owner" | "turn" | "whose", "your") => Relation::Controller,
         ("owner", "its-owner") => Relation::ZoneOwner,
         ("to" | "controller", "owner") => Relation::MovedOwner,
-        ("control", "opponent")
+        ("control" | "turn", "opponent")
         | ("owner", "an-opponent")
         | ("during" | "owner" | "whose", "each-opponent") => {
             Relation::Derived(PlayerRelation::Opponents)
@@ -54,15 +54,25 @@ pub(super) fn relation(field: &str, word: &str, pregame: Pregame) -> Relation {
         ("owner", "their") => Relation::Their,
         ("control" | "owner", "that-player") => Relation::ThatPlayer,
         // Words of these fields that name no player of the block: this
-        // turn, the next or an added turn, any or every player's, a damage recipient.
-        // A prohibition's "during [whose] turn" names its player in
+        // turn, the next or an added turn, any or every player's, a damage recipient,
+        // the day or night it becomes.
+        // A prohibition's "during [whose] [next] turn" names its player in
         // `whose`, which this account reads.
-        ("during", "this-combat" | "this-turn" | "this-game" | "last-turn" | "turn")
+        (
+            "during",
+            "any" | "this-combat" | "this-turn" | "this-game" | "last-turn" | "turn" | "next-turn",
+        )
+        // CR 500.1: a step or phase of the turn.
+        | (
+            "during",
+            "combat" | "declare-attackers" | "declare-blockers" | "end-step" | "this-step"
+            | "upkeep",
+        )
         | ("owner", "all-opponents" | "all-players" | "any" | "each-player")
         | (
             "to",
-            "attacked" | "any" | "any-target" | "each" | "object" | "player" | "your" | "their"
-            | "divided",
+            "attacked" | "any" | "any-target" | "day" | "each" | "night" | "object" | "player"
+            | "your" | "their" | "divided",
         )
         | ("turn", "current" | "next" | "that")
         | ("whose", "each-player") => Relation::Unrelated,
@@ -111,14 +121,17 @@ pub(super) fn keyword_cost(keyword: &str) -> KeywordCost {
         // alternative or additional cost a keyword prints (CR 702.35a,
         // 702.94a: the owner casting a madness or miracle card).
         "buyback" | "dash" | "entwine" | "escalate" | "escape" | "evoke" | "flashback"
-        | "foretell" | "kicker" | "madness" | "miracle" | "multikicker" | "mutate"
-        | "offspring" | "overload" | "replicate" | "spectacle" | "squad" | "disturb" => {
+        | "foretell" | "kicker" | "madness" | "miracle" | "multikicker" | "mutate" | "bestow"
+        | "offspring" | "overload" | "replicate" | "spectacle" | "squad" | "disturb" | "prowl"
+        | "surge" | "freerunning" | "blitz" | "warp" | "web-slinging" | "sneak" | "mayhem"
+        | "emerge" | "harmonize" | "impending" | "awaken" | "cleave" => {
             KeywordCost::Payer(ControllerRole::ProspectiveCaster)
         }
         // CR 116.2c, 702.37c: turning a face-down permanent up is the
         // special-action player's.
         // CR 702.62a: suspend's exile cost too.
-        "disguise" | "megamorph" | "morph" | "suspend" => {
+        // CR 116.2k, 702.170a: and plot's.
+        "disguise" | "megamorph" | "morph" | "plot" | "suspend" => {
             KeywordCost::Payer(ControllerRole::SpecialActionPlayer)
         }
         // CR 702.21a: ward's cost is paid by the player whose spell or

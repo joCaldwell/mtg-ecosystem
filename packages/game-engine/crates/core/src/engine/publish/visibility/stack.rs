@@ -13,7 +13,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn visible_trigger_ability<
+    pub(in crate::engine) fn visible_trigger_ability<
         O: for<'a> From<&'a publish::StoredObjectHandle>,
         E: for<'a> From<&'a HandleId<b'e'>>,
     >(
@@ -187,15 +187,21 @@ fn visible_trigger_ability<
                 _ => return Err("missing announced installer".into()),
             },
         },
-        EffectiveTriggerAbility::Followup { creator, cursor } => match txn
-            .resolution_trigger_row(ResolutionTriggerKey { creator, cursor })
-            .and_then(|row| row.emblem())
-        {
-            Some((grant, index)) => VisibleTriggerAbility::Emblem {
-                label: txn.emblem_line(&grant, index)?.into(),
-            },
-            None => VisibleTriggerAbility::Followup {},
-        },
+        EffectiveTriggerAbility::Followup { creator, cursor } => {
+            let row = txn.resolution_trigger_row(ResolutionTriggerKey { creator, cursor });
+            if let Some((grant, index)) = row.and_then(|row| row.emblem()) {
+                return Ok(VisibleTriggerAbility::Emblem {
+                    label: txn.emblem_line(&grant, index)?.into(),
+                });
+            }
+            let taken = row.into_iter().flat_map(|row| row.taken());
+            let about = taken
+                .flat_map(|taken| taken.live(txn))
+                .filter_map(|object| txn.object_handle_id(viewer, object).ok())
+                .map(O::from)
+                .collect();
+            VisibleTriggerAbility::Followup { about }
+        }
         EffectiveTriggerAbility::Rule { ability } => VisibleTriggerAbility::Rule {
             label: ability.label().into(),
         },
@@ -267,6 +273,30 @@ pub(in crate::engine) fn stack_ability_source(
         },
         _ => named,
     })
+}
+
+/// The card a stack item is named by, as its row shows it; none for a rule's
+/// own ability, The Ring, a token no card names, or a triggered ability
+/// whose source is face down.
+pub(in crate::engine) fn stack_card(
+    txn: &RulesTxn,
+    instance: &StackInstance,
+) -> Result<Option<String>, String> {
+    let emblem = match instance.kind {
+        StackKind::Triggered { ability, .. } => ability.emblem_origin(txn),
+        _ => None,
+    };
+    let card = match (emblem, instance.source) {
+        (Some((emblem, _)), _) => match emblem.source.face() {
+            Some(face) => txn.key_oracle_id(face)?,
+            None => None,
+        },
+        (None, Some(source)) if instance.kind.is_spell() => {
+            Some(txn.kept_ability_oracle_id(source, instance.source_facts.as_ref())?)
+        }
+        _ => stack_ability_source(txn, instance)?.oracle_id,
+    };
+    Ok(card.filter(|card| !card.is_empty()))
 }
 
 /// CR 708.2: whether `source` is face down, now or as `kept` last saw it.
@@ -371,8 +401,13 @@ pub(in crate::engine::publish) fn event_reads<
     viewer: PlayerId,
     instance: &StackInstance,
 ) -> Vec<TriggerEventRead<H, O>> {
-    match instance.bound.as_deref() {
-        Some(publish::StackBound::Trigger(reads)) => reads.project(txn, viewer),
+    match (instance.declaration.bound.as_deref(), &instance.kind) {
+        (
+            Some(publish::StackBound::Trigger(reads)),
+            StackKind::Triggered {
+                witness, binding, ..
+            },
+        ) => reads.project(txn, viewer, witness, binding),
         _ => vec![],
     }
 }
@@ -394,7 +429,7 @@ pub(in crate::engine::publish) fn stack_identity<
         creator_oracle_id,
     } = stack_ability_source(txn, instance)?;
     let (spell, ability, triggered) = match &instance.kind {
-        StackKind::Replacement { .. } => return Err("a replacement is not on the stack".into()),
+        StackKind::Body { .. } => return Err("a body is not on the stack".into()),
         StackKind::Spell => (
             Some(
                 txn.object_handle_id(viewer, instance.source_id()?)
@@ -623,7 +658,8 @@ fn project_stack_entry<
     let mode_targets = mode_targets(txn, instance, chosen_modes.as_ref().map_or(0, Vec::len))?;
     let paid_costs = paid_costs::project(txn, viewer, instance)?;
     let (tax, cost_changes) = instance
-        .cost_lock
+        .payment
+        .lock
         .as_ref()
         .map(|lock| {
             let (increases, changes) = lock.reasons();
@@ -641,6 +677,7 @@ fn project_stack_entry<
         .unwrap_or_default();
     Ok(VisibleStackEntry {
         bound: instance
+            .declaration
             .bound
             .as_deref()
             .and_then(publish::StackBound::payment)
@@ -656,13 +693,22 @@ fn project_stack_entry<
         chosen_modes,
         chosen_mode_labels: chosen_mode_labels.unwrap_or_default(),
         mode_targets,
-        selected_additional_costs: decision_context::announced_costs(txn, instance)?,
-        x: instance.x.clone(),
-        divided: instance.divided.clone(),
-        hybrid_colors: instance.hybrid_colors.clone(),
+        declared: decision_context::declared_options(txn, instance)?,
+        // CR 708.4: a face-down spell asks for nothing its hidden face prints.
+        terms: (instance.kind.is_spell()
+            && instance.payment.lock.is_some()
+            && !txn.stack_entry_complete(instance))
+        .then(|| match txn.is_face_down(instance.source_id()?) {
+            true => Ok(vec![]),
+            false => txn.spell_cost_terms(instance),
+        })
+        .transpose()?,
+        x: instance.declaration.x.clone(),
+        divided: instance.declaration.divided.clone(),
+        hybrid_colors: instance.declaration.hybrid.clone(),
         mana_value: (instance.kind.is_spell()
             && !txn.is_face_down(instance.source_id()?)
-            && (instance.x.is_some()
+            && (instance.declaration.x.is_some()
                 || txn
                     .physical_definition(instance.source_id()?.card)?
                     .back_face
@@ -683,7 +729,7 @@ fn project_stack_entry<
         permission_oracle_id: if instance.kind.is_spell() && !copy {
             casting::permission_oracle_id(
                 txn,
-                instance.play_permission.as_ref(),
+                instance.permission(),
                 Some(instance.source_id()?.card),
             )
         } else {

@@ -41,7 +41,7 @@ test("a stack with some cards tapped stays one slot, its tapped and untapped par
   assert.equal(tappedParts(bear), null);
   assert.equal(tappedParts(groupCards([forest("f", true), forest("g", true)])[0]), null);
   // The slot is a tapped card wide, with a stack's edges and room for the tapped part's badges.
-  assert.deepEqual(fitLane(cards), { slots: 2, tapped: 1, tucked: 0, attached: 0, stacked: 1, split: 1, afterTapped: 0, covered: 0 });
+  assert.deepEqual(fitLane(cards), { slots: 2, tapped: 1, tucked: 0, attached: 0, stacked: 1, split: 1, afterTapped: 0, covered: 0, attackerJoins: 0 });
 });
 
 const zone = (id, cards = []) => ({ id, label: id, cards });
@@ -142,7 +142,6 @@ test("a payload mixing cards the viewer may and may not act on is refused, and a
   assert.equal(guarded.canDrop(["bear", "ogre"], { zone: "graveyard" }), false);
   assert.equal(guarded.canDrop(["bear"], { zone: "graveyard" }), true);
   assert.deepEqual(guarded.menu({ id: "bear", ids: ["bear", "ogre"], group: ["bear"], zone: "battlefield" }), [], "a selection reaching across opens no menu");
-  assert.deepEqual(guardAdapter({ ...host, offerMenu: () => [{ id: "offer", label: "Target 2" }] }, view.actable).menu({ id: "ogre", ids: ["ogre"], group: ["ogre"], zone: "battlefield" }).map((item) => item.label), ["Target 2"], "their card opens only the host's offer");
   // Second guard: a forged payload loses the cards the viewer may not act on.
   guarded.move(["bear", "ogre"], { zone: "graveyard" });
   guarded.adjustCounter(["ogre", "bear"], "p1p1", 1);

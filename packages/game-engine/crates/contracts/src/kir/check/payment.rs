@@ -47,9 +47,13 @@ impl Walk<'_, '_> {
         // source of a permanent action only.
         let permanents = action.takes_permanents();
         if cost.fixed_count() != Some(1)
+            || cost.random
             || !cost_characteristic_predicate(filter, permanents)
             || *another && !permanents
-            || *action == ChosenCostAction::EXILE_FROM_BATTLEFIELD
+            || matches!(
+                *action,
+                ChosenCostAction::EXILE_FROM_BATTLEFIELD | ChosenCostAction::EXILE_FROM_EITHER
+            )
         {
             return unaudited("unsupported resolution object payment");
         }
@@ -101,6 +105,20 @@ impl Walk<'_, '_> {
         in_control: bool,
     ) -> Result<(), KirError> {
         self.control_player(payer, true)?;
+        // CR 702.24a: the whole price is asked for at once, so each kind of
+        // cost says how it is multiplied.
+        if let Node::UnlessPays {
+            times: Some(times), ..
+        } = node
+        {
+            self.nonnegative_control_amount(times)?;
+            if !matches!(
+                payment,
+                ResolutionCost::Mana { .. } | ResolutionCost::PayLife { .. }
+            ) {
+                return unaudited("repeated resolution payment");
+            }
+        }
         // A scan has no target list or event to judge the decider against.
         // Both ordinary and counter payments read the payer, any variable
         // price and the child. Reflexive children keep their own event scope.
@@ -129,11 +147,6 @@ impl Walk<'_, '_> {
             } if node.reflexive_payment().is_some() => {
                 if in_control {
                     return unaudited("reflexive trigger control scope");
-                }
-                // CR 603.7d: a spell's reflexive trigger has the
-                // spell as its source; core does not yet prove one.
-                if !matches!(self.env.context, Context::Triggered | Context::Activated) {
-                    return unaudited("reflexive:spell_source");
                 }
                 if *required || !payer.is_you() {
                     return unaudited("reflexive trigger payer");
@@ -189,7 +202,7 @@ impl Walk<'_, '_> {
             let Some(price) = price else {
                 return unaudited("resolution payment X");
             };
-            if !payer.is_you()
+            if !(payer.is_you() || node.pays_any())
                 || reflexive.is_some()
                 || matches!(node, Node::IfPays { required: true, .. })
             {
@@ -280,7 +293,7 @@ impl Walk<'_, '_> {
             _ => return unaudited("unsupported resolution payment"),
         }
         match reflexive {
-            Some(Node::Reflexive { program, .. }) => {
+            Some(Node::Reflexive { take, program, .. }) => {
                 let children = resolution_trigger_instructions(program)?;
                 // CR 603.12, 608.2h: a sacrifice payment is the
                 // body's event; its sacrificed permanent is that
@@ -299,12 +312,8 @@ impl Walk<'_, '_> {
                     }),
                     _ => None,
                 };
-                self.resolution_trigger_children(
-                    program,
-                    &children,
-                    Captured::Nothing,
-                    event.as_ref(),
-                )?;
+                let taken = self.taken_entries(take, None)?;
+                self.resolution_trigger_children(program, &children, taken, event.as_ref())?;
                 self.resolution_trigger();
                 Ok(())
             }

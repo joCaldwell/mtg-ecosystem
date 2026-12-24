@@ -176,10 +176,15 @@ pub enum BatchCause {
         source: ObjectId,
         #[serde(default, skip_serializing_if = "CardFace::is_front")]
         face: CardFace,
+        /// See [`casting::land_permission`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        permission: Option<cast_uses::StaticPlace>,
     },
     TurnProgression,
     UntapStep,
     PrecombatMainLore,
+    /// CR 502.2, 702.145c-g: the untap step's check, daybound and nightbound.
+    DayNight,
     DrawStep {
         player: PlayerId,
     },
@@ -283,6 +288,7 @@ impl BatchCause {
             | Self::TurnProgression
             | Self::UntapStep
             | Self::PrecombatMainLore
+            | Self::DayNight
             | Self::Departure { .. }
             | Self::ControlReconciliation
             | Self::Fixture => None,
@@ -304,6 +310,7 @@ impl BatchCause {
             Self::TurnProgression => &["106.4", "500.5", "800.4j"],
             Self::UntapStep => &["502.3", "502.4"],
             Self::PrecombatMainLore => &["505.4", "715.3c"],
+            Self::DayNight => &["502.2", "702.145", "732.1"],
             Self::DrawStep { .. } => &["504.1", "400.7"],
             Self::InstructionDraw { .. } => &["121.1", "121.2", "400.7", "608.2"],
             Self::ManaActivation { .. } => &["106.3", "305.6", "605.3b"],
@@ -356,6 +363,9 @@ pub struct ObjectBefore {
     /// CR 731.2: `Object::merged` as last known.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub merged: Vec<ObjectId>,
+    /// CR 702.103b: `Object::bestowed` as last known.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bestowed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keyword_timestamp: Option<u64>,
     /// `Object::keyword_rank` as last known.
@@ -372,7 +382,7 @@ pub struct ObjectBefore {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub entry_haste: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub keywords: Vec<KeywordAbility>,
+    pub keywords: Vec<Keyword>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deathtouch_damage: bool,
     /// CR 122.1, 608.2h: the counters as last known.
@@ -422,6 +432,10 @@ pub struct ObjectBefore {
     pub characteristics: Characteristics,
 }
 impl ObjectBefore {
+    /// The names of its keywords, as an effect's filter reads them.
+    pub(crate) fn keyword_names(&self) -> Vec<KeywordAbility> {
+        self.keywords.iter().map(|k| k.name).collect()
+    }
     /// CR 608.2h, 709.5: the copiable values these facts last had, a
     /// battlefield Room's lock state included.
     pub(crate) fn view(&self) -> CopiableView<'_> {
@@ -464,6 +478,7 @@ impl ObjectBefore {
             copy,
             copy_ends,
             merged,
+            bestowed,
             keyword_timestamp,
             keyword_rank,
             battlefield_entry_turn,
@@ -516,6 +531,7 @@ impl ObjectBefore {
             copy,
             copy_ends,
             merged,
+            bestowed,
             marked_damage,
             deathtouch_damage,
             entry_haste,
@@ -534,9 +550,8 @@ pub struct PlayerBefore {
     pub failed_draw: bool,
     pub player: PlayerId,
     pub life: Quantity,
-    pub mana: BTreeMap<Color, Quantity>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub restricted_mana: Vec<RestrictedMana>,
+    #[serde(default, skip_serializing_if = "ManaUnits::is_empty")]
+    pub mana: ManaUnits,
     pub status: PlayerStatus,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -718,10 +733,13 @@ pub(super) struct EntryOverride<'a> {
     pub(super) counters: &'a [(mtg_contracts::kir::CounterKind, Quantity)],
     /// CR 508.4: the entrant enters attacking.
     pub(super) attacking: Option<EntryAttack>,
-    /// CR 708.3: apply face-down values before entry.
-    pub(super) face_down: Option<FaceDown>,
+    pub(super) face: faces::EnteringFace,
+    /// CR 611.2e: the changes of the move being performed apply to it.
+    pub(super) changed: bool,
     /// CR 406.3: a card exiled face down, and who may look at it.
     pub(super) exiled_face_down: Option<FaceDownExile>,
+    /// CR 702.103b: it enters as a bestowed Aura.
+    pub(super) bestowed: bool,
 }
 
 type EntryOverrides<'a> = &'a [(ObjectId, EntryOverride<'a>)];
@@ -791,8 +809,6 @@ pub(in crate::engine) enum BatchAuthority<'a> {
         entries: EntryOverrides<'a>,
         land: Option<(ObjectId, PlayerId, CardFace)>,
         resolving_spell: Option<(ObjectId, StackId)>,
-        /// Source block of a checked CR 611.2e Move on the current task.
-        entry_effect: Option<(ObjectId, u32)>,
     },
 }
 impl<'a> BatchAuthority<'a> {
@@ -802,16 +818,6 @@ impl<'a> BatchAuthority<'a> {
                 resolving_spell: Some((source, stack)),
                 ..
             } if source == entrant => Some(stack),
-            _ => None,
-        }
-    }
-
-    fn entry_effect(self, entrant: ObjectId) -> Option<u32> {
-        match self {
-            Self::BattlefieldEntry {
-                entry_effect: Some((source, block)),
-                ..
-            } if source == entrant => Some(block),
             _ => None,
         }
     }
@@ -887,10 +893,10 @@ fn access(
 
         ProposedEvent::CreateTokens { spec, .. } => {
             let mut reads = BTreeSet::from([FactKey::TokenAllocation]);
-            // CR 707.2, 608.2h: a present original's row; a departed source
+            // CR 707.2, 608.2h: a present original's row; a departed one
             // is read from its stack entry's kept facts, not a card row.
             if let TokenCreationSpec::Copy { original, .. } = spec
-                && game.is_battlefield_object(*original)
+                && game.current(*original).is_ok()
             {
                 reads.insert(FactKey::Object(original.card));
             }
@@ -1110,16 +1116,20 @@ fn access(
             BTreeSet::from([FactKey::Object(source.card), FactKey::Mana(*player)]),
             BTreeSet::from([FactKey::Mana(*player)]),
         ),
-        ProposedEvent::ClearMana { player } => {
+        ProposedEvent::SetDayNight { .. } => {
+            let keys = BTreeSet::from([FactKey::Turn]);
+            (keys.clone(), keys)
+        }
+        ProposedEvent::ClearMana { player, .. } => {
             let keys = BTreeSet::from([FactKey::Mana(*player)]);
             (keys.clone(), keys)
         }
         ProposedEvent::PayManaSelected {
-            player, restricted, ..
+            player, spending, ..
         } => {
             let writes = BTreeSet::from([FactKey::Mana(*player)]);
             let mut reads = writes.clone();
-            if !restricted.is_empty()
+            if spending.iter().any(|unit| unit.kind.rule.is_some())
                 && let Ok(stack) = game.top()
             {
                 reads.insert(FactKey::Stack(stack.id));

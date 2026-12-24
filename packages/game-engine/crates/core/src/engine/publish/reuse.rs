@@ -82,7 +82,6 @@ impl Frame {
                 | Frame::AnnounceX { cast: _ }
                 | Frame::AnnounceCounterRemoval { cast: _ }
                 | Frame::HybridCost { cast: _ }
-                | Frame::SacrificeCost { cast: _ }
                 | Frame::ChosenObjectCost {
                     cast: _,
                     counter_source: _,
@@ -185,11 +184,11 @@ impl Published {
             && objects.shares_rows(&was.objects)
             && Shared::same(stack, &was.stack)
             // Rows show whether an object entered this turn; the step and the
-            // land count are refreshed by the reuse path, except that kept mana
-            // empties at Cleanup (CR 514.2) and changes `VisiblePlayer::emptying_mana`.
+            // land count are refreshed by the reuse path, except that what is lost
+            // as the step ends (CR 500.5, 514.2) changes with it.
             && turn.number == was.turn.number
-            && ((turn.step == TurnStep::Cleanup) == (was.turn.step == TurnStep::Cleanup)
-                || players.iter().all(|p| p.kept_mana.is_empty()))
+            && (turn.step == was.turn.step
+                || players.iter().all(|p| p.mana.is_empty()))
             && *active == was.active
             && *turn_owner == was.turn_owner
             && *players == was.players
@@ -206,7 +205,7 @@ impl Published {
             // Shown only in the turn, which the reuse path refreshes.
             turn_order: _,
             mana_ability_uses,
-            activation_uses: _,
+            activation_uses,
             trigger_uses: _,
             action_uses: _,
             tokens,
@@ -246,9 +245,12 @@ impl Published {
             losing_players,
             cards,
             monarch,
+            day_night,
+            // Read by the untap step only.
+            previous_turn_owner: _,
             citys_blessing,
             original_seating,
-            play_permission_uses,
+            cast_uses,
             commanders,
             commander_returns,
             linked_exile,
@@ -269,6 +271,7 @@ impl Published {
             && Arc::ptr_eq(tokens, &was.tokens)
             && *emblems == was.emblems
             && *monarch == was.monarch
+            && *day_night == was.day_night
             && *citys_blessing == was.citys_blessing
             && *pending_triggers == was.pending_triggers
             && *departed_facts == was.departed_facts
@@ -283,6 +286,7 @@ impl Published {
             && *linked_exile == was.linked_exile
             && *match_state == was.match_state
             && *mana_ability_uses == was.mana_ability_uses
+            && *activation_uses == was.activation_uses
             && *assign_as_unblocked == was.assign_as_unblocked
             && *damage_choices == was.damage_choices
             && *defender_damage_choices == was.defender_damage_choices
@@ -292,7 +296,7 @@ impl Published {
             && *simultaneous_losses == was.simultaneous_losses
             && *losing_players == was.losing_players
             && *original_seating == was.original_seating
-            && *play_permission_uses == was.play_permission_uses
+            && *cast_uses == was.cast_uses
             && *detached == was.detached
             && *interrupted == was.interrupted
             && *next_effect_id == was.next_effect_id

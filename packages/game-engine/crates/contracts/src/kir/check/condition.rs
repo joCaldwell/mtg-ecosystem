@@ -1,5 +1,6 @@
 //! Resolving condition and game-history auditing for KIR nodes.
 use super::*;
+use crate::StackTargetClass;
 
 impl Walk<'_, '_> {
     /// CR 608.2h: when scanning, the references a history query reads
@@ -60,10 +61,10 @@ impl Walk<'_, '_> {
             HistoryEvent::Damage { source, .. } => preds.push(source),
             HistoryEvent::CountersPlaced { holder } => preds.push(holder),
             HistoryEvent::Sacrifice { object } => preds.push(object),
+            HistoryEvent::Discard { card, .. } => preds.push(card),
             HistoryEvent::Activate { .. }
             | HistoryEvent::Life { .. }
             | HistoryEvent::Draw {}
-            | HistoryEvent::Discard { .. }
             | HistoryEvent::CreateToken {}
             | HistoryEvent::KeywordAction { .. } => {}
         }
@@ -123,13 +124,32 @@ impl Walk<'_, '_> {
             {
                 scope("history prefix requires a cast event")
             }
+            // CR 608.2h: an announced spell, on the stack or gone from it.
+            HistoryWindow::CommittedCast if let Some(object) = query.named_cast() => {
+                let Ref::Target { slot } = object else {
+                    return scope("a named cast is an announced spell's");
+                };
+                match self.domain(slot)? {
+                    TargetDomain::Stack { classes, .. }
+                        if *classes == [StackTargetClass::Spell] =>
+                    {
+                        Ok(())
+                    }
+                    _ => scope("a named cast is an announced spell's"),
+                }
+            }
+            // CR 400.7d, 601.2h: the cast of a trigger's event, or the one
+            // that became its source.
             HistoryWindow::CommittedCast
                 if self.env.context != Context::Spell
+                    && !(query.cast_number()
+                        && self.env.context == Context::Triggered
+                        && self.env.event.is_some_and(|event| {
+                            *event == EventPattern::self_enters()
+                                || matches!(event, EventPattern::Cast { .. })
+                        }))
                     && !(query.paid_options().is_some()
-                        && self
-                            .env
-                            .event
-                            .is_some_and(|event| *event == EventPattern::self_enters())) =>
+                        && self.env.event.is_some_and(EventPattern::reads_own_payment)) =>
             {
                 scope("committed cast history requires a spell invocation")
             }
@@ -152,46 +172,19 @@ impl Walk<'_, '_> {
 
     fn condition_operands(&mut self, condition: &Cond) -> Result<(), KirError> {
         match condition {
-            // CR 400.7d: the mana-symbol comparison reads the cast that
-            // became this exact source, even in the trigger's resolving body.
-            Cond::Compare { .. }
-                if !self.scan
-                    && self.env.context == Context::Triggered
-                    && self
-                        .env
-                        .event
-                        .is_some_and(|event| *event == EventPattern::self_enters())
-                    && HistoryQuery::compared(condition)
-                        .is_some_and(|(query, cmp, value)| query.entry_mana_test(cmp, value)) =>
-            {
-                Ok(())
-            }
-            // CR 601.2h, 608.2h: the payment of a cast trigger's event spell,
-            // read at resolution even after that spell left the stack.
-            Cond::Compare { .. }
-                if !self.scan
-                    && self.env.context == Context::Triggered
-                    && self.env.event.is_some_and(|event| {
-                        matches!(event, EventPattern::Cast { .. }) && !event.casts_source()
-                    })
-                    && HistoryQuery::compared(condition)
-                        .is_some_and(|(query, _, _)| query.event_mana_test()) =>
-            {
-                Ok(())
-            }
             Cond::Compare { left, right, .. } => {
                 self.amount(left)?;
                 self.amount(right)
             }
-            Cond::Exists { set } => self.set(set),
+            Cond::Exists { set } => self.tested_set(set),
             // CR 726.3: "you" or a domain; [`crate::kir::check_cond`] admits the
             // players, and the holder is read from the game state.
             Cond::Designated { players, .. } if self.scan => self.player(players),
             Cond::Designated { .. } => Ok(()),
-            // CR 118.12: [`crate::kir::check_cond`] asks the scope for the step.
-            Cond::Decision { step, .. } => {
+            // CR 118.12: [`crate::kir::check_cond`] asks the scope for the entry.
+            Cond::Past { of, .. } => {
                 if self.scan {
-                    self.step_reads.insert(*step);
+                    self.past_reads.insert(*of);
                 }
                 Ok(())
             }
@@ -227,7 +220,7 @@ impl Walk<'_, '_> {
                 self.reads_declaration = true;
                 Ok(())
             }
-            Cond::CurrentPhase { .. } => Ok(()),
+            Cond::CurrentPhase { .. } | Cond::DayNight { .. } => Ok(()),
             // Your life total is always readable.
             Cond::Measured {
                 measure: crate::kir::Measure::LifeAboveStarting {},
@@ -244,11 +237,11 @@ impl Walk<'_, '_> {
         }
     }
 
-    /// CR 122.1, 608.2c, 608.2h: a resolving "if" reads its own triggered
+    /// CR 122.1, 608.2c, 608.2h: a resolving "if" reads its own ability's
     /// source's counters of one admitted kind. The executor reads the live
     /// source, or the facts kept when it left or phased out from the
     /// battlefield (`retain_source_lki`), so the read is never absent.
-    /// Only a top-level triggered ability functioning from the battlefield
+    /// Only a top-level ability functioning from the battlefield
     /// keeps those facts; a delayed or reflexive program's are optional.
     /// Unlike the trigger site ([`crate::kir::CondSite::Trigger`]), "any counter"
     /// is refused: no admitted sum over kinds exists. This arm is the
@@ -260,7 +253,7 @@ impl Walk<'_, '_> {
         if *object != Ref::Source {
             return unaudited("condition:counter_object");
         }
-        if self.env.context != Context::Triggered
+        if !matches!(self.env.context, Context::Triggered | Context::Activated)
             || self.env.source_zone != FunctioningZone::Battlefield
             || self.nested_trigger
         {
@@ -296,17 +289,16 @@ impl ResolutionScope for Walk<'_, '_> {
                 | PlayerExpr::EachPlayer => true,
                 PlayerExpr::Is {
                     who:
-                        Ref::StepResult {
-                            step,
+                        Ref::Past {
+                            of: Past::Kept { id },
                             role: StepRole::Player,
+                            ..
                         },
                 } => {
                     walk.direct_sequence_member
                         && walk.player_group.is_none()
                         && walk
-                            .steps
-                            .get(*step as usize)
-                            .and_then(Option::as_ref)
+                            .producer(*id)
                             .is_some_and(|step| step.settled_group_movement)
                 }
                 PlayerExpr::OpponentsOf { player } => always_present(walk, player),
@@ -355,7 +347,7 @@ impl ResolutionScope for Walk<'_, '_> {
     fn set(&self, set: &SetExpr) -> Result<(), KirError> {
         match set {
             // Audited with its producing step by the operand pass.
-            SetExpr::Result { .. } => Ok(()),
+            SetExpr::Past { .. } => Ok(()),
             // CR 608.2c: a condition is read once, not per member, so no
             // member binds the candidate a move in its history names.
             SetExpr::Matching { filter, .. }
@@ -422,12 +414,12 @@ impl ResolutionScope for Walk<'_, '_> {
         }
     }
 
-    /// CR 118.12: an earlier sibling of the innermost sequence that records
-    /// its decision (`core` `kir::control`, `decide`).
-    fn decision(&self, step: u32) -> Result<bool, KirError> {
-        match self.decisions.get(step as usize) {
-            Some(Some(guarded)) => Ok(*guarded),
-            _ => scope("decision step does not precede its reader"),
+    /// CR 118.12: an earlier step that records its decision (`core`
+    /// `kir::control`, `decide`).
+    fn decision(&self, of: Past) -> Result<bool, KirError> {
+        match of {
+            Past::Kept { id } => self.kept_decision(id),
+            Past::Cost => scope("a paid cost records no decision"),
         }
     }
 

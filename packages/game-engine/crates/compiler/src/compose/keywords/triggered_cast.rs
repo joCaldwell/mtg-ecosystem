@@ -1,5 +1,5 @@
 //! Cast-triggered keyword lowerers: storm, gravestorm, replicate, casualty,
-//! demonstrate, cascade, extort, prowess (CR 702).
+//! conspire, demonstrate, cascade, extort, prowess (CR 702).
 use super::*;
 
 /// CR 707.10: `copier` copies the frozen cast spell and may retarget the copies.
@@ -53,7 +53,7 @@ fn own_cast() -> EventPattern {
     }
 }
 
-/// CR 702.56a, 702.153a: when you cast this spell, if `cost` was paid, copy
+/// CR 702.56a, 702.78a, 702.153a: when you cast this spell, if `cost` was paid, copy
 /// it once for each payment. The count is the cast's, so it stands after the
 /// spell leaves the stack.
 pub(in crate::compose) fn paid_copies(
@@ -65,6 +65,23 @@ pub(in crate::compose) fn paid_copies(
     trigger_on_if(
         own_cast(),
         Some(was_paid(keyword)),
+        SpellProgram::instructions(SpellTiming::Instant).with_instructions([kernel(copies, block)]),
+    )
+}
+
+/// The trigger of [`paid_copies`] for a cost a permanent gives the spell. The
+/// gift triggers only if its own option was paid, so nothing is asked here.
+pub(super) fn given_copies(cost: &CastOption, block: u32) -> TriggeredAbility {
+    let count = if cost.repeats() {
+        Amount::CostPayments {
+            options: vec![mtg_contracts::CastOptionKey::Given],
+        }
+    } else {
+        Amount::fixed(1)
+    };
+    let copies = cast_copies(PlayerExpr::you(Context::Triggered), count);
+    trigger_on(
+        own_cast(),
         SpellProgram::instructions(SpellTiming::Instant).with_instructions([kernel(copies, block)]),
     )
 }
@@ -98,10 +115,11 @@ pub(crate) fn cast_keyword_trigger(keyword: &str, block: u32) -> Option<Triggere
                         chooser: you.clone(),
                         up_to: false,
                         node: Box::new(copy(you.clone())),
-                    },
+                    }
+                    .keep(0),
                     kir::Node::If {
-                        condition: kir::Cond::Decision {
-                            step: 0,
+                        condition: kir::Cond::Past {
+                            of: kir::Past::Kept { id: 0 },
                             is: kir::StepDecision::Accepted,
                         },
                         then: Box::new(kir::Node::Choose {
@@ -114,11 +132,9 @@ pub(crate) fn cast_keyword_trigger(keyword: &str, block: u32) -> Option<Triggere
                             },
                             body: Box::new(kir::Node::ForEach {
                                 var: 1,
-                                over: kir::Domain::Players {
-                                    players: PlayerExpr::Is {
-                                        who: Ref::BoundVar { id: 0 },
-                                    },
-                                },
+                                over: kir::Domain::players(PlayerExpr::Is {
+                                    who: Ref::BoundVar { id: 0 },
+                                }),
                                 body: Box::new(copy(PlayerExpr::Is {
                                     who: Ref::BoundVar { id: 1 },
                                 })),
@@ -154,7 +170,7 @@ pub(crate) fn cast_keyword_trigger(keyword: &str, block: u32) -> Option<Triggere
                 },
             ]);
             program.instructions.push(kernel(
-                crate::rules::exile_until_cast(you.clone(), found, false),
+                crate::rules::exile_until_cast(0, you.clone(), found, false),
                 block,
             ));
         }
@@ -163,27 +179,76 @@ pub(crate) fn cast_keyword_trigger(keyword: &str, block: u32) -> Option<Triggere
     Some(trigger_on(own_cast(), program))
 }
 
-pub(super) fn lower_cast_trigger(
-    holder: Holder,
-    keyword: &ast::KeywordInstance,
-    block: u32,
-) -> Option<TriggeredAbility> {
+/// The trigger of a spell's own casting ([`cast_keyword_trigger`]).
+pub(super) fn own_cast_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
+    cast_keyword_trigger(&i.keyword.keyword, i.block)
+        .map(|trigger| vec![Piece::Triggered(trigger)])
+        .ok_or_else(|| i.refuse("source"))
+}
+
+/// CR 702.191a: "Whenever you cast a spell, if this permanent is a creature
+/// and the amount of mana you spent to cast that spell is greater than this
+/// permanent's power or toughness, put a +1/+1 counter on it."
+fn increment(block: u32) -> TriggeredAbility {
+    use kir::{Amount, Atom, Cmp, Cond, Pred, Ref, SetExpr, Stat, Verb};
+    // CR 107.1b: a power below zero is compared as it is.
+    let at_most = |stat| Cond::Compare {
+        left: kir::HistoryQuery::mana_spent(mtg_contracts::ManaTest::ANY).amount(),
+        cmp: Cmp::AtMost,
+        right: Amount::SignedStatOf {
+            object: Ref::Source,
+            stat,
+        },
+    };
+    let program =
+        SpellProgram::instructions(SpellTiming::Instant).with_instructions([Instruction::act(
+            Verb::put_counters(
+                SetExpr::source(),
+                kir::CounterKind::PlusOnePlusOne,
+                Amount::fixed(1),
+            ),
+            block,
+        )]);
+    let intervening = Cond::All {
+        conditions: vec![
+            Cond::Satisfies {
+                object: Ref::Source,
+                filter: Pred(vec![Atom::Type {
+                    kind: CardKind::Creature,
+                }]),
+            },
+            Cond::Not {
+                condition: Box::new(Cond::All {
+                    conditions: vec![at_most(Stat::Power), at_most(Stat::Toughness)],
+                }),
+            },
+        ],
+    };
+    trigger_on_if(
+        EventPattern::Cast {
+            caster: PlayerExpr::you(Context::Triggered),
+            spell: Pred::default(),
+            targets_source: false,
+            target: Pred::default(),
+            from: None,
+            not_from: None,
+        },
+        Some(intervening),
+        program,
+    )
+}
+
+pub(super) fn cast_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     use kir::{Atom, Node, Pred, Ref, SetExpr, Verb};
-    let Holder {
-        creature,
-        permanent,
-    } = holder;
-    if let Some(trigger) = cast_keyword_trigger(&keyword.keyword, block) {
-        return Some(trigger);
-    }
+    let block = i.block;
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     let this = SetExpr::One {
         object: Ref::Source,
     };
-    let pattern = match keyword.keyword.as_str() {
+    let pattern = match i.keyword.keyword.as_str() {
         // CR 702.101a–b: one white or black mana per trigger, followed by
         // simultaneous loss and gain from the amount actually lost.
-        "extort" if permanent => {
+        "extort" => {
             let you = PlayerExpr::you(Context::Triggered);
             program.instructions.push(kernel(
                 Node::IfPays {
@@ -191,8 +256,9 @@ pub(super) fn lower_cast_trigger(
                     payment: kir::ResolutionCost::mana(kir::ManaRequirement {
                         generic: kir::Amount::fixed(0),
                         colored: vec![],
+                        parts: vec![],
                         hybrid_mana: vec![mtg_contracts::ColorHybridSymbol {
-                            colors: [
+                            colors: vec![
                                 mtg_contracts::HybridPayment::Mana(Color::W),
                                 mtg_contracts::HybridPayment::Mana(Color::B),
                             ],
@@ -205,14 +271,12 @@ pub(super) fn lower_cast_trigger(
                         Node::Do(Verb::LoseLife {
                             player: PlayerExpr::opponents(Context::Triggered),
                             amount: kir::Amount::fixed(1),
-                        }),
+                        })
+                        .keep(0),
                         Node::Do(Verb::GainLife {
                             player: you.clone(),
                             amount: kir::Amount::Var {
-                                of: Ref::StepResult {
-                                    step: 0,
-                                    role: kir::StepRole::Amount,
-                                },
+                                of: Ref::kept(0, kir::StepRole::Amount),
                             },
                         }),
                     ])),
@@ -228,9 +292,11 @@ pub(super) fn lower_cast_trigger(
                 not_from: None,
             }
         }
+        // CR 702.191a.
+        "increment" => return Ok(vec![Piece::Triggered(increment(block))]),
         // CR 702.108a: "Whenever you cast a noncreature spell, this
         // creature gets +1/+1 until end of turn."
-        "prowess" if creature => {
+        "prowess" => {
             program.instructions.push(kernel(pump(this, 1, 1), block));
             EventPattern::Cast {
                 caster: PlayerExpr::you(Context::Triggered),
@@ -243,7 +309,7 @@ pub(super) fn lower_cast_trigger(
                 not_from: None,
             }
         }
-        _ => return None,
+        _ => return Err(i.refuse("source")),
     };
-    Some(trigger_on(pattern, program))
+    Ok(vec![Piece::Triggered(trigger_on(pattern, program))])
 }

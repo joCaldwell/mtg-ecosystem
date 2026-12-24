@@ -1,12 +1,13 @@
 import type { SeatResume } from '@multiverse/game-server-sdk';
-import { attachedKind, attackedShort, blockingBadge, citysBlessingBadge, classLevelMark, commanderDamageBadge, commanderTaxMark, damageBadge, EXILED_FACE_DOWN, exertedBadge, faceDownAbilityMarks, foretoldMark, goadedBadge, handBadge, MONSTROUS, playerKeywordBadge, PREPARED, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
+import { attachedKind, attackedBadge, attackedShort, blockedBadge, blockingBadge, citysBlessingBadge, classLevelMark, commanderDamageBadge, commanderShort, commanderTaxMark, damageBadge, EXILED_FACE_DOWN, exertedBadge, exiledMark, faceDownAbilityMarks, goadedBadge, handBadge, MONSTROUS, playerKeywordBadge, PREPARED, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayCovered, PlayEffect, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { byOther, liveEffects, protectionText, type EffectNames } from './live-effects.ts';
-import { cardTypes, counters, faceOf, facesOf, grantLines, lostKeywordMark, objectState, roomDoors } from './live-faces.ts';
-import { livePool } from './live-mana.ts';
-import { emblemMaker, namedApart, NO_TOKENS, printedCards, seatHandle, seatTones, sourceOracle, textOnlyImages, type CardImages, type Printings, type TokenPrintings, type View, type VisibleObject, type ZoneName } from './live-printings.ts';
+import { COLOR_WORDS, cardTypes, counters, faceOf, facesOf, grantLines, landTypeMark, limitedAbilities, LOST_ABILITIES, lostKeywordMark, objectState, roomDoors } from './live-faces.ts';
+import { manaPool } from '../mana/cost.ts';
+import { emblemMaker, namedApart, NO_TOKENS, printedCards, seatHandle, seatTones, sourceOracle, textOnlyImages, tokenPrinting, type CardImages, type Printings, type TokenPrintings, type View, type VisibleObject, type ZoneName } from './live-printings.ts';
 import { buildStack, stackAliases } from './live-stack.ts';
+import { lossWords, lower, seatWords, skipWords } from './log-lines.ts';
 
 const ENTERED = 'Entered this turn';
 
@@ -37,7 +38,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const tones = seatTones(view);
   const ordered = orderOpponents(view);
   const name = (player: number) => playerName(view, player);
-  const commanderName = (c: View['commanders'][number]) => printed.cards.get(c.oracle_id)?.faces[0]?.name;
+  const commanderName = (c: { readonly oracle_id: string }) => printed.cards.get(c.oracle_id)?.faces[0]?.name;
   const commander = (player: number) => {
     const names = view.commanders.filter((c) => c.history.owner === player).map(commanderName).filter((n): n is string => Boolean(n));
     return names.length ? { commander: names.join(' & ') } : {};
@@ -73,9 +74,20 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     return { ...zone(id, 'Command', inZone('command', owner)), ...(emblems.length ? { emblems } : {}) };
   };
   const viewer = view.players.find((player) => player.player === view.viewer);
+  // Why a player is out, after their name, as the log words it.
+  const loss = (player: View['players'][number]) => {
+    const [words, by] = lossWords(view, player), named = by && commanderName(by);
+    return `${name(player.player)} ${lower(words)}${named ? `${by.lead}${commanderShort(named)}` : ''}`;
+  };
   // A seat that left the game, the viewer's own included, shrinks to a pill.
   const out = (player: View['players'][number]) => player.status === 'left'
-    ? { out: { label: `${name(player.player)} left the game`, short: `${player.player === view.viewer ? 'You' : `Seat ${player.player + 1}`}, out` } } : {};
+    ? { out: { label: loss(player), short: `${player.player === view.viewer ? 'You' : `Seat ${player.player + 1}`}, out` } } : {};
+  const skips = (player: number) => {
+    // Whole turns lead: a narrow seat folds the last tags.
+    const words = (view.turn.skips ?? []).filter((skip) => skip.player === player)
+      .sort((a, b) => skipRank(a) - skipRank(b)).map((skip) => `Skips ${skipWords(skip)}`);
+    return words.length ? { skips: words } : {};
+  };
   const seats: PlaySeat[] = ordered.map((player, i) => {
     const rows = lanes(player.player);
     return {
@@ -88,7 +100,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       attackers: view.combat.filter((attack) => attack.defender === player.player).length,
       // Cards in another player's hand the view shows, such as one revealed while its ability is on the stack.
       ...(player.player !== view.viewer && inZone('hand', player.player).length ? { revealed: inZone('hand', player.player).map(card) } : {}),
-      ...out(player),
+      ...skips(player.player), ...out(player),
     };
   });
   const stack = buildStack({ view, cursor: read.next, byHandle, printed, images, tones, name, card });
@@ -96,14 +108,14 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const pilesOf = createPileBuilder({ view, byHandle, graveyards, printed, images, inZone, card, pileCards });
   const { effects } = buildEffects({ view, byHandle, printed, images, name });
   // A seat that has left, or any seat once the game is over, holds no pool.
-  const pool = (player: View['players'][number]) => read.outcome || player.status === 'left' ? {} : { pool: livePool(player) };
+  const pool = (player: View['players'][number]) => read.outcome || player.status === 'left' ? {} : { pool: manaPool(player.mana) };
   return withPlayerAttachments({
     player: {
       id: seatHandle(view.viewer), name: name(view.viewer), ...commander(view.viewer), life: viewer?.life ?? '0', counters: viewer ? playerBadges(viewer) : [],
       keywords: viewer?.keywords?.map(playerKeywordBadge) ?? [],
       designations: viewer ? playerDesignations(viewer) : [], zones: [command('command', view.viewer)], damage: damage(view.viewer),
       attackers: view.combat.filter((attack) => attack.defender === view.viewer).length, active: view.active === view.viewer, hint: '0',
-      ...(viewer ? { ...pool(viewer), ...out(viewer) } : {}),
+      ...skips(view.viewer), ...(viewer ? { ...pool(viewer), ...out(viewer) } : {}),
     },
     // Pools are public (CR 106.4): each seat's chip shows what it holds.
     opponents: seats.map((seat, i) => ({ ...seat, ...pool(ordered[i]!), piles: pilesOf(ordered[i]!, `${seat.id}:`, seat.id) })),
@@ -120,8 +132,14 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     // seat never shows the table between two opening choices.
     ...(view.setup ? { handReveal: 'full' as const } : {}),
     ...(effects.length ? { effects } : {}),
+    ...(damageToCome(read.state.observation) ? { blocks: view.combat.flatMap(({ attacker, blockers }) => blockers.map((blocker) => ({ blocker, attacker }))) } : {}),
   });
 }
+
+/** Whether blocks stand and combat damage is still to be dealt (CR 509, 510):
+ * in its own step, only while a player assigns it. */
+const damageToCome = ({ view, decision }: { readonly view: View; readonly decision?: { readonly reason: { readonly reason: string } } | null }) =>
+  view.turn.step === 'declare_blockers' || view.turn.step === 'first_strike_damage' || (view.turn.step === 'combat_damage' && decision?.reason.reason === 'combat_damage');
 
 /** Only the stack's cards of one committed view, as `livePlayModel` shows
  * them: a page can bring dozens of views, and the beats need no more. */
@@ -170,6 +188,9 @@ function playerDesignations(player: View['players'][number]) {
   ];
 }
 
+type Skip = NonNullable<View['turn']['skips']>[number];
+const skipRank = ({ what }: Skip) => (what === 'turn' ? 0 : what === 'extra_turn' ? 1 : 2);
+
 /** Core supplies each graveyard bottom to top; validate against visible objects. */
 function buildGraveyards(view: View, byHandle: ReadonlyMap<string, VisibleObject>): Map<number, VisibleObject[]> {
   const unlistedGraveyard = new Set(view.objects.filter((object) => object.zone.zone === 'graveyard').map((object) => object.handle));
@@ -215,6 +236,9 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
   // Each blocker by the attackers it blocks (CR 509.1).
   const blocking = new Map<string, string[]>();
   for (const attack of view.combat) for (const blocker of attack.blockers) blocking.set(blocker, [...blocking.get(blocker) ?? [], attack.attacker]);
+  const attackers = new Map<string, string[]>();
+  for (const { attacker, planeswalker, defender_removed } of view.combat) if (planeswalker && !defender_removed)
+    attackers.set(planeswalker, [...attackers.get(planeswalker) ?? [], faceOf(byHandle.get(attacker), printed, images).name]);
   // A planeswalker attacked is named; once it has left, core drops it and
   // the creature attacks nothing (CR 506.4).
   const walkerShort = (attack: View['combat'][number]) => attack.defender_removed || !attack.planeswalker ? undefined
@@ -230,7 +254,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
     const card = printed.cards.get(oracle_id)?.faces.find((f) => f.name === called);
     const face = { name: called ?? 'Token', image: card?.image_url ? images(card.image_url, 'battlefield') : null, manaCost: card?.mana_cost ?? null, typeLine: card?.type_line ?? null, text: card?.oracle_text ?? text ?? null };
     const tag = oracle_id && view.commanders.some((c) => c.oracle_id === oracle_id && c.history.owner === object.owner) ? { tag: 'Commander' } : {};
-    if (face_down) return { face: EXILED_FACE_DOWN, faceDown: true, ...(called ? { hiddenFace: face, ...tag } : {}) };
+    if (face_down) return { face: EXILED_FACE_DOWN, faceDown: true, sleeved: object.owner === view.viewer, ...(called ? { hiddenFace: face, ...tag } : {}) };
     return { face, ...tag, ...(text ? { rules: text.split('\n') } : {}) };
   };
   const card = (object: VisibleObject): PlayCard => {
@@ -241,36 +265,45 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
     const faces = object.faces;
     const commander = commanderOf(object);
     const tax = commander && object.zone.zone !== 'stack' ? commanderTaxMark(commander.next_tax) : null;
-    // A foretold card may be cast from the turn after (CR 702.143a); every seat sees the mark.
-    const foretold = object.exile_permission?.designation === 'foretold' ? object.exile_permission.after_turn ?? null : null;
+    // A foretold, plotted or warped card may be cast from the turn after (CR 702.143a, 702.170d, 702.185b); every seat sees the mark.
+    const set = object.exile_permission, aside = set && set.designation !== 'adventure' && set.after_turn != null ? exiledMark(set.designation, set.after_turn, view.turn.number > set.after_turn) : null;
     const exiler = object.exiled_by ? byHandle.get(object.exiled_by) : undefined;
     const { linked = [], held = [] } = exiles.get(object.handle) ?? {};
-    const goaders = object.designations?.goaders.map(name) ?? [], goaded = goaders.length ? goadedBadge(goaders) : null;
-    const exerters = object.designations?.exerted?.map(name) ?? [], exerted = exerters.length ? exertedBadge(exerters) : null;
+    const by = (player: number) => seatWords(view, player);
+    const goaders = object.designations?.goaders.map(by) ?? [], goaded = goaders.length ? goadedBadge(goaders) : null;
+    const exerters = object.designations?.exerted?.map(by) ?? [], exerted = exerters.length ? exertedBadge(exerters) : null;
     const shown = facesOf(object, printed, images);
     const doors = roomDoors(object, printed);
     // A card that plays as another says which it is, so two alike can be told apart (CR 707.2).
     const own = object.zone.zone === 'battlefield' && object.copied_oracle_id && object.copied_oracle_id !== object.oracle_id && !object.token && !object.face_down
       ? printed.cards.get(object.oracle_id)?.faces[0]?.name : undefined, copy = own ? `${own}, as a copy` : null;
     const covered = object.merged?.slice(1).map((part) => under(object, part)) ?? [];
+    // Abilities a copy's exceptions added go with the rest of its copiable text.
+    const lost = object.printed_abilities_lost, copyAbilities = lost ? [] : object.gained_abilities ?? [];
     // The engine's quotes of abilities granted, or gained with a copy, are rules text: their costs draw as symbols.
     const rules = [...object.granted_abilities?.length ? grantLines(object) ?? [] : [],
-      ...(object.gained_abilities ?? []).flatMap(({ location, text }) => location.kind === 'exception' && text ? [text] : [])];
+      ...copyAbilities.flatMap(({ location, text }) => location.kind === 'exception' && text ? [text] : [])];
     // The current types, only where they differ from the face's type line
-    // (less its supertypes, of which only a lost Legendary is said). Art prints
-    // the copied card's own line, without what a copy's exceptions changed.
+    // (less its supertypes, of which only a lost Legendary is said), with the
+    // colours it has now. Art prints the copied card's own line, without what
+    // a copy's exceptions changed.
     const types = c && (object.zone.zone === 'battlefield' || object.zone.zone === 'stack')
       ? `${cardTypes(c).join(' ')}${c.subtypes.length ? ` — ${c.subtypes.join(' ')}` : ''}` : null;
     const line = shown.face.image && object.copy_exceptions ? faceOf({ ...object, copy_exceptions: null }, printed, images).typeLine : shown.face.typeLine;
+    const colors = (c?.colors ?? []).map((color) => (COLOR_WORDS[color] ?? color).toLowerCase()).join(', ').replace(/, (?=[^,]*$)/, ' and ');
     const unlegendary = !c?.legendary && /\bLegendary\b/.test(line ?? '');
     const now = types && (unlegendary || types.toLowerCase() !== line?.replace(/\b(Legendary|Basic|Snow|World) /g, '').toLowerCase())
-      ? `Now: ${unlegendary ? 'nonlegendary ' : ''}${types}` : null;
+      ? `Now: ${unlegendary ? 'nonlegendary ' : ''}${colors ? `${colors} ` : ''}${types}` : null;
+    // A token's art prints its own type line, not the current one its face carries.
+    const land = landTypeMark(object, object.token && !object.copied_oracle_id && shown.face.image ? tokenPrinting(object, printed.tokens)?.type_line : line);
     const level = object.designations?.class_level ?? null;
     // Another seat's card this seat controls, as core says (CR 108.3).
     const owned = object.zone.zone === 'battlefield' && object.owner !== object.controller;
     const lostQualities = object.keyword_changes?.lost_qualities ?? [];
+    const blocked = attack?.blocked ? blockedBadge(attack.blockers.map((h) => faceOf(byHandle.get(h), printed, images).name)) : null;
     const facts = [
       copy,
+      lost ? LOST_ABILITIES.label : null,
       object.designations?.monstrous ? MONSTROUS.label : null,
       object.designations?.ring_bearer ? RING_BEARER.label : null,
       goaded ? goaded.label : null,
@@ -283,7 +316,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
       linked.length ? `Exiled: ${linked.join(', ')}` : null,
       held.length ? `Exiled until this leaves the battlefield: ${held.join(', ')}` : null,
       // CR 707.9a: show the engine's quote. A retained printed activation has only its source.
-      ...(object.gained_abilities ?? []).map(({ oracle_id, face, location, text }) => {
+      ...copyAbilities.map(({ oracle_id, face, location, text }) => {
         if (location.kind === 'exception') return text ?? 'Gained an ability';
         const source = printed.cards.get(oracle_id)?.faces.find((f) => f.face_index === (face === 'back' ? 1 : 0));
         return source ? `Gained an activated ability from ${source.name}` : 'Gained an activated ability';
@@ -292,10 +325,11 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
       c?.all_creature_types ? 'All creature types' : null,
       object.attached_to ? `Attached to ${faceOf(byHandle.get(object.attached_to), printed, images).name}` : null,
       object.attached_player != null ? `Attached to ${name(object.attached_player)}` : null,
-      attack?.blocked ? `Blocked${attack.blockers.length ? ` by ${attack.blockers.map((h) => faceOf(byHandle.get(h), printed, images).name).join(', ')}` : ''}` : null,
+      blocked ? blocked.label : null,
       object.phased_out ? 'Phased out' : null,
       ...objectState(object, name),
       object.loyalty_used_this_turn ? 'Loyalty ability used this turn' : null,
+      object.permission_used_this_turn ? 'Permission to play a card used this turn' : null,
       object.entered_this_turn ? ENTERED : null,
     ].filter((fact): fact is string => fact !== null);
     const stats = c && c.power !== null && c.toughness !== null ? `${c.power}/${c.toughness}` : null;
@@ -309,18 +343,22 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
     // arrives. Its type line is already in rest.characteristics, even in hand.
     const previewLand = object.zone.zone === 'hand' && c?.basic && c.kind === 'land';
     const stackKey = (object.zone.zone === 'battlefield' || previewLand) && !object.attached_to && object.attached_player == null && !attached.length && !covered.length && !object.face_down
-      ? JSON.stringify([rest, attack ? attackLabel(attack) : null, blocking.get(object.handle) ?? null, facts.filter((fact) => fact !== ENTERED && fact !== now)]) : null;
+      ? JSON.stringify([rest, attackers.get(object.handle) ?? null, facts.filter((fact) => fact !== ENTERED && fact !== now && fact !== blocked?.label)]) : null;
+    // Whom it attacks or blocks stands it beside its like; each blocked attacker stands alone, as its blockers are its own.
+    const stackPart = attack || blocking.has(object.handle) ? JSON.stringify([attack ? attackLabel(attack) : null, blocked && (attack!.blockers.length ? object.handle : 'blocked'), blocking.get(object.handle) ?? null]) : null;
     return {
       id: object.handle,
-      ...(stackKey ? { stackKey } : {}),
+      ...(stackKey ? { stackKey, stackPart } : {}),
       ...shown,
       ...(object.zone.zone === 'battlefield' ? { tapped: object.tapped } : {}),
       ...(object.token ? { token: true } : {}),
-      ...(object.face_down ? { faceDown: true } : {}),
+      ...(object.face_down ? { faceDown: true, sleeved: object.owner === view.viewer } : {}),
       ...(object.phased_out ? { phasedOut: true } : {}),
       ...(doors ? { doors } : {}),
       counters: counters(object),
       marks: [
+        ...(blocked ? [blocked] : []),
+        ...(attackers.has(object.handle) ? [attackedBadge(attackers.get(object.handle)!)] : []),
         ...(copy ? [{ key: 'copy', short: 'Copy', label: copy }] : []),
         ...faceDownAbilityMarks(object.face_down_abilities),
         ...(object.designations?.monstrous ? [MONSTROUS] : []),
@@ -330,15 +368,17 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
         ...(object.designations?.prepared ? [PREPARED] : []),
         ...(goaded ? [goaded] : []),
         ...(exerted ? [exerted] : []),
-        ...(foretold !== null ? [foretoldMark(foretold, view.turn.number > foretold)] : []),
+        ...(aside ? [aside] : []),
         ...(object.marked_damage !== '0' ? [damageBadge(object.marked_damage)] : []),
-        // Keywords core says it lost (CR 613.1f), struck through over its printed face.
-        ...(object.keyword_changes?.lost ?? []).map((keyword) => lostKeywordMark(keyword)),
+        ...(land ? [land.mark] : []),
+        // Keywords core says it lost (CR 613.1f), struck through over its printed face. A replaced land type says it too (CR 305.7).
+        ...(lost ? land?.replaced ? [] : [LOST_ABILITIES] : (object.keyword_changes?.lost ?? []).map(lostKeywordMark)),
         // Protection qualities core says it lost (CR 702.16a), as one struck mark.
-        ...(lostQualities.length ? [{ key: 'lost:protection', short: 'Protection', label: `Lost ${protectionText(lostQualities)}`, struck: true }] : []),
+        ...(!lost && lostQualities.length ? [{ key: 'lost:protection', short: 'Protection', label: `Lost ${protectionText(lostQualities)}`, struck: true }] : []),
         ...(blocking.has(object.handle) ? [blockingBadge(blocking.get(object.handle)!.map((h) => faceOf(byHandle.get(h), printed, images).name))] : []),
         ...(tax ? [tax] : []),
       ],
+      ...(object.limited_abilities?.length ? { limited: limitedAbilities(object.limited_abilities, shown.face.text) } : {}),
       ...(stats && object.zone.zone === 'battlefield' ? { liveStats: stats } : {}),
       ...(facts.length ? { facts } : {}), ...(rules.length || object.granted_abilities?.length ? { rules } : {}),
       ...(now && shown.face.image && object.copy_exceptions ? { imageFact: now } : {}),
@@ -391,13 +431,13 @@ function createPileBuilder({ view, byHandle, graveyards, printed, images, inZone
     // known cards face up where they lie, the rest backs.
     if (view.known_library_positions?.some((row) => row.library_owner === player.player)) {
       pileCards.set(`${prefix}library`, Array.from({ length: player.library_count }, (_, i) =>
-        knownAt(player.player, i + 1) ?? { id: `library:${player.player}:${i + 1}`, face: { name: '' }, faceDown: true }));
+        knownAt(player.player, i + 1) ?? { id: `library:${player.player}:${i + 1}`, face: { name: '' }, faceDown: true, sleeved: player.player === view.viewer }));
     }
     pileCards.set(`${prefix}graveyard`, yard.map(card).reverse());
     pileCards.set(`${prefix}exile`, exiled.map(card));
     const own = seat ? { seat } : {};
     return [
-      { id: `${prefix}library`, label: 'Library', count: player.library_count, ...(known ? { top: known, revealed: true } : {}),
+      { id: `${prefix}library`, label: 'Library', sleeved: !seat, count: player.library_count, ...(known ? { top: known, revealed: true } : {}),
         ...(known && byHandle.has(known.id) ? { ids: [known.id] } : {}), ...own },
       { id: `${prefix}graveyard`, label: 'Graveyard', count: yard.length, top: top ? card(top) : null, ids: yard.map((o) => o.handle), ...own },
       { id: `${prefix}exile`, label: 'Exile', count: exiled.length, top: newest ? card(newest) : null, ids: exiled.map((o) => o.handle), ...own },
@@ -417,15 +457,12 @@ function buildEffects({ view, byHandle, printed, images, name }: {
   const names: EffectNames = {
     viewer: view.viewer, turn: view.turn.number, active: view.active, players: view.players.flatMap((p) => p.status === 'left' ? [] : [p.player]), player: name,
     object: (handle) => byHandle.has(handle) ? named(handle) : null,
+    twoFaced: (handle) => { const object = byHandle.get(handle); return object?.faces && object.token?.name || null; },
     zone: (handle) => byHandle.get(handle)?.zone.zone ?? null,
     hidden: (handle) => { const object = byHandle.get(handle); return !object || object.face_down === true || !object.oracle_id; },
     qualities: (handle) => {
       const object = byHandle.get(handle);
       return object?.zone.zone === 'battlefield' && !object.phased_out && !object.face_down ? object.protection_qualities ?? [] : null;
-    },
-    keywords: (handle) => {
-      const object = byHandle.get(handle);
-      return object?.zone.zone === 'battlefield' && !object.phased_out ? object.keywords ?? [] : null;
     },
     oracle: (oracleId) => printed.cards.get(oracleId)?.faces.map((f) => f.name).join(' // ') ?? null,
     source: (origin) => {

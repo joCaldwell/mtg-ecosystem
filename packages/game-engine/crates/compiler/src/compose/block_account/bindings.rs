@@ -121,14 +121,19 @@ impl Walker<'_> {
                 step_result("/trigger".to_owned(), StepResultRole::Quantity),
             );
         }
+        // CR 702.54b: bloodthirst defines its own X.
+        let defined = tree.nodes(path).any(|node| {
+            matches!(node, AbilityNode::Keyword(keyword) if keyword.keyword == "bloodthirst")
+        });
         let amount_x = matches!(amount, Some(ast::Amount::X(_)))
-            || tree.nodes(&format!("{path}/amount")).any(|node| {
-                matches!(
-                    node,
-                    AbilityNode::KeywordAmount(ast::KeywordInstanceAmount::X)
-                        | AbilityNode::LoyaltyCostAmount(ast::AbilityLoyaltyCostAmount::X)
-                )
-            });
+            || !defined
+                && tree.nodes(&format!("{path}/amount")).any(|node| {
+                    matches!(
+                        node,
+                        AbilityNode::KeywordAmount(ast::KeywordInstanceAmount::X)
+                            | AbilityNode::LoyaltyCostAmount(ast::AbilityLoyaltyCostAmount::X)
+                    )
+                });
         if amount_x {
             let entry = match (&self.bound_x, self.x_announced, &self.result_x) {
                 (Some(id), false, None) => bound_var(id),
@@ -142,12 +147,14 @@ impl Walker<'_> {
             self.refer(path.to_owned(), entry);
         }
         if self.evidence.x_symbols.contains(path) {
-            // CR 107.3a, 107.3m: an activation cost's X is announced with
-            // it; another {X} is the value its sentence's "where X is"
+            // CR 107.3a, 107.3m: an activation cost's or a required
+            // additional cost's X is announced with it; another {X} is the value its sentence's "where X is"
             // defines.
             let entry = match (
                 &self.bound_x,
-                self.kind == "activated" && field == Some("costs"),
+                field == Some("costs")
+                    && (self.kind == "activated"
+                        || self.kind == "additional-cost" && self.x_announced),
             ) {
                 (None, true) => announced_x(),
                 (Some(id), false) => bound_var(id),
@@ -264,22 +271,21 @@ impl Walker<'_> {
                     // condition's printed `who`, once its anaphors resolve.
                     _ => self.payer = Some(Payer::As(format!("{path}/who"))),
                 },
-                Some(ast::Condition::AlternativeCostPaid(_) | ast::Condition::Variant27(_)) => {
+                Some(ast::Condition::Variant27(_)) => {
                     return Err(no("payer:condition"));
                 }
                 _ => {}
             }
         }
         // Effects whose unprinted creator or recipient is the controller.
-        if tree.word(index, "cost").is_some() {
+        // CR 118.8: each cost a spell, ability or keyword chooses from names
+        // its payer.
+        let chosen_from = matches!(cost, Some(ast::Cost::Choice(_)))
+            && (path.starts_with("/costs/") || path.starts_with("/keywords/"));
+        if tree.word(index, "cost").is_some() && !chosen_from {
             if matches!(
                 cost,
-                Some(
-                    ast::Cost::Choice(_)
-                        | ast::Cost::CollectEvidence(_)
-                        | ast::Cost::Forage(_)
-                        | ast::Cost::Waterbend(_)
-                )
+                Some(ast::Cost::Choice(_) | ast::Cost::CollectEvidence(_) | ast::Cost::Forage(_))
             ) {
                 return Err(no("payment:intrinsic"));
             }
@@ -365,6 +371,17 @@ impl Walker<'_> {
                 .into_iter()
                 .partition(|(_, at)| at.starts_with(&inside));
             self.named = kept;
+            // CR 608.2c: the group a loop runs over is still there after it.
+            let (over, moved): (Vec<_>, Vec<_>) = match effect {
+                Some(ast::Effect::ForEach(_)) => {
+                    let each = format!("{path}/each");
+                    (moved.into_iter())
+                        .filter(|(named, _)| !matches!(named, Named::Produced { .. }))
+                        .partition(|(_, at)| *at == each)
+                }
+                _ => (vec![], moved),
+            };
+            self.named.extend(over);
             // CR 701.20a, 608.2d: cards revealed or chosen in place are the
             // instruction's objects, not an earlier object it moved.
             let moved = if produced == evidence::Produced::InPlace {

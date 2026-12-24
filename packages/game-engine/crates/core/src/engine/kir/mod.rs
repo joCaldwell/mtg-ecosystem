@@ -17,14 +17,19 @@
 use super::*;
 use history_query::HistoryContext;
 use mtg_contracts::kir::{
-    Amount, Atom, Destination, Node, PlayerExpr, Pred, Ref, Resolved, SetExpr, Verb, ZoneExpr,
+    Amount, Atom, Destination, Node, Past, PlayerExpr, Pred, Ref, Resolved, SetExpr, Verb, ZoneExpr,
 };
 
 mod control;
 mod exec;
 pub use control::Task;
-pub(super) use control::{Shown, places_own_choice, unfinished_temptations};
+pub(super) use control::{
+    KeptSteps, NamedStep, Shown, Taken, nothing_kept, places_own_choice, result_zone,
+    unfinished_temptations,
+};
+pub(super) use exec::exchange_control::exchanged_control;
 pub(super) use exec::exchange_life::exchanged;
+pub(crate) use exec::library::EntryTerms;
 pub(super) use exec::library::{EntryAnswer, EntryQuestion, EntryReveals};
 
 /// CR 400.7, 702.62a: exile counters belong to the proposed move. A
@@ -239,6 +244,7 @@ fn announcement_amount(
         legal_targets: vec![],
         target_facts: vec![],
         outcomes: vec![],
+        kept: KeptSteps::default(),
     };
     kernel_amount(txn, &frame, amount)
 }
@@ -255,19 +261,9 @@ fn execute_kernel(
     if matches!(node, Node::Do(Verb::RetargetStackObject { .. })) {
         return txn.begin_retarget(frame);
     }
-    if let Node::Delayed {
-        capture_from,
-        capture_event_object,
-        capture_target,
-        ..
-    } = &node
-    {
-        return txn.execute_delayed_trigger(
-            frame,
-            *capture_from,
-            *capture_event_object,
-            *capture_target,
-        );
+    if let Node::Delayed { take, .. } = &node {
+        txn.create_delayed_trigger(&frame, take)?;
+        return txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None });
     }
     // CR 608.2n: a spell's own departure is not an evaluated movement; a
     // permanent's "exile this" is evaluated below.
@@ -295,6 +291,14 @@ fn execute_kernel(
     if !matches!(node, Node::Do(_)) {
         return txn.begin_kernel_control(frame);
     }
+    // CR 608.2c: only the control route reads what an earlier step did, but a
+    // fight finds its own fighters.
+    if frame.cursor > 0
+        && !matches!(node, Node::Do(Verb::Fight { .. }))
+        && mtg_contracts::kir::reads_past(&node)
+    {
+        return txn.begin_kernel_control(frame);
+    }
     if let Node::Do(Verb::InstallReplacement { replacement, until }) = &node {
         return txn.install_replacement(frame, replacement, until, source_block);
     }
@@ -309,7 +313,7 @@ fn execute_kernel(
     {
         return txn.kernel_set_combat_rules(frame, affects, rules, until, source_block);
     }
-    if let Node::Do(verb @ Verb::Continuous { .. }) = &node {
+    if let Node::Do(verb @ Verb::Continuous(_)) = &node {
         return txn.kernel_continuous(frame, verb, source_block);
     }
     let Node::Do(verb) = node else {
@@ -348,6 +352,12 @@ fn execute_kernel(
             txn.add_turns(&players, count)?;
             txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
         }
+        Verb::LoseMana { player } => {
+            let players = txn.kernel_players(&frame, &player)?;
+            let cause = txn.instruction_cause(&frame, source_block)?;
+            emptying::lose_all(txn, &players, cause)?;
+            txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
+        }
         Verb::Skip {
             player,
             what,
@@ -356,6 +366,11 @@ fn execute_kernel(
         } => {
             let players = txn.kernel_players(&frame, &player)?;
             txn.add_skips(&players, (what, times, during))?;
+            txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
+        }
+        Verb::SetDayNight { to } => {
+            let cause = txn.instruction_cause(&frame, source_block)?;
+            day_night::set(txn, to, cause)?;
             txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
         }
         Verb::EndTurn {} => {
@@ -504,6 +519,7 @@ fn resolved_kernel_set(
             other = true;
             match object {
                 Ref::Source => excluded.extend(entry.source),
+                Ref::AttachedTo => excluded.extend(txn.source_host(entry)?),
                 Ref::Target { slot } => {
                     if frame.legal_targets.get(*slot as usize) == Some(&true) {
                         excluded.extend(txn.bound_object_target(entry, *slot as usize).copied());
@@ -723,7 +739,7 @@ fn announced_x(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<Quantity>
             Some(source) => entry_x(txn, source, witness),
             None => Ok(None),
         },
-        _ => Ok(entry.x.clone()),
+        _ => Ok(entry.declaration.x.clone()),
     }
 }
 
@@ -779,7 +795,7 @@ pub(super) fn frame_history(
         } => Some(cast.spell.object),
         _ => None,
     };
-    let (event, event_player, cast) = match &entry.kind {
+    let (event, event_player, mut cast) = match &entry.kind {
         StackKind::Spell => (None, None, Some(entry.id)),
         StackKind::Triggered { witness, .. } => (
             witness.history_id(),
@@ -789,8 +805,15 @@ pub(super) fn frame_history(
                 .filter(|_| query.window == mtg_contracts::kir::HistoryWindow::CommittedCast)
                 .and_then(|source| super::condition::witnessed_cast(txn, source, witness)),
         ),
-        StackKind::Activated { .. } | StackKind::Replacement { .. } => (None, None, None),
+        StackKind::Activated { .. } | StackKind::Body { .. } => (None, None, None),
     };
+    // CR 608.2h, 707.10: the spell this one names; a copy was never cast.
+    if let Some(object) = query.named_cast() {
+        let Ref::Target { slot } = object else {
+            return Err("a named cast is an announced spell's".into());
+        };
+        cast = txn.bound_stack_target(entry, slot as usize).copied();
+    }
     txn.read_history(
         query,
         HistoryContext {
@@ -817,12 +840,16 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
             } = &entry.kind
                 && entry.source == Some(cast.spell.object)
             {
+                if *options == [CastOptionKey::Given] {
+                    let origin = entry.kind.granted_origin().ok_or("no gift to count")?;
+                    return spell_gifts::times_paid(txn, cast.stack_id, &origin);
+                }
                 return history_query::cast_payments(txn, cast.stack_id, options);
             }
             // CR 601.2b-c: a spell on the stack keeps its own announcement.
             if entry.kind.is_spell() {
-                let paid = entry.selected_additional_costs.as_deref();
-                return history_query::times_paid(paid.unwrap_or_default(), options);
+                let paid = entry.declaration.chosen();
+                return Ok(history_query::times_paid(paid, options));
             }
             let source = txn.source_facts(entry)?;
             history_query::payments(txn, &source.restored_object(), options, None)
@@ -839,8 +866,10 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
         // CR 602.2b, 608.2h: the number the invocation's cost paid.
         Amount::Var {
             of:
-                Ref::CostResult {
+                Ref::Past {
+                    of: Past::Cost,
                     role: mtg_contracts::kir::StepRole::Amount,
+                    ..
                 },
         } => txn.paid_cost_amount(txn.entry(frame.stack_id)?),
         // CR 601.2d, 608.2b: a slot announced for no target has no share.
@@ -848,6 +877,7 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
             of: Ref::DividedShare { slot },
         } => Ok(txn
             .entry(frame.stack_id)?
+            .declaration
             .divided
             .get(*slot as usize)
             .cloned()
@@ -1043,8 +1073,10 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
         Amount::StatOf {
             object:
                 object @ (Ref::EventObject { .. }
-                | Ref::CostResult {
+                | Ref::Past {
+                    of: Past::Cost,
                     role: mtg_contracts::kir::StepRole::Objects,
+                    ..
                 }),
             stat,
         } => txn.measured_stat(frame, object, *stat),

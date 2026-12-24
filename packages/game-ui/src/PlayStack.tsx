@@ -1,13 +1,16 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from 'react';
 import { usePlay } from './play-context.ts';
 import { useDrop } from './play-drag.tsx';
-import { decodeHandles } from './play-groups.ts';
 import type { PlayCard, PlayStackInfo, PlayStackTarget, PlayZone } from './play-model.ts';
-import { ART_RETRY_MS, PlayCardView, PlayFaceView } from './PlayCard.tsx';
+import { PlayCardView } from './PlayCard.tsx';
+import { ART_RETRY_MS, PlayFaceView } from './PlayCardFace.tsx';
 import { PlayEffectArt } from './PlayEffects.tsx';
 import { PlayImg } from './PlayPanel.tsx';
+import { PlayArrow, PlayArrowText } from './PlayArrow.tsx';
 import { PlayManaText } from './PlayMana.tsx';
+import { boardBox, PlayLines, useLineMarks, type LineMark } from './PlayLines.tsx';
 import { fromUnder, grow, LANE, riseAt, RING, toBox, toSeat, toStackObject, type Box, type Route } from './play-arrows.ts';
+import lines from './PlayLines.module.css';
 import styles from './PlayStack.module.css';
 
 /** From this many objects, neighbouring rows with equal `run` keys fold into one. */
@@ -56,8 +59,9 @@ export function foldRows(cards: readonly PlayCard[], fold: boolean): readonly Ro
   return rows;
 }
 
+const seatColor = (tone: number | undefined) => `var(--game-seat-${tone ?? 0})`;
 export function seatStyle(tone: number | undefined): CSSProperties {
-  return { '--game-seat': `var(--game-seat-${tone ?? 0})` } as CSSProperties;
+  return { '--game-seat': seatColor(tone) } as CSSProperties;
 }
 
 function targetText(targets: readonly PlayStackTarget[] | undefined): string | null {
@@ -82,7 +86,7 @@ function stackParts(card: PlayCard): { paid: ReactNode; rest: ReactNode; arrow: 
   const copy = (groups.length > 0 || first.length > 0) && others[0] === 'Copy', lines = copy ? others.slice(1) : others;
   const paid = first.length ? <>{copy && 'Copy · '}<PlayManaText text={first.join(' · ')} /></> : null;
   const bare = copy && !paid ? (info?.modes ? 'Copy · ' : 'Copy ') : null;
-  const rest = groups.length || lines.length ? <>{bare}{groups.map(({ mode, targets }, i) => <Fragment key={i}>{i > 0 && ' · '}{mode && <><PlayManaText text={mode} />{' '}</>}{targetText(targets)}</Fragment>)}
+  const rest = groups.length || lines.length ? <>{bare}{groups.map(({ mode, targets }, i) => <Fragment key={i}>{i > 0 && ' · '}{mode && <><PlayManaText text={mode} />{' '}</>}<PlayArrowText text={targetText(targets) ?? ''} /></Fragment>)}
     {groups.length && lines.length ? ' · ' : ''}<PlayManaText text={lines.join(' · ')} /></> : null;
   return { paid, rest, arrow: !bare && groups.length > 0 && !info?.modes };
 }
@@ -96,15 +100,18 @@ export function stackLine(card: PlayCard, led?: ReactNode): ReactNode {
   return <>{led && <>{led}{!paid && arrow ? ' ' : ' · '}</>}{paid}{paid && rest && (arrow ? ' ' : ' · ')}{rest}</>;
 }
 
-/** A row's second line: its stack line, an ability's led by its kind, as it
- * shares its source's name; else its type. What was paid stands apart from the
+/** A row's second line: its stack line, a trigger's led by what it does and
+ * an ability's by its kind, as it shares its source's name; else its type. What was paid stands apart from the
  * rest, so a stack row can keep it whole. */
 function RowSub({ card }: { card: PlayCard }) {
-  const kind = card.onStack?.kind, led = kind === 'trigger' ? 'Trigger' : kind === 'ability' ? 'Ability' : null;
+  const kind = card.onStack?.kind, modes = card.onStack?.modes, does = modes ? undefined : card.onStack?.does, several = modes && modes.length > 1 || undefined;
+  const led = does ? <PlayManaText text={does} /> : kind === 'trigger' ? 'Trigger' : kind === 'ability' ? 'Ability' : null;
   const { paid, rest, arrow } = stackParts(card);
-  if (!paid) return <span className={styles.rowSub}>{stackLine(card, led) ?? card.face.typeLine}</span>;
-  return <span className={styles.rowSub} data-paid="">
-    <span className={styles.rowPaid}>{led && `${led} · `}{paid}</span>
+  // Its targets go first, so a cut line still says them.
+  if (does && arrow && !paid) return <span className={styles.rowSub}><PlayArrowText text={targetText(card.onStack!.targets) ?? ''} /> · <PlayManaText text={[does, ...card.onStack!.lines ?? []].join(' · ')} /></span>;
+  if (!paid) return <span className={styles.rowSub} data-modes={several}>{stackLine(card, led) ?? (does ? led : card.face.typeLine)}</span>;
+  return <span className={styles.rowSub} data-paid="" data-modes={several}>
+    <span className={styles.rowPaid}>{led && <>{led} · </>}{paid}</span>
     {rest && <>{' '}<span className={styles.rowRest}>{!arrow && <span className={styles.rowDot}>· </span>}{rest}</span></>}
   </span>;
 }
@@ -230,7 +237,7 @@ function TopFacts({ card, banner }: { card: PlayCard; banner: boolean }) {
     {targetGroups(info).map(({ mode, targets }, group) => <Fragment key={group}>
       {mode && <span className={styles.line}><PlayManaText text={mode} /></span>}
       {targets.map((target, i) => <span key={i} className={styles.target} data-gone={target.gone || undefined} data-illegal={target.legal === false || undefined}>
-        {target.gone || target.legal === false ? <span aria-hidden="true">⊘ </span> : '→ '}<span className={styles.targetName}>{target.label}</span>
+        {target.gone || target.legal === false ? <span aria-hidden="true">⊘ </span> : <><PlayArrow />{' '}</>}<span className={styles.targetName}>{target.label}</span>
         {target.share && <b className={styles.share} title={`${target.share} to ${target.label}`}>{target.share}</b>}
         {target.gone && <span className={styles.hidden}> (gone)</span>}
       </span>)}
@@ -398,25 +405,6 @@ function useFlip(scope: RefObject<HTMLElement | null>, order: string, sourceOf: 
   });
 }
 
-/** Where a card shows on the board: its own card, or the grouped slot it
- * is one of (a slot shows only its first card), never its name in an open
- * list. Null when not in view. */
-function boardBox(layout: ParentNode, id: string): DOMRect | null {
-  // An open zone panel's card, while scrolled into its grid's view, before
-  // a pile's top card that names it too.
-  const handle = `[data-play-id="${CSS.escape(id)}"]`;
-  const inPanel = layout.querySelector<HTMLElement>(`[data-play-overlay] ${handle}`);
-  const panel = inPanel?.getBoundingClientRect(), view = inPanel?.closest('ol')?.getBoundingClientRect();
-  if (panel && panel.width > 0 && (!view || (panel.bottom > view.top + 8 && panel.top < view.bottom - 8))) return panel;
-  let element = layout.querySelector<HTMLElement>(`${handle}:not([data-play-overlay] *, [data-play-popup] *)`);
-  if (!element) {
-    const slot = [...layout.querySelectorAll<HTMLElement>('[data-play-slot][data-play-ids]')].find((s) => decodeHandles(s.dataset.playIds).includes(id));
-    element = slot?.querySelector<HTMLElement>('[data-play-card]') ?? slot ?? null;
-  }
-  const box = element?.getBoundingClientRect();
-  return box && box.width > 0 ? box : null;
-}
-
 function items(scope: HTMLElement): Map<string, HTMLElement> {
   const found = new Map<string, HTMLElement>();
   for (const item of scope.querySelectorAll<HTMLElement>('[data-play-slot], [data-order-id]')) {
@@ -447,70 +435,22 @@ export function PlayStackArrows({ table, source, cards, shown: ids }: {
   cards: readonly PlayCard[];
   shown: readonly (string | null | undefined)[];
 }) {
-  const [marks, setMarks] = useState<readonly Mark[]>([]);
   const shown = [...new Set(ids)]
     .flatMap((id) => cards.find((card) => card.id === id) ?? []);
   const key = JSON.stringify(shown.map((card) => [card.id, card.onStack?.tone, card.onStack?.targets]));
-  useEffect(() => {
-    const root = table.current;
-    const from = source.current;
-    if (!root || !from) return;
-    let frame = 0;
-    const measure = () => setMarks((prev) => {
-      const next = arrowMarks(root, from, shown);
-      return JSON.stringify(next) === JSON.stringify(prev) ? prev : next;
-    });
-    // Rows glide for a moment after a change: follow them.
-    const until = performance.now() + 400;
-    const follow = () => { measure(); if (performance.now() < until) frame = requestAnimationFrame(follow); };
-    follow();
-    // The board changes under it (another seat shown, cards refit, a prompt
-    // band): measure again on the next frame. Its own arrows are ignored.
-    let queued = 0;
-    const later = (changes?: MutationRecord[]) => {
-      if (changes && changes.every((change) => (change.target as Element).closest?.('[data-play-arrows]'))) return;
-      if (!queued) queued = requestAnimationFrame(() => { queued = 0; measure(); });
-    };
-    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => later()) : null;
-    observer?.observe(root);
-    const layout = root.querySelector('[data-play-layout]');
-    if (layout) observer?.observe(layout);
-    const mutations = typeof MutationObserver === 'function' ? new MutationObserver(later) : null;
-    mutations?.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'data-play-ids', 'data-size'] });
-    root.addEventListener('scroll', measure, true);
-    from.addEventListener('scroll', measure, true);
-    return () => { cancelAnimationFrame(frame); cancelAnimationFrame(queued); observer?.disconnect(); mutations?.disconnect(); root.removeEventListener('scroll', measure, true); from.removeEventListener('scroll', measure, true); };
-  }, [key, table, source]);
+  const marks = useLineMarks(table, key, () => source.current ? arrowMarks(table.current!, source.current, shown) : [], source);
   if (!marks.length) return null;
-  return <div className={styles.arrows} aria-hidden="true" data-play-arrows="">
-    <svg>
-      {marks.map((mark) => <g key={mark.key} style={seatStyle(mark.tone)} data-gone={mark.gone || undefined} data-illegal={mark.illegal || undefined}>
-        {mark.ring && <rect className={`${styles.halo} ${styles.settle}`} {...mark.ring} rx={8} />}
-        {mark.ring && <rect className={`${styles.ring} ${styles.settle}`} {...mark.ring} rx={8} />}
-        {/* A solid line draws in along its length (pathLength 1); a dashed one keeps its dash in pixels. */}
-        <path className={`${styles.halo} ${styles.draw}`} d={mark.path} pathLength={mark.gone || mark.illegal ? undefined : 1} />
-        <path className={`${styles.line} ${styles.draw}`} d={mark.path} pathLength={mark.gone || mark.illegal ? undefined : 1} />
-        <path className={`${styles.head} ${styles.settle}`} d={mark.head} />
-      </g>)}
-    </svg>
-    {marks.flatMap((mark) => mark.share ? [<span key={`${mark.key}:share`} className={`${styles.share} ${styles.onRing} ${styles.settle}`}
+  return <PlayLines marks={marks}>
+    {marks.flatMap((mark) => mark.share ? [<span key={`${mark.key}:share`} className={`${styles.share} ${styles.onRing} ${lines.settle}`}
       style={{ ...seatStyle(mark.tone), left: mark.share.x, top: mark.share.y }}>{mark.share.text}</span>] : [])}
-  </div>;
+  </PlayLines>;
 }
 
-interface Mark {
-  /** The stack object and the target's index: a new target draws in. */
-  readonly key: string;
+interface Mark extends LineMark {
   readonly tone: number;
-  readonly path: string;
-  readonly head: string;
-  readonly ring?: Box | undefined;
   /** A divided amount's share, on the ring's corner: a player's hangs at the
    * foot, as the bar covers what is above the chips. */
   readonly share?: { readonly x: number; readonly y: number; readonly text: string } | undefined;
-  readonly gone?: boolean | undefined;
-  /** Present but no longer legal: dashed, its ring dashed too. */
-  readonly illegal?: boolean | undefined;
 }
 
 function arrowMarks(root: HTMLElement, stack: HTMLElement, cards: readonly PlayCard[]): Mark[] {
@@ -544,7 +484,7 @@ function arrowMarks(root: HTMLElement, stack: HTMLElement, cards: readonly PlayC
     const under = (route: Route) => start.y > foot - CORNER ? fromUnder(route, start, foot) : route;
     const tone = card.onStack?.tone ?? 0;
     for (const [i, target] of (card.onStack?.targets ?? []).entries()) {
-      const base = { key: `${card.id}>${i}`, tone, gone: target.gone, illegal: target.legal === false };
+      const base = { key: `${card.id}>${i}`, tone, color: seatColor(tone), gone: target.gone, illegal: target.legal === false };
       const share = (ring: Box, left = 0, below = false) => target.share ? { share: { x: ring.x + ring.width - left, y: below ? ring.y + ring.height : ring.y, text: target.share } } : {};
       const onStack = target.stack ? find(stack, target.stack) : null;
       if (onStack) {

@@ -3,8 +3,8 @@
 use super::*;
 use crate::engine::{battlefield_entry, events::MoveContext, tokens::TokenIdentity};
 use mtg_contracts::kir::{
-    Destination, EventChange, MoveCause, ObjectDesignation, Pred, ReplacedEvent, ReplacedKind,
-    Replacement, Scope, StaticRule, ZoneExpr,
+    Destination, EventChange, EventPattern, LibraryPlace, MoveCause, ObjectDesignation, Pred,
+    ReplacedEvent, ReplacedKind, Replacement, Scope, StaticRule, ZoneExpr,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,13 +39,59 @@ pub struct MoveCandidate {
     pub destination: Zone,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     printed: Option<PrintedStatic>,
-    /// CR 614.6: its effect does more than move the object, so no other
-    /// effect with this destination gives the same outcome.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    body: bool,
+    #[serde(default, skip_serializing_if = "MoveExtra::is_none")]
+    extra: MoveExtra,
+}
+
+/// CR 614.6, 616.1e: what a move effect brings besides the destination. No
+/// other effect gives the same outcome as one that brings something.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum MoveExtra {
+    #[default]
+    None,
+    /// Further instructions, a reveal, or how the object arrives.
+    More,
+    /// The player may play the card from there, at once or later.
+    Play,
+}
+
+impl MoveExtra {
+    fn is_none(&self) -> bool {
+        *self == Self::None
+    }
+
+    fn of(replacement: &Replacement) -> Self {
+        let plain = Destination::exile();
+        match &replacement.change {
+            EventChange::Destination { to, reveal: false }
+                if replacement.then.is_none()
+                    && (*to == plain
+                        || matches!(
+                            to,
+                            Destination::OwnerHand
+                                | Destination::Library {
+                                    at: LibraryPlace::Top,
+                                    ..
+                                }
+                        )) =>
+            {
+                Self::None
+            }
+            _ => Self::More,
+        }
+    }
 }
 
 impl MoveOffer {
+    /// The effect that `choice`, one of the offer's options, stands for.
+    pub(in crate::engine) fn chosen(
+        &self,
+        choice: &ReplacementOption<Rules>,
+    ) -> Option<&MoveCandidate> {
+        (self.candidates.iter()).find(|candidate| candidate.option() == *choice)
+    }
+
     fn new(address: Option<MoveAddress>, member: u32, original: Zone) -> Self {
         Self {
             address,
@@ -94,26 +140,31 @@ const FINALITY: ReplacementKey = ReplacementKey::Rule {
 };
 
 impl MoveCandidate {
-    /// The offer's order: static abilities by source and printed ability,
-    /// then installed effects by age, then the game rules.
-    fn order(&self) -> (u8, Option<ObjectId>, Option<PrintedStatic>, ReplacementKey) {
+    /// The offer's order: what lets the player play the card, then static
+    /// abilities by source and printed ability, then installed effects by
+    /// age, then the game rules.
+    fn order(
+        &self,
+    ) -> (
+        bool,
+        u8,
+        Option<ObjectId>,
+        Option<PrintedStatic>,
+        ReplacementKey,
+    ) {
         let source = self.key.as_static().map(|(source, _)| source);
         let group = match self.key {
             ReplacementKey::Effect { .. } => u8::from(source.is_none()),
             ReplacementKey::Rule { .. } => 2,
         };
-        (group, source, self.printed, self.key)
+        let plays = self.extra == MoveExtra::Play;
+        (!plays, group, source, self.printed, self.key)
     }
 
     pub(super) fn option(self) -> ReplacementOption<Rules> {
         ReplacementOption::Move {
             destination: self.destination,
-            grants_play: matches!(
-                self.key,
-                ReplacementKey::Rule {
-                    rule: MoveRule::Adventure { .. }
-                }
-            ),
+            grants_play: self.extra == MoveExtra::Play,
             effect: match self.key {
                 ReplacementKey::Effect { effect } => Some(effect),
                 ReplacementKey::Rule { .. } => None,
@@ -123,15 +174,7 @@ impl MoveCandidate {
 
     /// CR 616.1e: whether choosing either gives the same outcome.
     fn same_outcome(&self, other: &Self) -> bool {
-        let outcome = |candidate: &Self| match candidate.option() {
-            ReplacementOption::Move {
-                destination,
-                grants_play,
-                ..
-            } => Some((destination, grants_play)),
-            _ => None,
-        };
-        !self.body && !other.body && outcome(self) == outcome(other)
+        self.extra.is_none() && other.extra.is_none() && self.destination == other.destination
     }
 }
 
@@ -201,7 +244,7 @@ pub(super) fn commander_consent(
         key: COMMANDER,
         destination: Zone::Command { owner },
         printed: None,
-        body: false,
+        extra: MoveExtra::None,
     }];
     match txn.replacement_answer(request(txn, owner, permanent, offer))? {
         ReplacementAnswer::Move { key } => Ok(key.is_some()),
@@ -209,21 +252,31 @@ pub(super) fn commander_consent(
     }
 }
 
+/// CR 614.1d, 614.12: another permanent's "enters with an additional
+/// counter", a replacement effect of its own.
+pub(in crate::engine) struct EntryGiver {
+    pub key: ReplacementKey,
+    pub kind: CounterKind,
+    pub amount: Quantity,
+}
+
 #[derive(Default)]
 pub(in crate::engine) struct EntryRules {
     pub tapped: bool,
-    pub additions: BTreeMap<CounterKind, Quantity>,
+    pub givers: Vec<EntryGiver>,
     /// CR 723.3a: settled once the entrant is live (`tokens::settle_entry`).
     pub prepared: bool,
 }
 
 /// CR 614.12, 616.1c, 707.5: cards and tokens share one lookahead,
 /// after the destination and the entrant's copiable values have settled.
+/// `cast` is the spell whose resolution makes it enter (CR 400.7d).
 pub(in crate::engine) fn entry_rules(
     txn: &RulesTxn,
     draft: &Object,
     token: Option<&TokenIdentity>,
     own: &Definition,
+    cast: Option<StackId>,
 ) -> Result<EntryRules, String> {
     let mut rules = EntryRules::default();
     // CR 614.12: the entrant's own rule must affect only itself.
@@ -238,7 +291,7 @@ pub(in crate::engine) fn entry_rules(
     for source in sources {
         let (source, definition) = source?;
         let self_entry = source.id == draft.id;
-        for ability in &definition.static_abilities {
+        for (index, ability) in definition.static_abilities.iter().enumerate() {
             let affects = match &ability.effect {
                 StaticEffect::EntersTapped { affects, .. } if !draft.tapped && !rules.tapped => {
                     affects
@@ -282,10 +335,28 @@ pub(in crate::engine) fn entry_rules(
                         return Err("entry counter controller differs from the proposal".into());
                     }
                     if !self_entry {
-                        let count = amount
-                            .as_fixed()
-                            .ok_or("nonfixed external entry addition")?;
-                        rules.additions.entry(kind.clone()).or_default().add(count);
+                        let count = match amount {
+                            mtg_contracts::kir::Amount::History { query } => txn.read_history(
+                                query,
+                                history_query::HistoryContext {
+                                    cast,
+                                    entrant: Some(draft),
+                                    ..history_query::HistoryContext::for_controller(
+                                        draft.controller,
+                                    )
+                                },
+                            )?,
+                            _ => (amount.as_fixed().cloned())
+                                .ok_or("nonfixed external entry addition")?,
+                        };
+                        if count == Quantity::zero() {
+                            continue;
+                        }
+                        rules.givers.push(EntryGiver {
+                            key: ReplacementKey::static_ability(source.id, index as u32),
+                            kind: kind.clone(),
+                            amount: count,
+                        });
                     }
                 }
                 StaticEffect::EntersDesignated { designation } => {
@@ -423,7 +494,14 @@ fn move_candidates(
             key: ReplacementKey::Rule { rule },
             destination,
             printed: None,
-            body: false,
+            // CR 702.88a, 716.3d: these exile the card to be cast again.
+            extra: match rule {
+                MoveRule::Adventure { .. } | MoveRule::Rebound { .. } => MoveExtra::Play,
+                MoveRule::StackDeparture { .. }
+                | MoveRule::Buyback { .. }
+                | MoveRule::Finality
+                | MoveRule::Commander => MoveExtra::None,
+            },
         });
     };
     let to_graveyard = matches!(destination, Zone::Graveyard { .. });
@@ -451,21 +529,20 @@ fn move_candidates(
             }
             // CR 702.88a, 707.10: only a card cast from its controller's hand
             // rebounds; a copy was never cast.
-            if entry.cast_from
-                == (Zone::Hand {
+            if entry.cast_zone()
+                == Some(Zone::Hand {
                     owner: entry.controller,
                 })
-                && !txn.is_spell_copy(entry)
                 && txn.stack_definition(entry)?.rebound.is_some()
             {
                 add(MoveRule::Rebound { stack: entry.id }, Zone::Exile);
             }
-            if entry.paid.is_some()
+            if entry.payment.paid.is_some()
                 && !txn.is_spell_copy(entry)
-                && let Some(paid) = &entry.selected_additional_costs
+                && let Some(paid) = &entry.declaration.options
                 && let definition = txn.stack_definition(entry)?
-                && paid.iter().any(|key| {
-                    (definition.cast_option(*key))
+                && paid.iter().any(|row| {
+                    (row.option.resolve(definition))
                         .is_some_and(|option| option.then == Some(CastDeparture::OwnerHand))
                 })
             {
@@ -500,7 +577,7 @@ fn move_candidates(
                 key: ReplacementKey::Effect { effect: key },
                 destination: instead(replacement, owner)?,
                 printed: None,
-                body: replacement.then.is_some(),
+                extra: MoveExtra::of(replacement),
             });
         }
     }
@@ -523,13 +600,13 @@ fn printed_moves(
         return Ok(());
     }
     let txn = mover.txn;
-    let mut add = |source: ObjectId, index: u32, replacement: &Replacement| {
+    let mut add = |source: ObjectId, index: u32, replacement: &Replacement, extra: MoveExtra| {
         let (key, ability) = txn.static_origin(source, index)?;
         rules.push(MoveCandidate {
             key: ReplacementKey::static_ability(source, index),
             destination: instead(replacement, mover.owner)?,
             printed: Some(PrintedStatic { key, ability }),
-            body: replacement.then.is_some(),
+            extra,
         });
         Ok::<_, String>(())
     };
@@ -555,13 +632,25 @@ fn printed_moves(
                 None => txn.printed_abilities_lost(subject.id)?,
             }
         {
-            add(subject.id, index, replacement)?;
+            // CR 607.2a, 702.35a: the card's linked ability, which triggers
+            // only if this static moved it, offers to cast it.
+            let linked = own.triggered.iter().any(|trigger| {
+                matches!(trigger.condition.event(),
+                    Some(EventPattern::LinkedStaticApplied { ability }) if *ability == index)
+            });
+            let extra = if linked {
+                MoveExtra::Play
+            } else {
+                MoveExtra::of(replacement)
+            };
+            add(subject.id, index, replacement, extra)?;
         }
     }
     for live in live_replacements(txn, &[ReplacedKind::Move])? {
         let own = matches!(&live.replacement.event, ReplacedEvent::Move { object, .. } if *object == Scope::Source);
         if !own && mover.meets_static(live.replacement, Some(live.holder), destination)? {
-            add(live.source, live.ability, live.replacement)?;
+            let extra = MoveExtra::of(live.replacement);
+            add(live.source, live.ability, live.replacement, extra)?;
         }
     }
     Ok(())
@@ -575,7 +664,7 @@ fn instead(replacement: &Replacement, owner: PlayerId) -> Result<Zone, String> {
     Ok(match to {
         Destination::Exile { .. } => Zone::Exile,
         Destination::OwnerHand => Zone::Hand { owner },
-        Destination::OwnerLibraryTop => Zone::Library { owner },
+        to if to.is_top() => Zone::Library { owner },
         Destination::Battlefield { .. } => Zone::Battlefield,
         _ => return Err("unchecked move replacement destination".into()),
     })
@@ -635,10 +724,11 @@ impl<'a> Mover<'a> {
     }
 
     /// CR 603.10a: whether the permanent fit `filter` as it last existed.
-    /// CR 731.3e reaches a permanent's cards only through "a card".
+    /// CR 731.3e reaches a permanent's cards only through "a card". A paid
+    /// move met it as the effect applied; its players may have left since.
     fn last_existed(&self, filter: &Pred, holder: effects::Holder<'_>) -> Result<bool, String> {
         let before = match &self.facts {
-            MoveSubjectFacts::Before { before, .. } => before,
+            MoveSubjectFacts::Before { .. } => return Ok(true),
             MoveSubjectFacts::Live { .. } => match self.before.get() {
                 Some(before) => before,
                 None => {
@@ -652,13 +742,14 @@ impl<'a> Mover<'a> {
             holder,
             &before.restored_object(),
             &before.characteristics,
-            &before.keywords,
+            &before.keyword_names(),
         )
     }
 
     /// CR 614.1a: the objects a move effect watches and where from, if its
-    /// zones and cause fit a move to `to`. `you`: its controller, none once
-    /// its source has left.
+    /// zones and cause fit a move to `to`. `you`: its controller, none for a
+    /// paid move: what it says about players was settled as it applied, and
+    /// they may have left since (CR 800.4a).
     fn proposed<'r>(
         &self,
         replacement: &'r Replacement,
@@ -716,8 +807,9 @@ impl<'a> Mover<'a> {
     }
 
     /// Whether another permanent's static ability replaces the move to `to`.
-    /// `holder`: that permanent, none if it has left since (CR 113.7a); what
-    /// the ability said about its controller is then taken as read.
+    /// `holder`: that permanent, none for a paid move, since it may have left
+    /// or changed controller (CR 113.7a). What the ability says about a
+    /// permanent as it last existed is then taken as read.
     fn meets_static(
         &self,
         replacement: &Replacement,
@@ -766,7 +858,8 @@ impl<'a> Mover<'a> {
         to: Zone,
     ) -> Result<bool, String> {
         let you = effect.origin.controller;
-        let Some((object, from)) = self.proposed(replacement, Some(you), to) else {
+        let live = matches!(self.facts, MoveSubjectFacts::Live { .. });
+        let Some((object, from)) = self.proposed(replacement, live.then_some(you), to) else {
             return Ok(false);
         };
         let filter = match object.named() {
@@ -865,17 +958,14 @@ fn paid_step(
                 else {
                     return Ok(None);
                 };
-                let you = Some(before.controller);
                 let own = matches!(
-                    mover.proposed(replacement, you, at),
+                    mover.proposed(replacement, None, at),
                     Some((Scope::Source, _))
                 );
-                let holder =
-                    (txn.current(*source).ok()).filter(|source| source.present_on_battlefield());
                 let met = if own {
                     *source == before.object
                 } else {
-                    mover.meets_static(replacement, holder, at)?
+                    mover.meets_static(replacement, None, at)?
                 };
                 if !met {
                     return Ok(None);

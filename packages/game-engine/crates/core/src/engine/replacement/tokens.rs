@@ -4,7 +4,7 @@
 //! multiplier scales the matching rows, a substitute gives them its first
 //! recipe and appends a like row for each other one (keeping their count and
 //! entry state, CR 614.6), and an augment appends one row of its recipe,
-//! entering untapped and not attacking. Each instance
+//! entering untapped, not attacking and without counters. Each instance
 //! applies once (CR 614.5) and eligibility is recomputed after each (CR
 //! 616.1f). The creator orders instances whose results differ by order
 //! (CR 616.1).
@@ -39,6 +39,7 @@ struct Row {
     count: Quantity,
     tapped: bool,
     attacking: Option<EntryAttack>,
+    counters: Vec<CounterAmount>,
     replaced_by: Option<copiable_identity::ValuesKey>,
 }
 
@@ -161,6 +162,7 @@ pub(in crate::engine) fn token_quantities(
             spec,
             tapped,
             attacking,
+            counters,
         } = event
         else {
             return Err("mixed token creation group".into());
@@ -175,6 +177,7 @@ pub(in crate::engine) fn token_quantities(
             original,
             tapped: *tapped,
             attacking: *attacking,
+            counters: counters.clone(),
             replaced_by: None,
         });
     }
@@ -208,6 +211,7 @@ pub(in crate::engine) fn token_quantities(
                     spec: row.spec,
                     tapped: row.tapped,
                     attacking: row.attacking,
+                    counters: row.counters,
                 },
             })
         })
@@ -339,6 +343,7 @@ fn settle_creator(
                     count,
                     tapped: false,
                     attacking: None,
+                    counters: vec![],
                     replaced_by: printed()?,
                 });
             }

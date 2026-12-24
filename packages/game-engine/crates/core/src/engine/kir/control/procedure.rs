@@ -80,7 +80,10 @@ fn evaluate_procedure(
             txn.kernel_group_status(frame, objects, event, block)
         }
         Evaluated::Counter { what } => txn.execute_counter(frame, *what, block),
-        Evaluated::ChangeFace { .. } => txn.kernel_change_source_face(frame, block),
+        Evaluated::ChangeFace { what } => {
+            let objects = txn.turning_members(&task, what)?;
+            txn.kernel_change_faces(frame, objects, block)
+        }
         Evaluated::Destroy { what, .. } => {
             let objects = match txn.evaluated_objects(&task, what)? {
                 Resolved::Present(objects) => objects,
@@ -92,7 +95,7 @@ fn evaluate_procedure(
     }
 }
 fn begin_evaluated_procedure(txn: &mut RulesTxn, mut task: Task) -> Result<Resolving, String> {
-    let mut frame = txn.kernel_root()?.clone();
+    let mut frame = txn.kernel_root()?.suspended();
     task.stage = Stage::AwaitProcedure;
     frame.procedure = Some(txn.save_frame(Frame::Kernel {
         task: Box::new(task),

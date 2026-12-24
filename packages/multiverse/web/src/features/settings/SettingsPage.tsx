@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useSession } from "../../app/Session.tsx";
 import { LegalFooter } from "../auth/index.ts";
 import { AccountCard } from "./AccountCard.tsx";
@@ -16,6 +16,8 @@ import { CardDataCard } from "./CardDataCard.tsx";
 import { HiddenSettingsSection } from "./useSettingsAutosave.ts";
 import styles from "./SettingsPage.module.css";
 
+const TableSettings = lazy(() => import("./TableSettings.tsx"));
+
 interface Section { id: string; label: string; icon: IconName; content: ReactNode }
 
 export function SettingsPage() {
@@ -24,6 +26,9 @@ export function SettingsPage() {
   const data = settings.data;
   const hosted = session.mode === "hosted";
   const layout = useRef<HTMLDivElement>(null);
+  const table = location.hash === "#table";
+  const [visitedTable, setVisitedTable] = useState(table);
+  useEffect(() => { if (table) setVisitedTable(true); }, [table]);
   useEffect(() => {
     const timer = setInterval(settings.reload, 30_000);
     return () => clearInterval(timer);
@@ -35,6 +40,7 @@ export function SettingsPage() {
     sections.push(
       { id: "connections", label: "Connections", icon: "link", content: <AgentConnectionCard agent={data.agent} onChanged={settings.reload} /> },
       { id: "about-you", label: "About you", icon: "log", content: <AboutYouCard /> },
+      { id: "table", label: "Table", icon: "play", content: (table || visitedTable) && <Suspense fallback={<Loading />}><TableSettings /></Suspense> },
       { id: "prices", label: "Prices", icon: "tag", content: <PriceSourceCard source={data.price_source} onSaved={settings.reload} /> },
       { id: "budgets", label: "Memory budgets", icon: "memories", content: <BudgetsCard budgets={data.budgets} usage={data.memory_usage} onSaved={settings.reload} /> },
       { id: "cards", label: "Card data", icon: "decks", content: <CardDataCard cards={data.cards} jobs={data.jobs} onChanged={settings.reload} canRefresh={!hosted || !!session.user?.is_admin} /> },

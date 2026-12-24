@@ -4,13 +4,18 @@ use super::*;
 #[serde(deny_unknown_fields)]
 pub struct PlayerLastKnown {
     pub life: Quantity,
-    pub mana: BTreeMap<Color, Quantity>,
+    #[serde(default, skip_serializing_if = "ManaUnits::is_empty")]
+    pub mana: ManaUnits,
     pub(super) hand_count: u32,
     pub(super) graveyard: Vec<ObjectBefore>,
     /// Public mana symbols grouped by the colors each symbol contributes to.
     pub(super) devotion: Vec<(u8, u32)>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(super) restricted_mana: Vec<RestrictedMana>,
+    /// CR 104.3: why the player lost; none for a seat no one played.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) lost: Option<PlayerLossReason>,
+    /// CR 104.3e: the card whose effect it was, where one names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) lost_to_oracle_id: Option<String>,
 }
 impl PlayerLastKnown {
     /// CR 800.4i: `row`'s last known information, for a seat with no cards.
@@ -18,10 +23,11 @@ impl PlayerLastKnown {
         Self {
             life: row.life.clone(),
             mana: row.mana.clone(),
-            restricted_mana: row.restricted_mana.clone(),
             hand_count: 0,
             graveyard: vec![],
             devotion: vec![],
+            lost: None,
+            lost_to_oracle_id: None,
         }
     }
 }
@@ -309,13 +315,15 @@ fn begin_resolution(txn: &mut RulesTxn) -> Result<(), String> {
             cursor: 0,
             legal_targets,
             outcomes: vec![],
+            kept: kir::KeptSteps::default(),
         },
     };
     Ok(())
 }
 
 impl Game {
-    /// Queued at an explicit boundary; advance applies it before ordinary work.
+    /// Queued at an explicit boundary; advance applies it at the next
+    /// question, after an answer already accepted from another player.
     /// CR 104.3a, 800.4a/j. Pinned official rules:
     /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     pub fn concede(&mut self, player: PlayerId) -> Result<(), String> {
@@ -363,13 +371,22 @@ impl RulesTxn {
     /// CR 402.3, 404.2: a hand contributes only its size; graveyards are public.
     /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
-    fn capture_player_departure(&self, player: PlayerId) -> Result<PlayerLastKnown, String> {
-        capture_player_departure(self, player)
+    fn capture_player_departure(
+        &self,
+        player: PlayerId,
+        lost: PlayerLossReason,
+    ) -> Result<PlayerLastKnown, String> {
+        capture_player_departure(self, player, lost)
     }
 
     #[inline]
     fn begin_departure(&mut self, player: PlayerId, last: PlayerLastKnown) -> Result<(), String> {
         begin_departure(self, player, last)
+    }
+
+    #[inline]
+    pub(super) fn departs_next(&self) -> Result<Option<PlayerId>, String> {
+        departs_next(self)
     }
 
     #[inline]
@@ -393,8 +410,12 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn apply_simultaneous_losses(&mut self, players: &[PlayerId]) -> Result<(), String> {
-        apply_simultaneous_losses(self, players)
+    pub(super) fn apply_simultaneous_losses(
+        &mut self,
+        losses: &[(PlayerId, PlayerLossReason)],
+        source: Option<&str>,
+    ) -> Result<(), String> {
+        apply_simultaneous_losses(self, losses, source)
     }
 }
 
@@ -424,7 +445,11 @@ fn player_hand_count(txn: &RulesTxn, player: PlayerId) -> usize {
             |last| last.hand_count as usize,
         )
 }
-fn capture_player_departure(txn: &RulesTxn, player: PlayerId) -> Result<PlayerLastKnown, String> {
+fn capture_player_departure(
+    txn: &RulesTxn,
+    player: PlayerId,
+    lost: PlayerLossReason,
+) -> Result<PlayerLastKnown, String> {
     let row = txn
         .state
         .rules
@@ -454,11 +479,12 @@ fn capture_player_departure(txn: &RulesTxn, player: PlayerId) -> Result<PlayerLa
     Ok(PlayerLastKnown {
         life: row.life.clone(),
         mana: row.mana.clone(),
-        restricted_mana: row.restricted_mana.clone(),
         hand_count: u32::try_from(txn.player_hand_count(player))
             .map_err(|_| "hand count exceeds object limit")?,
         graveyard,
         devotion: devotion.into_iter().collect(),
+        lost: Some(lost),
+        lost_to_oracle_id: None,
     })
 }
 fn begin_departure(
@@ -468,6 +494,8 @@ fn begin_departure(
 ) -> Result<(), String> {
     txn.rules_mut().players[player.0 as usize].last_known = Some(last);
     txn.rules_mut().players[player.0 as usize].status = PlayerStatus::Left;
+    // Also a player who lost to the answer their concession waited for.
+    txn.rules_mut().pending_concessions.retain(|p| *p != player);
     txn.transfer_departing_designation(player)?;
     // CR 800.4a: the leaving player's emblems leave the game too.
     txn.rules_mut()
@@ -532,8 +560,29 @@ fn begin_departure(
     }
     Ok(())
 }
+/// The player whose concession the next rule step applies. CR 104.3a: an answer
+/// accepted from another player came first, so the rules follow it, up to the
+/// next question, before anyone leaves. A resolution never loses an object
+/// between checking it and using it. CR 104.2a: concessions that leave one
+/// player end the game at once.
+fn departs_next(txn: &RulesTxn) -> Result<Option<PlayerId>, String> {
+    let rules = &txn.state.rules;
+    let Some(&player) = rules.pending_concessions.first() else {
+        return Ok(None);
+    };
+    let leaves = match &rules.pending {
+        _ if txn.live_players().len() <= rules.pending_concessions.len() + 1 => true,
+        Some(input) => input.player == player,
+        None => {
+            matches!(rules.frame, Frame::Priority)
+                || (txn.frame_decision()?).is_some_and(|asked| txn.is_live(asked.player))
+        }
+    };
+    Ok(leaves.then_some(player))
+}
 fn apply_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> {
-    let last = txn.capture_player_departure(player)?;
+    // CR 104.3a: outside a loss wave, a player leaves only by conceding.
+    let last = txn.capture_player_departure(player, PlayerLossReason::Conceded)?;
     txn.begin_departure(player, last)?;
     txn.finish_departure(player)
 }
@@ -679,26 +728,30 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
     }
     Ok(())
 }
-/// CR 800.4a: a replacement asked about while a cost is paid is asked no more
-/// once the payer left; the payment beneath is then abandoned as its own.
-fn drop_departed_question(txn: &mut RulesTxn, lost_stack: &[StackId]) -> Result<(), String> {
+/// CR 800.4a: takes a replacement question off the payment that asks it, which
+/// has its input back as it was before the question.
+fn part_payment_question(txn: &mut RulesTxn) -> Result<Option<replacement::PendingOrder>, String> {
     let Frame::ReplacementOrder { order } = &txn.state.rules.frame else {
-        return Ok(());
+        return Ok(None);
     };
-    let resume = txn.saved_frame(order.resume)?;
-    let left = match resume {
-        Frame::ManaAbility { activation } => !txn.is_live(activation.player),
-        Frame::SpecialAction { payment } => !txn.is_live(payment.player),
-        Frame::DeclarationPayment { payment } => !txn.is_live(payment.player),
-        frame => (frame.announcement()).is_some_and(|cast| lost_stack.contains(&cast.stack_id)),
-    };
-    if left {
-        let resume = resume.clone();
-        let rules = txn.rules_mut();
-        rules.pending = None;
-        rules.frame = resume;
+    let below = txn.saved_frame(order.resume)?;
+    let pays = matches!(
+        below,
+        Frame::ManaAbility { .. }
+            | Frame::ManaSourceChoice { .. }
+            | Frame::SpecialAction { .. }
+            | Frame::DeclarationPayment { .. }
+            | Frame::ResolutionPayment { .. }
+    ) || below.announcement().is_some();
+    if !pays {
+        return Ok(None);
     }
-    Ok(())
+    let (order, below) = ((**order).clone(), below.clone());
+    let rules = txn.rules_mut();
+    rules.frame = below;
+    rules.pending = order.input().cloned();
+    txn.retire_returned_frames()?;
+    Ok(Some(order))
 }
 /// CR 800.4a: brings the installed work to what remains without `player`.
 /// Once every live player has passed, `resolves` starts the next resolution;
@@ -709,7 +762,30 @@ fn revalidate_departed_work(
     lost_stack: &[StackId],
     resolves: bool,
 ) -> Result<(), String> {
-    drop_departed_question(txn, lost_stack)?;
+    // The payment an unfinished event interrupted ends without that event.
+    if let Some(above) = txn.part_interrupting_event()? {
+        revalidate_departed_work(txn, player, lost_stack, false)?;
+        txn.rejoin_interrupting_event(above)?;
+    }
+    // A payment that a departure changed ends or asks again as its own. One it
+    // left alone keeps its question and the answers that still hold.
+    if let Some(mut order) = part_payment_question(txn)? {
+        let before = (
+            txn.state.rules.frame.clone(),
+            txn.state.rules.pending.clone(),
+        );
+        revalidate_departed_work(txn, player, lost_stack, resolves)?;
+        let rules = &txn.state.rules;
+        if (&rules.frame, &rules.pending) == (&before.0, &before.1) {
+            txn.rules_mut().pending = None;
+            order.resume = txn.save_frame(before.0);
+            txn.rules_mut().frame = Frame::ReplacementOrder {
+                order: Box::new(order),
+            };
+            txn.revalidate_replacement_departure()?;
+        }
+        return Ok(());
+    }
     txn.revalidate_pending_batch()?;
     txn.revalidate_mana_departure()?;
     // CR 608.2g/m: discard an unfinished announcement whose source left.
@@ -780,18 +856,18 @@ fn revalidate_departed_work(
         // mana/payment stages (601.2f-h). A prohibition that appears
         // during those later stages cannot undo the legal proposal.
         // CR 800.4a: a departure can change who a rule's players are.
-        let cast_prohibited = proposing
-            && txn.top()?.kind.is_spell()
-            && (txn.validate_cast_permission(txn.top()?.controller).is_err()
-                || txn.cast_prohibited(
-                    txn.top()?.controller,
-                    // CR 611.3a: the spell's values on the stack.
-                    &*txn.color_layer(txn.top()?.source_id()?)?,
-                )?);
-        if targets_bad || pending_bad || no_domain || source_bad || cast_prohibited {
+        let cast_prohibited =
+            proposing && txn.top()?.kind.is_spell() && !proposals::still_castable(txn, txn.top()?)?;
+        let lost = if targets_bad || pending_bad || no_domain || source_bad || cast_prohibited {
+            Some(cast)
+        } else {
+            optional_costs::revise_after_departure(txn, cast)?
+        };
+        if let Some(cast) = lost {
             txn.reverse_departure_cast(cast)?;
         }
     }
+    payments::revise_taps_after_departure(txn)?;
     txn.revalidate_chosen_cost_departure()?;
     txn.revalidate_payment_order_departure()?;
     txn.revalidate_special_action_departure()?;
@@ -806,7 +882,6 @@ fn revalidate_departed_work(
             | Frame::SpecialAction { .. }
             | Frame::DeclarationPayment { .. }
             | Frame::Mana { .. }
-            | Frame::SacrificeCost { .. }
             | Frame::ChosenObjectCost { .. }
             | Frame::Payment { order: Some(_), .. }
             | Frame::SpendMana { .. }
@@ -841,29 +916,46 @@ fn finish_committed_player_losses(
     txn: &mut RulesTxn,
     batch: &CommittedBatch,
 ) -> Result<bool, String> {
-    let players: Vec<_> = batch.player_losses().map(|(player, _)| player).collect();
-    if players != txn.state.rules.losing_players {
+    let losses: Vec<_> = batch.player_losses().collect();
+    if !(losses.iter().map(|(player, _)| player)).eq(&txn.state.rules.losing_players) {
         return Err("committed losses disagree with pending departures".into());
     }
-    if players.is_empty() {
+    if losses.is_empty() {
         return Ok(false);
     }
-    txn.apply_simultaneous_losses(&players)?;
+    // CR 104.3e: named before anyone leaves, while its source is still known.
+    let source = match batch.cause {
+        BatchCause::Instruction { stack_id, .. } => {
+            publish::visibility::stack_card(txn, txn.entry(stack_id)?)?
+        }
+        _ => None,
+    };
+    txn.apply_simultaneous_losses(&losses, source.as_deref())?;
     txn.finish_if_ended()
 }
-fn apply_simultaneous_losses(txn: &mut RulesTxn, players: &[PlayerId]) -> Result<(), String> {
+fn apply_simultaneous_losses(
+    txn: &mut RulesTxn,
+    losses: &[(PlayerId, PlayerLossReason)],
+    source: Option<&str>,
+) -> Result<(), String> {
     txn.rules_mut().simultaneous_losses = true;
-    txn.rules_mut().losing_players = players.to_vec();
+    txn.rules_mut().losing_players = losses.iter().map(|(player, _)| *player).collect();
     // 800.4a: every losing owner's objects leave before control grants end.
     // Frozen doomed membership prevents temporary control by another loser.
-    let last_known = players
+    let last_known = losses
         .iter()
-        .map(|player| txn.capture_player_departure(*player))
-        .collect::<Result<Vec<_>, _>>()?;
-    for (&player, last) in players.iter().zip(last_known) {
+        .map(|&(player, lost)| {
+            Ok(PlayerLastKnown {
+                lost_to_oracle_id: (source.filter(|_| lost == PlayerLossReason::Effect))
+                    .map(str::to_owned),
+                ..txn.capture_player_departure(player, lost)?
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    for (&(player, _), last) in losses.iter().zip(last_known) {
         txn.begin_departure(player, last)?;
     }
-    for &player in players {
+    for &(player, _) in losses {
         txn.finish_departure(player)?;
     }
     txn.rules_mut().simultaneous_losses = false;

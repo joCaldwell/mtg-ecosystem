@@ -48,6 +48,14 @@ impl Game {
     pub fn obj(&self, card: u32) -> ObjectId {
         Driver::object(self, card)
     }
+    /// CR 601.2f: what player 0 pays to cast this card for its own cost.
+    pub fn own_price(&self, card: u32) -> Option<ManaCost> {
+        let player = PlayerId(0);
+        let card = self.handle_for(player, self.obj(card)).ok()?;
+        let ways = self.proposals(player, &Action::Cast { card }).ok()?;
+        let own = ways.iter().find(|way| way.needs.is_none())?;
+        self.quote(own, &Declaration::default()).ok()
+    }
     /// Current zone of `CardId(card)`.
     pub fn card_zone(&self, card: u32) -> Option<Zone> {
         self.zone(self.obj(card))
@@ -298,14 +306,12 @@ impl<'a> ActionDriver<'a> {
                 (Reason::SpendMana { .. }, Shape::Pay { cost, pool, .. }) if stage <= 4 => {
                     stage = 4;
                     let rem = self.game.payment_pool(r.player, cost).unwrap();
-                    let spend = |(c, a): (&Color, &Quantity)| {
-                        let mut s = a.clone();
-                        s.subtract(&rem.get(c).cloned().unwrap_or_default());
-                        (s > Quantity::zero()).then_some((*c, s))
-                    };
-                    let unrestricted = pool.unrestricted.iter().filter_map(spend).collect();
+                    let mut colors = pool.available();
+                    for (color, amount) in &mut colors {
+                        amount.subtract(&rem.get(color).cloned().unwrap_or_default());
+                    }
                     Answer::Pay {
-                        pay: PayAnswer::Spend { unrestricted },
+                        pay: pool.spend_colors(&colors).unwrap(),
                     }
                 }
                 (Reason::OrderTriggers, _) if stage <= 5 => {

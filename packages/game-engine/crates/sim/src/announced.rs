@@ -29,14 +29,9 @@ pub fn spell_program<'a>(
     definition: &'a Definition,
 ) -> Option<&'a SpellProgram> {
     if entry.chosen_modes.is_none()
-        && let Some((key, option)) = definition.alternative()
-        && let Some(alternative) = option.program()
-        && let name = option.wire_name(key)
-        && entry
-            .selected_additional_costs
-            .iter()
-            .flatten()
-            .any(|chosen| chosen.id == name)
+        && (entry.declared.iter().flatten()).any(|option| option.becomes)
+        && let Some(alternative) =
+            (definition.keyed_cast_options()).find_map(|(_, option)| option.program())
     {
         return Some(alternative);
     }

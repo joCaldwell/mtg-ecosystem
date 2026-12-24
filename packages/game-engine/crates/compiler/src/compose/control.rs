@@ -8,7 +8,8 @@
 //!
 //! * CR 603.5, 608.2d: "may" is [`Node::Optional`]. Its chooser must be the
 //!   ability's controller: a departed non-controlling chooser would need the
-//!   CR 800.4g reassignment the continuation does not perform. A target's
+//!   CR 800.4g reassignment, which the continuation performs only for one
+//!   chosen opponent's choice among options that remain. A target's
 //!   controller may choose to search and shuffle their own library: that
 //!   library leaves with them (CR 800.4a), so no reassigned choice acts.
 //!   Its body is made of verbs whose feasibility the continuation decides
@@ -37,7 +38,7 @@
 //! player, and any condition outside these rows reject under
 //! `compose.control:<detail>`. "If you do / don't" reads the decision of
 //! the immediately preceding optional step or resolution payment
-//! ([`Cond::Decision`], CR 118.12); any other dependent clause rejects under
+//! ([`Cond::Past`], CR 118.12); any other dependent clause rejects under
 //! `compose.control:you_do`. A destroy step uses its checked optional-target
 //! procedure.
 //!
@@ -54,10 +55,14 @@ macro_rules! may_fields {
     ($step:expr, $effect:ident => $fields:expr, $other:expr) => {{
         use ast::Effect as E;
         match $step {
+            E::AddMana($effect) => $fields,
             E::Attach($effect) => $fields,
+            E::Blight($effect) => $fields,
             E::CardType($effect) => $fields,
             E::Choice($effect) => $fields,
+            E::Connive($effect) => $fields,
             E::CopyCard($effect) => $fields,
+            E::Counter($effect) => $fields,
             E::CreateToken($effect) => $fields,
             E::CreatureType($effect) => $fields,
             E::Damage($effect) => $fields,
@@ -66,15 +71,23 @@ macro_rules! may_fields {
             E::DistributeCounters($effect) => $fields,
             E::Exile($effect) => $fields,
             E::GainAbilities($effect) => $fields,
+            E::GainControl($effect) => $fields,
+            E::GetCounters($effect) => $fields,
+            E::Goad($effect) => $fields,
+            E::LookAt($effect) => $fields,
+            E::LoseAbilities($effect) => $fields,
             E::MoveCounters($effect) => $fields,
             E::MoveZone($effect) => $fields,
+            E::Pump($effect) => $fields,
             E::PutCounters($effect) => $fields,
             E::RemoveCounters($effect) => $fields,
             E::ReturnToHand($effect) => $fields,
+            E::Reveal($effect) => $fields,
             E::Sacrifice($effect) => $fields,
             E::Search($effect) => $fields,
             E::Shuffle($effect) => $fields,
             E::ShuffleIntoLibrary($effect) => $fields,
+            E::SwitchPt($effect) => $fields,
             E::Variant25($effect) => $fields,  // transform
             E::Variant52($effect) => $fields,  // keyword action
             E::Variant105($effect) => $fields, // tap / untap
@@ -94,33 +107,36 @@ mod peel;
 mod wrapping;
 
 use crate::references::PaymentX;
-pub(super) use apply::{admitted, apply, bind_counted, counted_operand, join_capture};
+use apply::give;
+pub(super) use apply::{admitted, apply, bind_counted, capture_scope, counted_operand};
 pub(super) use condition::compare_fixed;
-pub(crate) use condition::decision_read;
-use condition::{OwnRead, acts_only_on, negates_target};
+use condition::{OwnRead, Siblings, acts_only_on, negates_target};
+pub(crate) use condition::{decision_read, decision_sentence, required_action};
+pub(super) use instead::by_cost;
 pub(crate) use instead::doubled_damage;
-use instead::{Instead, instead, names_only_the_originals, names_result_of, referent};
-pub(super) use optional::{keeps_objects, optional_or};
+use instead::{Instead, instead, names_only_the_originals, names_result_of, referent, sides};
+pub(super) use optional::keeps_objects;
 use optional::{may_move, on_decline};
-pub(crate) use optional::{optional, with_decider};
-pub(super) use payments::{capped_payment, payment, sentence_payment, sole_payment_x};
+pub(crate) use optional::{optional, optional_or, with_decider};
+pub(super) use payments::{capped_payment, sentence_payment, sole_payment_x};
 use payments::{payment_x, reads_x};
 use peel::Repeat;
 use peel::pays_x;
 pub(crate) use peel::{announced_decider, may_decider, reflexive_sacrifice};
-pub(super) use peel::{exile_payment, pays_defined_x, peel, peel_at, peel_triggered};
+pub(super) use peel::{exile_payment, pays_defined_x, peel, peel_at, peel_branch, peel_triggered};
 
 fn reject<T>(detail: &str) -> Result<T, Failure> {
     Err(unsupported("compose.control", detail))
 }
 
-/// One printed control construct over core steps `[start, end)` of core
-/// sentence `sentence`. `depth` orders wraps over the same range: a
+/// One printed control construct from core step `start` of core sentence
+/// `sentence` to before step `end` of sentence `last`. `depth` orders wraps over the same range: a
 /// sentence condition encloses a group, which encloses a step choice.
 #[derive(Clone, Debug)]
 struct Wrap<'e> {
     sentence: usize,
     start: usize,
+    last: usize,
     end: usize,
     depth: u8,
     kind: Kind<'e>,
@@ -131,6 +147,8 @@ struct Wrap<'e> {
 enum Kind<'e> {
     /// The chooser's printed player path, or the imperative "you".
     Optional { who: Option<String> },
+    /// CR 118.12: a required action at `path` whose outcome is read.
+    Attempt { path: String },
     /// `path` points to the condition in the printed reference account.
     Condition {
         path: String,
@@ -146,6 +164,7 @@ enum Kind<'e> {
         /// The reader's condition path and printed decider (implicit for "you").
         reader: String,
         who: Option<&'e ast::PlayerRef>,
+        otherwise: Option<ast::SentenceOtherwiseOn>,
     },
     UnlessPays {
         path: String,
@@ -194,16 +213,18 @@ impl Peeled<'_> {
         self.wraps.is_empty() && self.repeat.is_none()
     }
 
-    /// CR 608.2d, 118.12: no repeat, and only choice and payment wraps
-    /// ("you may", "unless [a player] pays", "you may [cost]. If you do"):
-    /// what a spell's mode admits.
+    /// CR 608.2d, 118.12: no repeat, and only choices, payments and what
+    /// reads them ("you may", "unless [a player] pays", "if you do"): what a
+    /// spell's mode admits.
     pub(super) fn choices_only(&self) -> bool {
         self.repeat.is_none()
-            && self.wraps.iter().all(|wrap| {
-                matches!(
-                    wrap.kind,
-                    Kind::Optional { .. } | Kind::Pays { .. } | Kind::UnlessPays { .. }
-                )
+            && self.wraps.iter().all(|wrap| match wrap.kind {
+                Kind::Optional { .. }
+                | Kind::Attempt { .. }
+                | Kind::Pays { .. }
+                | Kind::UnlessPays { .. } => true,
+                Kind::Condition { condition, .. } => decision_read(condition).is_some(),
+                Kind::Instead { .. } | Kind::Branch => false,
             })
     }
 }
@@ -215,8 +236,8 @@ pub(super) struct Site<'a> {
     /// The printed (pre-canonical) typed block: operands and instruction paths.
     pub typed: &'a ast::Ability,
     pub context: Context,
-    /// The spell's one preceding optional placement declaration.
-    pub optional_placement: bool,
+    /// The spell's only optional cost is one an earlier sentence prints.
+    pub optional_sentence: bool,
     /// The block's bound-variable ids.
     pub vars: &'a VarIds,
     /// A non-modal triggered block's lowered event and functioning zone,

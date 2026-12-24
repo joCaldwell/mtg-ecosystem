@@ -1,6 +1,6 @@
 //! CAP-54 / CAP-61: chosen color(s), Shifting Sky, Painter's Servant, and chosen protection.
 //! CR 105.1-4, 115.1, 514.2, 601.2c, 601.3, 607.2d, 608.2d/h, 611.2a, 611.3a, 613.1e, 613.7, 614.12.
-use mtg_witness::{record, run_cases};
+use mtg_witness::{exec, record, run_cases, setup};
 
 const TIDAL_VISIONARY: &str = record!("8fc72080-8d4d-427d-ae30-065bc8ee9a28");
 const YARGLE_AND_MULTANI: &str = record!("980e1721-3717-4425-95a4-938dbf2ac661");
@@ -32,13 +32,6 @@ fn chosen_colours_anchors_and_protection() {
             "any; seed=54; 0B Alchor's Tomb; 0B Grizzly Bears; 0B Swamp*2; libs Island*8",
             "act 0; t 1; pay 2,3; choice; col W; settle; next_turn; next_turn; restore",
             "col 1=W",
-        ),
-        (
-            "outpost siege anchor word Khans keeps its upkeep exile trigger",
-            &[OUTPOST_SIEGE],
-            "any; seed=7; 0H Outpost Siege; 0B Mountain*4; libs Island*8",
-            "cast 0; pay 1..=4; choice; inst 0; settle; to_turn 0",
-            "exile=1",
         ),
         (
             "shifting sky colors all nonlands, obeys timestamps, and restores on departure",
@@ -79,4 +72,20 @@ fn chosen_colours_anchors_and_protection() {
             "kw 1=-; kw 4=-",
         ),
     ]);
+}
+
+/// CR 614.12c: each anchor word is offered with the ability it turns on.
+#[test]
+fn an_anchor_word_says_what_it_does_and_keeps_its_trigger() {
+    let board = "any; seed=7; 0H Outpost Siege; 0B Mountain*4; libs Island*8";
+    let mut g = setup(&[OUTPOST_SIEGE], board);
+    exec(&mut g, "cast 0; pay 1..=4; choice");
+    let mut offered = g.observe_seat(0).decision_context.unwrap().candidates;
+    offered.truncate(2);
+    for (ability, option) in (0..).zip(offered) {
+        let source = option.source.unwrap();
+        assert_eq!((source.ability, source.object), (Some(ability), None));
+        assert!(source.text.starts_with(&option.text));
+    }
+    exec(&mut g, "inst 0; settle; to_turn 0; chk exile=1");
 }

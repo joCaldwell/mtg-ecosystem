@@ -20,12 +20,12 @@ export interface EffectNames {
   player(player: number): string;
   /** A visible object's name, or null when it is gone or unseen. */
   object(handle: string): string | null;
+  /** What core's words call a two-faced token, whichever side is up; null for anything else. */
+  twoFaced?(handle: string): string | null;
   /** A visible object's zone (`battlefield`, `exile`, …), or null when unseen. */
   zone(handle: string): string | null;
   /** Whether a visible object's identity is hidden from the viewer (face down, CR 708; or no published card). */
   hidden?(handle: string): boolean;
-  /** A battlefield permanent's current keywords, or null elsewhere or unseen. */
-  keywords?(handle: string): readonly string[] | null;
   qualities?(handle: string): readonly string[] | null;
   /** A printed card's name by `oracle_id`, or null when it is unknown. */
   oracle(oracleId: string): string | null;
@@ -71,18 +71,19 @@ export function liveEffect(effect: VisibleEffect, names: EffectNames, more: read
   const ends = effectDuration(effect, names);
   const card = (handle: string) => names.card?.(handle) ?? handle;
   const delayed = effect.kind === 'delayed_trigger';
-  const pending = delayed || (effect.duration.duration === 'as_long_as' && Boolean(effect.duration.pending));
+  const pending = delayed || ('pending' in effect.duration && effect.duration.pending);
   const players = effect.players ?? [];
   const grouped = more.length > 0 && effect.player_rule != null;
   const text = grouped ? groupedPlayerText([effect, ...more], names) : effect.text;
   // An effect on its own source alone reads "→ itself", not its name twice; the host
   // words a copy of a Room "Unidentified card" where the table can name it.
-  const own = effect.origin.source?.current ?? null;
-  const itself = !delayed && !!own && effect.cards?.length === 1 && effect.cards[0] === own
-    && (effect.affects === names.object(own) || effect.affects === 'Unidentified card');
+  const own = effect.origin.source?.current ?? null, only = effect.cards?.length === 1 ? effect.cards[0]! : null;
+  // A turned token reads by the side that is up, as its card does (CR 111.10i).
+  const affected = only && effect.affects && effect.affects === names.twoFaced?.(only) ? names.object(only) : effect.affects ?? null;
+  const itself = !delayed && !!own && only === own && (affected === names.object(own) || affected === 'Unidentified card');
   const affects = grouped
     ? (effect.player_rule!.every ? 'everyone' : null)
-    : itself ? 'itself' : effect.affects ?? null;
+    : itself ? 'itself' : affected;
   const unmet = effect.unmet ? {
     unmet: effect.unmet,
     unmetOn: Object.fromEntries((effect.unmet_on ?? []).map(({ object, text: line }) => [card(object), line])),
@@ -109,7 +110,8 @@ function groupedPlayerText(rules: readonly VisibleEffect[], names: EffectNames):
   const first = rules[0]!;
   const does = list([...new Set(rules.map((e) => e.player_rule!.does))]);
   if (first.player_rule!.every) return `Players ${does}`;
-  return `${list((first.players ?? []).map((player) => names.player(player)))} ${does}`;
+  const who = (first.players ?? []).map((player, at) => (at > 0 && player === names.viewer ? 'you' : names.player(player)));
+  return `${list(who)} ${does}`;
 }
 
 /** The mark its effects share; a mix is a neutral change mark. */
@@ -125,7 +127,7 @@ export function protectionText(qualities: readonly string[]): string {
   return `protection ${list(qualities.map((part) => `from ${part}`))}`;
 }
 
-function effectDuration(effect: VisibleEffect, names: EffectNames): { ends: PlayEffectEnds; label: string; inline: string } {
+export function effectDuration(effect: VisibleEffect, names: EffectNames): { ends: PlayEffectEnds; label: string; inline: string } {
   const at = (ends: PlayEffectEnds, label: string) => ({ ends, label, inline: label === 'Ongoing' ? 'ongoing' : lower(label) });
   if (effect.kind === 'delayed_trigger') return at('until', 'When it triggers');
   const d = effect.duration;
@@ -141,6 +143,8 @@ function effectDuration(effect: VisibleEffect, names: EffectNames): { ends: Play
         ? at('turn', 'This turn') : at('until', `Through ${possessive(d.player, names)} next turn`);
     case 'until_step_of':
       return at('until', `Until ${possessive(d.player, names)} next ${d.step}`);
+    case 'during_next_turn_of':
+      return d.pending ? at('until', `During ${possessive(d.player, names)} next turn`) : at('turn', 'This turn');
     case 'as_long_as':
       return at('while', `While ${d.condition ?? 'a condition holds'}`);
     case 'indefinite':

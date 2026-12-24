@@ -240,10 +240,19 @@ pub(crate) fn lower_x_binding(
     if binding.as_of.is_some() {
         return Err(operand("bindings", "as_of"));
     }
-    match &*binding.value {
-        ast::Amount::Count(count) => lower_count(count, context).map(Some),
+    lower_number(&binding.value, context, vars).map(Some)
+}
+
+/// A number the game supplies as a step is performed ([`lower_x_binding`]).
+pub(crate) fn lower_number(
+    amount: &ast::Amount,
+    context: Context,
+    vars: &crate::compose::vars::VarIds,
+) -> Result<kir::Amount, Failure> {
+    match amount {
+        ast::Amount::Count(count) => lower_count(count, context),
         amount @ ast::Amount::CounterCount(_) => {
-            source_counter_amount(amount, &PlayerExpr::you(context)).map(Some)
+            source_counter_amount(amount, &PlayerExpr::you(context))
         }
         ast::Amount::AttributeExtremum(extremum) => {
             lower_greatest(extremum, context, vars.bind().id(), "bindings", |filter| {
@@ -254,28 +263,47 @@ pub(crate) fn lower_x_binding(
                     _ => lower_filter(filter, context),
                 }
             })
-            .map(Some)
         }
-        ast::Amount::Devotion(devotion) => lower_devotion(devotion, context).map(Some),
+        // CR 208.1: "the total power of attacking creatures".
+        ast::Amount::AttributeSum(sum)
+            if sum.attribute == ast::ObjectFilterImplicitComparisonAttribute::Power
+                && let ast::ObjectRef::Each(each) = &*sum.among =>
+        {
+            match lower_count_with(&each.filter, context, None, |filter| {
+                lower_filter(filter, context)
+            })? {
+                Amount::Count {
+                    set:
+                        set @ SetExpr::Matching {
+                            zone: kir::ZoneExpr::Battlefield,
+                            ..
+                        },
+                } => Ok(Amount::Total {
+                    set,
+                    stat: kir::Stat::Power,
+                }),
+                _ => Err(operand("bindings", "attribute_sum:zone")),
+            }
+        }
+        ast::Amount::Devotion(devotion) => lower_devotion(devotion, context),
         // CR 102.3: "the number of opponents you have".
         ast::Amount::OpponentCount(count) if matches!(*count.who, ast::PlayerRef::You(_)) => {
-            Ok(Some(Amount::CountPlayers {
+            Ok(Amount::CountPlayers {
                 players: PlayerExpr::opponents(context),
-            }))
+            })
         }
-        ast::Amount::PlayerCount(count) => lower_player_count(count, context, vars).map(Some),
+        ast::Amount::PlayerCount(count) => lower_player_count(count, context, vars),
         // CR 208.3, 202.3: the source's own power, toughness or mana value
         // as the reading step is performed; or CR 607.2a: the exiled card's.
         amount @ ast::Amount::Attribute(_) => source_stat(amount)
             .or_else(|| crate::compose::linked_exile::measured(amount))
-            .map(Some)
             .ok_or_else(|| operand("bindings", "attribute")),
         amount @ (ast::Amount::CastCount(_)
         | ast::Amount::LifeChange(_)
         | ast::Amount::ManaSpent(_)
         | ast::Amount::PlayerActionCount(_)
         | ast::Amount::AttackedPlayerCount(_)
-        | ast::Amount::CombatHistoryCount(_)) => lower_history_amount(amount, "bindings").map(Some),
+        | ast::Amount::CombatHistoryCount(_)) => lower_history_amount(amount, "bindings"),
         other => Err(operand("bindings", variant(other))),
     }
 }
@@ -339,12 +367,18 @@ pub(crate) fn lower_greatest(
     else {
         return Err(operand(operand_kind, "attribute_extremum:zone"));
     };
-    let stat = match extremum.attribute {
-        ast::ObjectFilterImplicitComparisonAttribute::Power => kir::Stat::Power,
-        ast::ObjectFilterImplicitComparisonAttribute::Toughness => kir::Stat::Toughness,
-        ast::ObjectFilterImplicitComparisonAttribute::ManaValue => kir::Stat::ManaValue,
-    };
+    let stat = attribute_stat(extremum.attribute);
     Ok(Amount::greatest_stat_of(var, set, stat))
+}
+
+/// CR 202.3, 208.1: the number a printed attribute names.
+pub(crate) fn attribute_stat(attribute: ast::ObjectFilterImplicitComparisonAttribute) -> kir::Stat {
+    use ast::ObjectFilterImplicitComparisonAttribute as Attribute;
+    match attribute {
+        Attribute::Power => kir::Stat::Power,
+        Attribute::Toughness => kir::Stat::Toughness,
+        Attribute::ManaValue => kir::Stat::ManaValue,
+    }
 }
 
 pub(crate) fn lower_devotion(
@@ -365,54 +399,6 @@ pub(crate) fn lower_devotion(
         player: PlayerExpr::you(context),
         colors,
     })
-}
-
-/// CR 400.3, 401.4, 401.7: the top or bottom of the object's owner's library,
-/// a numbered place from its top, or its owner's graveyard.
-pub(crate) fn lower_zone_destination(zone: &ast::ZoneRef) -> Result<kir::Destination, Failure> {
-    match zone.clone() {
-        ast::ZoneRef {
-            zone: ast::Zone::Library,
-            position: Some(ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition::Top),
-            depth,
-            owner: Some(owner),
-        } if matches!(
-            *owner,
-            ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::ItsOwner
-        ) =>
-        {
-            match depth.map(u32::try_from) {
-                None => Ok(kir::Destination::OwnerLibraryTop),
-                Some(Ok(depth)) if depth > 1 => Ok(kir::Destination::OwnerLibraryNth { depth }),
-                Some(_) => Err(operand("destination", "library_depth")),
-            }
-        }
-        ast::ZoneRef {
-            zone: ast::Zone::Library,
-            position: Some(ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition::Bottom),
-            depth: None,
-            owner: Some(owner),
-        } if matches!(
-            *owner,
-            ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::ItsOwner
-        ) =>
-        {
-            Ok(kir::Destination::OwnerLibraryBottom)
-        }
-        ast::ZoneRef {
-            zone: ast::Zone::Graveyard,
-            position: None,
-            depth: None,
-            owner: Some(owner),
-        } if matches!(
-            *owner,
-            ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::ItsOwner
-        ) =>
-        {
-            Ok(kir::Destination::OwnerGraveyard)
-        }
-        other => Err(operand("destination", variant(&other.zone))),
-    }
 }
 
 /// CR 122.1, 608.2h: "[N for each | the number of] [kind] counter(s) on

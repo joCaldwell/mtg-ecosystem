@@ -11,15 +11,17 @@ export type BeatLanding =
   | { readonly kind: 'appear'; readonly id: string; readonly creator?: number; readonly previous?: string }
   | { readonly kind: 'counter'; readonly object: string | null; readonly player: number | null; readonly delta: number; readonly counter: Counter }
   | { readonly kind: 'drawn'; readonly player: number; readonly count: number }
-  | { readonly kind: 'hand'; readonly player: number; readonly delta: number }
+  | { readonly kind: 'hand'; readonly player: number; readonly delta: number; readonly id?: string }
   | { readonly kind: 'life'; readonly player: number; readonly delta: number }
-  | { readonly kind: 'left'; readonly id: string; readonly to: Zone };
+  /** `as`: the card it becomes there, in a pile everyone sees. */
+  | { readonly kind: 'left'; readonly id: string; readonly to: Zone; readonly as?: string };
 
 /** One resolution (or a run of passes, or effects with no resolution) as
  * the live stack replays it (design E). The client works out nothing: every
  * field is a published event or view, in the published order. */
 export interface StackBeat {
   readonly key: string;
+  readonly cursor: string;
   /** The stack while it plays, bottom first. */
   readonly stack: readonly PlayCard[];
   /** The object on top as it starts: the one the seats passed on. */
@@ -40,6 +42,8 @@ export interface StackBeat {
   readonly own: boolean;
   /** Only passes: 200ms a dot. */
   readonly passes: boolean;
+  /** A coin or die decided it: nothing lands before the table has told the result. */
+  readonly rollId?: number;
 }
 
 const quantity = (value: string) => Number(value);
@@ -69,7 +73,7 @@ export function stepBeats(key: string, before: { readonly view: View; readonly s
   const start = (handle: string | null, fills: readonly number[]): Draft => {
     close();
     const seat = handle ? controller(handle) : undefined;
-    return open = { key: `${key}:${beats.length}`, handle, stack: [...cur], top: cur.at(-1)?.id ?? null, arrives: false, after: [...cur], settled: [], passed, fills, holder,
+    return open = { cursor: key, key: `${key}:${beats.length}`, handle, stack: [...cur], top: cur.at(-1)?.id ?? null, arrives: false, after: [...cur], settled: [], passed, fills, holder,
       departing: null, lands: [], own: seat === seatHandle(viewer), passes: false };
   };
   const depart = (e: Extract<VisibleTableEvent, { kind: 'departed' }>) => {
@@ -87,6 +91,12 @@ export function stepBeats(key: string, before: { readonly view: View; readonly s
     if (e.destination?.zone === 'hand') beat.lands.push({ kind: 'hand', player: e.destination.owner, delta: 1 });
   };
   const land = (landing: BeatLanding) => (open ?? start(null, [])).lands.push(landing);
+  /** Core draws one card at a time (CR 121.2): a beat's draws are one total for each player. */
+  const draw = (player: number, count: number) => {
+    const lands = (open ?? start(null, [])).lands, at = lands.findIndex((l) => l.kind === 'drawn' && l.player === player), prior = lands[at];
+    if (prior?.kind === 'drawn') lands[at] = { ...prior, count: prior.count + count };
+    else lands.push({ kind: 'drawn', player, count });
+  };
   for (const e of events) {
     switch (e.kind) {
       case 'pushed': {
@@ -105,29 +115,44 @@ export function stepBeats(key: string, before: { readonly view: View; readonly s
         break;
       case 'moved':
         if (e.to.zone === 'battlefield' && e.successor) land({ kind: 'appear', id: e.successor, ...(e.previous ? { previous: e.previous } : {}) });
-        else if (e.from.zone === 'battlefield' && e.previous) land({ kind: 'left', id: e.previous, to: e.to });
+        else if (e.from.zone === 'battlefield' && e.previous) land({ kind: 'left', id: e.previous, to: e.to, ...(e.successor ? { as: e.successor } : {}) });
         if (e.from.zone === 'hand') land({ kind: 'hand', player: e.from.owner, delta: -1 });
-        if (e.to.zone === 'hand') land({ kind: 'hand', player: e.to.owner, delta: 1 });
+        if (e.to.zone === 'hand') land({ kind: 'hand', player: e.to.owner, delta: 1,
+          ...(e.to.owner === viewer && e.successor ? { id: e.successor } : {}) });
         break;
       case 'prepare_copy_created': break; // CR 723.3c: created in exile.
       case 'token_created': land({ kind: 'appear', id: e.object, creator: e.creator }); break;
       case 'counters_changed': land({ kind: 'counter', object: e.holder.entity === 'object' ? e.holder.object : null,
         player: e.holder.entity === 'player' ? e.holder.player : null, delta: quantity(e.current) - quantity(e.previous), counter: e.counter }); break;
-      case 'drawn': land({ kind: 'drawn', player: e.player, count: quantity(e.count) }); land({ kind: 'hand', player: e.player, delta: quantity(e.count) }); break;
+      case 'drawn': draw(e.player, quantity(e.count)); land({ kind: 'hand', player: e.player, delta: quantity(e.count) }); break;
       case 'life_changed': land({ kind: 'life', player: e.player, delta: quantity(e.current) - quantity(e.previous) }); break;
     }
   }
   for (const later of deferred.splice(0)) { close(); depart(later); }
   close();
-  // A step that only passes: its new dots fill one by one.
+  const rollId = newRoll(before.view, after.view);
+  if (rollId !== undefined) beats.forEach((beat, i) => { beats[i] = { ...beat, rollId }; });
+  // Pass dots only have a home while an object is on the stack.
   const now = after.view.passed ?? [];
-  if (!events.length && now.length > passed.length && before.stack.map((c) => c.id).join() === after.stack.map((c) => c.id).join()) {
+  if (before.stack.length && !events.length && now.length > passed.length && before.stack.map((c) => c.id).join() === after.stack.map((c) => c.id).join()) {
     const was = before.view.passed ?? [];
-    beats.push({ key: `${key}:passes`, stack: before.stack, top: before.stack.at(-1)?.id ?? null, arrives: false, after: after.stack, settled: after.stack, passed: was, fills: now.filter((p) => !was.includes(p)),
+    beats.push({ cursor: key, key: `${key}:passes`, stack: before.stack, top: before.stack.at(-1)?.id ?? null, arrives: false, after: after.stack, settled: after.stack, passed: was, fills: now.filter((p) => !was.includes(p)),
       holder: before.view.priority, departing: null, lands: [], own: false, passes: true });
   }
   return beats;
 }
+
+/** The last new result in this step. Dice and coins share a publication order. */
+export function newRoll(before: View, after: View): number | undefined {
+  const id = after.random_outcomes?.at(-1)?.id;
+  return id !== undefined && id > (before.random_outcomes?.at(-1)?.id ?? -1) ? id : undefined;
+}
+/** Budget for a throw including the notice's fallback when frames stall. */
+export const ROLL_MS = 2000;
+
+/** The cards the queued beats have still to put where the view already has them. */
+export const toLand = (queue: readonly StackBeat[]): ReadonlySet<string> => new Set(queue.flatMap((beat) =>
+  beat.lands.flatMap((land) => land.kind === 'appear' ? [land.id] : land.kind === 'left' && land.as ? [land.as] : [])));
 
 /** The queue with a step's beats after it. A seat whose published hand
  * changed by more or less than the step's beats land (a cast from a hidden
@@ -204,30 +229,70 @@ export function stackDots(view: Pick<View, 'live_turn_order' | 'active' | 'viewe
     ...(hosted && player === view.viewer && passed.includes(player) ? { hosted } : {}) }));
 }
 
+/** Visible board results and net seat changes still to land when a new decision or game end
+ * needs the current board immediately. Never replay an already landed beat. */
+export function remainingLandings(queue: readonly StackBeat[], landed: boolean): BeatLanding[] {
+  const life = new Map<number, number>(), draws = new Map<number, number>();
+  const results = new Map<string, BeatLanding>();
+  const departed = new Set<string>();
+  for (const beat of landed ? queue.slice(1) : queue) {
+    for (const item of beat.lands) {
+      if (item.kind === 'appear') results.set(item.id, item);
+      if (item.kind === 'left') {
+        departed.add(item.id);
+        // An arrival still waiting to land never appeared on the board.
+        if (!results.delete(item.id)) results.set(item.id, item);
+      }
+      if (item.kind === 'counter') {
+        const key = JSON.stringify([item.player, item.object, item.counter]);
+        const prior = results.get(key);
+        results.delete(key);
+        results.set(key, { ...item, delta: item.delta + (prior?.kind === 'counter' ? prior.delta : 0) });
+      }
+      if (item.kind === 'life') life.set(item.player, (life.get(item.player) ?? 0) + item.delta);
+      if (item.kind === 'drawn') draws.set(item.player, (draws.get(item.player) ?? 0) + item.count);
+    }
+  }
+  return [
+    // Bound board work on a long catch-up. Seat totals always get through.
+    ...[...results.values()].filter(item => item.kind === 'counter' && item.player !== null),
+    ...[...results.values()].filter(item => item.kind === 'appear' || item.kind === 'left' ||
+      (item.kind === 'counter' && item.object !== null && !departed.has(item.object))).slice(-6),
+    ...Array.from(life, ([player, delta]) => ({ kind: 'life' as const, player, delta })),
+    ...Array.from(draws, ([player, count]) => ({ kind: 'drawn' as const, player, count })),
+  ];
+}
+
 /** Resolution speed: Instant plays no beats. */
 export type BeatSpeed = 'instant' | 'normal' | 'slow';
 
-/** A beat's phases in ms at a speed (design E): an arriving object's slide
- * onto the stack (320ms, PlayStack's), dots 80ms apart (200 for a run of
- * host passes), an exception's tag 650ms (400 still with reduced motion),
- * the flight, then the landing. Opponents' beats about 700ms, the viewer's 450. */
-export function beatPhases(beat: StackBeat, speed: BeatSpeed, reduced: boolean) {
+/** Travel and landing are separate. Give simultaneous changes one shared
+ * landing, with more time for visible results than hand bookkeeping.
+ * Reduced motion keeps these times: each part shows as long, without moving. */
+export function beatPhases(beat: StackBeat, speed: BeatSpeed) {
   const slow = speed === 'slow' ? 1.75 : 1;
-  const base = (beat.own ? 450 : 700) * slow;
+  const major = beat.lands.some((l) => l.kind === 'life' || l.kind === 'left' || l.kind === 'counter');
+  const landing = major ? 460 : beat.lands.some((l) => l.kind !== 'hand') ? 310 : 0;
   const fresh = beat.fills.filter((p) => !beat.passed.includes(p)).length;
   const tagged = beat.departing?.outcome === 'countered' || beat.departing?.outcome === 'fizzled';
   return {
-    arrive: beat.arrives && !reduced ? 320 * slow : 0,
-    dot: reduced ? 0 : beat.passes ? 200 : 80, dots: fresh,
-    tag: tagged ? reduced ? 400 : 650 * (speed === 'slow' ? 1.5 : 1) : 0,
-    fly: beat.departing && !reduced ? base * .45 : 0,
-    land: beat.lands.length && !reduced ? base * .3 : 0,
+    arrive: beat.arrives ? 320 * slow : 0,
+    dot: beat.passes ? 200 : 80, dots: fresh,
+    tag: tagged ? 650 * (speed === 'slow' ? 1.5 : 1) : 0,
+    fly: beat.departing ? (beat.own ? 270 : 330) * slow : 0,
+    land: landing * slow,
   };
 }
-export function beatLength(beat: StackBeat, speed: BeatSpeed, reduced: boolean): number {
-  const p = beatPhases(beat, speed, reduced);
+export function beatLength(beat: StackBeat, speed: BeatSpeed): number {
+  const p = beatPhases(beat, speed);
   return p.arrive + p.dot * p.dots + p.tag + p.fly + p.land;
 }
+
+/** Longest catch-up before the next decision, shared by stack and combat. */
+export const maxCatchUp = (speed: BeatSpeed) => 3000 * (speed === 'slow' ? 1.75 : 1);
+
+/** Nominal time for one unseen spell at Normal, before sharing the cap. */
+export const firstSpellMs = 1500;
 
 /** How long the queued beats may still play once a decision of the viewer's
  * is waiting, its controls held meanwhile. Objects the viewer had a decision
@@ -235,13 +300,13 @@ export function beatLength(beat: StackBeat, speed: BeatSpeed, reduced: boolean):
  * bots in one go, was not: at speed, within 1.5s for the first such object
  * and 0.6s for each further one, at most 3s (Slow 1.75 times). A trigger's
  * whole beat at Normal (arrive 320, three host-pass dots 600, flight and
- * landing 525) is about 1.45s; 0.6s still shows a resolution's flight and
+ * landing 580) is about 1.5s; 0.6s still shows a resolution's flight and
  * landing; 3s bounds a long chain. */
-export function decisionBudget(queue: readonly StackBeat[], seen: ReadonlySet<string>, speed: BeatSpeed, reduced: boolean): number {
+export function decisionBudget(queue: readonly StackBeat[], seen: ReadonlySet<string>, speed: BeatSpeed): number {
   const unseen = new Set(queue.flatMap((beat) => beat.top !== null && !seen.has(beat.top) ? [beat.top] : []));
   if (!unseen.size) return 250;
-  const cap = Math.min(3000, 1500 + 600 * (unseen.size - 1)) * (speed === 'slow' ? 1.75 : 1);
-  return Math.min(cap, queue.reduce((sum, beat) => sum + beatLength(beat, speed, reduced), 0));
+  const cap = Math.min(maxCatchUp(speed), (firstSpellMs + 600 * (unseen.size - 1)) * (speed === 'slow' ? 1.75 : 1));
+  return Math.min(cap, queue.reduce((sum, beat) => sum + beatLength(beat, speed), 0));
 }
 
 /** The beats left can no longer show: less than a frame each before the

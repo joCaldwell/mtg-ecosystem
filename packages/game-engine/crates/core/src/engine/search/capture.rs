@@ -73,6 +73,7 @@ fn classify_search_root(txn: &RulesTxn, viewer: PlayerId) -> Result<(), SearchRe
         || !txn.state.rules.stack.is_empty()
         || !txn.state.rules.pending_triggers.is_empty()
         || !txn.state.rules.effects.is_empty()
+        || !txn.state.rules.pending_effects.is_empty()
         || !txn.state.rules.linked_exile.is_empty()
         || !txn.state.rules.linked_returns.is_empty()
         || !txn.state.rules.combat.is_empty()
@@ -286,8 +287,8 @@ fn capture_unit(
             });
         }
     }
-    // CR 701.20e: what this seat alone looked at in other players' hidden
-    // zones. Only the capturing seat's own Knowledge is read.
+    // CR 701.20e: what this seat alone looked at in other players' hands
+    // and in libraries. Only the capturing seat's own Knowledge is read.
     let mut copies = BTreeMap::<(PlayerId, String), u32>::new();
     for known in &data.known_hands {
         *copies

@@ -15,7 +15,7 @@ impl AnnouncementOrigin {
     }
 }
 
-/// CR 602.5b-c, 400.7: a turn limit follows the ability slot of this
+/// CR 602.5b-c, 400.7: a limit follows the ability slot of this
 /// incarnation through control changes. A zone change creates a new object;
 /// a transformed permanent's other face has its own abilities (CR 712.15).
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
@@ -26,7 +26,7 @@ pub struct ActivationUse {
     /// CR 113.7a: the values the ability was activated from.
     pub key: copiable_identity::ValuesKey,
     pub ability: u32,
-    /// CR 602.5b: the zero-based use this turn of a limited ability.
+    /// CR 602.5b: the zero-based use of a limited ability.
     #[serde(default, skip_serializing_if = "is_zero_use")]
     pub nth: u32,
 }
@@ -102,10 +102,10 @@ impl RulesTxn {
         activation_restriction_allows(self, player, source, ability, restriction)
     }
 
-    /// CR 602.5b: completed activations this turn of one ability of this
-    /// incarnation's values.
+    /// CR 602.5b: completed activations of one ability of this incarnation's
+    /// values, within its limit's time.
     #[inline]
-    fn activation_use_count(
+    pub(super) fn activation_use_count(
         &self,
         source: ObjectId,
         key: copiable_identity::ValuesKey,
@@ -124,7 +124,7 @@ impl RulesTxn {
         &self,
         source: copiable_identity::ValuesKey,
         ability: u32,
-    ) -> Result<Option<u32>, String> {
+    ) -> Result<Option<Limit>, String> {
         activation_limit(self, source, ability)
     }
 
@@ -268,6 +268,7 @@ fn activation_condition_check(
     let ctx = CondCtx::Activation {
         player,
         source: Some(source),
+        spell: None,
     };
     let evidence = txn.condition_evidence(&ctx, condition)?;
     if !evidence.passed {
@@ -292,6 +293,7 @@ fn validate_activation_condition_check(
     let ctx = CondCtx::Activation {
         player,
         source: Some(source),
+        spell: None,
     };
     if !check.passed
         || txn
@@ -336,42 +338,19 @@ fn activation_restriction_allows(
     ability: ability_layers::ActivatedKey,
     restriction: &ActivationRestriction,
 ) -> bool {
-    let own_turn = txn.state.rules.active == Some(player);
-    let step = txn.state.rules.turn.step;
-    let in_window = match restriction.window {
-        None => true,
-        Some(ActivationWindow::YourTurn) => own_turn,
-        Some(ActivationWindow::YourUpkeep) => own_turn && step == TurnStep::Upkeep,
-        Some(ActivationWindow::Combat) => step.phase() == Phase::Combat,
-        Some(ActivationWindow::EndOfCombat) => step == TurnStep::EndCombat,
-        Some(ActivationWindow::NotYourTurn) => txn.state.rules.active.is_some() && !own_turn,
-        // CR 500.8: an earlier combat phase this turn declared attackers.
-        Some(ActivationWindow::YourTurnBeforeAttackers) => {
-            own_turn
-                && txn.state.rules.turn.schedule.combats()
-                    <= usize::from(step.phase() == Phase::Combat)
-                && matches!(
-                    step,
-                    TurnStep::Upkeep
-                        | TurnStep::Draw
-                        | TurnStep::PrecombatMain
-                        | TurnStep::BeginningCombat
-                )
-        }
-    };
-    in_window
+    (restriction.window.as_ref()).is_none_or(|window| play_window::open(txn, player, window))
         && restriction
             .condition
             .as_ref()
             .is_none_or(|c| txn.activation_condition_check(player, source, c).is_ok())
-        && restriction.each_turn_limit().is_none_or(|limit| {
+        && restriction.limit.is_none_or(|limit| {
             // Use rows are keyed by the defining values and printed index
             // (CR 602.5b, 707.9a).
             txn.activated_origin(source, ability)
                 .is_ok_and(|(key, stacked)| {
-                    stacked
-                        .printed_index()
-                        .is_some_and(|index| txn.activation_use_count(source, key, index) < limit)
+                    stacked.printed_index().is_some_and(|index| {
+                        txn.activation_use_count(source, key, index) < limit.uses()
+                    })
                 })
         })
 }
@@ -403,7 +382,7 @@ fn validate_activation_uses(txn: &RulesTxn) -> Result<(), String> {
             || !earlier
             || txn
                 .activation_limit(key.key, key.ability)?
-                .is_none_or(|limit| key.nth >= limit)
+                .is_none_or(|limit| key.nth >= limit.uses())
         {
             return Err("snapshot activation use invariant".into());
         }
@@ -414,16 +393,71 @@ pub(super) fn activation_limit(
     txn: &RulesTxn,
     source: copiable_identity::ValuesKey,
     ability: u32,
-) -> Result<Option<u32>, String> {
+) -> Result<Option<Limit>, String> {
     Ok(txn
         .face_definition(source)?
         .activated
         .get(ability as usize)
         .ok_or("missing limited activation slot")?
-        .restriction
-        .as_ref()
-        .and_then(ActivationRestriction::each_turn_limit))
+        .limit())
 }
+/// CR 602.5b, 702.177a: what "once each turn" counted is over; "only once"
+/// lasts as long as the object.
+pub(super) fn end_turn_uses(txn: &mut RulesTxn) {
+    let once = |limit| limit == Some(Limit::Once {});
+    let ended = |txn: &RulesTxn, k: &ActivationUse| {
+        !once(txn.activation_limit(k.key, k.ability).ok().flatten())
+    };
+    if txn
+        .state
+        .rules
+        .activation_uses
+        .iter()
+        .any(|k| ended(txn, k))
+    {
+        let mut uses = std::mem::take(&mut txn.rules_mut().activation_uses);
+        uses.retain(|k| !ended(txn, k));
+        txn.rules_mut().activation_uses = uses;
+    }
+    let ended = |txn: &RulesTxn, k: &mana_permanents::ManaAbilityUse| !once(txn.mana_limit(k));
+    if (txn.state.rules.mana_ability_uses.iter()).any(|k| ended(txn, k)) {
+        let mut uses = std::mem::take(&mut txn.rules_mut().mana_ability_uses);
+        uses.retain(|k| !ended(txn, k));
+        txn.rules_mut().mana_ability_uses = uses;
+    }
+}
+
+/// The uses of an ability a sampled world's row lists as used.
+pub(super) fn install_use(
+    txn: &mut RulesTxn,
+    source: ObjectId,
+    ability: mtg_view::LimitedAbilityId,
+) -> Result<(), String> {
+    use mtg_view::LimitedAbilityId;
+    let named = match ability {
+        LimitedAbilityId::Mana { index } => {
+            let used = txn.mana_use_key(source, mana_permanents::ManaSlot::Printed(index))?;
+            let uses = txn.mana_limit(&used).map_or(1, |limit| limit.uses());
+            for nth in 0..uses {
+                let used = mana_permanents::ManaAbilityUse { nth, ..used };
+                txn.rules_mut().mana_ability_uses.insert(used);
+            }
+            return Ok(());
+        }
+        LimitedAbilityId::Activated { index } => ActivatedAbilityIdentity::Printed { index },
+        LimitedAbilityId::Gained { index } => ActivatedAbilityIdentity::Gained { index },
+    };
+    let (key, origin) = txn.activated_origin(source, named)?;
+    let ability = origin.printed_index().ok_or("unprinted limited ability")?;
+    txn.rules_mut().activation_uses.insert(ActivationUse {
+        source,
+        key,
+        ability,
+        nth: 0,
+    });
+    Ok(())
+}
+
 fn record_ability_activated(
     txn: &mut RulesTxn,
     stack_id: StackId,
@@ -434,14 +468,18 @@ fn record_ability_activated(
     // The activated values, fixed as the ability was put on the stack.
     let entry = txn.entry(stack_id)?;
     let key = entry.program_key()?;
-    let from = entry.cast_from;
+    let from = entry
+        .source_facts
+        .as_ref()
+        .ok_or("missing activated source facts")?
+        .zone;
     let payment = chosen_cost::contribution::record(txn, entry, ability)?;
     if let Some(index) = ability.printed_index()
         && let Some(limit) = txn.activation_limit(key, index)?
         && txn.current(source).is_ok()
     {
         let nth = txn.activation_use_count(source, key, index);
-        if nth >= limit
+        if nth >= limit.uses()
             || !txn.rules_mut().activation_uses.insert(ActivationUse {
                 source,
                 key,
@@ -624,7 +662,6 @@ fn announce_ability(
         .map(|c| txn.activation_condition_check(player, object, &c))
         .transpose()?;
     let cost = txn.object_activated(object, ability)?.cost.clone();
-    let cast_from = txn.current(object)?.zone;
     let source_handles = txn.capture_trigger_source_handles(object)?;
     // CR 113.7a: a granted ability keeps its grantor's face and facts; a
     // borrowed one is printed on the card `defining` names (CR 607.2a).
@@ -643,7 +680,6 @@ fn announce_ability(
         .checked_add(1)
         .ok_or("stack ID resource limit")?;
     // CR 601.2f, 602.2b: the total locks once targets are chosen.
-    let cost_lock = None;
     let total_cost = cost.fixed_mana();
     let activated = txn.object_activated(object, ability)?;
     // CR 107.3a, 107.4e-f, 602.2b: hybrid symbols, then X, are announced
@@ -663,55 +699,18 @@ fn announce_ability(
         ActivatedAbilityIdentity::Granted { .. } => txn.fact_key(&source_facts)?,
         _ => Some(defining),
     };
+    let kind = StackKind::Activated {
+        ability: stacked,
+        grantor,
+        source_handles,
+        condition,
+    };
     let entry = StackInstance {
-        target_update: None,
-        target_triggers: vec![],
-        mode_mask: None,
-        mode_condition: None,
-        alternative_condition: None,
-        hybrid_colors: vec![],
-        cost_lock,
-        selected_additional_costs: None,
-
-        x: None,
-        divided: vec![],
-        counter_removal: None,
-        death_controller: None,
-        chosen_payment: vec![],
-        bound: None,
-        paid_costs: None,
-        convoked_by: vec![],
-        effect_source_handles: vec![],
+        payment: cast::Payment::owed(total_cost),
         source_facts: Some(source_facts),
-        entity_targets: vec![],
-        announced_entity_targets: vec![],
-        kind: StackKind::Activated {
-            ability: stacked,
-            grantor,
-            source_handles,
-            condition,
-        },
         source_key,
         source_transforms: txn.current(object)?.transforms,
-        stack_targets: vec![],
-        announced_stack_targets: vec![],
-        player_targets: vec![],
-        target_players: vec![],
-        id,
-        source: Some(object),
-        controller: player,
-        copy_of: None,
-        targets: vec![],
-        announced_targets: vec![vec![]; 4],
-        paid: None,
-        mana_uncounterable: false,
-        mana_entry_counters: Vec::new(),
-        play_cost: PlayCost::Printed,
-        cast_children: vec![],
-        departure: StackDeparture::Unchanged,
-        total_cost,
-        play_permission: None,
-        cast_from,
+        ..StackInstance::ability(id, player, Some(object), kind)
     };
     txn.rules_mut().stack.push(entry);
     if let Some(events) = &mut txn.table_events {
@@ -719,12 +718,11 @@ fn announce_ability(
     }
     let cast = Casting {
         look_tops: txn.look_tops(None)?,
-        sacrifices: vec![],
+        picks: vec![],
         origin: AnnouncementOrigin::Activated,
         spending: None,
         delve: None,
         tap_payment: None,
-        spending_restricted: vec![],
         stack_id: id,
         original_object: object,
         pile_slot: None,
@@ -752,30 +750,38 @@ fn activated_announcement(txn: &mut RulesTxn, cast: Casting) -> Result<(), Strin
         return Err("activation announcement binding invariant".into());
     }
     let activated = txn.entry_activated(entry)?.clone();
-    if !entry.hybrid_colors.is_empty() {
-        validate_hybrid_choice(&activated.hybrid_mana, &entry.hybrid_colors)?;
+    if !entry.declaration.hybrid.is_empty() {
+        validate_hybrid_choice(&activated.hybrid_mana, &entry.declaration.hybrid)?;
     }
-    if entry.x.as_ref().is_some_and(Quantity::is_negative) {
+    if entry
+        .declaration
+        .x
+        .as_ref()
+        .is_some_and(Quantity::is_negative)
+    {
         return Err("negative announced X".into());
     }
     let total = costs::locked_activation_total(
-        activated.announced_cost(&entry.hybrid_colors, entry.x.as_ref()),
-        entry.cost_lock.as_ref(),
+        activated.announced_cost(&entry.declaration.hybrid, entry.declaration.x.as_ref()),
+        entry.payment.lock.as_ref(),
     )?;
     txn.rules_mut()
         .stack
         .last_mut()
         .ok_or("missing announced activation")?
-        .total_cost = total;
+        .payment
+        .total = total;
     let entry = txn.top()?;
-    txn.rules_mut().frame = if activated.modal.is_some() && entry.mode_mask.is_none() {
+    txn.rules_mut().frame = if activated.modal.is_some() && entry.declaration.modes.is_none() {
         Frame::ChooseModes { cast }
-    } else if activated.announces_x() && entry.x.is_none() {
+    } else if activated.announces_x() && entry.declaration.x.is_none() {
         // CR 601.2b, 602.2b: X before the hybrid symbols' payments.
         Frame::AnnounceX { cast }
-    } else if !activated.hybrid_mana.is_empty() && entry.hybrid_colors.is_empty() {
+    } else if !activated.hybrid_mana.is_empty() && entry.declaration.hybrid.is_empty() {
         Frame::HybridCost { cast }
-    } else if activated.cost.chosen_counter_removal().is_some() && entry.counter_removal.is_none() {
+    } else if activated.cost.chosen_counter_removal().is_some()
+        && entry.declaration.counter_removal.is_none()
+    {
         Frame::AnnounceCounterRemoval { cast }
     } else if !txn.program_for(entry)?.targets.is_empty() {
         stack_costs::target_frame(txn, cast)?
@@ -790,8 +796,8 @@ fn counter_removal_decision(txn: &RulesTxn, cast: &Casting) -> Result<Decision<R
     if cast.stack_id != entry.id
         || cast.origin != AnnouncementOrigin::Activated
         || cast.original_object != entry.source_id()?
-        || entry.paid.is_some()
-        || entry.counter_removal.is_some()
+        || entry.payment.paid.is_some()
+        || entry.declaration.counter_removal.is_some()
     {
         return Err("counter removal announcement invariant".into());
     }
@@ -817,6 +823,7 @@ fn bind_counter_removal(txn: &mut RulesTxn, cast: Casting) -> Result<(), String>
         .stack
         .last_mut()
         .ok_or("missing counter removal invocation")?
+        .declaration
         .counter_removal = Some(CounterRemoval {
         count: value.clone(),
         paid: None,
@@ -852,7 +859,7 @@ fn validate_activated_entry(
     let copy = entry.copy_of.is_some();
     let activator = entry.copy_of.unwrap_or(entry.controller);
     // CR 606.3: payment consumes the turn's activation for this incarnation.
-    if entry.paid.is_some()
+    if entry.payment.paid.is_some()
         && !copy
         && activated.cost.loyalty().is_some()
         && txn.current(entry.source_id()?).is_ok_and(|source| {
@@ -866,18 +873,14 @@ fn validate_activated_entry(
         zero_mana_cost()
     } else {
         costs::locked_activation_total(
-            activated.announced_cost(&entry.hybrid_colors, entry.x.as_ref()),
-            entry.cost_lock.as_ref(),
+            activated.announced_cost(&entry.declaration.hybrid, entry.declaration.x.as_ref()),
+            entry.payment.lock.as_ref(),
         )?
     };
     let program = txn.program_for(entry)?;
     // CR 602.5b: a paid activation recorded its use; an unpaid one may
-    // still begin, and a once-each-turn ability has no other use.
-    if let Some(limit) = activated
-        .restriction
-        .as_ref()
-        .filter(|_| !copy)
-        .and_then(ActivationRestriction::each_turn_limit)
+    // still begin, and an ability with one use has no other.
+    if let Some(limit) = activated.limit().filter(|_| !copy).map(Limit::uses)
         && txn.current(entry.source_id()?).is_ok()
     {
         let source = entry.source_id()?;
@@ -893,7 +896,7 @@ fn validate_activated_entry(
             .stack
             .iter()
             .filter(|e| {
-                e.paid.is_some()
+                e.payment.paid.is_some()
                     && e.copy_of.is_none()
                     && e.source == entry.source
                     && e.source_key == entry.source_key
@@ -901,7 +904,7 @@ fn validate_activated_entry(
             })
             .count();
         let paid_waiting = u32::try_from(paid_waiting).unwrap_or(u32::MAX);
-        let consistent = match (limit, entry.paid.is_some()) {
+        let consistent = match (limit, entry.payment.paid.is_some()) {
             (1, paid) => uses == u32::from(paid),
             (_, true) => uses >= paid_waiting,
             (_, false) => uses < limit,
@@ -929,7 +932,6 @@ fn validate_activated_entry(
         | Frame::Divide { cast }
         | Frame::StackTargets { cast }
         | Frame::Mana { cast }
-        | Frame::SacrificeCost { cast }
         | Frame::ChosenObjectCost { cast, .. }
         | Frame::SpendMana { cast }
         | Frame::Payment { cast, .. } => {
@@ -963,7 +965,7 @@ fn validate_activated_entry(
         || (!entry.player_targets.is_empty()
             && (!player_target_domain
                 || !matches!(entry.player_targets.as_slice(), [p] if p.0 < 4)))
-        || (entry.paid.is_some() && player_target_domain && entry.player_targets.len() != 1)
+        || (entry.payment.paid.is_some() && player_target_domain && entry.player_targets.len() != 1)
         || (!entry.stack_targets.is_empty()
             && program.targets.first().is_none_or(|t| {
                 !matches!(
@@ -971,9 +973,9 @@ fn validate_activated_entry(
                     TargetDomain::Stack { .. } | TargetDomain::StackOrBattlefield
                 )
             }))
-        || entry.total_cost != expected
-        || entry.cast_from
-            != match activated.functioning_zone {
+        || entry.payment.total != expected
+        || entry.source_facts.as_ref().map(|fact| fact.zone)
+            != Some(match activated.functioning_zone {
                 FunctioningZone::Hand => Zone::Hand { owner: activator },
                 FunctioningZone::Graveyard => Zone::Graveyard { owner: activator },
                 FunctioningZone::Battlefield => Zone::Battlefield,
@@ -983,8 +985,8 @@ fn validate_activated_entry(
                 | FunctioningZone::Command => {
                     return Err("invalid activation functioning zone".into());
                 }
-            }
-        || match &entry.paid {
+            })
+        || match &entry.payment.paid {
             Some(paid) => *paid != expected,
             None => !announcing,
         }
@@ -1030,14 +1032,13 @@ fn validate_activated_entry(
         if !shape
             || fact.object != entry.source_id()?
             || fact.owner != activator
-            || fact.zone != entry.cast_from
-            || (entry.paid.is_none()
+            || (entry.payment.paid.is_none()
                 && !txn.zone_source_payable(
                     activated.functioning_zone,
                     entry.controller,
                     entry.source_id()?,
                 ))
-            || (entry.paid.is_some()
+            || (entry.payment.paid.is_some()
                 && !activated.moves_own_zone_card()
                 && !reveals
                 && txn.current(entry.source_id()?).is_ok())
@@ -1077,7 +1078,7 @@ fn validate_source_exile(
     {
         return Err("snapshot battlefield exile source invariant".into());
     }
-    if entry.paid.is_none() {
+    if entry.payment.paid.is_none() {
         return txn.stack_source_terms_check(entry, activator, source)?;
     }
 
@@ -1147,13 +1148,13 @@ fn validate_counter_removal_binding(
     if announcing && cost.is_none() {
         return Err("counter removal frame requires a chosen removal cost".into());
     }
-    match (cost, &entry.counter_removal) {
+    match (cost, &entry.declaration.counter_removal) {
         (None, None) => Ok(()),
         (Some(_), None) if before_x || announcing || unfinished => Ok(()),
         (Some(cost), Some(removal))
             if !before_x && !announcing && removal.count >= *cost.amount.minimum() =>
         {
-            match (&entry.paid, &removal.paid) {
+            match (&entry.payment.paid, &removal.paid) {
                 (None, None) => Ok(()),
                 (Some(_), None) if removal.count == Quantity::zero() => Ok(()),
                 (Some(_), Some(fact))
@@ -1174,19 +1175,23 @@ fn validate_counter_removal_binding(
 
 fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
     let retargeted = spell_copy::validate_live_target_update(txn, entry)?;
-    if (entry.mana_uncounterable || !entry.mana_entry_counters.is_empty())
-        && (!entry.kind.is_spell() || entry.paid.is_none() || txn.is_spell_copy(entry))
-    {
-        return Err("spending rider requires a paid spell".into());
+    // CR 601.2a, 707.10: a cast spell, and nothing else, has its facts.
+    if entry.cast.is_some() != (entry.kind.is_spell() && !txn.is_spell_copy(entry)) {
+        return Err("cast facts belong to a cast spell".into());
     }
-    // CR 106.6a, 614.12: an unevaluated rider amount of an admitted shape,
-    // for at least one unit.
-    if entry
-        .mana_entry_counters
-        .iter()
-        .any(|row| row.units <= Quantity::zero() || !ManaUnitRule::entry_amount(&row.amount))
-    {
-        return Err("snapshot entry-counter rider invariant".into());
+    if let Some(cast) = &entry.cast {
+        if (cast.mana_uncounterable || !cast.mana_entry_counters.is_empty())
+            && entry.payment.paid.is_none()
+        {
+            return Err("spending rider requires a paid spell".into());
+        }
+        // CR 106.6a, 614.12: an unevaluated rider amount of an admitted
+        // shape, for at least one unit.
+        if (cast.mana_entry_counters.iter())
+            .any(|row| row.units <= Quantity::zero() || !ManaUnitRule::entry_amount(&row.amount))
+        {
+            return Err("snapshot entry-counter rider invariant".into());
+        }
     }
     txn.validate_paid_chosen_cost(entry)?;
     payment_receipt::validate(txn, entry)?;
@@ -1195,10 +1200,10 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
     // or from that owner's own graveyard with a supported permission. No other
     // origin exists for a cast spell (a copy is never cast).
     let resolution_cast = matches!(
-        entry.play_permission,
+        entry.permission(),
         Some(casting::PlayPermissionId::Resolution(_))
     );
-    if entry.kind.is_spell() && !txn.is_spell_copy(entry) {
+    if let Some(cast) = &entry.cast {
         let owner = txn
             .state
             .rules
@@ -1215,18 +1220,17 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
         // effect's permission, from the zone the effect named.
         let d = txn.stack_definition(entry)?;
         let consistent = if resolution_cast
-            || entry.play_permission == Some(casting::PlayPermissionId::Prepare)
+            || cast.permission == Some(casting::PlayPermissionId::Prepare)
         {
             !transformed_back && txn.valid_stack_play_permission(entry)?
         } else {
             // CR 108.3, 601.3: `valid_stack_play_permission` checks that the
             // permission covers this card.
-            let granted_exile = entry.cast_from == Zone::Exile
-                && (entry.play_permission.as_ref())
-                    .is_some_and(casting::PlayPermissionId::names_exiled_cards);
+            let granted_exile = cast.from == Zone::Exile
+                && (entry.permission()).is_some_and(casting::PlayPermissionId::names_exiled_cards);
             (entry.controller == owner || granted_exile)
-                && (!transformed_back || matches!(entry.cast_from, Zone::Graveyard { .. }))
-                && match entry.cast_from {
+                && (!transformed_back || matches!(cast.from, Zone::Graveyard { .. }))
+                && match cast.from {
                     Zone::Hand { owner: from } => from == owner,
                     Zone::Command { owner: from } => {
                         from == owner
@@ -1239,7 +1243,7 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
                     }
                     Zone::Graveyard { owner: from } => {
                         from == owner && {
-                            if entry.play_permission.is_some() {
+                            if cast.permission.is_some() {
                                 !transformed_back && txn.valid_stack_play_permission(entry)?
                             } else {
                                 d.can_cast_from_graveyard() || transformed_back
@@ -1250,31 +1254,28 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
                     Zone::Battlefield | Zone::Stack => false,
                 }
         };
-        if !consistent || !casting::allows_cast_origin(entry.source_id()?.face, d, entry.cast_from)
-        {
+        if !consistent || !casting::allows_cast_origin(entry.source_id()?.face, d, cast.from) {
             return Err("snapshot spell casting origin invariant".into());
         }
-    }
-    // CR 608.2g: only a resolving instruction casts without paying the
-    // mana cost, and only it names cards in a hand.
-    if (entry.play_permission.is_some()
-        && !(entry.kind.is_spell()
-            && !txn.is_spell_copy(entry)
-            && (resolution_cast
-                || matches!(
-                    entry.cast_from,
-                    Zone::Exile | Zone::Graveyard { .. } | Zone::Library { .. }
-                ))))
-        || (!entry.play_cost.is_printed() && !resolution_cast)
-    {
-        return Err("unexpected casting permission".into());
+        // CR 608.2g: only a resolving instruction casts without paying the
+        // mana cost, and only it names cards in a hand.
+        if !resolution_cast
+            && (matches!(cast.base, cast::BasePrice::Effect(_))
+                || cast.permission.is_some()
+                    && !matches!(
+                        cast.from,
+                        Zone::Exile | Zone::Graveyard { .. } | Zone::Library { .. }
+                    ))
+        {
+            return Err("unexpected casting permission".into());
+        }
     }
     // CR 614.1a, 702.127a: a resolution rider cannot weaken a
     // replacement that already applies to every stack departure.
     let departure_consistent = match entry.departure {
         StackDeparture::ExileInsteadOfGraveyard => {
             entry.kind.is_spell()
-                && resolution_cast
+                && (resolution_cast || casting::exiles_instead(txn, entry))
                 && txn.printed_departure(entry) == StackDeparture::Unchanged
         }
         printed => printed == txn.printed_departure(entry),
@@ -1305,13 +1306,17 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
     let x_bound = x_spell && !before_x;
     // A game can end (CR 104.2a) while a spell is still being announced;
     // its unpaid entry then keeps whatever it had announced.
-    let unfinished = entry.paid.is_none()
+    let unfinished = entry.payment.paid.is_none()
         && matches!(
             txn.state.rules.frame,
             Frame::Fault { .. } | Frame::Finished { .. }
         );
-    if entry.x.as_ref().is_some_and(|q| q.is_negative())
-        || (entry.x.is_some() != x_bound && !(unfinished && x_spell))
+    if entry
+        .declaration
+        .x
+        .as_ref()
+        .is_some_and(|q| q.is_negative())
+        || (entry.declaration.x.is_some() != x_bound && !(unfinished && x_spell))
         || (announcing_x && !x_spell)
         || entry.death_controller.is_some_and(|p| p.0 >= 4)
         || entry.death_controller.is_some()
@@ -1336,7 +1341,7 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
         && (!entry.player_targets.is_empty()
             || !entry.entity_targets.is_empty()
             || entry.targets.len() + entry.stack_targets.len() > 1
-            || entry.paid.is_some() && entry.targets.len() + entry.stack_targets.len() != 1)
+            || entry.payment.paid.is_some() && entry.targets.len() + entry.stack_targets.len() != 1)
     {
         return Err("snapshot mixed target binding invariant".into());
     }
@@ -1398,7 +1403,10 @@ fn spell_cannot_be_countered(txn: &RulesTxn, entry: &StackInstance) -> Result<bo
         return Ok(false);
     }
     // CR 611.2f: a "next spell" rule spent by this spell.
-    Ok(entry.mana_uncounterable
+    Ok(entry
+        .cast
+        .as_ref()
+        .is_some_and(|cast| cast.mana_uncounterable)
         || txn.state.rules.effects.iter().any(|e| {
             matches!(&e.kind, ResolvedEffectKind::SpellRule { gives, spent_by, .. }
                 if *spent_by == Some(entry.id)

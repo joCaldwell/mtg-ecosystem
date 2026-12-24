@@ -1,18 +1,40 @@
 import { counterBadge, EXILED_FACE_DOWN, facePair, fusedHalves } from '@multiverse/game-ui/badges';
-import type { PlayBadge, PlayCard, PlayDoor, PlayFace } from '@multiverse/game-ui';
+import type { PlayBadge, PlayCard, PlayDoor, PlayFace, PlayLimited } from '@multiverse/game-ui';
 import { protectionText } from './live-effects.ts';
-import { departedToken, isRoom, LOCKED_ROOM, printedFaces, tokenPrinting, type CardImages, type Printed, type Printings, type VisibleObject } from './live-printings.ts';
+import { departedToken, isRoom, LOCKED_ROOM, printedFaces, tokenFaces, tokenPrinting, type CardImages, type Printed, type Printings, type VisibleKeyword, type VisibleObject } from './live-printings.ts';
 
-const words = (value: string) => value[0]!.toUpperCase() + value.slice(1).replaceAll('_', ' ');
+export const words = (value: string) => value[0]!.toUpperCase() + value.slice(1).replaceAll('_', ' ');
 
 /** A keyword core says a permanent lost, as a struck mark on the card. */
-export function lostKeywordMark(keyword: string): PlayBadge {
-  const name = words(keyword);
-  return { key: `lost:${keyword}`, short: name, label: `Lost ${name.toLowerCase()}`, struck: true };
+export function lostKeywordMark({ text }: VisibleKeyword): PlayBadge {
+  return { key: `lost:${text}`, short: words(text), label: `Lost ${text}`, struck: true };
+}
+
+/** One struck mark for a permanent with none of its printed abilities (CR 613.1f). */
+export const LOST_ABILITIES: PlayBadge = { key: 'lost:abilities', short: 'Abilities', label: 'Lost all printed abilities', struck: true };
+
+/** Each basic land type, with the mana it makes (CR 305.6). */
+const LAND_TYPES = [['Plains', 'W'], ['Island', 'U'], ['Swamp', 'B'], ['Mountain', 'R'], ['Forest', 'G']] as const;
+
+/** A land whose basic land types are not those of `line`, the type line its
+ * face shows. `replaced` where core says an effect set them, which takes its
+ * printed types and abilities (CR 305.7); an added type takes neither.
+ * Up to two types are named beside their symbols. */
+export function landTypeMark(object: VisibleObject, line: string | null | undefined): { replaced: boolean; mark: PlayBadge } | null {
+  const c = object.characteristics;
+  if (!c || !line || object.zone.zone !== 'battlefield' || object.face_down || !cardTypes(c).includes('land')) return null;
+  const shown = line.split(' — ')[1]?.split(' ') ?? [];
+  const printed = LAND_TYPES.filter(([name]) => shown.includes(name)), now = LAND_TYPES.filter(([name]) => c.subtypes.includes(name));
+  const replaced = !!object.basic_land_types_set, added = now.filter((type) => !printed.includes(type));
+  const said = replaced && (added.length || now.length < printed.length) ? now : added;
+  if (!said.length) return null;
+  const short = `${replaced ? '' : '+ '}${said.map(([, mana]) => `{${mana}}`).join('')}`;
+  const list = said.map(([name]) => `${name === 'Island' ? 'an' : 'a'} ${name}`).join(', ').replace(/, (?=[^,]*$)/, ' and ');
+  return { replaced, mark: { key: `land:${short}`, short, ...(said.length < 3 ? { named: said.map(([name]) => name).join(', ') } : {}), label: `${replaced ? 'Now' : 'Also'} ${list}` } };
 }
 
 /** Keyword abilities as rules text: "Flying, first strike". */
-export const keywordText = (keywords: readonly string[]) => keywords.length ? words(keywords.map((k) => k.replaceAll('_', ' ')).join(', ')) : null;
+export const keywordText = (keywords: readonly { readonly text: string }[]) => keywords.length ? words(keywords.map((k) => k.text).join(', ')) : null;
 
 /** Card types in the order type lines print them: "Artifact Creature". */
 const TYPE_ORDER = ['kindred', 'enchantment', 'artifact', 'land', 'creature', 'planeswalker', 'instant', 'sorcery'];
@@ -31,10 +53,12 @@ export function grantLines({ granted_abilities: grants = [] }: VisibleObject): s
 
 /** What core states about a permanent now and its printed card cannot show:
  * gained keywords and protections (CR 613.1f, 707.2; lost ones are struck marks), granted
- * abilities (CR 113.10a), combat restrictions, an activation ban and a choice made as it entered. */
+ * abilities (CR 113.10a), combat restrictions, an activation ban and a choice made as it entered.
+ * With its printed abilities lost, every keyword and protection it has now came from something else. */
 export function objectState(object: VisibleObject, name: (player: number) => string): string[] {
-  const qualities = object.keyword_changes?.gained_qualities ?? [];
-  const gained = keywordText([...object.keyword_changes?.gained ?? [], ...(qualities.length ? [protectionText(qualities)] : [])]);
+  const lost = object.printed_abilities_lost;
+  const qualities = (lost ? object.protection_qualities : object.keyword_changes?.gained_qualities) ?? [];
+  const gained = keywordText([...(lost ? object.keywords : object.keyword_changes?.gained) ?? [], ...(qualities.length ? [{ text: protectionText(qualities) }] : [])]);
   // Core's granting lines; a count by kind while any lacks one.
   const lines = grantLines(object), granted = new Map<string, number>();
   if (!lines) for (const grant of object.granted_abilities ?? []) granted.set(grant.kind, (granted.get(grant.kind) ?? 0) + 1);
@@ -50,6 +74,17 @@ export function objectState(object: VisibleObject, name: (player: number) => str
       : choice.chosen === 'creature_type' ? `Chosen creature type: ${choice.kind}`
       : choice.chosen === 'anchor' ? `Chosen: ${choice.word}` : `Chosen player: ${name(choice.player)}`,
   ].filter((fact): fact is string => fact !== null);
+}
+
+const LIMITED_KINDS = { activated: 'Ability', gained: 'Gained ability', mana: 'Mana ability' } as const;
+/** A permanent's abilities with a limit, in the order its face prints them
+ * (core lists the mana abilities last). One core has no line for goes by its number. */
+export function limitedAbilities(rows: NonNullable<VisibleObject['limited_abilities']>, printed: string | null | undefined): PlayLimited[] {
+  const at = (text: string | null | undefined) => (text && printed?.includes(text) ? printed.indexOf(text) : Infinity);
+  return [...rows].sort((a, b) => at(a.text) === at(b.text) ? 0 : at(a.text) - at(b.text)).map(({ ability, once, used, text }) => {
+    const [, word, rest] = /^(\p{Lu}[\p{L}-]*) — (.+)$/su.exec(text ?? '') ?? [];
+    return { id: `${ability.kind}:${ability.index}`, ...(word ? { word } : {}), text: rest ?? text ?? `${LIMITED_KINDS[ability.kind]} ${ability.index + 1}`, used, once };
+  });
 }
 
 /** Counters core reports, by kind, on game-ui's shared badges: +1/+1 and
@@ -140,6 +175,10 @@ export function facesOf(object: VisibleObject | undefined, printed: Printings, i
   }
   const copied = object.copied_oracle_id;
   if (object.token && !copied) {
+    const two = tokenFaces(object, printed.tokens);
+    // Only the face that is up has what core states of the token now.
+    if (two) return facePair(two.faces.map(({ name, print }, i): PlayFace => ({ name, image: print?.image_normal ? images(print.image_normal, object.zone.zone) : null, manaCost: null,
+      typeLine: (i === two.up ? typeLine : null) ?? print?.type_line ?? null, text: print?.oracle_text ?? null, stats: i === two.up ? stats : null })), two.up);
     const t = tokenPrinting(object, printed.tokens);
     return { face: { name: object.token.name, image: t?.image_normal ? images(t.image_normal, object.zone.zone) : null,
       manaCost: null, typeLine: typeLine ?? t?.type_line ?? null, text: t?.oracle_text ?? keywordText(object.token.keywords), stats } };

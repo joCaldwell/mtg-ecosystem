@@ -109,6 +109,25 @@ fn revealed_prefix_table_scenarios() {
             "zone 3=H0; zone 4=G0; zone 5=H0; zone 6=G0; lib_order 0=7",
         ),
         (
+            // CR 608.2c: "the rest" is what neither pick took.
+            "a creature card and/or a land card, and the rest goes to the graveyard",
+            &[record!("d39c378b-f0a2-400f-af40-a632e24b6d72")],
+            "empty; 0H Relentless Pursuit; 0B Forest*3; 0L Grizzly Bears; 0L Forest; 0L Storm Crow; 0L Island; 0L Sol Ring",
+            "cast 0; pay 1..=3; choice; chk offer_objs=4,6; pickc 4; choice; recover; chk offer_objs=5,7; pickc 5; settle",
+            "zone 4=H0; zone 5=H0; zone 6=G0; zone 7=G0; lib_order 0=8",
+        ),
+        (
+            "muxus puts every small Goblin onto the battlefield without asking, and the rest on the bottom",
+            &[
+                record!("07c82cde-f00d-4454-9df4-9286e344c9bb"),
+                record!("c18013e4-0b99-44e3-a2b2-027ace68723a"),
+                record!("c18ab011-c5e0-4174-b623-d89e4d745ce6"),
+            ],
+            "empty; 0H Muxus, Goblin Grandee; 0B Mountain*6; 0L Skirk Prospector; 0L Grizzly Bears; 0L Mardu Scout; 0L Storm Crow; 0L Island*2; 0L Forest",
+            "cast 0; pay 1..=6; settle",
+            "zone 7=B; zone 9=B; lib 0=5",
+        ),
+        (
             "bounty of skemfar's declined land is among the rest",
             &[BOUNTY_OF_SKEMFAR],
             "empty; 0H Bounty of Skemfar; 0B Forest*3; 0L Plains; 0L Llanowar Elves; 0L Grizzly Bears; 0L Lightning Bolt; 0L Storm Crow; 0L Sol Ring; 0L Island",
@@ -134,6 +153,28 @@ fn revealed_prefix_table_scenarios() {
 
 const FACT_OR_FICTION: &str = record!("437b2dab-15e0-4b9a-a204-58622d37a3b3");
 const STEAM_AUGURY: &str = record!("0aa556a6-66aa-42f1-ba41-0001e10c20a4");
+
+/// CR 800.4g: when the opponent who separates or chooses the piles leaves, the
+/// controller chooses another opponent, who is asked instead.
+#[test]
+fn another_opponent_makes_a_departed_opponents_pile_choice() {
+    run_cases(&[
+        (
+            "the separator leaves, then the next one, and the last opponent is asked without a choice",
+            &[FACT_OR_FICTION],
+            "empty; 0H Fact or Fiction; 0B Island*4; 0L Grizzly Bears; 0L Island; 0L Lightning Bolt; 0L Forest; 0L Sol Ring; 1L Plains",
+            "cast 0; pay 1..=4; choice; pickp 1; choice; leaves; concede 1; choice; chk reason=0:ResolveEntityChoice; recover; pickp 3; choice; chk reason=3:SeparatePiles; concede 3; choice; chk reason=2:SeparatePiles; recover; pickc 5,9; choice; chk reason=0:ChooseValue; pick 1; settle",
+            "zone 5=G0; zone 6=H0; zone 7=H0; zone 8=H0; zone 9=G0",
+        ),
+        (
+            "the pile chooser leaves, and the piles stay as they were separated",
+            &[STEAM_AUGURY],
+            "empty; 0H Steam Augury; 0B Island*3; 0B Mountain; 0L Grizzly Bears; 0L Island; 0L Lightning Bolt; 0L Forest; 0L Sol Ring; 1L Plains",
+            "cast 0; pay 1..=4; choice; pickc 5,6; choice; pickp 1; choice; leaves; concede 1; choice; chk reason=0:ResolveEntityChoice; pickp 2; choice; chk reason=2:ChooseValue; recover; pick 0; settle",
+            "zone 5=H0; zone 6=H0; zone 7=G0; zone 8=G0; zone 9=G0",
+        ),
+    ]);
+}
 
 /// CR 701.20a, 701.20e: a card shown as it moves into a hand is named for the
 /// seats that saw it. A pile may be empty, so the other holds every card.
@@ -223,4 +264,69 @@ fn a_card_shown_as_it_moves_to_a_hand_is_named_for_the_seats_that_saw_it() {
         let row = |n: &&str| (from, to, &None, &None, Some(identity(n)));
         assert!(seen.eq(named.iter().map(row)));
     }
+}
+
+/// CR 401.4, 608.2c, 701.20a, 701.20e: another player's cards, shown to
+/// everyone or looked at by one player.
+#[test]
+fn another_players_cards_are_shown_or_looked_at() {
+    run_cases(&[
+        (
+            "goblin guide's defender reveals a land and keeps it",
+            &[record!("51d9564b-44fc-4de1-9119-09d7b4089378")],
+            "step=BeginCombat; 0B Goblin Guide; 1L Forest; 1L Grizzly Bears; 0L Forest",
+            "atk 0->1; settle",
+            "zone 1=H1; lib_order 1=2; lib 0=1; known 0=1/; known 3=1/",
+        ),
+        (
+            "balustrade spy finds no land, and every revealed card goes to its owner's graveyard",
+            &[record!("39b4a47a-df51-4bd9-9a20-43ac80a5d352")],
+            "0H Balustrade Spy; 0B Swamp*4; 1L Grizzly Bears*3; 0L Island",
+            "cast 0; pay 1..=4; choice; pickp 1; settle",
+            "gy 1=3; lib 1=0; gy 0=0; lib 0=1; live 1=y",
+        ),
+        (
+            "portent's caster orders another library, and its owner knows nothing of it",
+            &[record!("e744dbb6-2d56-462a-8d49-d79c73944048")],
+            "empty; 0H Portent; 0B Island; 1L Forest; 1L Grizzly Bears; 1L Sol Ring; 1L Plains",
+            "play 0 t=p1 pay=1 prio; choice; chk reason=0:OrderLibraryTop; chk private 0=3; recover; orderc 4,2,3; choice; chk known 0=0/1:1,1:2,1:3; chk known 1=0/; opt n; settle; chk known 1=0/",
+            "lib_order 1=4,2,3,5; known 0=0/1:1,1:2,1:3; shuffles 1=0",
+        ),
+        (
+            "portent's caster forgets the order with the shuffle",
+            &[record!("e744dbb6-2d56-462a-8d49-d79c73944048")],
+            "empty; 0H Portent; 0B Island; 1L Forest; 1L Grizzly Bears; 1L Sol Ring; 1L Plains",
+            "play 0 t=p1 pay=1 prio; choice; orderc 4,2,3; choice; opt y; settle",
+            "lib 1=4; known 0=0/; shuffles 1=1; shuffles 0=0",
+        ),
+    ]);
+}
+
+/// CR 701.9b, 701.20a: nobody, the hand's owner included, sees which card
+/// chance picks before it is revealed to everyone; a game saved between the
+/// two goes on.
+#[test]
+fn a_card_picked_at_random_from_a_hand_is_hidden_until_the_reveal() {
+    let mut g = setup(
+        &[record!("d004b481-a1d5-459d-8282-76baa9d13652")],
+        "any; seed=11; step=BeginCombat; 0B Merfolk Spy; 1H Forest; 1H Grizzly Bears; libs Island*2",
+    );
+    exec(&mut g, "atk 0->1; to CombatDamage");
+    let views = |g: &Game| [0, 1, 2, 3].map(|seat| g.observe_seat(seat).view.objects);
+    let before = views(&g);
+    let shown = g.capture_table_events(|g| {
+        crate::pause_at_random_pick(g);
+        assert_eq!(views(g), before);
+        exec(g, "recover");
+    });
+    let revealed = |event: &&VisibleTableEvent| matches!(event, VisibleTableEvent::Revealed { .. });
+    assert!(!shown.iter().flatten().any(|event| revealed(&event)));
+    let shown = g.capture_table_events(|g| exec(g, "settle_stack"));
+    for seat in &shown {
+        let reveals: Vec<_> = seat.iter().filter(revealed).collect();
+        assert!(
+            matches!(reveals[..], [VisibleTableEvent::Revealed { player: PlayerId(1), cards, .. }] if cards.len() == 1)
+        );
+    }
+    check(&g, "hand 1=2");
 }

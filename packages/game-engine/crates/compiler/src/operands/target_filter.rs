@@ -208,18 +208,18 @@ pub(crate) fn lower_target_filter(
         });
     }
     atoms.extend(bound);
-    let other_than_source = match &filter.other_than {
-        None => false,
-        Some(_) if excludes_this(filter) => true,
+    let other = match filter.other_than.as_deref() {
+        None => excluded_object(filter)?,
+        Some(_) if excludes_this(filter) => Some(kir::Ref::Source),
+        // CR 303.4, 301.5: "other than enchanted creature".
+        Some(ast::ObjectFilterOtherThan::ObjectRef(what))
+            if crate::references::names_attached_host(what) =>
+        {
+            Some(kir::Ref::AttachedTo)
+        }
         Some(_) => return Err(operand("target_filter", "other_than")),
     };
-    match filter.other {
-        None if !other_than_source => {}
-        None | Some(true) => atoms.push(Atom::IsNot {
-            object: kir::Ref::Source,
-        }),
-        Some(false) => return Err(operand("target_filter", "other:false")),
-    }
+    atoms.extend(other.map(|object| Atom::IsNot { object }));
     // CR 115.4: an untyped "another target" is a damage recipient.
     // CR 109.2, 903.3d: an untyped "commander" is a permanent.
     if types.is_empty()
@@ -629,7 +629,6 @@ fn target_characteristic_atoms(
                 other => other,
             };
             let keyword = spelled::<KeywordAbility>(name)
-                .filter(|keyword| kir::target_filter_keyword(*keyword))
                 .ok_or_else(|| operand("target_filter", format!("{field}:{ability}")))?;
             atoms.push(if has {
                 Atom::Keyword { keyword }

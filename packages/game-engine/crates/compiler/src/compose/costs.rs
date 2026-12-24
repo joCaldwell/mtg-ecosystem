@@ -33,11 +33,17 @@ pub(super) fn chosen_quantity(what: &ast::ObjectRef) -> Option<(&ast::ObjectFilt
     let (filter, count) = chosen_ref(what)?;
     match count {
         ast::Amount::X(_) => Some((filter, CostQuantity::X)),
+        count if any_number(count) => Some((filter, CostQuantity::AnyNumber)),
         _ => Some((
             filter,
             CostQuantity::fixed(fixed_count(count).filter(|n| *n > 0)?),
         )),
     }
+}
+
+/// CR 107.1c: "any number of".
+fn any_number(count: &ast::Amount) -> bool {
+    matches!(count, ast::Amount::Chosen(chosen) if chosen.minimum == 0 && chosen.maximum.is_none())
 }
 
 /// CR 107.3a: a chosen-object cost term whose count is the announced X.
@@ -120,6 +126,8 @@ pub(super) struct PrintedCosts<'a> {
     pub(super) original: &'a [ast::Cost],
     pub(super) line: &'a SourceLine,
     pub(super) path: &'a str,
+    /// The archived field that lists them.
+    pub(super) list: &'static str,
     pub(super) offset: usize,
 }
 
@@ -135,13 +143,14 @@ impl<'a> PrintedCosts<'a> {
             original,
             line,
             path: "",
+            list: "costs",
             offset: 0,
         })
     }
 
     /// The exact term or operand of this ability, relative to its own text.
     fn span(&self, index: usize, suffix: &str) -> Option<std::ops::Range<usize>> {
-        let path = format!("{}/costs/{index}{suffix}", self.path);
+        let path = format!("{}/{}/{index}{suffix}", self.path, self.list);
         let span = self.line.recorded_costs.get(&path)?;
         let local = span.start.checked_sub(self.offset)?..span.end.checked_sub(self.offset)?;
         self.text.get(local.clone())?;
@@ -192,14 +201,24 @@ pub(super) fn printed(costs: &[ast::Cost], line: PrintedCosts<'_>) -> Result<(),
     let mismatch = || unsupported("compose.cost", "printed cost differs from the AST");
     let (text, _) = line.text.split_once(": ").ok_or_else(mismatch)?;
     let end = text.len();
-    if costs.is_empty() {
-        return Err(mismatch());
-    }
     // An ability word and its dash precede the cost (CR 207.2c).
     let text = text
         .rsplit_once(" \u{2014} ")
         .map_or(text, |(_, rest)| rest);
-    let mut start = end - text.len();
+    spelled(costs, line, end - text.len()..end)
+}
+
+/// Match each AST term at its printed position in `within`.
+fn spelled(
+    costs: &[ast::Cost],
+    line: PrintedCosts<'_>,
+    within: std::ops::Range<usize>,
+) -> Result<(), Failure> {
+    let mismatch = || unsupported("compose.cost", "printed cost differs from the AST");
+    if costs.is_empty() {
+        return Err(mismatch());
+    }
+    let std::ops::Range { mut start, end } = within;
     let mut joined = false;
     for (index, cost) in costs.iter().enumerate() {
         let chosen = !discards_source(cost)
@@ -288,6 +307,9 @@ fn printed_term(
                 .map(|s| format!("{{{s}}}"))
                 .collect::<String>()
         }
+        ast::Cost::Waterbend(bend) => {
+            term == format!("Waterbend {}", keywords::printed_mana(&bend.symbols))
+        }
         ast::Cost::Sacrifice(_) => {
             elided || term.starts_with("Sacrifice ") || (joined && term.starts_with("sacrifice "))
         }
@@ -297,9 +319,17 @@ fn printed_term(
                     || term.ends_with(" to their owner's hand"))
         }
         ast::Cost::Energy(pay) => block_account::energy_clause(term, pay),
-        ast::Cost::PayLife(_) => term.starts_with("Pay "),
+        ast::Cost::PayLife(pay) => match &*pay.amount {
+            ast::Amount::Fixed(n) if pay.multiplier.is_none() => {
+                term == format!("Pay {} life", n.value)
+            }
+            _ => term.starts_with("Pay "),
+        },
         ast::Cost::RemoveCounters(_) => term.starts_with("Remove "),
         ast::Cost::PutCounters(_) => chosen && term.starts_with("Put "),
+        ast::Cost::Blight(blight) => {
+            fixed_positive_amount(&blight.amount).is_ok_and(|n| term == format!("Blight {n}"))
+        }
         ast::Cost::Exile(_) => {
             chosen
                 || matches!(original,
@@ -409,129 +439,112 @@ fn exile_zone(
     })
 }
 
-/// CR 118.1, 702: prove a single keyword line against the recorded terms.
-/// The parser records energy from the amount, and chosen objects after the verb.
+/// A cost with what its payer announces (CR 107.3a, 107.4e-f).
+#[derive(Default)]
+pub(crate) struct Paid {
+    pub(crate) cost: ActivationCost<kir::Amount>,
+    pub(crate) hybrid: Vec<ColorHybridSymbol>,
+    pub(crate) x: u8,
+}
+
+/// The keyword's own printed line, behind any ability word, spells a cost
+/// other than mana after a dash.
+pub(super) fn keyword_spelled(k: &ast::KeywordInstance, line: &SourceLine) -> Result<(), Failure> {
+    let reject = || unsupported("keyword", format!("keyword:{}:cost", k.keyword));
+    let after = match keywords::parameters(k)[..] {
+        ["cost"] => ".",
+        // CR 702.6a: the restriction is its own sentence.
+        ["cost", "restriction"] => {
+            keywords::once_each_turn(k).ok_or_else(reject)?;
+            ". Activate only once each turn."
+        }
+        _ => return Err(reject()),
+    };
+    let costs = k.cost.as_deref().ok_or_else(reject)?;
+    let word = line.text.find(" \u{2014} ");
+    let named = word.map_or(0, |word| word + " \u{2014} ".len());
+    let start = named + k.keyword.len() + "\u{2014}".len();
+    let name = line.text[named..]
+        .split_once('\u{2014}')
+        .ok_or_else(reject)?
+        .0;
+    let end = line.text.strip_suffix(after).ok_or_else(reject)?.len();
+    if !name.starts_with(|c: char| c.is_uppercase())
+        || !name.eq_ignore_ascii_case(&k.keyword)
+        || start >= end
+    {
+        return Err(reject());
+    }
+    let printed = PrintedCosts {
+        text: &line.text,
+        original: costs,
+        line,
+        path: "/keywords/0",
+        list: "cost",
+        offset: 0,
+    };
+    spelled(costs, printed, start..end).map_err(|_| reject())
+}
+
+/// CR 118.1, 702: the cost of a keyword, whatever it is; where it is paid
+/// says which terms can be paid there. `line` is its own printed line. The
+/// keyword list's own proof reads a cost of mana.
+pub(super) fn keyword_paid(
+    k: &ast::KeywordInstance,
+    line: Option<&SourceLine>,
+) -> Result<Paid, Failure> {
+    let reject = || unsupported("keyword", format!("keyword:{}:cost", k.keyword));
+    let costs = k.cost.as_deref().ok_or_else(reject)?;
+    if let Some(line) = line
+        && !matches!(costs, [ast::Cost::Mana(_)])
+    {
+        keyword_spelled(k, line)?;
+    }
+    let (cost, hybrid, x) = announced_terms(costs).map_err(|_| reject())?;
+    Ok(Paid { cost, hybrid, x })
+}
+
+/// The fixed terms of a keyword's cost, as a cast pays them.
 pub(super) fn keyword(
     k: &ast::KeywordInstance,
     line: &SourceLine,
 ) -> Result<Vec<CostTerm>, Failure> {
-    use ast::Cost::{Discard, Energy, Exile, Mana, PayLife, Sacrifice, TapObjects};
     let reject = || unsupported("keyword", format!("keyword:{}:cost", k.keyword));
     if keywords::parameters(k) != ["cost"] {
         return Err(reject());
     }
-    let costs = k.cost.as_deref().ok_or_else(reject)?;
-    let mut name = k.keyword.clone();
-    name.get_mut(..1).ok_or_else(reject)?.make_ascii_uppercase();
-    if let [Mana(_)] = costs {
+    if let Some([ast::Cost::Mana(_)]) = k.cost.as_deref() {
+        let mut name = k.keyword.clone();
+        name.get_mut(..1).ok_or_else(reject)?.make_ascii_uppercase();
         return Ok(vec![CostTerm::Mana {
             cost: keywords::keyword_mana(k, &name, &line.text)?,
         }]);
     }
-    // Only the shapes with a checked payment route have a dash spelling.
-    match (k.keyword.as_str(), costs) {
-        ("equip", [Sacrifice(_)])
-        // CR 601.2b: an optional additional cost, checked as a whole by
-        // `optional_cost_terms` in the contracts.
-        | (
-            "kicker" | "multikicker" | "buyback" | "squad" | "offspring" | "replicate",
-            [Sacrifice(_) | TapObjects(_) | Discard(_) | Exile(_)]
-            | [Mana(_), Sacrifice(_) | TapObjects(_) | Discard(_) | Exile(_)],
-        )
-        | ("ward", [PayLife(_) | Sacrifice(_) | Discard(_)])
-        | ("unearth", [Energy(_)])
-        | ("entwine" | "escalate", [Sacrifice(_) | TapObjects(_)])
-        | ("flashback", [PayLife(_) | Sacrifice(_)] | [Mana(_), PayLife(_) | Sacrifice(_)]) => {}
-        _ => return Err(reject()),
-    }
-    let prefix = format!("{name}—");
-    if !line.text.starts_with(&prefix) || !line.text.ends_with('.') {
-        return Err(reject());
-    }
-    let mut start = prefix.len();
-    for (index, cost) in costs.iter().enumerate() {
-        let path = format!("/keywords/0/cost/{index}");
-        let span = line.recorded_costs.get(&path).ok_or_else(reject)?;
-        let end = span.end;
-        let term = line.text.get(start..end).ok_or_else(reject)?;
-        let chosen = matches!(cost, TapObjects(_) | Discard(_) | Exile(_));
-        let offset = if matches!(cost, Energy(_)) {
-            "Pay ".len()
-        } else {
-            0
-        };
-        if span.start != start + offset
-            || span.is_empty()
-            || !printed_term(cost, term, Some(cost), chosen, false, false)?
-        {
-            return Err(reject());
-        }
-        match cost {
-            Sacrifice(_) | TapObjects(_) | Discard(_) | Exile(_) => {
-                let verb = match cost {
-                    TapObjects(_) => "Tap ",
-                    Exile(_) => "Exile ",
-                    Discard(_) => "Discard ",
-                    _ => "Sacrifice ",
-                };
-                if !term.starts_with(verb)
-                    || line.recorded_costs.get(&format!("{path}/what"))
-                        != Some(&(start + verb.len()..end))
-                {
-                    return Err(reject());
-                }
-            }
-            PayLife(life) if !matches!(&*life.amount, ast::Amount::Fixed(n) if term == format!("Pay {} life", n.value)) =>
-            {
-                return Err(reject());
-            }
-            _ => {}
-        }
-        let separator = if index + 1 == costs.len() { "." } else { ", " };
-        if !line.text[end..].starts_with(separator) {
-            return Err(reject());
-        }
-        start = end + separator.len();
-    }
-    if start != line.text.len() {
-        return Err(reject());
-    }
-    let terms = printed_life(lower(costs)?)?.0;
-    if terms
-        .iter()
-        .any(|term| matches!(term, CostTerm::Mana {cost} if cost.colored.contains(&Color::C)))
-    {
+    let paid = keyword_paid(k, Some(line))?;
+    let terms = printed_life(paid.cost)?.0;
+    let colorless =
+        |term: &CostTerm| matches!(term, CostTerm::Mana {cost} if cost.colored.contains(&Color::C));
+    if paid.x > 0 || !paid.hybrid.is_empty() || terms.iter().any(colorless) {
         return Err(reject());
     }
     Ok(terms)
 }
 
-/// Keyword activations use the same fixed terms with an activation life amount.
-pub(super) fn keyword_activation(
-    k: &ast::KeywordInstance,
-    line: &SourceLine,
-) -> Result<ActivationCost<kir::Amount>, Failure> {
-    Ok(ActivationCost(
-        keyword(k, line)?
-            .iter()
-            .map(|t| t.map_life(|n| kir::Amount::Fixed { value: n.clone() }))
-            .collect(),
-    ))
-}
-
-/// A keyword or graveyard activation cannot announce X or hybrid symbols.
-pub(super) fn lower(costs: &[ast::Cost]) -> Result<ActivationCost<kir::Amount>, Failure> {
-    match announced_terms(costs)? {
-        (cost, ..) if cost.computed_life().is_some() => Err(unsupported(
-            "compose.cost",
-            "computed life cost on a keyword or zone activation",
-        )),
-        (cost, hybrid, 0) if hybrid.is_empty() => Ok(cost),
-        _ => Err(unsupported(
-            "source.mana_cost",
-            "variable/hybrid/Phyrexian/special mana is not supported",
-        )),
-    }
+/// CR 701.67a: the costs with the mana of a waterbend cost as plain mana, if
+/// there is one. Other costs stay as they are: their references are looked up
+/// by the printed node.
+pub(super) fn waterbend(costs: &[ast::Cost]) -> Option<Vec<ast::Cost>> {
+    let bends = |cost: &ast::Cost| matches!(cost, ast::Cost::Waterbend(_));
+    costs.iter().any(bends).then(|| {
+        let mana = |cost: &ast::Cost| match cost {
+            ast::Cost::Waterbend(bend) => ast::Cost::Mana(Box::new(ast::CostMana {
+                symbols: bend.symbols.clone(),
+                multiplier: None,
+            })),
+            cost => cost.clone(),
+        };
+        costs.iter().map(mana).collect()
+    })
 }
 
 /// CR 107.3a, 107.4e-f, 602.2b: the cost with its fixed mana, and the hybrid
@@ -612,6 +625,7 @@ pub(crate) fn announced_terms(
                     amount: fixed_positive_amount(&put.count)?,
                 }
             }
+            ast::Cost::Blight(blight) => blight_term(fixed_positive_amount(&blight.amount)?),
             other => return Err(unread(other)),
         };
         if terms.iter().any(|prior| same_slot(prior, &term)) {
@@ -738,6 +752,17 @@ fn chosen_counter_removal<A>(
     })
 }
 
+/// CR 701.68a: N -1/-1 counters on a creature you control.
+fn blight_term<M, A>(amount: Quantity) -> CostTerm<M, A> {
+    CostTerm::PlaceCounters {
+        subject: CounterPlacementSubject::Chosen {
+            filter: kir::Pred::creatures(),
+        },
+        counter: kir::CounterKind::MinusOneMinusOne,
+        amount,
+    }
+}
+
 fn same_slot<A>(left: &CostTerm<ManaCost, A>, right: &CostTerm<ManaCost, A>) -> bool {
     if let (CostTerm::Object { cost: left }, CostTerm::Object { cost: right }) = (left, right) {
         return std::mem::discriminant(left) == std::mem::discriminant(right);
@@ -745,48 +770,36 @@ fn same_slot<A>(left: &CostTerm<ManaCost, A>, right: &CostTerm<ManaCost, A>) -> 
     std::mem::discriminant(left) == std::mem::discriminant(right)
 }
 
-/// CR 601.2b, 601.2f-h: "As an additional cost to cast this spell, [act on]
-/// a/an [quality]." The caster chooses the one object after mana and acts
-/// on it as part of the total cost; a term that chooses no single object
-/// has no runtime row and rejects. CR 107.3a, 119.4: "...pay N life" pays
-/// N, or the X the caster announced.
-pub(super) fn spell_additional(
-    costs: &[ast::Cost],
-    line: &str,
-    definition: &Definition,
-) -> Result<CastOption, Failure> {
-    let required = |term| {
-        let role = CastRole::Extra {
-            required: true,
-            repeat: false,
-        };
-        CastOption {
-            terms: vec![term],
-            ..CastOption::new(None, role)
-        }
-    };
-    let reject =
-        |detail: &str| unsupported("additional-cost", format!("kind:additional-cost:{detail}"));
-    let [cost] = costs else {
-        return Err(reject("terms"));
-    };
-    if definition.required_terms().next().is_some() {
-        return Err(reject("printed"));
-    }
+fn unread_additional(detail: &str) -> Failure {
+    unsupported("additional-cost", format!("kind:additional-cost:{detail}"))
+}
+
+/// CR 107.3a, 118.8, 601.2f-h: one cost beside the mana cost. "Pay N life"
+/// pays N, or the X the caster announced; "[act on] N [quality]" acts on
+/// objects the caster chooses.
+fn additional_term(cost: &ast::Cost, line: &str) -> Result<SpellCostTerm, Failure> {
     if let ast::Cost::PayLife(pay) = cost {
         let (amount, printed) = if crate::rules::pays_x_life(cost) {
             (CostQuantity::X, "X".to_owned())
         } else if pay.multiplier.is_none() {
-            let amount = fixed_positive_amount(&pay.amount).map_err(|_| reject("life"))?;
+            let amount =
+                fixed_positive_amount(&pay.amount).map_err(|_| unread_additional("life"))?;
             let printed = amount.to_string();
             (CostQuantity::Fixed(amount), printed)
         } else {
-            return Err(reject("life"));
+            return Err(unread_additional("life"));
         };
-        if line != format!("As an additional cost to cast this spell, pay {printed} life.") {
-            return Err(reject("printed"));
+        if !line.contains(&format!("pay {printed} life")) {
+            return Err(unread_additional("printed"));
         }
-        return Ok(required(CostTerm::PayLife { amount }));
+        return Ok(CostTerm::PayLife { amount });
+    }
+    if let ast::Cost::Blight(blight) = cost {
+        let amount = fixed_positive_amount(&blight.amount)?;
+        if !line.contains(&format!("blight {amount}")) {
+            return Err(unread_additional("printed"));
+        }
+        return Ok(blight_term(amount));
     }
     if !matches!(
         cost,
@@ -797,55 +810,147 @@ pub(super) fn spell_additional(
             | ast::Cost::Exile(_)
             | ast::Cost::Return(_)
     ) {
-        return Err(reject(&variant(cost)));
+        return Err(unread_additional(&variant(cost)));
     }
-    if !line.starts_with("As an additional cost to cast this spell, ") {
-        return Err(reject("printed"));
+    let cost =
+        chosen::lower(cost).map_err(|_| unread_additional(&format!("{}-filter", variant(cost))))?;
+    if cost.another {
+        return Err(unread_additional("chosen_count"));
     }
-    let cost = chosen::lower(cost).map_err(|_| reject(&format!("{}-filter", variant(cost))))?;
-    if !(cost.fixed_count() == Some(1) || cost.announces_x()) || cost.another {
-        return Err(reject("chosen_count"));
-    }
-    Ok(required(CostTerm::Object {
+    Ok(CostTerm::Object {
         cost: ObjectCost::Chosen(cost),
-    }))
+    })
+}
+
+/// CR 118.8, 601.2b: "As an additional cost to cast this spell, [costs]",
+/// "..., [cost] or [cost]", of which each cast pays one, or "..., you may
+/// [cost]" with what the choice takes off the mana. The option is declared
+/// before targets and paid with the locked total.
+pub(super) fn spell_additional(
+    printed: &ast::AbilityAdditionalCost,
+    line: &str,
+    definition: &Definition,
+) -> Result<Vec<CastOption>, Failure> {
+    let ast::AbilityAdditionalCost {
+        ability_word: _,
+        costs,
+        optional,
+        cost_modifications,
+        variable_constraints: None,
+    } = printed
+    else {
+        return Err(unread_additional("variable-constraints"));
+    };
+    let own = |option: &CastOption| {
+        option.keyword.is_none() && (option.announced_extra() || option.required())
+    };
+    let prefix = match optional {
+        Some(_) => "As an additional cost to cast this spell, you may ",
+        None => "As an additional cost to cast this spell, ",
+    };
+    if !line.starts_with(prefix) || definition.cast_options.iter().any(own) {
+        return Err(unread_additional("printed"));
+    }
+    let extra = |costs: &[ast::Cost], role| {
+        let mut option = CastOption::new(None, role);
+        for cost in costs {
+            match cost {
+                ast::Cost::Mana(mana) if role == CastRole::Branch && option.mana.is_none() => {
+                    option.mana = Some(mana_cost(&keywords::printed_mana(unmultiplied(mana)?))?);
+                }
+                // CR 701.67a: "waterbend [cost]" pays that mana.
+                ast::Cost::Waterbend(bend) if option.mana.is_none() => {
+                    let words = format!("waterbend {}", keywords::printed_mana(&bend.symbols));
+                    if !line.contains(&words) {
+                        return Err(unread_additional("printed"));
+                    }
+                    let mana = activation_mana(&bend.symbols, "additional-cost")?;
+                    option.label = "Waterbend".into();
+                    option.mana = Some(mana.base);
+                    option.hybrid = mana.hybrid;
+                    option.x = mana.x;
+                    option.tap_generic = true;
+                }
+                cost => option.terms.push(additional_term(cost, line)?),
+            }
+        }
+        Ok::<_, Failure>(option)
+    };
+    if let ([ast::Cost::Choice(choice)], None, None) =
+        (costs.as_slice(), optional, cost_modifications)
+    {
+        return choice
+            .options
+            .iter()
+            .map(|costs| extra(costs, CastRole::Branch))
+            .collect();
+    }
+    let role = CastRole::Extra {
+        required: optional.is_none(),
+        repeat: false,
+    };
+    let mut option = extra(costs, role)?;
+    if let Some(changes) = cost_modifications {
+        let less = match (changes.as_slice(), option.chosen_object()) {
+            ([change], Some(cost)) if optional.is_some() => paid_reduction(change, cost),
+            _ => None,
+        };
+        option.less = Some(less.ok_or_else(|| unread_additional("cost-modifications"))?);
+    }
+    Ok(vec![option])
+}
+
+/// CR 601.2f: "This spell costs {N} less to cast for each [object] [paid]
+/// this way."
+fn paid_reduction(
+    change: &ast::CostModification,
+    cost: &ChosenObjectCost,
+) -> Option<mtg_contracts::PaidReduction> {
+    use ast::ObjectRelationEventResultEvent as Event;
+    let ast::CostModification {
+        change,
+        multiplier: Some(multiplier),
+        bindings: None,
+        minimum_total_mana: None,
+        maximum_reduction: None,
+        colored_only: None,
+        only_color: None,
+        condition: None,
+    } = change
+    else {
+        return None;
+    };
+    let (ast::CostModificationChangeDirection::Reduce, [amount], ast::Amount::Count(counted)) =
+        (change.direction, change.symbols.as_slice(), &**multiplier)
+    else {
+        return None;
+    };
+    let mut of = (*counted.of).clone();
+    let ast::ObjectRelation::EventResult(paid) = *of.relation.take()? else {
+        return None;
+    };
+    let event = match cost.action {
+        ChosenCostAction::Sacrifice => Event::Sacrifice,
+        ChosenCostAction::Exile { .. } => Event::Exile,
+        ChosenCostAction::Tap => Event::Tap,
+        _ => return None,
+    };
+    // The counted noun names the chosen objects again.
+    let noun = match present_fields(&of).as_slice() {
+        ["cls"] => true,
+        ["types"] => crate::operands::lower_cost_permanent_filter(&of).ok()? == cost.filter,
+        _ => false,
+    };
+    let whole = paid.event == event
+        && paid.scope == ast::ObjectRelationEventResultScope::ThisWay
+        && paid.period.is_none()
+        && paid.who.is_none()
+        && noun;
+    let amount = amount.parse().ok().filter(|amount| *amount > 0)?;
+    whole.then_some(mtg_contracts::PaidReduction::Each(amount))
 }
 
 pub(super) fn this_spell_cost_paid(condition: &ast::Condition) -> bool {
     matches!(condition, ast::Condition::Variant28(paid)
         if matches!(paid.what.as_ref(), ast::ObjectRef::This(source) if source.noun == "spell"))
-}
-
-/// CR 601.2b, 701.68: the option is declared before targets and paid with
-/// the locked total. The payer chooses one creature at settlement.
-pub(super) fn optional_additional(
-    costs: &[ast::Cost],
-    line: &str,
-    definition: &Definition,
-) -> Result<CastOption, Failure> {
-    let reject = || unsupported("additional-cost", "kind:additional-cost:optional");
-    let [ast::Cost::Blight(blight)] = costs else {
-        return Err(reject());
-    };
-    let amount = fixed_positive_amount(&blight.amount)?;
-    if line != format!("As an additional cost to cast this spell, you may blight {amount}.")
-        || definition
-            .cast_options
-            .iter()
-            .any(|option| option.optional() || option.required())
-    {
-        return Err(reject());
-    }
-    let placed = CostTerm::PlaceCounters {
-        subject: CounterPlacementSubject::Chosen {
-            filter: kir::Pred::creatures(),
-        },
-        counter: kir::CounterKind::MinusOneMinusOne,
-        amount,
-    };
-    let role = CastRole::Extra {
-        required: false,
-        repeat: false,
-    };
-    Ok(keywords::cast_option(None, role, &[placed]))
 }

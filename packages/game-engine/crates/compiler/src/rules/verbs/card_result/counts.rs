@@ -1,0 +1,365 @@
+//! Linked result counts, step quantity producers, and per-member quantity sequences.
+
+use super::super::{
+    Amount, Atom, Failure, Instruction, PlayerExpr, Ref, SetExpr, StepCx, Verb, ast, kir, named,
+    operand, pilot_player, references,
+};
+use super::{Arrival, ResultFamily, ThisWay, keep, link, produced, this_way};
+
+/// CR 701.26a, 608.2h: how many permanents the step `node`, named `id`,
+/// tapped, for a filter every permanent it was picked from passed.
+fn tapped(
+    way: &ThisWay<'_>,
+    node: &kir::Node,
+    id: u32,
+    you: &PlayerExpr,
+) -> Result<Amount, Failure> {
+    let refused = || operand("result", "tapped_filter");
+    let from = kir::step_producer_verb(node).and_then(|step| step.out_of().cloned());
+    let Some(SetExpr::Matching {
+        zone: kir::ZoneExpr::Battlefield,
+        filter,
+    }) = from
+    else {
+        return Err(refused());
+    };
+    let printed = crate::operands::lower_permanent_filter(&way.filter, you)?;
+    if way.who.is_some() || !printed.0.iter().all(|atom| filter.0.contains(atom)) {
+        return Err(refused());
+    }
+    Ok(Amount::Var {
+        of: Ref::kept(id, kir::StepRole::Amount),
+    })
+}
+
+/// CR 109.4, 608.2h: how many permanents an earlier step destroyed or
+/// exiled were last controlled by `player`. Each is read as it last existed
+/// on the battlefield, so its filter is a permanent's.
+/// CR 701.8, 614.6: a destroyed permanent need not have reached a
+/// graveyard. Only an explicit arrival clause tests the final destination.
+pub(in super::super) fn last_controlled_count(
+    cx: &mut StepCx<'_>,
+    filter: &ast::ObjectFilter,
+    player: PlayerExpr,
+) -> Result<Amount, Failure> {
+    let way = this_way(filter)?
+        .filter(|way| {
+            way.who.is_none()
+                && matches!(
+                    way.family,
+                    ResultFamily::Destroy | ResultFamily::Exile | ResultFamily::ToGraveyard
+                )
+        })
+        .ok_or_else(|| operand("result", "last_controller"))?;
+    let mut filter =
+        crate::operands::lower_permanent_filter(&way.filter, &PlayerExpr::you(cx.context))?;
+    filter.0.push(Atom::ControlledBy { player });
+    let (index, id) = link(cx, way.family)?;
+    let destination = match way.reached {
+        None => None,
+        Some(Arrival::Graveyard(ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Any))
+            if ResultFamily::Destroy.produces(produced(cx, index)) =>
+        {
+            Some(kir::ZoneExpr::Graveyards)
+        }
+        Some(_) => return Err(operand("result", "last_controller")),
+    };
+    Ok(Amount::Count {
+        set: SetExpr::Past {
+            of: kir::Past::Kept { id },
+            reached: destination,
+            filter,
+        },
+    })
+}
+
+pub(in super::super) fn linked_count(
+    cx: &mut StepCx<'_>,
+    filter: &ast::ObjectFilter,
+) -> Result<Option<Amount>, Failure> {
+    use ast::{ObjectRelationEventResultEvent as Event, ObjectRelationEventResultScope::ThisWay};
+
+    if let Some(ast::ObjectRelation::EventResult(relation)) = filter.relation.as_deref()
+        && relation.event == Event::Draw
+    {
+        let mut filter = filter.clone();
+        filter.relation = None;
+        if relation.scope != ThisWay
+            || relation.who.is_some()
+            || relation.period.is_some()
+            || !crate::operands::lower_card_filter(&filter)?.is_empty()
+        {
+            return Err(operand("result", "qualified_draw_count"));
+        }
+        let (_, id) = link(cx, ResultFamily::Draw)?;
+        return Ok(Some(Amount::Var {
+            of: Ref::kept(id, kir::StepRole::Amount),
+        }));
+    }
+
+    let Some(way) = this_way(filter)? else {
+        return Ok(None);
+    };
+    let who = way.who.map(|who| pilot_player(cx, who)).transpose()?;
+    let (index, id) = link(cx, way.family)?;
+    let Instruction::Kernel { node, .. } = &cx.program.instructions[index];
+    if way.family == ResultFamily::Tap {
+        return tapped(&way, node, id, &PlayerExpr::you(cx.context)).map(Some);
+    }
+    let milled = index + 1 == cx.program.instructions.len()
+        && matches!(produced(cx, index), Verb::Mill { player, .. }
+            if (cx.program.targets.get(cx.floor.targets..).unwrap_or_default().iter())
+                .any(|target| *player == PlayerExpr::target(target.slot)));
+    let set = way.members(node, kir::Past::Kept { id }, who, cx.context, milled)?;
+    Ok(Some(Amount::Count { set }))
+}
+
+/// CR 608.2h, 701.9a: "the greatest number of cards a player discarded this
+/// way": each player of the group bound in turn, counting the earlier
+/// discard's cards that player controls, their own (CR 108.4a).
+pub(in super::super) fn greatest_discarded(
+    cx: &mut StepCx<'_>,
+    extremum: &ast::AmountPerPlayerExtremum,
+) -> Result<Amount, Failure> {
+    let ast::PerPlayerCount::EventResult(count) = &*extremum.count else {
+        return Err(operand("amount", "per_player_extremum:count"));
+    };
+    let players = pilot_player(cx, &extremum.among)?;
+    if !players.is_group() {
+        return Err(operand("amount", "per_player_extremum:among"));
+    }
+    let mut of = (*count.of).clone();
+    if of.relation.is_some() {
+        return Err(operand("amount", "per_player_extremum:relation"));
+    }
+    of.relation = Some(Box::new(ast::ObjectRelation::EventResult(Box::new(
+        ast::ObjectRelationEventResult {
+            period: None,
+            who: None,
+            event: ast::ObjectRelationEventResultEvent::Discard,
+            scope: ast::ObjectRelationEventResultScope::ThisWay,
+        },
+    ))));
+    let Some(Amount::Count {
+        set: SetExpr::Past {
+            of,
+            reached,
+            mut filter,
+        },
+    }) = linked_count(cx, &of)?
+    else {
+        return Err(operand("amount", "per_player_extremum:result"));
+    };
+    let member = cx.vars.bind();
+    filter.0.push(kir::Atom::ControlledBy {
+        player: PlayerExpr::Is {
+            who: Ref::BoundVar { id: member.id() },
+        },
+    });
+    Ok(Amount::Greatest {
+        var: member.id(),
+        over: kir::Domain::players(players),
+        of: Box::new(Amount::Count {
+            set: SetExpr::Past {
+                of,
+                reached,
+                filter,
+            },
+        }),
+    })
+}
+
+/// CR 603.2, 608.2c: lower the account's quantity producer. A local step
+/// yields what it actually did in the same sequence.
+pub(in super::super) fn counted(
+    cx: &mut StepCx<'_>,
+    amount: &ast::Amount,
+) -> Result<Amount, Failure> {
+    use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
+
+    let unproved = || operand("amount", "quantity_unproved");
+    let Some(references::Resolved {
+        entry: RefEntry::Ref(row),
+    }) = references::amount(amount)
+    else {
+        return Err(unproved());
+    };
+    let ResolvedRef::StepResult(producer) = row.r#ref.as_ref() else {
+        return Err(unproved());
+    };
+    if producer.role != StepResultRole::Quantity {
+        return Err(unproved());
+    }
+    // CR 113.10, 603.2c: a granted ability reads its own occurrence.
+    // The innermost quote excludes both the granting trigger and outer quotes.
+    let quoted = references::in_quoted();
+    if quoted || producer.step.ends_with("/trigger") {
+        if quoted {
+            let (grant, _) = row.path.rsplit_once("/ability/").ok_or_else(unproved)?;
+            if producer.step.strip_suffix("/ability/trigger") != Some(grant) {
+                return Err(unproved());
+            }
+        }
+        return if cx.event.supplies_amount(kir::EventAmountRole::Occurrence) {
+            Ok(Amount::Var {
+                of: Ref::EventAmount,
+            })
+        } else {
+            Err(operand("amount", "quantity_event_unavailable"))
+        };
+    }
+
+    if producer
+        .step
+        .strip_prefix("/costs/")
+        .is_some_and(|slot| slot.parse::<usize>().is_ok())
+    {
+        return Ok(Amount::Var {
+            of: Ref::Past {
+                of: kir::Past::Cost,
+                role: kir::StepRole::Amount,
+                side: None,
+            },
+        });
+    }
+
+    let from = named::instruction(cx, &producer.step).ok_or_else(unproved)?;
+    let Instruction::Kernel { node, .. } = &cx.program.instructions[from];
+    if node.pays_any() {
+        return Ok(Amount::Var {
+            of: Ref::kept(keep(cx, from), kir::StepRole::Amount),
+        });
+    }
+    // What each of several players did is no one number.
+    let verb = kir::step_producer_verb(node)
+        .filter(|step| !step.repeats)
+        .ok_or_else(unproved)?
+        .verb;
+    if !kir::producer_signature(verb)
+        .is_some_and(|signature| signature.projections.contains(&kir::StepRole::Amount))
+    {
+        return Err(unproved());
+    }
+    let several = match verb {
+        Verb::Discard { player, .. }
+        | Verb::Sacrifice { player, .. }
+        | Verb::Draw { player, .. }
+        | Verb::Mill { player, .. }
+        | Verb::GainLife { player, .. }
+        | Verb::LoseLife { player, .. } => player.is_group(),
+        Verb::Move {
+            what:
+                kir::SetExpr::Matching {
+                    zone: kir::ZoneExpr::Hand { of } | kir::ZoneExpr::Graveyard { of },
+                    ..
+                },
+            ..
+        } => of.is_group(),
+        _ => false,
+    };
+    if several {
+        return Err(operand("amount", "quantity_per_member"));
+    }
+    let id = keep(cx, from);
+    Ok(Amount::Var {
+        of: Ref::kept(id, kir::StepRole::Amount),
+    })
+}
+
+/// CR 608.2e: a step reading a group discard's per-player actual and
+/// its producer belong to one player binder.
+pub(in super::super) fn member_quantity_sequence(
+    sentence: &ast::Sentence,
+) -> Option<(std::ops::RangeInclusive<usize>, Vec<&ast::PlayerRef>)> {
+    use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
+
+    let steps = &sentence.steps;
+    let mut sequence = None;
+    for (from, action) in steps.iter().enumerate() {
+        let ast::Effect::Discard(discard) = action else {
+            continue;
+        };
+        if !matches!(
+            discard.who.as_ref(),
+            ast::PlayerRef::EachPlayer(_) | ast::PlayerRef::EachOpponent(_)
+        ) {
+            continue;
+        }
+        // CR 101.4, 608.2f: every player chooses how many before any draws.
+        if matches!(&*discard.what, ast::CostDiscardWhat::ObjectRef(cards)
+            if matches!(&**cards, ast::ObjectRef::Filter(cards)
+                if cards.up_to == Some(true) || matches!(&*cards.count, ast::Amount::Chosen(_))))
+        {
+            continue;
+        }
+        let path = references::step_path(action)?;
+        let mut readers = steps
+            .iter()
+            .enumerate()
+            .skip(from + 1)
+            .filter_map(|(at, action)| {
+                let mut reads = false;
+                action.visit_operands(|_, node| {
+                    if let ast::AbilityNode::Amount(amount) = node
+                        && let Some(references::Resolved {
+                            entry: RefEntry::Ref(row),
+                        }) = references::amount(amount)
+                        && let ResolvedRef::StepResult(producer) = row.r#ref.as_ref()
+                        && producer.role == StepResultRole::Quantity
+                        && producer.step == path
+                    {
+                        reads = true;
+                    }
+                });
+                reads.then_some(at)
+            });
+        let Some(last) = readers.next_back() else {
+            continue;
+        };
+        if sequence.is_some() {
+            return None;
+        }
+        let mut subjects = Vec::with_capacity(last - from + 1);
+        subjects.push(discard.who.as_ref());
+        for action in &steps[from + 1..=last] {
+            let who = match action {
+                ast::Effect::CreateToken(step) => step.who.as_deref()?,
+                ast::Effect::Draw(step) => &step.who,
+                _ => return None,
+            };
+            if who != discard.who.as_ref() {
+                return None;
+            }
+            subjects.push(who);
+        }
+        sequence = Some((from..=last, subjects));
+    }
+    sequence
+}
+
+/// CR 608.2c, 608.2h: "for each [kind] counter removed this way" is the
+/// number the block's one removal took off its one permanent.
+pub(in super::super) fn counters_removed(
+    cx: &mut StepCx<'_>,
+    removed: &ast::AmountVariantCounterRemoval,
+) -> Result<Amount, Failure> {
+    let ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(counter) =
+        removed.counter.as_ref()
+    else {
+        return Err(operand("result", "removed_counter_kind"));
+    };
+    let kind = crate::operands::object_counter_kind(&counter.r#type)?;
+    let (index, id) = link(cx, ResultFamily::RemoveCounters)?;
+    match cx.program.instructions[index].verb() {
+        Some(Verb::RemoveCounters {
+            from: SetExpr::One { .. },
+            counter: Some(taken),
+            ..
+        }) if *taken == kind && removed.scope == ast::AmountVariantLifeChangeScope::ThisWay => {
+            Ok(Amount::Var {
+                of: Ref::kept(id, kir::StepRole::Amount),
+            })
+        }
+        _ => Err(operand("result", "removed_counters")),
+    }
+}

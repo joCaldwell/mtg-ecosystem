@@ -4,7 +4,7 @@ import { COLOR_WORDS } from './live-faces.ts';
 import { causer, END_WORDS, eventAt, ZONE_WORDS, type Draft, type Lines, type Offer } from './live-log-drafts.ts';
 import { seatHandle, type View } from './live-printings.ts';
 import { madeBy, type Under } from './log-causes.ts';
-import { amount, list, lower, plural, sameCard, seatOwns, seatWords, type Card, type LogPart, type VisibleObject } from './log-lines.ts';
+import { amount, changeWords, joined, list, lossWords, lower, plural, sameCard, seatOwns, seatWords, type Card, type LogPart, type VisibleObject } from './log-lines.ts';
 import { revealsIn } from './reveal-feed.ts';
 
 /** Mulligans and keeps from the opening's public tally. CR 103.5: a hand of
@@ -39,8 +39,8 @@ export function revealed(lines: Lines, before: View | null, view: View, events: 
   for (const [k, { player, looked, from, cards, source }] of revealsIn(events, view, before).entries()) {
     lines.at = at[k];
     const what = looked ? `Looked at ${seatOwns(view, player)} ${from}: ` : `Revealed from ${ZONE_WORDS[from]}: `;
-    lines.add(looked ? view.viewer : player, [what, ...cards.flatMap((oracle_id, i): LogPart[] => [...(i ? [', '] : []), { oracle_id }]), ...(source ? ['\u00a0· ', { object: source }] : [])], { did: { what: 'revealed',
-      phrase: looked ? [`looked at ${seatOwns(view, player)} ${from}`] : ['revealed ', cards.length === 1 ? { oracle_id: cards[0]! } : plural(cards.length, 'card')] } });
+    lines.add(looked ? view.viewer : player, [what, ...cards.flatMap((oracle_id, i): LogPart[] => [...(i ? [', '] : []), { oracle_id, shows: 'front' }]), ...(source ? ['\u00a0· ', { object: source }] : [])], { did: { what: 'revealed',
+      phrase: looked ? [`looked at ${seatOwns(view, player)} ${from}`] : ['revealed ', cards.length === 1 ? { oracle_id: cards[0]!, shows: 'front' } : plural(cards.length, 'card')] } });
   }
 }
 
@@ -52,7 +52,10 @@ export function counted(lines: Lines, was: ReadonlyMap<string, VisibleObject>, n
   const said: { readonly key: string; readonly words: string; readonly objects: VisibleObject[]; readonly draft: Draft }[] = [];
   for (const [i, e] of events.entries()) {
     if (e.kind !== 'counters_changed' || e.holder.entity !== 'object') continue;
-    const object = now.get(e.holder.object) ?? was.get(e.holder.object), delta = amount(e.current) - amount(e.previous);
+    const id = e.holder.object, delta = amount(e.current) - amount(e.previous);
+    // One that transforms later in these events had its old face when they changed.
+    const turns = events.some((x, k) => k > i && x.kind === 'face_changed' && x.change === 'transformed' && x.object === id);
+    const object = (turns ? was.get(id) : undefined) ?? now.get(id) ?? was.get(id);
     if (!object || !delta) continue;
     const words = ` ${delta > 0 ? 'got' : 'lost'} ${plural(Math.abs(delta), `${e.counter} counter`)}`;
     const key = JSON.stringify([object.controller, words, lines.part(i)]);
@@ -106,16 +109,16 @@ export function prevented(lines: Lines, view: View, was: ReadonlyMap<string, Vis
 
 /** Mana a triggered mana ability or a resolution added (CR 605.1b, 608.2),
  * at its event, under who controls its source: "Utopia Sprawl added {U}".
- * A long amount is a number before its symbol. */
+ * A long amount is a number before its symbol; without a source to name, the player leads. */
 export function manaAdded(lines: Lines, view: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
   for (const [i, e] of events.entries()) {
     if (e.kind !== 'mana_added') continue;
     const object = e.source ? now.get(e.source) ?? was.get(e.source) : undefined;
-    const by: LogPart = object ? { object } : e.oracle_id ? { oracle_id: e.oracle_id } : 'An ability';
+    const by: LogPart | null = object ? { object } : e.oracle_id ? { oracle_id: e.oracle_id } : null;
     const mana = e.mana.map(({ color, amount: n }) => (amount(n) > 5 ? `${n} {${color}}` : `{${color}}`.repeat(amount(n)))).join(e.mana.some((m) => amount(m.amount) > 5) ? ' ' : '');
     const words = `added ${mana}${e.player === e.controller ? '' : ` for ${seatWords(view, e.player)}`}`;
     lines.at = i;
-    lines.add(e.controller, [by, ` ${words}`], { did: { what: 'mana', phrase: [words] } });
+    lines.add(e.controller, by ? [by, ` ${words}`] : [`A${words.slice(1)}`], { did: { what: 'mana', phrase: [words] } });
   }
 }
 
@@ -168,12 +171,23 @@ const SKIPPED = {
   untap: 'the untap step', upkeep: 'the upkeep step', draw: 'the draw step',
 } as const;
 
-/** Each extra turn (CR 500.7), in that turn, and each skip (CR 614.10), in the turn it came in. */
-export function scheduled(lines: Lines, events: readonly VisibleTableEvent[]): void {
+/** Each extra turn or phase and each skip an effect gave (CR 500.7-8, 614.10), each extra turn in that
+ * turn, each part skipped, and each change to day or night, in the turn it came in: a permanent that did it is named, unless it has no name (CR 708.2a). */
+export function scheduled(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
   for (const [i, e] of events.entries()) {
     lines.at = i;
-    if (e.kind === 'turn_began' && e.extra) lines.add(e.player, ['Started an extra turn']);
-    else if (e.kind === 'skipped') lines.add(e.player, [`Skipped ${SKIPPED[e.what]}`]);
+    // CR 732.1: the game's own, so it reads under whose turn it is.
+    if (e.kind === 'day_night_changed') lines.add(lines.owner(), [`It became ${e.to}`], { did: { what: 'day_night', phrase: [`it became ${e.to}`] } });
+    else if (e.kind === 'turn_began' && e.extra) lines.add(e.player, ['Started an extra turn']);
+    else if (e.kind === 'skipped') {
+      const object = e.source ? now.get(e.source) ?? was.get(e.source) : undefined;
+      const by: LogPart | null = !e.oracle_id ? null : object ? { object } : { oracle_id: e.oracle_id };
+      lines.add(e.player, by ? [`Skipped ${SKIPPED[e.what]} because of `, by] : [`Skipped ${SKIPPED[e.what]}`]);
+    } else if (e.kind === 'schedule_changed') {
+      const { change } = e, n = change.kind === 'extra_turns' ? change.count : change.kind === 'skip' && change.times.kind === 'next' ? change.times.count : undefined;
+      const said = changeWords(change, n);
+      lines.add(e.player, [`${said[0]!.toUpperCase()}${said.slice(1)}`], { did: { what: 'scheduled', change, ...(n === undefined ? {} : { n }) } });
+    }
   }
 }
 
@@ -186,10 +200,10 @@ export function copied(lines: Lines, was: ReadonlyMap<string, VisibleObject>, no
     const object = e.kind === 'became_copy' ? was.get(e.object) ?? now.get(e.object) : undefined;
     if (e.kind !== 'became_copy' || !object) continue;
     lines.at = i;
-    const subject: Card = object.copied_oracle_id && object.oracle_id && !object.face_down ? { oracle_id: object.oracle_id } : object;
+    const subject: Card = object.copied_oracle_id && object.oracle_id && !object.face_down ? { oracle_id: object.oracle_id, shows: 'front' } : object;
     const shown = now.get(e.object), once = events.filter((x) => x.kind === 'became_copy' && x.object === e.object).length === 1;
     const name = once && shown && !shown.face_down && shown.names?.[0] !== was.get(e.object)?.names?.[0] ? shown.names?.[0] : undefined;
-    lines.group(object.controller, ' became a copy of ', subject, { after: [e.copied_oracle_id ? { oracle_id: e.copied_oracle_id } : name ?? 'another permanent'], subject: true, what: 'copied' });
+    lines.group(object.controller, ' became a copy of ', subject, { after: [e.copied_oracle_id ? { oracle_id: e.copied_oracle_id, ...(once && shown?.copied_oracle_id === e.copied_oracle_id && shown.names ? { shows: shown.names } : {}) } : name ?? 'another permanent'], subject: true, what: 'copied' });
   }
 }
 
@@ -203,8 +217,8 @@ export function turned(lines: Lines, was: ReadonlyMap<string, VisibleObject>, no
     if (!object) continue;
     lines.at = i;
     // Transformed once since the view before, that view shows the face it had.
-    const from = was.get(e.object), up = now.get(e.object)?.names?.[0];
-    const both = e.change === 'transformed' && from && !from.face_down && up && from.names?.[0] !== up && events.filter((x) => x.kind === 'face_changed' && x.object === e.object).length === 1;
+    const from = was.get(e.object), seen = now.get(e.object), name = seen?.names?.[0], up = seen?.token ? name?.replace(/ Token$/, '') : name;
+    const both = e.change === 'transformed' && from && !from.face_down && up && from.names?.[0] !== name && events.filter((x) => x.kind === 'face_changed' && x.object === e.object).length === 1;
     const words = [e.change !== 'transformed' ? ' was turned face up' : both ? ` transformed into ${up}` : ' transformed'], card = both ? from : object;
     lines.add(object.controller, [{ object: card }, ...words], { did: { what: 'turned', cards: [card], words } });
   }
@@ -246,7 +260,8 @@ export function keyworded(lines: Lines, before: View, view: View, was: ReadonlyM
 }
 
 /** Each designation core publishes, at its event: a goad (CR 701.15a), a
- * monstrosity (CR 701.37a) or a Room's door by its printed half (CR 709.5e).
+ * monstrosity (CR 701.37a), an exiled card that became plotted (CR 702.170c) or
+ * a Room's door by its printed half (CR 709.5e).
  * Core sends none for a Ring-bearer or a prepared permanent: their tempt and
  * prepare-copy lines name them. */
 export function designated(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
@@ -257,6 +272,7 @@ export function designated(lines: Lines, was: ReadonlyMap<string, VisibleObject>
     const { designation: d } = e;
     if (d === 'goaded') lines.group(e.player, DESIGNATED.goaded, object);
     else if (d === 'monstrous') lines.group(e.player, DESIGNATED.monstrous, object, { subject: true });
+    else if (typeof d === 'object' && 'exiled' in d) lines.group(e.player, DESIGNATED.plotted, object, { subject: true });
     else if (typeof d === 'object') lines.add(e.player, ['Unlocked ', { object, half: d.unlocked.half }]);
   }
   lines.at = undefined;
@@ -285,7 +301,9 @@ export function answered(lines: Lines, view: View, events: readonly VisibleTable
     if (e.kind !== 'optional_answered') continue;
     lines.at = i;
     const chose = e.answer ?? (e.player === view.viewer ? asked[e.accepted ? 'accept' : 'decline'] : undefined);
-    lines.add(e.player, [chose ? `Chose “${chose}”` : e.accepted ? 'Said yes' : 'Declined'], { did: { what: e.accepted ? 'accepted' : 'declined', ...(chose ? { phrase: [`chose “${chose}”`] } : {}) } });
+    // An X is a number named, not a button's words.
+    const said = chose && (chose === `X = ${e.number}` ? chose : `“${chose}”`);
+    lines.add(e.player, [said ? `Chose ${said}` : e.accepted ? 'Said yes' : 'Declined'], { did: { what: e.accepted ? 'accepted' : 'declined', ...(said ? { phrase: [`chose ${said}`] } : {}) } });
     if (e.player === view.viewer) asked = {};
   }
   lines.at = undefined;
@@ -387,10 +405,10 @@ export function players(lines: Lines, before: View, view: View, events: readonly
     const left = events.findIndex((e) => e.kind === 'player_left' && e.player === id), gone = events[left];
     const removed = gone?.kind === 'player_left' && gone.permanents ? `\u00a0· ${gone.permanents} permanent${gone.permanents === 1 ? '' : 's'} removed` : '';
     lines.at = left < 0 ? undefined : left;
-    if (player.status === 'left' && prior.status !== 'left') lines.add(id, [`Left the game${removed}`]);
+    if (player.status === 'left' && prior.status !== 'left') lines.add(id, [...lossWords(view, player).flatMap((p) => p ?? []), ...(removed ? [removed] : [])]);
     // CR 708.9: its face-down cards were revealed as they left; a face-down token has no printed card to name.
     const revealed = ({ revealed_face_down = [] }: View) => revealed_face_down.filter((r) => r.owner === id);
-    const rows = revealed(view).slice(revealed(before).length), cards = rows.flatMap(({ oracle_id }) => (oracle_id.startsWith('token:') ? [] : [{ oracle_id }]));
+    const rows = revealed(view).slice(revealed(before).length), cards = rows.flatMap(({ oracle_id }) => (oracle_id.startsWith('token:') ? [] : [{ oracle_id, shows: 'front' as const }]));
     if (cards.length) lines.add(id, [`Revealed ${rows.length === 1 ? 'a face-down card' : 'face-down cards'}: `, ...list(cards, rows.length - cards.length)], { did: { what: 'revealed', cards } });
   }
 }
@@ -409,16 +427,81 @@ export function placed(lines: Lines, events: readonly VisibleTableEvent[]): void
   }
 }
 
+/** A card revealed and then put on top of the library its search shuffled (Personal
+ * Tutor), which no event says: core now knows that library's top card, and it is the card revealed.
+ * One that left the library instead tells nothing of its top, which another copy may be. */
+export function topped(lines: Lines, view: View, events: readonly VisibleTableEvent[]): void {
+  for (const [i, e] of events.entries()) {
+    if (e.kind !== 'shuffled' || events.some((x, k) => k > i && ((x.kind === 'shuffled' && x.player === e.player) || (x.kind === 'library_placed' && x.owner === e.player)
+      || x.kind === 'drawn' && x.player === e.player || (x.kind === 'moved' && [x.from, x.to].some((z) => z.zone === 'library' && z.owner === e.player))))) continue;
+    const top = view.known_library_positions?.find((k) => k.library_owner === e.player && k.position === 1)?.oracle_id, cause = lines.causes[i];
+    if (!top || !cause || !events.some((x, k) => k < i && x.kind === 'revealed' && !x.looked && x.player === e.player && x.cards.includes(top) && lines.causes[k] === cause)) continue;
+    if (events.some((x, k) => k < i && x.kind === 'moved' && x.from.zone === 'library' && x.from.owner === e.player && lines.causes[k] === cause)) continue;
+    const card = { oracle_id: top };
+    lines.at = i;
+    lines.add(e.player, ['Put ', ...list([card]), END_WORDS.top], { did: { what: 'keyword', cards: [card], phrase: ['put ', ...list([card]), END_WORDS.top] } });
+  }
+}
+
+/** This seat's search that found nothing, before the shuffle that ends it: core sends no event for it.
+ * Shown cards it may leave, the seat chose none if none left the library or was revealed. */
+export function searched(lines: Lines, view: View, events: readonly VisibleTableEvent[], offer: Offer): void {
+  const own = view.viewer, shuffle = eventAt(events, (e) => e.kind === 'shuffled' && e.player === own);
+  const at = offer.search === 'empty' ? shuffle ?? eventAt(events, (e) => e.kind === 'departed') : offer.search === 'open' ? shuffle : undefined;
+  if (at === undefined) return;
+  if (offer.search === 'open' && events.some((e) => e.kind === 'library_placed' ? e.owner === own : (e.kind === 'moved' || e.kind === 'revealed') && e.from.zone === 'library' && e.from.owner === own)) return;
+  const [said, phrase] = offer.search === 'empty' ? ['Found no matching cards', 'found no matching cards'] : ['Chose to find nothing', 'chose to find nothing'];
+  lines.at = at - .5;
+  lines.add(own, [said], { did: { what: 'keyword', cards: [], phrase: [phrase] } });
+}
+
+/** A permanent attached to another (CR 701.3a), as the views show it: core sends no event for it. It reads
+ * under the one resolution of the step that has either as its source or a target; one that entered attached says so already. */
+export function attached(lines: Lines, before: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+  for (const o of now.values()) {
+    const host = now.get(o.attached_to ?? ''), prior = was.get(o.handle);
+    if (!host || o.phased_out || prior?.zone.zone !== 'battlefield' || prior.attached_to === o.attached_to) continue;
+    const from = (row: View['stack'][number]) => row.ability?.source.announced ?? row.triggered?.source?.announced ?? row.spell;
+    const by = events.flatMap((e, at) => {
+      const row = e.kind === 'departed' && e.outcome.result === 'resolved' ? before.stack.find((r) => r.handle === e.handle) : undefined;
+      return row && (from(row) === o.handle || row.targets.some((t) => t.announced === o.handle || t.announced === host.handle)) ? [{ at, own: from(row) === o.handle }] : [];
+    });
+    const only = by.length === 1 ? by[0]! : null;
+    lines.at = only?.at;
+    lines.add(o.controller, ['Attached ', { object: o }, ' to ', { object: host }], { did: { what: 'keyword', cards: [o], phrase: ['attached ', ...(only?.own ? [] : [{ object: o }, ' ']), 'to ', { object: host }] } });
+  }
+  lines.at = undefined;
+}
+
 /** Permanents an effect or a cost tapped or untapped (CR 701.26a-b), under the
- * controller of what caused it, else of the first permanent. */
+ * controller of what caused it, else of the first permanent. Core sends one event
+ * for each target: what one cause did to several reads as one line. */
 export function tapped(lines: Lines, before: View, view: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+  const groups: { readonly at: number; readonly cause: Under | null; readonly verb: 'tapped ' | 'untapped '; readonly cards: VisibleObject[] }[] = [];
   for (const [i, e] of events.entries()) {
     if (e.kind !== 'tap_changed') continue;
+    const cards = e.objects.flatMap((h) => now.get(h) ?? was.get(h) ?? []), cause = lines.causes[i] ?? null, verb = e.tapped ? 'tapped ' : 'untapped ';
+    if (!cards.length) continue;
+    // A card already turned since then starts a new line, so the lines keep their order.
+    const same = cause ? groups.filter((g) => g.cause === cause) : [], turned = same.findLastIndex((g) => g.cards.some((c) => cards.some((d) => d.handle === c.handle)));
+    const group = same.slice(turned + 1).find((g) => g.verb === verb);
+    if (group) group.cards.push(...cards);
+    else groups.push({ at: i, cause, verb, cards: [...cards] });
+  }
+  for (const { at, verb, cards } of groups) {
+    lines.at = at;
+    lines.add(causer(lines, before, view, at) ?? cards[0]!.controller, [`${verb[0]!.toUpperCase()}${verb.slice(1)}`, ...list(cards)], { did: { what: 'keyword', cards, phrase: [verb, ...joined(cards)] } });
+  }
+}
+
+/** Permanents a player chose not to untap in their untap step (CR 502.3). */
+export function stayed(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+  for (const [i, e] of events.entries()) {
+    if (e.kind !== 'kept_tapped') continue;
     const cards = e.objects.flatMap((h) => now.get(h) ?? was.get(h) ?? []);
     if (!cards.length) continue;
-    const verb = e.tapped ? 'tapped ' : 'untapped ';
     lines.at = i;
-    lines.add(causer(lines, before, view, i) ?? cards[0]!.controller, [`${verb[0]!.toUpperCase()}${verb.slice(1)}`, ...list(cards)], { did: { what: 'keyword', cards, phrase: [verb, ...list(cards)] } });
+    lines.add(e.player, ['Kept ', ...list(cards), ' tapped']);
   }
 }
 

@@ -33,19 +33,18 @@ pub struct VisiblePlayer<O = ObjectHandle> {
     pub counters: PlayerCounters,
     pub player: PlayerId,
     pub status: PlayerStatus,
+    /// CR 104.3: why this player lost. Absent while they are in the game, and
+    /// for a seat no one played.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lost: Option<PlayerLossReason>,
+    /// CR 104.3e: the card whose effect made this player lose, where one names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lost_to_oracle_id: Option<String>,
     pub life: Quantity,
-    /// Unrestricted mana only; restricted units are in `restricted_mana`.
-    pub mana: BTreeMap<Color, Quantity>,
     /// CR 106.4a-b: players announce the mana left in their pools, so pools
-    /// are public. CR 106.6: restricted units keep their canonical order.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub restricted_mana: Vec<VisibleRestrictedMana>,
-    /// CR 106.4, 500.5, 514.2: the mana by color, restricted units included,
-    /// the engine empties from this pool as the current step ends; mana kept
-    /// until end of turn stays out of it until a cleanup step ends. Absent
-    /// when nothing would empty.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub emptying_mana: BTreeMap<Color, Quantity>,
+    /// are public, with what the mana may be spent on (CR 106.6). Without a
+    /// rule first, each in canonical order.
+    pub mana: Vec<VisibleMana>,
     pub hand_count: u32,
     pub library_count: u32,
     /// CR 119.8: a static rule forbids this player from losing/paying life.
@@ -58,13 +57,9 @@ pub struct VisiblePlayer<O = ObjectHandle> {
 }
 
 impl<O> VisiblePlayer<O> {
-    /// The whole visible pool by color, restricted units included.
+    /// The whole pool by color.
     pub fn mana_total(&self) -> BTreeMap<Color, Quantity> {
-        let mut total = self.mana.clone();
-        for unit in &self.restricted_mana {
-            total.entry(unit.color).or_default().add(&unit.amount);
-        }
-        total
+        crate::shape::by_color(&self.mana)
     }
     pub fn convert_ref<T: for<'a> From<&'a O>>(&self) -> VisiblePlayer<T> {
         VisiblePlayer {
@@ -77,10 +72,10 @@ impl<O> VisiblePlayer<O> {
             counters: self.counters.clone(),
             player: self.player,
             status: self.status,
+            lost: self.lost,
+            lost_to_oracle_id: self.lost_to_oracle_id.clone(),
             life: self.life.clone(),
             mana: self.mana.clone(),
-            restricted_mana: self.restricted_mana.clone(),
-            emptying_mana: self.emptying_mana.clone(),
             hand_count: self.hand_count,
             library_count: self.library_count,
             cant_lose_life: self.cant_lose_life,
@@ -98,10 +93,10 @@ impl<O> VisiblePlayer<O> {
             counters: self.counters,
             player: self.player,
             status: self.status,
+            lost: self.lost,
+            lost_to_oracle_id: self.lost_to_oracle_id,
             life: self.life,
             mana: self.mana,
-            restricted_mana: self.restricted_mana,
-            emptying_mana: self.emptying_mana,
             hand_count: self.hand_count,
             library_count: self.library_count,
             cant_lose_life: self.cant_lose_life,
@@ -210,4 +205,18 @@ where
 pub enum PlayerStatus {
     Live,
     Left,
+}
+
+/// CR 104.3: why a player lost the game.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PlayerLossReason {
+    Poison,
+    CommanderDamage,
+    Life,
+    FailedDraw,
+    /// CR 104.3e: an effect states that the player loses the game.
+    Effect,
+    /// CR 104.3a: the player conceded. No loss event carries it.
+    Conceded,
 }

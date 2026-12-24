@@ -38,7 +38,10 @@ impl ObservationCatalog {
         let non_mana_x = definitions
             .definitions
             .iter()
-            .filter(|d| d.cost_announces_x() && !d.announces_x())
+            .filter(|d| {
+                d.required_terms_announce_x() && !d.announces_x()
+                    || d.cost_announces_x() && d.cast_options.iter().any(|o| o.less.is_some())
+            })
             .map(|d| d.oracle_id.clone())
             .collect();
         Self {
@@ -48,7 +51,8 @@ impl ObservationCatalog {
         }
     }
 
-    /// CR 107.3a: this spell's X pays a cost other than mana.
+    /// CR 107.3a: this spell's X pays a cost other than mana, or its price
+    /// drops by the objects paid.
     pub(crate) fn announces_non_mana_x(&self, oracle_id: &str) -> bool {
         self.non_mana_x.contains(oracle_id)
     }

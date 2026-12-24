@@ -20,15 +20,15 @@ mod mana;
 mod queries;
 mod transfer;
 use mtg_contracts::kir::{
-    ChoiceBy, ChoiceDomain, ChosenValue, Cond, CreatureType, Domain, ManaRequirement, PaidX,
-    PaidXValue, ResolutionCost, Resolved, StepDecision, ValueDomain, ValueKind,
+    ChoiceBy, ChoiceDomain, ChosenValue, Cond, Domain, Past, Resolved, StepDecision, ValueDomain,
 };
 mod evaluated;
 pub(super) use evaluated::denoted_players_in_frame;
 pub(in crate::engine) use queries::places_own_choice;
 mod procedure;
 use super::capacities::REPEAT_LIMIT;
-use evaluated::{StepDecisions, StepProgress, StepResults};
+use evaluated::StepProgress;
+pub(in crate::engine) use evaluated::{KeptSteps, NamedStep, Taken, nothing_kept, result_zone};
 
 /// One announced pick of an APNAP choice: the player it is for and the object.
 type Pick = (PlayerId, ObjectId);
@@ -38,12 +38,14 @@ fn draw_accepted(count: &Quantity) -> bool {
 }
 
 /// The host collects beats while advancing, after the answer was submitted.
+/// `number` is the one the player chose, if they were asked for one.
 fn optional_answered(
     txn: &mut RulesTxn,
     task: &Task,
     node: &Node,
     player: PlayerId,
     accepted: bool,
+    number: Option<&Quantity>,
 ) -> Result<(), String> {
     if txn.table_events.is_some() {
         let source = txn.kernel_root()?.stack_id;
@@ -63,13 +65,13 @@ fn optional_answered(
                 .child(index)
                 .ok_or("invalid kernel continuation address")?;
         }
-        let answer = decision_context::answer_words(task, node, txn, accepted);
+        let answer = decision_context::answer_words(task, node, txn, accepted, number);
         if let Some(events) = &mut txn.table_events {
             events.push(publish::table_events::Beat::OptionalAnswered(
                 player,
                 accepted,
                 source,
-                answer,
+                (answer, number.cloned()),
                 private.then_some(player),
             ));
         }
@@ -252,7 +254,7 @@ pub(super) fn bound_votes(task: &Task, id: u32, word: u32) -> Result<Quantity, S
 /// enclosing object choice picked, and a spell's "all other" set is the
 /// set without the objects an earlier step recorded ("Create X tokens. ...
 /// destroy all other creatures"). Removes each top-level `IsNot{BoundVar}`
-/// and `IsNot{StepResult}` from `filter` and returns the objects they
+/// and `IsNot{Past}` from `filter` and returns the objects they
 /// exclude; an unperformed step excludes nothing.
 fn pool_exclusions(
     txn: &RulesTxn,
@@ -263,7 +265,12 @@ fn pool_exclusions(
     let mut pools = Vec::new();
     filter.0.retain(|atom| match atom {
         Atom::IsNot {
-            object: pool @ (Ref::BoundVar { .. } | Ref::StepResult { .. }),
+            object:
+                pool @ (Ref::BoundVar { .. }
+                | Ref::Past {
+                    of: Past::Kept { .. },
+                    ..
+                }),
         } => {
             pools.push(*pool);
             false
@@ -279,11 +286,8 @@ fn pool_exclusions(
                 excluded.extend(objects.iter().copied());
             }
             pool => {
-                if let Resolved::Present(objects) =
-                    txn.evaluated_objects(task, &SetExpr::Pool { pool })?
-                {
-                    excluded.extend(objects);
-                }
+                let id = pool.kept_id().ok_or("invalid excluded pool")?;
+                excluded.extend(txn.kept_incarnations(task, id)?);
             }
         }
     }
@@ -307,11 +311,6 @@ enum Stage {
     },
     Complete {
         outcomes: Vec<InstructionOutcome>,
-        results: StepResults,
-        /// CR 118.12: each decision step's record, for a later sibling's
-        /// "if you do/don't" (`decide`).
-        #[serde(default, skip_serializing_if = "StepDecisions::is_empty")]
-        decisions: StepDecisions,
         first_batch: u64,
     },
     Step(StepProgress),
@@ -387,13 +386,10 @@ enum AskKind {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         up_to: bool,
     },
-    /// CR 106.4, 608.2d: the recipient names one of `colors` for the whole
-    /// `amount`, or with `split` one for each mana.
+    /// CR 106.4, 608.2d: what the recipient is asked about the mana.
     Mana {
         recipient: PlayerId,
-        colors: Vec<Color>,
-        amount: Quantity,
-        split: bool,
+        question: crate::query::mana_made::ManaQuestion,
     },
     /// CR 608.2d: any number of the live `candidates`, chosen together.
     #[serde(rename = "choose_players")]
@@ -465,7 +461,7 @@ impl Task {
             for &index in self.path() {
                 if let Node::ForEach {
                     var,
-                    over: Domain::Players { players },
+                    over: Domain::Players { players, .. },
                     ..
                 } = ancestor
                     && var == id
@@ -767,20 +763,36 @@ impl Task {
 
     /// CR 118.12: the next instruction, only if it follows this step not being accepted.
     pub(in crate::engine) fn on_decline<'a>(&self, txn: &'a RulesTxn) -> Option<&'a Node> {
-        let (&index, parent) = self.path().split_last()?;
-        let Node::Seq(steps) = queries::node_at_path(txn, parent).ok()?.0 else {
-            return None;
+        let frame = txn.kernel_root().ok()?;
+        let program = txn.program_for(txn.entry(frame.stack_id).ok()?).ok()?;
+        let Instruction::Kernel { node, .. } = program.instructions.get(frame.cursor as usize)?;
+        let id = node.kept_at(self.path())?;
+        let next = match self.path().split_last() {
+            None => {
+                let Instruction::Kernel { node, .. } =
+                    program.instructions.get(frame.cursor as usize + 1)?;
+                node
+            }
+            Some((&index, parent)) => {
+                let Node::Seq(steps) = node.at(parent)? else {
+                    return None;
+                };
+                steps.get(index as usize + 1)?
+            }
         };
         let Node::If {
             condition: Cond::Not { condition },
             then,
             otherwise: None,
-        } = steps.get(index as usize + 1)?
+        } = next.unnamed()
         else {
             return None;
         };
-        matches!(condition.as_ref(), Cond::Decision { step, is: StepDecision::Accepted } if *step == index)
-            .then_some(then.as_ref())
+        let accepted = Cond::Past {
+            of: Past::Kept { id },
+            is: StepDecision::Accepted,
+        };
+        (**condition == accepted).then_some(then.as_ref())
     }
 
     /// CR 608.2c: the nearest enclosing pass, only when its total is known.
@@ -798,8 +810,9 @@ impl Task {
                 Node::Seq(children) => {
                     let (before, rest) = children.split_at_checked(index as usize)?;
                     let (current, after) = rest.split_first()?;
-                    let chosen = before.iter().rev().take_while(|n| *n == current).count();
-                    let remaining = after.iter().take_while(|n| *n == current).count();
+                    let same = |step: &&Node| step.unnamed() == current.unnamed();
+                    let chosen = before.iter().rev().take_while(same).count();
+                    let remaining = after.iter().take_while(same).count();
                     if chosen + remaining > 0 {
                         return Some(DecisionProgress {
                             chosen: chosen.try_into().ok()?,
@@ -929,6 +942,9 @@ impl Task {
             ),
             _ => return None,
         };
+        // CR 101.4a: a card picked from a hand stays hidden until every
+        // player has picked; the turn order says who has.
+        let picks = if node.picks_from_hand() { &[] } else { picks };
         let member = *remaining.first()?;
         Some(PublicChoice {
             chooser: decider.unwrap_or(member),
@@ -1059,9 +1075,8 @@ impl RulesTxn {
         instruction_option_objects(self, index)
     }
 
-    /// The pending instruction choice's option, named by its verb; options
-    /// sharing a verb also name the operands that tell them apart ("Move:
-    /// owner library top").
+    /// The pending instruction choice's option in plain words, or `None`
+    /// when no short words are true of it.
     #[inline]
     pub(in crate::engine) fn instruction_option_label(&self, index: u8) -> Option<String> {
         instruction_option_label(self, index)
@@ -1112,66 +1127,36 @@ fn instruction_option_label(txn: &RulesTxn, index: u8) -> Option<String> {
         ChoiceDomain::Words { words } => return words.get(usize::from(index)).cloned(),
         _ => return None,
     };
-    if let Some(Verb::Move { to, .. }) = options.get(usize::from(index))?.verb() {
-        match to {
-            mtg_contracts::kir::Destination::OwnerLibraryTop => return Some("Top".into()),
-            mtg_contracts::kir::Destination::OwnerLibraryBottom => return Some("Bottom".into()),
-            mtg_contracts::kir::Destination::OwnerLibraryNth { depth } => {
+    let option = options.get(usize::from(index))?.verb();
+    if let Some(verb @ Verb::Continuous(_)) = option
+        && let Some(ResolvedEffectKind::Continuous { changes, .. }) =
+            txn.nested_continuous_kind(task, verb).ok()?
+    {
+        let viewer = txn.entry(txn.kernel_root().ok()?.stack_id).ok()?.controller;
+        if let Some(text) = crate::engine::effects::display::option_text(viewer, &changes) {
+            return Some(text);
+        }
+    }
+    if let Some(Verb::Move {
+        to: mtg_contracts::kir::Destination::Library { at, .. },
+        ..
+    }) = option
+    {
+        use mtg_contracts::kir::LibraryPlace;
+        match at {
+            LibraryPlace::Top => return Some("Top".into()),
+            LibraryPlace::Bottom => return Some("Bottom".into()),
+            LibraryPlace::Nth { depth } => {
                 return Some(crate::engine::effects::display::from_top(*depth));
             }
-            _ => {}
+            LibraryPlace::Shuffled { .. } => {}
         }
     }
-    let values = options
-        .iter()
-        .map(|option| serde_json::to_value(option.verb()?).ok())
-        .collect::<Option<Vec<_>>>()?;
-    let value = values.get(usize::from(index))?;
-    let verb = value.get("verb")?;
-    let mut name = verb.as_str()?.replace('_', " ");
-    if let Some(first) = name.get_mut(0..1) {
-        first.make_ascii_uppercase();
-    }
-    let shared = values
-        .iter()
-        .filter(|other| other.get("verb") == Some(verb))
-        .count()
-        > 1;
-    if shared {
-        let operands: Vec<String> = value
-            .as_object()?
-            .iter()
-            .filter(|(field, operand)| {
-                *field != "verb"
-                    && values
-                        .iter()
-                        .any(|other| other.get(*field) != Some(*operand))
-            })
-            .map(|(_, operand)| operand_words(operand))
-            .collect();
-        if !operands.is_empty() {
-            name = format!("{name}: {}", operands.join(", "));
-        }
-    }
-    Some(name)
-}
-
-/// The scalar leaves of a verb operand, as words.
-fn operand_words(value: &serde_json::Value) -> String {
-    match value {
-        serde_json::Value::String(text) => text.replace('_', " "),
-        serde_json::Value::Array(items) => items
-            .iter()
-            .map(operand_words)
-            .collect::<Vec<_>>()
-            .join(" "),
-        serde_json::Value::Object(fields) => fields
-            .values()
-            .map(operand_words)
-            .collect::<Vec<_>>()
-            .join(" "),
-        other => other.to_string(),
-    }
+    let targets = &txn
+        .program_for(txn.entry(txn.kernel_root().ok()?.stack_id).ok()?)
+        .ok()?
+        .targets;
+    crate::engine::decision_context::option_words(options, targets, usize::from(index))
 }
 
 /// CR 701.54a: the players whose tempting action, begun by the resolving

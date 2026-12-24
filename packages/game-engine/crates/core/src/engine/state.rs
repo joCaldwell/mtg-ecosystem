@@ -268,9 +268,13 @@ pub(in crate::engine) struct StaticSummary {
     pub land_type_setters: bool,
     pub ability_removers: bool,
     pub layer_type: bool,
+    /// CR 702.103b: a permanent is bestowed, a layer-4 effect of its own.
+    pub bestowed: bool,
     pub layer_color: bool,
     pub layer_ability: bool,
     pub grant_ability: bool,
+    /// CR 614.12: a static gives others an ability read as they enter.
+    pub grants_entry: bool,
     pub layer_pt_set: bool,
     pub layer_pt_mod: bool,
     pub layer_control: bool,
@@ -283,6 +287,10 @@ pub(in crate::engine) struct StaticSummary {
     pub spell_ability: bool,
     pub additional_land_plays: bool,
     pub skips: bool,
+    pub unspent_mana: bool,
+    /// Something lets a player spend mana as though it were another kind.
+    pub spend_as: bool,
+    pub holds_faces: bool,
     pub activation_costs: bool,
     pub play_permissions: bool,
     /// The kinds of event a static replacement watches, one bit each.
@@ -553,10 +561,16 @@ state_layout! {
         cards: Arc<BTreeMap<CardId, Card>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         monarch: Option<PlayerId>,
+        /// CR 732.1: day or night; none until something makes it either.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        day_night: Option<mtg_contracts::kir::DayNight>,
+        /// CR 502.2: whose turn the previous one was, for the untap step.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        previous_turn_owner: Option<PlayerId>,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         citys_blessing: BTreeSet<PlayerId>,
         original_seating: Shared<Vec<PlayerId>>,
-        play_permission_uses: [Vec<casting::PlayPermissionUse>; 4],
+        cast_uses: [Vec<cast_uses::CastUse>; 4],
         commanders: Shared<CommanderLedger>,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         commander_returns: BTreeSet<ObjectId>,

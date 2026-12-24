@@ -157,9 +157,16 @@ pub enum ExileDesignation {
     /// CR 702.143c-d: foretold; its owner may cast it for its foretell cost
     /// on a later turn.
     Foretold,
+    /// CR 702.170c-d: plotted; its owner may cast it on a later turn, in a
+    /// main phase of theirs with an empty stack, without paying its mana
+    /// cost, whether or not it has plot.
+    Plotted,
+    /// CR 702.185a-b: exiled by its warp ability; its owner may cast it on a
+    /// later turn.
+    Warped,
 }
 
-/// CR 116.2f-h: a special action exiling this card from its owner's hand
+/// CR 116.2f-h, k: a special action exiling this card from its owner's hand
 /// for `cost`, taken any time they have priority and `timing` allows.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -175,6 +182,8 @@ pub struct HandExileAction {
 pub enum HandExileTiming {
     /// CR 702.143a: during their own turn.
     OwnersTurn,
+    /// CR 702.170a: during their own main phase while the stack is empty.
+    OwnersMainPhase,
     /// CR 702.62a, c: only if they could begin to cast this card by
     /// putting it onto the stack from their hand.
     CouldBeginToCast,
@@ -188,6 +197,8 @@ pub enum HandExiled {
     /// CR 702.143a, c-d, 406.3: face down and foretold; on a later turn its
     /// owner may cast it with the card's option that opens exile.
     Foretold {},
+    /// CR 702.170a, d: face up and plotted.
+    Plotted {},
     /// CR 702.62a: face up, with `amount` counters of `counter` on it.
     WithCounters {
         counter: kir::CounterKind,
@@ -198,7 +209,11 @@ pub enum HandExiled {
 impl HandExileAction {
     /// The designation the exiled card carries, if any.
     pub fn designation(&self) -> Option<ExileDesignation> {
-        matches!(self.exiled, HandExiled::Foretold {}).then_some(ExileDesignation::Foretold)
+        match self.exiled {
+            HandExiled::Foretold {} => Some(ExileDesignation::Foretold),
+            HandExiled::Plotted {} => Some(ExileDesignation::Plotted),
+            HandExiled::WithCounters { .. } => None,
+        }
     }
 }
 
@@ -215,10 +230,7 @@ pub struct FaceDownCast {
 impl FaceDownCast {
     /// CR 702.37a: the alternative cost of a face-down cast.
     pub fn cast_cost() -> ManaCost {
-        ManaCost {
-            generic: Quantity::from(3),
-            colored: vec![],
-        }
+        ManaCost::new(Quantity::from(3), vec![])
     }
 }
 

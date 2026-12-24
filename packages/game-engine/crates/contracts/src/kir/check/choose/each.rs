@@ -1,0 +1,195 @@
+//! Per-player resolution choices (`ChoiceBy::Each`): yes/no opt-ins and per-player object picks.
+use std::collections::BTreeSet;
+
+use crate::Capability;
+use crate::kir::check::{CardPool, KirError, RefKind, Walk, kind, unaudited};
+use crate::kir::{
+    Atom, CardTypeName, ChoiceDomain, Node, PlayerExpr, Pred, Ref, SetExpr, Verb, ZoneExpr,
+};
+
+impl Walk<'_, '_> {
+    pub(super) fn choose_each_may(
+        &mut self,
+        var: u32,
+        players: &PlayerExpr,
+        body: &Node,
+    ) -> Result<(), KirError> {
+        // CR 608.2d: core asks only a member who can act, so each
+        // step's possibility must be readable for one member.
+        let steps = match body {
+            Node::Seq(steps) => steps.as_slice(),
+            step => std::slice::from_ref(step),
+        };
+        if !self.scan
+            && !steps.iter().all(|step| {
+                matches!(step.verb(), Some(Verb::CreateTokens { .. }))
+                    || crate::kir::optional_feasible(step)
+            })
+        {
+            return unaudited("optional action feasibility");
+        }
+        self.control_player(players, false)?;
+        self.bind(var, RefKind::Players)?;
+        // The body is performed once (`Node::performed_once_at`).
+        let result = self.nested_with(body, true, false);
+        self.bound.pop();
+        result
+    }
+
+    pub(super) fn choose_each_objects(
+        &mut self,
+        var: u32,
+        member: u32,
+        players: &PlayerExpr,
+        decider: Option<&PlayerExpr>,
+        domain: &ChoiceDomain,
+        body: &Node,
+    ) -> Result<(), KirError> {
+        self.control_player(players, false)?;
+        if let Some(decider) = decider {
+            self.control_player(decider, true)?;
+        }
+        if !self.scan && decider.is_some_and(|decider| !decider.is_you()) {
+            return unaudited("one chooser for each player needs its controller");
+        }
+        self.bind(member, RefKind::Player)?;
+        let set = match domain {
+            ChoiceDomain::Objects {
+                set,
+                minimum,
+                maximum,
+            } => {
+                let result = self
+                    .nonnegative_control_amount(minimum)
+                    .and_then(|()| self.nonnegative_control_amount(maximum));
+                if let Err(error) = result {
+                    self.bound.pop();
+                    return Err(error);
+                }
+                set
+            }
+            // CR 110.4: each listed type once, each a permanent type.
+            ChoiceDomain::PerType { set, types } => {
+                if types.is_empty()
+                    || types.iter().collect::<BTreeSet<_>>().len() != types.len()
+                    || types.iter().any(|t| !CardTypeName::PERMANENT.contains(t))
+                {
+                    self.bound.pop();
+                    return kind("a per-type choice needs distinct permanent types");
+                }
+                set
+            }
+            _ => {
+                self.bound.pop();
+                return unaudited("choice for each player domain");
+            }
+        };
+        let mut cards = None;
+        let result = match set {
+            SetExpr::Matching {
+                zone: ZoneExpr::Battlefield,
+                filter,
+            } if filter.0.iter().any(|atom| {
+                matches!(
+                    atom,
+                    Atom::ControlledBy {
+                        player: PlayerExpr::Is {
+                            who: Ref::BoundVar { id }
+                        }
+                    } if *id == member
+                )
+            }) =>
+            {
+                // CR 608.2d: each member's choice is among the
+                // permanents that member controls, read as it is made.
+                self.set(set).and_then(|()| {
+                    if self.scan {
+                        Ok(())
+                    } else {
+                        self.resolving_board_filter(filter, true, &self.bound)
+                    }
+                })
+            }
+            // CR 404.1, 608.2d: or among the cards in that member's
+            // graveyard, one public set for each.
+            SetExpr::Matching {
+                zone: ZoneExpr::Graveyards,
+                filter,
+            } if matches!(domain, ChoiceDomain::Objects { .. })
+                && filter.0.iter().any(|atom| {
+                    matches!(
+                        atom,
+                        Atom::OwnedBy {
+                            player: PlayerExpr::Is {
+                                who: Ref::BoundVar { id }
+                            }
+                        } if *id == member
+                    )
+                }) =>
+            {
+                cards = Some(false);
+                self.set(set).and_then(|()| {
+                    let rest = filter
+                        .0
+                        .iter()
+                        .filter(|atom| !matches!(atom, Atom::OwnedBy { .. }));
+                    Self::graveyard_card_filter(&Pred(rest.cloned().collect()))
+                })
+            }
+            // CR 101.4a, 402.3: or among the cards in that member's own hand,
+            // which no other player sees them pick from.
+            SetExpr::Matching {
+                zone:
+                    ZoneExpr::Hand {
+                        of:
+                            PlayerExpr::Is {
+                                who: Ref::BoundVar { id },
+                            },
+                    },
+                filter,
+            } if matches!(domain, ChoiceDomain::Objects { .. })
+                && *id == member
+                && decider.is_none() =>
+            {
+                cards = Some(true);
+                self.set(set)
+                    .and_then(|()| Self::library_card_filter(filter))
+            }
+            _ => Err(KirError::Unaudited(
+                "a choice for each player is among that player's own objects".into(),
+            )),
+        };
+        self.bound.pop();
+        result?;
+        if !self.scan {
+            self.out
+                .capabilities
+                .insert(Capability::ResolutionObjectChoiceV1);
+        }
+        self.bind(var, RefKind::Pool)?;
+        if let Some(hand) = cards {
+            self.card_pools.push(CardPool {
+                var,
+                hand,
+                command: false,
+                taker: None,
+                owner: None,
+                creature: false,
+            });
+        } else {
+            self.permanent_choices.push((var, set.clone(), false));
+        }
+        // The body is performed once (`Node::performed_once_at`),
+        // but an effect in it may read the choice.
+        let outer = std::mem::replace(&mut self.random_value, true);
+        let result = self.nested_with(body, true, false);
+        self.random_value = outer;
+        if cards.is_some() {
+            self.card_pools.pop();
+        } else {
+            self.permanent_choices.pop();
+        }
+        self.bound.pop();
+        result
+    }
+}

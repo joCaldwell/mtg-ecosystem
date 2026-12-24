@@ -276,10 +276,10 @@ export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record
   return {
     seats: seats.map((seat) => seat === null ? "unused" : { playing: player(seat) }) as BoardStart["seats"],
     active: at(f.active), turn: engineTurn(f.turn, at(f.active)), step: STEPS[f.phase], lands_played: choices.lands ?? f.lands_played ?? 0,
-    monarch: monarch < 0 ? null : monarch,
+    monarch: monarch < 0 ? null : monarch, day_night: f.day_night === "neither" ? null : f.day_night,
     // Timestamp order (CR 613.7); a permanent without one is older than any with.
     battlefield: held("battlefield").sort((a, b) => (f.objects[a]!.timestamp ?? 0) - (f.objects[b]!.timestamp ?? 0)).map(permanent),
     unexplained: [...noted((effect) => looseEffect(f, choices, effect)),
-      ...(f.zones.stack.length ? ["on_stack" as const] : []), ...(f.day_night !== "neither" ? ["day_night" as const] : [])],
+      ...(f.zones.stack.length ? ["on_stack" as const] : [])],
   };
 }

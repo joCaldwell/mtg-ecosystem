@@ -29,6 +29,22 @@ pub(super) fn untap_step_skip(
     ))
 }
 
+/// CR 502.3: "You may choose not to untap [this permanent] during your
+/// untap step".
+pub(super) fn optional_untap(x: &ast::StaticEffectOptionalUntap) -> Result<StaticAbility, Failure> {
+    let you = |who: &ast::PlayerRef| matches!(who, ast::PlayerRef::You(_));
+    if !you(&x.who) || !you(&x.step.owner) || scope(&x.what, false)? != Scope::Source {
+        return Err(gap("optional-untap:scope"));
+    }
+    Ok(rule(
+        FunctioningZone::Battlefield,
+        StaticRule::UntapStep {
+            step: UntapStepRule::Optional,
+        },
+        None,
+    ))
+}
+
 /// CR 502.3: "[permanents] untap during each other player's untap step".
 /// "Each other player" is every player but the static's controller.
 pub(super) fn untap_step_join(
@@ -130,6 +146,57 @@ pub(super) fn extra_turn_skip(
         StaticRule::Skip {
             player,
             what: kir::TurnPart::ExtraTurn,
+        },
+        None,
+    ))
+}
+
+/// CR 106.4, 614.1a: "If you would lose unspent mana, that mana becomes
+/// colorless instead."
+pub(super) fn mana_kept_as(
+    replacement: &ast::ReplacementInstruction,
+    event: &ast::ReplacementEventLoseUnspentMana,
+) -> Result<StaticAbility, Failure> {
+    let ast::ReplacementInstructionReplace::KeepMana(kept) = &*replacement.replace else {
+        return Err(gap("replacement:lose-unspent-mana:replace"));
+    };
+    if replacement.optional.is_some()
+        || replacement.condition.is_some()
+        || replacement.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each
+    {
+        return Err(gap("replacement:lose-unspent-mana:qualifier"));
+    }
+    let becomes = serde_json::from_value(kept.r#as.symbol.as_str().into())
+        .map_err(|_| gap("replacement:lose-unspent-mana:symbol"))?;
+    Ok(rule(
+        FunctioningZone::Battlefield,
+        StaticRule::UnspentMana {
+            player: player(&event.who)?,
+            mana: ManaTest::ANY,
+            becomes: Some(becomes),
+        },
+        None,
+    ))
+}
+
+/// CR 609.4b: "You may spend mana as though it were mana of any color to
+/// [purchase]", or on anything.
+pub(super) fn mana_spending(
+    spending: &ast::StaticEffectManaSpending,
+) -> Result<StaticAbility, Failure> {
+    let spend = match &*spending.r#as {
+        _ if spending.mana.is_some() => return Err(gap("mana-spending:mana")),
+        ast::StaticEffectManaSpendingAs::AnyColor => kir::SpendAs::AnyColor,
+        ast::StaticEffectManaSpendingAs::AnyType => kir::SpendAs::AnyType,
+        ast::StaticEffectManaSpendingAs::Color(_) => return Err(gap("mana-spending:as")),
+    };
+    let on = spending.uses.as_deref().unwrap_or_default();
+    Ok(rule(
+        FunctioningZone::Battlefield,
+        StaticRule::SpendMana {
+            player: player(&spending.who)?,
+            on: crate::rules::activations::spend_purchases(on)?,
+            spend,
         },
         None,
     ))

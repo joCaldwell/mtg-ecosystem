@@ -128,6 +128,9 @@ test('command dispositions, stale rejection, cancellation, binding mismatch and 
   const df = await pending();
   df.effects.transport.execution = async () => ({ command_id: 'f'.repeat(32), status: { status: 'consumed_by_rules' } });
   await df.lifecycle.reconcile(true); assert.ok(df.record()); assert.equal(df.state().failure, 'transport');
+  // The failure stays while the read still offers the decision, and goes with a later one.
+  df.position({ revision: '2', token: context.token }); await df.lifecycle.read(); assert.equal(df.state().failure, 'transport');
+  df.position({ revision: '3', token: 'v0-d1' }); await df.lifecycle.read(); assert.deepEqual([df.state().phase, df.state().failure], ['ready', null]);
 
   const cr = lifecycleRig(); cr.effects.journal.unresolved = async () => { throw new JournalFailure('corrupt'); };
   await cr.lifecycle.recover(); await cr.lifecycle.submitIntent(intent); assert.equal(cr.bodies.length, 0);
@@ -149,3 +152,22 @@ test('a concede sends the read revision only when no command is in flight', asyn
 });
 
 // ---- ReadSession + CommandLifecycle integration ----
+
+test('awaitInFlight lets a final-decision confirmation settle when /events wins the submit race, and stays bounded', async () => {
+  const r = lifecycleRig(), reply = deferred<{ status: 'accepted'; command_id: string }>();
+  await r.lifecycle.recover();
+  r.effects.transport.submitExact = async body => { r.bodies.push(body); return reply.promise; };
+  const sending = r.lifecycle.submitIntent(intent);
+  // /events brings the final view ahead of POST /commands returning.
+  r.position({ revision: '2', token: null });
+  const waiting = r.lifecycle.awaitInFlight(500);
+  reply.resolve({ status: 'accepted', command_id: parsePreparedCommand(r.bodies[0]!).envelope.command_id });
+  await Promise.all([sending, waiting]); await flushJournal();
+  assert.deepEqual([r.state().phase, r.state().disposition, r.record()], ['ready', 'consumed', null]);
+  // A hung submit never blocks past the bound.
+  const hung = lifecycleRig(); await hung.lifecycle.recover();
+  hung.effects.transport.submitExact = () => new Promise(() => {});
+  void hung.lifecycle.submitIntent(intent);
+  await hung.lifecycle.awaitInFlight(15);
+  assert.equal(hung.state().phase, 'sending');
+});

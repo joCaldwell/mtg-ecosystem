@@ -1,9 +1,9 @@
 use crate::{
-    AcceptedArchive, ActivatedAbility, Capability, CardFace, CardKind, CastForm, CastOption,
-    CastOptionKey, CastRole, CastZone, Characteristics, ChosenCostAction, ChosenObjectCost,
-    CostTerm, FaceDownCast, FaceLayout, FunctioningZone, HandExileAction, Instruction,
-    KeywordAbility, ManaAbility, ModalSpell, OpeningHandAction, PaidOptions, RoomStates,
-    SourceLabels, SourceProvenance, SpellCostTerm, SpellProgram, StaticAbility, StepAbility,
+    AcceptedArchive, ActivatedAbility, Capability, CardFace, CastForm, CastOption, CastOptionKey,
+    CastRole, CastZone, Characteristics, ChosenCostAction, ChosenObjectCost, CostTerm,
+    FaceDownCast, FaceLayout, FunctioningZone, HandExileAction, Instruction, Keyword, ManaAbility,
+    ModalSpell, OpeningHandAction, PaidOptions, RoomStates, SourceLabels, SourceProvenance,
+    SpellCostTerm, SpellProgram, SpendOnly, StaticAbility, StepAbility, TokenRecipe,
     TriggeredAbility, grant_step_abilities, is_grant_step, kir, step_grants,
 };
 use schemars::JsonSchema;
@@ -45,17 +45,23 @@ pub struct Definition {
     /// and only from there. That cast is exiled as it leaves the stack.
     #[serde(default, skip_serializing_if = "crate::is_false")]
     pub only_from_graveyard: bool,
+    /// CR 601.3: when this face may be cast.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cast_restriction: Option<crate::CastRestriction>,
     /// CR 702.37a-b, 702.168a: the morph, megamorph or disguise ability of this card.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub face_down: Option<FaceDownCast>,
     /// CR 702.88a: rebound's stack-functioning static ability. When this
     /// spell, cast from its controller's hand, would go to the graveyard as
     /// it resolves, it is exiled instead and creates this delayed trigger,
-    /// which captures the exiled card ([`kir::Node::rebound`]).
+    /// which takes the exiled card ([`kir::Node::rebound`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rebound: Option<kir::Node>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub delve: bool,
+    /// What mana may pay this spell, or its {X}.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spend_only: Option<SpendOnly>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub convoke: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -83,7 +89,7 @@ pub struct Definition {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub static_abilities: Vec<StaticAbility>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub keywords: Vec<KeywordAbility>,
+    pub keywords: Vec<Keyword>,
     /// CR 702.16a,g: one predicate per non-color protection ability.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub protection_qualities: Vec<kir::Pred>,
@@ -98,8 +104,7 @@ impl Definition {
     }
 
     pub fn cast_option(&self, key: CastOptionKey) -> Option<&CastOption> {
-        let CastOptionKey::Printed(index) = key;
-        self.cast_options.get(usize::from(index))
+        key.of(&self.cast_options)
     }
 
     /// CR 601.2f-h: the terms every cast of this face pays beside its mana.
@@ -110,9 +115,15 @@ impl Definition {
             .flat_map(|option| &option.terms)
     }
 
-    /// CR 601.2b, 601.2h: the required additional cost's chosen objects.
+    /// CR 601.2h: the chosen objects of [`Self::required_terms`].
+    pub fn required_objects(&self) -> impl Iterator<Item = &ChosenObjectCost> {
+        self.required_terms().filter_map(CostTerm::chosen_object)
+    }
+
+    /// The only one of them, whose object the card's rules can name.
     pub fn printed_cost_object(&self) -> Option<&ChosenObjectCost> {
-        self.required_terms().find_map(CostTerm::chosen_object)
+        let mut costs = self.required_objects();
+        costs.next().filter(|_| costs.next().is_none())
     }
 
     pub fn printed_sacrifice(&self) -> Option<&ChosenObjectCost> {
@@ -152,10 +163,29 @@ impl Definition {
         self.characteristics.mana_cost_x > 0
     }
 
-    /// CR 107.3a, 601.2b: casting this card announces an X for any of its
-    /// costs: its mana cost or a required additional cost.
+    /// CR 107.3a, 601.2b: casting this card can announce an X for one of its
+    /// costs: its mana cost, an option's or a required additional cost.
     pub fn cost_announces_x(&self) -> bool {
-        self.announces_x() || self.required_terms().any(SpellCostTerm::announces_x)
+        self.announces_x()
+            || self.cast_options.iter().any(|option| option.x > 0)
+            || self.required_terms_announce_x()
+    }
+
+    /// CR 107.3a: every cast announces an X for a required additional cost.
+    pub fn required_costs_announce_x(&self) -> bool {
+        self.required_terms_announce_x() || self.required_mana_x()
+    }
+
+    /// CR 107.3a: the mana of a required additional cost has an `{X}`.
+    pub fn required_mana_x(&self) -> bool {
+        self.cast_options
+            .iter()
+            .any(|option| option.required() && option.x > 0)
+    }
+
+    /// CR 107.3a: a required additional cost has an X beside its mana.
+    pub fn required_terms_announce_x(&self) -> bool {
+        self.required_terms().any(SpellCostTerm::announces_x)
     }
 
     /// CR 107.3a, 107.3e, 601.2b: a cast trigger reads the X announced for
@@ -186,18 +216,35 @@ impl Definition {
         self.only_from_graveyard || self.opening(CastZone::Graveyard).is_some()
     }
 
-    /// CR 118.9, 601.2f-h: the cost a play permission of this face states
-    /// (a face has at most one graveyard permission).
-    pub fn play_permission_cost(&self) -> Option<&kir::PermissionCost> {
+    /// CR 118.9, 601.2f-h: the costs this face's play permissions state.
+    pub fn play_permission_costs(&self) -> impl Iterator<Item = &kir::PermissionCost> {
+        self.play_permission_rules().filter_map(|rule| match rule {
+            kir::StaticRule::PlayPermission { cost, .. } => cost.as_ref(),
+            _ => None,
+        })
+    }
+
+    fn play_permission_rules(&self) -> impl Iterator<Item = &kir::StaticRule> {
         self.static_abilities
             .iter()
-            .find_map(|ability| match &ability.effect {
-                kir::StaticEffect::Rule {
-                    rule: kir::StaticRule::PlayPermission { cost, .. },
-                    ..
-                } => cost.as_ref(),
+            .filter_map(|ability| match &ability.effect {
+                kir::StaticEffect::Rule { rule, .. } => {
+                    matches!(rule, kir::StaticRule::PlayPermission { .. }).then_some(rule)
+                }
                 _ => None,
             })
+    }
+
+    /// CR 611.2a: what this face's play permissions give the cards played
+    /// under them, in static order.
+    pub fn permission_gains(&self) -> impl Iterator<Item = &SpellProgram> {
+        self.play_permission_rules().flat_map(|rule| {
+            let riders: &[_] = match rule {
+                kir::StaticRule::PlayPermission { riders, .. } => riders,
+                _ => &[],
+            };
+            riders.iter().filter_map(kir::PermissionRider::program)
+        })
     }
 
     #[inline]
@@ -234,8 +281,7 @@ impl Definition {
         };
         let right = &right.characteristics;
         let mut both = self.characteristics.clone();
-        both.mana_cost.generic.add(&right.mana_cost.generic);
-        both.mana_cost.colored.extend(&right.mana_cost.colored);
+        both.mana_cost.add(&right.mana_cost);
         both.hybrid_mana.extend_from_slice(&right.hybrid_mana);
         both.mana_cost_x += right.mana_cost_x;
         both.colors.extend(&right.colors);
@@ -256,26 +302,35 @@ impl Definition {
         std::borrow::Cow::Owned(both)
     }
 
-    /// CR 712.7: only a nonmodal double-faced card's permanent transforms.
-    pub fn transforms(&self) -> bool {
-        self.layout == FaceLayout::Transforming && self.back_face.is_some()
+    /// CR 702.103a: whether an option of the card casts it as an Aura.
+    pub fn bestows(&self) -> bool {
+        self.cast_options.iter().any(CastOption::makes_aura)
     }
 
-    /// CR 506.4, 701.27: the in-place transform executor supports faces
-    /// that agree on creature status. A cast can change the face and type
-    /// together because it creates a new incarnation.
-    pub fn supports_permanent_face_change(&self) -> bool {
-        self.transforms()
-            && self.back_face.as_ref().is_some_and(|back| {
-                self.characteristics.has_type(CardKind::Creature)
-                    == back.characteristics.has_type(CardKind::Creature)
-            })
+    /// CR 303.4, 702.103b: an Aura, or a card one of whose casts is one.
+    pub fn becomes_aura(&self) -> bool {
+        self.characteristics.subtypes.iter().any(|s| s == "Aura") || self.bestows()
+    }
+
+    /// CR 301.5, 303.4: whether this permanent can be attached to an object.
+    pub fn attaches(&self) -> bool {
+        self.characteristics.is_attachment() || self.becomes_aura()
+    }
+
+    /// CR 701.27a, 712.1, 712.7: a double-faced card, modal or not; only its
+    /// permanent can turn over.
+    pub fn transforms(&self) -> bool {
+        self.back_face.is_some()
+            && matches!(
+                self.layout,
+                FaceLayout::Transforming | FaceLayout::ModalDoubleFaced
+            )
     }
 
     /// CR 702.146a: the option that casts this transforming card as its back
     /// face. It pays only mana.
-    pub fn transformed_cast(&self) -> Option<&CastOption> {
-        self.cast_options.iter().find(|option| {
+    pub fn transformed_cast(&self) -> Option<(CastOptionKey, &CastOption)> {
+        self.keyed_cast_options().find(|(_, option)| {
             self.transforms()
                 && option.becomes == Some(CastForm::Face(CardFace::Back))
                 && option.mana_only().is_some()
@@ -298,8 +353,8 @@ impl Definition {
 
     /// CR 113.10a, 611.2a: every resolving instruction of this face that
     /// grants an ability (`grant_step_abilities`), in one fixed order: the
-    /// face's own programs, then its statics' quoted grants and spell
-    /// grants, then the abilities these instructions grant, each with its
+    /// face's own programs, then its statics' quoted grants, spell grants
+    /// and play permissions, then the abilities these instructions grant, each with its
     /// instruction's source block. A resolved grant names its instruction
     /// by position here (`ResolvedChange::GrantAbility`, a spell rule's
     /// trigger).
@@ -312,6 +367,49 @@ impl Definition {
     /// triggers are within them.
     pub fn face_programs(&self) -> Vec<&SpellProgram> {
         self.walk_programs().0
+    }
+
+    /// Visits every node this face's text performs: its programs, those of
+    /// the triggers they create, its opening-hand reveal, rebound and the
+    /// replacement bodies.
+    pub fn each_text_node<'a>(&'a self, visit: &mut impl FnMut(&'a kir::Node)) {
+        let mut programs = self.face_programs();
+        if let Some(OpeningHandAction::Reveal { program }) = &self.opening_hand_action {
+            programs.push(program);
+        }
+        let steps = (programs.into_iter()).flat_map(|program| &program.instructions);
+        let nodes = steps.map(|Instruction::Kernel { node, .. }| node);
+        for node in nodes.chain(&self.rebound).chain(self.replacement_bodies()) {
+            node.each_node(visit);
+        }
+    }
+
+    /// Every token recipe in the text of this card's faces: what it creates
+    /// and what it makes other creations into, not what those tokens create.
+    pub fn token_recipes(&self) -> Vec<&TokenRecipe> {
+        let faces = [Some(self), self.back_face.as_deref(), self.fused.as_deref()];
+        let mut found = vec![];
+        for face in faces.into_iter().flatten() {
+            face.each_text_node(&mut |node| {
+                if let kir::Node::Do(kir::Verb::CreateTokens { parts, .. }) = node {
+                    found.extend(parts.iter().filter_map(|part| match &part.token {
+                        kir::TokenSpec::Recipe(recipe) => Some(recipe),
+                        kir::TokenSpec::Copy { .. } => None,
+                    }));
+                }
+            });
+            for ability in face.static_abilities.iter().chain(face.emblem_statics()) {
+                if let crate::StaticEffect::Rule {
+                    rule: kir::StaticRule::Replacement { replacement },
+                    ..
+                } = &ability.effect
+                    && let kir::EventChange::Tokens { change } = &replacement.change
+                {
+                    found.extend(change.recipes());
+                }
+            }
+        }
+        found
     }
 
     /// CR 614.6, 615.5: the instructions that go with this face's replacement
@@ -349,9 +447,12 @@ impl Definition {
             .chain(self.static_granted().flat_map(|ability| match ability {
                 kir::GrantedAbility::Activated(a) => a.programs().collect(),
                 kir::GrantedAbility::Triggered(a) => a.programs().collect(),
-                kir::GrantedAbility::Mana(_) => vec![],
+                kir::GrantedAbility::Mana(a) => a.then.as_deref().into_iter().collect(),
+                kir::GrantedAbility::Static(_) => vec![],
             }))
             .chain(self.spell_granted().flat_map(TriggeredAbility::programs))
+            .chain(self.permission_gains())
+            .chain((self.mana_abilities.iter()).filter_map(|a| a.then.as_deref()))
             .collect();
         programs.reverse();
         let (mut walked, mut steps) = (vec![], vec![]);
@@ -377,7 +478,9 @@ impl Definition {
                         StepAbility::Granted(kir::GrantedAbility::Triggered(a))
                         | StepAbility::SpellTrigger(a)
                         | StepAbility::EmblemTrigger(a) => programs.extend(a.programs()),
-                        StepAbility::Granted(kir::GrantedAbility::Mana(_)) => {}
+                        StepAbility::Granted(
+                            kir::GrantedAbility::Mana(_) | kir::GrantedAbility::Static(_),
+                        ) => {}
                     }
                 }
             }
@@ -401,7 +504,7 @@ impl Definition {
     fn static_granted(&self) -> impl Iterator<Item = &kir::GrantedAbility> {
         self.static_abilities.iter().flat_map(|s| {
             let (changes, exceptions): (&[_], &[_]) = match &s.effect {
-                kir::StaticEffect::Continuous { changes, .. } => (changes, &[]),
+                kir::StaticEffect::Continuous(kir::Lasting { changes, .. }) => (changes, &[]),
                 kir::StaticEffect::EnterAsCopy { exceptions, .. } => (&[], exceptions),
                 _ => (&[], &[]),
             };
@@ -418,19 +521,30 @@ impl Definition {
         })
     }
 
-    /// CR 113.10a: the activated abilities this face grants in quotes, by
-    /// its statics and then its resolving instructions (`grant_steps`).
+    /// CR 113.10a: the abilities this face grants in quotes, by its statics
+    /// and then its resolving instructions (`grant_steps`).
+    fn granted(&self) -> impl Iterator<Item = &kir::GrantedAbility> {
+        self.static_granted().chain(
+            self.grant_steps()
+                .into_iter()
+                .flat_map(|(_, verb)| step_grants(verb)),
+        )
+    }
+
+    /// The activated ones of [`Self::granted`].
     pub fn granted_activated(&self) -> impl Iterator<Item = &ActivatedAbility> {
-        self.static_granted()
-            .chain(
-                self.grant_steps()
-                    .into_iter()
-                    .flat_map(|(_, verb)| step_grants(verb)),
-            )
-            .filter_map(|ability| match ability {
-                kir::GrantedAbility::Activated(a) => Some(a),
-                _ => None,
-            })
+        self.granted().filter_map(|ability| match ability {
+            kir::GrantedAbility::Activated(a) => Some(a),
+            _ => None,
+        })
+    }
+
+    /// The mana abilities of [`Self::granted`] (CR 605.1a).
+    pub fn granted_mana(&self) -> impl Iterator<Item = &ManaAbility> {
+        self.granted().filter_map(|ability| match ability {
+            kir::GrantedAbility::Mana(a) => Some(a),
+            _ => None,
+        })
     }
 
     /// CR 113.10, 611.2a: the triggered abilities this face grants: in
@@ -464,19 +578,32 @@ impl Definition {
     /// CR 702.85a: the cast keywords this face's statics give spells, in
     /// static order (`StaticRule::SpellAbility`).
     fn spell_granted(&self) -> impl Iterator<Item = &TriggeredAbility> {
+        self.spell_gifts().filter_map(kir::SpellRuleGift::trigger)
+    }
+
+    fn spell_gifts(&self) -> impl Iterator<Item = &kir::SpellRuleGift> {
         self.static_abilities
             .iter()
             .filter_map(|s| match &s.effect {
                 kir::StaticEffect::Rule {
-                    rule:
-                        kir::StaticRule::SpellAbility(kir::SpellAbilityGrant {
-                            gives: kir::SpellRuleGift::Trigger { ability },
-                            ..
-                        }),
+                    rule: kir::StaticRule::SpellAbility(grant),
                     ..
-                } => Some(ability),
+                } => Some(&grant.gives),
                 _ => None,
             })
+    }
+
+    /// CR 607.2i, 702.56a: the option given with the trigger that runs
+    /// `program`.
+    pub(crate) fn option_given_with(&self, program: &SpellProgram) -> Option<&CastOption> {
+        self.spell_gifts().find_map(|gift| {
+            let kir::SpellRuleGift::Option(given) = gift else {
+                return None;
+            };
+            let mut own = given.trigger.iter().flat_map(TriggeredAbility::programs);
+            own.any(|own| std::ptr::eq(own, program))
+                .then_some(&*given.option)
+        })
     }
 
     pub fn validate(&self) -> Result<(), String> {

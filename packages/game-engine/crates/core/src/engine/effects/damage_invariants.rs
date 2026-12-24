@@ -1,20 +1,6 @@
 use super::*;
 
 impl RulesTxn {
-    /// Every change a continuous static ability of the catalog can make.
-    #[inline]
-    pub(super) fn static_change_vocabulary(&self) -> impl Iterator<Item = &Change> {
-        static_change_vocabulary(self)
-    }
-
-    // CR 510.2, 613.1f: the captured keywords include resolved and static
-    // grants. A static grant can disappear after capture. Admission bounds
-    // the historical vocabulary, and restore replays the actual capture.
-    #[inline]
-    pub(super) fn historical_granted_keyword(&self, keyword: KeywordAbility) -> bool {
-        historical_granted_keyword(self, keyword)
-    }
-
     /// `validate_characteristic_identity` for captured facts, whose transform
     /// count names the face they were captured with (CR 712.15).
     /// CR 122.1, 608.2h: retained counters feed last-known reads, so they
@@ -78,74 +64,6 @@ impl RulesTxn {
     pub(crate) fn validate_damage_group(&self, tx: &DamageGroup) -> Result<(), String> {
         validate_damage_group(self, tx)
     }
-}
-
-/// Every program of the catalog: printed spells and abilities, and the
-/// abilities statics grant in quotes (CR 113.10a).
-fn catalog_programs(txn: &RulesTxn) -> impl Iterator<Item = &mtg_contracts::SpellProgram> {
-    // CR 611.2c: even a spell cast from an inset copy can grant a
-    // keyword. Inspect all compiled programs, independently of cast offers.
-    txn.prepared
-        .catalog
-        .definitions
-        .iter()
-        .flat_map(|d| {
-            std::iter::once(d)
-                .chain(d.back_face.as_deref())
-                .chain(d.fused.as_deref())
-        })
-        .flat_map(|d| {
-            d.spell_programs()
-                .chain(d.activated.iter().flat_map(|ability| ability.programs()))
-                .chain(d.triggered.iter().flat_map(|ability| ability.programs()))
-                .chain(d.granted_activated().flat_map(|ability| ability.programs()))
-                .chain(d.granted_triggered().flat_map(|ability| ability.programs()))
-        })
-}
-
-fn static_change_vocabulary(txn: &RulesTxn) -> impl Iterator<Item = &Change> {
-    // CR 701.54c: facts can outlive The Ring, whose owner's count stays.
-    let rules = &txn.state.rules;
-    let ring = (rules.emblems.iter()).any(|e| e.source == emblems::EmblemSource::Ring)
-        || rules
-            .players
-            .iter()
-            .any(|p| p.temptations != Quantity::zero());
-    let ring = if ring { ring::abilities().1 } else { &[] };
-    txn.prepared
-        .catalog
-        .definitions
-        .iter()
-        .flat_map(|d| d.static_abilities.iter().chain(d.emblem_statics()))
-        .chain(ring)
-        .filter_map(|a| match &a.effect {
-            StaticEffect::Continuous { changes, .. } => Some(changes),
-            _ => None,
-        })
-        .flatten()
-}
-
-fn historical_granted_keyword(txn: &RulesTxn, keyword: KeywordAbility) -> bool {
-    historical_grant(txn, |change| {
-        change.grants_keywords() && change.possible_keywords().contains(&keyword)
-    })
-}
-
-fn historical_grant(txn: &RulesTxn, grants: impl Fn(&Change) -> bool + Copy) -> bool {
-    // CR 611.2c: a grant can also come from a nested step,
-    // including a grant on a player action's creation result.
-
-    txn.static_change_vocabulary().any(grants)
-        || catalog_programs(txn).flat_map(|p| &p.instructions).any(
-            |Instruction::Kernel { node, .. }| {
-                node.any_verb(&mut |verb| match verb {
-                    Verb::Continuous { changes, .. } => changes.iter().any(grants),
-                    _ => verb
-                        .entry_changes()
-                        .is_some_and(|changes| changes.iter().any(grants)),
-                })
-            },
-        )
 }
 
 fn validate_fact_counters(fact: &ObjectBefore) -> Result<(), String> {
@@ -222,7 +140,7 @@ fn validate_characteristic_identity(
     // battlefield Room can have.
     if lock.is_none()
         && zone == Zone::Battlefield
-        && txn.copiable_values(view)?.room(txn)?.is_some()
+        && txn.copiable_values(view)?.doors(txn)?.is_some()
     {
         let mut result = Err("captured Room facts match no lock state".to_owned());
         for lock in crate::engine::rooms::LockState::ALL {
@@ -275,6 +193,13 @@ fn validate_characteristic_identity(
         // CR 707.9b: the copy exceptions are copiable values.
         values.characteristics()?.into_owned()
     };
+    if values.definition.bestows()
+        && !c.has_type(CardKind::Creature)
+        && c.subtypes.iter().any(|subtype| subtype == "Aura")
+    {
+        let printed = base.clone();
+        crate::engine::layers::types::become_aura(&mut base, &printed);
+    }
     // CR 208.3: on the battlefield only a creature has power and toughness;
     // elsewhere an object has its printed values.
     let has_stats =
@@ -286,9 +211,12 @@ fn validate_characteristic_identity(
     base.power = c.power.clone();
     base.toughness = c.toughness.clone();
     // CR 613.1: layers 4 and 5 can change types, subtypes and colors. The
-    // engine derives the result, and restore replays it. No effect removes a
-    // supertype.
-    base.legendary |= zone == Zone::Battlefield && c.legendary;
+    // engine derives the result, and restore replays it. No effect changes
+    // basic or removes legendary.
+    if zone == Zone::Battlefield {
+        base.legendary |= c.legendary;
+        base.snow = c.snow;
+    }
     base.kind = c.kind;
     base.additional_types.clone_from(&c.additional_types);
     base.subtypes.clone_from(&c.subtypes);
@@ -318,6 +246,7 @@ fn frozen_damage_source_matches(
         loyalty_counters: frozen.loyalty_counters.clone(),
         loyalty_used_turn: frozen.loyalty_used_turn,
         attached_to: frozen.attached_to,
+        bestowed: frozen.bestowed,
         attachment_timestamp: frozen.attachment_timestamp,
         phased_out: frozen.phased_out,
         exiled_face_down: frozen.exiled_face_down,
@@ -357,6 +286,7 @@ fn validate_source_appearance(
             loyalty_counters: fact.loyalty_counters.clone(),
             loyalty_used_turn: fact.loyalty_used_turn,
             attached_to: fact.attached_to,
+            bestowed: fact.bestowed,
             attachment_timestamp: fact.attachment_timestamp,
             phased_out: fact.phased_out,
             exiled_face_down: fact.exiled_face_down,
@@ -469,54 +399,8 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
         if let Some(fact) = &d.source_appearance {
             txn.validate_source_appearance(d, fact)?;
         }
-        // CR 712.15: the face the damage source had when its facts were
-        // captured.
-        let source_keywords = txn.copiable_values(d.source.view())?.keywords()?;
-        let expected_keywords = &*source_keywords;
         let battlefield_creature = d.source.zone == Zone::Battlefield
             && d.source.characteristics.has_type(CardKind::Creature);
-        // CR 113.10, 305.7: an admitted static or resolved effect can
-        // remove printed keywords.
-        let removable = d.source.zone == Zone::Battlefield
-            && (txn.static_change_vocabulary().any(|c| {
-                matches!(
-                    c,
-                    Change::RemoveKeywords { .. }
-                        | Change::ForbidKeywords { .. }
-                        | Change::Subtypes {
-                            op: ChangeOp::Set,
-                            family: SubtypeFamily::Land,
-                            ..
-                        }
-                )
-            }) || historical_grant(txn, |c| matches!(c, Change::RemoveAllAbilities { .. })));
-        let keywords_valid = expected_keywords
-                .iter()
-                .all(|k| removable || d.source.keywords.contains(k))
-                && d.source
-                    .keywords
-                    .iter()
-                    .enumerate()
-                    .all(|(index, keyword)| {
-                        !d.source.keywords[..index].contains(keyword)
-                            && (expected_keywords.contains(keyword)
-                                || (d.source.zone == Zone::Battlefield
-                                    && (txn.historical_granted_keyword(*keyword)
-                                        // CR 122.1b: a keyword counter it had.
-                                        || d.source.counters.iter().any(|stack| {
-                                            stack.kind
-                                                == mtg_contracts::kir::CounterKind::Keyword {
-                                                    keyword: *keyword,
-                                                }
-                                        })
-                                        // CR 702.109a: haste granted at entry.
-                                        || (*keyword == KeywordAbility::Haste && d.source.entry_haste))))
-                    });
-        if !keywords_valid {
-            return Err(
-                "damage source keyword LKI outside admitted intrinsic/granted abilities".into(),
-            );
-        }
         if let Ok(current) = txn.current_source_facts(d.source.object)
             && !txn.prepared_damage_source_matches(d, current)
         {
@@ -576,13 +460,9 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                 //
                 // "The kept keywords hold it" is "printed and not lost" only
                 // because protection from everything is never granted,
-                // removed or forbidden: no static grant (`statics.rs`
-                // static keyword grants), static removal or ban
-                // (`removable_keywords`), temporary grant
-                // (`supported_temporary_keywords`) or resolved removal
-                // executor admits it, and `current_keywords` starts empty
-                // when printed abilities are lost. Admitting any of those
-                // must revisit this check.
+                // removed or forbidden (`KeywordAbility::facts`), and
+                // `current_keywords` starts empty when printed abilities are
+                // lost. Admitting any of those must revisit this check.
                 let qualification = a
                     .qualification
                     .as_deref()
@@ -594,10 +474,10 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                     || !txn
                         .fact_definition(protector)?
                         .keywords
-                        .contains(&KeywordAbility::ProtectionFromEverything)
+                        .has(KeywordAbility::ProtectionFromEverything)
                     || !protector
                         .keywords
-                        .contains(&KeywordAbility::ProtectionFromEverything)
+                        .has(KeywordAbility::ProtectionFromEverything)
                 {
                     return Err("invalid intrinsic prevention prefix".into());
                 }
@@ -615,20 +495,10 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                 let protector = &qualification.effect_source;
                 txn.validate_fact_identity(protector)?;
                 txn.validate_source_appearance(&d, &qualification.damage_source)?;
-                // Like historical keyword grants, the game's vocabulary proves the
-                // quality was possible, not that it was still held at that moment.
                 if !kept_protector(txn, &d, *source, protector)
                     || !Pred::valid_protection(std::slice::from_ref(quality))
                     || quality.matches_characteristics(&qualification.damage_source.characteristics)
                         != Some(true)
-                    || !(txn
-                        .fact_definition(protector)?
-                        .protection_qualities
-                        .contains(quality)
-                        || historical_grant(
-                            txn,
-                            |c| matches!(c, Change::QualityProtection { qualities } if qualities.contains(quality)),
-                        ))
                 {
                     return Err("invalid quality prevention prefix".into());
                 }
@@ -648,7 +518,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                     || !protector
                         .keywords
                         .iter()
-                        .any(|k| k.fixed_protection_color() == Some(*color))
+                        .any(|k| k.name.fixed_protection_color() == Some(*color))
                     || !qualification
                         .damage_source
                         .characteristics

@@ -4,6 +4,7 @@
 // nothing, choosing a tab closes the card, and so on.
 
 import { createContext, useContext, useEffect, useMemo, useReducer, useRef, type ReactNode, type RefObject } from "react";
+import type { DeckListState } from "../../api/client.ts";
 import type { SortBy } from "../../domain/cards.ts";
 import type { GroupBy } from "../../domain/grouping.ts";
 import type { TagMatch } from "../../domain/deckSearch.ts";
@@ -54,6 +55,7 @@ type Action =
   | { t: "clearSelection" }
   | { t: "dialog"; value: DeckDialog | null };
 
+/** Holds "type" once the owner picks it. Slots is never saved: a deck without any must not open on them. */
 const GROUP_BY_KEY = "deck.groupBy";
 const SORT_BY_KEY = "deck.sortBy";
 
@@ -115,21 +117,26 @@ export interface DeckUi extends DeckUiState {
 }
 
 const DeckUiContext = /* @__PURE__ */ createContext<DeckUi | null>(null);
+const DeckUiActionsContext = /* @__PURE__ */ createContext<DeckUiActions | null>(null);
 
-/** `groupBy` fixes a reader's first grouping and keeps their choice out of the owner's saved one. */
-export function DeckUiProvider({ children, groupBy: fixedGroupBy }: { children: ReactNode; groupBy?: GroupBy }) {
+export type DeckUiActions = Omit<DeckUi, keyof DeckUiState>;
+
+/** Mount once the deck has loaded: what `list` holds decides what opens. Without slots that is the card
+ *  types, and Stats once there are cards to count. `groupBy` fixes a reader's first grouping and keeps
+ *  their choice out of the owner's saved one. */
+export function DeckUiProvider({ children, list, groupBy: fixedGroupBy }: { children: ReactNode; list: DeckListState; groupBy?: GroupBy }) {
   const cardOrigin = useRef<HTMLElement | null>(null);
   const reviewOrigin = useRef<HTMLElement | null>(null);
   const currentCard = useRef<OpenCard | null>(null);
   const inspectionEpoch = useRef(0);
   const [ui, dispatch] = useReducer(reducer, null, (): DeckUiState => ({
-    groupBy: fixedGroupBy ?? (localStorage.getItem(GROUP_BY_KEY) === "type" ? "type" : "slot"),
+    groupBy: fixedGroupBy ?? (list.slots.length === 0 || localStorage.getItem(GROUP_BY_KEY) === "type" ? "type" : "slot"),
     sortBy: storedSortBy(),
     searchTerm: "",
     tagIds: [],
     tagMatch: "any",
     tagInverted: false,
-    tab: "brief",
+    tab: list.slots.length === 0 && list.computed.card_count > 0 ? "stats" : "brief",
     reviewing: false,
     openCard: null,
     selected: [],
@@ -139,10 +146,7 @@ export function DeckUiProvider({ children, groupBy: fixedGroupBy }: { children: 
 
   useEffect(() => () => { inspectionEpoch.current++; }, []);
 
-  const persistGroupBy = fixedGroupBy === undefined;
-  useEffect(() => {
-    if (persistGroupBy) localStorage.setItem(GROUP_BY_KEY, ui.groupBy);
-  }, [ui.groupBy, persistGroupBy]);
+  const keepGroupBy = fixedGroupBy === undefined;
 
   useEffect(() => {
     localStorage.setItem(SORT_BY_KEY, ui.sortBy);
@@ -156,7 +160,13 @@ export function DeckUiProvider({ children, groupBy: fixedGroupBy }: { children: 
       dispatch({ t: "openCard", card });
     }
     return {
-      setGroupBy: (value: GroupBy) => dispatch({ t: "groupBy", value }),
+      setGroupBy: (value: GroupBy) => {
+        if (keepGroupBy) {
+          if (value === "type") localStorage.setItem(GROUP_BY_KEY, value);
+          else localStorage.removeItem(GROUP_BY_KEY);
+        }
+        dispatch({ t: "groupBy", value });
+      },
       setSortBy: (value: SortBy) => dispatch({ t: "sortBy", value }),
       setSearchTerm: (value: string) => dispatch({ t: "searchTerm", value }),
       setTagIds: (value: number[]) => dispatch({ t: "tagIds", value }),
@@ -183,13 +193,28 @@ export function DeckUiProvider({ children, groupBy: fixedGroupBy }: { children: 
       openDialog: (value: DeckDialog) => { cancelCardLookup(); dispatch({ t: "dialog", value }); },
       closeDialog: () => dispatch({ t: "dialog", value: null }),
     };
-  }, []);
+  }, [keepGroupBy]);
 
-  return <DeckUiContext.Provider value={{ ...ui, ...actions, cardOrigin, reviewOrigin }}>{children}</DeckUiContext.Provider>;
+  const fullActions = useMemo(() => ({ ...actions, cardOrigin, reviewOrigin }), [actions]);
+  const value = useMemo(() => ({ ...ui, ...fullActions }), [ui, fullActions]);
+
+  return (
+    <DeckUiActionsContext.Provider value={fullActions}>
+      <DeckUiContext.Provider value={value}>{children}</DeckUiContext.Provider>
+    </DeckUiActionsContext.Provider>
+  );
 }
 
 export function useDeckUi(): DeckUi {
   const ui = useContext(DeckUiContext);
   if (!ui) throw new Error("useDeckUi outside DeckUiProvider");
   return ui;
+}
+
+/** Stable action dispatchers that do not re-render callers when selection,
+ *  open card, tab or filter state changes. */
+export function useDeckUiActions(): DeckUiActions {
+  const actions = useContext(DeckUiActionsContext);
+  if (!actions) throw new Error("useDeckUiActions outside DeckUiProvider");
+  return actions;
 }

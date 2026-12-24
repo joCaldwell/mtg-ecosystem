@@ -61,6 +61,10 @@ pub fn cost_characteristic_predicate(filter: &Pred, battlefield: bool) -> bool {
         // CR 110.5: a permanent's tapped status, read live as the cost is
         // paid and kept in its last known information.
         Atom::Tapped | Atom::Untapped | Atom::FaceUp | Atom::FaceDown => battlefield,
+        // CR 113.3: a permanent's abilities, read live and kept likewise.
+        Atom::Keyword { .. } | Atom::NotKeyword { .. } if battlefield => true,
+        // CR 702.78a: read as the colors the spell has once it is proposed.
+        atom if atom.shares_source_color() => battlefield,
         // CR 506.4, 509.1h: a permanent's combat status, read live as the
         // cost is paid (CR 702.49a). The paid record reads no defender test.
         Atom::Attacking { defender: None } | Atom::Unblocked => battlefield,
@@ -188,6 +192,7 @@ impl Walk<'_, '_> {
                 | Atom::NotLegendary
                 | Atom::Basic
                 | Atom::NotBasic
+                | Atom::Snow
                 | Atom::ManaCostX {}
                 | Atom::Named { .. }
                 | Atom::NotNamed { .. }
@@ -219,7 +224,9 @@ impl Walk<'_, '_> {
                         return kind("empty subtype");
                     }
                 }
-                Atom::ControlledBy { player } | Atom::OwnedBy { player } => self.player(player)?,
+                Atom::ControlledBy { player }
+                | Atom::OwnedBy { player }
+                | Atom::CommanderOf { player } => self.player(player)?,
                 // CR 105.2, 608.2h: a filter compares each candidate with
                 // its value; no candidate reader counts colours, so a colour
                 // count there is refused rather than read as zero.
@@ -248,9 +255,6 @@ impl Walk<'_, '_> {
                     self.expect(object, &[RefKind::Object], "shared characteristic")?;
                 }
                 Atom::SharesValue { .. } => return unaudited("characteristic comparison set"),
-                Atom::CommanderOf { .. } => {
-                    return unaudited("commander designation outside a trigger predicate");
-                }
                 Atom::SourceChosenColor {} | Atom::SourceChosenCreatureType {} => {
                     return unaudited("linked static choice in resolving set");
                 }
@@ -281,9 +285,10 @@ impl Walk<'_, '_> {
 
     pub(super) fn zone(&mut self, zone: &ZoneExpr) -> Result<(), KirError> {
         match zone {
-            ZoneExpr::Graveyard { of } | ZoneExpr::Hand { of } | ZoneExpr::Library { of } => {
-                self.player(of)
-            }
+            ZoneExpr::Graveyard { of }
+            | ZoneExpr::Hand { of }
+            | ZoneExpr::Library { of }
+            | ZoneExpr::Command { of } => self.player(of),
             ZoneExpr::Anywhere
             | ZoneExpr::Battlefield
             | ZoneExpr::Graveyards
@@ -429,6 +434,7 @@ impl Walk<'_, '_> {
                 | Atom::NotLegendary
                 | Atom::Basic
                 | Atom::NotBasic
+                | Atom::Snow
                 | Atom::ManaCostX {}
                 // CR 201.2: names are copiable values, read in any zone.
                 | Atom::Named { .. }
@@ -500,14 +506,17 @@ impl Walk<'_, '_> {
                         .iter()
                         .any(|(var, kind)| var == id && *kind == RefKind::Pool) => {}
                 // CR 608.2c: "all other" excludes the antecedent a spell
-                // names: an announced target or the trigger event's object
-                // (core `kernel_set`) or an earlier step's recorded objects
-                // (core `pool_exclusions`).
+                // names: an announced target, the trigger event's object or
+                // the permanent the source is attached to (core `kernel_set`)
+                // or an earlier step's recorded objects (core
+                // `pool_exclusions`).
+                Atom::IsNot {
+                    object: Ref::Target { .. } | Ref::EventObject { .. } | Ref::AttachedTo,
+                } if *zone == ZoneExpr::Battlefield => {}
                 Atom::IsNot {
                     object:
-                        Ref::Target { .. }
-                        | Ref::EventObject { .. }
-                        | Ref::StepResult {
+                        Ref::Past {
+                            of: Past::Kept { .. },
                             role: StepRole::Objects,
                             ..
                         },
@@ -535,6 +544,8 @@ impl Walk<'_, '_> {
                         )
                     })?;
                 }
+                // CR 903.3: the designation stays with the card.
+                Atom::CommanderOf { .. } if *zone == ZoneExpr::Battlefield => {}
                 Atom::Equipped
                 | Atom::Blocking
                 | Atom::CommanderOf { .. }

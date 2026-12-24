@@ -6,6 +6,7 @@ use mtg_witness::{check, exec, record as r7, setup};
 const TOILS: &str = r7!("a50be01d-821f-4fdc-b12a-4a1a76432a21");
 const PESTERMITE: &str = r7!("83cf4235-eb4e-4c55-839a-f2740d41ed5e");
 const NOT_FORGOTTEN: &str = r7!("e0fa6d08-1808-4a29-b1e4-5cec9d31d798");
+const PROVISIONER: &str = r7!(witness_only "ab8d5f5c-1976-4f77-8ed2-8d28ee666741");
 
 fn accept_may(g: &mut Game, q: u64) {
     let d = next_choice(g, q).unwrap();
@@ -115,4 +116,20 @@ fn instruction_choices_filter_impossible_options_and_label_candidates() {
             );
         }
     }
+}
+
+/// CR 111.4, 608.2d: a choice between two tokens names each token.
+#[test]
+fn a_choice_between_tokens_names_each_token() {
+    let mut g = setup(
+        &[PROVISIONER],
+        "any; 0B Tireless Provisioner; 0H Forest; libs Island*6",
+    );
+    exec(&mut g, "land 1");
+    next_choice(&mut g, 1).unwrap();
+    let options = g.observe_seat(0).decision_context.unwrap().candidates;
+    let words: Vec<_> = options.iter().map(|option| option.text.as_str()).collect();
+    assert_eq!(words, ["Create a Food token", "Create a Treasure token"]);
+    exec(&mut g, "inst 1; settle");
+    check(&g, "tok 0:Treasure Token=1; tok 0:Food Token=0");
 }

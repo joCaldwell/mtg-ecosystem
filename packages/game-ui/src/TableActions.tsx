@@ -24,7 +24,7 @@ export function TableActions({ label, busy, backdrop, className, children }: {
   children: ReactNode;
 }) {
   const row = useRef<HTMLElement>(null);
-  const voided = useTableVoid(row, !!backdrop);
+  const voided = useTableVoid(row, { enabled: !!backdrop });
   useBarFlow(row);
   // A row that scrolls sideways scrolls with a mouse's vertical wheel too.
   useEffect(() => {
@@ -77,8 +77,8 @@ export function TableActionFind({ label, value, count, start, onChange }: {
 
 /** One button of the row: `quiet` (Mulligan), `go` (Keep, the felt's own
  * green, never the accent) or `plain` (a menu that leads the row). `keys`
- * names the key that performs it, such as Space; `keysIdle` dims them
- * while another button takes the key. `busy`: its
+ * names the key that performs it, such as Space; `keysIdle` keeps only
+ * their room while another button takes the key. `busy`: its
  * answer is on the way; a spinner covers the label in place, at the same width.
  * `card`: one it names that the table no longer shows, previewed at the button.
  * `lights`: one it names that the table shows, lit while the button is pointed at or has keyboard focus. */
@@ -161,12 +161,16 @@ export function TableActionStepper({ label, media, value, min, max, up = true, d
  * taken and fixed; with `count`, − n + for a choice taken more than once
  * (a repeatable mode, multikicker), each step allowed only when the host
  * says (`up`/`down`). The host supplies every bound. */
-export function TableChoiceRow({ label, pressed, locked, count, cost, disabled, onToggle, children }: {
+export function TableChoiceRow({ label, note, pressed, locked, count, cost, short, disabled, onToggle, children }: {
   label: string;
+  /** What else has to be chosen with it, under its words. */
+  note?: string | undefined;
   pressed?: boolean | undefined;
   locked?: boolean | undefined;
   count?: { readonly value: number; readonly up: boolean; readonly down: boolean; readonly onChange: (value: number) => void } | undefined;
   cost?: ReactNode;
+  /** Short on mana: quieter, still clickable. */
+  short?: boolean | undefined;
   disabled?: boolean | undefined;
   onToggle?: (() => void) | undefined;
   children: ReactNode;
@@ -175,16 +179,16 @@ export function TableChoiceRow({ label, pressed, locked, count, cost, disabled, 
   // A step held back stays focusable (aria-disabled), so focus never drops to the page.
   const step = (allowed: boolean, by: 1 | -1) => ({ 'aria-disabled': disabled || !allowed || undefined,
     onClick: () => { if (!disabled && allowed && count) count.onChange(count.value + by); } });
-  const body = <><span className={styles.choiceText}>{children}</span>{cost && <span className={styles.choiceCost}>{cost}</span>}</>;
-  if (count) return <span className={styles.choice} role="group" aria-label={spoken} data-pressed={count.value > 0 || undefined}>
+  const body = <><span className={styles.choiceText}>{children}{note && <small className={styles.choiceWith}> {note}</small>}</span>{cost && <span className={styles.choiceCost}>{cost}</span>}</>;
+  if (count) return <span className={styles.choice} role="group" aria-label={spoken} data-pressed={count.value > 0 || undefined} data-short={short || undefined}>
     <span className={styles.choiceCount}>
       <button type="button" aria-label={`Fewer: ${spoken}`} {...step(count.down, -1)}>−</button>
       <output aria-label={spoken}>{count.value}</output>
       <button type="button" aria-label={`More: ${spoken}`} {...step(count.up, 1)}>+</button>
     </span>{body}
   </span>;
-  return <button type="button" className={styles.choice} aria-pressed={locked || !!pressed} disabled={disabled || locked} data-locked={locked || undefined}
-    title={locked ? 'Required' : undefined} onClick={onToggle}>
+  return <button type="button" className={styles.choice} aria-pressed={locked || !!pressed} disabled={disabled || locked} data-locked={locked || undefined} data-short={short || undefined} aria-label={short ? [spoken, note].filter(Boolean).join(', ') : undefined}
+    title={locked ? 'Required' : short ? 'Not enough mana' : undefined} onClick={onToggle}>
     <span className={styles.choiceBox} aria-hidden="true">{locked ? <PlayIcon name="lock" />
       : <svg viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7" /></svg>}</span>{body}
   </button>;
@@ -237,7 +241,8 @@ interface BarFit {
  * zones are measured once to choose its shape: options too wide for the
  * room move, all together, to a tray that opens upward at the bar's width;
  * `trayed` sends them there from open, as for more than three amounts;
- * the tray keeps the bar's width at open, centred over it.
+ * the tray keeps the bar's width at open, centred over it, and starts
+ * closed with `shut` until its toggle or a find opens it.
  * `find` stays in C before them, so a long list filters in its tray.
  * A name or prompt wider than
  * the room L is left wraps, as a `note` under it does, and the bar grows upward. With `stack`, a note
@@ -245,7 +250,7 @@ interface BarFit {
  * prompt and the answers; a room too narrow for L beside C and R puts L in
  * a row above them, or L and C above R, and each in a row of its own only
  * if neither fits. Above its answers, a noted L with no progress keeps its name and prompt on one line if they fit. */
-export function TableDecisionBar({ label, layoutKey, name, progress, prompt, promptTitle, note, alert, find, options, trayed, commits, busy, stack, trayLabel = 'Choices', className }: {
+export function TableDecisionBar({ label, layoutKey, name, progress, prompt, promptTitle, note, alert, find, options, trayed, shut, commits, busy, stack, trayLabel = 'Choices', className }: {
   label: string;
   layoutKey: string;
   name?: ReactNode;
@@ -259,6 +264,7 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
   find?: ReactNode;
   options?: ReactNode;
   trayed?: boolean | undefined;
+  shut?: boolean | undefined;
   commits?: ReactNode;
   busy?: boolean | undefined;
   stack?: boolean | undefined;
@@ -269,7 +275,7 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
   const voided = useTableVoid(bar);
   useBarFlow(bar);
   const [fit, setFit] = useState<BarFit | null>(null);
-  const [open, setOpen] = useState<string | null>(layoutKey);
+  const [open, setOpen] = useState<string | null>(shut ? null : layoutKey);
   const probing = fit?.key !== layoutKey || fit.voided !== voided;
   useLayoutEffect(() => {
     const element = bar.current;
@@ -312,7 +318,8 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
     } else {
       setFit({ key: layoutKey, room, voided, width: Math.min(room, chrome + l + (tight ? toggle : c) + r), tray: tight, stacked: null });
     }
-    setOpen(layoutKey);
+    // Measured again, a tray the player opened stays so.
+    setOpen((was) => shut && was !== layoutKey ? null : layoutKey);
   });
   // A new room (a window resize, the stack panel) measures again.
   useEffect(() => {
@@ -351,7 +358,7 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
         {shown(note) && <span className={styles.about} data-about="">{note}</span>}
       </div>
       <div className={styles.zc} data-zone="c" data-empty={!options && !find || undefined}>
-        {find && <span className={styles.findSlot} data-zone="find">{find}</span>}
+        {find && <span className={styles.findSlot} data-zone="find" onInput={() => setOpen(layoutKey)}>{find}</span>}
         {tray ? <TableAction aria-expanded={trayOpen} onClick={() => setOpen(trayOpen ? null : layoutKey)}>
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d={trayOpen ? 'm4 6 4 4 4-4' : 'm4 10 4-4 4 4'} /></svg>{trayLabel}
         </TableAction> : options}

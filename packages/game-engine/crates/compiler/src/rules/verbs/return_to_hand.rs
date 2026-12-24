@@ -32,7 +32,7 @@ pub(super) fn lower(
         return Err(step("return-to-hand", "mover"));
     }
     if let Some(who) = who {
-        if optional.is_some() || from.is_some() || to.as_str() != "their" {
+        if optional.is_some() || from.is_some() || to.as_str() == "your" {
             return Err(step("return-to-hand", "mover"));
         }
         let player = pilot_player(cx, who)?;
@@ -48,14 +48,27 @@ pub(super) fn lower(
                 to: Destination::OwnerHand,
             }));
         }
-        if !referent::mover_matches(cx, who, &player, what)? {
-            return Err(step("return-to-hand", "mover"));
-        }
-        return move_zone::chosen(cx, what, Destination::OwnerHand, Some(player))?
+        return moving::own_pick(cx, who, what, Destination::OwnerHand)?
             .ok_or_else(|| step("return-to-hand", "mover_selection"));
     }
     let optional = optional.is_some().then_some(true);
     let to = to.as_str();
+    if to == "your"
+        && from.is_none()
+        && let Some(Instruction::Kernel { node, source_block }) =
+            selection::earlier_cards(cx, what, |_, yours| {
+                (yours.then_some(Destination::OwnerHand))
+                    .ok_or_else(|| step("return-to-hand", "earlier_cards"))
+            })?
+    {
+        let node = match optional {
+            Some(_) => {
+                crate::compose::control::optional(PlayerExpr::you(cx.context), Box::new(node))?
+            }
+            None => node,
+        };
+        return Ok(Instruction::Kernel { node, source_block });
+    }
     if let Some(from) = from {
         if to != "your" {
             return Err(step("return-to-hand", "from"));
@@ -92,27 +105,23 @@ pub(super) fn lower(
                 to: Destination::OwnerHand,
             }));
         }
-        if let Some(choice) = move_zone::chosen(cx, what, Destination::OwnerHand, None)? {
-            return match (optional, choice) {
-                (None, choice) => Ok(choice),
-                (
-                    Some(true),
-                    Instruction::Kernel {
-                        node: kir::Node::Do(Verb::Search { player, mut search }),
-                        source_block,
-                    },
-                ) => {
-                    search.optional = true;
-                    Ok(Instruction::act(
-                        Verb::Search { player, search },
-                        source_block,
-                    ))
-                }
-                _ => Err(step("return-to-hand", "optional")),
+        if let Some(choice) = move_zone::chosen(cx, what, Destination::OwnerHand)? {
+            return match optional {
+                None => Ok(choice),
+                Some(true) => exile::optional_step(cx, choice),
+                Some(false) => Err(step("return-to-hand", "optional")),
             };
         }
+        // CR 400.3: from the battlefield, the hand is its owner's too.
+        if optional.is_none()
+            && let Some(what) = referent::pronoun(cx, what)?
+        {
+            return Ok(cx.act(Verb::Move {
+                what,
+                to: Destination::OwnerHand,
+            }));
+        }
         let slot = match what {
-            // CR 400.3: from the battlefield, the hand is its owner's too.
             ast::ObjectRef::Target(target)
                 if target
                     .filter
@@ -151,11 +160,10 @@ pub(super) fn lower(
     }
     let what = what.as_ref();
     // CR 607.2a, 400.3: the cards linked to the source.
-    if crate::compose::linked_exile::read(what) {
+    if let Some(cards) = crate::compose::linked_exile::cards(what) {
+        let what = named::linked(cx, cards)?;
         return Ok(cx.act(Verb::Move {
-            what: SetExpr::LinkedExile {
-                filter: kir::Pred::default(),
-            },
+            what,
             to: Destination::OwnerHand,
         }));
     }
@@ -169,35 +177,7 @@ pub(super) fn lower(
             to: Destination::OwnerHand,
         }));
     }
-    if let Some(object) = referent::successor(cx, what, &Destination::OwnerHand)? {
-        return Ok(cx.act(Verb::Move {
-            what: SetExpr::One { object },
-            to: Destination::OwnerHand,
-        }));
-    }
-    // CR 700.7: the account binds "this <noun>" to the source; a source that
-    // left through its trigger is the event object, read above.
-    if crate::references::names_source(what) && cx.context != Context::Spell {
-        return Ok(cx.act(Verb::Move {
-            what: SetExpr::source(),
-            to: Destination::OwnerHand,
-        }));
-    }
-    if let Some(object) = attached_host(cx, what, TargetRequirement::Permanent)? {
-        return Ok(cx.act(Verb::Move {
-            what: SetExpr::One { object },
-            to: Destination::OwnerHand,
-        }));
-    }
-    if let Some(what) = referent::pronoun(cx, what)? {
-        return Ok(cx.act(Verb::Move {
-            what,
-            to: Destination::OwnerHand,
-        }));
-    }
-    let what = zoned_target(cx, what, TargetRequirement::SpellOrPermanent)?;
-    Ok(cx.act(Verb::Move {
-        what,
-        to: Destination::OwnerHand,
-    }))
+    let to = Destination::OwnerHand;
+    let what = moving::which(cx, what, &to, TargetRequirement::SpellOrPermanent)?;
+    Ok(cx.act(Verb::Move { what, to }))
 }

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { settledBox } from './bar-flow.ts';
 import { FIT, RATIO } from './play-fit.ts';
+import { writing } from './play-dismiss.ts';
 import { attachmentTree, decodeHandles } from './play-groups.ts';
 import type { PlayCard, PlayTableModel, PlayZone } from './play-model.ts';
 import type { PreviewDock } from './PlayPreview.tsx';
@@ -63,7 +64,7 @@ export function usePreviewDock({ root, layout, stageRef, shown, setShown, setDoc
     // ongoing effects, attachments, merged cards, a face-down card's face the viewer may see or, with
     // Shift, its other face. A reference, or a stack banner, row or order row
     // (its art or a thumb, never the card), shows no card, so always gets one.
-    const adds = Boolean(shown.reference || slot?.dataset.size === 'banner' || slot?.dataset.size === 'row' || shown.element.closest('[data-order-id]') || cut || live.counters?.length || live.marks?.length || live.facts?.length
+    const adds = Boolean(shown.reference || slot?.dataset.size === 'banner' || slot?.dataset.size === 'row' || shown.element.closest('[data-order-id]') || cut || live.counters?.length || live.marks?.length || live.limited?.length || live.facts?.length
       || model.effects?.some((effect) => effect.cards?.includes(live.id)) || attachmentTree(live).length || live.covered?.length
       || (live.faceDown && live.hiddenFace) || (alternate && live.otherFace));
     const within = (box: { left: number; right: number; top: number; bottom: number }) => ({ left: box.left - outer.left, right: box.right - outer.left, top: box.top - outer.top, bottom: box.bottom - outer.top });
@@ -272,12 +273,12 @@ export function useTableStage({ root, layout, stageRef, listedRef, givenStage }:
     }
   });
   // Back from the table, or asked for again as it closes, focus returns to a
-  // search's box, else to the stage's first card, or to the Gallery.
+  // search's box, else to the stage's first card (where one must be picked), or to the Gallery.
   const stageOpen = stage?.open;
   const wasOpen = useRef(stageOpen);
   useEffect(() => {
-    if (stageOpen && wasOpen.current === false)
-      (stageRef.current?.querySelector<HTMLElement>('[data-search]:not([inert] *)') ?? stageRef.current?.querySelector<HTMLElement>('[data-face]') ?? stageRef.current?.querySelector<HTMLElement>('[tabindex="-1"]'))?.focus({ preventScroll: true });
+    if (stageOpen && wasOpen.current === false && !writing(stageRef.current?.ownerDocument))
+      (stageRef.current?.querySelector<HTMLElement>('[data-search]:not([inert] *), [data-rests]') ?? stageRef.current?.querySelector<HTMLElement>('[data-face]') ?? stageRef.current?.querySelector<HTMLElement>('[tabindex="-1"]'))?.focus({ preventScroll: true });
     wasOpen.current = stageOpen;
   }, [stageOpen]);
   return { stage, staged, origin, stageBarRef, stageOpenNow };
@@ -313,8 +314,10 @@ export function useStageBox({ layout, stageBarRef, promptRef, staged, leaving, o
       const top = field.top - outer.top, left = field.left - outer.left;
       const pile = origin ? Array.from(frame.querySelectorAll<HTMLElement>('[data-play-pile]'))
         .find((el) => el.dataset.playPile === origin)?.getBoundingClientRect() : undefined;
+      // What the widest preview, which may also cover the rail, takes of the box's right side.
+      const aside = previewMost(frame.ownerDocument.documentElement.clientWidth) + FIT.pad * 2 - (outer.right - field.right);
       // Over the seats, veiled meanwhile, is room for more than the box holds.
-      const next = { left, width: field.width, top, height: Math.max(0, floor - field.top), '--game-stage-head': `${Math.max(0, top - FIT.pad)}px`,
+      const next = { left, width: field.width, top, height: Math.max(0, floor - field.top), '--game-stage-head': `${Math.max(0, top - FIT.pad)}px`, '--game-stage-aside': `${Math.max(0, aside)}px`,
         ...pile ? { '--game-stage-from': `${pile.left + pile.width / 2 - field.left}px ${pile.top + pile.height / 2 - field.top}px` } : {} } as CSSProperties;
       setStageBox((prev) => prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
     };

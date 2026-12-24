@@ -1,6 +1,7 @@
 //! CR 119.4, 601.2f, 602.2b: the life a stack ability's cost pays.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use activation_payment::check_terms_beside_life;
 use mtg_contracts::kir::Amount;
 use mtg_contracts::{Color, LifeAmount};
 
@@ -94,9 +95,8 @@ impl RulesTxn {
         locked_activation_terms(self, entry)
     }
 
-    /// CR 601.2f, 602.2b: whether `player` can still meet `entry`'s source
-    /// terms. Once the total locks, the locked life is checked, never the
-    /// printed amount again. The outer error is a broken lock.
+    /// CR 601.2f, 602.2b: whether `player` can still meet `entry`'s terms
+    /// beside its life. The outer error is a broken lock.
     #[inline]
     pub(super) fn stack_source_terms_check(
         &self,
@@ -124,10 +124,10 @@ fn locked_activation_terms(
     txn: &RulesTxn,
     entry: &StackInstance,
 ) -> Result<ActivationCost, String> {
-    let life = entry.cost_lock.as_ref().and_then(|lock| lock.life());
+    let life = entry.payment.lock.as_ref().and_then(|lock| lock.life());
     txn.stack_cost_terms(entry)
         .ok_or("missing activation terms")?
-        .resolved(life, entry.x.as_ref())
+        .resolved(life, entry.declaration.x.as_ref())
 }
 fn stack_source_terms_check(
     txn: &RulesTxn,
@@ -138,10 +138,35 @@ fn stack_source_terms_check(
     let Some(printed) = txn.stack_cost_terms(entry) else {
         return Ok(Ok(()));
     };
-    Ok(if entry.cost_lock.is_some() {
+    Ok(if entry.payment.lock.is_some() {
         let locked = txn.locked_activation_terms(entry)?;
-        txn.check_activation_source_terms(player, source, &locked)
+        check_terms_beside_life(txn, player, source, &locked)
     } else {
-        txn.check_activation_source_terms(player, source, printed)
+        check_terms_beside_life(txn, player, source, printed)
     })
+}
+/// CR 119.4, 601.2g-h, 602.2b: whether `player` could meet the terms of
+/// `ability` once the mana abilities its cost gives time for have been used.
+pub(super) fn check_offered_terms(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    ability: &mtg_contracts::ActivatedAbility,
+) -> Result<(), String> {
+    check_terms_beside_life(txn, player, source, &ability.cost)?;
+    for term in &ability.cost.0 {
+        let CostTerm::PayLife { amount } = term else {
+            continue;
+        };
+        let quote = txn.activation_quote(source, player, ability)?;
+        let asks_mana = quote.is_none_or(|cost| cost != zero_mana_cost());
+        let payable = match amount.quote(txn, player)? {
+            ActivationLife::Pay(life) => chosen_cost::life_in_reach(txn, player, &life, asks_mana)?,
+            ActivationLife::Unpayable => false,
+        };
+        if !payable {
+            return Err("the life in this cost cannot be paid".into());
+        }
+    }
+    Ok(())
 }

@@ -1,0 +1,1161 @@
+//! White-box forwarding trait (`GameTestkit`) exposing crate-private `Game` methods to tests.
+
+use std::collections::BTreeMap;
+
+use crate::engine::{
+    keywords::KeywordSource, object_facts::DerivedObject, payments::AnnouncementPayment, *,
+};
+use mtg_contracts::*;
+
+/// Crate-private `Game` methods that white-box test binaries call.
+pub trait GameTestkit {
+    fn action_hand(&self, player: PlayerId) -> Vec<ObjectId>;
+    fn actions_request(&self) -> Result<Option<Decision<Rules>>, String>;
+    fn advance_internal<const REPORT: bool, const COALESCE: bool>(
+        &mut self,
+        budget: Budget,
+        processed: &mut Vec<InputProcessingFact>,
+    ) -> Advance;
+    fn allocated_capacity_count(&self) -> usize;
+    fn announce_ability(
+        &mut self,
+        player: PlayerId,
+        decision_id: u64,
+        object: ObjectId,
+        ability: ActivatedAbilityIdentity<ObjectId, crate::EffectKey>,
+    ) -> Result<(), String>;
+    fn announce_priority_spell(&mut self, player: PlayerId, card: CardId) -> Result<(), String>;
+
+    fn announced_target_legality(&self, entry: &StackInstance) -> Vec<bool>;
+    fn apply_departure(&mut self, player: PlayerId) -> Result<(), String>;
+    fn apply_occurrence(&mut self, proposed: &ProposedEvent) -> Result<EventFacts, String>;
+    fn apply_occurrence_with_prior(
+        &mut self,
+        proposed: &ProposedEvent,
+        before: Option<&PreEventFacts>,
+    ) -> Result<EventFacts, String>;
+    fn attachment_sbas(&self, occurrences: &mut Vec<ProposedEvent>) -> Result<(), String>;
+    fn attachment_legal(&self, source: ObjectId, target: ObjectId) -> Result<bool, String>;
+    fn begin_trigger_placement(
+        &mut self,
+        resume: Frame,
+        cleanup: bool,
+        changed: bool,
+    ) -> Result<bool, String>;
+    fn blank_view(&self, viewer: PlayerId) -> Result<PermittedView, String>;
+    fn can_block(&self, blocker: ObjectId, attacker: ObjectId) -> bool;
+    fn can_pay(&self, player: PlayerId, cost: &ManaCost) -> Result<bool, String>;
+    fn capture_trigger_source_handles(
+        &mut self,
+        object: ObjectId,
+    ) -> Result<Vec<publish::StoredObjectHandle>, String>;
+
+    fn casting_cost(&self, card: CardId, caster: PlayerId, from: Zone) -> Result<ManaCost, String>;
+    fn check_history_capacity(&mut self) -> Result<(), String>;
+    fn check_resolution_condition(
+        &mut self,
+        stack: &StackInstance,
+    ) -> Result<Option<ConditionEvidence>, String>;
+    fn check_stack_capacity(&mut self, additional: usize) -> Result<(), String>;
+    fn collect_cast_triggers(&mut self, entry: &StackInstance) -> Result<(), String>;
+    /// The single writer's actuals for `occurrences` against `before`, and
+    /// the history reducer's ledger change from them.
+    fn canonical_actuals(
+        &self,
+        before: &Game,
+        cause: &BatchCause,
+        occurrences: &[OccurrenceResult],
+    ) -> Result<(Vec<Actual>, LedgerDelta), String>;
+    fn collect_triggers(
+        &mut self,
+        cause: &BatchCause,
+        before: &Game,
+        occurrences: &[OccurrenceResult],
+    ) -> Result<(), String>;
+    fn color_layer(
+        &self,
+        object: ObjectId,
+    ) -> Result<std::borrow::Cow<'_, Characteristics>, String>;
+    fn combat_step(&mut self) -> Result<(), String>;
+    fn commit(&mut self, proposed: ProposedEvent, cause: BatchCause) -> Result<EventFacts, String>;
+    fn commit_batch(
+        &mut self,
+        cause: BatchCause,
+        group: EventGroup,
+    ) -> Result<CommittedBatch, String>;
+    fn commit_combat_damage(
+        &mut self,
+        damage: Vec<DamageOccurrence>,
+    ) -> Result<CommittedBatch, String>;
+    fn complete_test_mana(&mut self);
+    fn control_before(&self) -> Result<Option<Box<ControlBefore>>, String>;
+    /// Forge an indefinite resolved control change of `object` to
+    /// `player`, timestamped now, with no program behind it: the state no
+    /// longer validates, so later steps run unchecked.
+    fn force_control_grant(&mut self, object: ObjectId, player: PlayerId) -> EffectId;
+    fn controlled_creatures(&self, player: PlayerId) -> Vec<ObjectId>;
+    fn copiable_definition(
+        &self,
+        object: impl std::borrow::Borrow<ObjectId>,
+    ) -> Result<&Definition, String>;
+    fn cost_lock_charge(&self) -> usize;
+    fn creature_or_planeswalker(&self, id: ObjectId) -> bool;
+    fn creatures(&self, player: PlayerId, attacking: bool) -> Vec<ObjectId>;
+    fn current(&self, id: ObjectId) -> Result<&Object, String>;
+    fn current_keywords(&self, object: ObjectId) -> Vec<KeywordAbility>;
+    /// CR 101.2: the actions `player` cannot take now.
+    fn player_restrictions(&self, player: PlayerId) -> Vec<mtg_contracts::kir::PlayerAction>;
+    /// Each mana ability statics grant `object`, by its grant (CR 113.10a).
+    fn granted_mana_abilities(
+        &self,
+        object: ObjectId,
+    ) -> Vec<(
+        crate::GrantedAbilityId<ObjectId, crate::EffectKey>,
+        ManaAbility,
+    )>;
+    /// Each activated ability statics grant `object`, by its grant.
+    fn granted_activated_abilities(
+        &self,
+        object: ObjectId,
+    ) -> Vec<crate::GrantedAbilityId<ObjectId, crate::EffectKey>>;
+
+    fn damage_limit(&self) -> usize;
+    fn pending_damage(&self) -> Result<&DamageGroup, String>;
+    fn commit_prepared_damage(&mut self) -> Result<CommittedBatch, String>;
+    fn definition(&self, card: CardId) -> Result<&Definition, String>;
+    fn derived_characteristics(&self, object: ObjectId) -> Result<Characteristics, String>;
+    fn derived_controllers(&self) -> Result<BTreeMap<ObjectId, PlayerId>, String>;
+    fn effect_decision_context(
+        &self,
+        viewer: PlayerId,
+        effect: &EffectKey,
+    ) -> Option<DecisionContext>;
+    fn effect_handle(&self, viewer: PlayerId, key: &EffectKey) -> Result<EffectHandle, String>;
+    fn effect_limit(&self) -> usize;
+    fn eligible_players(&self, domain: TargetDomain, controller: PlayerId) -> Vec<PlayerId>;
+    fn eligible_stack_targets_for(
+        &self,
+        spec: &TargetSpec,
+        controller: PlayerId,
+        exclude: Option<StackId>,
+    ) -> Vec<StackId>;
+    fn enter_turn_step(&mut self) -> Result<(), String>;
+    fn entity_legal(&self, target: TargetEntity) -> bool;
+
+    fn event_group_limit(&self) -> usize;
+    fn execute_kernel_instruction(
+        &mut self,
+        frame: Resolving,
+        instruction: Instruction,
+    ) -> Result<(), String>;
+    fn finish_committed_player_losses(&mut self, batch: &CommittedBatch) -> Result<bool, String>;
+    fn trigger_payload_charge(&self) -> usize;
+    fn graveyard_target_legal(
+        &self,
+        object: &Object,
+        player: PlayerId,
+        domain: TargetDomain,
+    ) -> bool;
+    fn stored_handle_for(
+        &self,
+        viewer: PlayerId,
+        id: ObjectId,
+    ) -> Result<publish::StoredObjectHandle, String>;
+    fn handle_for(&self, viewer: PlayerId, id: ObjectId) -> Result<ObjectHandle, String>;
+    fn has_keyword<'a>(
+        &self,
+        object: impl Into<KeywordSource<'a>>,
+        keyword: KeywordAbility,
+    ) -> bool;
+    fn has_land_play_allowance(&self, player: PlayerId) -> bool;
+    fn has_restriction(&self, object: ObjectId, restriction: CreatureRestriction) -> bool;
+    fn has_target_domain(
+        &self,
+        program: &SpellProgram,
+        player: PlayerId,
+        source: &Characteristics,
+    ) -> bool;
+    fn history_charge(&self) -> usize;
+    fn initial_query_task(&self, query: &Query) -> Result<Task, QueryRejection>;
+    fn is_battlefield_creature(&self, id: ObjectId) -> bool;
+    fn is_live(&self, player: PlayerId) -> bool;
+    fn is_spell_copy(&self, entry: &StackInstance) -> bool;
+    fn known_library_positions(
+        &self,
+        viewer: PlayerId,
+    ) -> Result<Vec<KnownLibraryPosition>, String>;
+    fn lethal_requirement(&self, source: ObjectId, blocker: ObjectId) -> Result<Quantity, String>;
+    fn library_prefix(&self, player: PlayerId, amount: &Quantity) -> Result<Vec<ObjectId>, String>;
+    fn live_effect_keys(&self) -> Vec<EffectKey>;
+    fn main_phase_action(&self, player: PlayerId) -> bool;
+    fn mana_ability_used(&self, source: ObjectId) -> bool;
+    fn mana_continuation_charge(&self) -> usize;
+    fn matches_permanent_filter(
+        &self,
+        object: ObjectId,
+        controller: PlayerId,
+        f: &PermanentFilter,
+    ) -> bool;
+
+    fn mixed_mana_choices(
+        &self,
+        player: PlayerId,
+        source: ObjectId,
+    ) -> Result<Vec<ManaAbilityIdentity<ObjectId, crate::EffectKey>>, String>;
+    fn move_object(&mut self, object: ObjectId, destination: Zone) -> Result<MoveOutcome, String>;
+    fn move_object_for(
+        &mut self,
+        object: ObjectId,
+        destination: Zone,
+        cause: BatchCause,
+    ) -> Result<MoveOutcome, String>;
+    fn object_before(&self, object: ObjectId) -> Result<ObjectBefore, String>;
+    fn object_facts<'a>(&'a self, object: &'a Object) -> DerivedObject<'a>;
+    fn object_target_legal(&self, entry: &StackInstance, slot: usize, object: ObjectId) -> bool;
+    fn observation_work_units(&self, viewer: PlayerId) -> Result<u64, String>;
+    fn offer_commander_sba(&mut self, resume: Frame) -> Result<bool, String>;
+    fn pay_announcement_costs(&mut self, cast: &Casting) -> Result<AnnouncementPayment, String>;
+    fn payment_pool(
+        &self,
+        player: PlayerId,
+        cost: &ManaCost,
+    ) -> Result<BTreeMap<Color, Quantity>, payments::PaymentError>;
+    fn permanent_target_legal(
+        &self,
+        object: ObjectId,
+        controller: PlayerId,
+        spec: &TargetSpec,
+    ) -> bool;
+    fn phase_out_permanents(&mut self, objects: &[ObjectId]) -> Result<CommittedBatch, String>;
+    fn player_entity(
+        &self,
+        viewer: PlayerId,
+        target: TargetEntity,
+    ) -> Result<PlayerTargetEntity, String>;
+    fn player_graveyard_card(&self, object: &Object, player: PlayerId) -> bool;
+    fn preflight_trigger_emission(&mut self, additional: usize) -> Result<(), String>;
+    fn prepare_combat_damage(&mut self, damage: Vec<DamageOccurrence>) -> Result<(), String>;
+    fn program(&self) -> Result<&SpellProgram, String>;
+    fn program_for<'a>(&'a self, stack: &'a StackInstance) -> Result<&'a SpellProgram, String>;
+    fn prospective_characteristics(
+        &self,
+        object: ObjectId,
+        controller: PlayerId,
+    ) -> Result<Characteristics, String>;
+    fn protected_from(&self, target: ObjectId, source: &Characteristics) -> bool;
+    fn query_work_units(&self, query: &Query) -> Result<u64, String>;
+    fn read_snapshot(prepared: Prepared, json: &str) -> Result<(Game, String), String>;
+    fn read_snapshot_from_reader<R: std::io::Read + std::io::Seek>(
+        prepared: Prepared,
+        source: &mut R,
+    ) -> Result<(Game, String), String>;
+    fn reconcile_controllers(&mut self) -> Result<(), String>;
+    fn refresh_effect_handles(&mut self) -> Result<Vec<EffectKey>, String>;
+    fn refresh_visibility(&mut self) -> Result<(), String>;
+    fn replay_to(
+        prepared: Prepared,
+        journal: &ReplayJournal,
+        boundary: Option<u64>,
+        mode: TraceMode,
+    ) -> Result<Game, String>;
+    fn resolve_damage_effect_pair(
+        &self,
+        viewer: PlayerId,
+        effect: &EffectHandle,
+        damage: &DamageHandle,
+    ) -> Result<(EffectKey, DamageId), String>;
+
+    fn resolve_handle(&self, viewer: PlayerId, handle: &ObjectHandle) -> Result<ObjectId, String>;
+
+    fn resolve_trigger_handle(
+        &self,
+        viewer: PlayerId,
+        handle: &TriggerHandle,
+    ) -> Result<TriggerId, String>;
+
+    fn retain_source_facts(&mut self, fact: &ObjectBefore, departs: bool);
+    fn retain_source_lki(&mut self, object: ObjectId, departs: bool) -> Result<(), String>;
+    fn sacrifice_candidates(&self, player: PlayerId, filter: &kir::Pred) -> Vec<ObjectId>;
+
+    fn selected_payment_pool(
+        &self,
+        player: PlayerId,
+        cost: &ManaCost,
+        spending: &BTreeMap<Color, Quantity>,
+    ) -> Result<BTreeMap<Color, Quantity>, String>;
+
+    fn source_facts(&self, entry: &StackInstance) -> Result<ObjectBefore, String>;
+    fn stabilization_wave_with_legends(
+        &mut self,
+        resume: Frame,
+        cleanup: bool,
+        changed: bool,
+        kept: Option<Vec<ObjectId>>,
+    ) -> Result<(), String>;
+    fn stabilize(&mut self) -> Result<(), String>;
+    fn stack_handle_for(&self, viewer: PlayerId, id: StackId) -> Result<StackHandle, String>;
+    fn stack_limit(&self) -> usize;
+    fn stack_mana_value(&self, entry: &StackInstance) -> Result<Quantity, String>;
+    fn start_work(&self, query: Query) -> Result<Work, QueryRejection>;
+    fn step(&mut self) -> Result<(), String>;
+    fn targetable_by(&self, object: ObjectId, controller: PlayerId) -> bool;
+
+    fn targeting_characteristics<'a>(
+        &'a self,
+        entry: &'a StackInstance,
+    ) -> Result<std::borrow::Cow<'a, Characteristics>, String>;
+    fn token_capacity(&self) -> u32;
+    fn top(&self) -> Result<&StackInstance, String>;
+    fn transition_turn_step(&mut self) -> Result<(), String>;
+    fn trigger_order_ids(&self) -> Vec<TriggerId>;
+    fn update_library_position_memory(&mut self, event: &ProposedEvent, actual: &EventFacts);
+    fn validate_actions_state(&self) -> Result<(), String>;
+    fn validate_activation(
+        &self,
+        player: PlayerId,
+        object: ObjectId,
+        ability: ActivatedAbilityIdentity<ObjectId, crate::EffectKey>,
+    ) -> Result<(), String>;
+    fn validate_attachment_state(&self) -> Result<(), String>;
+    fn validate_cast_permission(&self, player: PlayerId) -> Result<(), String>;
+    fn validate_characteristic_identity(
+        &self,
+        source: ObjectId,
+        c: &Characteristics,
+    ) -> Result<(), String>;
+    fn validate_condition_cache(&self, frame: &Resolving) -> Result<(), String>;
+    fn validate_control_state(&self) -> Result<(), String>;
+    fn validate_cost_lock(&self, entry: &StackInstance) -> Result<(), String>;
+    fn validate_damage_group(&self, tx: &DamageGroup) -> Result<(), String>;
+    fn validate_effect_state(&self) -> Result<(), String>;
+    fn validate_land_play(&self, player: PlayerId, card: CardId) -> Result<(), String>;
+    fn validate_mana_activation(&self, player: PlayerId, object: ObjectId) -> Result<(), String>;
+    fn validate_nested_mana_frame(&self, frame: &Frame) -> Result<(), String>;
+    fn validate_permanent_mana_activation(
+        &self,
+        player: PlayerId,
+        source: ObjectId,
+    ) -> Result<(), String>;
+    fn validate_player_token(&self, viewer: PlayerId, token: &DecisionToken) -> Result<(), String>;
+    fn validate_resolution_payment(
+        &self,
+        frame: &Resolving,
+        payment: &ResolutionPayment,
+    ) -> Result<(), String>;
+    fn validate_resolving(&self, frame: &Resolving) -> Result<(), String>;
+    fn validate_state(&self) -> Result<(), String>;
+    fn validate_tokens_state(&self) -> Result<(), String>;
+    fn validate_trigger_entry(&self, entry: &StackInstance) -> Result<Option<TriggerId>, String>;
+    fn validate_trigger_state(&self) -> Result<(), String>;
+
+    fn visible_effect(&self, viewer: PlayerId, key: &EffectKey) -> Result<VisibleEffect, String>;
+    fn visible_effects(&self, viewer: PlayerId) -> Result<Vec<VisibleEffect>, String>;
+    fn visible_object(
+        &self,
+        viewer: PlayerId,
+        object: &Object,
+    ) -> Result<Option<VisibleObject>, String>;
+    fn visible_pending_trigger(
+        &self,
+        viewer: PlayerId,
+        id: TriggerId,
+    ) -> Result<VisiblePendingTrigger, String>;
+    fn visible_player(&self, player: PlayerId) -> Result<VisiblePlayer, String>;
+    fn pick_route(&self) -> Option<decision_context::PickRoute<'_>>;
+    fn visible_stack(&self, viewer: PlayerId, index: usize) -> Result<VisibleStackEntry, String>;
+    fn instruction_cause(&self, frame: &Resolving, source_block: u32)
+    -> Result<BatchCause, String>;
+    fn entry(&self, id: StackId) -> Result<&StackInstance, String>;
+    fn unstack(&mut self, index: usize) -> Result<StackId, String>;
+    fn release_detached(&mut self);
+}
+impl GameTestkit for Game {
+    fn pick_route(&self) -> Option<decision_context::PickRoute<'_>> {
+        RulesTxn::pick_route(self, &self.next_test_decision().reason)
+    }
+    fn action_hand(&self, player: PlayerId) -> Vec<ObjectId> {
+        RulesTxn::action_hand(self, player)
+    }
+    fn actions_request(&self) -> Result<Option<Decision<Rules>>, String> {
+        RulesTxn::actions_request(self)
+    }
+    fn advance_internal<const REPORT: bool, const COALESCE: bool>(
+        &mut self,
+        budget: Budget,
+        processed: &mut Vec<InputProcessingFact>,
+    ) -> Advance {
+        Game::advance_internal::<REPORT, COALESCE>(self, budget, processed)
+    }
+    fn allocated_capacity_count(&self) -> usize {
+        RulesTxn::allocated_capacity_count(self)
+    }
+    fn announce_ability(
+        &mut self,
+        player: PlayerId,
+        decision_id: u64,
+        object: ObjectId,
+        ability: ActivatedAbilityIdentity<ObjectId, crate::EffectKey>,
+    ) -> Result<(), String> {
+        RulesTxn::announce_ability(self, player, decision_id, object, ability)
+    }
+    fn announce_priority_spell(&mut self, player: PlayerId, card: CardId) -> Result<(), String> {
+        let action = crate::engine::proposals::CastAction::ordinary(card, CardFace::Front);
+        self.announce_cast(player, action)
+    }
+
+    fn announced_target_legality(&self, entry: &StackInstance) -> Vec<bool> {
+        RulesTxn::announced_target_legality(self, entry).unwrap()
+    }
+    fn apply_departure(&mut self, player: PlayerId) -> Result<(), String> {
+        RulesTxn::apply_departure(self, player)
+    }
+    fn apply_occurrence(&mut self, proposed: &ProposedEvent) -> Result<EventFacts, String> {
+        RulesTxn::apply_occurrence(self, proposed)
+    }
+    fn apply_occurrence_with_prior(
+        &mut self,
+        proposed: &ProposedEvent,
+        before: Option<&PreEventFacts>,
+    ) -> Result<EventFacts, String> {
+        RulesTxn::apply_occurrence_with_prior(self, proposed, before)
+    }
+    fn attachment_sbas(&self, occurrences: &mut Vec<ProposedEvent>) -> Result<(), String> {
+        RulesTxn::attachment_sbas(self, occurrences)
+    }
+    fn attachment_legal(&self, source: ObjectId, target: ObjectId) -> Result<bool, String> {
+        RulesTxn::attachment_legal(self, source, target)
+    }
+    fn begin_trigger_placement(
+        &mut self,
+        resume: Frame,
+        cleanup: bool,
+        changed: bool,
+    ) -> Result<bool, String> {
+        RulesTxn::begin_trigger_placement(self, resume, cleanup, changed)
+    }
+    fn blank_view(&self, viewer: PlayerId) -> Result<PermittedView, String> {
+        RulesTxn::blank_view(self, viewer)
+    }
+    fn can_block(&self, blocker: ObjectId, attacker: ObjectId) -> bool {
+        let live = self.combat_rules(None, combat::Asked::Declaration).unwrap();
+        let ruled = |object| combat::Ruled::read(self, &live, object).unwrap();
+        RulesTxn::can_block(self, &ruled(blocker), &ruled(attacker)).unwrap()
+    }
+    fn can_pay(&self, player: PlayerId, cost: &ManaCost) -> Result<bool, String> {
+        RulesTxn::can_pay(self, player, cost)
+    }
+    fn capture_trigger_source_handles(
+        &mut self,
+        object: ObjectId,
+    ) -> Result<Vec<publish::StoredObjectHandle>, String> {
+        RulesTxn::capture_trigger_source_handles(self, object)
+    }
+
+    fn casting_cost(&self, card: CardId, caster: PlayerId, from: Zone) -> Result<ManaCost, String> {
+        let source = self.object_id(card).ok_or("missing spell object")?;
+        let (effect, declared) = (Default::default(), Default::default());
+        Ok(costs::price_cast(self, source, caster, from, None, &effect, &declared)?.1)
+    }
+    fn check_history_capacity(&mut self) -> Result<(), String> {
+        Ok(RulesTxn::check_history_capacity(self)?)
+    }
+    fn check_resolution_condition(
+        &mut self,
+        stack: &StackInstance,
+    ) -> Result<Option<ConditionEvidence>, String> {
+        RulesTxn::check_resolution_condition(self, stack)
+    }
+    fn check_stack_capacity(&mut self, additional: usize) -> Result<(), String> {
+        RulesTxn::check_stack_capacity(self, additional)
+    }
+    fn collect_cast_triggers(&mut self, entry: &StackInstance) -> Result<(), String> {
+        RulesTxn::collect_cast_triggers(self, entry)
+    }
+    fn canonical_actuals(
+        &self,
+        before: &Game,
+        cause: &BatchCause,
+        occurrences: &[OccurrenceResult],
+    ) -> Result<(Vec<Actual>, LedgerDelta), String> {
+        let mut actuals = vec![];
+        for occurrence in occurrences {
+            actuals.extend(self.occurrence_actuals(before, cause, None, occurrence)?);
+        }
+        // The commit read a resolving spell from its detached entry, which
+        // the finished step released; the pre-step fork still holds it.
+        let mut view = self.fork();
+        if let BatchCause::SpellCompletion { stack_id, .. } = cause
+            && let Some(entry) = before.state.rules.stack.iter().find(|e| e.id == *stack_id)
+        {
+            view.state.rules.detached.insert(*stack_id, entry.clone());
+        }
+        let delta = view.reduce_history(&actuals)?;
+        Ok((actuals, delta))
+    }
+    fn collect_triggers(
+        &mut self,
+        cause: &BatchCause,
+        before: &Game,
+        occurrences: &[OccurrenceResult],
+    ) -> Result<(), String> {
+        let actuals = occurrences
+            .iter()
+            .map(|o| self.occurrence_actuals(before, cause, None, o))
+            .collect::<Result<Vec<_>, _>>()?;
+        RulesTxn::collect_triggers(self, before, occurrences, &actuals, &[])
+    }
+    fn color_layer(
+        &self,
+        object: ObjectId,
+    ) -> Result<std::borrow::Cow<'_, Characteristics>, String> {
+        RulesTxn::color_layer(self, object)
+    }
+    fn combat_step(&mut self) -> Result<(), String> {
+        let frame = RulesTxn::working_frame(self);
+        RulesTxn::combat_step(self, frame)
+    }
+    fn commit(&mut self, proposed: ProposedEvent, cause: BatchCause) -> Result<EventFacts, String> {
+        RulesTxn::commit(self, proposed, cause)
+    }
+    fn commit_batch(
+        &mut self,
+        cause: BatchCause,
+        group: EventGroup,
+    ) -> Result<CommittedBatch, String> {
+        RulesTxn::commit_batch(self, cause, group)
+    }
+    /// Private assignment fixture. Commit through the same transaction as
+    /// combat, then return to the caller's frame for the remaining assertions.
+    fn commit_combat_damage(
+        &mut self,
+        damage: Vec<DamageOccurrence>,
+    ) -> Result<CommittedBatch, String> {
+        let mut staged = self.fork();
+        if let Err(error) = staged.prepare_combat_damage(damage) {
+            self.state.rules.typed_fault = staged.state.rules.typed_fault.clone();
+            return Err(error);
+        }
+        let result = match staged.commit_prepared_damage() {
+            Ok(result) => result,
+            Err(error) => {
+                self.state.rules.typed_fault = staged.state.rules.typed_fault.clone();
+                return Err(error);
+            }
+        };
+        let resume = self.state.rules.frame.clone();
+        self.state = staged.state.clone();
+        self.state.rules.frame = resume;
+        self.trace = staged.trace.clone();
+        self.stream_buffer.append(&mut staged.stream_buffer);
+        self.state_token = staged.state_token;
+        Ok(result)
+    }
+    fn complete_test_mana(&mut self) {
+        Game::complete_test_mana(self)
+    }
+    fn control_before(&self) -> Result<Option<Box<ControlBefore>>, String> {
+        RulesTxn::control_before(self)
+    }
+    fn force_control_grant(&mut self, object: ObjectId, player: PlayerId) -> EffectId {
+        let id = EffectId(self.state.rules.next_effect_id);
+        self.state.rules.next_effect_id += 1;
+        let timestamp = self.state.rules.timestamps.test_allocate();
+        let turn = self.state.rules.turn.number;
+        let source_handles = RulesTxn::capture_trigger_source_handles(self, object).unwrap();
+        let source_key = self.values_key(object).unwrap();
+        self.state.rules.effects.push(ResolvedEffect {
+            target_handles: source_handles.clone(),
+            id,
+            timestamp,
+            origin: EffectOrigin {
+                activated_ability: None,
+                granted: None,
+                permission: None,
+                source_key,
+                own_key: None,
+                face: None,
+                stack_id: StackId(0),
+                source: object,
+                controller: player,
+                source_handles,
+                cursor: 0,
+                path: Vec::new(),
+                source_block: 0,
+                source_facts: None,
+            },
+            duration: EffectDuration {
+                until: mtg_contracts::kir::Until::Indefinite,
+                turn,
+            },
+            kind: ResolvedEffectKind::Continuous {
+                targets: vec![object],
+                changes: vec![ResolvedChange::Controller { player }],
+                announced_x: None,
+            },
+        });
+        id
+    }
+    fn controlled_creatures(&self, player: PlayerId) -> Vec<ObjectId> {
+        RulesTxn::controlled_creatures(self, player).unwrap()
+    }
+    fn copiable_definition(
+        &self,
+        object: impl std::borrow::Borrow<ObjectId>,
+    ) -> Result<&Definition, String> {
+        RulesTxn::copiable_definition(self, object)
+    }
+    fn cost_lock_charge(&self) -> usize {
+        RulesTxn::cost_lock_charge(self)
+    }
+    fn creature_or_planeswalker(&self, id: ObjectId) -> bool {
+        RulesTxn::creature_or_planeswalker(self, id).unwrap()
+    }
+    fn creatures(&self, player: PlayerId, attacking: bool) -> Vec<ObjectId> {
+        RulesTxn::creatures(self, player, attacking).unwrap()
+    }
+    fn current(&self, id: ObjectId) -> Result<&Object, String> {
+        Ok(RulesTxn::current(self, id)?)
+    }
+    fn current_keywords(&self, object: ObjectId) -> Vec<KeywordAbility> {
+        RulesTxn::current_keywords(self, object).unwrap()
+    }
+    fn player_restrictions(&self, player: PlayerId) -> Vec<mtg_contracts::kir::PlayerAction> {
+        RulesTxn::player_restrictions_with_sources(self, player, None).unwrap()
+    }
+    fn granted_mana_abilities(
+        &self,
+        object: ObjectId,
+    ) -> Vec<(
+        crate::GrantedAbilityId<ObjectId, crate::EffectKey>,
+        ManaAbility,
+    )> {
+        RulesTxn::granted_mana_abilities(self, object)
+            .unwrap()
+            .into_iter()
+            .map(|(key, a)| (key, a.clone()))
+            .collect()
+    }
+    fn granted_activated_abilities(
+        &self,
+        object: ObjectId,
+    ) -> Vec<crate::GrantedAbilityId<ObjectId, crate::EffectKey>> {
+        RulesTxn::granted_activated_abilities(self, object)
+            .unwrap()
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect()
+    }
+
+    fn damage_limit(&self) -> usize {
+        RulesTxn::damage_limit(self)
+    }
+    fn pending_damage(&self) -> Result<&DamageGroup, String> {
+        RulesTxn::pending_damage(self)
+    }
+    fn commit_prepared_damage(&mut self) -> Result<CommittedBatch, String> {
+        let Frame::SettleBatch { batch } = self.state.rules.frame.clone() else {
+            return Err("missing damage batch".into());
+        };
+        batch.commit_damage_fixture(self)
+    }
+    fn definition(&self, card: CardId) -> Result<&Definition, String> {
+        RulesTxn::physical_definition(self, card)
+    }
+    fn derived_characteristics(&self, object: ObjectId) -> Result<Characteristics, String> {
+        RulesTxn::derived_characteristics(self, object)
+    }
+    fn derived_controllers(&self) -> Result<BTreeMap<ObjectId, PlayerId>, String> {
+        RulesTxn::derived_controllers(self)
+    }
+    fn effect_decision_context(
+        &self,
+        viewer: PlayerId,
+        effect: &EffectKey,
+    ) -> Option<DecisionContext> {
+        RulesTxn::effect_decision_context(self, viewer, effect)
+    }
+    fn effect_handle(&self, viewer: PlayerId, key: &EffectKey) -> Result<EffectHandle, String> {
+        RulesTxn::effect_handle(self, viewer, key)
+    }
+    fn effect_limit(&self) -> usize {
+        RulesTxn::effect_limit(self)
+    }
+    fn eligible_players(&self, domain: TargetDomain, controller: PlayerId) -> Vec<PlayerId> {
+        RulesTxn::eligible_players(self, &domain, controller).unwrap()
+    }
+    fn eligible_stack_targets_for(
+        &self,
+        spec: &TargetSpec,
+        controller: PlayerId,
+        exclude: Option<StackId>,
+    ) -> Vec<StackId> {
+        RulesTxn::eligible_stack_targets_for(self, spec, controller, exclude)
+    }
+    fn enter_turn_step(&mut self) -> Result<(), String> {
+        RulesTxn::enter_turn_step(self)
+    }
+    fn entity_legal(&self, target: TargetEntity) -> bool {
+        RulesTxn::entity_legal(self, target).unwrap()
+    }
+
+    fn event_group_limit(&self) -> usize {
+        RulesTxn::event_group_limit(self)
+    }
+    fn execute_kernel_instruction(
+        &mut self,
+        frame: Resolving,
+        instruction: Instruction,
+    ) -> Result<(), String> {
+        let Instruction::Kernel { node, source_block } = instruction;
+        RulesTxn::execute_kernel(self, frame, node, source_block)
+    }
+    fn finish_committed_player_losses(&mut self, batch: &CommittedBatch) -> Result<bool, String> {
+        RulesTxn::finish_committed_player_losses(self, batch)
+    }
+    fn trigger_payload_charge(&self) -> usize {
+        RulesTxn::trigger_payload_charge(self)
+    }
+    fn graveyard_target_legal(
+        &self,
+        object: &Object,
+        player: PlayerId,
+        domain: TargetDomain,
+    ) -> bool {
+        RulesTxn::graveyard_target_legal(self, object, player, &domain)
+    }
+    fn stored_handle_for(
+        &self,
+        viewer: PlayerId,
+        id: ObjectId,
+    ) -> Result<publish::StoredObjectHandle, String> {
+        self.object_handle_id(viewer, id).cloned()
+    }
+    fn handle_for(&self, viewer: PlayerId, id: ObjectId) -> Result<ObjectHandle, String> {
+        RulesTxn::handle_for(self, viewer, id)
+    }
+    fn has_keyword<'a>(
+        &self,
+        object: impl Into<KeywordSource<'a>>,
+        keyword: KeywordAbility,
+    ) -> bool {
+        RulesTxn::has_keyword(self, object, keyword).unwrap()
+    }
+    fn has_land_play_allowance(&self, player: PlayerId) -> bool {
+        RulesTxn::has_land_play_allowance(self, player).unwrap()
+    }
+    fn has_restriction(&self, object: ObjectId, restriction: CreatureRestriction) -> bool {
+        let restrictions = self.creature_restrictions(object, None).unwrap();
+        restrictions.contains(&restriction)
+    }
+    fn has_target_domain(
+        &self,
+        program: &SpellProgram,
+        player: PlayerId,
+        source: &Characteristics,
+    ) -> bool {
+        RulesTxn::has_target_domain(self, program, player, source, None, None).unwrap()
+    }
+    fn history_charge(&self) -> usize {
+        RulesTxn::history_charge(self).expect("valid fixture continuation")
+    }
+    fn initial_query_task(&self, query: &Query) -> Result<Task, QueryRejection> {
+        RulesTxn::initial_query_task(self, query)
+    }
+    fn is_battlefield_creature(&self, id: ObjectId) -> bool {
+        RulesTxn::is_battlefield_creature(self, id).unwrap()
+    }
+    fn is_live(&self, player: PlayerId) -> bool {
+        RulesTxn::is_live(self, player)
+    }
+    fn is_spell_copy(&self, entry: &StackInstance) -> bool {
+        RulesTxn::is_spell_copy(self, entry)
+    }
+    fn known_library_positions(
+        &self,
+        viewer: PlayerId,
+    ) -> Result<Vec<KnownLibraryPosition>, String> {
+        RulesTxn::known_library_positions(self, viewer)
+    }
+    fn lethal_requirement(&self, source: ObjectId, blocker: ObjectId) -> Result<Quantity, String> {
+        RulesTxn::lethal_requirement(self, source, blocker)
+    }
+    fn library_prefix(&self, player: PlayerId, amount: &Quantity) -> Result<Vec<ObjectId>, String> {
+        RulesTxn::library_prefix(self, player, amount)
+    }
+    fn live_effect_keys(&self) -> Vec<EffectKey> {
+        RulesTxn::live_effect_keys(self)
+    }
+    fn main_phase_action(&self, player: PlayerId) -> bool {
+        RulesTxn::main_phase_action(self, player)
+    }
+    fn mana_ability_used(&self, source: ObjectId) -> bool {
+        RulesTxn::mana_ability_used(self, source)
+    }
+    fn mana_continuation_charge(&self) -> usize {
+        RulesTxn::mana_continuation_charge(self).expect("valid fixture continuation")
+    }
+    fn matches_permanent_filter(
+        &self,
+        object: ObjectId,
+        controller: PlayerId,
+        f: &PermanentFilter,
+    ) -> bool {
+        self.current(object).is_ok_and(|current| {
+            crate::query::matches_permanent_filter(&self.object_facts(current), controller, f)
+                .is_yes()
+        })
+    }
+
+    fn mixed_mana_choices(
+        &self,
+        player: PlayerId,
+        source: ObjectId,
+    ) -> Result<Vec<ManaAbilityIdentity<ObjectId, crate::EffectKey>>, String> {
+        RulesTxn::mixed_mana_choices(self, player, source)
+    }
+    fn move_object(&mut self, object: ObjectId, destination: Zone) -> Result<MoveOutcome, String> {
+        RulesTxn::move_object(self, object, destination)
+    }
+    fn move_object_for(
+        &mut self,
+        object: ObjectId,
+        destination: Zone,
+        cause: BatchCause,
+    ) -> Result<MoveOutcome, String> {
+        RulesTxn::move_object_for(self, object, destination, cause)
+    }
+    fn object_before(&self, object: ObjectId) -> Result<ObjectBefore, String> {
+        RulesTxn::object_before(self, object)
+    }
+    fn object_facts<'a>(&'a self, object: &'a Object) -> DerivedObject<'a> {
+        RulesTxn::object_facts(self, object)
+    }
+    fn object_target_legal(&self, entry: &StackInstance, slot: usize, object: ObjectId) -> bool {
+        RulesTxn::object_target_legal(self, entry, slot, object).unwrap()
+    }
+    fn observation_work_units(&self, viewer: PlayerId) -> Result<u64, String> {
+        RulesTxn::observation_work_units(self, viewer)
+    }
+    fn offer_commander_sba(&mut self, resume: Frame) -> Result<bool, String> {
+        RulesTxn::offer_commander_sba(self, resume)
+    }
+    fn pay_announcement_costs(&mut self, cast: &Casting) -> Result<AnnouncementPayment, String> {
+        RulesTxn::pay_announcement_costs(self, cast, &Default::default())
+    }
+    fn payment_pool(
+        &self,
+        player: PlayerId,
+        cost: &ManaCost,
+    ) -> Result<BTreeMap<Color, Quantity>, payments::PaymentError> {
+        RulesTxn::payment_pool(self, player, cost)
+    }
+    fn permanent_target_legal(
+        &self,
+        object: ObjectId,
+        controller: PlayerId,
+        spec: &TargetSpec,
+    ) -> bool {
+        RulesTxn::permanent_target_legal(
+            self,
+            object,
+            controller,
+            None,
+            spec,
+            crate::engine::removal::TargetBinding::default(),
+        )
+        .unwrap()
+    }
+    fn phase_out_permanents(&mut self, objects: &[ObjectId]) -> Result<CommittedBatch, String> {
+        RulesTxn::phase_out_permanents(self, objects)
+    }
+    fn player_entity(
+        &self,
+        viewer: PlayerId,
+        target: TargetEntity,
+    ) -> Result<PlayerTargetEntity, String> {
+        RulesTxn::player_entity(self, viewer, target)
+    }
+    fn player_graveyard_card(&self, object: &Object, player: PlayerId) -> bool {
+        RulesTxn::player_graveyard_card(self, object, player)
+    }
+    fn preflight_trigger_emission(&mut self, additional: usize) -> Result<(), String> {
+        RulesTxn::preflight_trigger_emission(self, additional)
+    }
+    fn prepare_combat_damage(&mut self, damage: Vec<DamageOccurrence>) -> Result<(), String> {
+        RulesTxn::prepare_combat_damage(self, damage)
+    }
+    fn program(&self) -> Result<&SpellProgram, String> {
+        Ok(RulesTxn::program(self)?)
+    }
+    fn program_for<'a>(&'a self, stack: &'a StackInstance) -> Result<&'a SpellProgram, String> {
+        Ok(RulesTxn::program_for(self, stack)?)
+    }
+    fn prospective_characteristics(
+        &self,
+        object: ObjectId,
+        controller: PlayerId,
+    ) -> Result<Characteristics, String> {
+        RulesTxn::prospective_characteristics(self, object, controller)
+    }
+    fn protected_from(&self, target: ObjectId, source: &Characteristics) -> bool {
+        RulesTxn::protected_from(self, target, source).unwrap()
+    }
+    fn query_work_units(&self, query: &Query) -> Result<u64, String> {
+        RulesTxn::query_work_units(self, query)
+    }
+    fn read_snapshot(prepared: Prepared, json: &str) -> Result<(Game, String), String> {
+        Game::read_snapshot(prepared, json)
+    }
+    fn read_snapshot_from_reader<R: std::io::Read + std::io::Seek>(
+        prepared: Prepared,
+        source: &mut R,
+    ) -> Result<(Game, String), String> {
+        Game::read_snapshot_from_reader(prepared, source)
+    }
+    fn reconcile_controllers(&mut self) -> Result<(), String> {
+        RulesTxn::reconcile_controllers(self)
+    }
+    fn refresh_effect_handles(&mut self) -> Result<Vec<EffectKey>, String> {
+        RulesTxn::refresh_effect_handles(self)
+    }
+    fn refresh_visibility(&mut self) -> Result<(), String> {
+        RulesTxn::refresh_visibility(self)
+    }
+    fn replay_to(
+        prepared: Prepared,
+        journal: &ReplayJournal,
+        boundary: Option<u64>,
+        mode: TraceMode,
+    ) -> Result<Game, String> {
+        Game::replay_to(prepared, journal, boundary, mode)
+    }
+    fn resolve_damage_effect_pair(
+        &self,
+        viewer: PlayerId,
+        effect: &EffectHandle,
+        damage: &DamageHandle,
+    ) -> Result<(EffectKey, DamageId), String> {
+        RulesTxn::resolve_damage_effect_pair(self, viewer, effect, damage)
+    }
+
+    fn resolve_handle(&self, viewer: PlayerId, handle: &ObjectHandle) -> Result<ObjectId, String> {
+        RulesTxn::resolve_handle(self, viewer, handle)
+    }
+
+    fn resolve_trigger_handle(
+        &self,
+        viewer: PlayerId,
+        handle: &TriggerHandle,
+    ) -> Result<TriggerId, String> {
+        RulesTxn::resolve_trigger_handle(self, viewer, handle)
+    }
+
+    fn retain_source_facts(&mut self, fact: &ObjectBefore, departs: bool) {
+        RulesTxn::retain_source_facts(self, fact, departs)
+    }
+    fn retain_source_lki(&mut self, object: ObjectId, departs: bool) -> Result<(), String> {
+        RulesTxn::retain_source_lki(self, object, departs)
+    }
+    fn sacrifice_candidates(&self, player: PlayerId, filter: &kir::Pred) -> Vec<ObjectId> {
+        RulesTxn::sacrifice_candidates(self, player, filter)
+    }
+
+    fn selected_payment_pool(
+        &self,
+        player: PlayerId,
+        cost: &ManaCost,
+        spending: &BTreeMap<Color, Quantity>,
+    ) -> Result<BTreeMap<Color, Quantity>, String> {
+        RulesTxn::selected_payment_pool(self, player, cost, spending)
+    }
+
+    fn source_facts(&self, entry: &StackInstance) -> Result<ObjectBefore, String> {
+        RulesTxn::source_facts(self, entry)
+    }
+    fn stabilization_wave_with_legends(
+        &mut self,
+        resume: Frame,
+        cleanup: bool,
+        changed: bool,
+        kept: Option<Vec<ObjectId>>,
+    ) -> Result<(), String> {
+        RulesTxn::stabilization_wave_with_legends(self, resume, cleanup, changed, kept)
+    }
+    fn stabilize(&mut self) -> Result<(), String> {
+        Ok(RulesTxn::stabilize(self)?)
+    }
+    fn stack_handle_for(&self, viewer: PlayerId, id: StackId) -> Result<StackHandle, String> {
+        RulesTxn::stack_handle_for(self, viewer, id)
+    }
+    fn stack_limit(&self) -> usize {
+        RulesTxn::stack_limit(self)
+    }
+    fn stack_mana_value(&self, entry: &StackInstance) -> Result<Quantity, String> {
+        RulesTxn::stack_mana_value(self, entry)
+    }
+    fn start_work(&self, query: Query) -> Result<Work, QueryRejection> {
+        RulesTxn::start_work(self, query)
+    }
+    fn step(&mut self) -> Result<(), String> {
+        Ok(RulesTxn::step(self)?)
+    }
+    fn targetable_by(&self, object: ObjectId, controller: PlayerId) -> bool {
+        RulesTxn::targetable_by(self, object, controller).unwrap()
+    }
+
+    fn targeting_characteristics<'a>(
+        &'a self,
+        entry: &'a StackInstance,
+    ) -> Result<std::borrow::Cow<'a, Characteristics>, String> {
+        RulesTxn::targeting_characteristics(self, entry)
+    }
+    fn token_capacity(&self) -> u32 {
+        RulesTxn::token_capacity(self)
+    }
+    fn top(&self) -> Result<&StackInstance, String> {
+        Ok(RulesTxn::top(self)?)
+    }
+    fn transition_turn_step(&mut self) -> Result<(), String> {
+        RulesTxn::transition_turn_step(self)
+    }
+    fn trigger_order_ids(&self) -> Vec<TriggerId> {
+        RulesTxn::trigger_order_ids(self)
+    }
+    fn update_library_position_memory(&mut self, event: &ProposedEvent, actual: &EventFacts) {
+        RulesTxn::update_library_position_memory(self, event, actual)
+    }
+    fn validate_actions_state(&self) -> Result<(), String> {
+        RulesTxn::validate_actions_state(self)
+    }
+    fn validate_activation(
+        &self,
+        player: PlayerId,
+        object: ObjectId,
+        ability: ActivatedAbilityIdentity<ObjectId, crate::EffectKey>,
+    ) -> Result<(), String> {
+        RulesTxn::validate_activation(self, player, object, ability)
+    }
+    fn validate_attachment_state(&self) -> Result<(), String> {
+        RulesTxn::validate_attachment_state(self)
+    }
+    fn validate_cast_permission(&self, player: PlayerId) -> Result<(), String> {
+        RulesTxn::validate_cast_permission(self, player)
+    }
+    fn validate_characteristic_identity(
+        &self,
+        source: ObjectId,
+        c: &Characteristics,
+    ) -> Result<(), String> {
+        RulesTxn::validate_characteristic_identity(
+            self,
+            crate::engine::copiable_identity::CopiableView::Fact {
+                source,
+                transforms: 0,
+                face_down: None,
+                copy: None,
+                lock: None,
+            },
+            self.current(source)?.zone,
+            c,
+        )
+    }
+    fn validate_condition_cache(&self, frame: &Resolving) -> Result<(), String> {
+        RulesTxn::validate_condition_cache(self, frame)
+    }
+    fn validate_control_state(&self) -> Result<(), String> {
+        RulesTxn::validate_control_state(self)
+    }
+    fn validate_cost_lock(&self, entry: &StackInstance) -> Result<(), String> {
+        RulesTxn::validate_cost_lock(self, entry)
+    }
+    fn validate_damage_group(&self, tx: &DamageGroup) -> Result<(), String> {
+        RulesTxn::validate_damage_group(self, tx)
+    }
+    fn validate_effect_state(&self) -> Result<(), String> {
+        RulesTxn::validate_effect_state(self)
+    }
+    fn validate_land_play(&self, player: PlayerId, card: CardId) -> Result<(), String> {
+        RulesTxn::validate_land_face(self, player, card, CardFace::Front)
+    }
+    fn validate_mana_activation(&self, player: PlayerId, object: ObjectId) -> Result<(), String> {
+        RulesTxn::validate_mana_activation(self, player, object)
+    }
+    fn validate_nested_mana_frame(&self, frame: &Frame) -> Result<(), String> {
+        RulesTxn::validate_nested_mana_frame(self, frame)
+    }
+    fn validate_permanent_mana_activation(
+        &self,
+        player: PlayerId,
+        source: ObjectId,
+    ) -> Result<(), String> {
+        RulesTxn::validate_permanent_mana_activation(self, player, source)
+    }
+    fn validate_player_token(&self, viewer: PlayerId, token: &DecisionToken) -> Result<(), String> {
+        RulesTxn::validate_player_token(self, viewer, token)
+    }
+    fn validate_resolution_payment(
+        &self,
+        frame: &Resolving,
+        payment: &ResolutionPayment,
+    ) -> Result<(), String> {
+        RulesTxn::validate_resolution_payment(self, frame, payment)
+    }
+    fn validate_resolving(&self, frame: &Resolving) -> Result<(), String> {
+        RulesTxn::validate_resolving(self, frame)
+    }
+    fn validate_state(&self) -> Result<(), String> {
+        Ok(RulesTxn::validate_state(self)?)
+    }
+    fn validate_tokens_state(&self) -> Result<(), String> {
+        RulesTxn::validate_tokens_state(self)
+    }
+    fn validate_trigger_entry(&self, entry: &StackInstance) -> Result<Option<TriggerId>, String> {
+        RulesTxn::validate_trigger_entry(self, entry)
+    }
+    fn validate_trigger_state(&self) -> Result<(), String> {
+        RulesTxn::validate_trigger_state(self)
+    }
+
+    fn visible_effect(&self, viewer: PlayerId, key: &EffectKey) -> Result<VisibleEffect, String> {
+        RulesTxn::visible_effect(self, viewer, key)
+    }
+    fn visible_effects(&self, viewer: PlayerId) -> Result<Vec<VisibleEffect>, String> {
+        RulesTxn::visible_effects(self, viewer)
+    }
+    fn visible_object(
+        &self,
+        viewer: PlayerId,
+        object: &Object,
+    ) -> Result<Option<VisibleObject>, String> {
+        RulesTxn::visible_object(self, viewer, object)
+    }
+    fn visible_pending_trigger(
+        &self,
+        viewer: PlayerId,
+        id: TriggerId,
+    ) -> Result<VisiblePendingTrigger, String> {
+        RulesTxn::visible_pending_trigger(self, viewer, id)
+    }
+    fn visible_player(&self, player: PlayerId) -> Result<VisiblePlayer, String> {
+        RulesTxn::visible_player(self, player)
+    }
+    fn visible_stack(&self, viewer: PlayerId, index: usize) -> Result<VisibleStackEntry, String> {
+        RulesTxn::visible_stack(self, viewer, index)
+    }
+    fn instruction_cause(
+        &self,
+        frame: &Resolving,
+        source_block: u32,
+    ) -> Result<BatchCause, String> {
+        Ok(RulesTxn::instruction_cause(self, frame, source_block)?)
+    }
+    fn entry(&self, id: StackId) -> Result<&StackInstance, String> {
+        Ok(RulesTxn::entry(self, id)?)
+    }
+    fn unstack(&mut self, index: usize) -> Result<StackId, String> {
+        Ok(RulesTxn::unstack(self, index)?)
+    }
+    fn release_detached(&mut self) {
+        RulesTxn::release_detached(self)
+    }
+}

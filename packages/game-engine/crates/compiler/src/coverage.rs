@@ -3,7 +3,7 @@ use crate::{
     CompileResult,
     bulk::OutcomePhase,
     compile_result, compose,
-    ingest::{CurrentEvidence, VerifiedRow},
+    ingest::{CurrentEvidence, Line, VerifiedRow, archive_threads, fold_rows},
 };
 use mtg_contracts::bulk_catalog::BulkStatus;
 use mtg_contracts::*;
@@ -390,6 +390,39 @@ pub fn composition_gaps(archive: &Path) -> Result<Vec<CompositionGap>, CoverageE
     Ok(gaps)
 }
 
+/// The account's answer for each referring word of one card that lowers.
+#[derive(serde::Serialize)]
+pub struct CardMeanings {
+    pub name: String,
+    pub oracle_text: String,
+    pub meanings: Vec<crate::compose::meanings::Meaning>,
+}
+
+/// Diagnostic only: what the account answered for the words of every card
+/// that lowers, one card at a time.
+pub fn meanings(archive: &Path, mut each: impl FnMut(CardMeanings)) -> Result<(), CoverageError> {
+    let bytes = fs::read(archive).map_err(io)?;
+    let (text, accepted, _) = pinned_archive(&bytes)?;
+    verified_rows(accepted, text, |_, row| {
+        if exclusion(row).is_some() {
+            return Ok(());
+        }
+        let (result, meanings) =
+            crate::compose::meanings::recorded(|| compose::lower(accepted, row));
+        if result.is_ok() && !meanings.is_empty() {
+            each(CardMeanings {
+                name: row.source["name"].as_str().unwrap_or_default().to_owned(),
+                oracle_text: row.source["oracle_text"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+                meanings,
+            });
+        }
+        Ok(())
+    })
+}
+
 /// One block blocker per failed line, by the parse construct that failed
 /// there; the first is the record's reported location.
 fn unparsed_blockers(row: &VerifiedRow) -> Vec<Blocker> {
@@ -409,6 +442,42 @@ fn unparsed_blockers(row: &VerifiedRow) -> Vec<Blocker> {
         .collect()
 }
 
+/// What the coverage receipts say about one row.
+struct CoverageRow {
+    name: String,
+    legal: bool,
+    result: RecordAssessment,
+    blockers: Vec<Blocker>,
+}
+
+fn assess_coverage(accepted: &AcceptedArchive, row: &VerifiedRow) -> Result<CoverageRow, String> {
+    let name = row.source["name"].as_str().ok_or("missing source.name")?;
+    let legal = row.source["legalities"]["commander"]
+        .as_str()
+        .ok_or("missing source.legalities.commander")?
+        == "legal";
+    let result = assess_record(accepted, row);
+    let blockers = match &result {
+        RecordAssessment::Gap {
+            status: BulkStatus::Unsupported,
+            reason,
+            ..
+        } => blocker_probe::blockers(accepted, row, reason),
+        RecordAssessment::Gap {
+            status: BulkStatus::Unparsed,
+            phase: OutcomePhase::Read,
+            ..
+        } => unparsed_blockers(row),
+        _ => vec![],
+    };
+    Ok(CoverageRow {
+        name: name.to_owned(),
+        legal,
+        result,
+        blockers,
+    })
+}
+
 pub fn coverage(archive: &Path, out: &Path) -> Result<CoverageSummary, CoverageError> {
     coverage_selected(archive, out, None)
 }
@@ -421,6 +490,7 @@ pub fn coverage_selected(
     out: &Path,
     only: Option<&BTreeSet<String>>,
 ) -> Result<CoverageSummary, CoverageError> {
+    let threads = archive_threads().map_err(|reason| CoverageError::Io { reason })?;
     let bytes = fs::read(archive).map_err(io)?;
     let (text, accepted, hash) = pinned_archive(&bytes)?;
     let mut summary = CoverageSummary {
@@ -446,44 +516,45 @@ pub fn coverage_selected(
     let mut blockers = String::from(
         "oracle_id\tcommander_legal\tkind\tface\tblock\tcode\tdepth\tafter_removing\tprimary\n",
     );
-    verified_rows(accepted, text, |line, row| {
-        let id = row.origin.oracle_identity.as_str();
-        if only.is_some_and(|only| !only.contains(id)) {
+    let invalid = |(line, reason)| CoverageError::InvalidRecord { line, reason };
+    let mut lines = text.split_inclusive('\n');
+    let mut evidence = CurrentEvidence::new(accepted, lines.next().map_or(0, str::len))
+        .map_err(|reason| invalid((1, reason)))?;
+    let read = |_| {
+        lines
+            .next()
+            .map(|line| {
+                let row = line
+                    .strip_suffix('\n')
+                    .ok_or("schema-5 row is missing LF")?;
+                Ok(Line {
+                    text: line.into(),
+                    row_bytes: row.len(),
+                })
+            })
+            .transpose()
+    };
+    // `None` for a row the selection leaves out.
+    let work = |_: &Line<'_>, row: &VerifiedRow| {
+        if only.is_some_and(|only| !only.contains(&row.origin.oracle_identity)) {
+            return None;
+        }
+        Some(assess_coverage(accepted, row))
+    };
+    fold_rows(&mut evidence, threads, read, work, |_, row, assessed| {
+        let Some(assessed) = assessed else {
             return Ok(());
-        }
-        if only.is_some() && !matched.insert(id.to_owned()) {
-            return Err(CoverageError::InvalidRecord {
-                line,
-                reason: "selected oracleIdentity is not unique".into(),
-            });
-        }
-        let name = row.source["name"]
-            .as_str()
-            .ok_or_else(|| CoverageError::InvalidRecord {
-                line,
-                reason: "missing source.name".into(),
-            })?;
-        let legal = row.source["legalities"]["commander"]
-            .as_str()
-            .ok_or_else(|| CoverageError::InvalidRecord {
-                line,
-                reason: "missing source.legalities.commander".into(),
-            })?
-            == "legal";
-        let result = assess_record(accepted, row);
-        let found = match &result {
-            RecordAssessment::Gap {
-                status: BulkStatus::Unsupported,
-                reason,
-                ..
-            } => blocker_probe::blockers(accepted, row, reason),
-            RecordAssessment::Gap {
-                status: BulkStatus::Unparsed,
-                phase: OutcomePhase::Read,
-                ..
-            } => unparsed_blockers(row),
-            _ => vec![],
         };
+        let id = row.origin.oracle_identity.as_str();
+        if only.is_some() && !matched.insert(id.to_owned()) {
+            return Err("selected oracleIdentity is not unique".into());
+        }
+        let CoverageRow {
+            name,
+            legal,
+            result,
+            blockers: found,
+        } = assessed?;
         {
             let dash = |n: Option<usize>| n.map_or("-".into(), |n| n.to_string());
             for blocker in found {
@@ -515,17 +586,19 @@ pub fn coverage_selected(
             } else {
                 let (count, examples) = reasons.entry((status.into(), reason.clone())).or_default();
                 *count += 1;
-                examples.push(name.to_owned());
+                examples.push(name.clone());
             }
         }
         tsv.push_str(&format!(
             "{}\t{}\t{status}\t{}\n",
             escape_tsv(id),
-            escape_tsv(name),
+            escape_tsv(&name),
             escape_tsv(&reason)
         ));
         Ok(())
-    })?;
+    })
+    .map_err(invalid)?;
+    evidence.finish().map_err(|reason| invalid((1, reason)))?;
     if let Some(only) = only {
         summary.selection = Some(CoverageSelection {
             oracle_ids_sha256: CoverageSelection::ids_sha256(only),

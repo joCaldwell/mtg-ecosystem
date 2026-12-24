@@ -228,6 +228,26 @@ pub(super) fn player_rule(value: &ast::PlayerRule) -> Result<StaticAbility, Fail
             None,
         ));
     }
+    if let ast::PlayerRule::KeepUnspentMana(kept) = value {
+        use ast::PlayerRuleKeepUnspentManaMana as Mana;
+        let mana = match kept.mana {
+            Mana::Any => ManaTest::ANY,
+            Mana::White => ManaTest::color(Color::W),
+            Mana::Blue => ManaTest::color(Color::U),
+            Mana::Black => ManaTest::color(Color::B),
+            Mana::Red => ManaTest::color(Color::R),
+            Mana::Green => ManaTest::color(Color::G),
+        };
+        return Ok(rule(
+            FunctioningZone::Battlefield,
+            StaticRule::UnspentMana {
+                player: player(&kept.who)?,
+                mana,
+                becomes: None,
+            },
+            None,
+        ));
+    }
     let (who, action) = restricted_action(value).map_err(|code| gap(&code))?;
     Ok(rule(
         FunctioningZone::Battlefield,
@@ -287,17 +307,49 @@ pub(in crate::rules) fn cast_prohibition(
     let ast::ObjectRef::Each(each) = &*x.what else {
         return Err(format!("prohibit:cast:spells:{}", variant(&*x.what)));
     };
-    if each.filter.cls != Some(ast::ObjectFilterCls::Spell) {
+    let spells = banned_spells(&each.filter)?;
+    Ok((&x.who, PlayerAction::Cast { spells, after: 0 }))
+}
+
+/// The spells a cast prohibition describes.
+fn banned_spells(filter: &ast::ObjectFilter) -> Result<Pred, String> {
+    if filter.cls != Some(ast::ObjectFilterCls::Spell) {
         return Err("prohibit:cast:spells:class".into());
     }
-    let mut filter = (*each.filter).clone();
+    let mut filter = filter.clone();
     filter.cls = None;
     let spells =
         lower_static_filter(&filter).map_err(|e| format!("prohibit:cast:spells:{}", e.reason))?;
     if !spells.characteristics_only() {
         return Err("player_restriction:cast:spell_filter".into());
     }
-    Ok((&x.who, PlayerAction::Cast { spells }))
+    Ok(spells)
+}
+
+/// CR 101.2, 601.2i, 611.3: "[players] can't cast more than [N] [spells] each
+/// turn".
+pub(super) fn cast_limit(limit: &ast::CastLimit) -> Result<StaticAbility, Failure> {
+    let ast::CastLimit {
+        who,
+        what,
+        maximum,
+        period: ast::LitTurn::Turn,
+        count: ast::LitEachPlayerAllCasts::EachPlayerAllCasts,
+    } = limit;
+    let after = match &**maximum {
+        ast::Amount::Fixed(n) => u8::try_from(n.value).ok().filter(|n| *n > 0),
+        _ => None,
+    };
+    let after = after.ok_or_else(|| gap("cast-limit:maximum"))?;
+    let spells = banned_spells(what).map_err(|code| gap(&code))?;
+    Ok(rule(
+        FunctioningZone::Battlefield,
+        StaticRule::PlayerRestriction(PlayerRestriction {
+            player: player(who)?,
+            action: PlayerAction::Cast { spells, after },
+        }),
+        None,
+    ))
 }
 
 /// CR 101.2, 500.1, 604.1: "[players] can't cast [spells] [during your

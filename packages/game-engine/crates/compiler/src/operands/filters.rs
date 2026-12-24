@@ -37,12 +37,11 @@ pub(crate) fn board_filter(
     announced_bound: bool,
 ) -> Result<Pred, Failure> {
     let mut plain = filter.clone();
-    let other = match plain.other.take() {
-        None => false,
-        Some(true) if context != Context::Spell => true,
-        Some(true) => return Err(operand("filter", "other")),
-        Some(false) => return Err(operand("filter", "other:false")),
-    };
+    let other = excluded_object(filter)?;
+    if context == Context::Spell && other == Some(kir::Ref::Source) {
+        return Err(operand("filter", "other"));
+    }
+    plain.other = None;
     // The history clause is lowered first, so its own refusals name it.
     let mut history = Vec::new();
     if let Some(clause) = plain.combat_history.take() {
@@ -57,12 +56,33 @@ pub(crate) fn board_filter(
     };
     let mut pred = lower_filter_for(&plain, &site)?;
     pred.0.extend(history);
-    if other {
-        pred.0.push(Atom::IsNot {
-            object: Ref::Source,
-        });
-    }
+    pred.0.extend(other.map(|object| Atom::IsNot { object }));
     Ok(pred)
+}
+
+/// CR 109.1, 201.5, 608.2c: the object a printed "other" leaves out where
+/// no instruction binds one: the ability's source, the permanent it is
+/// attached to or the object its trigger event names.
+pub(crate) fn excluded_object(filter: &ast::ObjectFilter) -> Result<Option<kir::Ref>, Failure> {
+    use crate::resolution::vocabulary::{RefEntry, ResolvedRef};
+    match filter.other {
+        None => return Ok(None),
+        Some(false) => return Err(operand("filter", "other:false")),
+        Some(true) => {}
+    }
+    let Some(resolved) = crate::references::other(filter) else {
+        return Ok(Some(kir::Ref::Source));
+    };
+    if let Some(role) = resolved.event_object_role() {
+        return Ok(Some(kir::Ref::EventObject { role }));
+    }
+    Ok(Some(match &resolved.entry {
+        RefEntry::Ref(entry) if matches!(*entry.r#ref, ResolvedRef::Source(_)) => kir::Ref::Source,
+        RefEntry::Ref(entry) if matches!(*entry.r#ref, ResolvedRef::AttachedTo(_)) => {
+            kir::Ref::AttachedTo
+        }
+        _ => return Err(operand("filter", "other:referent")),
+    }))
 }
 
 /// "artifact or enchantment": one `allOf` group of single-type alternatives.
@@ -333,6 +353,16 @@ pub(crate) fn lower_filter_for(
     // CR 903.3d: designation and control are independent, so the printed
     // controller qualifier stays its own atom above.
     if filter.commander.is_some() {
+        // CR 903.3e: "your commanders" are found in every zone, which no set
+        // of permanents reads.
+        if filter.own.is_some()
+            && filter.zone.is_none()
+            && filter.types.is_none()
+            && filter.control.is_none()
+            && filter.controlled_by.is_none()
+        {
+            return Err(operand("filter", "commander:every_zone"));
+        }
         atoms.push(Atom::CommanderOf {
             player: PlayerExpr::EachPlayer,
         });

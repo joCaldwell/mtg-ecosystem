@@ -13,6 +13,8 @@ export interface PlayContextValue {
    * name in text) never shows the card itself, so it always gets the preview.
    * `covered`, an index of `card.covered`, shows that card large instead. */
   readonly hover: (card: PlayCard | null, element: HTMLElement | null, reference?: boolean, covered?: number) => void;
+  /** Whether the pointer lies still and the keyboard is on another card: `element`, unless it is the one shown, comes and goes under it unheard. */
+  readonly yields: (element: HTMLElement) => boolean;
   /** Shows `card` in the preview at once, as a click to inspect it. */
   readonly inspect: (card: PlayCard, element: HTMLElement, covered?: number) => void;
   readonly openMenu: (target: PlayMenuTarget, x: number, y: number, element: HTMLElement) => void;
@@ -36,6 +38,8 @@ export interface PlayContextValue {
   /** Whether the viewer may act on this card: its own seat, never its
    * host's, decides. A card it may not act on previews only. */
   readonly actable: (id: string) => boolean;
+  /** The viewer's own seat, or the one whose side they play. */
+  readonly mine: (seat: string | undefined) => boolean;
   readonly renderText?: ((face: PlayFace) => ReactNode) | undefined;
   /** How a card takes part in the effect the host lights: its source or a
    * card it applies to. Undefined while no effect is lit. */

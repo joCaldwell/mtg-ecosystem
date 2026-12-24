@@ -11,7 +11,7 @@ import { PHONE_QUERY } from "./breakpoints.ts";
 // Every screen is a route boundary. Visiting Home must not download the editor,
 // review workflow, or phone-only composition before the owner asks for them.
 const chunks = {
-  deck: () => import("../features/deck/index.ts"),
+  deck: () => import("../features/deck/DeckPage.tsx"),
   decks: () => import("../features/decks/index.ts"),
   browse: () => import("../features/browse/index.ts"),
   inbox: () => import("../features/inbox/index.ts"),
@@ -75,7 +75,7 @@ function screen(route: Route): ReactNode {
     case "play": return <PlayPage deckId={route.deckId} server={route.server} />;
     case "live-game": {
       const Loaded = loadedLiveGameModule()?.LiveGamePage;
-      return Loaded ? <Loaded gameId={route.gameId} key={route.gameId} /> : <LazyLiveGamePage gameId={route.gameId} key={route.gameId} />;
+      return Loaded ? <Loaded gameId={route.gameId} replay={route.replay} key={route.gameId} /> : <LazyLiveGamePage gameId={route.gameId} replay={route.replay} key={route.gameId} />;
     }
     case "server-connect": return <ConnectServerPage deckId={route.deckId} server={route.server} />;
     case "servers": return <ServersPage deckId={route.deckId} server={route.server} />;
@@ -104,7 +104,7 @@ function screen(route: Route): ReactNode {
     case "playgroups":
       return <PlaygroupsPage />;
     case "playgroup":
-      return <PlaygroupsPage id={route.id} key={route.id} />;
+      return <PlaygroupsPage id={route.id} />;
     case "design":
       return <StyleguidePage />;
     case "shared":
@@ -133,5 +133,5 @@ export function SignedIn({ route }: { route: Route }) {
     ? LoadedStarting ? <LoadedStarting launch={starting} /> : <LazyLiveGameStarting launch={starting} />
     : screen(route);
   const shell = phone ? <PhoneApp route={route} /> : <AppShell route={route} startingGame={showStarting}>{content}</AppShell>;
-  return route.page === "play" || route.page === "servers" ? <PlaySetup>{shell}</PlaySetup> : shell;
+  return route.page === "live-game" || route.page === "play" || route.page === "servers" ? <PlaySetup>{shell}</PlaySetup> : shell;
 }

@@ -132,7 +132,7 @@ fn copies_for_each_opponent() {
     exec(&mut g, "pickp 2; restore");
     let entry = g.req();
     assert_eq!(entry.candidates.len(), 2);
-    exec(&mut g, "pickc 1; settle_stack");
+    exec(&mut g, "pickc 1; settle_stack; leaves");
     check(&g, "tap T0=y; stack=0");
     assert!(
         g.state
@@ -146,7 +146,7 @@ fn copies_for_each_opponent() {
     run(
         &[HERALD],
         "0B Herald of the Host",
-        "atk 0->1; pass; concede 1; to_choice; pickp 2,3; pickp 2; pickp 3; to PostcombatMain",
+        "atk 0->1; pass; concede 1; to_choice; pickp 2,3; to PostcombatMain",
         "life 2=36; life 3=36; tok 0=0",
     );
     // CR 603.7e: granted myriad's delayed trigger exiles the copies; its
@@ -157,7 +157,7 @@ fn copies_for_each_opponent() {
     );
     exec(
         &mut g,
-        "atk 1->1; pass; concede 1; to_choice; pickp 2,3; pickp 2; pickp 3; settle",
+        "atk 1->1; pass; concede 1; to_choice; pickp 2,3; settle",
     );
     assert!(g.visible_effects(PlayerId(0)).unwrap().iter().any(|e| {
         e.kind == VisibleEffectKind::DelayedTrigger

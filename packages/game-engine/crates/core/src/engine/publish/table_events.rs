@@ -47,11 +47,17 @@ pub(in crate::engine) enum Beat {
     /// CR 500.1: a turn's owner, number and round, and whether it is an extra
     /// turn.
     TurnBegan(PlayerId, u64, u64, bool),
-    /// CR 614.10: the player went past this turn or step.
-    Skipped(PlayerId, mtg_contracts::kir::TurnPart),
+    Skipped(turns::SkippedPart),
+    Schedule(PlayerId, VisibleScheduleChange),
     Push(StackId),
     Resolving(StackId, Vec<PlayerId>),
-    OptionalAnswered(PlayerId, bool, StackId, Option<String>, Option<PlayerId>),
+    OptionalAnswered(
+        PlayerId,
+        bool,
+        StackId,
+        (Option<String>, Option<Quantity>),
+        Option<PlayerId>,
+    ),
     Depart(StackId, Exit, Option<Zone>, Option<ObjectId>),
     /// The seats shown the card as it moved and that card, whether it was
     /// sacrificed, and the library place it went to when proven.
@@ -65,11 +71,14 @@ pub(in crate::engine) enum Beat {
         bool,
         Option<library::Place>,
     ),
-    /// CR 401.4: owner, end, count and each seat's already shown names.
-    Placed(PlayerId, LibraryEnd, u32, Box<[Vec<String>; 4]>),
+    /// CR 401.4: owner, end, count, each seat's already shown names, and
+    /// whether the owner's are in the order they chose.
+    Placed(PlayerId, LibraryEnd, u32, Box<[Vec<String>; 4]>, bool),
     Shuffled(PlayerId),
     /// CR 701.26: one occurrence's permanents and their new status.
     Tap(Vec<ObjectId>, bool),
+    /// CR 502.3: what the active player chose not to untap.
+    KeptTapped(PlayerId, Vec<ObjectId>),
     Token(PlayerId, ObjectId),
     PrepareCopy(PlayerId, ObjectId, ObjectId),
     Designated(PlayerId, ObjectId, mtg_contracts::kir::ObjectDesignation),
@@ -83,6 +92,8 @@ pub(in crate::engine) enum Beat {
     Control(ObjectId, PlayerId, PlayerId),
     /// CR 708.8, 701.27a.
     Face(ObjectId, mtg_view::VisibleFaceChange),
+    /// CR 732.1.
+    DayNight(mtg_contracts::kir::DayNight),
     Phased(Vec<ObjectId>, bool),
     /// CR 707.2: a resolved copy effect's recipient and the values it took.
     BecameCopy(ObjectId, CopiedValues),
@@ -380,14 +391,21 @@ impl TableEvents {
                     Unlocked { .. } | Goaded | Monstrous => {
                         push(Beat::Designated(controller, object, designation));
                     }
+                    // CR 702.170c. A warped card's exile is told already.
+                    Exiled {
+                        designation: mtg_contracts::ExileDesignation::Plotted,
+                    } => push(Beat::Designated(controller, object, designation)),
+                    Exiled { .. } => {}
                     // CR 701.54a: Tempt names the chosen creature.
                     RingBearer => {}
                     // CR 723.3c: PrepareCopyCreated names the prepared permanent.
                     Prepared => {}
                 }
             }
+            if let ProposedEvent::SetDayNight { to } = facts.proposed {
+                push(Beat::DayNight(to));
+            }
             if let ProposedEvent::ChangeFace { object, change } = facts.proposed {
-                use mtg_contracts::kir::FaceChange;
                 push(Beat::Face(
                     object,
                     match change {
@@ -549,7 +567,11 @@ impl TableEvents {
                                     let id = binding.participant.object;
                                     let row =
                                         before.entry(binding.origin.stack).ok().and_then(|entry| {
-                                            entry.convoked_by.iter().find(|row| row.object == id)
+                                            entry
+                                                .declaration
+                                                .convoked_by
+                                                .iter()
+                                                .find(|row| row.object == id)
                                         });
                                     (Some(id), row.map(|row| Box::new(row.handles.clone())))
                                 }
@@ -603,6 +625,7 @@ impl TableEvents {
 
     pub(in crate::engine) fn project(&mut self, before: &RulesTxn, after: &RulesTxn) {
         self.settle_controls();
+        self.settle_survivors(after);
         let mut marked = [const { None }; 4];
         for queued in self.pending.drain(..) {
             for (seat, (events, marked)) in self.published.iter_mut().zip(&mut marked).enumerate() {
@@ -743,8 +766,28 @@ fn visible_cause(
         | BatchCause::SpecialAction { .. }
         | BatchCause::ControlReconciliation
         | BatchCause::RevealAsDrawn { .. }
+        | BatchCause::DayNight
         | BatchCause::Fixture => Cause::Other,
     }
+}
+
+/// CR 400.2: permanents by the handles this seat has now or had, in handle
+/// order; a face-down one stays unnamed and one without a handle drops.
+fn permanents(
+    before: &RulesTxn,
+    after: &RulesTxn,
+    seat: PlayerId,
+    ids: &[ObjectId],
+) -> Option<Vec<ObjectHandle>> {
+    let mut objects: Vec<_> = ids
+        .iter()
+        .filter_map(|&id| {
+            let new = after.object_handle_id(seat, id);
+            new.or_else(|_| before.object_handle_id(seat, id)).ok()
+        })
+        .collect();
+    objects.sort();
+    (!objects.is_empty()).then(|| objects.into_iter().map(ObjectHandle::from).collect())
 }
 
 impl Beat {
@@ -763,7 +806,26 @@ impl Beat {
                 round,
                 extra,
             },
-            Self::Skipped(player, what) => Event::Skipped { player, what },
+            Self::Skipped(turns::SkippedPart {
+                player,
+                what,
+                source,
+            }) => {
+                let named = source
+                    .and_then(|id| facts::source_names(before, after, seat, id, Zone::Battlefield));
+                let (source, oracle_id) = named.unzip();
+                Event::Skipped {
+                    player,
+                    what,
+                    source,
+                    oracle_id: oracle_id.flatten(),
+                }
+            }
+            Self::Schedule(player, ref change) => Event::ScheduleChanged {
+                player,
+                change: change.clone(),
+            },
+            Self::DayNight(to) => Event::DayNightChanged { to },
             Self::Push(id) => {
                 let handle = after.stack_handle_for(seat, id).ok()?;
                 let entry = after.entry(id).ok()?;
@@ -783,7 +845,7 @@ impl Beat {
                 handle: stack(id)?,
                 passed: passed.clone(),
             },
-            Self::OptionalAnswered(player, accepted, id, ref answer, only) => {
+            Self::OptionalAnswered(player, accepted, id, (ref answer, ref number), only) => {
                 if only.is_some_and(|viewer| viewer != seat) {
                     return None;
                 }
@@ -791,6 +853,7 @@ impl Beat {
                     answer: answer.clone(),
                     player,
                     accepted,
+                    number: number.clone(),
                     source: stack(id),
                 }
             }
@@ -845,35 +908,29 @@ impl Beat {
                     depth,
                 }
             }
-            Self::Placed(owner, end, count, ref names) => Event::LibraryPlaced {
+            Self::Placed(owner, end, count, ref names, ordered) => Event::LibraryPlaced {
                 owner,
                 end,
                 count,
                 cards: names[seat.0 as usize].clone(),
+                ordered: ordered && seat == owner,
             },
             Self::Shuffled(player) => Event::Shuffled { player },
-            // CR 400.2: on the battlefield by the handle this seat has now or
-            // had; a face-down one stays unnamed and one without a handle drops.
-            Self::Tap(ref ids, tapped) => {
-                let mut objects: Vec<_> = ids
-                    .iter()
-                    .filter_map(|&id| {
-                        let new = after.object_handle_id(seat, id);
-                        new.or_else(|_| before.object_handle_id(seat, id)).ok()
-                    })
-                    .collect();
-                if objects.is_empty() {
-                    return None;
-                }
-                objects.sort();
-                Event::TapChanged {
-                    objects: objects.into_iter().map(ObjectHandle::from).collect(),
-                    tapped,
-                }
-            }
+            Self::Tap(ref ids, tapped) => Event::TapChanged {
+                objects: permanents(before, after, seat, ids)?,
+                tapped,
+            },
+            Self::KeptTapped(player, ref ids) => Event::KeptTapped {
+                player,
+                objects: permanents(before, after, seat, ids)?,
+            },
+            // CR 708.2: face-down values, its own or copied, have no name.
             Self::Token(creator, id) => Event::TokenCreated {
                 creator,
                 object: new(id)?,
+                name: (after.copiable_definition(id).ok())
+                    .map(|values| values.name.clone())
+                    .filter(|name| !name.is_empty()),
             },
             Self::PrepareCopy(creator, id, source) => Event::PrepareCopyCreated {
                 creator,
@@ -1036,8 +1093,17 @@ impl Beat {
             }
             Self::PileChosen(player, pile) => Event::PileChosen { player, pile },
             Self::Reveal(ref r) => {
-                if r.audience != kir::Shown::All && r.audience != kir::Shown::Only(seat) {
-                    return None;
+                match r.audience {
+                    kir::Shown::Nobody => return None,
+                    // CR 701.20e: that a player looks is no secret; what they see is.
+                    kir::Shown::Only(viewer) if viewer != seat => {
+                        return Some(Event::LookedAt {
+                            viewer,
+                            player: r.player,
+                            from: r.from,
+                        });
+                    }
+                    kir::Shown::Only(_) | kir::Shown::All => {}
                 }
                 // A source is named by its handle outside a hidden zone: its
                 // current object after the advance, else the object as it

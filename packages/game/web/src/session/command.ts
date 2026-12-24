@@ -75,6 +75,9 @@ export class CommandLifecycle {
   #busy = 0;
   #steps = 0;
   #attempts = 0;
+  /** Currently in-flight submitIntent promise, if any, so a final outcome from
+   * /events can let its confirmation settle before cancelling the session. */
+  #inflight: Promise<void> | null = null;
   /** Journal writes run in order, off the path of a move. */
   #journal: Promise<void> = Promise.resolve();
   constructor(options: { effects: CommandEffects; binding: JournalBinding; signal: AbortSignal; active(): boolean;
@@ -116,10 +119,11 @@ export class CommandLifecycle {
   /** An accepted decision binds to the host's next advance, which commits a
    * new view (game-server worker.rs submit): a read past the revision it
    * expected that no longer offers its decision means the rules consumed it.
+   * That holds too after a status check failed, as while the host was away.
    * Settles without publishing, so the read's own update carries it. */
   settle(position: ReadPosition): CommandSnapshot | null {
     const record = this.#record, command = record?.envelope.command;
-    if (!record || !this.#accepted || !this.#active() || this.#state.phase !== 'unresolved' || this.#state.failure
+    if (!record || !this.#accepted || !this.#active() || this.#state.phase !== 'unresolved'
       || position.revision === record.envelope.expected_revision || command?.kind !== 'decision' || position.token === command.token) return null;
     this.#record = null; this.#accepted = false;
     this.#state = immutable({ ...this.#state, phase: 'ready', commandId: null, disposition: 'consumed', failure: null });
@@ -154,10 +158,29 @@ export class CommandLifecycle {
       if (record && this.#record === record) this.#later(record, 400);
     } else { this.#update({ rejection: result.reason }); this.#resolve(result.reason === 'cancelled' ? 'cancelled' : 'rejected'); }
   }
+  /** Wait up to `maxWaitMs` for an in-flight submission to settle (bounded by
+   * session cancellation), without blocking UI rendering of the outcome. */
+  async awaitInFlight(maxWaitMs: number): Promise<void> {
+    const task = this.#inflight;
+    if (!task || !this.#active()) return;
+    await new Promise<void>(resolve => {
+      let done = false;
+      const finish = () => { if (!done) { done = true; clearTimeout(timer); this.#signal.removeEventListener('abort', finish); resolve(); } };
+      const timer = setTimeout(finish, maxWaitMs);
+      this.#signal.addEventListener('abort', finish, { once: true });
+      void task.finally(finish);
+    });
+  }
   async submitIntent(intent: DecisionIntent | ConcedeIntent): Promise<void> {
     if (!this.#active() || this.#state.phase !== 'ready' || intent.source !== 'human') return;
     if (intent.kind === 'decision' ? !sameContext(this.#context(), intent.context) : this.#position()?.revision !== intent.revision) return;
     const step = this.#busy = ++this.#steps;
+    const task = this.#sendIntent(intent, step);
+    this.#inflight = task;
+    try { await task; }
+    finally { if (this.#inflight === task) this.#inflight = null; }
+  }
+  async #sendIntent(intent: DecisionIntent | ConcedeIntent, step: number): Promise<void> {
     try {
       const prepared = this.#effects.codec.prepare({ protocol_version: this.#effects.protocolVersion, command_id: this.#effects.newId(),
         ...intent.kind === 'decision'
@@ -178,11 +201,11 @@ export class CommandLifecycle {
   async reconcile(manual = false): Promise<void> {
     if (!this.#active() || this.#busy || !this.#record || this.#state.failure === 'binding'
       || (this.#state.phase === 'blocked' && !manual) || (!manual && this.#attempts >= 4)) return;
-    const step = this.#busy = ++this.#steps; this.#attempts++;
+    const step = this.#busy = ++this.#steps, record = this.#record; this.#attempts++;
     try {
-      const record = this.#record;
       const execution = await this.#effects.transport.execution(record.envelope.command_id, this.#signal);
-      if (!this.#active()) return;
+      // A read may have settled it meanwhile.
+      if (!this.#active() || this.#record !== record) return;
       if (execution && execution.command_id !== record.envelope.command_id) throw new Error('command identity');
       if (!execution) {
         this.#update({ phase: 'sending' });
@@ -199,7 +222,7 @@ export class CommandLifecycle {
           case 'rejected': this.#update({ rejection: execution.status.reason }); this.#resolve(execution.status.reason === 'cancelled' ? 'cancelled' : 'rejected'); break;
         }
       }
-    } catch (error) { this.#fail(error); }
+    } catch (error) { if (this.#record === record) this.#fail(error); }
     finally { if (this.#busy === step) this.#busy = 0; }
   }
   /** Requests cancellation of a SERVER-QUEUED command. It never cancels a local

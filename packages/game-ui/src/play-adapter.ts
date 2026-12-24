@@ -59,6 +59,9 @@ export interface PlayCandidate {
   /** Each action choosing it can take, as the host words it; the hover
    * preview lists them, `quiet` ones last and dimmer. */
   readonly offers?: readonly { readonly label: string; readonly quiet?: boolean }[];
+  /** Its `PlayCard.limited` abilities choosing it can use now, by id: that list
+   * says so, `offers` leaves them out. */
+  readonly uses?: readonly string[];
   /** Lit, but its stack does not split for it, such as a mana source while
    * a cost is paid: a click takes any offered copy. */
   readonly grouped?: boolean;
@@ -79,7 +82,7 @@ export interface PlayCandidate {
 /** The host's meaning for each gesture. The table never decides what is allowed. */
 export interface PlayAdapter {
   /** Whether the viewer may act for this seat. A seat it may not act for is
-   * shown read-only: its board previews but offers no drag or edit, no menu but `offerMenu`,
+   * shown read-only: its board previews but offers no drag or edit, no menu at all,
    * and face-down cards show no hidden face. Absent, every seat is granted,
    * as in a playtest where one person plays the whole table. */
   canAct?(seat: string): boolean;
@@ -88,10 +91,6 @@ export interface PlayAdapter {
    * single click selects the card. */
   activate(id: string, zone: string, gesture: PlayGesture, primary: boolean): boolean;
   menu(target: PlayMenuTarget): readonly PlayMenuItem[];
-  /** The menu on a card of a seat the viewer may not act for: only what the
-   * host offers there for its current choice, such as several targets of one
-   * stack. Absent: none. */
-  offerMenu?(target: PlayMenuTarget): readonly PlayMenuItem[];
   canDrag(id: string, zone: string): boolean;
   /** Carries out a drop. A returned target opens that card menu at the drop
    * point instead, such as when a dropped card could mean several things. */
@@ -140,12 +139,20 @@ export interface PlayAdapter {
    * `choose` before anything else, even on a card or seat the viewer may not
    * act for: choosing an opponent's creature as a target is the viewer's own act. */
   candidate?(id: string): PlayCandidate | null;
-  /** `'menu'`: the card's choices open in its menu, at the card. */
-  choose?(id: string): void | 'menu';
+  /** `'menu'`: the card's choices open in its menu, at the card. `group` is
+   * the stack clicked. */
+  choose?(id: string, group?: readonly string[]): void | 'menu';
+  /** What a card shares with the copies one number picks from, such as tokens
+   * to sacrifice: they keep one stack, chosen or not, its tapped copies beside
+   * it. Null for a card picked on its own. */
+  pile?(id: string): string | null;
   /** An amount the viewer sets on this card for the host's current
-   * decision, such as damage assigned to a blocker: a stepper on it. */
-  amount?(id: string): PlayAmountStep | null;
-  stepAmount?(id: string, delta: 1 | -1): void;
+   * decision, such as damage assigned to a blocker, or with its `group` how
+   * many of that stack are chosen: a stepper on it. */
+  amount?(id: string, group?: readonly string[]): PlayAmountStep | null;
+  stepAmount?(id: string, delta: 1 | -1, group?: readonly string[]): void;
+  /** Asks for a stack's number (`PlayAmountStep.pile`) to be typed. */
+  typeAmount?(id: string, group: readonly string[]): void;
   /** What clicking a Room's locked door does now, in the host's words
    * ("Unlock Shattered Yard"), or null when it does nothing: the half is
    * then a button that calls `openDoor`. */
@@ -161,6 +168,9 @@ export interface PlayAmountStep {
   readonly label: string;
   readonly up: boolean;
   readonly down: boolean;
+  /** How many of a stack are chosen, `said` with what is still needed. While
+   * none is, `take` is how many a click on the stack takes, shown in the number's place. */
+  readonly pile?: { readonly said: string; readonly take?: number };
 }
 
 export interface PlaySettings {
@@ -197,10 +207,11 @@ export function readOnlyAdapter(adapter: PlayAdapter): PlayAdapter {
 }
 
 /** The host's candidate and amount pairs, kept whole on every read-only or guarded view. */
-function candidates(adapter: PlayAdapter): Pick<PlayAdapter, 'candidate' | 'choose' | 'amount' | 'stepAmount'> {
+function candidates(adapter: PlayAdapter): Pick<PlayAdapter, 'candidate' | 'choose' | 'pile' | 'amount' | 'stepAmount' | 'typeAmount'> {
   return {
     ...adapter.candidate && adapter.choose ? { candidate: adapter.candidate.bind(adapter), choose: adapter.choose.bind(adapter) } : {},
     ...adapter.amount && adapter.stepAmount ? { amount: adapter.amount.bind(adapter), stepAmount: adapter.stepAmount.bind(adapter) } : {},
+    ...adapter.pile && adapter.typeAmount ? { pile: adapter.pile.bind(adapter), typeAmount: adapter.typeAmount.bind(adapter) } : {},
   };
 }
 
@@ -257,7 +268,7 @@ export function viewerModel(adapter: PlayAdapter, model: PlayTableModel): {
 }
 
 /** The adapter as this viewer may use it, whatever a gesture claims: a card
- * the viewer may not act on opens only `offerMenu` and neither drags nor drops; a
+ * the viewer may not act on opens no menu and neither drags nor drops; a
  * drop lands only on a board the viewer may act for; a move or counter step
  * carries only the cards the viewer may act on; and only the viewer's own
  * seats take edits. Seats are dropped on to attack them, so a seat's own
@@ -271,7 +282,7 @@ export function guardAdapter(adapter: PlayAdapter, actable: (id: string) => bool
   return {
     ...adapter,
     activate: (id, zone, gesture, primary) => actable(id) ? adapter.activate(id, zone, gesture, primary) : true,
-    menu: (target) => actable(target.id) && target.ids.every(actable) ? adapter.menu(target) : adapter.offerMenu?.(target) ?? [],
+    menu: (target) => actable(target.id) && target.ids.every(actable) ? adapter.menu(target) : [],
     canDrag: (id, zone) => actable(id) && adapter.canDrag(id, zone),
     canDrop: (ids, place) => ids.length > 0 && ids.every(actable) && may(place.seat) && (adapter.canDrop?.(ids, place) ?? true),
     move: (ids, place) => {

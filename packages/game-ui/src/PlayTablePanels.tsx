@@ -31,10 +31,7 @@ export function PlayTableNotices({ layout, rollNotice, revealNotice, turn, overl
 }) {
   return <>
     {rollNotice !== undefined && <TableDice result={rollNotice?.outcome} landedId={landedDiceId} turn={turn}
-      onLand={(id) => {
-        setLandedDiceId(id);
-        if (rollNotice?.outcome.id === id) rollNotice.onLand?.(id);
-      }}
+      instant={!!rollNotice?.outcome.instant} onLand={setLandedDiceId}
       onClear={(id) => { if (rollNotice?.outcome.id === id) rollNotice.onDone(id); }} />}
     {rollNotice && <PlayRollNotice key={rollNotice.outcome.id} frame={layout} outcome={rollNotice.outcome}
       anchor={rollAnchor} dockSeat={rollSeat} early={rollNotice.early} clear={rollNotice.clear} announce={announceRoll}
@@ -113,7 +110,7 @@ export function PlayTablePopups({ tip, tipEffects, tipRef, tipBox, live, covered
   return <>
     {tip && tipEffects && <div ref={tipRef} className={styles.tip} style={tipBox ?? { opacity: 0 }}><PlayEffectTip effects={tipEffects} cards={'cards' in tip.at ? tip.at.cards : []} /></div>}
     {live && dock && (overlayPlacement !== 'card' || !onOverlayDismiss) && !dragging && !menu && !counters && <PlayPreview key={live.id} card={live} covered={covered} dock={dock} alternate={alternate}
-      effects={model.effects} offers={adapter.candidate?.(live.id)?.offers} onHold={hold}
+      effects={model.effects} offers={adapter.candidate?.(live.id)?.offers} uses={adapter.candidate?.(live.id)?.uses} onHold={hold}
       onMeasure={(height) => setFrameHeight((prev) => prev?.id === live.id && prev.height === height ? prev : { id: live.id, height })} />}
     {menu && menuItems.length > 0 && <PlayMenu key={`${menu.target.id}:${menu.x}:${menu.y}`} label={menuLabel}
       items={withPanels(menuItems, (ids) => { pendingCounters.current = { ...menu.target, ids: ids ?? menu.target.ids }; })}

@@ -87,14 +87,17 @@ pub(super) fn search(
         up_to,
         group,
     } = found(&searched.r#for, cx.x.is_none())?;
-    if joined_x && (player.is_group() || !up_to || maximum.is_some()) {
+    if joined_x && (player.is_group() || !up_to || !matches!(maximum, Maximum::X)) {
         return Err(search_error("found_cards"));
     }
     // CR 107.3, 608.2h: "up to X ..., where X is ..." reads the sentence's
     // bound X (or the announced X) once, when the search begins.
     let maximum = match maximum {
-        Some(printed) => Amount::fixed(printed),
-        None => cx.bound_x().unwrap_or_else(Amount::announced_x),
+        Maximum::Printed(printed) => Amount::fixed(printed),
+        // CR 608.2c: "up to that many", what an earlier step really did.
+        Maximum::Counted(that_many) if up_to => card_result::counted(cx, that_many)?,
+        Maximum::Counted(_) => return Err(search_error("found_cards")),
+        Maximum::X => cx.bound_x().unwrap_or_else(Amount::announced_x),
     };
     let fixed = maximum.as_fixed().and_then(|n| n.to_u32());
     // CR 701.23d: a search simply for a quantity must find that many.
@@ -141,10 +144,8 @@ pub(super) fn search(
                     group: None,
                     filter,
                     maximum: Amount::fixed(1),
-                    to: Destination::OwnerLibraryTop,
+                    to: Destination::library(kir::LibraryPlace::Top),
                     reveal,
-                    from: kir::SelectionZone::Library,
-                    optional: false,
                 },
             })],
             at + 2,
@@ -192,8 +193,6 @@ pub(super) fn search(
                 maximum,
                 to: Destination::OneTappedRestOwnerHand,
                 reveal,
-                from: kir::SelectionZone::Library,
-                optional: false,
             },
         });
         return Ok((vec![search, cx.act(Verb::Shuffle { player })], at + 2));
@@ -219,7 +218,7 @@ pub(super) fn search(
         && !matches!(&to, kir::Destination::Battlefield {
             controller,
             attacking: None,
-            face_down: None,
+            face: kir::EntryFace::Front,
             ..
         } if *controller == player)
     {
@@ -235,8 +234,6 @@ pub(super) fn search(
             maximum,
             to,
             reveal,
-            from: kir::SelectionZone::Library,
-            optional: false,
         },
     });
     // CR 400.7j: the printed move belongs to Search. Shuffle has
@@ -327,27 +324,32 @@ fn that_card(what: &ast::ObjectRef, plural: bool) -> bool {
         if that.plural.is_some() == plural && card_result::bare_card_filter(&that.filter))
 }
 
-/// CR 701.24a: "shuffle your library", outside a search run.
+/// CR 701.24a: a player shuffles their library, outside a search run.
 pub(super) fn shuffle(
     cx: &mut StepCx<'_>,
     who: &ast::PlayerRef,
     library: &ast::ZoneRef,
     optional: bool,
 ) -> Result<Instruction, Failure> {
-    if !matches!(who, ast::PlayerRef::You(_))
-        || optional
+    let own = match who {
+        ast::PlayerRef::You(_) => Owner::Your,
+        _ => Owner::Their,
+    };
+    if optional
         || !(library_of(library, who, None)
-            || zone_is(library, ast::Zone::Library, Some(&Owner::Your), None))
+            || zone_is(library, ast::Zone::Library, Some(&own), None))
     {
         return Err(step("shuffle", "library"));
     }
-    Ok(cx.act(Verb::Shuffle {
-        player: PlayerExpr::you(cx.context),
-    }))
+    let player = pilot_player(cx, who)?;
+    if player.is_group() {
+        return Err(step("shuffle", "library"));
+    }
+    Ok(cx.act(Verb::Shuffle { player }))
 }
 
-/// CR 401.1, 404.1, 608.2c, 701.24c: shuffle the checked object's cards, your
-/// whole hand or a whole graveyard into the corresponding owner's library.
+/// CR 401.1, 404.1, 608.2c, 701.24c-d: shuffle one object, picked cards, or
+/// all the cards of a zone into their owners' libraries.
 pub(super) fn shuffle_into(
     cx: &mut StepCx<'_>,
     who: &ast::PlayerRef,
@@ -355,12 +357,31 @@ pub(super) fn shuffle_into(
     library: &ast::ZoneRef,
 ) -> Result<Instruction, Failure> {
     let reject = || step("shuffle-into-library", "object_or_owner");
-    if matches!(who, ast::PlayerRef::You(_))
-        && let [one] = what
-        && zone_is(library, ast::Zone::Library, Some(&Owner::Your), None)
-        && let Some(shuffled) = selection::shuffle_rest(cx, one)?
-    {
-        return Ok(shuffled);
+    let into = |owner| zone_is(library, ast::Zone::Library, Some(&owner), None);
+    if let [one] = what {
+        if matches!(who, ast::PlayerRef::You(_)) && into(Owner::Your) {
+            if let Some(shuffled) = selection::shuffle_rest(cx, one)? {
+                return Ok(shuffled);
+            }
+            if let Some(cards) = chosen_cards(one, &Owner::Your)? {
+                let you = PlayerExpr::you(cx.context);
+                let to = Destination::shuffled_into(you.clone());
+                return Ok(moving::picked(cx, you, cards, to));
+            }
+        }
+        // CR 608.2c, 701.20a: a card you were shown, shuffled by its owner.
+        if let Some((what, owner)) = referent::inspection(one) {
+            let named = if owner.is_you() {
+                matches!(who, ast::PlayerRef::You(_)) && into(Owner::Your)
+            } else {
+                into(Owner::Their) && referent::player(cx, who)?.as_ref() == Some(&owner)
+            };
+            if !named {
+                return Err(reject());
+            }
+            let to = Destination::shuffled_into(owner);
+            return Ok(cx.act(Verb::Move { what, to }));
+        }
     }
     // CR 701.24d: keep a single optional occurrence as a set. Combining
     // separate operands canonicalizes a lone slot to an individual target.
@@ -374,10 +395,8 @@ pub(super) fn shuffle_into(
             simultaneous::combine(parts).ok_or_else(reject)?
         }
     };
-    Ok(cx.act(Verb::Move {
-        what,
-        to: Destination::OwnerLibraryShuffled,
-    }))
+    let to = moving::shuffled(cx, &what).ok_or_else(reject)?;
+    Ok(cx.act(Verb::Move { what, to }))
 }
 
 /// CR 400.3, 701.24c–d: prove the printed library for each member of
@@ -390,6 +409,13 @@ fn shuffle_part(
 ) -> Result<SetExpr, Failure> {
     let reject = || step("shuffle-into-library", "object_or_owner");
     let into = |owner| zone_is(library, ast::Zone::Library, Some(&owner), None);
+    // CR 400.3, 400.7e: what was put into your graveyard is your card.
+    let its_owner = into(Owner::ItsOwner) || into(Owner::Your) && cx.event.your_dead();
+    if let ast::PlayerRef::EachPlayer(_) = who {
+        return each_shuffled(cx, who, what)
+            .filter(|_| into(Owner::Their))
+            .ok_or_else(reject);
+    }
     Ok(match (who, what) {
         (ast::PlayerRef::You(_), ast::ObjectRef::This(this))
             if cx.context == Context::Spell && this.noun == "spell" && into(Owner::ItsOwner) =>
@@ -398,14 +424,31 @@ fn shuffle_part(
         }
         (
             ast::PlayerRef::You(_),
-            ast::ObjectRef::This(_) | ast::ObjectRef::It(_) | ast::ObjectRef::That(_),
-        ) if into(Owner::ItsOwner) => {
+            ast::ObjectRef::This(_)
+            | ast::ObjectRef::SelfObject(_)
+            | ast::ObjectRef::It(_)
+            | ast::ObjectRef::That(_),
+        ) if its_owner => {
             // CR 400.7e, 700.7: a death's "this card" can name the
             // successor. Otherwise use the same source proof as move-zone.
-            if let Some(object) = referent::successor(cx, what, &Destination::OwnerLibraryShuffled)?
+            let source = PlayerExpr::OwnerOf {
+                object: Ref::Source,
+            };
+            if let Some(object) =
+                referent::successor(cx, what, &Destination::shuffled_into(source))?
             {
                 SetExpr::One { object }
-            } else if cx.context != Context::Spell && crate::references::names_source(what) {
+            } else if cx.event.your_dead() && crate::references::names_source(what) {
+                // CR 400.7e: its own name finds the card it became there.
+                SetExpr::One {
+                    object: Ref::EventObject {
+                        role: kir::EventObjectRole::ZoneChangeSuccessor,
+                    },
+                }
+            } else if into(Owner::ItsOwner)
+                && cx.context != Context::Spell
+                && crate::references::names_source(what)
+            {
                 SetExpr::source()
             } else {
                 return Err(reject());
@@ -420,6 +463,27 @@ fn shuffle_part(
             } else {
                 SetExpr::target(slot)
             }
+        }
+        // CR 109.2, 301.5f, 303.4m: a target permanent, or the source's host.
+        (ast::PlayerRef::You(_), ast::ObjectRef::Target(target))
+            if into(Owner::ItsOwner) && crate::operands::target_zone(&target.filter).is_none() =>
+        {
+            printed_set(cx, what, TargetRequirement::Permanent)?
+        }
+        (ast::PlayerRef::You(_), _)
+            if into(Owner::ItsOwner)
+                && let Some(object) = attached_host(cx, what, TargetRequirement::Permanent)? =>
+        {
+            SetExpr::One { object }
+        }
+        // CR 201.5, 608.2c: "this creature's owner shuffles it".
+        (ast::PlayerRef::Owner(owner), ast::ObjectRef::It(_))
+            if into(Owner::Their)
+                && cx.context != Context::Spell
+                && crate::references::names_source(&owner.of)
+                && crate::references::names_source(what) =>
+        {
+            SetExpr::source()
         }
         (ast::PlayerRef::Owner(owner), ast::ObjectRef::It(_)) if into(Owner::Their) => {
             // CR 608.2c: "its owner" and "it" name the same permanent.
@@ -454,20 +518,6 @@ fn shuffle_part(
                 filter: Pred::default(),
             }
         }
-        // CR 101.4, 608.2c: "their" is each acting player, so together they
-        // shuffle every graveyard.
-        (ast::PlayerRef::EachPlayer(_), ast::ObjectRef::ZoneCards(cards))
-            if cards.zone == ast::ObjectRefZoneCardsZone::Graveyard
-                && into(Owner::Their)
-                && crate::references::player(&cards.owner)
-                    .zip(crate::references::player_path(who))
-                    .is_some_and(|(owner, who)| owner.names_member(&who)) =>
-        {
-            SetExpr::Matching {
-                zone: kir::ZoneExpr::Graveyards,
-                filter: Pred::default(),
-            }
-        }
         (_, ast::ObjectRef::ZoneCards(cards))
             if cards.zone == ast::ObjectRefZoneCardsZone::Graveyard =>
         {
@@ -487,13 +537,66 @@ fn shuffle_part(
                 }
                 _ => return Err(reject()),
             };
-            SetExpr::Matching {
-                zone: kir::ZoneExpr::Graveyard { of: player },
-                filter: Pred::default(),
-            }
+            moving::whole_graveyard(player)
         }
+        // CR 404.1: matching cards of your graveyard, or of a target
+        // player's into "that player's library".
+        (ast::PlayerRef::You(_), ast::ObjectRef::All(_)) => match graveyard_set(cx, what)? {
+            Some(set)
+                if matches!(&set, SetExpr::Matching {
+                    zone: kir::ZoneExpr::Graveyard { of },
+                    ..
+                } if of.is_you() && into(Owner::Your)
+                    || of.is_target() && into(Owner::ThatPlayer)) =>
+            {
+                set
+            }
+            _ => return Err(reject()),
+        },
         _ => return Err(reject()),
     })
+}
+
+/// CR 101.4, 608.2c: each player's own hand, graveyard or permanents: "their"
+/// and "they" are each acting player, so together the players shuffle every
+/// hand, every graveyard or the whole battlefield.
+fn each_shuffled(
+    cx: &mut StepCx<'_>,
+    who: &ast::PlayerRef,
+    what: &ast::ObjectRef,
+) -> Option<SetExpr> {
+    let who = crate::references::player_path(who)?;
+    let own = |player: &ast::PlayerRef| {
+        crate::references::player(player).is_some_and(|owner| owner.names_member(&who))
+    };
+    match what {
+        ast::ObjectRef::ZoneCards(cards) if own(&cards.owner) => Some(match cards.zone {
+            ast::ObjectRefZoneCardsZone::Graveyard => {
+                moving::whole_graveyard(PlayerExpr::EachPlayer)
+            }
+            ast::ObjectRefZoneCardsZone::Hand => SetExpr::Matching {
+                zone: kir::ZoneExpr::Hand {
+                    of: PlayerExpr::EachPlayer,
+                },
+                filter: Pred::default(),
+            },
+            _ => return None,
+        }),
+        ast::ObjectRef::All(set) => {
+            // The account finds a mention by its own node, not a copy.
+            let owner = set.filter.owned_by.as_deref()?;
+            let mut all = set.clone();
+            all.filter.owned_by = None;
+            let all = ast::ObjectRef::All(all);
+            let set = pilot_board_set(cx, &all, None).ok()?;
+            let whole = SetExpr::Matching {
+                zone: kir::ZoneExpr::Battlefield,
+                filter: Pred::default(),
+            };
+            (own(owner) && set == whole).then_some(set)
+        }
+        _ => None,
+    }
 }
 
 /// "You", or "its controller" or "that player": the current or last-known
@@ -523,7 +626,7 @@ fn searcher(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Fai
 /// card, a blue card, and a black card"), each found card filling a
 /// different slot. A player may fail to find any of them (CR 701.23b), so
 /// "and" and "and/or" between the slots find the same groups.
-fn found(find: &ast::ObjectRef, announced: bool) -> Result<Found, Failure> {
+fn found(find: &ast::ObjectRef, announced: bool) -> Result<Found<'_>, Failure> {
     let found = match find {
         ast::ObjectRef::Filter(found) => found,
         ast::ObjectRef::CardExtractionGroup(group) => return extraction_group(group),
@@ -548,8 +651,11 @@ fn found(find: &ast::ObjectRef, announced: bool) -> Result<Found, Failure> {
         return Err(search_error("for"));
     }
     let maximum = match &*found.count {
-        ast::Amount::Fixed(n) if n.value >= 1 && u32::try_from(n.value).is_ok() => Some(n.value),
-        ast::Amount::X(_) if group.is_none() => None,
+        ast::Amount::Fixed(n) if n.value >= 1 && u32::try_from(n.value).is_ok() => {
+            Maximum::Printed(n.value)
+        }
+        ast::Amount::X(_) if group.is_none() => Maximum::X,
+        that_many @ ast::Amount::ThatMuch(_) if group.is_none() => Maximum::Counted(that_many),
         other => return Err(operand("amount", variant(other))),
     };
     let up_to = match found.up_to {
@@ -571,7 +677,7 @@ fn found(find: &ast::ObjectRef, announced: bool) -> Result<Found, Failure> {
 
 /// CR 701.23a: two to eight slots of the searcher's own library, one card
 /// each, every slot with a printed quality.
-fn extraction_group(group: &ast::ObjectRefCardExtractionGroup) -> Result<Found, Failure> {
+fn extraction_group(group: &ast::ObjectRefCardExtractionGroup) -> Result<Found<'_>, Failure> {
     let ast::ObjectRefCardExtractionGroup {
         members,
         combine: _,
@@ -604,16 +710,22 @@ fn extraction_group(group: &ast::ObjectRefCardExtractionGroup) -> Result<Found, 
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Found {
         filter: kir::Pred::default(),
-        maximum: Some(slots.len() as i64),
+        maximum: Maximum::Printed(slots.len() as i64),
         up_to: false,
         group: Some(kir::SearchGroup::Separate { slots }),
     })
 }
 
-struct Found {
+/// The printed number of cards to find.
+enum Maximum<'a> {
+    Printed(i64),
+    X,
+    Counted(&'a ast::Amount),
+}
+
+struct Found<'a> {
     filter: kir::Pred,
-    /// The printed number of cards, or `None` for a printed X.
-    maximum: Option<i64>,
+    maximum: Maximum<'a>,
     up_to: bool,
     group: Option<kir::SearchGroup>,
 }
@@ -644,24 +756,11 @@ fn destination(
     tapped: bool,
 ) -> Result<kir::Destination, Failure> {
     if zone_is(to, ast::Zone::Battlefield, None, None) {
-        return Ok(kir::Destination::Battlefield {
-            face_down: None,
-            controller: player.clone(),
-            tapped,
-            counters: vec![],
-            attacking: None,
-        });
+        return Ok(moving::entry(player.clone(), tapped));
     }
-    if tapped {
-        return Err(search_error("destination"));
-    }
-    if zone_is(to, ast::Zone::Hand, Some(owner), None) {
-        Ok(kir::Destination::OwnerHand)
-    } else if zone_is(to, ast::Zone::Graveyard, Some(owner), None) {
-        Ok(kir::Destination::OwnerGraveyard)
-    } else {
-        Err(search_error("destination"))
-    }
+    moving::place(to, None, |printed| printed == owner)
+        .filter(|to| !tapped && matches!(to, Destination::OwnerHand | Destination::OwnerGraveyard))
+        .ok_or_else(|| search_error("destination"))
 }
 
 /// An exact printed zone, with no depth or other placement.

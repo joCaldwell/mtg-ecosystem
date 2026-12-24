@@ -68,7 +68,7 @@ export function BriefPanel() {
         title="Thesis"
         value={brief.thesis}
         purpose="What is this deck trying to do, and why would it win?"
-        onSave={(thesis) => api.updateBrief(deckId, { thesis })}
+        onSave={(value, original) => api.updateBrief(deckId, "thesis", value, original)}
       >
         {pending(["thesis"])}
       </BriefField>
@@ -78,12 +78,12 @@ export function BriefPanel() {
         title="Constraints"
         value={brief.constraints_md}
         purpose="Budget, pod expectations, cards you will not play."
-        onSave={(constraints_md) => api.updateBrief(deckId, { constraints_md })}
+        onSave={(value, original) => api.updateBrief(deckId, "constraints_md", value, original)}
       >
         {pending(["constraints"])}
       </BriefField>
 
-      <section className={styles.engines} ref={engines}>
+      {deckId > 0 && <section className={styles.engines} ref={engines}>
         <div className={styles.head}>
           <Eyebrow as="h2">Engines</Eyebrow>
           {!form && !readOnly && (
@@ -115,7 +115,7 @@ export function BriefPanel() {
         )}
         {form && !form.engine && <EngineEditor onClose={closeForm} />}
         {pending(["engine_set", "engine_remove"])}
-      </section>
+      </section>}
 
       {readOnly && <Text tone="faint" size="xs" as="p">This archived brief is read-only.</Text>}
 

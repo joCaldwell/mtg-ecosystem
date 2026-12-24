@@ -28,23 +28,24 @@ pub(super) fn lower(
             crate::compose::linked_exile::spell_cards(),
         )
     } else {
-        match card_result::step_result(cx, &effect.what)? {
-            Some((
-                set @ SetExpr::LiveResult {
-                    zone: kir::ResultZone::Exile,
+        match named::live(cx, &effect.what)? {
+            Some(
+                set @ SetExpr::Past {
+                    of: kir::Past::Kept { id },
+                    reached: Some(kir::ZoneExpr::Exile),
                     ..
                 },
-                slot,
-            )) => {
-                let spells =
-                    slot.and_then(|slot| cx.program.targets.iter().find(|t| t.slot == slot))
-                        .and_then(|target| target.filter.as_ref())
-                        .is_some_and(|filter| {
-                            !filter.types.is_empty()
-                                && filter.types.iter().all(|kind| {
-                                    matches!(kind, CardKind::Instant | CardKind::Sorcery)
-                                })
-                        });
+            ) => {
+                let spells = named::acted_target(cx, id)
+                    .and_then(|slot| cx.program.targets.iter().find(|t| t.slot == slot))
+                    .and_then(|target| target.filter.as_ref())
+                    .is_some_and(|filter| {
+                        !filter.types.is_empty()
+                            && filter
+                                .types
+                                .iter()
+                                .all(|kind| matches!(kind, CardKind::Instant | CardKind::Sorcery))
+                    });
                 (set, spells)
             }
             _ => return Err(step("copy-card", "what")),

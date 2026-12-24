@@ -25,8 +25,8 @@ const PATRON: &str = record!("fb084141-cb80-479e-b5d4-114c1f31eb6c");
 /// Tragic Arrogance (ruling 2015-06-22): one pick per player holds a slot for
 /// each type they have, the forced artifact too, and the Myr offered once can
 /// fill two (CR 205.2b). A player with no choice is not asked. A seat leaving
-/// with Opalescence drops a type, so an accepted answer is asked again even
-/// when that forces every slot left.
+/// with Opalescence drops a type from the open question, asked again even when
+/// that forces every slot left.
 #[test]
 fn tragic_arrogance_keeps_one_permanent_for_two_types() {
     let mut g = setup(
@@ -49,7 +49,13 @@ fn tragic_arrogance_keeps_one_permanent_for_two_types() {
     use CardTypeName::{Artifact, Creature, Enchantment};
     answer(&mut g, &[Artifact, Creature], &[&[0], &[0, 1]], &[0, 0]);
     exec(&mut g, "req; recover; chk offer_objs=10,11");
-    answer(&mut g, &[Creature, Enchantment], &[&[0, 1], &[1]], &[1, 1]);
+    let mut stayed = g.fork();
+    answer(
+        &mut stayed,
+        &[Creature, Enchantment],
+        &[&[0, 1], &[1]],
+        &[1, 1],
+    );
     exec(&mut g, "concede 2; req; recover; chk offer_objs=11");
     answer(&mut g, &[Enchantment], &[&[0]], &[0]);
     exec(&mut g, "settle; chk zone 6=B; chk zone 7=G1; chk zone 8=B");

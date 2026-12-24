@@ -2,8 +2,8 @@ use crate::{
     Capability, CardKind, CastZone, ChosenCostAction, CostTerm, Definition, FaceLayout,
     FunctioningZone, HandExiled, HybridPayment, Instruction, ObjectCost, OpeningHandAction,
     PermanentFilter, SpellProgram, StackTargetClass, StaticEffect, TargetDomain, TargetSpec,
-    TriggeredAbility, activated_artifact_draw_ability, cast_subtype, fixed,
-    intrinsic_keyword_capability, kernel, kir, target_object,
+    TriggeredAbility, activated_artifact_draw_ability, cast_subtype, fixed, kernel, kir,
+    target_object,
 };
 use kir::{Context, PlayerExpr, Verb};
 use std::collections::BTreeSet;
@@ -20,10 +20,10 @@ impl Definition {
     }
 
     fn add_characteristic_requirements(&self, set: &mut BTreeSet<Capability>) {
-        if self.characteristics.is_attachment() {
+        if self.attaches() {
             set.insert(Capability::AttachmentsV1);
         }
-        if self.characteristics.has_supported_aura_subtypes()
+        if self.characteristics.is_aura()
             && self.spell.as_ref().is_some_and(|spell| {
                 spell
                     .targets
@@ -91,14 +91,14 @@ impl Definition {
         {
             set.insert(Capability::ModalChoiceV1);
         }
-        for completion in self
+        for delayed in self
             .cast_options
             .iter()
-            .filter_map(|option| option.completion.as_ref())
+            .filter_map(|option| option.completion.as_ref()?.delayed.as_ref())
         {
-            set.extend(kir::node_capabilities(&completion.delayed));
+            set.extend(kir::node_capabilities(delayed));
             // The delayed node announces no targets of its own.
-            kir::copy_capabilities(&[], &completion.delayed, set);
+            kir::copy_capabilities(&[], delayed, set);
         }
         if let Some(node) = &self.rebound {
             set.extend(kir::node_capabilities(node));
@@ -113,19 +113,30 @@ impl Definition {
             .characteristics
             .hybrid_mana
             .iter()
+            .chain(self.cast_options.iter().flat_map(|option| &option.hybrid))
             .any(|symbol| symbol.colors.contains(&HybridPayment::PayTwoLife));
         let graveyard = self
             .opening(CastZone::Graveyard)
             .map_or(0, |(_, option)| option.terms.len());
+        let announced = self
+            .cast_options
+            .iter()
+            .filter(|option| option.announced() && !option.branch() && !option.terms.is_empty())
+            .count()
+            + usize::from(
+                (self.cast_options.iter())
+                    .any(|option| option.branch() && !option.terms.is_empty()),
+            );
         let may_order = |mode: &[CostTerm]| {
             let count = self.required_terms().count()
+                + announced
                 + mode
                     .iter()
                     .filter(|term| !matches!(term, CostTerm::Mana { .. }))
                     .count();
-            let route = self
-                .play_permission_cost()
-                .map_or(graveyard, |cost| cost.terms.len().max(graveyard));
+            let route = (self.play_permission_costs())
+                .map(|cost| cost.terms.len())
+                .fold(graveyard, usize::max);
             count + route > 1 || phyrexian && (count != 0 || graveyard != 0)
         };
         let modal_terms = self.modal_spell.iter().flat_map(|modal| {
@@ -160,6 +171,9 @@ impl Definition {
             .any(|a| a.costs.chosen().is_some())
         {
             set.insert(Capability::ChosenObjectCostV1);
+        }
+        for program in self.mana_abilities.iter().filter_map(|a| a.then.as_deref()) {
+            add_program_requirements(set, program);
         }
         for ability in &self.activated {
             set.insert(Capability::ActivatedAbilityV1);
@@ -263,15 +277,18 @@ impl Definition {
             set.insert(Capability::QualityProtectionV1);
         }
         for keyword in &self.keywords {
-            set.extend(intrinsic_keyword_capability(*keyword));
+            set.extend(keyword.name.facts().capability);
         }
         for ability in self.static_abilities.iter().chain(self.emblem_statics()) {
             set.insert(ability.effect.capability(self.characteristics.kind));
-            if matches!(&ability.effect, StaticEffect::Continuous { changes, .. }
+            if matches!(&ability.effect, StaticEffect::Continuous(kir::Lasting { changes, .. })
                 if changes.iter().any(|c| matches!(c, kir::Change::QualityProtection { .. })))
             {
                 set.insert(Capability::QualityProtectionV1);
             }
+        }
+        for program in self.permission_gains() {
+            add_program_requirements(set, program);
         }
         for ability in self.granted_activated() {
             set.insert(Capability::ActivatedAbilityV1);
@@ -549,7 +566,7 @@ fn has_permanent_owner_hand(program: &SpellProgram) -> bool {
     program
         .instructions
         .iter()
-        .any(|instruction| match instruction {
+        .any(|instruction| match instruction.verb() {
             kernel!(Move {
                 what: target_object!(target_slot),
                 to: kir::Destination::OwnerHand
@@ -564,7 +581,7 @@ fn has_permanent_owner_hand(program: &SpellProgram) -> bool {
 fn has_tap(program: &SpellProgram) -> bool {
     program.instructions.iter().any(|i| {
         matches!(
-            i,
+            i.verb(),
             kernel!(Tap {
                 what: target_object!(_)
             })
@@ -575,7 +592,7 @@ fn has_tap(program: &SpellProgram) -> bool {
 fn has_untap(program: &SpellProgram) -> bool {
     program.instructions.iter().any(|i| {
         matches!(
-            i,
+            i.verb(),
             kernel!(Untap {
                 what: target_object!(_)
             })
@@ -587,7 +604,7 @@ fn has_controller_discard(program: &SpellProgram) -> bool {
     program
         .instructions
         .iter()
-        .any(|i| matches!(i.verb(), Some(Verb::Discard { player, amount: Some(amount), random: false, what: None }) if player.is_you() && amount.as_fixed().is_some()))
+        .any(|i| matches!(i.verb(), Some(Verb::Discard { player, amount: Some(amount), up_to: false, random: false, what: None }) if player.is_you() && amount.as_fixed().is_some()))
 }
 
 // One primitive mapping for targeted and set grants, including schema closure.

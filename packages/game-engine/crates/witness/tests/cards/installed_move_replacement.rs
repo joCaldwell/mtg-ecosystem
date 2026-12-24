@@ -10,15 +10,15 @@ const LIFES_LEGACY: &str = record!("cb7baa46-7963-4d45-9a6e-e3c34db3c0e6");
 const MAYHEM_DEVIL: &str = record!("4709f11c-aef8-45ac-b2bf-e640c568dfac");
 const BLOOD_ARTIST: &str = record!("310f141c-7f37-4729-aed6-dd9c09db448d");
 
-fn replacement(g: &Game) -> VisibleEffect {
-    let rows: Vec<_> = g
+fn replacement(g: &Game) -> Option<VisibleEffect> {
+    let mut rows = g
         .observe_seat(0)
         .view
         .effects
         .into_iter()
-        .filter(|r| r.kind == VisibleEffectKind::Other && r.text.contains("instead"))
-        .collect();
-    let [row] = rows.try_into().expect("one move replacement");
+        .filter(|r| r.kind == VisibleEffectKind::Other && r.text.contains("instead"));
+    let row = rows.next();
+    assert!(rows.next().is_none());
     row
 }
 
@@ -41,16 +41,7 @@ fn installed_move_replacements_exile_lethal_commander_sacrifice_and_track_incarn
         let _announced = g.handle_for(PlayerId(0), g.obj(1)).unwrap();
         exec(&mut g, script);
         check(&g, "zone 1=E");
-        let rep = replacement(&g);
-        assert!(
-            rep.cards.is_empty()
-                && rep
-                    .origin
-                    .source
-                    .as_ref()
-                    .and_then(|s| s.current.as_ref())
-                    .is_none()
-        );
+        assert!(replacement(&g).is_none());
     }
 
     // Commander exiled by Magma Spray prompts CommanderReturn with destination Exile -> returns to Command zone.
@@ -75,17 +66,16 @@ fn installed_move_replacements_exile_lethal_commander_sacrifice_and_track_incarn
         "chk zone 1=E; recover; flag cmd; req; recover; chk zone 1=C1",
     );
 
-    // Blink breaks link: replacement remembers old incarnation (current=None).
+    // Blink makes a new object, so the replacement is spent and leaves every view.
     let mut g = setup(
         &[MAGMA_SPRAY, FLICKER],
         "any; 0H Magma Spray; 0H Ghostly Flicker; 0B Colossal Dreadmaw; 0B Sol Ring; 0B Mountain; 0B Island*3",
     );
     let old = g.obj(2);
     exec(&mut g, "play 0 t=2 pay=4");
-    let live = replacement(&g);
-    assert_eq!(live.cards.len(), 1);
+    assert_eq!(replacement(&g).unwrap().cards.len(), 1);
     exec(&mut g, "cast 1; t 2,3; pay 5..=7; settle; chk zone 2=B");
-    assert!(g.obj(2) != old && replacement(&g).cards.is_empty());
+    assert!(g.obj(2) != old && replacement(&g).is_none());
 
     // Sacrifice cost redirected to exile: Mayhem Devil triggers, Blood Artist does not.
     let mut g = setup(
@@ -104,7 +94,7 @@ fn installed_move_replacements_exile_lethal_commander_sacrifice_and_track_incarn
             _ => None,
         })
         .collect();
-    assert!(trigs == [g.obj(3)] && replacement(&g).cards.is_empty());
+    assert!(trigs == [g.obj(3)] && replacement(&g).is_none());
 }
 
 #[test]
@@ -169,7 +159,7 @@ fn move_filters_and_private_library_top_permissions() {
                 record!("2ac4aca3-d5d6-4027-9f09-8b5f20e2438b"),
             ],
             "any; 1B Wizened Snitches; 0B Future Sight; 0L Grizzly Bears; 0L Island; 1L Mountain; 0B Forest*2",
-            "cast 2; mana 5; req; restore; chk known 1=0/1:1,2:1,3:1; chk known 0=0/1:1,2:1,3:1; pay 6; settle",
+            "cast 2; mana 5; req; leaves; restore; chk known 1=0/1:1,2:1,3:1; chk known 0=0/1:1,2:1,3:1; pay 6; settle",
             "zone 2=B; lib_order 0=3; known 0=0/0:1,1:1,2:1,3:1; known 1=0/0:1,1:1,2:1,3:1",
         ),
         (
