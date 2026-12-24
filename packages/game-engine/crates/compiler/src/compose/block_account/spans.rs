@@ -224,7 +224,9 @@ pub(super) fn spans(
             let mut limits = BTreeSet::new();
             for (a, b) in sentences {
                 let (a, b) = (pos + a, pos + b);
-                let place = match line.stops.get(&b) {
+                // A quoted ability's full stop ends the sentence around it.
+                let stop = a + text[a..b].trim_end_matches(['"', '”', '\'', '’']).len();
+                let place = match line.stops.get(&stop) {
                     Some(owner) => belongs(owner, fields, known)?,
                     // No stop ends the last sentence ("Choose one —").
                     None => Sentence::Next,

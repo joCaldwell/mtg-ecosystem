@@ -382,7 +382,8 @@ fn no(reason: &str) -> Decline {
 
 /// Clause pieces of `text` at `separator` (followed by a space or the end)
 /// outside quotes and parentheses, each with its separator, leading
-/// whitespace skipped.
+/// whitespace skipped. A quoted ability's last full stop also ends the
+/// sentence around it, when another sentence follows.
 pub(super) fn clauses(text: &str, separator: char) -> Vec<(usize, usize)> {
     let mut pieces = vec![];
     let (mut depth, mut quote, mut start) = (0i32, false, None);
@@ -393,7 +394,16 @@ pub(super) fn clauses(text: &str, separator: char) -> Vec<(usize, usize)> {
         }
         let next_space = chars.peek().is_none_or(|(_, c)| *c == ' ');
         match ch {
-            '"' | '“' | '”' => quote = !quote,
+            '"' | '“' | '”' => {
+                quote = !quote;
+                let end = i + ch.len_utf8();
+                let ended = text[..i].trim_end_matches(['\'', '’']).ends_with(separator);
+                let follows = (text[end..].strip_prefix(' '))
+                    .is_some_and(|next| next.starts_with(|c: char| c.is_uppercase()));
+                if separator == '.' && !quote && depth == 0 && ended && follows {
+                    pieces.extend(start.take().map(|start| (start, end)));
+                }
+            }
             '(' => depth += 1,
             ')' => depth -= 1,
             c if c == separator && !quote && depth == 0 && next_space => {
