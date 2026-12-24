@@ -151,6 +151,8 @@ export function TableActionStepper({ label, media, value, min, max, up = true, d
       onBlur={() => setText(null)}
       onKeyDown={(e) => {
         if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); step(e.key === 'ArrowUp' ? 1n : -1n); }
+        // Typed over the marked number, it would empty the field.
+        if (e.key === ' ') e.preventDefault();
       }} />
     <button type="button" aria-label={`More: ${label}`} disabled={!more} onClick={() => step(1n)}>+</button>
   </span>;

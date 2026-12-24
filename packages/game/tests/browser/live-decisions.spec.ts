@@ -1244,7 +1244,7 @@ test('one click on a stack takes the number asked, the number on it takes some b
   await expect(done).toBeEnabled();
   await number.click();
   await page.getByRole('dialog').getByRole('spinbutton').fill('3');
-  await page.keyboard.press('Enter');
+  await page.keyboard.press('Space');
   await expect(number).toHaveText('3');
   await stack.click();
   expect(proof.commands).toEqual([]);
