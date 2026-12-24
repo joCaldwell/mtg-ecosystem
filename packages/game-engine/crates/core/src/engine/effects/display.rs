@@ -6,9 +6,9 @@ use mtg_contracts::kir::{
     ActivationBan, Amount, Atom, ChangeOp, Cmp, CombatAct, CombatObstacle, CombatOther, CombatRule,
     CombatSays, CombatScope, Cond, ControllerRole, DamageAssignment, DamageKindFilter,
     DelayedEvent, Destination, EventChange, EventObjectRole, EventPattern, HandSizeChange,
-    HistoryZone, NamedTurn, Node, PlayAction, PlayHolder, PlayZone, PlayerAction, PlayerExpr, Pred,
-    Ref, ReplacedEvent, ReplacementUses, Scope, SetExpr, SpendAs, SubtypeFamily, Supertype,
-    TokenChange, Verb, ZoneExpr,
+    HistoryZone, LibraryPlace, NamedTurn, Node, PlayAction, PlayHolder, PlayZone, PlayerAction,
+    PlayerExpr, Pred, Ref, ReplacedEvent, ReplacementUses, Scope, SetExpr, SpendAs, SubtypeFamily,
+    Supertype, TokenChange, Verb, ZoneExpr,
 };
 use mtg_contracts::{ManaPurchase, ManaSpendEffect, mana_spend::CostMark};
 use mtg_view::{
@@ -780,17 +780,16 @@ fn destination_text(to: &Destination, source: &str) -> Option<String> {
             format!("exile it until {source} leaves the battlefield")
         }
         Destination::OwnerHand => "return it to its owner\u{2019}s hand".into(),
-        Destination::OwnerLibraryTop => "put it on top of its owner\u{2019}s library".into(),
-        Destination::OwnerLibraryBottom | Destination::OwnerLibraryBottomRandom => {
-            "put it on the bottom of its owner\u{2019}s library".into()
-        }
-        Destination::OwnerLibraryNth { depth } => {
-            format!(
+        Destination::Library { at, .. } => match at {
+            LibraryPlace::Top => "put it on top of its owner\u{2019}s library".into(),
+            LibraryPlace::Bottom => "put it on the bottom of its owner\u{2019}s library".into(),
+            LibraryPlace::Nth { depth } => format!(
                 "put it into its owner\u{2019}s library {}",
                 from_top(*depth)
-            )
-        }
-        Destination::OwnerLibraryShuffled => "shuffle it into its owner\u{2019}s library".into(),
+            ),
+            LibraryPlace::Shuffled { .. } => "shuffle it into its owner\u{2019}s library".into(),
+        },
+        Destination::Command => "put it into the command zone".into(),
         Destination::OwnerGraveyard => "put it into its owner\u{2019}s graveyard".into(),
         _ => return None,
     })

@@ -782,6 +782,17 @@ fn payment_advice_pays_what_it_names() {
             "",
         ),
         (
+            // CR 111.3, 611.3a: a token's own text gives haste, which only the
+            // Elves' mana needs and no tap takes away.
+            &[
+                record!(witness_only "4b11e435-5888-4e3b-a255-db817392163f"),
+                ring[3],
+            ][..],
+            "any; 0H Mabel, Heir to Cragflame; 0H Llanowar Elves; 0H Grizzly Bears; 0B Mountain; 0B Plains; 0B Forest*5",
+            "play 0 pay=3,4,5; play 1 pay=6; use T0 t=1 pay=7,8; cast 2",
+            "chk tap 1=y",
+        ),
+        (
             // CR 302.6: only the Elves' mana needs haste.
             &ring[..],
             "any; 0H Llanowar Elves; 0H Grizzly Bears; 0B Invigorating Hot Spring; 0B Lotus Ring; 0B Forest*6",
@@ -1454,6 +1465,8 @@ fn mana_hints_match_the_payment_that_follows() {
         record!("69d4ecac-4735-4667-bfc1-c8800b436d08"),
         record!("f1266a1b-bae6-4ded-b4d5-7586a5b6c5d0"),
         record!("1861e642-21d5-4232-89f3-b5557f2946c1"),
+        record!("5f2628e3-e29a-4d77-bc27-6e1ce240d192"),
+        record!("ee6099b0-fb1f-42f1-b862-7708c6e36d05"),
         record!("eaabd151-2160-4bff-82c0-3fa88659be98"),
         record!("68954295-54e3-4303-a6bc-fc4547a4e3a3"),
         record!("faa0055b-c1d2-4ce7-875f-41b4be8030bd"),
@@ -1622,6 +1635,28 @@ fn mana_hints_match_the_payment_that_follows() {
             "cast 0; mana 5.1; pickc 3; mana 1; pay -; settle_stack; chk zone 0=B",
             false,
         ),
+        // CR 601.2f, 605.3a: a creature the Tower takes first lowers the cost
+        // that counts creature cards in the graveyard, by that one.
+        (
+            "0H Ghoultree; 0B Grizzly Bears; 0B Phyrexian Tower; 0B Forest*5",
+            "",
+            "mana 2; pick 1; pickc 1; cast 0; pay 3..=7; settle_stack; chk zone 0=B",
+            false,
+        ),
+        (
+            "0H Ghoultree; 0B Grizzly Bears; 0B Phyrexian Tower; 0B Forest*4",
+            "",
+            "cast 0",
+            true,
+        ),
+        // CR 602.5, 605.1a: "Activate only as an instant" gives its mana before
+        // the cast.
+        (
+            "0G Think Twice; 0B Lion's Eye Diamond",
+            "",
+            "mana 1; col U; cast 0",
+            false,
+        ),
         // CR 611.3a, 700.5, 702.176a: a permanent that only stops being a
         // creature hides no shortage, but may make mana while it is one.
         (
@@ -1701,6 +1736,7 @@ fn life_a_mana_ability_opens_is_not_marked_short() {
 
 /// CR 605.1b, 602.5b, 122.1: a mana trigger, a use each turn and counters left
 /// bound the mana: the first card is out of reach, the second takes all of it.
+/// CR 611.2b: no payment here ends what either Rubinia stole.
 #[test]
 fn mana_hints_count_triggers_and_sources_that_stay() {
     use mtg_core::ManaHint;
@@ -1712,11 +1748,21 @@ fn mana_hints_count_triggers_and_sources_that_stay() {
         record!("69fd4ddf-9ed8-4c56-bef3-9944daf05e4f"),
         record!("14c8f55d-d177-4c25-a931-ebeb9e6062a0"),
         record!(witness_only "526cd570-046e-402a-986c-f6ece68eec47"),
+        record!("bd3eeaba-964b-49ea-bb11-5875a78b8a4c"),
+        record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
     ];
     for (board, stages) in [
         (
+            "0H Coiling Oracle; 0H Grizzly Bears; 0B Forest*2; 0B Llanowar Elves; 0B Rubinia Soulsinger; \
+             1B Rubinia Soulsinger; 1B Grizzly Bears; libs Forest*6",
+            &[
+                ("to_main 1; use 6 t=4; to_main 0", [true, false]),
+                ("use 5 t=7", [true, false]),
+            ][..],
+        ),
+        (
             "0H Coiling Oracle; 0H Grizzly Bears; 0H Wild Growth; 0B Forest*2",
-            &[("cast 2; t 3; pay 4; settle_stack", [true, false])][..],
+            &[("cast 2; t 3; pay 4; settle_stack", [true, false])],
         ),
         (
             "0H Sweltering Suns; 0H Grizzly Bears; 0H Mana Bloom; 0B Forest*4",

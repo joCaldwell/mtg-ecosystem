@@ -78,6 +78,9 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
     let filter = crate::operands::lower_card_filter(&filter)?;
     let var = cx.vars.bind().hold();
     crate::references::inspected(s, var, owner, false);
+    if let Some(looker) = crate::references::looker(pool) {
+        crate::references::looked_by(var, looker);
+    }
     Ok(Instruction::Kernel {
         node: kir::Node::Choose {
             var,

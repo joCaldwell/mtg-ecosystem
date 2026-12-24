@@ -240,14 +240,24 @@ pub(in super::super) fn counted(
     {
         return Err(unproved());
     }
-    if let Verb::Discard { player, .. }
-    | Verb::Sacrifice { player, .. }
-    | Verb::Draw { player, .. }
-    | Verb::Mill { player, .. }
-    | Verb::GainLife { player, .. }
-    | Verb::LoseLife { player, .. } = verb
-        && player.is_group()
-    {
+    let several = match verb {
+        Verb::Discard { player, .. }
+        | Verb::Sacrifice { player, .. }
+        | Verb::Draw { player, .. }
+        | Verb::Mill { player, .. }
+        | Verb::GainLife { player, .. }
+        | Verb::LoseLife { player, .. } => player.is_group(),
+        Verb::Move {
+            what:
+                kir::SetExpr::Matching {
+                    zone: kir::ZoneExpr::Hand { of } | kir::ZoneExpr::Graveyard { of },
+                    ..
+                },
+            ..
+        } => of.is_group(),
+        _ => false,
+    };
+    if several {
         return Err(operand("amount", "quantity_per_member"));
     }
     let id = keep(cx, from);

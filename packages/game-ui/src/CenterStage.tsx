@@ -320,7 +320,9 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
     const row = rowOf(id), ids = placement[row.id]!, at = ids.indexOf(id);
     const step = e.key === 'ArrowLeft' || (list && e.key === 'ArrowUp') ? -1 : e.key === 'ArrowRight' || (list && e.key === 'ArrowDown') ? 1 : 0;
     const to = rows.find((r) => r.key === e.key.toLowerCase());
-    if (step && row.ordered) { if (at + step >= 0 && at + step < ids.length) put(id, row, at + step); }
+    const end = row.ordered ? e.key === 'Home' ? 0 : e.key === 'End' ? ids.length - 1 : -1 : -1;
+    if (end >= 0) { if (end !== at) put(id, row, end); }
+    else if (step && row.ordered) { if (at + step >= 0 && at + step < ids.length) put(id, row, at + step); }
     else if (to && !step) { if (to !== row) put(id, to); }
     else return;
     e.preventDefault();
@@ -435,7 +437,7 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
         aria-label={!row || fixed ? shown.face.name : `${named(id)}, ${place(row, index)}`}
         aria-describedby={list ? `${notes}${id}` : describedBy}
         aria-roledescription={ordered ? 'reorderable card' : undefined}
-        aria-keyshortcuts={!row || fixed ? undefined : [...ordered ? list ? ['ArrowUp', 'ArrowDown'] : ['ArrowLeft', 'ArrowRight'] : [], ...rows.length > 1 ? rows.map((r) => r.key.toUpperCase()) : []].join(' ') || undefined}
+        aria-keyshortcuts={!row || fixed ? undefined : [...ordered ? [...list ? ['ArrowUp', 'ArrowDown'] : ['ArrowLeft', 'ArrowRight'], 'Home', 'End'] : [], ...rows.length > 1 ? rows.map((r) => r.key.toUpperCase()) : []].join(' ') || undefined}
         onPointerEnter={(e) => { if (!drag) play.hover(shown, e.currentTarget); }} onPointerLeave={() => play.hover(null, null)}
         onPointerDown={(e) => down(e, id)} onPointerMove={travel} onPointerUp={up} onPointerCancel={cancel}
         onClick={(e) => {

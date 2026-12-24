@@ -3,8 +3,8 @@
 use super::*;
 use crate::engine::{battlefield_entry, events::MoveContext, tokens::TokenIdentity};
 use mtg_contracts::kir::{
-    Destination, EventChange, EventPattern, MoveCause, ObjectDesignation, Pred, ReplacedEvent,
-    ReplacedKind, Replacement, Scope, StaticRule, ZoneExpr,
+    Destination, EventChange, EventPattern, LibraryPlace, MoveCause, ObjectDesignation, Pred,
+    ReplacedEvent, ReplacedKind, Replacement, Scope, StaticRule, ZoneExpr,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,7 +67,14 @@ impl MoveExtra {
             EventChange::Destination { to, reveal: false }
                 if replacement.then.is_none()
                     && (*to == plain
-                        || matches!(to, Destination::OwnerHand | Destination::OwnerLibraryTop)) =>
+                        || matches!(
+                            to,
+                            Destination::OwnerHand
+                                | Destination::Library {
+                                    at: LibraryPlace::Top,
+                                    ..
+                                }
+                        )) =>
             {
                 Self::None
             }
@@ -657,7 +664,7 @@ fn instead(replacement: &Replacement, owner: PlayerId) -> Result<Zone, String> {
     Ok(match to {
         Destination::Exile { .. } => Zone::Exile,
         Destination::OwnerHand => Zone::Hand { owner },
-        Destination::OwnerLibraryTop => Zone::Library { owner },
+        to if to.is_top() => Zone::Library { owner },
         Destination::Battlefield { .. } => Zone::Battlefield,
         _ => return Err("unchecked move replacement destination".into()),
     })

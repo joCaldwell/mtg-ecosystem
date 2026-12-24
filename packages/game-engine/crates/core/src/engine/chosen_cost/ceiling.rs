@@ -8,11 +8,11 @@ use crate::query::production::{
     pred_reads_pt, set_reads_pt, static_interference, tap_stable,
 };
 use crate::query::{CharacteristicsFacts, PlayerView, Tri, matches_atom, player_in};
-use mana::{BoardProduction, board_interference, leaving_frees_mana};
+use mana::{BoardProduction, EffectEnd, board_interference, effect_end, leaving_frees_mana};
 use mana_permanents::ManaReader;
 use mtg_contracts::kir::{
     Amount, Atom, Change, EventPattern, Lasting, PlayerAction, PlayerRestriction, ProducedType,
-    Ref, SetExpr, StaticEffect, StaticRule, Until, ZoneExpr,
+    Ref, SetExpr, StaticEffect, StaticRule, ZoneExpr,
 };
 use mtg_contracts::{CostTerm, ManaColors, ManaOutput, ManaSplit};
 use payments::ManaUse;
@@ -341,7 +341,7 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
     let places = (sources.iter())
         .flat_map(|(_, abilities)| abilities)
         .any(|(_, ability)| mana_permanents::steps_place_counters(ability));
-    let mut whole = board_interference(txn, false, counters_move || places).ok()??;
+    let mut whole = board_interference(txn, player, false, counters_move || places).ok()??;
     whole.places_counters |= (sources.iter())
         .flat_map(|(_, abilities)| abilities)
         .flat_map(|(_, ability)| &ability.costs.0)
@@ -350,10 +350,11 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
     let mut holding = vec![];
     for &(id, _) in &sources {
         let object = txn.current(id).ok()?;
-        if leaving_frees_mana(txn, object).ok()? {
+        if leaving_frees_mana(txn, object, &whole.holding).ok()? {
             holding.push(object);
         }
     }
+    whole.holding = holding;
     let account = &txn.state.rules.players[player.0 as usize];
     let mut pool = Bound::default();
     let mut optimistic = Bound::default();
@@ -378,7 +379,6 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
             id,
             abilities,
             &whole,
-            &holding,
             &mut rules,
             &mut optimistic,
             &mut groups,
@@ -418,7 +418,6 @@ fn source_ceiling_groups(
     id: ObjectId,
     abilities: Vec<(mana_permanents::ManaSlot, ManaAbility)>,
     whole: &BoardProduction<'_>,
-    holding: &[&Object],
     rules: &mut Vec<ManaUnitRule>,
     optimistic: &mut Bound,
     groups: &mut Vec<(ObjectId, bool, Alternatives, Bound)>,
@@ -452,13 +451,14 @@ fn source_ceiling_groups(
         {
             continue;
         }
-        if !holding.is_empty() && takes_any(txn, player, id, &ability.costs, holding)? {
+        if !whole.holding.is_empty() && takes_any(txn, player, id, &ability.costs, &whole.holding)?
+        {
             return None;
         }
         // A step may do anything; one that only the player can judge may make
         // more mana, and any may end what holds the rest back.
         if ability.then.is_some()
-            && (!holding.is_empty()
+            && (!whole.holding.is_empty()
                 || mana_permanents::step_effects(ability.instructions()).0 == ManaSteps::Unknown)
         {
             return None;
@@ -669,7 +669,8 @@ pub(in crate::engine) fn power_may_rise(
             return Ok(true);
         }
     }
-    if (rules.effects.iter()).any(|e| matches!(e.duration.until, Until::AsLongAs { .. })) {
+    let lasts = |effect| matches!(effect_end(txn, player, effect, true), EffectEnd::Never);
+    if !rules.effects.iter().all(lasts) {
         return Ok(true);
     }
     for object in (rules.objects.values()).filter(|o| o.present_on_battlefield()) {

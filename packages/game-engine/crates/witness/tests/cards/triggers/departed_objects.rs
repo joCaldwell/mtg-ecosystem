@@ -55,6 +55,13 @@ fn dead_creatures_return_to_hand_or_battlefield_and_read_lki() {
             "zone 1=H1; zone 0=G0",
         ),
         (
+            "an Aura that watches its host's controller is quiet as the host dies",
+            &[record!("32638d03-c101-42f0-8a4b-8c6290257a28")],
+            "0H Festering Wound; 1B Grizzly Bears; 0H Lightning Bolt; 0B Swamp*2; 0B Mountain; libs Island*6",
+            "play 0 t=1 pay=3,4 check; play 2 t=1 pay=5 check",
+            "zone 0=G0; zone 1=G1",
+        ),
+        (
             "two return triggers move one card once",
             &[MICHELANGELO, DEMONIC_VIGOR],
             "0B Michelangelo, On the Scene; 0H Demonic Vigor; 0H Murder; 0B Swamp*4; libs Island*6",

@@ -475,7 +475,8 @@ fn bind_object_target(
 /// Cards of one of your zones chosen or selected at resolution.
 #[derive(Debug, PartialEq)]
 pub(crate) struct ChosenCards {
-    pub from: kir::SelectionZone,
+    /// Your hand or graveyard.
+    pub from: ast::Zone,
     /// The printed characteristics.
     pub filter: Pred,
     pub count: u32,
@@ -499,8 +500,7 @@ pub(crate) fn chosen_cards(
         return Ok(None);
     };
     let from = match zone.zone {
-        ast::Zone::Hand => kir::SelectionZone::Hand,
-        ast::Zone::Graveyard => kir::SelectionZone::Graveyard,
+        from @ (ast::Zone::Hand | ast::Zone::Graveyard) => from,
         _ => return Ok(None),
     };
     let reject = |detail: &str| operand("chosen_cards", detail);
@@ -514,7 +514,7 @@ pub(crate) fn chosen_cards(
     // CR 608.2d: "at random" from your graveyard is a selection nobody
     // makes, of exactly as many cards as it can.
     let random = chosen.random.is_some();
-    if random && (from != kir::SelectionZone::Graveyard || chosen.up_to.is_some()) {
+    if random && (from != ast::Zone::Graveyard || chosen.up_to.is_some()) {
         return Err(reject("random"));
     }
     if chosen.group_constraints.is_some() {
@@ -523,7 +523,7 @@ pub(crate) fn chosen_cards(
     let count = match &*chosen.count {
         ast::Amount::Fixed(n) => u32::try_from(n.value)
             .ok()
-            .filter(|&n| n > 0 && (from == kir::SelectionZone::Hand || n <= 7)),
+            .filter(|&n| n > 0 && (from == ast::Zone::Hand || n <= 7)),
         _ => None,
     }
     .ok_or_else(|| reject("count"))?;
@@ -532,20 +532,25 @@ pub(crate) fn chosen_cards(
         Some(true) => true,
         Some(false) => return Err(reject("up_to")),
     };
-    let mut printed = (*chosen.filter).clone();
+    Ok(Some(ChosenCards {
+        from,
+        filter: zoned_card_filter(&chosen.filter)?,
+        count,
+        up_to,
+        random,
+    }))
+}
+
+/// The printed characteristics of cards whose zone the caller has read.
+pub(crate) fn zoned_card_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
+    let mut printed = filter.clone();
     printed.zone = None;
     let permanent = printed.permanent.take();
     let mut predicate = lower_card_filter(&printed)?;
     if permanent.is_some() {
         predicate.0.push(Atom::permanent_card());
     }
-    Ok(Some(ChosenCards {
-        from,
-        filter: predicate,
-        count,
-        up_to,
-        random,
-    }))
+    Ok(predicate)
 }
 
 /// CR 601.2c, 608.2b. Bind a graveyard card with the printed ownership
@@ -577,6 +582,13 @@ pub(crate) fn bind_graveyard_target(
     }
     if printed.cls != Some(ast::ObjectFilterCls::Card) {
         return Err(invalid_filter());
+    }
+    // CR 115.1: nothing yet holds a group's later targets to the first one's
+    // graveyard, so only one target reads "an opponent's".
+    let several = matches!(what, ast::ObjectRef::Target(target)
+        if (target.selection_id.as_deref()).is_some_and(|id| id.contains('/')));
+    if several && zone.owner.as_deref() == Some(&Owner::AnOpponent) {
+        return Err(operand("target", "one_opponents_graveyard"));
     }
     let foreign = match zone.owner.as_deref() {
         Some(Owner::Your) => None,

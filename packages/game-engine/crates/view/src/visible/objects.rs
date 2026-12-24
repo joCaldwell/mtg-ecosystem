@@ -243,6 +243,8 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     /// CR 111.3, 605.4a, 613.1f, 731.2a: present for a face-up battlefield
     /// permanent whose text no one card this row names gives: a token
     /// without a copied card identity, a merged permanent, or a copy of one.
+    /// Absent, too, where it would be unproved but the token's whole text is
+    /// a recipe of the card its `creator_oracle_id` names.
     /// Proved text also has no trigger on tapping for mana, no mana ability
     /// that reads power or toughness, takes no abilities or land types away,
     /// and never reads the colors spent on a spell. Keywords and grants are
@@ -494,7 +496,7 @@ pub struct VisibleToken {
     /// (Scryfall `all_parts`, https://scryfall.com/docs/api/cards#related-card-objects),
     /// so a client can show that token printing. Omitted for a copy of a card
     /// (see `copied_oracle_id`), a face-down token, or no known creator.
-    /// Display only (CR 203.1).
+    /// Display only (CR 203.1), but for the text `mana_text` leaves to it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub creator_oracle_id: Option<String>,
 }

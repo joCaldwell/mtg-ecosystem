@@ -176,6 +176,14 @@ fn bound_set(
     zone: &ZoneExpr,
     filter: &Pred,
 ) -> Result<Vec<ObjectId>, String> {
+    // CR 402.3, 608.2d: a card of one player's hand, or in the command zone,
+    // is read by its own facts.
+    if let ZoneExpr::Hand { .. } | ZoneExpr::Command { .. } = zone {
+        return Ok(match txn.evaluated_set(task, zone, filter)? {
+            Resolved::Present(cards) => cards,
+            Resolved::Absent(_) => vec![],
+        });
+    }
     let mut owners = vec![];
     // CR 608.2b: a comparison an illegal target would supply matches nothing.
     let Resolved::Present(mut rest) = txn.measured_filter(task, &bound_values(task, filter)?)?
@@ -197,8 +205,10 @@ fn bound_set(
     // CR 404.1: the owner's subset of the same public graveyards.
     // The shared kernel query evaluates each candidate's move history.
     let frame = txn.kernel_root()?;
-    let mut objects = if matches!(zone, ZoneExpr::Graveyard { of } if of.is_you()) {
-        let owner = txn.entry(frame.stack_id)?.controller;
+    let mut objects = if let ZoneExpr::Graveyard { of } = zone {
+        let Resolved::Present(owner) = txn.measured_player(task, of)? else {
+            return Ok(vec![]);
+        };
         let mut cards = txn.kernel_set(frame, &ZoneExpr::Graveyards, &rest)?.0;
         cards.retain(|id| {
             txn.current(*id)

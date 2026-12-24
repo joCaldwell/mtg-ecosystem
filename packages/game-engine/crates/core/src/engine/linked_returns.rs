@@ -574,8 +574,7 @@ fn next_linked_entry_question(
             &hosts,
             &paid,
             &revealed,
-            None,
-            faces::EnteringFace::Front,
+            &kir::EntryTerms::default(),
         )? {
             return Ok(Some((player, question)));
         }
@@ -618,15 +617,14 @@ fn linked_return_step(txn: &mut RulesTxn, mut group: PendingReturn) -> Result<()
         .map(|link| link.exiled)
         .filter(|object| txn.linked_card_present(*object))
         .collect();
-    let entering = txn.search_entrants(&found, &group.hosts, None, faces::EnteringFace::Front)?;
+    let terms = kir::EntryTerms::default();
+    let entering = txn.search_entrants(&found, &group.hosts, &terms)?;
     if !entering.is_empty() {
         txn.commit_entry_group(
             BatchCause::LinkedReturn,
             None,
             &entering,
-            (false, None, faces::EnteringFace::Front),
-            &[],
-            None,
+            &terms,
             &group.paid,
             &group.revealed,
             vec![],

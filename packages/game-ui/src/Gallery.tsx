@@ -177,6 +177,15 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
         <PlayIcon name="search" />
         <input ref={find} type="search" aria-label="Search cards" placeholder="Search cards" value={query} onChange={(e) => setQuery(e.target.value)}
           data-search={search || undefined} data-esc-stage={(search && !query) || undefined} onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            const first = list.current?.querySelector<HTMLElement>('[data-play-card]');
+            // Down goes to the cards; Enter takes the only one found, and never gives it back.
+            if (first && (e.key === 'ArrowDown' || e.key === 'Enter' && query && shown.length === 1)) {
+              e.preventDefault();
+              if (e.key === 'ArrowDown') first.focus();
+              else if (!e.repeat && first.dataset.candidate !== 'picked') first.click();
+              return;
+            }
             // A search's empty box leaves Escape to the stage, which closes it.
             if (e.key !== 'Escape' || (search && !query)) return;
             e.preventDefault();

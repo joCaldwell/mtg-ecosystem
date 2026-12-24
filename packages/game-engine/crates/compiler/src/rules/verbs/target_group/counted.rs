@@ -280,13 +280,14 @@ pub(super) fn batch(cx: &StepCx<'_>, leaves: &[Instruction]) -> Option<Instructi
         }),
         Verb::Move {
             to:
-                to @ (Destination::Exile { .. }
-                | Destination::OwnerHand
-                | Destination::OwnerLibraryShuffled),
+                to @ (Destination::Exile { .. } | Destination::OwnerHand | Destination::Library { .. }),
             ..
         } => Some(Verb::Move {
             what: what(),
-            to: to.clone(),
+            to: match to.shuffles() {
+                Some(_) => super::super::moving::shuffled(cx, &what())?,
+                None => to.clone(),
+            },
         }),
         _ if graveyard => None,
         Verb::Tap { .. } => Some(Verb::Tap { what: what() }),

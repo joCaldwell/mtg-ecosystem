@@ -120,9 +120,9 @@ fn search_chosen_funding(
     if initial.paid() {
         return Ok(FundingVerdict::Funded);
     }
-    if funding_has_interference(txn)? {
+    let Some(board) = board_interference(txn, player, true, false)? else {
         return Ok(FundingVerdict::Unproven);
-    }
+    };
     // Optimistic pool for the first priced activation. Include mana of every
     // color already floating, even if restricted, and every option from an
     // independent producer. These units need not be simultaneously usable.
@@ -152,7 +152,7 @@ fn search_chosen_funding(
         // The plans read every other producer as it is now, so one whose
         // sacrifice lets the others make more ends the proof.
         if production.iter().any(|output| output.sacrifices_source)
-            && leaving_frees_mana(txn, object)?
+            && leaving_frees_mana(txn, object, &board.holding)?
         {
             return Ok(FundingVerdict::Unproven);
         }
@@ -218,10 +218,6 @@ fn search_chosen_funding(
     })
 }
 
-fn funding_has_interference(txn: &RulesTxn) -> Result<bool, String> {
-    Ok(board_interference(txn, true, false)?.is_none())
-}
-
 /// What the ceiling reads of the whole board.
 pub(super) struct BoardProduction<'a> {
     pub reads: BoardReads,
@@ -229,11 +225,14 @@ pub(super) struct BoardProduction<'a> {
     pub lands_read_pt: bool,
     /// CR 605.1b: each permanent's trigger that adds mana to a tap for mana.
     pub triggers: Vec<(&'a Object, &'a TriggeredAbility)>,
+    /// Each of the payer's permanents that keeps a resolved effect going
+    /// that may hold their mana back ([`leaving_frees_mana`]).
+    pub holding: Vec<&'a Object>,
     /// CR 615.5: replaced damage can put counters on a permanent.
     pub places_counters: bool,
 }
 
-/// CR 601.2g-h, 605.3, 611.3a: what the board lets a payment change, or
+/// CR 601.2g-h, 605.3, 611.3a: what the board lets `payer`'s payment change, or
 /// `None` when an effect can change production mid-payment. `proof` also
 /// refuses what the funding proof reads exactly but the ceiling bounds:
 /// a move replacement, a mana trigger, power that mana follows, and
@@ -242,6 +241,7 @@ pub(super) struct BoardProduction<'a> {
 /// moves counters (CR 122.1, 602.2b).
 pub(super) fn board_interference(
     txn: &RulesTxn,
+    payer: PlayerId,
     proof: bool,
     counters_move: bool,
 ) -> Result<Option<BoardProduction<'_>>, String> {
@@ -318,11 +318,16 @@ pub(super) fn board_interference(
     board.reads_pt &= proof;
     let places_counters = board.counters_move;
     board.counters_move |= counters_move;
-    if may_end
-        .into_iter()
-        .any(|change| ending_interferes(change, proof, board))
-    {
-        return Ok(None);
+    let mut keeping = vec![];
+    for (effect, changes) in may_end {
+        if !(changes.iter()).any(|change| ending_interferes(change, proof, board)) {
+            continue;
+        }
+        match effect_end(txn, payer, effect, board.counters_move) {
+            EffectEnd::Never => {}
+            EffectEnd::WithSource(source) => keeping.push(source),
+            EffectEnd::Unsure => return Ok(None),
+        }
     }
     if emblems.iter().any(|(triggered, statics)| {
         (triggered.iter()).any(|ability| ability.immediate_mana_output().is_some())
@@ -341,7 +346,7 @@ pub(super) fn board_interference(
     }
     let follows = (emblems.iter().flat_map(|(_, statics)| *statics))
         .any(|ability| follows_creatures(&ability.effect));
-    check_battlefield_interference(
+    let mut production = check_battlefield_interference(
         txn,
         proof,
         board,
@@ -349,19 +354,29 @@ pub(super) fn board_interference(
         places_counters,
         follows,
         battlefield,
-    )
+    )?;
+    if let Some(production) = &mut production {
+        production.holding = keeping;
+    }
+    Ok(production)
 }
+
+/// Resolved effects a condition may end, each with its changes.
+type MayEnd<'a> = Vec<(
+    &'a effects::ResolvedEffect,
+    &'a [crate::engine::ResolvedChange],
+)>;
 
 fn scan_resolved_effects<'a>(
     txn: &'a RulesTxn,
     proof: bool,
     board: &mut BoardReads,
-) -> Option<Vec<&'a crate::engine::ResolvedChange>> {
+) -> Option<MayEnd<'a>> {
     use crate::engine::ResolvedChange;
     use effects::ResolvedEffectKind;
     use mtg_contracts::kir::Until;
 
-    let mut may_end: Vec<&ResolvedChange> = vec![];
+    let mut may_end: MayEnd = vec![];
     for effect in txn
         .state
         .rules
@@ -378,7 +393,7 @@ fn scan_resolved_effects<'a>(
                         .iter()
                         .any(|&target| txn.is_battlefield_object(target))
                 {
-                    may_end.extend(changes);
+                    may_end.push((effect, changes));
                 }
                 // A resolved grant is opaque here: it may read P/T.
                 board.reads_pt |= changes
@@ -469,15 +484,24 @@ fn check_battlefield_interference<'a>(
             reads: board,
             lands_read_pt,
             triggers,
+            holding: vec![],
             places_counters,
         }),
     )
 }
 
-/// CR 113.6b, 611.3a: whether this permanent's controller could make more
-/// mana from other sources once a payment has taken it: a static of its own
-/// ends, or one of its cards begins to work from the graveyard.
-pub(super) fn leaving_frees_mana(txn: &RulesTxn, object: &Object) -> Result<bool, String> {
+/// CR 113.6b, 611.2b, 611.3a: whether this permanent's controller could make
+/// more mana from other sources once a payment has taken it: it is one of
+/// those `keeping` a resolved effect going, a static of its own ends, or one
+/// of its cards begins to work from the graveyard.
+pub(super) fn leaving_frees_mana(
+    txn: &RulesTxn,
+    object: &Object,
+    keeping: &[&Object],
+) -> Result<bool, String> {
+    if keeping.iter().any(|kept| kept.id == object.id) {
+        return Ok(true);
+    }
     if (txn.static_abilities_in(object, FunctioningZone::Battlefield)?).any(holds_mana_back) {
         return Ok(true);
     }
@@ -499,6 +523,82 @@ fn makes_no_mana(
     Ok(abilities.is_empty()
         && txn.granted_mana_abilities(object.id)?.is_empty()
         && !txn.characteristics(object.id)?.has_type(CardKind::Land))
+}
+
+/// How a payment could end an "as long as" effect (CR 611.2b).
+pub(super) enum EffectEnd<'a> {
+    Never,
+    /// Only by taking this permanent off the battlefield.
+    WithSource(&'a Object),
+    Unsure,
+}
+
+/// CR 602.2b, 605.1a, 701.21a: a mana ability taps, moves and sacrifices only
+/// permanents of the player who activates it and untaps none, so while no
+/// effect ends, another player's keep their place, controller and taps.
+pub(super) fn effect_end<'a>(
+    txn: &'a RulesTxn,
+    payer: PlayerId,
+    effect: &effects::ResolvedEffect,
+    counters_move: bool,
+) -> EffectEnd<'a> {
+    use mtg_contracts::kir::{Atom, Cond, Pred, Ref, SetExpr, Until, ZoneExpr};
+    let Until::AsLongAs { cond } = &effect.duration.until else {
+        return EffectEnd::Never;
+    };
+    let Ok(source) = txn.current(effect.origin.source) else {
+        return EffectEnd::Unsure;
+    };
+    let keeps_place = |filter: &Pred| {
+        (filter.0.iter()).all(|atom| {
+            matches!(
+                atom,
+                Atom::Tapped
+                    | Atom::ControlledBy { .. }
+                    | Atom::Is {
+                        object: Ref::Source
+                    }
+            )
+        })
+    };
+    let conditions = match cond {
+        Cond::All { conditions } => conditions.as_slice(),
+        cond => std::slice::from_ref(cond),
+    };
+    let mut reads_source = false;
+    for cond in conditions {
+        match cond {
+            Cond::Satisfies {
+                object: Ref::Source,
+                filter,
+            } if keeps_place(filter) => reads_source = true,
+            Cond::Exists {
+                set:
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        filter,
+                    },
+            } if keeps_place(filter)
+                && filter.0.contains(&Atom::Is {
+                    object: Ref::Source,
+                }) =>
+            {
+                reads_source = true;
+            }
+            // A recipient that leaves takes nothing but its own changes along.
+            Cond::Satisfies {
+                object: Ref::Recipient,
+                filter,
+            } if !counters_move
+                && (filter.0.iter()).all(|atom| matches!(atom, Atom::Counters { .. })) => {}
+            _ => return EffectEnd::Unsure,
+        }
+    }
+    if reads_source && source.controller == payer {
+        EffectEnd::WithSource(source)
+    } else {
+        EffectEnd::Never
+    }
 }
 
 /// CR 611.2b: whether production can change when this change to a
