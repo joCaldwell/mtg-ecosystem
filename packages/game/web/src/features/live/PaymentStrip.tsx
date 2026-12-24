@@ -72,7 +72,7 @@ function StepCost({ step: { name, cost, makes }, root }: { step: PayStep; root: 
 /** The cost as the player pays it: only the symbols still owed, the one paid
  * next ringed, and each a button that makes it the next. The reserve follows.
  * A source that waits for its own cost asks for that here instead. */
-export function PaymentCost({ shape, payment, pool, spell, base, printed, tax = 0n, changes = [] }: CostProps & {
+function PaymentCost({ shape, payment, pool, spell, base, printed, tax = 0n, changes = [] }: CostProps & {
   spell?: View['stack'][number] | undefined;
   base?: View['objects'][number]['characteristics'] | undefined;
   printed?: string | null | undefined;
@@ -136,15 +136,22 @@ export function PaymentCost({ shape, payment, pool, spell, base, printed, tax = 
   </>;
 }
 
+/** What to do, in order: "Tap mana for {1}{U}, then exile up to 6 cards". */
+function exileText({ cards, rest, instead }: NonNullable<LivePayment['exile']>, tapping: boolean): string {
+  const exile = `exile up to ${cards === 1 ? '1 card' : `${cards} cards`}`;
+  const text = rest ? `${tapping ? 'tap' : 'tap mana'} for ${costText(rest)}, then ${exile}` : exile;
+  return instead ? `Or ${text}` : text[0]!.toUpperCase() + text.slice(1);
+}
+
 /** The strip's two zones: the spell on the left, and on the right the same
  * buttons from the first frame on, each disabled until it applies (Undo is
  * an icon, so the name keeps its room). It hugs them as the bar does. */
-export function PaymentStrip({ name, prompt, cancelLabel, label, clearable, pay, auto, undo, cancel, busy, alert, insufficient, waterbend, delve, alternative, proceed, retry, ...cost }: StackCostProps & {
+export function PaymentStrip({ name, prompt, cancelLabel, label, clearable, pay, auto, undo, cancel, busy, alert, insufficient, waterbend, exile, exileRoom, alternative, proceed, redeclare, retry, ...cost }: StackCostProps & {
   insufficient: boolean;
   /** CR 701.67b: how much of a waterbend cost taps can still pay. */
   waterbend: number | null;
-  /** CR 702.66a: how many cards delve could exile, asked once the mana is made. */
-  delve: number | null;
+  /** CR 702.66a: the cards delve could exile, chosen once the mana for the rest is made. */
+  exile: LivePayment['exile']; exileRoom: LivePayment['exileRoom'];
   name: string; prompt: string; cancelLabel: string | null | undefined; clearable: boolean;
   /** Pay and what it does besides: side effects, creatures tapped. */
   label: string;
@@ -154,12 +161,14 @@ export function PaymentStrip({ name, prompt, cancelLabel, label, clearable, pay,
   alternative: string | null;
   /** Sends the staged sources first: Continue, or the alternative. */
   proceed: { label: string; onSelect: () => void; disabled?: boolean } | null;
+  /** An attack or block core counts no mana for yet: goes back to choosing it. */
+  redeclare: { label: string; onSelect: () => void } | null;
   /** Reads core's judgement again after a failed read. */
   retry: (() => void) | null;
 }) {
   // Without an alternative, Continue and Pay never apply together, so
   // Continue stands in Pay's place; with one, Continue is the alternative's.
-  const continues = !alternative && proceed;
+  const continues = !alternative && proceed, tapping = cost.shape.step.step === 'produce' && !!cost.shape.step.tap_payers.length;
   const { step } = cost.payment.symbols, spell = cost.entry?.spell && cost.cardAt(cost.entry.spell)?.face.name;
   return <TableActions className={styles.strip} label={step ? `Pay for ${step.name}` : spokenMana(prompt)} busy={busy} backdrop>
     <div className={styles.info} data-zone="l">
@@ -168,7 +177,8 @@ export function PaymentStrip({ name, prompt, cancelLabel, label, clearable, pay,
       <StackPaymentCost {...cost} />
     </div>
     {waterbend !== null && <span><PlayManaText text={`Tap for up to {${waterbend}}`} /></span>}
-    {delve !== null && <span><PlayManaText text={`Delve can pay {${delve}}`} /></span>}
+    {exileRoom && <span className={styles.exile}><span aria-hidden="true"><PlayManaText text={exileText({ ...exileRoom, instead: false }, tapping)} /></span>
+      {exile && <span><PlayManaText text={exileText(exile, tapping)} /></span>}</span>}
     {insufficient && <span role="status">Insufficient mana</span>}
     {alert && <span role="alert">{alert}</span>}
     {retry && <TableAction tone="quiet" disabled={busy} onClick={retry} title="Payment check failed">Retry</TableAction>}
@@ -181,6 +191,7 @@ export function PaymentStrip({ name, prompt, cancelLabel, label, clearable, pay,
       <TableAction className={styles.icon} disabled={busy || !undo} onClick={undo ?? undefined} aria-label="Undo" title="Undo · Esc" aria-keyshortcuts="Escape Control+Z Meta+Z">
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg>
       </TableAction>
+      {redeclare && <TableAction disabled={busy} onClick={redeclare.onSelect}>{redeclare.label}</TableAction>}
       <TableAction disabled={busy || !cancelLabel && !clearable} onClick={cancel}>{cancelLabel ?? 'Clear'}</TableAction>
     </div>
   </TableActions>;

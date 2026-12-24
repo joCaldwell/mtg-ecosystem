@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, type CSSProperties, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
-import { PlayManaText, PlayReplacedCost, spokenMana, TableAction, TableActionFind, TableActionHeading, TableActionNote, TableActions, TableDecisionBar, TableMenu, TableSetAsideMark, useSpaceAction, useTableMenu } from '@multiverse/game-ui';
+import { PlayManaText, PlayReplacedCost, spokenMana, TableAction, TableActionFind, TableActionHeading, TableActionNote, TableActions, TableDecisionBar, TableMenu, TableSetAsideMark, useSpaceAction, useStageTakesSpace, useTableMenu } from '@multiverse/game-ui';
 import type { LateSpace } from '../../decisions/late-space.ts';
 import { finishAnswer } from '../../decisions/payment.ts';
 import { yieldLabel } from '../../decisions/priority-stops.ts';
@@ -38,6 +38,8 @@ export interface LiveDecisionBandInput extends DecisionRowInput {
   readonly unseen: RefObject<boolean>;
   readonly hold: () => void;
   readonly late: LateSpace;
+  /** Goes back from what an attack or block costs to choosing it. */
+  readonly redeclare: () => void;
 }
 
 /** Builds the decision band above the hand (`PaymentStrip`, `TableDecisionBar`,
@@ -46,7 +48,7 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
   const {
     scope, model, view, request, asked, explanation, current, catching, identity, requestKey,
     status, limit, inFlight, answeredFor, pressed, cardAt, state, respond,
-    autopilot, payment, stage, bar, beatHurried, spaceHeld, setSpaceHeld, unseen, hold, late,
+    autopilot, payment, stage, bar, beatHurried, spaceHeld, setSpaceHeld, unseen, hold, late, redeclare,
   } = input;
 
   const { row, refusal, stepNote } = useDecisionRow(input);
@@ -67,6 +69,7 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
   // A Space that comes late for what the table did by itself does nothing more, whatever the bar offers by then.
   // Whether the press held is a Space: a click on Pass is never late.
   const heldKey = useRef(false);
+  const stageTakes = useStageTakesSpace(scope);
   const tooLate = () => late.takes(payment.payKey, performance.now());
   useSpaceAction(scope, !limit && (onSpace || late.awaitsPay(payment.payKey, performance.now())) ? () => { if (tooLate()) return; heldKey.current = held; onSpace?.(); } : null, { ctrl: true });
   const accept = row?.yes && !row.busy && !held && !limit && !stage.browsed && !payment.choices.length && state.focus === null
@@ -115,7 +118,7 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
   const rowButton = (action: RowAction, main: boolean) => {
     const disabled = action.id === 'cancel' ? action.disabled : row!.busy || action.disabled;
     const busy = main && answering;
-    return <TableAction key={action.id} tone={main ? 'go' : 'quiet'} keys={action.id === spaceId ? ['Space'] : action.id === row!.yes ? ['A'] : undefined} keysIdle={row!.spaceIdle} badge={action.badge} disabled={disabled} busy={busy} card={action.card} lights={action.lights}
+    return <TableAction key={action.id} tone={main ? 'go' : 'quiet'} keys={action.id === spaceId ? ['Space'] : action.id === row!.yes ? ['A'] : undefined} keysIdle={row!.spaceIdle || action.id === spaceId && stageTakes || current && !row!.busy && action.disabled} badge={action.badge} disabled={disabled} busy={busy} card={action.card} lights={action.lights}
       className={[action.owner !== undefined && styles.owned, action.short && styles.short].filter(Boolean).join(' ') || undefined}
       style={action.owner !== undefined ? { '--game-seat': `var(--game-seat-${action.owner})` } as CSSProperties : undefined}
       title={action.title && spokenMana(action.title)} aria-pressed={action.pressed} aria-current={action.current || undefined} onClick={press(action, main)}>{action.media}<span data-card-reference={action.card && !disabled ? '' : undefined}>{action.room ? <Held text={action.label} room={action.room} /> : <PlayManaText text={action.label} />}</span>{action.was && <PlayReplacedCost cost={action.was} />}</TableAction>;
@@ -126,14 +129,14 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
       {'members' in option ? <GroupedChoice group={option} busy={row.busy} /> : rowButton(option, false)}</Fragment>)}
   </> : null;
   const barAlert = row ? stepNote ?? refusal ?? row.alert : null;
-  const strip = limit ? limit : !stage.browsed && payment.produce && !payment.production && payment.shape && explanation && !payment.equivalent ? <PaymentStrip name={explanation.name} prompt={explanation.prompt} cancelLabel={explanation.cancel}
-    shape={payment.shape} payment={payment} label={payment.payLabel} clearable={payment.plan.length > 0 || !!payment.edited?.picks?.length} pool={model.player.pool}
+  const strip = limit ? limit : !stage.browsed && payment.produce && payment.shape && explanation && !payment.equivalent ? <PaymentStrip name={payment.production ? explanation.prompt : explanation.name} prompt={explanation.prompt} cancelLabel={explanation.cancel}
+    shape={payment.shape} payment={payment} label={payment.payLabel} clearable={!!payment.edited?.picks?.length || !!payment.produce.tapped.length} pool={model.player.pool}
     entry={payment.payStack && !payment.payResolving ? autopilot.topEntry : undefined} view={view} cardAt={cardAt} makers={payment.payment?.makers}
     pay={payment.payable ? payment.pay : null} auto={payment.auto}
     undo={payment.undo} cancel={payment.cancel} busy={!payment.ready} alert={payment.attention} retry={payment.retryAdvice}
-    insufficient={payment.insufficient} waterbend={payment.waterbend} delve={payment.delve} alternative={payment.alternative ?? null} proceed={payment.proceed ? {
-      label: payment.finishing || !payment.continuing ? payment.alternative ?? 'Continue' : 'Continue', disabled: !payment.finishing && !payment.continuing,
-      onSelect: payment.plan.length && !payment.finishing ? payment.pay : () => respond(finishAnswer(true)),
+    insufficient={payment.insufficient} waterbend={payment.waterbend} exile={payment.exile} exileRoom={payment.exileRoom} alternative={payment.alternative ?? null} redeclare={payment.production?.exit ? { label: payment.production.finish, onSelect: redeclare } : null} proceed={payment.proceed ? {
+      label: payment.exileCards ? 'Exile cards' : payment.finishing || !payment.continuing ? payment.alternative ?? 'Continue' : 'Continue', disabled: !payment.finishing && !payment.continuing,
+      onSelect: payment.plan.length && !payment.finishing ? payment.exileCards ?? payment.pay : () => respond(finishAnswer(true)),
     } : null} /> : row ? <TableDecisionBar label={row.name} busy={row.busy}
       // A row of other commits under the same request, as the opening hand's
       // after the setup row its draft was not ready for, measures again.

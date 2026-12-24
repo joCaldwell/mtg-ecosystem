@@ -59,3 +59,7 @@ span.symbol, .symbol[aria-disabled] { cursor: default; }
   .cost { --game-mana-size: 1.125rem; gap: .1875rem; }
   .actions { gap: .25rem; }
 }
+/* The sentence keeps the room it opened with, so the buttons stay as it gets shorter. */
+.exile { display: grid; }
+.exile > span { grid-area: 1 / 1; }
+.exile > [aria-hidden] { visibility: hidden; }

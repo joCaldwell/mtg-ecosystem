@@ -14,8 +14,8 @@ export interface PlayManaChoice {
 }
 
 /** Offered productions, ordered by need, in the table's card overlay. When
- * every option is one plain symbol, each a different one, they show as an
- * Orbit; otherwise (costs, restrictions, effects, bundles, repeats) as Float
+ * every option is one symbol, each a different one, and does the same besides, they show as an
+ * Orbit that says it once; otherwise (costs, restrictions, effects, bundles, repeats) as Float
  * rows. Each unrepeated single symbol is also its key. `label` names rows
  * that are not mana: the panel itself then takes focus, so no stray key picks one. */
 export function PlayManaChooser({ choices, amount, label }: {
@@ -37,10 +37,10 @@ export function PlayManaChooser({ choices, amount, label }: {
     return () => owner.removeEventListener('keydown', key);
   }, [choices]);
   useEffect(() => { if (label) panel.current!.focus({ preventScroll: true }); }, [label]);
-  const orbit = choices.every((choice) => !choice.label && shortcut(choice));
+  const says = choices[0]?.label ?? '', orbit = choices.every((choice) => choice.label === says && shortcut(choice));
   return <div ref={panel} className={orbit ? undefined : `${float.surface} ${styles.chooser}`} role={orbit ? undefined : 'group'}
     aria-label={orbit ? undefined : label ?? 'Mana options'} tabIndex={label ? -1 : undefined}>
-    {orbit ? <PlayManaOrbit count={count} options={choices.map((choice) => ({ mana: choice.mana[0]!, choose: choice.choose }))} />
+    {orbit ? <PlayManaOrbit count={count} says={says && says[0]!.toUpperCase() + says.slice(1)} options={choices.map((choice) => ({ mana: choice.mana[0]!, choose: choice.choose }))} />
       : choices.map((choice, i) => {
         const key = shortcut(choice);
         return <button type="button" key={i} className={float.row} autoFocus={!i && !label} aria-keyshortcuts={key}

@@ -37,7 +37,7 @@ export function tablePairing(request: Decision, labels: readonly Label[], contex
 }
 
 /** What declaring `slot`'s creature at candidate `index` costs, as symbols, where core prices it (CR 508.1h,
- * 509.1d): the price were it declared alone, so nothing here adds two up. */
+ * 509.1d): the price were it declared alone. */
 export const pairCharge = (request: Decision, slot: number, index: number) => request.shape.shape === 'declare'
   ? request.shape.pairs.find((pair) => pair.row === slot && pair.candidate === index)?.charge : undefined;
 export function pairPrice(request: Decision, slot: number, index: number): string | null {
@@ -45,6 +45,21 @@ export function pairPrice(request: Decision, slot: number, index: number): strin
   const charge = pairCharge(request, slot, index);
   const price = charge ? request.shape.prices?.find((p) => p.row === slot && p.charge === charge) : undefined;
   return price ? optionCostText({ cost: price.mana, hybrid: price.hybrid ?? [] }) || null : null;
+}
+
+/** What the drafted pairs cost together: core's price of each, once for the pairs of one creature that share it
+ * (CR 508.1h). Null with nothing to pay, or where core prices one of them not. */
+export function draftedCost(request: Decision, pairing: TablePairing, draft: TableDraft): string | null {
+  if (request.shape.shape !== 'declare') return null;
+  const { prices = [] } = request.shape;
+  const owed = new Map(draftedPairs(pairing, draft).flatMap(({ slot: { slot }, partner }) => {
+    const charge = pairCharge(request, slot, partner.index);
+    return charge ? [[`${slot}:${charge}`, prices.find((p) => p.row === slot && p.charge === charge)] as const] : [];
+  }));
+  const each = [...owed.values()].flatMap((price) => price ?? []);
+  if (!each.length || each.length < owed.size) return null;
+  return optionCostText({ hybrid: each.flatMap(({ hybrid }) => hybrid ?? []), cost: { generic: String(each.reduce((sum, { mana }) => sum + BigInt(mana.generic), 0n)),
+    colored: each.flatMap(({ mana }) => mana.colored), parts: each.flatMap(({ mana }) => mana.parts ?? []) } }) || null;
 }
 
 /** What core says has a cost to declare (CR 508.1g, 509.1d), before it is declared: the players and planeswalkers
@@ -100,6 +115,17 @@ export function draftedPairs(pairing: TablePairing, draft: TableDraft): { slot: 
     const partner = slot.allowed.find((end) => end.index === index);
     return partner ? [{ slot, partner, position }] : [];
   }));
+}
+
+/** The drafted pairs by what they stand on, to draft them again in a later question. */
+export const pairHandles = (pairing: TablePairing, draft: TableDraft) =>
+  draftedPairs(pairing, draft).map(({ slot, partner }) => ({ subject: slot.subject.handle, partner: partner.handle }));
+/** Those pairs drafted anew, less any core no longer allows. */
+export function redraft(request: Decision, pairing: TablePairing, pairs: ReturnType<typeof pairHandles>): TableDraft {
+  return pairs.reduce<TableDraft>((draft, { subject, partner }) => {
+    const slot = subject && partner ? pairing.slots.find((s) => s.subject.handle === subject) : undefined, end = slot?.allowed.find(({ handle }) => handle === partner);
+    return slot && end && pairTablePick(request, draft, slot.slot, end.index) || draft;
+  }, emptyTableDraft(request));
 }
 
 /** The slots whose subject sits on this handle and has something to pair with:
