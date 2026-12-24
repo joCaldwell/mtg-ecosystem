@@ -257,7 +257,7 @@ pub(super) fn spans(
             let printed = |limit: &str| {
                 limits.contains(limit)
                     || (line.node_starts.get(limit).copied().flatten()).is_some_and(|start| {
-                        limited.iter().any(|sentence| sentence.contains(&start))
+                        limited.iter().any(|range| range.contains(&start))
                     })
             };
             let unprinted = LIMITS
