@@ -46,8 +46,9 @@ export interface LiveLog {
   readonly open: OpenResolution | null;
   /** This seat's open "you may", by its buttons' words. */
   readonly offer: Offer;
-  /** The cast or activation being announced: the log at its first view, and core's events since. */
-  readonly begun: { readonly handle: string; readonly log: LiveLog; readonly events: readonly VisibleTableEvent[] } | null;
+  /** What can still be taken back, until a player has priority: the cast or activation being announced (its `handle`),
+   * from the log at its first view, or a mana ability, from the log before it; and core's events since. */
+  readonly begun: { readonly handle: string | null; readonly log: LiveLog; readonly events: readonly VisibleTableEvent[] } | null;
 }
 
 const offerOf = ({ decision, decision_context: context }: Observation): Offer =>
@@ -68,11 +69,16 @@ export function observeLog(log: LiveLog | null, scope: string, steps: readonly L
     const begun = events && next.begun && { ...next.begun, events: [...next.begun.events, ...events] }, { view } = observation;
     // CR 734.1: a cancelled one reads as one step from where it began, so
     // what it sacrificed and got back is no line, and what it keeps is one.
-    const back = begun && events.some((e) => e.kind === 'departed' && e.handle === begun.handle && e.outcome.result === 'withdrawn');
-    next = { ...(back ? advance(begun.log, cursor, view, begun.events.filter((e) => e.kind !== 'moved' || !view.objects.some((o) => o.handle === e.previous)))
-      : advance(next, cursor, view, events)), offer: offerOf(observation) };
-    const announcing = view.stack.find((row) => row.handle && !row.cast_complete)?.handle;
-    next = { ...next, begun: !announcing ? null : begun?.handle === announcing ? begun : { handle: announcing, log: next, events: [] } };
+    // So does a mana ability's (CR 605.3a), which core sends no event for: a card
+    // stands again under a handle it had left, where a real return gets a new one.
+    const stands = (handle: string | null | undefined, at: View | null) => !!handle && !!at?.objects.some((o) => o.handle === handle);
+    const back = begun && (events.some((e) => e.kind === 'departed' && e.handle === begun.handle && e.outcome.result === 'withdrawn')
+      || begun.events.some((e) => e.kind === 'moved' && stands(e.previous, view) && !stands(e.previous, next.view) && !events.includes(e)));
+    const real = back ? begun.events.filter((e) => e.kind !== 'moved' || !stands(e.previous, view)) : begun ? begun.events : events ?? [], prior = next;
+    next = { ...(back ? advance(begun.log, cursor, view, real) : advance(next, cursor, view, events)), offer: offerOf(observation) };
+    const announcing = view.stack.find((row) => row.handle && !row.cast_complete)?.handle, held = begun && { ...begun, events: real };
+    next = { ...next, begun: announcing ? held?.handle === announcing ? held : { handle: announcing, log: next, events: [] }
+      : events && view.priority == null ? held && held.handle === null ? held : { handle: null, log: { ...prior, begun: null }, events: real } : null };
   }
   return next;
 }

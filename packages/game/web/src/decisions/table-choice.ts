@@ -346,8 +346,11 @@ export function takenSlot(request: Decision, slot: PickShape['slots'][number]): 
   return (request.reason.reason === 'additional_costs' || request.reason.reason === 'choose_for_each') && lockedSlot(slot);
 }
 
-/** The draft a decision opens with: empty but for the taken slots. */
-export function openingTableDraft(request: Decision): TableDraft {
+/** The draft a decision opens with: empty but for the taken slots, and for the one card an offer
+ * over a `pool` of cards lets be played, which its question names. */
+export function openingTableDraft(request: Decision, pool = 0): TableDraft {
+  const plays = pool ? request.candidates.flatMap((c, index) => c.candidate === 'action' ? [index] : []) : [];
+  if (plays.length === 1) return [plays];
   return tableShape(request)?.slots.map((slot) => takenSlot(request, slot) ? [...slot.allowed] : []) ?? [];
 }
 

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { GALLERY_DISPLAY, HotkeySheet, PlayTable, TableDecisionBar, TableAction, TableActions, TableMenu, type GalleryDisplay, type PlayCard, type PlayCasts, type PlayFace, type PlayReveal, type PlayRows, type PlaySettings, type TableMenuItem } from '@multiverse/game-ui';
 import { seenFaceDown } from '@multiverse/game-ui/badges';
 import { bindingKey, type DecisionCompletion, type DecisionRequest, type Label } from '../../decisions/controls.ts';
-import { libraryCards, libraryLayout } from '../../decisions/library-view.ts';
+import { castPool, libraryCards, libraryLayout } from '../../decisions/library-view.ts';
 import { poolText, type Advise, type Pilot, type PilotNamed } from '../../decisions/payment.ts';
 import type { HeldPasses, PriorityStops } from '../../decisions/priority-stops.ts';
 import { chooseTablePick, keepsTargets, onTableHandles, modeSlotNames, openingTableDraft, seatHandle, tableAnswer, tableDraftComplete, tablePick, namedSlots, type TableDraft, type TableOption } from '../../decisions/table-choice.ts';
@@ -245,7 +245,8 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
 
   // No current request (or a new one) drops the draft, pairs included.
   const identity = binding && asked && request ? JSON.stringify([bindingKey(binding), asked.candidates, asked.shape]) : '';
-  const fresh = (): DraftState => ({ identity, picks: asked ? openingTableDraft(asked) : [], focus: null, armed: null, past: [] });
+  const opening = asked ? openingTableDraft(asked, castPool(asked, explanation, (id) => reachable.has(id), (id) => !!cardAt(id)).length) : [];
+  const fresh = (): DraftState => ({ identity, picks: opening, focus: null, armed: null, past: [] });
   const [local, setLocal] = useState<DraftState>(fresh);
   // A new decision or binding drops the draft while rendering, so a stale
   // pick can never be confirmed for one frame. A moment with no decision
@@ -340,7 +341,8 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
     if ((pick.single && (!galleryOnRef.current || worded)) || openingAction) { if (options.length === 1 && send([[options[0]!.index]])) moveFor(options[0]!); return; }
     // A single pick in the Gallery: another card takes the slot, the same one gives it back.
     const next = chooseTablePick(asked, state.picks, options, pick.single ? 0 : namedSlots(asked, explanation) ? state.armed : null);
-    if (next) draftStep({ picks: next, focus: null, armed: null });
+    // The one card on offer stays chosen: a click on it means it.
+    if (next && !(pick.single && !next[0]!.length && opening[0]?.length)) draftStep({ picks: next, focus: null, armed: null });
   }
   // Whether `take` would change the answer: a held pick stays lit as chosen;
   // otherwise core's bounds, such as a slot at its max, must leave it room.
