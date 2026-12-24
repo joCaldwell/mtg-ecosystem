@@ -3,6 +3,7 @@
 //! core's suggested completion, and what each source or floating mana can
 //! still pay. CR 106.6, 601.2g-h, 602.2b, 605.3, 609.4b.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+use crate::pay_reads::{Offered, SpentWish, Strict, could_pay, serves, stricter, strictest};
 use crate::pay_split::{
     For, Lot, OwnCosts, Reach, Split, free_pool, fund, give_part, pay_own, split, take_part,
 };
@@ -11,9 +12,10 @@ use crate::{
     CostPart, CreaturePayer, ManaEffect, ManaSource, ObjectHandle, TapPayKind, TapPayer, TapPick,
     VisibleMana,
 };
-use mtg_contracts::mana_spend::Kept;
+use mtg_contracts::mana_spend::{Fund, Kept};
 use mtg_contracts::{
-    Color, HybridPayment, ManaCost, ManaPart, ManaTest, Quantity, SourceMarks, mana_announcements,
+    Color, HybridPayment, ManaCost, ManaPart, ManaTest, Quantity, SourceMarks, SpentGoal,
+    mana_announcements,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -180,6 +182,10 @@ pub struct StagedPayment {
     pub recommended: Vec<PlannedMana>,
     /// Each activation of an unstaged source, and each kind of reserve mana.
     pub uses: Vec<ManaUses>,
+    /// Who reads the mana spent and gets less from this payment, proposed
+    /// part included, than the offered mana may give.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<SpentWish>,
 }
 
 /// The mana that an activation surely makes.
@@ -257,6 +263,8 @@ pub struct MadeMana {
     /// The colors spent on this payment may matter beyond paying for it, or
     /// that can't be told. Read only where some mana is asked for.
     pub colors_matter: bool,
+    /// Who reads the mana spent on this payment, and what for.
+    pub reads: Vec<SpentWish>,
 }
 
 /// CR 601.2h: the Spend answer when a pool with one kind of each color, none
@@ -438,7 +446,8 @@ impl Picks {
     /// The mana to keep at the end of a plan that pays `cost`: its colored
     /// symbols that no pick pays, nor restricted `made` or reserve mana,
     /// which pays no source's own cost.
-    fn kept(&self, cost: &ManaCost, made: &[Option<Waiting>], reach: Reach) -> Kept {
+    fn kept(&self, due: &Due<'_>, made: &[Option<Waiting>], reach: Reach) -> Kept {
+        let Due { cost, strict } = *due;
         let mut due = cost.clone();
         let steps = (self.steps.iter().flatten()).map(|(_, pick, amount)| (pick, amount));
         let reserve =
@@ -449,7 +458,7 @@ impl Picks {
             }
         }
         let mut kept = Kept::default();
-        kept.owe(&due);
+        kept.owe(&stricter(&due, strict).unwrap_or(due));
         let reserve = self.reserve.iter().filter(|_| reach != Reach::Made);
         let made = made.iter().flatten().flat_map(|step| &step.lots);
         for lot in reserve.chain(made) {
@@ -507,6 +516,19 @@ impl Waiting {
     }
 }
 
+/// The cost a run pays, and what its symbols ask besides.
+#[derive(Clone, Copy)]
+struct Due<'c> {
+    cost: &'c ManaCost,
+    strict: &'c [Strict],
+}
+
+impl<'c> Due<'c> {
+    fn plain(cost: &'c ManaCost) -> Self {
+        Self { cost, strict: &[] }
+    }
+}
+
 /// A plan run to its end.
 struct Run {
     /// The mana left after the sources' own costs, before the payment.
@@ -520,11 +542,18 @@ struct Run {
     /// An own cost took mana that the rest of the plan needs.
     touched: bool,
     named: Named,
+    /// What the run made of its cost ([`Due::strict`]).
+    strict: Vec<Strict>,
 }
 
 impl Run {
     fn covered(&self) -> bool {
         self.waiting.is_empty() && self.split.covered()
+    }
+
+    /// Covered, and as strictly as it was asked.
+    fn meets(&self) -> bool {
+        self.covered() && self.split.strict
     }
 
     /// The colors it still lacks, those of a source's own cost first.
@@ -964,6 +993,7 @@ impl<'a> Staging<'a> {
         taps: &[TapPick],
         picks: &Picks,
         reaches: &[Reach],
+        strict: Option<&[Strict]>,
     ) -> Option<Run> {
         let mut cost = self.cost.clone();
         let mut fitted = vec![];
@@ -977,30 +1007,67 @@ impl<'a> Staging<'a> {
                 fitted.push(*tap);
             }
         }
-        let run = self.run_cost(&cost, plan, picks, reaches)?;
+        let run = match strict {
+            Some(strict) => {
+                let due = Due {
+                    cost: &cost,
+                    strict,
+                };
+                self.run_cost(due, plan, picks, reaches)?
+            }
+            None => self.run_strict(&cost, plan, picks, reaches)?,
+        };
         Some(Run {
             taps: fitted,
             ..run
         })
     }
 
-    /// Asked mana pays generic mana, and is named a color only where the plan
-    /// covers no other way.
-    fn run_cost(
+    /// The run that serves those who read the mana as well as `plan` can.
+    fn run_strict(
         &self,
         cost: &ManaCost,
         plan: &[PlannedMana],
         picks: &Picks,
         reaches: &[Reach],
     ) -> Option<Run> {
-        let first = self.run_named(cost, plan, picks, reaches, Named::new())?;
+        let run = |strict: &[Strict]| {
+            let mut run = self.run_cost(Due { cost, strict }, plan, picks, reaches)?;
+            run.strict = strict.to_vec();
+            Some(run)
+        };
+        let first = run(&[])?;
+        if self.made.reads.is_empty() || !first.covered() {
+            return Some(first);
+        }
+        let (picked, left) = first.split.picked(cost, &first.lots);
+        let (strict, _) = strictest(&left, &picked, &self.made.reads, None, |strict, _, _| {
+            run(strict).is_some_and(|run| run.meets())
+        });
+        if strict.is_empty() {
+            Some(first)
+        } else {
+            run(&strict)
+        }
+    }
+
+    /// Asked mana pays generic mana, and is named a color only where the plan
+    /// covers no other way.
+    fn run_cost(
+        &self,
+        due: Due<'_>,
+        plan: &[PlannedMana],
+        picks: &Picks,
+        reaches: &[Reach],
+    ) -> Option<Run> {
+        let first = self.run_named(due, plan, picks, reaches, Named::new())?;
         if first.covered() {
             return Some(first);
         }
         let mut short = first.short();
         let mut named = Named::new();
         while self.name_first(plan, &short, &mut named)? {
-            let run = self.run_named(cost, plan, picks, reaches, named.clone())?;
+            let run = self.run_named(due, plan, picks, reaches, named.clone())?;
             if run.covered() {
                 return Some(run);
             }
@@ -1049,8 +1116,9 @@ impl<'a> Staging<'a> {
         if asked.is_empty() {
             return None;
         }
-        let (cost, reach) = (&self.picks.whole, [self.shown_reach()]);
-        let run = self.run_cost(cost, self.staged, &self.picks, &reach)?;
+        let reach = [self.shown_reach()];
+        let due = Due::plain(&self.picks.whole);
+        let run = self.run_cost(due, self.staged, &self.picks, &reach)?;
         if !run.covered() {
             return None;
         }
@@ -1062,7 +1130,7 @@ impl<'a> Staging<'a> {
             let pays = |other: &Color| {
                 let mut named = run.named.clone();
                 named.insert(unit, *other);
-                (self.run_named(cost, self.staged, &self.picks, &reach, named))
+                (self.run_named(due, self.staged, &self.picks, &reach, named))
                     .is_some_and(|run| run.covered())
             };
             let mut others = asked.colors.iter().filter(|other| **other != color);
@@ -1079,49 +1147,50 @@ impl<'a> Staging<'a> {
 
     fn run_named(
         &self,
-        cost: &ManaCost,
+        due: Due<'_>,
         plan: &[PlannedMana],
         picks: &Picks,
         reaches: &[Reach],
         named: Named,
     ) -> Option<Run> {
-        let mut run = self.run_reaches(cost, plan, picks, reaches, &named)?;
+        let mut run = self.run_reaches(due, plan, picks, reaches, &named)?;
         run.named = named;
         Some(run)
     }
 
     fn run_reaches(
         &self,
-        cost: &ManaCost,
+        due: Due<'_>,
         plan: &[PlannedMana],
         picks: &Picks,
         reaches: &[Reach],
         named: &Named,
     ) -> Option<Run> {
         let mut touched = false;
-        let mut last = None;
+        let mut last = None::<Run>;
         for reach in reaches {
-            let run = self.pass(cost, plan, picks, named, *reach, false)?;
-            if run.covered() {
+            let run = self.pass(due, plan, picks, named, *reach, false)?;
+            if run.meets() {
                 return Some(run);
             }
             touched |= run.touched;
-            last = Some(run);
+            last = last.filter(Run::covered).or(Some(run));
         }
         if touched {
-            let run = self.pass(cost, plan, picks, named, *reaches.first()?, true)?;
-            if run.covered() {
+            let run = self.pass(due, plan, picks, named, *reaches.first()?, true)?;
+            if run.meets() || run.covered() && !last.as_ref().is_some_and(Run::covered) {
                 return Some(run);
             }
         }
         last
     }
 
-    /// How the run that the preview shows pays each source's own cost.
-    pub(crate) fn own_costs(&self) -> OwnCosts {
+    /// How the run that the preview shows pays each source's own cost, and
+    /// what it asks of the payment's symbols besides.
+    pub(crate) fn own_costs(&self) -> (OwnCosts, Vec<Strict>) {
         let reach = [self.shown_reach()];
-        (self.run_cost(&self.picks.whole, self.staged, &self.picks, &reach))
-            .map(|run| run.owns)
+        (self.run_strict(&self.picks.whole, self.staged, &self.picks, &reach))
+            .map(|run| (run.owns, run.strict))
             .unwrap_or_default()
     }
 
@@ -1141,7 +1210,7 @@ impl<'a> Staging<'a> {
     /// with the picked reserve, the rest stays idle.
     fn pass(
         &self,
-        cost: &ManaCost,
+        due: Due<'_>,
         plan: &[PlannedMana],
         picks: &Picks,
         named: &Named,
@@ -1159,7 +1228,7 @@ impl<'a> Staging<'a> {
             })
             .collect();
         // What the plan needs after each step, from its end.
-        let mut later = vec![picks.kept(cost, &steps, reach); plan.len() + 1];
+        let mut later = vec![picks.kept(&due, &steps, reach); plan.len() + 1];
         for (at, step) in steps.iter().enumerate().rev() {
             later[at] = later[at + 1].clone();
             if let Some(step) = step {
@@ -1182,7 +1251,9 @@ impl<'a> Staging<'a> {
             if waiting.is_empty()
                 && last_pick.is_none_or(|last| last < at)
                 && !lots.iter().any(own)
-                && split(cost, &lots, false).covered()
+                && let split = split(due.cost, due.strict, &lots, false)
+                && split.covered()
+                && split.strict
             {
                 idle = plan[at..].iter().map(|step| step.source.clone()).collect();
                 break;
@@ -1218,7 +1289,7 @@ impl<'a> Staging<'a> {
                 lots.extend(waiting.pop()?.lots);
             }
         }
-        let split = split(cost, &lots, reach != Reach::Made);
+        let split = split(due.cost, due.strict, &lots, reach != Reach::Made);
         Some(Run {
             lots,
             split,
@@ -1229,6 +1300,7 @@ impl<'a> Staging<'a> {
             owns,
             touched: took,
             named: Named::new(),
+            strict: vec![],
         })
     }
 
@@ -1243,7 +1315,13 @@ impl<'a> Staging<'a> {
 
     /// The plan with the whole reserve free to use.
     fn auto(&self, plan: &[PlannedMana], taps: &[TapPick]) -> Option<Run> {
-        self.run(plan, taps, &self.picks, self.auto_reaches())
+        self.run(plan, taps, &self.picks, self.auto_reaches(), None)
+    }
+
+    /// Whether that still pays when its symbols ask what `strict` says.
+    fn still(&self, plan: &[PlannedMana], taps: &[TapPick], strict: &[Strict]) -> Option<bool> {
+        let run = self.run(plan, taps, &self.picks, self.auto_reaches(), Some(strict))?;
+        Some(run.meets())
     }
 
     /// The run told in the owed symbols (CR 609.4b): mana fills the symbol it
@@ -1397,7 +1475,13 @@ impl<'a> Staging<'a> {
             reaches.map(move |reach| (named.clone(), *reach))
         });
         ways.map(|(named, reach)| {
-            let run = self.run_named(self.cost, self.staged, &self.picks, &[reach], named)?;
+            let run = self.run_named(
+                Due::plain(self.cost),
+                self.staged,
+                &self.picks,
+                &[reach],
+                named,
+            )?;
             let mut decision = self.decision.clone();
             let Shape::Pay {
                 cost,
@@ -1439,7 +1523,13 @@ impl<'a> Staging<'a> {
             return Some(ways);
         }
         let reach = [self.shown_reach()];
-        let run = self.run_named(self.cost, self.staged, &self.picks, &reach, Named::new())?;
+        let run = self.run_named(
+            Due::plain(self.cost),
+            self.staged,
+            &self.picks,
+            &reach,
+            Named::new(),
+        )?;
         for color in run.short() {
             for at in 0..ways.len() {
                 let mut named = ways[at].clone();
@@ -1472,6 +1562,113 @@ impl<'a> Staging<'a> {
         Some(self.auto(&plan, &self.extra(taps))?.covered())
     }
 
+    /// How well the staged steps, then `fill` and `taps`, serve each read of
+    /// the mana spent; none when they don't pay.
+    pub fn serves(&self, fill: &[PlannedMana], taps: &[TapPick]) -> Option<Vec<u32>> {
+        let run = self.auto(&[self.staged, fill].concat(), &self.extra(taps))?;
+        run.covered().then(|| self.served(&run))
+    }
+
+    fn served(&self, run: &Run) -> Vec<u32> {
+        serves(&self.made.reads, &run.split.spent(&run.lots))
+    }
+
+    /// The most that the offered mana may serve each read, those that matter
+    /// more first. Nothing that the sources ask for is counted, so a payment
+    /// may well give less, but never more.
+    pub fn most_served(&self) -> Vec<u32> {
+        let reads = &self.made.reads;
+        if reads.is_empty() {
+            return vec![];
+        }
+        let total = self.cost.total().to_u32().unwrap_or(u32::MAX);
+        let mut offered: Vec<_> = (Lot::reserve(self.pool).iter())
+            .filter(|lot| lot.spendable)
+            .map(|lot| Offered {
+                kinds: vec![(lot.color, lot.from)],
+                amount: lot.amount.to_u32().unwrap_or(u32::MAX).min(total),
+            })
+            .collect();
+        for (_, offer) in &self.offers {
+            let mut source = Offered {
+                kinds: vec![],
+                amount: 0,
+            };
+            for (at, option) in (0u32..).zip(&offer.options) {
+                if option.restricted && !option.eligible || option.left == Some(0) {
+                    continue;
+                }
+                let from: SourceMarks = option.marks.iter().copied().collect();
+                for (output, mana) in (0u32..).zip(&option.outputs) {
+                    let (made, asked) = self.made(offer, at, Some(output), mana);
+                    let made = made_by(made, mana, from);
+                    let amount = (made.len() + asked.len()) as u32;
+                    let asked = asked.iter().flat_map(|asked| &asked.colors);
+                    let kinds = asked.map(|color| (*color, SourceMarks::NONE));
+                    source.kinds.extend(made.into_iter().chain(kinds));
+                    source.amount = source.amount.max(if option.taps { amount } else { total });
+                }
+            }
+            offered.push(source);
+        }
+        let (_, most) = strictest(self.cost, &[], reads, None, |strict, _, _| {
+            stricter(self.cost, strict).is_some_and(|cost| could_pay(&cost, &offered))
+        });
+        most
+    }
+
+    /// Tries stricter forms of what the picks leave of the cost: each that
+    /// `pays` allows, which is told how well it is to serve each read and
+    /// which of them is new, stays as the next is tried.
+    pub fn try_stricter(&self, mut pays: impl FnMut(&ManaCost, &[u32], usize) -> bool) {
+        let Some(run) = self.run(
+            self.staged,
+            &[],
+            &self.picks,
+            &[self.shown_reach()],
+            Some(&[]),
+        ) else {
+            return;
+        };
+        let lots = run
+            .lots
+            .iter()
+            .chain(run.waiting.iter().flat_map(|top| &top.lots));
+        let picked: Vec<_> = lots
+            .filter(|lot| matches!(lot.pick, Some(For::Part { .. })))
+            .map(|lot| Fund {
+                color: lot.color,
+                from: lot.from,
+                amount: lot.amount.clone(),
+            })
+            .collect();
+        let (left, most) = (&self.picks.cost, self.most_served());
+        strictest(
+            left,
+            &picked,
+            &self.made.reads,
+            Some(&most),
+            |strict, reached, new| {
+                stricter(left, strict).is_some_and(|cost| pays(&cost, reached, new))
+            },
+        );
+    }
+
+    /// Who reads the mana that `run` spends and gets less than may be had.
+    fn left_out(&self, run: &Run) -> Vec<SpentWish> {
+        if self.made.reads.is_empty() || !run.covered() {
+            return vec![];
+        }
+        let (served, most) = (self.served(run), self.most_served());
+        (self.made.reads.iter().zip(served.iter().zip(&most)))
+            .filter(|(wish, (served, most))| match wish.read.goal {
+                SpentGoal::AtMost { .. } => **served == 0,
+                _ => served < most,
+            })
+            .map(|(wish, _)| wish.clone())
+            .collect()
+    }
+
     /// The reservations `taps` adds. The decision's cost already reflects the
     /// reserved prefix. A staged activation takes precedence over using that
     /// same permanent to tap.
@@ -1492,7 +1689,7 @@ impl<'a> Staging<'a> {
     pub fn judge(&self, advice: &[PlannedMana], advised_taps: &[TapPick]) -> Option<StagedPayment> {
         let staged = self.staged;
         let reach = self.shown_reach();
-        let run = self.run(staged, &[], &self.picks, &[reach])?;
+        let run = self.run(staged, &[], &self.picks, &[reach], None)?;
         let (paid, _) = self.tell(&run);
         let mut extra = self.extra(advised_taps);
         let mut plan = staged.to_vec();
@@ -1502,12 +1699,13 @@ impl<'a> Staging<'a> {
             (plan, extra) = kept;
         } else {
             plan = self.fill(advice, &extra)?;
-            if self.auto(&plan, &extra)?.covered() {
+            let whole = self.auto(&plan, &extra)?;
+            if whole.covered() {
                 prune(
                     &mut extra,
                     0,
                     |_| true,
-                    |taps| Some(self.auto(&plan, taps)?.covered()),
+                    |taps| self.still(&plan, taps, &whole.strict),
                 )?;
             } else if !extra.is_empty() {
                 // Never suggest a partial tap reservation with an unrelated fill.
@@ -1517,20 +1715,23 @@ impl<'a> Staging<'a> {
         }
         let mut fill_reserve = vec![];
         let mut projected = None;
+        let mut left_out = self.left_out(&run);
         if !paid.covered {
             let after = self.auto(&plan, &extra)?;
             let (progress, parts) = self.tell(&after);
             if !self.by_hand() {
                 projected = Some(progress);
+                left_out = self.left_out(&after);
             } else if after.covered() {
                 // The seat pays by hand, so what is proposed is judged as
                 // more picks.
                 let more = self.reserve_used(&after, parts);
                 let all = [self.reserve.unwrap_or_default(), &more].concat();
                 let by_hand = (self.fit(&plan, &[], &extra, &all))
-                    .and_then(|picks| self.run(&plan, &extra, &picks, &[Reach::Made]))
+                    .and_then(|picks| self.run(&plan, &extra, &picks, &[Reach::Made], None))
                     .filter(Run::covered);
                 if let Some(run) = by_hand {
+                    left_out = self.left_out(&run);
                     projected = Some(self.tell(&run).0);
                     fill_reserve = more;
                 } else {
@@ -1539,7 +1740,7 @@ impl<'a> Staging<'a> {
                 }
             } else {
                 projected = Some(
-                    self.tell(&self.run(&plan, &extra, &self.picks, &[reach])?)
+                    self.tell(&self.run(&plan, &extra, &self.picks, &[reach], None)?)
                         .0,
                 );
             }
@@ -1558,6 +1759,7 @@ impl<'a> Staging<'a> {
             projected,
             recommended: self.recommended(paid.funding.as_ref(), &run.split.left),
             uses: self.uses(paid.funding.as_ref()),
+            left_out,
             paid,
         })
     }
@@ -1617,12 +1819,15 @@ impl<'a> Staging<'a> {
                 plan.push(step.clone());
             }
         }
-        prune(
-            &mut plan,
-            self.staged.len(),
-            |_| true,
-            |plan| Some(self.auto(plan, taps)?.covered()),
-        )?;
+        let whole = self.auto(&plan, taps)?;
+        if whole.covered() {
+            prune(
+                &mut plan,
+                self.staged.len(),
+                |_| true,
+                |plan| self.still(plan, taps, &whole.strict),
+            )?;
+        }
         Some(plan)
     }
 
@@ -1641,7 +1846,8 @@ impl<'a> Staging<'a> {
         let mut taps = taps.to_vec();
         let new = |step: &&PlannedMana| !self.clashes(staged, step);
         plan.extend(advice.iter().filter(new).cloned());
-        if !self.auto(&plan, &taps)?.covered() {
+        let whole = self.auto(&plan, &taps)?;
+        if !whole.covered() {
             return Some(None);
         }
         let step_kind = |step: &PlannedMana| {
@@ -1662,13 +1868,13 @@ impl<'a> Staging<'a> {
                     &mut taps,
                     0,
                     |pick| tap_kind(pick) == kind,
-                    |taps| Some(self.auto(&plan, taps)?.covered()),
+                    |taps| self.still(&plan, taps, &whole.strict),
                 )?;
                 prune(
                     &mut plan,
                     staged.len(),
                     |step| step_kind(step) == kind,
-                    |plan| Some(self.auto(plan, &taps)?.covered()),
+                    |plan| self.still(plan, &taps, &whole.strict),
                 )?;
             }
             if plan.len() + taps.len() == before {
