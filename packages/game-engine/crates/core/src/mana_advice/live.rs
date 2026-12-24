@@ -6,8 +6,8 @@ use super::{
     Work, add_mana, chosen_color, definition_faces, departure_stable, granted_ability,
     granted_mana, kept_for, no_mana_text, object_rows, possible_ability_loss, split_pool,
 };
-use crate::engine::step_effects;
-use crate::mana_made::MAX_LISTED_MANA;
+use crate::query::mana_made::MAX_LISTED_MANA;
+use crate::query::mana_steps::step_effects;
 use crate::query::production::{
     BoardReads, Holder, damage_moves_counters, given_to_spells, mana_reads_pt, may_change_itself,
     offer_reads_pt, on_cast, spent_mana_matters, static_interference, tap_stable, taps_keep,

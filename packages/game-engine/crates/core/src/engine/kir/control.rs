@@ -389,7 +389,7 @@ enum AskKind {
     /// CR 106.4, 608.2d: what the recipient is asked about the mana.
     Mana {
         recipient: PlayerId,
-        question: crate::mana_made::ManaQuestion,
+        question: crate::query::mana_made::ManaQuestion,
     },
     /// CR 608.2d: any number of the live `candidates`, chosen together.
     #[serde(rename = "choose_players")]

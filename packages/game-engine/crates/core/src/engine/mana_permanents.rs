@@ -8,21 +8,21 @@ mod children;
 mod chosen_sacrifice;
 mod made;
 mod options;
-mod steps;
+pub(in crate::engine) use crate::query::mana_steps::{
+    life_gained, step_effects, steps_move_source, steps_place_counters,
+};
 pub(super) use children::ManaChildren;
 use chosen_sacrifice::ChosenSacrifice;
 pub(in crate::engine) use made::{ManaReader, answered};
 pub(in crate::engine) use options::{bound_spend_rule, damage_effect};
 pub(in crate::engine) use resolve::units_made;
-pub(in crate::engine) use steps::{life_gained, steps_place_counters};
-pub(crate) use steps::{step_effects, steps_move_source};
 mod query;
 pub(in crate::engine) use query::mana_root;
 mod resolve;
-use crate::mana_made::ManaQuestion;
+use crate::query::mana_made::ManaQuestion;
 use activation_payment::{BoundPayment, refresh_order, validate_order_representative};
 use mtg_contracts::ManaSplit;
-use mtg_contracts::kir::{Amount, Node, Ref, SetExpr, Verb};
+use mtg_contracts::kir::{Amount, Ref, SetExpr};
 pub(super) use resolve::tap_mana_amount;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

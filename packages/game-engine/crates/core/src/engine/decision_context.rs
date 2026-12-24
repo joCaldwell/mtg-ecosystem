@@ -25,9 +25,8 @@ mod wording;
 pub use wording::PickRoute;
 pub(super) use wording::declared_options;
 pub use wording::refusal_reason;
-pub(in crate::engine) use wording::{
-    answer_words, option_offer, option_words, plain_mana, verb_words,
-};
+pub(crate) use wording::verb_words;
+pub(in crate::engine) use wording::{answer_words, option_offer, option_words, plain_mana};
 
 impl RulesTxn {
     /// A replacement effect's source object, when this viewer can see it.

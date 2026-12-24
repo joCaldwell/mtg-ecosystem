@@ -1,6 +1,6 @@
 //! Finite public-information planner for the v16 mana pool. No native state,
 //! hidden hands, library order, receipts or query recovery data are consulted.
-use crate::mana_made::{ManaMade, ManaQuestion};
+use crate::query::mana_made::{ManaMade, ManaQuestion};
 use crate::query::{
     self,
     production::{TextLoss, text_loss},
@@ -2277,11 +2277,11 @@ fn plan_quote(
             {
                 continue;
             }
-            let (then, _) = crate::engine::step_effects(ability.instructions());
+            let (then, _) = crate::query::mana_steps::step_effects(ability.instructions());
             if then == mtg_view::ManaSteps::Unknown {
                 continue;
             }
-            let leaves = sacrifices || crate::engine::steps_move_source(ability);
+            let leaves = sacrifices || crate::query::mana_steps::steps_move_source(ability);
             // A departed object might enter another zone or cease to exist.
             // Preserve only conditions and production we can read without
             // guessing its destination or recalculating active abilities.

@@ -2,7 +2,7 @@
 //! mana triggers resolve immediately. Freeze the APNAP order (CR 101.4)
 //! at production, then use each seat's existing trigger-instance order.
 use super::*;
-use crate::mana_made::Units;
+use crate::query::mana_made::Units;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

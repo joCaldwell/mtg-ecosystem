@@ -1,8 +1,9 @@
 //! CR 605.1a, 605.3b: what the steps of a mana ability after its mana do, as a
 //! payment offer tells them and as the rest of the payment must expect them.
-use super::*;
 use crate::engine::decision_context::verb_words;
 use mtg_contracts::kir::{DamageTo, InstallableRule, SetExpr};
+use mtg_contracts::kir::{Node, Ref, Verb};
+use mtg_contracts::{Instruction, ManaAbility, Quantity};
 use mtg_view::{ManaEffect, ManaSteps};
 
 fn names_source(what: &SetExpr) -> bool {
@@ -39,7 +40,7 @@ pub(crate) fn steps_move_source(ability: &ManaAbility) -> bool {
     moves
 }
 
-pub(in crate::engine) fn steps_place_counters(ability: &ManaAbility) -> bool {
+pub(crate) fn steps_place_counters(ability: &ManaAbility) -> bool {
     let mut places = false;
     for node in ability.steps() {
         mtg_contracts::kir::visit_verbs(node, &mut |verb| {
@@ -54,7 +55,7 @@ pub(in crate::engine) fn steps_place_counters(ability: &ManaAbility) -> bool {
 
 /// The most life the steps can give their controller, each amount as it is
 /// printed; `None` for one that a step works out.
-pub(in crate::engine) fn life_gained(ability: &ManaAbility) -> Vec<Option<Quantity>> {
+pub(crate) fn life_gained(ability: &ManaAbility) -> Vec<Option<Quantity>> {
     let mut gained = vec![];
     for node in ability.steps() {
         mtg_contracts::kir::visit_verbs(node, &mut |verb| match verb {

@@ -204,7 +204,6 @@ pub use mana_permanents::{ManaActivation, ManaSourceScope, zero_mana_cost};
 pub use mana_permanents::{ManaActivationReceipt, ManaCredit};
 pub mod stack_costs;
 pub use actions::{BodyCause, ResolutionChoice, StackKind};
-pub(crate) use mana_permanents::{step_effects, steps_move_source};
 pub use stack_costs::AnnouncementOrigin;
 pub mod commander;
 pub mod payments;

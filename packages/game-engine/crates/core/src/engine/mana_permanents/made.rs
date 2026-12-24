@@ -3,8 +3,8 @@
 //! produce and the most a payment could make all ask it here.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use crate::mana_made::{ManaMade, Units};
 use crate::query::ObjectFacts;
+use crate::query::mana_made::{ManaMade, Units};
 use mtg_contracts::ManaColors;
 use mtg_contracts::kir::{Past, StepRole};
 

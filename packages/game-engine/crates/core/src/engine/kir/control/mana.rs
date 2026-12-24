@@ -4,7 +4,7 @@
 //! never comes here: it resolves in its own frame (CR 605.3b).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use crate::mana_made::{ManaMade, ManaQuestion, Units};
+use crate::query::mana_made::{ManaMade, ManaQuestion, Units};
 use mtg_contracts::ManaProduction;
 
 fn added(node: &Node) -> Result<(&PlayerExpr, &ManaProduction), String> {
