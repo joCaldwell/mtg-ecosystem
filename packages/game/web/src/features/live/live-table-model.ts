@@ -513,6 +513,16 @@ export function nothingToChoose(request: DecisionRequest): boolean {
     : request.shape.shape === 'pick' && request.shape.slots.every((slot) => slot.allowed.length === 0 && slot.min === 0);
 }
 
+/** The payment a mana step belongs to: what it is for, across its steps. */
+export const paymentOf = (request: DecisionRequest): string => JSON.stringify([request.shape.shape === 'pay' ? request.shape.anchor ?? null : null, 'source' in request.reason ? request.reason.source : null]);
+
+/** CR 601.2h: the one legal way to spend (core's `forced`) in a payment the player already said Pay to
+ * (`said`, its `paymentOf`), else null: before that, its click is the one that spends the mana. */
+export function spendsItself(request: DecisionRequest, said: string | null) {
+  const { shape } = request;
+  return shape.shape === 'pay' && shape.step.step === 'spend' && said === paymentOf(request) ? shape.step.forced ?? null : null;
+}
+
 export function listNames(names: readonly string[]): string {
   return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 }

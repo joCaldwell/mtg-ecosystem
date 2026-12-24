@@ -113,9 +113,11 @@ export function useLivePayment({
   // runs before the auto-pay effects below, as it must.
   useSyncHostStops(pilot, autopilot, !!running);
   const stopRun = (from: AutoPayRun, text: string) => { late.payStopped(); setRun((now) => now === from ? null : now); setNote({ key: anchorKey(from.anchor), resolving: from.resolving, text }); };
+  // A Pay stands until its payment asks the player something again, or is over.
+  if (autopilot.saidPay && !running && current && asked && asked.token !== autopilot.saidPay.token && !autopilot.spending) autopilot.sayPay(null);
   useEffect(() => {
-    if (run && runState === 'stopped') stopRun(run, PAUSED);
-    else if (run && runState === 'done') { late.payDone(performance.now()); setRun(null); setResume(null); }
+    if (run && runState === 'stopped' && !autopilot.spending) stopRun(run, PAUSED);
+    else if (run && runState !== 'running') { late.payDone(performance.now()); setRun(null); setResume(null); }
   });
   const shape = asked?.shape.shape === 'pay' ? asked.shape : null;
   const produce = shape?.step.step === 'produce' ? shape.step : null;
@@ -451,6 +453,7 @@ export function useLivePayment({
   });
   const pay = () => {
     if (!ready || !asked) return;
+    autopilot.sayPay(asked);
     if (pilot && payAnchor) {
       const proposal = useFill && answered ? staging : null;
       setResume(edited?.picks && carryKey ? { key: carryKey, from: identity, picks: handPicks(), rows, pool: shape?.pool ?? [] } : null);
