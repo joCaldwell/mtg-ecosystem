@@ -1,4 +1,4 @@
-//! Event pattern admission (`check_event`, `check_additional_trigger_cause`),
+//! Event pattern admission (`check_event`, `check_trigger_cause`),
 //! shared atom/predicate checks, and branch orchestration.
 use crate::kir::{
     Atom, Context, ControllerRole, KirError, Past, PlayerExpr, Pred, Ref, SharedCharacteristic,
@@ -295,17 +295,29 @@ fn check_event_of(pattern: &EventPattern, source: EventSource<'_>) -> Result<(),
     Ok(())
 }
 
-/// CR 603.2d: the event of an additional-triggers static's "If [event]
-/// causes": entering, casting or copying, matched as a trigger's event is,
-/// with "you" the static's controller. A cause never names the static's
-/// source or host: the matcher binds those to the triggering permanent.
-/// A look-back cause (CR 603.10a) is not decided here.
-pub fn check_additional_trigger_cause(cause: &EventPattern) -> Result<(), KirError> {
+/// CR 603.2, 603.2d: what a static says causes abilities to trigger, or
+/// doesn't, matched as a trigger's event is, with "you" the static's
+/// controller. A cause never names the static's source or host: the matcher
+/// binds those to the triggering permanent.
+pub fn check_trigger_cause(cause: &EventPattern) -> Result<(), KirError> {
     check_event(cause, false, false)?;
     let identity = |pred: &Pred| mentions(pred, Ref::Source) || mentions(pred, Ref::AttachedTo);
     for event in cause.alternatives() {
         let reads_identity = match event {
-            EventPattern::Enters { object, .. } => identity(object),
+            EventPattern::Enters { object, .. }
+            | EventPattern::Dies { object }
+            | EventPattern::LeavesBattlefield { object, .. }
+            | EventPattern::Attacks {
+                attacker: object,
+                defender: None,
+            } => identity(object),
+            EventPattern::DealsDamage {
+                source,
+                permanent_recipient,
+                ..
+            } => identity(source) || permanent_recipient.as_ref().is_some_and(identity),
+            EventPattern::IsDealtDamage { object, .. } => identity(object),
+            EventPattern::Draws { .. } | EventPattern::GainsLife { .. } => false,
             EventPattern::Cast {
                 spell,
                 targets_source,
@@ -313,16 +325,10 @@ pub fn check_additional_trigger_cause(cause: &EventPattern) -> Result<(), KirErr
                 ..
             } => *targets_source || !target.is_empty() || identity(spell),
             EventPattern::Copy { spell, .. } => identity(spell),
-            _ => {
-                return Err(KirError::Unaudited(
-                    "additional-triggers cause event".into(),
-                ));
-            }
+            _ => return Err(KirError::Unaudited("trigger cause event".into())),
         };
         if reads_identity {
-            return Err(KirError::Scope(
-                "additional-triggers cause names the source".into(),
-            ));
+            return Err(KirError::Scope("trigger cause names the source".into()));
         }
     }
     Ok(())

@@ -239,8 +239,8 @@ pub(super) fn validate_trigger_occurrence<'a>(
     seen: &mut TriggerOccurrences<'a>,
 ) -> Result<(), String> {
     // CR 603.2d, 106.6a: only a printed or granted ability of a permanent
-    // triggers an additional time, and never on a target or mana-spent
-    // occurrence; a state trigger has no event to repeat (CR 603.8).
+    // triggers an additional time, and never on a mana-spent occurrence; a
+    // state trigger has no event to repeat (CR 603.8).
     // `repeat` is otherwise bounded only by the statics.
     if repeat > 0
         && (!matches!(
@@ -251,9 +251,7 @@ pub(super) fn validate_trigger_occurrence<'a>(
                 | EffectiveTriggerAbility::Granted { .. }
         ) || matches!(
             event,
-            TriggerOccurrenceId::Target(_)
-                | TriggerOccurrenceId::ManaSpent(_)
-                | TriggerOccurrenceId::State(_)
+            TriggerOccurrenceId::ManaSpent(_) | TriggerOccurrenceId::State(_)
         ))
     {
         return Err("snapshot additional trigger outside a permanent's event".into());

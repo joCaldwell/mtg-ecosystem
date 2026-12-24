@@ -131,7 +131,7 @@ fn modal_allows_optional_cost(
         evidence.as_ref(),
         entry.controller,
         &source,
-        Some(entry.source_id()?),
+        entry.source,
         Some(entry),
         true,
     )
@@ -432,7 +432,7 @@ fn mode_offer(
         evidence.as_ref(),
         entry.controller,
         &source,
-        Some(entry.source_id()?),
+        entry.source,
         Some(entry),
         true,
     ) {

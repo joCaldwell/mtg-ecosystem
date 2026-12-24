@@ -23,6 +23,13 @@ pub(in crate::engine) struct TargetTriggerDraft {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     granted_by: Option<Box<ability_layers::GrantedBy>>,
     witness: TriggerEventWitness,
+    /// CR 603.2d: which of the times the ability triggered.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    repeat: u32,
+}
+
+fn is_zero(repeat: &u32) -> bool {
+    *repeat == 0
 }
 
 impl TargetTriggerDraft {
@@ -220,6 +227,7 @@ fn collect_target_drafts(
     let is_spell = spell.is_some();
     let spell = spell.map(|spell| txn.object_before(spell)).transpose()?;
     let unreserved = txn.remaining_stack_slots();
+    let mut statics = None;
     for subject in subjects {
         let target = match subject {
             TargetEntity::Player { player } => Err(player),
@@ -268,12 +276,17 @@ fn collect_target_drafts(
                 if let Some(event) = matched {
                     let asks_spell = matches!(event, EventPattern::BecomesTarget { spell, .. }
                         if !spell.is_empty());
-                    if drafts.len() >= unreserved {
+                    let statics = match &mut statics {
+                        Some(statics) => statics,
+                        None => statics.insert(super::witness::TriggerStatics::read(txn)?),
+                    };
+                    let times = 1 + statics.extra(object, effective, None)?;
+                    if drafts.len() + times as usize > unreserved {
                         return txn
-                            .preflight_trigger_emission(drafts.len() + 1)
+                            .preflight_trigger_emission(drafts.len() + times as usize)
                             .map(|()| drafts);
                     }
-                    drafts.push(TargetTriggerDraft {
+                    let draft = TargetTriggerDraft {
                         source: Box::new(txn.object_before(object.id)?),
                         last_known: None,
                         controller: object.controller,
@@ -299,7 +312,12 @@ fn collect_target_drafts(
                                 controller_at_match: object.controller,
                             },
                         },
-                    });
+                        repeat: 0,
+                    };
+                    drafts.extend((0..times).map(|repeat| TargetTriggerDraft {
+                        repeat,
+                        ..draft.clone()
+                    }));
                 }
             }
         }
@@ -417,7 +435,7 @@ fn publish_target_drafts(
                     TriggerOccurrenceId::Target(id.clone()),
                     draft.witness,
                     binding,
-                    0,
+                    draft.repeat,
                 ),
             )?;
             // Enqueue with the announcement face, then supply any later
@@ -553,7 +571,13 @@ fn validate_target_triggers(txn: &RulesTxn, entry: &StackInstance) -> Result<(),
             || *is_spell != entry.kind.is_spell()
             || draft.controller != draft.source.controller
             || !targets.contains(&target)
-            || !seen.insert((draft.source.object, draft.key, draft.ability, target))
+            || !seen.insert((
+                draft.source.object,
+                draft.key,
+                draft.ability,
+                target,
+                draft.repeat,
+            ))
             || !txn.state.rules.original_seating.contains(&draft.controller)
             || draft.source.zone != Zone::Battlefield
             || txn

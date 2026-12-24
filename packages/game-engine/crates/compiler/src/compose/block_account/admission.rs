@@ -379,6 +379,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
         S::CrewContribution(_)
             | S::AdditionalLandPlays(_)
             | S::AdditionalTriggers(_)
+            | S::TriggerSuppression(_)
             | S::AlternativeCost(_)
             | S::AsEnters(_)
             | S::BeginOnBattlefield(_)

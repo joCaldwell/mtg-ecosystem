@@ -157,7 +157,7 @@ fn entry_target_legal(
         object,
         entry.controller,
         &source,
-        Some(entry.source_id()?),
+        entry.source,
         spec,
         x,
         removal::TargetBinding {

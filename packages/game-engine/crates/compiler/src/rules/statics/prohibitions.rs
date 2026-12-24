@@ -125,9 +125,8 @@ pub(in crate::rules) fn activate_prohibition(
 /// CR 603.2d: "If [event] causes a triggered ability of a permanent you
 /// control to trigger, that ability triggers an additional time." The
 /// count is read where the event's triggers are collected, from the
-/// statics just after the event (CR 603.10). A printed static with no
-/// cause reaches look-back triggers and targets chosen before costs
-/// (CR 603.10a, 601.2c, 601.2h), and is refused.
+/// statics just after the event, or before one that looks back (CR 603.10).
+/// "If a triggered ability of [permanents] triggers" names no cause.
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(super) fn additional_triggers(
     effect: &ast::StaticEffectAdditionalTriggers,
@@ -139,9 +138,6 @@ pub(super) fn additional_triggers(
         additional,
         condition,
     } = effect;
-    let Some(cause) = cause else {
-        return Err(gap("additional-triggers:no-cause"));
-    };
     if condition.is_some() {
         return Err(gap("additional-triggers:condition"));
     }
@@ -154,25 +150,30 @@ pub(super) fn additional_triggers(
     let Some(source) = abilities.ability_source.as_deref() else {
         return Err(gap("additional-triggers:abilities"));
     };
-    let ast::ObjectRef::Filter(source) = source else {
-        return Err(gap("additional-triggers:ability-source"));
+    let affects = match source {
+        ast::ObjectRef::Filter(source) => {
+            let ast::ObjectRefFilter {
+                filter,
+                count,
+                up_to: None,
+                group_constraints: None,
+                random: None,
+            } = &**source
+            else {
+                return Err(gap("additional-triggers:ability-source"));
+            };
+            if !matches!(&**count, ast::Amount::Fixed(one) if one.value == 1) {
+                return Err(gap("additional-triggers:ability-source"));
+            }
+            matching(filter, false)?
+        }
+        // "of equipped creature"
+        ast::ObjectRef::Variant29(_) => scope(source, false)?,
+        _ => return Err(gap("additional-triggers:ability-source")),
     };
-    let ast::ObjectRefFilter {
-        filter,
-        count,
-        up_to: None,
-        group_constraints: None,
-        random: None,
-    } = &**source
-    else {
-        return Err(gap("additional-triggers:ability-source"));
-    };
-    if !matches!(&**count, ast::Amount::Fixed(one) if one.value == 1) {
-        return Err(gap("additional-triggers:ability-source"));
-    }
-    let affects = matching(filter, false)?;
-    let cause = (site.cause)(cause)?;
-    if kir::check_additional_trigger_cause(&cause).is_err() {
+    let cause = cause.as_deref().map(|cause| (site.cause)(cause));
+    let cause = cause.transpose()?;
+    if (cause.as_ref()).is_some_and(|cause| kir::check_trigger_cause(cause).is_err()) {
         return Err(gap("additional-triggers:cause"));
     }
     let count = u32::try_from(*additional)
@@ -186,6 +187,37 @@ pub(super) fn additional_triggers(
             cause,
             count,
         },
+        None,
+    ))
+}
+
+/// CR 603.2: "[Event] doesn't cause abilities [of permanents] to trigger."
+pub(super) fn trigger_suppression(
+    effect: &ast::StaticEffectTriggerSuppression,
+    site: &StaticSite<'_>,
+) -> Result<StaticAbility, Failure> {
+    let ast::StaticEffectTriggerSuppression { abilities, cause } = effect;
+    let affects = match (&present_fields(abilities)[..], &abilities.ability_source) {
+        (["cls"], None) => None,
+        (["cls", "ability_source"], Some(source)) => match &**source {
+            ast::ObjectRef::Each(each) => Some(matching(&each.filter, false)?),
+            _ => return Err(gap("trigger-suppression:ability-source")),
+        },
+        _ => return Err(gap("trigger-suppression:abilities")),
+    };
+    if abilities.cls != Some(ast::ObjectFilterCls::Ability) {
+        return Err(gap("trigger-suppression:abilities"));
+    }
+    let Some(cause) = cause else {
+        return Err(gap("trigger-suppression:no-cause"));
+    };
+    let cause = (site.cause)(cause)?;
+    if kir::check_trigger_cause(&cause).is_err() {
+        return Err(gap("trigger-suppression:cause"));
+    }
+    Ok(rule(
+        FunctioningZone::Battlefield,
+        StaticRule::NoTriggers { cause, affects },
         None,
     ))
 }

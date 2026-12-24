@@ -497,11 +497,15 @@ impl Carriers {
                 });
             }
             // CR 603.2d: "If [event] causes a triggered ability ... to
-            // trigger" prints its cause as the static's "if".
-            if let ast::AbilityNode::StaticEffect(ast::StaticEffect::AdditionalTriggers(x)) = node
-                && x.cause.is_some()
-            {
-                clauses.push((format!("{path}/cause"), PrintedClause::Condition));
+            // trigger" prints its cause as the static's "if", and "If a
+            // triggered ability ... triggers" the ability.
+            if let ast::AbilityNode::StaticEffect(ast::StaticEffect::AdditionalTriggers(x)) = node {
+                let clause = if x.cause.is_some() {
+                    "cause"
+                } else {
+                    "abilities"
+                };
+                clauses.push((format!("{path}/{clause}"), PrintedClause::Condition));
             }
             // CR 601.3: "only during [a turn or its steps]" prints one
             // "during"; "before" and "after" print none.

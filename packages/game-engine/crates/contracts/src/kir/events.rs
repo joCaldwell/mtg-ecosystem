@@ -12,7 +12,7 @@
 //! Pinned Comprehensive Rules 2026-11-06:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 //!
-//! - `check`: `check_event`, `check_additional_trigger_cause`, shared atom checks, and branch orchestration.
+//! - `check`: `check_event`, `check_trigger_cause`, shared atom checks, and branch orchestration.
 //! - `check_zones`: zone-change, cast, land-play, discard, and mill event admission.
 //! - `check_combat`: attacker, defender, and blocking-pair event admission.
 //! - `check_damage`: damage, prevention, and spared-permanent event admission.
@@ -30,7 +30,7 @@ mod facts;
 
 pub(super) use check::any_atom;
 pub(super) use check::check_created_event;
-pub use check::{check_additional_trigger_cause, check_event};
+pub use check::{check_event, check_trigger_cause};
 
 /// CR 602.2b, 702.122b: the ability whose cost a tap paid.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

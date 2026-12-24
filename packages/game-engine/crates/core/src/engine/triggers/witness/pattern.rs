@@ -2,17 +2,14 @@
 use super::{EventReads, EventSeen, Observer};
 use crate::engine::history_query;
 use crate::engine::triggers::{
-    ActualTriggerContext, EffectiveTriggerAbility, Frozen, TriggerEventWitness,
-    TriggerOccurrenceId, attack_declaration_holds, cast_spell_holds, cast_zone_holds,
-    combatant_holds, copy_spell_holds, counter_pattern_holds, entry_witness, grouping, holds,
-    identity_holds, mana_producer_holds, produced_type_holds, step_pattern_holds,
+    ActualTriggerContext, Frozen, TriggerEventWitness, attack_declaration_holds, cast_spell_holds,
+    cast_zone_holds, combatant_holds, copy_spell_holds, counter_pattern_holds, entry_witness,
+    grouping, holds, identity_holds, mana_producer_holds, produced_type_holds, step_pattern_holds,
     tap_payment_holds,
 };
-use crate::engine::{
-    Actual, DamageKind, DamageRecipient, MoveOutcome, Object, ObjectId, RulesTxn, Zone,
-};
+use crate::engine::{Actual, DamageKind, DamageRecipient, MoveOutcome, ObjectId, RulesTxn, Zone};
 use crate::query::{PlayerView, player_in};
-use mtg_contracts::kir::{self, EventPattern, Pred, Ref, Scope, StaticRule};
+use mtg_contracts::kir::{self, EventPattern, Pred, Ref};
 
 /// CR 603.2: whether `pattern` sees the event as `observer` reads it, and
 /// the evidence it matched. Trigger matching and an additional
@@ -421,105 +418,6 @@ pub(super) fn pattern_holds(
         EventPattern::BecomesTarget { .. } | EventPattern::AnyOf { .. } => false,
     };
     Ok((matches, matched_member))
-}
-
-/// One printed additional-triggers static (CR 603.2d): its source, the
-/// sources whose abilities it reaches, its cause and its count.
-type Additional<'a> = (&'a Object, &'a Scope, &'a EventPattern, u32);
-
-/// CR 603.2d: how many additional times `ability` of `object` triggers on
-/// this event. Each static counts when its scope holds `object` and one
-/// alternative of its cause holds for the witness the ability matched (any
-/// member of a grouped one), read by the one matcher with the static's
-/// controller as "you". The checker admits only causes
-/// that don't look back and name no source (CR 603.10a), so a look-back
-/// event, a target occurrence and a delayed, rule or effect trigger never
-/// count.
-pub(super) fn additional_triggers<'a>(
-    after: &'a RulesTxn,
-    statics: &mut Option<Vec<Additional<'a>>>,
-    (seen, matched): (&EventSeen<'_>, &TriggerEventWitness),
-    (object, ability, event): (&Object, EffectiveTriggerAbility, &TriggerOccurrenceId),
-) -> Result<u32, String> {
-    // CR 603.2d, 110.1: only a permanent's ability; a spell's own (storm,
-    // cascade) is not one.
-    if seen.look_back
-        || !object.present_on_battlefield()
-        || !matches!(
-            ability,
-            EffectiveTriggerAbility::Gained { .. }
-                | EffectiveTriggerAbility::FaceDown { .. }
-                | EffectiveTriggerAbility::Intrinsic { .. }
-                | EffectiveTriggerAbility::Granted { .. }
-        )
-        || matches!(
-            event,
-            TriggerOccurrenceId::Target(_) | TriggerOccurrenceId::ManaSpent(_)
-        )
-    {
-        return Ok(0);
-    }
-    let statics = match statics {
-        Some(statics) => statics,
-        None => {
-            let mut found = vec![];
-            for (source, effect) in after.battlefield_statics(None)? {
-                if let Some(StaticRule::AdditionalTriggers {
-                    affects,
-                    cause,
-                    count,
-                }) = after.unpack_static_rule(source, effect, |rule| {
-                    matches!(rule, StaticRule::AdditionalTriggers { .. })
-                })? {
-                    found.push((source, affects, cause, *count));
-                }
-            }
-            statics.insert(found)
-        }
-    };
-    if statics.is_empty() {
-        return Ok(0);
-    }
-    let witnesses: Vec<&TriggerEventWitness> = match matched {
-        TriggerEventWitness::Grouped { members, .. } => {
-            members.iter().map(|member| &member.witness).collect()
-        }
-        single => vec![single],
-    };
-    let facts = after.color_layer(object.id)?;
-    let mut extra = 0u32;
-    for &(source, affects, cause, count) in statics.iter() {
-        if !after.static_matches(affects, source, object, &facts, object.controller)? {
-            continue;
-        }
-        let observer = Observer {
-            object: Some(source),
-            players: source.controller.into(),
-            entered_role: false,
-        };
-        let mut caused = false;
-        for witness in &witnesses {
-            let seen = EventSeen {
-                observers: seen.observers,
-                witness,
-                look_back: false,
-                enters: witness.enters(),
-                subject: witness.subject(),
-                dying: None,
-            };
-            let mut reads = EventReads::default();
-            for alternative in cause.alternatives() {
-                caused |=
-                    pattern_holds(&seen, &mut reads, None, alternative, &observer, &|_| None)?.0;
-            }
-        }
-        if caused {
-            extra = extra
-                .checked_add(count)
-                .ok_or("additional trigger count outside stack capacity")?;
-        }
-    }
-    Ok(extra)
 }
 
 /// CR 701.17c: the first milled card `card` matches, found in the public

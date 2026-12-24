@@ -1,7 +1,8 @@
 //! Trigger witness observer passes, occurrence visitation, and trigger enqueuing.
 //!
 //! Modules:
-//! - `pattern`: `pattern_holds`, milled-card matching, and additional-trigger statics.
+//! - `pattern`: `pattern_holds` and milled-card matching.
+//! - `times`: how often an event makes an ability trigger (CR 603.2d).
 //! - `tap_damage`: tap-damage prediction for mana-production triggers.
 use super::invariants::Referents;
 use super::*;
@@ -9,9 +10,11 @@ use crate::engine::resolution_triggers::WaitingRow;
 
 mod pattern;
 mod tap_damage;
+mod times;
 
-use pattern::{additional_triggers, first_milled, pattern_holds};
+use pattern::{first_milled, pattern_holds};
 pub(in crate::engine) use tap_damage::{tap_damage, tap_damage_due};
+pub(super) use times::TriggerStatics;
 
 impl PendingTrigger {
     /// Visits every committed occurrence id this trigger was captured with.
@@ -245,9 +248,8 @@ fn collect_pass(
     let enters = witness.enters();
 
     let subject = witness.subject();
-    // CR 603.2d: the additional-triggers statics, read once per event from
-    // the game just after it (CR 603.10).
-    let mut additional = None;
+    // CR 603.2d: the statics on what triggers, read once per event.
+    let mut statics = None;
     let look_back = split.unwrap_or_else(|| witness.looks_back());
     // CR 400.7e, 603.6c: even a post-event observer of a death
     // binds the departed permanent from before and the successor from after.
@@ -541,6 +543,13 @@ fn collect_pass(
                     && waiting.map_or(observers, |_| after).is_live(you)
                 {
                     let mut matched_witness = matched_member.unwrap_or_else(|| witness.clone());
+                    let statics = match &mut statics {
+                        Some(statics) => statics,
+                        None => statics.insert(TriggerStatics::read(observers)?),
+                    };
+                    if statics.stops(object, &seen, &matched_witness)? {
+                        continue;
+                    }
                     if pattern.matches_each_counter_placed()
                         && let TriggerEventWitness::CounterChanged { ordinal, .. } =
                             &mut matched_witness
@@ -862,12 +871,7 @@ fn collect_pass(
                     let times = match (use_key, object) {
                         (Some(_), _) | (None, None) => 1,
                         (None, Some(object)) => {
-                            1 + additional_triggers(
-                                after,
-                                &mut additional,
-                                (&seen, &matched_witness),
-                                (object, ability, event),
-                            )?
+                            1 + statics.extra(object, ability, Some((&seen, &matched_witness)))?
                         }
                     };
                     let copies = units
@@ -939,7 +943,7 @@ fn collect_pass(
 
 /// What one event shows every observer: the facts its patterns read.
 #[derive(Clone, Copy)]
-struct EventSeen<'a> {
+pub(super) struct EventSeen<'a> {
     observers: &'a RulesTxn,
     witness: &'a TriggerEventWitness,
     /// CR 603.10a: the observers are the game before the event.
