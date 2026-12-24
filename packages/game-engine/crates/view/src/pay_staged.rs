@@ -76,6 +76,17 @@ pub enum ManaUse {
     },
 }
 
+impl ManaUse {
+    fn is_generic(&self) -> bool {
+        matches!(
+            self,
+            Self::Part {
+                part: CostPart::Generic
+            }
+        )
+    }
+}
+
 /// Where the mana that pays comes from.
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -469,6 +480,20 @@ struct Picks {
 }
 
 impl Picks {
+    /// Leaves out of `units` what picks of step `at` take already.
+    fn leave_out(&self, at: usize, units: &mut Vec<Color>) {
+        for (color, _, amount) in &self.steps[at] {
+            let mut due = amount.clone();
+            units.retain(|unit| {
+                let taken = unit == color && due.is_positive();
+                if taken {
+                    due.subtract(&1.into());
+                }
+                !taken
+            });
+        }
+    }
+
     /// The mana to keep at the end of a plan that pays `cost`: its colored
     /// symbols that no pick pays, nor restricted `made` or reserve mana,
     /// which pays no source's own cost.
@@ -868,19 +893,19 @@ impl<'a> Staging<'a> {
                     return None;
                 }
             }
+            // Before the steps: one picked since takes only what these leave.
+            for pick in reserve.iter().filter(|p| p.pays.is_generic() == generic) {
+                if let PickedMana::Spare { source, color } = &pick.mana {
+                    self.fit_spare(plan, &mut picks, &mut own_costs, (source, *color), pick)?;
+                }
+            }
             for (at, step) in plan.iter().enumerate() {
-                let Some(pays) = (step.pays.as_ref()).filter(|pays| {
-                    matches!(
-                        pays,
-                        ManaUse::Part {
-                            part: CostPart::Generic
-                        }
-                    ) == generic
-                }) else {
+                let Some(pays) = (step.pays.as_ref()).filter(|p| p.is_generic() == generic) else {
                     continue;
                 };
                 let production = self.production(step)?;
                 let mut units = self.pickable(plan, at, &production)?;
+                picks.leave_out(at, &mut units);
                 let part = match pays {
                     ManaUse::Part { part } => *part,
                     ManaUse::Source { source } => {
@@ -893,12 +918,13 @@ impl<'a> Staging<'a> {
                             let own = own_costs.asks(source, at, *unit);
                             (!own, picks.cost.colored.contains(unit))
                         });
+                        let before = picks.steps[at].len();
                         for color in units {
                             let taken = own_costs.pay(source, Some(at), color, &1.into());
                             let taken = taken.into_iter().map(|(own, amount)| (color, own, amount));
                             picks.steps[at].extend(taken);
                         }
-                        if picks.steps[at].is_empty() {
+                        if picks.steps[at].len() == before {
                             return None;
                         }
                         continue;
@@ -919,6 +945,7 @@ impl<'a> Staging<'a> {
                     CostPart::Generic | CostPart::Only(_) => {
                         if self.slot(part) != CostPart::Generic {
                             units = production.mana.to_vec();
+                            picks.leave_out(at, &mut units);
                         }
                         units.sort_by_key(|unit| picks.cost.colored.contains(unit));
                     }
@@ -934,29 +961,14 @@ impl<'a> Staging<'a> {
                 if taken.is_empty() {
                     return None;
                 }
-                picks.steps[at] = taken;
-            }
-        }
-        for generic in [false, true] {
-            for pick in reserve {
-                let PickedMana::Spare { source, color } = &pick.mana else {
-                    continue;
-                };
-                if matches!(
-                    &pick.pays,
-                    ManaUse::Part {
-                        part: CostPart::Generic
-                    }
-                ) == generic
-                {
-                    self.fit_spare(plan, &mut picks, &mut own_costs, (source, *color), pick)?;
-                }
+                picks.steps[at].extend(taken);
             }
         }
         Some(picks)
     }
 
-    /// Fits a pick of the mana that `source` makes beyond its own pick.
+    /// Fits a pick of the mana that `source` makes beyond its own pick, which
+    /// keeps a unit that can pay for it.
     fn fit_spare(
         &self,
         plan: &[PlannedMana],
@@ -970,17 +982,21 @@ impl<'a> Staging<'a> {
             return None;
         }
         for (at, step) in plan.iter().enumerate() {
-            if step.source != *source || picks.steps[at].is_empty() {
+            let Some(pays) = step.pays.as_ref().filter(|_| step.source == *source) else {
                 continue;
-            }
+            };
             let production = self.production(step)?;
-            let units = self.pickable(plan, at, &production)?;
-            let made = units.iter().filter(|unit| **unit == color).count();
-            let mut spare = Quantity::from(i64::try_from(made).ok()?);
-            for (_, _, amount) in picks.steps[at].iter().filter(|(c, ..)| *c == color) {
-                spare.subtract(amount);
+            let mut units = self.pickable(plan, at, &production)?;
+            picks.leave_out(at, &mut units);
+            let mut spare = units.iter().filter(|unit| **unit == color).count();
+            // Its own pick is fitted already only if it is for a symbol and
+            // this one for generic mana.
+            if pays.is_generic() || !pick.pays.is_generic() {
+                let only = matches!(pays, ManaUse::Part { part }
+                    if self.slot(*part) == CostPart::Color(color));
+                spare -= usize::from(spare > 0 && (only || spare == units.len()));
             }
-            let amount = spare.min(due.clone());
+            let amount = Quantity::from(i64::try_from(spare).ok()?).min(due.clone());
             if !amount.is_positive() {
                 continue;
             }

@@ -2277,7 +2277,7 @@ fn a_signets_spare_mana_pays_for_another_only_when_picked() {
         (island, 0, 0, to(first)),
         (third, 0, 0, red()),
     ];
-    let judge = |plan: &[(u32, u32, u32, Option<ManaUse>)]| {
+    let pay = |plan: &[(u32, u32, u32, Option<ManaUse>)], picks: &[ReservePick]| {
         let steps: Vec<_> = (plan.iter())
             .map(|(n, option, output, pays)| PlannedMana {
                 pays: pays.clone(),
@@ -2285,9 +2285,10 @@ fn a_signets_spare_mana_pays_for_another_only_when_picked() {
             })
             .collect();
         let decision = view.decision.as_ref().unwrap();
-        let staging = mtg_core::Staging::new(decision, &steps, &[], Some(&[]), &made);
+        let staging = mtg_core::Staging::new(decision, &steps, &[], Some(picks), &made);
         staging.unwrap().judge(&[], &[]).unwrap()
     };
+    let judge = |plan: &[_]| pay(plan, &[]);
     let waits = |judged: &mtg_core::StagedPayment| {
         let waiting = judged.paid.funding.clone().unwrap();
         let paid: Vec<_> = waiting.paid.into_iter().map(|paid| paid.from).collect();
@@ -2315,6 +2316,23 @@ fn a_signets_spare_mana_pays_for_another_only_when_picked() {
     assert!(
         matches!(&pick.mana, PickedMana::Spare { .. }) && Some(&pick.pays) == to(third).as_ref()
     );
+    // A source picked after spare mana pays what that leaves.
+    let after = [
+        (first, 0, 0, red()),
+        (island, 0, 0, to(first)),
+        (coffers, 0, 0, None),
+        (third, 0, 0, to(coffers)),
+    ];
+    let to_coffers = ReservePick {
+        mana: PickedMana::Spare {
+            source: of(first),
+            color: Color::U,
+        },
+        pays: to(coffers).unwrap(),
+        amount: 1.into(),
+    };
+    let judged = pay(&after, &[to_coffers]);
+    assert_eq!(waits(&judged), (of(third), one(), vec![]));
     let picks = [pick.clone()];
     // Each Signet once its cost can be paid at once.
     let plan = [2, 1, 0, 3].map(|at| plan[at].clone());

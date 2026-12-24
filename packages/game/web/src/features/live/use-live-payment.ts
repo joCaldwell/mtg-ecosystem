@@ -447,9 +447,10 @@ export function useLivePayment({
     }
     if (movable(id)) { moveTo(id); return; }
     if (manual.some(p => p.plan.source === id) && !again(id)) {
-      // What paid only for it goes back with it.
+      // What paid only for it goes back with it; what also pays something else stays for that.
       const spent = new Set(funders(id, rows, true));
-      stage(handPicks().filter(p => !isFor(p, id) && !(isProduction(p) && !usePart(p.plan.pays) && spent.has(p.plan.source))));
+      stage(handPicks().filter(p => !isFor(p, id) && !(isProduction(p) && !usePart(p.plan.pays) && spent.has(p.plan.source)))
+        .map(p => isProduction(p) && useSource(p.plan.pays) === id ? { ...p, plan: { ...p.plan, pays: null } } : p));
       return;
     }
     // The cost of a source already used comes first: core sends its mana there.
