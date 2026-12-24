@@ -6,7 +6,7 @@ use std::convert::Infallible;
 use super::facts::{InfallibleFacts, ObjectFacts, TryObjectFacts, known, present};
 use super::{PlayerView, Tri, attacking_matches};
 use crate::{PlayerId, Zone};
-use mtg_contracts::kir::{Amount, Atom, PickedValue, Cmp, PlayerExpr, Pred, Ref, ZoneExpr};
+use mtg_contracts::kir::{Amount, Atom, Cmp, PickedValue, PlayerExpr, Pred, Ref, ZoneExpr};
 use mtg_contracts::{
     CardKind, Characteristics, CreaturePowerFilter, PermanentFilter, Quantity, TargetDomain,
 };

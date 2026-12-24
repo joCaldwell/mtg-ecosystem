@@ -154,9 +154,7 @@ pub(super) fn die_result(
     else {
         return Err("invalid die modifier".into());
     };
-    let Some(Binding::Objects(objects)) = task.bindings.get(id) else {
-        return Err("missing die modifier pool".into());
-    };
+    let objects = task.objects(*id).ok_or("missing die modifier pool")?;
     u32::try_from(objects.len())
         .ok()
         .and_then(|n| natural.checked_add(n))
@@ -194,7 +192,13 @@ fn advance_random_choice(
         (RandomPool::Objects(objects), ChoiceDomain::Objects { maximum, .. }) => {
             let count = pick_count(txn, &task, maximum)?;
             txn.advance_seat_sample(player, objects.clone(), &count, &mut sampling)?
-                .map(Binding::Objects)
+                .map(|objects| {
+                    Binding::answered(ChoiceAnswer {
+                        by: None,
+                        for_: player,
+                        picked: Picked::things(objects),
+                    })
+                })
         }
         _ => return Err("random choice pool outside its domain".into()),
     };

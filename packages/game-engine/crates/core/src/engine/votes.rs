@@ -22,6 +22,7 @@
 //! Pinned Comprehensive Rules 2026-11-06:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use kir::{ChoiceAnswer, Picked};
 use mtg_view::{Ballot, Vote};
 use random_outcomes::CapturedSource;
 
@@ -36,7 +37,7 @@ pub struct VoteRecord {
     stack: StackId,
     options: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    ballots: Vec<Ballot>,
+    ballots: Vec<ChoiceAnswer>,
 }
 
 impl RulesTxn {
@@ -47,21 +48,14 @@ impl RulesTxn {
         begin_vote(self, options)
     }
 
-    /// Records `voter`'s vote for `options[choice]` in vote `id`.
+    /// Records one voter's answer in vote `id`.
     #[inline]
     pub(in crate::engine) fn cast_ballot(
         &mut self,
         id: u64,
-        voter: PlayerId,
-        choice: u32,
+        ballot: ChoiceAnswer,
     ) -> Result<(), String> {
-        cast_ballot(self, id, voter, choice)
-    }
-
-    /// The ballots cast in vote `id`, in voting order.
-    #[inline]
-    pub(in crate::engine) fn ballots(&self, id: u64) -> Result<&[Ballot], String> {
-        ballots(self, id)
+        cast_ballot(self, id, ballot)
     }
 
     /// The ballots of vote `id`, when it is the resolving instruction's own
@@ -71,7 +65,7 @@ impl RulesTxn {
         &self,
         id: u64,
         words: &[String],
-    ) -> Result<&[Ballot], String> {
+    ) -> Result<&[ChoiceAnswer], String> {
         own_ballots(self, id, words)
     }
 
@@ -111,7 +105,7 @@ fn begin_vote(txn: &mut RulesTxn, options: Vec<String>) -> Result<u64, String> {
     Ok(id)
 }
 
-fn cast_ballot(txn: &mut RulesTxn, id: u64, voter: PlayerId, choice: u32) -> Result<(), String> {
+fn cast_ballot(txn: &mut RulesTxn, id: u64, ballot: ChoiceAnswer) -> Result<(), String> {
     let record = txn
         .rules_mut()
         .votes
@@ -119,26 +113,34 @@ fn cast_ballot(txn: &mut RulesTxn, id: u64, voter: PlayerId, choice: u32) -> Res
         .find(|record| record.id == id)
         .ok_or("missing vote record")?;
     // CR 701.38a: each voter votes once, for one of the options.
-    if usize::try_from(choice).map_or(true, |choice| choice >= record.options.len())
-        || record.ballots.iter().any(|ballot| ballot.voter == voter)
+    if !names_option(&ballot, &record.options)
+        || (record.ballots.iter()).any(|cast| cast.for_ == ballot.for_)
     {
         return Err("invalid ballot".into());
     }
-    record.ballots.push(Ballot { voter, choice });
+    record.ballots.push(ballot);
     Ok(())
 }
 
-fn ballots(txn: &RulesTxn, id: u64) -> Result<&[Ballot], String> {
-    txn.state
-        .rules
-        .votes
-        .iter()
-        .find(|record| record.id == id)
-        .map(|record| record.ballots.as_slice())
-        .ok_or_else(|| "missing vote record".into())
+fn names_option(ballot: &ChoiceAnswer, options: &[String]) -> bool {
+    matches!(ballot.picked, Picked::Option(index) if (index as usize) < options.len())
 }
 
-fn own_ballots<'a>(txn: &'a RulesTxn, id: u64, words: &[String]) -> Result<&'a [Ballot], String> {
+fn public_ballot(ballot: &ChoiceAnswer) -> Option<Ballot> {
+    match ballot.picked {
+        Picked::Option(choice) => Some(Ballot {
+            voter: ballot.for_,
+            choice,
+        }),
+        _ => None,
+    }
+}
+
+fn own_ballots<'a>(
+    txn: &'a RulesTxn,
+    id: u64,
+    words: &[String],
+) -> Result<&'a [ChoiceAnswer], String> {
     let record = txn
         .state
         .rules
@@ -179,7 +181,7 @@ fn votes(txn: &RulesTxn, viewer: PlayerId) -> Vec<Vote> {
             turn: entry.turn,
             source: random_outcomes::public_source(txn, &entry.source, viewer),
             options: entry.options.clone(),
-            ballots: entry.ballots.clone(),
+            ballots: entry.ballots.iter().filter_map(public_ballot).collect(),
         })
         .collect()
 }
@@ -192,11 +194,12 @@ fn validate_votes(txn: &RulesTxn) -> Result<(), String> {
             && entry.options.iter().all(|word| !word.is_empty())
             && entry.options[0] != entry.options[1];
         let ballots_valid = entry.ballots.iter().enumerate().all(|(at, ballot)| {
-            usize::from(ballot.voter.0) < rules.players.len()
-                && usize::try_from(ballot.choice).is_ok_and(|choice| choice < entry.options.len())
+            usize::from(ballot.for_.0) < rules.players.len()
+                && ballot.by == Some(ballot.for_)
+                && names_option(ballot, &entry.options)
                 && entry.ballots[..at]
                     .iter()
-                    .all(|earlier| earlier.voter != ballot.voter)
+                    .all(|earlier| earlier.for_ != ballot.for_)
         });
         if entry.id < next
             || entry.id >= rules.next_vote

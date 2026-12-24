@@ -1,17 +1,17 @@
-//! Object, player, value, inspected, and vote choice stepping and binding.
+//! Object and inspected choice stepping and binding.
 
 use std::collections::BTreeSet;
 
 use mtg_contracts::kir::{
-    Amount, ChoiceDomain, PickedValue, Node, PlayerExpr, Pred, SetExpr, StepDecision, ValueDomain,
-    ZoneExpr,
+    Amount, ChoiceDomain, Node, PlayerExpr, Pred, SetExpr, StepDecision, ZoneExpr,
 };
 
 use super::super::{
-    AskKind, Binding, CoinFlip, Frame, Shown, Stage, Task, attach, evaluated, queries,
+    AskKind, Asked, Binding, CoinFlip, Frame, Picked, Shown, Stage, Task, attach, evaluated,
+    queries,
 };
 use super::step_kernel_task;
-use crate::engine::{Candidate, ObjectId, PlayerId, Quantity, RulesTxn, Zone, publish};
+use crate::engine::{ObjectId, PlayerId, Quantity, RulesTxn, Zone, publish};
 
 impl RulesTxn {
     /// CR 608.2d, 800.4a: a departure can change the entire mandatory domain.
@@ -138,13 +138,6 @@ pub(in crate::engine::kir::control) fn ordered(
     candidates.into_iter().map(|(_, object)| object).collect()
 }
 
-/// CR 701.38a: every seat in turn order, from `starting`.
-pub(super) fn vote_order(starting: PlayerId) -> impl Iterator<Item = PlayerId> {
-    (0..4).map(move |offset| PlayerId((starting.0 + offset) % 4))
-}
-
-/// CR 700.3, 701.20e: one answer picks a subset, either privately
-/// looked at or an entire public pile. Recovery verifies the same scope.
 pub(super) fn inspected_pick(task: &Task, node: &Node, pool: u32) -> bool {
     match task.bindings.get(&pool) {
         Some(Binding::Inspected {
@@ -187,7 +180,7 @@ pub(super) fn step_object_pick_answer(
         if choosing_for_action(txn, &task)? {
             return txn.return_kernel(task.resume);
         }
-        return bind_pick(txn, task, *var, vec![]);
+        return bind_pick(txn, task, *var, chooser, vec![]);
     }
     let objects = pending.ok_or("missing public object choice")?.objects()?;
     if !(min..=max).contains(&objects.len())
@@ -196,173 +189,7 @@ pub(super) fn step_object_pick_answer(
     {
         return Err("invalid public object choice".into());
     }
-    bind_pick(txn, task, *var, objects)
-}
-
-pub(super) fn step_vote_answer(
-    txn: &mut RulesTxn,
-    mut task: Task,
-    node: &Node,
-) -> Result<(), String> {
-    let Stage::Ask(AskKind::Vote {
-        ref mut remaining,
-        record,
-    }) = task.stage
-    else {
-        return Err("missing vote".into());
-    };
-    let input = txn.rules_mut().pending.take();
-    let voter = remaining.remove(0);
-    // CR 800.4a: a voter who has left the game casts no ballot.
-    if txn.is_live(voter) {
-        let input = input.ok_or("missing vote")?;
-        let Candidate::Instruction { index } = input.one()? else {
-            return Err("expected a vote for one word".into());
-        };
-        txn.cast_ballot(record, voter, u32::from(*index))?;
-    }
-    if !remaining.is_empty() {
-        txn.install_kernel(task);
-        return Ok(());
-    }
-    let Node::Choose { var, .. } = node else {
-        return Err("missing vote node".into());
-    };
-    // CR 701.38a: the vote's instructions read its finished tally.
-    let ballots = txn
-        .ballots(record)?
-        .iter()
-        .map(|ballot| (ballot.voter, ballot.choice))
-        .collect();
-    let mut child = task.child(0);
-    child
-        .bindings
-        .insert(*var, Binding::Ballots { record, ballots });
-    txn.install_kernel(child);
-    Ok(())
-}
-
-pub(super) fn step_value_answer(
-    txn: &mut RulesTxn,
-    task: Task,
-    node: &Node,
-    chooser: PlayerId,
-) -> Result<(), String> {
-    let input = txn.rules_mut().pending.take();
-    if !txn.is_live(chooser) {
-        return txn.return_kernel(task.resume);
-    }
-    if let Node::Choose {
-        domain: ChoiceDomain::Instructions { options },
-        ..
-    } = node
-    {
-        // CR 609.3: if no option remains, resume the enclosing
-        // sequence or iteration without requiring an answer.
-        let possible = txn.possible_options(&task, options)?;
-        if possible.is_empty() {
-            return txn.return_kernel(task.resume);
-        }
-        let input = input.ok_or("missing value decision")?;
-        let Candidate::Instruction { index } = input.one()? else {
-            return Err("expected an instruction option".into());
-        };
-        // CR 608.2d: the answer is one of the options offered.
-        if !possible.contains(index) {
-            return Err("instruction option not possible".into());
-        }
-        if node.pile_pair().is_some()
-            && let Some(events) = &mut txn.table_events
-        {
-            events.push(publish::table_events::Beat::PileChosen(chooser, *index));
-        }
-        let child = task.child(u32::from(*index) + 1);
-        txn.install_kernel(child);
-        return Ok(());
-    }
-    let Node::Choose {
-        var,
-        domain: ChoiceDomain::Value { kind },
-        ..
-    } = node
-    else {
-        return Err("missing value choice node".into());
-    };
-    let input = input.ok_or("missing value decision")?;
-    let value = if let ValueDomain::Colors { .. } = kind {
-        PickedValue::Colors {
-            colors: input.colors()?,
-        }
-    } else {
-        match input.one()? {
-            Candidate::CreatureType { kind } => PickedValue::CreatureType { kind: *kind },
-            Candidate::BasicLandType { kind } => PickedValue::BasicLandType { kind: *kind },
-            Candidate::CounterKind { counter } if task.movable_kinds(txn)?.contains(counter) => {
-                PickedValue::CounterKind {
-                    counter: counter.clone(),
-                }
-            }
-            Candidate::CardType { kind } => PickedValue::CardType { kind: *kind },
-            _ => return Err("expected a chosen value".into()),
-        }
-    };
-    if !value.within(kind) {
-        return Err("chosen value outside its domain".into());
-    }
-    let mut child = task.child(0);
-    child.bindings.insert(*var, Binding::Value(value));
-    txn.install_kernel(child);
-    Ok(())
-}
-
-pub(super) fn step_pick_players_answer(
-    txn: &mut RulesTxn,
-    task: Task,
-    node: &Node,
-) -> Result<(), String> {
-    let Stage::Ask(AskKind::PickPlayers {
-        chooser,
-        ref candidates,
-        minimum,
-        maximum,
-    }) = task.stage
-    else {
-        return Err("missing player choice".into());
-    };
-    let input = txn.rules_mut().pending.take();
-    if !txn.is_live(chooser) {
-        return txn.return_kernel(task.resume);
-    }
-    let offered: Vec<_> = candidates
-        .iter()
-        .copied()
-        .filter(|player| txn.is_live(*player))
-        .collect();
-    let chosen = if offered.is_empty() {
-        vec![]
-    } else {
-        input.ok_or("missing player choice")?.players()?
-    };
-    let maximum = maximum.min(offered.len());
-    if chosen.len() < minimum.min(maximum)
-        || chosen.len() > maximum
-        || chosen.iter().collect::<BTreeSet<_>>().len() != chosen.len()
-        || chosen.iter().any(|player| !offered.contains(player))
-    {
-        return Err("invalid kernel player choice".into());
-    }
-    let Node::Choose { var, .. } = node else {
-        return Err("missing choose node".into());
-    };
-    // Bind in the offer's (APNAP) order, not the answer's.
-    let chosen = offered
-        .into_iter()
-        .filter(|player| chosen.contains(player))
-        .collect();
-    let mut child = task.child(0);
-    child.bindings.insert(*var, Binding::Players(chosen));
-    txn.install_kernel(child);
-    Ok(())
+    bind_pick(txn, task, *var, chooser, objects)
 }
 
 pub(super) fn step_pick_inspected_answer(
@@ -468,56 +295,6 @@ pub(super) fn step_coin_flip_choice(
     Ok(())
 }
 
-pub(super) fn step_vote_choice(
-    txn: &mut RulesTxn,
-    mut task: Task,
-    starting: &PlayerExpr,
-    words: &[String],
-) -> Result<(), String> {
-    let [starting] = txn.control_players(&task, starting)?[..] else {
-        return Err("a vote starts with one player".into());
-    };
-    let remaining: Vec<_> = vote_order(starting)
-        .filter(|voter| txn.is_live(*voter))
-        .collect();
-    if remaining.is_empty() {
-        return Err("a vote has no voter".into());
-    }
-    let record = txn.begin_vote(words.to_vec())?;
-    task.stage = Stage::Ask(AskKind::Vote { remaining, record });
-    txn.install_kernel(task);
-    Ok(())
-}
-
-pub(super) fn step_value_choice(
-    txn: &mut RulesTxn,
-    mut task: Task,
-    chooser: &PlayerExpr,
-    domain: &ChoiceDomain,
-) -> Result<(), String> {
-    let Some(chooser) = txn.chooser(&task, chooser)? else {
-        return txn.return_kernel(task.resume);
-    };
-    // CR 608.2d: with no possible option, the choice does nothing.
-    if let ChoiceDomain::Instructions { options } = domain
-        && txn.possible_options(&task, options)?.is_empty()
-    {
-        return txn.return_kernel(task.resume);
-    }
-    if matches!(
-        domain,
-        ChoiceDomain::Value {
-            kind: ValueDomain::CounterKind
-        }
-    ) && task.movable_kinds(txn)?.is_empty()
-    {
-        return txn.return_kernel(task.resume);
-    }
-    task.stage = Stage::Ask(AskKind::Value { chooser });
-    txn.install_kernel(task);
-    Ok(())
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(super) fn step_object_choice(
     txn: &mut RulesTxn,
@@ -588,7 +365,7 @@ pub(super) fn step_object_choice(
         if max == 0 {
             objects.clear();
         }
-        bind_pick(txn, task, var, objects)?;
+        bind_pick(txn, task, var, player, objects)?;
     } else {
         task.stage = Stage::Ask(AskKind::Pick {
             chooser: player,
@@ -598,51 +375,6 @@ pub(super) fn step_object_choice(
         });
         txn.install_kernel(task);
     }
-    Ok(())
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn step_player_choice(
-    txn: &mut RulesTxn,
-    mut task: Task,
-    var: u32,
-    chooser: &PlayerExpr,
-    players: &PlayerExpr,
-    minimum: &Amount,
-    maximum: &Amount,
-) -> Result<(), String> {
-    let Some(player) = txn.chooser(&task, chooser)? else {
-        return txn.return_kernel(task.resume);
-    };
-    let candidates: Vec<_> = txn
-        .control_players(&task, players)?
-        .into_iter()
-        .filter(|player| txn.is_live(*player))
-        .collect();
-    let min = txn.control_amount(&task, minimum)?;
-    let max = txn.control_amount(&task, maximum)?;
-    if min.is_negative() || max < min {
-        return Err("invalid kernel choice bounds".into());
-    }
-    let bound = |q: Quantity| (q.to_u32().unwrap_or(u32::MAX) as usize).min(candidates.len());
-    let (minimum, maximum) = (bound(min), bound(max));
-    // An empty domain offers nothing, and a domain whose every
-    // candidate must be chosen has one answer; either is bound
-    // without asking, in the offer's (APNAP) order.
-    if candidates.is_empty() || maximum == 0 || minimum == candidates.len() {
-        let chosen = if maximum == 0 { vec![] } else { candidates };
-        let mut child = task.child(0);
-        child.bindings.insert(var, Binding::Players(chosen));
-        txn.install_kernel(child);
-        return Ok(());
-    }
-    task.stage = Stage::Ask(AskKind::PickPlayers {
-        chooser: player,
-        candidates,
-        minimum,
-        maximum,
-    });
-    txn.install_kernel(task);
     Ok(())
 }
 
@@ -659,6 +391,7 @@ fn bind_pick(
     txn: &mut RulesTxn,
     task: Task,
     var: u32,
+    chooser: PlayerId,
     selected: Vec<ObjectId>,
 ) -> Result<(), String> {
     let node = txn.node_at(&task)?.0;
@@ -704,7 +437,7 @@ fn bind_pick(
             },
             _ => return Err("missing inspected pool binding".into()),
         },
-        _ => Binding::Objects(selected),
+        _ => Binding::answered(Asked::own(chooser).answered(Picked::things(selected))),
     };
     child.bindings.insert(var, binding);
     txn.install_kernel(child);

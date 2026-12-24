@@ -652,11 +652,7 @@ pub(super) fn blight(
         let player = PlayerExpr::Is {
             who: Ref::BoundVar { id: member.id() },
         };
-        let each = kir::ChoiceBy::Each {
-            member: member.id(),
-            players,
-            decider: None,
-        };
+        let each = kir::ChoiceBy::each(member.id(), players);
         (each, player)
     } else {
         (kir::ChoiceBy::decision(players.clone()), players)

@@ -10,7 +10,7 @@ use mtg_contracts::{
     },
 };
 
-use super::super::{AskKind, Stage, StepProgress, Task, execution, in_turn};
+use super::super::{AskKind, Stage, StepProgress, Task, choosing, execution, in_turn};
 use crate::engine::{
     Candidate, Decision, Flag, Frame, ObjectId, PlayerId, Quantity, Reason, Rules, RulesTxn, Shape,
     stored_history,
@@ -105,7 +105,7 @@ fn object_payment_request(
     ))
 }
 
-fn value_choice_request(
+pub(in crate::engine::kir::control) fn value_choice_request(
     txn: &RulesTxn,
     task: &Task,
     player: PlayerId,
@@ -117,7 +117,7 @@ fn value_choice_request(
         ChoiceDomain::Value {
             kind: ValueDomain::CounterKind,
         } => (
-            ValueKind::CounterKind,
+            ValueKind::CounterKind.into(),
             task.movable_kinds(txn)?
                 .into_iter()
                 .map(|counter| Candidate::CounterKind { counter })
@@ -128,7 +128,7 @@ fn value_choice_request(
         ChoiceDomain::Value {
             kind: ValueDomain::CreatureType,
         } => (
-            ValueKind::CreatureType,
+            ValueKind::CreatureType.into(),
             CreatureType::all()
                 .map(|kind| Candidate::CreatureType { kind })
                 .collect(),
@@ -138,7 +138,7 @@ fn value_choice_request(
         ChoiceDomain::Value {
             kind: ValueDomain::BasicLandType,
         } => (
-            ValueKind::BasicLandType,
+            ValueKind::BasicLandType.into(),
             BasicLandType::ALL
                 .map(|kind| Candidate::BasicLandType { kind })
                 .into(),
@@ -148,7 +148,7 @@ fn value_choice_request(
         ChoiceDomain::Value {
             kind: ValueDomain::CardType { among },
         } => (
-            ValueKind::CardType,
+            ValueKind::CardType.into(),
             among
                 .iter()
                 .map(|&kind| Candidate::CardType { kind })
@@ -160,13 +160,24 @@ fn value_choice_request(
         &ChoiceDomain::Value {
             kind: ValueDomain::Colors { minimum, maximum },
         } => (
-            ValueKind::Colors,
+            ValueKind::Colors.into(),
             [Color::W, Color::U, Color::B, Color::R, Color::G]
                 .into_iter()
                 .map(|color| Candidate::Color { color })
                 .collect(),
             minimum,
             maximum,
+        ),
+        // CR 701.38a: the voter names one of the vote's words; the ballots
+        // already cast are public in the vote record (CR 101.4b).
+        ChoiceDomain::Words { words } => (
+            mtg_view::ChooseValueKind::Vote.into(),
+            (0..words.len())
+                .map(|index| u8::try_from(index).map(|index| Candidate::Instruction { index }))
+                .collect::<Result<_, _>>()
+                .map_err(|_| "too many vote words")?,
+            1,
+            1,
         ),
         // CR 608.2d, 800.4a: a concession can remove the last
         // possible option while the chooser is deciding.
@@ -176,7 +187,7 @@ fn value_choice_request(
                 return Ok(None);
             }
             (
-                ValueKind::Instruction,
+                ValueKind::Instruction.into(),
                 possible
                     .into_iter()
                     .map(|index| Candidate::Instruction { index })
@@ -189,7 +200,6 @@ fn value_choice_request(
         | ChoiceDomain::Division { .. }
         | ChoiceDomain::PerType { .. }
         | ChoiceDomain::Players { .. }
-        | ChoiceDomain::Words { .. }
         | ChoiceDomain::Value {
             kind: ValueDomain::Coin { .. } | ValueDomain::Die { .. },
         } => {
@@ -198,43 +208,10 @@ fn value_choice_request(
     };
     Ok(Some(txn.pick(
         player,
-        Reason::ChooseValue { kind: kind.into() },
+        Reason::ChooseValue { kind },
         candidates,
         minimum,
         maximum,
-    )))
-}
-
-fn vote_request(
-    txn: &RulesTxn,
-    task: &Task,
-    player: PlayerId,
-) -> Result<Option<Decision<Rules>>, String> {
-    let (
-        Node::Choose {
-            domain: ChoiceDomain::Words { words },
-            ..
-        },
-        _,
-    ) = txn.node_at(task)?
-    else {
-        return Err("missing vote node".into());
-    };
-    let candidates = (0..words.len())
-        .map(|index| {
-            u8::try_from(index)
-                .map(|index| Candidate::Instruction { index })
-                .map_err(|_| "too many vote words".to_string())
-        })
-        .collect::<Result<_, _>>()?;
-    Ok(Some(txn.pick(
-        player,
-        Reason::ChooseValue {
-            kind: mtg_view::ChooseValueKind::Vote,
-        },
-        candidates,
-        1,
-        1,
     )))
 }
 
@@ -263,31 +240,6 @@ fn optional_draws_request(
         player,
         reason,
         &[Flag::Accept, Flag::Decline],
-    )))
-}
-
-fn pick_players_request(
-    txn: &RulesTxn,
-    player: PlayerId,
-    candidates: &[PlayerId],
-    minimum: usize,
-    maximum: usize,
-) -> Result<Option<Decision<Rules>>, String> {
-    // CR 608.2d, 800.4a: one answer names every chosen player; a
-    // player who has left is not offered.
-    let offered: Vec<_> = candidates
-        .iter()
-        .filter(|player| txn.is_live(**player))
-        .map(|&player| Candidate::Player { player })
-        .collect();
-    let maximum = maximum.min(offered.len());
-    let bound = |n: usize| u32::try_from(n).map_err(|_| "too many player candidates");
-    Ok(Some(txn.pick(
-        player,
-        Reason::ResolveEntityChoice,
-        offered,
-        bound(minimum.min(maximum))?,
-        bound(maximum)?,
     )))
 }
 
@@ -416,28 +368,11 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
     if matches!(task.stage, Stage::Ask(AskKind::ObjectPayment { .. })) {
         return object_payment_request(txn, task, player);
     }
-    if matches!(task.stage, Stage::Ask(AskKind::Value { .. })) {
-        return value_choice_request(txn, task, player);
-    }
-    if matches!(task.stage, Stage::Ask(AskKind::Each { .. })) {
-        return txn.each_request(task, player);
-    }
-    // CR 701.38a: the voter names one of the vote's words; the ballots
-    // already cast are public in the vote record (CR 101.4b).
-    if matches!(task.stage, Stage::Ask(AskKind::Vote { .. })) {
-        return vote_request(txn, task, player);
+    if matches!(task.stage, Stage::Ask(AskKind::Choosing { .. })) {
+        return choosing::request(txn, task, player);
     }
     if let Stage::Ask(AskKind::OptionalDraws { choices, .. }) = &task.stage {
         return optional_draws_request(txn, task, player, choices);
-    }
-    if let Stage::Ask(AskKind::PickPlayers {
-        candidates,
-        minimum,
-        maximum,
-        ..
-    }) = &task.stage
-    {
-        return pick_players_request(txn, player, candidates, *minimum, *maximum);
     }
     if let Stage::Ask(AskKind::PickInspected {
         eligible,
@@ -489,9 +424,6 @@ fn still_offered(txn: &RulesTxn, task: &Task) -> Result<bool, String> {
     match (&task.stage, txn.node_at(task)?.0) {
         (Stage::Ask(AskKind::Optional { .. }), Node::Optional { node, .. }) => {
             txn.performable(task, node)
-        }
-        (Stage::Ask(AskKind::PickPlayers { candidates, .. }), _) => {
-            Ok(candidates.iter().any(|player| txn.is_live(*player)))
         }
         (Stage::Ask(AskKind::Divide { candidates, .. }), _) => Ok(txn.division_offered(candidates)),
         // CR 701.20e, 800.4a: asked while any inspected card remains, even

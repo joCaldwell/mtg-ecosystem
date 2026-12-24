@@ -8,8 +8,8 @@ use crate::kir::{
 use crate::{CardKind, Color, HybridPayment, ManaCost, Quantity, SpellProgram};
 
 use super::{
-    CardTypeName, ChoiceBy, ChoiceDomain, PickedValue, Cond, ManaRequirement, Node, PaidX,
-    PaidXValue, ReflexiveWhen, ResolutionCost, Take, TakeFrom, ValueDomain, ValueKind,
+    CardTypeName, ChoiceBy, ChoiceDomain, Cond, ManaRequirement, Node, PaidX, PaidXValue,
+    PickedValue, ReflexiveWhen, ResolutionCost, Take, TakeFrom, ValueDomain, ValueKind,
 };
 
 impl ManaRequirement {
@@ -66,12 +66,23 @@ impl ChoiceBy {
         Self::Decision { player }
     }
 
-    /// The one deciding player; a random outcome, a vote and a choice for
-    /// each player have none.
+    /// One question for each of `players`, answered by that player.
+    pub fn each(member: u32, players: PlayerExpr) -> Self {
+        Self::Each {
+            member,
+            players,
+            decider: None,
+            start: None,
+            vote: false,
+        }
+    }
+
+    /// The one deciding player; a random outcome and a choice for each
+    /// player have none.
     pub fn decider(&self) -> Option<&PlayerExpr> {
         match self {
             Self::Decision { player } => Some(player),
-            Self::Random { .. } | Self::Vote { .. } | Self::Each { .. } => None,
+            Self::Random { .. } | Self::Each { .. } => None,
         }
     }
 }

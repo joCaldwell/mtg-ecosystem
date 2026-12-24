@@ -274,6 +274,8 @@ pub(super) fn keep(
             member: member.hold(),
             players: players.clone(),
             decider: you_choose.then(|| PlayerExpr::you(cx.context)),
+            start: None,
+            vote: false,
         },
         domain,
         crate::operands::ChosenObjects {

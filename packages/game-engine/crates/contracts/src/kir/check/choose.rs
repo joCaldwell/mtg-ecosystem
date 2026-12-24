@@ -58,10 +58,17 @@ impl Walk<'_, '_> {
             // through `Amount::Votes`.
             Node::Choose {
                 var,
-                chooser: ChoiceBy::Vote { starting },
+                chooser:
+                    ChoiceBy::Each {
+                        member,
+                        players,
+                        decider: None,
+                        start: Some(start),
+                        vote: true,
+                    },
                 domain: ChoiceDomain::Words { words },
                 body,
-            } => self.choose_vote(*var, starting, words, body),
+            } => self.choose_vote(*var, *member, players, start, words, body),
             // CR 101.4, 608.2d, 608.2f: "each player may [act]". Each live
             // member says yes or no in APNAP order; the members who said
             // yes are bound together as `var` for a body performed once.
@@ -72,6 +79,8 @@ impl Walk<'_, '_> {
                         member,
                         players,
                         decider: None,
+                        start: None,
+                        vote: false,
                     },
                 domain:
                     ChoiceDomain::Players {
@@ -101,6 +110,8 @@ impl Walk<'_, '_> {
                         member,
                         players,
                         decider,
+                        start: None,
+                        vote: false,
                     },
                 domain,
                 body,
@@ -110,7 +121,7 @@ impl Walk<'_, '_> {
                 ..
             } => kind("a per-type choice is made for each player"),
             Node::Choose {
-                chooser: ChoiceBy::Vote { .. },
+                chooser: ChoiceBy::Each { vote: true, .. } | ChoiceBy::Each { start: Some(_), .. },
                 ..
             }
             | Node::Choose {

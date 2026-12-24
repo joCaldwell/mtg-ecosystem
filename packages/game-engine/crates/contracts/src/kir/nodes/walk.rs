@@ -318,7 +318,7 @@ impl Node {
                 // CR 701.38a: one vote performs its body once; CR 101.4:
                 // so do the choices made for each player.
                 Self::Choose {
-                    chooser: ChoiceBy::Vote { .. } | ChoiceBy::Each { .. },
+                    chooser: ChoiceBy::Each { .. },
                     ..
                 } => true,
                 Self::ForEach {

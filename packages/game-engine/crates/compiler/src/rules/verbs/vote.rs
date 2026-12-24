@@ -1,6 +1,6 @@
 //! CR 701.38a-b: "starting with you, each player votes for <word> or
 //! <word>" and the instructions after it that read its tally. It lowers to
-//! one [`kir::Node::Choose`] by [`kir::ChoiceBy::Vote`] over
+//! one [`kir::Node::Choose`] by a voting [`kir::ChoiceBy::Each`] over
 //! [`kir::ChoiceDomain::Words`]; every later sentence of the block lowers
 //! inside it, so "for each <word> vote" ([`kir::Amount::Votes`]) and "if
 //! <word> gets more votes [or the vote is tied]" read the finished vote.
@@ -86,6 +86,7 @@ pub(super) fn lower(
         return Err(reject("unread"));
     }
     let vote = cx.vars.bind();
+    let member = cx.vars.bind().id();
     let var = vote.id();
     let chosen = crate::operands::bind_chosen(var, crate::operands::Chosen::Vote(words.clone()));
     let mut nodes = Vec::new();
@@ -134,7 +135,13 @@ pub(super) fn lower(
         source_block: cx.source_block,
         node: kir::Node::Choose {
             var,
-            chooser: kir::ChoiceBy::Vote { starting: player },
+            chooser: kir::ChoiceBy::Each {
+                member,
+                players: PlayerExpr::EachPlayer,
+                decider: None,
+                start: Some(player),
+                vote: true,
+            },
             domain: kir::ChoiceDomain::Words { words },
             body: Box::new(body),
         },

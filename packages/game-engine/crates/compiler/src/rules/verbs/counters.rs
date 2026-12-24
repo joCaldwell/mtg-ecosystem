@@ -110,11 +110,7 @@ pub(super) fn member_choice(
     let up_to = may || selection.up_to == Some(true);
     let domain = choose_object::selected(set, Some((&selection.count, up_to)), None)?;
     Ok(Some((
-        kir::ChoiceBy::Each {
-            member: member.hold(),
-            players: players.clone(),
-            decider: None,
-        },
+        kir::ChoiceBy::each(member.hold(), players.clone()),
         domain,
         crate::operands::ChosenObjects {
             rest,

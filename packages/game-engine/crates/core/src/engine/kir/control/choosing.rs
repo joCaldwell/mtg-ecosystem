@@ -1,0 +1,724 @@
+//! CR 608.2d: the questions of a resolving choice, asked one at a time, and
+//! the record their answers make. One player's choice is one question; a
+//! choice for each player (CR 101.4, 101.4b-c) and a vote (CR 701.38a) ask
+//! every member in turn, and the body then acts once on all the answers.
+
+use super::execution::{capped, hidden_pick, ordered};
+use super::*;
+use mtg_contracts::kir::{CardTypeName, PickedValue};
+
+/// One part of a member's question: the objects it may keep and its count
+/// bounds, for one type when the domain names types.
+struct Part {
+    kind: Option<CardTypeName>,
+    candidates: Vec<ObjectId>,
+    minimum: usize,
+    maximum: usize,
+    /// CR 402.3: from a hand, whether to ask ([`hidden_pick`]).
+    hidden: Option<bool>,
+}
+
+impl Part {
+    /// Nothing is left to choose: none may be taken, or all must be.
+    fn forced(&self) -> bool {
+        match self.hidden {
+            Some(asked) => !asked,
+            None => self.maximum == 0 || self.candidates.len() <= self.minimum,
+        }
+    }
+
+    fn admits(&self, objects: &[ObjectId]) -> bool {
+        (self.minimum..=self.maximum).contains(&objects.len())
+            && objects.iter().collect::<BTreeSet<_>>().len() == objects.len()
+            && objects.iter().all(|o| self.candidates.contains(o))
+    }
+}
+
+/// A choice as its node states it.
+struct Choice<'n> {
+    var: u32,
+    chooser: &'n ChoiceBy,
+    domain: &'n ChoiceDomain,
+    body: &'n Node,
+}
+
+impl Choice<'_> {
+    /// CR 608.2d: each member says yes or no ("each player may").
+    fn yes_or_no(&self) -> bool {
+        matches!(self.chooser, ChoiceBy::Each { .. })
+            && matches!(self.domain, ChoiceDomain::Players { .. })
+    }
+
+    fn vote(&self) -> bool {
+        matches!(self.chooser, ChoiceBy::Each { vote: true, .. })
+    }
+
+    /// One player makes every choice, so without them there is none.
+    fn one_chooser(&self) -> bool {
+        !matches!(self.chooser, ChoiceBy::Each { decider: None, .. })
+    }
+}
+
+fn choice(node: &Node) -> Result<Choice<'_>, String> {
+    match node {
+        Node::Choose {
+            var,
+            chooser: chooser @ (ChoiceBy::Decision { .. } | ChoiceBy::Each { .. }),
+            domain,
+            body,
+        } => Ok(Choice {
+            var: *var,
+            chooser,
+            domain,
+            body,
+        }),
+        _ => Err("missing choice node".into()),
+    }
+}
+
+/// `task` with the asked member bound, as the member's question reads it.
+fn asking(task: &Task, choice: &Choice<'_>, asked: Asked) -> Task {
+    let mut probe = task.clone();
+    if let ChoiceBy::Each { member, .. } = choice.chooser {
+        probe
+            .bindings
+            .insert(*member, Binding::Players(vec![asked.for_]));
+    }
+    probe
+}
+
+/// What there is to ask a member.
+enum Offer {
+    Ask,
+    /// CR 609.3: nothing is possible, so nobody is asked and nothing is
+    /// recorded.
+    Skip,
+    /// The one possible answer, made without asking.
+    Only(Picked),
+}
+
+fn offer(txn: &RulesTxn, task: &Task, choice: &Choice<'_>, asked: Asked) -> Result<Offer, String> {
+    let ask = |possible| if possible { Offer::Ask } else { Offer::Skip };
+    Ok(match choice.domain {
+        ChoiceDomain::Value {
+            kind: ValueDomain::CounterKind,
+        } => ask(!task.movable_kinds(txn)?.is_empty()),
+        ChoiceDomain::Value { .. } | ChoiceDomain::Words { .. } => Offer::Ask,
+        ChoiceDomain::Instructions { options } => {
+            ask(!txn.possible_options(task, options)?.is_empty())
+        }
+        // CR 608.2d: a member who can't act is not offered the action.
+        ChoiceDomain::Players { .. } if choice.yes_or_no() => {
+            let mut acting = task.child(0);
+            acting
+                .bindings
+                .insert(choice.var, Binding::Players(vec![asked.for_]));
+            ask(txn.performable(&acting, choice.body)?)
+        }
+        // An empty domain offers nothing, and a domain whose every
+        // candidate must be chosen has one answer.
+        ChoiceDomain::Players { .. } => {
+            let (candidates, minimum, maximum) = player_offer(txn, task, choice.domain)?;
+            if maximum == 0 {
+                Offer::Only(Picked::Nothing)
+            } else if minimum == candidates.len() {
+                Offer::Only(Picked::players(candidates))
+            } else {
+                Offer::Ask
+            }
+        }
+        ChoiceDomain::Objects { .. } | ChoiceDomain::PerType { .. } => {
+            let parts = parts(txn, task, choice, asked)?;
+            if !parts.iter().all(Part::forced) {
+                return Ok(Offer::Ask);
+            }
+            let taken = parts.into_iter().filter(|part| part.maximum > 0);
+            Offer::Only(kept(taken.map(|part| part.candidates)))
+        }
+        ChoiceDomain::Division { .. } => return Err("a division asks its own question".into()),
+    })
+}
+
+/// CR 205.2b: one permanent can fill several types' slots but is kept only once.
+fn kept(slots: impl Iterator<Item = Vec<ObjectId>>) -> Picked {
+    let mut objects = Vec::new();
+    for object in slots.flatten() {
+        if !objects.contains(&object) {
+            objects.push(object);
+        }
+    }
+    Picked::things(objects)
+}
+
+/// CR 608.2d, 800.4a: the players still in the game to choose among, and how
+/// many of them.
+pub(super) fn player_offer(
+    txn: &RulesTxn,
+    task: &Task,
+    domain: &ChoiceDomain,
+) -> Result<(Vec<PlayerId>, usize, usize), String> {
+    let ChoiceDomain::Players {
+        players,
+        minimum,
+        maximum,
+    } = domain
+    else {
+        return Err("missing player choice".into());
+    };
+    let mut candidates = txn.control_players(task, players)?;
+    candidates.retain(|player| txn.is_live(*player));
+    let min = txn.control_amount(task, minimum)?;
+    let max = txn.control_amount(task, maximum)?;
+    if min.is_negative() || max < min {
+        return Err("invalid kernel choice bounds".into());
+    }
+    let (min, max) = (
+        capped(&min, candidates.len()),
+        capped(&max, candidates.len()),
+    );
+    Ok((candidates, min, max))
+}
+
+/// The parts of `member`'s one question that have a candidate, in printed
+/// order (CR 101.4c), each with its candidates in `asked`'s handle order.
+fn parts(
+    txn: &RulesTxn,
+    task: &Task,
+    choice: &Choice<'_>,
+    asked: Asked,
+) -> Result<Vec<Part>, String> {
+    let probe = asking(task, choice, asked);
+    let mut parts = Vec::new();
+    match choice.domain {
+        ChoiceDomain::PerType { set, types } => {
+            let SetExpr::Matching { zone, filter } = set else {
+                return Err("invalid per-type set".into());
+            };
+            for &kind in types {
+                // CR 110.4: a type no admitted object has (battle) offers nothing.
+                let Some(card) = kind.card_kind() else {
+                    continue;
+                };
+                let mut filter = filter.clone();
+                filter.0.push(Atom::Type { kind: card });
+                let set = SetExpr::Matching {
+                    zone: zone.clone(),
+                    filter,
+                };
+                parts.push(Part {
+                    kind: Some(kind),
+                    candidates: txn.control_objects(&probe, &set)?,
+                    minimum: 1,
+                    maximum: 1,
+                    hidden: None,
+                });
+            }
+        }
+        ChoiceDomain::Objects {
+            set,
+            minimum,
+            maximum,
+        } => {
+            let candidates = txn.control_objects(&probe, set)?;
+            let min = txn.control_amount(&probe, minimum)?;
+            let max = txn.control_amount(&probe, maximum)?;
+            if min.is_negative() || max < min {
+                return Err("invalid kernel choice bounds".into());
+            }
+            let minimum = capped(&min, candidates.len());
+            parts.push(Part {
+                kind: None,
+                hidden: hidden_pick(txn, &probe, set, candidates.len(), minimum)?,
+                minimum,
+                maximum: capped(&max, candidates.len()),
+                candidates,
+            });
+        }
+        _ => return Err("invalid choice for each player".into()),
+    }
+    parts.retain(|part| part.hidden == Some(true) || !part.candidates.is_empty());
+    for part in &mut parts {
+        part.candidates = ordered(txn, asked.by, std::mem::take(&mut part.candidates));
+    }
+    Ok(parts)
+}
+
+/// Every seat in the order a choice asks: APNAP (CR 101.4), or turn order from
+/// a named first player (CR 701.38a).
+fn asking_order(
+    txn: &RulesTxn,
+    task: &Task,
+    start: Option<&PlayerExpr>,
+) -> Result<Vec<PlayerId>, String> {
+    let Some(start) = start else {
+        return Ok(txn.apnap_seats().collect());
+    };
+    let [first] = txn.control_players(task, start)?[..] else {
+        return Err("a choice in turn order starts with one player".into());
+    };
+    Ok((0..4)
+        .map(|offset| PlayerId((first.0 + offset) % 4))
+        .collect())
+}
+
+fn progress(task: &mut Task) -> Result<(&mut Vec<Asked>, &mut Vec<ChoiceAnswer>), String> {
+    match &mut task.stage {
+        Stage::Ask(AskKind::Choosing {
+            remaining, answers, ..
+        }) => Ok((remaining, answers)),
+        _ => Err("missing choice".into()),
+    }
+}
+
+pub(super) fn begin(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<(), String> {
+    let choice = choice(node)?;
+    let asked: Vec<_> = match choice.chooser {
+        ChoiceBy::Each {
+            players,
+            decider,
+            start,
+            ..
+        } => {
+            let decider = match decider {
+                Some(decider) => match txn.chooser(&task, decider)? {
+                    Some(player) => Some(player),
+                    None => return txn.return_kernel(task.resume),
+                },
+                None => None,
+            };
+            let named = txn.control_players(&task, players)?;
+            asking_order(txn, &task, start.as_ref())?
+                .into_iter()
+                .filter(|seat| named.contains(seat) && txn.is_live(*seat))
+                .map(|seat| Asked {
+                    by: decider.unwrap_or(seat),
+                    for_: seat,
+                })
+                .collect()
+        }
+        ChoiceBy::Decision { player } => match txn.chooser(&task, player)? {
+            Some(player) => vec![Asked::own(player)],
+            None => return txn.return_kernel(task.resume),
+        },
+        ChoiceBy::Random { .. } => return Err("chance asks nobody".into()),
+    };
+    let vote = match choice.domain {
+        ChoiceDomain::Words { words } if choice.vote() => {
+            if asked.is_empty() {
+                return Err("a vote has no voter".into());
+            }
+            Some(txn.begin_vote(words.clone())?)
+        }
+        _ => None,
+    };
+    task.stage = Stage::Ask(AskKind::Choosing {
+        remaining: asked.clone(),
+        asked,
+        answers: Vec::new(),
+        vote,
+    });
+    advance(txn, task, node)
+}
+
+/// Records what a member with no real choice must choose and asks the next
+/// member who has one; once every member is done, performs the body.
+fn advance(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<(), String> {
+    let choice = choice(node)?;
+    while let Some(&asked) = progress(&mut task)?.0.first() {
+        // CR 800.4a: a member who left the game is skipped.
+        let offer = if txn.is_live(asked.for_) {
+            offer(txn, &task, &choice, asked)?
+        } else {
+            Offer::Skip
+        };
+        let (remaining, answers) = progress(&mut task)?;
+        match offer {
+            Offer::Ask => {
+                txn.install_kernel(task);
+                return Ok(());
+            }
+            Offer::Skip => {}
+            Offer::Only(picked) => answers.push(asked.answered(picked)),
+        }
+        remaining.remove(0);
+    }
+    finish(txn, task, &choice)
+}
+
+/// Performs what the answers decide: the chosen instruction, or the body.
+fn finish(txn: &mut RulesTxn, mut task: Task, choice: &Choice<'_>) -> Result<(), String> {
+    let Stage::Ask(AskKind::Choosing {
+        mut answers, vote, ..
+    }) = std::mem::take(&mut task.stage)
+    else {
+        return Err("missing choice".into());
+    };
+    if let ChoiceDomain::Instructions { .. } = choice.domain {
+        return match answers[..] {
+            [
+                ChoiceAnswer {
+                    picked: Picked::Option(index),
+                    ..
+                },
+            ] => {
+                txn.install_kernel(task.child(index + 1));
+                Ok(())
+            }
+            _ => txn.return_kernel(task.resume),
+        };
+    }
+    if choice.yes_or_no() {
+        // CR 608.2f, 800.4a: the members still in the game who said yes act
+        // together, once; "who does" reads them.
+        answers.retain(|answer| txn.is_live(answer.for_));
+        let accepted: Vec<_> = answers
+            .iter()
+            .filter(|answer| answer.picked != Picked::Nothing)
+            .map(|answer| answer.for_)
+            .collect();
+        super::evaluated::record_players(txn, &task, accepted.clone())?;
+        if accepted.is_empty() {
+            return txn.return_kernel(task.resume);
+        }
+    }
+    // CR 609.3: a value nobody could name is read by nothing.
+    if answers.is_empty() && matches!(choice.domain, ChoiceDomain::Value { .. }) {
+        return txn.return_kernel(task.resume);
+    }
+    let mut child = task.child(0);
+    child
+        .bindings
+        .insert(choice.var, Binding::Answers { answers, vote });
+    txn.install_kernel(child);
+    Ok(())
+}
+
+pub(super) fn answer(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<(), String> {
+    // CR 608.2d, 610.3: a card returning as a departed player's permanent leaves
+    // can change the offer an answer was accepted for, so ask again.
+    let pending = txn.state.rules.pending.as_ref();
+    let stale = pending.is_some_and(|input| txn.validate_pending(input).is_err());
+    let input = txn.rules_mut().pending.take();
+    let choice = choice(node)?;
+    let Stage::Ask(AskKind::Choosing {
+        ref remaining,
+        vote,
+        ..
+    }) = task.stage
+    else {
+        return Err("missing choice".into());
+    };
+    let asked = *remaining.first().ok_or("missing member")?;
+    if choice.one_chooser() && !txn.is_live(asked.by) {
+        return txn.return_kernel(task.resume);
+    }
+    // CR 800.4a: a member who left while asked is skipped, and one with
+    // nothing left to choose is no longer asked.
+    let open = txn.is_live(asked.for_) && matches!(offer(txn, &task, &choice, asked)?, Offer::Ask);
+    if !open {
+        return advance(txn, task, node);
+    }
+    if stale {
+        txn.install_kernel(task);
+        return Ok(());
+    }
+    let input = input.ok_or("missing answer to a choice")?;
+    let picked = picked(txn, &task, node, &choice, asked, input)?;
+    let answer = asked.answered(picked);
+    if let Some(record) = vote {
+        txn.cast_ballot(record, answer.clone())?;
+    }
+    let (remaining, answers) = progress(&mut task)?;
+    remaining.remove(0);
+    answers.push(answer);
+    advance(txn, task, node)
+}
+
+/// The answer `input` gives, checked against what was offered.
+fn picked(
+    txn: &mut RulesTxn,
+    task: &Task,
+    node: &Node,
+    choice: &Choice<'_>,
+    asked: Asked,
+    input: PendingInput,
+) -> Result<Picked, String> {
+    match choice.domain {
+        ChoiceDomain::Value { kind } => picked_value(txn, task, kind, &input).map(Picked::Value),
+        ChoiceDomain::Words { words } => match input.one()? {
+            Candidate::Instruction { index } if usize::from(*index) < words.len() => {
+                Ok(Picked::Option(u32::from(*index)))
+            }
+            _ => Err("expected one of the named words".into()),
+        },
+        ChoiceDomain::Instructions { options } => {
+            let Candidate::Instruction { index } = *input.one()? else {
+                return Err("expected an instruction option".into());
+            };
+            // CR 608.2d: the answer is one of the options offered.
+            if !txn.possible_options(task, options)?.contains(&index) {
+                return Err("instruction option not possible".into());
+            }
+            if node.pile_pair().is_some()
+                && let Some(events) = &mut txn.table_events
+            {
+                events.push(publish::table_events::Beat::PileChosen(asked.by, index));
+            }
+            Ok(Picked::Option(u32::from(index)))
+        }
+        ChoiceDomain::Players { .. } if choice.yes_or_no() => {
+            let yes = input.flag(Flag::Accept)?;
+            optional_answered(txn, task, node, asked.for_, yes, None)?;
+            Ok(Picked::players(
+                yes.then_some(asked.for_).into_iter().collect(),
+            ))
+        }
+        ChoiceDomain::Players { .. } => {
+            let (mut offered, minimum, maximum) = player_offer(txn, task, choice.domain)?;
+            let chosen = input.players()?;
+            if !(minimum..=maximum).contains(&chosen.len())
+                || chosen.iter().collect::<BTreeSet<_>>().len() != chosen.len()
+                || chosen.iter().any(|player| !offered.contains(player))
+            {
+                return Err("invalid kernel player choice".into());
+            }
+            // Bind in the offer's (APNAP) order, not the answer's.
+            offered.retain(|player| chosen.contains(player));
+            Ok(Picked::players(offered))
+        }
+        ChoiceDomain::Objects { .. } | ChoiceDomain::PerType { .. } => {
+            let parts = parts(txn, task, choice, asked)?;
+            let picks = input.objects_by_slot()?;
+            if picks.len() != parts.len()
+                || !parts.iter().zip(&picks).all(|(part, o)| part.admits(o))
+            {
+                return Err("invalid choice for each player".into());
+            }
+            Ok(kept(picks.into_iter()))
+        }
+        ChoiceDomain::Division { .. } => Err("a division asks its own question".into()),
+    }
+}
+
+fn picked_value(
+    txn: &RulesTxn,
+    task: &Task,
+    domain: &ValueDomain,
+    input: &PendingInput,
+) -> Result<PickedValue, String> {
+    let value = if let ValueDomain::Colors { .. } = domain {
+        PickedValue::Colors {
+            colors: input.colors()?,
+        }
+    } else {
+        match input.one()? {
+            Candidate::CreatureType { kind } => PickedValue::CreatureType { kind: *kind },
+            Candidate::BasicLandType { kind } => PickedValue::BasicLandType { kind: *kind },
+            Candidate::CounterKind { counter } if task.movable_kinds(txn)?.contains(counter) => {
+                PickedValue::CounterKind {
+                    counter: counter.clone(),
+                }
+            }
+            Candidate::CardType { kind } => PickedValue::CardType { kind: *kind },
+            _ => return Err("expected a chosen value".into()),
+        }
+    };
+    if !value.within(domain) {
+        return Err("chosen value outside its domain".into());
+    }
+    Ok(value)
+}
+
+/// CR 101.4a-b: the asked player sees every earlier choice, but not what
+/// was picked from a hand.
+pub(super) fn request(
+    txn: &RulesTxn,
+    task: &Task,
+    player: PlayerId,
+) -> Result<Option<Decision<Rules>>, String> {
+    let Stage::Ask(AskKind::Choosing { remaining, .. }) = &task.stage else {
+        return Err("missing choice".into());
+    };
+    let asked = *remaining.first().ok_or("missing member")?;
+    let choice = choice(txn.node_at(task)?.0)?;
+    let bound = |n| u32::try_from(n).map_err(|_| "too many public candidates");
+    match choice.domain {
+        ChoiceDomain::Value { .. }
+        | ChoiceDomain::Words { .. }
+        | ChoiceDomain::Instructions { .. } => {
+            return queries::value_choice_request(txn, task, player);
+        }
+        // CR 608.2d: the member says whether they act.
+        ChoiceDomain::Players { .. } if choice.yes_or_no() => {
+            return Ok(Some(txn.pick_flags(
+                player,
+                Reason::OptionalEffect,
+                &[Flag::Accept, Flag::Decline],
+            )));
+        }
+        // CR 608.2d: one answer names every chosen player.
+        ChoiceDomain::Players { .. } => {
+            let (offered, minimum, maximum) = player_offer(txn, task, choice.domain)?;
+            if offered.is_empty() {
+                return Ok(None);
+            }
+            return Ok(Some(
+                txn.pick(
+                    player,
+                    Reason::ResolveEntityChoice,
+                    offered
+                        .into_iter()
+                        .map(|player| Candidate::Player { player })
+                        .collect(),
+                    bound(minimum)?,
+                    bound(maximum)?,
+                ),
+            ));
+        }
+        _ => {}
+    }
+    let parts = parts(txn, task, &choice, asked)?;
+    if parts.is_empty() {
+        return Ok(None);
+    }
+    // CR 205.2b: a permanent of several types is one candidate, allowed in
+    // each of their slots.
+    let offered: BTreeSet<_> = parts.iter().flat_map(|part| &part.candidates).collect();
+    let offered = ordered(txn, player, offered.into_iter().copied().collect());
+    let slots = parts
+        .iter()
+        .map(|part| {
+            Ok(Slot {
+                role: SlotRole::Choice,
+                subject: None,
+                allowed: (0..)
+                    .zip(&offered)
+                    .filter_map(|(i, object)| part.candidates.contains(object).then_some(i))
+                    .collect(),
+                min: bound(part.minimum)?,
+                max: bound(part.maximum)?,
+                repeat: false,
+            })
+        })
+        .collect::<Result<_, String>>()?;
+    Ok(Some(
+        txn.decision(
+            player,
+            Reason::ChooseForEach {
+                member: asked.for_,
+                types: parts.iter().filter_map(|part| part.kind).collect(),
+            },
+            offered
+                .into_iter()
+                .map(|object| Candidate::Object { object })
+                .collect(),
+            Shape::Pick {
+                slots,
+                rules: vec![],
+            },
+        ),
+    ))
+}
+
+/// The saved progress asks the players the node names, in its order, and
+/// holds one fitting answer for each member who has answered.
+pub(super) fn validate(txn: &RulesTxn, task: &Task, node: &Node) -> Result<(), String> {
+    let invalid = || Err("invalid choice progress".to_string());
+    let choice = choice(node)?;
+    let Stage::Ask(AskKind::Choosing {
+        asked,
+        remaining,
+        answers,
+        vote,
+    }) = &task.stage
+    else {
+        return Err("missing choice".into());
+    };
+    let Some(done) = asked.len().checked_sub(remaining.len()) else {
+        return invalid();
+    };
+    let done = &asked[..done];
+    if remaining.is_empty() || asked[done.len()..] != remaining[..] {
+        return invalid();
+    }
+    match choice.chooser {
+        ChoiceBy::Decision { player } => {
+            let [only] = asked[..] else {
+                return invalid();
+            };
+            if only != Asked::own(only.by) || txn.control_players(task, player)? != [only.by] {
+                return Err("kernel choice differs from its chooser".into());
+            }
+        }
+        ChoiceBy::Each {
+            players,
+            decider,
+            start,
+            ..
+        } => {
+            let decider = match decider {
+                Some(expression) => match txn.control_players(task, expression)?[..] {
+                    [player] => Some(player),
+                    _ => return invalid(),
+                },
+                None => None,
+            };
+            // CR 800.4a: a member who has left since the choice began keeps
+            // its seat in the saved order; the denoted players are only the live ones.
+            let members = txn.control_players(task, players)?;
+            let mut order = asking_order(txn, task, start.as_ref())?.into_iter();
+            if !asked.iter().all(|asked| {
+                asked.by == decider.unwrap_or(asked.for_)
+                    && (members.contains(&asked.for_) || !txn.is_live(asked.for_))
+                    && order.any(|seat| seat == asked.for_)
+            }) {
+                return invalid();
+            }
+        }
+        ChoiceBy::Random { .. } => return invalid(),
+    }
+    let mut seats = done.iter();
+    if !answers.iter().all(|answer| {
+        seats.any(|asked| asked.for_ == answer.for_ && Some(asked.by) == answer.by)
+            && fits(answer, choice.domain)
+    }) {
+        return invalid();
+    }
+    match (vote, choice.domain) {
+        (None, _) if !choice.vote() => Ok(()),
+        // CR 701.38a: the vote is this resolution's own record between the
+        // node's words. Every player still in the game votes; a ballot cast
+        // before its voter left stays (CR 800.4a).
+        (Some(record), ChoiceDomain::Words { words })
+            if choice.vote()
+                && txn.own_ballots(*record, words)? == answers
+                && (0..4)
+                    .map(PlayerId)
+                    .filter(|seat| txn.is_live(*seat))
+                    .all(|seat| {
+                        remaining.iter().any(|asked| asked.for_ == seat)
+                            || answers.iter().any(|answer| answer.for_ == seat)
+                    }) =>
+        {
+            Ok(())
+        }
+        _ => Err("invalid vote progress".into()),
+    }
+}
+
+/// Whether a saved answer is one the domain can have.
+pub(super) fn fits(answer: &ChoiceAnswer, domain: &ChoiceDomain) -> bool {
+    answer.picked.is_canonical()
+        && match (&answer.picked, domain) {
+            (Picked::Value(value), ChoiceDomain::Value { kind }) => value.within(kind),
+            (Picked::Option(index), ChoiceDomain::Words { words }) => {
+                (*index as usize) < words.len()
+            }
+            (
+                Picked::Things(_) | Picked::Nothing,
+                ChoiceDomain::Objects { .. } | ChoiceDomain::PerType { .. },
+            )
+            | (Picked::Players(_) | Picked::Nothing, ChoiceDomain::Players { .. }) => true,
+            _ => false,
+        }
+}

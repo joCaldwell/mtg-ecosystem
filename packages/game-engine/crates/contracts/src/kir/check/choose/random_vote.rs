@@ -95,12 +95,20 @@ impl Walk<'_, '_> {
     pub(super) fn choose_vote(
         &mut self,
         var: u32,
+        member: u32,
+        players: &PlayerExpr,
         starting: &PlayerExpr,
         words: &[String],
         body: &Node,
     ) -> Result<(), KirError> {
         self.control_player(starting, true)?;
+        self.control_player(players, false)?;
+        self.bind(member, RefKind::Player)?;
+        self.bound.pop();
         if !self.scan {
+            if *players != PlayerExpr::EachPlayer {
+                return unaudited("every player votes");
+            }
             if !starting.is_you() {
                 return unaudited("a vote starts with its controller");
             }

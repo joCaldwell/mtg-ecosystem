@@ -129,10 +129,7 @@ pub(super) fn step_chooser_answer(
         | Stage::Repeat { .. }
         | Stage::Order { .. }
         | Stage::Complete { .. }
-        | Stage::Ask(AskKind::Value { .. })
-        | Stage::Ask(AskKind::Vote { .. })
-        | Stage::Ask(AskKind::Each { .. })
-        | Stage::Ask(AskKind::PickPlayers { .. })
+        | Stage::Ask(AskKind::Choosing { .. })
         | Stage::Ask(AskKind::Divide { .. })
         | Stage::Ask(AskKind::Mana { .. })
         | Stage::Ask(AskKind::PickInspected { .. })

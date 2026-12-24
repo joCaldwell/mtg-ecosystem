@@ -2,7 +2,7 @@
 
 use mtg_contracts::Keyword;
 use mtg_contracts::kir::{
-    Amount, Change, ChangeOp, PickedValue, ColorsValue, Evaluated, Fixed, Lasting, PlayerExpr, Ref,
+    Amount, Change, ChangeOp, ColorsValue, Evaluated, Fixed, Lasting, PickedValue, PlayerExpr, Ref,
     Resolved, SetExpr, SubtypeFamily, SubtypesValue, Verb, ZoneExpr,
 };
 
@@ -274,8 +274,7 @@ fn resolve_nested_change(
             op,
             colors: ColorsValue::Chosen { var },
         } => {
-            let Some(Binding::Value(PickedValue::Colors { colors })) = task.bindings.get(var)
-            else {
+            let Some(PickedValue::Colors { colors }) = task.value(*var) else {
                 return Err("missing chosen colors".into());
             };
             ResolvedChange::Colors {
@@ -290,11 +289,8 @@ fn resolve_nested_change(
             family,
             subtypes: SubtypesValue::Chosen { var },
         } => {
-            let subtype = match task.bindings.get(var) {
-                Some(Binding::Value(value)) => value.subtype(),
-                _ => None,
-            };
-            let subtype = subtype.ok_or("missing chosen subtype")?;
+            let subtype = (task.value(*var).and_then(PickedValue::subtype))
+                .ok_or("missing chosen subtype")?;
             ResolvedChange::Types {
                 types: Change::Subtypes {
                     op: *op,
@@ -308,8 +304,7 @@ fn resolve_nested_change(
         Change::ColorProtection {
             colors: ColorsValue::Chosen { var },
         } => {
-            let Some(Binding::Value(PickedValue::Colors { colors })) = task.bindings.get(var)
-            else {
+            let Some(PickedValue::Colors { colors }) = task.value(*var) else {
                 return Err("missing chosen colors".into());
             };
             ResolvedChange::AddKeywords {

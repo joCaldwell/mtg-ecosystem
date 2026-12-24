@@ -152,11 +152,7 @@ pub(super) fn own_pick(
     Ok(Some(Instruction::Kernel {
         node: kir::Node::Choose {
             var: picks.id(),
-            chooser: kir::ChoiceBy::Each {
-                member: member.id(),
-                players,
-                decider: None,
-            },
+            chooser: kir::ChoiceBy::each(member.id(), players),
             domain,
             body: Box::new(body),
         },

@@ -168,10 +168,10 @@ ua|{"seq":[{"keep":{"id":0,"node":$FIND}},{"do":{"verb":"gain_life","player":$YS
 ua|{"seq":[{"keep":{"id":0,"node":$FIND}},{"do":{"verb":"untap","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"is_not","object":{"ref":"past","of":{"past":"kept","id":0},"role":"objects"}}]}}}]}
 ex|{"do":{"verb":"search","player":$YS,"search":{"filter":[{"atom":"type","kind":"land"},{"atom":"basic"}],"maximum":{"amount":"fixed","value":"1"},"to":{"to":"owner_hand"}}}}
 ex|{"do":{"verb":"partition_library_top","player":$YS,"amount":{"amount":"fixed","value":"2"},"destination":"graveyard"}}
-type|{"choose":{"var":0,"chooser":{"by":"vote","starting":$YS},"domain":{"domain":"words","words":["a"]},"body":$G1S}}
-type|{"choose":{"var":0,"chooser":{"by":"vote","starting":$YS},"domain":{"domain":"words","words":["a","a"]},"body":$G1S}}
-type|{"choose":{"var":0,"chooser":{"by":"vote","starting":$YS},"domain":{"domain":"words","words":["a","b"]},"body":{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"votes","var":0,"word":2}}}}}
-type|{"choose":{"var":0,"chooser":{"by":"vote","starting":$YS},"domain":{"domain":"objects","set":$BC,"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"1"}},"body":$G1S}}
+type|{"choose":{"var":0,"chooser":{"by":"each","member":90,"players":{"player":"each_player"},"vote":true,"start":$YS},"domain":{"domain":"words","words":["a"]},"body":$G1S}}
+type|{"choose":{"var":0,"chooser":{"by":"each","member":90,"players":{"player":"each_player"},"vote":true,"start":$YS},"domain":{"domain":"words","words":["a","a"]},"body":$G1S}}
+type|{"choose":{"var":0,"chooser":{"by":"each","member":90,"players":{"player":"each_player"},"vote":true,"start":$YS},"domain":{"domain":"words","words":["a","b"]},"body":{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"votes","var":0,"word":2}}}}}
+type|{"choose":{"var":0,"chooser":{"by":"each","member":90,"players":{"player":"each_player"},"vote":true,"start":$YS},"domain":{"domain":"objects","set":$BC,"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"1"}},"body":$G1S}}
 scope|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"votes","var":0,"word":1}}}
 "#,
         &e,
@@ -262,7 +262,7 @@ ex|{"optional":{"chooser":{"player":"controller_of","object":{"ref":"target","sl
         &spell(&ct),
     );
     let vote: Node = k(
-        r#"{"choose":{"var":0,"chooser":{"by":"vote","starting":$YS},"domain":{"domain":"words","words":["death","torture"]},"body":{"seq":[{"if":{"condition":{"cond":"compare","left":{"amount":"votes","var":0,"word":0},"cmp":"at_least","right":{"amount":"sum","terms":[{"amount":"votes","var":0,"word":1},{"amount":"fixed","value":"1"}]}},"then":{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"fixed","value":"4"}}}}},{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"times","factor":"3","of":{"amount":"votes","var":0,"word":1}}}}]}}}"#,
+        r#"{"choose":{"var":0,"chooser":{"by":"each","member":90,"players":{"player":"each_player"},"vote":true,"start":$YS},"domain":{"domain":"words","words":["death","torture"]},"body":{"seq":[{"if":{"condition":{"cond":"compare","left":{"amount":"votes","var":0,"word":0},"cmp":"at_least","right":{"amount":"sum","terms":[{"amount":"votes","var":0,"word":1},{"amount":"fixed","value":"1"}]}},"then":{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"fixed","value":"4"}}}}},{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"times","factor":"3","of":{"amount":"votes","var":0,"word":1}}}}]}}}"#,
     );
     assert!(check(&vote, &e).is_ok() && node_capabilities(&vote).contains(&Capability::VoteV1));
     run_table(
@@ -278,7 +278,7 @@ ua|{"inspect":{"var":3,"viewer":$YS,"source":{"from":"library_top","player":$OS,
 type|{"do":{"verb":"gain_life","player":{"player":"opponents_of","of":{"player":"each_player"}},"amount":{"amount":"fixed","value":"1"}}}
 ua|{"if":{"condition":{"cond":"among","player":$YS,"players":{"player":"is","who":{"ref":"active_player"}}},"then":$G1S}}
 ua|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"life_of","player":{"player":"where","players":{"player":"each_player"},"var":2,"condition":{"cond":"not","condition":{"cond":"among","player":{"player":"is","who":{"ref":"bound_var","id":2}},"players":$YS}}}}}}
-a vote starts with its controller|{"choose":{"var":0,"chooser":{"by":"vote","starting":{"player":"is","who":{"ref":"target","slot":0}}},"domain":{"domain":"words","words":["a","b"]},"body":{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"votes","var":0,"word":1}}}}}
+a vote starts with its controller|{"choose":{"var":0,"chooser":{"by":"each","member":90,"players":{"player":"each_player"},"vote":true,"start":{"player":"is","who":{"ref":"target","slot":0}}},"domain":{"domain":"words","words":["a","b"]},"body":{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"votes","var":0,"word":1}}}}}
 "#,
         &spell(&pt),
     );

@@ -182,11 +182,6 @@ pub enum ChoiceBy {
     /// random); nobody is asked, and the result comes from the match's
     /// seeded sampler.
     Random { player: PlayerExpr },
-    /// CR 701.38a, 800.4a: each player still in the game votes once, in
-    /// turn order starting with `starting`. Every ballot is public as it is
-    /// cast (CR 101.4b). A player who has left casts nothing and their vote
-    /// is not reassigned; a ballot cast before its voter left still counts.
-    Vote { starting: PlayerExpr },
     /// CR 101.4, 101.4b: one choice from `domain` for each live player of
     /// `players`, made in APNAP order (the active player first, then turn
     /// order). While a member's choice is made, `BoundVar { id: member }` is
@@ -198,11 +193,21 @@ pub enum ChoiceBy {
     /// one `decider` for every member the order is still APNAP: each member's
     /// choice is independent and known to the one chooser, so no order a
     /// chooser could take (CR 101.4c) reaches another outcome.
+    ///
+    /// `start` is asked first, and the others in turn order after them. With
+    /// `vote` the choices are votes (CR 701.38a): each is entered in the
+    /// public record of votes as it is made. A player who has left casts
+    /// nothing and their vote is not reassigned (CR 800.4a); a ballot cast
+    /// before its voter left still counts.
     Each {
         member: u32,
         players: PlayerExpr,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         decider: Option<PlayerExpr>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        start: Option<PlayerExpr>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        vote: bool,
     },
 }
 
@@ -251,7 +256,7 @@ pub enum ChoiceDomain {
         up_to: bool,
     },
     /// CR 701.38b: one of two named words, cast as a ballot by each voter
-    /// of a [`ChoiceBy::Vote`]. The tally is bound as `var` and read only
+    /// of a choice whose [`ChoiceBy::Each`] is a vote. The tally is bound as `var` and read only
     /// through [`super::Amount::Votes`].
     Words { words: Vec<String> },
 }

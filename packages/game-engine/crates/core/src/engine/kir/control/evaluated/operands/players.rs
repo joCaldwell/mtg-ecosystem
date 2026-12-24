@@ -83,10 +83,10 @@ fn denoted_player_is(
 ) -> Result<Resolved<Vec<PlayerId>>, String> {
     let players = match who {
         Ref::Controller { .. } => vec![entry.controller],
-        Ref::BoundVar { id } => match task.and_then(|task| task.bindings.get(id)) {
-            Some(Binding::Players(players)) => players.clone(),
-            _ => return Err("missing kernel player binding".into()),
-        },
+        Ref::BoundVar { id } => task
+            .and_then(|task| task.players(*id))
+            .ok_or("missing kernel player binding")?
+            .into_owned(),
         Ref::ActivePlayer => txn.state.rules.active.into_iter().collect(),
         Ref::EventPlayer { role } => {
             // CR 603.2, 508.5: the attack on an enchanted player records
@@ -173,10 +173,9 @@ fn denoted_player_of(
         PlayerExpr::OwnerOf {
             object: Ref::BoundVar { id },
         } => {
-            let Some(Binding::Objects(objects)) = task.and_then(|task| task.bindings.get(id))
-            else {
-                return Err("missing owner binding".into());
-            };
+            let objects = task
+                .and_then(|task| task.objects(*id))
+                .ok_or("missing owner binding")?;
             // CR 108.3: the card's owner is fixed even if the object leaves
             // during an entry choice. Move membership is checked separately.
             // CR 608.2f: an owner of several bound cards acts once.

@@ -225,9 +225,7 @@ fn bound_set(
     };
     objects.retain(|object| !excluded.contains(object));
     for id in owners {
-        let Some(Binding::Players(owners)) = task.bindings.get(&id) else {
-            return Err("missing kernel owner binding".into());
-        };
+        let owners = task.players(id).ok_or("missing kernel owner binding")?;
         objects.retain(|object| {
             txn.state
                 .rules
@@ -308,10 +306,11 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
             pool: Ref::BoundVar { id },
         } => {
             let objects = match task.bindings.get(id) {
-                Some(Binding::Objects(objects)) => objects.clone(),
                 // CR 608.2d: a division's chosen members.
                 Some(Binding::Shares(shares)) => shares.iter().map(|(object, _)| *object).collect(),
-                _ => return Err("missing kernel object binding".into()),
+                _ => (task.objects(*id))
+                    .ok_or("missing kernel object binding")?
+                    .into_owned(),
             };
             if let Some(zone) = txn.counted_zone(task, *id)? {
                 return Ok(objects

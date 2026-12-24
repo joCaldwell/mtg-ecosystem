@@ -10,9 +10,10 @@
 //! the players who actually drew (CR 101.4, 121.2c, 608.2e).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+mod answers;
 mod attach;
+mod choosing;
 mod divide;
-mod each;
 mod execution;
 mod in_turn;
 mod inspect;
@@ -20,9 +21,10 @@ mod mana;
 mod queries;
 mod transfer;
 use mtg_contracts::kir::{
-    ChoiceBy, ChoiceDomain, PickedValue, Cond, Domain, Past, Resolved, StepDecision, ValueDomain,
+    ChoiceBy, ChoiceDomain, Cond, Domain, Past, Resolved, StepDecision, ValueDomain,
 };
 mod evaluated;
+pub(in crate::engine) use answers::{Asked, ChoiceAnswer, Picked};
 pub(super) use evaluated::denoted_players_in_frame;
 pub(in crate::engine) use queries::places_own_choice;
 mod procedure;
@@ -80,10 +82,10 @@ fn optional_answered(
 }
 
 /// CR 101.4b: picks or answers already announced in an open APNAP choice.
-pub(in crate::engine) struct PublicChoice<'a> {
+pub(in crate::engine) struct PublicChoice {
     pub chooser: PlayerId,
     pub member: PlayerId,
-    pub picks: &'a [Pick],
+    pub picks: Vec<Pick>,
     /// None when the instruction acts on what was picked.
     pub fate: Option<mtg_contracts::PickFate>,
     pub answers: Vec<(PlayerId, bool)>,
@@ -92,31 +94,26 @@ pub(in crate::engine) struct PublicChoice<'a> {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Binding {
-    /// CR 608.2d: the players a binder names; an iteration binds one, a
-    /// player choice binds every player it chose.
+    /// CR 608.2f: an iteration's player.
     Players(Vec<PlayerId>),
+    /// CR 608.2h: an iteration's object, or a counted pool.
     Objects(Vec<ObjectId>),
+    /// CR 608.2d: a choice's answers, in the order asked. `vote` names a
+    /// vote's own entry in the public record, whose ballots these equal.
+    Answers {
+        answers: Vec<ChoiceAnswer>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vote: Option<u64>,
+    },
     /// CR 701.20a, 701.20e: cards an inspection shows in place, and to whom.
     Inspected {
         cards: Vec<ObjectId>,
         shown_to: Shown,
     },
-    /// CR 608.2d: a named value, not an object.
-    Value(PickedValue),
     /// CR 705.1-705.2: a coin flip's result, read as a number.
     Coin(CoinFlip),
     /// CR 706.2: the sampled face and the result after modifiers.
-    Die {
-        natural: u32,
-        value: u32,
-    },
-    /// CR 701.38a: a finished vote's ballots, in voting order; `choice`
-    /// indexes the vote's words. `record` names the vote's own entry in the
-    /// public record, whose ballots these equal.
-    Ballots {
-        record: u64,
-        ballots: Vec<(PlayerId, u32)>,
-    },
+    Die { natural: u32, value: u32 },
     /// CR 107.3f: the X a payer chose as they started a resolution
     /// payment, never negative.
     Number(Quantity),
@@ -187,9 +184,7 @@ fn bound_values(task: &Task, filter: &Pred) -> Result<Pred, String> {
         for atom in &mut pred.0 {
             match atom {
                 Atom::ChosenValue { var, negated } => {
-                    let Some(Binding::Value(value)) = task.bindings.get(var) else {
-                        return Err("missing chosen value".into());
-                    };
+                    let value = task.value(*var).ok_or("missing chosen value")?;
                     *atom = value.atom(*negated).ok_or("chosen colors read as a type")?;
                 }
                 Atom::AnyOf { alternatives } => {
@@ -232,8 +227,8 @@ pub(super) fn bound_share(task: &Task, id: u32, object: ObjectId) -> Result<Quan
 
 /// CR 608.2h: the one member a player filter bound to `id`.
 pub(super) fn bound_player(task: &Task, id: u32) -> Result<PlayerId, String> {
-    match task.bindings.get(&id) {
-        Some(Binding::Players(players)) if players.len() == 1 => Ok(players[0]),
+    match task.players(id).as_deref() {
+        Some([player]) => Ok(*player),
         _ => Err("history player variable has no member binding".into()),
     }
 }
@@ -241,10 +236,9 @@ pub(super) fn bound_player(task: &Task, id: u32) -> Result<PlayerId, String> {
 /// CR 701.38a: the votes cast for word `word` in the finished vote bound
 /// to `id`.
 pub(super) fn bound_votes(task: &Task, id: u32, word: u32) -> Result<Quantity, String> {
-    let Some(Binding::Ballots { ballots, .. }) = task.bindings.get(&id) else {
-        return Err("amount variable has no vote binding".into());
-    };
-    let count = ballots.iter().filter(|(_, choice)| *choice == word).count();
+    let count = task
+        .votes(id, word)
+        .ok_or("amount variable has no vote binding")?;
     Ok(Quantity::from(
         i64::try_from(count).map_err(|_| "vote tally limit")?,
     ))
@@ -280,9 +274,7 @@ fn pool_exclusions(
     for pool in pools {
         match pool {
             Ref::BoundVar { id } => {
-                let Some(Binding::Objects(objects)) = task.bindings.get(&id) else {
-                    return Err("missing excluded pool binding".into());
-                };
+                let objects = task.objects(id).ok_or("missing excluded pool binding")?;
                 excluded.extend(objects.iter().copied());
             }
             pool => {
@@ -345,31 +337,19 @@ enum AskKind {
         remaining: Vec<PlayerId>,
         choices: Vec<(PlayerId, Quantity)>,
     },
-    /// CR 608.2d: name one value of the node's domain.
-    Value {
-        chooser: PlayerId,
-    },
-    /// CR 701.38a, 101.4b: the voters still to vote, in turn order from the
-    /// starting player; ballots already cast are in vote `record`.
-    Vote {
-        remaining: Vec<PlayerId>,
-        record: u64,
+    /// CR 608.2d, 101.4: everyone the choice asks, in order, those still to
+    /// answer, and the answers so far (CR 101.4b). `vote` names a vote's own
+    /// entry in the public record (CR 701.38a).
+    Choosing {
+        asked: Vec<Asked>,
+        remaining: Vec<Asked>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        answers: Vec<ChoiceAnswer>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vote: Option<u64>,
     },
     ObjectPayment {
         payer: PlayerId,
-    },
-    /// CR 101.4: the members still to choose, in APNAP order, and every object
-    /// kept so far by the members before them, once (CR 101.4b).
-    /// A `decider` answers for every member. For a yes or no of each member
-    /// (CR 608.2d), `answers` holds earlier answers in APNAP order instead of picks.
-    #[serde(rename = "choose_for_each")]
-    Each {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        decider: Option<PlayerId>,
-        remaining: Vec<PlayerId>,
-        picks: Vec<(PlayerId, ObjectId)>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        answers: Vec<(PlayerId, bool)>,
     },
     #[serde(rename = "scalar_payment")]
     ScalarPayment {
@@ -390,14 +370,6 @@ enum AskKind {
     Mana {
         recipient: PlayerId,
         question: crate::query::mana_made::ManaQuestion,
-    },
-    /// CR 608.2d: any number of the live `candidates`, chosen together.
-    #[serde(rename = "choose_players")]
-    PickPlayers {
-        chooser: PlayerId,
-        candidates: Vec<PlayerId>,
-        minimum: usize,
-        maximum: usize,
     },
     #[serde(rename = "choose")]
     Pick {
@@ -554,10 +526,8 @@ impl Task {
                 }
             }
             // CR 701.44c, 701.50b: one of several acting in turn.
-            Ref::BoundVar { id } => match self.bindings.get(id) {
-                Some(Binding::Objects(bound)) if let [member] = bound[..] => {
-                    in_turn::member_facts(txn, member)?
-                }
+            Ref::BoundVar { id } => match self.objects(*id).as_deref() {
+                Some(&[member]) => in_turn::member_facts(txn, member)?,
                 _ => return Err("missing action participant".into()),
             },
             _ => return Err("unsupported action participant".into()),
@@ -867,8 +837,8 @@ impl Task {
     pub(in crate::engine) fn has_public_object_choice(&self) -> bool {
         self.object_pick().is_some()
     }
-    pub(in crate::engine) fn has_each_choice(&self) -> bool {
-        matches!(self.stage, Stage::Ask(AskKind::Each { .. }))
+    pub(in crate::engine) fn has_choice(&self) -> bool {
+        matches!(self.stage, Stage::Ask(AskKind::Choosing { .. }))
     }
     pub(in crate::engine) fn has_library_choice(&self) -> bool {
         self.private_library_prefix().is_some() || self.search_progress().is_some()
@@ -909,31 +879,54 @@ impl Task {
                 if *shown_to == Shown::All || *shown_to == Shown::Only(viewer))
         })
     }
-    pub(in crate::engine) fn public_choice(&self, node: &Node) -> Option<PublicChoice<'_>> {
-        let (decider, remaining, picks, fate, answers) = match &self.stage {
+    pub(in crate::engine) fn public_choice(&self, node: &Node) -> Option<PublicChoice> {
+        let (asked, picks, fate, answers) = match &self.stage {
             Stage::Step(StepProgress::Collect {
                 remaining,
                 chosen,
                 shown: Some(fate),
                 ..
-            }) => (None, remaining, chosen.as_slice(), Some(*fate), vec![]),
-            Stage::Ask(AskKind::Each {
-                decider,
-                remaining,
-                picks,
-                answers,
-                ..
-            }) => (
-                *decider,
-                remaining,
-                picks.as_slice(),
-                node.keeps_chosen().then_some(mtg_contracts::PickFate::Kept),
-                answers.clone(),
-            ),
+            }) => {
+                let member = *remaining.first()?;
+                (Asked::own(member), chosen.clone(), Some(*fate), vec![])
+            }
+            // A choice for each player; a vote is public in its own record.
+            Stage::Ask(AskKind::Choosing {
+                remaining, answers, ..
+            }) if matches!(
+                node,
+                Node::Choose {
+                    chooser: ChoiceBy::Each { vote: false, .. },
+                    ..
+                }
+            ) =>
+            {
+                let things = |answer: &ChoiceAnswer| {
+                    let member = answer.for_;
+                    (answer
+                        .picked
+                        .objects()
+                        .iter()
+                        .map(|&object| (member, object)))
+                    .collect::<Vec<_>>()
+                };
+                let said = if node.projects_players() {
+                    (answers.iter())
+                        .map(|answer| (answer.for_, answer.picked != Picked::Nothing))
+                        .collect()
+                } else {
+                    vec![]
+                };
+                (
+                    *remaining.first()?,
+                    answers.iter().flat_map(things).collect(),
+                    node.keeps_chosen().then_some(mtg_contracts::PickFate::Kept),
+                    said,
+                )
+            }
             Stage::Ask(AskKind::OptionalDraws { remaining, choices }) => (
-                None,
-                remaining,
-                &[][..],
+                Asked::own(*remaining.first()?),
+                vec![],
                 None,
                 choices
                     .iter()
@@ -944,11 +937,14 @@ impl Task {
         };
         // CR 101.4a: a card picked from a hand stays hidden until every
         // player has picked; the turn order says who has.
-        let picks = if node.picks_from_hand() { &[] } else { picks };
-        let member = *remaining.first()?;
+        let picks = if node.picks_from_hand() {
+            vec![]
+        } else {
+            picks
+        };
         Some(PublicChoice {
-            chooser: decider.unwrap_or(member),
-            member,
+            chooser: asked.by,
+            member: asked.for_,
             picks,
             fate,
             answers,
@@ -986,7 +982,7 @@ impl Task {
         // When every option acts on the same bound object, identify
         // that recipient even after restoring the pending decision.
         if let (
-            Stage::Ask(AskKind::Value { .. }),
+            Stage::Ask(AskKind::Choosing { .. }),
             Node::Choose {
                 domain: ChoiceDomain::Instructions { options },
                 ..
@@ -1006,16 +1002,14 @@ impl Task {
             let object @ Ref::BoundVar { id } = recipient(options.first()?)? else {
                 return None;
             };
-            let Binding::Objects(objects) = self.bindings.get(&id)? else {
-                return None;
-            };
-            let [current] = objects.as_slice() else {
+            let objects = self.objects(id)?;
+            let [current] = objects[..] else {
                 return None;
             };
             return options
                 .iter()
                 .all(|option| recipient(option) == Some(object))
-                .then_some(*current);
+                .then_some(current);
         }
         None
     }
@@ -1039,21 +1033,16 @@ impl Task {
             // Worked out each time, from the members left (`in_turn`).
             | Stage::Order { .. } => None,
             Stage::Ask(AskKind::Optional { chooser })
-            | Stage::Ask(AskKind::Value { chooser })
             | Stage::Ask(AskKind::Pick { chooser, .. })
             | Stage::Ask(AskKind::PickInspected { chooser, .. })
-            | Stage::Ask(AskKind::PickPlayers { chooser, .. })
             | Stage::Ask(AskKind::Divide { chooser, .. })
             | Stage::Ask(AskKind::Mana {
                 recipient: chooser, ..
             }) => Some(chooser),
-            Stage::Ask(AskKind::OptionalDraws { ref remaining, .. })
-            | Stage::Ask(AskKind::Vote { ref remaining, .. }) => remaining.first().copied(),
-            Stage::Ask(AskKind::Each {
-                decider,
-                ref remaining,
-                ..
-            }) => decider.or(remaining.first().copied()),
+            Stage::Ask(AskKind::OptionalDraws { ref remaining, .. }) => remaining.first().copied(),
+            Stage::Ask(AskKind::Choosing { ref remaining, .. }) => {
+                remaining.first().map(|asked| asked.by)
+            }
             Stage::Ask(AskKind::ScalarPayment { payer, .. })
             | Stage::Ask(AskKind::ObjectPayment { payer }) => Some(payer),
         }

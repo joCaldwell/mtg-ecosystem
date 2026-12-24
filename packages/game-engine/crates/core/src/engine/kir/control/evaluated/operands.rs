@@ -294,10 +294,10 @@ pub(super) fn measured_object(
             }
         }
         Ref::BoundVar { id } => {
-            let Some(Binding::Objects(ids)) = task.and_then(|task| task.bindings.get(id)) else {
-                return Err("missing measured binding".into());
-            };
-            let [id] = ids.as_slice() else {
+            let ids = task
+                .and_then(|task| task.objects(*id))
+                .ok_or("missing measured binding")?;
+            let [id] = &ids[..] else {
                 return Err("expected one measured object".into());
             };
             txn.current(*id)
@@ -379,8 +379,8 @@ fn copied_original(
             role: StepRole::Objects,
             ..
         } => measured_object(txn, frame, task, of)?.map(|facts| facts.object),
-        Ref::BoundVar { id } => match task.and_then(|task| task.bindings.get(id)) {
-            Some(Binding::Objects(ids)) if ids.len() <= 1 => ids.first().copied(),
+        Ref::BoundVar { id } => match task.and_then(|task| task.objects(*id)) {
+            Some(ids) if ids.len() <= 1 => ids.first().copied(),
             _ => return Err("expected one bound original".into()),
         },
         _ => return Err("unaudited copy original".into()),
@@ -453,10 +453,10 @@ fn evaluated_object(
             Some(object) => object,
             None => return Ok(Resolved::Absent(AbsentReason::NoEventMember)),
         },
-        Ref::BoundVar { id } => match task.bindings.get(id) {
-            Some(Binding::Objects(ids)) if ids.len() == 1 => ids[0],
+        Ref::BoundVar { id } => match task.objects(*id).as_deref() {
+            Some(&[id]) => id,
             // CR 608.2d: a choice from an empty domain named nothing.
-            Some(Binding::Objects(ids)) if ids.is_empty() => {
+            Some([]) => {
                 return Ok(Resolved::Absent(AbsentReason::NotChosen));
             }
             _ => return Err("expected one bound object".into()),

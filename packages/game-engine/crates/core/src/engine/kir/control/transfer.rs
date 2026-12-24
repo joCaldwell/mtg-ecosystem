@@ -1,7 +1,7 @@
 //! CR 122.5, 608.2b: prove both ends against one prior on every retry.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use mtg_contracts::kir::{Amount, CounterKind, CounterSelection};
+use mtg_contracts::kir::{Amount, CounterKind, CounterSelection, PickedValue};
 
 impl RulesTxn {
     #[inline]
@@ -18,7 +18,7 @@ fn revalidate_transfer_departure(txn: &mut RulesTxn) -> Result<(), String> {
         return Ok(());
     };
     let impossible = match task.stage {
-        Stage::Ask(AskKind::Value { .. }) => {
+        Stage::Ask(AskKind::Choosing { .. }) => {
             matches!(
                 txn.node_at(task)?.0,
                 Node::Choose {
@@ -153,9 +153,7 @@ impl Task {
         let kind = match counter {
             CounterSelection::Named(counter) => counter,
             CounterSelection::Chosen { var } => {
-                let Some(Binding::Value(PickedValue::CounterKind { counter })) =
-                    self.bindings.get(var)
-                else {
+                let Some(PickedValue::CounterKind { counter }) = self.value(*var) else {
                     return Err("unbound counter kind".into());
                 };
                 counter

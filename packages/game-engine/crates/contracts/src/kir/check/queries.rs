@@ -256,6 +256,9 @@ pub fn node_capabilities(node: &Node) -> BTreeSet<Capability> {
                 {
                     out.insert(Capability::ResolutionObjectChoiceV1);
                 }
+                (ChoiceBy::Each { vote: true, .. }, _) => {
+                    out.insert(Capability::VoteV1);
+                }
                 // CR 608.2d: a yes or no for each player is no object choice.
                 (ChoiceBy::Each { .. }, ChoiceDomain::Players { .. }) => {}
                 (ChoiceBy::Each { .. }, _)
@@ -280,9 +283,6 @@ pub fn node_capabilities(node: &Node) -> BTreeSet<Capability> {
                 }
                 (ChoiceBy::Random { .. }, ChoiceDomain::Objects { .. }) => {
                     out.insert(Capability::RandomChoiceV1);
-                }
-                (ChoiceBy::Vote { .. }, ChoiceDomain::Words { .. }) => {
-                    out.insert(Capability::VoteV1);
                 }
                 _ => {}
             }

@@ -1,5 +1,5 @@
 //! Kernel task stepping and dispatch across suspended stages and node families.
-//! - `choose`: object, player, value, inspected, and vote choice stepping and binding.
+//! - `choose`: object and inspected choice stepping and binding.
 //! - `control`: control-flow stepping, loops, optionals, inspections, and performability.
 //! - `payment`: resolution payments, cost settlement, and decision recording.
 //! - `validate`: snapshot and invariant validation for suspended kernel tasks.
@@ -9,7 +9,7 @@ use mtg_contracts::kir::{
     ChoiceBy, ChoiceDomain, Domain, Node, Past, ReflexiveWhen, SetExpr, ValueDomain, Verb,
 };
 
-use super::{AskKind, Stage, StepProgress, Task, in_turn};
+use super::{AskKind, Stage, StepProgress, Task, choosing, in_turn};
 use crate::engine::{InstructionOutcome, RulesTxn};
 
 mod choose;
@@ -95,12 +95,8 @@ fn step_suspended_stage(
         payment::step_object_payment_answer(txn, task, node, block, payer)?;
         return Ok(None);
     }
-    if matches!(task.stage, Stage::Ask(AskKind::Each { .. })) {
-        txn.answer_each_choice(task, node)?;
-        return Ok(None);
-    }
-    if matches!(task.stage, Stage::Ask(AskKind::Vote { .. })) {
-        choose::step_vote_answer(txn, task, node)?;
+    if matches!(task.stage, Stage::Ask(AskKind::Choosing { .. })) {
+        choosing::answer(txn, task, node)?;
         return Ok(None);
     }
     if matches!(task.stage, Stage::Ask(AskKind::Divide { .. })) {
@@ -109,14 +105,6 @@ fn step_suspended_stage(
     }
     if matches!(task.stage, Stage::Ask(AskKind::Mana { .. })) {
         txn.answer_mana(task)?;
-        return Ok(None);
-    }
-    if let Stage::Ask(AskKind::Value { chooser }) = task.stage {
-        choose::step_value_answer(txn, task, node, chooser)?;
-        return Ok(None);
-    }
-    if matches!(task.stage, Stage::Ask(AskKind::PickPlayers { .. })) {
-        choose::step_pick_players_answer(txn, task, node)?;
         return Ok(None);
     }
     if matches!(task.stage, Stage::Ask(AskKind::PickInspected { .. })) {
@@ -223,24 +211,19 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             chooser: ChoiceBy::Random { .. },
             ..
         } => return txn.begin_random_choice(task),
-        // CR 101.4: each member's choices in APNAP order, then the body once.
+        // CR 101.4, 608.2d, 701.38a: every question in order, then the body once.
         Node::Choose {
             chooser: ChoiceBy::Each { .. },
             ..
-        } => return txn.begin_each_choice(task, &node),
-        // CR 701.38a, 800.4a: each player still in the game votes once,
-        // starting with the starting player and proceeding in turn order;
-        // the vote's record is public as each ballot is cast (CR 101.4b).
-        Node::Choose {
-            chooser: ChoiceBy::Vote { starting },
-            domain: ChoiceDomain::Words { words },
+        }
+        | Node::Choose {
+            chooser: ChoiceBy::Decision { .. },
+            domain:
+                ChoiceDomain::Value { .. }
+                | ChoiceDomain::Instructions { .. }
+                | ChoiceDomain::Players { .. },
             ..
-        } => choose::step_vote_choice(txn, task, starting, words)?,
-        Node::Choose {
-            chooser: ChoiceBy::Decision { player: chooser },
-            domain: domain @ (ChoiceDomain::Value { .. } | ChoiceDomain::Instructions { .. }),
-            ..
-        } => choose::step_value_choice(txn, task, chooser, domain)?,
+        } => return choosing::begin(txn, task, &node),
         Node::Inspect {
             var,
             viewer,
@@ -260,17 +243,6 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             ..
         } => choose::step_object_choice(txn, task, &node, *var, chooser, from, minimum, maximum)?,
         Node::Choose {
-            var,
-            chooser: ChoiceBy::Decision { player: chooser },
-            domain:
-                ChoiceDomain::Players {
-                    players,
-                    minimum,
-                    maximum,
-                },
-            ..
-        } => choose::step_player_choice(txn, task, *var, chooser, players, minimum, maximum)?,
-        Node::Choose {
             domain: ChoiceDomain::Division { .. },
             ..
         } => return txn.start_division(task, &node),
@@ -279,13 +251,8 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             domain: ChoiceDomain::PerType { .. },
             ..
         } => return Err("a per-type choice is made for each player".into()),
-        // `kir::check` admits words only for a vote, and a vote only over
-        // words.
+        // `kir::check` admits words only for a vote.
         Node::Choose {
-            chooser: ChoiceBy::Vote { .. },
-            ..
-        }
-        | Node::Choose {
             domain: ChoiceDomain::Words { .. },
             ..
         } => return Err("a vote is cast only over named words".into()),
