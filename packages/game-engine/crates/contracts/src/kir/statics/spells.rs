@@ -87,9 +87,7 @@ impl PlayerAction {
     /// Whether a permanent whose card is `d` may say this.
     pub(super) fn static_admitted(&self, d: &crate::Definition) -> bool {
         match self {
-            Self::Cast { spells, .. } => {
-                answers_linked(spells, d) && spells.told_characteristics()
-            }
+            Self::Cast { spells, .. } => answers_linked(spells, d) && spells.told_characteristics(),
             _ => self.admitted(),
         }
     }

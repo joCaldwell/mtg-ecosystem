@@ -264,6 +264,8 @@ impl Change {
                         ColorsValue::Listed { colors } => colors_within(colors, 1, 5),
                         ColorsValue::Chosen { of } => {
                             of.answer_var().is_some() && at(&[H::Captured])
+                                || (to.printed)
+                                    .is_some_and(|d| Links::of(d).answers(of, ValueKind::Colors))
                         }
                         ColorsValue::OutsideCommanderIdentity {} => by_static,
                     }
@@ -272,6 +274,15 @@ impl Change {
                 creatures
                     && !at(&[H::Elsewhere, H::Spell, H::Exiled])
                     && Pred::valid_protection(qualities)
+                    && match to.printed {
+                        Some(d) => qualities
+                            .iter()
+                            .all(|q| super::statics::answers_linked(q, d)),
+                        None => at(&[H::Captured]) || !qualities.iter().any(Pred::reads_answer),
+                    }
+            }
+            Self::PlayerProtection { player } => {
+                creatures && to.printed.is_some_and(|d| Links::of(d).names(player))
             }
             // CR 113.10b: losing the name would leave the abilities that
             // came with it, and a name no effect gives is read elsewhere.

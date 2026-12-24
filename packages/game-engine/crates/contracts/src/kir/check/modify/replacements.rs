@@ -275,11 +275,17 @@ impl Walk<'_, '_> {
             EventChange::Prevent {
                 amount: PreventionAmount::All,
             } => {
-                (has_body || !event.each_source && !event.each_recipient)
+                // CR 615.8: "the next time a creature would" is one source's
+                // damage; its recipient chooses whose among simultaneous ones.
+                let next_of_any = replacement.uses == ReplacementUses::Next
+                    && !one_source
+                    && event.by.is_some()
+                    && !has_body;
+                (has_body || next_of_any || !event.each_source && !event.each_recipient)
                     && match &replacement.uses {
                         ReplacementUses::Each => true,
                         // CR 615.8: "the next time" that one source would.
-                        ReplacementUses::Next => one_source,
+                        ReplacementUses::Next => one_source || next_of_any,
                         ReplacementUses::Amount { amount } => *amount > Quantity::zero(),
                     }
             }

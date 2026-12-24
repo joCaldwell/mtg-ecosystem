@@ -140,6 +140,7 @@ fn chosen_entry(
             },
             to: to.clone(),
         })),
+        keep: None,
     };
     if !cx.program.whole_target_set(&node) {
         return Err(operand("target_count", "per_player:optional"));

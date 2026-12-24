@@ -39,7 +39,7 @@ pub(crate) use costs::activation_cost_change;
 pub(super) use costs::{changed, cost_change, one_generic};
 use costs::{cost_amount, own_targets, spell_cost};
 use entry::{as_enters, enters_tapped, enters_with_counters, entry_payment_choice};
-pub(crate) use entry::{entry_domains, kicked_entry_counters};
+pub(crate) use entry::{kept_by_trigger, kept_domains, kicked_entry_counters};
 use entry_copy::entry_copy;
 pub(crate) use entry_copy::{copy_change, token_copy_change};
 use grants::{hand_size, keyword};
@@ -220,7 +220,10 @@ fn lower_conditional(
     if let S::EntersWithCounters(counters) = &*x.effect
         && matches!(&*x.condition, ast::Condition::ManaSpentToCast(_))
     {
-        return Ok(vec![enters_with_counters(counters, Some(&x.condition))?]);
+        return Ok(vec![enters_with_counters(
+            (&**counters).into(),
+            Some(&x.condition),
+        )?]);
     }
     // A condition on the source itself is read as a guard
     // ([`source_counters`]).
@@ -492,7 +495,7 @@ pub(crate) fn lower_static(
             }
         },
         S::SpellAdditionalCost(_) => return Err(gap("spell-additional-cost")),
-        S::AsEnters(x) => as_enters(x)?,
+        S::AsEnters(x) => return as_enters(x),
         S::AsTurnedFaceUp(_) => return Err(gap("as-turned-face-up")),
         S::AsTransforms(_) => return Err(gap("as-transforms")),
         S::EntryChoice(x) => entry_payment_choice(x)?,
@@ -592,7 +595,7 @@ pub(crate) fn lower_static(
         S::EntersUnderControl(_) => return Err(gap("enters-under-control")),
         S::EntersWithAbilities(_) => return Err(gap("enters-with-abilities")),
         S::UntapStepSuppression(x) => untap_step_skip(x)?,
-        S::EntersWithCounters(x) => enters_with_counters(x, None)?,
+        S::EntersWithCounters(x) => enters_with_counters((&**x).into(), None)?,
         S::EntersWithCounterChoice(_) => return Err(gap("enters-with-counter-choice")),
         S::AttachmentLimit(_) => return Err(gap("attachment-limit")),
         S::PlayerCombatRule(x) => rule(FunctioningZone::Battlefield, declaration_limit(x)?, None),

@@ -114,9 +114,9 @@ impl Links {
 
     pub fn of(definition: &crate::Definition) -> Self {
         let mut links = Self::default();
-        for choice in definition.entry_choices() {
-            if let Some(kind) = links.0.get_mut(choice.link as usize) {
-                *kind = choice.domain.answer();
+        for (link, domain) in definition.kept_choices() {
+            if let Some(kind) = links.0.get_mut(link as usize) {
+                *kind = domain.answer();
             }
         }
         links
@@ -253,6 +253,10 @@ impl Pred {
     /// Whether a term reads the answer of an enclosing choice.
     pub fn reads_bound_answer(&self) -> bool {
         self.has(&|atom| (atom.answer_read()).is_some_and(|(of, _)| of.answer_var().is_some()))
+    }
+
+    pub fn reads_answer(&self) -> bool {
+        self.has(&|atom| atom.answer_read().is_some())
     }
 
     /// Whether a term reads who is attacked as a player the source keeps.

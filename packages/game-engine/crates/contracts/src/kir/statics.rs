@@ -30,8 +30,9 @@ pub use damage::{
     DamageDealer, DamageEvent, DamageKindFilter, EventRecipients, PreventionAmount,
     damage_source_pred_valid,
 };
+pub(super) use entry::answers_linked;
+use entry::validate_entry;
 pub use entry::{EntryCopyCounter, entry_counter_kind, entry_tap_filter};
-use entry::{answers_linked, validate_entry};
 pub(super) use entry::{entry_pred, granted_entry_supported};
 pub(super) use grants::borrowed_abilities_supported;
 use grants::graveyard_grant;
@@ -775,7 +776,7 @@ impl StaticEffect {
                     Change::PowerToughness { power, toughness } => [power, toughness]
                         .iter()
                         .all(|n| n.as_fixed().is_some_and(|n| !n.is_negative())),
-                    Change::QualityProtection { .. } => true,
+                    Change::QualityProtection { .. } | Change::PlayerProtection { .. } => true,
                     change if change.grants_keywords() => change
                         .possible_keywords()
                         .iter()

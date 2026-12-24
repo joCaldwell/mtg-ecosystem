@@ -137,6 +137,7 @@ pub(crate) fn cast_keyword_trigger(keyword: &str, block: u32) -> Option<Triggere
                                     who: Ref::BoundVar { id: 1 },
                                 })),
                             }),
+                            keep: None,
                         }),
                         otherwise: None,
                     },

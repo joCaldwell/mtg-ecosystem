@@ -28,6 +28,7 @@ fn division_node(
                     up_to,
                 },
             body,
+            ..
         } => Ok((*var, player, among, total, *up_to, body)),
         _ => Err("missing division node".into()),
     }

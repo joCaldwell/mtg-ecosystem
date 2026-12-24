@@ -227,7 +227,7 @@ fn entry_hosts(
             && object.present_on_battlefield()
             && txn.is_live(object.controller)
             && txn.enchant_allows(definition, object.id, you)?
-            && txn.protected_from(object.id, &characteristics) == Ok(false)
+            && txn.protected_from(object.id, &characteristics, you) == Ok(false)
         {
             hosts.push(AttachmentHost::Object(object.id));
         }
@@ -456,12 +456,13 @@ fn valid_entry_answers(
             }
             continue;
         };
+        let owner = txn.state.rules.cards[&aura.card].owner;
         let chosen = match txn.state.rules.objects.get(&host.card) {
             Some(current) => {
                 current.id == host
                     && current.present_on_battlefield()
-                    && txn.enchant_allows(face, host, txn.state.rules.cards[&aura.card].owner)?
-                    && txn.protected_from(host, printed) == Ok(false)
+                    && txn.enchant_allows(face, host, owner)?
+                    && txn.protected_from(host, printed, owner) == Ok(false)
             }
             None => {
                 txn.state

@@ -420,11 +420,11 @@ fn check_event_players(
     if pattern.players_any(&|player| {
         player.answer_link().is_some() && (answerless || !links.names(player))
     }) {
-        return Err(KirError::Scope("a player the card has nobody choose".into()));
+        return Err(KirError::Scope(
+            "a player the card has nobody choose".into(),
+        ));
     }
-    if (!attachment || answerless)
-        && pattern.names_enchanted_player()
-    {
+    if (!attachment || answerless) && pattern.names_enchanted_player() {
         return Err(KirError::Scope(
             "enchanted player without an event host".into(),
         ));

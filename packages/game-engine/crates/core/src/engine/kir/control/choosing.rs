@@ -40,6 +40,7 @@ struct Choice<'n> {
     chooser: &'n ChoiceBy,
     domain: &'n ChoiceDomain,
     body: &'n Node,
+    keep: Option<u32>,
 }
 
 impl Choice<'_> {
@@ -66,11 +67,13 @@ fn choice(node: &Node) -> Result<Choice<'_>, String> {
             chooser: chooser @ (ChoiceBy::Decision { .. } | ChoiceBy::Each { .. }),
             domain,
             body,
+            keep,
         } => Ok(Choice {
             var: *var,
             chooser,
             domain,
             body,
+            keep: *keep,
         }),
         _ => Err("missing choice node".into()),
     }
@@ -384,6 +387,12 @@ fn finish(txn: &mut RulesTxn, mut task: Task, choice: &Choice<'_>) -> Result<(),
     // CR 609.3: a value nobody could name is read by nothing.
     if answers.is_empty() && matches!(choice.domain, ChoiceDomain::Value { .. }) {
         return txn.return_kernel(task.resume);
+    }
+    // CR 400.7, 607.2d: only the permanent whose ability this is keeps it.
+    if let (Some(link), [answer]) = (choice.keep, &answers[..])
+        && let Resolved::Present(source) = txn.evaluated_object(&task, &Ref::Source)?
+    {
+        txn.keep_choice(source, link, answer.clone());
     }
     let mut child = task.child(0);
     child

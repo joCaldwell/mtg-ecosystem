@@ -243,6 +243,7 @@ pub(crate) fn optional(chooser: PlayerExpr, node: Box<Node>) -> Result<Node, Fai
                 ..
             },
         body,
+        keep: None,
     } = &*node
         && *player == chooser
     {
@@ -257,6 +258,7 @@ pub(crate) fn optional(chooser: PlayerExpr, node: Box<Node>) -> Result<Node, Fai
                 maximum: maximum.clone(),
             },
             body: body.clone(),
+            keep: None,
         });
     }
     // A printed "may" over a condition, alone or as a step, is not

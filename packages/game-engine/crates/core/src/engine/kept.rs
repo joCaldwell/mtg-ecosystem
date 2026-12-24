@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 use super::PendingInput;
 use super::kir::{Asked, ChoiceAnswer, Picked};
 use super::{
-    AttachmentHost, Candidate, CardId, CopiedValues, Object, ObjectBefore, PlayerId, Rules, RulesTxn, Zone,
+    AttachmentHost, Candidate, CardId, CopiedValues, Object, ObjectBefore, ObjectId, PlayerId,
+    Rules, RulesTxn, Zone,
 };
 
 use crate::query::{ChosenPlayers, PlayerView, player_in};
@@ -199,6 +200,33 @@ impl RulesTxn {
         }
     }
 
+    /// CR 607.2d: `source`, while it is on the battlefield, keeps `answer`
+    /// in the place of the last one the choosing ability `link` got.
+    pub(in crate::engine) fn keep_choice(
+        &mut self,
+        source: ObjectId,
+        link: u32,
+        answer: ChoiceAnswer,
+    ) {
+        let turn = self.state.rules.turn.number;
+        let Ok(object) = self.current(source) else {
+            return;
+        };
+        if !object.present_on_battlefield() {
+            return;
+        }
+        let copied = copied(self.effective_copy(object));
+        if let Some(object) = self.rules_mut().objects.get_mut(&source.card) {
+            (object.choices).retain(|row| row.link != link || row.copied != copied);
+            object.choices.push(KeptChoice {
+                link,
+                copied,
+                turn,
+                answer,
+            });
+        }
+    }
+
     /// CR 607.2d: a permanent whose copied values are replaced loses the
     /// abilities it had only through them, and what they asked with them.
     pub(in crate::engine) fn forget_copied_choices(&mut self, card: CardId) {
@@ -238,9 +266,7 @@ pub(in crate::engine) fn listed(domain: &ChoiceDomain) -> Option<Vec<PickedValue
             ValueDomain::LandType { among } => (among.iter())
                 .map(|&kind| PickedValue::LandType { kind })
                 .collect(),
-            ValueDomain::Parity => [true, false]
-                .map(|odd| PickedValue::Parity { odd })
-                .into(),
+            ValueDomain::Parity => [true, false].map(|odd| PickedValue::Parity { odd }).into(),
             ValueDomain::CardType { among } => (among.iter())
                 .map(|&kind| PickedValue::CardType { kind })
                 .collect(),

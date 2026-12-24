@@ -128,6 +128,10 @@ fn fixed_resolved_change(
         },
         // CR 702.16a: listed colours are fixed; a chosen one is read only
         // by `nested_continuous_kind` (CR 608.2d).
+        Change::PlayerProtection { .. } => return Ok(None),
+        Change::QualityProtection { qualities } if qualities.iter().any(Pred::reads_answer) => {
+            return Ok(None);
+        }
         Change::QualityProtection { qualities } => ResolvedChange::QualityProtection {
             qualities: qualities.clone(),
         },

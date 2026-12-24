@@ -44,7 +44,9 @@ fn matches_player(
             Tri::from(candidate != you).and(live())
         }
         PlayerExpr::EachPlayer => live(),
-        expr => (view.chosen(expr)).map_or(Tri::Unknown, |chosen| (chosen == Some(candidate)).into()),
+        expr => {
+            (view.chosen(expr)).map_or(Tri::Unknown, |chosen| (chosen == Some(candidate)).into())
+        }
     }
 }
 
@@ -309,8 +311,10 @@ pub fn matches_zone_pred(
     zone: &ZoneExpr,
     pred: &Pred,
 ) -> Tri {
-    matches_zone_pred_with(object, you.into(), zone, pred, &|_| Ok::<_, Infallible>(None))
-        .unwrap_or_else(|never| match never {})
+    matches_zone_pred_with(object, you.into(), zone, pred, &|_| {
+        Ok::<_, Infallible>(None)
+    })
+    .unwrap_or_else(|never| match never {})
 }
 
 /// [`matches_zone_pred`], where `bound` answers an atom that reads more than

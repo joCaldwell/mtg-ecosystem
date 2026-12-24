@@ -307,9 +307,29 @@ fn collect_static_ability_rows<'a>(
                 Change::AddKeywords { keywords } => {
                     rows.push((granting, AbilityRow::Grant(keywords)))
                 }
-                // CR 702.16a: a static names its colours (`kir::statics`).
+                // CR 607.2d, 702.16a: a chosen quality is the one the source
+                // keeps.
                 Change::QualityProtection { qualities } => {
-                    rows.push((granting, AbilityRow::Qualities(qualities)))
+                    let told = if qualities
+                        .iter()
+                        .any(mtg_contracts::kir::Pred::reads_kept_answer)
+                    {
+                        let kept = txn.kept(txn.current(key.source.object()?)?);
+                        let told = |q: &mtg_contracts::kir::Pred| {
+                            q.with_kept(&|link| kept.value(link).cloned())
+                        };
+                        qualities.iter().map(told).collect::<Vec<_>>().into()
+                    } else {
+                        qualities.as_slice().into()
+                    };
+                    rows.push((granting, AbilityRow::Qualities(told)))
+                }
+                Change::PlayerProtection { player } => {
+                    let link = player.answer_link().ok_or("protection from a player")?;
+                    let source = txn.current(key.source.object()?)?;
+                    if let Some(player) = txn.kept(source).player(link) {
+                        rows.push((granting, AbilityRow::FromPlayer(player)))
+                    }
                 }
                 Change::ColorProtection { colors } => {
                     let outside;
@@ -333,8 +353,12 @@ fn collect_static_ability_rows<'a>(
                             .filter(|c| !identity.contains(c))
                             .collect::<Vec<_>>();
                         outside.as_slice()
+                    } else if let mtg_contracts::kir::ColorsValue::Listed { colors } = colors {
+                        colors
                     } else {
-                        colors.listed().ok_or("static chosen colour protection")?
+                        let kept = txn.kept(txn.current(key.source.object()?)?);
+                        crate::engine::effects::characteristics::static_colors(kept, colors)?
+                            .unwrap_or_default()
                     };
                     for color in colors {
                         let keyword =
@@ -380,7 +404,7 @@ fn collect_resolved_ability_rows<'a>(
         let order = (effect.timestamp, 1, 0, None, false);
         match change {
             ResolvedChange::QualityProtection { qualities } => {
-                rows.push((order, AbilityRow::Qualities(qualities)))
+                rows.push((order, AbilityRow::Qualities(qualities.into())))
             }
             ResolvedChange::AddKeywords { keywords } => {
                 rows.push((order, AbilityRow::Grant(keywords)))

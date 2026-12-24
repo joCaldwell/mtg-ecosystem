@@ -237,6 +237,7 @@ impl<'a> Reader<'a> {
                     },
                 domain: ChoiceDomain::Players { .. },
                 body,
+                ..
             } => found.push(Question {
                 chooser: None,
                 chosen: vec![*member, *var],
@@ -447,6 +448,7 @@ impl<'a> Reader<'a> {
                 chooser: ChoiceBy::Decision { player },
                 domain: ChoiceDomain::Objects { .. },
                 body,
+                ..
             } = node
                 && self.seat(player) != Some(false)
             {

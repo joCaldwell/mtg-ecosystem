@@ -95,6 +95,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
                 maximum: kir::Amount::fixed(maximum),
             },
             body: Box::new(kir::Node::Seq(vec![])),
+            keep: None,
         },
         source_block: cx.source_block,
     })
@@ -434,6 +435,7 @@ pub(super) fn decide(
                     over: kir::Domain::players(bound(players.id())),
                     body: Box::new(body(bound(member.id()))?),
                 }),
+                keep: None,
             };
             if let Some(path) = block {
                 member.name_opponent(path);

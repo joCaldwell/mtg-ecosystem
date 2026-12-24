@@ -61,19 +61,17 @@ pub(crate) fn defined_characteristic(
                     subtypes: kir::SubtypesValue::list(kir::nonbasic_land_types()),
                 })
             }
-            change => {
-                type_changes::lower(change, &|_| gap(reason), true, &mut |_| None).and_then(
-                    |changes| match changes.as_slice() {
-                        [
-                            one @ Change::Subtypes {
-                                op: kir::ChangeOp::Add,
-                                ..
-                            },
-                        ] => Ok(one.clone()),
-                        _ => Err(gap(reason)),
-                    },
-                )
-            }
+            change => type_changes::lower(change, &|_| gap(reason), true, &mut |_| None).and_then(
+                |changes| match changes.as_slice() {
+                    [
+                        one @ Change::Subtypes {
+                            op: kir::ChangeOp::Add,
+                            ..
+                        },
+                    ] => Ok(one.clone()),
+                    _ => Err(gap(reason)),
+                },
+            ),
         },
         _ => Err(gap(reason)),
     })

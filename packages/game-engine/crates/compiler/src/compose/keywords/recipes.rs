@@ -458,8 +458,8 @@ fn hexproof_from(from: &[ast::ProtectionScope]) -> Result<(Vec<Pred>, String), S
         let words = format!("{}{comma} and {last}", names.join(", "));
         return Ok((qualities, words));
     }
-    let p = protection(from)?;
-    if p.dynamic.is_some() {
+    let p = protection(from, true)?;
+    if !p.dynamic.is_empty() {
         return Err("quality".into());
     }
     let colors = (p.keywords.iter()).filter_map(|k| k.fixed_protection_color());
@@ -606,8 +606,8 @@ fn protected(instance: &Instance<'_>) -> Result<Recipe, Failure> {
         return Err(refuse("field:missing_parameter"));
     }
     let from = instance.keyword.from.as_deref().unwrap_or_default();
-    let p = protection(from).map_err(|why| refuse(&why))?;
-    if p.dynamic.is_some() {
+    let p = protection(from, true).map_err(|why| refuse(&why))?;
+    if !p.dynamic.is_empty() {
         return Err(refuse("static-grant-only"));
     }
     Ok(Recipe {

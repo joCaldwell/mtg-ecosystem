@@ -45,6 +45,25 @@ impl Definition {
             })
     }
 
+    /// CR 607.2d: each choice whose answer a permanent with this face keeps:
+    /// those made as it enters, then those its triggered abilities make.
+    pub fn kept_choices(&self) -> impl Iterator<Item = (u32, &crate::kir::ChoiceDomain)> {
+        let triggered = (self.triggered.iter()).flat_map(|ability| &ability.program.instructions);
+        (self
+            .entry_choices()
+            .map(|choice| (choice.link, &choice.domain)))
+        .chain(
+            triggered.filter_map(|crate::Instruction::Kernel { node, .. }| match node {
+                crate::kir::Node::Choose {
+                    keep: Some(link),
+                    domain,
+                    ..
+                } => Some((*link, domain)),
+                _ => None,
+            }),
+        )
+    }
+
     /// The facts this card's abilities need remembered while it is on the
     /// battlefield, besides [`Self::entry_choices`]. Its own entry is past, so
     /// an enters trigger and the counters it enters with need none.

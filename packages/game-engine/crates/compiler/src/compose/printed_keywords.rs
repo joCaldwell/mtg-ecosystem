@@ -255,7 +255,7 @@ pub(super) fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
             format!("affinity for {kind}s")
         }
         (None, Some(from), None, None) if name == "protection" => {
-            keywords::protection(from).ok()?.phrase()
+            keywords::protection(from, true).ok()?.phrase()
         }
         _ => return None,
     };

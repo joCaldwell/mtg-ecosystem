@@ -74,6 +74,7 @@ pub(super) fn lower(vars: &VarIds, group: PlayerExpr, body: Node) -> Result<Node
             maximum: kir::Amount::fixed(1),
         },
         body: Box::new(body),
+        keep: None,
     })
 }
 

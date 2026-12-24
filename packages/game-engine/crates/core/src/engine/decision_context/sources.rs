@@ -475,6 +475,7 @@ pub(super) fn effect_candidate_source(
         EffectKey::IntrinsicProtectionFromEverything { .. }
         | EffectKey::IntrinsicProtectionFromColor { .. }
         | EffectKey::IntrinsicProtectionFromQuality { .. }
+        | EffectKey::IntrinsicProtectionFromPlayer { .. }
         | EffectKey::ShieldCounter { .. }
         | EffectKey::Delayed { .. } => return None,
     };
@@ -731,6 +732,7 @@ pub(super) fn effect_decision_context(
         EffectKey::IntrinsicProtectionFromEverything { .. }
         | EffectKey::IntrinsicProtectionFromColor { .. }
         | EffectKey::IntrinsicProtectionFromQuality { .. }
+        | EffectKey::IntrinsicProtectionFromPlayer { .. }
         | EffectKey::ShieldCounter { .. }
         | EffectKey::StaticAbility { .. }
         | EffectKey::Delayed { .. } => return None,

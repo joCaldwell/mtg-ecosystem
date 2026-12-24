@@ -504,7 +504,7 @@ impl Pred {
                     _ => true,
                 })
         }
-        self.characteristics_only() && fixed(self)
+        self.told_characteristics() && fixed(self)
     }
 
     /// CR 702.11d, 702.16a: the words after "from": a colour's name or
@@ -600,8 +600,7 @@ impl Pred {
         (self.0.iter()).all(|atom| match atom {
             Atom::Chosen { .. } => true,
             Atom::AnyOf { alternatives } => {
-                !alternatives.is_empty()
-                    && alternatives.iter().all(Self::told_characteristics)
+                !alternatives.is_empty() && alternatives.iter().all(Self::told_characteristics)
             }
             atom => atom.is_characteristic(),
         })
@@ -772,7 +771,9 @@ pub enum Stat {
 
 /// "Odd", "even" or "of the chosen quality".
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(tag = "parity", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Parity {
     #[serde(deserialize_with = "no_operands")]

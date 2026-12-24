@@ -176,9 +176,7 @@ pub enum PreventionAmount {
 /// Filters read nothing else.
 pub fn damage_source_pred_valid(filter: &Pred) -> bool {
     declaration_pred_valid(filter)
-        && !filter.has(&|atom| {
-            matches!(atom, Atom::Named { .. } | Atom::NotNamed { .. })
-        })
+        && !filter.has(&|atom| matches!(atom, Atom::Named { .. } | Atom::NotNamed { .. }))
 }
 
 fn damage_scope_valid(scope: &Scope, d: &crate::Definition) -> bool {

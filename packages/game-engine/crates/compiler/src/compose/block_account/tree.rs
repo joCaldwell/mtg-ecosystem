@@ -11,11 +11,12 @@ pub(super) struct Choice {
     pub(super) category: String,
 }
 
-/// CR 614.12, 607.2d: the choices "as this enters" abilities make, which the
-/// face's other abilities name as "the chosen" value. A static group's
+/// CR 607.2d, 614.12: the choices "as this enters" abilities and triggered
+/// abilities that only choose make, which the face's other abilities name as
+/// "the chosen" value. A static group's
 /// sentences ("This land enters tapped. As it enters, choose a color") are
 /// one block, so an "as this enters" member is an entry block too.
-pub(super) fn entry_choices(abilities: &[ast::Ability]) -> Vec<Choice> {
+pub(super) fn kept_choices(abilities: &[ast::Ability]) -> Vec<Choice> {
     let entry = |effect: &ast::StaticEffect| match effect {
         ast::StaticEffect::AsEnters(_) => true,
         ast::StaticEffect::Group(group) => group
@@ -26,9 +27,11 @@ pub(super) fn entry_choices(abilities: &[ast::Ability]) -> Vec<Choice> {
     };
     let mut choices = vec![];
     for (block, ability) in abilities.iter().enumerate() {
-        if let ast::Ability::Static(static_ability) = ability
-            && entry(&static_ability.effect)
-        {
+        if match ability {
+            ast::Ability::Static(ability) => entry(&ability.effect),
+            ast::Ability::Triggered(ability) => crate::rules::kept_by_trigger(ability).is_some(),
+            _ => false,
+        } {
             let evidence = ScalarEvidence::new(ability);
             choices.extend(evidence.made.into_iter().map(|(step, category)| Choice {
                 block,
@@ -62,10 +65,16 @@ pub(super) fn names_choice(chosen: NamedChoice<'_>, category: &str) -> bool {
 fn chooses_player(effect: &ast::Effect) -> bool {
     match effect {
         ast::Effect::ChooseObject(choice) => {
-            matches!(choice.what.as_ref(), ast::AmountCounterCountOn::PlayerRef(_))
+            matches!(
+                choice.what.as_ref(),
+                ast::AmountCounterCountOn::PlayerRef(_)
+            )
         }
         ast::Effect::DeclareTarget(target) => {
-            matches!(target.what.as_ref(), ast::AmountCounterCountOn::PlayerRef(_))
+            matches!(
+                target.what.as_ref(),
+                ast::AmountCounterCountOn::PlayerRef(_)
+            )
         }
         _ => false,
     }

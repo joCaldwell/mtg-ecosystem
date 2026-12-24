@@ -86,6 +86,7 @@ pub(super) fn bolster(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Instr
                 kir::CounterKind::PlusOnePlusOne,
                 Amount::Fixed { value: count },
             ))),
+            keep: None,
         },
     })
 }
@@ -244,8 +245,10 @@ pub(super) fn time_travel(cx: &mut StepCx<'_>) -> kir::Node {
                     ],
                 },
                 body: Box::new(Node::Seq(vec![])),
+                keep: None,
             }),
         }),
+        keep: None,
     }
 }
 
@@ -297,6 +300,7 @@ pub(super) fn once(cx: &mut StepCx<'_>, action: ast::EffectVariant52Action) -> k
                     attacking: None,
                     counters: vec![],
                 })),
+                keep: None,
             }
         }
         // CR 701.34a: choose any number of permanents and/or players with
@@ -362,7 +366,9 @@ pub(super) fn once(cx: &mut StepCx<'_>, action: ast::EffectVariant52Action) -> k
                         }),
                         amount: Amount::fixed(1),
                     })),
+                    keep: None,
                 }),
+                keep: None,
             }
         }
     }
@@ -674,6 +680,7 @@ pub(super) fn blight(
                 kir::CounterKind::MinusOneMinusOne,
                 amount,
             ))),
+            keep: None,
         },
     })
 }

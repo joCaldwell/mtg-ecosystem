@@ -324,6 +324,7 @@ fn hideaway(n: u32, block: u32) -> TriggeredAbility {
                         to: kir::Destination::bottom_at_random(),
                     }),
                 ])),
+                keep: None,
             }),
         },
         block,

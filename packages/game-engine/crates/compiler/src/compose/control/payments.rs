@@ -155,6 +155,7 @@ impl Site<'_> {
                         },
                         to: kir::Destination::OwnerHand,
                     })),
+                    keep: None,
                 })
             }
             _ => None,

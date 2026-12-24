@@ -136,7 +136,9 @@ pub(crate) fn static_interference(
                     | Change::SwitchPowerToughness
                     | Change::SetPowerToughness { .. } => moves_power,
                     // CR 702.16: protection never changes what a tap can do.
-                    Change::ColorProtection { .. } | Change::QualityProtection { .. } => false,
+                    Change::ColorProtection { .. }
+                    | Change::QualityProtection { .. }
+                    | Change::PlayerProtection { .. } => false,
                     Change::AddKeywords { .. }
                     | Change::RemoveKeywords { .. }
                     | Change::ForbidKeywords { .. } => {
@@ -429,7 +431,8 @@ pub(crate) fn holds_mana_back(effect: &StaticEffect) -> bool {
                 | Change::AbilitiesOf { .. }
                 | Change::AddKeywords { .. }
                 | Change::ColorProtection { .. }
-                | Change::QualityProtection { .. } => false,
+                | Change::QualityProtection { .. }
+                | Change::PlayerProtection { .. } => false,
             })
         }
         StaticEffect::Rule { rule, .. } => match rule {
@@ -498,7 +501,8 @@ pub(crate) fn gives_mana_from_graveyard(definition: &Definition) -> bool {
         | Change::RemoveKeywords { .. }
         | Change::ForbidKeywords { .. }
         | Change::ColorProtection { .. }
-        | Change::QualityProtection { .. } => false,
+        | Change::QualityProtection { .. }
+        | Change::PlayerProtection { .. } => false,
         _ => true,
     };
     definition.static_abilities.iter().any(|ability| {

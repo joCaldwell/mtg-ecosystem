@@ -793,7 +793,8 @@ impl GameTestkit for Game {
         RulesTxn::prospective_characteristics(self, object, controller)
     }
     fn protected_from(&self, target: ObjectId, source: &Characteristics) -> bool {
-        RulesTxn::protected_from(self, target, source).unwrap()
+        let nobody = PlayerId(u8::MAX);
+        RulesTxn::protected_from(self, target, source, nobody).unwrap()
     }
     fn query_work_units(&self, query: &Query) -> Result<u64, String> {
         RulesTxn::query_work_units(self, query)

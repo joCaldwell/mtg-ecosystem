@@ -872,6 +872,7 @@ impl Node {
                     maximum: Amount::Count { set: counted },
                 },
             body,
+            ..
         } = self.unnamed()
         else {
             return None;
@@ -912,6 +913,7 @@ impl Node {
                     maximum,
                 },
             body,
+            ..
         } = self.unnamed()
         else {
             return None;
@@ -990,6 +992,7 @@ impl Node {
             chooser: ChoiceBy::Decision { .. },
             domain: ChoiceDomain::Objects { minimum, .. },
             body,
+            ..
         } = self.unnamed()
         else {
             return false;
@@ -999,6 +1002,7 @@ impl Node {
             chooser: ChoiceBy::Decision { .. },
             domain: ChoiceDomain::Players { minimum: least, .. },
             body,
+            ..
         } = body.as_ref()
         else {
             return false;
@@ -1026,6 +1030,7 @@ impl Node {
                         minimum, maximum, ..
                     },
                 body,
+                ..
             } if minimum == maximum && minimum.as_fixed() == Some(&Quantity::from(1)) => {
                 let pair = body.attachment_operands()?;
                 let bound = Ref::BoundVar { id: *var };

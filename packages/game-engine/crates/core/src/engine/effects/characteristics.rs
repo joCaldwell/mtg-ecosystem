@@ -289,7 +289,7 @@ fn color_layer_with_sources<'txn>(
 
 /// The colors a static's [`Change::Colors`] names: listed, or (CR 607.2d)
 /// the source's entry color; none chosen names nothing.
-fn static_colors<'a>(
+pub(in crate::engine) fn static_colors<'a>(
     kept: Kept<'a>,
     value: &'a mtg_contracts::kir::ColorsValue,
 ) -> Result<Option<&'a [mtg_contracts::Color]>, String> {

@@ -101,12 +101,7 @@ fn resolved_effect_changes(
         })
 }
 
-fn static_player(
-    txn: &RulesTxn,
-    expr: &PlayerExpr,
-    view: PlayerView,
-    player: PlayerId,
-) -> bool {
+fn static_player(txn: &RulesTxn, expr: &PlayerExpr, view: PlayerView, player: PlayerId) -> bool {
     let controller = view.you;
     match expr {
         PlayerExpr::EachPlayer => txn.is_live(player),

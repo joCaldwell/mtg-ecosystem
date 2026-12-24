@@ -310,6 +310,7 @@ fn choose(
                 maximum: kir::Amount::fixed(i64::from(selection.maximum)),
             },
             body: Box::new(kir::Node::Seq(vec![])),
+            keep: None,
         },
         source_block: cx.source_block,
     }
@@ -768,6 +769,7 @@ pub(super) fn earlier_cards(
                 },
                 to,
             })),
+            keep: None,
         },
         source_block: cx.source_block,
     }))

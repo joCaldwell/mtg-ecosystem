@@ -356,8 +356,16 @@ pub(crate) fn chosen_terms(
     let mut atoms = vec![];
     let (is, isnt) = (&filter.chosen_type, &filter.not_chosen_type);
     for (field, given, negated) in [
-        ("chosen_type", is.as_ref().map(|chosen| chosen.kind.is_some()), false),
-        ("not_chosen_type", isnt.as_ref().map(|chosen| chosen.kind.is_some()), true),
+        (
+            "chosen_type",
+            is.as_ref().map(|chosen| chosen.kind.is_some()),
+            false,
+        ),
+        (
+            "not_chosen_type",
+            isnt.as_ref().map(|chosen| chosen.kind.is_some()),
+            true,
+        ),
     ] {
         match given {
             None => {}
@@ -415,13 +423,26 @@ pub(crate) fn chosen_subtype(lasting: bool) -> Option<(Ref, kir::ValueKind)> {
     read_value(lasting, |kind| matches!(kind, CreatureType | LandType))
 }
 
+/// CR 205.2a, 607.2d, 608.2c-d: "the card type of your choice" or "the
+/// chosen card type", as the quality it names.
+pub(crate) fn chosen_card_type(lasting: bool) -> Option<kir::Pred> {
+    let (of, what) = read_value(lasting, |kind| kind == kir::ValueKind::CardType)?;
+    Some(kir::Pred(vec![Atom::Chosen {
+        what,
+        of,
+        negated: false,
+    }]))
+}
+
 /// CR 607.2d: the player whom "the chosen player" names. Words that are read
 /// once the resolution has ended (`lasting`) can name only the player the
 /// source keeps.
 pub(crate) fn chosen_player(who: &ast::PlayerRef, lasting: bool) -> Option<PlayerExpr> {
-    if !matches!(who, ast::PlayerRef::ChosenPlayer(_)) {
-        return None;
-    }
+    matches!(who, ast::PlayerRef::ChosenPlayer(_)).then(|| the_chosen_player(lasting))?
+}
+
+/// [`chosen_player`] by words that are no player reference.
+pub(crate) fn the_chosen_player(lasting: bool) -> Option<PlayerExpr> {
     let (of, _) = read_choice(|of, named| {
         *named == Named::Player && !(lasting && matches!(of, kir::Answered::Var { .. }))
     })?;

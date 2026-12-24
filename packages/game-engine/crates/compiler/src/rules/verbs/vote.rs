@@ -146,6 +146,7 @@ pub(super) fn lower(
             },
             domain: kir::ChoiceDomain::Words { words },
             body: Box::new(body),
+            keep: None,
         },
     })
 }

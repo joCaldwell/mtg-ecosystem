@@ -7,7 +7,7 @@
 //! give <=6 live resolved effects (reviewed cap16). <=24 positive combat edges.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-mod characteristics;
+pub(in crate::engine) mod characteristics;
 pub(crate) use characteristics::distinct_values;
 pub(super) use characteristics::entry_effect;
 pub(in crate::engine) mod damage;
@@ -148,6 +148,10 @@ pub enum EffectKey {
     IntrinsicProtectionFromColor {
         source: ObjectId,
         color: Color,
+    },
+    IntrinsicProtectionFromPlayer {
+        source: ObjectId,
+        player: PlayerId,
     },
     /// CR 615.1, 614.1a: the static damage or destruction replacement at
     /// `ability` of the battlefield permanent `source`'s static abilities.

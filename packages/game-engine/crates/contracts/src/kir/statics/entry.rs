@@ -67,10 +67,16 @@ pub fn entry_counter_kind(kind: &CounterKind, affects: &Scope) -> bool {
 /// 400.7d, 903.8: a cast history is the mana or the colours spent on the
 /// entrant's own cast, or the controller's commander casts from the command
 /// zone; any other history is one read once.
-fn entry_amount(amount: &Amount, own: &[crate::CastOption]) -> bool {
+/// It may read what the entrant's own entry choice was (CR 607.2d, 614.12a).
+fn entry_amount(amount: &Amount, definition: &crate::Definition) -> bool {
+    let own = &definition.cast_options;
+    let site = Site {
+        links: Links::of(definition),
+        ..Site::permanents(Moment::Now)
+    };
     let counted = |a: &Amount| {
         matches!(a, Amount::Count { set: set @ SetExpr::Matching { .. } }
-        if cost_amount(a) && !graveyard_other(set))
+        if (cost_amount(a) || site.counts(set)) && !graveyard_other(set))
             || matches!(a, Amount::CostPayments { options } if counts_repeatable(own, options))
             || matches!(a, Amount::History { query }
                 if query.cast_number() && query.named_cast().is_none()
@@ -148,7 +154,7 @@ pub(in crate::kir) fn entry_pred(filter: &Pred) -> bool {
 }
 
 /// CR 607.2d: whether each answer `pred` reads is one `definition` asks for.
-pub(super) fn answers_linked(pred: &Pred, definition: &crate::Definition) -> bool {
+pub(in crate::kir) fn answers_linked(pred: &Pred, definition: &crate::Definition) -> bool {
     let mut read = vec![];
     pred.answers_read(&mut read);
     let links = Links::of(definition);
@@ -183,9 +189,8 @@ fn entry_choice_valid(
         // CR 614.12c: two distinct words, each marking abilities.
         ChoiceDomain::Words { words } => {
             let marked = |word: &String| {
-                (definition.static_abilities.iter()).any(|ability| {
-                    ability.effect.anchor() == Some((choice.link, word))
-                })
+                (definition.static_abilities.iter())
+                    .any(|ability| ability.effect.anchor() == Some((choice.link, word)))
             };
             if !matches!(&words[..], [first, second] if first != second)
                 || words.iter().any(|word| word.trim().is_empty())
@@ -371,7 +376,7 @@ pub(super) fn validate_entry(
                 && scope
                 && otherwise.as_deref().is_none_or(declined_entry)
                 && entry_counter_kind(kind, affects)
-                && entry_amount(amount, &definition.cast_options)
+                && entry_amount(amount, definition)
             {
                 Ok(())
             } else {

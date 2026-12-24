@@ -451,14 +451,19 @@ pub(super) fn modify(
         match modifier {
             M::Types(m) if types.is_none() => {
                 let gap = |reason: &str| step("modify-characteristics", reason);
-                types = Some(type_changes::lower(&m.change, &gap, false, &mut |domain| {
-                    chosen.is_none().then(|| {
-                        let bound = vars.bind();
-                        let var = bound.id();
-                        chosen = Some((bound, domain));
-                        var
-                    })
-                })?);
+                types = Some(type_changes::lower(
+                    &m.change,
+                    &gap,
+                    false,
+                    &mut |domain| {
+                        chosen.is_none().then(|| {
+                            let bound = vars.bind();
+                            let var = bound.id();
+                            chosen = Some((bound, domain));
+                            var
+                        })
+                    },
+                )?);
             }
             M::Colors(m) if colors.is_none() => {
                 let ast::ResolvingCharacteristicModifierColors {
@@ -569,6 +574,7 @@ pub(super) fn modify(
             chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
             domain: kir::ChoiceDomain::Value { kind },
             body: Box::new(node),
+            keep: None,
         },
         source_block,
     })

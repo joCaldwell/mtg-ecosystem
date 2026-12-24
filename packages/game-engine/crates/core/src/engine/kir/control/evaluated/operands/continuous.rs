@@ -317,6 +317,16 @@ fn resolve_nested_change(
                     .collect::<Result<_, _>>()?,
             }
         }
+        Change::QualityProtection { qualities }
+            if qualities.iter().any(mtg_contracts::kir::Pred::reads_answer) =>
+        {
+            let told = |q: &mtg_contracts::kir::Pred| {
+                q.answered(&mut |of| Ok::<_, String>(Some(task.answer(of).cloned())))
+            };
+            ResolvedChange::QualityProtection {
+                qualities: qualities.iter().map(told).collect::<Result<_, _>>()?,
+            }
+        }
         Change::GrantAbility { .. } => ResolvedChange::GrantAbility {
             step: txn.grant_step(txn.kernel_root()?.stack_id, |step| step == verb)?,
         },

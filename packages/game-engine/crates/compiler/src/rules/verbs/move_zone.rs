@@ -519,6 +519,7 @@ fn commander(
                 },
                 to: Destination::OwnerHand,
             })),
+            keep: None,
         },
         source_block: cx.source_block,
     }))

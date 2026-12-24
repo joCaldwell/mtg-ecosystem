@@ -158,6 +158,27 @@ pub(super) fn try_lower_resolution_choice<'a>(
     // CR 608.2c: "this way" counts every earlier placement of the block, so
     // a choice's own is the whole set only when nothing came before it.
     let first = cx.program.instructions.len() == cx.floor.instructions;
+    // CR 607.2d: a choice that is the whole of a triggered ability is kept.
+    let you = PlayerExpr::you(cx.context);
+    if first
+        && cx.context == Context::Triggered
+        && sentence.steps.len() == 1
+        && sentences.clone().next().is_none()
+        && let Some((ast::PlayerRef::You(_), domain)) = crate::rules::chosen_domain(s, &you)?
+        && let Some(link) = crate::operands::kept_link(&domain)
+    {
+        (cx.program.instructions).push(Instruction::Kernel {
+            node: kir::Node::Choose {
+                var: cx.vars.bind().id(),
+                chooser: kir::ChoiceBy::decision(you),
+                domain,
+                body: Box::new(kir::Node::Seq(vec![])),
+                keep: Some(link),
+            },
+            source_block: cx.source_block,
+        });
+        return Ok(1);
+    }
     let fresh = fresh_value(cx, s);
     let own = fresh.is_some();
     let choice = match fresh {
@@ -320,6 +341,7 @@ pub(super) fn try_lower_resolution_choice<'a>(
         chooser,
         domain,
         body: Box::new(body),
+        keep: None,
     };
     // An earlier step's result is proved against the program, which does
     // not hold this body's own steps yet.
@@ -388,6 +410,7 @@ pub(super) fn instruction_choice(
             chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
             domain: kir::ChoiceDomain::Instructions { options },
             body: Box::new(kir::Node::Seq(vec![])),
+            keep: None,
         },
     })
 }

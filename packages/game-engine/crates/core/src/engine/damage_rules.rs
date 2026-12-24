@@ -495,6 +495,18 @@ fn installed_damage_application(
         }
         left
     });
+    // CR 615.8: "the next time" is used up by one source's damage.
+    if replacement.uses == ReplacementUses::Next {
+        let key = EffectKey::Resolved { id: effect.id };
+        let other = |a: &DamageApplication| {
+            a.effect == key
+                && (tx.entries.iter())
+                    .any(|e| e.id == a.damage && e.source.object != d.source.object)
+        };
+        if tx.applications.iter().any(other) {
+            return Ok(None);
+        }
+    }
     let reader = Reader::Installed {
         you: effect.origin.controller,
         bound,

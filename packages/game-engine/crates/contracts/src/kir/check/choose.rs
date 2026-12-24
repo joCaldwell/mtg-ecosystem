@@ -39,6 +39,25 @@ impl Walk<'_, '_> {
 
     /// One `Node::Choose`, as [`Walk::node`] checks it.
     pub(super) fn choose(&mut self, node: &Node, in_control: bool) -> Result<(), KirError> {
+        // CR 607.2d: the permanent whose triggered ability chose keeps the
+        // answer, which nothing in the same resolution reads.
+        if let Node::Choose {
+            keep: Some(link),
+            domain,
+            chooser,
+            body,
+            ..
+        } = node
+            && !self.scan
+            && (self.env.context != Context::Triggered
+                || self.env.source_zone != FunctioningZone::Battlefield
+                || domain.answer().is_none()
+                || self.env.links.kind(*link) != domain.answer()
+                || !matches!(chooser, ChoiceBy::Decision { player } if player.is_you())
+                || **body != Node::Seq(vec![]))
+        {
+            return unaudited("a kept choice");
+        }
         match node {
             // CR 705.1-705.2, 706.1a, 608.2d: a random outcome asks nobody.
             // The controller flips a coin, rolls a die (CAP-10 slices
@@ -50,6 +69,7 @@ impl Walk<'_, '_> {
                 chooser: ChoiceBy::Random { player },
                 domain,
                 body,
+                ..
             } => self.choose_random(*var, player, domain, body),
             // CR 701.38a-b: each player still in the game votes for one of
             // two named words, in turn order from the controller (every
@@ -68,6 +88,7 @@ impl Walk<'_, '_> {
                     },
                 domain: ChoiceDomain::Words { words },
                 body,
+                ..
             } => self.choose_vote(*var, *member, players, start, words, body),
             // CR 101.4, 608.2d, 608.2f: "each player may [act]". Each live
             // member says yes or no in APNAP order; the members who said
@@ -92,6 +113,7 @@ impl Walk<'_, '_> {
                         maximum,
                     },
                 body,
+                ..
             } if id == member
                 && minimum.as_fixed() == Some(&Quantity::zero())
                 && maximum.as_fixed() == Some(&Quantity::from(1)) =>
@@ -115,6 +137,7 @@ impl Walk<'_, '_> {
                     },
                 domain,
                 body,
+                ..
             } => self.choose_each_objects(*var, *member, players, decider.as_ref(), domain, body),
             Node::Choose {
                 domain: ChoiceDomain::PerType { .. },
@@ -140,6 +163,7 @@ impl Walk<'_, '_> {
                 chooser: ChoiceBy::Decision { player: chooser },
                 domain: ChoiceDomain::Value { kind: value },
                 body,
+                ..
             } => self.choose_value(*var, chooser, value, body),
             Node::Choose {
                 chooser: ChoiceBy::Decision { player: chooser },
@@ -157,6 +181,7 @@ impl Walk<'_, '_> {
                         maximum,
                     },
                 body,
+                ..
             } => self.choose_objects(node, *var, chooser, from, minimum, maximum, body),
             // CR 608.2d: players chosen together as the instruction
             // resolves, bound as one set the body reads by `var`.
@@ -170,6 +195,7 @@ impl Walk<'_, '_> {
                         maximum,
                     },
                 body,
+                ..
             } => self.choose_players(
                 node, *var, chooser, players, minimum, maximum, body, in_control,
             ),
@@ -181,6 +207,7 @@ impl Walk<'_, '_> {
                 chooser: ChoiceBy::Decision { player: chooser },
                 domain: ChoiceDomain::Division { among, total, .. },
                 body,
+                ..
             } => self.choose_division(*var, chooser, among, total, body),
             _ => unaudited("not a resolution choice"),
         }

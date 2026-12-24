@@ -175,6 +175,7 @@ pub(super) fn table(
             kind: kir::ValueDomain::Die { sides, modifier },
         },
         body: Box::new(body),
+        keep: None,
     };
     Ok(Instruction::Kernel {
         source_block: cx.source_block,

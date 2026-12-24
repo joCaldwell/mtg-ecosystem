@@ -351,6 +351,7 @@ pub(super) fn transfer(
                             of: Ref::answer(var),
                         },
                     })),
+                    keep: None,
                 },
             })
         }
@@ -391,6 +392,7 @@ fn division(
                 },
                 var,
             ))),
+            keep: None,
         },
     }
 }

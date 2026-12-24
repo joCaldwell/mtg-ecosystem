@@ -128,6 +128,7 @@ pub(super) fn lower(
                             options: vec![option(a.clone(), b.clone()), option(b, a)],
                         },
                         body: Box::new(Node::Seq(vec![])),
+                        keep: None,
                     })
                 })?;
                 Ok(Node::Choose {
@@ -139,6 +140,7 @@ pub(super) fn lower(
                         maximum: Amount::fixed(i64::from(split.count)),
                     },
                     body: Box::new(body),
+                    keep: None,
                 })
             })?;
             cx.program.instructions.push(Instruction::Kernel {

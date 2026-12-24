@@ -196,6 +196,7 @@ fn lower_amass(
                         kir::Until::Indefinite,
                     )),
                 ])),
+                keep: None,
             },
         },
     ])
@@ -526,18 +527,17 @@ fn lower_sentence_steps<'a>(
             at = sentence.steps.len();
             continue;
         }
-        let taken =
-            try_lower_resolution_choice(
-                &mut cx,
-                s,
-                sentence,
-                at,
-                sentences,
-                reads(at..at + 2),
-                |branch, slots, effects| {
-                    append_spell_effects(branch, effects, block, slots, scope, context, vars)
-                },
-            )?;
+        let taken = try_lower_resolution_choice(
+            &mut cx,
+            s,
+            sentence,
+            at,
+            sentences,
+            reads(at..at + 2),
+            |branch, slots, effects| {
+                append_spell_effects(branch, effects, block, slots, scope, context, vars)
+            },
+        )?;
         if taken > 0 {
             at += taken;
             continue;
@@ -652,6 +652,7 @@ pub(super) fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruc
         chooser: kir::ChoiceBy::decision(chooser),
         domain,
         body,
+        keep: None,
     };
     let node = match node {
         kir::Node::Optional {

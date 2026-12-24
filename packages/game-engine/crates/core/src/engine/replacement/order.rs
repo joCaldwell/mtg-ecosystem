@@ -283,7 +283,12 @@ pub(super) fn replacement_order_request(
     }
     if let Some(shape) = counted {
         let reason = Reason::Replacement { affected };
-        return Ok(Some(txn.decision(request.chooser, reason, candidates, shape)));
+        return Ok(Some(txn.decision(
+            request.chooser,
+            reason,
+            candidates,
+            shape,
+        )));
     }
     let allowed = (0..candidates.len() as u32).collect();
     // CR 707.5: "you may" lets the chooser pick no original.

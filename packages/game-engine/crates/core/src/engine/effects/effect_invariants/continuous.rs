@@ -302,6 +302,13 @@ pub(super) fn valid_resolved_changes(
                 ) if op == saved => color_bounds(of).is_some_and(|(minimum, maximum)| {
                     mtg_contracts::kir::colors_within(colors, minimum, maximum)
                 }),
+                (
+                    Change::QualityProtection { qualities },
+                    ResolvedChange::QualityProtection { qualities: saved },
+                ) => {
+                    qualities.len() == saved.len()
+                        && qualities.iter().zip(saved).all(|(q, saved)| q.answered_as(saved))
+                }
                 // CR 608.2d, 105.4: the saved keywords name the chosen colours.
                 (
                     Change::ColorProtection {

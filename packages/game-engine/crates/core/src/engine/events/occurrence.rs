@@ -199,7 +199,7 @@ fn apply_occurrence_leaf(
                             o.present_on_battlefield() && prior.is_live(o.controller)
                         })
                         && prior.attachment_legal(*object, *t)?
-                        && !prior.protected_from(*t, prior.color_layer(*object)?.as_ref())?
+                        && !prior.protected_from_object(*t, *object)?
                 }
                 None => true,
             };

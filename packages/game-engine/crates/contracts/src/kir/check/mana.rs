@@ -635,9 +635,7 @@ fn activation_amount(a: &ManaAbility, amount: &Amount) -> Result<(), KirError> {
         {
             // CR 607.2d: the chosen type is read in before the set is.
             let mut rest = filter.clone();
-            rest.0.retain(
-                |atom| !atom.reads_kept(),
-            );
+            rest.0.retain(|atom| !atom.reads_kept());
             described(&Plain::within(zone), &rest).or_else(|_| {
                 activation_reads(&Amount::Count {
                     set: SetExpr::Matching {

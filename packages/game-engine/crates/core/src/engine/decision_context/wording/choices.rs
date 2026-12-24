@@ -284,6 +284,7 @@ fn counted_action(node: &Node, min: u32, max: u32) -> Option<String> {
                 ..
             },
         body,
+        ..
     } = node
     else {
         return None;

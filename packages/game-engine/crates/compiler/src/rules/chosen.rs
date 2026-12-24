@@ -29,7 +29,9 @@ pub(crate) fn chosen_domain<'a>(
             let mut except: Vec<_> = excluding.map(crate::operands::color).collect();
             if let Some(options) = &choice.options {
                 let options: Vec<_> = options.iter().map(crate::operands::color).collect();
-                let others = mtg_contracts::ManaProduction::COLORS.into_iter().filter(|c| !options.contains(c));
+                let others = mtg_contracts::ManaProduction::COLORS
+                    .into_iter()
+                    .filter(|c| !options.contains(c));
                 except = others.collect();
             }
             let domain = ChoiceDomain::color(except);

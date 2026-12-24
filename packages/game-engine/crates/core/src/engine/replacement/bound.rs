@@ -3,8 +3,8 @@
 //! players however the state changes later (CR 400.7).
 use super::*;
 use mtg_contracts::kir::{
-    Past, PickedValue, PlayerExpr, Pred, Ref, ReplacedEvent, Replacement, ReplacementUses, SetExpr, StepRole,
-    ZoneExpr,
+    Past, PickedValue, PlayerExpr, Pred, Ref, ReplacedEvent, Replacement, ReplacementUses, SetExpr,
+    StepRole, ZoneExpr,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

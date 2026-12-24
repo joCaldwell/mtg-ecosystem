@@ -120,9 +120,8 @@ impl AttackDefenderTest {
     /// CR 506.2, 508.1b: an object filter can compare a destination
     /// with "you", your opponents or any player using the combat record.
     pub fn filter_readable(&self) -> bool {
-        let readable = |who: &PlayerExpr| {
-            super::described::everyone(who) || who.answer_link().is_some()
-        };
+        let readable =
+            |who: &PlayerExpr| super::described::everyone(who) || who.answer_link().is_some();
         matches!(&self.player, Some(AttackPlayerTest::Player { who }) if readable(who))
             && self.planeswalker_controller.as_ref().is_none_or(readable)
     }

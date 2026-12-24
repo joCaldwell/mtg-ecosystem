@@ -84,6 +84,10 @@ pub enum Change {
     QualityProtection {
         qualities: Vec<Pred>,
     },
+    /// CR 702.16k: protection from a player the source keeps.
+    PlayerProtection {
+        player: PlayerExpr,
+    },
     /// Layer 6 (CR 113.10b): every instance of each listed keyword the
     /// recipient has when the change applies.
     RemoveKeywords {
@@ -393,7 +397,11 @@ impl Change {
 
     /// CR 613.1f: unquoted grants precede any quoted abilities.
     pub fn grants_unquoted(&self) -> bool {
-        self.grants_keywords() || matches!(self, Self::QualityProtection { .. })
+        self.grants_keywords()
+            || matches!(
+                self,
+                Self::QualityProtection { .. } | Self::PlayerProtection { .. }
+            )
     }
 
     /// CR 113.10a, 607.2a: whether this gives an ability other than a
@@ -437,6 +445,7 @@ impl Change {
             Self::AddKeywords { .. }
             | Self::ColorProtection { .. }
             | Self::QualityProtection { .. }
+            | Self::PlayerProtection { .. }
             | Self::RemoveKeywords { .. }
             | Self::RemoveAllAbilities
             | Self::ForbidKeywords { .. }

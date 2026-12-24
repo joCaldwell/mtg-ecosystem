@@ -41,6 +41,15 @@ impl Walk<'_, '_> {
             } => self
                 .expect(of, &[RefKind::Value(ValueKind::Colors)], "chosen colors")
                 .map(drop),
+            // CR 608.2d, 702.16a: the quality an enclosing decided choice named.
+            Change::QualityProtection { qualities } => {
+                let mut read = vec![];
+                qualities.iter().for_each(|q| q.answers_read(&mut read));
+                (read.iter()).try_for_each(|(of, what)| {
+                    self.expect(of, &[RefKind::Value(*what)], "chosen quality")
+                        .map(drop)
+                })
+            }
             // CR 205.3d, 608.2d: a type of the family it joins, named by
             // the decided choice around the effect.
             Change::Subtypes {

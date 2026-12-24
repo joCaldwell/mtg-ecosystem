@@ -43,6 +43,7 @@ fn myriad(block: u32) -> TriggeredAbility {
                 vec![],
             )),
         }),
+        keep: None,
     };
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     program.instructions = vec![

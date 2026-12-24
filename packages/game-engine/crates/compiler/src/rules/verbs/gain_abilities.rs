@@ -172,62 +172,65 @@ pub(super) fn lower(
             .collect(),
         until,
     ));
-    let Some(bound) = fresh else {
+    let Some((bound, kind)) = fresh else {
         return Ok(instruction);
     };
-    // CR 608.2d, 105.4, 611.2c: one colour is chosen as the effect begins,
+    // CR 608.2d, 105.4, 611.2c: one quality is chosen as the effect begins,
     // for the whole group it fixes then.
     let Instruction::Kernel { node, source_block } = instruction;
     Ok(Instruction::Kernel {
         node: kir::Node::Choose {
             var: bound.id(),
             chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
-            domain: kir::ChoiceDomain::Value {
-                kind: kir::ValueDomain::Colors {
-                    minimum: 1,
-                    maximum: 1,
-                    except: vec![],
-                },
-            },
+            domain: kir::ChoiceDomain::Value { kind },
             body: Box::new(node),
+            keep: None,
         },
         source_block,
     })
 }
 
-/// CR 702.16a: the colours one protection grant names. "The color of your
-/// choice" binds `fresh`, a colour chosen as the effect is applied; "the
-/// chosen color" reads an enclosing colour choice (CR 608.2d, 105.4).
+/// CR 702.16a: the qualities one protection grant names. "The color of your
+/// choice" binds `fresh`, chosen as the effect is applied (CR 608.2d).
 fn protection_changes<'v>(
     vars: &'v crate::compose::vars::VarIds,
     from: &[ast::ProtectionScope],
-    fresh: &mut Option<crate::compose::vars::BoundId<'v>>,
+    fresh: &mut Option<(crate::compose::vars::BoundId<'v>, kir::ValueDomain)>,
 ) -> Result<Vec<kir::Change>, Failure> {
     use ast::ProtectionScope as P;
-    let chosen_change = |of| {
-        vec![kir::Change::ColorProtection {
-            colors: kir::ColorsValue::Chosen { of },
-        }]
-    };
     match from {
-        [P::FreshChoice(choice)]
-            if choice.category == ast::ProtectionScopeFreshChoiceCategory::Color
-                && matches!(*choice.who, ast::PlayerRef::You(_)) =>
-        {
+        [P::FreshChoice(choice)] if matches!(*choice.who, ast::PlayerRef::You(_)) => {
+            use ast::ProtectionScopeFreshChoiceCategory as Category;
             let bound = vars.bind();
-            let var = bound.id();
-            *fresh = Some(bound);
-            Ok(chosen_change(Ref::answer(var)))
+            let of = Ref::answer(bound.id());
+            let (kind, change) = match choice.category {
+                Category::Color => (
+                    kir::ValueDomain::Colors {
+                        minimum: 1,
+                        maximum: 1,
+                        except: vec![],
+                    },
+                    kir::Change::ColorProtection {
+                        colors: kir::ColorsValue::Chosen { of },
+                    },
+                ),
+                Category::CardType => (
+                    kir::ValueDomain::CardType {
+                        among: kir::CardTypeName::ALL.to_vec(),
+                    },
+                    kir::Change::QualityProtection {
+                        qualities: vec![kir::Pred(vec![kir::Atom::Chosen {
+                            what: kir::ValueKind::CardType,
+                            of,
+                            negated: false,
+                        }])],
+                    },
+                ),
+            };
+            *fresh = Some((bound, kind));
+            Ok(vec![change])
         }
-        [P::ChosenValue(chosen)]
-            if chosen.value.category == ast::ChosenValueCategory::Color
-                && chosen.value.which == ast::ObjectFilterChosenColorWhich::Chosen =>
-        {
-            (crate::operands::chosen_color(false).filter(|of| of.answer_var().is_some()))
-                .map(chosen_change)
-                .ok_or_else(|| operand("granted_protection", "chosen_value"))
-        }
-        _ => crate::compose::keywords::protection(from)
+        _ => crate::compose::keywords::protection(from, false)
             .map(|p| p.changes())
             .map_err(|reason| operand("granted_protection", reason)),
     }

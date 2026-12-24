@@ -81,7 +81,9 @@ fn given(change: &Change) -> Option<Vec<String>> {
             .into_iter()
             .map(keyword_name)
             .collect(),
-        Change::ColorProtection { .. } | Change::QualityProtection { .. } => {
+        Change::ColorProtection { .. }
+        | Change::QualityProtection { .. }
+        | Change::PlayerProtection { .. } => {
             vec!["protection".into()]
         }
         _ => return None,

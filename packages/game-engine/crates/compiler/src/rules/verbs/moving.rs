@@ -75,6 +75,7 @@ pub(super) fn picked(
                 },
                 to,
             })),
+            keep: None,
         },
         source_block: cx.source_block,
     }
@@ -155,6 +156,7 @@ pub(super) fn own_pick(
             chooser: kir::ChoiceBy::each(member.id(), players),
             domain,
             body: Box::new(body),
+            keep: None,
         },
         source_block: cx.source_block,
     }))

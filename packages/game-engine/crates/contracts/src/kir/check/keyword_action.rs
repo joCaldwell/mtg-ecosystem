@@ -58,6 +58,7 @@ impl Walk<'_, '_> {
                     maximum,
                 },
             body: assign,
+            ..
         } = body
         else {
             return kind("mandatory creature choice");
@@ -201,6 +202,7 @@ impl Walk<'_, '_> {
                                 maximum,
                             },
                         body: entry,
+                        ..
                     },
                     Node::Do(Verb::Move {
                         what: rest,

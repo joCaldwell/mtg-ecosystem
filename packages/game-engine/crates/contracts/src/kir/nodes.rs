@@ -534,6 +534,10 @@ pub enum Node {
         chooser: ChoiceBy,
         domain: ChoiceDomain,
         body: Box<Node>,
+        /// CR 607.2d: the source keeps the answer too, for the card's linked
+        /// abilities to read by this link.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        keep: Option<u32>,
     },
     /// CR 701.20a-b, 701.20e: show cards in a hidden zone in place and bind
     /// them as `var` for `body`. A public inspection is a reveal, shown to
