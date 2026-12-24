@@ -53,6 +53,16 @@ impl Node {
             .then_some((*member, body))
     }
 
+    /// The variables a choice of exactly one opponent binds: the chosen set, and
+    /// that opponent as the action's one member.
+    pub fn chosen_opponent_vars(&self) -> Option<(u32, u32)> {
+        let Node::Choose { var, .. } = self else {
+            return None;
+        };
+        self.chosen_opponent_action()
+            .map(|(member, _)| (*var, member))
+    }
+
     /// CR 608.2d, 104.2a: a choice of exactly one opponent performs its body
     /// once. A body that only creates tokens from recipes the choice doesn't
     /// change ([`Self::creates_chosen_recipes`]), or only gives that player
