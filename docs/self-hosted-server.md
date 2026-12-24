@@ -98,8 +98,8 @@ Under `agent-state/self-hosted-server/<commit12>/`, `ship` stops on first failur
    for older commits), writes `ship.json`, and cleans up worktree/archive.
 
 **Self-update and rollback.** The download updates itself in the same terminal.
-After hello and on retry the site offers only a required newer release, held during
-live games, launches, seat stops and final reads (paused/absent games do not block;
+After hello and on retry the site offers a required release; the server accepts only
+a newer one. The offer is held during live games, launches, seat stops and final reads (paused/absent games do not block;
 recovery still requires exact identity). Stopped servers run
 `multiverse-server update`. Site pins the repo release URL, size and SHA-256 and
 GitHub serves bytes, so neither alone changes what runs. Server unpacks only the
@@ -108,9 +108,9 @@ file against `build.json`, keeps launcher and install dir fixed, and swaps
 `current` to `builds/<commit>` by atomic rename under an install lock blocking
 across `--data` dirs. Supervisor owns `server.pid` across restarts, rolls back if
 the new build fails to connect within 60 s, preserves both builds with recovery
-paths if rollback fails, backs off a failed archive 5 min doubling to 30 min (new
-archive tries at once), and saves interrupted downloads to recheck against the
-next offer.
+paths if rollback fails, and backs off a failed archive 5 min doubling to 30 min (new
+archive tries at once). An interrupted restart saves the archive to verify against
+the next offer.
 
 ## Phases
 

@@ -59,7 +59,7 @@ Store once-shown tokens in `0600` files. Stdio lookup: `--token-file`, `DECKBUIL
 | `DECKBUILDER_TRUST_PROXY` | No | `1` behind one overwriting ingress |
 | `DECKBUILDER_INVITES_REQUIRED` | No | `1` invite-only; `0` open |
 | `BETTER_AUTH_SECRET` | Yes | Stable random ≥32 chars |
-| `DECKBUILDER_CLAIM_CODE` | Yes | ≥32 chars; delete after claim |
+| `DECKBUILDER_CLAIM_CODE` | Yes | Random ≥32 chars; delete after owner claim |
 | `DECKBUILDER_OPERATOR_NAME`, `DECKBUILDER_CONTACT_EMAIL` | No | Legal identity (never commit) |
 | `DISCORD_CLIENT_ID` / `DISCORD_CLIENT_SECRET` | No / Yes | Discord OAuth |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | No / Yes | Optional Google OAuth |
@@ -113,7 +113,7 @@ railway environment edit --project 2c9c40a2-4b69-4d5e-a2c4-188a6f5894b8 --enviro
 JSON
 ```
 
-Deploy, wait for `SUCCESS`, confirm `/api/health` returns `maintenance` (never old-image rollback). Pull from production **bucket**, never live file (`--key backups/...` for a specific snapshot):
+Deploy, wait for that exact deployment's `SUCCESS`, confirm `/api/health` returns `maintenance` (never old-image rollback). Pull from production **bucket**, never live file (`--key backups/...` for a specific snapshot):
 
 ```sh
 railway ssh --project 2c9c40a2-4b69-4d5e-a2c4-188a6f5894b8 --environment production --service deck-builder -- 'setpriv --reuid=node --regid=node --init-groups node src/cli.ts backup'
@@ -149,7 +149,7 @@ JS"
 ```
 
 2. Push exact reviewed SHA to `release`.
-3. Wait for `SUCCESS`; verify `https://deck-builder-production-00d7.up.railway.app/api/health` and live owner checks.
+3. Wait for that exact deployment's `SUCCESS`; verify `https://deck-builder-production-00d7.up.railway.app/api/health` and live owner checks.
 
 ## Archive retirement
 

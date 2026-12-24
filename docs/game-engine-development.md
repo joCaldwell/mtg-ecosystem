@@ -47,7 +47,7 @@ sh scripts/engine-env.sh npm run check:engine:tooling
 
 ### Inner loop and one gate
 
-Iterate with `npm run check:engine` or `npm run engine:dev -- ACTION SELECTOR`. Use explicit Python filenames. One review and one gate per PR. At final HEAD reviewers inspect `npm run check:engine:review-diff` output and check five random archive cards per claimed concept.
+Iterate with `npm run check:engine` or `npm run engine:dev -- ACTION SELECTOR`. Use explicit Python filenames. One gate per PR and one review, or several at the end of a big task. At final HEAD reviewers inspect `npm run check:engine:review-diff` output and check five random archive cards per claimed concept.
 
 ```sh
 sh scripts/engine-env.sh python3 -B scripts/review_diff.py --identical  # refactors

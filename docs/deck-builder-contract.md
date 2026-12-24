@@ -125,8 +125,8 @@ In-memory hourly caps (`ACTION_LIMITS` in `safety.ts`, tighter <24 h) return `42
 
 - Admin-only queue (`dismiss`, `hide`, `suspend`, `ban`), logged with actor, target, reason and time.
 - One report/user/target (decks, profiles, comments, posts, playgroup names; playgroup targets members-only); 3 reporters auto-hide until dismissed. Hidden posts/comments show only to author; hidden playgroup names read "Playgroup" and stop links; hidden/banned decks and profiles return `404` to non-owner/non-admins and leave lists/links.
-- Suspended accounts stay read-only except exit/safety controls (`stillWritable` in `app.ts`: export, delete, sign out, revocations, blocks, leaving playgroups, mark read, comment cleanup, privatizing decks).
-- Bans revoke sessions, tokens and grants, reject paired-server auth, and digest email + all provider accounts on the user to block sign-in/re-registration; suspend never lifts a ban; admins cannot be suspended/banned. Appeals go to operator contact email.
+- Suspended accounts stay read-only except exit/safety controls (`stillWritable` in `app.ts`: export, delete, sign out, revocations, blocks, leaving playgroups, mark read, comment cleanup, privatizing decks, reporting UI focus).
+- Bans revoke sessions, tokens and grants, end paired-server connections and reject their auth, and digest email + all provider accounts on the user to block sign-in/re-registration; suspend never lifts a ban; admins cannot be suspended/banned. Appeals go to operator contact email.
 
 ### 19.7 Views
 
