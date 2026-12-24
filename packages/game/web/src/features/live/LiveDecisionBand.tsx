@@ -59,7 +59,9 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
   // Browsing, Space presses the bar's Close and nothing else: never a payment or a pass.
   const space = limit ? null : payment.choices.length || autopilot.warn ? null : stage.browsed ? rowPrimary ? press(rowPrimary, true) : null
     : state.focus !== null ? spacePass : payment.paySpace ?? (row && !row.busy && rowPrimary ? press(rowPrimary, rowPrimary.id === row.primary) : row?.spaceIdle ? null : spacePass);
-  useSpaceAction(scope, catching || beatHurried ? hold : space, { ctrl: true });
+  const onSpace = catching || beatHurried ? hold : space;
+  // The Space meant for a payment that already ran by itself does nothing more, whatever the bar offers by then.
+  useSpaceAction(scope, !limit && (onSpace || payment.spaceForPaid.awaited()) ? () => { if (!payment.spaceForPaid.taken()) onSpace?.(); } : null, { ctrl: true });
   // A held Space runs once its decision is current, as one press there; a
   // decision the game moves past drops it. Pressed before its bar showed,
   // it never declines (No attacks) a decision the player has not seen.

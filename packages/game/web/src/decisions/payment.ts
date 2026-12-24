@@ -253,6 +253,24 @@ export function startAutoPay(advice: PaymentAdviceResponse | 'failed' | null, de
     taps: advised.kind === 'plan' ? advised.taps : [] };
 }
 
+/** How long after a payment that ran by itself a Space still means its Pay. */
+const PAID_ITSELF_MS = 1000;
+/** A click pays by itself when every way to pay is the same, before the player's Space for Pay comes. That one
+ * press, during the payment or just after it, answers it and nothing else, so it never passes; the next is new. */
+export function paidItself() {
+  let paid: { readonly key: string; readonly until: number } | null = null;
+  return {
+    began(key: string) { paid = { key, until: Infinity }; },
+    done(now: number) { if (paid?.until === Infinity) paid = { ...paid, until: now + PAID_ITSELF_MS }; },
+    /** The rest is the player's to pay. */
+    stopped() { paid = null; },
+    /** Whether a Space now is the one for that payment; another payment open (`open`) takes its own. */
+    awaits(open: string | null, now: number) { return !!paid && now <= paid.until && (open === null || open === paid.key); },
+    /** The same, taking the press. */
+    takes(open: string | null, now: number) { const mine = this.awaits(open, now); paid = null; return mine; },
+  };
+}
+
 export type ManaColor = 'W' | 'U' | 'B' | 'R' | 'G' | 'C';
 /** Decisions core asks inside a payment: mana sources, their colours and spending. */
 const MANA_REASONS = new Set(['mana', 'spend_mana', 'mana_ability', 'mana_color']);
