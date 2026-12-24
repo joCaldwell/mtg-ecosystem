@@ -28,6 +28,7 @@ import { useLiveDecisionBand } from './LiveDecisionBand.tsx';
 import { clickable, handByName, MOVES, NO_CARDS, NO_RULES, partnerBoard, sourceName, tableCards, withHandOrder, type BrowseState, type DraftState, type DraftStep, type LiveBeats, type Move, type TableRules } from './live-table-model.ts';
 import { useStackDecision } from './StackDecision.tsx';
 import { useLiveAdapter } from './use-live-adapter.ts';
+import { useOutLine } from './use-out-line.ts';
 import { useLiveAutopilot } from './use-live-autopilot.ts';
 import { useLiveBar } from './use-live-bar.tsx';
 import { useLiveDrawers } from './use-live-drawers.tsx';
@@ -510,6 +511,8 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
     produce: !!payment.produce, undo: payment.undo, stepBack,
   });
 
+  const { line: outs, fell } = useOutLine(beats?.trail ?? NO_TRAIL, view, seatName, (oracle) => printed.get(oracle)?.name);
+
   // The viewer's move: any decision of theirs the client does not answer.
   const yourMove = !!request && request.player === view.viewer && !autopilot.passing && !autopilot.forcing && autopilot.askState !== 'sent';
   useMoveTitle(yourMove);
@@ -539,7 +542,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
       menu={menu} menuAt={menuAt} readOnly={Boolean(replay)} />
     <div className={styles.field}>
       <PlayTable model={table} adapter={adapter} settings={settings} label={replay ? "Replay table" : "Live table"} prompt={replay ?? (ended && beat.resultReady && back?.recap ?
-        <TableDecisionBar label="Game result" layoutKey="result" name={view.setup ? null : `Round ${view.turn.round}`} prompt={<strong>{over}</strong>}
+        <TableDecisionBar label="Game result" layoutKey="result" name={view.setup ? null : `Round ${view.turn.round}`} prompt={<strong>{over}</strong>} note={fell && `You: ${fell.n ? `${fell.n} ` : ''}${fell.text}`}
           commits={<><TableAction onClick={back.go}>Back to Play</TableAction><TableAction tone="go" onClick={() => back.recap?.(winner)}>View recap</TableAction></>} />
         : ended && beat.resultReady && back?.practice && back.replayBack ?
           <TableDecisionBar label="Practice result" layoutKey="result" name="Practice" prompt={<strong>{over}</strong>}
@@ -549,8 +552,9 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
         panorama={panorama} focus={focus} onFocusChange={setFocus} keepFocus={pickedHere} rollNotice={rollNotice} revealNotice={revealNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={drawers.alternate}
         stage={stage.buildStage(stackDecision.stage)}
         {...form.overlay} />
+      {outs && over === null && <div key={outs.key} className={styles.feedback} role="status"><span>{outs.text}</span></div>}
       {autopilot.pilotStatus && <PassFeedback turn={barView.turn.number} total={bar.passed?.total ?? 0}
-        text={deciding || autopilot.warn || over !== null || barView.setup ? null : bar.feedback} />}
+        text={deciding || autopilot.warn || over !== null || outs || barView.setup ? null : bar.feedback} />}
     </div>
     {autopilot.warn && <dialog ref={autopilot.dialog} className={styles.warning} aria-label="Pass with mana floating?"
       onCancel={(e) => { e.preventDefault(); autopilot.keepMana(); }}>
