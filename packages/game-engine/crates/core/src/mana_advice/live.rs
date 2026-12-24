@@ -1499,9 +1499,9 @@ fn spare(
     }
     let mut best = (best.into_iter().chain(by_class)).min_by_key(rank);
     // The planner takes one source at a time, so it can come to one that costs
-    // more than mana though others pay together.
+    // more than mana, or to none, though others pay together.
     let costly = |found: &Found| found.score[..3].iter().any(|count| *count > 0);
-    if best.as_ref().is_some_and(costly) {
+    if best.as_ref().is_none_or(costly) {
         let shunned: [fn(&Source<'_>) -> bool; 2] =
             [|s| s.costly(), |s| s.sacrifices || s.removes_counters];
         // What a filter land needs may be what pays a part by itself.
