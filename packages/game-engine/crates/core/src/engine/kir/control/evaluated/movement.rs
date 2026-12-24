@@ -447,6 +447,7 @@ fn commit_battlefield_moves(
         tapped: *tapped,
         attacking: txn.evaluated_entry_attack(task, attacking.as_ref())?,
         counters: &counters,
+        counted: to.counted_entrants(),
         changed: !changes.is_empty(),
         ..entry_terms(txn, task, to, player)?
     };
@@ -476,10 +477,7 @@ fn commit_zone_moves(
     let mut occurrences = Vec::with_capacity(live.len());
     for object in live {
         occurrences.push(match library_depth(to) {
-            Some(depth) => ProposedEvent::PutInOwnerLibrary {
-                object: *object,
-                depth,
-            },
+            Some(_) => txn.moving_event(*object, to)?,
             None => ProposedEvent::Move {
                 object: *object,
                 destination: intended[object],

@@ -538,7 +538,7 @@ fn facts(
             ProposedEvent::GainLife { player, .. } | ProposedEvent::LoseLife { player, .. } => {
                 players.insert(*player);
             }
-            ProposedEvent::CounterStackObject { target, .. } => {
+            ProposedEvent::CounterStackObject { target, to, .. } => {
                 let entry = txn
                     .state
                     .rules
@@ -549,7 +549,11 @@ fn facts(
                 stack.insert(*target);
                 players.insert(entry.controller);
                 if entry.kind.is_spell() {
-                    objects.insert(entry.source_id()?);
+                    let spell = entry.source_id()?;
+                    objects.insert(spell);
+                    if matches!(to, Some(mtg_contracts::kir::Destination::Library { .. })) {
+                        libraries.insert(txn.state.rules.cards[&spell.card].owner);
+                    }
                 }
             }
             ProposedEvent::Lose { player, reason } => {

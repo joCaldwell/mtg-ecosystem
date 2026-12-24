@@ -6,7 +6,26 @@ pub(super) fn lower(
     cx: &mut StepCx<'_>,
     damage: &ast::EffectDamage,
 ) -> Result<Instruction, Failure> {
-    lower_damage(cx, damage)
+    let mut lowered = lower_damage(cx, damage)?;
+    if damage.unpreventable.is_some() {
+        let Instruction::Kernel { node, .. } = &mut lowered;
+        cant_be_prevented(node)?;
+    }
+    Ok(lowered)
+}
+
+/// CR 615.12: "The damage can't be prevented" is said of all the step deals.
+fn cant_be_prevented(node: &mut kir::Node) -> Result<(), Failure> {
+    match node {
+        kir::Node::Do(Verb::Damage { unpreventable, .. }) => {
+            *unpreventable = true;
+            Ok(())
+        }
+        kir::Node::ForEach { body: node, .. } | kir::Node::Optional { node, .. } => {
+            cant_be_prevented(node)
+        }
+        _ => Err(step("damage", "unpreventable")),
+    }
 }
 
 /// CR 603.12, 608.2h, 614.15: choose the damage amount using the
@@ -97,7 +116,7 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
         source,
         amount,
         to,
-        unpreventable,
+        unpreventable: _,
         excess_to,
         excess_condition,
     } = damage;
@@ -105,7 +124,6 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
         || for_each_beyond.is_some()
         || for_each_vote.is_some()
         || duration.is_some()
-        || unpreventable.is_some()
         || excess_to.is_some()
         || excess_condition.is_some()
         || (decided_by.is_some()
@@ -238,6 +256,7 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
     let verb = Verb::Damage {
         source,
         hits: vec![kir::DamageHit { to, amount }],
+        unpreventable: false,
     };
     if optional.is_some() {
         Ok(Instruction::Kernel {

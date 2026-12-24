@@ -71,6 +71,8 @@ pub(super) struct EntryModifiers<'a> {
     pub(super) tapped: bool,
     /// CR 122.6: counters the effect gives the entrant.
     pub(super) counters: &'a [(CounterKind, Quantity)],
+    /// CR 614.12: what the entrant must be as it enters to get them.
+    pub(super) counted: Option<&'a mtg_contracts::kir::Pred>,
     /// CR 702.82a: counters for what was given to the entrant.
     pub(super) given: Option<(CounterKind, Quantity)>,
     pub(super) accepted: Option<bool>,

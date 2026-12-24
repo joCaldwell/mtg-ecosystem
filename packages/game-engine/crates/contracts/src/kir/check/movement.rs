@@ -13,7 +13,7 @@ pub(super) fn names(verb: &Verb, named: Ref) -> bool {
                     if player_names(controller, named))
         }
         Verb::Destroy { what, .. } => set_names(what, named),
-        Verb::Counter { what } => *what == named,
+        Verb::Counter { what, .. } => *what == named,
         Verb::Sacrifice {
             player,
             count,

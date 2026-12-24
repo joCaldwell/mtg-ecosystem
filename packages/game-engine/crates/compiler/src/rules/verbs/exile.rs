@@ -173,6 +173,7 @@ fn with_counters(
             Ok(kir::EntryCounter {
                 counter: crate::operands::object_counter_kind(&item.counter.r#type)?,
                 amount: Amount::fixed(i64::from(count)),
+                only: None,
             })
         })
         .collect::<Result<_, Failure>>()?;

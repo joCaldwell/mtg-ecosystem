@@ -137,6 +137,14 @@ export class PrintedCapture {
     return origin?.basis === "recorded" ? origin.tokens : undefined;
   }
 
+  /** Whether the node was read from this printed token. */
+  covers(node: object, token: Token): boolean {
+    const origin = this.origin(node), at = this.occurrence(token);
+    if (!at || origin?.basis !== "recorded" && origin?.basis !== "hull") return false;
+    const read = [...origin.tokens, ...(origin.basis === "recorded" ? origin.folds ?? [] : [])];
+    return read.some(({ line, index }) => line === at.line && index === at.index);
+  }
+
   changedSinceMark(node: object): boolean {
     const fields = this.entries.get(node)?.fields;
     if (!fields) return false;

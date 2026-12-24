@@ -19,7 +19,7 @@ impl VerbDesc for Stack {
                 walk.control_player(copier, true)?;
                 walk.amount(count)
             }
-            Verb::RetargetStackObject { what, .. } | Verb::Counter { what } => {
+            Verb::RetargetStackObject { what, .. } | Verb::Counter { what, .. } => {
                 walk.stack_operand(what)
             }
             _ => foreign(verb),
@@ -33,10 +33,11 @@ impl VerbDesc for Stack {
         evaluated: Option<(&'static VerbSignature, Evaluated<'_>)>,
     ) -> Result<Tiers, KirError> {
         if let Some((_, operands)) = evaluated {
-            let Evaluated::Counter { what } = operands else {
+            let Evaluated::Counter { what, to, only } = operands else {
                 foreign(verb)
             };
             walk.audit_counter(what)?;
+            audit_countered(to, only)?;
             return Ok(Tiers::EXECUTES);
         }
         match verb {
@@ -88,6 +89,28 @@ impl VerbDesc for Stack {
             Verb::CopyStackObject { .. } => {}
             _ => foreign(verb),
         }
+    }
+}
+
+/// CR 701.6a, 614.6: where a countered spell goes instead, one of its owner's
+/// zones or exile, and what is said of the spells that do.
+fn audit_countered(to: Option<&Destination>, only: Option<&Pred>) -> Result<(), KirError> {
+    let goes = match to {
+        None => only.is_none(),
+        Some(Destination::Exile {
+            counters,
+            face_down,
+        }) => counters.is_empty() && !face_down,
+        Some(Destination::OwnerHand) => true,
+        Some(Destination::Library { at, order }) => {
+            *order == LibraryOrder::Owner && matches!(at, LibraryPlace::Top | LibraryPlace::Bottom)
+        }
+        Some(_) => false,
+    };
+    if goes && only.is_none_or(cast_spell_filter_admitted) {
+        Ok(())
+    } else {
+        unaudited("countered spell destination")
     }
 }
 

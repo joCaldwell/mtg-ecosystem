@@ -85,6 +85,9 @@ const LIMITS: [&str; 7] = [
 enum Sentence {
     /// The block's next sentence.
     Next,
+    /// CR 608.2c: what the next sentence asks first ("Any player may have it
+    /// deal 5 damage to them. If no one does, …").
+    Opens,
     /// CR 608.2c: an earlier sentence, whose field at this path it completes.
     Of(String),
     /// CR 602.5, 603.2h: the field that limits the whole ability.
@@ -96,6 +99,11 @@ enum Sentence {
 /// innermost node the parser read the stop into.
 fn belongs(owner: &str, fields: &SpanFields<'_>, known: usize) -> Proof<Sentence> {
     let refused = || no("spans:sentences");
+    // A sentence the parser recorded no node for. One that completes
+    // another always names what it fills in.
+    if owner.is_empty() && fields.block.effects.is_some_and(|all| known < all.len()) {
+        return Ok(Sentence::Next);
+    }
     let Some(below) = owner.strip_prefix("/effects/") else {
         let field = owner.split('/').nth(1).filter(|field| !field.is_empty());
         return field
@@ -106,7 +114,10 @@ fn belongs(owner: &str, fields: &SpanFields<'_>, known: usize) -> Proof<Sentence
     let index: usize = index.parse().map_err(|_| refused())?;
     let effects = fields.block.effects.map_or(0, <[_]>::len);
     if index == known && index < effects {
-        return Ok(Sentence::Next);
+        return Ok(match below {
+            "/condition" => Sentence::Opens,
+            _ => Sentence::Next,
+        });
     }
     // A step the account joined to the one before it leaves its stop.
     let joined = index == effects && index == known;
@@ -226,6 +237,7 @@ pub(super) fn spans(
                         known += 1;
                         vec![format!("/effects/{}", known - 1)]
                     }
+                    Sentence::Opens => vec![format!("/effects/{known}")],
                     Sentence::Of(field) => vec![field],
                     Sentence::Limit(field) if rest.contains(&field) => {
                         limits.insert(field);
@@ -235,10 +247,20 @@ pub(super) fn spans(
                 };
                 segments.push((a, b, owner));
             }
-            // Every limit the ability carries is printed.
+            // Every limit the ability carries is printed, two of them maybe
+            // in one sentence ("Any player may activate this ability but
+            // only as a sorcery").
+            let limited = segments.iter().filter(|(_, _, fields)| *fields == rest);
+            let limited: Vec<_> = limited.map(|&(start, end, _)| start..end).collect();
+            let printed = |limit: &str| {
+                limits.contains(limit)
+                    || (line.node_starts.get(limit).copied().flatten()).is_some_and(|start| {
+                        limited.iter().any(|sentence| sentence.contains(&start))
+                    })
+            };
             let unprinted = LIMITS
                 .iter()
-                .any(|&limit| rest.iter().any(|field| field == limit) && !limits.contains(limit));
+                .any(|&limit| rest.iter().any(|field| field == limit) && !printed(limit));
             if known != effects.len() || unprinted {
                 return Err(no("spans:sentences"));
             }

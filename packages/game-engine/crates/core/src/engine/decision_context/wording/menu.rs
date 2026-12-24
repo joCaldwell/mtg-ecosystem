@@ -409,7 +409,7 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
             .unwrap_or_else(|| "Make a player sacrifice".into()),
         Verb::AddMana { .. } => "Add mana".into(),
         Verb::Search { .. } => "Search library".into(),
-        Verb::Counter { what } => match what {
+        Verb::Counter { what, .. } => match what {
             Ref::Target { slot, .. } => target("Counter", *slot),
             _ => None,
         }

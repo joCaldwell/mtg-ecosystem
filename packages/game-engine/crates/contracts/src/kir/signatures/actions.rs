@@ -152,6 +152,7 @@ pub fn distributes_object_actions(var: u32, body: &Node) -> bool {
         Node::Do(Verb::Damage {
             source: Ref::BoundVar { id },
             hits,
+            ..
         }) => {
             *id == var
                 && !hits.is_empty()

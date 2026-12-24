@@ -111,6 +111,7 @@ fn execute_fight(
             original_amount: amount.clone(),
             amount,
             applied: vec![],
+            unpreventable: false,
         });
     }
     if entries.is_empty() {

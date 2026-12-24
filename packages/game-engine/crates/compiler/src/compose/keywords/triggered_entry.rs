@@ -104,6 +104,7 @@ pub(super) fn devour(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
             each: Some(kir::EntryCounter {
                 counter: kir::CounterKind::PlusOnePlusOne,
                 amount: Amount::fixed(i64::from(i.n()?)),
+                only: None,
             }),
         },
     })])

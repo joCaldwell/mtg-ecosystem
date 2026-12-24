@@ -50,6 +50,7 @@ impl Site<'_> {
                 }],
                 amount,
             }],
+            unpreventable: false,
         });
         let choice = Node::Choose {
             var: accepted.id(),

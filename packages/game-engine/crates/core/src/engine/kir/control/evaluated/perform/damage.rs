@@ -568,6 +568,13 @@ fn propose_evaluated_damage(
         members,
         sources: source_members,
     } = rows;
+    let unpreventable = matches!(
+        txn.node_at(&task)?.0.verb(),
+        Some(Verb::Damage {
+            unpreventable: true,
+            ..
+        })
+    );
     let mut handles = Vec::with_capacity(sources.len());
     for (source, _) in &sources {
         handles.push(txn.damage_source_handles(source)?);
@@ -593,6 +600,7 @@ fn propose_evaluated_damage(
                 original_amount: amount.clone(),
                 amount: amount.clone(),
                 applied: vec![],
+                unpreventable,
             }
         })
         .collect();

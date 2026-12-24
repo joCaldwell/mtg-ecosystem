@@ -549,8 +549,8 @@ fn dispatch_zones_and_cards(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Inst
             retarget::change_all(cx, e)
         }
         E::Counter(e) => {
-            reads_only(s, &["what"])?;
-            counter::lower(cx, &e.what)
+            reads_only(s, &["what", "countered"])?;
+            counter::lower(cx, e)
         }
         _ => unreachable!("classified by effect_family"),
     }

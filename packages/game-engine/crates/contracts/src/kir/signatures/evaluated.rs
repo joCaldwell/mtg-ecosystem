@@ -83,6 +83,8 @@ pub enum Evaluated<'a> {
     },
     Counter {
         what: &'a Ref,
+        to: Option<&'a Destination>,
+        only: Option<&'a Pred>,
     },
     Shuffle {
         player: &'a PlayerExpr,
@@ -202,7 +204,7 @@ impl<'a> Evaluated<'a> {
                 (slot(0), OperandClass::set(what)),
                 (slot(1), OperandClass::amount(count)),
             ],
-            Self::Counter { what } => vec![(slot(0), OperandClass::reference(what))],
+            Self::Counter { what, .. } => vec![(slot(0), OperandClass::reference(what))],
             Self::Discard { player, amount, .. } => {
                 let mut out = vec![(slot(0), OperandClass::player(player))];
                 if let Some(amount) = amount {
@@ -366,7 +368,14 @@ impl Verb {
                 },
             )),
             Self::ChangeFace { what } => Some((&CHANGE_FACE, Evaluated::ChangeFace { what })),
-            Self::Counter { what } => Some((&COUNTER, Evaluated::Counter { what })),
+            Self::Counter { what, to, only } => Some((
+                &COUNTER,
+                Evaluated::Counter {
+                    what,
+                    to: to.as_ref(),
+                    only: only.as_ref(),
+                },
+            )),
             Self::Shuffle { player } => Some((
                 if player.is_group() {
                     &SHUFFLE_GROUP
@@ -472,7 +481,9 @@ impl Verb {
             Self::SetLife { player, amount } => {
                 Some((&SET_LIFE, Evaluated::PlayerAmount { player, amount }))
             }
-            Self::Damage { source, hits } => Some((&DAMAGE, Evaluated::Damage { source, hits })),
+            Self::Damage { source, hits, .. } => {
+                Some((&DAMAGE, Evaluated::Damage { source, hits }))
+            }
             Self::PutCounters { parts } => Some((&COUNTERS, Evaluated::Counters { parts })),
             Self::AddExistingCounters {
                 on,

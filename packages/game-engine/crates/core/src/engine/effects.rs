@@ -699,6 +699,9 @@ pub struct PreparedDamage {
     pub original_amount: Quantity,
     pub amount: Quantity,
     pub applied: Vec<EffectKey>,
+    /// CR 615.12: what deals this damage says it can't be prevented.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unpreventable: bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

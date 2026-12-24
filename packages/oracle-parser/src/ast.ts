@@ -1505,7 +1505,9 @@ export type ExchangeValue =
  * instructions. CR 122.6, 303.4f–h, 508.4.
  * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 export interface BattlefieldEntryModifiers {
-  counters?: { counter: CounterSpec; count: Amount; additional?: true; entrantType?: "creature" }[];
+  counters?: { counter: CounterSpec; count: Amount; additional?: true;
+    /** CR 614.12: only for an entrant that is one of these as it enters. */
+    entrant?: ObjectFilter }[];
   /** CR 508.4 chooses a legal defending player, planeswalker, or battle for
    * each entering creature unless this instruction names its defender. */
   attacking?: { choice: "entering-controller" } | { defender: PlayerRef | ObjectRef; orPlaneswalkerTheyControl?: true };

@@ -140,6 +140,7 @@ impl Site<'_> {
             && matches!(player, ast::PlayerRef::Controller(_))
             && let Node::Do(Verb::Counter {
                 what: object @ Ref::Target { slot, .. },
+                ..
             }) = node
         {
             if targets

@@ -805,6 +805,8 @@ pub(super) struct EntryOverride<'a> {
     pub(super) accepted: Option<bool>,
     /// CR 122.6: counters the effect gives the entrant.
     pub(super) counters: &'a [(mtg_contracts::kir::CounterKind, Quantity)],
+    /// CR 614.12: what the entrant must be as it enters to get them.
+    pub(super) counted: Option<&'a mtg_contracts::kir::Pred>,
     /// CR 508.4: the entrant enters attacking.
     pub(super) attacking: Option<EntryAttack>,
     pub(super) face: faces::EnteringFace,

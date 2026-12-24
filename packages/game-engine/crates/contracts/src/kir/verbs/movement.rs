@@ -292,6 +292,12 @@ impl Destination {
     }
 
     /// Counters the moved object enters its new zone with (CR 122.6).
+    /// CR 614.12: which entrants the counters are for, one description for all
+    /// of them.
+    pub fn counted_entrants(&self) -> Option<&Pred> {
+        self.entry_counters().first()?.only.as_ref()
+    }
+
     pub fn entry_counters(&self) -> &[EntryCounter] {
         match self {
             Self::Battlefield { counters, .. } | Self::Exile { counters, .. } => counters,

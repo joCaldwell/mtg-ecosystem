@@ -441,6 +441,12 @@ impl Walk<'_, '_> {
         }
         let exiled = matches!(to, Destination::Exile { .. });
         let entered = matches!(to, Destination::Battlefield { .. });
+        let only = to.counted_entrants();
+        if counters.iter().any(|entry| entry.only.as_ref() != only)
+            || only.is_some_and(|only| !entered || !only.characteristics_only())
+        {
+            return unaudited("entry counters for some entrants");
+        }
         if !from.is_some_and(|from| match from.named {
             Named::Target | Named::Targets | Named::Became => true,
             Named::Spell => exiled,

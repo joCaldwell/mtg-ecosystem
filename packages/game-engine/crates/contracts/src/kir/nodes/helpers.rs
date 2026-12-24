@@ -797,7 +797,7 @@ impl Node {
                         !alone(part.clone()) || on(&part.on) && !alone(elsewhere)
                     })
             }
-            Some(Verb::Damage { source, hits }) => {
+            Some(Verb::Damage { source, hits, .. }) => {
                 let one = |to: DamageTo, amount: &Amount| {
                     reads(Verb::damage(*source, to, amount.clone()))
                 };

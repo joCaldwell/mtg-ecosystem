@@ -638,15 +638,18 @@ pub(crate) fn fixed_entry_counters(
     counters
         .iter()
         .map(|item| {
-            if item.entrant_type.is_some() {
-                return Err(step("move-zone", "entry_counter_entrant_type"));
-            }
+            let only = (item.entrant.as_deref())
+                .map(|only| {
+                    crate::operands::lower_object_filter(only, PlayerExpr::static_controller())
+                })
+                .transpose()?;
             let count = crate::operands::fixed_count(&item.count)
                 .filter(|count| *count > 0)
                 .ok_or_else(|| step("move-zone", "entry_counter_count"))?;
             Ok(kir::EntryCounter {
                 counter: crate::operands::object_counter_kind(&item.counter.r#type)?,
                 amount: kir::Amount::fixed(i64::from(count)),
+                only,
             })
         })
         .collect()

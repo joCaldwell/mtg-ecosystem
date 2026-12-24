@@ -321,7 +321,17 @@ fn apply_entry_replacements(
     }
     // CR 122.6, 614.1c: the effect's counters join the entrant's own in
     // one placement per kind, whether or not the entrant has entry statics.
-    for (kind, count) in modifiers.counters.iter().chain(&modifiers.given) {
+    let given = match modifiers.counted {
+        Some(only) if !modifiers.counters.is_empty() => {
+            let entering = txn.prospective_entry(entrant, token)?.characteristics;
+            match only.matches_characteristics(&entering) {
+                Some(true) => modifiers.counters,
+                _ => &[],
+            }
+        }
+        _ => modifiers.counters,
+    };
+    for (kind, count) in given.iter().chain(&modifiers.given) {
         counters.entry(kind.clone()).or_default().add(count);
     }
     // CR 400.7d, 707.10: only the cast spell that became this permanent

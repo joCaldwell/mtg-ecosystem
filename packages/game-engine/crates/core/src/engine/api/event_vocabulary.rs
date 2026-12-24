@@ -207,6 +207,10 @@ pub enum ProposedEvent {
     CounterStackObject {
         target: StackId,
         countering: StackId,
+        /// CR 614.6: where a countered spell goes instead of its owner's
+        /// graveyard.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<mtg_contracts::kir::Destination>,
     },
     Sacrifice {
         object: ObjectId,

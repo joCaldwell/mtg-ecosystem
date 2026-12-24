@@ -7,9 +7,10 @@ use mtg_contracts::kir::{
 
 use super::super::super::{Binding, Task};
 use super::super::Taken;
+use super::library::library_depth;
 use crate::engine::{
-    AttachmentHost, Object, ObjectId, PlayerId, Resolving, RulesTxn, StackInstance, TargetUse,
-    Zone, faces::EnteringFace, kir::EntryTerms,
+    AttachmentHost, Object, ObjectId, PlayerId, ProposedEvent, Resolving, RulesTxn, StackInstance,
+    TargetUse, Zone, faces::EnteringFace, kir::EntryTerms,
 };
 
 impl RulesTxn {
@@ -24,6 +25,22 @@ impl RulesTxn {
     }
 
     /// The destination zone of `object` for this step (CR 400.3).
+    #[inline]
+    /// The event that puts `object` where `to` says.
+    pub(in crate::engine) fn moving_event(
+        &self,
+        object: ObjectId,
+        to: &Destination,
+    ) -> Result<ProposedEvent, String> {
+        Ok(match library_depth(to) {
+            Some(depth) => ProposedEvent::PutInOwnerLibrary { object, depth },
+            None => ProposedEvent::Move {
+                object,
+                destination: move_zone(self, object, to)?,
+            },
+        })
+    }
+
     #[inline]
     pub(in crate::engine::kir::control::evaluated) fn move_zone(
         &self,

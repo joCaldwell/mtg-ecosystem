@@ -124,6 +124,7 @@ pub(super) fn incubate(
             counters: vec![kir::EntryCounter {
                 counter: kir::CounterKind::PlusOnePlusOne,
                 amount: amount.clone(),
+                only: None,
             }],
         })
     })

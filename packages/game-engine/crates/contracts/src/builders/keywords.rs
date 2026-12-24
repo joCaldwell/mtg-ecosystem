@@ -23,6 +23,8 @@ impl TriggeredAbility {
             kir::Pay::may(controller, price),
             Node::Do(Verb::Counter {
                 what: Ref::EventStackObject,
+                to: None,
+                only: None,
             }),
             block,
         ));

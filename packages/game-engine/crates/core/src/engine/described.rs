@@ -172,7 +172,7 @@ impl<'a> Binder<'a> {
 
     /// CR 112.1, 113.1c, 605.3b: whether `entry` is a complete spell or ability
     /// of the sorts `holds` names that `is` describes.
-    fn is_stack_object(
+    pub(super) fn is_stack_object(
         &self,
         txn: &RulesTxn,
         entry: &StackInstance,

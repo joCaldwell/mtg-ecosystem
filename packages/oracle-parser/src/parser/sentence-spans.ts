@@ -60,6 +60,7 @@ export class SentenceRecorder {
       for (let i = before.length; i < this.sentences.length; i++) this.starts[i] = from;
       if (this.c.printed && this.sentences.length === before.length + 1) {
         const sentence = this.c.mark(this.sentences[before.length], from);
+        this.close(sentence, tokens);
         if (this.modalOptions.length && sentence.steps.some(step => step.effect === "modal"))
           this.c.foldTokens(sentence, this.modalOptions.flat());
       } else if (this.sentences.length === before.length) {
@@ -78,6 +79,26 @@ export class SentenceRecorder {
     }
     this.snapshot();
     return stated;
+  }
+
+  /** A step read on past its own full stop ("Spend this mana only …", "It's
+   * still a land") also prints the stop that ends what it read. */
+  private close(sentence: Sentence, tokens: Token[]): void {
+    let quoted = false;
+    const stops = tokens.filter(token => {
+      if (token.kind !== "punct") return false;
+      if (token.value === '"') quoted = !quoted;
+      return token.value === "." && !quoted;
+    });
+    const [inner, last] = stops.slice(-2);
+    if (!last || last !== tokens.at(-1)) return;
+    const read = (value: unknown): object | undefined => {
+      if (!object(value)) return undefined;
+      const here = !Array.isArray(value) && this.c.printed!.covers(value, inner) && this.c.printed!.covers(value, tokens.at(-2)!);
+      return Object.values(value).map(read).find(node => node) ?? (here ? value : undefined);
+    };
+    const step = read(sentence.steps);
+    if (step) this.c.foldTokens(step, [last]);
   }
 
   /** Mark the accepted result as attributed when all its steps used provenance. */

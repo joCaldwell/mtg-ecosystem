@@ -13,7 +13,7 @@ impl VerbDesc for Damage {
                 walk.expect(second, &[RefKind::Object], "second fighter")
                     .map(|_| ())
             }
-            Verb::Damage { source, hits } => {
+            Verb::Damage { source, hits, .. } => {
                 // CR 120.1: a spell can deal damage as its own source. This
                 // attribution does not select the spell as a permanent.
                 if *source != Ref::Source {

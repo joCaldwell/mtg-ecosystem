@@ -28,6 +28,8 @@ pub(crate) struct EntryTerms<'a> {
     pub attacking: Option<EntryAttack>,
     /// CR 122.6: counters the effect gives each entrant.
     pub counters: &'a [(CounterKind, Quantity)],
+    /// CR 614.12: which entrants get them.
+    pub counted: Option<&'a mtg_contracts::kir::Pred>,
     /// CR 611.2e: the resolving move's changes apply to each entrant.
     pub changed: bool,
 }
@@ -566,6 +568,7 @@ fn commit_entry_group(
         attacking,
         face,
         counters,
+        counted,
         changed,
         ..
     } = *terms;
@@ -645,6 +648,7 @@ fn commit_entry_group(
                     attached_to: *host,
                     accepted: (!tapped && choice.is_some()).then_some(accepted),
                     counters,
+                    counted,
                     attacking,
                     face,
                     changed,
