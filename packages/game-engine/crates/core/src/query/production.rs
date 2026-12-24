@@ -261,6 +261,7 @@ pub(crate) fn static_interference(
             | StaticRule::AdditionalLandPlays { .. }
             | StaticRule::Skip { .. }
             | StaticRule::AdditionalTriggers { .. }
+            | StaticRule::NoTriggers { .. }
             | StaticRule::LookPermission { .. }
             | StaticRule::LinkedExileLook
             | StaticRule::RevealAsDrawn
@@ -946,6 +947,9 @@ fn mana_tap(event: &EventPattern, charge: &mut impl FnMut(usize) -> Option<()>) 
         | EventPattern::BecomesTarget { .. }
         | EventPattern::Draws { .. }
         | EventPattern::GainsLife { .. }
+        | EventPattern::LosesLife { .. }
+        | EventPattern::Expends { .. }
+        | EventPattern::AttachmentChanges { .. }
         | EventPattern::Sacrifices { .. }
         | EventPattern::Discards { .. }
         | EventPattern::Mills { .. }

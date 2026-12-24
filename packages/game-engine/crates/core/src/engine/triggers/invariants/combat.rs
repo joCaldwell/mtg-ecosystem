@@ -1,10 +1,10 @@
 //! Combat declaration, attack, and blocking trigger-branch invariants.
-use super::{branch_frozen, branch_identity};
+use super::{Referents, branch_frozen, branch_identity};
 use crate::engine::triggers::{
     AttackDestination, DeclaredAttacker, TriggerEventWitness, attack_declaration_holds,
-    attack_defender_holds, holds,
+    combatant_holds, holds,
 };
-use crate::engine::{CardKind, ObjectBefore, ObjectId, PlayerId, RulesTxn, Zone};
+use crate::engine::{CardKind, ObjectBefore, PlayerId, RulesTxn, Zone};
 use crate::query::PlayerView;
 use mtg_contracts::kir::{self, EventPattern};
 use std::collections::BTreeSet;
@@ -37,7 +37,7 @@ fn valid_attack_destination(
 
 pub(super) fn validate_attack_declared(
     txn: &RulesTxn,
-    source: Option<ObjectId>,
+    source: Referents<'_>,
     players: PlayerView,
     death_controller: Option<PlayerId>,
     pattern: &EventPattern,
@@ -78,19 +78,18 @@ pub(super) fn validate_attack_declared(
 
 pub(super) fn validate_creature_attacked(
     txn: &RulesTxn,
-    source: Option<ObjectId>,
+    source: Referents<'_>,
     players: PlayerView,
     death_controller: Option<PlayerId>,
     pattern: &EventPattern,
+    witness: &TriggerEventWitness,
     attacker: &ObjectBefore,
     defender: AttackDestination,
-    alone: bool,
-    outpowered: bool,
 ) -> Result<bool, String> {
     let controller = players.you;
     // CR 603.3a: the controller of the attacking source at the
     // event controls its own attack trigger.
-    if Some(attacker.object) == source && attacker.controller != controller {
+    if !source.controlled(attacker, controller) {
         return Err("snapshot invalid self-attack trigger controller".into());
     }
     txn.validate_fact_identity(attacker)?;
@@ -116,42 +115,13 @@ pub(super) fn validate_creature_attacked(
             .is_some_and(|c| c.owner == attacker.owner)
         && attacker.characteristics.has_type(CardKind::Creature)
         && valid_attack_destination(txn, defender, attacker)
-        && match pattern {
-            EventPattern::Attacks {
-                attacker: pred,
-                defender: test,
-            } => {
-                attack_defender_holds(test.as_ref(), defender, players)
-                    && holds(
-                        pred,
-                        Some(&branch_frozen(txn, attacker)),
-                        players,
-                        attacker.object,
-                        &branch_identity(source, attacker.object),
-                    )
-            }
-            EventPattern::AttacksAlone { attacker: pred }
-            | EventPattern::AttacksWithGreaterPower { attacker: pred } => {
-                (if matches!(pattern, EventPattern::AttacksAlone { .. }) {
-                    alone
-                } else {
-                    outpowered
-                }) && holds(
-                    pred,
-                    Some(&branch_frozen(txn, attacker)),
-                    players,
-                    attacker.object,
-                    &branch_identity(source, attacker.object),
-                )
-            }
-            _ => false,
-        }
+        && combatant_matched(txn, source, players, pattern, witness)
         && death_controller.is_none())
 }
 
 pub(super) fn validate_attacker_unblocked(
     txn: &RulesTxn,
-    source: Option<ObjectId>,
+    source: Referents<'_>,
     players: PlayerView,
     pattern: &EventPattern,
     attacker: &ObjectBefore,
@@ -176,7 +146,7 @@ pub(super) fn validate_attacker_unblocked(
             .original_seating
             .contains(&attacker.default_controller)
         && defender != attacker.controller
-        && (Some(attacker.object) != source || attacker.controller == controller)
+        && source.controlled(attacker, controller)
         && txn
             .state
             .rules
@@ -189,7 +159,7 @@ pub(super) fn validate_attacker_unblocked(
 
 pub(super) fn validate_blocking_pair(
     txn: &RulesTxn,
-    source: Option<ObjectId>,
+    source: Referents<'_>,
     players: PlayerView,
     death_controller: Option<PlayerId>,
     pattern: &EventPattern,
@@ -254,22 +224,45 @@ pub(super) fn validate_blocking_pair(
         && death_controller.is_none())
 }
 
+fn combatant_matched(
+    txn: &RulesTxn,
+    source: Referents<'_>,
+    players: PlayerView,
+    pattern: &EventPattern,
+    witness: &TriggerEventWitness,
+) -> bool {
+    combatant_holds(pattern, witness, players, |facts, pred| {
+        holds(
+            pred,
+            Some(&branch_frozen(txn, facts)),
+            players,
+            facts.object,
+            &branch_identity(source, facts.object),
+        )
+    })
+}
+
+/// CR 509.3a, 509.3c, 509.3e: a creature that blocked or became blocked,
+/// and the creatures on the other side that the text asks about.
 pub(super) fn validate_blocked(
     txn: &RulesTxn,
-    source: Option<ObjectId>,
+    source: Referents<'_>,
     players: PlayerView,
     death_controller: Option<PlayerId>,
     pattern: &EventPattern,
+    witness: &TriggerEventWitness,
     facts: &ObjectBefore,
+    others: &[ObjectBefore],
     controller_at_match: PlayerId,
 ) -> Result<bool, String> {
     let controller = players.you;
     txn.validate_fact_identity(facts)?;
-    let matched = matches!(pattern, EventPattern::Blocks { blocker: pred }
-        // CR 509.3a, 509.3c: block triggers name creatures.
-        if facts.characteristics.has_type(CardKind::Creature)
-            && holds(pred, Some(&branch_frozen(txn, facts)), players, facts.object, &branch_identity(source, facts.object)));
-    Ok(matched
+    for other in others {
+        txn.validate_fact_identity(other)?;
+    }
+    Ok(facts.characteristics.has_type(CardKind::Creature)
+        && (others.iter()).all(|other| other.characteristics.has_type(CardKind::Creature))
+        && combatant_matched(txn, source, players, pattern, witness)
         && controller_at_match == controller
         && facts.zone == Zone::Battlefield
         && txn.state.rules.original_seating.contains(&facts.controller)
@@ -282,34 +275,14 @@ pub(super) fn validate_blocked(
         && death_controller.is_none())
 }
 
-pub(super) fn validate_became_blocked(
+/// CR 506.2, 702.130a: the player a blocked creature was attacking.
+pub(super) fn validate_blocked_defender(
     txn: &RulesTxn,
-    source: Option<ObjectId>,
-    players: PlayerView,
-    death_controller: Option<PlayerId>,
-    pattern: &EventPattern,
-    facts: &ObjectBefore,
-    controller_at_match: PlayerId,
+    attacker: &ObjectBefore,
     defender: PlayerId,
-) -> Result<bool, String> {
-    let controller = players.you;
-    txn.validate_fact_identity(facts)?;
-    if !txn.state.rules.original_seating.contains(&defender) || defender == facts.controller {
+) -> Result<(), String> {
+    if !txn.state.rules.original_seating.contains(&defender) || defender == attacker.controller {
         return Err("snapshot blocked attacker defender invariant".into());
     }
-    let matched = matches!(pattern, EventPattern::BecomesBlocked { attacker: pred }
-        // CR 509.3a, 509.3c: block triggers name creatures.
-        if facts.characteristics.has_type(CardKind::Creature)
-            && holds(pred, Some(&branch_frozen(txn, facts)), players, facts.object, &branch_identity(source, facts.object)));
-    Ok(matched
-        && controller_at_match == controller
-        && facts.zone == Zone::Battlefield
-        && txn.state.rules.original_seating.contains(&facts.controller)
-        && txn
-            .state
-            .rules
-            .cards
-            .get(&facts.object.card)
-            .is_some_and(|c| c.owner == facts.owner)
-        && death_controller.is_none())
+    Ok(())
 }

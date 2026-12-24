@@ -55,7 +55,9 @@ use permissions::{
 use prevention::*;
 pub(super) use prevention::{read_apart, source_filter};
 pub(super) use prohibitions::{activate_prohibition, cast_prohibition, restricted_action};
-use prohibitions::{additional_triggers, game_prohibition, player_keywords, player_rule};
+use prohibitions::{
+    additional_triggers, game_prohibition, player_keywords, player_rule, trigger_suppression,
+};
 use protection::granted_protection;
 use replacement::*;
 pub(super) use replacement::{Stated, stated_replacement};
@@ -500,7 +502,7 @@ pub(crate) fn lower_static(
         S::CastLimit(x) => prohibitions::cast_limit(&x.limit)?,
         S::LegendRuleExemption(_) => return Err(gap("legend-rule-exemption")),
         S::AdditionalTriggers(x) => additional_triggers(x, site)?,
-        S::TriggerSuppression(_) => return Err(gap("trigger-suppression")),
+        S::TriggerSuppression(x) => trigger_suppression(x, site)?,
         S::RetainDamageDuringCleanup(_) => return Err(gap("retain-damage-during-cleanup")),
         S::AlternativeCost(x) => return given_alternative(x),
         S::PlayPermission(x) => {

@@ -107,7 +107,7 @@ fn step(
         } => {
             let holds_now = holds(condition);
             let branches = [
-                Some(then).filter(|_| holds_now != Some(false)),
+                (holds_now != Some(false)).then_some(then),
                 otherwise.as_ref().filter(|_| holds_now != Some(true)),
             ];
             let guarded = guarded || holds_now.is_none();
@@ -116,8 +116,8 @@ fn step(
             return class.max().unwrap_or_default();
         }
         // CR 603.7: it waits until the payment is over.
-        Node::Delayed { program, .. } => {
-            let draws = matches!(program.instructions.as_slice(),
+        Node::Delayed { ability, .. } => {
+            let draws = matches!(ability.program.instructions.as_slice(),
                 [Instruction::Kernel { node: Node::Do(Verb::Draw { player, .. }), .. }]
                     if player.is_you());
             effects.push(ManaEffect::Step {

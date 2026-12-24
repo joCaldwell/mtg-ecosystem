@@ -143,8 +143,8 @@ export function protectionText(qualities: readonly string[]): string {
 
 export function effectDuration(effect: VisibleEffect, names: EffectNames): { ends: PlayEffectEnds; label: string; inline: string } {
   const at = (ends: PlayEffectEnds, label: string) => ({ ends, label, inline: label === 'Ongoing' ? 'ongoing' : lower(label) });
-  if (effect.kind === 'delayed_trigger') return at('until', 'When it triggers');
   const d = effect.duration;
+  if (effect.kind === 'delayed_trigger' && d.duration === 'indefinite') return at('until', 'When it triggers');
   switch (d.duration) {
     case 'end_of_turn':
       return at('turn', d.turn === names.turn ? 'This turn' : `Until end of turn ${d.turn}`);

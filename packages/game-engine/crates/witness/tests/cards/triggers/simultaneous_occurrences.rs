@@ -7,7 +7,7 @@ const SPEAKER: &str = record!("e4bacf1b-0a45-4c73-857d-dffadb7e6fa5");
 const VITO: &str = record!("7336a541-3ae9-4ab2-acb8-f574c0a5b3a9");
 
 fn gain(w: &TriggerEventWitness) -> (Quantity, &mtg_core::EventId) {
-    let TriggerEventWitness::LifeGained { amount, member, .. } = w else {
+    let TriggerEventWitness::LifeChanged { amount, member, .. } = w else {
         panic!("{w:?}")
     };
     (amount.clone(), member)

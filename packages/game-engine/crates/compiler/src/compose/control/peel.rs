@@ -1,4 +1,5 @@
 use super::super::branched::Branch;
+use super::super::resolution_triggers::{Performed, performed_by_you};
 use super::*;
 
 /// CR 608.2c: a block's closing "[if C,] repeat this process [N times]",
@@ -344,6 +345,8 @@ fn peel_capped<'e>(
         // it follows. Otherwise "When you do" reads the action of the
         // one-step sentence printed just before it, whose result says
         // whether it was performed; any other preceding action rejects.
+        // "When you [verb] a card this way" reads the one action of that
+        // verb printed before it.
         let paid = matches!(payment, Some(Kind::Pays { .. }));
         if !paid
             && sentence
@@ -351,11 +354,15 @@ fn peel_capped<'e>(
                 .iter()
                 .any(|step| matches!(step, ast::Effect::CreateReflexiveTrigger(_)))
         {
-            let producer = index
-                .checked_sub(1)
-                .filter(|_| reflexive_reader(sentence))
-                .filter(|before| sole_action(&effects[*before], governed.is_some()));
-            let Some(before) = producer else {
+            let producer = match reflexive_reader(sentence) {
+                Some(Performed::Before) => index
+                    .checked_sub(1)
+                    .filter(|before| sole_action(&effects[*before], governed.is_some()))
+                    .map(|before| (before, 0)),
+                Some(Performed::ThisWay(verb)) => action_this_way(&effects[..index], verb),
+                None => None,
+            };
+            let Some((before, step)) = producer else {
                 return Err(unsupported(
                     "effects.steps",
                     "verb:create-reflexive-trigger:preceding_action",
@@ -363,7 +370,7 @@ fn peel_capped<'e>(
             };
             crate::references::performed_reflexive(
                 format!("{root}/effects/{index}/steps/0"),
-                format!("{root}/effects/{before}/steps/0"),
+                format!("{root}/effects/{before}/steps/{step}"),
             );
         }
         if voted {
@@ -507,7 +514,10 @@ fn governs(
         !prefix_inspections(&effects[first..index]).is_empty()
             && crate::references::names_remainder(sentence)
     };
-    if reflexive_reader(sentence) || crate::references::names_result(sentence, made) || rest() {
+    if reflexive_reader(sentence).is_some()
+        || crate::references::names_result(sentence, made)
+        || rest()
+    {
         Ok(true)
     } else if sentence.after_conditional.is_none() || effects[first].condition_position.is_some() {
         Ok(false)
@@ -599,7 +609,7 @@ fn paid_sentence<'e>(
     next: Option<&'e ast::Sentence>,
 ) -> Option<(PaymentStep<'e>, Outcome, Option<&'e ast::PlayerRef>)> {
     let next = next?;
-    let reflexive = reflexive_reader(next);
+    let reflexive = reflexive_reader(next) == Some(Performed::Before);
     let (who, outcome) = if reflexive {
         (None, Outcome::Performed)
     } else {
@@ -637,8 +647,10 @@ fn paid_sentence<'e>(
                         "decidedBy",
                         "costs",
                         "variableConstraints",
+                        "times",
                     ])
                     .is_none()
+                && (pay.times.is_none() || reflexive)
                 && ((bindings.is_none() && pay.variable_constraints.is_none())
                     || (outcome == Outcome::Performed
                         && !reflexive
@@ -718,7 +730,7 @@ pub(in super::super) fn exile_payment(sentence: &ast::Sentence, next: &ast::Sent
 /// whose payment the reflexive `next` reads; that body's "that [object]"
 /// is the sacrificed permanent (CR 608.2h).
 pub(crate) fn reflexive_sacrifice(sentence: &ast::Sentence, next: &ast::Sentence) -> bool {
-    reflexive_reader(next)
+    reflexive_reader(next) == Some(Performed::Before)
         && matches!(
             paid_sentence(sentence, Some(next)),
             Some((PaymentStep::Sacrifice(_), Outcome::Performed, _))
@@ -732,8 +744,12 @@ pub(super) fn pays_x<'e>(
     next: Option<&'e ast::Sentence>,
 ) -> Option<PaymentX<&'e ast::Amount>> {
     match paid_sentence(sentence, next)? {
-        (PaymentStep::Pay(pay), Outcome::Performed, _) if !reflexive_reader(next?) => {
-            payment_x(sentence, pay).ok()?
+        (PaymentStep::Pay(pay), Outcome::Performed, _) => {
+            payment_x(sentence, pay).ok()?.filter(|x| {
+                // CR 603.12: its own ability has no other X defined.
+                matches!(x, PaymentX::Chosen { .. } | PaymentX::Times { .. })
+                    || next.is_some_and(|next| reflexive_reader(next).is_none())
+            })
         }
         _ => None,
     }
@@ -745,10 +761,10 @@ pub(in super::super) fn pays_defined_x(sentence: &ast::Sentence, next: &ast::Sen
     matches!(pays_x(sentence, Some(next)), Some(PaymentX::Defined { .. }))
 }
 
-/// A sentence that is only "When you do, ...": a reflexive trigger whose
-/// event is the preceding action of "you" (CR 603.12).
-fn reflexive_reader(sentence: &ast::Sentence) -> bool {
-    matches!(sentence, ast::Sentence {
+/// A sentence that is only "When you do, ...": the event of its reflexive
+/// trigger, an action of "you" (CR 603.12).
+fn reflexive_reader(sentence: &ast::Sentence) -> Option<Performed> {
+    let ast::Sentence {
         condition: None,
         condition_kind: None,
         condition_position: None,
@@ -756,8 +772,40 @@ fn reflexive_reader(sentence: &ast::Sentence) -> bool {
         bindings: None,
         after_conditional: _,
         steps,
-    } if matches!(steps.as_slice(), [ast::Effect::CreateReflexiveTrigger(trigger)]
-        if crate::compose::resolution_triggers::performed_by_you(trigger)))
+    } = sentence
+    else {
+        return None;
+    };
+    match steps.as_slice() {
+        [ast::Effect::CreateReflexiveTrigger(trigger)] => Some(performed_by_you(trigger)?.0),
+        _ => None,
+    }
+}
+
+/// The sentence and step of the one action in `effects` that is `verb`, in
+/// a sentence without a condition (CR 608.2c).
+fn action_this_way(
+    effects: &[ast::Sentence],
+    verb: ast::ObjectRelationEventResultEvent,
+) -> Option<(usize, usize)> {
+    use ast::ObjectRelationEventResultEvent as Event;
+    let mut found = effects.iter().enumerate().flat_map(|(at, sentence)| {
+        let steps = sentence.steps.iter().enumerate();
+        steps.filter_map(move |(step, effect)| {
+            let same = match effect {
+                ast::Effect::Discard(_) => Event::Discard,
+                ast::Effect::Exile(_) => Event::Exile,
+                ast::Effect::Mill(_) => Event::Mill,
+                ast::Effect::Sacrifice(_) => Event::Sacrifice,
+                _ => return None,
+            } == verb;
+            same.then_some((at, step, sentence.condition.is_none()))
+        })
+    });
+    match (found.next()?, found.next()) {
+        ((at, step, true), None) => Some((at, step)),
+        _ => None,
+    }
 }
 
 /// A sentence that is one action, which a following "When you do" can read

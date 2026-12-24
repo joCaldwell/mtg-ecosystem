@@ -2,7 +2,6 @@
 //! ([`mtg_contracts::kir::Take`]), read by its body as an earlier step's.
 //! `resolution_triggers::taken` takes them and proves where they came from.
 use super::*;
-use std::borrow::Cow;
 
 /// One entry a created trigger took from its creator, under its own name.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -14,6 +13,9 @@ pub(in crate::engine) struct Taken {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reached: Option<Zone>,
     result: StepResult,
+    /// CR 202.3e, 608.2h: the mana value of a target on the stack.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mana_value: Option<Quantity>,
 }
 
 /// CR 400.7, 702.26b, 712.15: a taken object while it is the same object in
@@ -39,6 +41,7 @@ impl Taken {
             id,
             reached: None,
             result,
+            mana_value: None,
         }
     }
 
@@ -64,11 +67,17 @@ impl Taken {
         *self == source
     }
 
-    /// CR 608.2h: a target on the stack, of which only its controller is read.
-    pub(in crate::engine) fn controller(id: u32, player: PlayerId) -> Self {
+    /// CR 608.2h: a target on the stack, of which only its controller and its
+    /// mana value are read.
+    pub(in crate::engine) fn stacked(id: u32, facts: &removal::TargetFacts) -> Self {
         let mut taken = Self::objects(id, []);
-        taken.result.players.push(player);
+        taken.result.players.push(facts.controller());
+        taken.mana_value = Some(facts.mana_value().clone());
         taken
+    }
+
+    pub(super) fn mana_value(&self) -> Option<&Quantity> {
+        self.mana_value.as_ref()
     }
 
     /// CR 400.7a: what a resolving spell became.
@@ -79,20 +88,21 @@ impl Taken {
         taken
     }
 
-    /// What the step `of` of the creator's `frame` did; nothing when it was
+    /// What the step `of` of the creator's `frame` did; `None` when it was
     /// not performed.
     pub(in crate::engine) fn step(
         id: u32,
         of: u32,
         reached: Option<Zone>,
         frame: &Resolving,
-    ) -> Self {
-        let result = frame.kept_result(&[], of).map(Cow::into_owned);
-        Self {
+    ) -> Option<Self> {
+        let result = frame.kept_result(&[], of)?.into_owned();
+        Some(Self {
             id,
             reached,
-            result: result.unwrap_or_else(|| StepResult::acted_on([])),
-        }
+            result,
+            mana_value: None,
+        })
     }
 
     pub(in crate::engine) fn id(&self) -> u32 {

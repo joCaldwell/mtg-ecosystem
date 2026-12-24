@@ -201,6 +201,10 @@ impl EventBinding {
         self.objects.get(&role).map(|row| row.facts.as_ref())
     }
 
+    pub(in crate::engine) fn players(&self) -> &BTreeMap<kir::EventPlayerRole, PlayerId> {
+        &self.players
+    }
+
     pub(in crate::engine) fn role_player(&self, role: kir::EventPlayerRole) -> Option<PlayerId> {
         self.players.get(&role).copied()
     }
@@ -568,6 +572,11 @@ pub enum PaidResolutionCost {
         action: mtg_contracts::ChosenCostAction,
         object: ObjectId,
     },
+    /// CR 107.14: energy.
+    Counters {
+        counter: kir::PlayerCounterKind,
+        amount: Quantity,
+    },
 }
 
 impl PaidResolutionCost {
@@ -589,6 +598,17 @@ impl PaidResolutionCost {
             (ProposedEvent::LoseLife { player, amount }, _) if *player == payer => Self::Life {
                 amount: amount.clone(),
             },
+            (
+                ProposedEvent::RemovePlayerCounters {
+                    player,
+                    counter,
+                    amount,
+                },
+                _,
+            ) if *player == payer => Self::Counters {
+                counter: *counter,
+                amount: amount.clone(),
+            },
             (ProposedEvent::Sacrifice { object, player }, _) if *player == payer => Self::Object {
                 action: Sacrifice,
                 object: *object,
@@ -604,19 +624,44 @@ impl PaidResolutionCost {
     }
 
     /// Whether this pays `cost` in full (CR 118.3): the fixed mana or life
-    /// a reflexive payment's checker admits, or an object by its action.
+    /// a reflexive payment's checker admits, or an object by its action. `x`
+    /// is what the payer chose for X.
     /// An object's filter and controller are not re-read here: restore
     /// replays the accepted inputs, which refuses a witness naming any
     /// other object.
-    pub(in crate::engine) fn pays(&self, cost: &kir::ResolutionCost) -> bool {
+    pub(in crate::engine) fn pays(&self, cost: &kir::ResolutionCost, x: Option<&Quantity>) -> bool {
         use mtg_contracts::{CostTerm, ObjectCost};
         match (self, cost) {
+            // A price that names no X was paid that many times.
+            (Self::Mana { cost: paid }, CostTerm::Mana { cost })
+                if let (Some(x), Some(once)) = (x, cost.fixed_cost()) =>
+            {
+                once.times(x).as_ref() == Ok(paid)
+            }
+            (Self::Mana { cost: paid }, CostTerm::Mana { cost }) if let Some(x) = x => {
+                let mut generic = x.clone();
+                if let kir::Amount::Sum { terms } = &cost.generic
+                    && let Some(fixed) = terms.first().and_then(kir::Amount::as_fixed)
+                {
+                    generic.add(fixed);
+                }
+                cost.hybrid_mana.is_empty()
+                    && paid.colored == cost.colored
+                    && paid.generic == generic
+            }
             (Self::Mana { cost: paid }, CostTerm::Mana { cost }) => {
                 cost.fixed_cost().as_ref() == Some(paid)
             }
             (Self::Life { amount: paid }, CostTerm::PayLife { amount }) => {
                 amount.as_fixed() == Some(paid)
             }
+            (
+                Self::Counters {
+                    counter: paid,
+                    amount: lost,
+                },
+                CostTerm::RemovePlayerCounters { counter, amount },
+            ) => paid == counter && lost == amount,
             (
                 Self::Object { action: paid, .. },
                 CostTerm::Object {

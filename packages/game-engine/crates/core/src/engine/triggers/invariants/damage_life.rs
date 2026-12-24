@@ -1,16 +1,16 @@
 //! Damage, prevention, and life-gain trigger-branch invariants.
-use super::{branch_frozen, branch_identity};
+use super::{Referents, branch_frozen, branch_identity};
 use crate::engine::triggers::{grouping, holds};
 use crate::engine::{
     ActualDamage, CardKind, DamageKind, DamageRecipient, DamageTransactionId, ObjectBefore,
-    ObjectId, PlayerId, Quantity, RulesTxn, Zone,
+    PlayerId, Quantity, RulesTxn, Zone,
 };
 use crate::query::{PlayerView, player_in};
 use mtg_contracts::kir::EventPattern;
 
 pub(super) fn validate_damage_dealt(
     txn: &RulesTxn,
-    source: Option<ObjectId>,
+    source: Referents<'_>,
     players: PlayerView,
     death_controller: Option<PlayerId>,
     pattern: &EventPattern,
@@ -26,7 +26,6 @@ pub(super) fn validate_damage_dealt(
     if let Some(appearance) = match_source {
         txn.validate_fact_identity(appearance)?;
         if appearance.object != fact.object
-            || appearance.zone != Zone::Battlefield
             || appearance.zone != fact.zone
             || appearance.owner != fact.owner
             || appearance.default_controller != fact.default_controller
@@ -52,13 +51,12 @@ pub(super) fn validate_damage_dealt(
         && (damage.id.0 as usize) < txn.damage_limit()
         && damage.amount > Quantity::zero()
         // CR 120.2, 510.1: combat damage comes from battlefield
-        // creatures; noncombat damage may also come from a
-        // resolving instant or sorcery on the stack. A permanent
-        // spell deals no damage there (CR 608.3).
+        // creatures; an ability's source may be in any zone (CR 113.7a).
+        // A permanent spell deals no damage on the stack (CR 608.3).
         && (fact.zone == Zone::Battlefield
             || (kind != DamageKind::Combat
-                && fact.zone == Zone::Stack
-                && (fact.characteristics.has_type(CardKind::Instant)
+                && (fact.zone != Zone::Stack
+                    || fact.characteristics.has_type(CardKind::Instant)
                     || fact.characteristics.has_type(CardKind::Sorcery))))
         // CR 510.1: only creatures deal combat damage.
         && (kind != DamageKind::Combat || fact.characteristics.has_type(CardKind::Creature))
@@ -99,7 +97,7 @@ pub(super) fn validate_damage_dealt(
             kind,
             damage,
             (
-                match_source.map(|f| branch_frozen(txn, f)),
+                branch_frozen(txn, match_source.unwrap_or(fact)),
                 match_recipient.map(|f| branch_frozen(txn, f)),
             ),
             players,
@@ -113,13 +111,13 @@ pub(super) fn validate_damage_dealt(
     // rehashed lies that satisfy these guards.
 }
 
-// CR 119.9: replay proves the actual gain and its turn count.
-pub(super) fn validate_life_gained(
+// CR 119.2-3, 119.9: replay proves the actual change and its turn count.
+pub(super) fn validate_life_changed(
     txn: &RulesTxn,
     players: PlayerView,
     death_controller: Option<PlayerId>,
     pattern: &EventPattern,
-    player: PlayerId,
+    (player, gain): (PlayerId, bool),
     amount: &Quantity,
     controller_at_match: PlayerId,
 ) -> bool {
@@ -127,8 +125,7 @@ pub(super) fn validate_life_gained(
     controller_at_match == controller
         && *amount > Quantity::zero()
         && txn.state.rules.original_seating.contains(&player)
-        && matches!(pattern, EventPattern::GainsLife { player: expected, .. }
-            if player_in(expected, Some(player), players))
+        && grouping::life_holds(pattern, player, gain, players)
         && death_controller.is_none()
 }
 
@@ -153,7 +150,7 @@ pub(super) fn validate_damage_prevented(
 
 pub(super) fn validate_permanent_damaged(
     txn: &RulesTxn,
-    source: Option<ObjectId>,
+    source: Referents<'_>,
     players: PlayerView,
     death_controller: Option<PlayerId>,
     pattern: &EventPattern,
@@ -171,8 +168,8 @@ pub(super) fn validate_permanent_damaged(
         pattern,
         EventPattern::IsDealtDamage {
             object: pred,
-            combat,
-        } if (!*combat || kind == DamageKind::Combat)
+            kind: watched,
+        } if watched.admits(kind == DamageKind::Combat)
             && holds(
                 pred,
                 Some(&branch_frozen(txn, facts)),

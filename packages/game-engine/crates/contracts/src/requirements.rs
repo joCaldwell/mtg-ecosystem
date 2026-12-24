@@ -497,9 +497,10 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
         E::StepBegins { .. } => Capability::StepBeginningTriggerV1,
         E::DealsDamage {
             source,
-            combat,
+            kind,
             recipient,
             permanent_recipient: None,
+            ..
         } => {
             if ability.programs().any(has_controller_discard) {
                 caps.push(Capability::DamageControllerDiscardV1);
@@ -507,7 +508,9 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
             if !source.0.iter().any(|a| matches!(a, Atom::Is { .. })) {
                 caps.push(Capability::FilteredDamageTriggerV1);
             }
-            if *combat && *recipient == Some(PlayerExpr::EachPlayer) {
+            if *kind == crate::kir::DamageKindFilter::Combat
+                && *recipient == Some(PlayerExpr::EachPlayer)
+            {
                 Capability::DamageTriggerV1
             } else {
                 Capability::SourceDamageTriggerV2
@@ -708,7 +711,9 @@ fn add_program_requirements(set: &mut BTreeSet<Capability>, program: &SpellProgr
         set.extend(kir::node_capabilities(node));
         kir::copy_capabilities(&program.targets, node, set);
         add_kernel_leaf_requirements(set, &program.targets, node);
-        if let Some((_, program)) = node.resolution_followup() {
+        for program in
+            (node.resolution_followup().into_iter()).flat_map(kir::Node::created_programs)
+        {
             add_program_requirements(set, program);
         }
     }

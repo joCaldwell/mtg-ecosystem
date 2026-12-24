@@ -121,7 +121,7 @@ impl Walk<'_, '_> {
             }
             _ => false,
         };
-        if action == KeywordAction::Surveil || !participant {
+        if !action.has_participant() || !participant {
             return unaudited("keyword action participant");
         }
         self.expect(object, &[RefKind::Object], "keyword action object")?;

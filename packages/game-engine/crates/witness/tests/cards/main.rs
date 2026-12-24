@@ -303,6 +303,7 @@ fn placed_on_creature(g: &mtg_core::testkit::Game, seat: u8) -> bool {
         window: kir::HistoryWindow::Turn,
         player: HistoryPlayer::Controller,
         event: HistoryEvent::CountersPlaced {
+            counter: None,
             holder: kir::Pred(vec![kir::Atom::Type {
                 kind: mtg_contracts::CardKind::Creature,
             }]),

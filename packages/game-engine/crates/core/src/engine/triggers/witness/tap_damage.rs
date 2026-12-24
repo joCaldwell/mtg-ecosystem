@@ -25,8 +25,7 @@ struct TapHit<'a> {
 }
 
 /// What a trigger on a tap deals, when it has no limit or choice and does
-/// nothing else but add mana. No static makes it trigger again
-/// (`kir::check_additional_trigger_cause`).
+/// nothing else but add mana.
 fn tap_hit(ability: &mtg_contracts::TriggeredAbility) -> Option<TapHit<'_>> {
     let condition = &ability.condition;
     let plain = condition.match_if().is_none()

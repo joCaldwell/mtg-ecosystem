@@ -116,6 +116,9 @@ pub(super) fn trigger_stack_operand<'a>(
             TriggerOccurrenceId::Target(occurrence),
             TriggerEventWitness::BecameTarget {
                 actor, is_spell, ..
+            }
+            | TriggerEventWitness::PlayerBecameTarget {
+                actor, is_spell, ..
             },
         ) => Ok(StackOperand {
             id: occurrence.targeting,
