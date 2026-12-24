@@ -11,6 +11,8 @@ import styles from './PlayAnswer.module.css';
 const GAP = 10, SETTLE_MS = 420;
 /** What it never covers, besides its targets: cards and seats to choose, the hand, the bar, and what lies beside them. */
 const CLEAR = '[data-play-field] [data-candidate], [data-play-hand] [data-play-slot], [data-play-prompt] [data-play-keep], [data-play-pool], [data-play-seats], [data-play-rail], [data-cast-list]';
+/** Cards that can be clicked but are not marked, such as lands for mana: covered only when no other place is left. */
+const QUIET = '[data-play-field] [data-quiet]';
 
 /** The stack's top object while the viewer may answer it: the stack section's
  * top, standing open by itself at the field's top right with a line to what it
@@ -68,9 +70,10 @@ function stand(element: HTMLElement, frame: HTMLElement, targets: readonly strin
   const rail = frame.querySelector('[data-play-rail]')?.getBoundingClientRect(), seats = frame.querySelector('[data-play-seats]')?.getBoundingClientRect();
   const right = (rail?.width ? rail.left : outer.right) - GAP, top = (seats?.height ? seats.bottom : outer.top) + GAP;
   const area: Lane = { x: outer.left + FIT.pad, y: top, w: right - outer.left - FIT.pad, h: outer.bottom - top };
-  const blocks = [...[...frame.querySelectorAll(CLEAR)].map((el) => el.getBoundingClientRect()), ...targets.flatMap((id) => boardCard(frame, id)?.box ?? [])]
-    .filter((box) => box.width > 0).map((box): Lane => ({ x: box.left - GAP, y: box.top - GAP, w: box.width + 2 * GAP, h: box.height + 2 * GAP }));
-  for (const tight of [false, true]) {
+  const boxes = (select: string) => [...frame.querySelectorAll(select)].map((el) => el.getBoundingClientRect());
+  const grown = (all: readonly DOMRect[]) => all.filter((box) => box.width > 0).map((box): Lane => ({ x: box.left - GAP, y: box.top - GAP, w: box.width + 2 * GAP, h: box.height + 2 * GAP }));
+  const must = grown([...boxes(CLEAR), ...targets.flatMap((id) => boardCard(frame, id)?.box ?? [])]), all = [...must, ...grown(boxes(QUIET))];
+  for (const [blocks, tight] of [[all, false], [all, true], [must, false], [must, true]] as const) {
     element.toggleAttribute('data-tight', tight);
     element.removeAttribute('data-away');
     const w = element.offsetWidth, h = element.offsetHeight, x = parseFloat(element.style.left) + base.left, y = parseFloat(element.style.top) + base.top;

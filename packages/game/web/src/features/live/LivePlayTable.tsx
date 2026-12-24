@@ -517,9 +517,11 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   useMoveTone(yourMove, moveSound);
 
   // The table stopped for the viewer to answer the stack, by the host's word where it has one, and shows it as it is.
-  // An answer on its way keeps it until core's next word, so a land tapped for mana never makes it blink.
-  const answering = yourMove && request.reason.reason === 'priority' && view.stack.length > 0 && !beat.stack && !over && !replay && !casts?.row
-    && move?.to !== 'pass' && (!pilot || autopilot.verdict?.verdict === 'stop' || autopilot.askState === 'player');
+  // An answer on its way and the wait for the host's word on the next decision keep the same object, so a land tapped for mana never makes it blink.
+  const top = view.stack.at(-1), topId = top?.handle ?? top?.spell ?? null, stood = useRef<string | null>(null);
+  const answering = yourMove && request.reason.reason === 'priority' && !!top && !beat.stack && !over && !replay && !casts?.row && move?.to !== 'pass'
+    && (!pilot || autopilot.verdict?.verdict === 'stop' || autopilot.askState === 'player' || !autopilot.verdict && !autopilot.askState && !!topId && stood.current === topId);
+  useLayoutEffect(() => { stood.current = answering ? topId : null; });
 
   // A right-click on empty table space opens Settings there.
   const menuAt = useRef<((x: number, y: number) => void) | null>(null);
