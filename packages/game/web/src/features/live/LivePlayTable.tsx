@@ -16,6 +16,7 @@ import type { LiveLogPanel } from '../../presentation/live-log-panel.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import { seatTones, sourceOracle, type PrintedSource, type View } from '../../presentation/live-printings.ts';
 import { aboutLine, askedBy, stackAliases } from '../../presentation/live-stack.ts';
+import { seatOwns } from '../../presentation/log-lines.ts';
 import type { CommandSnapshot, DecisionIntent } from '../../session/command.ts';
 import type { CheckDraft } from '../../session/controller.ts';
 import { liveDecisionBinding, originalDecisionIntent, type LiveDecisionDraft } from '../../session/live-decision.ts';
@@ -268,7 +269,10 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   const library = useMemo(() => asked ? libraryLayout(asked, (h) => !!cardAt(h), (h) => handIds.includes(h),
     (h) => theirs(h) !== null || PILED.has(view.objects.find((x) => x.handle === h)?.zone.zone ?? ''), explanation,
     (h) => { const seat = theirs(h); return seat === null ? [] : view.objects.flatMap((o) => (theirs(o.handle) === seat && cardAt(o.handle) ? [o.handle] : [])); },
-    (h) => libraryCards(view, (id) => !!cardAt(id), h), fromTop) : null,
+    (h) => libraryCards(view, (id) => !!cardAt(id), h), fromTop, (h) => {
+      const held = view.objects.find((o) => o.handle === h && o.zone.zone === 'library' && o.owner !== view.viewer);
+      return held ? seatOwns(view, held.owner) : null;
+    }) : null,
   [asked, explanation, cards, aliases, handKey, view]);
   const pick = useMemo(() => {
     const found = asked && !library ? tablePick(asked, labels, explanation) : null;
