@@ -737,6 +737,13 @@ impl ObjectFilter {
     }
 }
 
+impl TriggerCastWhatObjectFilter {
+    /// Visit a trigger's filter as [\`ObjectFilter::visit_operands\`] does.
+    pub fn visit_operands<'a>(&'a self, mut node: impl FnMut(&str, AbilityNode<'a>)) {
+        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, tree: false, node: &mut node, printed: None, scalars: None });
+    }
+}
+
 impl Amount {
     /// Visit an amount and its nested operands at amount-relative paths.
     pub fn visit_operands<'a>(&'a self, mut node: impl FnMut(&str, AbilityNode<'a>)) {

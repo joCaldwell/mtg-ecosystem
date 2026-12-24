@@ -5,13 +5,13 @@ use mtg_contracts::kir::{
     StepRole, ZoneExpr,
 };
 
-use super::super::super::{Task, bound_number, bound_values, bound_votes};
+use super::super::super::{Task, bound_number, bound_votes};
 use super::{measured_member, measured_object};
-use crate::engine::{ObjectBefore, Quantity, Resolving, RulesTxn};
+use crate::engine::{Binder, ObjectBefore, Quantity, Resolving, RulesTxn, TargetUse};
 
 impl RulesTxn {
     #[inline]
-    pub(in crate::engine::kir::control) fn evaluated_amount(
+    pub(in crate::engine) fn evaluated_amount(
         &self,
         task: &Task,
         amount: &Amount,
@@ -57,32 +57,6 @@ fn measured_past(amount: &Amount) -> Option<(u32, Option<&ZoneExpr>, &Pred)> {
         } => Some((*id, reached.as_ref(), filter)),
         _ => None,
     }
-}
-
-fn evaluated_zone_count(
-    txn: &RulesTxn,
-    frame: &Resolving,
-    task: &Task,
-    zone: &ZoneExpr,
-    of: &PlayerExpr,
-    filter: &Pred,
-) -> Result<Resolved<Quantity>, String> {
-    let owner = match txn.measured_player(task, of)? {
-        Resolved::Present(owner) => owner,
-        Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
-    };
-    let count = if matches!(zone, ZoneExpr::Hand { .. }) {
-        txn.player_hand_count(owner)
-    } else {
-        txn.count_graveyard(
-            owner,
-            txn.entry(frame.stack_id)?.controller,
-            &bound_values(task, filter)?,
-        )
-    };
-    Ok(Resolved::Present(Quantity::from(
-        i64::try_from(count).map_err(|_| "zone count exceeds object limit")?,
-    )))
 }
 
 fn evaluated_greatest_over_players(
@@ -178,11 +152,10 @@ fn evaluated_measured_past(
 fn evaluated_distinct_battlefield(
     txn: &RulesTxn,
     task: &Task,
-    zone: &ZoneExpr,
-    filter: &Pred,
+    set: &SetExpr,
     characteristic: kir::DistinctCharacteristic,
 ) -> Result<Resolved<Quantity>, String> {
-    match txn.evaluated_set(task, zone, filter)? {
+    match txn.evaluated_set(task, set)? {
         Resolved::Present(objects) => {
             let members = objects
                 .into_iter()
@@ -223,36 +196,22 @@ fn evaluated_amount(
             None => return Ok(Resolved::Absent(AbsentReason::NoEventMember)),
         },
         Amount::Count {
-            set:
-                SetExpr::Matching {
-                    zone: zone @ ZoneExpr::Battlefield,
-                    filter,
-                },
-        } => match txn.evaluated_set(task, zone, filter)? {
-            Resolved::Present(objects) => Quantity::from(objects.len() as i64),
-            Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
-        },
-        Amount::Count {
-            set:
-                SetExpr::Matching {
-                    zone: zone @ (ZoneExpr::Hand { of } | ZoneExpr::Graveyard { of }),
-                    filter,
-                },
-        } => return evaluated_zone_count(txn, frame, task, zone, of, filter),
+            set: set @ SetExpr::Matching { .. },
+        } => return Binder::resolving(txn, frame, Some(task))?.size(txn, set),
         // CR 608.2h, 701.39a: the greatest or least current stat among the
         // matching permanents, signed (CR 107.1b); zero when none match,
         // which a choice over the same set never acts on.
         extreme @ (Amount::Greatest { .. } | Amount::Least { .. })
             if let Some((
                 extremum,
-                SetExpr::Matching {
-                    zone: zone @ ZoneExpr::Battlefield,
-                    filter,
+                set @ SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    ..
                 },
                 stat,
             )) = extreme.extremum_stat() =>
         {
-            match txn.evaluated_set(task, zone, filter)? {
+            match txn.evaluated_set(task, set)? {
                 Resolved::Present(objects) => txn.extreme_stat(objects, stat, extremum)?,
                 Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
             }
@@ -265,13 +224,13 @@ fn evaluated_amount(
             of,
         } => return evaluated_greatest_over_players(txn, task, *var, players, of),
         Amount::CountersOn {
-            object: Ref::Target { slot },
+            object: Ref::Target { slot, member },
             counter,
         } => {
-            if frame.legal_targets.get(*slot as usize) != Some(&true) {
+            if !frame.legal(TargetUse::of(slot, member)) {
                 return Ok(Resolved::Absent(AbsentReason::IllegalTarget));
             }
-            txn.kernel_target_facts(frame, *slot)?
+            txn.kernel_target_facts(frame, TargetUse::of(slot, member))?
                 .counter_balance(counter.as_ref())
         }
         Amount::CountersOn { object, counter } => {
@@ -343,13 +302,13 @@ fn evaluated_amount(
             return evaluated_measured_past(txn, task, amount, id, reached, filter);
         }
         Amount::StatOf {
-            object: Ref::Target { slot },
+            object: Ref::Target { slot, member },
             stat,
         } => {
-            if frame.legal_targets.get(*slot as usize) != Some(&true) {
+            if !frame.legal(TargetUse::of(slot, member)) {
                 return Ok(Resolved::Absent(AbsentReason::IllegalTarget));
             }
-            let facts = txn.kernel_target_facts(frame, *slot)?;
+            let facts = txn.kernel_target_facts(frame, TargetUse::of(slot, member))?;
             match stat {
                 Stat::ManaValue => facts.mana_value().clone(),
                 Stat::Power => facts.power().cloned().unwrap_or_default(),
@@ -383,12 +342,12 @@ fn evaluated_amount(
         // matches as the step is performed, each after continuous effects.
         Amount::Distinct {
             set:
-                SetExpr::Matching {
-                    zone: zone @ ZoneExpr::Battlefield,
-                    filter,
+                set @ SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    ..
                 },
             characteristic,
-        } => return evaluated_distinct_battlefield(txn, task, zone, filter, *characteristic),
+        } => return evaluated_distinct_battlefield(txn, task, set, *characteristic),
         Amount::StatOf {
             object:
                 Ref::Past {

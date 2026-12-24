@@ -146,8 +146,8 @@ impl Walk<'_, '_> {
                 TakeFrom::Past { of } => {
                     self.past_reads.insert(of);
                 }
-                TakeFrom::Target { slot } => {
-                    self.reference(&Ref::Target { slot })?;
+                TakeFrom::Target { slot, member } => {
+                    self.reference(&Ref::Target { slot, member })?;
                 }
                 TakeFrom::SourceSuccessor => {
                     self.reference(&Ref::SourceSuccessor)?;
@@ -201,16 +201,16 @@ impl Walk<'_, '_> {
                 let home = self.event_entry(role)?;
                 Ok(TakenEntry::objects(id, true, home))
             }
-            TakeFrom::Target { slot } => {
-                self.reference(&Ref::Target { slot })?;
-                let domain = self.domain(slot)?;
+            TakeFrom::Target { slot, member } => {
+                self.reference(&Ref::Target { slot, member })?;
+                let target = self.target(slot)?;
                 // CR 603.7c, 608.2h: a permanent is taken as the incarnation
                 // the creator targeted, any other target as the facts its
                 // frame recorded.
-                Ok(if domain.is_battlefield_permanent() {
+                Ok(if target.permanent().is_some() {
                     TakenEntry::objects(id, true, Home::Stay)
                 } else {
-                    TakenEntry::facts(id, domain.records_controller())
+                    TakenEntry::facts(id, target.records_controller())
                 })
             }
             TakeFrom::SourceSuccessor => {
@@ -254,7 +254,7 @@ impl Walk<'_, '_> {
         in_control: bool,
     ) -> Result<(), KirError> {
         if self.scan {
-            if let ReflexiveWhen::Did { of } = when {
+            if let ReflexiveWhen::Did { of, .. } = when {
                 self.past_reads.insert(*of);
             }
             self.scan_takes(take)?;
@@ -276,18 +276,30 @@ impl Walk<'_, '_> {
             // CR 603.12: "When you do" names an earlier action, the
             // controller's own, whose result amount counts it
             // (`performed_producer`).
-            ReflexiveWhen::Did { of } => {
+            ReflexiveWhen::Did { of, filter } => {
                 let Some(producer) = of.kept_id().and_then(|id| self.producer(id)) else {
                     return unaudited(signatures::PerformedRejection::Producer.detail());
                 };
-                let (moves, singleton_move, zone) = match producer.performed {
+                let (moves, singleton, zone) = match producer.performed {
                     Ok(moves) => (moves, producer.one(), producer.reaches().cloned()),
                     Err(rejection) => return unaudited(rejection.detail()),
                 };
+                // CR 603.12a: with several, it would trigger for each. A
+                // tap keeps what was tapped before, too.
+                if !filter.is_empty() {
+                    if !singleton || !matches!(producer.verb(), Some(EvaluatedVerb::Discard)) {
+                        return unaudited("reflexive trigger about one of several objects");
+                    }
+                    self.set(&SetExpr::Past {
+                        of: *of,
+                        reached: None,
+                        filter: filter.clone(),
+                    })?;
+                }
                 // The witness carries the one movement, which must
                 // arrive in its verb's own zone (CR 400.7, 608.2c).
                 if moves {
-                    let Some(zone) = zone.filter(|_| singleton_move) else {
+                    let Some(zone) = zone.filter(|_| singleton) else {
                         return unaudited("reflexive movement requires one moved object");
                     };
                     self.set(&SetExpr::Past {
@@ -407,9 +419,8 @@ impl<'e> Walk<'_, 'e> {
         'e: 'r,
     {
         let mut reads = super::event_reads(program)?;
-        let filters = (program.targets.iter())
-            .filter_map(|target| target.filter.as_ref()?.predicate.as_ref());
-        let atoms = filters.flat_map(|filter| &filter.0);
+        let kinds = program.targets.iter().flat_map(|target| &target.things);
+        let atoms = kinds.flat_map(|kind| &kind.is.0);
         reads.players.extend(atoms.filter_map(|atom| match atom {
             Atom::ControlledBy {
                 player:

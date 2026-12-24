@@ -214,7 +214,7 @@ pub(super) fn partner_with(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     program.targets = vec![TargetSpec {
         selection_id: "partner-with-player".into(),
-        ..target(TargetDomain::AnyPlayer, None)
+        ..TargetSpec::enchant(kir::TargetKind::player(PlayerExpr::EachPlayer))
     }];
     program.instructions = vec![kernel(
         Node::Optional {
@@ -378,10 +378,12 @@ fn evolve(block: u32) -> TriggeredAbility {
             kir::Stat::Power => Atom::Power {
                 cmp: kir::Cmp::AtLeast,
                 value: source_stat_plus_one(stat),
+                base: false,
             },
             _ => Atom::Toughness {
                 cmp: kir::Cmp::AtLeast,
                 value: source_stat_plus_one(stat),
+                base: false,
             },
         }])
     };

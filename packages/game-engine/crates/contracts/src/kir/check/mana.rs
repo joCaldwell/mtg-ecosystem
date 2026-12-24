@@ -75,7 +75,9 @@ pub(crate) fn immediate_trigger_mana_output(
     let counted = |amount: &Amount| match amount {
         Amount::Count {
             set: SetExpr::Matching { zone, filter },
-        } => matches!(zone, ZoneExpr::Battlefield) && Walk::audited_filter(zone, filter).is_ok(),
+        } => {
+            matches!(zone, ZoneExpr::Battlefield) && described(&Plain::within(zone), filter).is_ok()
+        }
         amount => amount.as_fixed().is_some(),
     };
     recipient
@@ -538,7 +540,7 @@ fn could_produce_lands(lands: &SetExpr) -> Result<(), KirError> {
         SetExpr::Matching {
             zone: ZoneExpr::Battlefield,
             filter,
-        } if filter.0.contains(&land) && !super::super::events::any_atom(filter, &on_payment) => {
+        } if filter.0.contains(&land) && !filter.has(&on_payment) => {
             activation_reads(&Amount::Count { set: lands.clone() })
         }
         _ => unaudited("mana a set of nonlands could produce"),
@@ -551,7 +553,7 @@ fn colors_among(a: &ManaAbility, set: &SetExpr) -> Result<(), KirError> {
     let SetExpr::Matching { zone, filter } = set else {
         return unaudited("mana colors outside a zone");
     };
-    if a.costs.chosen().is_some() || super::super::events::any_atom(filter, &on_payment) {
+    if a.costs.chosen().is_some() || filter.has(&on_payment) {
         return unaudited("mana colors require a source-independent set");
     }
     match zone {
@@ -654,11 +656,7 @@ fn activation_amount(a: &ManaAbility, amount: &Amount) -> Result<(), KirError> {
             let mut rest = filter.clone();
             rest.0
                 .retain(|atom| *atom != Atom::SourceChosenCreatureType {});
-            let audited = match zone {
-                ZoneExpr::Battlefield => Walk::audited_filter(zone, &rest),
-                _ => Walk::audited_filter(&ZoneExpr::Graveyards, &rest),
-            };
-            audited.or_else(|_| {
+            described(&Plain::within(zone), &rest).or_else(|_| {
                 activation_reads(&Amount::Count {
                     set: SetExpr::Matching {
                         zone: zone.clone(),
@@ -678,12 +676,8 @@ fn activation_amount(a: &ManaAbility, amount: &Amount) -> Result<(), KirError> {
                 && (stat == Stat::ManaValue || filter.only_creatures()) =>
         {
             // "Other" leaves the source out.
-            let other = Atom::IsNot {
-                object: Ref::Source,
-            };
-            let mut rest = filter.clone();
-            rest.0.retain(|atom| *atom != other);
-            Walk::audited_filter(zone, &rest).or_else(|_| activation_reads(greatest))
+            described(&Plain::within(zone), &filter.others())
+                .or_else(|_| activation_reads(greatest))
         }
         amount => activation_reads(amount),
     }

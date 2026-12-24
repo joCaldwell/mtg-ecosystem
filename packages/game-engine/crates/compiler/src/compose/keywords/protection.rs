@@ -102,7 +102,7 @@ pub(crate) fn protection(from: &[ast::ProtectionScope]) -> Result<Protection, St
                     .supertypes
                     .iter()
                     .flatten()
-                    .find(|s| !matches!(s.as_str(), "legendary" | "basic"))
+                    .find(|s| !kir::Supertype::named(s).is_some())
                 {
                     return Err(format!("filter:{name}"));
                 }

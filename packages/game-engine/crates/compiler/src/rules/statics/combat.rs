@@ -172,7 +172,14 @@ fn power_bound(set: &ast::ObjectRef) -> Option<(Pred, Option<Cond>)> {
         object,
         stat: kir::Stat::Power,
     };
-    Some((Pred(vec![Atom::Power { cmp, value }]), condition))
+    Some((
+        Pred(vec![Atom::Power {
+            cmp,
+            value,
+            base: false,
+        }]),
+        condition,
+    ))
 }
 
 pub(super) fn combat_rule(
@@ -229,7 +236,11 @@ pub(super) fn combat_rule(
                 object: kir::Ref::Recipient,
                 stat: kir::Stat::Power,
             };
-            let filter = Pred(vec![Atom::Power { cmp, value }]);
+            let filter = Pred(vec![Atom::Power {
+                cmp,
+                value,
+                base: false,
+            }]);
             Ok(only_blocked_by(Scope::Source, filter, None))
         }
         // "Creatures with power less than this creature's power can't

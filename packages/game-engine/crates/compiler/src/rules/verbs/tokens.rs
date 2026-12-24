@@ -123,7 +123,7 @@ pub(super) fn copied_object(
         } else {
             printed_target(cx, what, TargetRequirement::Permanent)?
         };
-        return Ok(kir::Ref::Target { slot });
+        return Ok(kir::Ref::Target { slot, member: None });
     }
     if let Some(earlier) = super::named::measured(cx, what)? {
         return Ok(earlier);

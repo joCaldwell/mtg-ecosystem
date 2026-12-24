@@ -36,7 +36,7 @@ impl Checker<'_> {
                 query.check_at(super::HistoryReader::Trigger)
             }
             // CR 611.3a: the controller's own history, read continuously.
-            CondSite::Static => require(query.static_read(), "history"),
+            CondSite::Static { .. } => require(query.static_read(), "history"),
             // CR 903.8: casts from the command zone, or a turn window.
             CondSite::Rule { .. } if query.command_zone_casts() => Ok(()),
             // CR 608.2i, 800.4i: damage already dealt to one opponent
@@ -120,7 +120,7 @@ impl Checker<'_> {
             CondSite::Trigger { pattern } => pattern,
             // CR 400.7d, 607.2i: a permanent's own static reads what the
             // spell that became it paid.
-            CondSite::Static if paid && *value == Quantity::from(1) => return Ok(()),
+            CondSite::Static { .. } if paid && *value == Quantity::from(1) => return Ok(()),
             _ => return Err(unread("committed_cast")),
         };
         let own_entry = *pattern == EventPattern::self_enters()

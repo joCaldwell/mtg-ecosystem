@@ -129,15 +129,16 @@ impl VerbDesc for Counters {
                     {
                         return scope("divided share outside its division's placement");
                     }
-                    if !amount.reads_per_recipient(counter) {
-                        // CR 601.2d: a slot's announced share is put only on
-                        // that slot's target.
-                        if let SetExpr::One {
-                            object: Ref::Target { slot },
-                        } = on
-                        {
-                            walk.divided_hit = Some(*slot);
-                        }
+                    if !amount.reads_per_recipient(counter) || amount.divided_share().is_some() {
+                        // CR 601.2d: a pick's announced share is put only on
+                        // that pick.
+                        walk.divided_hit = match on {
+                            SetExpr::One {
+                                object: Ref::Target { slot, member: None },
+                            } => Some(*slot),
+                            SetExpr::Targets { slots } => super::damage::sole_slot(slots),
+                            _ => None,
+                        };
                         let read = walk.amount(amount);
                         walk.divided_hit = None;
                         read?;
@@ -208,7 +209,7 @@ impl VerbDesc for Counters {
                     (
                         ObjectDesignation::Goaded,
                         SetExpr::One {
-                            object: Ref::Target { slot },
+                            object: Ref::Target { slot, .. },
                         },
                     ) if walk.creature_target(*slot)? => {}
                     (ObjectDesignation::Goaded, SetExpr::Targets { slots }) => {
@@ -289,8 +290,8 @@ impl VerbDesc for Counters {
                 None,
             ) if match to {
                 SetExpr::One {
-                    object: Ref::Target { slot },
-                } => walk.domain(*slot)?.is_battlefield_permanent(),
+                    object: Ref::Target { slot, .. },
+                } => walk.permanent_target(*slot)?,
                 // CR 608.2d: the division's chosen permanents.
                 SetExpr::Pool {
                     pool: Ref::BoundVar { id },
@@ -312,7 +313,7 @@ impl VerbDesc for Counters {
                     walk.env.context != Context::Spell
                         && walk.env.source_zone == FunctioningZone::Battlefield
                 }
-                Ref::Target { slot: other } => walk.domain(*other)?.is_battlefield_permanent(),
+                Ref::Target { slot: other, .. } => walk.permanent_target(*other)?,
                 _ => false,
             } && match counter {
                 CounterSelection::Named(kind) => kind.admitted(),
@@ -343,8 +344,8 @@ impl VerbDesc for Counters {
                         Ok(Tiers::EXECUTES)
                     }
                     SetExpr::One {
-                        object: Ref::Target { slot },
-                    } if walk.domain(*slot)?.is_battlefield_permanent() => Ok(Tiers::EXECUTES),
+                        object: Ref::Target { slot, .. },
+                    } if walk.permanent_target(*slot)? => Ok(Tiers::EXECUTES),
                     SetExpr::One {
                         object: Ref::BoundVar { .. },
                     } => Ok(Tiers::EXECUTES),
@@ -378,10 +379,10 @@ impl VerbDesc for Counters {
                     {
                         Ok(Tiers::EXECUTES)
                     }
-                    Ref::Target { slot }
+                    Ref::Target { slot, .. }
                         if counter.admitted()
                             && *amount > Quantity::zero()
-                            && walk.domain(*slot)?.is_battlefield_permanent() =>
+                            && walk.permanent_target(*slot)? =>
                     {
                         Ok(Tiers::EXECUTES)
                     }
@@ -485,7 +486,7 @@ impl Walk<'_, '_> {
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
-            } => self.audited_relative_filter(filter)?,
+            } => self.reads(&ZoneExpr::Battlefield, filter)?,
             SetExpr::Pool {
                 pool: Ref::BoundVar { .. },
             } => {}
@@ -501,7 +502,7 @@ impl Walk<'_, '_> {
                 return Ok(Tiers::HOSTING);
             }
             if let SetExpr::One {
-                object: Ref::Target { slot },
+                object: Ref::Target { slot, .. },
             } = on
                 && self.creature_target(*slot)?
             {
@@ -515,7 +516,7 @@ impl Walk<'_, '_> {
     fn audit_counter_targets(&self, on: &SetExpr) -> Result<(), KirError> {
         let slots = match on {
             SetExpr::One {
-                object: Ref::Target { slot },
+                object: Ref::Target { slot, .. },
             } => std::slice::from_ref(slot),
             SetExpr::Targets { slots } => slots.as_slice(),
             _ => return unaudited("counter target"),
@@ -529,11 +530,10 @@ impl Walk<'_, '_> {
     /// CR 122.1, 122.1a-b, 208.3: counters can be placed on any permanent the
     /// target domain admits. P/T and keyword counters act while their meaning applies.
     fn audit_counter_target_domain(&self, slot: u32) -> Result<(), KirError> {
-        match self.domain(slot)? {
-            TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent => {
-                Ok(())
-            }
-            _ => unaudited("counter target domain"),
+        if self.permanent_target(slot)? {
+            Ok(())
+        } else {
+            unaudited("counter target domain")
         }
     }
 }

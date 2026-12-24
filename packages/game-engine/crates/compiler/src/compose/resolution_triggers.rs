@@ -8,6 +8,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::takes::{Creator, Source, Takes};
 use super::*;
+use crate::rules::card_result::{ResultFamily, ThisWay, this_way};
 use kir::{EventPattern, NamedTurn, Node, PlayerExpr, Until, WaitTimes, Waits};
 use mtg_contracts::{BeginningStep, TriggerCondition, TriggeredAbility};
 use std::rc::Rc;
@@ -201,7 +202,9 @@ fn takes(cx: &mut crate::rules::StepCx<'_>, taken: Vec<(u32, Source)>) -> Vec<ki
                 kir::TakeFrom::Past { of }
             }
             Source::Event(role) => kir::TakeFrom::Event { role },
-            Source::Target(slot) => kir::TakeFrom::Target { slot },
+            Source::Target(kir::TargetUse { slot, member }) => {
+                kir::TakeFrom::Target { slot, member }
+            }
             Source::Successor => kir::TakeFrom::SourceSuccessor,
         };
         kir::Take { id, from }
@@ -458,10 +461,11 @@ pub(crate) fn performed_by_you(
         Event::EventResult(result)
             if matches!(&*result.comparison, ast::Comparison { op: ast::ComparisonOp::Ge, value }
                 if matches!(&**value, ast::Amount::Fixed(one) if one.value == 1))
-                && present_fields(&result.of)
-                    .iter()
-                    .all(|field| matches!(*field, "cls" | "relation"))
-                && result.of.cls == Some(ast::ObjectFilterCls::Card) =>
+                && (discarded_this_way(trigger).is_some()
+                    || present_fields(&result.of)
+                        .iter()
+                        .all(|field| matches!(*field, "cls" | "relation"))
+                        && result.of.cls == Some(ast::ObjectFilterCls::Card)) =>
         {
             let Some(ast::ObjectRelation::EventResult(this_way)) = result.of.relation.as_deref()
             else {
@@ -496,9 +500,14 @@ pub(crate) fn reflexive(
 ) -> Result<Instruction, Failure> {
     let (performed, you) = reflexive_actor(trigger)?;
     let when = match (performed, crate::references::performed_producer(you)) {
-        (_, Some((_, at))) => kir::ReflexiveWhen::Did {
-            of: performed_step(cx, performed, at)?,
-        },
+        (_, Some((_, at))) => {
+            let of = performed_step(cx, performed, at)?;
+            let filter = match discarded_this_way(trigger) {
+                Some(way) => performed_card(cx, &way, at, of)?,
+                None => kir::Pred::default(),
+            };
+            kir::ReflexiveWhen::Did { of, filter }
+        }
         (Performed::Before, None) => kir::ReflexiveWhen::Paid,
         (Performed::ThisWay(_), None) => return Err(reject("producer")),
     };
@@ -543,6 +552,18 @@ pub(crate) fn reflexive(
     })
 }
 
+/// "When you discard a nonland card this way": what the event says of the
+/// discarded card.
+fn discarded_this_way(trigger: &ast::EffectCreateReflexiveTrigger) -> Option<ThisWay<'_>> {
+    use ast::EffectCreateReflexiveTriggerEvent as Event;
+    match trigger.event.as_ref() {
+        Event::EventResult(result) => this_way(&result.of)
+            .ok()?
+            .filter(|way| way.family == ResultFamily::Discard),
+        _ => None,
+    }
+}
+
 /// The action a reflexive trigger reads and the "you" whose it is, once its
 /// body is admitted.
 fn reflexive_actor(
@@ -553,6 +574,25 @@ fn reflexive_actor(
         return Err(reject("body"));
     }
     Ok(event)
+}
+
+/// CR 603.12a: what `way` says of the one card the step at `at`, kept as
+/// `of`, discarded.
+fn performed_card(
+    cx: &crate::rules::StepCx<'_>,
+    way: &ThisWay<'_>,
+    at: Option<usize>,
+    of: kir::Past,
+) -> Result<kir::Pred, Failure> {
+    let step = at.and_then(|at| cx.program.instructions.get(at));
+    let Some(Instruction::Kernel { node, .. }) = step else {
+        return Err(reject("producer"));
+    };
+    let you = Some(PlayerExpr::you(cx.context));
+    match way.members(node, of, you, cx.context, false)? {
+        kir::SetExpr::Past { filter, .. } => Ok(filter),
+        _ => Err(reject("producer")),
+    }
 }
 
 /// CR 603.12, 608.2c: the producing action lowered to `at`, the block's

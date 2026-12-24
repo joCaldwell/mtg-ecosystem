@@ -224,9 +224,9 @@ fn continuous_kind(
             object: Ref::Source,
         } => vec![entry.source_id()?],
         SetExpr::One {
-            object: Ref::Target { slot },
+            object: Ref::Target { slot, member },
         } => {
-            if frame.legal_targets.get(*slot as usize) != Some(&true) {
+            if !frame.legal(TargetUse::of(slot, member)) {
                 return Ok(None);
             }
             // CR 109.2b: the spell arm of a checked target is a live stack
@@ -235,7 +235,7 @@ fn continuous_kind(
                 vec![spell.source.ok_or("missing continuous effect target")?]
             } else {
                 vec![
-                    *txn.bound_object_target(entry, *slot as usize)
+                    (entry.targets.object(TargetUse::of(slot, member)))
                         .ok_or("missing continuous effect target")?,
                 ]
             }
@@ -261,7 +261,7 @@ fn continuous_kind(
             Some(taken) => taken.live(txn).collect(),
             None => return Err("continuous effect over an untaken entry".into()),
         },
-        SetExpr::Matching { zone, filter } => txn.kernel_set(frame, zone, filter)?.0,
+        set @ SetExpr::Matching { .. } => txn.kernel_set(frame, set)?,
         // CR 608.2b: only the announced objects still legal, every member
         // of a variable occurrence included.
         SetExpr::Targets { slots } => txn.legal_kernel_object_targets(frame, slots)?,

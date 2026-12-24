@@ -199,9 +199,10 @@ function resolved(line: LogEntry, kids: readonly LogEntry[], { from, to, open }:
   }
   // A mutating spell merges with its target, whose handle stays (CR 702.140c), or enters by itself once that is illegal
   // (CR 702.140b); any other permanent spell is new, or fizzles.
-  if (row?.spell && row.targets.length && departed.destination?.zone === 'battlefield') {
+  const onto = (row?.targets ?? []).flatMap((t) => (t.entity === 'object' ? [t.object] : []));
+  if (row?.spell && onto.length && departed.destination?.zone === 'battlefield') {
     const merged = before.objects.some((o) => o.handle === departed.successor);
-    const alone = row.targets.every((t) => t.legal === false || !before.objects.some((o) => o.handle === t.current));
+    const alone = onto.every((t) => t.legal === false || !before.objects.some((o) => o.handle === t.current));
     if (merged) {
       // The merged creature lists its cards topmost first; two alike on top and bottom don't say which way it went.
       const pile = view.objects.find((o) => o.handle === departed.successor)?.merged ?? [], own = before.objects.find((o) => o.handle === row.spell)?.oracle_id;
@@ -277,18 +278,19 @@ const whoseIs = (view: View, player: number): LogPart[] => (player === view.view
 /** What these rows' targets are in this view, or were when `last` seen. */
 export function aimsOf(rows: readonly StackRow[], view: View, name: LogStepViews['name'], last: Aimed): Aimed {
   const aims = new Map<string, readonly [readonly LogPart[], LogPart]>();
-  const keep = ({ announced }: StackRow['targets'][number], now: readonly [readonly LogPart[], LogPart] | undefined) => {
+  const keep = (announced: string, now: readonly [readonly LogPart[], LogPart] | undefined) => {
     const aim = now ?? last.get(announced);
     if (aim) aims.set(announced, aim);
   };
   for (const row of rows) {
-    for (const t of [...row.targets, ...(row.entity_targets ?? []).flatMap((e) => (e.entity === 'player' ? [] : [e.object]))]) {
-      const o = t.current ? view.objects.find((x) => x.handle === t.current) : undefined;
-      keep(t, o && [whoseIs(view, holder(o)), { object: o }]);
-    }
-    for (const t of row.stack_targets ?? []) {
-      const at = t.current ? view.stack.find((r) => r.handle === t.current) : undefined;
-      keep(t, at && [whoseIs(view, at.controller), name(at, view) ?? 'ability']);
+    for (const t of row.targets) {
+      if (t.entity === 'object') {
+        const o = t.object.current ? view.objects.find((x) => x.handle === t.object.current) : undefined;
+        keep(t.object.announced, o && [whoseIs(view, holder(o)), { object: o }]);
+      } else if (t.entity === 'stack') {
+        const at = t.current ? view.stack.find((r) => r.handle === t.current) : undefined;
+        keep(t.announced, at && [whoseIs(view, at.controller), name(at, view) ?? 'ability']);
+      }
     }
   }
   return aims;
@@ -300,16 +302,12 @@ export function retargets(before: View, view: View, name: LogStepViews['name']):
     const was = row.cast_complete && row.handle ? before.stack.find((r) => r.handle === row.handle && r.cast_complete) : undefined;
     if (!was) return [];
     const aims = aimsOf([row], view, name, new Map());
-    const now = [...['targets', 'stack_targets'] as const].flatMap((list) => (row[list] ?? []).flatMap((t, i): LogPart[][] => {
-      const [whose, what] = aims.get(t.announced) ?? [];
-      return was[list]?.[i]?.announced !== t.announced && what ? [[...whose!, what]] : [];
-    }));
-    const players = (r: StackRow) => [...r.player_targets ?? [], ...(r.entity_targets ?? []).flatMap((t) => (t.entity === 'player' ? [t.player] : []))], old = players(was);
-    for (const p of players(row)) if (!old.includes(p)) now.push([seatWords(view, p)]);
-    for (const [i, t] of (row.entity_targets ?? []).entries()) {
-      const prior = was.entity_targets?.[i], aim = t.entity === 'player' ? undefined : aims.get(t.object.announced);
-      if (t.entity !== 'player' && aim && (prior?.entity === 'player' || prior?.object.announced !== t.object.announced)) now.push([...aim[0], aim[1]]);
-    }
+    const announced = (t: StackRow['targets'][number] | undefined) => (t?.entity === 'object' ? t.object.announced : t?.entity === 'stack' ? t.announced : null);
+    const now = row.targets.flatMap((t, i): LogPart[][] => {
+      if (t.entity === 'player') return was.targets.some((o) => o.entity === 'player' && o.player === t.player) ? [] : [[seatWords(view, t.player)]];
+      const at = announced(t)!, [whose, what] = aims.get(at) ?? [];
+      return announced(was.targets[i]) !== at && what ? [[...whose!, what]] : [];
+    });
     return now.length ? [{ player: row.controller, parts: [name(row, view) ?? 'An ability', ' now targets ', ...now.flatMap((t, i) => [...(i ? [', '] : []), ...t])] }] : [];
   });
 }
@@ -318,28 +316,28 @@ export function retargets(before: View, view: View, name: LogStepViews['name']):
  * (CR 601.2d) and the chosen modes each is for, as the table words them
  * (live-stack `targetsOf`, `modesOf`). */
 function targeted(row: StackRow, { name, aimed, view }: LogStepViews, before: View, fizzled: boolean): { readonly parts: LogPart[]; readonly object?: VisibleObject; readonly gone?: readonly LogPart[]; readonly modes: readonly number[] }[] {
-  const seenAt = aimsOf([row], before, name, aimed), note = (t: StackRow['targets'][number]) => (t.legal === false ? [' (illegal)'] : []);
+  type Told = { readonly parts: LogPart[]; readonly object?: VisibleObject; readonly gone?: readonly LogPart[] };
+  const seenAt = aimsOf([row], before, name, aimed), note = (t: { readonly legal?: boolean | null }) => (t.legal === false ? [' (illegal)'] : []);
   // What it was, for one that left before this resolved, or as it did (CR 608.2b).
-  const left = (t: StackRow['targets'][number], unseen: string) => {
+  const left = (t: { readonly announced: string }, unseen: string) => {
     const [whose, what] = seenAt.get(t.announced) ?? [];
     return { parts: what ? [...whose!, what, ' (gone)'] : [unseen], gone: what ? [what] : [] };
   };
-  const object = (t: StackRow['targets'][number]) => {
+  const one = (t: StackRow['targets'][number]): Told => (t.entity === 'player' ? { parts: [seatWords(before, t.player)] } : t.entity === 'object' ? object(t.object) : onStack(t));
+  const object = (t: Extract<StackRow['targets'][number], { entity: 'object' }>['object']) => {
     const o = t.current ? before.objects.find((x) => x.handle === t.current) : undefined;
     if (!o || (fizzled && !view.objects.some((x) => x.handle === o.handle))) return left(t, 'a target that is gone');
     return { parts: [...whoseIs(before, holder(o)), { object: o }, ...note(t)], object: o };
   };
-  const player = (p: number) => ({ parts: [seatWords(before, p)] });
-  const onStack = (t: StackRow['targets'][number]) => {
+  const onStack = (t: Extract<StackRow['targets'][number], { entity: 'stack' }>) => {
     const target = t.current ? before.stack.find((r) => r.handle === t.current) : undefined;
     if (!target || (fizzled && !view.stack.some((r) => r.handle === target.handle))) return left(t, 'a stack target that is gone');
     return { parts: [...whoseIs(before, target.controller), name(target, before) ?? 'ability', ...note(t)] };
   };
-  const lists = { targets: row.targets.map(object), player_targets: (row.player_targets ?? []).map(player), stack_targets: (row.stack_targets ?? []).map(onStack),
-    entity_targets: (row.entity_targets ?? []).map((t) => (t.entity === 'player' ? player(t.player) : object(t.object))) };
-  return (['targets', 'player_targets', 'stack_targets', 'entity_targets'] as const).flatMap((list) => lists[list].map((t: { readonly parts: LogPart[]; readonly object?: VisibleObject; readonly gone?: readonly LogPart[] }, index) => ({ ...t,
-    modes: (row.mode_targets ?? []).flatMap((refs, mode) => (refs.some((ref) => ref.list === list && ref.index === index) ? [mode] : [])) })))
-    .map((t, i) => (row.divided?.[i] ? { ...t, parts: [...t.parts, ` (${row.divided[i]})`] } : t));
+  return row.targets.map((target, i) => {
+    const t = one(target), share = row.divided?.[i];
+    return { ...t, ...(share ? { parts: [...t.parts, ` (${share})`] } : {}), modes: (row.mode_targets ?? []).flatMap((at, mode) => (at.includes(i) ? [mode] : [])) };
+  });
 }
 
 /** True when two views differ in nothing but the stack object that left. */

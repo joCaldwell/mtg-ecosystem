@@ -201,7 +201,7 @@ fn graveyard_other(set: &SetExpr) -> bool {
 /// CR 614.12: a battlefield count the pre-entry reader answers before any
 /// color-changing effect applies to the entrant.
 pub(in crate::kir) fn entry_pred(filter: &Pred) -> bool {
-    predicate_in_layer(filter, Layer::Color)
+    Site::permanents(Moment::Below(Layer::Color)).answers(filter)
 }
 
 pub(super) fn choice_predicate_linked(pred: &Pred, definition: &crate::Definition) -> bool {
@@ -341,7 +341,7 @@ pub(super) fn validate_entry(
             if on_battlefield
                 && kind == CardKind::Land
                 && !filter.0.is_empty()
-                && super::super::check::hidden_card_filter(filter)
+                && described(&Plain::CARD, filter).is_ok()
             {
                 Ok(())
             } else {

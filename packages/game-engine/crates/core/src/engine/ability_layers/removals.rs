@@ -36,14 +36,7 @@ pub(super) fn removal_applies(
         // KIR admits a control change only as a static's sole change.
         Layer::Control => return Err("layer-2 ability removal".into()),
         Layer::Type => txn.type_layer(target.id)?.applied.contains(&r.key),
-        Layer::Color => {
-            let facts = txn.structural_characteristics(target.id)?;
-            txn.static_matches(r.affects, r.source, target, &facts, target.controller)?
-        }
-        _ => {
-            let facts = txn.color_layer(target.id)?;
-            txn.static_matches(r.affects, r.source, target, &facts, target.controller)?
-        }
+        first => txn.scope_reaches(r.affects, r.source, target, first, None)?,
     })
 }
 pub(super) fn alive_removals<'a>(

@@ -100,11 +100,12 @@ impl RulesTxn {
     #[inline]
     pub(in crate::engine) fn search_bounds(
         &self,
+        binder: &Binder<'_>,
         player: PlayerId,
         search: &SearchSpec,
         maximum: u32,
     ) -> Result<SearchBounds, String> {
-        search_bounds(self, player, search, maximum)
+        search_bounds(self, binder, player, search, maximum)
     }
 
     /// CR 107.1b, 701.23d: an evaluated search count. A negative count finds
@@ -191,6 +192,7 @@ fn search_count(count: &Quantity) -> u32 {
 
 fn search_bounds(
     txn: &RulesTxn,
+    binder: &Binder<'_>,
     player: PlayerId,
     search: &SearchSpec,
     maximum: u32,
@@ -205,18 +207,22 @@ fn search_bounds(
         .map(|card| txn.object_id(*card).ok_or("missing library card"))
         .collect::<Result<Vec<_>, _>>()?;
     let library = candidates.len();
-    candidates.retain(|id| {
-        txn.current(*id).is_ok_and(|object| {
-            let facts = txn.object_facts(object);
-            crate::query::matches_pred(&facts, player, &search.filter).is_yes()
-                && match &search.group {
-                    Some(SearchGroup::Separate { slots }) => slots
-                        .iter()
-                        .any(|slot| crate::query::matches_pred(&facts, player, slot).is_yes()),
-                    Some(SearchGroup::DifferentNames | SearchGroup::SharedLandType) | None => true,
+    let is = match binder.bind(txn, &search.filter)? {
+        Resolved::Present(is) => is.among(txn, candidates)?,
+        Resolved::Absent(_) => vec![],
+    };
+    candidates = match &search.group {
+        Some(SearchGroup::Separate { slots }) => {
+            let mut fits = BTreeSet::new();
+            for slot in slots {
+                if let Resolved::Present(slot) = binder.bind(txn, slot)? {
+                    fits.extend(slot.among(txn, is.iter().copied())?);
                 }
-        })
-    });
+            }
+            is.into_iter().filter(|id| fits.contains(id)).collect()
+        }
+        Some(SearchGroup::DifferentNames | SearchGroup::SharedLandType) | None => is,
+    };
     // The order of a library is hidden even from the searcher.
     candidates.sort();
     // CR 608.2h: the caller's maximum was determined once, when the search

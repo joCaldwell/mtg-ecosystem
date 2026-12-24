@@ -1,6 +1,7 @@
 //! CR 205.1a-b, 613.1d: the words for a continuous effect's changes, with one
 //! phrase for what a card becomes.
 use super::*;
+use mtg_contracts::kir::Supertype;
 
 /// The card types an effect sets or adds, as a type line orders them.
 const KIND_ORDER: [CardKind; 4] = [
@@ -126,7 +127,7 @@ fn becomes(changes: &[ResolvedChange], plural: bool) -> Option<(Vec<usize>, Stri
     // several cards are each what it says.
     let many = plural && !kinds.is_empty();
     let mut words: Vec<String> = vec![];
-    words.extend(legendary.then(|| supertype_word(Supertype::Legendary).into()));
+    words.extend(legendary.then(|| Supertype::Legendary.word().into()));
     words.extend(size);
     words.extend((!colors.is_empty()).then(|| list(&colors)));
     words.extend(subtypes);

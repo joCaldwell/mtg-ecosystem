@@ -370,10 +370,7 @@ impl Walk<'_, '_> {
 
     /// Whether every member of `what` is on the battlefield.
     fn all_permanents(&self, what: &SetExpr) -> bool {
-        let target = |slot: u32| {
-            self.domain(slot)
-                .is_ok_and(TargetDomain::is_battlefield_permanent)
-        };
+        let target = |slot: u32| self.permanent_target(slot) == Ok(true);
         match what {
             SetExpr::One {
                 object: Ref::Source,
@@ -382,7 +379,7 @@ impl Walk<'_, '_> {
                     && self.env.source_zone == FunctioningZone::Battlefield
             }
             SetExpr::One {
-                object: Ref::Target { slot },
+                object: Ref::Target { slot, .. },
             } => target(*slot),
             SetExpr::One {
                 object: Ref::EventObject { role },
