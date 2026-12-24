@@ -229,3 +229,38 @@ fn command_zone_emblems() {
         "tok 0:Elf Druid Token=1; ctr 0:loyalty=5",
     );
 }
+
+/// CR 114.3, 114.4: an emblem's triggered ability targets as a colorless
+/// source without types, searches, and makes a player sacrifice.
+#[test]
+fn an_emblem_targets_searches_and_makes_players_sacrifice() {
+    const TEFERI: &str = record!("f2f165b6-ef0a-42ad-9352-ba68be8248b0");
+    const SORIN: &str = record!("1f1f1ae7-dd00-4825-832e-3a049cf8ce73");
+    const TEZZERET: &str = record!("e22824cf-07a1-4c83-b6c4-9d8fcff3892f");
+    mtg_witness::run_cases(&[
+        (
+            "a target",
+            &[TEFERI],
+            "any; 0B Teferi, Hero of Dominaria; 1B Grizzly Bears; 2B Grizzly Bears; libs Island*12",
+            "use 0.0; to_main 0; use 0.0; to_main 0; use 0.0; to_main 0; use 0.0; to_main 0; \
+             use 0.2; to_turn 1; to_choice; restore; t 1; settle_stack",
+            "zone 0=G0; zone 1=E; zone 2=B",
+        ),
+        (
+            "a sacrifice",
+            &[SORIN],
+            "0B Sorin, Solemn Visitor; 1B Grizzly Bears*2; libs Island*20",
+            "use 0.0; to_main 0; use 0.0; to_main 0; use 0.2; to_choice; restore; pickc 1; \
+             settle_stack",
+            "zone 0=G0; zone 1=G1; zone 2=B",
+        ),
+        (
+            "a search",
+            &[TEZZERET],
+            "0B Tezzeret, Artifice Master; libs Island*20",
+            "use 0.0; to_main 0; use 0.0; to_main 0; use 0.0; to_main 0; use 0.0; to_main 0; \
+             use 0.2; to_choice; restore; pickc 10; settle_stack",
+            "zone 0=G0; zone 10=B; zone 11=L0",
+        ),
+    ]);
+}

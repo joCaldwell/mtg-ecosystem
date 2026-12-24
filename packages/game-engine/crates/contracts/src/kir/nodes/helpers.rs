@@ -483,17 +483,27 @@ impl Node {
     }
 
     /// The final action may create one independent resolution trigger.
-    pub fn resolution_followup(&self) -> Option<(&Self, &SpellProgram)> {
+    pub fn resolution_followup(&self) -> Option<&Self> {
         match self {
-            Self::Delayed { program, .. } | Self::Reflexive { program, .. } => {
-                Some((self, program))
-            }
+            Self::Delayed { .. } | Self::Reflexive { .. } => Some(self),
             Self::Seq(nodes) => nodes.last()?.resolution_followup(),
             Self::IfPays { .. } if let Some((_, _, trigger)) = self.reflexive_payment() => {
                 trigger.resolution_followup()
             }
             _ => self.guarded_delay()?.resolution_followup(),
         }
+    }
+
+    /// CR 603.7, 603.12, 700.2: each text the trigger this node creates can
+    /// have, one for every choice of its modes.
+    pub fn created_programs(&self) -> impl Iterator<Item = &SpellProgram> {
+        let text = match self {
+            Self::Delayed { ability, .. } => Some((&ability.program, ability.modal.as_ref())),
+            Self::Reflexive { program, modal, .. } => Some((&**program, modal.as_deref())),
+            _ => None,
+        };
+        text.into_iter()
+            .flat_map(|(program, modal)| crate::spell::modal_programs(program, modal))
     }
 
     /// CR 603.7a: the delayed trigger that is all a condition or payment
@@ -550,6 +560,17 @@ impl Node {
                 ..
             }
         )
+    }
+
+    /// CR 107.3f: a payment that asks for its number alone, where zero is
+    /// not to pay.
+    pub fn asks_amount(&self) -> bool {
+        self.pays_any() || self.pays_times()
+    }
+
+    /// CR 107.3f: a payment made as many times as its payer chooses.
+    pub fn pays_times(&self) -> bool {
+        matches!(self.unnamed(), Self::IfPays { times: Some(_), .. })
     }
 
     /// CR 608.2e-f: a single token batch can follow another action in

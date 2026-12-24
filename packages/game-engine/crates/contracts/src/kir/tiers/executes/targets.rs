@@ -308,7 +308,15 @@ pub(super) fn reject_unannounced_search_x(p: &SpellProgram) -> Result<(), String
     Ok(())
 }
 
-pub(in crate::kir) fn validate_resolution_targets(p: &SpellProgram) -> Result<(), String> {
+/// The targets of a trigger a resolution creates, whose text reads `event`
+/// and, when `announced_x`, the X its payment chose. `modal` is the text of
+/// one choice of its modes.
+pub(in crate::kir) fn validate_resolution_targets(
+    p: &SpellProgram,
+    event: Option<&kir::EventPattern>,
+    announced_x: bool,
+    modal: bool,
+) -> Result<(), String> {
     if matches!(
         p.variable_target_count(),
         Some(
@@ -319,12 +327,14 @@ pub(in crate::kir) fn validate_resolution_targets(p: &SpellProgram) -> Result<()
     ) || p.targets.iter().any(|t| {
         t.chooser != Chooser::Controller
             || t.stage != EvaluationStage::Announcement
-            || t.has_announced_x_bound()
+            || !announced_x && t.has_announced_x_bound()
     }) {
         return cell("target", "resolution_trigger_announcement");
     }
-    reject_unannounced_search_x(p)?;
-    validate_target_bindings(p, None, false, None, false)
+    if !announced_x {
+        reject_unannounced_search_x(p)?;
+    }
+    validate_target_bindings(p, None, modal, event, false)
 }
 
 /// One verb consumes the occurrence as a set. Later steps can read its

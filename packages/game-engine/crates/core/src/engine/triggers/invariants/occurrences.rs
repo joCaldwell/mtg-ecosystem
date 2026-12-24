@@ -6,8 +6,8 @@ use crate::engine::triggers::{
     grouping,
 };
 use crate::engine::{
-    CompletedAction, EventId, ObjectId, OccurrenceId, PlayerId, Quantity, RulesTxn, Zone,
-    copiable_identity, random_outcomes, spell_copy,
+    CompletedAction, EventId, ObjectId, OccurrenceId, PlayerId, Quantity, RulesTxn, TargetEntity,
+    Zone, copiable_identity, random_outcomes, spell_copy,
 };
 use mtg_contracts::kir::{self, EventPattern};
 
@@ -68,7 +68,24 @@ pub(super) fn check_trigger_occurrence(
                 is_spell,
                 ..
             },
-        ) => spell_copy::validate_target_occurrence(txn, id, target.object, *actor, *is_spell),
+        ) => {
+            let target = TargetEntity::Object {
+                object: target.object,
+            };
+            spell_copy::validate_target_occurrence(txn, id, target, *actor, *is_spell)
+        }
+        (
+            TriggerOccurrenceId::Target(id),
+            TriggerEventWitness::PlayerBecameTarget {
+                player,
+                actor,
+                is_spell,
+                ..
+            },
+        ) => {
+            let target = TargetEntity::Player { player: *player };
+            spell_copy::validate_target_occurrence(txn, id, target, *actor, *is_spell)
+        }
         (TriggerOccurrenceId::Batch(id), TriggerEventWitness::CardDrawn { player, member, .. }) => {
             return checked_history_occurrence(txn, id, member, *player, |fact| {
                 matches!(fact, HistoryFact::Drew {})
@@ -91,8 +108,9 @@ pub(super) fn check_trigger_occurrence(
         }
         (
             TriggerOccurrenceId::Batch(id),
-            TriggerEventWitness::LifeGained {
+            TriggerEventWitness::LifeChanged {
                 player,
+                gain,
                 member,
                 amount,
                 ..
@@ -103,7 +121,7 @@ pub(super) fn check_trigger_occurrence(
                 id,
                 member,
                 *player,
-                |fact| matches!(fact, HistoryFact::Life { gain: true, amount: recorded } if recorded == amount),
+                |fact| matches!(fact, HistoryFact::Life { gain: recorded, amount: total } if (recorded, total) == (gain, amount)),
             );
         }
         (
@@ -174,6 +192,7 @@ pub(super) fn check_trigger_occurrence(
                     | TriggerEventWitness::SpellCopied { .. }
                     | TriggerEventWitness::AbilityActivated { .. }
                     | TriggerEventWitness::BecameTarget { .. }
+                    | TriggerEventWitness::PlayerBecameTarget { .. }
             ) && id.batch < txn.state.rules.next_batch_id
         }
         _ => false,
@@ -220,8 +239,8 @@ pub(super) fn validate_trigger_occurrence<'a>(
     seen: &mut TriggerOccurrences<'a>,
 ) -> Result<(), String> {
     // CR 603.2d, 106.6a: only a printed or granted ability of a permanent
-    // triggers an additional time, and never on a target or mana-spent
-    // occurrence; a state trigger has no event to repeat (CR 603.8).
+    // triggers an additional time, and never on a mana-spent occurrence; a
+    // state trigger has no event to repeat (CR 603.8).
     // `repeat` is otherwise bounded only by the statics.
     if repeat > 0
         && (!matches!(
@@ -232,14 +251,12 @@ pub(super) fn validate_trigger_occurrence<'a>(
                 | EffectiveTriggerAbility::Granted { .. }
         ) || matches!(
             event,
-            TriggerOccurrenceId::Target(_)
-                | TriggerOccurrenceId::ManaSpent(_)
-                | TriggerOccurrenceId::State(_)
+            TriggerOccurrenceId::ManaSpent(_) | TriggerOccurrenceId::State(_)
         ))
     {
         return Err("snapshot additional trigger outside a permanent's event".into());
     }
-    if matches!(ability, EffectiveTriggerAbility::Followup { .. }) {
+    if ability.followup().is_some() && !txn.has_definition(ability)? {
         return Ok(());
     }
     if let TriggerEventWitness::ManaProduced { member, .. } = witness

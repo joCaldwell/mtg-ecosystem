@@ -969,7 +969,7 @@ fn finish_paid_cast(
         }
     }
     txn.record_event(Event::SpellCast { stack_id: stack.id })?;
-    txn.finish_target_triggers(stack.id)?;
+    triggers::targeting::finish_targeting(txn, stack.id)?;
     txn.record_cast_history(
         stack,
         cast.spending

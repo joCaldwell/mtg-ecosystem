@@ -215,9 +215,11 @@ pub(super) fn combat_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
             EventPattern::AnyOf {
                 first: Box::new(EventPattern::Blocks {
                     blocker: Pred::source(),
+                    attackers: None,
                 }),
                 second: Box::new(EventPattern::BecomesBlocked {
                     attacker: Pred::source(),
+                    blockers: None,
                 }),
             }
         }
@@ -238,6 +240,7 @@ pub(super) fn combat_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                 block,
             ));
             EventPattern::AttacksAlone {
+                defender: None,
                 attacker: Pred(vec![
                     Atom::Type {
                         kind: CardKind::Creature,
@@ -288,6 +291,7 @@ pub(super) fn combat_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                 .push(kernel(counted_pump(this, times(n, beyond)), block));
             EventPattern::BecomesBlocked {
                 attacker: Pred::source(),
+                blockers: None,
             }
         }
         // CR 702.91a: "Whenever this creature attacks, each other attacking
@@ -359,6 +363,7 @@ pub(super) fn combat_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
             ));
             EventPattern::BecomesBlocked {
                 attacker: Pred::source(),
+                blockers: None,
             }
         }
         // CR 702.86a: "Whenever this creature attacks, defending player
@@ -424,7 +429,8 @@ pub(super) fn combat_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
             program.instructions.push(kernel(Node::Do(verb), block));
             EventPattern::DealsDamage {
                 source: Pred::source(),
-                combat: true,
+                dealer: mtg_contracts::kir::DamageDealer::Permanent,
+                kind: mtg_contracts::kir::DamageKindFilter::Combat,
                 recipient: Some(PlayerExpr::EachPlayer),
                 permanent_recipient: None,
             }
