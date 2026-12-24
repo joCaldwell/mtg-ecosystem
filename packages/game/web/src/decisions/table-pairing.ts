@@ -1,5 +1,6 @@
 import type { Decision } from '@multiverse/game-server-sdk';
 import { candidateOption, declareSlots, type DecisionContext, type Label } from './controls.ts';
+import { optionCostText } from './payment.ts';
 import { admitsTablePick, candidateHandle, emptyTableDraft, type TableDraft } from './table-choice.ts';
 
 /** A decision that pairs each subject with candidates: a pick whose every slot
@@ -35,8 +36,34 @@ export function tablePairing(request: Decision, labels: readonly Label[], contex
     requirement: context?.slots?.[i]?.requirement ?? null })) };
 }
 
+/** What declaring `slot`'s creature at candidate `index` costs, as symbols, where core prices it (CR 508.1h,
+ * 509.1d): the price were it declared alone. */
+export const pairCharge = (request: Decision, slot: number, index: number) => request.shape.shape === 'declare'
+  ? request.shape.pairs.find((pair) => pair.row === slot && pair.candidate === index)?.charge : undefined;
+export function pairPrice(request: Decision, slot: number, index: number): string | null {
+  if (request.shape.shape !== 'declare') return null;
+  const charge = pairCharge(request, slot, index);
+  const price = charge ? request.shape.prices?.find((p) => p.row === slot && p.charge === charge) : undefined;
+  return price ? optionCostText({ cost: price.mana, hybrid: price.hybrid ?? [] }) || null : null;
+}
+
+/** What the drafted pairs cost together: core's price of each, once for the pairs of one creature that share it
+ * (CR 508.1h). Null with nothing to pay, or where core prices one of them not. */
+export function draftedCost(request: Decision, pairing: TablePairing, draft: TableDraft): string | null {
+  if (request.shape.shape !== 'declare') return null;
+  const { prices = [] } = request.shape;
+  const owed = new Map(draftedPairs(pairing, draft).flatMap(({ slot: { slot }, partner }) => {
+    const charge = pairCharge(request, slot, partner.index);
+    return charge ? [[`${slot}:${charge}`, prices.find((p) => p.row === slot && p.charge === charge)] as const] : [];
+  }));
+  const each = [...owed.values()].flatMap((price) => price ?? []);
+  if (!each.length || each.length < owed.size) return null;
+  return optionCostText({ hybrid: each.flatMap(({ hybrid }) => hybrid ?? []), cost: { generic: String(each.reduce((sum, { mana }) => sum + BigInt(mana.generic), 0n)),
+    colored: each.flatMap(({ mana }) => mana.colored), parts: each.flatMap(({ mana }) => mana.parts ?? []) } }) || null;
+}
+
 /** What core says has a cost to declare (CR 508.1g, 509.1d), before it is declared: the players and planeswalkers
- * every creature pays to attack, else the creatures that pay. Core doesn't say how much until it asks. */
+ * every creature pays to attack, else the creatures that pay, each with its price where all of them pay one. */
 export function chargedNote(request: Decision, pairing: TablePairing): string | null {
   if (request.shape.shape !== 'declare') return null;
   const paid = new Set(request.shape.pairs.flatMap(({ row, candidate, charge }) => charge ? [`${row}:${candidate}`] : []));
@@ -46,8 +73,21 @@ export function chargedNote(request: Decision, pairing: TablePairing): string | 
     .filter((end) => pairing.role === 'attack' && able.every((slot) => !slot.allowed.some(({ index }) => index === end.index) || costs(slot, end)));
   const rest = able.filter((slot) => slot.allowed.some((end) => costs(slot, end) && !ends.some(({ index }) => index === end.index)));
   const names = (of: readonly PairEnd[]) => new Intl.ListFormat('en').format([...new Set(of.map(({ label }) => label.split(' · ')[0]!))]);
+  // One price for all of `of`, or none: "each" where several creatures pay it.
+  const priced = (of: readonly (readonly [PairSlot, PairEnd])[]) => {
+    const [price, ...more] = new Set(of.map(([slot, end]) => pairPrice(request, slot.slot, end.index)));
+    return price && !more.length ? `${price}${new Set(of.map(([slot]) => slot.slot)).size > 1 ? ' each' : ''}` : null;
+  };
   const doing = pairing.role === 'attack' ? 'Attacking' : 'Blocking';
-  return [...ends.length ? [`${doing} ${names(ends)} has a cost`] : [], ...rest.length ? [`${doing} with ${names(rest.map(({ subject }) => subject))} ${ends.length ? 'can have' : 'has'} a cost`] : []].join('. ');
+  // Ends of one price read together.
+  const alike = new Map<string | null, PairEnd[]>();
+  for (const end of ends) {
+    const price = priced(able.flatMap((slot) => slot.allowed.some(({ index }) => index === end.index) ? [[slot, end] as const] : []));
+    alike.set(price, [...alike.get(price) ?? [], end]);
+  }
+  const price = priced(rest.flatMap((slot) => slot.allowed.filter((end) => costs(slot, end) && !ends.some(({ index }) => index === end.index)).map((end) => [slot, end] as const)));
+  return [...[...alike].map(([cost, of]) => `${doing} ${names(of)} ${cost ? `costs ${cost}` : 'has a cost'}`),
+    ...rest.length ? [`${doing} with ${names(rest.map(({ subject }) => subject))} ${price ? `${ends.length ? 'can cost' : 'costs'} ${price}` : `${ends.length ? 'can have' : 'has'} a cost`}`] : []].join('. ');
 }
 
 /** The draft with room for `slot`: when core allows one creature in all to
@@ -75,6 +115,17 @@ export function draftedPairs(pairing: TablePairing, draft: TableDraft): { slot: 
     const partner = slot.allowed.find((end) => end.index === index);
     return partner ? [{ slot, partner, position }] : [];
   }));
+}
+
+/** The drafted pairs by what they stand on, to draft them again in a later question. */
+export const pairHandles = (pairing: TablePairing, draft: TableDraft) =>
+  draftedPairs(pairing, draft).map(({ slot, partner }) => ({ subject: slot.subject.handle, partner: partner.handle }));
+/** Those pairs drafted anew, less any core no longer allows. */
+export function redraft(request: Decision, pairing: TablePairing, pairs: ReturnType<typeof pairHandles>): TableDraft {
+  return pairs.reduce<TableDraft>((draft, { subject, partner }) => {
+    const slot = subject && partner ? pairing.slots.find((s) => s.subject.handle === subject) : undefined, end = slot?.allowed.find(({ handle }) => handle === partner);
+    return slot && end && pairTablePick(request, draft, slot.slot, end.index) || draft;
+  }, emptyTableDraft(request));
 }
 
 /** The slots whose subject sits on this handle and has something to pair with:

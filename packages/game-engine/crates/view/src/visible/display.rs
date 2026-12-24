@@ -3,6 +3,10 @@
 use super::*;
 use mtg_contracts::{ManaUntil, SourceMark, mana_spend::Fund};
 
+pub(crate) fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
+}
+
 pub(crate) fn is_zero_u8(value: &u8) -> bool {
     *value == 0
 }
@@ -226,7 +230,8 @@ impl From<mtg_contracts::kir::ValueKind> for ChooseValueKind {
     }
 }
 
-/// CR 701.67a, 702.51a, 702.126a: keyword under which a tapped permanent pays a cost.
+/// CR 701.67a, 702.51a, 702.66a, 702.126a: the keyword under which a tapped
+/// permanent, or for delve a card exiled from the graveyard, pays a cost.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -235,6 +240,7 @@ pub enum TapPayKind {
     Convoke,
     Improvise,
     Waterbend,
+    Delve,
 }
 
 impl TapPayKind {
@@ -243,6 +249,7 @@ impl TapPayKind {
             Self::Convoke => "convoke",
             Self::Improvise => "improvise",
             Self::Waterbend => "waterbend",
+            Self::Delve => "delve",
         }
     }
 }
@@ -1134,13 +1141,13 @@ pub fn color_code(color: Color) -> &'static str {
     }
 }
 
-/// Display text for a `SpellCostChange` (`"−{2}"` or `"+{1}"`, matches `PaymentStrip.tsx`).
-pub fn spell_cost_change_label(change: &mtg_contracts::kir::SpellCostChange) -> String {
+/// Display text for a `ManaChange` (`"−{2}"` or `"+{1}"`, matches `PaymentStrip.tsx`).
+pub fn spell_cost_change_label(change: &mtg_contracts::kir::ManaChange) -> String {
     match change {
-        mtg_contracts::kir::SpellCostChange::Reduce { mana, .. } => {
+        mtg_contracts::kir::ManaChange::Reduce { mana, .. } => {
             format!("\u{2212}{}", mana_cost_text(mana))
         }
-        mtg_contracts::kir::SpellCostChange::Increase { mana } => {
+        mtg_contracts::kir::ManaChange::Increase { mana } => {
             format!("+{}", mana_cost_text(mana))
         }
     }

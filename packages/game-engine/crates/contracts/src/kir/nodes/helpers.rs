@@ -1,65 +1,16 @@
 //! Helper methods and pattern queries on control nodes and choice types.
 use crate::kir::{
     Amount, Atom, Cmp, CounterKind, CounterPart, DamageTo, Destination, Domain, Edges,
-    LibraryPlace, Past, PlayerExpr, Pred, Ref, RefKind, SetExpr, StepRole, TargetUse, TokenPart,
-    Verb, ZoneExpr, distributes_object_actions, distributes_player_actions, target_slots,
-    target_uses,
+    LibraryPlace, Past, Pay, PlayerExpr, Pred, Ref, RefKind, SetExpr, StepRole, TargetUse,
+    TokenPart, Verb, ZoneExpr, distributes_object_actions, distributes_player_actions,
+    target_slots, target_uses,
 };
-use crate::{CardKind, Color, HybridPayment, ManaCost, Quantity, SpellProgram};
+use crate::{CardKind, Color, Quantity, SpellProgram};
 
 use super::{
-    CardTypeName, ChoiceBy, ChoiceDomain, Cond, ManaRequirement, Node, PaidX, PaidXValue,
-    PickedValue, ReflexiveWhen, ResolutionCost, Take, TakeFrom, ValueDomain, ValueKind,
+    CardTypeName, ChoiceBy, ChoiceDomain, Cond, Node, PickedValue, StepDecision, Take, TakeFrom,
+    ValueDomain, ValueKind,
 };
-
-impl ManaRequirement {
-    pub fn fixed_cost(&self) -> Option<ManaCost> {
-        if !self.hybrid_mana.is_empty() {
-            return None;
-        }
-        Some(self.of(self.generic.as_fixed()?.clone()))
-    }
-
-    /// The cost, with `generic` as its generic mana.
-    pub fn of(&self, generic: Quantity) -> ManaCost {
-        ManaCost {
-            generic,
-            colored: self.colored.clone(),
-            parts: self.parts.clone(),
-        }
-    }
-
-    /// CR 107.4e: the admitted hybrid has two distinct colors.
-    pub fn hybrid_choices(&self) -> Option<&[HybridPayment]> {
-        let [symbol] = self.hybrid_mana.as_slice() else {
-            return None;
-        };
-        let [HybridPayment::Mana(a), HybridPayment::Mana(b)] = symbol.colors[..] else {
-            return None;
-        };
-        (a != b && a != Color::C && b != Color::C).then_some(&symbol.colors[..])
-    }
-}
-
-impl From<ManaCost> for ManaRequirement {
-    fn from(cost: ManaCost) -> Self {
-        Self {
-            generic: Amount::Fixed {
-                value: cost.generic,
-            },
-            colored: cost.colored,
-            parts: cost.parts,
-            hybrid_mana: vec![],
-            contains_x: false,
-        }
-    }
-}
-
-impl ResolutionCost {
-    pub fn mana(cost: impl Into<ManaRequirement>) -> Self {
-        Self::Mana { cost: cost.into() }
-    }
-}
 
 impl ChoiceBy {
     pub fn decision(player: PlayerExpr) -> Self {
@@ -535,45 +486,69 @@ impl Node {
 
     /// CR 608.2c: these control steps expose only a number to later siblings.
     pub fn projects_number(&self) -> bool {
-        self.called_choice() || self.repeated_flipper().is_some() || self.pays_any()
+        self.called_choice()
+            || self.repeated_flipper().is_some()
+            || self.pays_any()
+            || matches!(self.unnamed(), Self::Pay(pay) if pay.has_number())
     }
 
-    /// CR 107.3f, 608.2c: "may pay any amount of mana": a payment of nothing
-    /// but the X its payer chooses, which only its number says anything
-    /// about, or each player's in turn, whose number is their total.
+    /// CR 107.3f, 608.2c: "may pay any amount of mana", or each player's in
+    /// turn, whose number is their total.
     pub fn pays_any(&self) -> bool {
         match self.unnamed() {
-            Self::IfPays {
-                payment: ResolutionCost::Mana { cost },
-                required: false,
-                x:
-                    Some(PaidX {
-                        var,
-                        value: PaidXValue::Chosen { maximum: None },
-                    }),
-                node,
-                ..
-            } => {
-                cost.colored.is_empty()
-                    && cost.parts.is_empty()
-                    && cost.hybrid_mana.is_empty()
-                    && cost.generic
-                        == Amount::Var {
-                            of: Ref::BoundVar { id: *var },
-                        }
-                    && matches!(&**node, Self::Seq(steps) if steps.is_empty())
-            }
+            Self::Pay(pay) => pay.any_amount(),
             Self::ForEach {
                 var,
                 over: Domain::Players { .. },
                 body,
             } => {
-                body.pays_any()
-                    && matches!(&**body, Self::IfPays { payer: PlayerExpr::Is {
-                        who: Ref::BoundVar { id },
-                    }, .. } if id == var)
+                matches!(body.unnamed(), Self::Pay(pay) if pay.any_amount()
+                    && pay.who == PlayerExpr::Is { who: Ref::BoundVar { id: *var } })
             }
             _ => false,
+        }
+    }
+
+    /// CR 118.12: `pay`, saved as `id`, then `reader` if it was `paid`, or if
+    /// it was not.
+    pub fn paying(id: u32, pay: Pay, paid: bool, reader: Self) -> [Self; 2] {
+        let accepted = Cond::Past {
+            of: Past::Kept { id },
+            is: StepDecision::Accepted,
+        };
+        let reader = Self::If {
+            condition: match paid {
+                true => accepted,
+                false => Cond::Not {
+                    condition: Box::new(accepted),
+                },
+            },
+            then: Box::new(reader),
+            otherwise: None,
+        };
+        [Self::Pay(pay).keep(id), reader]
+    }
+
+    /// CR 118.12: what the step `next`, right after this payment, does about
+    /// it, and whether it does it when the price was paid ("if you do",
+    /// "when you do") or when it was not ("unless").
+    pub fn bought<'a>(&self, next: &'a Self) -> Option<(&Pay, bool, &'a Self)> {
+        let Self::Pay(pay) = self.unnamed() else {
+            return None;
+        };
+        let own = |of: &Past| of.kept_id().is_some_and(|id| self.kept() == Some(id));
+        let paid = |condition: &Cond| matches!(condition, Cond::Past { of, is: StepDecision::Accepted } if own(of));
+        match next.unnamed() {
+            Self::If {
+                condition, then, ..
+            } if paid(condition) => Some((pay, true, then)),
+            Self::If {
+                condition: Cond::Not { condition },
+                then,
+                ..
+            } if paid(condition) => Some((pay, false, then)),
+            trigger @ Self::Reflexive { when, .. } if own(&when.of) => Some((pay, true, trigger)),
+            _ => None,
         }
     }
 
@@ -599,7 +574,6 @@ impl Node {
                 otherwise: None,
                 ..
             }
-            | Self::IfPays { node, .. }
             | Self::Optional { node, .. }
                 if matches!(**node, Self::Do(_)) =>
             {
@@ -639,9 +613,6 @@ impl Node {
         match self {
             Self::Delayed { .. } | Self::Reflexive { .. } => Some(self),
             Self::Seq(nodes) => nodes.last()?.resolution_followup(),
-            Self::IfPays { .. } if let Some((_, _, trigger)) = self.reflexive_payment() => {
-                trigger.resolution_followup()
-            }
             _ => self.guarded_delay()?.resolution_followup(),
         }
     }
@@ -658,71 +629,21 @@ impl Node {
             .flat_map(|(program, modal)| crate::spell::modal_programs(program, modal))
     }
 
-    /// CR 603.7a: the delayed trigger that is all a condition or payment
-    /// guards ("If it was kicked, sacrifice it at the beginning of ...").
+    /// CR 603.7a: the delayed trigger that is all a condition guards ("If it was kicked, sacrifice it at the beginning of ...").
     pub fn guarded_delay(&self) -> Option<&Self> {
         match self.unnamed() {
             Self::If {
                 then: node,
                 otherwise: None,
                 ..
-            }
-            | Self::IfPays { node, .. }
-                if matches!(**node, Self::Delayed { .. }) =>
-            {
-                Some(node)
-            }
-            _ => None,
-        }
-    }
-
-    /// CR 603.12: the final `IfPays` whose body is its reflexive trigger
-    /// ("you may [pay]. When you do, ..."): its payer, payment and trigger.
-    pub fn reflexive_payment(&self) -> Option<(&PlayerExpr, &ResolutionCost, &Self)> {
-        match self {
-            Self::IfPays {
-                payer,
-                payment,
-                node,
-                ..
-            } if matches!(
-                node.as_ref(),
-                Self::Reflexive {
-                    when: ReflexiveWhen::Paid,
-                    ..
-                }
-            ) =>
-            {
-                Some((payer, payment, node))
-            }
-            Self::Seq(nodes) => nodes.last()?.reflexive_payment(),
+            } if matches!(**node, Self::Delayed { .. }) => Some(node),
             _ => None,
         }
     }
 
     /// CR 107.3f: a payment whose payer chooses its X as they start to pay.
     pub fn payer_chooses_x(&self) -> bool {
-        matches!(
-            self.unnamed(),
-            Self::IfPays {
-                x: Some(PaidX {
-                    value: PaidXValue::Chosen { .. },
-                    ..
-                }),
-                ..
-            }
-        )
-    }
-
-    /// CR 107.3f: a payment that asks for its number alone, where zero is
-    /// not to pay.
-    pub fn asks_amount(&self) -> bool {
-        self.pays_any() || self.pays_times()
-    }
-
-    /// CR 107.3f: a payment made as many times as its payer chooses.
-    pub fn pays_times(&self) -> bool {
-        matches!(self.unnamed(), Self::IfPays { times: Some(_), .. })
+        matches!(self.unnamed(), Self::Pay(pay) if pay.chooses_x())
     }
 
     /// CR 608.2e-f: a single token batch can follow another action in
@@ -897,13 +818,10 @@ impl Node {
         }
     }
 
-    /// This offer or iteration around nothing.
+    /// This iteration around nothing.
     pub(crate) fn bare(&self) -> Self {
         let mut bare = self.unnamed().clone();
-        if let Self::IfPays { node, .. }
-        | Self::ForEach { body: node, .. }
-        | Self::Choose { body: node, .. } = &mut bare
-        {
+        if let Self::ForEach { body: node, .. } | Self::Choose { body: node, .. } = &mut bare {
             **node = Self::Seq(vec![]);
         }
         bare

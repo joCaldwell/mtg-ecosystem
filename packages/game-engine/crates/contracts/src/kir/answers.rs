@@ -145,8 +145,8 @@ impl Links {
     }
 
     /// The links an ability with this cost reads.
-    pub fn revealed_by<A>(mut self, cost: &crate::ActivationCost<A>) -> Self {
-        for link in cost.revealed_choices() {
+    pub fn revealed_by(mut self, cost: &super::Cost) -> Self {
+        for link in cost.terms.revealed_choices() {
             if let Some(secret) = self.secret.get_mut(link as usize) {
                 *secret = false;
             }

@@ -286,18 +286,25 @@ pub enum PaidAction {
     ReturnToHand,
     Sacrifice,
     Tap,
+    Untap,
+    Exert,
+    Behold,
 }
 
-impl From<mtg_contracts::ChosenCostAction> for PaidAction {
-    fn from(action: mtg_contracts::ChosenCostAction) -> Self {
-        use mtg_contracts::ChosenCostAction as A;
-        match action {
+impl PaidAction {
+    /// What a cost did with a thing it took from `from`.
+    pub fn new(act: mtg_contracts::Act, from: mtg_contracts::CostCardZone) -> Self {
+        use mtg_contracts::Act as A;
+        match act {
             A::Discard => Self::Discard,
-            A::Exile { from } => Self::Exile { from: from.into() },
+            A::Exile => Self::Exile { from: from.into() },
             A::Reveal => Self::Reveal,
-            A::ReturnToHand => Self::ReturnToHand,
+            A::Return => Self::ReturnToHand,
             A::Sacrifice => Self::Sacrifice,
             A::Tap => Self::Tap,
+            A::Untap => Self::Untap,
+            A::Exert => Self::Exert,
+            A::Behold => Self::Behold,
         }
     }
 }
@@ -522,9 +529,13 @@ pub struct VisibleStackEntry<H = StackHandle, O = ObjectHandle, E = EffectHandle
     /// CR 601.2f-h: what a spell being paid for owes beside its mana.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Option<Vec<PlainJson>>")]
-    pub terms: Option<Vec<mtg_contracts::CostTerm>>,
+    pub terms: Option<Vec<mtg_contracts::LockedTerm>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub x: Option<Quantity>,
+    /// CR 707.10: how many copies an ability that counts them makes, as the
+    /// count stands now (storm, CR 702.40a).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copies: Option<Quantity>,
     /// CR 601.2d: the announced share of each target, in target order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub divided: Vec<Quantity>,
@@ -592,6 +603,7 @@ impl<H, O, E> VisibleStackEntry<H, O, E> {
             declared: self.declared,
             terms: self.terms,
             x: self.x,
+            copies: self.copies,
             divided: self.divided,
             hybrid_colors: self.hybrid_colors,
             mana_value: self.mana_value,

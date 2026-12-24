@@ -139,10 +139,10 @@ pub(crate) fn kept_domains(abilities: &[ast::Ability]) -> Vec<kir::ChoiceDomain>
         match ability {
             ast::Ability::Static(ability) => read(&ability.effect, &mut domains),
             ast::Ability::Triggered(ability) => domains.extend(kept_by_trigger(ability)),
-            ast::Ability::Keywords(listed) => {
-                if (listed.keywords.iter()).any(|keyword| keyword.keyword == "tribute") {
-                    domains.extend(crate::compose::keywords::tribute_choices());
-                }
+            ast::Ability::Keywords(listed)
+                if (listed.keywords.iter()).any(|keyword| keyword.keyword == "tribute") =>
+            {
+                domains.extend(crate::compose::keywords::tribute_choices());
             }
             _ => {}
         }
@@ -370,10 +370,7 @@ pub(super) fn enters_with_counters(
         }
         entry_amount(&binding.value)?
     } else if matches!(x.count, ast::Amount::X(_)) && x.multiplier.is_none() {
-        return Ok(ability(
-            FunctioningZone::Battlefield,
-            StaticEffect::EntersWithAnnouncedXCounters { kind },
-        ));
+        Amount::announced_x()
     } else if let Some(each) = each {
         each
     } else {

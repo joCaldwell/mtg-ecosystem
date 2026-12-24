@@ -18,8 +18,9 @@ impl RulesTxn {
     pub(in crate::engine) fn apply_paid_action(
         &mut self,
         completion: &CompletedAction,
+        authority: events::BatchAuthority<'_>,
     ) -> Result<EventFacts, String> {
-        apply_paid_action(self, completion)
+        apply_paid_action(self, completion, authority)
     }
 }
 
@@ -57,69 +58,73 @@ fn offering_ability(txn: &RulesTxn, object: ObjectId) -> Result<u32, String> {
     u32::try_from(index).map_err(|_| "static ability index limit".into())
 }
 
-/// The offers still open: a player who leaves takes their creatures along
-/// (CR 800.4a), even while the attacking player chooses.
-fn open<'a>(
-    txn: &'a RulesTxn,
-    payment: &'a DeclarationPayment,
-) -> impl Iterator<Item = &'a AttackOffer> {
-    let offers = payment.offers.iter();
-    offers.filter(|offer| controlled(txn, payment, offer))
-}
-
-/// Whether the question is moot: every creature that offered a cost left.
-pub(super) fn moot(txn: &RulesTxn, payment: &DeclarationPayment) -> bool {
-    payment.stage == DeclarationPaymentStage::Options && open(txn, payment).next().is_none()
-}
-
-fn controlled(txn: &RulesTxn, payment: &DeclarationPayment, offer: &AttackOffer) -> bool {
+fn controlled(txn: &RulesTxn, player: PlayerId, offer: &AttackOffer) -> bool {
     txn.current(offer.object)
-        .is_ok_and(|o| o.present_on_battlefield() && o.controller == payment.player)
+        .is_ok_and(|o| o.present_on_battlefield() && o.controller == player)
 }
 
-pub(super) fn request(txn: &RulesTxn, payment: &DeclarationPayment) -> Decision<Rules> {
-    let offered: Vec<_> = open(txn, payment)
-        .map(|offer| Candidate::Object {
-            object: offer.object,
-        })
-        .collect();
-    let most = offered.len() as u32;
-    txn.pick(
-        payment.player,
-        Reason::OptionalAttackCosts,
-        offered,
-        0,
-        most,
-    )
-}
+impl Declaration {
+    pub(in crate::engine) fn offers_options(&self) -> bool {
+        !self.offers.is_empty()
+    }
 
-/// CR 508.1j, 601.2h: the exerted creatures, unless one of them left or
-/// changed controller during the mana window: a cost can't be partly paid.
-pub(super) fn exertable(txn: &RulesTxn, payment: &DeclarationPayment) -> bool {
-    let mut exerted = payment.exerted.iter();
-    exerted.all(|offer| controlled(txn, payment, offer))
-}
-
-/// CR 508.1j: exert each creature chosen for it, as the declaration commits.
-pub(super) fn exert_events(
-    txn: &RulesTxn,
-    payment: &DeclarationPayment,
-) -> Result<Vec<EventGroup>, String> {
-    payment
-        .exerted
-        .iter()
-        .map(|offer| {
-            Ok(EventGroup::Occurrence {
-                proposed: ProposedEvent::CompleteAction {
-                    completion: Box::new(CompletedAction::Paid {
-                        object: txn.object_before(offer.object)?,
-                        action: KeywordAction::Exert,
-                        ability: Some(offer.ability),
-                    }),
-                },
+    /// CR 508.1g: the offers still open; `None` when every creature that made
+    /// one left with its owner (CR 800.4a).
+    pub(in crate::engine) fn options(
+        &self,
+        txn: &RulesTxn,
+        player: PlayerId,
+    ) -> Option<Decision<Rules>> {
+        let offered: Vec<_> = (self.offers.iter())
+            .filter(|offer| controlled(txn, player, offer))
+            .map(|offer| Candidate::Object {
+                object: offer.object,
             })
-        })
-        .collect()
+            .collect();
+        let most = offered.len() as u32;
+        (most > 0).then(|| txn.pick(player, Reason::OptionalAttackCosts, offered, 0, most))
+    }
+
+    pub(in crate::engine) fn choose(&mut self, picked: &[ObjectId]) {
+        let exerted = self.offers.iter().copied();
+        self.exerted = exerted.filter(|o| picked.contains(&o.object)).collect();
+    }
+
+    /// CR 508.1j, 601.2h: the exerted creatures, unless one of them left or
+    /// changed controller during the mana window: a cost can't be partly paid.
+    pub(in crate::engine) fn exertable(&self, txn: &RulesTxn, player: PlayerId) -> bool {
+        let mut exerted = self.exerted.iter();
+        exerted.all(|offer| controlled(txn, player, offer))
+    }
+
+    /// CR 508.1j: exert each creature chosen for it, as the declaration
+    /// commits.
+    pub(super) fn exert_events(&self, txn: &RulesTxn) -> Result<Vec<ProposedEvent>, String> {
+        let exerted = self.exerted.iter().map(|offer| {
+            Ok(ProposedEvent::CompleteAction {
+                completion: Box::new(CompletedAction::Paid {
+                    object: txn.object_before(offer.object)?,
+                    action: KeywordAction::Exert,
+                    ability: Some(offer.ability),
+                }),
+            })
+        });
+        exerted.collect()
+    }
+
+    /// Snapshot invariant: declared attackers make the offers, and only offered
+    /// creatures are exerted, once the player has chosen. The offers stay as
+    /// locked: a departure or a mana ability may change what the attackers have.
+    pub(super) fn valid_options(&self, choosing: bool) -> bool {
+        let LockedDeclaration::Attack { attacks, .. } = &self.chosen else {
+            return self.offers.is_empty() && self.exerted.is_empty();
+        };
+        let mut declared = attacks.iter();
+        let mut offered = self.offers.iter();
+        (!choosing || self.exerted.is_empty() && !self.offers.is_empty())
+            && self.exerted.iter().all(|e| offered.any(|o| o == e))
+            && (self.offers.iter()).all(|o| declared.any(|(a, ..)| *a == o.object))
+    }
 }
 
 /// CR 701.43a-b: exerting a permanent again changes nothing more, but it is
@@ -127,63 +132,49 @@ pub(super) fn exert_events(
 fn apply_paid_action(
     txn: &mut RulesTxn,
     completion: &CompletedAction,
+    authority: events::BatchAuthority<'_>,
 ) -> Result<EventFacts, String> {
     let CompletedAction::Paid {
-        object: exerted,
-        action: KeywordAction::Exert,
-        ability: Some(ability),
+        object: paid,
+        action: action @ (KeywordAction::Exert | KeywordAction::Behold),
+        ability,
     } = completion
     else {
         return Err("unknown action paid as a cost".into());
     };
-    let object = exerted.object;
-    let player = match &txn.state.rules.frame {
-        Frame::DeclarationPayment { payment }
-            if payment.stage == DeclarationPaymentStage::Spend
-                && payment
-                    .exerted
-                    .iter()
-                    .any(|offer| offer.object == object && offer.ability == *ability) =>
-        {
-            payment.player
+    let (object, player) = (paid.object, paid.controller);
+    match ability {
+        Some(ability) => {
+            let (payer, declaration) = settling(txn)?;
+            let mut offers = declaration.exerted.iter();
+            if payer != player
+                || !offers.any(|offer| offer.object == object && offer.ability == *ability)
+            {
+                return Err("exert outside its declaration".into());
+            }
         }
-        _ => return Err("exert outside its declaration".into()),
-    };
-    if exerted.controller != player || txn.object_before(object)? != *exerted {
-        return Err("unbound exerted creature".into());
+        None if matches!(authority, events::BatchAuthority::BoundPayment(_)) => {}
+        None => return Err("a paid action outside a payment".into()),
     }
-    let players = &mut txn
-        .rules_mut()
-        .objects
-        .get_mut(&object.card)
-        .ok_or("missing exerted creature")?
-        .designations
-        .exerted;
-    if let Err(at) = players.binary_search(&player) {
-        players.insert(at, player);
+    if paid.zone != Zone::Battlefield || txn.object_before(object)? != *paid {
+        return Err("unbound paid action".into());
+    }
+    if *action == KeywordAction::Exert {
+        let players = &mut txn
+            .rules_mut()
+            .objects
+            .get_mut(&object.card)
+            .ok_or("missing exerted creature")?
+            .designations
+            .exerted;
+        if let Err(at) = players.binary_search(&player) {
+            players.insert(at, player);
+        }
     }
     Ok(EventFacts {
         player: Some(player),
-        keyword_action: Some(KeywordAction::Exert),
+        keyword_action: Some(*action),
         completion: Some(Box::new(completion.clone())),
         ..Default::default()
     })
-}
-
-/// Snapshot invariant: declared attackers make the offers, and only offered
-/// creatures are exerted, once the player has chosen. The offers stay as
-/// locked: a departure or a mana ability may change what the attackers have.
-pub(super) fn valid(payment: &DeclarationPayment) -> bool {
-    let LockedDeclaration::Attack { attacks, .. } = &payment.declaration else {
-        return payment.offers.is_empty() && payment.exerted.is_empty();
-    };
-    let choosing = payment.stage == DeclarationPaymentStage::Options;
-    let mut declared = attacks.iter();
-    let mut offered = payment.offers.iter();
-    (!choosing || payment.exerted.is_empty() && !payment.offers.is_empty())
-        && payment.exerted.iter().all(|e| offered.any(|o| o == e))
-        && payment
-            .offers
-            .iter()
-            .all(|o| declared.any(|(attacker, ..)| *attacker == o.object))
 }

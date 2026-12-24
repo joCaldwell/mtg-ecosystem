@@ -52,6 +52,7 @@ pub(in crate::compose) fn proves_complex_keyword(
             costs::keyword_spelled(keyword, line).is_ok()
         }
         "casualty" => casualty(keyword, text).is_ok(),
+        "teamwork" => teamwork(keyword, text).is_ok(),
         "gift" if parameters(keyword) == ["gift"] => super::gift(keyword, text).is_ok(),
         "suspend" if parameters(keyword) == ["amount", "cost"] => suspend(keyword, text).is_ok(),
         "awaken" if parameters(keyword) == ["amount", "cost"] => {

@@ -381,32 +381,28 @@ pub(super) fn exiled_instead(
 fn permission_cost(
     alternative: Option<&ast::CardPlayInstructionAlternativeCost>,
     additional: Option<&[ast::Cost]>,
-) -> Result<Option<kir::PermissionCost>, Failure> {
+) -> Result<Option<kir::PlayPrice>, Failure> {
     let (alternative, costs) = match (alternative, additional) {
         (None, None) => return Ok(None),
         (Some(ast::CardPlayInstructionAlternativeCost::Pay(pay)), None) => (true, &pay.costs[..]),
         (None, Some(costs)) => (false, costs),
         _ => return Err(gap("play-permission:qualifier")),
     };
-    let (terms, hybrid, x) = crate::compose::costs::announced_terms(costs)?;
-    let terms = crate::compose::costs::printed_life(terms)?;
-    if !hybrid.is_empty() || x > 0 {
+    let paid = crate::compose::costs::activation(costs)?;
+    crate::compose::costs::printed_life(&paid)?;
+    if paid.announces_mana() {
         return Err(gap("play-permission:cost-announcement"));
     }
-    let mut cost = kir::PermissionCost {
-        alternative: alternative
-            .then(|| kir::PermissionMana::Cost(mtg_contracts::ManaCost::default())),
-        terms: vec![],
-        exile_on_leave: false,
-    };
-    for term in terms.0 {
-        match (term, &mut cost.alternative) {
-            (CostTerm::Mana { cost: mana }, Some(paid)) => *paid = kir::PermissionMana::Cost(mana),
-            (CostTerm::Mana { .. }, None) => return Err(gap("play-permission:cost")),
-            (term, _) => cost.terms.push(term),
-        }
+    if !alternative && paid.mana.is_some() {
+        return Err(gap("play-permission:cost"));
     }
-    Ok(Some(cost))
+    Ok(Some(match alternative {
+        true => {
+            let mana = paid.base_mana().into();
+            kir::PlayPrice::instead(kir::Cost::of(Some(mana), paid.terms))
+        }
+        false => kir::PlayPrice::extra(paid),
+    }))
 }
 
 /// CR 702.34a, 118.9, 611.3a: "[cards] in your graveyard have flashback. The
@@ -461,7 +457,7 @@ pub(super) fn granted_graveyard_flashback(
             affects: Scope::matching(static_filter(&filter)?),
             action: kir::PlayAction::Cast,
             use_limit: None,
-            cost: Some(kir::PermissionCost::granted_flashback()),
+            cost: Some(kir::PlayPrice::granted_flashback()),
             riders: vec![],
         },
         x.condition.as_deref().map(condition).transpose()?,

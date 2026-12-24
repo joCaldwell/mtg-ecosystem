@@ -9,9 +9,10 @@ impl Node {
     /// recipes are created. No recipe needs the binding after resolution.
     pub(in crate::kir) fn creates_after_controller_declines(&self) -> bool {
         matches!(self, Self::ForEach { var, over, body } if over.event_controller()
-            && matches!(body.as_ref(), Self::UnlessPays {
-                payer: PlayerExpr::Is { who: Ref::BoundVar { id } }, node, ..
-            } if id == var && node.creates_fixed_tokens()))
+            && matches!(body.as_ref(), Self::Seq(steps) if matches!(steps.as_slice(),
+                [pay, next] if matches!(pay.bought(next), Some((pay, false, made))
+                    if pay.who == PlayerExpr::Is { who: Ref::BoundVar { id: *var } }
+                        && made.creates_fixed_tokens()))))
     }
 
     /// CR 608.2d: the variable of a choice of exactly one player, which names

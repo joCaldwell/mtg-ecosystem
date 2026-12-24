@@ -20,11 +20,11 @@ use mtg_contracts::kir::{
 };
 use mtg_contracts::mana_spend::{Kept, pay_parts, spend};
 use mtg_contracts::{
-    CardKind, CastZone, Catalog, ChosenCostAction, ChosenObjectCost, Color, CostCardZone, CostTerm,
-    CounterPlacementSubject, FunctioningZone, ManaAbility, ManaColors, ManaCost, ManaSplit,
-    ObjectCost, Quantity, QuantityModification, SourceMarks, SpentRead, SpentReader,
-    TriggerCondition, TriggeredAbility, spent_reads,
+    Act, CardKind, CastZone, Catalog, Color, CostCardZone, FunctioningZone, ManaAbility,
+    ManaColors, ManaCost, ManaSplit, Quantity, QuantityModification, SourceMarks, SpentRead,
+    SpentReader, Things, TriggerCondition, TriggeredAbility, spent_reads,
 };
+use mtg_contracts::{CostTerm, On};
 use mtg_view::{
     Action, Answer, AskedMana, Candidate, CostPart, CreaturePayer, Debt, Decision, MadeMana,
     ManaEffect, ManaOption, ManaSource, ManaSteps, ManaText, ObjectHandle, Observation, PayAnswer,
@@ -40,6 +40,8 @@ const MAX_STEPS: usize = 10_000;
 const MAX_ACTIVATIONS: usize = 32;
 /// Most ways to name the mana that one tap asks for that are planned with.
 const MAX_NAMED: usize = 36;
+/// Most mana counted of one trigger that asks for the color of each.
+const MAX_ASKED: usize = 16;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PaymentAdvice {
@@ -86,7 +88,7 @@ impl From<ActivationAdvice> for mtg_view::PlannedMana {
 /// action, or a cost to attack or block.
 pub fn payment_advice(catalog: &Catalog, observation: &Observation) -> Option<PaymentAdvice> {
     let decision = observation.decision.as_ref()?;
-    advice(catalog, &observation.view, decision, None, MAX_STEPS)
+    advice_or_delve(catalog, &observation.view, decision, None, MAX_STEPS)
 }
 
 /// A preview of the rest of a payment whose first activations, and some of
@@ -102,7 +104,7 @@ pub fn advice_around(
             debts: &around.debts,
         };
         let view = &observation.view;
-        advice(catalog, view, &around.decision, Some(picked), MAX_STEPS)
+        advice_or_delve(catalog, view, &around.decision, Some(picked), MAX_STEPS)
     })
 }
 
@@ -122,6 +124,132 @@ struct Picked<'a> {
     staging: &'a Staging<'a>,
     /// Picked sources whose own cost is still due, the newest first.
     debts: &'a [Debt],
+}
+
+/// CR 702.66a: advice that exiles nothing where mana alone pays, else a plan
+/// that exiles the fewest cards.
+fn advice_or_delve(
+    catalog: &Catalog,
+    view: &PermittedView,
+    decision: &Decision<Viewer>,
+    picked: Option<Picked<'_>>,
+    steps: usize,
+) -> Option<PaymentAdvice> {
+    if let Some(advice) = advice(catalog, view, decision, picked, steps) {
+        return Some(advice);
+    }
+    let cards = delve_cards(catalog, view, decision)?;
+    let plan = |count: usize| {
+        let decision = delved(decision, &cards[..count])?;
+        advice(catalog, view, &decision, picked, steps)
+    };
+    let mut best = plan(cards.len())?;
+    // More cards never leave more to pay.
+    let (mut fails, mut pays) = (0, cards.len());
+    while pays - fails > 1 {
+        let count = usize::midpoint(fails, pays);
+        match plan(count) {
+            Some(plan) => (best, pays) = (plan, count),
+            None => fails = count,
+        }
+    }
+    let PaymentAdvice::Answer { anchor, .. } = best else {
+        return Some(best);
+    };
+    // The floating mana pays the rest once the cards are picked.
+    let decision = delved(decision, &cards[..pays])?;
+    let Shape::Pay {
+        step: PayStep::Produce { tapped, .. },
+        ..
+    } = decision.shape
+    else {
+        return None;
+    };
+    Some(PaymentAdvice::Plan {
+        anchor,
+        activations: vec![],
+        taps: tapped,
+        seat_taps: false,
+    })
+}
+
+/// The cards delve can still exile for `decision`, no more than it has generic
+/// mana, those of no use in a graveyard first; none when there are none.
+fn delve_cards(
+    catalog: &Catalog,
+    view: &PermittedView,
+    decision: &Decision<Viewer>,
+) -> Option<Vec<TapPick>> {
+    let Shape::Pay {
+        cost,
+        any_mana,
+        step: PayStep::Produce {
+            tap_payers, tapped, ..
+        },
+        ..
+    } = &decision.shape
+    else {
+        return None;
+    };
+    let owed = any_mana.as_ref().map_or(cost, |any| &any.owed);
+    let mut cards = vec![];
+    for payer in tap_payers {
+        let delve = payer.pays.iter().find(|pay| pay.via == TapPayKind::Delve);
+        let Some(pay) = delve else { continue };
+        if tapped.iter().any(|pick| pick.candidate == payer.candidate) {
+            continue;
+        }
+        let Some(Candidate::Object { object }) = decision.candidates.get(payer.candidate as usize)
+        else {
+            return None;
+        };
+        let card = view.objects.iter().find(|row| row.handle == *object)?;
+        let useful =
+            (catalog.definition_by_oracle_id(&card.oracle_id)).is_none_or(of_use_in_graveyard);
+        let pick = TapPick {
+            candidate: payer.candidate,
+            pay: Some(*pay),
+        };
+        cards.push((useful, pick));
+    }
+    cards.sort_by_key(|(useful, _)| *useful);
+    let most = owed.generic.clone().min(cost.generic.clone());
+    cards.truncate(most.to_usize().unwrap_or(usize::MAX));
+    let cards: Vec<_> = cards.into_iter().map(|(_, pick)| pick).collect();
+    (!cards.is_empty()).then_some(cards)
+}
+
+/// Whether the card can be cast from its owner's graveyard or has an ability
+/// that works there.
+fn of_use_in_graveyard(definition: &mtg_contracts::Definition) -> bool {
+    use FunctioningZone::Graveyard;
+    definition_faces(std::slice::from_ref(definition)).any(|face| {
+        face.opening(CastZone::Graveyard).is_some()
+            || (face.activated.iter()).any(|a| a.functioning_zone == Graveyard)
+            || (face.triggered.iter()).any(|a| a.functioning_zone == Graveyard)
+            || (face.static_abilities.iter()).any(|a| a.functioning_zone == Graveyard)
+    })
+}
+
+/// `decision` once `cards` are picked for delve.
+fn delved(decision: &Decision<Viewer>, cards: &[TapPick]) -> Option<Decision<Viewer>> {
+    let mut decision = decision.clone();
+    let Shape::Pay {
+        cost,
+        any_mana,
+        step: PayStep::Produce { tapped, .. },
+        ..
+    } = &mut decision.shape
+    else {
+        return None;
+    };
+    let count = Quantity::from(i64::try_from(cards.len()).ok()?);
+    cost.generic.subtract(&count);
+    if let Some(any) = any_mana {
+        any.owed.generic.subtract(&count);
+    }
+    tapped.extend(cards.iter().copied());
+    Some(decision)
 }
 
 fn advice(
@@ -384,12 +512,11 @@ fn best_plan<'m>(
 }
 
 /// CR 107.3a: `taps` with the announced X; one of 0 taps nothing.
-fn due_taps(
-    entry: Option<&VisibleStackEntry>,
-    taps: &[ChosenObjectCost],
-) -> Option<Vec<ChosenObjectCost>> {
+fn due_taps(entry: Option<&VisibleStackEntry>, taps: &[Things]) -> Option<Vec<Things>> {
     let x = entry.and_then(|entry| entry.x.as_ref());
-    let due = taps.iter().filter_map(|cost| cost.locked(x).transpose());
+    let due = taps
+        .iter()
+        .filter_map(|cost| cost.clone().locked(x).transpose());
     due.collect::<Result<_, _>>().ok()
 }
 
@@ -662,7 +789,7 @@ struct Payment<'a> {
     /// The source of the ability being activated.
     own: Option<&'a ObjectHandle>,
     /// The costs still due that tap permanents the seat chooses.
-    taps: &'a [ChosenObjectCost],
+    taps: &'a [Things],
     picked: Option<Picked<'a>>,
 }
 
@@ -684,7 +811,7 @@ impl Payment<'_> {
     fn left<'v>(
         &'v self,
         mut gone: BTreeSet<&'v ObjectHandle>,
-        fits: impl Fn(&ChosenObjectCost, &VisibleObject) -> bool,
+        fits: impl Fn(&Things, &VisibleObject) -> bool,
         work: &mut Work,
     ) -> Option<Vec<(usize, Option<u32>)>> {
         let reserved = match &self.decision.shape {
@@ -702,29 +829,32 @@ impl Payment<'_> {
             }
         }
         work.charge(gone.len() + self.taps.len() * self.view.objects.len())?;
-        let left = |cost: &ChosenObjectCost| {
+        let left = |cost: &Things| {
             let left = self.view.objects.iter().filter(|o| {
                 !o.tapped
                     && !gone.contains(&o.handle)
-                    && !(cost.another && Some(&o.handle) == self.own)
+                    && !(cost.excludes_source() && Some(&o.handle) == self.own)
                     && fits(cost, o)
             });
-            (left.count(), cost.fixed_count())
+            (left.count(), cost.count())
         };
         Some(self.taps.iter().map(left).collect())
     }
 
-    fn fits(&self, cost: &ChosenObjectCost, object: &VisibleObject) -> Tri {
+    fn fits(&self, cost: &Things, object: &VisibleObject) -> Tri {
         let you = self.view.viewer;
         let fits = |filter: &Pred| {
             let object = query::in_view(self.view, object);
             query::matches_zone_pred(&object, you, &ZoneExpr::Battlefield, filter)
         };
-        if !cost.filter.0.iter().any(Atom::shares_source_color) {
-            return fits(&cost.filter);
+        let Some(filter) = cost.filter() else {
+            return Tri::Unknown;
+        };
+        if !filter.0.iter().any(Atom::shares_source_color) {
+            return fits(filter);
         }
         // CR 702.78a: "that shares a color with it", of the spell being cast.
-        let mut rest = cost.filter.clone();
+        let mut rest = filter.clone();
         rest.0.retain(|atom| !atom.shares_source_color());
         let spell = self.view.stack.last().and_then(|top| top.spell.as_ref());
         let colors = |object: &VisibleObject| Some(object.characteristics.as_ref()?.colors.clone());
@@ -770,8 +900,14 @@ pub fn starves_taps(
         .collect::<Option<Vec<_>>>()?;
     let any = |effect| (picked.iter()).any(|(_, option)| option.effects.contains(&effect));
     let (counters, mut taps) = (any(ManaEffect::RemoveCounters), vec![]);
+    let unplanned = [
+        ManaEffect::Other,
+        ManaEffect::Exile { source: true },
+        ManaEffect::ReturnToHand { source: true },
+    ];
+    let unplanned = unplanned.into_iter().any(any);
     let limit = entry_limit(catalog, view, &objects, entry, counters, &mut taps, work)?;
-    if limit == Limit::Refuse || taps.is_empty() || picked.is_empty() || any(ManaEffect::Other) {
+    if limit == Limit::Refuse || taps.is_empty() || picked.is_empty() || unplanned {
         return None;
     }
     let taps_for_mana = ManaTaps::read(catalog, view, &offers, work)?;
@@ -785,7 +921,7 @@ pub fn starves_taps(
     )?;
     let (mut gone, mut may_fit) = (BTreeSet::new(), BTreeSet::new());
     for (object, option) in picked {
-        if sacrifices_itself(option) || option.taps {
+        if gives_itself_up(option) || option.taps {
             gone.insert(&object.handle);
         }
     }
@@ -906,7 +1042,7 @@ fn plan(
         } else {
             used[index] = true;
         }
-        if effects.contains(&ManaEffect::Sacrifice { source: true }) {
+        if effects.iter().any(ManaEffect::takes_source) {
             departed.insert(index);
         }
         counters_removed |= effects.contains(&ManaEffect::RemoveCounters);
@@ -962,6 +1098,10 @@ fn plan(
         }
     }
     for payer in tap_payers {
+        // CR 702.66a: exiling cards is weighed by `advice_or_delve`.
+        if (payer.pays.iter()).any(|pay| pay.via == TapPayKind::Delve) {
+            continue;
+        }
         let Candidate::Object { object } = decision.candidates.get(payer.candidate as usize)?
         else {
             return None;
@@ -1122,6 +1262,8 @@ fn plan(
         chosen: vec![],
         careful: false,
         by_class: false,
+        shuns: |_| false,
+        filters_first: false,
         targets: (view.stack.last().into_iter())
             .filter(|top| !top.cast_complete)
             .flat_map(own_targets)
@@ -1144,8 +1286,11 @@ fn plan(
     let start = planner.save();
     let first = match attempt(&mut planner, payment, &offered, work)? {
         Some(first) => life_covers(payment, &offered, &first.plan)?.then_some(first),
-        // The careful passes know which source gives more than one mana.
-        None if planner.sources.iter().any(Source::makes_several) => {
+        // The careful passes know which source gives more than one mana, and
+        // pay a part of the cost with one that has its own.
+        None if planner.sources.iter().any(Source::makes_several)
+            || !cost.parts.is_empty() && planner.sources.iter().any(|s| s.cost.is_some()) =>
+        {
             planner.chosen.clear();
             None
         }
@@ -1195,13 +1340,13 @@ fn later_costs<'a>(
         work.charge(face.activated.len() + face.cast_options.len())?;
         let usable = (face.activated.iter())
             .filter(|ability| ability.functioning_zone == FunctioningZone::Graveyard);
-        costs.extend(usable.filter_map(|ability| ability.cost.mana()));
+        costs.extend(usable.filter_map(|ability| ability.cost().base()));
         let opening =
             (face.cast_options.iter()).filter(|option| option.opens.contains(&CastZone::Graveyard));
         costs.extend(opening.map(|option| {
             option
-                .mana
-                .as_ref()
+                .cost()
+                .base()
                 .unwrap_or(&face.characteristics.mana_cost)
         }));
         if face.only_from_graveyard {
@@ -1413,9 +1558,10 @@ impl Planner<'_> {
     }
 
     /// CR 107.4h: pays the parts of `cost` that only some mana pays, from what
-    /// floats and then from sources without a cost of their own, those whose
-    /// mana the rest needs least first. What is left to plan; none when a part
-    /// stays unpaid.
+    /// floats and then from sources, those whose mana the rest needs least
+    /// first; one with a cost of its own comes last (first with
+    /// `filters_first`), and only in the careful passes. What is left to plan;
+    /// none when a part stays unpaid.
     fn plan_parts(&mut self, cost: &ManaCost, work: &mut Work) -> Option<Option<ManaCost>> {
         let mut rest = cost.clone();
         if rest.parts.is_empty() {
@@ -1436,16 +1582,40 @@ impl Planner<'_> {
             };
             left.subtract(&amount);
         }
+        let mut skipped = vec![false; self.sources.len()];
         while let Some(part) = rest.parts.first() {
             work.charge(self.sources.len())?;
             let test = CostPart::Only(part.by);
+            let most = &part.amount;
+            // What a source gives this part and, of the rest, a colored symbol.
+            let gives = |source: &Source<'_>| {
+                let (mut open, mut symbols) = (most.clone(), rest.colored.clone());
+                let mut given = Quantity::zero();
+                for mut fund in source.funds() {
+                    if test.admits(fund.color, fund.from) {
+                        let taken = fund.amount.clone().min(open.clone());
+                        open.subtract(&taken);
+                        fund.amount.subtract(&taken);
+                        given.add(&taken);
+                    }
+                    while !fund.amount.is_zero()
+                        && let Some(at) = symbols.iter().position(|c| *c == fund.color)
+                    {
+                        symbols.swap_remove(at);
+                        fund.amount.subtract(&Quantity::from_u64(1));
+                        given.add(&Quantity::from_u64(1));
+                    }
+                }
+                given
+            };
             let chosen = (self.sources.iter().enumerate())
-                .filter(|(_, source)| {
+                .filter(|(index, source)| {
                     self.open(source)
                         && self.can_use(source)
+                        && !skipped[*index]
                         && source.converts.is_none()
                         && source.payer.is_none()
-                        && source.cost.is_none()
+                        && (source.cost.is_none() || self.careful)
                         && source.tap_other.is_none()
                         && source.energy <= self.energy
                         && source
@@ -1461,6 +1631,8 @@ impl Planner<'_> {
                             source.creature.is_some(),
                             source.creature == Some(CreaturePayer::Other),
                         ),
+                        source.cost.is_some() != self.filters_first,
+                        source.cost.as_ref().map(|_| Reverse(gives(source))),
                         (needed, source.flex),
                         *index,
                     )
@@ -1469,8 +1641,21 @@ impl Planner<'_> {
             let Some(chosen) = chosen else {
                 return Some(None);
             };
+            work.charge(self.used.len() + self.sources[chosen].own.len())?;
+            let mut paid = None;
+            if let Some(own) = self.sources[chosen].cost.clone() {
+                work.charge(self.tapped.len() + self.departed.len())?;
+                let saved = self.save();
+                self.used[self.sources[chosen].object_index] = true;
+                let spent = self.pay_nested(&own, &Kept::default(), work)?;
+                let Some(spent) = spent.filter(|_| self.can_use(&self.sources[chosen])) else {
+                    self.restore(saved);
+                    skipped[chosen] = true;
+                    continue;
+                };
+                paid = Some((own, spent));
+            }
             let source = &self.sources[chosen];
-            work.charge(self.used.len() + source.own.len())?;
             let mut funds = source.funds();
             pay_parts(&mut rest, &mut funds);
             let mut left = BTreeMap::<Color, Quantity>::new();
@@ -1492,7 +1677,7 @@ impl Planner<'_> {
             add_mana(pool, &left);
             self.chosen.push(chosen);
             self.flows.push(Flow {
-                paid: None,
+                paid,
                 made: if source.scoped { BTreeMap::new() } else { left },
                 colors: source.colors.clone(),
                 movable: false,
@@ -1719,7 +1904,31 @@ fn spare(
             }
         }
     }
-    (best.into_iter().chain(by_class)).min_by_key(rank)
+    let mut best = (best.into_iter().chain(by_class)).min_by_key(rank);
+    // The planner takes one source at a time, so it can come to one that costs
+    // more than mana, or to none, though others pay together.
+    let costly = |found: &Found| found.score[..3].iter().any(|count| *count > 0);
+    if best.as_ref().is_none_or(costly) {
+        let shunned: [fn(&Source<'_>) -> bool; 2] =
+            [|s| s.costly(), |s| s.sacrifices || s.removes_counters];
+        // What a filter land needs may be what pays a part by itself.
+        let shape = &payment.decision.shape;
+        let in_parts = matches!(shape, Shape::Pay { cost, .. } if !cost.parts.is_empty());
+        let orders: &[bool] = if in_parts { &[false, true] } else { &[false] };
+        let passes = shunned
+            .into_iter()
+            .flat_map(|shuns| orders.iter().map(move |first| (shuns, *first)));
+        for (shuns, filters_first) in passes {
+            (planner.shuns, planner.filters_first) = (shuns, filters_first);
+            // One that runs out of work says nothing about the next.
+            let mut work = Work {
+                remaining: Some(MAX_STEPS),
+            };
+            let found = without(&mut planner, &BTreeSet::new(), &mut work);
+            best = (best.into_iter().chain(found.flatten())).min_by_key(rank);
+        }
+    }
+    best
 }
 
 /// The life and damage that one offered option of `source` costs. `None`
@@ -1809,12 +2018,12 @@ enum Limit {
 /// remove `counters` from its sources. Those that tap chosen permanents join
 /// `taps`; beside a {T}, each means another permanent than the source.
 fn cost_limit<'t, A: 't>(
-    terms: impl IntoIterator<Item = &'t CostTerm<mtg_contracts::ManaCost, A>>,
+    terms: impl IntoIterator<Item = &'t CostTerm<A>>,
     counters: bool,
-    taps: &mut Vec<ChosenObjectCost>,
+    taps: &mut Vec<Things>,
     work: &mut Work,
 ) -> Option<Limit> {
-    let chosen = |filter| match taps_keep(filter) {
+    let chosen = |filter: &Pred| match taps_keep(filter) {
         _ if tap_stable(filter, counters) => Limit::Plain,
         Some(reads_pt) if !counters => {
             if reads_pt {
@@ -1829,62 +2038,50 @@ fn cost_limit<'t, A: 't>(
     let (before, mut taps_source) = (taps.len(), false);
     for term in terms {
         work.charge(1)?;
-        taps_source |= matches!(term, CostTerm::TapSource);
+        taps_source |= matches!(term, CostTerm::Tap);
         limit = limit.max(match term {
-            CostTerm::Mana { .. } => Limit::Free,
-            CostTerm::RemovePlayerCounters { .. } => Limit::Counters,
-            CostTerm::TapSource
-            | CostTerm::PayLife { .. }
-            | CostTerm::RemoveSourceCounters { .. }
-            | CostTerm::PlaceCounters {
-                subject: CounterPlacementSubject::Source,
-                ..
-            }
+            CostTerm::Player { .. } => Limit::Counters,
+            CostTerm::Tap
+            | CostTerm::Life(_)
+            | CostTerm::Counters { on: On::The(_), .. }
+            | CostTerm::Top { .. }
             | CostTerm::Loyalty { .. }
             | CostTerm::RevealChoice { .. } => Limit::Plain,
             // The one counter that pays it might be the one a source removes.
-            CostTerm::RemoveChosenCounters { .. } if counters => Limit::Refuse,
-            CostTerm::PlaceCounters {
-                subject: CounterPlacementSubject::Chosen { filter },
+            CostTerm::Counters { put: false, .. } if counters => Limit::Refuse,
+            CostTerm::Counters {
+                on: On::One(filter),
                 ..
-            }
-            | CostTerm::RemoveChosenCounters { filter, .. } => chosen(filter),
+            } => chosen(filter),
+            CostTerm::The { act, .. } => match act {
+                Act::Discard | Act::Reveal => Limit::Free,
+                // A source that is tapped for mana can then pay its {Q}.
+                _ => Limit::Plain,
+            },
             // CR 601.2h: "all" takes what is left, so no source is needed.
-            CostTerm::Object {
-                cost: ObjectCost::Chosen(cost),
-            } if cost.takes_all() => Limit::Free,
-            CostTerm::Object { cost } => {
-                let (action, filter) = match cost {
-                    ObjectCost::Source { action } => (*action, None),
-                    ObjectCost::Chosen(cost) => {
-                        if cost.action == ChosenCostAction::Tap {
-                            // CR 702.122a: total power may move as sources tap.
-                            if cost.minimum_power.is_some() {
-                                return Some(Limit::Refuse);
-                            }
-                            taps.push(cost.clone());
-                        }
-                        (cost.action, Some(&cost.filter))
+            CostTerm::Things(cost) if cost.takes_all() => Limit::Free,
+            CostTerm::Things(cost) => {
+                if cost.act == Act::Tap {
+                    // CR 702.122a: total power may move as sources tap.
+                    if cost.together.is_some() {
+                        return Some(Limit::Refuse);
+                    }
+                    taps.push(cost.clone());
+                }
+                let from = |part: &mtg_contracts::kir::Part| match part.zone {
+                    CostCardZone::Graveyard | CostCardZone::Hand => Limit::Free,
+                    CostCardZone::Battlefield | CostCardZone::BattlefieldOrGraveyard => {
+                        chosen(&part.filter)
                     }
                 };
-                match action {
-                    ChosenCostAction::Discard
-                    | ChosenCostAction::Reveal
-                    | ChosenCostAction::Exile {
-                        from: CostCardZone::Graveyard | CostCardZone::Hand,
-                    } => Limit::Free,
-                    ChosenCostAction::Tap
-                    | ChosenCostAction::Sacrifice
-                    | ChosenCostAction::ReturnToHand
-                    | ChosenCostAction::Exile {
-                        from: CostCardZone::Battlefield | CostCardZone::BattlefieldOrGraveyard,
-                    } => filter.map_or(Limit::Plain, chosen),
-                }
+                cost.any_of.iter().map(from).max().unwrap_or(Limit::Refuse)
             }
         });
     }
     for cost in &mut taps[before..] {
-        cost.another |= taps_source;
+        cost.any_of
+            .iter_mut()
+            .for_each(|part| part.another |= taps_source);
     }
     Some(limit)
 }
@@ -1896,7 +2093,7 @@ fn entry_limit(
     objects: &BTreeMap<&String, (usize, &VisibleObject)>,
     entry: &VisibleStackEntry,
     counters: bool,
-    taps: &mut Vec<ChosenObjectCost>,
+    taps: &mut Vec<Things>,
     work: &mut Work,
 ) -> Option<Limit> {
     let incomplete = |spell: bool| {
@@ -1924,8 +2121,6 @@ fn entry_limit(
     }
     // CR 107.4e-f: the payment's cost and life already hold what each
     // announced hybrid symbol asks for.
-    // CR 702.66a: a plan pays the whole cost with mana. Only the seat exiles
-    // cards for delve.
     cost_limit(entry.terms.as_deref()?, counters, taps, work)
 }
 
@@ -1936,7 +2131,7 @@ fn activation_limit(
     objects: &BTreeMap<&String, (usize, &VisibleObject)>,
     ability: &VisibleAbility,
     counters: bool,
-    taps: &mut Vec<ChosenObjectCost>,
+    taps: &mut Vec<Things>,
     work: &mut Work,
 ) -> Option<Limit> {
     let index = ability.ability.printed_index()?;
@@ -1957,7 +2152,7 @@ fn activation_limit(
     if activated.modal.is_some() {
         return None;
     }
-    cost_limit(&activated.cost.0, counters, taps, work)
+    cost_limit(&activated.cost().terms, counters, taps, work)
 }
 
 /// CR 605.3a: each output of the source's offered options that the plan
@@ -1992,13 +2187,12 @@ fn source<'a>(
     let printed = object_rows(catalog, object).and_then(|rows| rows.mana());
     let gates = |ability: &ManaAbility| {
         ability.condition.is_some()
-            || ability.costs.0.iter().any(|term| {
+            || ability.cost().terms.iter().any(|term| {
                 matches!(
                     term,
-                    CostTerm::Object {
-                        cost: ObjectCost::Chosen(_)
-                    } | CostTerm::PlaceCounters { .. }
-                        | CostTerm::RemoveChosenCounters { .. }
+                    CostTerm::Things(_)
+                        | CostTerm::Counters { put: true, .. }
+                        | CostTerm::Counters { on: On::One(_), .. }
                 )
             })
     };
@@ -2044,7 +2238,9 @@ fn source<'a>(
         let mut energy = Quantity::zero();
         for effect in &offered.effects {
             match effect {
-                ManaEffect::Damage { .. } | ManaEffect::Life { .. } => harm = true,
+                ManaEffect::Damage { .. } | ManaEffect::Life { .. } | ManaEffect::LastUse => {
+                    harm = true;
+                }
                 ManaEffect::Energy { amount } => {
                     harm = true;
                     energy.add(amount);
@@ -2053,6 +2249,9 @@ fn source<'a>(
                 ManaEffect::Step { .. } => {}
                 ManaEffect::RemoveCounters if spends.counters => removes_counters = true,
                 ManaEffect::Sacrifice { source: false }
+                | ManaEffect::Exile { .. }
+                | ManaEffect::ReturnToHand { .. }
+                | ManaEffect::Discard
                 | ManaEffect::TapOther
                 | ManaEffect::RemoveCounters
                 | ManaEffect::Other => continue 'options,
@@ -2191,25 +2390,24 @@ fn may_be(option: &ManaOption, ability: &ManaAbility) -> bool {
         }
 }
 
-fn sacrifices_itself(option: &ManaOption) -> bool {
-    (option.effects).contains(&ManaEffect::Sacrifice { source: true })
+fn gives_itself_up(option: &ManaOption) -> bool {
+    option.effects.iter().any(ManaEffect::takes_source)
 }
 
 /// Whether this effect is neither the source's departure nor counters or energy
 /// that run out.
 fn costs_no_object(effect: &ManaEffect) -> bool {
-    !matches!(
-        effect,
-        ManaEffect::Sacrifice { source: true }
-            | ManaEffect::RemoveCounters
-            | ManaEffect::Energy { .. }
-    )
+    !effect.takes_source()
+        && !matches!(
+            effect,
+            ManaEffect::RemoveCounters | ManaEffect::Energy { .. }
+        )
 }
 
 /// Whether `option` surely taps its source, which stays, for mana anything
 /// may spend.
 fn certain(option: &ManaOption) -> bool {
-    option.taps && !option.restricted && !sacrifices_itself(option)
+    option.taps && !option.restricted && !gives_itself_up(option)
 }
 
 struct TapTrigger<'a> {
@@ -2228,7 +2426,7 @@ impl<'a> ManaTaps<'a> {
         work: &mut Work,
     ) -> Option<Self> {
         let departing = (offers.iter())
-            .filter(|(_, _, offer)| offer.options.iter().any(sacrifices_itself))
+            .filter(|(_, _, offer)| offer.options.iter().any(gives_itself_up))
             .map(|(_, object, _)| *object)
             .collect();
         let mut taps = Self {
@@ -2549,7 +2747,7 @@ impl<'a> ManaTaps<'a> {
             waits |= step_effects(trigger.ability.immediate_steps()).0 > ManaSteps::Harmless;
             let production = production.bind_color(|link| chosen_color(trigger.holder, link));
             let output = production.outputs().next();
-            let mut colors: Vec<Color> = match output.map(|output| &output.colors) {
+            let colors: Vec<Color> = match output.map(|output| &output.colors) {
                 Some(ManaColors::Listed { colors }) => colors.clone(),
                 Some(ManaColors::Produced {}) => types.iter().copied().collect(),
                 _ => vec![],
@@ -2563,9 +2761,12 @@ impl<'a> ManaTaps<'a> {
                 _ => None,
             };
             asks |= !each && colors.len() != 1;
-            if count != Some(1) || each {
-                colors.clear();
-            }
+            // CR 106.1a: how many mana are each named a color of their own.
+            let named = match (count, output.map(|output| output.split)) {
+                (Some(count), Some(ManaSplit::Combination)) => count.min(MAX_ASKED),
+                (Some(1), Some(ManaSplit::One | ManaSplit::Different)) => 1,
+                _ => 0,
+            };
             // Every other recipient is the player who tapped `object`.
             if certain
                 && matched.is_yes()
@@ -2575,11 +2776,11 @@ impl<'a> ManaTaps<'a> {
             {
                 match extra {
                     Some(extra) => made.extend(extra),
-                    None if !colors.is_empty() => asked.push(AskedMana {
+                    None if colors.is_empty() => {}
+                    None => asked.extend((0..named).map(|_| AskedMana {
                         by: trigger.holder.handle.clone(),
-                        colors,
-                    }),
-                    None => {}
+                        colors: colors.clone(),
+                    })),
                 }
             }
         }

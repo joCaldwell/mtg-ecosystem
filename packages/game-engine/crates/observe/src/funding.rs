@@ -2,8 +2,7 @@
 //! published pool and fixed-color intrinsic lands (CR 106, 302.6, 305.6).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::{
-    CardKind, CastRole, CastZone, Catalog, ChosenCostAction, Color, KeywordAbility, Quantity,
-    basic_land_color,
+    Act, CardKind, CastRole, CastZone, Catalog, Color, KeywordAbility, Quantity, basic_land_color,
 };
 use mtg_view::*;
 use std::collections::BTreeMap;
@@ -155,7 +154,7 @@ pub(super) fn funding(
                         })
                         .map_or_else(
                             || def.characteristics.mana_cost.clone(),
-                            |(_, option)| option.mana_paid(),
+                            |(_, option)| option.cost().base_mana(),
                         );
                     if matches!(obj.zone, Zone::Command { .. })
                         && let Some(commander) = v
@@ -167,7 +166,7 @@ pub(super) fn funding(
                     }
                     if let Some((_, printed)) = def.alternative()
                         && matches!(obj.zone, Zone::Hand { .. } | Zone::Command { .. })
-                        && let Some(mana) = printed.mana_only()
+                        && let Some(mana) = printed.cost().mana_only()
                     {
                         let mut alt = mana.clone();
                         alt.generic.add(&cost.generic);
@@ -180,26 +179,24 @@ pub(super) fn funding(
                     let Some(a) = def.activated.get(printed as usize) else {
                         return 2;
                     };
-                    let terms = &a.cost;
-                    let singleton = terms.0.len() == 1;
-                    if terms.chosen().is_none()
-                        && !terms.tap_life_sacrifice()
+                    let (cost, terms) = (a.cost(), &a.cost().terms);
+                    let singleton = terms.len() + usize::from(cost.mana.is_some()) == 1;
+                    if terms.things().is_none()
+                        && !cost.tap_life_sacrifice()
                         && ((!singleton && terms.taps_source())
-                            || (terms.has_source_object_cost(ChosenCostAction::Sacrifice)
+                            || (terms.source_act(Act::Sacrifice)
                                 && (!singleton
                                     || def.characteristics.kind
                                         != mtg_contracts::CardKind::Creature)))
                     {
                         return 2;
                     }
-                    let Some(cost) = terms.mana().filter(|_| {
-                        !terms.has_source_object_cost(ChosenCostAction::EXILE_FROM_GRAVEYARD)
-                    }) else {
+                    let Some(mana) = cost.base().filter(|_| !terms.source_act(Act::Exile)) else {
                         return 1;
                     };
                     // CR 107.4e-f: a hybrid announcement is not a fixed cost;
                     // an X of 0 is the cheapest announcement.
-                    (cost.clone(), a.hybrid_mana.as_slice())
+                    (mana.clone(), cost.hybrid())
                 }
                 _ => unreachable!(),
             };

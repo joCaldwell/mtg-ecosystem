@@ -52,7 +52,7 @@ fn result_below(named: &Node) -> Option<Vec<u32>> {
     if let Some(below) = named.done_by() {
         return Some(below);
     }
-    if named.projects_number() || named.projects_players() {
+    if matches!(named, Node::Pay(_)) || named.projects_number() || named.projects_players() {
         return Some(vec![]);
     }
     Some(kir::step_producer_verb(named)?.below)

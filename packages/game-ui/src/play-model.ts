@@ -93,6 +93,8 @@ export interface PlayFace {
   readonly name: string;
   /** A permitted image of this face. Absent or failed images show the text face. */
   readonly image?: string | null;
+  /** The ordinary printing of this face, while selected art is unavailable. */
+  readonly fallbackImage?: string | null;
   /** A permitted crop of this face's art alone: the stack's top object shows
    * it as a banner. Absent, the stack shows the face as a card. */
   readonly art?: string | null;
@@ -211,7 +213,7 @@ export interface PlayStackInfo {
    * with its own kind and text, and as a text face when there is no art. */
   readonly ability?: boolean;
   /** The controller's seat colour (0 the viewer, 1–5 as PlaySeat.tone) and
-   * name: the colour is the section's edge, the name its spoken label. */
+   * name for the controller label. */
   readonly tone: number;
   readonly controller: string;
   /** What the stack section names it, when not the face's name: an
@@ -493,6 +495,14 @@ export interface PlayTableModel {
   /** Who blocks whom, chosen or declared, until damage is dealt: a line for
    * each pair whose two cards are on screen. */
   readonly blocks?: readonly PlayBlock[];
+  /** Whose mana pays another source's own cost: a thin line for each pair. */
+  readonly funds?: readonly PlayFunding[];
+}
+
+/** A mana source and the source whose cost its mana pays, by card id. */
+export interface PlayFunding {
+  readonly from: string;
+  readonly to: string;
 }
 
 /** One blocker and one attacker it blocks, by card id. */

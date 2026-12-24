@@ -38,16 +38,16 @@ pub(in super::super) fn keeps_objects(node: &Node) -> bool {
             then, otherwise, ..
         } => keeps_objects(then) && otherwise.as_deref().is_none_or(keeps_objects),
         Node::Optional { node, .. } | Node::Attempt { node, .. } => keeps_objects(node),
-        Node::UnlessPays { payment, node, .. } | Node::IfPays { payment, node, .. } => {
-            matches!(
-                payment,
-                ResolutionCost::Mana { .. }
-                    | ResolutionCost::PayLife { .. }
-                    | ResolutionCost::RemovePlayerCounters { .. }
-            ) && keeps_objects(node)
-        }
+        Node::Pay(pay) => !gives_things(pay),
         _ => false,
     }
+}
+
+/// Whether a price is paid with objects.
+fn gives_things(pay: &kir::Pay) -> bool {
+    (pay.price.0.iter())
+        .flat_map(|cost| cost.terms.iter())
+        .any(|term| matches!(term, kir::CostTerm::Things(_) | kir::CostTerm::The { .. }))
 }
 
 /// CR 400.7, 608.2c: whether performing `node` may put any object into a
@@ -125,18 +125,7 @@ pub(super) fn may_move(node: &Node) -> bool {
             | V::ChangeFace { .. }
             | V::Shuffle { .. } => false,
         },
-        Node::UnlessPays { payment, .. } | Node::IfPays { payment, .. } => match payment {
-            ResolutionCost::Object { .. } => true,
-            ResolutionCost::Mana { .. }
-            | ResolutionCost::TapSource
-            | ResolutionCost::PayLife { .. }
-            | ResolutionCost::RemovePlayerCounters { .. }
-            | ResolutionCost::RemoveSourceCounters { .. }
-            | ResolutionCost::PlaceCounters { .. }
-            | ResolutionCost::RemoveChosenCounters { .. }
-            | ResolutionCost::Loyalty { .. }
-            | ResolutionCost::RevealChoice { .. } => false,
-        },
+        Node::Pay(pay) => gives_things(pay),
         _ => false,
     })
 }

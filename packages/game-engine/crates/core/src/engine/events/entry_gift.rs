@@ -110,7 +110,7 @@ pub(in crate::engine) fn settle(
         true => 0,
         false => cost.locked_count()? as usize,
     };
-    let mut objects = txn.eligible_cost_objects(player, entrant.id, cost, false, true)?;
+    let mut objects = txn.eligible_cost_objects(player, entrant.id, cost, false)?;
     objects.retain(|id| {
         id.card != object.card
             && !leaving.contains(id)
@@ -144,7 +144,7 @@ pub(in crate::engine) fn settle(
     settled.gift = settled
         .given
         .iter()
-        .map(|&id| activation_payment::object_cost_event(txn, player, id, cost.action, None))
+        .map(|&id| payment::object_cost_event(txn, player, id, cost.act, None))
         .collect::<Result<_, _>>()?;
     Ok(settled)
 }

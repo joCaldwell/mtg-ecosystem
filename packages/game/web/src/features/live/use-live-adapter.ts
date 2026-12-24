@@ -1,7 +1,7 @@
 import { useMemo, type Dispatch, type SetStateAction } from 'react';
 import { spokenMana, type PlayAdapter, type PlayCard, type PlayMenuItem, type PlayMenuTarget, type PlayPlace } from '@multiverse/game-ui';
-import type { DecisionBinding, DecisionRequest } from '../../decisions/controls.ts';
-import { cardOffers, namedSlots, playOffers, shortCasts, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import type { DecisionBinding, DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
+import { cardOffers, namedSlots, playOffers, shortCasts, stoppedCast, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { dropped, dropTablePairs, subjectSlots, type TablePairing } from '../../decisions/table-pairing.ts';
 import { partWords } from '../../presentation/live-mana.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
@@ -20,6 +20,8 @@ export interface LiveAdapterInput {
   readonly model: LiveTableModel;
   readonly view: View;
   readonly asked: DecisionRequest | null;
+  /** Core's words for `asked`. */
+  readonly explanation: DecisionContext | null;
   readonly draft: LiveDecisionDraft | null;
   readonly binding: DecisionBinding | null;
   readonly current: boolean;
@@ -53,13 +55,13 @@ export interface LiveAdapterInput {
   readonly onRulesChange?: ((rules: TableRules) => void) | undefined;
 }
 
-const paysWords = (symbol: string) => /^\d+$/.test(symbol) ? 'generic' : spokenMana(`{${symbol}}`);
+const paysWords = (symbols: readonly string[]) => symbols.map((symbol) => /^\d+$/.test(symbol) ? 'generic' : spokenMana(`{${symbol}}`)).join(', ');
 
 /** Shared-table affordance adapter for live games: legal card/seat menus,
  * drag-and-drop combat and hand plays, in-place split steppers, candidates
  * and click dispatch. */
 export function useLiveAdapter({
-  own, model, view, asked, draft, binding, current, identity, handIds, setHandOrder,
+  own, model, view, asked, explanation, draft, binding, current, identity, handIds, setHandOrder,
   pick, pairing, declaring, attacking, ordering, state, draftStep, take, takes, offered,
   move, browse, setBrowse, autopilot, payment, stage, form, piles, goHome, stackMenu, printed, cardAt, rules, onRulesChange,
 }: LiveAdapterInput): PlayAdapter {
@@ -69,6 +71,8 @@ export function useLiveAdapter({
   const dropPairs = (ids: readonly string[], handle: string | null) => declaring && asked ? dropTablePairs(asked, declaring, state.picks, ids, handle) : null;
   const going = (ids: readonly string[], handle: string | null) => handle && declaring && asked ? dropped(asked, declaring, state.picks, ids, handle) : ids;
   const setPairs = (picks: TableDraft | null) => { if (picks) draftStep({ picks, armed: null }); };
+  const attackersOn = (target: string) => attacking?.slots.filter((slot) => (state.picks[slot.slot] ?? []).some((i) => slot.allowed.find((end) => end.index === i)?.handle === target))
+    .map((slot) => slot.subject.handle!) ?? [];
   // A hand card dropped on your board plays it when core offers exactly one
   // way to; otherwise its menu opens there with every offer. Dropped on the
   // stack it is cast, where core offers that.
@@ -77,6 +81,9 @@ export function useLiveAdapter({
     playing && ids.length === 1 && handIds.includes(ids[0]!) && !place.seat && !place.card
     && (place.zone === 'battlefield' ? offered(ids[0]!) : place.zone === 'stack' ? playOffers(asked, offered(ids[0]!), 'cast') : []).length > 0;
   const handKey = handIds.join(' ');
+  // What forbids casting this card or using its abilities, in core's words; it says only at priority.
+  const stopped = (id: string) => playing ? stoppedCast(explanation, id,
+    (by) => sourceName(cardAt(by.object ?? '')?.face.name) ?? printed.get(by.oracle_id)?.name) : [];
   // Core's offer to unlock this door of a Room (CR 709.5e): its locked half
   // takes the click, the bar keeps the same option for the keyboard.
   const doorOption = (id: string, half: 0 | 1) => playing && !payment.sources && !payment.running && !form.splitOn
@@ -111,7 +118,7 @@ export function useLiveAdapter({
           if (picked && !takes(same, false)) return [];
           return [{ id: `offer:${option.index}`, label: option.label, ...(picked ? { detail: 'Chosen' } : shortCasts(asked).includes(option.index) ? { detail: 'Not enough mana' } : {}),
             ...(option.detail ? { title: option.detail } : {}), disabled: !takes(same), onSelect: () => take(same) }];
-        }), ...autopilot.verdict && onRulesChange ? muteItems(here, autopilot.pilotStatus?.abilities ?? [], rules.mutes,
+        }), ...stopped(id).map((label, i): PlayMenuItem => ({ id: `stopped:${i}`, label, disabled: true })), ...autopilot.verdict && onRulesChange ? muteItems(here, autopilot.pilotStatus?.abilities ?? [], rules.mutes,
           (key) => printed.get(key.oracle)?.name ?? sourceName(cardAt(id)?.face.name) ?? 'Ability', (mutes) => onRulesChange({ ...rules, mutes })) : []];
       }
       // On a stack of attackers it moves the number standing on it, or with none the whole stack.
@@ -132,8 +139,7 @@ export function useLiveAdapter({
     },
     ...(attacking ? { seatMenu: (seat: string): PlayMenuItem[] => {
       const all = attacking.slots.filter((slot) => slot.subject.handle).map((slot) => slot.subject.handle!);
-      const on = attacking.slots.filter((slot) => (state.picks[slot.slot] ?? []).some((i) => slot.allowed.find((end) => end.index === i)?.handle === seat))
-        .map((slot) => slot.subject.handle!);
+      const on = attackersOn(seat);
       const picks = dropPairs(all, seat);
       return [
         { id: 'attack-all', label: 'Attack with every creature that can', disabled: !picks, onSelect: () => setPairs(picks) },
@@ -142,13 +148,16 @@ export function useLiveAdapter({
     } } : {}),
     stackMenu,
     canDrag: (id, zone) => (zone === 'hand' && handIds.includes(id)) || (!!declaring && zone === 'battlefield' && subjectSlots(declaring, id).length > 0),
-    // Attackers take blockers dropped on them.
-    ...(declaring?.role === 'block' ? { cardDrops: true } : {}),
+    // Attackers take blockers dropped on them; planeswalkers and battles take
+    // attackers, a whole stack of them.
+    ...(declaring ? { cardDrops: attacking ? 'stack' as const : true } : {}),
     canDrop: (ids, place) => {
       if (place.zone === 'hand') return ids.length > 0 && ids.every((id) => handIds.includes(id));
       if (handDrop(ids, place)) return true;
       const handle = dropOn(place);
-      return handle !== undefined && dropPairs(going(ids, handle), handle) !== null;
+      // A permanent already attacked keeps a drop that changes nothing, or the
+      // mat under it would send the attacker at its player.
+      return handle !== undefined && (dropPairs(going(ids, handle), handle) !== null || !!place.card && attackersOn(place.card).some((id) => ids.includes(id)));
     },
     move: (ids, place): PlayMenuTarget | void => {
       if (handDrop(ids, place)) {
@@ -185,23 +194,30 @@ export function useLiveAdapter({
       if (form.splitOn) return form.splitOn.at.has(id) ? { label: form.splitOn.control.title } : null;
       if (current && pairing && asked) return pairCandidate(pairing, asked, state, id);
       if (payment.sources) {
-        // The one symbol on a used card says which part of the cost it pays.
-        const pays = payment.markOf(id), says = pays ? `, pays ${paysWords(pays)}` : '';
-        if (payment.dark(id)) return { label: `Can't pay ${partWords(payment.symbols.next!.part)}`, grouped: true, dark: true };
+        // A used card shows the mana it makes; a creature tapped for the cost, the part it pays.
+        const pays = payment.markOf(id), step = payment.symbols.step, paysFor = payment.paysFor(id), tapped = payment.tapReserved.has(id);
+        const says = pays ? `, ${tapped ? 'pays' : 'adds'} ${paysWords(pays)}${paysFor ? ` for ${paysFor}` : ''}` : '';
+        if (payment.awaiting.includes(id)) return { label: `Undo ${payment.nameOf(id)}`, grouped: true, quiet: true, asking: id === payment.step ? 'now' : 'later' };
+        if (payment.dark(id)) return { label: `Can't pay ${step ? `for ${step.name}` : partWords(payment.symbols.next!.part)}`, grouped: true, dark: true, ...(payment.used.includes(id) && { pays }) };
         if (!payment.insufficient && payment.tapsOnClick(id)) return payment.tapReserved.has(id)
           ? { label: `Undo ${payment.tapVerb(id)}${says}`, grouped: true, quiet: true, pays }
           : payment.tappable(id) ? { label: payment.tapVerb(id), grouped: true, ...(payment.tapSuggest.has(id) && { suggest: payment.tapSuggest.get(id)! }) } : null;
         if (payment.insufficient || !payment.available.has(id)) return null;
         const committed = payment.staged.find(p => p.plan.source === id);
+        if (committed && step && payment.movable(id)) return { label: `Move ${payment.nameOf(id)} to ${step.name}${says}`, grouped: true, pays, locked: !!committed.effect };
         if (committed) return { label: `Undo ${payment.nameOf(id)}${says}`, grouped: true, quiet: true, pays, locked: !!committed.effect };
+        // Nothing is owed any more, so another source does nothing.
+        if (payment.symbols.paid) return null;
         const suggested = payment.fill.find(p => p.plan.source === id);
-        const suggest = [...suggested ? pays ? [pays] : suggested.mana : [], ...payment.tapSuggest.get(id) ?? []];
+        // While a source asks for its own cost, all that can pay it is lit alike.
+        const suggest = step ? [] : [...suggested ? pays ?? [] : [], ...payment.tapSuggest.get(id) ?? []];
         return { label: 'Activate mana ability', grouped: true, ...(suggest.length > 0 && { suggest }), ...(suggested && { locked: !!suggested.effect }) };
       }
       if (payment.follow === id) return { label: 'Choose mana', grouped: true };
       if (!current || !pick || ordering) return null;
-      const here = offered(id);
-      if (!here.length) return null;
+      const here = offered(id), forbidden = stopped(id), said = forbidden.map((label) => ({ label, quiet: true }));
+      // A card core forbids casting is dark and says why; another use of it keeps it lit, saying both.
+      if (!here.length) return said.length ? { label: forbidden.join('. '), dark: true, offers: said } : null;
       const picked = here.some((option) => state.picks[option.slot]?.includes(option.index));
       // One pick from a Gallery tile's copies: the picked copy alone answers, so the tile gives it back.
       if (pick.single && !picked && (stage.tileCopies.current.get(id) ?? []).some((copy) => copy !== id && offered(copy).some((o) => state.picks[o.slot]?.includes(o.index)))) return null;
@@ -228,7 +244,7 @@ export function useLiveAdapter({
       const action = actions.length === 1 && actions[0] ? [actions[0], mine.map(({ at }) => at).join(', ')].filter(Boolean).join(' ') : undefined;
       return { label: places.length ? `${verb} ${places.join(', ')}` : verbs.length > 1 && mine.length ? mine.map(({ at, name }) => `${at}. ${name}`).join(' ') : verb, picked, ...(action ? { short: action } : {}),
         ...(count > 1 ? { count } : {}), ...(payment.payment && pick.single ? { grouped: true } : {}), ...(quiet || !picked && piles.idle?.has(id) ? { quiet: true } : {}),
-        ...(offers.length ? { offers } : {}), ...(uses.size ? { uses: [...uses.values()] } : {}) };
+        ...(offers.length || said.length ? { offers: [...offers, ...said] } : {}), ...(uses.size ? { uses: [...uses.values()] } : {}) };
     },
     door: (id, half) => doorOption(id, half)?.label ?? null,
     openDoor: (id, half) => { const option = doorOption(id, half); if (option) take([option]); },
@@ -253,16 +269,17 @@ export function useLiveAdapter({
       if (!current || !pick || !asked) return;
       if (pile) { pile.click(); return; }
       const here = offered(id);
+      if (!here.length) return;
       // Several candidates on one card (two costs of one spell, two
       // triggers of one object) each stay selectable by index from the bar.
-      // In an open panel of the viewer's own zone they open in the card's
-      // menu, at the card, and the panel's bar stays.
+      // In an open pile, any seat's, they open in the card's menu, at the
+      // card, and the panel's bar stays.
       if (new Set(here.map((option) => option.index)).size > 1) {
-        if (browse && model.piles.some((pile) => pile.id === browse.pile) && pileCards.get(browse.pile)?.some((card) => card.id === id)) return 'menu';
+        if (browse && pileCards.get(browse.pile)?.some((card) => card.id === id)) return 'menu';
         draftStep({ focus: id });
         return;
       }
       take(here);
     },
-  }), [own, current, pick, pairing, declaring, asked, state, draft, binding, payment.sources, payment.running, payment.ready, payment.staging, payment.readNow, payment.advised, payment.payment, payment.edited, payment.follow, view, autopilot.canYield, rules, onRulesChange, autopilot.verdict, autopilot.pilotStatus, printed, handKey, pileCards, browse, model.piles, piles.key, form.formDraft, goHome]);
+  }), [own, current, pick, pairing, declaring, asked, explanation, state, draft, binding, payment.sources, payment.running, payment.ready, payment.staging, payment.readNow, payment.probe, payment.probing, payment.advised, payment.payment, payment.edited, payment.follow, view, autopilot.canYield, rules, onRulesChange, autopilot.verdict, autopilot.pilotStatus, printed, handKey, pileCards, browse, piles.key, form.formDraft, goHome]);
 }

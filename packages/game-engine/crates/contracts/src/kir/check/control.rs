@@ -57,8 +57,7 @@ impl Walk<'_, '_> {
     }
 
     /// Scope and type of every operand of a verb. Total over [`Verb`].
-    /// The body of a single-child control node (`If`, `Optional`, `IfPays`,
-    /// `UnlessPays`): it reads the entries its enclosing sequence saved
+    /// The body of a single-child control node (`If`, `Optional`): it reads the entries its enclosing sequence saved
     /// before it (CR 608.2c).
     pub(super) fn control_body(&mut self, node: &Node, in_control: bool) -> Result<(), KirError> {
         self.node(node, in_control)
@@ -396,7 +395,7 @@ impl Walk<'_, '_> {
         } else {
             self.control_player(chooser, !own_draw)?;
             if !own_draw && !own_copy {
-                self.decider(chooser, false)?;
+                self.decider(chooser)?;
             }
         }
         // CR 118.3, 608.2d: the continuation decides before asking
@@ -501,6 +500,7 @@ impl Walk<'_, '_> {
                 // CR 701.55d: villainous choices are faced one at a time.
                 distributable = over.event_controller()
                     || node.pays_any()
+                    || signatures::asks_each_player(var, body)
                     || matches!(
                         body,
                         Node::Choose {

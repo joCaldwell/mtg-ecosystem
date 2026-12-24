@@ -22,6 +22,7 @@ mod changed_programs;
 mod chosen_objects;
 mod chosen_reductions;
 mod conditional_modes;
+mod cost_words;
 mod counter_placement;
 mod exiled_to_cast;
 mod given_costs;
@@ -30,6 +31,7 @@ mod keyword_actions;
 mod modal_and_text_costs;
 mod monocolored_hybrid;
 mod printed_alternatives;
+mod resolving_prices;
 mod spell_additions;
 mod target_counts;
 mod vehicles;
@@ -275,7 +277,7 @@ fn core_cost_mechanics_table() {
 }
 
 #[test]
-fn a_payment_x_stops_at_its_maximum() {
+fn a_chosen_x_stops_at_its_maximum() {
     // CR 107.3f: the player chooses X as the payment starts, up to the printed maximum.
     for (cards, board, ask, max, answer, expected) in [
         (
@@ -422,9 +424,8 @@ fn x_hybrid_sacrifice_cycling_flashback_delve_and_convoke() {
     );
     exec(
         &mut g,
-        "cast 0; pay 1,2; req; chk offer_count=6; pickc 4,5,6,7,8,9",
+        "cast 0; reserve 4,5,6,7,8,9; mana 1; mana 2; finish",
     );
-    g.complete_test_mana();
     exec(
         &mut g,
         "req; chk exile=6; chk cost=7+U; recover; settle; chk hand 0=3",

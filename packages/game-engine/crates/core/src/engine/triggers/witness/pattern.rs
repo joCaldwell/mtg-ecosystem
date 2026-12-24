@@ -130,7 +130,7 @@ pub(super) fn pattern_holds(
             object: pred,
             status: expected,
         } => {
-            matches!(&witness, TriggerEventWitness::BecameStatus { object: turned, status }
+            matches!(&witness, TriggerEventWitness::BecameStatus { object: turned, status, .. }
                 if expected == status
                     && holds(pred, Some(&observers.frozen_event_fact(turned)), players,
                         turned.object, &identity))

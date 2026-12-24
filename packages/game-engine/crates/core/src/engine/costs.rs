@@ -7,7 +7,7 @@
 //! - `spell`: constructing, quoting, and locking spell casting costs from routes, options, and targets.
 //! - `validate`: hybrid symbol resolution and snapshot validation of locked spell and activation costs.
 use super::*;
-use mtg_contracts::kir::SpellCostChange;
+use mtg_contracts::kir::{Amount, CostChange, ManaChange};
 
 mod spell;
 mod validate;
@@ -37,11 +37,11 @@ pub struct CostLock {
 pub(super) struct LockedChange {
     pub source: ObjectId,
     pub handles: [Option<publish::StoredObjectHandle>; 4],
-    pub change: SpellCostChange,
+    pub change: ManaChange,
 }
 
 impl LockedChange {
-    pub(super) fn capture(txn: &RulesTxn, source: ObjectId, change: SpellCostChange) -> Self {
+    pub(super) fn capture(txn: &RulesTxn, source: ObjectId, change: ManaChange) -> Self {
         Self {
             source,
             handles: publish::visibility::disclosed_object_handles(txn, source),
@@ -49,9 +49,62 @@ impl LockedChange {
         }
     }
 
+    /// CR 118.7, 601.2f: `change` as `maker` makes it now, for `targets`
+    /// target instances whose objects are `chosen`; none when it doesn't
+    /// apply. What a change that waits on the targets can still do joins
+    /// `open`.
+    pub(super) fn made(
+        txn: &RulesTxn,
+        maker: &Object,
+        change: &CostChange,
+        targets: u32,
+        chosen: &[ObjectId],
+        open: &mut OpenCut,
+    ) -> Result<Option<Self>, String> {
+        let mut by = change.by.clone();
+        let waits = change.targets.is_some()
+            || matches!(change.for_each, Some(Amount::SpellTargets { .. }))
+            || change.reads_target();
+        if waits {
+            *open = std::mem::take(open).max(OpenCut::of(&by));
+        }
+        if let Some(wanted) = &change.targets
+            && !txn.chosen_target_in(wanted, maker, chosen)?
+        {
+            return Ok(None);
+        }
+        if change.own_mana_cost {
+            let values = &txn.copiable_definition(maker.id)?.characteristics;
+            // CR 202.1b, 118.6: an object can have no mana cost.
+            if values.front_face_mana_value.is_none() {
+                *by.mana_mut() = values.mana_cost.clone();
+            }
+        }
+        if let Some(amount) = &change.for_each {
+            let times = match amount {
+                // CR 115.3: target instances, beyond the first few.
+                Amount::SpellTargets { beyond } => {
+                    Quantity::from(i64::from(targets.saturating_sub(*beyond)))
+                }
+                // Before the targets it changes nothing yet.
+                _ if change.reads_target() => match chosen {
+                    [target] => target_amount(txn, *target, amount)?,
+                    _ => return Ok(None),
+                },
+                // CR 107.1b: less than none is none.
+                _ => (txn.cost_amount(maker, amount)?)
+                    .ok_or("invalid cost change multiplier")?
+                    .max(Quantity::zero()),
+            };
+            let mana = by.mana_mut();
+            *mana = mana.times(&times)?;
+        }
+        Ok(Some(Self::capture(txn, maker.id, by)))
+    }
+
     /// CR 611.2f: a change a resolved rule makes, named by its source as the
     /// rule was installed.
-    pub(super) fn installed(origin: &EffectOrigin, change: SpellCostChange) -> Self {
+    pub(super) fn installed(origin: &EffectOrigin, change: ManaChange) -> Self {
         Self {
             source: origin.source,
             handles: std::array::from_fn(|seat| origin.source_handles.get(seat).cloned()),
@@ -113,9 +166,26 @@ impl Price {
 // is offered: floored ones (which leave one mana in a cost that had any)
 // first, then colored-only ones while the colored symbols they match are
 // still there, then the rest, which share the zero floor.
+/// CR 601.2c, 601.2f: `amount` of the one object an ability targets.
+fn target_amount(txn: &RulesTxn, target: ObjectId, amount: &Amount) -> Result<Quantity, String> {
+    let object = txn.current(target)?;
+    let value = match amount {
+        Amount::Total { stat, .. } => txn.total_stat([target], *stat)?,
+        Amount::Distinct { characteristic, .. } => {
+            txn.distinct_among(&[object], *characteristic, effects::ReadAt::Now)?
+        }
+        Amount::CountersOn {
+            counter: Some(counter),
+            ..
+        } => object.counter_count(counter),
+        _ => return Err("a cost change reads a target's unknown number".into()),
+    };
+    Ok(value.max(Quantity::zero()))
+}
+
 fn apply_static_cost_changes(cost: &mut ManaCost, changes: &[LockedChange]) -> Result<(), String> {
     for LockedChange { change, .. } in changes {
-        if let SpellCostChange::Increase { mana } = change {
+        if let ManaChange::Increase { mana } = change {
             if mana.generic.is_negative() {
                 return Err("negative static cost increase".into());
             }
@@ -123,7 +193,7 @@ fn apply_static_cost_changes(cost: &mut ManaCost, changes: &[LockedChange]) -> R
         }
     }
     for LockedChange { change, .. } in changes {
-        if let SpellCostChange::Reduce {
+        if let ManaChange::Reduce {
             mana, floor: true, ..
         } = change
         {
@@ -141,7 +211,7 @@ fn apply_static_cost_changes(cost: &mut ManaCost, changes: &[LockedChange]) -> R
     }
     for colored_first in [true, false] {
         for LockedChange { change, .. } in changes {
-            let SpellCostChange::Reduce {
+            let ManaChange::Reduce {
                 mana,
                 floor: false,
                 colored_only,
@@ -185,11 +255,11 @@ pub(in crate::engine) enum OpenCut {
 }
 
 impl OpenCut {
-    pub fn of(change: &SpellCostChange) -> Self {
+    pub fn of(change: &ManaChange) -> Self {
         match change {
-            SpellCostChange::Reduce { mana, .. } if mana.colored.is_empty() => Self::Generic,
-            SpellCostChange::Reduce { .. } => Self::Any,
-            SpellCostChange::Increase { .. } => Self::Rise,
+            ManaChange::Reduce { mana, .. } if mana.colored.is_empty() => Self::Generic,
+            ManaChange::Reduce { .. } => Self::Any,
+            ManaChange::Increase { .. } => Self::Rise,
         }
     }
 
@@ -227,7 +297,7 @@ impl CostLock {
     pub(super) fn most_off(&self) -> Quantity {
         let mut most = Quantity::zero();
         for LockedChange { change, .. } in &self.static_changes {
-            if let SpellCostChange::Reduce { mana, .. } = change {
+            if let ManaChange::Reduce { mana, .. } = change {
                 most.add(&mana.total());
             }
         }
@@ -259,7 +329,7 @@ fn mana_ability_lock(
     source: ObjectId,
     ability: &ManaAbility,
 ) -> Result<Option<CostLock>, String> {
-    if ability.costs.mana().is_none() && ability.hybrid_mana.is_empty() {
+    if ability.cost().base().is_none() && ability.cost().hybrid().is_empty() {
         return Ok(None);
     }
     Ok(activation_cost_lock(txn, source, activator, None, &[])?.0)
@@ -272,9 +342,9 @@ fn mana_ability_quote(
     ability: &ManaAbility,
 ) -> Result<Option<ManaCost>, String> {
     let Some(lock) = mana_ability_lock(txn, activator, source, ability)? else {
-        return Ok(ability.costs.mana().cloned());
+        return Ok(ability.cost().base().cloned());
     };
-    locked_activation_total(ability.costs.fixed_mana(), Some(&lock)).map(Some)
+    locked_activation_total(ability.cost().base_mana(), Some(&lock)).map(Some)
 }
 
 /// CR 601.2f, 602.2b: the fixed mana `activator` would announce for
@@ -296,11 +366,11 @@ fn activation_bound(
     activator: PlayerId,
     ability: &mtg_contracts::ActivatedAbility,
 ) -> Result<Option<(ManaCost, OpenCut)>, String> {
-    if ability.x_mana > 0 || !ability.hybrid_mana.is_empty() {
+    if ability.cost().xs() > 0 || !ability.cost().hybrid().is_empty() {
         return Ok(None);
     }
     let (lock, open) = activation_cost_lock(txn, source, activator, Some(ability), &[])?;
-    let total = locked_activation_total(ability.cost.fixed_mana(), lock.as_ref())?;
+    let total = locked_activation_total(ability.cost().base_mana(), lock.as_ref())?;
     Ok(Some((total, open)))
 }
 
@@ -552,7 +622,7 @@ fn activation_cost_lock(
     let object = txn.current(source)?;
     let mut locked = Vec::new();
     for change in changes {
-        let holds = match &change.condition {
+        let holds = match &change.when {
             // CR 702.193b: read as the activation reads its own permission.
             Some(c @ mtg_contracts::kir::Cond::Measured { .. }) => {
                 txn.activation_condition_check(activator, source, c).is_ok()
@@ -562,30 +632,9 @@ fn activation_cost_lock(
         if !holds {
             continue;
         }
-        // CR 601.2c, 602.2b: "if it targets [a permanent]" reads the
-        // targets this activation chose; before them the quote is a bound.
-        if let Some(wanted) = &change.targets {
-            open = open.max(OpenCut::of(&change.change));
-            if !txn.chosen_target_in(wanted, object, targets)? {
-                continue;
-            }
-        }
-        let mut applied = change.change.clone();
-        if change.own_mana_cost {
-            let values = &txn.copiable_definition(source)?.characteristics;
-            // CR 202.1b, 118.6: an object can have no mana cost.
-            if values.front_face_mana_value.is_none() {
-                *applied.mana_mut() = values.mana_cost.clone();
-            }
-        }
-        if let Some(amount) = &change.multiplier {
-            let count = txn
-                .cost_amount(object, amount)?
-                .ok_or("invalid activation cost multiplier")?;
-            let mana = applied.mana_mut();
-            *mana = mana.times(&count)?;
-        }
-        locked.push(LockedChange::capture(txn, source, applied));
+        locked.extend(LockedChange::made(
+            txn, object, change, 0, targets, &mut open,
+        )?);
     }
     locked.extend(statics);
     Ok((Some(CostLock::activation(locked)), open))

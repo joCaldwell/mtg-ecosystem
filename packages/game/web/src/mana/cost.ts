@@ -48,13 +48,15 @@ const sourcesOf = ({ marks = [] }: PoolMana) => marks.filter((mark) => !marks.so
 export const unasked = <M extends PoolMana>(mana: M): M => mana.marks ? { ...mana, marks: mana.marks.filter((mark) => mark === 'snow' || mark === 'treasure' || mark === 'cave' || mark === 'desert') } : mana;
 /** Core's rule starts with what the mana may pay, if it limits that; else it only tells what spending it does. */
 const limits = (label: string) => /^(Spend only|Can't)/.test(label);
-/** What sets mana apart as a word beside it: "Snow", "for spells". Undefined with nothing. */
+/** The first clause of a rule that limits its mana, to read after an amount: "only to cast Dragon creature spells". */
+const limit = (label: string, whole = false) => { const rule = label.replace(/^Spend /, ''), said = whole ? rule : rule.split('; ')[0]!; return said[0]!.toLowerCase() + said.slice(1); };
+/** What sets mana apart, beside it: "Snow", "only to cast Dragon creature spells". Undefined with nothing. */
 export const manaWord = (mana: PoolMana): string | undefined =>
-  [...sourcesOf(mana).map(({ word }) => word), ...mana.rule ? [limits(mana.rule.label) ? mana.rule.short_label : 'with an effect'] : []].join(' · ') || undefined;
+  [...sourcesOf(mana).map(({ word }) => word), ...mana.rule ? [limits(mana.rule.label) ? limit(mana.rule.label) : 'with an effect'] : []].join(' · ') || undefined;
 /** The same to read after an amount: "only to cast creature spells, from a snow source". What spending it does is only in the `whole`. */
 export function manaNote(mana: PoolMana, whole = false): string | undefined {
-  const label = mana.rule?.label, rule = label && (limits(label) ? label.replace(/^Spend /, '') : `with an effect when spent; ${label}`), use = whole ? rule : rule?.split('; ')[0], from = sourcesOf(mana).map((source) => source.from).join(' and ');
-  return [use && use[0]!.toLowerCase() + use.slice(1), from && `from ${from}`,
+  const label = mana.rule?.label, use = label && limit(limits(label) ? label : `with an effect when spent; ${label}`, whole), from = sourcesOf(mana).map((source) => source.from).join(' and ');
+  return [use, from && `from ${from}`,
     (mana.until === 'turn' || mana.until === 'combat') && `${mana.amount === '1' ? 'stays' : 'stay'} until end of ${mana.until}`].filter(Boolean).join(', ') || undefined;
 }
 /** A player's pool as core states it (CR 106.4): all of it by colour, and

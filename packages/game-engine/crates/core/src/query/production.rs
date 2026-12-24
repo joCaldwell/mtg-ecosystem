@@ -1,17 +1,17 @@
 //! CR 601.2g–h, 605.3 and 611.3a. Shared predicates over printed effects
 //! for payment plans and the funding proof. No access to hidden game state.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+use mtg_contracts::CostTerm;
 use mtg_contracts::KeywordList;
 use mtg_contracts::kir::{
     ActivationProhibition, Amount, Atom, Change, ChangeOp, Cmp, Cond, EventChange, EventPattern,
-    GrantedAbility, HistoryEvent, Lasting, Measure, Open, PlayerAction, PlayerExpr,
-    PlayerRestriction, Pred, Ref, ReplacedEvent, Scope, SetExpr, SpellAbilityGrant,
-    SpellCostChange, SpellRuleGift, StaticRule, SubtypeFamily, ZoneExpr,
+    GrantedAbility, HistoryEvent, Lasting, ManaChange, Measure, Open, PlayerAction, PlayerExpr,
+    PlayerRestriction, Pred, Priced, Ref, ReplacedEvent, Scope, SetExpr, SpellAbilityGrant,
+    SpellRuleGift, StaticRule, SubtypeFamily, ZoneExpr,
 };
 use mtg_contracts::{
-    ActivationCost, CardKind, CostTerm, CounterPlacementSubject, Definition, FunctioningZone,
-    KeywordAbility, ManaAbility, ManaColors, ManaProduction, ObjectCost, StaticEffect,
-    TriggeredAbility, spent_mana_read,
+    CardKind, Definition, FunctioningZone, KeywordAbility, ManaAbility, ManaColors, ManaProduction,
+    StaticEffect, Terms, TriggeredAbility, spent_mana_read,
 };
 use mtg_view::ManaText;
 
@@ -83,8 +83,9 @@ pub(crate) fn static_interference(
             // bonus on a group whose membership survives taps is already
             // reflected in the offer. A static that grants a mana-tap trigger
             // interferes; a caller judges each permanent's own trigger apart.
+            // What a holder always does to itself is in its offer too.
             let reaches_source = match affects {
-                Scope::Source => own,
+                Scope::Source => own && may_change(condition),
                 Scope::Matching { filter, .. } => {
                     charge(filter.0.len())?;
                     may_change(condition) || !tap_stable(filter, board.counters_move)
@@ -92,10 +93,8 @@ pub(crate) fn static_interference(
             };
             // A size on the holder alone moves only with its condition or amount.
             let moves_power = reads_pt
-                && match affects {
-                    Scope::Source => own && (may_change(condition) || !changes.iter().all(steady)),
-                    Scope::Matching { .. } => reaches_source || !changes.iter().all(steady),
-                };
+                && (reaches_source
+                    || (own || *affects != Scope::Source) && !changes.iter().all(steady));
             for change in changes {
                 let interferes = match change {
                     Change::GrantAbility { ability } => match ability {
@@ -225,12 +224,15 @@ pub(crate) fn static_interference(
             // ability is locked at now, so this rule matters only when it
             // can start, stop or vary during the payment. One that names a
             // keyword never covers a mana ability.
-            StaticRule::ActivationCost {
-                affects,
-                abilities,
+            StaticRule::CostChange {
+                of:
+                    Priced::Abilities {
+                        affects,
+                        abilities,
+                        keyword,
+                        ..
+                    },
                 change,
-                keyword,
-                ..
             } => {
                 let changes_recipients = match affects {
                     Scope::Source => false,
@@ -241,14 +243,16 @@ pub(crate) fn static_interference(
                 };
                 keyword.is_none()
                     && abilities.covers(true)
+                    // A count of permanents or cards moves with them.
                     && (may_change(condition)
+                        || change.for_each.is_some()
                         || changes_recipients
                         || match holder {
                             Holder::Stays => false,
                             Holder::Source { leaves } => leaves,
                             // Losing a reduction only raises prices, which an
                             // upper bound may ignore.
-                            Holder::Bound => matches!(change, SpellCostChange::Increase { .. }),
+                            Holder::Bound => matches!(change.by, ManaChange::Increase { .. }),
                         })
             }
             StaticRule::CostContribution { .. }
@@ -257,7 +261,7 @@ pub(crate) fn static_interference(
             | StaticRule::CantTurnOver { .. }
             | StaticRule::CantBeCountered { .. }
             | StaticRule::RestrictStackActions
-            | StaticRule::SpellCost { .. }
+            | StaticRule::CostChange { .. }
             | StaticRule::MaximumHandSize { .. }
             | StaticRule::UnspentMana { .. }
             | StaticRule::SpendMana { .. }
@@ -285,8 +289,7 @@ pub(crate) fn static_interference(
         | StaticEffect::PayLifeOrEnterTapped { .. }
         | StaticEffect::RevealOrEnterTapped { .. }
         | StaticEffect::GiveToEnter { .. }
-        | StaticEffect::EntersWithCounters { .. }
-        | StaticEffect::EntersWithAnnouncedXCounters { .. } => false,
+        | StaticEffect::EntersWithCounters { .. } => false,
         StaticEffect::DefinePowerToughness { power, toughness } => {
             own && reads_pt && !power.iter().chain(toughness).all(steady_amount)
         }
@@ -673,18 +676,17 @@ fn amount_stable(amount: &Amount, counters_move: bool, may_leave: &impl Fn(&Pred
 /// such mana activations; the mana ceiling and Auto's last pass take others
 /// with `counters_move` set, which keeps the `Atom::Counters` arm of
 /// [`tap_stable`] sound.
-pub(crate) fn moves_no_counter(costs: &ActivationCost) -> bool {
+pub(crate) fn moves_no_counter(costs: &Terms) -> bool {
     costs.0.iter().all(|term| match term {
-        CostTerm::RemoveSourceCounters { .. }
-        | CostTerm::PlaceCounters { .. }
-        | CostTerm::RemoveChosenCounters { .. }
-        | CostTerm::Loyalty { .. }
-        | CostTerm::RevealChoice { .. } => false,
-        CostTerm::Mana { .. }
-        | CostTerm::TapSource
-        | CostTerm::Object { .. }
-        | CostTerm::PayLife { .. }
-        | CostTerm::RemovePlayerCounters { .. } => true,
+        CostTerm::Counters { .. } | CostTerm::Loyalty { .. } | CostTerm::RevealChoice { .. } => {
+            false
+        }
+        CostTerm::Tap
+        | CostTerm::Top { .. }
+        | CostTerm::The { .. }
+        | CostTerm::Things(_)
+        | CostTerm::Life(_)
+        | CostTerm::Player { .. } => true,
     })
 }
 
@@ -821,16 +823,11 @@ pub(crate) fn mana_reads_pt(ability: &ManaAbility) -> bool {
 /// Whether power or toughness may say if the ability can be activated.
 pub(crate) fn offer_reads_pt(ability: &ManaAbility) -> bool {
     ability.condition.as_ref().is_some_and(cond_reads_pt)
-        || ability.costs.0.iter().any(|term| match term {
-            CostTerm::Object {
-                cost: ObjectCost::Chosen(cost),
-            } => cost.filter.needs().stats,
-            CostTerm::PlaceCounters {
-                subject: CounterPlacementSubject::Chosen { filter },
-                ..
-            }
-            | CostTerm::RemoveChosenCounters { filter, .. } => filter.needs().stats,
-            _ => false,
+        || ability.cost().terms.iter().any(|term| match term {
+            CostTerm::Things(cost) => cost.filters().any(|filter| filter.needs().stats),
+            term => term
+                .counters_on_one()
+                .is_some_and(|filter| filter.needs().stats),
         })
 }
 

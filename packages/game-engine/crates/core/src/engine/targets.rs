@@ -86,6 +86,25 @@ pub struct Pick {
 pub struct Picks(pub Vec<Vec<Pick>>);
 
 impl Picks {
+    /// `target` as the only pick, for a quote: it names no handles.
+    pub(super) fn quoted(target: &Candidate<Rules>) -> Result<Self, String> {
+        let handles = vec![];
+        let target = match *target {
+            Candidate::Object { object } => AnnouncedTarget::Object { object, handles },
+            Candidate::Player { player } => AnnouncedTarget::Player { player },
+            Candidate::Stack { stack } => AnnouncedTarget::Stack {
+                stack,
+                handles: vec![],
+            },
+            _ => return Err("not a target".into()),
+        };
+        Ok(Self(vec![vec![Pick {
+            target,
+            player: None,
+            share: None,
+        }]]))
+    }
+
     pub fn unannounced(&self) -> bool {
         self.0.is_empty()
     }
@@ -144,6 +163,18 @@ impl Picks {
     /// CR 115.1: the objects among the targets.
     pub fn objects(&self) -> impl Iterator<Item = ObjectId> {
         self.iter().filter_map(|pick| pick.target.object())
+    }
+
+    /// CR 115.1, 601.2c: the objects among the targets, a spell as the card
+    /// it is, for a cost that reads them.
+    pub(super) fn priced(&self, txn: &RulesTxn) -> Vec<ObjectId> {
+        let spell = |pick: &Pick| {
+            let entry = txn.entry(pick.target.stack()?).ok()?;
+            entry.kind.is_spell().then_some(entry.source).flatten()
+        };
+        self.iter()
+            .filter_map(|pick| pick.target.object().or_else(|| spell(pick)))
+            .collect()
     }
 
     /// The players and the objects outside the stack among the targets.
@@ -615,6 +646,7 @@ fn together_rule(
     let (by, same) = match together {
         Together::Same { by, .. } => (by, true),
         Together::Different { by } => (by, false),
+        Together::TotalAtLeast { .. } => return Err("targets with a least total".into()),
         // A cap is a floor on what is left of it.
         Together::TotalAtMost { stat: of, amount } => {
             let most = match (amount.as_fixed(), by.x, by.entry) {

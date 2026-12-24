@@ -50,7 +50,7 @@ impl SpellProgram {
         Self::target_shuffler(node) == Some(target.slot)
             || !self.whole_target_set(node)
                 && !node.acts_without_target(target)
-                && kir::needs_target(node, target)
+                && kir::requires_target(node, target)
     }
 
     /// CR 608.2b-c: whether an instruction does exactly its other work when
@@ -60,7 +60,7 @@ impl SpellProgram {
         if !kir::target_uses(node).contains(&target)
             || self.whole_target_set(node)
             || node.acts_without_target(target)
-            || kir::needs_target(node, target)
+            || kir::requires_target(node, target)
         {
             return true;
         }
@@ -90,7 +90,7 @@ impl SpellProgram {
                     },
                 ..
             } => {
-                let needs = |option| kir::needs_target(option, target);
+                let needs = |option| kir::requires_target(option, target);
                 let you = chooser.decider().is_some_and(kir::PlayerExpr::is_you);
                 options.iter().all(needs)
                     || you
@@ -104,10 +104,13 @@ impl SpellProgram {
                 body,
                 ..
             } => !kir::target_uses(&node.bare()).contains(&target) && survives(body),
-            // CR 118.12: the same payment is offered, unless it reads the
-            // target.
-            kir::Node::IfPays { node: then, .. } => {
-                !kir::target_uses(&node.bare()).contains(&target) && survives(then)
+            // CR 118.12: the target only says who pays: with it gone, no one.
+            kir::Node::Pay(pay) => {
+                let others = kir::Pay {
+                    who: kir::PlayerExpr::you(kir::Context::Spell),
+                    ..pay.clone()
+                };
+                !kir::target_uses(&kir::Node::Pay(others)).contains(&target)
             }
             // CR 608.2f: the members that are there act.
             kir::Node::ForEach { over, body, .. } => {
@@ -305,7 +308,7 @@ impl kir::Node {
             what: kir::SetExpr::kept(0),
             action: kir::PlayAction::Cast,
             spell: kir::Pred::default(),
-            cost: kir::PlayCost::Free,
+            cost: Some(kir::PlayPrice::free()),
             any_number: false,
             graveyard_exile: false,
         });

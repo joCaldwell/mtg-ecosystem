@@ -489,7 +489,7 @@ fn check_reason(g: &Game, raw: &str, arg: &str, rhs: &str) {
         "ManaCostChoices" => matches!(d.reason, Reason::ManaCostChoices),
         "ChooseValue" => matches!(d.reason, Reason::ChooseValue { .. }),
         "SacrificeCost" => matches!(d.reason, Reason::SacrificeCost),
-        "ChosenObjectCost" => matches!(d.reason, Reason::ChosenObjectCost { .. }),
+        "Things" => matches!(d.reason, Reason::ChosenObjectCost { .. }),
         "CounterRemovalCost" => matches!(d.reason, Reason::CounterRemovalCost { .. }),
         "Replacement" => matches!(d.reason, Reason::Replacement { .. }),
         "EntryAttachment" => matches!(d.reason, Reason::EntryAttachment),
@@ -561,6 +561,49 @@ fn check_offers(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -> bool {
                 .map(|c| g.obj(c))
                 .collect();
             assert_eq!(d.objects_offered(), want, "{raw}");
+        }
+        "target_prices" => {
+            let mut next = g.fork();
+            let player = next.req().player;
+            let seen = next.observe_seat(player.0);
+            let d = seen.decision.unwrap();
+            let short = match &d.mana_hint {
+                Some(ManaHint::ShortCasts { candidates, .. }) => &candidates[..],
+                _ => &[],
+            };
+            let labels = seen.decision_context.unwrap().candidates;
+            for want in rhs.split(' ') {
+                let (card, price) = want.split_once(':').expect("card:price");
+                let object = (next.handle_for(player, resolve_obj(g, card))).unwrap();
+                let at = (d.candidates.iter())
+                    .position(|c| {
+                        *c == Candidate::Object {
+                            object: object.clone(),
+                        }
+                    })
+                    .expect(want);
+                let price_of = parse_mana_cost(price.trim_end_matches('!'));
+                assert_eq!(labels[at].mana, Some(price_of), "{raw}: {want}");
+                let is_short = short.contains(&(at as u32));
+                assert_eq!(is_short, price.ends_with('!'), "{raw}: {want}");
+            }
+        }
+        "stopped" => {
+            let seat = parse_u8(arg);
+            let rows = g.observe_seat(seat).decision_context.unwrap().stopped;
+            let cards = |list: &str| {
+                let mut handles: Vec<_> = (resolve_card_list(g, list).into_iter())
+                    .map(|c| g.handle_for(PlayerId(seat), g.obj(c)).unwrap())
+                    .collect();
+                handles.sort();
+                handles
+            };
+            let want: Vec<_> = (rhs.split('|').filter(|row| *row != "-"))
+                .map(|row| row.split_once('/').expect("cards/abilities"))
+                .map(|(casts, abilities)| (cards(casts), cards(abilities)))
+                .collect();
+            let got = rows.into_iter().map(|row| (row.cards, row.abilities));
+            assert_eq!(got.collect::<Vec<_>>(), want, "{raw}");
         }
         "offer_modes" | "offer_count" => {
             let d = g.next_test_decision();

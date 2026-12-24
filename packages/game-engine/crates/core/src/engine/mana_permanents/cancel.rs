@@ -37,7 +37,6 @@ fn backable(txn: &RulesTxn) -> Result<bool, String> {
         Frame::Mana { cast }
             if cast.mana_activations.is_empty()
                 && cast.spending.is_none()
-                && cast.delve.is_none()
                 && cast.tap_payment.is_none() =>
         {
             cast
@@ -97,8 +96,7 @@ fn cancellable(txn: &RulesTxn) -> Result<bool, String> {
     // a decline.
     Ok(match mana_root(txn)? {
         Frame::Priority => !matches!(txn.state.rules.frame, Frame::Priority),
-        Frame::SpecialAction { .. } | Frame::DeclarationPayment { .. } => true,
-        Frame::ResolutionPayment { payment, .. } => txn.resolution_payment_cancellable(payment)?,
+        Frame::Paying { payment } => payment::paying::cancellable(txn, payment)?,
         root => root.announcement().is_some(),
     })
 }
@@ -123,20 +121,9 @@ fn cancel_payment(txn: &mut RulesTxn) -> Result<(), String> {
         txn.rules_mut().frame = txn.saved_frame(a.resume)?.clone();
     }
     // Each root's own abandon path reverses its payment, oldest receipts first.
-    match txn.working_frame() {
-        Frame::SpecialAction { mut payment } => {
-            payment.receipts.append(&mut receipts);
-            return txn.abandon_special_action(&payment);
-        }
-        Frame::DeclarationPayment { mut payment } => {
-            payment.receipts.append(&mut receipts);
-            return txn.abandon_declaration_payment(&payment, true);
-        }
-        Frame::ResolutionPayment { mut payment, .. } => {
-            payment.receipts.append(&mut receipts);
-            return txn.abandon_resolution_payment(&payment, true, true);
-        }
-        _ => {}
+    if let Frame::Paying { mut payment } = txn.working_frame() {
+        payment.receipts.append(&mut receipts);
+        return payment::paying::abandon(txn, &payment, true, true);
     }
     if let Some(cast) = txn.state.rules.frame.announcement() {
         let mut cast = cast.clone();

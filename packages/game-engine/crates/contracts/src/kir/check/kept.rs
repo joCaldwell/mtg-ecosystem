@@ -65,6 +65,8 @@ struct KeptStep {
     /// CR 118.12: for a step that records a decision, whether an `If`
     /// guards it ([`crate::kir::decided_step`]'s path is not empty).
     decision: Option<bool>,
+    /// CR 603.12: the payment itself, for "When you do".
+    pay: Option<Box<Pay>>,
     /// CR 611.2c: how long the step's own continuous effect lasts, for a
     /// later effect over the set it captured.
     until: Option<Until>,
@@ -289,10 +291,7 @@ impl Walk<'_, '_> {
     pub(super) fn gathers(&self, node: &Node) -> bool {
         node.kept().is_some()
             && node.verb().is_none()
-            && !matches!(
-                node.unnamed(),
-                Node::If { .. } | Node::IfPays { .. } | Node::Optional { .. }
-            )
+            && !matches!(node.unnamed(), Node::If { .. } | Node::Optional { .. })
             && node.controller_creation().is_some()
     }
 
@@ -309,6 +308,7 @@ impl Walk<'_, '_> {
                 id,
                 producer,
                 decision: None,
+                pay: None,
                 until: None,
                 provable: Some((false, Home::Stay)),
             });
@@ -460,6 +460,11 @@ impl Walk<'_, '_> {
         }
     }
 
+    /// CR 118.12: the payment saved as `id`.
+    pub(super) fn kept_payment(&self, id: u32) -> Option<Box<Pay>> {
+        self.kept_step(id)?.pay.clone()
+    }
+
     /// CR 118.12: whether an `If` guards the decision saved as `id`.
     pub(super) fn kept_decision(&self, id: u32) -> Result<bool, KirError> {
         match self.kept_step(id).and_then(|step| step.decision) {
@@ -552,16 +557,8 @@ impl Walk<'_, '_> {
     ) -> Result<(), KirError> {
         let kept = self.give(node)?;
         let node = node.unnamed();
-        let final_followup = !in_control
-            && last
-            && (matches!(
-                node,
-                Node::Reflexive {
-                    when: ReflexiveWhen::Did { .. },
-                    ..
-                }
-            ) || matches!(node, Node::IfPays { .. }) && node.reflexive_payment().is_some());
-        // CR 603.7a: a condition or payment may guard one delayed trigger.
+        let final_followup = !in_control && last && matches!(node, Node::Reflexive { .. });
+        // CR 603.7a: a condition may guard one delayed trigger.
         let delay = !in_control && node.guarded_delay().is_some();
         // CR 608.2c, 611.2c: a direct member may be a continuous instruction
         // over a battlefield query; later members read the set it captured.
@@ -604,8 +601,7 @@ impl Walk<'_, '_> {
                     | Node::If { .. }
                     | Node::Optional { .. }
                     | Node::Attempt { .. }
-                    | Node::IfPays { .. }
-                    | Node::UnlessPays { .. }
+                    | Node::Pay(_)
                     | Node::Choose { .. }
                     | Node::ForEach {
                         over: Domain::Players { .. },
@@ -661,6 +657,10 @@ impl Walk<'_, '_> {
                 id,
                 producer,
                 decision,
+                pay: match node {
+                    Node::Pay(pay) => Some(Box::new(pay.clone())),
+                    _ => None,
+                },
                 until: own_until.cloned(),
             });
         }

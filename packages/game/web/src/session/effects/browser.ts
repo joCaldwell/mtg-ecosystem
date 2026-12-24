@@ -157,7 +157,7 @@ function makeBrowserSession(protocolSchemaHash?: string, endpoint?: string, requ
         if (preloadedOpening || !cardImages || typeof Image === 'undefined' || read.state.status !== 'available') return;
         preloadedOpening = true;
         const images = ownOriginImages(cardImages);
-        const printed = printedCards(metadata);
+        const printed = printedCards(metadata, undefined, read.state.observation.card_looks);
         const { view } = read.state.observation;
         const urls = new Set<string>();
         for (const object of view.objects) {

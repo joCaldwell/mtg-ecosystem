@@ -139,8 +139,8 @@ impl RulesTxn {
     /// CR 118.8, 601.2b: the costs a required choice of this cast can pay
     /// with the caster's objects and life; the mana isn't judged.
     #[inline]
-    pub fn payable_branches(&self, proposal: &Proposal) -> Result<Vec<CastOptionKey>, String> {
-        payable_branches(self, proposal)
+    pub fn payable_choices(&self, proposal: &Proposal) -> Result<Vec<CastOptionKey>, String> {
+        payable_choices(self, proposal)
     }
 
     #[inline]
@@ -218,6 +218,7 @@ pub(super) fn options_for<'d>(
     let mut options: Vec<_> = (definition.keyed_cast_options())
         .filter(|(_, option)| option.announced_extra() && now(option))
         .flat_map(|option| optional_costs::offers(option, place.player))
+        .chain(optional_costs::choices_of_cost(definition))
         .collect();
     if let Some((key, option)) =
         optional_costs::alternative_cost_in_zone(txn, definition, place.from, place.permission)
@@ -324,7 +325,7 @@ fn live_options<'d>(
         txn.evaluate_condition(&context, condition)
     })?;
     // CR 118.9a: an instruction's own price is the one alternative.
-    options.retain(|(_, option)| cast.price.is_printed() || !option.alternative());
+    options.retain(|(_, option)| cast.price.is_none() || !option.alternative());
     if spell_gifts::any_static(txn) {
         let (source, from) = (cast.source(), cast.cast_from);
         let reads = |aura| {
@@ -337,7 +338,7 @@ fn live_options<'d>(
         };
         // CR 118.9a: beside no other alternative.
         let instead = !cast.face_down
-            && costs::base_price(txn, source, from, permission, &cast.price, &[])?
+            && costs::base_price(txn, source, from, permission, cast.price.as_ref(), &[])?
                 == cast::BasePrice::Printed;
         let forms = spell_gifts::Forms::open(definition, cast.late, &options);
         let given = spell_gifts::GivenOptions::read(txn, definition, forms, instead, reads)?;
@@ -406,7 +407,7 @@ fn quote(txn: &RulesTxn, proposal: &Proposal, declared: &Declaration) -> Result<
             player,
             from,
             permission,
-            &cast.price,
+            cast.price.as_ref(),
             &declared,
         )
     };
@@ -437,6 +438,21 @@ pub(super) struct OpenPrice {
     pub less: Option<Quantity>,
 }
 
+/// CR 601.2f, 903.8: whether anything changes what `cast` costs.
+pub(super) fn price_changes(txn: &RulesTxn, cast: &SpellAnnouncement) -> Result<bool, String> {
+    let zero = Quantity::zero();
+    let lock = txn.cost_lock_inputs(
+        cast.source(),
+        cast.player,
+        cast.cast_from,
+        0,
+        &[],
+        Some(&zero),
+    )?;
+    let (tax, changes) = lock.reasons();
+    Ok(!tax.is_zero() || !changes.is_empty())
+}
+
 /// CR 107.3a, 601.2f: what `way` costs with its {X} left open. None for a
 /// price with hybrid symbols, or one whose changes read the X (its mana value).
 pub(super) fn open_price(txn: &RulesTxn, way: &Proposal) -> Result<Option<OpenPrice>, String> {
@@ -444,7 +460,7 @@ pub(super) fn open_price(txn: &RulesTxn, way: &Proposal) -> Result<Option<OpenPr
     let definition = txn.proposal_definition(source, cast.face_down)?;
     let Some(x) = with_symbols(txn, way, |symbols| {
         let required = definition.cast_options.iter().filter(|o| o.required());
-        let x = required.fold(symbols.x, |x, o| x.saturating_add(o.x));
+        let x = required.fold(symbols.x, |x, o| x.saturating_add(o.cost().xs()));
         Ok(symbols.hybrid.is_empty().then_some(x))
     })?
     else {
@@ -497,7 +513,7 @@ fn with_symbols<T>(
         .map(ChosenOption::once)
         .collect();
     let (from, price) = (cast.cast_from, &cast.price);
-    let base = costs::base_price(txn, source, from, permission, price, &needs)?;
+    let base = costs::base_price(txn, source, from, permission, price.as_ref(), &needs)?;
     read(costs::base_symbols(
         txn, source, definition, &base, permission,
     )?)
@@ -600,7 +616,7 @@ fn propose_by(
         face: action.face,
         face_down: action.face_down,
         play_permission,
-        price: PlayCost::Printed,
+        price: None,
         late: start.late,
         as_printed: start.as_printed,
     };
@@ -626,7 +642,7 @@ pub(super) fn legal_prices(
     } else {
         SpellPayer::proposed(txn, cast, definition)
     };
-    let unpayable = !payer.pays_owed(txn)? || !pays_a_branch(txn, &payer, definition)?;
+    let unpayable = !payer.pays_owed(txn)? || !pays_a_choice(txn, &payer, definition)?;
     let obstacle = |program: &SpellProgram, values: &Characteristics| {
         if unpayable {
             return Ok(Some("no payable additional cost"));
@@ -727,30 +743,30 @@ fn cast_values<'d>(
 }
 
 /// CR 118.8: whether a required choice between costs leaves one to pay.
-fn pays_a_branch(
+fn pays_a_choice(
     txn: &RulesTxn,
     payer: &SpellPayer,
     definition: &Definition,
 ) -> Result<bool, String> {
-    let mut branches = (definition.cast_options.iter().filter(|o| o.branch())).peekable();
-    if branches.peek().is_none() {
+    let mut costs = definition.choices_of_cost().peekable();
+    if costs.peek().is_none() {
         return Ok(true);
     }
-    for branch in branches {
-        if payer.pays(txn, branch, true)? {
+    for (_, cost) in costs {
+        if payer.pays(txn, &cost, true)? {
             return Ok(true);
         }
     }
     Ok(false)
 }
 
-fn payable_branches(txn: &RulesTxn, way: &Proposal) -> Result<Vec<CastOptionKey>, String> {
+fn payable_choices(txn: &RulesTxn, way: &Proposal) -> Result<Vec<CastOptionKey>, String> {
     let cast = &way.cast;
     let definition = txn.proposal_definition(cast.source(), cast.face_down)?;
     let payer = SpellPayer::proposed(txn, cast, definition);
     let mut payable = vec![];
-    for (key, option) in definition.keyed_cast_options() {
-        if option.branch() && payer.pays(txn, option, true)? {
+    for (key, cost) in definition.choices_of_cost() {
+        if payer.pays(txn, &cost, true)? {
             payable.push(key);
         }
     }

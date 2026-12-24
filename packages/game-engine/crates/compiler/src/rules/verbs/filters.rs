@@ -90,13 +90,10 @@ pub(super) fn measured_properties(
     copy: &mut ast::ObjectFilter,
     relative_player: Option<&PlayerExpr>,
 ) -> Result<Vec<Atom>, Failure> {
-    // CR 608.2h: a sentence's bound X ("where X is ...") is measured here,
-    // read once through `bound_x`; an unbound X stays the announced X.
-    let bound = cx.x.is_some();
-    let measured = |property: &ast::PropertyConstraint| match &*property.comparison.value {
-        ast::Amount::Fixed(_) => false,
-        ast::Amount::X(_) => bound,
-        _ => true,
+    // CR 107.3a, 608.2h: X is the one its sentence binds ("where X is ..."),
+    // or the announced one.
+    let measured = |property: &ast::PropertyConstraint| {
+        !matches!(&*property.comparison.value, ast::Amount::Fixed(_))
     };
     if let Some(properties) = copy.properties.as_mut() {
         properties.retain(|property| !measured(property));
@@ -382,9 +379,10 @@ pub(super) fn graveyard_filter(
         .take()
         .map(|clause| crate::operands::zone_change_history(&clause, printed.as_deref(), "filter"))
         .transpose()?;
-    let compared = compared(cx, whole, &mut filter)?;
+    let mut terms = compared(cx, whole, &mut filter)?;
+    terms.extend(measured_properties(cx, whole, &mut filter, None)?);
     let mut filter = lower_card_filter(&filter)?;
-    filter.0.extend(compared);
+    filter.0.extend(terms);
     filter.0.extend(departed);
     filter.0.extend(extreme);
     Ok(Some(SetExpr::Matching { zone, filter }))

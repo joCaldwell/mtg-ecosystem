@@ -17,10 +17,10 @@
 //!   tapping a tapped permanent is impossible). Hidden hand and graveyard selection expresses the choice
 //!   in the selection's own bounds, as do private looks and public reveals.
 //! * CR 118.12a: a typed "unless [player] pays" sentence is
-//!   [`Node::UnlessPays`] for mana, life or a single artifact discard.
+//!   a kept [`Node::Pay`] and the refusal's [`Node::If`].
 //! * CR 118.12, 608.2c: the typed "[player] may pay [cost]. If they
-//!   do/don't, ..." pair is [`Node::IfPays`] / [`Node::UnlessPays`] over
-//!   the next sentence.
+//!   do/don't, ..." pair is a kept [`Node::Pay`] and the next sentence,
+//!   which reads it.
 //!   A controller's optional sacrifice of one creature uses the same route.
 //! * CR 614.15: a typed "instead" alternative to one step, announcing and
 //!   binding nothing the step does not by the block account's answer for
@@ -46,7 +46,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use ast::PlayerFilterPrecedingAction as Outcome;
-use kir::{Cmp, Cond, Node, Ref, ResolutionCost};
+use kir::{Cmp, Cond, Node, Ref};
 use resolution::vocabulary::{RefEntry, ResolvedRef};
 
 /// The typed actions whose generic may reaches the shared resolution-control
@@ -108,7 +108,7 @@ mod payments;
 mod peel;
 mod wrapping;
 
-use crate::references::PaymentX;
+use crate::references::PrintedX;
 use apply::give;
 pub(super) use apply::{admitted, apply, bind_counted, capture_scope, counted_operand};
 pub(super) use condition::compare_fixed;
@@ -120,14 +120,13 @@ use instead::{Instead, instead, names_only_the_originals, names_result_of, refer
 pub(super) use optional::keeps_objects;
 use optional::{may_move, on_decline};
 pub(crate) use optional::{optional, optional_or, with_decider};
-pub(super) use payments::{capped_payment, sentence_payment, sole_payment_x};
-use payments::{payment_x, reads_x};
+pub(super) use payments::priced_x;
+pub(crate) use payments::{any_player, printed_price};
+use payments::{printed_x, reads_x};
 use peel::Repeat;
 use peel::pays_x;
-pub(crate) use peel::{announced_decider, may_decider, reflexive_sacrifice};
-pub(super) use peel::{
-    exile_payment, pays_defined_x, peel, peel_at, peel_branch, peel_triggered, tests_chosen,
-};
+pub(crate) use peel::{announced_decider, may_decider, object_payment, reflexive_sacrifice};
+pub(super) use peel::{peel, peel_at, peel_branch, peel_triggered, tests_chosen};
 
 fn reject<T>(detail: &str) -> Result<T, Failure> {
     Err(unsupported("compose.control", detail))
@@ -160,19 +159,12 @@ enum Kind<'e> {
         unless: bool,
         otherwise: Option<ast::SentenceOtherwiseOn>,
     },
-    /// The exact preceding typed payment and its printed reference paths.
-    Pays {
-        path: String,
-        step: PaymentStep<'e>,
-        outcome: Outcome,
-        /// The reader's condition path and printed decider (implicit for "you").
-        reader: String,
-        who: Option<&'e ast::PlayerRef>,
-        otherwise: Option<ast::SentenceOtherwiseOn>,
-    },
-    UnlessPays {
+    /// CR 118.12a: "unless [a player] pays", or "if".
+    Asks {
         path: String,
         condition: &'e ast::ConditionPays,
+        unless: bool,
+        otherwise: bool,
     },
     /// CR 608.2d: "unless [a player] has [it] deal N damage to them", or "if a
     /// player does".
@@ -190,24 +182,6 @@ enum Kind<'e> {
     },
     /// Keep one printed branch together, including its own control.
     Branch,
-}
-
-#[derive(Clone, Copy, Debug)]
-enum PaymentStep<'e> {
-    Pay(&'e ast::EffectPayCost),
-    Sacrifice(&'e ast::EffectSacrifice),
-    Exile,
-}
-
-impl PaymentStep<'_> {
-    /// CR 118.12: a mandatory payment must start if possible.
-    fn required(self) -> bool {
-        match self {
-            Self::Pay(_) => false,
-            Self::Sacrifice(sacrifice) => sacrifice.optional.is_none(),
-            Self::Exile => true,
-        }
-    }
 }
 
 /// A block's sentences with their control peeled off.
@@ -232,8 +206,7 @@ impl Peeled<'_> {
             && self.wraps.iter().all(|wrap| match wrap.kind {
                 Kind::Optional { .. }
                 | Kind::Attempt { .. }
-                | Kind::Pays { .. }
-                | Kind::UnlessPays { .. }
+                | Kind::Asks { .. }
                 | Kind::Accepts { .. } => true,
                 Kind::Condition { condition, .. } => decision_read(condition).is_some(),
                 Kind::Instead { .. } | Kind::Branch => false,

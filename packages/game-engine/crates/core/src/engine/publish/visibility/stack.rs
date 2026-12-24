@@ -527,6 +527,28 @@ pub(in crate::engine::publish) fn stack_identity<
     Ok((spell, ability, triggered, copy))
 }
 
+/// CR 707.10: how many copies `entry` makes when a count it reads says so.
+fn copies(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<Quantity>, String> {
+    use mtg_contracts::kir::Verb;
+    if entry.kind.is_spell() || !txn.stack_entry_complete(entry) {
+        return Ok(None);
+    }
+    let instructions = &txn.program_for(entry)?.instructions;
+    let count = instructions.iter().find_map(|step| match step {
+        Instruction::Kernel {
+            node: mtg_contracts::kir::Node::Do(Verb::CopyStackObject { count, .. }),
+            ..
+        } => Some(count),
+        Instruction::Kernel { .. } => None,
+    });
+    match count {
+        Some(count) if count.as_fixed().is_none() => {
+            txn.announcement_amount(entry, count).map(Some)
+        }
+        _ => Ok(None),
+    }
+}
+
 fn project_stack_entry<
     H: for<'a> From<&'a HandleId<b's'>>,
     O: for<'a> From<&'a HandleId<b'o'>>,
@@ -630,6 +652,7 @@ fn project_stack_entry<
         })
         .transpose()?,
         x: instance.declaration.x.clone(),
+        copies: copies(txn, instance)?,
         divided: instance.targets.shares(),
         hybrid_colors: instance.declaration.hybrid.clone(),
         mana_value: (instance.kind.is_spell()

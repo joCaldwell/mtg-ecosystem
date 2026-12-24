@@ -407,10 +407,11 @@ pub(super) fn casts_hit(sentence: &ast::Sentence) -> bool {
     let [ast::Effect::PlayCard(play)] = sentence.steps.as_slice() else {
         return false;
     };
-    let Ok((play, kir::PlayCost::Free)) = play_card::offered(play) else {
+    let Ok((play, Some(price))) = play_card::offered(play) else {
         return false;
     };
-    reveal::plain(sentence)
+    price == kir::PlayPrice::free()
+        && reveal::plain(sentence)
         && play.action == ast::CardPlayInstructionAction::Cast
         && play.from.is_none()
         && play.from_among.is_none()
@@ -520,7 +521,7 @@ pub(super) fn cast_exiled(id: u32, filter: kir::Pred) -> kir::Node {
         },
         action: kir::PlayAction::Cast,
         spell: filter,
-        cost: kir::PlayCost::Free,
+        cost: Some(kir::PlayPrice::free()),
         any_number: false,
         graveyard_exile: false,
     })

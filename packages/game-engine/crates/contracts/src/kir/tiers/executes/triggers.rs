@@ -84,24 +84,24 @@ fn action_allowance(a: &TriggeredAbility) -> Result<(), &'static str> {
     let mut payment = false;
     for node in nodes() {
         node.each_node(&mut |node| match node {
-            kir::Node::Optional { .. }
-            | kir::Node::IfPays {
-                required: false, ..
-            } => optional += 1,
-            kir::Node::IfPays { .. } | kir::Node::UnlessPays { .. } => payment = true,
+            kir::Node::Optional { .. } => optional += 1,
+            kir::Node::Pay(pay) if !pay.must => optional += 1,
+            kir::Node::Pay(_) => payment = true,
             _ => {}
         });
     }
-    if payment {
+    let steps: Vec<_> = nodes().collect();
+    if payment
+        || (steps.windows(2)).any(|step| matches!(step[0].bought(step[1]), Some((_, false, _))))
+    {
         return Err("payment");
     }
     if optional != 1 {
         return Err("optional_count");
     }
-    match nodes().find_map(|node| match node {
-        kir::Node::Optional { chooser, .. } | kir::Node::IfPays { payer: chooser, .. } => {
-            Some(chooser)
-        }
+    match nodes().find_map(|node| match node.unnamed() {
+        kir::Node::Optional { chooser, .. } => Some(chooser),
+        kir::Node::Pay(pay) => Some(&pay.who),
         _ => None,
     }) {
         None => Err("nested"),

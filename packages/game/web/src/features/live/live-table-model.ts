@@ -1,9 +1,9 @@
-import { attackedBadge, attackedShort, blockedBadge, blockingBadge, castCostMark, commanderShort, costCutMark, exertedBadge, linesCrowded } from '@multiverse/game-ui/badges';
+import { attackedBadge, attackedShort, blockedBadge, blockingBadge, castCostMark, commanderShort, costCutMark, exertedBadge, linesCrowded, spokenMana } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayLane, PlayTableModel } from '@multiverse/game-ui';
 import type { DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
 import { COMBAT_STEPS, type AbilityMute, type PassRule } from '../../decisions/priority-stops.ts';
 import { seatHandle, namedSlots, type TableDraft, type TablePick } from '../../decisions/table-choice.ts';
-import { draftedPairs, dropped, dropTablePairs, pairTablePick, subjectSlots, type PairSlot, type TablePairing } from '../../decisions/table-pairing.ts';
+import { draftedPairs, dropped, dropTablePairs, pairCharge, pairPrice, pairTablePick, subjectSlots, type PairSlot, type TablePairing } from '../../decisions/table-pairing.ts';
 import type { BeatSpeed } from '../../presentation/live-beats.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import type { View } from '../../presentation/live-printings.ts';
@@ -166,6 +166,8 @@ export function withPairs(model: PlayTableModel, pairing: TablePairing, asked: D
   for (const slot of required) at(slot.subject.handle!).marks.push({ key: 'requirement', short: '', icon: 'attack', label: slot.requirement!, tone: 'accent' });
   const into = new Map<string, string[]>();
   const blocked = new Map<string, string[]>();
+  // A row's pairs that share a charge are paid once (CR 509.1d), so they make one price mark.
+  const owed = new Map<string, { subject: string; price: string; names: string[] }>();
   for (const { slot, partner } of pairs) {
     const subject = slot.subject.handle;
     if (!subject) continue;
@@ -181,8 +183,16 @@ export function withPairs(model: PlayTableModel, pairing: TablePairing, asked: D
       const [name = ''] = partner.label.split(' · ');
       at(subject).marks.push({ key: `pair:${partner.index}`, short: '→', named: commanderShort(name), label: `Chose ${partner.label}`, tone: 'accent' });
     }
+    // What core says this declaration costs stands by it (CR 508.1h, 509.1d).
+    const price = pairPrice(asked, slot.slot, partner.index);
+    if (price) {
+      const key = `price:${pairCharge(asked, slot.slot, partner.index)}`, mark = owed.get(`${subject}:${key}`) ?? { subject, price, names: [] };
+      mark.names.push(partner.label.split(' · ')[0]!);
+      owed.set(`${subject}:${key}`, mark);
+    }
     if (partner.handle && !partner.handle.startsWith('seat:')) into.set(partner.handle, [...(into.get(partner.handle) ?? []), slot.subject.label]);
   }
+  for (const [key, { subject, price, names }] of owed) at(subject).marks.push({ key, short: price, label: `Costs ${spokenMana(price)} to ${pairing.role} ${names.join(', ')}`, tone: 'accent' });
   const blocks = pairing.role !== 'block' ? [] : pairs.flatMap(({ slot, partner }) => slot.subject.handle && partner.handle ? [{ blocker: slot.subject.handle, attacker: partner.handle }] : []);
   // One mark for all it blocks: a name for one, whole where no line shows it, else how many.
   const crowded = linesCrowded(blocks.map(({ attacker }) => attacker));

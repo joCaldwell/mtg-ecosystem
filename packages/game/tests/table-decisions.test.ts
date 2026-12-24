@@ -396,8 +396,7 @@ test('an offer, a choice as something resolves or a trigger\'s target shows what
   const look = { reason: { reason: 'choose_inspected' }, candidates: [] } as unknown as Decision, stock = 'Look at the top five cards of your library. Put two of them into your hand and the rest on the bottom of your library in any order.';
   const looked = (detail: string, shown = false) => choiceNote(look, { prompt: 'Choose two cards', detail, instruction: { source_block: 0, text: stock } }, shown);
   assert.deepEqual([looked('Put into your hand'), looked('The rest: Put into the graveyard'), looked('The rest: Put into the graveyard', true)], [stock, 'The rest: Put into the graveyard', null]);
-  // Core's stand-in for a line names only a handle; a cost worded in the detail is the question, so the line's rest is the note.
-  assert.equal(choiceNote({ ...seats, reason: { reason: 'choose_value', kind: 'instruction' } } as Decision, { prompt: 'Choose an outcome', instruction: { source_block: 0, text: 'Choose an option for m1:v0-o27.' } }), null);
+  // A cost worded in the detail is the question, so the line's rest is the note.
   const due = 'Sacrifice a creature with power 4 or greater';
   assert.equal(choiceNote({ ...seats, reason: { reason: 'forced_sacrifice' } } as unknown as Decision, { prompt: 'Choose cards', detail: due, instruction: { source_block: 0, text: `${due}. You gain 2 life.` } }), 'You gain 2 life.');
   // Akroan Horse: a trigger that asks for a player in other words says what for.

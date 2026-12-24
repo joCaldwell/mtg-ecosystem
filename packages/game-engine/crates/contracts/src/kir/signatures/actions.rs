@@ -35,6 +35,18 @@ pub fn group_movement_player(verb: &Verb) -> Option<&PlayerExpr> {
     .then_some(player)
 }
 
+/// CR 101.4, 118.12a: each member decides about a price of their own, and one
+/// action answers for whoever paid or didn't. Members follow one another.
+pub fn asks_each_player(var: u32, body: &Node) -> bool {
+    let Node::Seq(steps) = body else {
+        return false;
+    };
+    matches!(steps.as_slice(), [pay, next]
+        if matches!(pay.bought(next), Some((pay, _, act))
+            if pay.who == PlayerExpr::Is { who: Ref::BoundVar { id: var } }
+                && distributes_player_actions(var, act)))
+}
+
 /// CR 608.2e–f: the straight-line player bodies the executor can perform
 /// one action at a time, across all members. A draw's count, settled by
 /// an earlier step or read from the member, is fixed for every member
@@ -217,8 +229,8 @@ pub fn kept_step(steps: &[Node], id: u32) -> Option<&Node> {
 /// ([`performed_producer`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PerformedRejection {
-    /// Not a direct or optional action: a payment's decision is
-    /// [`crate::kir::ReflexiveWhen::Paid`]'s event (CR 118.12, 603.12a).
+    /// Not a direct or optional action. A payment is its own event
+    /// (CR 118.12, 603.12a), with no verb.
     Producer,
     /// The verb's result amount has not been checked to count its action.
     Verb,

@@ -48,6 +48,7 @@ pub(super) fn status_witness(
         Some(TriggerEventWitness::BecameStatus {
             status,
             object: Box::new(txn.object_before(object)?),
+            x: None,
         })
     } else {
         None

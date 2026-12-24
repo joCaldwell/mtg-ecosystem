@@ -379,15 +379,14 @@ pub(crate) fn mana_production_supported(production: &ManaProduction) -> bool {
 /// that costs nothing needs a limit (CR 731.2: it could otherwise go on
 /// forever).
 pub fn immediate_mana_payment_supported(ability: &ManaAbility) -> bool {
-    let costs = &ability.costs;
-    let free =
-        ability.hybrid_mana.is_empty() && (costs.mana_only()).is_some_and(|cost| cost.is_zero());
-    costs.validate_terms(FunctioningZone::Battlefield, true)
-        && !(costs.energy().is_some() && !ability.hybrid_mana.is_empty())
+    let costs = ability.cost();
+    let free = costs.hybrid().is_empty() && (costs.mana_only()).is_some_and(|cost| cost.is_zero());
+    costs.valid_activation(FunctioningZone::Battlefield, true)
+        && !(costs.terms.energy().is_some() && !ability.cost().hybrid().is_empty())
         // CR 601.2b, 601.2g-h: "{1}, Remove X counters": X is announced, then
         // the fixed mana is paid beside the removal.
-        && !(costs.chosen_counter_removal().is_some()
-            && (!ability.hybrid_mana.is_empty() || ability.then.is_some()))
+        && !(costs.terms.picked_removal().is_some()
+            && (!ability.cost().hybrid().is_empty() || ability.then.is_some()))
         && !(free && ability.limit.is_none())
 }
 
@@ -397,7 +396,11 @@ fn mana_cell(detail: impl AsRef<str>) -> Result<(), String> {
 
 pub(crate) fn check_printed_mana(d: &Definition, a: &ManaAbility) -> Result<(), String> {
     let links = Links::of(d);
-    if a.costs.chosen().is_some_and(|c| c.minimum_power.is_some()) {
+    if a.cost()
+        .terms
+        .things()
+        .is_some_and(|c| c.together.is_some())
+    {
         return mana_cell("chosen-total-power");
     }
     // CR 113.6, 605.1a: this executor functions on the battlefield.
@@ -415,7 +418,8 @@ pub(crate) fn check_printed_mana(d: &Definition, a: &ManaAbility) -> Result<(), 
         return mana_cell("production");
     }
     // CR 608.2h: a chosen color or type needs the source as the mana is made.
-    if a.costs.moves_source() && (a.production.reads_chosen_color() || a.production.counts_chosen())
+    if a.cost().terms.moves_source()
+        && (a.production.reads_chosen_color() || a.production.counts_chosen())
         || !(a.production.counted_answers().iter()).all(|(of, what)| links.answers(of, *what))
     {
         return mana_cell("source_choice");
@@ -423,11 +427,10 @@ pub(crate) fn check_printed_mana(d: &Definition, a: &ManaAbility) -> Result<(), 
     // CR 107.4e, 605.3a: each hybrid symbol names two distinct colors and is
     // announced before the nested payment; a Phyrexian life alternative is
     // not admitted on a mana ability.
-    if !a.hybrid_mana.iter().all(|symbol| {
+    if !a.cost().hybrid().iter().all(|symbol| {
         matches!(symbol.colors[..], [HybridPayment::Mana(x), HybridPayment::Mana(y)]
             if x != y && x != Color::C && y != Color::C)
-    }) || a.costs.mana().is_some_and(|m| m.is_zero()) && !a.hybrid_mana.is_empty()
-    {
+    }) {
         return mana_cell("hybrid");
     }
     if let Some(then) = &a.then {
@@ -450,8 +453,8 @@ pub(crate) fn check_printed_mana(d: &Definition, a: &ManaAbility) -> Result<(), 
     // admitted conditioned mana ability needs that order.
     if a.condition.as_ref().is_some_and(|c| {
         check_cond(CondSite::Activation { source: true }, c).is_err()
-            || a.costs.mana().is_some()
-            || !a.hybrid_mana.is_empty()
+            || a.cost().base().is_some()
+            || !a.cost().hybrid().is_empty()
     }) {
         return mana_cell("condition");
     }
@@ -463,9 +466,11 @@ pub(crate) fn check_printed_mana(d: &Definition, a: &ManaAbility) -> Result<(), 
 /// reviewed payment routes, have earned the capability's higher tiers.
 pub fn mana_ability_tiers(a: &ManaAbility) -> Result<Tiers, KirError> {
     let paid = a.production.paid_output();
-    if a.costs.chosen_counter_removal().is_some()
-        && (!a.costs.validate_terms(FunctioningZone::Battlefield, true)
-            || !a.hybrid_mana.is_empty()
+    if a.cost().terms.picked_removal().is_some()
+        && (!a
+            .cost()
+            .valid_activation(FunctioningZone::Battlefield, true)
+            || !a.cost().hybrid().is_empty()
             || !paid.is_some_and(|output| output.colors.listed().is_some())
             || a.production.instead.is_some())
     {
@@ -497,10 +502,10 @@ pub fn mana_ability_tiers(a: &ManaAbility) -> Result<Tiers, KirError> {
     Ok(
         if reviewed
             && a.spend_restriction.is_none()
-            && a.costs.mana().is_none()
-            && a.hybrid_mana.is_empty()
-            && a.costs.energy().is_none()
-            && a.costs.life().is_none()
+            && a.cost().base().is_none()
+            && a.cost().hybrid().is_empty()
+            && a.cost().terms.energy().is_none()
+            && a.cost().terms.life().is_none()
             && a.then.is_none()
             && a.window.is_none()
             && a.timing.is_none()
@@ -534,7 +539,7 @@ fn colors_among(a: &ManaAbility, set: &SetExpr) -> Result<(), KirError> {
     let SetExpr::Matching { zone, filter } = set else {
         return unaudited("mana colors outside a zone");
     };
-    if a.costs.chosen().is_some() || filter.has(&on_payment) {
+    if a.cost().terms.things().is_some() || filter.has(&on_payment) {
         return unaudited("mana colors require a source-independent set");
     }
     match zone {
@@ -562,14 +567,7 @@ fn on_payment(atom: &Atom) -> bool {
 /// it reads of its source is the source as it is then, or as it last was.
 fn activation_amount(a: &ManaAbility, amount: &Amount) -> Result<(), KirError> {
     let changes_source = || {
-        a.costs.0.iter().any(|term| {
-            matches!(
-                term,
-                crate::CostTerm::RemoveSourceCounters { .. }
-                    | crate::CostTerm::RemoveChosenCounters { .. }
-                    | crate::CostTerm::PlaceCounters { .. }
-            )
-        })
+        (a.cost().terms.iter()).any(|term| matches!(term, crate::kir::CostTerm::Counters { .. }))
     };
     let own = |ok: bool| {
         if ok && !changes_source() {
@@ -591,7 +589,7 @@ fn activation_amount(a: &ManaAbility, amount: &Amount) -> Result<(), KirError> {
                     role: StepRole::Amount,
                     ..
                 },
-        } if a.costs.chosen_counter_removal().is_some() => Ok(()),
+        } if a.cost().terms.picked_removal().is_some() => Ok(()),
         // CR 122.1, 208.1: "its power", "each counter on it".
         Amount::CountersOn {
             object: Ref::Source,

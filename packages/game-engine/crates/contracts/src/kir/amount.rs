@@ -125,7 +125,7 @@ pub enum Amount {
     /// spell whose total cost is being determined, one for each instance of
     /// "target" given an object or player (one object chosen for two
     /// instances counts twice), less `beyond`, never below zero. Read only
-    /// as a [`StaticRule::SpellCost`] multiplier, once, as the total cost
+    /// as a [`StaticRule::CostChange`] multiplier, once, as the total cost
     /// locks; a quote before targets are announced reads zero.
     SpellTargets {
         beyond: u32,

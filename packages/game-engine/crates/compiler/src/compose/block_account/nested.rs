@@ -43,7 +43,7 @@ impl Walker<'_> {
             &starts,
             self.permanent,
             self.line,
-            false,
+            XCosts::default(),
             false,
             &[],
             &[],
@@ -106,7 +106,7 @@ impl Walker<'_> {
             &starts,
             true,
             None,
-            false,
+            XCosts::default(),
             false,
             &[],
             &[],
@@ -350,7 +350,7 @@ impl Walker<'_> {
                         // 508.5: "defending player").
                         ResolvedRef::EventPlayer(_) => {}
                         // CR 107.3f: the X its payment chose.
-                        ResolvedRef::BoundVar(var) if Some(&var.id) == self.payment_x.as_ref() => {
+                        ResolvedRef::BoundVar(var) if Some(&var.id) == self.priced_x.as_ref() => {
                             *row.r#ref = announced_x()
                         }
                         ResolvedRef::Target(_) if self.paths.selection_id(&row.path).is_some() => {}
@@ -441,7 +441,7 @@ impl Walker<'_> {
             &self.starts_within(path),
             self.permanent,
             self.line,
-            false,
+            XCosts::default(),
             false,
             &[],
             &[],

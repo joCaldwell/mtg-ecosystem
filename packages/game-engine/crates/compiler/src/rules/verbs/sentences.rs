@@ -8,7 +8,6 @@ fn resolve_sentence_x<'a>(
     cx: &mut StepCx<'_>,
     sentence: &'a ast::Sentence,
     x_readers: &[bool],
-    counter_x: bool,
 ) -> Result<(Option<Amount>, Option<DeferredX<'a>>), Failure> {
     let bound = pilot_x_binding(cx, sentence);
     // CR 608.2c, 608.2h: an X that counts an earlier step's result
@@ -24,78 +23,33 @@ fn resolve_sentence_x<'a>(
             _ => return Err(failure),
         },
     };
-    // CR 107.3a, 602.2b: a "Remove X counters" cost fixes X as it is paid.
-    let fixed_x = bound.is_none() && result_x.is_none() && counter_x;
-    let bound = bound.or_else(|| {
-        fixed_x.then_some(Amount::Var {
-            of: Ref::Past {
-                of: kir::Past::Cost,
-                role: kir::StepRole::Amount,
-                side: None,
-            },
-        })
-    });
     // CR 107.3: an X this sentence reads from its optional payment is the
-    // variable the payment's `IfPays` binds.
+    // number the payment keeps.
     let bound = match bound {
-        // CR 603.12: the text of "When you do" is an ability of its own,
-        // which has that X as a spell has its announced one.
-        None if matches!(
-            sentence.steps.as_slice(),
-            [ast::Effect::CreateReflexiveTrigger(_)]
-        ) =>
+        None if result_x.is_none()
+            && x_readers.contains(&true)
+            // CR 603.12: "When you do" is an ability of its own, which has
+            // that X as a spell has its announced one.
+            && !matches!(
+                sentence.steps.as_slice(),
+                [ast::Effect::CreateReflexiveTrigger(_)]
+            ) =>
         {
-            paid_x(cx, sentence)?;
-            None
+            crate::references::kept_x(sentence).map(|id| Amount::Var {
+                of: Ref::kept(id, kir::StepRole::Amount),
+            })
         }
-        None if result_x.is_none() && x_readers.contains(&true) => paid_x(cx, sentence)?,
         bound => bound,
     };
     // CR 107.3, 118.12a: an X only the sentence's "unless pays {X}"
     // reads goes to that payment.
-    if !fixed_x
-        && let Some(x) = &bound
+    if let Some(x) = &bound
         && !(x_readers.iter().all(|reads| !reads)
             && crate::references::defer_x_to_payment(sentence, x))
     {
         stable_rereads(&sentence.steps, x_readers, x)?;
     }
     Ok((bound, result_x))
-}
-
-/// CR 107.3c, 107.3f, 608.2h: the X `sentence` reads from its optional
-/// payment, with the printed maximum or definition lowered outside the
-/// variable it fixes. That operand announces no target and reads no earlier
-/// step's result.
-fn paid_x(cx: &mut StepCx<'_>, sentence: &ast::Sentence) -> Result<Option<Amount>, Failure> {
-    use crate::references::PaymentX;
-    let Some(printed) = crate::references::printed_payment_x(sentence) else {
-        return Ok(None);
-    };
-    let targets = cx.program.targets.len();
-    let mut lower = |amount: &ast::Amount| {
-        let lowered = pilot_amount(cx, amount)?;
-        if kir::amount_reads_past(&lowered) {
-            return Err(operand("payment_x", "linked_result_lifetime"));
-        }
-        if contains_x(&lowered) || cx.program.targets.len() != targets {
-            return Err(operand("payment_x", variant(amount)));
-        }
-        Ok(lowered)
-    };
-    let value = match printed {
-        PaymentX::Chosen { maximum } | PaymentX::Times { maximum } => kir::PaidXValue::Chosen {
-            maximum: maximum.map(|maximum| lower(&maximum)).transpose()?,
-        },
-        PaymentX::Defined { amount } => kir::PaidXValue::Defined {
-            amount: lower(&amount)?,
-        },
-    };
-    let id = cx.vars.bind().hold();
-    crate::references::bind_payment_x(sentence, kir::PaidX { var: id, value });
-    Ok(Some(Amount::Var {
-        of: Ref::BoundVar { id },
-    }))
 }
 
 /// CR 701.47a: creation, choice, counters and the additive type change
@@ -300,7 +254,6 @@ fn lower_sentence_steps<'a>(
         &mut StepCx::new(program, slots, scope, context, source_block, vars),
         sentence,
         &x_readers,
-        scope.counter_x,
     )?;
     let reads = |range| {
         (bound.is_some() || result_x.is_some())

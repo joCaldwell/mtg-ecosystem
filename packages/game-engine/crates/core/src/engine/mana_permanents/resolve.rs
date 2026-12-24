@@ -309,16 +309,7 @@ pub(super) fn mana_resume_available(
         && txn.mana_resume_player(resume, player)
         && match txn.underlying_mana_frame(resume)? {
             Frame::Priority => txn.state.rules.priority == player,
-            Frame::ResolutionPayment { payment, .. } => {
-                payment.payer == player && payment.stage == ResolutionPaymentStage::Mana
-            }
-            Frame::SpecialAction { payment } => {
-                payment.player == player && payment.stage == face_down::SpecialStage::Mana
-            }
-            Frame::DeclarationPayment { payment } => {
-                payment.player == player
-                    && payment.stage == declaration_cost::DeclarationPaymentStage::Mana
-            }
+            Frame::Paying { payment } => payment.producing(player),
             Frame::Mana { cast } => txn
                 .top()
                 .is_ok_and(|top| top.id == cast.stack_id && top.controller == player),
@@ -344,19 +335,7 @@ fn retain_mana_receipts(
     let of_payment = match resume {
         Frame::ManaAbility { activation } => &mut activation.receipts,
         Frame::Mana { cast } => &mut cast.mana_activations,
-        Frame::ResolutionPayment { payment, .. }
-            if payment.stage == ResolutionPaymentStage::Mana =>
-        {
-            &mut payment.receipts
-        }
-        Frame::SpecialAction { payment } if payment.stage == face_down::SpecialStage::Mana => {
-            &mut payment.receipts
-        }
-        Frame::DeclarationPayment { payment }
-            if payment.stage == declaration_cost::DeclarationPaymentStage::Mana =>
-        {
-            &mut payment.receipts
-        }
+        Frame::Paying { payment } if payment.stage == PayStage::Mana => &mut payment.receipts,
         Frame::Priority => {
             // CR 117.4: a mana activation interrupts the pass round.
             if !receipts.is_empty() {
@@ -382,9 +361,7 @@ fn resume_mana(
     if matches!(txn.state.rules.frame, Frame::Priority) {
         return Ok(txn.stabilize()?);
     }
-    txn.revalidate_special_action_departure()?;
-    txn.revalidate_declaration_payment_departure()?;
-    txn.revalidate_resolution_payment_departure()
+    payment::paying::revalidate_departure(txn)
 }
 
 /// `undo_mana_receipts` for the activations made while casting `cast`.
@@ -777,7 +754,7 @@ fn revalidate_mana_departure(txn: &mut RulesTxn) -> Result<(), String> {
         txn.rules_mut().pending = None;
         return txn.continue_mana_children(mana, None);
     }
-    txn.revalidate_resolution_payment_departure()
+    payment::paying::revalidate_departure(txn)
 }
 
 fn validate_nested_mana_frame(txn: &RulesTxn, frame: &Frame) -> Result<(), String> {
@@ -823,9 +800,9 @@ fn validate_nested_mana_frame(txn: &RulesTxn, frame: &Frame) -> Result<(), Strin
             // CR 601.2b, 601.2g-h: the count is announced first, then a mana
             // cost (if any) is paid in the ability's own window.
             || (a.counter_count.is_some()
-                != (a.ability.costs.chosen_counter_removal().is_some()
+                != (a.ability.cost().terms.picked_removal().is_some()
                     && a.stage != ManaStage::CounterCount))
-            || (a.ability.costs.chosen_counter_removal().is_some()
+            || (a.ability.cost().terms.picked_removal().is_some()
                 && (!matches!(
                     a.stage,
                     ManaStage::CounterCount
@@ -849,7 +826,7 @@ fn validate_nested_mana_frame(txn: &RulesTxn, frame: &Frame) -> Result<(), Strin
         open.push((a.source, a.slot));
         txn.validate_mana_receipt_conditions(&a.receipts)?;
         if a.paid.is_none()
-            && let Some(amount) = a.ability.costs.energy()
+            && let Some(amount) = a.ability.cost().terms.energy()
         {
             activate::check_energy_budget(txn, txn.saved_frame(a.resume)?, a.player, amount)?;
         }
@@ -862,7 +839,8 @@ fn validate_nested_mana_frame(txn: &RulesTxn, frame: &Frame) -> Result<(), Strin
         // condition.
         if let Some(paid) = &a.paid {
             if paid.ability != a.slot().identity()
-                || paid.energy_payment.as_ref().map(|p| &p.amount) != a.ability.costs.energy()
+                || paid.energy_payment.as_ref().map(|p| &p.amount)
+                    != a.ability.cost().terms.energy()
                 || !txn.mana_receipt_tap_matches(&a.ability, paid)
                 || paid.kept != paid.keeps_payment(&a.ability)
             {

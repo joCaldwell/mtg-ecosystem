@@ -16,7 +16,7 @@ fn reads(atom: &Atom, choice: ValueKind) -> bool {
 
 /// CR 607.2d, 613.4c: only the linked choice feeds this fixed stat reduction.
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-fn harmful_filter<'a>(source: &'a Definition, choice: ValueKind) -> Option<&'a [Atom]> {
+fn harmful_filter(source: &Definition, choice: ValueKind) -> Option<&[Atom]> {
     source.static_abilities.iter().find_map(|ability| {
         let StaticEffect::Continuous(mtg_contracts::kir::Lasting {
             hold:

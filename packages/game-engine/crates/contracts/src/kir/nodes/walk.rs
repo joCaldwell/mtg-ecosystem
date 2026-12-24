@@ -66,7 +66,7 @@ macro_rules! node_children {
     ($node:expr, $edges:expr, $iter:ident, $programs:ident, $visit:expr) => {{
         let mut visit = $visit;
         match $node {
-            Node::Do(_) => {}
+            Node::Do(_) | Node::Pay(_) => {}
             Node::Seq(nodes) => {
                 for node in nodes.$iter() {
                     visit(node)?;
@@ -93,8 +93,6 @@ macro_rules! node_children {
             Node::Keep { node, .. }
             | Node::Optional { node, .. }
             | Node::Attempt { node, .. }
-            | Node::UnlessPays { node, .. }
-            | Node::IfPays { node, .. }
             | Node::BindObjects { body: node, .. }
             | Node::ForEach { body: node, .. }
             | Node::Perform { body: node, .. }
@@ -236,8 +234,6 @@ impl Node {
             | Self::Inspect { body, .. }
             | Self::Optional { node: body, .. }
             | Self::Attempt { node: body, .. }
-            | Self::UnlessPays { node: body, .. }
-            | Self::IfPays { node: body, .. }
             | Self::Repeat { body, .. }
                 if index == 0 =>
             {
@@ -315,8 +311,6 @@ impl Node {
                 | Self::If { .. }
                 | Self::Optional { .. }
                 | Self::Attempt { .. }
-                | Self::UnlessPays { .. }
-                | Self::IfPays { .. }
                 | Self::Inspect { .. } => true,
                 // CR 705.1, 706.1: one flip or roll performs its body once;
                 // CR 608.2d: so does one decided value; `index` names the one
@@ -401,8 +395,7 @@ impl Node {
             | Self::Choose { .. }
             | Self::Perform { .. }
             | Self::Inspect { .. }
-            | Self::UnlessPays { .. }
-            | Self::IfPays { .. }
+            | Self::Pay(_)
             | Self::Repeat { .. } => true,
             Self::Reflexive { .. } => true,
             Self::Do(_) => reads_past(self),

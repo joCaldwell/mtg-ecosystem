@@ -250,8 +250,9 @@ pub enum Verdict {
 }
 /// Why the host answers: a yield, a rule, the seat's own object under the
 /// Others stack rule, no stop at the step, the stop's condition unmet,
-/// nothing but mana offered, an empty declaration, or the one cost
-/// outcome core leaves payable (`ManaHint::CostOutcomes.only`).
+/// nothing but mana offered, an empty declaration, or the cost outcome core
+/// names (`ManaHint::CostOutcomes.announce`): the `only` payable one, or one
+/// of several that differ in nothing but color.
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -263,7 +264,7 @@ pub enum PilotWhy {
     Condition,
     Idle,
     Declare { why: DeclareWhy, attack: bool },
-    Announce,
+    Announce { only: bool },
 }
 /// Why a priority stops: Full control, a step that always stops, the safety
 /// valve (another player's top object targets the seat or its objects;

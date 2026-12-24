@@ -116,9 +116,9 @@ pub struct VisiblePtDelta {
     pub toughness: Quantity,
 }
 use mtg_contracts::kir::{
-    Amount, Change, ChangeOp, CombatScope, DamageEvent, EventChange, Fixed, Lasting, Layer, Node,
-    PlayAction, PlayHolder, PlayZone, PlayerExpr, Pred, Ref, ReplacedEvent, SetExpr,
-    SpellCostChange, StaticRule, Until, Verb,
+    Amount, Change, ChangeOp, CombatScope, DamageEvent, EventChange, Fixed, Lasting, Layer,
+    ManaChange, Node, PlayAction, PlayHolder, PlayZone, PlayerExpr, Pred, Ref, ReplacedEvent,
+    SetExpr, StaticRule, Until, Verb,
 };
 pub(in crate::engine) use statics::{Facts, Holder, ReadAt, UntapStepSet, live_battlefield_rules};
 
@@ -652,7 +652,7 @@ pub enum ResolvedEffectKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         filter: Option<Pred>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        cost: Option<mtg_contracts::kir::PermissionCost>,
+        cost: Option<mtg_contracts::kir::PlayPrice>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         spend: Option<mtg_contracts::kir::SpendAs>,
         action: PlayAction,
@@ -680,7 +680,7 @@ pub enum SpellGift {
     /// CR 601.2f, 608.2h: the change, `times` over if the rule counted
     /// something as it was installed.
     Cost {
-        change: SpellCostChange,
+        change: ManaChange,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         times: Option<Quantity>,
     },

@@ -1,10 +1,12 @@
 import type { Answer, AutopilotRequest, AutopilotResult, Decision, DecisionContext, Observation, PassStops, PaymentAdviceResponse } from '@multiverse/game-server-sdk';
 import { costText, costTotal, manaPool, partKey } from '../mana/cost.ts';
 export type PlannedMana = NonNullable<NonNullable<AutopilotRequest['pay']>['plan']>[number];
-/** Reserve mana the player picked for one part of the payment. */
+/** What picked mana pays: a part of the payment, or a planned source's own cost. */
+export type ManaUse = NonNullable<PlannedMana['pays']>;
+/** Reserve mana, or mana a used source makes to spare, that the player picked for one use. */
 export type ReservePick = NonNullable<NonNullable<AutopilotRequest['pay']>['reserve']>[number];
 /** One colored symbol of the cost, its generic mana, or mana only some mana pays. */
-export type CostPart = NonNullable<PlannedMana['pays']>;
+export type CostPart = Extract<ManaUse, { use: 'part' }>['part'];
 /** Core's judgement of the staged plan (view/src/pay_staged.rs). */
 export type StagedPayment = NonNullable<PaymentAdviceResponse['staged']>;
 export type PaymentProgress = StagedPayment['paid'];
@@ -23,8 +25,10 @@ type View = Observation['view'];
 export type PayShape = Extract<Decision['shape'], { shape: 'pay' }>;
 /** Mana as core lists it, in a player's pool or in what a payment may spend. */
 export type ManaPool = View['players'][number]['mana'];
-/** A `ReservePick` by its mana's key: its place in the pool can change between two decisions of one payment. */
-export type HeldMana = Omit<ReservePick, 'group'> & { readonly key: string };
+type SpareMana = Extract<ReservePick['mana'], { from: 'spare' }>;
+/** A `ReservePick` by its mana's key: its place in the pool can change between two decisions of one payment. `spare` is a
+ * used source's mana, which is in no pool yet. */
+export type HeldMana = Omit<ReservePick, 'mana'> & { readonly key: string; readonly spare?: SpareMana };
 type Produce = Extract<PayShape['step'], { step: 'produce' }>;
 type ManaOption = Produce['sources'][number]['options'][number];
 type ManaCost = PayShape['cost'];
@@ -75,14 +79,28 @@ export const costParts = (cost: ManaCost): CostPart[] => [...(cost.parts ?? []).
   ...[...new Set(cost.colored)].map((color) => ({ color })), ...(cost.generic === '0' ? [] : ['generic' as const])];
 /** Whether mana pays a part of the cost, not a planned source's own cost. */
 export const paysPart = (pays: PaidRow['pays']): pays is CostPart => pays === 'generic' || !('source' in pays);
+/** The part of the cost, or the source, that picked mana pays. */
+export const usePart = (pays: ManaUse | null | undefined): CostPart | null => pays?.use === 'part' ? pays.part : null;
+export const useSource = (pays: ManaUse | null | undefined): string | null => pays?.use === 'source' ? pays.source : null;
 /** Mana core counted, and what it pays: a part of the cost, or a planned source's own cost. */
 export type PaidRow = PaymentProgress['left'][number] & { readonly pays: CostPart | { readonly source: string } };
-/** All that `progress` pays, by the parts of the `owed` cost it was told in. */
+/** All that `progress` pays, by the parts of the `owed` cost it was told in, and what is picked for the source that waits. */
 export function paidRows(progress: PaymentProgress, owed: ManaCost): PaidRow[] {
   return [...progress.colored.flatMap((paid, i) => paid ? [{ ...paid, pays: { color: owed.colored[i]! } }] : []),
     ...(progress.parts ?? []).flatMap((paid, i) => paid.map((mana) => ({ ...mana, pays: { only: owed.parts![i]!.by } }))),
     ...progress.generic.map((paid) => ({ ...paid, pays: 'generic' as const })),
-    ...progress.funded.flatMap(({ source, paid }) => paid.map((mana) => ({ ...mana, pays: { source } })))];
+    ...[...progress.funded, ...progress.funding ? [progress.funding] : []].flatMap(({ source, paid }) => paid.map((mana) => ({ ...mana, pays: { source } })))];
+}
+/** The planned sources core still waits to have paid, newest last: `planned` in order, less those `funded` once for each use. */
+export function waitingSources(planned: readonly string[], costs: (source: string) => boolean, { funded }: Pick<PaymentProgress, 'funded'>): string[] {
+  const paid = funded.map(({ source }) => source);
+  return planned.filter((id) => { const at = paid.indexOf(id); if (at >= 0) paid.splice(at, 1); return at < 0 && costs(id); });
+}
+/** The sources whose mana paid `id`'s own cost by core's count, and theirs in turn; `only`: those whose mana all went there. */
+export function funders(id: string, rows: readonly PaidRow[], only = false): string[] {
+  const of = (row: PaidRow) => row.from.from === 'step' ? row.from.source : null, into = (row: PaidRow) => !paysPart(row.pays) && row.pays.source === id;
+  const own = [...new Set(rows.flatMap((row) => into(row) ? of(row) ?? [] : []))].filter((source) => source !== id && (!only || rows.every((row) => of(row) !== source || into(row))));
+  return own.flatMap((source) => [source, ...funders(source, rows, only)]);
 }
 /** The reserve mana core spent by itself, as the player's own picks, or the mana `made` by a source used since. Mana
  * with a rule never pays a source's own cost by hand. */
@@ -118,7 +136,8 @@ export function spentUses(uses: readonly Production[], rows: readonly PaidRow[],
       if (left < 1n) return [];
       fresh.set(key, left - 1n);
       const mine = unpaid.filter((row) => row.amount > 0n && row.from.from === 'step' && row.from.source === use.plan.source && row.color === color);
-      const row = mine.find((r) => use.plan.pays && paysPart(r.pays) && samePart(r.pays, use.plan.pays)) ?? mine[0];
+      const part = usePart(use.plan.pays), source = useSource(use.plan.pays);
+      const row = mine.find(({ pays }) => paysPart(pays) ? part && samePart(pays, part) : pays.source === source) ?? mine[0];
       if (!row) return [];
       row.amount -= 1n;
       if (paysPart(row.pays)) return [{ key, amount: '1', pays: { use: 'part', part: row.pays } }];
@@ -132,15 +151,16 @@ export function spentUses(uses: readonly Production[], rows: readonly PaidRow[],
   for (const { use, i } of at((source) => source !== asker)) take(use, i, false);
   return spent;
 }
-/** Core's own picks from `pool`, held by key. */
-export const heldPicks = (picks: readonly ReservePick[], pool: ManaPool): HeldMana[] =>
-  picks.flatMap(({ group, ...pick }) => pool[group] ? [{ ...pick, key: pool[group].key }] : []);
+/** Core's own picks, those from `pool` held by key. */
+export const heldPicks = (picks: readonly ReservePick[], pool: ManaPool): HeldMana[] => picks.flatMap(({ mana, ...pick }): HeldMana[] =>
+  mana.from === 'spare' ? [{ ...pick, key: mana.color, spare: mana }] : pool[mana.group] ? [{ ...pick, key: pool[mana.group]!.key }] : []);
 /** Picks as core takes them: each kind of mana for one use once, by its place in `pool`. */
 export function reservePicks(picks: readonly HeldMana[], pool: ManaPool): ReservePick[] {
   const merged = new Map<string, ReservePick>();
-  for (const { key, amount, pays } of picks) {
-    const group = pool.findIndex(mana => mana.key === key), use = JSON.stringify([group, pays]), same = merged.get(use);
-    if (group >= 0) merged.set(use, { group, pays, amount: String(BigInt(same?.amount ?? 0) + BigInt(amount)) });
+  for (const { key, spare, amount, pays } of picks) {
+    const group = pool.findIndex(mana => mana.key === key), mana = spare ?? (group >= 0 ? { from: 'pool' as const, group } : null);
+    const use = JSON.stringify([mana, pays]), same = merged.get(use);
+    if (mana) merged.set(use, { mana, pays, amount: String(BigInt(same?.amount ?? 0) + BigInt(amount)) });
   }
   return [...merged.values()];
 }
@@ -191,7 +211,7 @@ export function hybridPick(decision: Decision, halves: readonly HybridPayment[])
   return index === undefined ? null : { answer: 'pick', picks: [[index]] };
 }
 /** A mana option's own cost, hybrid symbols included; empty when it has none. */
-export function optionCostText(option: ManaOption): string {
+export function optionCostText(option: Pick<ManaOption, 'cost' | 'hybrid'>): string {
   const hybrid = (option.hybrid ?? []).map(h => `{${hybridToken(h)}}`).join('');
   const mana = option.cost && (costTotal(option.cost) || !hybrid) ? costText(option.cost) : '';
   return mana + hybrid;
@@ -225,7 +245,7 @@ export interface AdviceRequest {
   readonly reserve?: readonly ReservePick[] | undefined;
 }
 export const stagedKey = (staged: readonly PlannedMana[], reserve?: readonly ReservePick[]) =>
-  JSON.stringify([staged.map(p => [p.source, p.option, p.output ?? null, p.hybrid ?? [], p.pays ?? null]), reserve?.map(p => [p.group, p.pays, p.amount]) ?? null]);
+  JSON.stringify([staged.map(p => [p.source, p.option, p.output ?? null, p.hybrid ?? [], p.pays ?? null]), reserve?.map(p => [p.mana, p.pays, p.amount]) ?? null]);
 /** CR 106.12a, 605.1b: core lays its whole plan out, staged or as the fill, yet
  * its count of those sources falls short, because it leaves out mana that a
  * doubler or a "tapped for mana" trigger adds. A pick that takes a creature the
@@ -281,6 +301,8 @@ export interface AutoPayRun {
   readonly taps: StagedPayment['taps'];
   /** The reserve mana picked by hand; absent, core spends what it advised. */
   readonly reserve?: readonly ReservePick[] | undefined;
+  /** By core's count it pays the whole cost: false for the first part of one, paid by hand. */
+  readonly whole: boolean;
 }
 
 /** A run from advice for the current decision at `revision`, or null when
@@ -290,7 +312,7 @@ export function startAutoPay(advice: PaymentAdviceResponse | 'failed' | null, de
   if (!advice || advice === 'failed' || !advised || advised.kind === 'none' || !decision || revision === null || advice.token !== decision.token
     || advice.revision !== revision || decision.shape.shape !== 'pay' || anchorKey(paymentAnchor(decision, view)) !== anchorKey(advised.anchor)) return null;
   return { anchor: advised.anchor, resolving: advised.anchor.anchor === 'stack' && !!view.stack.at(-1)?.cast_complete, token: decision.token, plan: advised.kind === 'plan' ? advised.activations : [],
-    taps: advised.kind === 'plan' ? advised.taps : [] };
+    taps: advised.kind === 'plan' ? advised.taps : [], whole: true };
 }
 
 export type ManaColor = 'W' | 'U' | 'B' | 'R' | 'G' | 'C';
@@ -327,6 +349,10 @@ function effectText(e: ManaEffect, name: string): string {
     case 'damage': return e.amount ? `${e.amount} damage` : 'damage';
     case 'life': return e.amount ? `${e.amount} life` : 'life';
     case 'sacrifice': return e.source ? `sacrifice ${name}` : 'sacrifice';
+    case 'exile': return e.source ? `exile ${name}` : 'exile';
+    case 'return_to_hand': return `return ${e.source ? name : 'another'} to hand`;
+    case 'discard': return 'discard';
+    case 'last_use': return `the only use of ${name}`;
     case 'tap_other': return 'tap another';
     case 'remove_counters': return 'remove counters';
     case 'energy': return `${e.amount} energy`;
@@ -357,9 +383,9 @@ export const canPayWith = (productions: readonly Production[]) =>
 export function planEffects(plan: readonly Production[]): string[] {
   const totals = new Map<string, bigint>(), gone = new Map<string, number>();
   const said = plan.flatMap((p) => p.ability.effects?.length ? p.ability.effects.flatMap((e) => {
-    if (e.effect === 'sacrifice') {
+    if (e.effect === 'sacrifice' || e.effect === 'exile' || e.effect === 'return_to_hand') {
       // A source that goes counts under its name, anything else it takes as one count.
-      const key = e.source ? p.name : '', n = gone.get(key) ?? 0;
+      const key = `${e.effect}:${e.source ? p.name : ''}`, n = gone.get(key) ?? 0;
       gone.set(key, n + 1);
       return n ? [] : [() => `${effectText(e, p.name)}${gone.get(key)! > 1 ? ` ×${gone.get(key)}` : ''}`];
     }

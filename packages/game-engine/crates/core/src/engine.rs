@@ -56,14 +56,16 @@ pub mod wipes;
 pub use removal::TargetFacts;
 pub mod attachments;
 pub mod counter_placement;
-pub mod resolution_payment;
 mod sagas;
 mod timestamps;
 use timestamps::TimestampAllocator;
 
-pub use resolution_payment::{ResolutionPayment, ResolutionPaymentStage};
 pub mod described;
 pub use counter_placement::*;
+pub(crate) use payment::PayFor;
+#[cfg(feature = "testkit")]
+pub(crate) use payment::paying::validate as validate_paying;
+pub use payment::{PayStage, Paying};
 mod counter_transfer;
 pub use counter_transfer::*;
 pub mod copiable_identity;
@@ -154,7 +156,7 @@ pub const TEST_OPT_LEVEL: &str = env!("MTG_CORE_OPT_LEVEL");
 pub const TEST_PROFILE: &str = env!("MTG_CORE_PROFILE");
 use described::{Binder, XBound};
 pub use effects::*;
-use mtg_contracts::kir::PlayCost;
+use mtg_contracts::kir::PlayPrice;
 use mtg_contracts::*;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -171,8 +173,7 @@ mod resolution_triggers;
 use resolution_triggers::ResolutionTriggerKey;
 pub mod triggers;
 pub use triggers::{
-    CastOccurrence, CastOccurrenceId, PaidResolutionCost, TriggerEventWitness, TriggerId,
-    TriggerOccurrenceId,
+    CastOccurrence, CastOccurrenceId, TriggerEventWitness, TriggerId, TriggerOccurrenceId,
 };
 pub use triggers::{PendingTrigger, TriggerPlacement};
 pub mod history;
@@ -188,8 +189,8 @@ pub mod recovery;
 pub use recovery::SnapshotVerifier;
 pub mod actions;
 mod activation_life;
-mod activation_payment;
 pub mod division;
+mod payment;
 
 pub mod frame;
 pub use frame::*;

@@ -1,3 +1,4 @@
+import { validateUploadedReplay } from "../server/replay.ts";
 import { gameApplication } from "../server/index.ts";
 import { playableList } from "../server/playable.ts";
 import { createHash } from "node:crypto";
@@ -11,7 +12,7 @@ import { openGame } from "../shared/open-game.ts";
 import { REPLAY_SCHEMA_VERSION, type StoredReplay } from "../web/src/presentation/replay-format.ts";
 import { gameStatus } from "../web/src/hosted/status.ts";
 import type { BoardStart } from "@multiverse/game-server-sdk";
-import type { GameCoordinatorOptions, GameDiagnosticSink, GameIdentity, GameRecord, NativeGameAdapter, NativeGameStatus, Opponents } from "../shared/contracts.ts";
+import type { GameHistoryItem, GameRecap, GameCoordinatorOptions, GameDiagnosticSink, GameIdentity, GameRecord, NativeGameAdapter, NativeGameStatus, Opponents } from "../shared/contracts.ts";
 import { newDeck, testDb, add } from "../../deck-builder/test/helpers.ts";
 import { OWNER, agent } from "../../deck-builder/test/actors.ts";
 import { exportAccount, accountScopes, deleteAccount } from "../../deck-builder/src/accounts.ts";
@@ -484,6 +485,10 @@ test("archived replay: owner/UI boundary, late completion, untrusted rejection, 
     // Host completes -> saveReplay reconciles late completion without trusting upload.
     f.setStatus({ outcome: { kind: "win", winner: 0 } });
     assert.deepEqual(await f.coordinator.saveReplay(OWNER, id, gz(packed), true), { saved: true, kept: false });
+    const boardGame = { ...await f.coordinator.get(OWNER, id), bots: null };
+    const boardReplay = { ...packed, read: { ...packed.read, profile: "commander-board" } };
+    assert.doesNotThrow(() => validateUploadedReplay(gz(boardReplay), true, boardGame));
+    assert.throws(() => validateUploadedReplay(gz(packed), true, boardGame), { status: 400 });
     // Owner recap gets lightweight summary; foreign and agent calls are refused.
     assert.deepEqual((await f.coordinator.recap(OWNER, id)).replay, { rounds: [0, 1, 2], partial: false });
     await assert.rejects(f.coordinator.getReplay(foreign, id), { status: 404 });
@@ -519,6 +524,14 @@ test("archived replay: owner/UI boundary, late completion, untrusted rejection, 
     try {
       const addr = app.server.address(); assert.ok(addr && typeof addr !== "string");
       const base = `http://127.0.0.1:${addr.port}`;
+      const printing = "01234567-89ab-cdef-0123-456789abcdef";
+      f.db.prepare("UPDATE cards SET artist='Artist', image_art_crop=? WHERE oracle_id='id-atraxa'").run(`https://cards.scryfall.io/art_crop/front/0/1/${printing}.jpg?123`);
+      f.db.prepare("UPDATE game_launches SET record_json=json_set(record_json,'$.bots[0].deck_looks',json('{}'),'$.board_looks',json('{}')) WHERE id=?").run(id);
+      const history = await (await fetch(`${base}/api/games/history`)).json() as { games: GameHistoryItem[] };
+      const recap = await (await fetch(`${base}/api/games/${id}/recap`)).json() as GameRecap;
+      assert.ok(!("deck_looks" in recap.game.bots![0]) && !("board_looks" in recap.game));
+      for (const item of [history.games[0]!, recap.item])
+        assert.equal(item.seats[1]!.art[0]?.image_art_crop, `/api/card-images/private/art/front/${printing}@123`);
       const got = await fetch(`${base}/api/games/${id}/replay`);
       assert.equal(got.status, 200); assert.equal(got.headers.get("cache-control"), "no-store");
       assert.deepEqual(((await got.json()) as StoredReplay).choices, [["tok-final", "Pass"]]);

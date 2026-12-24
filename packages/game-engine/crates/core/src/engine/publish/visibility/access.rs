@@ -160,7 +160,7 @@ pub(super) fn visible_tops(txn: &RulesTxn) -> Result<Vec<LibraryTop>, String> {
         let (frame, frames) = txn.state.rules.base_level();
         let frame = mana_permanents::mana_root(frames, frame)?;
         let recorded = match frame {
-            Frame::SpecialAction { payment } => Some(&payment.look_tops),
+            Frame::Paying { payment } => payment.action().map(|action| &action.look_tops),
             _ => frame.announcement().map(|cast| &cast.look_tops),
         };
         if let Some(recorded) = recorded {

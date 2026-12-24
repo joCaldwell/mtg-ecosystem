@@ -2,9 +2,9 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use kir::{
-    ActivationBan, ActivationProhibition, Allowance, Change, Cond, GrantedAbility, HandSizeChange,
-    HistoryZone, PlayerAction, PlayerRestriction, Scope, SpellAbilityGrant, SpellCostChange,
-    StaticRule, UntapStepRule, ZoneExpr,
+    ActivationBan, ActivationProhibition, Allowance, Change, Cond, CostChange, GrantedAbility,
+    HandSizeChange, HistoryZone, ManaChange, PlayerAction, PlayerRestriction, Priced, PricedAction,
+    Scope, SpellAbilityGrant, StaticRule, UntapStepRule, ZoneExpr,
 };
 
 mod body;
@@ -37,7 +37,7 @@ pub(crate) use combat::{source_blocker_power, whole_declaration_cost};
 use conditions::*;
 pub(crate) use costs::activation_cost_change;
 pub(super) use costs::{changed, cost_change, one_generic};
-use costs::{cost_amount, own_targets, spell_cost};
+use costs::{cost_amount, cost_modification, own_targets};
 use entry::{as_enters, enters_tapped, enters_with_counters, entry_payment_choice};
 pub(crate) use entry::{kept_by_trigger, kept_domains, kicked_entry_counters};
 use entry_copy::entry_copy;
@@ -266,11 +266,17 @@ fn lower_conditional(
                 effect:
                     StaticEffect::Rule {
                         rule:
-                            StaticRule::SpellCost {
-                                affects: Scope::Source,
-                                change: SpellCostChange::Reduce { .. },
-                                targets: targets @ None,
-                                ..
+                            StaticRule::CostChange {
+                                of:
+                                    Priced::Spells {
+                                        affects: Scope::Source,
+                                        ..
+                                    },
+                                change:
+                                    kir::CostChange {
+                                        targets: targets @ None,
+                                        ..
+                                    },
                             },
                         condition: None,
                     },
@@ -326,8 +332,7 @@ fn guarded(mut abilities: Vec<StaticAbility>, guard: &Cond) -> Result<Vec<Static
             | StaticEffect::EnterAsCopy { .. } => {
                 return Err(gap("entry-choice:conditional"));
             }
-            StaticEffect::EntersWithCounters { .. }
-            | StaticEffect::EntersWithAnnouncedXCounters { .. } => {
+            StaticEffect::EntersWithCounters { .. } => {
                 return Err(gap("enters-with-counters:conditional"));
             }
             StaticEffect::EntersDesignated { .. } => {
@@ -433,7 +438,7 @@ pub(crate) fn lower_static(
             )
         }
         S::PlayerRule(x) => player_rule(&x.rule)?,
-        S::CostModification(x) => spell_cost(x)?,
+        S::CostModification(x) => return cost_modification(x),
         S::CastTiming(x) => {
             let x = &x.scope;
             if x.from.is_some() || x.not_from.is_some() || x.occurrence.is_some() {

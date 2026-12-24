@@ -340,12 +340,10 @@ impl RulesTxn {
     /// abilities it had only through them, and what they asked with them.
     pub(in crate::engine) fn forget_copied_choices(&mut self, card: CardId) {
         let keeps = |row: &KeptChoice| !row.copied;
-        if (self.state.rules.objects.get(&card)).is_some_and(|o| !o.choices.iter().all(keeps)) {
-            let rules = self.rules_mut();
-            rules
-                .objects
-                .get_mut(&card)
-                .map(|o| o.choices.retain(keeps));
+        if (self.state.rules.objects.get(&card)).is_some_and(|o| !o.choices.iter().all(keeps))
+            && let Some(object) = self.rules_mut().objects.get_mut(&card)
+        {
+            object.choices.retain(keeps);
         }
     }
 }
@@ -436,6 +434,7 @@ pub(in crate::engine) fn unlisted(domain: &ChoiceDomain) -> bool {
 
 /// The question of a choice whose answers are [`unlisted`], and the cards it
 /// shows.
+#[allow(clippy::type_complexity)]
 pub(in crate::engine) fn unlisted_shape(
     txn: &RulesTxn,
     chooser: PlayerId,

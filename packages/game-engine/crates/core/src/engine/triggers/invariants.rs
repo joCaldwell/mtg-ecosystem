@@ -1056,15 +1056,17 @@ fn validate_trigger_branch(
             *untapped,
             payment.as_deref(),
         )?,
-        TriggerEventWitness::BecameStatus { status, object } => actions::validate_became_status(
-            txn,
-            source,
-            players,
-            death_controller,
-            pattern,
-            *status,
-            object,
-        )?,
+        TriggerEventWitness::BecameStatus { status, object, .. } => {
+            actions::validate_became_status(
+                txn,
+                source,
+                players,
+                death_controller,
+                pattern,
+                *status,
+                object,
+            )?
+        }
         TriggerEventWitness::Entered { entrant, movement } => zones::validate_entered(
             txn,
             source,

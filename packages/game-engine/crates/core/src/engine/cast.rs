@@ -2,7 +2,6 @@
 //! it owes and paid, and the facts only a cast has. The announcement steps
 //! and settlement are the only writers.
 use super::*;
-use mtg_contracts::kir::PermissionMana;
 
 /// CR 601.2b, 702.33c-d: an option announced for a spell, and how often.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,6 +56,22 @@ impl OptionRef {
             Self::Printed(key) | Self::Choosing { key, .. } => definition.cast_option(*key),
             Self::Granted(given) => Some(&given.option),
         }
+    }
+
+    /// The option with the one cost this names.
+    pub(super) fn priced<'d>(
+        &'d self,
+        definition: &'d Definition,
+    ) -> Option<std::borrow::Cow<'d, CastOption>> {
+        match self {
+            Self::Printed(key) => definition.priced_option(*key),
+            _ => self.resolve(definition).map(std::borrow::Cow::Borrowed),
+        }
+    }
+
+    /// Whether it is one cost of a required choice.
+    pub(super) fn one_of(&self) -> bool {
+        self.key().is_some_and(CastOptionKey::one_of)
     }
 
     pub(super) fn is(&self, key: CastOptionKey) -> bool {
@@ -285,7 +300,7 @@ pub enum BasePrice {
     /// CR 118.9: the price its permission states.
     Permission,
     /// CR 608.2g: the price the effect casting it states.
-    Effect(PlayCost),
+    Effect(PlayPrice),
     /// CR 702.37a, c.
     FaceDown,
 }
@@ -306,7 +321,7 @@ impl BasePrice {
             Self::Printed => true,
             Self::Permission => permission
                 .and_then(|id| txn.permission_cost(id))
-                .is_some_and(|cost| matches!(cost.alternative, Some(PermissionMana::OwnManaCost))),
+                .is_some_and(PlayPrice::own_mana),
             Self::Option { .. } | Self::Effect(_) | Self::FaceDown => false,
         }
     }

@@ -257,6 +257,7 @@ keywords! {
     Affinity "affinity" card();
     Aftermath "aftermath" card();
     Awaken "awaken" card();
+    Bargain "bargain" card();
     Bestow "bestow" card();
     Blitz "blitz" card();
     Buyback "buyback" card();
@@ -310,6 +311,7 @@ keywords! {
     Squad "squad" card();
     Storm "storm" card();
     Surge "surge" card();
+    Teamwork "teamwork" card();
     Undaunted "undaunted" card();
     Warp "warp" card();
     WebSlinging "web-slinging" card();

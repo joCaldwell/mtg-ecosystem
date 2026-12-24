@@ -33,12 +33,10 @@ fn activated_permanent_tap_program(d: &Definition, p: &SpellProgram) -> bool {
         )
         && d.activated.iter().any(|a| {
             &a.program == p
-                && a.cost.taps_source()
-                && !a
-                    .cost
-                    .has_source_object_cost(mtg_contracts::ChosenCostAction::Sacrifice)
-                && a.cost.chosen().is_none()
-                && a.cost.mana().is_some()
+                && a.cost().terms.taps_source()
+                && !a.cost().terms.source_act(mtg_contracts::Act::Sacrifice)
+                && a.cost().terms.things().is_none()
+                && a.cost().base().is_some()
         })
 }
 

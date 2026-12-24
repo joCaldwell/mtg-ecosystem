@@ -70,6 +70,9 @@ pub enum ProposedEvent {
     ChangeFace {
         object: ObjectId,
         change: FaceChange,
+        /// CR 107.3a: the X announced for turning it face up.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        x: Option<Quantity>,
     },
     /// CR 732.1: it becomes day or night.
     SetDayNight {

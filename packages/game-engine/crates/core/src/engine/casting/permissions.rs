@@ -2,14 +2,14 @@
 
 use super::{ExilePermission, GrantRoute, PlayPermissionId, SpellAnnouncement};
 use crate::engine::{
-    CardFace, CardId, CardKind, CastKeyword, CastZone, CostTerm, Definition, ExileDesignation,
-    FaceLayout, FunctioningZone, Kept, Object, ObjectId, PlayerId, ResolvedEffect,
+    CardFace, CardId, CardKind, CastKeyword, CastZone, Definition, ExileDesignation, FaceLayout,
+    FunctioningZone, Kept, LockedTerm, Object, ObjectId, PlayerId, ResolvedEffect,
     ResolvedEffectKind, RulesTxn, StackInstance, StaticEffect, Zone, attachments, cast_uses,
     effects, proposals, tokens,
 };
 use mtg_contracts::kir::{
-    PermissionCost, PermissionMana, PermissionRider, PlayAction, PlayHolder, PlayZone, Pred, Scope,
-    SetExpr, StaticRule, TurnUseLimit,
+    PermissionRider, PlayAction, PlayHolder, PlayPrice, PlayZone, Pred, Scope, SetExpr, StaticRule,
+    TurnUseLimit,
 };
 
 pub(super) enum PlayScope<'a> {
@@ -383,16 +383,45 @@ pub(in crate::engine) fn land_permission(
     if object.zone == (Zone::Hand { owner: player }) {
         return Ok(None);
     }
-    let gives = |id: &PlayPermissionId| {
-        (txn.permission_riders(id).iter()).any(|rider| rider.program().is_some())
-    };
-    let taken = (txn
+    Ok(taken_land_permission(txn, player, object, face)?
+        .filter(|(id, limited)| *limited || gives(txn, id))
+        .and_then(|(id, _)| cast_uses::StaticPlace::of_permission(&id)))
+}
+
+fn gives(txn: &RulesTxn, id: &PlayPermissionId) -> bool {
+    (txn.permission_riders(id).iter()).any(|rider| rider.program().is_some())
+}
+
+/// The permission the play is made under, and whether it is one with a limit.
+fn taken_land_permission(
+    txn: &RulesTxn,
+    player: PlayerId,
+    object: &Object,
+    face: CardFace,
+) -> Result<Option<(PlayPermissionId, bool)>, String> {
+    Ok((txn
         .play_permissions(player, object, face, true)?
         .into_iter())
-    .min_by_key(|(id, limit)| (limit.is_some(), gives(id)));
-    Ok(taken
-        .filter(|(id, limit)| limit.is_some() || gives(id))
-        .and_then(|(id, _)| cast_uses::StaticPlace::of_permission(&id)))
+    .map(|(id, limit)| (id, limit.is_some()))
+    .min_by_key(|(id, limited)| (*limited, gives(txn, id))))
+}
+
+/// CR 305.1: what allows a land play from outside the hand, to name on it.
+pub(in crate::engine) fn land_permission_source(
+    txn: &RulesTxn,
+    player: PlayerId,
+    object: &Object,
+    face: CardFace,
+) -> Result<Option<String>, String> {
+    if object.zone == (Zone::Hand { owner: player }) {
+        return Ok(None);
+    }
+    let taken = taken_land_permission(txn, player, object, face)?;
+    Ok(permission_oracle_id(
+        txn,
+        taken.as_ref().map(|(id, _)| id),
+        Some(object.id.card),
+    ))
 }
 /// CR 113.7a, 611.3a: the rule a static permission was read from.
 fn static_permission_rule<'a>(txn: &'a RulesTxn, id: &PlayPermissionId) -> Option<&'a StaticRule> {
@@ -410,7 +439,7 @@ fn static_permission_rule<'a>(txn: &'a RulesTxn, id: &PlayPermissionId) -> Optio
 pub(super) fn permission_cost<'a>(
     txn: &'a RulesTxn,
     permission: &PlayPermissionId,
-) -> Option<&'a PermissionCost> {
+) -> Option<&'a PlayPrice> {
     match permission {
         PlayPermissionId::Static { .. } => match static_permission_rule(txn, permission)? {
             StaticRule::PlayPermission { cost, .. } => cost.as_ref(),
@@ -430,8 +459,7 @@ pub(super) fn permission_cost<'a>(
         }
         // CR 702.170d.
         PlayPermissionId::Exile(ExileDesignation::Plotted) => {
-            static FREE: std::sync::LazyLock<PermissionCost> =
-                std::sync::LazyLock::new(PermissionCost::free);
+            static FREE: std::sync::LazyLock<PlayPrice> = std::sync::LazyLock::new(PlayPrice::free);
             Some(&FREE)
         }
         _ => None,
@@ -464,21 +492,19 @@ pub(super) fn permission_spend(
 }
 /// CR 601.2f-h: the nonmana terms of the route a cast takes from `from`: its
 /// permission's, else those of the option that opens its graveyard.
-pub(super) fn route_terms<'d>(
-    txn: &'d RulesTxn,
-    definition: &'d Definition,
+pub(super) fn route_terms(
+    txn: &RulesTxn,
+    definition: &Definition,
     from: Zone,
     permission: Option<&PlayPermissionId>,
-) -> std::borrow::Cow<'d, [CostTerm]> {
+) -> Vec<LockedTerm> {
     match permission {
-        Some(id) => txn
-            .permission_cost(id)
-            .map_or(&[][..], |cost| &cost.terms)
-            .into(),
+        Some(id) => {
+            (txn.permission_cost(id)).map_or_else(Vec::new, |cost| cost.cost().terms.fixed().0)
+        }
         None if matches!(from, Zone::Graveyard { .. }) => (definition.opening(CastZone::Graveyard))
-            .map_or_else(Vec::new, |(_, option)| option.fixed_terms())
-            .into(),
-        None => std::borrow::Cow::Borrowed(&[]),
+            .map_or_else(Vec::new, |(_, option)| option.fixed_terms().0),
+        None => vec![],
     }
 }
 /// CR 118.6, 202.1b, 712.6d: "equal to that card's mana cost" pays nothing
@@ -491,8 +517,7 @@ pub(in crate::engine) fn permission_mana_payable(
     !permission
         .and_then(|id| txn.permission_cost(id))
         .is_some_and(|cost| {
-            cost.alternative == Some(PermissionMana::OwnManaCost)
-                && definition.characteristics.front_face_mana_value.is_some()
+            cost.own_mana() && definition.characteristics.front_face_mana_value.is_some()
         })
 }
 /// CR 119.4, 601.2f-h: a route's life payment needs that much life, which
@@ -509,7 +534,7 @@ pub(in crate::engine) fn route_life_payable(
     let permission = cast.play_permission.as_ref();
     (txn.route_terms(definition, cast.cast_from, permission)
         .iter())
-    .find_map(CostTerm::life)
+    .find_map(|term| term.life()?.fixed())
     .map_or(Ok(true), |amount| {
         crate::engine::chosen_cost::life_in_reach(txn, cast.player, amount, asks_mana)
     })
@@ -519,7 +544,7 @@ pub(super) fn valid_play_scope(
     what: &SetExpr,
     player: PlayerId,
     kind: &ResolvedEffectKind,
-    printed_cost: Option<&PermissionCost>,
+    printed_cost: Option<&PlayPrice>,
     printed_spend: Option<mtg_contracts::kir::SpendAs>,
     live: bool,
 ) -> bool {
@@ -620,7 +645,7 @@ pub(in crate::engine) fn casts_face_down(
         PlayPermissionId::Static { .. }
         | PlayPermissionId::Resolved(_)
         | PlayPermissionId::Exile(ExileDesignation::Adventure | ExileDesignation::Warped) => {
-            (txn.permission_cost(id)).is_none_or(|cost| cost.alternative.is_none())
+            (txn.permission_cost(id)).is_none_or(|cost| !cost.replaces())
         }
         // The foretell cost, no cost, or what the resolving instruction says.
         PlayPermissionId::Exile(ExileDesignation::Foretold | ExileDesignation::Plotted)

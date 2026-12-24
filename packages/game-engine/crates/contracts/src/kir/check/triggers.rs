@@ -254,9 +254,7 @@ impl Walk<'_, '_> {
         in_control: bool,
     ) -> Result<(), KirError> {
         if self.scan {
-            if let ReflexiveWhen::Did { of, .. } = when {
-                self.past_reads.insert(*of);
-            }
+            self.past_reads.insert(when.of);
             self.scan_takes(take)?;
             if self.event_subject.is_some() {
                 for program in node.created_programs() {
@@ -268,49 +266,50 @@ impl Walk<'_, '_> {
         if in_control {
             return unaudited("reflexive trigger control scope");
         }
-        let performed = match when {
-            // Admitted only as its payment's body (`IfPays`).
-            ReflexiveWhen::Paid => {
-                return unaudited("reflexive trigger outside its payment");
+        let ReflexiveWhen { of, filter } = when;
+        // CR 603.12, 118.12: starting to pay a price is the event.
+        if let Some(pay) = of.kept_id().and_then(|id| self.kept_payment(id)) {
+            if !filter.is_empty() {
+                return unaudited("reflexive trigger about one of several objects");
             }
-            // CR 603.12: "When you do" names an earlier action, the
-            // controller's own, whose result amount counts it
-            // (`performed_producer`).
-            ReflexiveWhen::Did { of, filter } => {
-                let Some(producer) = of.kept_id().and_then(|id| self.producer(id)) else {
-                    return unaudited(signatures::PerformedRejection::Producer.detail());
-                };
-                let (moves, singleton, zone) = match producer.performed {
-                    Ok(moves) => (moves, producer.one(), producer.reaches().cloned()),
-                    Err(rejection) => return unaudited(rejection.detail()),
-                };
-                // CR 603.12a: with several, it would trigger for each. A
-                // tap keeps what was tapped before, too.
-                if !filter.is_empty() {
-                    if !singleton || !matches!(producer.verb(), Some(EvaluatedVerb::Discard)) {
-                        return unaudited("reflexive trigger about one of several objects");
-                    }
-                    self.set(&SetExpr::Past {
-                        of: *of,
-                        reached: None,
-                        filter: filter.clone(),
-                    })?;
-                }
-                // The witness carries the one movement, which must
-                // arrive in its verb's own zone (CR 400.7, 608.2c).
-                if moves {
-                    let Some(zone) = zone.filter(|_| singleton) else {
-                        return unaudited("reflexive movement requires one moved object");
-                    };
-                    self.set(&SetExpr::Past {
-                        of: *of,
-                        reached: Some(zone),
-                        filter: Pred::default(),
-                    })?;
-                }
-                moves.then_some(*of)
-            }
+            let (event, x) = (self.paid_event(&pay)?, pay.chooses_x());
+            return self.reflexive_texts(node, None, event.as_ref(), x);
+        }
+        // CR 603.12: "When you do" names an earlier action, the
+        // controller's own, whose result amount counts it
+        // (`performed_producer`).
+        let Some(producer) = of.kept_id().and_then(|id| self.producer(id)) else {
+            return unaudited(signatures::PerformedRejection::Producer.detail());
         };
+        let (moves, singleton, zone) = match producer.performed {
+            Ok(moves) => (moves, producer.one(), producer.reaches().cloned()),
+            Err(rejection) => return unaudited(rejection.detail()),
+        };
+        // CR 603.12a: with several, it would trigger for each. A
+        // tap keeps what was tapped before, too.
+        if !filter.is_empty() {
+            if !singleton || !matches!(producer.verb(), Some(EvaluatedVerb::Discard)) {
+                return unaudited("reflexive trigger about one of several objects");
+            }
+            self.set(&SetExpr::Past {
+                of: *of,
+                reached: None,
+                filter: filter.clone(),
+            })?;
+        }
+        // The witness carries the one movement, which must
+        // arrive in its verb's own zone (CR 400.7, 608.2c).
+        if moves {
+            let Some(zone) = zone.filter(|_| singleton) else {
+                return unaudited("reflexive movement requires one moved object");
+            };
+            self.set(&SetExpr::Past {
+                of: *of,
+                reached: Some(zone),
+                filter: Pred::default(),
+            })?;
+        }
+        let performed = moves.then_some(*of);
         self.reflexive_texts(node, performed, None, false)
     }
 

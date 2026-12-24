@@ -10,7 +10,7 @@ use crate::engine::{
     RulesTxn, StackId, StackInstance, TurnStep, Zone, day_night, optional_costs,
     resolution_triggers, spell_copy, tokens,
 };
-use mtg_contracts::kir::{HistoryCombatRole, Ref};
+use mtg_contracts::kir::{HistoryCombatRole, KeywordAction, Ref};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn validate_history_appearance(
@@ -423,7 +423,7 @@ fn validate_keyword_action_fact<'a>(
     {
         txn.validate_fact_identity(object)?;
         if *paid != action
-            || action != mtg_contracts::kir::KeywordAction::Exert
+            || !matches!(action, KeywordAction::Exert | KeywordAction::Behold)
             || object.zone != Zone::Battlefield
             || object.controller != record.player
         {

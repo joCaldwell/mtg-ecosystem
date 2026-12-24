@@ -22,6 +22,11 @@
 .blocks :is(.head, .dot) { fill: var(--game-line); stroke: rgb(0 0 0 / .8); stroke-width: 1.5px; }
 .blocks :is(.draw, .settle) { stroke-dasharray: none; animation: fade 90ms ease-out backwards; }
 .blocks [data-back] { opacity: .3; }
+/* Whose mana pays another source: under the same things, thinner than a fight. */
+.arrows.funds { z-index: 5; }
+.funds .halo { stroke: rgb(0 0 0 / .5); stroke-width: 4px; }
+.funds .line { stroke-width: 1.75px; }
+.funds :is(.head, .dot) { fill: var(--game-line); stroke: rgb(0 0 0 / .6); stroke-width: 1px; }
 @keyframes draw { from { stroke-dashoffset: 1; } }
 @keyframes fade { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .arrows :is(.draw, .settle) { animation: none; } }

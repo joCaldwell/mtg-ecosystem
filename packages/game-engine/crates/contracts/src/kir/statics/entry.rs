@@ -309,15 +309,11 @@ pub(super) fn validate_entry(
             optional,
             each: Some(each),
         } => {
-            let one = crate::ChosenObjectCost {
-                count: crate::CostQuantity::fixed(1),
-                ..cost.clone()
-            };
             if on_battlefield
                 && !optional
-                && cost.action == crate::ChosenCostAction::Sacrifice
-                && matches!(cost.count, crate::CostQuantity::AnyNumber)
-                && one.valid()
+                && cost.act == crate::kir::Act::Sacrifice
+                && matches!(cost.n, crate::kir::CostN::Any)
+                && cost.valid_counting_x()
                 && each.counter.admitted()
                 && each
                     .amount
@@ -336,26 +332,19 @@ pub(super) fn validate_entry(
             each: None,
         } => {
             let action = matches!(
-                cost.action,
-                crate::ChosenCostAction::Sacrifice | crate::ChosenCostAction::Discard
+                cost.act,
+                crate::kir::Act::Sacrifice | crate::kir::Act::Discard
             );
             if on_battlefield
                 && action
                 && cost.valid()
                 && cost
-                    .fixed_count()
+                    .count()
                     .is_some_and(|count| count == 1 || count > 1 && !optional)
             {
                 Ok(())
             } else {
                 invalid("entry-gift")
-            }
-        }
-        StaticEffect::EntersWithAnnouncedXCounters { kind } => {
-            if on_battlefield && kind.admitted() {
-                Ok(())
-            } else {
-                invalid("entry-counters:announced-x")
             }
         }
         StaticEffect::EntersWithCounters {
@@ -397,7 +386,8 @@ pub(super) fn validate_entry(
                 && scope
                 && otherwise.as_deref().is_none_or(declined_entry)
                 && entry_counter_kind(kind, affects)
-                && entry_amount(amount, definition)
+                && (entry_amount(amount, definition)
+                    || *affects == Scope::Source && *amount == Amount::announced_x())
             {
                 Ok(())
             } else {

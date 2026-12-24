@@ -446,6 +446,31 @@ fn given_entry_statics(
         .collect())
 }
 
+/// CR 614.12a, 702.136b: the instances that ask whether `previous` takes its
+/// counters, in the order they ask.
+pub(in crate::engine) fn entry_counter_asks(
+    txn: &RulesTxn,
+    previous: ObjectId,
+    controller: PlayerId,
+) -> Result<Vec<u32>, String> {
+    let draft = txn.entry_draft(previous, controller, None, &EntryModifiers::default())?;
+    let definition = entry_definition(txn, &draft, None)?;
+    let given = given_entry_statics(txn, previous, &draft, None)?;
+    Ok((definition.static_abilities.iter().chain(&given).zip(0..))
+        .filter(|(ability, _)| {
+            matches!(
+                ability.effect,
+                StaticEffect::EntersWithCounters {
+                    affects: Scope::Source,
+                    otherwise: Some(_),
+                    ..
+                }
+            )
+        })
+        .map(|(_, instance)| instance)
+        .collect())
+}
+
 /// The entrant's own entry statics: its entry choice and the counters it
 /// enters with (CR 614.1c, 614.12, 715.3a).
 fn own_entry_statics(
@@ -469,7 +494,6 @@ fn own_entry_statics(
                         affects: Scope::Source,
                         ..
                     }
-                    | StaticEffect::EntersWithAnnouncedXCounters { .. }
                     | StaticEffect::ChooseOnEntry { .. }
             )
         })
@@ -529,7 +553,7 @@ fn own_entry_statics(
         false => &definition.static_abilities,
     };
     for (instance, ability) in printed.iter().chain(&given).enumerate() {
-        let mut instead = None;
+        let instead;
         let (kind, count) = match &ability.effect {
             StaticEffect::EntersWithCounters {
                 affects: Scope::Source,
@@ -570,6 +594,14 @@ fn own_entry_statics(
                 // incoming controller checked by entry_rules.
                 let count = match amount {
                     Amount::History { query } => history(query)?,
+                    // CR 107.3m: only the spell whose resolution causes this
+                    // entry supplies X. All other entries use zero.
+                    amount if *amount == Amount::announced_x() => modifiers
+                        .resolving_spell
+                        .map(|id| txn.entry(id))
+                        .transpose()?
+                        .and_then(|spell| spell.declaration.x.clone())
+                        .unwrap_or_default(),
                     Amount::Times { factor, of } if let Amount::History { query } = &**of => {
                         let mut count = history(query)?;
                         count.multiply(factor);
@@ -579,17 +611,6 @@ fn own_entry_statics(
                         .cost_amount(entrant, amount)?
                         .ok_or("unsupported entry counter amount")?,
                 };
-                (kind, count)
-            }
-            StaticEffect::EntersWithAnnouncedXCounters { kind } => {
-                // CR 107.3m: only the spell whose resolution causes this
-                // entry supplies X. All other entries use zero.
-                let count = modifiers
-                    .resolving_spell
-                    .map(|id| txn.entry(id))
-                    .transpose()?
-                    .and_then(|spell| spell.declaration.x.clone())
-                    .unwrap_or_default();
                 (kind, count)
             }
             _ => continue,

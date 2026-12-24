@@ -77,7 +77,7 @@ pub enum ManaHint {
     /// priority, casts, activations, and the special actions that cost mana
     /// (unlock a door, turn face up, foretell, suspend); the casts a
     /// resolving instruction offers; while announcing a spell's costs, its
-    /// options.
+    /// options; at a question for one target that sets the price, targets.
     ShortCasts {
         candidates: Vec<u32>,
         /// Only while announcing a spell's costs: choosing none of the options
@@ -87,19 +87,20 @@ pub enum ManaHint {
         none_short: bool,
     },
     /// A cost announcement's outcomes by candidate index: `short` provably
-    /// can't be paid; `only`, the one outcome left, pays no life and may be
-    /// announced by the host, after which `Answer::Back` is offered.
+    /// can't be paid. `announce` pays no life and may be announced by the
+    /// host, after which `Answer::Back` is offered: it is the one outcome
+    /// left, or the open ones differ only in color and no text reads which
+    /// colors are spent.
     CostOutcomes {
         short: Vec<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        only: Option<u32>,
+        announce: Option<u32>,
     },
     /// The greatest X this player could pay for.
     HighestX {
         x: Quantity,
     },
     Insufficient,
-    Delve,
 }
 
 impl<S: Space> Decision<S> {
@@ -355,6 +356,9 @@ pub enum CostChoiceAction<C = String> {
     ReturnToHand,
     Sacrifice,
     Tap,
+    Untap,
+    Exert,
+    Behold,
     PlaceCounters {
         counter: C,
         amount: Quantity,
@@ -376,6 +380,9 @@ impl<C> CostChoiceAction<C> {
             Self::ReturnToHand => CostChoiceAction::ReturnToHand,
             Self::Sacrifice => CostChoiceAction::Sacrifice,
             Self::Tap => CostChoiceAction::Tap,
+            Self::Untap => CostChoiceAction::Untap,
+            Self::Exert => CostChoiceAction::Exert,
+            Self::Behold => CostChoiceAction::Behold,
             Self::PlaceCounters { counter, amount } => CostChoiceAction::PlaceCounters {
                 counter: f(counter),
                 amount,
@@ -408,16 +415,20 @@ impl<S: Space> Action<S> {
     }
 }
 
-impl<C> From<mtg_contracts::ChosenCostAction> for CostChoiceAction<C> {
-    fn from(action: mtg_contracts::ChosenCostAction) -> Self {
-        use mtg_contracts::ChosenCostAction;
-        match action {
-            ChosenCostAction::Discard => Self::Discard,
-            ChosenCostAction::Exile { from } => Self::Exile { from: from.into() },
-            ChosenCostAction::Reveal => Self::Reveal,
-            ChosenCostAction::ReturnToHand => Self::ReturnToHand,
-            ChosenCostAction::Sacrifice => Self::Sacrifice,
-            ChosenCostAction::Tap => Self::Tap,
+impl<C> From<&mtg_contracts::Things> for CostChoiceAction<C> {
+    fn from(cost: &mtg_contracts::Things) -> Self {
+        use mtg_contracts::{Act, CostCardZone};
+        let from = (cost.any_of.first()).map_or(CostCardZone::Graveyard, |part| part.zone);
+        match cost.act {
+            Act::Discard => Self::Discard,
+            Act::Exile => Self::Exile { from: from.into() },
+            Act::Reveal => Self::Reveal,
+            Act::Return => Self::ReturnToHand,
+            Act::Sacrifice => Self::Sacrifice,
+            Act::Tap => Self::Tap,
+            Act::Untap => Self::Untap,
+            Act::Exert => Self::Exert,
+            Act::Behold => Self::Behold,
         }
     }
 }

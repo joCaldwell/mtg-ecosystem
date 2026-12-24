@@ -137,9 +137,7 @@ pub(super) fn step_chooser_answer(
         | Stage::Ask(AskKind::Choosing { .. })
         | Stage::Ask(AskKind::Divide { .. })
         | Stage::Ask(AskKind::Mana { .. })
-        | Stage::Ask(AskKind::PickInspected { .. })
-        | Stage::Ask(AskKind::ScalarPayment { .. })
-        | Stage::Ask(AskKind::ObjectPayment { .. }) => {
+        | Stage::Ask(AskKind::PickInspected { .. }) => {
             return Err("unexpected kernel input".into());
         }
     }
@@ -544,7 +542,6 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
             .control_players(task, player)?
             .into_iter()
             .any(|player| txn.is_live(player)),
-        Node::UnlessPays { node, .. } => txn.performable(&task.child(0), node)?,
         // CR 122.5, 608.2d: a move needs both live ends and the counters.
         Node::Do(verb @ Verb::TransferCounters { .. }) => task.transfer_possible(txn, verb)?,
         // CR 608.2d: a counter kind can be chosen only when the move it

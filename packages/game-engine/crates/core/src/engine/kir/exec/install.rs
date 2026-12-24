@@ -179,9 +179,9 @@ fn installed_rule_kinds(
                             SpellGift::TapPayment { keyword: *keyword }
                         }
                         SpellRuleGift::AsThoughFlash => SpellGift::AsThoughFlash,
-                        SpellRuleGift::Cost { change, multiplier } => SpellGift::Cost {
-                            change: change.clone(),
-                            times: (multiplier.as_ref())
+                        SpellRuleGift::Cost(change) => SpellGift::Cost {
+                            change: change.by.clone(),
+                            times: (change.for_each.as_ref())
                                 .map(|by| txn.kernel_amount(frame, by))
                                 .transpose()?
                                 .map(|times| times.max(Quantity::zero())),

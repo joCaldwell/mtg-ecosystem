@@ -210,9 +210,10 @@ impl<'a> Binder<'a> {
         // the source keeps, read from it as it is now or, once it has left,
         // as it last existed.
         if self.task.is_some() && is.reads_bound_answer() || is.reads_kept_answer() {
-            let kept = (is.reads_kept_answer())
-                .then(|| self.source_kept(txn))
-                .unwrap_or_default();
+            let kept = match is.reads_kept_answer() {
+                true => self.source_kept(txn),
+                false => Default::default(),
+            };
             is = Cow::Owned(is.answered(&mut |of| match (of.answer_link(), self.task) {
                 (Some(link), _) => Ok(Some(Kept::all(&kept).value(link).cloned())),
                 (None, Some(task)) => {

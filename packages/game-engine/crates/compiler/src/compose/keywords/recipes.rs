@@ -42,20 +42,15 @@ impl Instance<'_> {
     }
 
     /// Its cost, as an activated ability pays it.
-    pub(super) fn cost(&self) -> Result<costs::Paid, Failure> {
+    pub(super) fn cost(&self) -> Result<Cost, Failure> {
         costs::keyword_paid(self.keyword, self.line)
     }
 
     /// CR 118.12a: its cost, as one payment while its ability resolves.
-    pub(super) fn payment(&self) -> Result<kir::ResolutionCost, Failure> {
+    pub(super) fn payment(&self) -> Result<kir::Price, Failure> {
         self.cost()?;
         let costs = self.keyword.cost.as_deref().unwrap_or_default();
-        let payment =
-            control::sentence_payment(costs, None).map_err(|_| self.refuse("resolving:cost"))?;
-        match payment.life() {
-            Some(life) if life.as_fixed().is_none() => Err(self.refuse("resolving:cost")),
-            _ => Ok(payment),
-        }
+        control::printed_price(costs, None).map_err(|_| self.refuse("resolving:cost"))
     }
 
     /// CR 702.6a: "Activate only ..." after its cost.
@@ -272,7 +267,12 @@ fn row(name: K) -> Option<Row> {
         K::Craft => permanent(&[&["cost", "materials"]], craft),
         K::Crew => permanent(NUMBER, crew),
         K::Equip => permanent(
-            &[&["cost"], &["cost", "filter"], &["cost", "restriction"]],
+            &[
+                &["cost"],
+                &["cost", "costModifications"],
+                &["cost", "filter"],
+                &["cost", "restriction"],
+            ],
             equip,
         ),
         K::LevelUp | K::Outlast => permanent(COST, counter_activation),
@@ -325,6 +325,7 @@ fn row(name: K) -> Option<Row> {
             ..any(&[&["amount", "cost"], &[]], suspended)
         },
         K::Aftermath
+        | K::Bargain
         | K::Changeling
         | K::Conspire
         | K::Convoke
@@ -335,8 +336,9 @@ fn row(name: K) -> Option<Row> {
         | K::JumpStart
         | K::Rebound
         | K::Retrace => casting(NONE),
-        K::Casualty => casting(NUMBER),
+        K::Casualty | K::Teamwork => casting(NUMBER),
         K::Gift => casting(&[&["gift"]]),
+        K::Kicker => casting(&[&["cost"], &["additionalCosts"]]),
         K::Enchant => casting(&[&["filter"], &["enchantPlayer"]]),
         K::Awaken | K::Impending => casting(NUMBER_COST),
         K::Bestow
@@ -355,7 +357,6 @@ fn row(name: K) -> Option<Row> {
         | K::Foretell
         | K::Freerunning
         | K::Harmonize
-        | K::Kicker
         | K::Madness
         | K::Mayhem
         | K::Megamorph
@@ -552,7 +553,7 @@ pub(crate) fn expand(instance: &Instance<'_>) -> Result<Recipe, Failure> {
     // bloodthirst, or the line itself, defines it as.
     if keyword.amount.is_some()
         && keyword.bindings.is_none()
-        && !(name == K::Bloodthirst && is_x(keyword))
+        && !(matches!(name, K::Bloodthirst | K::Reinforce) && is_x(keyword))
     {
         instance.n()?;
     }

@@ -12,7 +12,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use chosen_cost::{ChosenFunding, FundingVerdict};
-use mtg_contracts::{ChosenObjectCost, ModalSpell, ModeChooser};
+use mtg_contracts::{ModalSpell, ModeChooser, Things};
 
 /// The announced mode indexes in printed order and each mode's printed line.
 pub(super) type AnnouncedModes = (Vec<u8>, Vec<String>);
@@ -96,7 +96,7 @@ impl RulesTxn {
     pub(super) fn mode_payment_objects(
         &self,
         entry: &StackInstance,
-    ) -> Result<Option<(ChosenObjectCost, Vec<ObjectId>)>, String> {
+    ) -> Result<Option<(Things, Vec<ObjectId>)>, String> {
         mode_payment_objects(self, entry)
     }
 
@@ -311,7 +311,7 @@ fn legal_selections<'a>(
 fn mode_payment_objects(
     txn: &RulesTxn,
     entry: &StackInstance,
-) -> Result<Option<(ChosenObjectCost, Vec<ObjectId>)>, String> {
+) -> Result<Option<(Things, Vec<ObjectId>)>, String> {
     payment_objects_for_mode(txn, entry, entry.declaration.modes)
 }
 
@@ -319,7 +319,7 @@ fn payment_objects_for_mode(
     txn: &RulesTxn,
     entry: &StackInstance,
     mask: Option<u8>,
-) -> Result<Option<(ChosenObjectCost, Vec<ObjectId>)>, String> {
+) -> Result<Option<(Things, Vec<ObjectId>)>, String> {
     let (true, Some(mask)) = (entry.kind.is_spell(), mask) else {
         return Ok(None);
     };
@@ -327,19 +327,18 @@ fn payment_objects_for_mode(
         .modal_declaration(entry)?
         .ok_or("missing spell mode declaration")?;
     let cost = modal
-        .selected_cost_terms(mask, txn.is_spell_copy(entry))?
+        .selected_cost(mask, txn.is_spell_copy(entry))?
+        .terms
+        .0
         .into_iter()
         .find_map(|term| match term {
-            CostTerm::Object {
-                cost: ObjectCost::Chosen(cost),
-            } => Some(cost),
+            CostTerm::Things(cost) => Some(cost),
             _ => None,
         });
     let Some(cost) = cost else {
         return Ok(None);
     };
-    let eligible =
-        txn.eligible_cost_objects(entry.controller, entry.source_id()?, &cost, false, true)?;
+    let eligible = txn.eligible_cost_objects(entry.controller, entry.source_id()?, &cost, false)?;
     Ok(Some((cost, eligible)))
 }
 
@@ -350,12 +349,10 @@ fn can_pay_mode(txn: &RulesTxn, entry: &StackInstance, mask: u8) -> Result<bool,
     if eligible.len() < cost.least_count() {
         return Ok(false);
     }
-    let definition = txn.stack_definition(entry)?;
     // These announcements can still change the mana due. Their own payment
     // window checks the locked cost once those choices are available.
     if costs::entry_symbols(txn, entry)?.x > 0
         || payments::open_tap_keywords(txn, entry)?.any()
-        || definition.delve
         || !txn.entry_hybrid_symbols(entry)?.is_empty()
         || !txn.optional_cost_declarations(entry)?.is_empty()
     {

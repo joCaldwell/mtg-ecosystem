@@ -1,10 +1,13 @@
 //! Spell and activation static rules: cost changes, uncounterable, split-second, and flash permissions.
 use mtg_contracts::KeywordAbility;
-use mtg_contracts::kir::{Amount, CastOrigin, Layer, StaticEffect, StaticRule, ZoneExpr};
+use mtg_contracts::kir::{
+    CastOrigin, Layer, Priced, PricedAction, StaticEffect, StaticRule, ZoneExpr,
+};
 use mtg_contracts::{CardFace, Characteristics, Definition, FunctioningZone, Quantity};
 
 use crate::engine::{
-    FaceDown, Object, ObjectId, PlayerId, RulesTxn, SpellGift, Zone, costs, spell_gifts, triggers,
+    FaceDown, Object, ObjectId, PlayerId, RulesTxn, SpellGift, StackInstance, Zone, costs,
+    spell_gifts, triggers,
 };
 
 use super::{Facts, ReadAt};
@@ -45,7 +48,13 @@ impl RulesTxn {
     /// stack, even when a triggered ability is above it.
     #[inline]
     pub(in crate::engine) fn stack_restricts_actions(&self) -> Result<bool, String> {
-        stack_restricts_actions(self)
+        Ok(stack_restrictor(self)?.is_some())
+    }
+
+    /// The spell that makes [`Self::stack_restricts_actions`] true.
+    #[inline]
+    pub(in crate::engine) fn stack_restrictor(&self) -> Result<Option<&StackInstance>, String> {
+        stack_restrictor(self)
     }
 
     #[inline]
@@ -87,6 +96,15 @@ impl RulesTxn {
         targets: &[ObjectId],
     ) -> Result<(Vec<costs::LockedChange>, costs::OpenCut), String> {
         static_activation_changes(self, source, activator, mana_ability, keyword, targets)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn static_action_changes(
+        &self,
+        player: PlayerId,
+        action: PricedAction,
+    ) -> Result<Vec<costs::LockedChange>, String> {
+        static_action_changes(self, player, action)
     }
 
     #[inline]
@@ -141,7 +159,7 @@ fn spell_static_rules<'a>(
         .into_iter())
 }
 
-fn stack_restricts_actions(txn: &RulesTxn) -> Result<bool, String> {
+fn stack_restrictor(txn: &RulesTxn) -> Result<Option<&StackInstance>, String> {
     for entry in &txn.state.rules.stack {
         let Some(source) = entry.source.and_then(|source| txn.current(source).ok()) else {
             continue;
@@ -160,10 +178,10 @@ fn stack_restricts_actions(txn: &RulesTxn) -> Result<bool, String> {
                     )
                 })
         {
-            return Ok(true);
+            return Ok(Some(entry));
         }
     }
-    Ok(false)
+    Ok(None)
 }
 
 fn has_uncounterable_static(
@@ -228,16 +246,23 @@ fn static_cost_changes(
     let mut changes = Vec::new();
     let mut open = costs::OpenCut::None;
     for (source, rule) in txn.spell_static_rules(&object, definition, |r| {
-        matches!(r, StaticRule::SpellCost { .. })
+        matches!(
+            r,
+            StaticRule::CostChange {
+                of: Priced::Spells { .. },
+                ..
+            }
+        )
     })? {
-        let StaticRule::SpellCost {
-            affects,
-            caster: who,
+        let StaticRule::CostChange {
+            of:
+                Priced::Spells {
+                    affects,
+                    caster: who,
+                    cast_from,
+                    cast_if,
+                },
             change,
-            multiplier,
-            targets: wanted,
-            cast_from,
-            cast_if,
         } = rule
         else {
             continue;
@@ -257,31 +282,9 @@ fn static_cost_changes(
             // yet in the turn's history.
             && txn.condition_holds(source, cast_if.as_ref(), ReadAt::Now)?
         {
-            // CR 601.2c, 601.2f: "if it targets [a permanent]" reads the
-            // targets announced; before them the quote is a bound.
-            if let Some(wanted) = wanted {
-                open = open.max(costs::OpenCut::of(change));
-                if !txn.chosen_target_in(wanted, source, chosen)? {
-                    continue;
-                }
-            }
-            let mut change = change.clone();
-            if let Some(amount) = multiplier {
-                let multiplier = match amount {
-                    // CR 601.2c, 601.2f, 115.3: the spell being cast's
-                    // announced target instances, beyond the first few.
-                    Amount::SpellTargets { beyond } => {
-                        open = open.max(costs::OpenCut::of(&change));
-                        Quantity::from(i64::from(targets.saturating_sub(*beyond)))
-                    }
-                    _ => txn
-                        .cost_amount(source, amount)?
-                        .ok_or("invalid static cost multiplier")?,
-                };
-                let mana = change.mana_mut();
-                *mana = mana.times(&multiplier)?;
-            }
-            changes.push(costs::LockedChange::capture(txn, source.id, change));
+            changes.extend(costs::LockedChange::made(
+                txn, source, change, targets, chosen, &mut open,
+            )?);
         }
     }
     // CR 601.2f, 611.2f: and the changes resolved rules make to it.
@@ -321,28 +324,35 @@ fn static_activation_changes(
     }
     let mut rules = txn
         .live_static_rules(txn.battlefield_statics(None)?, |r| {
-            matches!(r, StaticRule::ActivationCost { .. })
+            matches!(
+                r,
+                StaticRule::CostChange {
+                    of: Priced::Abilities { .. },
+                    ..
+                }
+            )
         })?
         .into_iter()
         .filter_map(|(static_source, rule)| match rule {
-            StaticRule::ActivationCost {
-                affects,
-                abilities,
-                activator: who,
+            StaticRule::CostChange {
+                of:
+                    Priced::Abilities {
+                        affects,
+                        abilities,
+                        activator: who,
+                        keyword: named,
+                    },
                 change,
-                keyword: named,
-                targets: chosen,
             } if abilities.covers(mana_ability)
                 && named.is_none_or(|named| keyword.is_some_and(|k| k.counts_as(named)))
                 && txn.static_player(who, txn.seats(static_source), activator)
-                // `Anywhere` (KIR admits it only with a keyword and no
-                // filter): the ability wherever it functions.
+                // `Anywhere` (KIR admits it only with no filter): the ability wherever it functions.
                 && affects.zone().is_none_or(|zone| {
                     *zone == ZoneExpr::Anywhere
                         || crate::engine::layers::types::zone_reaches(zone, target)
                 }) =>
             {
-                Some((static_source, affects, change, chosen))
+                Some((static_source, affects, change))
             }
             _ => None,
         })
@@ -355,25 +365,63 @@ fn static_activation_changes(
     let facts = txn.facts_now(target, None)?;
     let mut changes = Vec::new();
     let mut open = costs::OpenCut::None;
-    for (static_source, affects, change, chosen) in rules {
+    for (static_source, affects, change) in rules {
         if !txn.action_scope_matches(affects, static_source, &facts, None)? {
             continue;
         }
-        if let Some(chosen) = chosen {
-            // CR 115.1, 601.2c: "that target [this]": some chosen target is
-            // in the scope.
-            open = open.max(costs::OpenCut::of(change));
-            if !txn.chosen_target_in(chosen, static_source, targets)? {
-                continue;
-            }
-        }
-        changes.push(costs::LockedChange::capture(
+        changes.extend(costs::LockedChange::made(
             txn,
-            static_source.id,
-            change.clone(),
-        ));
+            static_source,
+            change,
+            0,
+            targets,
+            &mut open,
+        )?);
     }
     Ok((changes, open))
+}
+
+/// CR 116.2, 601.2f by analogy: the changes battlefield statics make to what
+/// `player` pays for a special action.
+fn static_action_changes(
+    txn: &RulesTxn,
+    player: PlayerId,
+    action: PricedAction,
+) -> Result<Vec<costs::LockedChange>, String> {
+    let wanted = |r: &StaticRule| {
+        matches!(
+            r,
+            StaticRule::CostChange {
+                of: Priced::Action { .. },
+                ..
+            }
+        )
+    };
+    let mut changes = vec![];
+    for (maker, rule) in txn.live_static_rules(txn.battlefield_statics(None)?, wanted)? {
+        if let StaticRule::CostChange {
+            of:
+                Priced::Action {
+                    action: of,
+                    player: who,
+                },
+            change,
+        } = rule
+            && *of == action
+            && txn.static_player(who, txn.seats(maker), player)
+        {
+            let mut open = costs::OpenCut::None;
+            changes.extend(costs::LockedChange::made(
+                txn,
+                maker,
+                change,
+                0,
+                &[],
+                &mut open,
+            )?);
+        }
+    }
+    Ok(changes)
 }
 
 fn has_flash_permission(

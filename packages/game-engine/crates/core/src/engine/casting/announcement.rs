@@ -7,7 +7,7 @@ use crate::engine::proposals::{self, Prices};
 use crate::engine::{
     AnnouncementOrigin, BatchCause, CardFace, CastDeparture, CastKeyword, CastOption, CastZone,
     Casting, Characteristics, ChosenOption, Definition, EffectId, Event, FaceDown, FaceLayout,
-    Frame, Object, ObjectBefore, ObjectId, PlayCost, PlayerId, Quantity, ResolvedEffectKind,
+    Frame, Object, ObjectBefore, ObjectId, PlayPrice, PlayerId, Quantity, ResolvedEffectKind,
     RuleError, RulesTxn, SpellTiming, StackDeparture, StackId, StackInstance, StackKind, Zone,
     attachments, cast, cast_from, condition, costs, history_query, optional_costs, play_window,
     publish, stack_costs, triggers,
@@ -44,7 +44,7 @@ pub(in crate::engine) fn begin_cast_values<'a>(
 
 /// CR 201.2a, 708.2a, 709.4b: the names of the spell `face` would be: none
 /// face down, and both halves' when they are fused.
-fn proposed_names<'a>(
+pub(in crate::engine) fn proposed_names<'a>(
     txn: &'a RulesTxn,
     object: &Object,
     face: CardFace,
@@ -162,7 +162,7 @@ pub(in crate::engine) fn cast_offer_route<'a>(
     let keyword = if granted {
         // CR 702.34a: a permission that exiles the spell is flashback.
         permission_cost
-            .is_some_and(|cost| cost.exile_on_leave)
+            .is_some_and(|cost| cost.exiles())
             .then_some(CastKeyword::Flashback)
     } else if aftermath {
         None
@@ -174,7 +174,7 @@ pub(in crate::engine) fn cast_offer_route<'a>(
     Ok(CastOfferRoute {
         keyword,
         aftermath,
-        terms: txn.route_terms(definition, from, permission),
+        terms: txn.route_terms(definition, from, permission).into(),
     })
 }
 pub(super) fn resolution_spell_announcement(
@@ -184,7 +184,7 @@ pub(super) fn resolution_spell_announcement(
     owner: StackId,
     scope: &[ObjectId],
     spell: Option<&Pred>,
-    price: PlayCost,
+    price: Option<PlayPrice>,
 ) -> Result<Option<SpellAnnouncement>, String> {
     let Ok(current) = txn.current(object) else {
         return Ok(None);
@@ -289,7 +289,13 @@ pub(super) fn begin_spell_announcement(
         let permission = play_permission.as_ref();
         let announced = Default::default();
         costs::price_cast(
-            txn, source, player, cast_from, permission, &asked, &announced,
+            txn,
+            source,
+            player,
+            cast_from,
+            permission,
+            asked.as_ref(),
+            &announced,
         )
     };
     let printed_cost = if face_down {
@@ -393,7 +399,6 @@ pub(super) fn begin_spell_announcement(
         picks: vec![],
         origin: AnnouncementOrigin::Spell,
         spending: None,
-        delve: None,
         tap_payment: None,
         stack_id: id,
         original_object,
@@ -436,8 +441,8 @@ pub(super) fn spell_announcement_frame(txn: &mut RulesTxn, cast: Casting) -> Res
         let public = txn.publicly_offered_optional_costs(stack)?;
         let selected = match public.as_slice() {
             [] => vec![],
-            [(key, option)]
-                if (option.branch()
+            [(key, _)]
+                if (key.one_of()
                     || (txn.required_option(stack)?).is_some_and(|required| key.is(required)))
                     && txn.offered_optional_costs(stack)? == public =>
             {
@@ -517,7 +522,7 @@ pub(in crate::engine) fn opened_graveyard<'d>(
 fn exiling_permission(txn: &RulesTxn, entry: &StackInstance) -> bool {
     (entry.permission())
         .and_then(|id| txn.permission_cost(id))
-        .is_some_and(|cost| cost.exile_on_leave)
+        .is_some_and(|cost| cost.exiles())
 }
 
 /// CR 614.1a: its permission exiles it instead of putting it into a graveyard.
@@ -631,7 +636,7 @@ fn set_spell_rules_spent_by(txn: &mut RulesTxn, rules: &[EffectId], value: Optio
         }
     }
 }
-pub(super) fn proposal_definition(
+pub(in crate::engine) fn proposal_definition(
     txn: &RulesTxn,
     object: ObjectId,
     face_down: bool,

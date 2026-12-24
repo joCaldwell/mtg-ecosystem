@@ -6,7 +6,7 @@ use mtg_contracts::kir::{
 use mtg_contracts::{CardKind, Characteristics, KeywordAbility, Quantity};
 
 use crate::engine::{
-    CardId, ObjectId, PlayerId, ResolvedEffectKind, RulesTxn, UntapLimit, history_query,
+    CardId, EffectKey, ObjectId, PlayerId, ResolvedEffectKind, RulesTxn, UntapLimit, history_query,
 };
 
 use super::live_battlefield_rules;
@@ -132,6 +132,52 @@ impl RulesTxn {
         spell: &Characteristics,
     ) -> Result<bool, String> {
         cast_prohibited(self, player, names, spell)
+    }
+
+    /// The rules of [`Self::player_restrictions_with_sources`], each with the
+    /// effect that makes it.
+    #[inline]
+    pub(in crate::engine) fn player_bans(
+        &self,
+        player: PlayerId,
+    ) -> Result<Vec<(EffectKey, PlayerAction)>, String> {
+        player_bans(self, player, None)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn forbids_cast(
+        &self,
+        player: PlayerId,
+        action: &PlayerAction,
+        names: &[&str],
+        spell: &Characteristics,
+    ) -> Result<bool, String> {
+        forbids_cast(self, player, action, names, spell)
+    }
+
+    /// CR 101.2, 602.5: whether `action` forbids activating abilities of
+    /// `object` that aren't mana abilities.
+    #[inline]
+    pub(in crate::engine) fn forbids_activation(
+        &self,
+        action: &PlayerAction,
+        object: ObjectId,
+    ) -> Result<bool, String> {
+        match action {
+            PlayerAction::Activate { sources, .. } => {
+                bans_activation_of(self, object, sources.as_ref(), None)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    #[inline]
+    pub(in crate::engine) fn lacks_legend(
+        &self,
+        player: PlayerId,
+        spell: &Characteristics,
+    ) -> Result<bool, String> {
+        lacks_legend(self, player, spell)
     }
 }
 
@@ -305,22 +351,31 @@ fn player_activation_ban(
         else {
             continue;
         };
-        let applies = match &described {
-            None => true,
-            Some(filter) => {
-                let source = txn.current(object)?;
-                let facts = txn.color_layer_with_sources(object, sources)?;
-                (source.present_on_battlefield() || filter.reads_name())
-                    && filter
-                        .matches_card(&txn.object_names(source)?, &facts)
-                        .ok_or("unread activation prohibition filter")?
-            }
-        };
-        if applies {
+        if bans_activation_of(txn, object, described.as_ref(), sources)? {
             widest = widest.max(Some(abilities));
         }
     }
     Ok(widest)
+}
+
+/// CR 109.2, 602.5: whether a player's ban on abilities of `described` reaches
+/// those of `object`: a described source is a permanent, and a named one is
+/// wherever it is.
+fn bans_activation_of(
+    txn: &RulesTxn,
+    object: ObjectId,
+    described: Option<&Pred>,
+    sources: Option<&[CardId]>,
+) -> Result<bool, String> {
+    let Some(filter) = described else {
+        return Ok(true);
+    };
+    let source = txn.current(object)?;
+    let facts = txn.color_layer_with_sources(object, sources)?;
+    Ok((source.present_on_battlefield() || filter.reads_name())
+        && filter
+            .matches_card(&txn.object_names(source)?, &facts)
+            .ok_or("unread activation prohibition filter")?)
 }
 
 /// CR 602.5, 101.2: the widest ban the object rule puts on `object`.
@@ -385,45 +440,57 @@ fn player_restrictions(
     player: PlayerId,
     sources: Option<&[CardId]>,
 ) -> Result<Vec<PlayerAction>, String> {
-    debug_assert!(sources.is_none_or(|s| s == txn.static_source_index()));
-    let summary = txn.static_summary();
-    let mut actions: Vec<_> = if summary.unresolved || summary.player_restrictions {
-        live_battlefield_rules(txn, sources, |r| {
-            matches!(r, StaticRule::PlayerRestriction(_))
-        })?
-        .into_iter()
-        .filter_map(|(source, rule)| match rule {
-            StaticRule::PlayerRestriction(PlayerRestriction {
-                player: who,
-                action,
-            }) if txn.static_player(who, txn.seats(source), player) => {
-                let kept = txn.kept(source);
-                Some(action.with_kept(&|link| kept.value(link).cloned()))
-            }
-            _ => None,
-        })
-        .collect()
-    } else {
-        Vec::new()
-    };
-    // CR 608.2h: an installed rule names the players read as it resolved.
-    actions.extend(
-        txn.state
-            .rules
-            .effects
-            .iter()
-            .filter_map(|effect| match &effect.kind {
-                ResolvedEffectKind::PlayerRestriction { players, action }
-                    if players.contains(&player) =>
-                {
-                    Some(action.clone())
-                }
-                _ => None,
-            }),
-    );
+    let mut actions: Vec<_> = (player_bans(txn, player, sources)?.into_iter())
+        .map(|(_, action)| action)
+        .collect();
     actions.sort_unstable();
     actions.dedup();
     Ok(actions)
+}
+
+/// Each rule by which `player` can't take an action now, with the effect that
+/// makes it.
+fn player_bans(
+    txn: &RulesTxn,
+    player: PlayerId,
+    sources: Option<&[CardId]>,
+) -> Result<Vec<(EffectKey, PlayerAction)>, String> {
+    debug_assert!(sources.is_none_or(|s| s == txn.static_source_index()));
+    let wanted = |r: &StaticRule| matches!(r, StaticRule::PlayerRestriction(_));
+    let summary = txn.static_summary();
+    let mut bans = vec![];
+    if (summary.unresolved || summary.player_restrictions)
+        && (txn.indexed_battlefield_statics(sources))
+            .any(|(_, _, effect)| matches!(effect, StaticEffect::Rule { rule, .. } if wanted(rule)))
+    {
+        for (source, key, effect) in txn.battlefield_statics_keyed(sources)? {
+            if let Some(StaticRule::PlayerRestriction(PlayerRestriction {
+                player: who,
+                action,
+            })) = txn.unpack_static_rule(source, effect, wanted)?
+                && txn.static_player(who, txn.seats(source), player)
+            {
+                let effect = EffectKey::StaticAbility {
+                    source: source.id,
+                    ability: key.index,
+                };
+                let kept = txn.kept(source);
+                bans.push((effect, action.with_kept(&|link| kept.value(link).cloned())));
+            }
+        }
+    }
+    // CR 608.2h: an installed rule names the players read as it resolved.
+    bans.extend(
+        (txn.state.rules.effects.iter()).filter_map(|effect| match &effect.kind {
+            ResolvedEffectKind::PlayerRestriction { players, action }
+                if players.contains(&player) =>
+            {
+                Some((EffectKey::Resolved { id: effect.id }, action.clone()))
+            }
+            _ => None,
+        }),
+    );
+    Ok(bans)
 }
 
 fn player_keywords(
@@ -486,23 +553,41 @@ fn cast_prohibited(
     names: &[&str],
     spell: &Characteristics,
 ) -> Result<bool, String> {
-    if spell.legendary
-        && (spell.has_type(CardKind::Instant) || spell.has_type(CardKind::Sorcery))
-        && !controls_legend_to_cast(txn, player)?
-    {
+    if lacks_legend(txn, player, spell)? {
         return Ok(true);
     }
     for action in player_restrictions(txn, player, None)? {
-        if let PlayerAction::Cast { spells, after } = action
-            && spells
-                .matches_card(names, spell)
-                .ok_or("unread cast prohibition filter")?
-            && (after == 0 || casts_this_turn(txn, player, spells)? >= i64::from(after).into())
-        {
+        if forbids_cast(txn, player, &action, names, spell)? {
             return Ok(true);
         }
     }
     Ok(false)
+}
+
+/// Whether the rule `action` forbids `player` to cast `spell` now.
+fn forbids_cast(
+    txn: &RulesTxn,
+    player: PlayerId,
+    action: &PlayerAction,
+    names: &[&str],
+    spell: &Characteristics,
+) -> Result<bool, String> {
+    let PlayerAction::Cast { spells, after } = action else {
+        return Ok(false);
+    };
+    Ok(spells
+        .matches_card(names, spell)
+        .ok_or("unread cast prohibition filter")?
+        && (*after == 0
+            || casts_this_turn(txn, player, spells.clone())? >= i64::from(*after).into()))
+}
+
+/// CR 205.4e: whether `spell` is a legendary instant or sorcery `player`
+/// lacks the legend for.
+fn lacks_legend(txn: &RulesTxn, player: PlayerId, spell: &Characteristics) -> Result<bool, String> {
+    Ok(spell.legendary
+        && (spell.has_type(CardKind::Instant) || spell.has_type(CardKind::Sorcery))
+        && !controls_legend_to_cast(txn, player)?)
 }
 
 /// CR 601.2i: how many spells `spells` matches `player` has cast this turn. A

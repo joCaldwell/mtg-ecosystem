@@ -39,11 +39,12 @@ impl Walk<'_, '_> {
         }
         if let Node::Choose {
             keep: None,
-            domain: ChoiceDomain::Value { .. },
+            domain: ChoiceDomain::Value { kind },
             body,
             ..
         } = node
             && !self.scan
+            && kind.kind().is_some()
             && **body == Node::Seq(vec![])
         {
             return unaudited("a value nothing reads");

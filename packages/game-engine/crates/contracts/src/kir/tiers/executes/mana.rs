@@ -41,9 +41,10 @@ pub(super) fn mana_spent_triggers(d: &Definition) -> Result<(), String> {
     };
     // CR 603.7e: the source is the activated permanent; a sacrificed one
     // would name a later incarnation.
-    if d.mana_abilities.iter().any(|m| {
-        creates(m).is_some() && m.costs.has_source_object_cost(ChosenCostAction::Sacrifice)
-    }) {
+    if d.mana_abilities
+        .iter()
+        .any(|m| creates(m).is_some() && m.cost().terms.source_act(kir::Act::Sacrifice))
+    {
         return cell("trigger", "mana_spent:sacrifice");
     }
     // CR 603.7a, 106.6a: the printed creator adds one unit, and each

@@ -11,10 +11,11 @@ use mtg_contracts::kir::{
 use mtg_contracts::mana_spend::{Fund, Kept, spend, spend_keeping};
 use mtg_contracts::predefined_tokens::PrintedAbilities;
 use mtg_contracts::{
-    ActivatedAbility, CardKind, Catalog, ChosenCostAction, Color, CostTerm, Definition, FaceLayout,
-    FunctioningZone, ManaAbility, ManaColors, ManaCost, ManaOutput, ManaProduction, ManaSplit,
-    ObjectCost, Quantity, SourceMarks, StaticEffect, basic_land_color,
+    Act, ActivatedAbility, CardKind, Catalog, Color, Definition, FaceLayout, FunctioningZone,
+    ManaAbility, ManaColors, ManaCost, ManaOutput, ManaProduction, ManaSplit, Quantity,
+    SourceMarks, StaticEffect, basic_land_color,
 };
+use mtg_contracts::{CostTerm, On};
 use mtg_view::{
     CreaturePayer, GrantedAbilityId, ManaAbilityIdentity, ManaText, ObjectHandle, PermittedView,
     PlayerId, TapPick, VisibleAnswer, VisibleEffectKind, VisibleObject, Zone,
@@ -111,7 +112,7 @@ struct Source<'a> {
     removes_counters: bool,
     /// It makes the same mana after a counter leaves another permanent.
     stable_after_counters: bool,
-    tap_other: Option<mtg_contracts::ChosenObjectCost>,
+    tap_other: Option<mtg_contracts::kir::Things>,
     amount: Quantity,
     makes: Makes,
     choose_bundle: bool,
@@ -204,6 +205,11 @@ struct Planner<'a> {
     /// Whether noncreatures come first, then creatures with mana of their
     /// own, before what each source pays is compared.
     by_class: bool,
+    /// The sources this pass leaves out.
+    shuns: fn(&Source<'_>) -> bool,
+    /// Whether a source with a cost of its own is the first to pay a part of
+    /// the cost that only some mana pays, not the last.
+    filters_first: bool,
     /// The view index of each object that what is being paid for targets:
     /// tapped after its equals.
     targets: BTreeSet<usize>,
@@ -269,7 +275,7 @@ fn output_symbols<'s>(source: &'s Source<'_>, color: &'s Option<Color>) -> &'s [
 }
 
 impl Source<'_> {
-    /// It is sacrificed, loses counters, or costs life or damage.
+    /// It is sacrificed, loses counters or its only use, or costs life or damage.
     fn costly(&self) -> bool {
         self.sacrifices || self.removes_counters || self.harm
     }
@@ -293,7 +299,7 @@ impl Source<'_> {
         matches!(&self.makes, Makes::Fixed { symbols } if symbols.len() > 1)
     }
 
-    /// It makes one unrestricted mana, and only the color of that can change.
+    /// It makes one mana, and only the color of that can change.
     fn switchable(&self) -> bool {
         (match &self.makes {
             Makes::Fixed { symbols } => symbols.len() == 1,
@@ -302,7 +308,6 @@ impl Source<'_> {
         }) && self.energy.is_zero()
             && self.cost.is_none()
             && self.tap_other.is_none()
-            && !self.scoped
             && !self.removes_counters
     }
 }
@@ -317,6 +322,9 @@ impl Source<'_> {
 impl Planner<'_> {
     /// Whether the plan may still activate `source`.
     fn open(&self, source: &Source<'_>) -> bool {
+        if (self.shuns)(source) {
+            return false;
+        }
         match source.converts {
             None => !self.used[source.object_index],
             Some(left) => {
@@ -338,19 +346,17 @@ impl Planner<'_> {
             .iter()
             .enumerate()
             .filter(|(index, object)| {
-                (*index != source.object_index || !source.taps && !cost.another)
+                (*index != source.object_index || !source.taps && !cost.excludes_source())
                     && !self.used[*index]
                     && !self.tapped[*index]
                     && !object.tapped
                     && controlled_permanent(self.view, object)
                     && self.exclude != Some(&object.handle)
                     && !self.reserved.contains(&&object.handle)
-                    && query::matches_battlefield_pred(
-                        &query::in_view(self.view, object),
-                        self.view.viewer,
-                        &cost.filter,
-                    )
-                    .is_yes()
+                    && cost.filters().any(|filter| {
+                        let object = query::in_view(self.view, object);
+                        query::matches_battlefield_pred(&object, self.view.viewer, filter).is_yes()
+                    })
             })
             // The helper may be summoning sick. Prefer one that cannot pay a tap
             // symbol, then one without a mana source in this payment plan.
@@ -1014,13 +1020,16 @@ impl Planner<'_> {
                 // What lands could produce is read as a source is picked.
                 let read = matches!(source.makes, Makes::Lands { .. });
                 let colors = if read { &flow.colors } else { &source.colors };
-                let from = *flow.made.keys().next()?;
+                let from = match &old.makes {
+                    Makes::Fixed { symbols } => symbols[0],
+                    _ => self.plan[at.1].color?,
+                };
                 if from == missing
                     || found.contains_key(&from)
                     || !colors.contains(&to)
                     || !source.switchable()
-                    || (old.taps, old.sacrifices, old.harm)
-                        != (source.taps, source.sacrifices, source.harm)
+                    || (old.taps, old.sacrifices, old.harm, old.scoped)
+                        != (source.taps, source.sacrifices, source.harm, source.scoped)
                     || !(picked == index || !read && self.can_use(source))
                 {
                     continue;
@@ -1044,7 +1053,13 @@ impl Planner<'_> {
             let source = &self.sources[index];
             let fixed = matches!(source.makes, Makes::Fixed { .. });
             let (flow, row) = (&mut self.flows[row], &mut self.plan[row]);
-            flow.made = BTreeMap::from([(to, 1.into())]);
+            // CR 106.6: a step's own mana keeps to its pool.
+            let pool = if source.scoped {
+                &mut self.scoped_mana
+            } else {
+                flow.made = BTreeMap::from([(to, 1.into())]);
+                &mut self.pool
+            };
             flow.movable = fixed && !source.sacrifices;
             flow.counts_departing = source.counts_departing;
             row.ability.clone_from(&source.ability);
@@ -1052,8 +1067,8 @@ impl Planner<'_> {
             row.color = (!fixed).then_some(to);
             row.bundle = source.choose_bundle.then(|| vec![to]);
             self.chosen[chosen] = index;
-            self.pool.entry(color).or_default().subtract(&1.into());
-            self.pool.entry(to).or_default().add(&1.into());
+            pool.entry(color).or_default().subtract(&1.into());
+            pool.entry(to).or_default().add(&1.into());
             color = to;
         }
     }
@@ -1186,36 +1201,31 @@ pub fn available_tap(object: &VisibleObject) -> bool {
 }
 
 fn usable_printed(ability: &ManaAbility, object: &VisibleObject, life: &Quantity) -> bool {
-    ability.costs.chosen().is_none_or(|cost| {
-        cost.action == mtg_contracts::ChosenCostAction::Tap && cost.single_object()
-    }) && ability.costs.life().is_none_or(|n| life >= n)
+    ability.cost().terms.things().is_none_or(|cost| {
+        cost.act == Act::Tap && cost.single()
+    }) && ability.cost().terms.life().is_none_or(|n| *life >= n.least())
         && (!ability.taps_source() || available_tap(object))
         && ability
-            .costs
-            .removed_counters()
-            .is_none_or(|cost| cost.amount.fixed().is_some() && object.can_remove_counters(cost))
+            .cost()
+            .terms.removed_counters()
+            .is_none_or(|(kind, n)| n.fixed().is_some() && object.can_remove_counters(kind, n))
         && !(ability.limit.is_some() && object.mana_ability_used == Some(true))
         // A window isn't read here, and "only as an instant" needs priority.
         && ability.window.is_none()
         && ability.timing.is_none()
-        && ability.costs.0.iter().all(|term| match term {
-            CostTerm::Mana { .. }
-            | CostTerm::TapSource
-            | CostTerm::RemoveSourceCounters { .. }
-            | CostTerm::Object {
-                cost: ObjectCost::Chosen(_),
-            } => true,
-            CostTerm::Object {
-                cost: ObjectCost::Source { action },
-            } => *action == ChosenCostAction::Sacrifice,
-            CostTerm::RemovePlayerCounters { counter, .. } => {
-                *counter == mtg_contracts::kir::PlayerCounterKind::Energy
+        && ability.cost().terms.iter().all(|term| match term {
+            CostTerm::Tap
+            | CostTerm::Counters { put: false, on: On::The(_), .. }
+            | CostTerm::Things(_) => true,
+            CostTerm::The { act, .. } => *act == Act::Sacrifice,
+            CostTerm::Player { kind, .. } => {
+                *kind == mtg_contracts::kir::PlayerCounterKind::Energy
             }
             // Life paid without a tap could be paid again and again.
-            CostTerm::PayLife { .. } => ability.taps_source(),
-            CostTerm::RemoveChosenCounters { .. }
-            | CostTerm::PlaceCounters { .. }
+            CostTerm::Life(_) => ability.taps_source(),
+            CostTerm::Counters { .. }
             | CostTerm::Loyalty { .. }
+            | CostTerm::Top { .. }
             | CostTerm::RevealChoice { .. } => false,
         })
 }
@@ -2110,23 +2120,18 @@ fn stable_departures(catalog: &Catalog, view: &PermittedView) -> bool {
             })
 }
 
-fn moves_only_mana(costs: &mtg_contracts::ActivationCost) -> bool {
-    (costs.0.iter()).all(|term| matches!(term, CostTerm::Mana { .. }))
-}
-
 /// CR 602.2b: a tap symbol and the exact-source sacrifice are independent terms.
 fn plain_source_sacrifice(ability: &ManaAbility) -> bool {
-    ability.costs.0.iter().all(|term| {
+    ability.cost().terms.iter().all(|term| {
         matches!(
             term,
-            CostTerm::TapSource
-                | CostTerm::Object {
-                    cost: ObjectCost::Source {
-                        action: ChosenCostAction::Sacrifice
-                    },
+            CostTerm::Tap
+                | CostTerm::The {
+                    act: Act::Sacrifice,
+                    ..
                 }
         )
-    }) && ability.hybrid_mana.is_empty()
+    }) && ability.cost().hybrid().is_empty()
         && ability.then.is_none()
         && ability.spend_restriction.is_none()
         && ability.production.instead.is_none()
@@ -2279,9 +2284,7 @@ fn plan_quote(
         let granted = granted_mana(catalog, o)
             .map(|(id, a)| (ManaAbilityIdentity::Granted { grant: id.clone() }, a));
         for (identity, ability) in printed.chain(granted) {
-            let sacrifices = ability
-                .costs
-                .has_source_object_cost(ChosenCostAction::Sacrifice);
+            let sacrifices = ability.cost().terms.source_act(Act::Sacrifice);
             if sacrifices
                 && !(allow_sacrifice
                     && matches!(identity, ManaAbilityIdentity::Printed { .. })
@@ -2322,12 +2325,13 @@ fn plan_quote(
                 } = output;
                 // CR 107.4e, 602.2b: each announcement fixes one cost; the
                 // object is still used at most once.
-                for (cost, hybrid) in
-                    mtg_contracts::mana_announcements(ability.costs.mana(), &ability.hybrid_mana)
-                {
+                for (cost, hybrid) in mtg_contracts::mana_announcements(
+                    ability.cost().base(),
+                    ability.cost().hybrid(),
+                ) {
                     sources.push(Source {
                         object_index,
-                        energy: ability.costs.energy().cloned().unwrap_or_default(),
+                        energy: ability.cost().terms.energy().cloned().unwrap_or_default(),
                         from: SourceMarks::NONE,
                         own: vec![],
                         ability: Some(identity.clone()),
@@ -2344,19 +2348,20 @@ fn plan_quote(
                         counts_departing: false,
                         removes_counters: false,
                         stable_after_counters: false,
-                        tap_other: ability.costs.chosen().cloned(),
+                        tap_other: ability.cost().terms.things().cloned(),
                         makes: makes.clone(),
                         choose_bundle,
                         flex: colors.len(),
                         colors: colors.clone(),
                         cost,
                         hybrid,
-                        harm: then == mtg_view::ManaSteps::Costly || ability.costs.life().is_some(),
+                        harm: then == mtg_view::ManaSteps::Costly
+                            || ability.cost().terms.life().is_some(),
                         last: false,
                         steps: then == mtg_view::ManaSteps::Harmless,
                         converts: (!ability.taps_source()
                             && !leaves
-                            && moves_only_mana(&ability.costs))
+                            && ability.cost().terms.is_empty())
                         .then_some(1),
                     });
                 }
@@ -2431,6 +2436,8 @@ fn plan_quote(
         chosen: vec![],
         careful: false,
         by_class: false,
+        shuns: |_| false,
+        filters_first: false,
         targets: BTreeSet::new(),
         colorless_first: false,
         later: BTreeMap::new(),

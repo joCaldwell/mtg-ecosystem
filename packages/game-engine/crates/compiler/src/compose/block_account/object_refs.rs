@@ -150,6 +150,11 @@ impl Walker<'_> {
                 );
                 self.named.push((Named::Selection, path.to_owned()));
             }
+            // CR 601.2c, 601.2f: "the creature it targets" is read as the
+            // price is determined.
+            Reference::Object(ObjectRef::TargetedBy(_)) if path.contains("/costModifications/") => {
+                self.evaluated(path.to_owned());
+            }
             Reference::Object(object) if evidence::evaluated(object) => {
                 self.evaluated(path.to_owned());
                 let named = match role {

@@ -585,6 +585,11 @@ fn purchase_text(purchase: &ManaPurchase, viewer: PlayerId, owner: PlayerId) -> 
     }
 }
 
+/// What a rule on mana that `viewer` could add says.
+pub(in crate::engine) fn mana_rule_label(rule: &ManaUnitRule, viewer: PlayerId) -> String {
+    format_mana_rule(rule, viewer, viewer).label
+}
+
 /// What a rule on mana says, for a chip of the pool and for a spend control.
 fn format_mana_rule(rule: &ManaUnitRule, viewer: PlayerId, owner: PlayerId) -> VisibleManaRule {
     let list = |purchases: &[ManaPurchase]| {
@@ -2160,8 +2165,8 @@ where
                                     mana.map(|mana| decision_context::mana_symbols(&mana))
                                         .unwrap_or_default(),
                                     match change {
-                                        SpellCostChange::Reduce { .. } => "less",
-                                        SpellCostChange::Increase { .. } => "more",
+                                        ManaChange::Reduce { .. } => "less",
+                                        ManaChange::Increase { .. } => "more",
                                     }
                                 )
                             }
@@ -2290,7 +2295,7 @@ where
             let perm_text = perm_text.map(|t| t + if flashback { " with flashback" } else { "" });
             let price = cost
                 .as_ref()
-                .filter(|cost| **cost != mtg_contracts::kir::PermissionCost::free())
+                .filter(|cost| **cost != mtg_contracts::kir::PlayPrice::free())
                 .and_then(|cost| cost.stated_mana())
                 .map_or_else(String::new, |mana| {
                     format!(" for {}", decision_context::mana_symbols(mana))

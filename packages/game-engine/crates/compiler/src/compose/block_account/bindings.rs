@@ -102,7 +102,7 @@ impl Walker<'_> {
                 // CR 107.3f, 603.12: how many times the cost was paid.
                 self.refer(
                     path.to_owned(),
-                    bound_var(self.payment_x.as_deref().unwrap_or_default()),
+                    bound_var(self.priced_x.as_deref().unwrap_or_default()),
                 );
             } else {
                 let producer = self.quantity_antecedent(path)?;
@@ -116,7 +116,7 @@ impl Walker<'_> {
         // of life you gained", is the trigger's own life change.
         if let Some(ast::Amount::Variant(quantity)) = amount
             && let ast::AmountVariant::LifeChange(change) = quantity.as_ref()
-            && self.payment_x.as_ref().is_some_and(|payment| {
+            && self.priced_x.as_ref().is_some_and(|payment| {
                 path.strip_prefix(payment.as_str()) == Some("/variableConstraints/0/maximum")
             })
             && self.trigger_changes_life(change)
@@ -127,9 +127,11 @@ impl Walker<'_> {
                 step_result("/trigger".to_owned(), StepResultRole::Quantity),
             );
         }
-        // CR 702.54b: bloodthirst defines its own X.
+        // CR 702.54b, 702.77a: bloodthirst defines its own X, and reinforce's
+        // cost announces it.
         let defined = tree.nodes(path).any(|node| {
-            matches!(node, AbilityNode::Keyword(keyword) if keyword.keyword == "bloodthirst")
+            matches!(node, AbilityNode::Keyword(keyword)
+                if matches!(keyword.keyword.as_str(), "bloodthirst" | "reinforce"))
         });
         let amount_x = matches!(amount, Some(ast::Amount::X(_)))
             || !defined
@@ -146,7 +148,7 @@ impl Walker<'_> {
                 (None, true, None) => announced_x(),
                 (None, false, Some(step)) => step_result(step.clone(), StepResultRole::Quantity),
                 (None, false, None) if self.payment_reader(path) => {
-                    bound_var(self.payment_x.as_deref().unwrap_or_default())
+                    bound_var(self.priced_x.as_deref().unwrap_or_default())
                 }
                 _ => return Err(no("binding:x-unannounced")),
             };
@@ -164,9 +166,11 @@ impl Walker<'_> {
             ) {
                 (None, true) => announced_x(),
                 (Some(id), false) => bound_var(id),
-                (None, false) if path.strip_suffix("/costs/0") == self.payment_x.as_deref() => {
-                    bound_var(self.payment_x.as_deref().unwrap_or_default())
+                (None, false) if path.strip_suffix("/costs/0") == self.priced_x.as_deref() => {
+                    bound_var(self.priced_x.as_deref().unwrap_or_default())
                 }
+                // CR 107.3a: "unless its controller pays {X}".
+                (None, false) if self.x_announced => announced_x(),
                 _ => return Err(no("binding:x-symbol")),
             };
             for member in &object.members {
@@ -185,7 +189,7 @@ impl Walker<'_> {
             })
         {
             let class = keyword_cost(&keyword.keyword);
-            if keyword.cost_modifications.is_some() {
+            if keyword.cost_modifications.is_some() && keyword.keyword != "equip" {
                 return Err(no("keyword:cost-modification"));
             }
             if class == KeywordCost::Static && keyword.cost.is_some() {
@@ -243,6 +247,26 @@ impl Walker<'_> {
         Ok(())
     }
 
+    /// CR 118.12: the costs under `path` are paid by its printed `who`.
+    fn names_payer(&mut self, path: &str, who: &ast::PlayerRef) {
+        use ast::PlayerRef as P;
+        self.payer = match who {
+            P::You(_) => None,
+            // "Unless its controller pays": the controller the condition
+            // evaluates is the payer.
+            P::Controller(_) => Some(Payer::Ref(step_result(
+                format!("{path}/who"),
+                StepResultRole::Selection,
+            ))),
+            P::APlayer(_) | P::AnOpponent(_) | P::AnyOneOf(_) | P::EachPlayer(_) => {
+                Some(Payer::Any)
+            }
+            // Any other payer is the one player accounted there, once its
+            // anaphors resolve.
+            _ => Some(Payer::As(format!("{path}/who"))),
+        };
+    }
+
     /// Account condition payers, cost payers/sources, and implicit controller
     /// operands (`YouAttack`, `your_turn`, unprinted `who`).
     pub(super) fn cost_and_implicit_refs(
@@ -258,50 +282,32 @@ impl Walker<'_> {
 
         let tree = self.tree;
         // CR 118.12a: a cost in a condition is paid by the condition's
-        // player: "that player" pays as the named player, "its controller"
-        // as the controller the condition evaluates; a player chosen as it
-        // resolves ("unless any player pays {2}") is not accounted.
+        // player.
         if field == Some("condition") {
             match self.paths.condition(path) {
-                Some(ast::Condition::Pays(pays)) => match &*pays.who {
-                    ast::PlayerRef::You(_) => {}
-                    // "Unless its controller pays": the controller the
-                    // condition evaluates is the payer.
-                    ast::PlayerRef::Controller(_) => {
-                        self.payer = Some(Payer::Ref(step_result(
-                            format!("{path}/who"),
-                            StepResultRole::Selection,
-                        )));
-                    }
-                    // Any other payer is the one player accounted at the
-                    // condition's printed `who`, once its anaphors resolve.
-                    _ => self.payer = Some(Payer::As(format!("{path}/who"))),
-                },
+                Some(ast::Condition::Pays(pays)) => self.names_payer(path, &pays.who),
                 Some(ast::Condition::Variant27(_)) => {
                     return Err(no("payer:condition"));
                 }
                 _ => {}
             }
         }
+        if let Some(ast::Effect::PayCost(pay)) = effect {
+            self.names_payer(path, &pay.who);
+        }
         // Effects whose unprinted creator or recipient is the controller.
-        // CR 118.8: each cost a spell, ability or keyword chooses from names
-        // its payer.
-        let chosen_from = matches!(cost, Some(ast::Cost::Choice(_)))
-            && (path.starts_with("/costs/") || path.starts_with("/keywords/"));
-        if tree.word(index, "cost").is_some() && !chosen_from {
-            if matches!(
-                cost,
-                Some(ast::Cost::Choice(_) | ast::Cost::CollectEvidence(_) | ast::Cost::Forage(_))
-            ) {
-                return Err(no("payment:intrinsic"));
-            }
+        // CR 118.8, 118.12b: each of several costs names its own payer.
+        let chosen_from = matches!(cost, Some(ast::Cost::Choice(_)));
+        // A price change names the cost it changes, and pays none.
+        let scope = tree.word(index, "action").is_some();
+        if tree.word(index, "cost").is_some() && !chosen_from && !scope {
             let payer = match &self.payer {
                 Some(payer) => payer.clone(),
                 None => Payer::Ref(controller(you)),
             };
             self.pay(format!("{path}/payer"), &payer);
             let zone = match cost {
-                Some(ast::Cost::Mill(_)) => true,
+                Some(ast::Cost::Mill(_) | ast::Cost::CollectEvidence(_)) => true,
                 Some(ast::Cost::Discard(discard)) => {
                     matches!(*discard.what, ast::CostDiscardWhat::Hand)
                 }

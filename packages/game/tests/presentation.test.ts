@@ -190,7 +190,17 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   const obj = fd.state.observation.view.objects.find(o => o.zone.zone === 'hand' && printed.get(o.oracle_id)?.image)!;
   obj.zone = { zone: 'battlefield' };
   const findCard = (m: NonNullable<ReturnType<typeof livePlayModel>>) => m.battlefield.flat().flatMap(l => l.cards).find(c => c.id === obj.handle)!;
-  assert.ok(decisionImage(findCard(livePlayModel(fd, metadata, route)!), printed.get(obj.oracle_id))?.startsWith('/api/card-images/private/grid/'));
+  const pick = '00000000-0000-0000-0000-000000000001@123';
+  fd.state.observation.card_looks = { [obj.handle]: pick };
+  const twin = { ...obj, handle: 'second-copy' };
+  fd.state.observation.view.objects.push(twin);
+  const model = livePlayModel(fd, metadata, route)!;
+  const other = model.battlefield.flat().flatMap(l => l.cards).find(c => c.id === twin.handle)!;
+  assert.equal(decisionImage(findCard(model), printed.get(obj.oracle_id)), `/api/card-images/private/grid/front/${pick}`);
+  assert.equal(other.face.image, printed.get(obj.oracle_id)?.image);
+  assert.equal(findCard(model).face.fallbackImage, other.face.image);
+  assert.notEqual(findCard(model).stackKey, other.stackKey);
+  fd.state.observation.view.objects.pop();
   // CR 308.1: the execution type is primary, but Kindred prints first.
   const kindred = facesOf({ ...obj, oracle_id: '', characteristics: {
     ...obj.characteristics!, kind: 'enchantment', additional_types: ['kindred'], subtypes: ['Treefolk', 'Aura'], legendary: false, basic: false, snow: false,

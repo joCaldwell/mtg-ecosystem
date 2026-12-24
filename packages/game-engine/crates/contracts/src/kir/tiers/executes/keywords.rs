@@ -1,4 +1,4 @@
-use super::costs::{alternative_mana, fixed_mana, printed_alternative_terms};
+use super::costs::{alternative_mana, face_up_cost, fixed_mana, printed_alternative_terms};
 use super::{cell, name};
 use crate::*;
 
@@ -57,8 +57,8 @@ fn graveyard_route(d: &Definition, option: &CastOption) -> bool {
         repeat: false,
     };
     let terms = option.fixed_terms();
-    let object = match option.terms.as_slice() {
-        [term] => term.chosen_object(),
+    let object = match option.cost().terms.as_slice() {
+        [term] => term.things(),
         _ => None,
     };
     let harmonize = option.keyword == Some(CastKeyword::Harmonize);
@@ -66,7 +66,7 @@ fn graveyard_route(d: &Definition, option: &CastOption) -> bool {
         && (plain(option) || option.keyword == Some(CastKeyword::Mayhem))
         && option.opens == [CastZone::Graveyard]
         && option.usable_from == [CastZone::Graveyard]
-        && terms.len() == option.terms.len()
+        && terms.len() == option.cost().terms.len()
         && alternative_mana(option)
         && option.less == harmonize.then_some(PaidReduction::Power)
         && match option.keyword {
@@ -77,14 +77,12 @@ fn graveyard_route(d: &Definition, option: &CastOption) -> bool {
                     && option.role == CastRole::Instead
                     && option.then == Some(CastDeparture::Exile)
                     && match terms.as_slice() {
-                        [] => option.mana.is_some(),
-                        [CostTerm::PayLife { amount }] => *amount > Quantity::zero(),
+                        [] => option.cost().mana.is_some(),
+                        [kir::CostTerm::Life(n)] => n.fixed().is_some_and(Quantity::is_positive),
                         _ => object.is_some_and(|cost| {
-                            matches!(
-                                cost.action,
-                                ChosenCostAction::Sacrifice | ChosenCostAction::Tap
-                            ) && !cost.another
-                                && cost.minimum_power.is_none()
+                            matches!(cost.act, kir::Act::Sacrifice | kir::Act::Tap)
+                                && !cost.excludes_source()
+                                && cost.together.is_none()
                                 && cost.valid()
                         }),
                     }
@@ -94,17 +92,11 @@ fn graveyard_route(d: &Definition, option: &CastOption) -> bool {
                 instant_or_sorcery
                     && option.role == CastRole::Instead
                     && option.then == Some(CastDeparture::Exile)
-                    && option.mana.is_some()
+                    && option.cost().mana.is_some()
                     && object.is_some_and(|cost| {
                         *cost
-                            == ChosenObjectCost {
-                                action: ChosenCostAction::Tap,
-                                filter: kir::Pred::creatures(),
-                                count: CostQuantity::UpTo(1),
-                                random: false,
-                                minimum_power: None,
-                                another: false,
-                            }
+                            == kir::Things::new(kir::Act::Tap, kir::Pred::creatures(), 1)
+                                .number(kir::CostN::UpTo(1))
                     })
             }
             // CR 702.133a: the printed mana cost and one unrestricted discard.
@@ -112,9 +104,9 @@ fn graveyard_route(d: &Definition, option: &CastOption) -> bool {
                 instant_or_sorcery
                     && option.role == required
                     && option.then == Some(CastDeparture::Exile)
-                    && option.mana.is_none()
+                    && option.cost().mana.is_none()
                     && option.discards_any_card()
-                    && object.is_some_and(|cost| cost.fixed_count() == Some(1) && cost.valid())
+                    && object.is_some_and(|cost| cost.count() == Some(1) && cost.valid())
             }
             // CR 702.81a: the printed mana cost, announcing no X, and one
             // discarded land card.
@@ -122,15 +114,14 @@ fn graveyard_route(d: &Definition, option: &CastOption) -> bool {
                 instant_or_sorcery
                     && option.role == required
                     && option.then.is_none()
-                    && option.mana.is_none()
+                    && option.cost().mana.is_none()
                     && !d.announces_x()
                     && object.is_some_and(|cost| {
-                        cost.action == ChosenCostAction::Discard
-                            && cost.fixed_count() == Some(1)
-                            && cost.filter
-                                == kir::Pred(vec![kir::Atom::Type {
-                                    kind: CardKind::Land,
-                                }])
+                        cost.act == kir::Act::Discard
+                            && cost.count() == Some(1)
+                            && cost.filters().eq([&kir::Pred(vec![kir::Atom::Type {
+                                kind: CardKind::Land,
+                            }])])
                             && cost.valid()
                     })
             }
@@ -139,14 +130,15 @@ fn graveyard_route(d: &Definition, option: &CastOption) -> bool {
             Some(CastKeyword::Escape) => {
                 option.role == CastRole::Instead
                     && option.then.is_none()
-                    && option.mana.is_some()
+                    && option.cost().mana.is_some()
                     && !d.delve
                     && object.is_some_and(|cost| {
-                        cost.action == ChosenCostAction::EXILE_FROM_GRAVEYARD
-                            && matches!(cost.fixed_count(), Some(1..))
-                            && cost.another
-                            && cost.minimum_power.is_none()
-                            && cost.filter.is_empty()
+                        cost.act == kir::Act::Exile
+                            && matches!(cost.count(), Some(1..))
+                            && cost.only_from(kir::CostCardZone::Graveyard)
+                            && cost.excludes_source()
+                            && cost.together.is_none()
+                            && cost.any_kind()
                     })
             }
             // CR 702.187b: mana, only on the turn its player discarded
@@ -160,7 +152,7 @@ fn graveyard_route(d: &Definition, option: &CastOption) -> bool {
                 }) && option.when == when
                     && option.role == CastRole::Instead
                     && option.then.is_none()
-                    && option.mana_only().is_some()
+                    && option.cost().mana_only().is_some()
             }
             _ => false,
         }
@@ -180,19 +172,20 @@ pub(super) fn check_cast_keywords(d: &Definition) -> Result<bool, String> {
     let chosen_costs = || {
         d.activated
             .iter()
-            .filter_map(|a| a.cost.chosen().map(|cost| (&a.cost, cost)))
+            .filter_map(|a| a.cost().terms.things().map(|cost| (a.cost(), cost)))
     };
     let extra_costs = d
         .cast_options
         .iter()
         .filter(|option| option.announced_extra() || option.required())
-        .flat_map(|option| &option.terms)
-        .filter_map(CostTerm::chosen_object);
+        .flat_map(|option| &option.price.0)
+        .flat_map(|cost| cost.terms.iter())
+        .filter_map(kir::CostTerm::things);
     if d.delve
         && chosen_costs()
             .map(|(_, cost)| cost)
             .chain(extra_costs)
-            .any(|cost| cost.action == ChosenCostAction::EXILE_FROM_GRAVEYARD)
+            .any(|cost| cost.act == kir::Act::Exile)
     {
         return cell("keyword", "delve:additional-graveyard-exile-cost");
     }
@@ -226,10 +219,10 @@ pub(super) fn check_cast_keywords(d: &Definition) -> Result<bool, String> {
     }
     // CR 122.1: counters put for an extra cost are not judged beside the
     // objects a graveyard cast gives up.
-    let chosen_graveyard_cost = route.is_some_and(|option| option.chosen_object().is_some())
+    let chosen_graveyard_cost = route.is_some_and(|option| option.things().is_some())
         || d.play_permission_costs()
-            .flat_map(|cost| &cost.terms)
-            .any(|term| term.chosen_object().is_some());
+            .flat_map(|cost| cost.cost().terms.iter())
+            .any(|term| term.things().is_some());
     let replaces_mana = d
         .cast_options
         .iter()
@@ -238,8 +231,9 @@ pub(super) fn check_cast_keywords(d: &Definition) -> Result<bool, String> {
         && d.cast_options
             .iter()
             .filter(|option| option.announced_extra())
-            .flat_map(|option| &option.terms)
-            .any(|term| term.chosen_counter_placement().is_some())
+            .flat_map(|option| &option.price.0)
+            .flat_map(|cost| cost.terms.iter())
+            .any(|term| term.places_on_one())
     {
         return cell("keyword", "graveyard-cast-payment");
     }
@@ -255,14 +249,10 @@ pub(super) fn check_cast_keywords(d: &Definition) -> Result<bool, String> {
             },
         );
     }
-    // CR 702.37a-b: a permanent card of one face with a fixed mana morph
-    // cost. An instant or sorcery cast face down would be a creature spell
+    // CR 702.37a-b: a permanent card of one face with a morph cost. An instant or sorcery cast face down would be a creature spell
     // with no permanent to become afterwards.
     if let Some(face_down) = &d.face_down
-        && (instant_or_sorcery
-            || d.back_face.is_some()
-            || face_down.cost.generic.is_negative()
-            || face_down.cost.colored.contains(&Color::C))
+        && (instant_or_sorcery || d.back_face.is_some() || !face_up_cost(&face_down.cost))
     {
         return cell("keyword", "morph");
     }
@@ -288,8 +278,8 @@ pub(super) fn check_cast_keywords(d: &Definition) -> Result<bool, String> {
                 || option.usable_from != [CastZone::Exile]
                 || !plain(option)
                 || option.then.is_some()
-                || option.announces_mana()
-                || !option.mana_only().is_some_and(fixed_mana)
+                || option.cost().announces_mana()
+                || !option.cost().mana_only().is_some_and(fixed_mana)
         })
     {
         return cell("keyword", "foretell");
@@ -376,7 +366,7 @@ fn alternative(
         Mutate, Overload, Prowl, Sneak, Spectacle, Surge, Warp, WebSlinging,
     };
     let c = &d.characteristics;
-    let mana = || option.mana_only().is_some() && alternative_mana(option);
+    let mana = || option.cost().mana_only().is_some() && alternative_mana(option);
     let announced = |condition: &kir::Cond| {
         kir::check_cond(kir::CondSite::SpellAnnouncement, condition).is_ok()
     };
@@ -544,7 +534,7 @@ fn alternative(
                     && option.becomes == Some(CastForm::Face(CardFace::Back))
                     && c.kind == CardKind::Creature
                     && mana()
-                    && option.x == 0
+                    && option.cost().xs() == 0
                     && d.transforms()
                     && d.back_face.as_ref().is_some_and(|back| {
                         (back.characteristics.kind == CardKind::Creature
@@ -557,9 +547,9 @@ fn alternative(
             Some(Emerge) => {
                 d.spell.is_some()
                     && printed_alternative_terms(d, option)
-                    && option.mana.is_some()
-                    && option.chosen_object().is_some_and(|cost| {
-                        cost.action == ChosenCostAction::Sacrifice && cost.fixed_count() == Some(1)
+                    && option.cost().mana.is_some()
+                    && option.things().is_some_and(|cost| {
+                        cost.act == kir::Act::Sacrifice && cost.count() == Some(1)
                     })
             }
             Some(Prowl | Surge | Freerunning | Spectacle) => {
@@ -586,10 +576,10 @@ fn completes(option: &CastOption, keyword: fn(u32) -> PermanentCompletion) -> bo
 
 /// CR 702.188a, 702.190a: mana, and one creature returned to its owner's hand.
 fn returns_one(option: &CastOption) -> bool {
-    option.mana.is_some()
-        && option.chosen_object().is_some_and(|cost| {
-            cost.action == ChosenCostAction::ReturnToHand && cost.fixed_count() == Some(1)
-        })
+    option.cost().mana.is_some()
+        && option
+            .things()
+            .is_some_and(|cost| cost.act == kir::Act::Return && cost.count() == Some(1))
 }
 
 /// CR 702.30a: an echo trigger is exactly the keyword's own ability on a
@@ -605,11 +595,10 @@ pub(super) fn check_echo_triggers(d: &Definition) -> Result<(), String> {
             })
         ) {
             let echo = t.program.instructions.first().and_then(|i| match i {
-                Instruction::Kernel {
-                    node: kir::Node::UnlessPays { payment, .. },
-                    source_block,
-                } => Some((*source_block, payment.clone())),
-                _ => None,
+                Instruction::Kernel { node, source_block } => match node.unnamed() {
+                    kir::Node::Pay(pay) => Some((*source_block, pay.price.clone())),
+                    _ => None,
+                },
             });
             if !matches!(
                 c.kind,

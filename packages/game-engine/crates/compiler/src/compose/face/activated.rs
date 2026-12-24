@@ -140,23 +140,21 @@ pub(super) fn lower_loyalty_block(
         ("costModifications", cost_modifications.is_some()),
         ("permission", permission.is_some()),
     ])?;
-    // CR 606.4: fixed printed loyalty change is the sole cost.
-    // CR 107.3a: a [-X] cost announces X on activation, which
-    // the loyalty payment does not read.
+    // CR 606.4: the printed loyalty change is the sole cost, and CR 107.3a:
+    // a [-X] cost announces X on activation.
     let text = &face.result.lines[block.block].text;
     let ast::AbilityLoyaltyCost { sign, amount } = &**cost;
-    let ast::AbilityLoyaltyCostAmount::Number(amount) = **amount else {
-        return Err(unsupported("compose.cost", "loyalty cost with X"));
-    };
     let sign = match **sign {
         ast::AbilityLoyaltyCostSign::N1 => 1,
         ast::AbilityLoyaltyCostSign::Minus1 => -1,
         ast::AbilityLoyaltyCostSign::N0 => 0,
     };
-    let printed_cost = match (sign, amount) {
-        (1, amount) if amount > 0 => format!("+{amount}"),
-        (-1, amount) if amount > 0 => format!("-{amount}"),
-        (0, 0) => "0".to_owned(),
+    use ast::AbilityLoyaltyCostAmount as Amount;
+    let printed_cost = match (sign, &**amount) {
+        (1, Amount::Number(n)) if *n > 0 => format!("+{n}"),
+        (-1, Amount::Number(n)) if *n > 0 => format!("-{n}"),
+        (-1, Amount::X) => "-X".to_owned(),
+        (0, Amount::Number(0)) => "0".to_owned(),
         _ => return Err(unsupported("compose.cost", "unsupported loyalty cost")),
     };
     if face.kind != CardKind::Planeswalker
@@ -210,17 +208,18 @@ pub(super) fn lower_loyalty_block(
     definition.activated.push(ActivatedAbility {
         keyword: None,
         name: None,
-        x_mana: 0,
-        spend_only: None,
-        tap_generic: false,
-        hybrid_mana: vec![],
         modal: None,
         cost_changes: vec![],
         functioning_zone: FunctioningZone::Battlefield,
         restriction: None,
-        cost: ActivationCost(vec![CostTerm::Loyalty {
-            change: Quantity::from(sign * amount),
-        }]),
+        price: CostTerm::Loyalty {
+            up: sign > 0,
+            n: match **amount {
+                Amount::Number(n) => kir::CostN::of(n),
+                Amount::X => kir::CostN::X,
+            },
+        }
+        .into(),
         program,
     });
     labels.activated.push(block.label);
@@ -236,11 +235,48 @@ pub(super) fn lower_activated_block(
     definition: &mut Definition,
     labels: &mut SourceLabels,
 ) -> Result<bool, Failure> {
+    let line = &face.result.lines[block.block];
+    let printed = costs::PrintedCosts::outer(line, &face.typed_blocks[block.block])?;
+    let [ast::Cost::Choice(choice)] = ability.costs.as_slice() else {
+        return lower_priced(ability, printed, face, block, definition, labels);
+    };
+    // CR 118.12b, 602.1a: "{3}, {T} or {U}, {T}: ..." does the same for either
+    // cost, so its player sees one ability for each.
+    let mut rest = line.text.as_str();
+    let mut early = false;
+    for (at, costs) in choice.options.iter().enumerate() {
+        let end = if at + 1 < choice.options.len() {
+            " or "
+        } else {
+            ": "
+        };
+        let mismatch = || unsupported("compose.cost", "printed cost differs from the AST");
+        let (text, after) = rest.split_once(end).ok_or_else(mismatch)?;
+        rest = after;
+        let text = format!("{text}: ");
+        let printed = costs::PrintedCosts {
+            text: &text,
+            original: costs,
+            ..printed
+        };
+        let mut ability = ability.clone();
+        ability.costs.clone_from(costs);
+        early |= lower_priced(&ability, printed, face, block, definition, labels)?;
+    }
+    Ok(early)
+}
+
+fn lower_priced(
+    ability: &ast::AbilityActivated,
+    printed_costs: costs::PrintedCosts<'_>,
+    face: &FaceCtx<'_>,
+    block: &BlockCtx<'_>,
+    definition: &mut Definition,
+    labels: &mut SourceLabels,
+) -> Result<bool, Failure> {
     let idx = block.block;
     let label = block.label;
     let adds_mana = adds_mana(&face.typed_blocks[idx])?;
-    let printed_costs =
-        costs::PrintedCosts::outer(&face.result.lines[idx], &face.typed_blocks[idx])?;
     let ast::AbilityActivated {
         ability_word: word,
         restriction,
@@ -274,15 +310,15 @@ pub(super) fn lower_activated_block(
     // CR 702.193b: "If it entered this turn, this ability costs [this
     // permanent's mana cost] less to activate."
     if *keyword == Some(ast::AbilityActivatedKeyword::PowerUp) {
-        cost_changes.push(ActivationCostChange {
-            change: kir::SpellCostChange::Reduce {
+        cost_changes.push(kir::CostChange {
+            by: kir::ManaChange::Reduce {
                 mana: ManaCost::default(),
                 floor: false,
                 colored_only: false,
             },
             own_mana_cost: true,
-            multiplier: None,
-            condition: Some(kir::Cond::Measured {
+            for_each: None,
+            when: Some(kir::Cond::Measured {
                 measure: kir::Measure::SourceEnteredThisTurn {},
                 cmp: kir::Cmp::AtLeast,
                 value: 1.into(),
@@ -401,7 +437,11 @@ pub(super) fn lower_activated_block(
         }
         Ok(ability)
     };
-    let mana = if adds_mana {
+    // CR 605.1a: nor is one whose cost moves a card from a library.
+    let mills = costs
+        .iter()
+        .any(|cost| matches!(cost, ast::Cost::Mill(_)) || costs::exile_top(cost).is_some());
+    let mana = if adds_mana && !mills {
         mana_steps::split(effects, &lower_all)?
     } else {
         mana_steps::Block::Stack(lower_all(effects)?)
@@ -419,7 +459,9 @@ pub(super) fn lower_activated_block(
             ability.keyword = keyword;
             ability.name = shown_name(word, ability.functioning_zone);
             ability.cost_changes = cost_changes;
-            ability.spend_only = spend_only;
+            if let Some(mana) = (ability.price.0.iter_mut()).find_map(|cost| cost.mana.as_mut()) {
+                mana.x_from = spend_only;
+            }
             labels.activated.push(label);
             definition.activated.push(ability);
             return Ok(false);
@@ -447,7 +489,7 @@ pub(super) fn lower_activated_block(
         Some(definition.triggered.len() as u32),
     )?
     .ok_or_else(|| unsupported("mana.activation", "unproved mana production"))?;
-    if mana.costs.chosen().is_some() {
+    if mana.cost().terms.things().is_some() {
         costs::printed(costs, printed_costs)?;
     }
     // CR 603.7a: the rider's delayed trigger is carried on the face at the

@@ -34,12 +34,19 @@ pub(super) fn project<O: for<'a> From<&'a HandleId<b'o'>>>(
         .iter()
         .map(|row| permanent(PaidAction::Convoke, row))
         .collect();
-    // The stack entry names its own source.
+    // The stack entry names its own source, which paid from where the ability
+    // functions.
+    let own_zone = match txn
+        .entry_activated(entry)
+        .map(|ability| ability.functioning_zone)
+    {
+        Ok(FunctioningZone::Hand) => CostCardZone::Hand,
+        Ok(FunctioningZone::Graveyard) => CostCardZone::Graveyard,
+        _ => CostCardZone::Battlefield,
+    };
     objects.extend(terms.iter().filter_map(|term| match term {
-        CostTerm::Object {
-            cost: ObjectCost::Source { action },
-        } => Some(VisiblePaidObject {
-            action: (*action).into(),
+        CostTerm::The { act, .. } => Some(VisiblePaidObject {
+            action: PaidAction::new(*act, own_zone),
             source: true,
             handle: None,
             name: None,
@@ -47,8 +54,9 @@ pub(super) fn project<O: for<'a> From<&'a HandleId<b'o'>>>(
         _ => None,
     }));
     for (cost, paid) in txn.chosen_paid_objects(entry)? {
+        let from = (cost.any_of.first()).map_or(CostCardZone::Battlefield, |part| part.zone);
         objects.extend(paid.iter().map(|paid| VisiblePaidObject {
-            action: cost.action.into(),
+            action: PaidAction::new(cost.act, from),
             source: false,
             handle: handle(&paid.handles),
             name: paid.name.clone(),
@@ -76,49 +84,35 @@ pub(super) fn project<O: for<'a> From<&'a HandleId<b'o'>>>(
         });
         counters.extend(match (term, row) {
             // CR 107.1c: the announced count, owned by the announcement.
-            (CostTerm::RemoveSourceCounters { cost }, None) if cost.amount.fixed().is_none() => {
-                entry
-                    .declaration
-                    .counter_removal
-                    .as_ref()
-                    .filter(|removal| removal.count > Quantity::zero())
-                    .map(|removal| VisiblePaidCounters::Source {
-                        removed: true,
-                        counter: mtg_view::counter_kind_label(&cost.kind),
-                        count: removal.count.clone(),
-                    })
-            }
-            (_, None) => None,
-            (CostTerm::RemoveSourceCounters { cost }, Some(row)) => {
-                Some(VisiblePaidCounters::Source {
+            (
+                CostTerm::Counters {
+                    put: false,
+                    on: On::The(_),
+                    kind: Some(kind),
+                    n,
+                },
+                None,
+            ) if n.fixed().is_none() => (entry.declaration.counter_removal.as_ref())
+                .filter(|removal| removal.count > Quantity::zero())
+                .map(|removal| VisiblePaidCounters::Source {
                     removed: true,
-                    counter: mtg_view::counter_kind_label(&cost.kind),
-                    count: row.count.clone(),
+                    counter: mtg_view::counter_kind_label(kind),
+                    count: removal.count.clone(),
+                }),
+            (_, None) => None,
+            (CostTerm::Counters { put, on, kind, .. }, Some(row)) => {
+                let kind =
+                    (kind.as_ref().or(row.kind.as_ref())).ok_or("missing chosen counter kind")?;
+                Some(match on {
+                    On::The(_) => VisiblePaidCounters::Source {
+                        removed: !put,
+                        counter: mtg_view::counter_kind_label(kind),
+                        count: row.count.clone(),
+                    },
+                    On::One(_) => object_row(!put, kind, row, handle)?,
                 })
             }
-            (
-                CostTerm::PlaceCounters {
-                    subject: CounterPlacementSubject::Source,
-                    counter,
-                    ..
-                },
-                Some(row),
-            ) => Some(VisiblePaidCounters::Source {
-                removed: false,
-                counter: mtg_view::counter_kind_label(counter),
-                count: row.count.clone(),
-            }),
-            (CostTerm::PlaceCounters { counter, .. }, Some(row)) => {
-                Some(object_row(false, counter, row, handle)?)
-            }
-            (CostTerm::RemoveChosenCounters { counter, .. }, Some(row)) => {
-                let counter = counter
-                    .as_ref()
-                    .or(row.kind.as_ref())
-                    .ok_or("missing chosen counter kind")?;
-                Some(object_row(true, counter, row, handle)?)
-            }
-            (CostTerm::RemovePlayerCounters { counter, .. }, Some(row)) => {
+            (CostTerm::Player { kind: counter, .. }, Some(row)) => {
                 Some(VisiblePaidCounters::Payer {
                     counter: mtg_view::player_counter_label(*counter),
                     count: row.count.clone(),
@@ -132,10 +126,7 @@ pub(super) fn project<O: for<'a> From<&'a HandleId<b'o'>>>(
         objects,
         counters,
         // CR 606.4: the locked loyalty term.
-        loyalty: terms.iter().find_map(|term| match term {
-            CostTerm::Loyalty { change } => Some(change.clone()),
-            _ => None,
-        }),
+        loyalty: terms.iter().find_map(CostTerm::loyalty),
         // CR 119.4, 601.2f: the locked life terms and Phyrexian life.
         life: (life > Quantity::zero()).then_some(life),
     };

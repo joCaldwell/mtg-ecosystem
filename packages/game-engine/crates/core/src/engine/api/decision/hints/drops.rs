@@ -7,12 +7,12 @@ use crate::query::production::{
 };
 use costs::OpenCut;
 use effects::{Facts, ReadAt};
+use mtg_contracts::CostTerm;
 use mtg_contracts::kir::{
-    Amount, Atom, Change, Cond, DistinctCharacteristic, HistoryEvent, Lasting, Layer, Measure,
-    Node, Pred, Scope, SetExpr, SpellCostChange, Stat, StaticEffect, StaticRule, Until, Verb,
-    ZoneExpr,
+    Amount, Atom, Change, Cond, CostChange, DistinctCharacteristic, HistoryEvent, Lasting, Layer,
+    ManaChange, Measure, Node, Pred, Priced, Scope, SetExpr, Stat, StaticEffect, StaticRule, Until,
+    Verb, ZoneExpr,
 };
-use mtg_contracts::{CostCardZone, ObjectCost, SpellCostTerm};
 
 /// This cut and `other` together.
 pub(super) fn both(cut: OpenCut, other: OpenCut) -> OpenCut {
@@ -80,20 +80,15 @@ impl<'t> Reach<'t> {
                 {
                     return Err("mana made only with priority".into());
                 }
-                reach.counters |= !moves_no_counter(&ability.costs);
+                reach.counters |= !moves_no_counter(&ability.cost().terms);
                 reach.steps(Some(object.id), ability.instructions())?;
-                for term in &ability.costs.0 {
+                for term in &ability.cost().terms {
                     let (action, taken) = match term {
-                        CostTerm::Mana { .. } | CostTerm::TapSource => continue,
-                        CostTerm::Object {
-                            cost: ObjectCost::Source { action },
-                        } => (Some(*action), vec![object.id]),
-                        CostTerm::Object {
-                            cost: ObjectCost::Chosen(cost),
-                        } => {
-                            let own =
-                                txn.eligible_cost_objects(player, object.id, cost, taps, true);
-                            (Some(cost.action), own?)
+                        CostTerm::Tap => continue,
+                        CostTerm::The { act, .. } => (Some(*act), vec![object.id]),
+                        CostTerm::Things(cost) => {
+                            let own = txn.eligible_cost_objects(player, object.id, cost, taps);
+                            (Some(cost.act), own?)
                         }
                         _ => (None, vec![]),
                     };
@@ -150,7 +145,7 @@ impl<'t> Reach<'t> {
             return Err("a mana ability's steps could change anything".into());
         }
         match own.filter(|_| leaves) {
-            Some(source) => self.takes(ChosenCostAction::Sacrifice, &[source]),
+            Some(source) => self.takes(Act::Sacrifice, &[source]),
             None => Ok(()),
         }
     }
@@ -209,9 +204,9 @@ impl<'t> Reach<'t> {
         }
     }
 
-    fn takes(&mut self, action: ChosenCostAction, taken: &[ObjectId]) -> Result<(), String> {
-        use ChosenCostAction::{Discard, Exile, ReturnToHand, Reveal, Sacrifice, Tap};
-        self.returns |= action == ReturnToHand;
+    fn takes(&mut self, action: Act, taken: &[ObjectId]) -> Result<(), String> {
+        use Act::{Discard, Exile, Return, Sacrifice};
+        self.returns |= action == Return;
         match action {
             Discard => self.buried.extend(taken),
             Sacrifice => {
@@ -225,11 +220,12 @@ impl<'t> Reach<'t> {
                     }
                 }
             }
-            ReturnToHand
-            | Exile {
-                from: CostCardZone::Battlefield | CostCardZone::BattlefieldOrGraveyard,
-            } => self.leaving.extend(taken),
-            Exile { .. } | Reveal | Tap => {}
+            Return => self.leaving.extend(taken),
+            Exile => {
+                let permanent = |id: &&ObjectId| self.txn.is_battlefield_object(**id);
+                self.leaving.extend(taken.iter().filter(permanent));
+            }
+            Act::Behold | Act::Exert | Act::Reveal | Act::Tap | Act::Untap => {}
         }
         Ok(())
     }
@@ -394,27 +390,20 @@ impl<'t> Reach<'t> {
     /// CR 118.8-9, 601.2b: whether a cheaper way to cast it, not open now,
     /// could be: its condition starts to hold, or what it takes is there.
     pub(super) fn opens_way(&self, definition: &Definition) -> bool {
-        let arrives = |term: &SpellCostTerm| match term {
-            CostTerm::PayLife { .. } => self.gains,
-            CostTerm::Object {
-                cost: ObjectCost::Chosen(cost),
-            } => match cost.action {
-                ChosenCostAction::Exile {
-                    from: CostCardZone::Graveyard | CostCardZone::BattlefieldOrGraveyard,
-                } => self.ripples || !self.buried.is_empty(),
-                ChosenCostAction::Discard
-                | ChosenCostAction::Reveal
-                | ChosenCostAction::Exile {
-                    from: CostCardZone::Hand,
-                } => self.returns,
+        let arrives = |term: &CostTerm| match term {
+            CostTerm::Life(_) => self.gains,
+            CostTerm::Things(cost) => match cost.act {
+                Act::Behold => self.returns || self.ripples || self.bestowed,
+                _ if cost.takes_hand_cards() => self.returns,
+                Act::Exile => self.ripples || !self.buried.is_empty(),
                 _ => self.ripples || self.bestowed && !self.leaving.is_empty(),
             },
             _ => false,
         };
         definition.cast_options.iter().any(|option| {
             option.when.as_ref().is_some_and(|when| self.begins(when))
-                || (option.alternative() || option.branch() || option.less.is_some())
-                    && option.terms.iter().any(arrives)
+                || (option.alternative() || option.choice() || option.less.is_some())
+                    && (option.price.0.iter()).any(|cost| cost.terms.iter().any(arrives))
         })
     }
 
@@ -423,7 +412,7 @@ impl<'t> Reach<'t> {
     fn change(
         &self,
         holder: &Object,
-        change: &SpellCostChange,
+        change: &ManaChange,
         multiplier: Option<&Amount>,
         (condition, holds): (Option<&Cond>, bool),
     ) -> Option<OpenCut> {
@@ -435,14 +424,14 @@ impl<'t> Reach<'t> {
         };
         let rise = || multiplier.map_or(Some(0), |amount| self.rise(amount));
         let times = match change {
-            SpellCostChange::Reduce { .. } if holds => rise().map(|n| Quantity::from(n as i64)),
-            SpellCostChange::Reduce { .. } if condition.is_some_and(|c| self.begins(c)) => rise()
+            ManaChange::Reduce { .. } if holds => rise().map(|n| Quantity::from(n as i64)),
+            ManaChange::Reduce { .. } if condition.is_some_and(|c| self.begins(c)) => rise()
                 .and_then(|n| {
                     let mut times = now()?;
                     times.add(&Quantity::from(n as i64));
                     Some(times)
                 }),
-            SpellCostChange::Increase { .. }
+            ManaChange::Increase { .. }
                 if holds
                     && (self.ripples
                         || self.leaving.contains(&holder.id)
@@ -495,13 +484,20 @@ impl<'t> Reach<'t> {
         for (holder, effect) in self.statics()?.into_iter().chain(own) {
             let StaticEffect::Rule {
                 rule:
-                    StaticRule::SpellCost {
-                        affects,
-                        caster,
-                        change,
-                        multiplier,
-                        cast_if,
-                        ..
+                    StaticRule::CostChange {
+                        of:
+                            Priced::Spells {
+                                affects,
+                                caster,
+                                cast_if,
+                                ..
+                            },
+                        change:
+                            CostChange {
+                                by: change,
+                                for_each: multiplier,
+                                ..
+                            },
                     },
                 condition,
             } = effect
@@ -525,7 +521,7 @@ impl<'t> Reach<'t> {
                 || self.acts
                     && sized
                     && matches!(affects, Scope::Matching { filter, .. } if filter.needs().stats);
-            let less = if varies && matches != matches!(change, SpellCostChange::Reduce { .. }) {
+            let less = if varies && matches != matches!(change, ManaChange::Reduce { .. }) {
                 match change.mana().colored.is_empty() {
                     true => OpenCut::Generic,
                     false => OpenCut::Any,
@@ -552,9 +548,9 @@ impl<'t> Reach<'t> {
         let source = self.txn.current(source).ok()?;
         let mut cut = OpenCut::None;
         for own in &ability.cost_changes {
-            let condition = own.condition.as_ref();
+            let condition = own.when.as_ref();
             if condition.is_none_or(|c| self.settled(c))
-                && own.multiplier.as_ref().is_none_or(|n| self.keeps(n))
+                && own.for_each.as_ref().is_none_or(|n| self.keeps(n))
             {
                 continue;
             }
@@ -567,17 +563,20 @@ impl<'t> Reach<'t> {
                     .condition_holds(source, condition, ReadAt::Now)
                     .ok()?,
             );
-            let change = self.change(source, &own.change, own.multiplier.as_ref(), when)?;
+            let change = self.change(source, &own.by, own.for_each.as_ref(), when)?;
             cut = both(cut, change);
         }
         for (holder, effect) in self.statics()? {
             if let StaticEffect::Rule {
                 rule:
-                    StaticRule::ActivationCost {
-                        abilities,
-                        activator,
+                    StaticRule::CostChange {
+                        of:
+                            Priced::Abilities {
+                                abilities,
+                                activator,
+                                ..
+                            },
                         change,
-                        ..
                     },
                 condition,
             } = effect
@@ -586,7 +585,10 @@ impl<'t> Reach<'t> {
             {
                 let holds = self.txn.rule_holds(holder, condition.as_ref()).ok()?;
                 let when = (condition.as_ref(), holds);
-                cut = both(cut, self.change(holder, change, None, when)?);
+                cut = both(
+                    cut,
+                    self.change(holder, &change.by, change.for_each.as_ref(), when)?,
+                );
             }
         }
         Some(cut)

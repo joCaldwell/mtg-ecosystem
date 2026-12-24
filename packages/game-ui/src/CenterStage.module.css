@@ -57,7 +57,7 @@
 }
 .card[aria-roledescription] { cursor: grab; }
 .card:hover { transform: translateY(-4px); }
-.card:focus-visible { outline: 2px solid #ffd883; outline-offset: 3px; }
+.card:focus-visible { outline: 2px solid var(--game-text); outline-offset: 3px; }
 .item[data-dragging] .card { opacity: .18; }
 /* A card the decision may not take, as the Gallery dims it. */
 .item[data-off]:not(:hover) .card:not(:focus-visible) { opacity: .37; filter: saturate(.46); }
@@ -90,7 +90,7 @@
   cursor: pointer;
 }
 .pick button:hover:not(:disabled) { filter: brightness(1.22); }
-.pick button:focus-visible { outline: 2px solid #ffd883; outline-offset: 2px; }
+.pick button:focus-visible { outline: 2px solid var(--game-text); outline-offset: 2px; }
 .pick button:disabled:not([aria-pressed="true"]) { opacity: .45; cursor: default; }
 .pick button[aria-pressed="true"] { background: #454843; color: #fff; font-weight: 700; }
 /* A button keeps the room its bold words take, a menu its longest word's. */
@@ -163,7 +163,7 @@
 .entry { display: flex; flex: 1; align-items: center; gap: .5rem; min-inline-size: 0; padding: 0; padding-inline-start: .75rem; border: 0; border-radius: .5rem; background: #232522; color: inherit; font: inherit; text-align: start; cursor: zoom-in; touch-action: none; }
 .entry[aria-roledescription] { cursor: grab; }
 .entry:hover { background: #2e302c; }
-.entry:focus-visible { outline: 2px solid #ffd883; outline-offset: -2px; }
+.entry:focus-visible { outline: 2px solid var(--game-text); outline-offset: -2px; }
 .entry .place { flex: none; min-inline-size: 7.5em; }
 .what { flex: 1; min-inline-size: 0; }
 .item[data-dragging] .entry { opacity: .18; }

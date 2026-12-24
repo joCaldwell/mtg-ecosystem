@@ -3,6 +3,7 @@
 use PayAnswer::{Finish, Spend};
 use mtg_core::mana_advice::{PaymentAdvice, advice_around, payment_advice, surely_made};
 use mtg_core::testkit::*;
+use mtg_core::{ManaUse, PickedMana};
 use mtg_witness::{exec, record, setup};
 
 const BIOMASS_MUTATION: &str = record!("2dbe8aaa-2e34-4552-8da7-cf8ecbbaa7b6");
@@ -165,7 +166,7 @@ fn activate(
 
 /// CR 601.2g-h, 602.2b, 605.3, 608.2d: payment advice plans and executes spell, ability, and unless-pays costs.
 #[test]
-fn payment_advice_plans_spells_abilities_and_resolution_payments() {
+fn payment_advice_plans_spells_abilities_and_resolving_costs() {
     let mut g = setup(
         &[BIOMASS_MUTATION],
         "any; empty; 0H Biomass Mutation; 0B Forest*2; 0B Island; 0B Gilded Lotus",
@@ -265,7 +266,7 @@ fn payment_advice_plans_spells_abilities_and_resolution_payments() {
 /// CR 302.6: a haste grant changes no land. CR 605.3a: a Signet is paid with
 /// mana the cost's coloured symbols don't need, whichever colour the fixed
 /// rule spends first. CR 601.2h: a plan leaves the other costs payable and
-/// the seat's to choose, and delve exiles nothing.
+/// the seat's to choose.
 /// CR 118.3, 122.1: a land's counter is spent only when nothing else pays.
 /// CR 106.12a-b, 702.140e: extra mana is counted only when it is sure, and an
 /// opponent's doubler or a merged creature stops no plan. Creatures are
@@ -369,11 +370,11 @@ fn payment_advice_pays_what_it_names() {
             "pickc 3",
         ),
         (
-            // CR 702.66a: lands alone pay; the seat may still exile cards.
+            // CR 702.66a: lands alone pay.
             &[record!("5b6bdf5a-2742-4851-92cd-a857a3852836")][..],
             "any; 0H Treasure Cruise; 0B Island*8; 0G Forest*2; libs Forest*6",
-            "cast 0; req",
-            "pick -; pay",
+            "cast 0",
+            "",
         ),
         (
             // CR 702.78a: two creatures that share a color with the spell.
@@ -765,7 +766,7 @@ fn payment_advice_pays_what_it_names() {
             &chosen_tap[..],
             "any; 0B Selesnya Evangel; 0B Llanowar Elves; 0B Sol Ring",
             "act 0",
-            "chk reason=0:ChosenObjectCost; chk tap 1=n; pickc 1",
+            "chk reason=0:Things; chk tap 1=n; pickc 1",
         ),
         (
             // CR 601.2g-h: what makes the mana is then sacrificed with the rest.
@@ -1013,6 +1014,18 @@ fn payment_advice_pays_what_it_names() {
         record!("c97361b5-af16-4a7b-af85-a429dbaf4ad2"),
         asked[3],
     ];
+    // Dawn's Reflection: "an additional two mana in any combination of colors".
+    let reflected = [flare, record!("362b7838-3b70-4a00-8c26-1c8b8a3b6acf")];
+    let filtered = [
+        brass,
+        record!("514179c0-a50b-4565-8e71-9dad256edd85"),
+        record!("b473e293-59e3-4e04-acf2-622604aeb25f"),
+        record!("861fa80d-99e0-4332-a2b8-5aa959fd41a4"),
+        record!("42bf259d-4bb9-49c3-b4ec-223dca62f4d6"),
+        record!("1861e642-21d5-4232-89f3-b5557f2946c1"),
+        record!("f413a83d-a40d-434c-b20a-4c707c0527fa"),
+        record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
+    ];
     let adamant = [record!("d4c13349-2faa-46ec-bd8e-80a4e59ef407"), stone[1]];
     let nethroi = [record!("16da72a3-d980-4dd8-99f2-8191cce00978"), stone[0]];
     let strider = [
@@ -1029,12 +1042,55 @@ fn payment_advice_pays_what_it_names() {
     let truths = &[record!("58a2d15f-1b4b-4303-b524-8cc0d1b3e7d2")][..];
     let dead = &[record!("03259490-a789-4f96-8c5b-b410425bdd02")][..];
     for (cards, board, steps, tapped) in [
+        // CR 106.1a: a split names each of its mana, for generic and colored.
+        (
+            &reflected[..],
+            "0H Dawn's Reflection; 0H Mana Flare; 0B Forest*5",
+            "cast 0; t 2; pay 3..=6; settle; cast 1",
+            Some((&[2][..], false)),
+        ),
+        // CR 106.6: Path of Ancestry's mana, though it carries a rider, takes the
+        // color that the others leave, so City of Brass deals no damage.
+        (
+            &filtered[..],
+            "0C! Zedruu the Greathearted; 0B Path of Ancestry; 0B Mountain; 0B Swamp; 0B City of Brass; \
+             0B Fetid Heath",
+            "cast 0",
+            Some((&[1, 2, 3, 5], false)),
+        ),
+        // CR 107.4h: a filter land makes the black that X takes, so no Petal goes.
+        (
+            &filtered[..],
+            "0H Consume Spirit; 0B Fetid Heath; 0B Phyrexian Tower; 0B Swamp*2; 0B Temple Garden; 0B Lotus Petal",
+            "cast 0; x 3; t p1",
+            Some((&[1, 2, 3, 4, 5], false)),
+        ),
+        // The Swamp must pay for the filter land, not for X itself.
+        (
+            &filtered[..],
+            "0H Consume Spirit; 0B Fetid Heath; 0B Phyrexian Tower; 0B Swamp; 0B Lotus Petal",
+            "cast 0; x 1; t p1",
+            Some((&[1, 2, 3], false)),
+        ),
+        (
+            &filtered[..],
+            "0H Consume Spirit; 0B Fetid Heath; 0B Phyrexian Tower; 0B Swamp",
+            "cast 0; x 1; t p1",
+            Some((&[1, 2, 3], false)),
+        ),
+        // CR 611.3a: what a source always does to itself is no change.
+        (
+            &[record!("782c47c5-b108-415c-9b70-a033ac52956f")],
+            "0H Grizzly Bears; 0B Stonework Packbeast; 0B Forest*2",
+            "cast 0",
+            Some((&[2, 3], false)),
+        ),
         // Any color pays the generic mana that the Mountain leaves.
         (
             &enchanted[..],
             "0H Mana Flare; 0B Forest*2; 0B Mountain",
             grow,
-            Some((&[2, 4][..], false)),
+            Some((&[2, 4], false)),
         ),
         // Only red pays.
         (
@@ -1224,7 +1280,7 @@ fn payment_advice_pays_what_it_names() {
         exec(&mut g, grow);
         let view = read(&mut g, 0);
         let mut pick = step(g.handle_for(PlayerId(0), g.obj(n)).unwrap(), 0, Some(0));
-        pick.pays = Some(part);
+        pick.pays = Some(ManaUse::Part { part });
         let made = surely_made(&g.prepared.catalog, &view);
         let (d, picks) = (view.decision.as_ref().unwrap(), [pick]);
         let staging = mtg_core::Staging::new(d, &picks, &[], None, &made).unwrap();
@@ -1271,7 +1327,7 @@ fn payment_advice_pays_what_it_names() {
         exec(&mut g, steps);
         let view = read(&mut g, 0);
         let mut pick = step(g.handle_for(PlayerId(0), g.obj(n)).unwrap(), 0, Some(0));
-        pick.pays = Some(part);
+        pick.pays = Some(ManaUse::Part { part });
         let (d, made) = (view.decision.as_ref().unwrap(), Default::default());
         let staging =
             mtg_core::Staging::new(d, std::slice::from_ref(&pick), &[], None, &made).unwrap();
@@ -1554,6 +1610,9 @@ fn mana_hints_match_the_payment_that_follows() {
         record!("043f869d-b11c-4c0d-9591-2bf0df7bde55"),
         record!("7e64b1dc-a238-4bff-98ff-2bea44340568"),
         record!("4245ee98-2d4c-49d1-8d07-80760cae2bf9"),
+        record!("8d02b297-97c4-4379-9862-0a462400f66f"),
+        record!("de6fd93e-16d8-4855-a655-1cc0755c5d15"),
+        record!("de75e5dd-8a52-406c-b55c-96d686885500"),
         GLORIOUS_ANTHEM,
         COUNTED_SIZES[0],
         COUNTED_SIZES[1],
@@ -1702,6 +1761,21 @@ fn mana_hints_match_the_payment_that_follows() {
             false,
         ),
         (&format!("{own_ban}; 0B Swamp*2"), "", "cast 0", true),
+        // CR 118.3: the Altar takes each creature once.
+        (
+            "0H Sweltering Suns; 0B Phyrexian Altar; 0B Grizzly Bears; 0B Mountain",
+            "",
+            "cast 0",
+            true,
+        ),
+        // CR 106.6: what only artifacts take may pay for the Castle's mana, which
+        // only creatures take.
+        (
+            "0H Endless Ranks of the Dead; 0B Battery Bearer; 0B Castle Garenbrig; 0B Swamp*2",
+            "",
+            "cast 0",
+            true,
+        ),
         (
             &format!("{their_ban}; 0B Phyrexian Tower"),
             "",
@@ -1805,6 +1879,48 @@ fn mana_hints_match_the_payment_that_follows() {
     }
 }
 
+/// CR 602.2h, 603.4: an offer names what its use costs as the board stands: a
+/// condition that holds for a trigger on the tap, or for the source's own sacrifice.
+#[test]
+fn an_offer_names_what_its_use_costs_now() {
+    use serde_json::json;
+    let cards = [
+        record!("b1ee0503-be92-4a06-89cd-5dfa937930d3"),
+        record!("bd7accec-ca8a-49c7-9ae4-fe97d99b4a34"),
+        record!("0c828f10-4775-492f-9224-1e2814ad2cad"),
+    ];
+    let hurt = "0H Llanowar Elves; 0B Forest; 0B Overabundance; 0B Barbflare Gremlin";
+    let mine = "0H Llanowar Elves; 0H Gemstone Mine";
+    let damage = |amount| json!({"effect": "damage", "amount": amount});
+    let counters = json!({"effect": "remove_counters"});
+    let sacrifice = json!({"effect": "sacrifice", "source": true});
+    let used = "mana 1; col B; req; to_main 0";
+    for (board, steps, effects) in [
+        (hurt, "", json!([damage("1")])),
+        (hurt, "atk 3->1; to PostcombatMain", json!([damage("2")])),
+        (mine, "land 1; req", json!([counters])),
+        (
+            mine,
+            &format!("land 1; req; {used}; {used}"),
+            json!([counters, sacrifice]),
+        ),
+    ] {
+        let mut g = setup(&cards, &format!("any; {board}"));
+        exec(&mut g, steps);
+        exec(&mut g, "cast 0");
+        let view = read(&mut g, 0);
+        let Shape::Pay {
+            step: PayStep::Produce { sources, .. },
+            ..
+        } = &view.decision.as_ref().unwrap().shape
+        else {
+            panic!("expected a payment")
+        };
+        let named = serde_json::to_value(&sources[0].options[0].effects).unwrap();
+        assert_eq!(named, effects, "{board}: {steps}");
+    }
+}
+
 /// CR 107.4e, 608.2g: the one hybrid outcome a player can pay is named alike
 /// for a cast with priority and for one a resolving ability offers.
 #[test]
@@ -1823,10 +1939,10 @@ fn the_only_payable_hybrid_outcome_is_named_for_either_cast() {
         let mut g = setup(&cards, &format!("any; {zone} Memory Plunder; {board}"));
         exec(&mut g, steps);
         let d = read(&mut g, 0).decision.unwrap();
-        let Some(ManaHint::CostOutcomes { short, only }) = &d.mana_hint else {
+        let Some(ManaHint::CostOutcomes { short, announce }) = &d.mana_hint else {
             panic!("{zone}: {:?}", d.mana_hint)
         };
-        let only = only.expect("one outcome left");
+        let only = announce.expect("one outcome left");
         assert_eq!((short.len(), short.contains(&only)), (4, false), "{zone}");
         assert_recoverable((&g).into());
         exec(&mut g, "hyb B,B,B,B; t 5; pay 1..=4");
@@ -1847,8 +1963,8 @@ fn life_a_mana_ability_opens_is_not_marked_short() {
     );
     exec(&mut g, "cast 0");
     let hint = read(&mut g, 0).decision.unwrap().mana_hint;
-    let (short, only) = (vec![], None);
-    assert!(hint.is_none_or(|hint| hint == ManaHint::CostOutcomes { short, only }));
+    let (short, announce) = (vec![], None);
+    assert!(hint.is_none_or(|hint| hint == ManaHint::CostOutcomes { short, announce }));
     exec(
         &mut g,
         "hyb life; mana 2.1; pickc 1; pay -; settle; chk zone 0=B; chk life 0=38",
@@ -1949,29 +2065,36 @@ fn both_payment_steps_say_which_mana_may_pay() {
     }
 }
 
-/// Pays by hand with `plan`, each source, option, output and the part it was
-/// picked for: the first offer, what the preview said and the pool's keys.
+fn part(part: CostPart) -> Option<ManaUse> {
+    Some(ManaUse::Part { part })
+}
+
+/// Pays by hand with `plan`, each source, option, output and what it was
+/// picked for, and the picks of `reserve`: the first offer, what the preview
+/// said and the pool's keys.
 fn pay_by_hand(
     g: &mut Game,
-    plan: &[(u32, u32, u32, Option<CostPart>)],
+    plan: &[(u32, u32, u32, Option<ManaUse>)],
+    reserve: &[mtg_core::ReservePick],
 ) -> (Decision<Viewer>, mtg_core::PaymentProgress, Vec<String>) {
     let mut view = read(g, 0);
     let made = surely_made(&g.prepared.catalog, &view);
     let first = view.decision.clone().unwrap();
     let plan: Vec<_> = (plan.iter())
-        .map(|&(n, option, output, pays)| PlannedMana {
-            source: g.handle_for(PlayerId(0), g.obj(n)).unwrap(),
-            option,
-            output: Some(output),
+        .map(|(n, option, output, pays)| PlannedMana {
+            source: g.handle_for(PlayerId(0), g.obj(*n)).unwrap(),
+            option: *option,
+            output: Some(*output),
             hybrid: vec![],
-            pays,
+            pays: pays.clone(),
         })
         .collect();
-    let staging = mtg_core::Staging::new(&first, &plan, &[], Some(&[]), &made).unwrap();
+    let staging = mtg_core::Staging::new(&first, &plan, &[], Some(reserve), &made).unwrap();
     let paid = staging.judge(&[], &[]).unwrap().paid;
     assert!(paid.covered);
     let mut run = mtg_core::ManaRun::new(&staging);
     for step in &plan {
+        run.reached(None);
         (view, _) = activate(g, &view, step, &mut run);
     }
     let undo_on_failure = true;
@@ -2003,8 +2126,8 @@ fn a_source_a_card_asks_about_is_picked_and_pays() {
     exec(&mut g, "cast 0");
     let (blue, any) = (CostPart::Color(Color::U), CostPart::Generic);
     let plan = [(1, any), (2, blue), (3, any), (4, any), (5, any)]
-        .map(|(land, part)| (land, 0, 0, Some(part)));
-    let (first, _, kinds) = pay_by_hand(&mut g, &plan);
+        .map(|(land, pays)| (land, 0, 0, part(pays)));
+    let (first, _, kinds) = pay_by_hand(&mut g, &plan, &[]);
     assert!(matches!(
         first.shape,
         Shape::Pay {
@@ -2063,10 +2186,10 @@ fn the_picked_restricted_mana_pays() {
     let green = CostPart::Color(Color::G);
     let plan = [
         (2, 0, 4, None),
-        (3, 0, 0, Some(CostPart::Generic)),
-        (1, 1, 4, Some(green)),
+        (3, 0, 0, part(CostPart::Generic)),
+        (1, 1, 4, part(green)),
     ];
-    let (first, paid, kinds) = pay_by_hand(&mut g, &plan);
+    let (first, paid, kinds) = pay_by_hand(&mut g, &plan, &[]);
     let source = g.handle_for(PlayerId(0), g.obj(2)).unwrap();
     let ziggurat = mtg_core::ManaFrom::Step {
         source: source.clone(),
@@ -2099,8 +2222,8 @@ fn two_picks_for_one_source_pay_together() {
     let source = g.handle_for(PlayerId(0), g.obj(1)).unwrap();
     let plan = [step(source.clone(), 0, Some(0))];
     let mut picks = vec![mtg_core::ReservePick {
-        group: 0,
-        pays: mtg_core::ReserveUse::Source {
+        mana: PickedMana::Pool { group: 0 },
+        pays: ManaUse::Source {
             source: source.clone(),
         },
         amount: 1.into(),
@@ -2126,6 +2249,99 @@ fn two_picks_for_one_source_pay_together() {
     assert!(run.spend(Some(&source), &own, pool).is_some());
     run.reached(None);
     assert!(run.covers(None, cost, pool, true));
+}
+
+/// CR 605.3a: by hand, each Signet's mana pays what it was picked for. What it
+/// makes besides pays for another Signet only once that is picked too; until
+/// then the Signet waits, and core says for what and what it still owes.
+#[test]
+fn a_signets_spare_mana_pays_for_another_only_when_picked() {
+    let mut g = setup(
+        &[
+            record!("ab9f03b4-eb67-4709-904d-abf4d491f0ee"),
+            record!("2fda4fe7-8b0c-489c-a000-6d358e614e34"),
+            record!("7358e164-5704-4e78-9b21-6a9bf2a968ce"),
+        ],
+        "any; 0H Ash Zealot; 0B Island; 0B Izzet Signet*3; 0B Cabal Coffers; 0B Swamp",
+    );
+    exec(&mut g, "cast 0");
+    let view = read(&mut g, 0);
+    let made = surely_made(&g.prepared.catalog, &view);
+    let of = |n| g.handle_for(PlayerId(0), g.obj(n)).unwrap();
+    let to = |n| Some(ManaUse::Source { source: of(n) });
+    let (island, first, second, third, coffers, swamp) = (1, 2, 3, 4, 5, 6);
+    let red = || part(CostPart::Color(Color::R));
+    let plan = [
+        (second, 0, 0, red()),
+        (first, 0, 0, to(second)),
+        (island, 0, 0, to(first)),
+        (third, 0, 0, red()),
+    ];
+    let pay = |plan: &[(u32, u32, u32, Option<ManaUse>)], picks: &[ReservePick]| {
+        let steps: Vec<_> = (plan.iter())
+            .map(|(n, option, output, pays)| PlannedMana {
+                pays: pays.clone(),
+                ..step(of(*n), *option, Some(*output))
+            })
+            .collect();
+        let decision = view.decision.as_ref().unwrap();
+        let staging = mtg_core::Staging::new(decision, &steps, &[], Some(picks), &made);
+        staging.unwrap().judge(&[], &[]).unwrap()
+    };
+    let judge = |plan: &[_]| pay(plan, &[]);
+    let waits = |judged: &mtg_core::StagedPayment| {
+        let waiting = judged.paid.funding.clone().unwrap();
+        let paid: Vec<_> = waiting.paid.into_iter().map(|paid| paid.from).collect();
+        (waiting.source, waiting.cost, paid)
+    };
+    let one = || mtg_contracts::ManaCost::new(1, vec![]);
+    assert_eq!(waits(&judge(&plan[..2])), (of(first), one(), vec![]));
+    let from = vec![mtg_core::ManaFrom::Step { source: of(swamp) }];
+    let half = [(coffers, 0, 0, None), (swamp, 0, 0, to(coffers))];
+    assert_eq!(waits(&judge(&half)), (of(coffers), one(), from));
+
+    let judged = judge(&plan);
+    assert_eq!(waits(&judged), (of(third), one(), vec![]));
+    let spare = |use_: &mtg_core::ManaUses| match &use_.mana {
+        mtg_core::UsableMana::Spare { source, .. } if use_.funds => Some(source.clone()),
+        _ => None,
+    };
+    let offered: Vec<_> = judged.uses.iter().filter_map(spare).collect();
+    assert_eq!(offered, [of(first), of(second)]);
+    // Auto lays the same as a pick.
+    assert!(judged.projected.unwrap().covered);
+    let [pick] = &judged.fill_reserve[..] else {
+        panic!("one spare mana")
+    };
+    assert!(
+        matches!(&pick.mana, PickedMana::Spare { .. }) && Some(&pick.pays) == to(third).as_ref()
+    );
+    // A source picked after spare mana pays what that leaves.
+    let after = [
+        (first, 0, 0, red()),
+        (island, 0, 0, to(first)),
+        (coffers, 0, 0, None),
+        (third, 0, 0, to(coffers)),
+    ];
+    let to_coffers = ReservePick {
+        mana: PickedMana::Spare {
+            source: of(first),
+            color: Color::U,
+        },
+        pays: to(coffers).unwrap(),
+        amount: 1.into(),
+    };
+    let judged = pay(&after, std::slice::from_ref(&to_coffers));
+    assert_eq!(waits(&judged), (of(third), one(), vec![]));
+    // It stays picked when what its source paid for is taken back.
+    let [_, island, coffers, _] = after;
+    let judged = pay(&[(first, 0, 0, None), island, coffers], &[to_coffers]);
+    assert_eq!(waits(&judged).1, one());
+    let picks = [pick.clone()];
+    // Each Signet once its cost can be paid at once.
+    let plan = [2, 1, 0, 3].map(|at| plan[at].clone());
+    pay_by_hand(&mut g, &plan, &picks);
+    exec(&mut g, "settle; chk zone 0=B; chk tap 6=n");
 }
 
 /// CR 107.4b, 601.2h, 702.44a: when nothing reads which color of a land's
@@ -2197,4 +2413,40 @@ fn a_source_that_costs_life_is_picked_by_hand_and_again() {
     assert!(!once.paid.covered && once.uses.iter().any(|open| !open.pays.is_empty()));
     let twice = staged(&g, &view, &[ogre.clone(), ogre], &[], &[]);
     assert!(twice.paid.covered);
+}
+
+/// CR 702.66a: with cards to delve, a plan exiles none where the lands pay,
+/// else the fewest, those of no use in a graveyard first. A card the seat has
+/// picked pays like a tapped creature.
+#[test]
+fn delve_is_planned_after_mana_and_picked_like_a_tap() {
+    let plan = |lands: u32, steps: &str| {
+        let mut g = setup(
+            &[record!("5b6bdf5a-2742-4851-92cd-a857a3852836"), THINK_TWICE],
+            &format!(
+                "any; 0H Treasure Cruise; 0G Think Twice; 0G Forest*6; 0B Island*{lands}; libs Forest*6"
+            ),
+        );
+        exec(&mut g, &format!("cast 0{steps}"));
+        let view = read(&mut g, 0);
+        let Some(PaymentAdvice::Plan {
+            activations, taps, ..
+        }) = advice(&g, &view)
+        else {
+            return None;
+        };
+        let decision = view.decision.as_ref().unwrap();
+        let bait = Candidate::Object {
+            object: g.handle_for(PlayerId(0), g.obj(1)).unwrap(),
+        };
+        let bait = taps
+            .iter()
+            .any(|tap| decision.candidates[tap.candidate as usize] == bait);
+        Some((activations.len(), taps.len(), bait))
+    };
+    assert_eq!(plan(8, ""), Some((8, 0, false)));
+    assert_eq!(plan(2, ""), Some((2, 6, false)));
+    assert_eq!(plan(1, ""), Some((1, 7, true)));
+    assert_eq!(plan(8, "; reserve 1"), Some((7, 1, true)));
+    assert_eq!(plan(8, "; mana 8"), Some((7, 0, false)));
 }

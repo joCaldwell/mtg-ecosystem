@@ -332,8 +332,12 @@ impl<H, E> VisibleObject<H, E> {
         self.keywords.iter().any(|k| k.name == keyword)
     }
 
-    pub fn can_remove_counters(&self, cost: &mtg_contracts::RemoveCounterCost) -> bool {
-        self.counter_count(&cost.kind) >= *cost.amount.minimum()
+    pub fn can_remove_counters(
+        &self,
+        kind: &mtg_contracts::kir::CounterKind,
+        n: &mtg_contracts::CostN,
+    ) -> bool {
+        self.counter_count(kind) >= n.least()
     }
 
     /// CR 122.1: +1/+1 and loyalty balances have dedicated public fields.

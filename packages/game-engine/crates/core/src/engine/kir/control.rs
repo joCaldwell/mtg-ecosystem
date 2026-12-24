@@ -26,6 +26,7 @@ use mtg_contracts::kir::{
 mod evaluated;
 pub(in crate::engine) use answers::{Asked, ChoiceAnswer, Picked};
 pub(in crate::engine) use evaluated::{denoted_players_in_frame, measured_object};
+pub(in crate::engine) use execution::Paid;
 pub(in crate::engine) use queries::places_own_choice;
 mod procedure;
 use super::capacities::REPEAT_LIMIT;
@@ -41,7 +42,7 @@ fn draw_accepted(count: &Quantity) -> bool {
 
 /// The host collects beats while advancing, after the answer was submitted.
 /// `number` is the one the player chose, if they were asked for one.
-fn optional_answered(
+pub(in crate::engine) fn optional_answered(
     txn: &mut RulesTxn,
     task: &Task,
     node: &Node,
@@ -184,13 +185,12 @@ pub(in crate::engine) fn bound_answer(task: &Task, of: &Ref) -> Result<PickedVal
         .ok_or_else(|| "missing chosen value".into())
 }
 
-/// CR 705.2, 706.2, 107.3f: the number a coin flip, die roll or payment's
-/// chosen X an enclosing node bound to `id`.
+/// CR 705.2, 706.2: the number a coin flip or die roll an enclosing node
+/// bound to `id`.
 pub(super) fn bound_number(task: &Task, id: u32) -> Result<Quantity, String> {
     match task.bindings.get(&id) {
         Some(Binding::Coin(flip)) => Ok(flip.reading()),
         Some(Binding::Die { value, .. }) => Ok(Quantity::from(i64::from(*value))),
-        Some(Binding::Number(value)) => Ok(value.clone()),
         _ => Err("amount variable has no number binding".into()),
     }
 }
@@ -310,14 +310,6 @@ enum AskKind {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         naming: bool,
     },
-    ObjectPayment {
-        payer: PlayerId,
-    },
-    #[serde(rename = "scalar_payment")]
-    ScalarPayment {
-        payer: PlayerId,
-        amount: Quantity,
-    },
     /// CR 608.2d: divide `total` among any number of the `candidates`,
     /// each chosen one receiving at least one. With `up_to` the chooser
     /// first names the total, from 0 to `total`.
@@ -428,21 +420,6 @@ impl Task {
     pub(in crate::engine) fn sole_inspected(&self, var: u32) -> Option<ObjectId> {
         match self.bindings.get(&var)? {
             Binding::Inspected { cards, .. } if cards.len() == 1 => cards.first().copied(),
-            _ => None,
-        }
-    }
-
-    /// CR 118.3, 118.12: whether the task waits for its payer's payment.
-    pub(in crate::engine) fn asks_payment(&self) -> bool {
-        matches!(
-            self.stage,
-            Stage::Ask(AskKind::ScalarPayment { .. } | AskKind::ObjectPayment { .. })
-        )
-    }
-
-    pub(in crate::engine) fn scalar_payment(&self) -> Option<&Quantity> {
-        match &self.stage {
-            Stage::Ask(AskKind::ScalarPayment { amount, .. }) => Some(amount),
             _ => None,
         }
     }
@@ -664,15 +641,6 @@ impl Task {
         &self.path
     }
 
-    /// CR 107.3f: this task with `var` bound to the X its payer chose.
-    pub(in crate::engine) fn with_number(&self, var: u32, value: Quantity) -> Result<Self, String> {
-        let mut task = self.clone();
-        if value.is_negative() || task.bindings.insert(var, Binding::Number(value)).is_some() {
-            return Err("invalid kernel number binding".into());
-        }
-        Ok(task)
-    }
-
     pub(in crate::engine) fn with_player(
         &self,
         var: u32,
@@ -737,9 +705,6 @@ impl Task {
 
     /// CR 608.2c: the nearest enclosing pass, only when its total is known.
     pub(in crate::engine) fn repeat_progress(&self, txn: &RulesTxn) -> Option<DecisionProgress> {
-        if self.asks_payment() {
-            return None;
-        }
         // A fixed repetition is a run of complete, identical instructions.
         // Walk outwards so an inner run wins over a surrounding Repeat and
         // an inner Repeat (even one with unknown total) hides an outer run.
@@ -840,6 +805,25 @@ impl Task {
             }
         }
         lookers
+    }
+    /// CR 701.20e: the one player who looks at `object` in an inspection whose
+    /// body is being performed.
+    pub(in crate::engine) fn sole_looker(&self, object: ObjectId) -> Option<PlayerId> {
+        let mut looker = None;
+        for binding in self.bindings.values() {
+            if let Binding::Inspected { cards, shown_to } = binding
+                && cards.contains(&object)
+            {
+                let Shown::Only(player) = *shown_to else {
+                    return None;
+                };
+                if looker.is_some_and(|other| other != player) {
+                    return None;
+                }
+                looker = Some(player);
+            }
+        }
+        looker
     }
     /// CR 701.20a, 701.20e: whether some cards are revealed, or looked at
     /// by `viewer` alone, while the inspection's body is performed.
@@ -1013,8 +997,6 @@ impl Task {
             Stage::Ask(AskKind::Choosing { ref remaining, .. }) => {
                 remaining.first().map(|asked| asked.by)
             }
-            Stage::Ask(AskKind::ScalarPayment { payer, .. })
-            | Stage::Ask(AskKind::ObjectPayment { payer }) => Some(payer),
         }
     }
 }

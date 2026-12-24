@@ -161,6 +161,8 @@ fn validate_together(p: &SpellProgram, target: &TargetSpec) -> Result<(), String
         Together::TotalAtMost { amount, .. } => {
             p.targets.len() == 1 && (amount.as_fixed().is_some() || amount.is_announced_x())
         }
+        // Only a cost asks for a least total.
+        Together::TotalAtLeast { .. } => false,
     };
     if !valid {
         return cell("target", "together:condition");

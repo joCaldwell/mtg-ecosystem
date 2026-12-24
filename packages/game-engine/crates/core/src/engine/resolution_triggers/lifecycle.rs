@@ -6,9 +6,9 @@ use super::{
 use crate::engine::effects::Lasts;
 use crate::engine::kir::Taken;
 use crate::engine::{
-    CommittedBatch, EffectiveTriggerAbility, MoveOutcome, ObjectBefore, ObjectId, OccurrenceId,
-    PaidResolutionCost, PlayerId, Resolving, RulesTxn, StackId, StackKind, TriggerEventWitness,
-    TriggerId, TriggerOccurrenceId, Zone, copiable_identity, publish, stored_history, triggers,
+    EffectiveTriggerAbility, MoveOutcome, ObjectBefore, ObjectId, OccurrenceId, PlayerId,
+    Resolving, RulesTxn, StackId, StackKind, TriggerEventWitness, TriggerId, TriggerOccurrenceId,
+    Zone, copiable_identity, publish, stored_history, triggers,
 };
 use mtg_contracts::Quantity;
 use mtg_contracts::kir::{EventPlayerRole, NamedTurn, Node, Take};
@@ -220,41 +220,26 @@ pub(super) fn create_delayed_trigger(
     Ok(())
 }
 
-/// CR 603.12: the controller's payment `batch` of `payment` creates the
-/// final reflexive trigger, whatever replacement changed the paid action's
-/// result (CR 118.12).
-pub(super) fn collect_reflexive_payment(
+/// CR 603.12, 118.12: the controller's payment, whose first occurrence is
+/// `event`, creates the final reflexive trigger. Its text reads the permanent
+/// `gone` as it last existed (CR 608.2h).
+pub(super) fn collect_reflexive_paid(
     txn: &mut RulesTxn,
-    payment: &mtg_contracts::kir::ResolutionCost,
+    event: OccurrenceId,
+    gone: Option<Box<ObjectBefore>>,
     x: Option<Quantity>,
-    batch: &CommittedBatch,
 ) -> Result<(), String> {
-    let frame = txn.kernel_root()?.clone();
-    let controller = txn.entry(frame.stack_id)?.controller;
-    let [occurrence] = batch.occurrences.as_slice() else {
-        return Err("reflexive payment must have one occurrence".into());
-    };
-    let paid = PaidResolutionCost::of(controller, occurrence)
-        .filter(|paid| paid.pays(payment, x.as_ref()))
-        .ok_or("reflexive trigger requires actual payment")?;
-    let entries = taken::take_reflexive(txn, &frame)?;
-    let key = txn.register_resolution_trigger(&frame, entries)?;
+    let creator = txn.kernel_root()?.stack_id;
     let witness = TriggerEventWitness::ResolutionPaid {
-        player: controller,
-        payment: paid,
+        player: txn.entry(creator)?.controller,
+        gone: gone.as_ref().map(|gone| gone.object),
         x,
-        named: event_players(txn, frame.stack_id)?,
+        named: event_players(txn, creator)?,
     };
-    // CR 603.12, 608.2h: the body reads a sacrificed permanent as it last
-    // existed on the battlefield.
+    let departed = gone.map(|gone| *gone);
     let binding =
-        triggers::EventBinding::from_witness(&witness, None, txn, txn, &batch.before.objects)?;
-    txn.fire_resolution_trigger(
-        key,
-        TriggerOccurrenceId::Batch(occurrence.id.clone()),
-        witness,
-        binding,
-    )
+        triggers::EventBinding::from_witness(&witness, None, txn, txn, departed.as_slice())?;
+    fire_reflexive(txn, event, witness, binding)
 }
 
 /// CR 603.12, 603.12a: the controller's action, whose first occurrence is
@@ -263,6 +248,20 @@ pub(super) fn collect_reflexive_performed(
     txn: &mut RulesTxn,
     event: OccurrenceId,
     movement: Option<MoveOutcome>,
+) -> Result<(), String> {
+    let witness = TriggerEventWitness::ResolutionPerformed {
+        movement,
+        named: event_players(txn, txn.kernel_root()?.stack_id)?,
+    };
+    let binding = txn.followup_event_binding(&witness)?;
+    fire_reflexive(txn, event, witness, binding)
+}
+
+fn fire_reflexive(
+    txn: &mut RulesTxn,
+    event: OccurrenceId,
+    witness: TriggerEventWitness,
+    binding: triggers::EventBinding,
 ) -> Result<(), String> {
     let frame = txn.kernel_root()?.clone();
     if !txn.is_live(txn.entry(frame.stack_id)?.controller) {
@@ -278,11 +277,6 @@ pub(super) fn collect_reflexive_performed(
             .checked_add(1)
             .ok_or("batch ID resource limit")?;
     }
-    let witness = TriggerEventWitness::ResolutionPerformed {
-        movement,
-        named: event_players(txn, frame.stack_id)?,
-    };
-    let binding = txn.followup_event_binding(&witness)?;
     txn.fire_resolution_trigger(key, TriggerOccurrenceId::Batch(event), witness, binding)
 }
 

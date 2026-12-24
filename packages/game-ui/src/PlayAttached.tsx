@@ -26,7 +26,7 @@ export function PlayAttachedRows({ cards }: { cards: readonly PlayAttached[] }) 
         onPointerEnter={(e) => { if (e.pointerType !== 'touch') show(e.currentTarget); }} onPointerLeave={(e) => { if (e.pointerType !== 'touch') leave(); }}
         onFocus={(e) => { if (e.currentTarget.matches(':focus-visible')) show(e.currentTarget); }} onBlur={(e) => { if (!e.currentTarget.matches(':hover')) leave(); }}
         onClick={(e) => { asked.current = true; setAt(card.id); inspect(card, e.currentTarget); }}>
-        <span className={float.label}>{card.face.name}</span>{' '}<span className={float.detail}>{by}</span>
+        <span data-card-reference="" className={float.label}>{card.face.name}</span>{' '}<span className={float.detail}>{by}</span>
       </button></li>;
     })}
   </ul>;

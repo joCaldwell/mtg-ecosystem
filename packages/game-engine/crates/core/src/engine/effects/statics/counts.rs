@@ -353,7 +353,8 @@ fn cost_amount(
         // CR 601.2f, 602.2b: use current colors when locking the cost.
         Amount::Distinct {
             set,
-            characteristic: characteristic @ mtg_contracts::kir::DistinctCharacteristic::Color,
+            characteristic:
+                characteristic @ (DistinctCharacteristic::Color | DistinctCharacteristic::BasicLandType),
         } => {
             let members = txn.static_members(source, set, ReadAt::Now, &[])?;
             return txn

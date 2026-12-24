@@ -17,24 +17,22 @@ pub fn granted_activated_supported(affects: &Scope, a: &crate::ActivatedAbility)
         && a.functioning_zone == crate::FunctioningZone::Battlefield
         && a.restriction.is_none()
         && a.cost_changes.is_empty()
-        && !a.announces_x()
-        && a.hybrid_mana.is_empty()
+        && !a.cost().announces_x()
+        && a.cost().hybrid().is_empty()
         && a.modal.is_none()
-        && a.cost.chosen().is_none_or(|c| {
+        && a.cost().terms.things().is_none_or(|c| {
             matches!(
-                c.action,
-                crate::ChosenCostAction::Tap
-                    | crate::ChosenCostAction::Sacrifice
-                    | crate::ChosenCostAction::Discard
+                c.act,
+                crate::kir::Act::Tap | crate::kir::Act::Sacrifice | crate::kir::Act::Discard
             )
         })
-        && a.cost.removed_counters().is_none()
+        && a.cost().terms.removed_counters().is_none()
         && !a
-            .cost
-            .0
+            .cost()
+            .terms
             .iter()
-            .any(|term| matches!(term, crate::CostTerm::RemovePlayerCounters { .. }))
-        && !a.cost.exiles_source()
+            .any(|term| matches!(term, crate::kir::CostTerm::Player { .. }))
+        && !a.cost().terms.source_act(crate::kir::Act::Exile)
 }
 
 /// CR 607.2a, 613.1f: a static that gives the abilities of the cards exiled
@@ -70,13 +68,13 @@ pub fn borrowed_activated_supported(a: &crate::ActivatedAbility) -> bool {
         .restriction
         .iter()
         .filter_map(|r| r.condition.as_ref())
-        .chain(a.cost_changes.iter().filter_map(|c| c.condition.as_ref()));
+        .chain(a.cost_changes.iter().filter_map(|c| c.when.as_ref()));
     a.functioning_zone == crate::FunctioningZone::Battlefield
         && !a
-            .cost
-            .0
+            .cost()
+            .terms
             .iter()
-            .any(|term| matches!(term, crate::CostTerm::Loyalty { .. }))
+            .any(|term| matches!(term, crate::kir::CostTerm::Loyalty { .. }))
         && !conditions.into_iter().any(reads_linked)
         && !a.programs().any(|program| {
             program
@@ -366,21 +364,21 @@ pub fn granted_mana_supported(
     let stable = affects.filter().is_none_or(|filter| !untap_status(&filter));
     stable && condition.is_none() && {
         super::super::immediate_mana_payment_supported(a)
-                && (a.costs.taps_source()
-                    || a.costs.has_source_object_cost(crate::ChosenCostAction::Sacrifice))
-                && a.costs.chosen().is_none()
-                && a.costs.mana().is_none()
+                && (a.cost().terms.taps_source()
+                    || a.cost().terms.source_act(crate::kir::Act::Sacrifice))
+                && a.cost().terms.things().is_none()
+                && a.cost().base().is_none()
                 // CR 107.4e: hybrid symbols are mana costs too.
-                && a.hybrid_mana.is_empty()
-                && a.costs.removed_counters().is_none()
+                && a.cost().hybrid().is_empty()
+                && a.cost().terms.removed_counters().is_none()
                 && !a
-                    .costs
-                    .0
+                    .cost()
+                    .terms
                     .iter()
-                    .any(|term| matches!(term, crate::CostTerm::RemovePlayerCounters { .. }))
-                && a.costs
-                    .life()
-                    .is_none_or(|life| *life >= Quantity::from(1))
+                    .any(|term| matches!(term, crate::kir::CostTerm::Player { .. }))
+                && a.cost()
+                    .terms.life()
+                    .is_none_or(|life| life.fixed().is_some_and(Quantity::is_positive))
                 && a.limit.is_none()
                 && a.window.is_none()
                 && a.timing.is_none()

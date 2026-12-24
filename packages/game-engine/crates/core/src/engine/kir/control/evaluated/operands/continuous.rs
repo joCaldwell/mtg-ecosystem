@@ -98,6 +98,17 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(in crate::engine) fn nested_game_result(
+        &mut self,
+        task: Task,
+        player: &PlayerExpr,
+        result: mtg_contracts::kir::PlayerResult,
+        block: u32,
+    ) -> Result<(), String> {
+        nested_game_result(self, task, player, result, block)
+    }
+
+    #[inline]
     pub(in crate::engine) fn nested_add_skips(
         &mut self,
         task: Task,
@@ -532,6 +543,24 @@ fn nested_lose_mana(
     if let Resolved::Present(players) = txn.evaluated_players(&task, player)? {
         let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
         emptying::lose_all(txn, &players, cause)?;
+    }
+    txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }])
+}
+
+/// CR 104.2b, 104.3e: "if you don't, you lose the game".
+fn nested_game_result(
+    txn: &mut RulesTxn,
+    task: Task,
+    player: &PlayerExpr,
+    result: mtg_contracts::kir::PlayerResult,
+    block: u32,
+) -> Result<(), String> {
+    if let Resolved::Present(players) = txn.evaluated_players(&task, player)? {
+        let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
+        // The game ends in the middle of the instruction.
+        if txn.game_result(players, result, cause)? {
+            return Ok(());
+        }
     }
     txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }])
 }

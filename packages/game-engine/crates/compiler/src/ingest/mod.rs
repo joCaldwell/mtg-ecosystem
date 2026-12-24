@@ -191,19 +191,10 @@ pub(crate) fn mana_cost(text: &str) -> Result<ManaCost, Failure> {
     Ok(cost)
 }
 
-/// The mana symbols of one printed activation cost (CR 107.3, 107.4e-f,
-/// 602.1a): its fixed symbols, its ordered two-color hybrid and
-/// single-color Phyrexian symbols, and how many `{X}` symbols it begins with.
-pub(crate) struct ActivationMana {
-    pub(crate) base: ManaCost,
-    pub(crate) hybrid: Vec<ColorHybridSymbol>,
-    pub(crate) x: u8,
-}
-
 /// CR 107.3, 107.3i, 107.4e-f, 602.2b: each parser symbol is one complete
 /// mana symbol. Leading X symbols and two-color hybrid or single-color Phyrexian
 /// symbols are announced; any other special symbol rejects.
-pub(crate) fn activation_mana(symbols: &[String], field: &str) -> Result<ActivationMana, Failure> {
+pub(crate) fn activation_mana(symbols: &[String], field: &str) -> Result<ManaPrice, Failure> {
     if symbols.is_empty()
         || symbols
             .iter()
@@ -228,7 +219,12 @@ pub(crate) fn activation_mana(symbols: &[String], field: &str) -> Result<Activat
     } else {
         (mana_cost(&text)?, vec![])
     };
-    Ok(ActivationMana { base, hybrid, x })
+    Ok(ManaPrice {
+        base,
+        hybrid,
+        xs: x,
+        ..ManaPrice::default()
+    })
 }
 
 pub(crate) struct CardSource {

@@ -2,19 +2,14 @@
 
 use std::collections::BTreeSet;
 
-use mtg_contracts::{
-    ObjectCost,
-    kir::{
-        Amount, ChoiceBy, ChoiceDomain, Domain, Node, PlayerExpr, Pred, ResolutionCost, SetExpr,
-        Verb,
-    },
+use mtg_contracts::kir::{
+    Amount, ChoiceBy, ChoiceDomain, Domain, Node, PlayerExpr, Pred, SetExpr, Verb,
 };
 
 use super::super::{
     AskKind, Frame, FrameLink, REPEAT_LIMIT, Stage, StepProgress, Task, choosing, in_turn,
 };
 use super::choose::{capped, current_pick, inspected_pick};
-use super::payment::{defined_x, scalar_payment};
 use crate::engine::{ActionBinding, ObjectId, PlayerId, Quantity, RulesTxn, Zone};
 
 impl RulesTxn {
@@ -94,33 +89,6 @@ fn validate_optional_draws_stage(
     }
     if remaining.is_empty() || next.is_some() {
         return Err("invalid optional draw choices".into());
-    }
-    Ok(())
-}
-
-fn validate_scalar_payment_stage(
-    txn: &RulesTxn,
-    task: &Task,
-    node: &Node,
-    payer: PlayerId,
-    amount: &Quantity,
-) -> Result<(), String> {
-    let (price, event) = scalar_payment(txn, task, node, payer)?;
-    // CR 104.3a, 800.4a/j. Between concession and the next step a
-    // departed payer still owns the offer that will be skipped.
-    if price != *amount || (txn.is_live(payer) && event.is_none()) {
-        return Err("kernel payment differs from its node".into());
-    }
-    // CR 608.2h: the held X was read as the payment was offered;
-    // only a player's departure since then can change that reading.
-    if let Node::IfPays { x: Some(x), .. } = node {
-        let mut offered = task.clone();
-        offered.stage = Stage::Run;
-        if defined_x(txn, &offered, x)?.as_ref() != Some(amount)
-            && (0..4).all(|seat| txn.is_live(PlayerId(seat)))
-        {
-            return Err("kernel payment X differs from its definition".into());
-        }
     }
     Ok(())
 }
@@ -252,34 +220,6 @@ fn validate_ask_stage(
             && matches!(node.verb(), Some(Verb::Draw { player, .. }) if player == named) =>
         {
             validate_optional_draws_stage(txn, task, named, *up_to, remaining, choices)
-        }
-        (
-            AskKind::ObjectPayment { payer },
-            Node::IfPays {
-                payer: named,
-                payment:
-                    ResolutionCost::Object {
-                        cost: ObjectCost::Chosen(_),
-                    },
-                ..
-            }
-            | Node::UnlessPays {
-                payer: named,
-                payment:
-                    ResolutionCost::Object {
-                        cost: ObjectCost::Chosen(_),
-                    },
-                ..
-            },
-        ) => {
-            if txn.control_players(task, named)? != [*payer] {
-                return Err("kernel object payment differs from its node".into());
-            }
-            Ok(())
-        }
-        // CR 118.12: the saved payer and amount are the admitted terms.
-        (AskKind::ScalarPayment { payer, amount }, _) => {
-            validate_scalar_payment_stage(txn, task, node, *payer, amount)
         }
         (
             AskKind::Pick {
