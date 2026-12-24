@@ -109,6 +109,8 @@ export interface Row {
   readonly space?: string | null;
   /** Space waits: an amount still opens at none, which a reflex must not answer. */
   readonly spaceIdle?: boolean;
+  /** The option Y presses: the "do it" of a "you may". It is not on Space, as it may cost something. */
+  readonly yes?: string | null;
   readonly busy: boolean;
   /** A form's steppers or sections in C, before any options. */
   readonly content?: ReactNode;
@@ -562,6 +564,7 @@ export function useDecisionRow({
       ...pick.options.filter((option) => !short.includes(option.index) && !quiet.includes(option.index)).map((option) => String(option.index)),
       ...(none && !noneShort(asked) ? ['none'] : [])] : [];
     const target = asked.reason.reason === 'targets' && pick.single && !none && pick.pass === null && new Set(pick.options.map((option) => option.index)).size === 1 ? pick.options[0]! : null;
+    const accept = asked.reason.reason === 'optional_effect' ? asked.candidates.findIndex((c) => c.candidate === 'flag' && c.flag === 'accept') : -1;
     const announced: RowAction[] = asked.back ? [{ id: 'undo', label: 'Undo', disabled: !current, onSelect: () => respond({ answer: 'back' }) }] : [];
     const commits: RowAction[] = back ? [{ id: 'back', label: 'Back', onSelect: () => { stepBack(); } }] : [
       ...announced,
@@ -582,6 +585,7 @@ export function useDecisionRow({
       ...(asked.reason.reason === 'priority' && !focused?.length ? { shut: true } : {}),
       ...(findable && !choices ? { find: { text: needle ? found.text : '', count: matching.length, start: typed, onChange: (text: string) => setFound({ key: requestKey, text }) } } : {}),
       ...(stackDecision.stage?.open ? { prompt: null } : {}), options: stackDecision.view ? [stackDecision.view, ...options] : options, commits, primary,
+      ...(accept >= 0 && !quiet.includes(accept) ? { yes: String(accept) } : {}),
       // Keeping the old targets is the safe answer.
       ...(none && empty && keepsTargets(explanation) ? { space: 'none' } : ways.length === 1 && !back ? { space: ways[0]! } : {}), busy: !current };
   })();

@@ -1,5 +1,5 @@
 export const LIVE_HOTKEYS = [
-  { title: 'Turn', keys: [['Space', 'Pass priority, or the highlighted choice'], ['Hold Ctrl', 'Full control: stop at every priority']] },
+  { title: 'Turn', keys: [['Space', 'Pass priority, or the highlighted choice'], ['Y', 'Do it, when a card says you may'], ['Hold Ctrl', 'Full control: stop at every priority']] },
   { title: 'Payment', keys: [['W U B R G C', 'Choose mana'], ['Ctrl+Z', 'Undo the last pick'], ['Esc', 'Take back the last pick']] },
   { title: 'Stack', keys: [['S', 'Focus the stack'], ['↑ ↓', 'Walk the stack, or move a trigger being ordered'], ['Enter', "The object's choices"]] },
   { title: 'Table', keys: [['V', 'Switch between focused and panoramic views'], ['0', 'Show your board'], ['1–5', "Show that seat's board"], ['Shift', 'Show the other face'], ['Esc', "Close a menu or viewer, or skip the bots' turns"]] },

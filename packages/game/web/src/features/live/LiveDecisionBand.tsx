@@ -67,6 +67,20 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
   const heldKey = useRef(false);
   const tooLate = () => late.takes(payment.payKey, performance.now());
   useSpaceAction(scope, !limit && (onSpace || late.awaitsPay(payment.payKey, performance.now())) ? () => { if (tooLate()) return; heldKey.current = held; onSpace?.(); } : null, { ctrl: true });
+  const accept = row?.yes && !row.busy && !held && !limit && !stage.browsed && !payment.choices.length && state.focus === null
+    ? row.options.find((action): action is RowAction => action.id === row.yes && !('members' in action) && !action.disabled) : undefined;
+  const onYes = useRef<(() => void) | null>(null);
+  onYes.current = accept ? press(accept, false) : null;
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (!onYes.current || e.key.toLowerCase() !== 'y' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || e.repeat) return;
+      if ((e.target as Element | null)?.closest?.('input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="menu"], [popover], dialog') || document.querySelector('dialog[open]')) return;
+      e.preventDefault();
+      onYes.current();
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, []);
   // A held Space runs once its decision is current, as one press there; a
   // decision the game moves past drops it. Pressed before its bar showed,
   // it never declines (No blocks) a decision the player has not seen.
@@ -96,7 +110,7 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
   const rowButton = (action: RowAction, main: boolean) => {
     const disabled = action.id === 'cancel' ? action.disabled : row!.busy || action.disabled;
     const busy = main && answering;
-    return <TableAction key={action.id} tone={main ? 'go' : 'quiet'} keys={action.id === spaceId ? ['Space'] : undefined} keysIdle={row!.spaceIdle} badge={action.badge} disabled={disabled} busy={busy} card={action.card} lights={action.lights}
+    return <TableAction key={action.id} tone={main ? 'go' : 'quiet'} keys={action.id === spaceId ? ['Space'] : action.id === row!.yes ? ['Y'] : undefined} keysIdle={row!.spaceIdle} badge={action.badge} disabled={disabled} busy={busy} card={action.card} lights={action.lights}
       className={[action.owner !== undefined && styles.owned, action.short && styles.short].filter(Boolean).join(' ') || undefined}
       style={action.owner !== undefined ? { '--game-seat': `var(--game-seat-${action.owner})` } as CSSProperties : undefined}
       title={action.title && spokenMana(action.title)} aria-pressed={action.pressed} aria-current={action.current || undefined} onClick={press(action, main)}>{action.media}{action.room ? <Held text={action.label} room={action.room} /> : <PlayManaText text={action.label} />}{action.was && <PlayReplacedCost cost={action.was} />}</TableAction>;

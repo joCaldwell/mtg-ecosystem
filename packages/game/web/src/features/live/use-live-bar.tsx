@@ -250,7 +250,7 @@ export function useLiveBar({
   const last = turnLog.at(-1);
   const latestPass = shownPasses.at(-1);
   const feedback = last && latestPass && !(notice && stopAfter) && !warning && latestPass.why.kind !== 'declare'
-    ? latestPass.object ? `Passed on ${last.name}` : `Passed through ${stepName(latestPass.step)}`
+    ? latestPass.object ? `Let ${last.name} resolve` : `Passed through ${stepName(latestPass.step)}`
     : null;
   const passed: LivePassed | null = yields.length || last ? {
     total: turnLog.reduce((n, e) => n + e.times, 0),

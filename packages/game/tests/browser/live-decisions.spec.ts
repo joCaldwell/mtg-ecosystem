@@ -126,7 +126,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
       ...(mode === 'replace' ? { source: { ability: 0, kind: 'effect', object: hand[i + 1]!.handle, oracle_id: hand[i + 1]!.oracle_id!, text: 'If one or more artifact tokens would be created under your control, those tokens plus an additional 1/1 colorless Thopter artifact creature token with flying are created instead. '.repeat(2) } } : {}),
       ...(options.hit ? { text: `Card ${i + 1} · Bear · 6 → ${i} to you`, hit: { amount_before: '6', amount_after: `${i}`, damage: 'd', damage_source: { announced: 'x', current: null }, effect: `e${i}`, effect_controller: 0,
         effect_source: { announced: hand[i + 1]!.handle, current: hand[i + 1]!.handle }, kind: 'prevent_damage' as const } } : {}),
-      ...(mode === 'triggers' ? { ...(i ? { text: 'Warden', ordinal: i } : {}), source: { ability: 0, kind: 'triggered' as const, object: hand[i && 1]!.handle, oracle_id: hand[i && 1]!.oracle_id!, text: 'You gain 1 life.' } } : {}),
+      ...(mode === 'triggers' ? { ...(i !== 1 ? { text: 'Warden', ordinal: i || 1 } : {}), source: { ability: 0, kind: 'triggered' as const, object: hand[+(i !== 1)]!.handle, oracle_id: hand[+(i !== 1)]!.oracle_id!, text: 'You gain 1 life.' } } : {}),
       ...(options.umbras ? { text: 'Destroy Hyena Umbra instead', ordinal: i + 1 } : {}),
       ...(mode === 'search' ? { group: { first: 0, count: request.candidates.length } } : {}),
     })),
@@ -910,7 +910,7 @@ test('another seat\'s trigger stops; Always pass from its menu passes it now and
   await menuItem(page, 'Always pass').click();
   await expect.poll(() => proof.passed.length).toBe(1);
   expect(proof.commands).toEqual([]);
-  const feedback = page.getByText(/Passed on /);
+  const feedback = page.getByText(/^Let .* resolve/);
   await expect(feedback).toBeVisible();
   await proof.join();
   const history = page.getByRole('button', { name: /^Passed for you/ });
@@ -1261,14 +1261,16 @@ test('Brainstorm: row keys put two hand cards on top, in order, and Set order se
 
 test('alike triggers order as one pile until it is split', async ({ page }) => {
   const proof = await host(page, 'triggers'), cards = page.locator('[data-stage-card] [data-face]');
+  // Core lists another trigger between them.
+  await expect(cards.first()).toHaveAccessibleName(/^Warden ×3/);
   await cards.nth(1).focus();
   await page.keyboard.press('ArrowLeft');
-  await expect(cards.first()).toHaveAccessibleName(/^Warden ×3/);
+  await expect(cards.nth(1)).toHaveAccessibleName(/^Warden ×3/);
   await page.getByRole('button', { name: 'Split Warden ×3' }).click();
   await expect(cards).toHaveCount(4);
   // Space is Stack's key on a card too, where the focus starts.
   await cards.first().press('Space');
-  await expect.poll(() => proof.commands).toEqual([{ answer: 'order', order: [0, 3, 2, 1] }]);
+  await expect.poll(() => proof.commands).toEqual([{ answer: 'order', order: [3, 2, 0, 1] }]);
 });
 
 test('more triggers than read as cards are a list that the arrow keys reorder', async ({ page }) => {
@@ -1278,7 +1280,7 @@ test('more triggers than read as cards are a list that the arrow keys reorder', 
   await rows.first().focus();
   await page.keyboard.press('ArrowDown');
   await page.getByRole('button', { name: 'Stack', exact: true }).click();
-  await expect.poll(() => proof.commands).toEqual([{ answer: 'order', order: [9, 8, 7, 6, 5, 4, 3, 2, 0, 1] }]);
+  await expect.poll(() => proof.commands).toEqual([{ answer: 'order', order: [1, 9, 8, 7, 6, 5, 4, 3, 0, 2] }]);
 });
 
 for (const [what, mode, options] of [['six cards to scry', 'scry', { looked: 6 }], ['five cards to split', 'inspected', { piles: true }]] as const)
