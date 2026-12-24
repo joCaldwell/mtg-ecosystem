@@ -580,8 +580,8 @@ fn object_x_limit(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<Quanti
         i64::try_from(count).map_err(|_| "object X limit")?,
     )))
 }
-/// Whether the announcement under way reserved `object` to tap for its
-/// cost (`Casting::tap_payment`).
+/// Whether the announcement under way reserved `object` to tap, or to exile
+/// for delve, for its cost (`Casting::tap_payment`).
 fn tap_reserved(txn: &RulesTxn, object: ObjectId) -> bool {
     txn.state
         .rules
@@ -610,9 +610,10 @@ fn cost_candidate(
                 }
             }
     };
-    // CR 601.2h: a permanent reserved to tap for convoke or improvise
-    // can't also tap for this cost.
-    if cost.act == Tap && (object.tapped || tap_reserved(txn, object.id))
+    // CR 601.2h: a permanent reserved to tap for convoke or improvise can't
+    // also tap for this cost, nor can a card reserved for delve pay it.
+    if cost.act == Tap && object.tapped
+        || (cost.act == Tap || object.zone != Zone::Battlefield) && tap_reserved(txn, object.id)
         || cost.act == Untap && !object.tapped
     {
         return false;

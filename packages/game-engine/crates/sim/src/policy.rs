@@ -918,7 +918,6 @@ impl Strategy<'_> {
                     game.quote_finish_spell_mana(v.viewer)?
                 } else {
                     payment(cost, &available).is_some()
-                        || (spell.is_some_and(|d| d.delve) && payment(&due, &available).is_some())
                 };
                 if !payable
                     && !tap_payers.is_empty()

@@ -224,6 +224,10 @@ fn grand_abolisher_and_abeyance_activation_bans() {
                 "can_act 3={y}; can_act 4={y}; can_act 5={y}; can_act 6={y}; can_mana 7=y; can_mana 8=y; can_mana 9=y; can_mana 10=y"
             ),
         );
+        check(
+            &g,
+            &format!("stopped 1={}", if abey { "-/3,4,5,6" } else { "-" }),
+        );
         let plan = planned(&g, 1, 5).unwrap();
         assert!(plan.iter().any(|n| n == "Sol Ring") && plan.iter().any(|n| n == "Llanowar Elves"));
         if abey {

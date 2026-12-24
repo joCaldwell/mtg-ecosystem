@@ -134,9 +134,9 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
     entry={payment.payStack && !payment.payResolving ? autopilot.topEntry : undefined} view={view} cardAt={cardAt} makers={payment.payment?.makers}
     pay={payment.payable ? payment.pay : null} auto={payment.auto}
     undo={payment.undo} cancel={payment.cancel} busy={!payment.ready} alert={payment.attention} retry={payment.retryAdvice}
-    insufficient={payment.insufficient} waterbend={payment.waterbend} exile={payment.exile} exileRoom={payment.exileRoom} alternative={payment.alternative ?? null} redeclare={payment.production?.exit ? { label: payment.production.finish, onSelect: redeclare } : null} proceed={payment.proceed ? {
-      label: payment.exileCards ? 'Exile cards' : payment.finishing || !payment.continuing ? payment.alternative ?? 'Continue' : 'Continue', disabled: !payment.finishing && !payment.continuing,
-      onSelect: payment.plan.length && !payment.finishing ? payment.exileCards ?? payment.pay : () => respond(finishAnswer(true)),
+    insufficient={payment.insufficient} waterbend={payment.waterbend} alternative={payment.alternative ?? null} redeclare={payment.production?.exit ? { label: payment.production.finish, onSelect: redeclare } : null} proceed={payment.proceed ? {
+      label: payment.finishing || !payment.continuing ? payment.alternative ?? 'Continue' : 'Continue', disabled: !payment.finishing && !payment.continuing,
+      onSelect: payment.plan.length && !payment.finishing ? payment.pay : () => respond(finishAnswer(true)),
     } : null} /> : row ? <TableDecisionBar label={row.name} busy={row.busy}
       // A row of other commits under the same request, as the opening hand's
       // after the setup row its draft was not ready for, measures again.

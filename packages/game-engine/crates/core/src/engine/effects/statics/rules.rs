@@ -153,6 +153,22 @@ impl RulesTxn {
         forbids_cast(self, player, action, spell)
     }
 
+    /// CR 101.2, 602.5: whether `action` forbids activating abilities of
+    /// `object` that aren't mana abilities.
+    #[inline]
+    pub(in crate::engine) fn forbids_activation(
+        &self,
+        action: &PlayerAction,
+        object: ObjectId,
+    ) -> Result<bool, String> {
+        match action {
+            PlayerAction::Activate { sources, .. } => {
+                bans_activation_of(self, object, sources.as_ref(), None)
+            }
+            _ => Ok(false),
+        }
+    }
+
     #[inline]
     pub(in crate::engine) fn lacks_legend(
         &self,
@@ -333,20 +349,28 @@ fn player_activation_ban(
         else {
             continue;
         };
-        let applies = match &described {
-            None => true,
-            Some(filter) => {
-                txn.current(object)?.present_on_battlefield()
-                    && filter
-                        .matches_characteristics(&*txn.color_layer_with_sources(object, sources)?)
-                        .ok_or("unread activation prohibition filter")?
-            }
-        };
-        if applies {
+        if bans_activation_of(txn, object, described.as_ref(), sources)? {
             widest = widest.max(Some(abilities));
         }
     }
     Ok(widest)
+}
+
+/// CR 109.2, 602.5: whether a player's ban on abilities of `described` reaches
+/// those of `object`: a described source is a permanent.
+fn bans_activation_of(
+    txn: &RulesTxn,
+    object: ObjectId,
+    described: Option<&Pred>,
+    sources: Option<&[CardId]>,
+) -> Result<bool, String> {
+    let Some(filter) = described else {
+        return Ok(true);
+    };
+    Ok(txn.current(object)?.present_on_battlefield()
+        && filter
+            .matches_characteristics(&*txn.color_layer_with_sources(object, sources)?)
+            .ok_or("unread activation prohibition filter")?)
 }
 
 /// CR 602.5, 101.2: the widest ban the object rule puts on `object`.

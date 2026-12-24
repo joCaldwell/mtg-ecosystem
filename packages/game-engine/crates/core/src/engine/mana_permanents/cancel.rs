@@ -37,7 +37,6 @@ fn backable(txn: &RulesTxn) -> Result<bool, String> {
         Frame::Mana { cast }
             if cast.mana_activations.is_empty()
                 && cast.spending.is_none()
-                && cast.delve.is_none()
                 && cast.tap_payment.is_none() =>
         {
             cast

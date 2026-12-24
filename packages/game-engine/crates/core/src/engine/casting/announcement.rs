@@ -375,7 +375,6 @@ pub(super) fn begin_spell_announcement(
         picks: vec![],
         origin: AnnouncementOrigin::Spell,
         spending: None,
-        delve: None,
         tap_payment: None,
         stack_id: id,
         original_object,

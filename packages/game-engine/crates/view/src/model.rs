@@ -77,7 +77,7 @@ pub enum ManaHint {
     /// priority, casts, activations, and the special actions that cost mana
     /// (unlock a door, turn face up, foretell, suspend); the casts a
     /// resolving instruction offers; while announcing a spell's costs, its
-    /// options.
+    /// options; at a question for one target that sets the price, targets.
     ShortCasts {
         candidates: Vec<u32>,
         /// Only while announcing a spell's costs: choosing none of the options
@@ -101,7 +101,6 @@ pub enum ManaHint {
         x: Quantity,
     },
     Insufficient,
-    Delve,
 }
 
 impl<S: Space> Decision<S> {

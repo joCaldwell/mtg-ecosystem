@@ -1,5 +1,5 @@
-//! The tap keywords a spell has (CR 702.51a convoke, 702.126a improvise):
-//! printed, given by a battlefield static as it is now (CR 611.3a), or
+//! The tap keywords a spell has (CR 702.51a convoke, 702.126a improvise,
+//! and 702.66a delve, which exiles instead): printed, given by a battlefield static as it is now (CR 611.3a), or
 //! given by a resolved rule (CR 611.2f); and the waterbend costs of a spell
 //! or an ability (CR 701.67a). The one reader of every payment, offer and
 //! hint.
@@ -14,6 +14,8 @@ use spell_gifts::SpellCast;
 pub(in crate::engine) struct TapKeywords {
     pub convoke: bool,
     pub improvise: bool,
+    /// CR 702.66a: cards in the graveyard, exiled rather than tapped.
+    pub delve: bool,
     /// CR 701.67b: the generic mana of its waterbend costs, all that a tap
     /// under them can pay.
     pub waterbend: u32,
@@ -24,6 +26,7 @@ impl TapKeywords {
         Self {
             convoke: definition.convoke,
             improvise: definition.improvise,
+            delve: definition.delve,
             waterbend: 0,
         }
     }
@@ -36,7 +39,7 @@ impl TapKeywords {
     }
 
     pub(in crate::engine) fn any(self) -> bool {
-        self.convoke || self.improvise || self.waterbend > 0
+        self.convoke || self.improvise || self.delve || self.waterbend > 0
     }
 
     /// With the most mana the waterbend costs of `definition` can still have
@@ -196,7 +199,8 @@ fn granted(txn: &RulesTxn, cast: &SpellCast<'_>, keywords: &mut TapKeywords) -> 
 /// convoke for generic or one of its colours, an artifact under improvise
 /// for generic, either under waterbend for generic, and each way that fits
 /// when several do, waterbend last. Each is tapped once; only a convoke tap
-/// convokes (CR 702.51c).
+/// convokes (CR 702.51c). CR 702.66a: under delve also each card in their
+/// graveyard, exiled for generic.
 pub(in crate::engine) fn tap_candidates_for(
     txn: &RulesTxn,
     controller: PlayerId,
@@ -206,6 +210,15 @@ pub(in crate::engine) fn tap_candidates_for(
         return Ok(vec![]);
     }
     let mut candidates = vec![];
+    if keywords.delve {
+        let pay = TapPay {
+            via: mtg_view::TapPayKind::Delve,
+            symbol: CostPart::Generic,
+        };
+        let grave = Zone::Graveyard { owner: controller };
+        let cards = (txn.state.rules.objects.values()).filter(|object| object.zone == grave);
+        candidates.extend(cards.map(|object| (object.id, vec![pay])));
+    }
     for object in txn.state.rules.objects.values().filter(|object| {
         object.present_on_battlefield() && object.controller == controller && !object.tapped
     }) {

@@ -773,14 +773,14 @@ fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
                 return Err("snapshot casting mana receipt invariant".into());
             }
             let stage = txn.underlying_mana_frame(&s.rules.frame)?;
-            if cast.delve.is_some() || cast.tap_payment.is_some() {
-                let valid_stage = match stage {
-                    Frame::Mana { .. } => cast.delve.is_none(),
-                    Frame::SpendMana { .. }
-                    | Frame::ChosenObjectCost { .. }
-                    | Frame::Payment { order: Some(_), .. } => true,
-                    _ => false,
-                };
+            if cast.tap_payment.is_some() {
+                let valid_stage = matches!(
+                    stage,
+                    Frame::Mana { .. }
+                        | Frame::SpendMana { .. }
+                        | Frame::ChosenObjectCost { .. }
+                        | Frame::Payment { order: Some(_), .. }
+                );
                 if !valid_stage || cast.tap_payment.as_ref().is_some_and(Vec::is_empty) {
                     return Err("snapshot spell payment stage invariant".into());
                 }

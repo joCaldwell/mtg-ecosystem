@@ -250,7 +250,7 @@ impl<S: Space> Shape<S> {
     }
 
     /// CR 609.4b, 702.51a: with `any_mana`, the most further taps that fit it
-    /// together. Each then takes one generic off `cost`, whatever it pays.
+    /// together, cards for delve aside. Each then takes one generic off `cost`, whatever it pays.
     pub fn joint_taps(&self) -> Option<Vec<TapPick>> {
         let Self::Pay {
             any_mana: Some(AnyMana { owed, .. }),
@@ -269,6 +269,7 @@ impl<S: Space> Shape<S> {
         let open: Vec<_> = tap_payers
             .iter()
             .filter(|p| !tapped.iter().any(|t| t.candidate == p.candidate))
+            .filter(|p| p.pays.iter().all(|pay| pay.via != TapPayKind::Delve))
             .collect();
         let slots = tap_slots(&Due::before(owed, *waterbend, &[]).ok()?, &open, None);
         let picks = distinct_payment_choices(&slots, 0, open.len() as u32)?;

@@ -3463,7 +3463,7 @@
               "type": "null"
             }
           ],
-          "description": "The mana this option costs now. A cast from hand or the command zone\ncarries it only when it differs from the face's printed cost (CR 601.2f,\n903.8), or is face down. Not sent while `price_open`."
+          "description": "The mana this option costs now. A cast from hand or the command zone\ncarries it only when it differs from the face's printed cost (CR 601.2f,\n903.8), or is face down. Where the price waits on one target, each\ntarget carries the whole total it makes. Not sent while `price_open`."
         },
         "objects": {
           "description": "None for no card list or if the decider cannot identify every card.\nAn empty pile is Some([]) (CR 700.3d).",
@@ -4977,7 +4977,7 @@
           ]
         },
         "stopped": {
-          "description": "At priority: what forbids casting the cards this seat holds, a row for\neach rule. Empty also when they only cost too much or aren't in time.",
+          "description": "At priority: what forbids casting cards and activating abilities, a row\nfor each rule. Empty also when they only cost too much or aren't in time.",
           "items": {
             "$ref": "#/$defs/StoppedCasts"
           },
@@ -7238,7 +7238,7 @@
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "The candidates this player provably can't pay for, by index: at\npriority, casts, activations, and the special actions that cost mana\n(unlock a door, turn face up, foretell, suspend); the casts a\nresolving instruction offers; while announcing a spell's costs, its\noptions.",
+          "description": "The candidates this player provably can't pay for, by index: at\npriority, casts, activations, and the special actions that cost mana\n(unlock a door, turn face up, foretell, suspend); the casts a\nresolving instruction offers; while announcing a spell's costs, its\noptions; at a question for one target that sets the price, targets.",
           "properties": {
             "candidates": {
               "items": {
@@ -7320,19 +7320,6 @@
           "properties": {
             "kind": {
               "const": "insufficient",
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "kind": {
-              "const": "delve",
               "type": "string"
             }
           },
@@ -7600,6 +7587,46 @@
           "const": "turn",
           "description": "As the cleanup step ends.",
           "type": "string"
+        }
+      ]
+    },
+    "ManaUse": {
+      "description": "What picked mana pays.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "part": {
+              "$ref": "#/$defs/CostPart"
+            },
+            "use": {
+              "const": "part",
+              "type": "string"
+            }
+          },
+          "required": [
+            "use",
+            "part"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The own mana cost of a staged source, of its first use not yet paid.",
+          "properties": {
+            "source": {
+              "type": "string"
+            },
+            "use": {
+              "const": "source",
+              "type": "string"
+            }
+          },
+          "required": [
+            "use",
+            "source"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -8218,16 +8245,6 @@
           "additionalProperties": false,
           "description": "`equivalent`: every legal way to pay leaves the same board (design\nE): an empty pool, no tap payment, undo or delve, and sources whose\noptions are one mana each, free of costs, side effects and spend\nrestrictions, of which exactly one multiset pays.",
           "properties": {
-            "delve": {
-              "description": "CR 601.2h, 702.66a: how many cards in the payer's graveyard could\npay this spell's generic mana, from the first question on. They\nare chosen after `PayAnswer::Finish`, which asks for them once the\nmana made can pay the rest.",
-              "format": "uint32",
-              "maximum": 9007199254740991,
-              "minimum": 0,
-              "type": [
-                "integer",
-                "null"
-              ]
-            },
             "equivalent": {
               "type": "boolean"
             },
@@ -8249,7 +8266,7 @@
               "type": "array"
             },
             "tapped": {
-              "description": "Reservations in answer order with assigned symbols. No tap occurs until payment.",
+              "description": "Reservations in answer order with assigned symbols. Nothing is tapped\nor exiled until payment.",
               "items": {
                 "$ref": "#/$defs/TapPickOutbound"
               },
@@ -8586,13 +8603,13 @@
         "funding": {
           "anyOf": [
             {
-              "$ref": "#/$defs/ManaCost"
+              "$ref": "#/$defs/WaitingSource"
             },
             {
               "type": "null"
             }
           ],
-          "description": "The mana cost of the newest planned source its earlier mana can't fund yet."
+          "description": "The newest planned source that can't be paid for yet."
         },
         "generic": {
           "description": "What pays the generic part.",
@@ -8609,7 +8626,7 @@
           "type": "array"
         },
         "left": {
-          "description": "The mana still floating once the plan has paid, except reserve mana\npicked for a source that still waits: such a source isn't in `funded`.",
+          "description": "The mana still floating once the plan has paid, except what is picked\nfor a source that still waits: such a source isn't in `funded`.",
           "items": {
             "$ref": "#/$defs/PaidMana"
           },
@@ -8894,6 +8911,101 @@
         "to_come"
       ],
       "type": "object"
+    },
+    "PickedMana": {
+      "description": "Mana that is picked by itself, not with the activation that makes it.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Mana already floating, by its index in the decision's `ManaPool`.",
+          "properties": {
+            "from": {
+              "const": "pool",
+              "type": "string"
+            },
+            "group": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "from",
+            "group"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Mana that a staged source makes beyond what its own pick takes.",
+          "properties": {
+            "color": {
+              "$ref": "#/$defs/Color"
+            },
+            "from": {
+              "const": "spare",
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "from",
+            "source",
+            "color"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "PickedManaOutbound": {
+      "description": "Mana that is picked by itself, not with the activation that makes it.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Mana already floating, by its index in the decision's `ManaPool`.",
+          "properties": {
+            "from": {
+              "const": "pool",
+              "type": "string"
+            },
+            "group": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "from",
+            "group"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Mana that a staged source makes beyond what its own pick takes.",
+          "properties": {
+            "color": {
+              "$ref": "#/$defs/Color"
+            },
+            "from": {
+              "const": "spare",
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "from",
+            "source",
+            "color"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "PilotAbility": {
       "additionalProperties": false,
@@ -9329,13 +9441,13 @@
         "pays": {
           "anyOf": [
             {
-              "$ref": "#/$defs/CostPart"
+              "$ref": "#/$defs/ManaUse"
             },
             {
               "type": "null"
             }
           ],
-          "description": "The part of the cost the seat picked its mana for: one unit for a\ncolor, as many as fit for generic. Mana left over pays anything."
+          "description": "What the seat picked its mana for: one unit for a color, as many as fit\nfor generic or a source's own cost. Mana left over pays any part, and\nby hand another source's own cost only as a [`ReservePick`]."
         },
         "source": {
           "type": "string"
@@ -9376,13 +9488,13 @@
         "pays": {
           "anyOf": [
             {
-              "$ref": "#/$defs/CostPart"
+              "$ref": "#/$defs/ManaUse"
             },
             {
               "type": "null"
             }
           ],
-          "description": "The part of the cost the seat picked its mana for: one unit for a\ncolor, as many as fit for generic. Mana left over pays anything."
+          "description": "What the seat picked its mana for: one unit for a color, as many as fit\nfor generic or a source's own cost. Mana left over pays any part, and\nby hand another source's own cost only as a [`ReservePick`]."
         },
         "source": {
           "type": "string"
@@ -10760,18 +10872,15 @@
         "amount": {
           "$ref": "#/$defs/ExactQuantity"
         },
-        "group": {
-          "description": "Index into the decision's `ManaPool`.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
+        "mana": {
+          "$ref": "#/$defs/PickedMana"
         },
         "pays": {
-          "$ref": "#/$defs/ReserveUse"
+          "$ref": "#/$defs/ManaUse"
         }
       },
       "required": [
-        "group",
+        "mana",
         "pays",
         "amount"
       ],
@@ -10784,63 +10893,19 @@
         "amount": {
           "$ref": "#/$defs/ExactQuantity"
         },
-        "group": {
-          "description": "Index into the decision's `ManaPool`.",
-          "format": "uint32",
-          "maximum": 9007199254740991,
-          "minimum": 0,
-          "type": "integer"
+        "mana": {
+          "$ref": "#/$defs/PickedManaOutbound"
         },
         "pays": {
-          "$ref": "#/$defs/ReserveUse"
+          "$ref": "#/$defs/ManaUse"
         }
       },
       "required": [
-        "group",
+        "mana",
         "pays",
         "amount"
       ],
       "type": "object"
-    },
-    "ReserveUse": {
-      "description": "What picked reserve mana pays.",
-      "oneOf": [
-        {
-          "additionalProperties": false,
-          "properties": {
-            "part": {
-              "$ref": "#/$defs/CostPart"
-            },
-            "use": {
-              "const": "part",
-              "type": "string"
-            }
-          },
-          "required": [
-            "use",
-            "part"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "description": "The own mana cost of a staged source.",
-          "properties": {
-            "source": {
-              "type": "string"
-            },
-            "use": {
-              "const": "source",
-              "type": "string"
-            }
-          },
-          "required": [
-            "use",
-            "source"
-          ],
-          "type": "object"
-        }
-      ]
     },
     "ResumeState": {
       "oneOf": [
@@ -11786,7 +11851,7 @@
           "type": "array"
         },
         "fill_reserve": {
-          "description": "When the seat pays by hand: the reserve mana that `projected` uses\nbeyond the seat's own picks.",
+          "description": "When the seat pays by hand: the reserve mana, and the spare mana for a\nsource's own cost, that `projected` uses beyond the seat's own picks.",
           "items": {
             "$ref": "#/$defs/ReservePickOutbound"
           },
@@ -11833,7 +11898,7 @@
           "type": "array"
         },
         "uses": {
-          "description": "Each activation of an unstaged source, and each kind of reserve mana.",
+          "description": "Each activation of an unstaged source, and each kind of reserve and\nspare mana.",
           "items": {
             "$ref": "#/$defs/ManaUses"
           },
@@ -11940,11 +12005,14 @@
     },
     "StoppedCasts": {
       "additionalProperties": false,
-      "description": "CR 101.2, 205.4e, 601.3, 702.61a: one rule that forbids casting.",
+      "description": "CR 101.2, 205.4e, 601.3, 602.5, 702.61a: one rule that forbids casting or\nactivating.",
       "properties": {
         "abilities": {
-          "description": "It also stops every ability that isn't a mana ability. A permanent it\nstops only in part says so itself (`activation_ban`).",
-          "type": "boolean"
+          "description": "This seat's permanents, and its cards in hand and graveyard, whose\nactivated abilities it forbids, except mana abilities.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "by": {
           "anyOf": [
@@ -11958,7 +12026,7 @@
           "description": "The spell or permanent whose rule it is, or the source of the effect;\nabsent when a rule of the game forbids it."
         },
         "cards": {
-          "description": "The cards in this seat's hand and command zone it forbids every way to\ncast. A card several rules forbid is in each row.",
+          "description": "The cards in this seat's hand and command zone, or that it could cast\nfrom a graveyard or exile, it forbids every way to cast. A card several\nrules forbid is in each row.",
           "items": {
             "type": "string"
           },
@@ -12189,7 +12257,7 @@
     },
     "TapPay": {
       "additionalProperties": false,
-      "description": "One way a tap pays: the keyword it pays under (CR 702.51a convoke: a\ncreature, for generic or one of its colours; CR 702.126a improvise: an\nartifact, for generic; CR 701.67a waterbend: either, for the generic of the\nwaterbend cost) and the symbol it pays. Only a convoke tap convokes the\nspell (CR 702.51c).",
+      "description": "One way a tap pays: the keyword it pays under (CR 702.51a convoke: a\ncreature, for generic or one of its colours; CR 702.126a improvise: an\nartifact, for generic; CR 701.67a waterbend: either, for the generic of the\nwaterbend cost; CR 702.66a delve: a graveyard card, exiled for generic)\nand the symbol it pays. Only a convoke tap convokes the\nspell (CR 702.51c).",
       "properties": {
         "symbol": {
           "$ref": "#/$defs/CostPart"
@@ -12205,17 +12273,18 @@
       "type": "object"
     },
     "TapPayKind": {
-      "description": "CR 701.67a, 702.51a, 702.126a: keyword under which a tapped permanent pays a cost.",
+      "description": "CR 701.67a, 702.51a, 702.66a, 702.126a: the keyword under which a tapped\npermanent, or for delve a card exiled from the graveyard, pays a cost.",
       "enum": [
         "convoke",
         "improvise",
-        "waterbend"
+        "waterbend",
+        "delve"
       ],
       "type": "string"
     },
     "TapPayer": {
       "additionalProperties": false,
-      "description": "A permanent that may tap to pay one of the listed ways (CR 701.67a,\n702.51a, 702.126a).",
+      "description": "A permanent that may tap to pay one of the listed ways (CR 701.67a,\n702.51a, 702.126a), or a card in the payer's graveyard that delve may exile\nfor generic mana (CR 702.66a).",
       "properties": {
         "candidate": {
           "description": "Index of an object candidate, independent of its mana abilities.",
@@ -12777,7 +12846,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "Named as in [`ReservePick`].",
+          "description": "Named as in [`PickedMana`].",
           "properties": {
             "from": {
               "const": "pool",
@@ -12793,6 +12862,28 @@
           "required": [
             "from",
             "group"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Named as in [`PickedMana`].",
+          "properties": {
+            "color": {
+              "$ref": "#/$defs/Color"
+            },
+            "from": {
+              "const": "spare",
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "from",
+            "source",
+            "color"
           ],
           "type": "object"
         }
@@ -17696,6 +17787,36 @@
         "turn",
         "source",
         "options"
+      ],
+      "type": "object"
+    },
+    "WaitingSource": {
+      "additionalProperties": false,
+      "description": "A planned source whose own mana cost isn't paid yet.",
+      "properties": {
+        "cost": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ManaCost"
+            }
+          ],
+          "description": "What is still owed once `paid` pays."
+        },
+        "paid": {
+          "description": "The mana picked for it, which is in no `left`.",
+          "items": {
+            "$ref": "#/$defs/PaidMana"
+          },
+          "type": "array"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "cost",
+        "paid"
       ],
       "type": "object"
     },

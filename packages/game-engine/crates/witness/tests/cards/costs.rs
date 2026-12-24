@@ -424,9 +424,8 @@ fn x_hybrid_sacrifice_cycling_flashback_delve_and_convoke() {
     );
     exec(
         &mut g,
-        "cast 0; pay 1,2; req; chk offer_count=6; pickc 4,5,6,7,8,9",
+        "cast 0; reserve 4,5,6,7,8,9; mana 1; mana 2; finish",
     );
-    g.complete_test_mana();
     exec(
         &mut g,
         "req; chk exile=6; chk cost=7+U; recover; settle; chk hand 0=3",
