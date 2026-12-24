@@ -3,6 +3,7 @@
 //!
 //! Child modules:
 //! - `candidates`: candidate label dispatch and per-candidate-kind formatters.
+//! - `reminders`: what a triggered keyword does, for a line that only names it.
 //! - `sources`: `DecisionSource`, instruction lines, and frame/effect provenance.
 //! - `triggers`: trigger source labels, trigger ordering labels, and trigger candidates.
 //! - `wording`: decision prompts, buttons, slots, and per-domain wording.
@@ -17,6 +18,7 @@ use crate::engine::{
 use mtg_contracts::ClauseAt;
 
 mod candidates;
+mod reminders;
 mod sources;
 mod triggers;
 mod wording;
