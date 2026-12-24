@@ -244,6 +244,28 @@ try {
     await context.close();
   }
 
+  // ---- What a deck opens on: its slots and Brief, or card types and Stats until it has slots ----
+  {
+    const context = await newContext(browser, {
+      origin, vp: VIEWPORTS[1440], user: 1, frozenNow: "2026-10-20T17:00:00Z",
+      notes: { blocked: new Set(), imageFailures: new Set() },
+    });
+    const page = await context.newPage();
+    const slotless = (await api("/api/decks")).find((deck) => deck.name === "Hail Caesar").id;
+    const grouping = (name) => page.getByRole("group", { name: "Group the list" }).getByRole("button", { name, exact: true });
+    const opens = async (deck, grouped, view) => {
+      await page.goto(`${origin}/deck/${deck}`);
+      await page.getByRole("region", { name: view, exact: true }).waitFor();
+      assert.equal(await grouping(grouped).getAttribute("aria-pressed"), "true", `deck ${deck} opens by ${grouped}`);
+    };
+    await opens(slotless, "Type", "Stats");
+    await opens(2, "Slots", "Brief");
+    await opens(slotless, "Type", "Stats");
+    await grouping("Slots").click();
+    await opens(slotless, "Slots", "Stats");
+    await context.close();
+  }
+
   assert.deepEqual((await api("/api/decks/2")).state, before, "all workspace checks are read-only");
   console.log("PASS: deck workspace (export scope, search invalidation, desktop/tablet selection, sidebar collapse).");
 } finally {

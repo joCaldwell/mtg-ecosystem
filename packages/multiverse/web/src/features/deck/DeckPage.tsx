@@ -36,9 +36,7 @@ import { DeckScrollHeading } from "./DeckScrollHeading.tsx";
 export function DeckPage({ deckId }: { deckId: number }) {
   return (
     <DeckProvider deckId={deckId} key={deckId}>
-      <DeckUiProvider>
-        <DeckGate />
-      </DeckUiProvider>
+      <DeckGate />
     </DeckProvider>
   );
 }
@@ -56,7 +54,7 @@ function DeckGate() {
     ? <ErrorPanel heading="h1" title="This deck belongs to someone else" action={<ButtonLink size="sm" href={href({ page: "decks" })}>Your decks</ButtonLink>} />
     : <ErrorPanel heading="h1" title="Couldn't load this deck" onRetry={retry}>{loadError.message}</ErrorPanel>}</Page>;
   if (!state) return <Loading />;
-  return <DeckScreen />;
+  return <DeckUiProvider slotted={state.slots.length > 0}><DeckScreen /></DeckUiProvider>;
 }
 
 // Below this many cards (commanders included) a deck is fresh: it offers other

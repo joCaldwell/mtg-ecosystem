@@ -54,8 +54,14 @@ type Action =
   | { t: "clearSelection" }
   | { t: "dialog"; value: DeckDialog | null };
 
-const GROUP_BY_KEY = "deck.groupBy";
+/** Written only when the owner picks a grouping, so a deck they never regrouped can open its own way. */
+const GROUPING_KEY = "deck.grouping";
 const SORT_BY_KEY = "deck.sortBy";
+
+function storedGroupBy(): GroupBy | null {
+  const raw = localStorage.getItem(GROUPING_KEY);
+  return raw === "type" || raw === "slot" ? raw : null;
+}
 
 function storedSortBy(): SortBy {
   const raw = localStorage.getItem(SORT_BY_KEY);
@@ -119,20 +125,22 @@ const DeckUiActionsContext = /* @__PURE__ */ createContext<DeckUiActions | null>
 
 export type DeckUiActions = Omit<DeckUi, keyof DeckUiState>;
 
-/** `groupBy` fixes a reader's first grouping and keeps their choice out of the owner's saved one. */
-export function DeckUiProvider({ children, groupBy: fixedGroupBy }: { children: ReactNode; groupBy?: GroupBy }) {
+/** Mount once the deck has loaded: `slotted` (it has slots) decides what opens. Without slots that is
+ *  the card types and Stats. `groupBy` fixes a reader's first grouping and keeps their choice out of
+ *  the owner's saved one. */
+export function DeckUiProvider({ children, slotted, groupBy: fixedGroupBy }: { children: ReactNode; slotted: boolean; groupBy?: GroupBy }) {
   const cardOrigin = useRef<HTMLElement | null>(null);
   const reviewOrigin = useRef<HTMLElement | null>(null);
   const currentCard = useRef<OpenCard | null>(null);
   const inspectionEpoch = useRef(0);
   const [ui, dispatch] = useReducer(reducer, null, (): DeckUiState => ({
-    groupBy: fixedGroupBy ?? (localStorage.getItem(GROUP_BY_KEY) === "type" ? "type" : "slot"),
+    groupBy: fixedGroupBy ?? storedGroupBy() ?? (slotted ? "slot" : "type"),
     sortBy: storedSortBy(),
     searchTerm: "",
     tagIds: [],
     tagMatch: "any",
     tagInverted: false,
-    tab: "brief",
+    tab: slotted ? "brief" : "stats",
     reviewing: false,
     openCard: null,
     selected: [],
@@ -142,10 +150,7 @@ export function DeckUiProvider({ children, groupBy: fixedGroupBy }: { children: 
 
   useEffect(() => () => { inspectionEpoch.current++; }, []);
 
-  const persistGroupBy = fixedGroupBy === undefined;
-  useEffect(() => {
-    if (persistGroupBy) localStorage.setItem(GROUP_BY_KEY, ui.groupBy);
-  }, [ui.groupBy, persistGroupBy]);
+  const keepGroupBy = fixedGroupBy === undefined;
 
   useEffect(() => {
     localStorage.setItem(SORT_BY_KEY, ui.sortBy);
@@ -159,7 +164,10 @@ export function DeckUiProvider({ children, groupBy: fixedGroupBy }: { children: 
       dispatch({ t: "openCard", card });
     }
     return {
-      setGroupBy: (value: GroupBy) => dispatch({ t: "groupBy", value }),
+      setGroupBy: (value: GroupBy) => {
+        if (keepGroupBy) localStorage.setItem(GROUPING_KEY, value);
+        dispatch({ t: "groupBy", value });
+      },
       setSortBy: (value: SortBy) => dispatch({ t: "sortBy", value }),
       setSearchTerm: (value: string) => dispatch({ t: "searchTerm", value }),
       setTagIds: (value: number[]) => dispatch({ t: "tagIds", value }),
@@ -186,7 +194,7 @@ export function DeckUiProvider({ children, groupBy: fixedGroupBy }: { children: 
       openDialog: (value: DeckDialog) => { cancelCardLookup(); dispatch({ t: "dialog", value }); },
       closeDialog: () => dispatch({ t: "dialog", value: null }),
     };
-  }, []);
+  }, [keepGroupBy]);
 
   const fullActions = useMemo(() => ({ ...actions, cardOrigin, reviewOrigin }), [actions]);
   const value = useMemo(() => ({ ...ui, ...fullActions }), [ui, fullActions]);
