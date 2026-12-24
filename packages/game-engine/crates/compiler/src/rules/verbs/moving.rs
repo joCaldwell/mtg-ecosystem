@@ -190,6 +190,9 @@ pub(super) fn which(
     if let Some(what) = named::live(cx, what)? {
         return Ok(what);
     }
+    if is_set(what) {
+        return referent::board_set(cx, what);
+    }
     zoned_target(cx, what, requirement)
 }
 

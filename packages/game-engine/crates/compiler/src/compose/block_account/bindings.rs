@@ -210,12 +210,7 @@ impl Walker<'_> {
         Ok(())
     }
 
-    pub(super) fn damage_target(
-        &mut self,
-        index: usize,
-        path: &str,
-        to: &ast::DamageTarget,
-    ) -> Proof<()> {
+    pub(super) fn damage_target(&mut self, path: &str, to: &ast::DamageTarget) -> Proof<()> {
         match to {
             ast::DamageTarget::Attacked(to) => {
                 use ast::DamageTargetAttackedKindsItem::*;
@@ -238,10 +233,6 @@ impl Walker<'_> {
             ast::DamageTarget::Divided(to) if to.evenly.is_none() => {}
             ast::DamageTarget::Divided(_) => {
                 return Err(Decline("to:divided:evenly".into()));
-            }
-            _ => {
-                let to = self.tree.word(index, "to").unwrap_or_default();
-                return Err(Decline(format!("to:{to}")));
             }
         }
         Ok(())

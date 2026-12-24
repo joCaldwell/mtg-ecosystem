@@ -1561,7 +1561,6 @@ export type DamageTarget =
   /** Printed "to them" alone. The pronoun does not establish whether the
    * recipient is a player ("that player … deals 2 damage to them") or a set
    * of objects (CR 109.1); binding decides, as for `{ recipient: "they" }`. */
-  | { to: "them" }
   /** CR 508.1b, 506.4c: whatever the referenced creature is attacking as the
    * damage is dealt, if it is one of the printed kinds; otherwise there is
    * no recipient. Neither a target nor a choice. */

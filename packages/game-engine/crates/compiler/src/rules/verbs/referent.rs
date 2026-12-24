@@ -624,7 +624,12 @@ pub(super) fn zone_owner_names(filter: &ast::ObjectFilter, who: &ast::PlayerRef)
 pub(super) fn answer(cx: &mut StepCx<'_>, resolved: &Resolved) -> Result<PlayerExpr, Failure> {
     match &resolved.entry {
         RefEntry::Ref(entry) => match &*entry.r#ref {
-            ResolvedRef::Target(target) => Ok(PlayerExpr::target(slot(cx, target.slot)?)),
+            ResolvedRef::Target(target) => match references::target_player(target.slot) {
+                Some(who) if !cx.vars.takes.created() && !references::in_quoted() => {
+                    super::pilot_player(cx, &who)
+                }
+                _ => Ok(PlayerExpr::target(slot(cx, target.slot)?)),
+            },
             ResolvedRef::EventPlayer(_) => resolved
                 .event_role()
                 .filter(|&role| cx.event.supplies(role))

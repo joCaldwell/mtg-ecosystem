@@ -179,7 +179,8 @@ pub(super) fn source_nouns(
         }
         let noun = this.noun.as_str();
         let names = matches!(noun, "spell" | "card" | "token" | "emblem" | "ability")
-            || (noun == "permanent" && permanent)
+            // CR 702.103b, 611.2c: a permanent becomes an Aura or a creature.
+            || (matches!(noun, "permanent" | "creature" | "aura") && permanent)
             || words().any(|word| word.eq_ignore_ascii_case(noun));
         if !names {
             return Err(no("ref:source-noun"));

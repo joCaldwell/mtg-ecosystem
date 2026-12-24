@@ -240,7 +240,6 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
         }],
         // CR 608.2c: the printed "them" is no player node the block account
         // resolves.
-        ast::DamageTarget::Them(_) => return Err(operand("damage_recipient", "them")),
         ast::DamageTarget::Each(to) => {
             use ast::AmountCounterCountOn::{ObjectRef, PlayerRef};
             let parts = to

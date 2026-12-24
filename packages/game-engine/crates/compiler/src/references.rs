@@ -47,7 +47,7 @@ pub(crate) use tracking::{
     lowered_again, lowered_steps, name_event_spell, objects_step, own_program, payment,
     payment_binds_x, payment_reads_x, performed_producer, performed_reflexive, picked_from_prefix,
     prefix_count, prefix_picks, printed_x, remainder, selected, selection_of, shown_hand,
-    slot_of_selection, step_path, unless_x,
+    slot_of_selection, step_path, target_player, unless_x,
 };
 
 /// The account's entry for one node.
@@ -138,6 +138,8 @@ struct Table {
     /// The selection id of each of the account's block-local target slots
     /// (CR 115.1, 601.2c), read from the target mention it resolved.
     selections: HashMap<i64, String>,
+    /// The printed player each selection that announces one names.
+    target_players: HashMap<String, ast::PlayerRef>,
     /// The program instruction each step path lowered to, as the block
     /// lowers (CR 608.2c: the objects that instruction affected).
     lowered: HashMap<String, usize>,
@@ -340,6 +342,9 @@ pub(crate) fn install<'a>(ability: &'a ast::Ability, refs: &[RefEntry]) -> Insta
     ability.visit_operands(|path, node| {
         if let Some(id) = selection(&node) {
             selections.insert(path.to_owned(), id.to_owned());
+            if let ast::AbilityNode::Player(who) = node {
+                table.target_players.insert(id.to_owned(), who.clone());
+            }
         }
         let Some(node) = typed_node(&node) else {
             return;

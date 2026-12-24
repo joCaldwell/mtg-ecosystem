@@ -15325,7 +15325,6 @@ impl Visit for DamageTarget {
             Self::AnyTarget(_) => { at(path, "to", |path| walk.scalar(path, "any-target")); }
             Self::Object(_) => { at(path, "to", |path| walk.scalar(path, "object")); }
             Self::Player(_) => { at(path, "to", |path| walk.scalar(path, "player")); }
-            Self::Them(_) => { at(path, "to", |path| walk.scalar(path, "them")); }
             Self::Attacked(_) => { at(path, "to", |path| walk.scalar(path, "attacked")); }
             Self::Each(_) => { at(path, "to", |path| walk.scalar(path, "each")); }
             Self::Divided(_) => { at(path, "to", |path| walk.scalar(path, "divided")); }
@@ -15337,7 +15336,6 @@ impl Visit for DamageTarget {
             Self::Attacked(member) => member.visit(path, walk),
             Self::Each(member) => member.visit(path, walk),
             Self::Divided(member) => member.visit(path, walk),
-            _ => {}
         }
     }
 }

@@ -564,6 +564,16 @@ pub(crate) fn slot_of_selection(selection: &str) -> Option<i64> {
     })
 }
 
+/// CR 601.2c: the player target the account's `slot` announces, for a
+/// mention lowered before the phrase that prints it.
+pub(crate) fn target_player(slot: i64) -> Option<ast::PlayerRef> {
+    let selection = selection_of(slot)?;
+    BLOCK.with(|block| {
+        let block = block.borrow();
+        block.as_ref()?.target_players.get(&selection).cloned()
+    })
+}
+
 /// The selection id of the account's target `slot` in the block lowering
 /// now.
 pub(crate) fn selection_of(slot: i64) -> Option<String> {

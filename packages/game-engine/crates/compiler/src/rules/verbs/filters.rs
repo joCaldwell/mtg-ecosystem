@@ -101,7 +101,19 @@ pub(super) fn measured_properties(
             copy.properties = None;
         }
     }
-    printed
+    // CR 301.5, 303.4: "attached to target creature".
+    let host = match printed.attached_to.as_deref() {
+        Some(ast::DamageHistoryPredicateSourceTo::ObjectRef(host))
+            if matches!(**host, ast::ObjectRef::Target(_)) =>
+        {
+            copy.attached_to = None;
+            Some(Atom::AttachedTo {
+                host: pilot_object(cx, host)?,
+            })
+        }
+        _ => None,
+    };
+    let compared = printed
         .properties
         .iter()
         .flatten()
@@ -116,8 +128,8 @@ pub(super) fn measured_properties(
             }
             let value = pilot_amount_relative(cx, &property.comparison.value, relative_player)?;
             crate::operands::measured_property(property, value)
-        })
-        .collect()
+        });
+    host.map(Ok).into_iter().chain(compared).collect()
 }
 
 /// CR 608.2c,h: resolve the player on the printed occurrence before

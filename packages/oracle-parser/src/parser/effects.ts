@@ -1920,7 +1920,7 @@ function parseDamageTarget(c: Cursor): DamageTarget | null {
     if (sharedScope) return c.fail("represented shared qualifier of coordinated 'each' nouns");
     if (refs.length > 1) return { to: "each", refs };
     if ("player" in first) return { to: "player", ref: first };
-    if (first.ref === "them") return { to: "them" };
+    if (first.ref === "them") return { to: "player", ref: { player: "they" } };
     return first.ref === "any-target" && !first.count && !first.other && !first.chosenBy && !first.excluding
       ? { to: "any-target", ...(first.selectionId ? { selectionId: first.selectionId } : {}) }
       : { to: "object", ref: first };
@@ -2021,8 +2021,14 @@ const parseReturn: StepParser = transactionalStep((c, ctx) => {
     const died = ctx.triggerScope === "dies-self" && refs.length === 1 && refs[0].ref === "it" ? refs[0] : undefined;
     const details = parseBattlefieldEntryDetails(c, died);
     if (!details || implicitBattlefield && !details.controller || details.from && (from || refs.some(hasExplicitSourceZone))) return null;
-    return refs.map((what, index): Effect => ({ effect: "move-zone", what, to: index === 0 ? to : c.alias(to),
-      ...details, ...(from ? { from } : {}), ...actor }));
+    // "Return this card and target land card from your graveyard": the one
+    // stated zone is where both are.
+    const shared = refs.flatMap(ref => ref.ref === "target" && ref.filter.zone ? [ref.filter.zone] : []);
+    const origin = (what: ObjectRef) => from ?? (what.ref === "this" && what.noun === "card" && shared.length === 1 ? c.alias(shared[0]) : null);
+    return refs.map((what, index): Effect => {
+      const zone = origin(what);
+      return { effect: "move-zone", what, to: index === 0 ? to : c.alias(to), ...details, ...(zone ? { from: zone } : {}), ...actor };
+    });
   }
   // "Return it to the command zone" / "to its owner's graveyard": the same
   // move as "put", to the stated zone (CR 400.3: always its owner's zone).

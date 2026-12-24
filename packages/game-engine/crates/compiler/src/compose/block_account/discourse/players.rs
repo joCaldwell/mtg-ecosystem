@@ -247,10 +247,13 @@ impl Walker<'_> {
         if trigger(at) != trigger(path) {
             return Some(trigger(at));
         }
-        let (mention, from, exact) = self.locate(at)?;
-        let (anaphor, to, anaphor_exact) = self.locate(path)?;
+        let (Some((mention, from, exact)), Some((anaphor, to, anaphor_exact))) =
+            (self.locate(at), self.locate(path))
+        else {
+            return steps_apart(at, path);
+        };
         if !(exact && anaphor_exact) && (within(mention, anaphor) || within(anaphor, mention)) {
-            return None;
+            return steps_apart(at, path);
         }
         Some(from < to)
     }
@@ -351,4 +354,17 @@ impl Walker<'_> {
         }
         Ok(named)
     }
+}
+
+/// CR 608.2c: of two steps of one sentence, the earlier is printed first.
+fn steps_apart(at: &str, path: &str) -> Option<bool> {
+    let shared = (at.split('/').zip(path.split('/')))
+        .take_while(|(a, b)| a == b)
+        .map(|(a, _)| a.len() + 1)
+        .sum::<usize>();
+    let own = |full: &str| -> Option<usize> {
+        full.get(..shared)?.ends_with("/steps/").then_some(())?;
+        full[shared..].split('/').next()?.parse().ok()
+    };
+    Some(own(at)? < own(path)?)
 }

@@ -129,6 +129,11 @@ impl Takes {
         (self.creator.as_ref()).map(|_| self.take(Source::Successor))
     }
 
+    /// Whether another ability creates this text (CR 603.7).
+    pub(crate) fn created(&self) -> bool {
+        self.creator.is_some()
+    }
+
     /// The creator's slot for `selection`, and whether it is a permanent.
     pub(crate) fn target(&self, selection: &str) -> Option<(u32, bool)> {
         self.creator.as_ref()?.targets.get(selection).copied()
