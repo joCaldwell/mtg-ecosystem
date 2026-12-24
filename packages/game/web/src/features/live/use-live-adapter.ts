@@ -43,6 +43,8 @@ export interface LiveAdapterInput {
   readonly stage: LiveStage;
   readonly form: LiveFormState;
   readonly piles: LivePiles;
+  /** Shows the viewer's own board again; none while it shows. */
+  readonly goHome: (() => void) | null;
   readonly stackMenu: { readonly has: (id: string) => boolean; readonly open: (id: string, anchor: HTMLElement) => void };
   readonly printed: ReadonlyMap<string, PrintedSource>;
   readonly cardAt: (id: string) => PlayCard | undefined;
@@ -58,7 +60,7 @@ const paysWords = (symbol: string) => /^\d+$/.test(symbol) ? 'generic' : spokenM
 export function useLiveAdapter({
   own, model, view, asked, draft, binding, current, identity, handIds, setHandOrder,
   pick, pairing, declaring, attacking, ordering, state, draftStep, take, takes, offered,
-  move, browse, setBrowse, autopilot, payment, stage, form, piles, stackMenu, printed, cardAt, rules, onRulesChange,
+  move, browse, setBrowse, autopilot, payment, stage, form, piles, goHome, stackMenu, printed, cardAt, rules, onRulesChange,
 }: LiveAdapterInput): PlayAdapter {
   const pileCards = model.pileCards;
   const dropOn = (place: PlayPlace): string | null | undefined =>
@@ -229,7 +231,12 @@ export function useLiveAdapter({
       if (current && pairing && asked) {
         if (pile) { pile.click(); return; }
         const next = pairChoose(pairing, asked, state, id);
-        if (next) draftStep(next);
+        if (!next) return;
+        draftStep(next);
+        // Sent at a planeswalker on another board, with attackers left to send: back to the viewer's own.
+        const at = state.armed;
+        if (attacking && at !== null && next.armed === null && (next.picks[at]?.length ?? 0) > (state.picks[at]?.length ?? 0)
+          && attacking.slots.some((slot) => slot.allowed.length > 0 && !next.picks[slot.slot]?.length)) goHome?.();
         return;
       }
       if (payment.sources) { if (payment.tapsOnClick(id)) payment.tapFor(id); else payment.chooseSource(id); return; }

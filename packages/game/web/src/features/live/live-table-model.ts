@@ -1,4 +1,4 @@
-import { blockedBadge, castCostMark, commanderShort, costCutMark, exertedBadge } from '@multiverse/game-ui/badges';
+import { attackedBadge, blockedBadge, castCostMark, commanderShort, costCutMark, exertedBadge } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayLane, PlayTableModel } from '@multiverse/game-ui';
 import type { DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
 import { COMBAT_STEPS, type AbilityMute, type PassRule } from '../../decisions/priority-stops.ts';
@@ -181,8 +181,8 @@ export function withPairs(model: PlayTableModel, pairing: TablePairing, asked: D
     if (partner.handle && !partner.handle.startsWith('seat:')) into.set(partner.handle, [...(into.get(partner.handle) ?? []), slot.subject.label]);
   }
   for (const [id, names] of into) {
-    at(id).marks.push(pairing.role === 'block' ? blockedBadge(names, true) : { key: 'paired', tone: 'bad',
-      ...(pairing.role === 'pair' ? { short: 'Target', label: `Target for ${names.join(', ')}` } : { short: `Attacked ×${names.length}`, label: `Will be attacked by ${names.join(', ')}` }) });
+    at(id).marks.push(pairing.role === 'block' ? blockedBadge(names, true) : pairing.role === 'attack' ? attackedBadge(names, true)
+      : { key: 'paired', tone: 'bad', short: 'Target', label: `Target for ${names.join(', ')}` });
   }
   const blocks = pairing.role !== 'block' ? [] : pairs.flatMap(({ slot, partner }) => slot.subject.handle && partner.handle ? [{ blocker: slot.subject.handle, attacker: partner.handle }] : []);
   const card = (c: PlayCard): PlayCard => {

@@ -460,7 +460,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   const adapter = useLiveAdapter({
     own, model, view, asked, draft, binding, current, identity, handIds, setHandOrder,
     pick, pairing, declaring, attacking, ordering, state, draftStep, take, takes, offered,
-    move, browse, setBrowse, autopilot, payment, stage, form, piles, stackMenu: bar.stackMenuAdapter, printed, cardAt, rules, onRulesChange,
+    move, browse, setBrowse, autopilot, payment, stage, form, piles, goHome: focus ? () => setFocus(null) : null, stackMenu: bar.stackMenuAdapter, printed, cardAt, rules, onRulesChange,
   });
 
   const { band, deciding } = useLiveDecisionBand({
