@@ -39,7 +39,7 @@ fn modes_are_chosen_as_the_card_says() {
             "an opponent its controller picks chooses the mode",
             &[LIBRARY_OF_LAT_NAM],
             "any; 0H Library of Lat-Nam; 0B Island*5; libs Swamp*8",
-            "cast 0; pickp 2; recover; chk reason=2:ChooseModes; mode 0; pay 1..=5; settle; chk hand 0=0; to_turn 1",
+            "cast 0; pickp 2; recover; chk reason=2:ChooseModes; chk cancel=n; mode 0; pay 1..=5; settle; chk hand 0=0; to_turn 1",
             "hand 0=3",
         ),
         (

@@ -154,5 +154,12 @@ fn a_vote_for_permanents_keeps_the_ties() {
             "play 0 pay=1,2,3 prio; choice; pickc 4; choice; pickc 5; choice; pickc 6; choice; pickc 4; settle",
             "zone 4=E; zone 5=B; zone 6=B",
         ),
+        (
+            "nobody votes once what was voted for has left",
+            &[COUNCILS_JUDGMENT],
+            "any; 0H Council's Judgment; 0B Plains*3; 2B Grizzly Bears*2",
+            "play 0 pay=1,2,3 prio; choice; pickc 4; concede 2; settle",
+            "stack=0; zone 0=G0",
+        ),
     ]);
 }

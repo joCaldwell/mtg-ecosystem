@@ -226,7 +226,14 @@ fn parts(
             minimum,
             maximum,
         } => {
-            let candidates = txn.control_objects(&probe, set)?;
+            let mut candidates = txn.control_objects(&probe, set)?;
+            // CR 701.38a: the options are those the vote began with.
+            if let Stage::Ask(AskKind::Choosing {
+                vote: Some(vote), ..
+            }) = task.stage
+            {
+                candidates.retain(|object| txn.voted_objects(vote).contains(object));
+            }
             let min = txn.control_amount(&probe, minimum)?;
             let max = txn.control_amount(&probe, maximum)?;
             if min.is_negative() || max < min {
@@ -519,7 +526,16 @@ fn offered(
     if gone || nobody_chooses(txn, asked.by)? {
         return Ok(Offer::Skip);
     }
-    offer(txn, task, choice, asked)
+    let offer = offer(txn, task, choice, asked)?;
+    let votes = matches!(
+        &task.stage,
+        Stage::Ask(AskKind::Choosing { vote: Some(_), .. })
+    );
+    // CR 701.38a: with nothing left to vote for, nobody votes.
+    Ok(match offer {
+        Offer::Only(Picked::Nothing) if votes => Offer::Skip,
+        offer => offer,
+    })
 }
 
 /// Performs what the answers decide: the chosen instruction, or the body.

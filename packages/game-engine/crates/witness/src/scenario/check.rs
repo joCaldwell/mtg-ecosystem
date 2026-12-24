@@ -554,6 +554,7 @@ fn check_offers(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -> bool {
             assert_eq!(got, rhs, "{raw}");
         }
         "reason" => check_reason(g, raw, arg, rhs),
+        "cancel" => assert_eq!(g.next_test_decision().cancel, rhs == "y", "{raw}"),
         "offer_objs" => {
             let d = g.next_test_decision();
             let want: Vec<ObjectId> = resolve_card_list(g, rhs)

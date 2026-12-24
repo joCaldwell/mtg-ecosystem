@@ -193,7 +193,7 @@ fn validate_pending(txn: &RulesTxn, pending: &PendingInput) -> Result<(), String
     let mut current = txn
         .frame_decision()?
         .ok_or("no decision for pending answer")?;
-    current.cancel = txn.cancellable()?;
+    current.cancel = txn.cancellable(current.player)?;
     current.back = txn.backable()?;
     if current.player != pending.player || pending.player != pending.decision.player {
         return Err("pending decision chooser changed".into());

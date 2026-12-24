@@ -66,6 +66,12 @@ impl RulesTxn {
         cast_ballot(self, id, ballot)
     }
 
+    /// What vote `id` is for, when it is for objects.
+    pub(in crate::engine) fn voted_objects(&self, id: u64) -> &[ObjectId] {
+        let record = (self.state.rules.votes.iter()).find(|record| record.id == id);
+        record.map_or(&[], |record| &record.objects)
+    }
+
     /// The ballots of vote `id`, when it is the resolving instruction's own
     /// vote between `words`, or for objects without them.
     #[inline]

@@ -388,12 +388,15 @@ impl Walker<'_> {
         // ability's sentences keep meaning its source.
         if !self.permanent || rated[0].0 == Fit::No {
             let earlier = self.named.iter().any(|(named, at)| {
-                matches!(named, Named::Selection)
+                // "Choose a token": the step itself names what it chose.
+                let chosen = match self.paths.effect(at) {
+                    Some(ast::Effect::ChooseObject(_)) => Some(format!("{at}/what")),
+                    _ => None,
+                };
+                (chosen.is_some() || matches!(named, Named::Selection))
                     && mode_step(at).is_some_and(|step| after(step, path) && in_scope(at, path))
                     && Some(at.as_str()) != parent.strip_suffix("/filter")
-                    && self
-                        .paths
-                        .object(at)
+                    && (self.paths.object(chosen.as_deref().unwrap_or(at)))
                         .and_then(filter_of)
                         .is_some_and(|filter| Described::of(filter).fits(noun) != Fit::No)
             });
@@ -468,6 +471,10 @@ impl Walker<'_> {
 
     fn source_fit(&self, noun: &ast::ObjectFilter, graveyard: bool, asked: Side) -> Fit {
         let printed = self.printed_line();
+        // CR 111.1: a printed card is no token.
+        if noun.cls == Some(ast::ObjectFilterCls::Token) {
+            return Fit::No;
+        }
         if noun.cls == Some(ast::ObjectFilterCls::Spell) {
             // CR 111.1, 601.2i: the spell this is, or was as it was cast.
             return if printed.spell { Fit::Certain } else { Fit::No };

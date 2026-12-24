@@ -31,6 +31,7 @@ const RAISE_THE_ALARM: &str = record!("5b2364d7-a811-4595-a1b4-224c70555ffa");
 const TARIEL: &str = record!(witness_only "9c00b503-ae5e-4ce3-ad6a-92b541b2e3cd");
 const PORPHYRY_NODES: &str = record!(witness_only "7cfeb732-8a35-4a1f-a417-11db4c1499fd");
 const DO_OR_DIE: &str = record!(witness_only "f25af42d-f1bf-4bd3-aded-ecadafdbf6e6");
+const CACKLING_COUNTERPART: &str = record!("9e2adca5-f39c-4a09-bcce-8238ebac2c4a");
 const BRUDICLAD: &str = record!(witness_only "a7ac5d98-805e-4212-be94-333a0c0c44a7");
 const DEADBRIDGE_CHANT: &str = record!(witness_only "506667b1-7922-4959-a5b3-0f8abe8c3615");
 
@@ -174,6 +175,13 @@ fn a_chosen_thing_is_acted_on() {
             "any; 0B Brudiclad, Telchor Engineer; 0H Raise the Alarm; 0B Plains*2; libs Island*8",
             "cast 1; pay 2,3; settle; chk tok 0:Soldier Token=2; to_choice; pick 2; settle",
             "tok 0:Soldier Token=0; tok 0:Phyrexian Myr Token=3; pt T0=2/1",
+        ),
+        (
+            "other than the one chosen, not than the token whose ability it is",
+            &[BRUDICLAD, CACKLING_COUNTERPART],
+            "any; 0B Brudiclad, Telchor Engineer; 0H Cackling Counterpart; 0B Island*3; libs Island*8",
+            "cast 1; t 0; pay 2,3,4; pass 4; req; pick 0; settle; chk zone 0=G0; to_choice; pick 1; settle",
+            "tok 0:Phyrexian Myr Token=2",
         ),
         (
             "a card chosen at random that isn't a creature goes to hand",
