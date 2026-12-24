@@ -12,7 +12,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-const COLORS: [Color; 5] = [Color::W, Color::U, Color::B, Color::R, Color::G];
+pub(crate) const COLORS: [Color; 5] = [Color::W, Color::U, Color::B, Color::R, Color::G];
 
 /// Rules text that reads the mana spent on the spell being paid for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -358,7 +358,14 @@ impl<P: FnMut(&[Strict], &[u32], usize) -> bool> Units<'_, P> {
             self.reached[at] = 1;
             return true;
         }
+        let colors = Vec::from(test.colors);
+        let one = |color: &Color| ManaTest {
+            colors: std::iter::once(*color).collect(),
+            ..*test
+        };
+        // A source with a cost of its own is planned for one color at a time.
         self.tighten(test, more, at, 1)
+            || colors.len() > 1 && (colors.iter()).any(|c| self.tighten(&one(c), more, at, 1))
     }
 }
 
@@ -373,56 +380,94 @@ impl ManaPool {
     }
 }
 
-/// What one offered source may add: up to `amount` mana that passes one of
-/// `kinds`.
+/// Mana that one source may add: up to `amount`, each of any of `kinds`.
 pub(crate) struct Offered {
     pub kinds: Vec<(Color, SourceMarks)>,
     pub amount: u32,
+    /// The source asks for mana itself.
+    pub costs: bool,
 }
 
-/// Whether different mana among `offered` could pay each symbol of `cost`
-/// that not all mana pays. The sources' own costs aren't counted, so this
-/// may hold where nothing pays, and never the other way round.
-pub(crate) fn could_pay(cost: &ManaCost, offered: &[Offered]) -> bool {
-    let tests = (cost.colored.iter())
-        .map(|color| (ManaTest::color(*color), 1))
-        .chain((cost.parts.iter()).map(|part| (part.by, count(&part.amount))));
-    // By source: the tests that its mana pays now.
-    let mut paying: Vec<Vec<ManaTest>> = offered.iter().map(|_| vec![]).collect();
-    for (test, amount) in tests {
-        for _ in 0..amount {
-            if !place(test, offered, &mut paying, &mut vec![false; offered.len()]) {
-                return false;
+/// What a payment may be made of.
+pub(crate) struct Offers {
+    pub mana: Vec<Offered>,
+    /// The least that one of the sources that cost mana asks for.
+    pub fee: u32,
+    /// Something other than mana may pay too.
+    pub taps: bool,
+}
+
+/// One symbol to pay, and whether only mana that costs none may.
+type Asked = (ManaTest, bool);
+
+impl Offers {
+    /// Whether different mana could pay each symbol of `cost`. Of what the
+    /// sources ask for only the first one's is counted, so this may hold
+    /// where nothing pays, and never the other way round.
+    pub fn could_pay(&self, cost: &ManaCost) -> bool {
+        // CR 605.3a: the first of them is paid with mana from elsewhere.
+        [None, Some(self.fee)].into_iter().any(|fee| {
+            let generic = count(&cost.generic);
+            let asked = (fee.map(|fee| ((ManaTest::ANY, true), fee)).into_iter())
+                .chain((cost.colored.iter()).map(|color| ((ManaTest::color(*color), false), 1)))
+                .chain((cost.parts.iter()).map(|part| ((part.by, false), count(&part.amount))))
+                .chain((!self.taps).then_some(((ManaTest::ANY, false), generic)));
+            let offered: Vec<_> = (self.mana.iter())
+                .filter(|offered| fee.is_some() || !offered.costs)
+                .collect();
+            // By source: what its mana pays now.
+            let mut paying: Vec<Vec<(Asked, u32)>> = offered.iter().map(|_| vec![]).collect();
+            for (asked, mut amount) in asked {
+                while amount > 0 {
+                    let mut tried = vec![false; offered.len()];
+                    let paid = place(asked, amount, &offered, &mut paying, &mut tried);
+                    if paid == 0 {
+                        return false;
+                    }
+                    amount -= paid;
+                }
             }
-        }
+            true
+        })
     }
-    true
 }
 
-/// Finds mana for one more symbol, moving others to other sources for it.
+/// Finds mana for up to `amount` symbols, moving others to other sources for
+/// them. How many it found some for.
 fn place(
-    test: ManaTest,
-    offered: &[Offered],
-    paying: &mut Vec<Vec<ManaTest>>,
-    tried: &mut Vec<bool>,
-) -> bool {
-    for at in 0..offered.len() {
+    asked: Asked,
+    amount: u32,
+    offered: &[&Offered],
+    paying: &mut [Vec<(Asked, u32)>],
+    tried: &mut [bool],
+) -> u32 {
+    let (test, free) = asked;
+    for (at, source) in offered.iter().enumerate() {
         let pays = |(color, from): &(Color, SourceMarks)| test.admits_from(*color, *from);
-        if tried[at] || !offered[at].kinds.iter().any(pays) {
+        if tried[at] || free && source.costs || !source.kinds.iter().any(pays) {
             continue;
         }
         tried[at] = true;
-        if paying[at].len() < offered[at].amount as usize {
-            paying[at].push(test);
-            return true;
-        }
-        for held in 0..paying[at].len() {
-            let moved = paying[at][held];
-            if place(moved, offered, paying, tried) {
-                paying[at][held] = test;
-                return true;
+        let used = (paying[at].iter()).fold(0, |sum: u32, (_, held)| sum.saturating_add(*held));
+        let mut paid = amount.min(source.amount.saturating_sub(used));
+        if paid == 0 {
+            for held in 0..paying[at].len() {
+                let (moved, units) = paying[at][held];
+                paid = place(moved, units.min(amount), offered, paying, tried);
+                if paid > 0 {
+                    paying[at][held].1 -= paid;
+                    paying[at].retain(|(_, held)| *held > 0);
+                    break;
+                }
             }
         }
+        if paid > 0 {
+            match paying[at].iter_mut().find(|(held, _)| *held == asked) {
+                Some((_, held)) => *held += paid,
+                None => paying[at].push((asked, paid)),
+            }
+            return paid;
+        }
     }
-    false
+    0
 }

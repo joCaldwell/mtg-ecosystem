@@ -263,8 +263,8 @@ const MAX_STRICTER: usize = 24;
 
 /// CR 601.2h: `plan`, or one of the same pass that gives more to those who
 /// read the mana spent. Only to save the spell does it give up more than
-/// `plan` does: counters, permanents, life, or creatures without mana of
-/// their own.
+/// `plan` does: counters, permanents, life, creatures without mana of their
+/// own, or floating mana.
 fn serve_reads(
     payment: &Payment<'_>,
     plan: Planned,
@@ -288,9 +288,16 @@ fn serve_reads(
             None => return plan,
         },
     };
+    let judged = |plan: &Planned| {
+        let fill: Vec<_> = (plan.activations.iter().cloned()).map(Into::into).collect();
+        staging.serves(&fill, &plan.taps)
+    };
+    // CR 106.4: floating mana that stays unspent is lost.
+    let lost = judged(&plan).map(|(_, left)| left);
+    let taps = plan.taps.clone();
     let mut best = plan;
     let mut left = MAX_STRICTER;
-    staging.try_stricter(|cost, reached, new| {
+    staging.try_stricter(&taps, |cost, reached, new| {
         if left == 0 {
             return false;
         }
@@ -316,12 +323,11 @@ fn serve_reads(
         if !saves && (0..4).any(|at| gives[at] > gave[at]) {
             return false;
         }
-        let fill: Vec<_> = (found.activations.iter().cloned())
-            .map(Into::into)
-            .collect();
         // What taps pay is no mana spent, so the plan is judged as a whole.
-        let serves = (staging.serves(&fill, &found.taps))
-            .is_some_and(|served| served.iter().zip(reached).all(|(has, wants)| has >= wants));
+        let serves = judged(&found).is_some_and(|(served, unspent)| {
+            (saves || lost.as_ref().is_none_or(|lost| unspent <= *lost))
+                && served.iter().zip(reached).all(|(has, wants)| has >= wants)
+        });
         if serves {
             best = found;
         }

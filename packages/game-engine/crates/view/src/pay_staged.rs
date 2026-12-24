@@ -3,7 +3,7 @@
 //! core's suggested completion, and what each source or floating mana can
 //! still pay. CR 106.6, 601.2g-h, 602.2b, 605.3, 609.4b.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use crate::pay_reads::{Offered, SpentWish, Strict, could_pay, serves, stricter, strictest};
+use crate::pay_reads::{COLORS, Offered, Offers, SpentWish, Strict, serves, stricter, strictest};
 use crate::pay_split::{
     For, Lot, OwnCosts, Reach, Split, free_pool, fund, give_part, pay_own, split, take_part,
 };
@@ -1563,10 +1563,23 @@ impl<'a> Staging<'a> {
     }
 
     /// How well the staged steps, then `fill` and `taps`, serve each read of
-    /// the mana spent; none when they don't pay.
-    pub fn serves(&self, fill: &[PlannedMana], taps: &[TapPick]) -> Option<Vec<u32>> {
+    /// the mana spent, and how much of the reserve they leave; none when they
+    /// don't pay.
+    pub fn serves(&self, fill: &[PlannedMana], taps: &[TapPick]) -> Option<(Vec<u32>, Quantity)> {
         let run = self.auto(&[self.staged, fill].concat(), &self.extra(taps))?;
-        run.covered().then(|| self.served(&run))
+        if !run.covered() {
+            return None;
+        }
+        let mut left = Quantity::zero();
+        for lot in run.lots.iter().filter(|lot| lot.reserve && lot.spendable) {
+            left.add(&lot.amount);
+        }
+        for share in &run.split.shares {
+            if run.lots[share.lot].reserve {
+                left.subtract(&share.amount);
+            }
+        }
+        Some((self.served(&run), left))
     }
 
     fn served(&self, run: &Run) -> Vec<u32> {
@@ -1574,31 +1587,53 @@ impl<'a> Staging<'a> {
     }
 
     /// The most that the offered mana may serve each read, those that matter
-    /// more first. Nothing that the sources ask for is counted, so a payment
-    /// may well give less, but never more.
+    /// more first. Little that the sources ask for is counted, so a payment
+    /// may give less, but never more.
     pub fn most_served(&self) -> Vec<u32> {
         let reads = &self.made.reads;
         if reads.is_empty() {
             return vec![];
         }
         let total = self.cost.total().to_u32().unwrap_or(u32::MAX);
-        let mut offered: Vec<_> = (Lot::reserve(self.pool).iter())
-            .filter(|lot| lot.spendable)
-            .map(|lot| Offered {
-                kinds: vec![(lot.color, lot.from)],
-                amount: lot.amount.to_u32().unwrap_or(u32::MAX).min(total),
-            })
-            .collect();
+        let mut offers = Offers {
+            mana: (Lot::reserve(self.pool).iter())
+                .filter(|lot| lot.spendable)
+                .map(|lot| Offered {
+                    kinds: vec![(lot.color, lot.from)],
+                    amount: lot.amount.to_u32().unwrap_or(u32::MAX).min(total),
+                    costs: false,
+                })
+                .collect(),
+            fee: u32::MAX,
+            taps: !self.tap_payers.is_empty(),
+        };
         for (_, offer) in &self.offers {
+            let usable = |option: &ManaOption| {
+                (!option.restricted || option.eligible) && option.left != Some(0)
+            };
+            let options = (0u32..).zip(&offer.options);
+            let options: Vec<_> = options.filter(|(_, option)| usable(option)).collect();
+            let fee = |option: &ManaOption| {
+                let cost = option.cost.as_ref().and_then(|cost| cost.total().to_u32());
+                cost.unwrap_or(0) + option.hybrid.len() as u32
+            };
+            let fee = (options.iter().map(|(_, option)| fee(option)).min()).unwrap_or(0);
+            if fee > 0 {
+                offers.fee = offers.fee.min(fee);
+            }
             let mut source = Offered {
                 kinds: vec![],
                 amount: 0,
+                costs: fee > 0,
             };
-            for (at, option) in (0u32..).zip(&offer.options) {
-                if option.restricted && !option.eligible || option.left == Some(0) {
-                    continue;
-                }
+            for (at, option) in options.iter().copied() {
                 let from: SourceMarks = option.marks.iter().copied().collect();
+                if option.outputs.is_empty() {
+                    // Its choices are too many to list.
+                    let colors = COLORS.into_iter().chain([Color::C]);
+                    source.kinds.extend(colors.map(|color| (color, from)));
+                    source.amount = total;
+                }
                 for (output, mana) in (0u32..).zip(&option.outputs) {
                     let (made, asked) = self.made(offer, at, Some(output), mana);
                     let made = made_by(made, mana, from);
@@ -1609,18 +1644,34 @@ impl<'a> Staging<'a> {
                     source.amount = source.amount.max(if option.taps { amount } else { total });
                 }
             }
-            offered.push(source);
+            // All that it makes, where it leaves no choice, comes together.
+            let fixed =
+                matches!(options[..], [(_, option)] if option.taps && option.outputs.len() == 1);
+            if fixed && source.kinds.len() == source.amount as usize {
+                offers.mana.extend(source.kinds.iter().map(|kind| Offered {
+                    kinds: vec![*kind],
+                    amount: 1,
+                    costs: source.costs,
+                }));
+            } else {
+                offers.mana.push(source);
+            }
         }
         let (_, most) = strictest(self.cost, &[], reads, None, |strict, _, _| {
-            stricter(self.cost, strict).is_some_and(|cost| could_pay(&cost, &offered))
+            stricter(self.cost, strict).is_some_and(|cost| offers.could_pay(&cost))
         });
         most
     }
 
     /// Tries stricter forms of what the picks leave of the cost: each that
     /// `pays` allows, which is told how well it is to serve each read and
-    /// which of them is new, stays as the next is tried.
-    pub fn try_stricter(&self, mut pays: impl FnMut(&ManaCost, &[u32], usize) -> bool) {
+    /// which of them is new, stays as the next is tried. What `taps` pay is
+    /// no mana spent (CR 702.51a).
+    pub fn try_stricter(
+        &self,
+        taps: &[TapPick],
+        mut pays: impl FnMut(&ManaCost, &[u32], usize) -> bool,
+    ) {
         let Some(run) = self.run(
             self.staged,
             &[],
@@ -1643,8 +1694,12 @@ impl<'a> Staging<'a> {
             })
             .collect();
         let (left, most) = (&self.picks.cost, self.most_served());
+        let mut mana = left.clone();
+        for pay in self.extra(taps).iter().filter_map(|tap| tap.pay) {
+            take_part(&mut mana, self.slot(pay.symbol), &1.into());
+        }
         strictest(
-            left,
+            &mana,
             &picked,
             &self.made.reads,
             Some(&most),

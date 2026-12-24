@@ -1020,6 +1020,12 @@ fn payment_advice_pays_what_it_names() {
         record!("5b2460a5-6ae5-4cad-ba94-1a9e98e6e4c0"),
         stone[0],
     ];
+    let mirrored = [
+        stone[1],
+        record!("08aaafc7-5fc0-4c28-a361-2a22536ec080"),
+        record!("05d24b0c-904a-46b6-b42a-96a4d91a0dd4"),
+        signet,
+    ];
     let truths = &[record!("58a2d15f-1b4b-4303-b524-8cc0d1b3e7d2")][..];
     let dead = &[record!("03259490-a789-4f96-8c5b-b410425bdd02")][..];
     for (cards, board, steps, tapped) in [
@@ -1124,6 +1130,20 @@ fn payment_advice_pays_what_it_names() {
             "0H Painful Truths; 0B Swamp*3; 0B Island; 0B Plains",
             "cast 0; req",
             Some((&[1, 4, 5], false)),
+        ),
+        // CR 106.4: not at the price of losing the mana that floats.
+        (
+            &adamant[..],
+            "0H Henge Walker; 0B Forest*2; 0B Island*3",
+            "mana 1; mana 2; cast 0; req",
+            Some((&[3], false)),
+        ),
+        // CR 605.3a: only the Signet makes the colored mana that saves it.
+        (
+            &mirrored[..],
+            "0H Mind Stone; 1B Void Mirror; 0B Wastes*2; 0B Izzet Signet",
+            "cast 0; req",
+            Some((&[2, 4], false)),
         ),
         // CR 119.3: three colors would be the last three life.
         (
