@@ -20,10 +20,21 @@ export type Node =
 
 export class SearchError extends AppError {}
 
-/** The bare words a card's name must contain, as typed: "sol ring" in `sol ring t:artifact`. */
+/** Rank by a required exact name before bare words. An exact term can match
+ * both a whole card and a face of another card. */
 export function nameText(node: Node): string {
-  if (node.kind === "name") return node.value.trim();
-  return node.kind === "and" ? node.children.map(nameText).filter(Boolean).join(" ") : "";
+  const words: string[] = [];
+  function collect(term: Node): string | undefined {
+    if (term.kind === "exact") return term.value.trim();
+    if (term.kind === "name") words.push(term.value.trim());
+    if (term.kind === "and") {
+      for (const child of term.children) {
+        const exact = collect(child);
+        if (exact) return exact;
+      }
+    }
+  }
+  return collect(node) ?? words.join(" ");
 }
 
 type Token =
