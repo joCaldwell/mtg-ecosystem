@@ -197,8 +197,8 @@ impl Counting<'_, '_, '_> {
         }
         match fact {
             // CR 119.1, 800.4i: "you", or a player bound around the "if".
-            OfPlayer::Life if step => self.one(who),
-            OfPlayer::Life => self.closed(),
+            OfPlayer::Life | OfPlayer::StartingLife if step => self.one(who),
+            OfPlayer::Life | OfPlayer::StartingLife => self.closed(),
             // CR 122.1: one player's, or a group's added together.
             OfPlayer::Counters if self.member(who) => Ok(()),
             OfPlayer::Counters if step => self.walk.names(who),
@@ -297,9 +297,6 @@ impl Knows for Counting<'_, '_, '_> {
             // Only an added phase is named as a beginning phase.
             Fact::Phase { phase } => phase != PhaseKind::Beginning,
             Fact::DayNight => true,
-            Fact::Measure { measure } => {
-                matches!(measure, crate::kir::Measure::LifeAboveStarting {})
-            }
         };
         match known {
             true => Ok(Answer::Always),

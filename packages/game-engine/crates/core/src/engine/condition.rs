@@ -6,7 +6,7 @@
 //! information about an object that left its zone). Pinned rules:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 //!
-//! The evaluator owns the condition's structure (`Not`, `All`, `AnyPlayer`,
+//! The evaluator owns the condition's structure (`Not`, `All`,
 //! `Compare`) and the leaves that aren't amounts. Every place reads through
 //! one reader, the [`Binder`] its moment builds.
 //!
@@ -24,21 +24,19 @@ use super::*;
 use mtg_contracts::CardKind as Kind;
 use mtg_contracts::kir::{
     Amount, AttackRead, Cmp, Cond, DistinctCharacteristic, HistoryAggregate, HistoryQuery,
-    HistoryWindow, Measure, PlayerExpr, Ref, Resolved, SetExpr, ZoneExpr,
+    HistoryWindow, PlayerExpr, Ref, Resolved, SetExpr, ZoneExpr,
 };
 
 mod leaves;
 pub(super) use leaves::{entry_paid_cost, trigger_source_facts};
 
-/// One value a condition read: an operand, a boolean leaf (0 or 1), or the
-/// members of a player domain in seat order.
+/// One value a condition read: an operand or a boolean leaf (0 or 1).
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "read", content = "value", rename_all = "snake_case")]
 pub enum Observed {
     Value(Quantity),
     Absent,
-    Members(Vec<PlayerId>),
 }
 
 /// CR 603.4, 602.5: what a trigger or activation condition read, and
@@ -184,8 +182,7 @@ fn walk<'t, 'c, 'r>(txn: &'t RulesTxn, asked: &Binder<'c>, mode: Mode<'r>) -> Wa
 
 impl Walk<'_, '_, '_> {
     /// `Some(result)`, or `None` when a leaf it depends on read an absent
-    /// operand. A false conjunct decides `All`, and a true member decides
-    /// `AnyPlayer`, whatever else was absent.
+    /// operand. A false conjunct decides `All`, whatever else was absent.
     fn holds(&mut self, cond: &Cond) -> Result<Option<bool>, String> {
         Ok(match cond {
             Cond::Not { condition } => self.holds(condition)?.map(|held| !held),
@@ -200,37 +197,12 @@ impl Walk<'_, '_, '_> {
                 }
                 all
             }
-            Cond::AnyPlayer {
-                var,
-                players,
-                condition,
-            } => {
-                let members = self.members(players)?;
-                let mut any = Some(false);
-                for member in members {
-                    match self.holds_for_member(*var, member, condition)? {
-                        Some(true) => any = Some(true),
-                        None if any == Some(false) => any = None,
-                        _ => {}
-                    }
-                }
-                any
-            }
             Cond::Compare { left, cmp, right } => {
                 let left = self.amount(left)?;
                 let right = self.amount(right)?;
                 left.zip(right)
                     .map(|(left, right)| compare(&left, *cmp, &right))
             }
-            Cond::Measured {
-                measure,
-                cmp,
-                value,
-            } => self
-                .value(&Bound::of_measure(measure), |walk| {
-                    walk.asked.of_measure(walk.txn, measure).map(Some)
-                })?
-                .map(|observed| compare(&observed, *cmp, value)),
             // CR 603.4, 603.10a: both checks read the same occurrence facts.
             // Restore can verify this leaf exactly, even after history expires.
             Cond::Satisfies {
@@ -310,23 +282,6 @@ impl Walk<'_, '_, '_> {
         }
     }
 
-    fn holds_for_member(
-        &mut self,
-        var: u32,
-        member: PlayerId,
-        cond: &Cond,
-    ) -> Result<Option<bool>, String> {
-        let txn = self.txn;
-        let mode = std::mem::replace(&mut self.mode, Mode::Live(None));
-        let (held, mode) = self.asked.for_each(var, member, |asked| {
-            let mut walk = walk(txn, asked, mode);
-            let held = walk.holds(cond)?;
-            Ok((held, walk.mode))
-        })?;
-        self.mode = mode;
-        Ok(held)
-    }
-
     /// One recorded operand: read and recorded live, or replayed within
     /// `bound`.
     fn value(
@@ -358,7 +313,7 @@ impl Walk<'_, '_, '_> {
                 }
                 Ok(Some(value))
             }
-            Observed::Absent | Observed::Members(_) => Err(invalid()),
+            Observed::Absent => Err(invalid()),
         }
     }
 
@@ -411,46 +366,6 @@ impl Walk<'_, '_, '_> {
     fn players(&self, of: &PlayerExpr) -> Result<Vec<PlayerId>, String> {
         Ok(present(self.asked.named(self.txn, of)?).unwrap_or_default())
     }
-
-    /// The players a domain denotes, in seat order, recorded as members
-    /// (CR 102.2-102.3, 800.4a). Replay checks they are distinct, in seat
-    /// order and consistent with the domain.
-    fn members(&mut self, players: &PlayerExpr) -> Result<Vec<PlayerId>, String> {
-        let Mode::Replay(observed) = &mut self.mode else {
-            let members = self.players(players)?;
-            if let Mode::Live(Some(rec)) = &mut self.mode {
-                rec.push(Observed::Members(members.clone()));
-            }
-            return Ok(members);
-        };
-        let invalid = || "condition evidence members invariant".to_string();
-        let Some(Observed::Members(members)) = observed.next() else {
-            return Err(invalid());
-        };
-        let members = members.clone();
-        let seats = &self.txn.state.rules.original_seating;
-        let mut seat = 0usize;
-        for member in &members {
-            let found = seats[seat..]
-                .iter()
-                .position(|p| p == member)
-                .ok_or_else(invalid)?;
-            seat += found + 1;
-        }
-        let you = self.asked.you;
-        let consistent = match players {
-            player if player.is_opponents_of_you() => members.iter().all(|p| *p != you),
-            PlayerExpr::EachPlayer => true,
-            one => {
-                let bound = self.players(one)?;
-                members.len() <= 1 && members.iter().all(|p| bound.contains(p))
-            }
-        };
-        if !consistent {
-            return Err(invalid());
-        }
-        Ok(members)
-    }
 }
 
 /// What a recorded value can be at restore: each bound only grows during
@@ -490,6 +405,8 @@ impl<'a> Bound<'a> {
             } => Self::OwnedCards(of.clone()),
             Amount::Count { .. }
             | Amount::CountersOn { .. }
+            | Amount::CountPlayers { .. }
+            | Amount::MostAlike { .. }
             | Amount::Distinct {
                 characteristic: DistinctCharacteristic::Power,
                 ..
@@ -500,13 +417,6 @@ impl<'a> Bound<'a> {
             } => Self::CardTypes,
             Amount::UpkeepsInControl { .. } => Self::Upkeeps,
             _ => Self::Any,
-        }
-    }
-
-    fn of_measure(measure: &Measure) -> Self {
-        match measure {
-            Measure::SourceEnteredThisTurn {} => Self::Flag,
-            _ => Self::Count,
         }
     }
 }

@@ -3,7 +3,9 @@
 use super::*;
 use effects::Holder;
 use mtg_contracts::CreatureRestriction;
-use mtg_contracts::kir::{CombatOther, CombatRule, CombatSays, PlayerExpr, Scope, StaticRule};
+use mtg_contracts::kir::{
+    CombatOther, CombatRule, CombatSays, PlayerExpr, Ref, Resolved, Scope, StaticRule,
+};
 
 /// A combat rule as play reads it.
 pub(crate) type LiveRule = CombatRule<BoundPlayer, ObjectId>;
@@ -171,23 +173,37 @@ fn combat_rules<'a>(
                 return Err("not a combat rule".to_owned());
             };
             let you = holder.you();
-            let rules = rules.iter().filter(|rule| asked.wants(rule)).map(|rule| {
-                rule.bind(
-                    |player| {
-                        BoundPlayer::bind(player, |one| {
-                            (*one == PlayerExpr::static_controller())
-                                .then_some(you)
-                                .ok_or("unbound combat rule player")
-                        })
-                    },
-                    |_| Err("unbound combat rule object"),
-                )
-            });
+            let mut bound = vec![];
+            for rule in rules.iter().filter(|rule| asked.wants(rule)) {
+                let object = |_: &Ref| Err("unbound combat rule object".to_owned());
+                if let Some(players) = rule.tells_apart() {
+                    let binder = match source {
+                        RuleSource::Static(id) => {
+                            Binder::holding(txn.current(id)?, effects::ReadAt::Now)
+                        }
+                        _ => Binder::you(you),
+                    };
+                    let named = match binder.named(txn, players)? {
+                        Resolved::Present(named) => named,
+                        Resolved::Absent(_) => vec![],
+                    };
+                    for player in named {
+                        bound.push(rule.bind(|_| Ok(BoundPlayer::Is(player)), object)?);
+                    }
+                    continue;
+                }
+                let one = |one: &PlayerExpr| {
+                    (*one == PlayerExpr::static_controller())
+                        .then_some(you)
+                        .ok_or("unbound combat rule player".to_owned())
+                };
+                bound.push(rule.bind(|player| BoundPlayer::bind(player, one), object)?);
+            }
             Ok(LiveRules {
                 source,
                 holder,
                 affects: Affects::Printed(affects),
-                rules: rules.collect::<Result<_, _>>()?,
+                rules: bound,
             })
         };
         for (source, rule) in txn.static_declaration_rules_with_sources(sources, wanted)? {

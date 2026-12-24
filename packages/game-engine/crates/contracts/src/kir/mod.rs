@@ -76,7 +76,6 @@ mod supplies;
 pub(crate) mod tiers;
 mod verbs;
 
-pub use activation::*;
 pub use amount::*;
 pub use check::*;
 pub use condition::{Answer, Asker, Fact, check_trigger_gate};

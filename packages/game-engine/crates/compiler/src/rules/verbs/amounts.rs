@@ -268,7 +268,9 @@ impl crate::operands::Place for Step<'_, '_> {
                     of: Ref::EventAmount,
                 }
             }
-            ast::Amount::PerPlayerExtremum(extremum) => {
+            ast::Amount::PerPlayerExtremum(extremum)
+                if matches!(*extremum.count, ast::PerPlayerCount::EventResult(_)) =>
+            {
                 card_result::greatest_discarded(cx, extremum)?
             }
             // CR 903.8: how many times the spell of the trigger's event has

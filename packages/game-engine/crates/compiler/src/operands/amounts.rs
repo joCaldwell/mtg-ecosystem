@@ -402,6 +402,10 @@ pub(crate) fn lower_number(at: &mut dyn Place, amount: &ast::Amount) -> Result<A
         A::PlayerCount(count) => Amount::CountPlayers {
             players: at.player(&count.of)?,
         },
+        // CR 103.4.
+        A::StartingLifeTotal(total) => Amount::StartingLife {
+            player: at.player(&total.of)?,
+        },
         A::LifeTotal(total) => Amount::LifeOf {
             player: at.player(&total.of)?,
         },
@@ -419,6 +423,41 @@ pub(crate) fn lower_number(at: &mut dyn Place, amount: &ast::Amount) -> Result<A
                         who: Ref::BoundVar { id: var },
                     },
                 }),
+            }
+        }
+        // CR 102.2-102.3, 608.2h: the most any one of them has.
+        A::PerPlayerExtremum(most)
+            if !matches!(*most.count, ast::PerPlayerCount::EventResult(_)) =>
+        {
+            let over = kir::Domain::players(at.player(&most.among)?);
+            let var = at.member();
+            let of = match most.count.as_ref() {
+                ast::PerPlayerCount::Controlled(count) => {
+                    let mut set = at.count(&count.of)?;
+                    let player = PlayerExpr::Is {
+                        who: Ref::BoundVar { id: var },
+                    };
+                    match &mut set {
+                        Amount::Count {
+                            set: SetExpr::Matching { zone, filter },
+                        } if zone.is_battlefield() => {
+                            filter.0.push(Atom::ControlledBy { player });
+                        }
+                        _ => return Err(operand("amount", "per_player_extremum:count")),
+                    }
+                    set
+                }
+                _ => kir::HistoryQuery::count(
+                    kir::HistoryWindow::Turn,
+                    kir::HistoryEvent::Draw {},
+                    kir::HistoryPlayer::BoundVar { id: var },
+                )
+                .amount(),
+            };
+            Amount::Greatest {
+                var,
+                over,
+                of: Box::new(of),
             }
         }
         A::CastManaValueSum(sum) => other_casts_mana_value(sum)?,

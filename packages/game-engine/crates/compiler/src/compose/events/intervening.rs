@@ -156,6 +156,7 @@ pub(in super::super) fn intervening(
         asker: Some(kir::Asker::trigger(pattern)),
         leaf: Some(&trigger_leaf),
         vars: &VarIds::default(),
+        defending: None,
     };
     condition::lower(&site, "/condition", clause)
 }

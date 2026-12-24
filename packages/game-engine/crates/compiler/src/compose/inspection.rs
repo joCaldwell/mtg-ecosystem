@@ -328,9 +328,7 @@ fn reads_decision(node: &Node, id: u32) -> bool {
     fn read(condition: &kir::Cond, step: kir::Past) -> bool {
         match condition {
             kir::Cond::Past { of, .. } => *of == step,
-            kir::Cond::Not { condition } | kir::Cond::AnyPlayer { condition, .. } => {
-                read(condition, step)
-            }
+            kir::Cond::Not { condition } => read(condition, step),
             kir::Cond::All { conditions } => conditions.iter().any(|at| read(at, step)),
             _ => false,
         }

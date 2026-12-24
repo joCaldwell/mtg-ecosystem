@@ -169,6 +169,7 @@ impl Site<'_> {
             asker: None,
             leaf: Some(&leaf),
             vars: self.vars,
+            defending: None,
         };
         crate::compose::condition::lower(&site, path, printed)
     }

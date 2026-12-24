@@ -110,6 +110,33 @@ impl<'a> SharedValues<'a> {
     }
 }
 
+/// CR 201.2a, 205.3m: how many of `objects` have the value most of them have.
+pub(in crate::engine) fn most_alike(
+    txn: &RulesTxn,
+    sharing: kir::SharedCharacteristic,
+    objects: &[ObjectBefore],
+) -> Result<usize, String> {
+    fn most<T: Ord>(values: impl IntoIterator<Item = T>) -> usize {
+        let mut counts = std::collections::BTreeMap::<T, usize>::new();
+        for value in values {
+            *counts.entry(value).or_default() += 1;
+        }
+        counts.into_values().max().unwrap_or(0)
+    }
+    let mut every = 0;
+    let (mut names, mut colors, mut kinds, mut types) = (vec![], vec![], vec![], vec![]);
+    for object in objects {
+        match SharedValues::of(txn, sharing, std::slice::from_ref(object))? {
+            SharedValues::Names(own) => names.extend(own),
+            SharedValues::Colors(own) => colors.extend(own),
+            SharedValues::CardTypes(own) => kinds.extend(own),
+            SharedValues::CreatureTypes(own) if own.every => every += 1,
+            SharedValues::CreatureTypes(own) => types.extend(own.types),
+        }
+    }
+    Ok(every + most(names) + most(colors) + most(kinds) + most(types))
+}
+
 /// CR 205.2a: an object's card types.
 fn card_types(c: &Characteristics) -> impl Iterator<Item = mtg_contracts::CardKind> {
     std::iter::once(c.kind).chain(c.additional_types.iter().copied())

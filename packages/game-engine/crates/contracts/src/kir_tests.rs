@@ -418,9 +418,7 @@ end of combat outside a combat phase|{"do":{"verb":"continuous","hold":{"what":$
     for l in lines(
         r#"
 ok|act,trig|{"cond":"compare","left":{"amount":"history","query":{"window":"turn","player":"controller","event":{"event":"life","gain":true},"aggregate":{"aggregate":"sum","field":{"field":"amount"}}}},"cmp":"at_least","right":{"amount":"fixed","value":"1"}}
-ok|act|{"cond":"measured","measure":{"measure":"life_above_starting"},"cmp":"at_least","value":"4294967296"}
-err|act,trig|{"cond":"measured","measure":{"measure":"life_above_starting"},"cmp":"at_least","value":"0"}
-ok|trig|{"cond":"measured","measure":{"measure":"life_above_starting"},"cmp":"at_least","value":"7"}
+ok|act,trig|{"cond":"compare","left":{"amount":"count_players","players":{"player":"where","players":{"player":"each_player"},"var":0,"condition":{"cond":"compare","left":{"amount":"life_of","player":{"player":"is","who":{"ref":"bound_var","id":0}}},"cmp":"at_least","right":{"amount":"starting_life","player":$YT}}}},"cmp":"at_least","right":{"amount":"fixed","value":"1"}}
 ok|trig,cast|{"cond":"exists","set":{"set":"matching","zone":{"zone":"hand","of":$YT},"filter":[]}}
 err|trig|{"cond":"exists","set":{"set":"matching","zone":{"zone":"hand","of":$YT},"filter":[{"atom":"token"}]}}
 ok|trig|{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"tapped"}]}
@@ -442,8 +440,6 @@ err|trig,cast,act,dur|{"cond":"declared_attackers","defender":{"player":{"test":
     }
     run_table(
         r#"
-ok|{"if":{"condition":{"cond":"measured","measure":{"measure":"life_above_starting"},"cmp":"at_least","value":"4294967296"},"then":$G1S}}
-ua|{"if":{"condition":{"cond":"measured","measure":{"measure":"life_above_starting"},"cmp":"at_least","value":"0"},"then":$G1S}}
 ok|{"if":{"condition":{"cond":"all","conditions":[{"cond":"exists","set":{"set":"matching","zone":{"zone":"battlefield"},"filter":[]}},{"cond":"satisfies","object":{"ref":"target","slot":0},"filter":$C}]},"then":$G1S}}
 ua|{"if":{"condition":{"cond":"all","conditions":[]},"then":$G1S}}
 "#,

@@ -196,6 +196,7 @@ pub(super) fn condition(
         asker: Some(kir::Asker::PERMANENT),
         leaf: None,
         vars: &crate::compose::vars::VarIds::default(),
+        defending: None,
     };
     condition::lower(&site, path, clause)
 }

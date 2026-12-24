@@ -207,6 +207,7 @@ pub(super) fn announced(
         asker: Some(kir::Asker::ANNOUNCED),
         leaf: None,
         vars: &vars::VarIds::default(),
+        defending: None,
     };
     condition::lower(&site, path, clause)
 }

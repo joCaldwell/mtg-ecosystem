@@ -180,6 +180,12 @@ pub(super) fn read_history(
         return Ok(Quantity::from(i64::from(moved)));
     }
     let rules = &txn.state.rules;
+    // CR 305.3: only the active player can play a land.
+    if query.event == (HistoryEvent::PlayLand {}) {
+        let played = (rules.active).is_some_and(|one| context.player_matches(query.player, one));
+        let lands = if played { rules.turn.lands_played } else { 0 };
+        return Ok(Quantity::from(i64::from(lands)));
+    }
     if query.window == HistoryWindow::Game {
         return read_game_history(txn, query, &context);
     }
@@ -250,7 +256,6 @@ pub(super) fn read_history(
     };
 
     let mut total = Quantity::zero();
-    let mut by_player: [Quantity; 4] = Default::default();
     let mut defenders = BTreeSet::new();
     let mut participants = BTreeSet::new();
     let mut colors = BTreeSet::new();
@@ -278,18 +283,6 @@ pub(super) fn read_history(
                 }
             }
             HistoryAggregate::Sum { field } => total.add(&record.field(*field)?),
-            // CR 119.3, 120.4, 800.4i: life and damage rows are keyed
-            // by the affected player, including one who has left.
-            HistoryAggregate::MaxPerPlayer { field } => {
-                let weight = match field {
-                    Some(field) => record.field(*field)?,
-                    None => 1.into(),
-                };
-                by_player
-                    .get_mut(record.player.0 as usize)
-                    .ok_or("invalid history seat")?
-                    .add(&weight);
-            }
             HistoryAggregate::DistinctDefenders {} => {
                 if let HistoryFact::Declared {
                     defender: Some(player),
@@ -342,7 +335,6 @@ pub(super) fn read_history(
         .map(|color| spent.sum(|kind| kind.color == color))
         .max()
         .unwrap_or_default(),
-        HistoryAggregate::MaxPerPlayer { .. } => by_player.into_iter().max().unwrap_or_default(),
         _ => total,
     })
 }

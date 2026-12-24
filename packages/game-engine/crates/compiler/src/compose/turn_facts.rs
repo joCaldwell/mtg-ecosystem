@@ -10,8 +10,8 @@ mod moves;
 
 use super::*;
 use kir::{
-    Cmp, HistoryAggregate, HistoryCombatRole, HistoryEvent, HistoryField, HistoryPlayer,
-    HistoryQuery, HistoryWindow, HistoryZone,
+    Cmp, HistoryAggregate, HistoryCombatRole, HistoryEvent, HistoryPlayer, HistoryQuery,
+    HistoryWindow, HistoryZone,
 };
 
 pub(super) use casts::{
@@ -25,6 +25,8 @@ pub(super) struct Check {
     pub query: HistoryQuery,
     pub cmp: Cmp,
     pub value: Quantity,
+    /// CR 102.2-102.3: said of some one player among those of the query.
+    pub one: bool,
 }
 
 impl Check {
@@ -34,7 +36,22 @@ impl Check {
             query,
             cmp,
             value: value.into(),
+            one: false,
         })
+    }
+
+    /// Said of some one of its players. That something happened at all is
+    /// the same said of them together.
+    fn of_one(self) -> Self {
+        let any = (self.cmp, &self.value) == (Cmp::AtLeast, &1.into());
+        let several = matches!(
+            self.query.player,
+            HistoryPlayer::Opponents | HistoryPlayer::Any
+        );
+        Self {
+            one: several && !any,
+            ..self
+        }
     }
 
     fn occurred(query: HistoryQuery) -> Self {
@@ -42,6 +59,7 @@ impl Check {
             query,
             cmp: Cmp::AtLeast,
             value: 1.into(),
+            one: false,
         }
     }
 }
@@ -87,18 +105,6 @@ fn actor(who: &ast::PlayerRef) -> Option<HistoryPlayer> {
     }
 }
 
-// CR 119.3, 120.4: a single player's total can be tested by the
-// maximum only for a positive lower bound. Every retained row is positive.
-fn per_player_amount(cmp: Cmp, value: i64) -> Option<HistoryAggregate> {
-    match (cmp, value) {
-        (Cmp::AtLeast, 1) => Some(HistoryAggregate::Exists {}),
-        (Cmp::AtLeast, 2..) => Some(HistoryAggregate::MaxPerPlayer {
-            field: Some(HistoryField::Amount {}),
-        }),
-        _ => None,
-    }
-}
-
 // CR 119.2–4, 120.3: life history measures settled changes, in points.
 // For an existential positive test a single retained positive row suffices.
 fn life(
@@ -112,24 +118,18 @@ fn life(
         comparison,
     } = clause;
     let player = actor(who).ok_or_else(|| reject("life_change:who"))?;
-    let (cmp, value) =
-        fixed_comparison(comparison).ok_or_else(|| reject("life_change:comparison"))?;
     let query = HistoryQuery::life(
         turn_window(*during),
         player,
         *change == ast::PlayerFilterLifeChangeChange::Gained,
     );
-    let aggregate = match player {
-        HistoryPlayer::Controller => query.aggregate,
-        _ => {
-            per_player_amount(cmp, value).ok_or_else(|| reject("life_change:per_player_amount"))?
-        }
-    };
-    Ok(Check {
-        query: HistoryQuery { aggregate, ..query },
-        cmp,
-        value: value.into(),
-    })
+    let mut check = Check::compared(query, comparison)
+        .ok_or_else(|| reject("life_change:comparison"))?
+        .of_one();
+    if player != HistoryPlayer::Controller && !check.one {
+        check.query.aggregate = HistoryAggregate::Exists {};
+    }
+    Ok(check)
 }
 
 // CR 121.1, 701.7, 701.9: the ledger counts individual draws, discards
@@ -279,16 +279,8 @@ fn count_occurrences(
     per_player: bool,
     reject: &dyn Fn(&str) -> Failure,
 ) -> Result<Check, Failure> {
-    let mut check = Check::compared(query, comparison).ok_or_else(|| reject("comparison"))?;
-    if per_player && (check.cmp, &check.value) != (Cmp::AtLeast, &1.into()) {
-        // The maximum only answers a positive lower bound for some player.
-        // Equality and upper bounds would need to see individual totals.
-        if check.cmp != Cmp::AtLeast || check.value < 1.into() {
-            return Err(reject("per_player_count"));
-        }
-        check.query.aggregate = HistoryAggregate::MaxPerPlayer { field: None };
-    }
-    Ok(check)
+    let check = Check::compared(query, comparison).ok_or_else(|| reject("comparison"))?;
+    Ok(if per_player { check.of_one() } else { check })
 }
 
 pub(super) fn lower(
@@ -392,9 +384,9 @@ fn other(condition: &ast::Condition) -> Option<Check> {
                 return None;
             }
             Some(Check {
-                query: check.query,
                 cmp: Cmp::Exactly,
                 value: 0.into(),
+                ..check
             })
         }
         _ => None,

@@ -1,5 +1,5 @@
 //! CR 603.4, 608.2h: the leaves of a condition that aren't amounts.
-use super::{TriggerRead, TriggerStage, flag, present};
+use super::{TriggerRead, TriggerStage, present};
 use crate::engine::described::Found;
 use crate::engine::effects::Holder;
 use crate::engine::history_query;
@@ -8,10 +8,8 @@ use crate::engine::{
     Binder, CastOptionKey, Object, ObjectBefore, Quantity, RulesTxn, TargetUse,
     TriggerEventWitness, Zone,
 };
-use crate::query::{self, Tri};
-use mtg_contracts::kir::{Atom, Cond, Measure, Past, Pred, Ref, SetExpr};
+use mtg_contracts::kir::{Atom, Cond, Past, Pred, Ref, SetExpr};
 use std::borrow::Cow;
-use std::collections::BTreeMap;
 
 impl Binder<'_> {
     /// Whether a leaf holds; `None` when something it needs is missing.
@@ -59,10 +57,8 @@ impl Binder<'_> {
             Cond::CurrentPhase { phase, ordinal } => Some(txn.in_phase(*phase, *ordinal)),
             Cond::Not { .. }
             | Cond::All { .. }
-            | Cond::AnyPlayer { .. }
             | Cond::Compare { .. }
-            | Cond::DeclaredAttackers { .. }
-            | Cond::Measured { .. } => return Err("no leaf of a condition".into()),
+            | Cond::DeclaredAttackers { .. } => return Err("no leaf of a condition".into()),
         })
     }
 
@@ -219,53 +215,6 @@ impl Binder<'_> {
             // CR 601.2h, 602.2b: what a cost acted on.
             Ref::Past { .. } => last(self.measured(txn, object)?),
             _ => return Err("a condition about an object nothing names".into()),
-        })
-    }
-
-    /// The measures of CR 103.4, 305.3 and 602.5.
-    pub(super) fn of_measure(&self, txn: &RulesTxn, measure: &Measure) -> Result<Quantity, String> {
-        let player = self.you;
-        let count = |n: usize| {
-            i64::try_from(n)
-                .map(Quantity::from)
-                .map_err(|_| "condition count limit".to_string())
-        };
-        let matching = |o: &Object, filter: &Pred| {
-            query::matches_battlefield_pred(&txn.object_facts(o), player, filter) == Tri::Yes
-        };
-        Ok(match measure {
-            // CR 201.2a: the most matching permanents with one name in
-            // common. An object with no name (CR 708.2a) shares none.
-            Measure::SharedName { filter } => {
-                let mut names: BTreeMap<&str, usize> = BTreeMap::new();
-                for o in txn.state.rules.objects.values() {
-                    if matching(o, filter) {
-                        for name in txn.object_names(o)? {
-                            *names.entry(name).or_default() += 1;
-                        }
-                    }
-                }
-                count(names.into_values().max().unwrap_or(0))?
-            }
-            // CR 103.4: the life total against the configured starting one,
-            // never below zero.
-            Measure::LifeAboveStarting {} => {
-                let mut above = txn.state.rules.players[player.0 as usize].life.clone();
-                above.subtract(&txn.prepared.config.initial_life(player));
-                above.max(Quantity::zero())
-            }
-            // CR 305.3: only the active player can play a land.
-            Measure::LandsPlayed {} => {
-                let rules = &txn.state.rules;
-                match rules.active == Some(player) {
-                    true => count(rules.turn.lands_played as usize)?,
-                    false => Quantity::zero(),
-                }
-            }
-            // CR 400.7: this incarnation's own battlefield entry.
-            Measure::SourceEnteredThisTurn {} => {
-                flag(txn.entered_this_turn(self.source.ok_or("measure reads no source")?)?)
-            }
         })
     }
 }

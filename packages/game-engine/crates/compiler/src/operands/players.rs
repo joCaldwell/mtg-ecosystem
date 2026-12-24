@@ -46,59 +46,15 @@ pub(crate) fn counted_players(
     vars: &crate::compose::vars::VarIds,
 ) -> Result<PlayerExpr, Failure> {
     match of {
-        ast::PlayerRef::Filtered(filtered) => filtered_players(filtered, context, vars, None),
-        base => player_group(base, context),
-    }
-}
-
-/// CR 102.3: the base population before testing any member.
-fn player_group(base: &ast::PlayerRef, context: Context) -> Result<PlayerExpr, Failure> {
-    match base {
-        ast::PlayerRef::EachOpponent(_) => Ok(PlayerExpr::opponents(context)),
-        ast::PlayerRef::EachPlayer(_) => Ok(PlayerExpr::EachPlayer),
+        ast::PlayerRef::Filtered(filtered) => {
+            crate::compose::condition::who(filtered, context, vars, None)
+        }
+        ast::PlayerRef::EachOpponent(_) | ast::PlayerRef::AnOpponent(_) => {
+            Ok(PlayerExpr::opponents(context))
+        }
+        ast::PlayerRef::EachPlayer(_) | ast::PlayerRef::APlayer(_) => Ok(PlayerExpr::EachPlayer),
         other => Err(operand("player", format!("base:{}", variant(other)))),
     }
-}
-
-/// CR 608.2c/h: bind the same member for the whole predicate. Only a
-/// resolving instruction can supply an excluded target or event player.
-pub(crate) fn filtered_players(
-    filtered: &ast::PlayerRefFiltered,
-    context: Context,
-    vars: &crate::compose::vars::VarIds,
-    excluded: Option<PlayerExpr>,
-) -> Result<PlayerExpr, Failure> {
-    if filtered.random.is_some() {
-        return Err(operand("player", "random"));
-    }
-    let players = player_group(&filtered.base, context)?;
-    let filter = &filtered.filter;
-    let member = vars.bind();
-    let var = member.id();
-    let who = PlayerExpr::Is {
-        who: Ref::BoundVar { id: var },
-    };
-    let condition = if crate::compose::reads_player_history(filter) {
-        crate::compose::player_history(
-            filter,
-            kir::HistoryPlayer::BoundVar { id: var },
-            &|detail| operand("player", detail),
-        )?
-    } else if let Some(excluded) = excluded {
-        kir::Cond::Not {
-            condition: Box::new(kir::Cond::Among {
-                player: who,
-                players: excluded,
-            }),
-        }
-    } else {
-        player_measure(filter, who, context)?
-    };
-    Ok(PlayerExpr::Where {
-        players: Box::new(players),
-        var,
-        condition: Box::new(condition),
-    })
 }
 
 /// CR 122.1: the one kind of counter players have that `counter` names.
@@ -110,125 +66,6 @@ pub(crate) fn named_player_counter(
             kir::PlayerCounterKind::named(&spec.r#type)
         }
         _ => None,
-    }
-}
-
-// CR 122.1f, 608.2h: the member's own public counters, permanents or hand size.
-fn player_measure(
-    filter: &ast::PlayerFilter,
-    who: PlayerExpr,
-    context: Context,
-) -> Result<kir::Cond, Failure> {
-    let fields = player_filter_fields(filter);
-    let (measure, comparison) = match (&filter.controls, &filter.hand_size) {
-        (Some(controls), None) if fields == ["controls"] => {
-            let mut filter = lower_filter(&controls.filter, context)?;
-            if filter
-                .0
-                .iter()
-                .any(|atom| matches!(atom, Atom::ControlledBy { .. }))
-            {
-                return Err(operand("player", "controls:controller"));
-            }
-            filter.0.push(Atom::ControlledBy { player: who });
-            (
-                Amount::Count {
-                    set: SetExpr::battlefield(filter),
-                },
-                controls.comparison.as_ref(),
-            )
-        }
-        (None, Some(comparison)) if fields == ["handSize"] => (
-            Amount::Count {
-                set: SetExpr::Matching {
-                    zone: kir::ZoneExpr::Hand { of: who },
-                    filter: Pred::default(),
-                },
-            },
-            comparison.as_ref(),
-        ),
-        (None, None) if fields == ["counterConstraints"] => {
-            let Some([constraint]) = filter.counter_constraints.as_deref() else {
-                return Err(operand("player", "counter_constraints:count"));
-            };
-            (
-                Amount::PlayerCounters {
-                    player: who,
-                    counter: Some(
-                        named_player_counter(&constraint.counter)
-                            .ok_or_else(|| operand("player", "counter_constraints:kind"))?,
-                    ),
-                },
-                constraint.comparison.as_ref(),
-            )
-        }
-        _ => {
-            return Err(operand("player", format!("filter:{}", fields.join("+"))));
-        }
-    };
-    let value = player_test_value(&comparison.value, context)?;
-    let one = || Amount::fixed(1);
-    // Integers: "more than N" is "at least N+1" (CR 107.1).
-    let (cmp, value) = match comparison.op {
-        ast::ComparisonOp::Ge => (Cmp::AtLeast, value),
-        ast::ComparisonOp::Gt => (
-            Cmp::AtLeast,
-            Amount::Sum {
-                terms: vec![value, one()],
-            },
-        ),
-        ast::ComparisonOp::Le => (Cmp::AtMost, value),
-        ast::ComparisonOp::Lt => (
-            Cmp::AtMost,
-            Amount::Difference {
-                minuend: Box::new(value),
-                subtrahend: Box::new(one()),
-            },
-        ),
-        ast::ComparisonOp::Eq => (Cmp::Exactly, value),
-    };
-    Ok(kir::Cond::Compare {
-        left: measure,
-        cmp,
-        right: value,
-    })
-}
-
-/// The number a player's measure is compared with: fixed, the controller's
-/// own count, or a sum of those.
-fn player_test_value(amount: &ast::Amount, context: Context) -> Result<Amount, Failure> {
-    match amount {
-        ast::Amount::Fixed(number) if number.value >= 0 => Ok(Amount::fixed(number.value)),
-        ast::Amount::Count(count) => {
-            let counted = lower_count_with(&count.of, context, None, |filter| {
-                lower_filter(filter, context)
-            })?;
-            let Amount::Count {
-                set: SetExpr::Matching { zone, filter },
-            } = &counted
-            else {
-                return Err(operand("player", "value:count"));
-            };
-            let yours = match zone {
-                kir::ZoneExpr::Hand { of } => of.is_you(),
-                kir::ZoneExpr::Battlefield => filter
-                    .0
-                    .iter()
-                    .any(|atom| matches!(atom, Atom::ControlledBy { player } if player.is_you())),
-                _ => false,
-            };
-            if !yours {
-                return Err(operand("player", "value:not_yours"));
-            }
-            Ok(counted)
-        }
-        ast::Amount::Plus(sum) => Ok(Amount::Sum {
-            terms: vec![
-                player_test_value(&sum.a, context)?,
-                player_test_value(&sum.b, context)?,
-            ],
-        }),
-        other => Err(operand("player", format!("value:{}", variant(other)))),
     }
 }
 

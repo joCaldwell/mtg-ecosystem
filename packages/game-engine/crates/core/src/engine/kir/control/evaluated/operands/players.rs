@@ -2,15 +2,13 @@
 
 use std::collections::BTreeSet;
 
-use mtg_contracts::kir::{
-    self, AbsentReason, Amount, Cond, Past, PlayerExpr, Ref, Resolved, StepRole,
-};
+use mtg_contracts::kir::{self, AbsentReason, Past, PlayerExpr, Ref, Resolved, StepRole};
 
 use super::super::super::{Binding, Task};
 use super::measured_object;
 use crate::engine::{
-    AttackDefender, Binder, EntryAttack, PlayerId, Quantity, Resolving, RulesTxn, StackInstance,
-    TargetUse, history_query,
+    AttackDefender, Binder, EntryAttack, PlayerId, Resolving, RulesTxn, StackInstance, TargetUse,
+    history_query,
 };
 
 impl RulesTxn {
@@ -30,17 +28,6 @@ impl RulesTxn {
         player: &PlayerExpr,
     ) -> Result<Resolved<Vec<PlayerId>>, String> {
         evaluated_players(self, task, player)
-    }
-
-    /// CR 800.4i: how many players who have left the game a counted group still
-    /// includes, because its test is something that happened to them this turn.
-    #[inline]
-    pub(in crate::engine) fn departed_members(
-        &self,
-        task: &Task,
-        players: &PlayerExpr,
-    ) -> Result<usize, String> {
-        departed_members(self, task, players)
     }
 
     // CR 608.2b, 800.4i: a reference still denotes a player who was a legal
@@ -288,21 +275,8 @@ pub(in crate::engine) fn denoted_players_in_frame(
             var,
             condition,
         } => {
-            let players = match denoted_players_in_frame(txn, frame, task, players)? {
-                Resolved::Present(players) => players,
-                Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
-            };
-            let task = task.ok_or("player filter requires a resolving task")?;
-            let mut selected = Vec::new();
-            for player in players {
-                if txn.evaluate_condition(
-                    &Binder::resolving(txn, frame, Some(&task.with_player(*var, player)?))?,
-                    condition,
-                )? {
-                    selected.push(player);
-                }
-            }
-            selected
+            task.ok_or("player filter requires a resolving task")?;
+            return Binder::resolving(txn, frame, task)?.those_who(txn, players, *var, condition);
         }
         PlayerExpr::ControllerOf { .. } | PlayerExpr::OwnerOf { .. } => {
             return denoted_player_of(txn, frame, task, player);
@@ -340,34 +314,6 @@ fn evaluated_players(
         }
     }
     Ok(Resolved::Present(players))
-}
-
-fn departed_members(txn: &RulesTxn, task: &Task, players: &PlayerExpr) -> Result<usize, String> {
-    let mut count = 0;
-    if let PlayerExpr::Where {
-        players: group,
-        var,
-        condition,
-    } = players
-        && let Cond::Compare {
-            left: Amount::History { .. },
-            cmp: mtg_contracts::kir::Cmp::AtLeast,
-            right: Amount::Fixed { value },
-        } = condition.as_ref()
-        && *value > Quantity::default()
-        && (group.is_opponents_of_you() || **group == PlayerExpr::EachPlayer)
-    {
-        let you = txn.entry(txn.kernel_root()?.stack_id)?.controller;
-        for seat in txn.apnap_seats() {
-            if !txn.is_live(seat)
-                && (seat != you || **group == PlayerExpr::EachPlayer)
-                && txn.condition(&task.with_player(*var, seat)?, condition)?
-            {
-                count += 1;
-            }
-        }
-    }
-    Ok(count)
 }
 
 /// CR 508.4a: a named player that denotes nothing gives no attack. CR

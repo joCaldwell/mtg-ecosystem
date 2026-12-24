@@ -27,6 +27,7 @@ pub enum OfThings {
     Least(Stat),
     Total(Stat),
     Distinct(DistinctCharacteristic),
+    Alike(SharedCharacteristic),
     /// The greatest or least of a number no one stat gives.
     Other,
 }
@@ -45,6 +46,7 @@ pub enum OfThing<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OfPlayer<'a> {
     Life,
+    StartingLife,
     Counters,
     Devotion(&'a [Color]),
     CommanderColors,
@@ -95,6 +97,7 @@ impl Amount {
                 set,
                 characteristic,
             } => things(set, OfThings::Distinct(*characteristic)),
+            Self::MostAlike { set, sharing } => things(set, OfThings::Alike(*sharing)),
             Self::Greatest { over, .. } | Self::Least { over, .. } => match over {
                 Domain::Players { players, .. } => Row::Math(Math::Among(players)),
                 Domain::Objects { set } => things(
@@ -114,6 +117,7 @@ impl Amount {
             Self::Mutations {} => thing(&Ref::Source, OfThing::Merged),
             Self::UpkeepsInControl { object, player } => thing(object, OfThing::Upkeeps(player)),
             Self::LifeOf { player: who } => player(who, OfPlayer::Life),
+            Self::StartingLife { player: who } => player(who, OfPlayer::StartingLife),
             Self::PlayerCounters { player: who, .. } => player(who, OfPlayer::Counters),
             Self::Devotion {
                 player: who,
@@ -185,6 +189,7 @@ impl Ask<'_> {
                         stat.needs()
                     }
                     OfThings::Distinct(what) => what.needs(),
+                    OfThings::Alike(what) => what.needs(),
                     OfThings::Other => Needs::ALL,
                 };
                 board.and(members).and(fact)
@@ -208,6 +213,7 @@ impl Ask<'_> {
                 (
                     _,
                     OfPlayer::Life
+                    | OfPlayer::StartingLife
                     | OfPlayer::Counters
                     | OfPlayer::CommanderColors
                     | OfPlayer::Number,
@@ -303,7 +309,10 @@ impl Knows for Announcing<'_> {
                 OfThing::Blockers | OfThing::Upkeeps(_) => false,
             },
             Ask::Player { who, fact } => match fact {
-                OfPlayer::Life | OfPlayer::Counters | OfPlayer::Devotion(_) => player(who),
+                OfPlayer::Life
+                | OfPlayer::StartingLife
+                | OfPlayer::Counters
+                | OfPlayer::Devotion(_) => player(who),
                 OfPlayer::Number => who.is_opponents_of_you(),
                 OfPlayer::CommanderColors => false,
             },
@@ -338,6 +347,19 @@ impl Amount {
 pub(crate) fn numbered(site: &impl Knows, amount: &Amount) -> Result<(), KirError> {
     match amount.row() {
         Row::Fixed(value) => site.fixed(value),
+        // CR 102.2-102.3: of the players a condition tells apart, one by one.
+        Row::Leaf(Ask::Player {
+            who:
+                PlayerExpr::Where {
+                    players,
+                    var,
+                    condition,
+                },
+            fact,
+        }) if let Some(member) = site.binding(*var) => {
+            site.measures(Ask::Player { who: players, fact })?;
+            super::condition::asked(&member, condition)
+        }
         Row::Leaf(ask) => site.measures(ask),
         Row::Math(math) => {
             site.works_out(math)?;

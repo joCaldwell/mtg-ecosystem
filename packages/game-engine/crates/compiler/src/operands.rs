@@ -39,8 +39,7 @@ use filters::{
     lower_counter_constraints, name_atoms, only_field,
 };
 pub(crate) use players::{
-    counted_players, filtered_players, lower_player_ref, named_player_counter,
-    player_filter_fields, selector,
+    counted_players, lower_player_ref, named_player_counter, player_filter_fields, selector,
 };
 use printed::{excludes_this, lower_stack_spell_filter};
 pub(crate) use printed::{
@@ -58,8 +57,8 @@ pub(crate) use stack_objects::stack_kinds;
 use stack_objects::{aimed, aims};
 use subjects::shared_with_one;
 pub(crate) use subjects::{
-    Shape, Subject, attached_host, cast_object, compared_object, implied_comparison,
-    is_other_creature, lower_attack_subject, shared_value,
+    Shape, Subject, attached_host, cast_object, characteristic, compared_object,
+    implied_comparison, is_other_creature, lower_attack_subject, shared_value,
 };
 use target_filter::{combat_history, described, one_of, target_properties};
 pub(crate) use target_filter::{lower_target_filter, zone_change_history};

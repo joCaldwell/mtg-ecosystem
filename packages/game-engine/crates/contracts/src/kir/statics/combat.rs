@@ -96,7 +96,9 @@ pub enum CombatAct {
 pub enum CombatOther<P = PlayerExpr, O = Ref> {
     Any,
     /// CR 508.1b: the player attacked is one of `player`, or the
-    /// planeswalker attacked is controlled by one of `walkers_of`.
+    /// planeswalker attacked is controlled by one of `walkers_of`. CR 508.5,
+    /// 509.1a: of a block, the defending player, who controls the blocker, is
+    /// one of `player`.
     Defender {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         player: Option<P>,
@@ -362,6 +364,24 @@ impl<P, O> CombatRule<P, O> {
 }
 
 impl CombatRule {
+    /// CR 508.5, 509.1b: the players a ban names by a condition on each. It
+    /// is a ban for each of them, read as creatures are declared.
+    pub fn tells_apart(&self) -> Option<&PlayerExpr> {
+        let mut named = self.players();
+        let who = named.next()?;
+        let Self::Declare {
+            says: CombatSays::Cant,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        (matches!(who, PlayerExpr::Where { .. })
+            && !who.is_each_other_than_you()
+            && named.all(|other| other == who))
+        .then_some(who)
+    }
+
     /// The combinations play reads, for printed rules and resolving effects
     /// alike. `player` and `object` say whether the reader binds a player or
     /// a permanent, `linked` whether it binds a filter's operands, and
@@ -384,7 +404,10 @@ impl CombatRule {
                 player: None,
                 walkers_of: None,
             } => false,
-            Defender { .. } => *act == Attack && self.players().all(player),
+            Defender { walkers_of, .. } => {
+                (*act == Attack || walkers_of.is_none() && *says == CombatSays::Cant)
+                    && self.players().all(player)
+            }
             Creatures { filter, .. } => {
                 *act != Attack && block_filter_valid(filter) && linked(filter)
             }
@@ -561,7 +584,14 @@ pub(super) fn validate_combat_rule(
                 && !rules.is_empty()
                 && rules.iter().all(|rule| {
                     rule.valid(
-                        |player| *player.all_but().0 == PlayerExpr::static_controller(),
+                        |player| {
+                            *player.all_but().0 == PlayerExpr::static_controller()
+                                || rule.tells_apart() == Some(player)
+                                    && condition_supported(
+                                        &Cond::is_any(player.clone()),
+                                        Moment::Now,
+                                    )
+                        },
                         |_| false,
                         |filter| choice_predicate_linked(filter, definition),
                         |by| {

@@ -129,6 +129,7 @@ pub(super) fn as_long_as(
         asker: None,
         leaf: None,
         vars: &crate::compose::vars::VarIds::default(),
+        defending: None,
     };
     crate::compose::condition::lower(&site, "duration/condition", condition).ok()
 }

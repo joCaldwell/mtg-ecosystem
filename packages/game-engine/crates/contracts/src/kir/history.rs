@@ -89,6 +89,9 @@ pub enum HistoryEvent {
         card: Pred,
     },
     CreateToken {},
+    /// CR 305.2: the player played a land; only the active player can (CR
+    /// 305.3).
+    PlayLand {},
     /// CR 122.1, 122.6, 608.2i: the player put one or more counters on a
     /// permanent matching `holder` as it was just after the placement.
     /// Counters a player gets have no permanent holder and never match.
@@ -199,13 +202,6 @@ pub enum HistoryAggregate {
     /// CR 105.1, 601.2h: "mana of the same color": the most mana of one
     /// color paid on the matched casts.
     SameColor {},
-    /// CR 119.3, 120.4, 800.4i: the greatest total over the players the occurrences
-    /// are keyed to, departed players included. With no field each matched
-    /// occurrence weighs one; with a field it weighs that recorded value.
-    MaxPerPlayer {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        field: Option<HistoryField>,
-    },
 }
 
 /// What a place that asks about the past knows. Any place names you, your
@@ -786,6 +782,11 @@ impl HistoryQuery {
                 ));
             }
         }
+        if self.event == (PlayLand {})
+            && !matches!((&self.aggregate, self.window), (Count {}, Turn))
+        {
+            return Err(error("land plays are counted this turn"));
+        }
         if matches!(self.event, BecomeTarget { .. }) && (!who.source || self.window != Turn) {
             return Err(error("targets are counted for a source this turn"));
         }
@@ -803,7 +804,6 @@ impl HistoryQuery {
                     ..
                 },
             )
-            | (MaxPerPlayer { field: None }, _)
             | (Colors {} | SameColor {}, Cast { .. })
             | (
                 Sum {
@@ -834,16 +834,6 @@ impl HistoryQuery {
                         "distinct participants require one player or any this turn or combat",
                     ));
                 }
-            }
-            // CR 119.3, 120.4: a single player's settled points.
-            (
-                MaxPerPlayer {
-                    field: Some(HistoryField::Amount {}),
-                },
-                Life { .. } | Damage { .. },
-            ) => {}
-            (MaxPerPlayer { field: Some(_) }, _) => {
-                return Err(error("per-player amount unavailable for this event"));
             }
             _ => return Err(error("aggregate field is unavailable for occurrence")),
         }
@@ -954,6 +944,7 @@ impl HistoryQuery {
             | Draw {}
             | Discard { .. }
             | CreateToken {}
+            | PlayLand {}
             | BecomeTarget { .. }
             | KeywordAction { .. } => None,
         };

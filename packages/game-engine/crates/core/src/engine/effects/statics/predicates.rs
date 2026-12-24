@@ -11,7 +11,7 @@ use crate::engine::layers::types::Layer4;
 use crate::engine::object_facts::{self, unsupplied};
 use crate::engine::{
     AttachmentHost, Binder, CardId, EntrySelection, ExilePermission, Object, ObjectId, PlayerId,
-    RulesTxn, Zone,
+    RulesTxn, Zone, history_query,
 };
 
 use super::enters_apart;
@@ -568,6 +568,18 @@ impl crate::query::TryObjectFacts for StaticObject<'_> {
             Some(before) => Ok(before.bore(attachment).into()),
             None => self.txn.bears(self.target, attachment).map(Into::into),
         }
+    }
+    fn try_history(
+        &self,
+        query: &mtg_contracts::kir::HistoryQuery,
+    ) -> Result<Option<Quantity>, String> {
+        let context = history_query::HistoryContext {
+            candidate: Some(self.target.id),
+            candidate_controller: Some(self.facts.controller),
+            source: self.holder.source,
+            ..history_query::HistoryContext::for_controller(self.holder.you)
+        };
+        self.txn.read_history(query, context).map(Some)
     }
     fn try_stat_bound(&self, value: &Amount) -> Result<Option<Quantity>, String> {
         // CR 509.1b: a relative term reads the affected creature, or the

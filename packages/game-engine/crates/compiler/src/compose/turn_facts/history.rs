@@ -7,7 +7,7 @@ use mtg_contracts::kir::{
 
 use super::casts::spent_amount;
 use super::moves::zone_change;
-use super::{Check, counted_action, fixed_comparison, per_player_amount};
+use super::{Check, counted_action, fixed_comparison};
 use crate::ast;
 use crate::compose::{Failure, Pred, present_fields};
 
@@ -395,13 +395,14 @@ pub(super) fn damage(clause: &ast::ConditionDamageHistory) -> Option<Check> {
         During::LastTurn => HistoryWindow::PreviousTurn,
         During::ObjectLifetime => return None,
     };
-    let (cmp, value) = fixed_comparison(comparison)?;
+    let any = fixed_comparison(comparison)? == (Cmp::AtLeast, 1);
     let aggregate = match quantity {
-        Field::Total if player != HistoryPlayer::Controller => per_player_amount(cmp, value)?,
+        // CR 120.4: any damage at all is one event of it.
+        Field::Total if any && player != HistoryPlayer::Controller => HistoryAggregate::Exists {},
         Field::Total => HistoryAggregate::Sum {
             field: HistoryField::Amount {},
         },
-        Field::PositiveEvent if (cmp, value) == (Cmp::AtLeast, 1) => HistoryAggregate::Exists {},
+        Field::PositiveEvent if any => HistoryAggregate::Exists {},
         Field::PositiveEvent => return None,
     };
     let query = HistoryQuery {
@@ -411,9 +412,5 @@ pub(super) fn damage(clause: &ast::ConditionDamageHistory) -> Option<Check> {
         aggregate,
     };
     query.check().ok()?;
-    Some(Check {
-        query,
-        cmp,
-        value: value.into(),
-    })
+    Check::compared(query, comparison).map(Check::of_one)
 }

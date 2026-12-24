@@ -485,11 +485,7 @@ impl CostChange {
     fn admitted(&self) -> bool {
         let mana = self.by.mana();
         if self.own_mana_cost {
-            let entered = Cond::Measured {
-                measure: Measure::SourceEnteredThisTurn {},
-                cmp: Cmp::AtLeast,
-                value: 1.into(),
-            };
+            let entered = Cond::source_entered();
             return matches!(self.by, ManaChange::Reduce { .. })
                 && !self.by.floored()
                 && !self.by.colored_only()

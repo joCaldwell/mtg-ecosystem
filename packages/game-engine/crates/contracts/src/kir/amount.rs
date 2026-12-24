@@ -87,6 +87,16 @@ pub enum Amount {
     LifeOf {
         player: PlayerExpr,
     },
+    /// CR 103.4: the life total one player began the game with.
+    StartingLife {
+        player: PlayerExpr,
+    },
+    /// CR 201.2a, 205.3m: the most objects of a set that all have one value
+    /// of a characteristic in common; one without a value has none in common.
+    MostAlike {
+        set: SetExpr,
+        sharing: SharedCharacteristic,
+    },
     /// CR 903.4f, 702.124c: the number of colors in the color identity of
     /// `player`'s commanders, partners counted together. Undefined, and a
     /// cost that reads it unpayable, if that player has no commander.

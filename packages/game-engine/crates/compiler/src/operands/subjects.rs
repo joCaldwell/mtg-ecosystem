@@ -19,18 +19,24 @@ pub(crate) fn shared_value(
     if shared.among.is_some() {
         return Err(fail());
     }
-    let characteristic = match shared.characteristic {
-        ast::SharedCharacteristic::Name => kir::SharedCharacteristic::Name,
-        ast::SharedCharacteristic::Color => kir::SharedCharacteristic::Color,
-        ast::SharedCharacteristic::CreatureType => kir::SharedCharacteristic::CreatureType,
-        ast::SharedCharacteristic::CardType => kir::SharedCharacteristic::CardType,
-        _ => return Err(fail()),
-    };
+    let characteristic = characteristic(shared.characteristic).ok_or_else(fail)?;
     plain.characteristic_relations = None;
     Ok(Some(Atom::SharesValue {
         characteristic,
         set: resolve(&shared.with)?,
     }))
+}
+
+pub(crate) fn characteristic(
+    printed: ast::SharedCharacteristic,
+) -> Option<kir::SharedCharacteristic> {
+    Some(match printed {
+        ast::SharedCharacteristic::Name => kir::SharedCharacteristic::Name,
+        ast::SharedCharacteristic::Color => kir::SharedCharacteristic::Color,
+        ast::SharedCharacteristic::CreatureType => kir::SharedCharacteristic::CreatureType,
+        ast::SharedCharacteristic::CardType => kir::SharedCharacteristic::CardType,
+        _ => return None,
+    })
 }
 
 /// [`shared_value`] with an object named where no instruction binds one.

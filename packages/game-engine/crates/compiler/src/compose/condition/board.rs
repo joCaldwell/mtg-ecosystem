@@ -1,11 +1,11 @@
 //! Board, permanent-control, status, object-filter, extremum, and amount-comparison clauses.
 
-use mtg_contracts::Quantity;
 use mtg_contracts::kir::{self, Atom, Cmp, Cond, PlayerExpr, Ref};
 
-use super::players::{measured, player};
+use super::players::{OneOf, one_of, player, those};
 use super::{
-    Read, Site, compared, fixed, fixed_compare, is_zone, not, public_set, require, source,
+    Read, Site, compare_amounts, compared, fixed, fixed_compare, is_zone, not, public_set, require,
+    source,
 };
 use crate::ast;
 use crate::compose::{Failure, present_fields};
@@ -50,21 +50,13 @@ pub(super) fn compare(
 /// CR 107.1b, 608.2h: "if its power is less than the number of ...": both
 /// read as the condition is.
 fn between(site: &Site<'_>, path: &str, compare: &ast::ConditionCompare) -> Result<Cond, Failure> {
-    use ast::ComparisonOp::{Eq, Ge, Gt, Le, Lt};
     let ast::ConditionCompare { value, comparison } = compare;
     let left = amount(site, &format!("{path}/value"), value)?;
-    let right = amount(site, &format!("{path}/comparison/value"), &comparison.value)?;
-    let after = |amount| kir::Amount::Sum {
-        terms: vec![amount, kir::Amount::fixed(1)],
-    };
-    let (left, cmp, right) = match comparison.op {
-        Ge => (left, Cmp::AtLeast, right),
-        Gt => (left, Cmp::AtLeast, after(right)),
-        Le => (left, Cmp::AtMost, right),
-        Lt => (after(left), Cmp::AtMost, right),
-        Eq => (left, Cmp::Exactly, right),
-    };
-    Ok(Cond::Compare { left, cmp, right })
+    Ok(compare_amounts(
+        left,
+        comparison.op,
+        limit(site, path, comparison)?,
+    ))
 }
 
 /// CR 201.2, 208.3, 613.4: a controlled group can share one name
@@ -81,37 +73,32 @@ pub(super) fn controls_subset(
         minimum,
         group_constraints,
     } = subset;
-    let who = player(site, &format!("{path}/who"), who)?;
-    require(site, who == site.you, "controls_subset")?;
     let minimum = fixed(minimum)
         .filter(|n| *n >= 1)
         .ok_or_else(|| reject("controls_subset"))?;
-    match group_constraints.as_slice() {
-        [ast::GroupConstraint::SharedValue(shared)]
-            if shared.characteristic == ast::SharedCharacteristic::Name =>
-        {
-            Ok(Cond::Measured {
-                measure: kir::Measure::SharedName {
-                    filter: board_pred(site, of, Some(who))?,
-                },
-                cmp: Cmp::AtLeast,
-                value: minimum.into(),
-            })
-        }
-        [ast::GroupConstraint::PairwiseDifferent(distinct)]
-            if distinct.property == ast::GroupConstraintPairwiseDifferentProperty::Power =>
-        {
-            Ok(Cond::Compare {
-                left: kir::Amount::Distinct {
-                    set: kir::SetExpr::battlefield(board_pred(site, of, Some(who))?),
+    let [constraint] = group_constraints.as_slice() else {
+        return Err(reject("controls_subset"));
+    };
+    those(site, controller(site, path, who)?, &|who| {
+        let set = kir::SetExpr::battlefield(board_pred(site, of, Some(who))?);
+        let most = match constraint {
+            ast::GroupConstraint::SharedValue(shared)
+                if let Some(sharing) = crate::operands::characteristic(shared.characteristic) =>
+            {
+                kir::Amount::MostAlike { set, sharing }
+            }
+            ast::GroupConstraint::PairwiseDifferent(distinct)
+                if distinct.property == ast::GroupConstraintPairwiseDifferentProperty::Power =>
+            {
+                kir::Amount::Distinct {
+                    set,
                     characteristic: kir::DistinctCharacteristic::Power,
-                },
-                cmp: Cmp::AtLeast,
-                right: kir::Amount::fixed(minimum),
-            })
-        }
-        _ => Err(reject("controls_subset")),
-    }
+                }
+            }
+            _ => return Err(reject("controls_subset")),
+        };
+        Ok(fixed_compare(most, Cmp::AtLeast, minimum.into()))
+    })
 }
 
 /// CR 201.5, 608.2h: the thing a mention names where the site stands.
@@ -307,16 +294,13 @@ pub(super) fn control_one(
                     ])),
                 });
             }
-            // CR 102.2-102.3: one opponent's permanents.
-            if matches!(who, ast::PlayerRef::AnOpponent(_)) {
-                return opponent_controls(site, filter, Cmp::AtLeast, 1.into());
-            }
-            let who = player(site, &format!("{path}/who"), who)?;
-            if let Some(greatest) = crate::operands::greatest_among(filter)? {
-                return controls_greatest(site, &greatest, who);
-            }
-            Ok(Cond::Exists {
-                set: (site.set)(filter, Some(who))?,
+            those(site, controller(site, path, who)?, &|who| {
+                if let Some(greatest) = crate::operands::greatest_among(filter)? {
+                    return controls_greatest(site, &greatest, who);
+                }
+                Ok(Cond::Exists {
+                    set: (site.set)(filter, Some(who))?,
+                })
             })
         }
         // CR 108.4, 611.2b: "[player] controls this [permanent]", read as a
@@ -344,11 +328,10 @@ pub(super) fn control_one(
         }
         ast::ObjectRef::Filter(_) | ast::ObjectRef::Commander(_) => Err(reject()),
         // CR 608.2h: "if you controlled that permanent".
-        what => {
-            let player = player(site, &format!("{path}/who"), who)?;
+        what => those(site, controller(site, path, who)?, &|player| {
             let is = kir::Pred(vec![Atom::ControlledBy { player }]);
             about(site, path, what, read, is)
-        }
+        }),
     }
 }
 
@@ -439,63 +422,37 @@ pub(super) fn control_count(
     of: &ast::ObjectFilter,
     comparison: &ast::Comparison,
 ) -> Result<Cond, Failure> {
-    let reject = || (site.reject)("control_count");
-    if let ast::Amount::Count(mine) = comparison.value.as_ref() {
-        let ast::AmountCount { of: mine } = mine.as_ref();
-        let mut yours = of.clone();
-        yours.control = Some(ast::ObjectFilterControl::You);
-        if comparison.op != ast::ComparisonOp::Gt
-            || of.control.is_some()
-            || of.zone.is_some()
-            || **mine != yours
-        {
-            return Err(reject());
-        }
-        return measured(site, path, who, comparison.op, |player| {
-            Ok(kir::Amount::Count {
-                set: (site.set)(of, Some(player))?,
-            })
+    let who = controller(site, path, who)?;
+    if fixed(&comparison.value).is_none() {
+        let limit = limit(site, path, comparison)?;
+        return those(site, who, &|who| {
+            let set = (site.set)(of, Some(who))?;
+            Ok(compare_amounts(
+                kir::Amount::Count { set },
+                comparison.op,
+                limit.clone(),
+            ))
         });
     }
     let (cmp, n) = compared(site, comparison)?;
-    // CR 102.2-102.3, 109.5: one opponent's permanents.
-    if matches!(who, ast::PlayerRef::AnOpponent(_)) {
-        return opponent_controls(site, of, cmp, n);
-    }
-    let who = player(site, &format!("{path}/who"), who)?;
-    let set = (site.set)(of, Some(who))?;
-    // "one or more" and "no" are presence, the form "a [filter]" lowers to.
-    Ok(match (cmp, n.to_u32()) {
-        (Cmp::AtLeast, Some(1)) => Cond::Exists { set },
-        (Cmp::Exactly | Cmp::AtMost, Some(0)) => not(Cond::Exists { set }),
-        _ => fixed_compare(kir::Amount::Count { set }, cmp, n),
+    those(site, who, &|who| {
+        let set = (site.set)(of, Some(who))?;
+        // "one or more" and "no" are presence, the form "a [filter]" lowers to.
+        Ok(match (cmp, n.to_u32()) {
+            (Cmp::AtLeast, Some(1)) => Cond::Exists { set },
+            (Cmp::Exactly | Cmp::AtMost, Some(0)) => not(Cond::Exists { set }),
+            _ => fixed_compare(kir::Amount::Count { set }, cmp, n.clone()),
+        })
     })
 }
 
-/// CR 102.2-102.3, 608.2h: "an opponent controls N or more [filter]": the
-/// most such permanents any one opponent controls, each bound in turn.
-fn opponent_controls(
-    site: &Site<'_>,
-    filter: &ast::ObjectFilter,
-    cmp: Cmp,
-    n: Quantity,
-) -> Result<Cond, Failure> {
-    require(site, cmp == Cmp::AtLeast, "control")?;
-    let member = site.vars.bind();
-    let them = PlayerExpr::Is {
-        who: kir::Ref::BoundVar { id: member.id() },
-    };
-    Ok(fixed_compare(
-        kir::Amount::Greatest {
-            var: member.id(),
-            over: kir::Domain::players(PlayerExpr::opponents_of(site.you.clone())),
-            of: Box::new(kir::Amount::Count {
-                set: kir::SetExpr::battlefield(board_pred(site, filter, Some(them))?),
-            }),
-        },
-        cmp,
-        n,
-    ))
+/// Whose permanents: "your opponents control" is of them all together.
+fn controller(site: &Site<'_>, path: &str, who: &ast::PlayerRef) -> Result<OneOf, Failure> {
+    let path = format!("{path}/who");
+    Ok(match one_of(site, &path, who)? {
+        OneOf::Each(players) => OneOf::Is(players),
+        one => one,
+    })
 }
 
 /// The predicate of a printed board filter's counted set.
@@ -542,13 +499,38 @@ impl crate::operands::Place for At<'_> {
 }
 
 /// A number a condition compares, printed at `path`.
-fn amount(site: &Site<'_>, path: &str, value: &ast::Amount) -> Result<kir::Amount, Failure> {
+pub(super) fn amount(
+    site: &Site<'_>,
+    path: &str,
+    value: &ast::Amount,
+) -> Result<kir::Amount, Failure> {
     if let Some(own) = site.amount
         && let Some(amount) = own(path, value)?
     {
         return Ok(amount);
     }
     crate::operands::lower_number(&mut At(site), value)
+}
+
+/// What the clause at `path` compares a whole number with. CR 107.1: at
+/// most an unrounded half is at most that half rounded down.
+pub(super) fn limit(
+    site: &Site<'_>,
+    path: &str,
+    comparison: &ast::Comparison,
+) -> Result<kir::Amount, Failure> {
+    use ast::{AmountHalfRound as Round, ComparisonOp as Op};
+    let path = format!("{path}/comparison/value");
+    match comparison.value.as_ref() {
+        ast::Amount::Half(half) if half.round == Round::Exact && comparison.op != Op::Eq => {
+            Ok(kir::Amount::Fraction {
+                of: Box::new(amount(site, &format!("{path}/of"), &half.of)?),
+                divisor: 2,
+                round_up: matches!(comparison.op, Op::Ge | Op::Lt),
+            })
+        }
+        value => amount(site, &path, value),
+    }
 }
 
 /// CR 506.4, 110.5: the source's current combat or tap status.

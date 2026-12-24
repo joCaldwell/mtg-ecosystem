@@ -175,7 +175,7 @@ fn eligible<'r, 'a>(
 fn involves(
     txn: &RulesTxn,
     live: &LiveRules,
-    affected: ObjectId,
+    (affected, act): (ObjectId, CombatAct),
     other: &CombatOther<BoundPlayer, ObjectId>,
     counterpart: ObjectId,
 ) -> Result<bool, String> {
@@ -187,7 +187,18 @@ fn involves(
             txn.holder_matches(filter, holder, counterpart)? != *except
         }
         CombatOther::Creature { object } => *object == counterpart,
-        CombatOther::Defender { .. } => false,
+        // CR 509.1a: the defending player controls the blocker.
+        CombatOther::Defender { .. } => {
+            let mut players = vec![];
+            for object in [affected, counterpart] {
+                players.push(txn.current(object)?.controller);
+            }
+            attacked(
+                other,
+                players[usize::from(act == CombatAct::BeBlocked)],
+                false,
+            )
+        }
     })
 }
 
@@ -198,7 +209,7 @@ fn block_rules_permit(txn: &RulesTxn, blocker: &Ruled, attacker: &Ruled) -> Resu
     ] {
         for (live, _, other, says) in affected.said(act) {
             if *says == CombatSays::Cant
-                && involves(txn, live, affected.object, other, counterpart)?
+                && involves(txn, live, (affected.object, act), other, counterpart)?
             {
                 return Ok(false);
             }
@@ -601,7 +612,15 @@ fn pair_wants(txn: &RulesTxn, blocker: &Ruled, attacker: &Ruled) -> Result<u32, 
         wanted: CombatWanted::Every,
     };
     for (live, _, other, says) in attacker.said(CombatAct::BeBlocked) {
-        if *says == every && involves(txn, live, attacker.object, other, blocker.object)? {
+        if *says == every
+            && involves(
+                txn,
+                live,
+                (attacker.object, CombatAct::BeBlocked),
+                other,
+                blocker.object,
+            )?
+        {
             wants += 1;
         }
     }

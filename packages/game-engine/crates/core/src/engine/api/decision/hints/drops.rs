@@ -10,8 +10,8 @@ use effects::{Facts, ReadAt};
 use mtg_contracts::CostTerm;
 use mtg_contracts::kir::{
     Amount, Atom, Change, Cond, CostChange, DistinctCharacteristic, HistoryEvent, Lasting, Layer,
-    ManaChange, Measure, Node, Pred, Priced, Scope, SetExpr, Stat, StaticEffect, StaticRule, Until,
-    Verb, ZoneExpr,
+    ManaChange, Node, Pred, Priced, Scope, SetExpr, Stat, StaticEffect, StaticRule, Until, Verb,
+    ZoneExpr,
 };
 
 /// This cut and `other` together.
@@ -303,9 +303,11 @@ impl<'t> Reach<'t> {
             Amount::Fixed { .. }
             | Amount::CountPlayers { .. }
             | Amount::SpellTargets { .. }
+            | Amount::StartingLife { .. }
             | Amount::Devotion { .. } => Some(0),
             Amount::History { query } => still(match query.event {
-                HistoryEvent::Cast { .. } => true,
+                // CR 305.2, 601.2g: no payment plays a land.
+                HistoryEvent::Cast { .. } | HistoryEvent::PlayLand {} => true,
                 HistoryEvent::Activate { .. } => false,
                 _ => !self.acts,
             }),
@@ -355,12 +357,9 @@ impl<'t> Reach<'t> {
             Cond::Among { .. }
             | Cond::CurrentPhase { .. }
             | Cond::DayNight { .. }
-            | Cond::DeclaredAttackers { .. }
-            // CR 305.2, 400.7: a source that is still there entered when it did.
-            | Cond::Measured {
-                measure: Measure::SourceEnteredThisTurn {} | Measure::LandsPlayed {},
-                ..
-            } => true,
+            | Cond::DeclaredAttackers { .. } => true,
+            // CR 400.7: a source that is still there entered when it did.
+            cond if *cond == Cond::source_entered() => true,
             Cond::Not { condition } => self.settled(condition),
             Cond::All { conditions } => conditions.iter().all(|c| self.settled(c)),
             Cond::Compare { left, right, .. } => self.keeps(left) && self.keeps(right),

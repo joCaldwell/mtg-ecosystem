@@ -8,6 +8,11 @@ impl Walker<'_> {
         use ast::{AbilityNode, ObjectRef, PlayerRef as P};
 
         let tree = self.tree;
+        // CR 102.1: everyone but the one player compared with them.
+        if printed == "each-other-player" {
+            self.evaluated(path.to_owned());
+            return Ok(true);
+        }
         let Some(player) = self.paths.player(path) else {
             return Err(Decline(format!("player:{printed}")));
         };

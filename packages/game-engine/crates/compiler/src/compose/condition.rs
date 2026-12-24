@@ -17,6 +17,7 @@ use super::*;
 use kir::{Atom, Cmp, Cond};
 
 pub(super) use players::another_opponent;
+pub(crate) use players::who;
 
 /// The block's resolution of a printed player path.
 pub(crate) type PlayerAt<'a> = dyn Fn(&str) -> Result<Option<PlayerExpr>, Failure> + 'a;
@@ -124,6 +125,8 @@ pub(crate) struct Site<'a> {
     pub(crate) leaf: Option<&'a LeafAt<'a>>,
     /// The ability's bound-variable ids.
     pub(crate) vars: &'a VarIds,
+    /// CR 508.5: "defending player", in a rule read for each of them.
+    pub(crate) defending: Option<PlayerExpr>,
 }
 
 /// Lower `clause`, printed at `path`. Every field of each form is read; any
@@ -145,10 +148,27 @@ fn lower_history(
     clause: &ast::Condition,
 ) -> Result<Option<Cond>, Failure> {
     use ast::Condition as C;
-    let Some(turn_facts::Check { query, cmp, value }) = turn_facts::lower(clause, site.reject)?
+    let Some(turn_facts::Check {
+        mut query,
+        cmp,
+        value,
+        one,
+    }) = turn_facts::lower(clause, site.reject)?
     else {
         return Ok(None);
     };
+    // CR 102.2-102.3, 800.4i: what one player did, not all of them together.
+    if one {
+        let players = match query.player {
+            kir::HistoryPlayer::Opponents => PlayerExpr::opponents_of(site.you.clone()),
+            kir::HistoryPlayer::Any => PlayerExpr::EachPlayer,
+            _ => return Err((site.reject)("history_player")),
+        };
+        let member = site.vars.bind();
+        query.player = kir::HistoryPlayer::BoundVar { id: member.id() };
+        let held = query.compare(cmp, value);
+        return Ok(Some(Cond::some_player(member.id(), players, held)));
+    }
     // The account binds "you". An existential names a domain of recorded
     // actors, with no scalar player to bind.
     if query.player == kir::HistoryPlayer::Controller
@@ -237,11 +257,7 @@ fn source_entered_this_turn(
         crate::references::names_source(what) && is_zone(to, ast::Zone::Battlefield, false),
         "zone_change_history",
     )?;
-    Ok(Cond::Measured {
-        measure: kir::Measure::SourceEnteredThisTurn {},
-        cmp: Cmp::AtLeast,
-        value: 1.into(),
-    })
+    Ok(Cond::source_entered())
 }
 
 fn lower_part(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Cond, Failure> {
@@ -340,24 +356,20 @@ fn lower_part(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Co
         // CR 400.1: the cards in a zone or the permanents matching a filter.
         C::Count(count) => {
             let ast::ConditionCount { of, comparison } = count.as_ref();
+            let (cmp, n) = compared(site, comparison)?;
+            let count = |of_player: Option<PlayerExpr>| -> Result<Cond, Failure> {
+                let set = (site.set)(of, of_player)?;
+                Ok(fixed_compare(kir::Amount::Count { set }, cmp, n.clone()))
+            };
             // CR 102.2-102.3: "an opponent has N or more cards in their
             // graveyard" is said of one of them.
-            if let Some(owner) = zone_owner(of)
-                && let Some(some) = players::some_player(site, owner, comparison, |player| {
-                    let set = (site.set)(of, Some(player))?;
-                    Ok(kir::Amount::Count { set })
-                })?
-            {
-                return Ok(some);
+            match zone_owner(of) {
+                Some(owner @ (ast::PlayerRef::AnOpponent(_) | ast::PlayerRef::APlayer(_))) => {
+                    let owner = players::one_of(site, path, owner)?;
+                    players::those(site, owner, &|player| count(Some(player)))?
+                }
+                _ => count(None)?,
             }
-            let (cmp, n) = compared(site, comparison)?;
-            fixed_compare(
-                kir::Amount::Count {
-                    set: (site.set)(of, None)?,
-                },
-                cmp,
-                n,
-            )
         }
         C::CardsInHand(hand) => players::cards_in_hand(site, path, hand)?,
         // CR 508.6, 603.4: the creatures of the triggering declaration.
@@ -378,6 +390,7 @@ fn lower_part(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Co
                 count: n.to_u32().ok_or_else(|| reject("comparison-bound"))?,
             }
         }
+        C::PlayerComparison(test) => players::comparison(site, path, test)?,
         C::LifeTotal(life) => players::life_total(site, path, life)?,
         C::PlayerCounters(counters) => players::player_counters(site, path, counters)?,
         C::ZoneChangeHistory(history) => source_entered_this_turn(site, history)?,
@@ -465,6 +478,29 @@ fn fixed_compare(left: kir::Amount, cmp: Cmp, n: Quantity) -> Cond {
         cmp,
         right: kir::Amount::fixed(n),
     }
+}
+
+/// CR 107.1: two whole numbers compared; "more than N" is "at least N + 1".
+fn compare_amounts(left: kir::Amount, op: ast::ComparisonOp, right: kir::Amount) -> Cond {
+    use ast::ComparisonOp::{Eq, Ge, Gt, Le, Lt};
+    let after = |amount: kir::Amount| match amount.as_fixed() {
+        Some(n) => {
+            let mut n = n.clone();
+            n.add(&1.into());
+            kir::Amount::fixed(n)
+        }
+        None => kir::Amount::Sum {
+            terms: vec![amount, kir::Amount::fixed(1)],
+        },
+    };
+    let (left, cmp, right) = match op {
+        Ge => (left, Cmp::AtLeast, right),
+        Gt => (left, Cmp::AtLeast, after(right)),
+        Le => (left, Cmp::AtMost, right),
+        Lt => (after(left), Cmp::AtMost, right),
+        Eq => (left, Cmp::Exactly, right),
+    };
+    Cond::Compare { left, cmp, right }
 }
 
 /// A fixed non-negative amount.

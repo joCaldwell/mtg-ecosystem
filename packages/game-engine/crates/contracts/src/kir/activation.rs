@@ -6,32 +6,74 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
-/// A measurement read only as an activation begins (CR 602.5); its
-/// filters contain only the atoms [`super::Asker`] admits for it.
-#[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "measure", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Measure {
-    /// CR 201.2: the most phased-in permanents the activator controls
-    /// satisfying `filter` that share one name.
-    SharedName { filter: Pred },
-    /// CR 103.4: how much the activator's life total exceeds their starting
-    /// life total; zero when it does not.
-    LifeAboveStarting {},
-    /// CR 305.2: the lands the activator has played this turn; only the
-    /// active player can play one (CR 305.3).
-    LandsPlayed {},
-    /// CR 400.7: one when the source entered the battlefield this turn.
-    SourceEnteredThisTurn {},
+impl Atom {
+    /// CR 400.7: whether this incarnation entered the battlefield this turn.
+    pub fn entered_this_turn(entered: bool) -> Self {
+        Self::moved_this_turn(HistoryZone::Any, HistoryZone::Battlefield, entered)
+    }
+
+    pub fn moved_this_turn(from: HistoryZone, to: HistoryZone, moved: bool) -> Self {
+        Self::History {
+            query: Box::new(HistoryQuery {
+                window: HistoryWindow::Turn,
+                event: HistoryEvent::Move {
+                    from,
+                    to,
+                    object: Pred::default(),
+                    candidate: true,
+                },
+                player: HistoryPlayer::Any,
+                aggregate: HistoryAggregate::Exists {},
+            }),
+            cmp: if moved { Cmp::AtLeast } else { Cmp::Exactly },
+            value: Quantity::from(i64::from(moved)),
+        }
+    }
 }
 
 impl Cond {
+    /// CR 102.2-102.3: some player among `players`, bound as `var`, for whom
+    /// `condition` holds.
+    pub fn some_player(var: u32, players: PlayerExpr, condition: Self) -> Self {
+        Self::is_any(PlayerExpr::Where {
+            players: Box::new(players),
+            var,
+            condition: Box::new(condition),
+        })
+    }
+
+    /// Whether `players` names anyone.
+    pub fn is_any(players: PlayerExpr) -> Self {
+        Self::Compare {
+            left: Amount::CountPlayers { players },
+            cmp: Cmp::AtLeast,
+            right: Amount::fixed(1),
+        }
+    }
+
+    /// CR 800.4i: whether this says that something happened this turn, which
+    /// is still so of a player who left since.
+    pub fn happened(&self) -> bool {
+        HistoryQuery::compared(self)
+            .is_some_and(|(_, cmp, value)| cmp == Cmp::AtLeast && value.is_positive())
+    }
+
+    /// CR 400.7: this incarnation of the source entered the battlefield this
+    /// turn.
+    pub fn source_entered() -> Self {
+        Self::Satisfies {
+            object: Ref::Source,
+            filter: Pred(vec![Atom::entered_this_turn(true)]),
+        }
+    }
+
     /// CR 305.2: "if you played a land this turn".
     pub fn lands_played() -> Self {
-        Self::Measured {
-            measure: Measure::LandsPlayed {},
-            cmp: Cmp::AtLeast,
-            value: Quantity::from(1),
-        }
+        HistoryQuery::count(
+            HistoryWindow::Turn,
+            HistoryEvent::PlayLand {},
+            HistoryPlayer::Controller,
+        )
+        .compare(Cmp::AtLeast, Quantity::from(1))
     }
 }

@@ -98,6 +98,9 @@ impl<'a> Binder<'a> {
                 set,
                 characteristic,
             } => return self.distinct(txn, set, *characteristic),
+            Amount::MostAlike { set, sharing } => {
+                counted(triggers::most_alike(txn, *sharing, &self.facts(txn, set)?)?)?
+            }
             Amount::Count { set } => return self.size(txn, set),
             Amount::Var { of } => return self.held(txn, of),
             Amount::Votes { var, word } => {
@@ -129,6 +132,10 @@ impl<'a> Binder<'a> {
                 };
                 txn.player_counter_sum(&players, *counter)
             }
+            Amount::StartingLife { player } => txn
+                .prepared
+                .config
+                .initial_life(present!(self.one(txn, player)?)),
             // CR 700.5, 800.4i.
             Amount::Devotion { player, colors } => {
                 let player = present!(self.one(txn, player)?);
@@ -199,7 +206,11 @@ impl<'a> Binder<'a> {
         of: &Amount,
     ) -> Number {
         let mut extreme: Option<Quantity> = None;
-        for player in present!(self.acting(txn, players)?) {
+        let everyone = match of {
+            Amount::History { .. } => self.with_departed(txn, players)?,
+            _ => self.acting(txn, players)?,
+        };
+        for player in present!(everyone) {
             let value = present!(self.for_each(var, player, |binder| binder.number(txn, of))?);
             extreme = Some(match (extreme, extremum) {
                 (Some(before), Extremum::Greatest) => before.max(value),
@@ -486,14 +497,29 @@ impl<'a> Binder<'a> {
     }
 
     /// CR 102.2-102.3, 608.2h: how many players a set names, with those who
-    /// left whom the turn's history still places in it (CR 800.4i).
+    /// left whom the turn's history still places in it (CR 800.4i). Absent
+    /// when what tells them apart is.
     fn how_many(&self, txn: &RulesTxn, players: &PlayerExpr) -> Number {
-        let live = present!(self.acting(txn, players)?).len();
-        let left = match self.task {
-            Some(task) => txn.departed_members(task, players)?,
-            None => 0,
+        let PlayerExpr::Where {
+            players,
+            var,
+            condition,
+        } = players
+        else {
+            return counted(present!(self.acting(txn, players)?).len()).map(Resolved::Present);
         };
-        counted(live + left).map(Resolved::Present)
+        let everyone = match condition.happened() {
+            true => self.with_departed(txn, players)?,
+            false => self.acting(txn, players)?,
+        };
+        let mut count = 0;
+        for (_, held) in self.asked_of_each(txn, present!(everyone), *var, condition)? {
+            match held {
+                Some(held) => count += usize::from(held),
+                None => return Ok(Resolved::Absent(AbsentReason::NoMatchingPlayer)),
+            }
+        }
+        counted(count).map(Resolved::Present)
     }
 
     /// CR 608.2h, 702.30a: the upkeeps since `player` began to control the

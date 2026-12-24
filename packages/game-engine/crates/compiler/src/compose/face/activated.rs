@@ -318,11 +318,7 @@ fn lower_priced(
             },
             own_mana_cost: true,
             for_each: None,
-            when: Some(kir::Cond::Measured {
-                measure: kir::Measure::SourceEnteredThisTurn {},
-                cmp: kir::Cmp::AtLeast,
-                value: 1.into(),
-            }),
+            when: Some(kir::Cond::source_entered()),
             targets: None,
         });
     }

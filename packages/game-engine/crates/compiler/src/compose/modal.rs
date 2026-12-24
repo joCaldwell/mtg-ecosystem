@@ -155,6 +155,7 @@ fn conditional(
                     asker: None,
                     leaf: None,
                     vars: site.vars,
+                    defending: None,
                 },
                 "/effects/0/steps/0/conditionalCount/condition",
                 clause,

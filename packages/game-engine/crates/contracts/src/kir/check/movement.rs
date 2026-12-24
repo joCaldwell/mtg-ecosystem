@@ -140,9 +140,10 @@ fn amount_names(amount: &Amount, named: Ref) -> bool {
         | Amount::StatOf { object: of, .. }
         | Amount::CountersOn { object: of, .. }
         | Amount::BlockersOf { object: of, .. } => *of == named,
-        Amount::Count { set } | Amount::Distinct { set, .. } | Amount::Total { set, .. } => {
-            set_names(set, named)
-        }
+        Amount::Count { set }
+        | Amount::Distinct { set, .. }
+        | Amount::MostAlike { set, .. }
+        | Amount::Total { set, .. } => set_names(set, named),
         // CR 608.2h: the set read and the value read of each member.
         Amount::Greatest { over, of, .. } | Amount::Least { over, of, .. } => {
             matches!(over, Domain::Objects { set } if set_names(set, named))
@@ -156,6 +157,7 @@ fn amount_names(amount: &Amount, named: Ref) -> bool {
         } => amount_names(minuend, named) || amount_names(subtrahend, named),
         Amount::Devotion { player, .. }
         | Amount::LifeOf { player }
+        | Amount::StartingLife { player }
         | Amount::CommanderIdentityColors { player }
         | Amount::PlayerCounters { player, .. } => player_names(player, named),
         Amount::UpkeepsInControl { object, player } => {

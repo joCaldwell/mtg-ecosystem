@@ -32,7 +32,7 @@ use body::*;
 pub(super) use body::{plain_steps, with_body};
 use cda::every_creature_type;
 pub(crate) use cda::{characteristic_pt, define, defined_characteristic, every_creature_type_cda};
-use combat::{combat_rule, cost_contribution, declaration_limit, prohibition};
+use combat::{against_defenders, combat_rule, cost_contribution, declaration_limit, prohibition};
 pub(crate) use combat::{source_blocker_power, whole_declaration_cost};
 use conditions::*;
 pub(crate) use costs::activation_cost_change;
@@ -396,7 +396,19 @@ pub(crate) fn lower_static(
             return Ok(abilities);
         }
         S::Cant(x) => {
-            let condition = qualified_condition(x.condition.as_deref(), x.condition_kind)?;
+            let condition = match qualified_condition(x.condition.as_deref(), x.condition_kind) {
+                Err(refused) => {
+                    return Ok(vec![rule(
+                        Battlefield,
+                        StaticRule::Combat {
+                            affects: scope(&x.what, false)?,
+                            rules: against_defenders(x).ok_or(refused)??,
+                        },
+                        None,
+                    )]);
+                }
+                Ok(condition) => condition,
+            };
             if *x.action == ast::CantAction::BeCountered {
                 let affects = scope(&x.what, true)?;
                 let zone = if affects == Scope::Source {

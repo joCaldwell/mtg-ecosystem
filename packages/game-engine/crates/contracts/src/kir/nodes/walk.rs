@@ -14,16 +14,13 @@ impl Cond {
     ) -> Result<(), E> {
         visit(self)?;
         match self {
-            Self::Not { condition } | Self::AnyPlayer { condition, .. } => {
-                condition.try_walk(visit)
-            }
+            Self::Not { condition } => condition.try_walk(visit),
             Self::All { conditions } => conditions.iter().try_for_each(|c| c.try_walk(visit)),
             Self::Compare { .. }
             | Self::Among { .. }
             | Self::Exists { .. }
             | Self::Satisfies { .. }
             | Self::Designated { .. }
-            | Self::Measured { .. }
             | Self::Past { .. }
             | Self::DeclaredAttackers { .. }
             | Self::CurrentPhase { .. }

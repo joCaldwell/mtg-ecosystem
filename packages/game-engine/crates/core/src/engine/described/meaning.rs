@@ -3,7 +3,7 @@
 //! numbers, a chosen type, and the names, types or colours of other objects.
 use super::*;
 use kir::control;
-use mtg_contracts::kir::{Past, SetExpr, SharedCharacteristic};
+use mtg_contracts::kir::{Cond, Past, SetExpr, SharedCharacteristic};
 use std::borrow::Cow;
 use triggers::SharedValues;
 
@@ -328,16 +328,20 @@ impl<'a> Binder<'a> {
         what: SharedCharacteristic,
         set: &SetExpr,
     ) -> Result<SharedValues<'t>, String> {
-        let facts = match set {
-            SetExpr::One { object } => self.measured(txn, object)?.into_iter().collect(),
+        SharedValues::of(txn, what, &self.facts(txn, set)?)
+    }
+
+    /// The things of `set` with their values, none when there is no set.
+    pub(super) fn facts(&self, txn: &RulesTxn, set: &SetExpr) -> Result<Vec<ObjectBefore>, String> {
+        match set {
+            SetExpr::One { object } => Ok(self.measured(txn, object)?.into_iter().collect()),
             set => match self.evaluated_set(txn, set)? {
-                Resolved::Present(ids) => (ids.into_iter())
-                    .map(|id| txn.object_before(id))
-                    .collect::<Result<Vec<_>, _>>()?,
-                Resolved::Absent(_) => vec![],
+                Resolved::Present(ids) => {
+                    (ids.into_iter()).map(|id| txn.object_before(id)).collect()
+                }
+                Resolved::Absent(_) => Ok(vec![]),
             },
-        };
-        SharedValues::of(txn, what, &facts)
+        }
     }
 
     /// CR 608.2h: one named object, as it is or as it last was.
@@ -413,6 +417,15 @@ impl<'a> Binder<'a> {
         if let Some(frame) = self.frame {
             return control::denoted_players_in_frame(txn, frame, self.task, player);
         }
+        if let PlayerExpr::Where {
+            players,
+            var,
+            condition,
+        } = player
+            && !player.is_each_other_than_you()
+        {
+            return self.those_who(txn, players, *var, condition);
+        }
         let absent = Ok(Resolved::Absent(AbsentReason::NoEventMember));
         Ok(Resolved::Present(match player {
             player if player.is_you() => vec![self.you],
@@ -455,6 +468,60 @@ impl<'a> Binder<'a> {
             }
             _ => return Err("nobody here is the player a card names".into()),
         }))
+    }
+
+    /// CR 608.2h: those of `players` for whom `condition` holds, one by one.
+    pub(in crate::engine) fn those_who(
+        &self,
+        txn: &RulesTxn,
+        players: &PlayerExpr,
+        var: u32,
+        condition: &Cond,
+    ) -> Result<Resolved<Vec<PlayerId>>, String> {
+        let players = match self.named(txn, players)? {
+            Resolved::Present(players) => players,
+            absent => return Ok(absent),
+        };
+        let asked = self.asked_of_each(txn, players, var, condition)?;
+        let holds = asked.into_iter().filter(|(_, held)| *held == Some(true));
+        Ok(Resolved::Present(holds.map(|(player, _)| player).collect()))
+    }
+
+    /// What `condition` answers of each player, bound as `var`.
+    pub(super) fn asked_of_each(
+        &self,
+        txn: &RulesTxn,
+        players: Vec<PlayerId>,
+        var: u32,
+        condition: &Cond,
+    ) -> Result<Vec<(PlayerId, Option<bool>)>, String> {
+        (players.into_iter())
+            .map(|player| {
+                self.for_each(var, player, |binder| {
+                    txn.condition_answer(binder, condition)
+                })
+                .map(|held| (player, held))
+            })
+            .collect()
+    }
+
+    /// CR 800.4i: every player a domain names, with those who left: what
+    /// happened to them this turn still did.
+    pub(super) fn with_departed(
+        &self,
+        txn: &RulesTxn,
+        players: &PlayerExpr,
+    ) -> Result<Resolved<Vec<PlayerId>>, String> {
+        let opponents = players.is_opponents_of_you();
+        if !opponents && *players != PlayerExpr::EachPlayer {
+            return self.acting(txn, players);
+        }
+        let seats = txn.apnap_seats();
+        Ok(Resolved::Present(
+            seats
+                .filter(|seat| !opponents || *seat != self.you)
+                .collect(),
+        ))
     }
 
     /// The players of a set who are still in the game (CR 800.4a), with every

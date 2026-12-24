@@ -304,9 +304,7 @@ pub(crate) fn zone_change_history(
     name: &str,
 ) -> Result<Atom, Failure> {
     use ast::ObjectFilterZoneChangeHistoryEvent as Event;
-    use kir::{
-        HistoryAggregate, HistoryEvent, HistoryPlayer, HistoryQuery, HistoryWindow, HistoryZone,
-    };
+    use kir::HistoryZone;
     let ast::ObjectFilterZoneChangeHistory {
         event,
         from,
@@ -345,25 +343,7 @@ pub(crate) fn zone_change_history(
         return Err(unsupported("controller_at_move"));
     }
     // "that didn't enter this turn": the same read finds no entry.
-    let (cmp, value) = match negated {
-        None => (kir::Cmp::AtLeast, 1),
-        Some(_) => (kir::Cmp::Exactly, 0),
-    };
-    Ok(Atom::History {
-        query: Box::new(HistoryQuery {
-            window: HistoryWindow::Turn,
-            event: HistoryEvent::Move {
-                from: route.0,
-                to: route.1,
-                object: Pred::default(),
-                candidate: true,
-            },
-            player: HistoryPlayer::Any,
-            aggregate: HistoryAggregate::Exists {},
-        }),
-        cmp,
-        value: Quantity::from(value),
-    })
+    Ok(Atom::moved_this_turn(route.0, route.1, negated.is_none()))
 }
 
 /// CR 509.1g–h, 601.2c, 608.2b: read the committed pair in either role;

@@ -93,6 +93,13 @@ fn player_counts_linked_draws_apnap_order_and_simultaneous_tokens() {
             "hand 0=4; hand 1=3; hand 2=1; tok 0=0",
         ),
         (
+            "Greener Pastures: a tie is not more than each other player",
+            &[record!(witness_only "f9e1346a-af72-4644-b384-8f7b0a35ec31")],
+            "any; 0B Greener Pastures; 0B Forest; 1B Forest*2; 2B Forest*3; 3B Forest*3; 2H Forest; libs Island*9",
+            "to_turn 2; settle; chk tok 2=0; to_main 2; land 10; to_turn 3; settle; chk tok 3=0; to_turn 2; settle",
+            "tok 2:Saproling Token=1; tok 0=0",
+        ),
+        (
             "Furious Spinesplitter counts damaged opponents, one of whom left (CR 800.4i)",
             &[FURIOUS_SPINESPLITTER],
             "0B Furious Spinesplitter; 0H Lightning Bolt*2; 0B Mountain*2; libs Island*4",

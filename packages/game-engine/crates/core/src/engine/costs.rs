@@ -598,14 +598,7 @@ fn activation_cost_lock(
     let object = txn.current(source)?;
     let mut locked = Vec::new();
     for change in changes {
-        let holds = match &change.when {
-            // CR 702.193b: read as the activation reads its own permission.
-            Some(c @ mtg_contracts::kir::Cond::Measured { .. }) => {
-                txn.activation_condition_check(activator, source, c).is_ok()
-            }
-            c => txn.condition_holds(object, c.as_ref(), effects::ReadAt::Now)?,
-        };
-        if !holds {
+        if !txn.condition_holds(object, change.when.as_ref(), effects::ReadAt::Now)? {
             continue;
         }
         locked.extend(LockedChange::made(

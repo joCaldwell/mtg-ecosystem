@@ -51,9 +51,6 @@ pub enum Fact<'a> {
         phase: PhaseKind,
     },
     DayNight,
-    Measure {
-        measure: &'a Measure,
-    },
 }
 
 impl Fact<'_> {
@@ -66,7 +63,6 @@ impl Fact<'_> {
             Self::Attackers { .. } => "declared_attackers",
             Self::Phase { .. } => "current_phase",
             Self::DayNight => "day_night",
-            Self::Measure { .. } => "measure",
         }
     }
 }
@@ -112,22 +108,10 @@ fn parts(site: &impl Knows, cond: &Cond, negated: bool) -> Result<(), KirError> 
             require(!conditions.is_empty(), "empty_all")?;
             return (conditions.iter()).try_for_each(|cond| parts(site, cond, negated));
         }
-        Cond::AnyPlayer {
-            var,
-            players,
-            condition,
-        } => {
-            require(
-                players.is_opponents_of_you() || *players == PlayerExpr::EachPlayer,
-                "player_domain",
-            )?;
-            let site = (site.binding(*var)).ok_or_else(|| unread("player_domain"))?;
-            return parts(&site, condition, negated);
-        }
         Cond::Compare { left, right, .. } => {
             return [left, right].into_iter().try_for_each(|amount| {
                 numbered(site, amount)?;
-                leaf(Answer::sure(!amount.any_ask(|ask| site.may_lack(ask))))
+                leaf(Answer::sure(!amount.any_ask(|ask| lacks(site, ask))))
             });
         }
         Cond::Exists { set } => {
@@ -161,16 +145,20 @@ fn parts(site: &impl Knows, cond: &Cond, negated: bool) -> Result<(), KirError> 
         Cond::DeclaredAttackers { defender, .. } => Fact::Attackers { defender },
         Cond::CurrentPhase { phase, .. } => Fact::Phase { phase: *phase },
         Cond::DayNight { .. } => Fact::DayNight,
-        Cond::Measured {
-            measure,
-            cmp,
-            value,
-        } => {
-            require(*cmp == Cmp::AtLeast && value.is_positive(), "measure")?;
-            Fact::Measure { measure }
-        }
     };
     leaf(site.states(fact)?)
+}
+
+/// Whether an answer to `ask` may be missing: of players a condition tells
+/// apart, that of one of them.
+fn lacks(site: &impl Knows, ask: Ask<'_>) -> bool {
+    match ask {
+        Ask::Player {
+            who: PlayerExpr::Where { var, condition, .. },
+            ..
+        } if let Some(member) = site.binding(*var) => denied(&member, condition).is_err(),
+        ask => site.may_lack(ask),
+    }
 }
 
 /// CR 603.2: a printed "while" is part of the trigger event. The ability

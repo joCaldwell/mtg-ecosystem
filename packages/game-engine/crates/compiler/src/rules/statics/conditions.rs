@@ -7,6 +7,28 @@ pub(super) fn condition(value: &ast::Condition) -> Result<Cond, Failure> {
     lowered(value, "conditional", None)
 }
 
+/// CR 508.5, 509.1b: the defending players for whom a condition of theirs
+/// holds, or doesn't.
+pub(super) fn defenders(value: &ast::Condition, holds: bool) -> Result<PlayerExpr, Failure> {
+    let vars = crate::compose::vars::VarIds::default();
+    let member = vars.bind();
+    let defending = PlayerExpr::Is {
+        who: kir::Ref::BoundVar { id: member.id() },
+    };
+    let condition = asked(value, "conditional", None, &vars, Some(defending))?;
+    Ok(PlayerExpr::Where {
+        players: Box::new(PlayerExpr::EachPlayer),
+        var: member.id(),
+        condition: Box::new(if holds {
+            condition
+        } else {
+            Cond::Not {
+                condition: Box::new(condition),
+            }
+        }),
+    })
+}
+
 /// CR 603.8: a state trigger's condition, read as a battlefield static
 /// rule's is ([`condition`]).
 pub(crate) fn state_trigger_condition(value: &ast::Condition) -> Result<Cond, Failure> {
@@ -19,6 +41,16 @@ pub(super) fn lowered(
     kind: &str,
     asker: Option<kir::Asker<'_>>,
 ) -> Result<Cond, Failure> {
+    asked(value, kind, asker, &Default::default(), None)
+}
+
+fn asked(
+    value: &ast::Condition,
+    kind: &str,
+    asker: Option<kir::Asker<'_>>,
+    vars: &crate::compose::vars::VarIds,
+    defending: Option<PlayerExpr>,
+) -> Result<Cond, Failure> {
     let site = crate::compose::condition::Site {
         you: PlayerExpr::static_controller(),
         resolved: None,
@@ -29,7 +61,8 @@ pub(super) fn lowered(
         object: Some(&|_, what, read| standing(what, read)),
         asker,
         leaf: None,
-        vars: &crate::compose::vars::VarIds::default(),
+        vars,
+        defending,
     };
     crate::compose::condition::lower(&site, "", value)
 }

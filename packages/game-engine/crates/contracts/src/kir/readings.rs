@@ -193,6 +193,16 @@ impl DistinctCharacteristic {
     }
 }
 
+impl SharedCharacteristic {
+    pub fn needs(self) -> Needs {
+        match self {
+            Self::Name => Needs::settled(Layer::Copy),
+            Self::CreatureType | Self::CardType => Needs::settled(Layer::Type),
+            Self::Color => Needs::settled(Layer::Color),
+        }
+    }
+}
+
 impl Pred {
     pub fn needs(&self) -> Needs {
         self.0

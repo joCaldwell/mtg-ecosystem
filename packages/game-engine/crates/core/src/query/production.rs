@@ -5,8 +5,8 @@ use mtg_contracts::CostTerm;
 use mtg_contracts::KeywordList;
 use mtg_contracts::kir::{
     ActivationProhibition, Amount, Ask, Atom, Change, ChangeOp, Cmp, Cond, EventChange,
-    EventPattern, GrantedAbility, HistoryEvent, Lasting, ManaChange, Measure, OfThings, Open,
-    PlayerAction, PlayerExpr, PlayerRestriction, Pred, Priced, Ref, ReplacedEvent, Scope, SetExpr,
+    EventPattern, GrantedAbility, HistoryEvent, Lasting, ManaChange, OfThings, Open, PlayerAction,
+    PlayerExpr, PlayerRestriction, Pred, Priced, Ref, ReplacedEvent, Scope, SetExpr,
     SpellAbilityGrant, SpellRuleGift, StaticRule, SubtypeFamily, ZoneExpr,
 };
 use mtg_contracts::{
@@ -627,9 +627,7 @@ fn cond_stable(cond: &Cond, counters_move: bool, may_leave: &impl Fn(&Pred) -> b
         Cond::Compare { .. }
         | Cond::Exists { .. }
         | Cond::Satisfies { .. }
-        | Cond::AnyPlayer { .. }
         | Cond::Designated { .. }
-        | Cond::Measured { .. }
         | Cond::Past { .. }
         | Cond::DeclaredAttackers { .. } => false,
         // CR 605.1a: no mana ability changes the phase, or makes it day or night.
@@ -850,17 +848,8 @@ fn cond_reads_pt(cond: &Cond) -> bool {
         Cond::Compare { left, right, .. } => left.needs().stats || right.needs().stats,
         Cond::Exists { set } => set_reads_pt(set),
         Cond::Satisfies { filter, .. } => filter.needs().stats,
-        Cond::Measured { measure, .. } => match measure {
-            Measure::SharedName { filter } => filter.needs().stats,
-            Measure::LifeAboveStarting {}
-            | Measure::LandsPlayed {}
-            | Measure::SourceEnteredThisTurn {} => false,
-        },
         Cond::Not { condition } => cond_reads_pt(condition),
         Cond::All { conditions } => conditions.iter().any(cond_reads_pt),
-        Cond::AnyPlayer {
-            players, condition, ..
-        } => players_read_pt(players) || cond_reads_pt(condition),
         Cond::Among { player, players } => players_read_pt(player) || players_read_pt(players),
         Cond::Designated { players, .. } => players_read_pt(players),
         Cond::Past { .. }

@@ -178,6 +178,7 @@ impl<'a> Counting<'a> {
             ) => {
                 matches!(zone, ZoneExpr::Graveyard { .. })
             }
+            (Read::Condition, OfThings::Alike(_)) => board,
             (Read::Cost, OfThings::Distinct(what)) => {
                 board && what != DistinctCharacteristic::Power
             }
@@ -219,7 +220,9 @@ impl<'a> Counting<'a> {
         let entry = matches!(self.read, Read::Entry(_));
         match fact {
             // CR 119.1: your life total is public.
-            OfPlayer::Life => you && matches!(self.read, Read::Condition | Read::Define),
+            OfPlayer::Life | OfPlayer::StartingLife => {
+                you && matches!(self.read, Read::Condition | Read::Define)
+            }
             OfPlayer::Counters => !entry && (member || counted_players(who)),
             // CR 700.5.
             OfPlayer::Devotion(colors) => {
@@ -227,7 +230,7 @@ impl<'a> Counting<'a> {
             }
             OfPlayer::CommanderColors => false,
             OfPlayer::Number => {
-                who.is_opponents_of_you()
+                (who.is_opponents_of_you() || *who == PlayerExpr::EachPlayer)
                     && matches!(self.read, Read::Condition | Read::Cost | Read::Modify(_))
             }
         }
@@ -304,7 +307,6 @@ impl Knows for Counting<'_> {
             Fact::Among { player, players } => *player == PlayerExpr::active() && bound(players),
             Fact::Designated { players } => bound(players),
             Fact::DayNight => true,
-            Fact::Measure { measure } => matches!(measure, Measure::LifeAboveStarting {}),
             Fact::Decision { .. } | Fact::Attackers { .. } | Fact::Phase { .. } => false,
         })?;
         Ok(Answer::sure(
@@ -317,7 +319,8 @@ impl Knows for Counting<'_> {
             // CR 613.4c: "-1/-1 for each" is a change of its own.
             (Read::Modify(_), Math::Times(factor)) => !factor.is_zero(),
             (Read::Define | Read::Entry(_), Math::Times(factor)) => factor.is_positive(),
-            (Read::Define | Read::Modify(_), Math::Sum(terms)) => terms >= 2,
+            (Read::Condition | Read::Define | Read::Modify(_), Math::Sum(terms)) => terms >= 2,
+            (Read::Condition, Math::Fraction | Math::Difference) => true,
             _ => false,
         })
     }

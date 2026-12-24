@@ -159,7 +159,9 @@ impl Walk<'_, '_> {
                     }
                 };
                 self.bind(*var, kind)?;
+                self.filter_members.push(*var);
                 let result = self.amount(of);
+                self.filter_members.pop();
                 self.bound.pop();
                 self.bound_reads.remove(var);
                 result
@@ -197,7 +199,9 @@ impl Walk<'_, '_> {
                 self.amount(minuend)?;
                 self.amount(subtrahend)
             }
-            Amount::Devotion { player, .. } | Amount::LifeOf { player } => self.player(player),
+            Amount::Devotion { player, .. }
+            | Amount::LifeOf { player }
+            | Amount::StartingLife { player } => self.player(player),
             // CR 122.1: a player's counters are read at runtime.
             Amount::PlayerCounters { player, .. } => {
                 if !self.scan {
@@ -210,7 +214,9 @@ impl Walk<'_, '_> {
             Amount::CountPlayers { players } => self.player(players),
             // CR 105.2, 205.2a, 208.1, 608.2h: which sets show these is
             // [`Counting`]'s to say.
-            Amount::Distinct { set, .. } | Amount::Total { set, .. } => self.measured_set(set),
+            Amount::Distinct { set, .. }
+            | Amount::MostAlike { set, .. }
+            | Amount::Total { set, .. } => self.measured_set(set),
             Amount::UpkeepsInControl { .. } => kind("control history outside a trigger predicate"),
         }
     }

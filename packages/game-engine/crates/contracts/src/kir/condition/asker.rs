@@ -5,9 +5,9 @@ use crate::kir::described::{Compared, Knows, Members, candidate_history, everyon
 use crate::kir::history::Recall;
 use crate::kir::{
     Amount, Answer, Ask, Atom, Cond, CounterKind, DistinctCharacteristic, EventObjectRole,
-    EventPattern, EventPlayerRole, Fact, FoundOn, Held, HistoryQuery, KirError, Math, OfPlayer,
-    OfThing, OfThings, PhaseKind, PlayerExpr, Ref, SetExpr, SharedCharacteristic, Stat, ZoneExpr,
-    asked, described, numbered,
+    EventPattern, Fact, FoundOn, Held, HistoryQuery, KirError, Math, OfPlayer, OfThing, OfThings,
+    PhaseKind, PlayerExpr, Ref, SetExpr, SharedCharacteristic, Stat, ZoneExpr, asked, described,
+    numbered,
 };
 use crate::{Color, FunctioningZone};
 
@@ -106,7 +106,7 @@ impl<'a> Asker<'a> {
     pub(crate) fn reads(&self, amount: &Amount) -> Result<(), KirError> {
         numbered(self, amount)?;
         open(
-            !amount.any_ask(|ask| self.may_lack(ask)),
+            !amount.any_ask(|ask| super::lacks(self, ask)),
             "possibly absent amount",
         )
     }
@@ -118,12 +118,8 @@ impl<'a> Asker<'a> {
         else {
             return false;
         };
-        self.event.is_some_and(|event| {
-            event.supplies_condition_player(*role)
-                // CR 601.2, 800.4j: a cast records who cast it.
-                || *role == EventPlayerRole::Caster
-                    && (event.alternatives()).all(|event| matches!(event, EventPattern::Cast { .. }))
-        })
+        self.event
+            .is_some_and(|event| event.supplies_condition_player(*role))
     }
 
     /// CR 608.2h: a player a number is of.
@@ -240,7 +236,7 @@ impl Knows for Asker<'_> {
                         stat != Stat::ManaValue
                     }
                     OfThings::Distinct(what) => what == DistinctCharacteristic::Power,
-                    OfThings::Number => false,
+                    OfThings::Number | OfThings::Alike(_) => false,
                     OfThings::Other => return Err(unread("amount")),
                 };
                 // CR 208.3: only a creature has power or toughness.
@@ -265,7 +261,7 @@ impl Knows for Asker<'_> {
             }
             Ask::Player { who, fact } => {
                 let known = match fact {
-                    OfPlayer::Life => self.one(who),
+                    OfPlayer::Life | OfPlayer::StartingLife => self.one(who),
                     OfPlayer::Counters | OfPlayer::Number => self.player(who),
                     OfPlayer::Devotion(colors) => {
                         self.one(who) && !colors.is_empty() && !colors.contains(&Color::C)
@@ -333,16 +329,6 @@ impl Knows for Asker<'_> {
             // Only an added phase is named as a beginning phase.
             Fact::Phase { phase } => phase != PhaseKind::Beginning,
             Fact::DayNight => true,
-            Fact::Measure { measure } => match measure {
-                crate::kir::Measure::SharedName { filter } => {
-                    let set = SetExpr::battlefield(filter.clone());
-                    self.set(&set).is_ok()
-                }
-                crate::kir::Measure::SourceEnteredThisTurn {} => self.source == Source::There,
-                crate::kir::Measure::LifeAboveStarting {} | crate::kir::Measure::LandsPlayed {} => {
-                    true
-                }
-            },
         };
         open(known, fact.name())?;
         Ok(Answer::Always)

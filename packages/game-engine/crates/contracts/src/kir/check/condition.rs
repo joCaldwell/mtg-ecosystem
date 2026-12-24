@@ -71,6 +71,7 @@ impl Walk<'_, '_> {
             | HistoryEvent::Life { .. }
             | HistoryEvent::Draw {}
             | HistoryEvent::CreateToken {}
+            | HistoryEvent::PlayLand {}
             | HistoryEvent::KeywordAction { .. } => {}
         }
         for player in players {
@@ -202,35 +203,11 @@ impl Walk<'_, '_> {
                 self.single_player(player)?;
                 self.player(players)
             }
-            Cond::AnyPlayer {
-                var,
-                players,
-                condition,
-            } => {
-                self.player(players)?;
-                self.bind(*var, RefKind::Player)?;
-                let checked = self.condition_operands(condition);
-                self.bound.pop();
-                checked
-            }
             Cond::DeclaredAttackers { .. } => {
                 self.reads_declaration = true;
                 Ok(())
             }
             Cond::CurrentPhase { .. } | Cond::DayNight { .. } => Ok(()),
-            // Your life total is always readable.
-            Cond::Measured {
-                measure: crate::kir::Measure::LifeAboveStarting {},
-                ..
-            } => Ok(()),
-            // No resolving reader: a scan stops here, as the check rejects.
-            Cond::Measured { .. } => {
-                if self.scan {
-                    unaudited("condition leaf without a resolution reader")
-                } else {
-                    Ok(())
-                }
-            }
         }
     }
 

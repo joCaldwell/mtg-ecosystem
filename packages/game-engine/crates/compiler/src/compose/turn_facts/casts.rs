@@ -78,17 +78,15 @@ pub(super) fn cast(clause: &ast::ConditionCastCount) -> Option<Check> {
         During::LastTurn => HistoryWindow::PreviousTurn,
         During::ThisGame => return None,
     };
-    let (player, aggregate) = match who.as_ref() {
+    let (player, one) = match who.as_ref() {
         Who::PlayerRef(who) if matches!(who.as_ref(), PlayerRef::You(_)) => {
-            (HistoryPlayer::Controller, HistoryAggregate::Count {})
+            (HistoryPlayer::Controller, false)
         }
-        Who::AllPlayersCombined => (HistoryPlayer::Any, HistoryAggregate::Count {}),
+        Who::AllPlayersCombined => (HistoryPlayer::Any, false),
         Who::PlayerRef(who)
-            if matches!(comparison.op, ast::ComparisonOp::Ge | ast::ComparisonOp::Gt)
-                && let Some(player @ (HistoryPlayer::Any | HistoryPlayer::Opponents)) =
-                    actor(who) =>
+            if let Some(player @ (HistoryPlayer::Any | HistoryPlayer::Opponents)) = actor(who) =>
         {
-            (player, HistoryAggregate::MaxPerPlayer { field: None })
+            (player, true)
         }
         _ => return None,
     };
@@ -176,13 +174,8 @@ pub(super) fn cast(clause: &ast::ConditionCastCount) -> Option<Check> {
     if cast.from == Some(HistoryZone::OwnHand) && player != HistoryPlayer::Controller {
         return None;
     }
-    Check::compared(
-        HistoryQuery {
-            aggregate,
-            ..HistoryQuery::casts(window, player, cast)
-        },
-        comparison,
-    )
+    let check = Check::compared(HistoryQuery::casts(window, player, cast), comparison)?;
+    Some(if one { check.of_one() } else { check })
 }
 
 pub(in super::super) fn spell_cast(
