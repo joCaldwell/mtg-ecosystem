@@ -123,13 +123,16 @@ export function PlayFights({ names }: { names: readonly string[] }) {
     function fit() {
       const marks = [...el.querySelectorAll<HTMLElement>('[data-fight]')], gap = parseFloat(getComputedStyle(el).columnGap) || 0;
       const more = el.querySelector<HTMLElement>('[data-more]')!.offsetWidth + gap, room = el.clientWidth + .5;
+      // The one shown alone is .4em narrower than it is in the row.
+      const slack = (mark: HTMLElement) => parseFloat(getComputedStyle(mark).fontSize) * .4;
+      const wide = (mark: HTMLElement) => mark.offsetWidth + (mark.dataset.alone === undefined ? 0 : slack(mark));
       let used = -gap, n = 0;
       for (const mark of marks) {
-        used += mark.offsetWidth + gap;
+        used += wide(mark) + gap;
         if (used + (n + 1 < marks.length ? more : 0) > room) break;
         n++;
       }
-      const one = n ? -1 : marks.findIndex((mark) => mark.offsetWidth - parseFloat(getComputedStyle(mark).fontSize) * .4 <= room);
+      const one = n ? -1 : marks.findIndex((mark) => wide(mark) - slack(mark) <= room);
       const next = one < 0 ? { from: 0, to: n, alone: false } : { from: one, to: one + 1, alone: true };
       setShown((was) => was.from === next.from && was.to === next.to && was.alone === next.alone ? was : next);
     }

@@ -114,9 +114,9 @@ export function useLiveAdapter({
         }), ...autopilot.verdict && onRulesChange ? muteItems(here, autopilot.pilotStatus?.abilities ?? [], rules.mutes,
           (key) => printed.get(key.oracle)?.name ?? sourceName(cardAt(id)?.face.name) ?? 'Ability', (mutes) => onRulesChange({ ...rules, mutes })) : []];
       }
-      // On a stack of attackers it moves the number chosen, or with none chosen the whole stack.
+      // On a stack of attackers it moves the number standing on it, or with none the whole stack.
       const pile = attacking && ids.length === 1 ? piles.at(group) : null;
-      const moving = pile ? group.slice(-(pile.held || group.length)) : ids;
+      const moving = pile ? group.slice(-((pile.shown && pile.held) || group.length)) : ids;
       const slots = moving.flatMap((cid) => subjectSlots(declaring, cid).slice(0, 1));
       if (!slots.length) return [];
       const ends = [...new Map(slots.flatMap((slot) => slot.allowed).filter((end) => end.handle).map((end) => [end.handle!, end])).values()];

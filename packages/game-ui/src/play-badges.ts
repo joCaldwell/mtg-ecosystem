@@ -46,10 +46,14 @@ export function damageBadge(value: PlayAmount, adjustable = false): PlayBadge {
   return { key: 'damage', short: 'Dmg', label: 'Damage marked', value, adjustable, tone: 'bad' };
 }
 
+/** Whether so many block lines, by the attacker each goes to, can't be followed at once: only the
+ * pointed-at creature's show then. Those onto one or two attackers always can. */
+export const linesCrowded = (attackers: readonly string[]) => attackers.length > 8 && new Set(attackers).size > 2;
+
 /** Names a fight's other end where the screen doesn't show it: the one's name, else how many. */
 const awayWords = (word: string, names: readonly string[]) => ({ short: `${word} ${names.length === 1 ? commanderShort(names[0]!) : names.length}`, wraps: true });
 
-/** The attackers a permanent blocks, by name (CR 509.1a); `away` while one of them is on a board not shown. */
+/** The attackers a permanent blocks, by name (CR 509.1a); `away` while one of them is on a board not shown, or its line isn't. */
 export function blockingBadge(names: readonly string[], away = false): PlayBadge {
   return { key: 'blocking', ...(away ? { ...awayWords('Blocks', names), choice: true } : { short: 'Blk' }), label: `Blocking ${names.join(', ')}`, tone: 'accent' };
 }

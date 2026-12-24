@@ -1,4 +1,4 @@
-import { attackedBadge, blockedBadge, blockingBadge, castCostMark, commanderShort, costCutMark, exertedBadge } from '@multiverse/game-ui/badges';
+import { attackedBadge, attackedShort, blockedBadge, blockingBadge, castCostMark, commanderShort, costCutMark, exertedBadge, linesCrowded } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayLane, PlayTableModel } from '@multiverse/game-ui';
 import type { DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
 import { COMBAT_STEPS, type AbilityMute, type PassRule } from '../../decisions/priority-stops.ts';
@@ -158,7 +158,9 @@ export function withPairs(model: PlayTableModel, pairing: TablePairing, asked: D
   if (!pairs.length && !required.length) return model;
   const tones = new Map(model.opponents?.map((seat) => [seat.id, seat.tone ?? 0]));
   const seatOf = new Map<string, string>();
-  model.opponents?.forEach((seat) => seat.cards.forEach((card) => seatOf.set(card.id, seat.id)));
+  // A planeswalker is named by its type, as once the attack is declared.
+  const walkers = new Map<string, string | undefined>();
+  model.opponents?.forEach((seat) => seat.cards.forEach((card) => { seatOf.set(card.id, seat.id); walkers.set(card.id, attackedShort(card.face.typeLine)); }));
   const extra = new Map<string, { attack?: PlayCard['attack']; marks: PlayBadge[] }>();
   const at = (id: string) => { let e = extra.get(id); if (!e) extra.set(id, e = { marks: [] }); return e; };
   for (const slot of required) at(slot.subject.handle!).marks.push({ key: 'requirement', short: '', icon: 'attack', label: slot.requirement!, tone: 'accent' });
@@ -170,7 +172,7 @@ export function withPairs(model: PlayTableModel, pairing: TablePairing, asked: D
     const c = asked.candidates[partner.index];
     if (pairing.role === 'attack') {
       const seat = c?.candidate === 'player' ? seatHandle(c.player) : partner.handle ? seatOf.get(partner.handle) : undefined;
-      const short = `→ ${c?.candidate === 'player' ? c.player + 1 : commanderShort(partner.label)}`;
+      const short = `→ ${c?.candidate === 'player' ? c.player + 1 : walkers.get(partner.handle ?? '') ?? commanderShort(partner.label)}`;
       at(subject).attack = { seat: seat ?? '', short, label: `Will attack ${partner.label}`, tone: seat ? tones.get(seat) ?? 0 : 0, ...(c?.candidate === 'object' ? { planeswalker: true } : {}) };
       if (exerted.includes(subject)) at(subject).marks.push(exertedBadge(['you']));
     } else if (pairing.role === 'block') blocked.set(subject, [...blocked.get(subject) ?? [], partner.label]);
@@ -181,9 +183,11 @@ export function withPairs(model: PlayTableModel, pairing: TablePairing, asked: D
     }
     if (partner.handle && !partner.handle.startsWith('seat:')) into.set(partner.handle, [...(into.get(partner.handle) ?? []), slot.subject.label]);
   }
-  // One mark for all it blocks: a name for one, else how many.
+  const blocks = pairing.role !== 'block' ? [] : pairs.flatMap(({ slot, partner }) => slot.subject.handle && partner.handle ? [{ blocker: slot.subject.handle, attacker: partner.handle }] : []);
+  // One mark for all it blocks: a name for one, whole where no line shows it, else how many.
+  const crowded = linesCrowded(blocks.map(({ attacker }) => attacker));
   for (const [id, names] of blocked) at(id).marks.push({ key: 'blocks', label: `Will block ${names.join(', ')}`, tone: 'accent',
-    ...(names.length > 1 ? { short: `Blocks ${names.length}` } : { short: 'Blocks', named: commanderShort(names[0]!.split(' · ')[0]!) }) });
+    ...(names.length > 1 ? { short: `Blocks ${names.length}` } : ((name) => crowded ? { short: `Blocks ${name}`, wraps: true } : { short: 'Blocks', named: name })(commanderShort(names[0]!.split(' · ')[0]!))) });
   // A blocked attacker leaves its pile, so the next blocker takes one no one blocks; blockers of the same attackers share one.
   const parts = new Map<string, string>();
   if (pairing.role === 'block') for (const { slot, partner } of pairs) if (slot.subject.handle && partner.handle) {
@@ -194,7 +198,6 @@ export function withPairs(model: PlayTableModel, pairing: TablePairing, asked: D
     at(id).marks.push(pairing.role === 'block' ? blockedBadge(names, true) : pairing.role === 'attack' ? attackedBadge(names, true)
       : { key: 'paired', tone: 'bad', short: 'Target', label: `Target for ${names.join(', ')}` });
   }
-  const blocks = pairing.role !== 'block' ? [] : pairs.flatMap(({ slot, partner }) => slot.subject.handle && partner.handle ? [{ blocker: slot.subject.handle, attacker: partner.handle }] : []);
   const card = (c: PlayCard): PlayCard => {
     const e = extra.get(c.id);
     const attachments = c.attachments?.map(card);
@@ -211,10 +214,11 @@ export function withAway(model: PlayTableModel, view: View, cards: ReadonlyMap<s
   const own = shown.has(seatHandle(view.viewer)), badges = new Map<string, PlayBadge>(), blocking = new Map<string, string[]>();
   const away = (id: string) => { const seat = cards.get(id)?.seat; return seat !== undefined && !shown.has(seat); };
   const names = (ids: readonly string[]) => ids.map((id) => cards.get(id)?.face.name ?? 'a card');
+  const crowded = linesCrowded(model.blocks?.map((pair) => pair.attacker) ?? []);
   for (const { attacker, blockers, defender } of view.combat) {
     if (blockers.some(away)) badges.set(attacker, blockedBadge(names(blockers), false, true));
     // The viewer's attackers stand on their own board (withAttackers).
-    if (away(attacker) && !(own && defender === view.viewer)) for (const id of blockers) blocking.set(id, [...blocking.get(id) ?? [], attacker]);
+    if (crowded || away(attacker) && !(own && defender === view.viewer)) for (const id of blockers) blocking.set(id, [...blocking.get(id) ?? [], attacker]);
   }
   for (const [id, attackers] of blocking) badges.set(id, blockingBadge(names(attackers), true));
   return badges.size ? mapCards(model, (card) => { const badge = badges.get(card.id); return badge ? { ...card, marks: card.marks?.map((mark) => mark.key === badge.key ? badge : mark) ?? [] } : card; }) : model;
