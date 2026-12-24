@@ -94,7 +94,7 @@ function blockMarks(root: HTMLElement, blocks: readonly PlayBlock[], pointed: st
       ...(active && own(line) ? { ring: grow(partner.box, RING) } : active ? { back: true } : {}) };
   });
   // Lines pass behind every power/toughness, mark and number.
-  const clear = !marks.length ? [] : [...layout.querySelectorAll<HTMLElement>('[data-play-field] :is([data-play-stats], [data-play-badges] > *, [data-play-amount] > *)')]
+  const clear = !marks.length ? [] : [...layout.querySelectorAll<HTMLElement>('[data-play-field] :is([data-play-stats], [data-play-hidden], [data-play-badges] > *, [data-play-amount] > *)')]
     .map((mark) => mark.getBoundingClientRect()).filter((box) => box.width > 0).map((box) => local(box));
   return { marks, clear };
 }

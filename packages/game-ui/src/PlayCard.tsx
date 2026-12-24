@@ -10,7 +10,7 @@ import { PlayAmount } from './PlayAmount.tsx';
 import { seenFaceDown } from './play-badges.ts';
 import { TableSleeve } from './TableLook.tsx';
 import { PlayFaceView, useTextFace } from './PlayCardFace.tsx';
-import { cardLabel, coveredName, FaceDownMark, PlayCardOverlays, PlayDoors } from './PlayCardBadges.tsx';
+import { cardLabel, coveredName, FaceDownMark, PlayCardOverlays, PlayDoors, PlayHiddenName } from './PlayCardBadges.tsx';
 import styles from './PlayCard.module.css';
 
 export { PlayFaceView } from './PlayCardFace.tsx';
@@ -231,6 +231,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       {offers.some(o => o?.locked && o.suggest) && <PlayIcon name="lock" />}
       {suggest.map((color, i) => <PlayManaSymbol key={i} symbol={color} />)}
     </span>}
+    {size === 'field' && !edge && card.faceDown && !peek && card.hiddenFace && <PlayHiddenName name={card.hiddenFace.name} />}
     {size !== 'hand' && size !== 'row' && overlays}
     {amount && size !== 'tucked' && <PlayAmount id={card.id} group={ids} step={amount} />}
   </div>;

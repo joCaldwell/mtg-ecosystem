@@ -235,6 +235,39 @@
   border: 3px solid #120d08;
 }
 
+/* The name of a face-down card its viewer may see, over the back's top edge and
+   upright when tapped, in the part of the card the next one leaves in view.
+   The badge column ends below its two lines. */
+.downName {
+  position: absolute;
+  z-index: 3;
+  container-type: inline-size;
+  inset-block-start: calc(var(--game-w) * .04);
+  inset-inline: calc(var(--game-w) * .04) calc(var(--game-w) * .04 - var(--game-amount-shift, 0px));
+  pointer-events: none;
+}
+.downName > span {
+  display: block;
+  padding: .125rem .25rem;
+  border: 1px solid #6d5a34;
+  border-radius: .3125rem;
+  background: rgb(12 12 12 / .93);
+  color: #f2e6cb;
+  text-align: center;
+  white-space: nowrap;
+  font: 600 .75rem/1.25 var(--game-sans);
+  font-size: clamp(.5rem, (100cqi - .625rem) / (var(--game-name-letters) * .56), var(--game-name-size));
+}
+.slot:has(> .downName) { --game-name-size: clamp(.625rem, var(--game-w) * .092, 1rem); --game-token-room: calc(var(--game-w) * .02 + var(--game-name-size) * 2.5 + .375rem); }
+.slot:not([data-tapped], [data-size='mini']):has(> .downName):has(> .card:not([data-text])) > .badges { max-block-size: calc(var(--game-h) * .55 - var(--game-token-room) - .125rem); }
+.slot[data-tapped] > .downName { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 + var(--game-w) * .04); }
+.downName[data-long] > span { font-size: clamp(.5rem, (100cqi - .625rem) / (var(--game-line-letters) * .56), var(--game-name-size)); }
+.downName[data-long] > span > span { display: block; }
+@container (max-width: 6.75rem) {
+  .downName > span { font-size: clamp(.5rem, (100cqi - .625rem) / (var(--game-line-letters) * .56), var(--game-name-size)); }
+  .downName > span > span { display: block; }
+}
+
 /* A folded corner of the card's back, over a face only this viewer sees. */
 .downMark {
   position: absolute;

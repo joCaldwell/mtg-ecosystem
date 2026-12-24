@@ -6,7 +6,6 @@ import { PlayEffectMarks } from './PlayEffects.tsx';
 import { PlayArrow, PlayArrowText } from './PlayArrow.tsx';
 import { PlayManaText } from './PlayMana.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
-import { seenFaceDown } from './play-badges.ts';
 import type { PlayCardSize } from './PlayCard.tsx';
 import styles from './PlayCard.module.css';
 
@@ -62,7 +61,7 @@ export function cardLabel(card: PlayCard, selected: boolean, count = 1, attacks:
   return [
     candidate ? candidate.dark ? candidate.label : `${candidate.picked ? 'Chosen' : 'Choosable'}: ${candidate.label}` : null,
     selected ? 'Selected' : null,
-    count > 1 ? `${count} × ${card.face.name}` : seenFaceDown(card) ? `${seenFaceDown(card)!.name}, face down` : card.face.name,
+    count > 1 ? `${count} × ${card.face.name}` : card.faceDown && card.hiddenFace ? `${card.hiddenFace.name}, face down` : card.face.name,
     chosen ?? null,
     card.onStack ? `controlled by ${card.onStack.controller}` : null,
     spent ? (count > 1 ? `${count - spent} of ${count} untapped` : 'tapped for the cost') : null,
@@ -107,6 +106,24 @@ export function PlayDoors({ card, open, onOpen }: { card: PlayCard; open?: (half
  * folded corner of its back. */
 export function FaceDownMark() {
   return <span className={styles.downMark} title="Face down: only you can see it" aria-hidden="true" />;
+}
+
+/** The name in two lines, split where the longer one is shortest. */
+function twoLines(name: string): readonly [string, string] {
+  const words = name.split(' ');
+  const splits = words.map((_, i): [string, string] => [words.slice(0, i).join(' '), words.slice(i).join(' ')]);
+  return splits.reduce((best, split) => Math.max(...split.map((s) => s.length)) < Math.max(...best.map((s) => s.length)) ? split : best);
+}
+
+/** The name of a face-down card on its back, for a viewer the host lets see
+ * it. The letters size it to the card, on one line or, on a small card or for
+ * a long name, two. */
+export function PlayHiddenName({ name }: { name: string }) {
+  const lines = twoLines(name);
+  return <span className={styles.downName} data-play-hidden="" data-long={name.length > 18 || undefined} title="Face down: only you can see it" aria-hidden="true"
+    style={{ '--game-name-letters': name.length, '--game-line-letters': Math.max(...lines.map((line) => line.length)) } as CSSProperties}>
+    <span>{lines[0] && <><span>{lines[0]}</span>{' '}</>}<span>{lines[1]}</span></span>
+  </span>;
 }
 
 /** Measures a card's badge strip (text-face row, art-face column, or split
