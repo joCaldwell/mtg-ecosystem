@@ -12,7 +12,7 @@ const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
 /** Mana as core lists it: one entry per color. */
 const mana = (amounts: Record<string, string>) => Object.entries(amounts).map(([key, amount]) => ({ key, color: key as 'G', amount }));
-async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'target' | 'replace' | 'players' | 'triggers' | 'sacrifice' | 'stay', options: { forecast?: object[]; signets?: boolean; drafted?: Record<string, object[]>; unmet?: boolean; was?: boolean; looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; spends?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; anyColor?: boolean; doubled?: boolean; watching?: boolean; umbras?: boolean; hit?: boolean; piles?: boolean; leaves?: boolean; declared?: boolean; asks?: boolean; tappers?: 'G' | 'GW'; short?: boolean | 'unplanned'; creatures?: boolean; full?: boolean; modes?: string[]; many?: number; nothing?: boolean; optional?: boolean; pairs?: boolean; reserve?: Record<string, string>; stop?: SeatResume['stop']; yard?: boolean; walker?: boolean; stopped?: boolean; priced?: boolean } = {}) {
+async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'target' | 'replace' | 'players' | 'triggers' | 'sacrifice' | 'stay', options: { forecast?: object[]; signets?: boolean; drafted?: Record<string, object[]>; unmet?: boolean; was?: boolean; looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; spends?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; anyColor?: boolean; doubled?: boolean; watching?: boolean; umbras?: boolean; hit?: boolean; piles?: boolean; leaves?: boolean; declared?: boolean; asks?: boolean; tappers?: 'G' | 'GW'; short?: boolean | 'unplanned'; delve?: number; creatures?: boolean; full?: boolean; modes?: string[]; many?: number; nothing?: boolean; optional?: boolean; pairs?: boolean; reserve?: Record<string, string>; stop?: SeatResume['stop']; yard?: boolean; walker?: boolean; stopped?: boolean; priced?: boolean } = {}) {
   let read = { ...structuredClone(opening.resume), ...options.stop && { lifecycle: { status: 'resource_paused' }, stop: options.stop } } as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
@@ -252,6 +252,8 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     notifyEvents();
     await released;
   };
+  // `delve`: that many cards may pay; the mana paid, core asks which.
+  if (options.delve) (request.shape as { step: object }).step = { ...(request.shape as { step: object }).step, delve: options.delve };
   // `asks`: the first source paid with asks for a creature, then core asks for the rest, its {G} now in reserve.
   let paying = request; const context = read.state.observation.decision_context!;
   // `spends`: the payment is a mana ability's own, which no plan pays.
@@ -286,6 +288,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
       if (pay) payments.push(pay);
       if (pay && options.asks && payments.length === 1) paying = structuredClone(request), put({ token: 'synthetic-ask', reason: { reason: 'chosen_object_cost', action: 'tap' }, candidates: [{ candidate: 'object', object: hand[2]!.handle }], shape: { ...pick, slots: [{ ...pick.slots[0]!, allowed: [0] }] } },
         { candidates: [{ text: 'Card 3', verb: 'Tap' }], source: { ability: 0, kind: 'mana_ability', object: pay.plan[0].source, oracle_id: hand[1]!.oracle_id, text: '' } });
+      if (pay && options.delve) put({ token: 'synthetic-delve', mana_hint: { kind: 'delve' } }, {});
       // A paid plan the host runs to its end answers the payment.
       if (pay && options.late) await commit();
       stops = sent ?? stops;
@@ -644,10 +647,10 @@ test('a source that asks for a creature mid-payment gives its mana to the symbol
   await page.getByRole('button', { name: /^Choosable: Tap, / }).click();
   // Core still offers the source that asked: it is not used twice.
   await expect(paid).toBeAttached();
-  // Nothing is paused once the cost is covered; with a pick taken back, something is owed again.
+  // The question stopped nothing that went wrong: neither with the cost covered nor with a pick taken back is it "paused".
   await expect(page.getByText('Payment paused')).toBeHidden();
   await card(3).click();
-  await expect(page.getByText('Payment paused')).toBeVisible();
+  await expect(page.getByText('Payment paused')).toBeHidden();
   await card(3).click();
   await expect(paid).toBeAttached();
   await page.keyboard.press('Space');
@@ -663,6 +666,20 @@ test('a payment core has no plan for says to tap mana by hand, until the first p
   await expect(note).toBeVisible();
   await page.getByRole('button', { name: /^Choosable: Activate/ }).first().click();
   await expect(note).toBeHidden();
+});
+test('delve says to tap mana first, and one press pays the picks and goes on to the cards to exile', async ({ page }) => {
+  const proof = await host(page, 'board', { delve: 2, short: 'unplanned' }), exile = page.getByRole('button', { name: 'Exile cards' });
+  await expect(page.getByText('then exile up to 2 cards')).toBeVisible();
+  await page.getByRole('button', { name: /^Choosable: Activate mana ability, 4 × / }).click();
+  // A Plains pays generic mana, which leaves {B} to tap for.
+  await expect(page.getByText('then exile up to 1 card')).toBeVisible();
+  await expect(exile).toBeHidden();
+  await page.locator(`[data-play-id="${proof.names[6]}"]`).click();
+  await page.keyboard.press('b');
+  await exile.click();
+  await expect.poll(() => proof.commands).toEqual([{ answer: 'pay', pay: { step: 'finish', undo_on_failure: true } }]);
+  expect(proof.payments).toHaveLength(1);
+  await expect(page.getByText('Payment paused')).toBeHidden();
 });
 test('equivalent payments start once without asking for a plan', async ({ page }) => {
   const proof = await host(page, 'produce', { equivalent: true });

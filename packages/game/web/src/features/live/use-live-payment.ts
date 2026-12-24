@@ -3,7 +3,7 @@ import { PLAY_MANA, type PlayCard, type PlayManaChoice, type PlayManaPool, type 
 import type { DecisionCompletion, DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
 import { adviceAt, announce, autoPayState, costParts, finishAnswer, funders, stillOwed, hybridPick, hybridToken, loadAdvice, optionCostText, paidRows, paysPart, paymentAnchor, anchorKey, paymentSources, planEffects, productions, reservePicks, heldMana, heldPicks, samePart, spentUses, waitingSources, addsNothing, canPayWith, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type CostPart, type PaidRow, type Pilot, type PaymentProgress, type PlannedMana, type Production, type HeldMana, type ManaPool } from '../../decisions/payment.ts';
 import type { LateSpace } from '../../decisions/late-space.ts';
-import { costSymbols, manaNote, manaPool, manaWord, partKey, partSymbol, unasked, type PoolMana } from '../../mana/cost.ts';
+import { costSymbols, costTotal, manaNote, manaPool, manaWord, partKey, partSymbol, unasked, type PoolMana } from '../../mana/cost.ts';
 import { partWords } from '../../presentation/live-mana.ts';
 import type { TableOption, TablePick } from '../../decisions/table-choice.ts';
 import type { LiveDecisionDraft } from '../../session/live-decision.ts';
@@ -20,7 +20,7 @@ const isProduction = (pick: HandPick): pick is Used => 'plan' in pick;
 const isReserve = (pick: HandPick): pick is HeldMana => 'key' in pick;
 /** A source's production, or reserve mana meant for that source. */
 const isFor = (pick: HandPick, id: string) => isProduction(pick) ? pick.plan.source === id : isReserve(pick) && pick.pays.use === 'source' && pick.pays.source === id;
-/** The note a question leaves when it ends a run mid-payment. */
+/** The note when the host hands back a cost its plan covered, without a question. */
 const PAUSED = 'Payment paused';
 /** One kind of the reserve's mana; `group` is its place in the payment's pool, if this payment may spend it. */
 type ManaKind = Omit<PoolMana, 'until'> & { readonly key: string; readonly group?: number | undefined };
@@ -128,7 +128,9 @@ export function useLivePayment({
   // A Pay stands until its payment asks the player something again, or is over.
   if (autopilot.saidPay && !running && current && asked && asked.token !== autopilot.saidPay.token && !autopilot.spending) autopilot.sayPay(null);
   useEffect(() => {
-    if (run && runState === 'stopped' && !autopilot.spending) stopRun(run, PAUSED);
+    // The first part of a cost paid by hand, or a question the cost asks, leaves nothing to say; the empty note
+    // keeps the rest from paying by itself.
+    if (run && runState === 'stopped' && !autopilot.spending) stopRun(run, run.whole && request?.reason.reason === 'mana' ? PAUSED : '');
     else if (run && runState !== 'running') { late.payDone(performance.now()); setRun(null); setResume(null); }
   });
   const shape = asked?.shape.shape === 'pay' ? asked.shape : null;
@@ -378,7 +380,7 @@ export function useLivePayment({
     if (equivalent && !run && ready && !waiting && asked && attempted.current !== identity) {
       attempted.current = identity;
       late.payBegan(payKey!);
-      runPlan({ anchor: payAnchor!, resolving: payResolving, token: asked.token, plan: [], taps: [] }, false);
+      runPlan({ anchor: payAnchor!, resolving: payResolving, token: asked.token, plan: [], taps: [], whole: true }, false);
     }
   });
   // ---- Paying by hand: which part each click pays, always from core's `uses`. ----
@@ -529,7 +531,7 @@ export function useLivePayment({
       const proposal = useFill && answered ? staging : null;
       setResume(edited?.picks && carryKey ? { key: carryKey, from: identity, picks: handPicks(), rows, pool: shape?.pool ?? [] } : null);
       runPlan({ anchor: payAnchor, resolving: payResolving, token: asked.token,
-        plan: [...stagedPlan, ...(proposal?.fill ?? [])], taps: proposal?.taps ?? [], reserve }, true);
+        plan: [...stagedPlan, ...(proposal?.fill ?? [])], taps: proposal?.taps ?? [], reserve, whole: !!paid?.covered }, true);
     } else {
       // Standalone mana abilities have no autopilot anchor. Confirm the atomic activation for the offered source.
       const first = plan[0]?.plan;
@@ -537,19 +539,34 @@ export function useLivePayment({
       else respond(finishAnswer(true));
     }
   };
+  // Pay, Auto and Space wait for core's answer on the staged plan.
+  const payable = answered && !!paid?.covered && !chooser;
   // Keep the secondary route to an output prompt separate from paying a
   // fully funded plan. An alternative cost (convoke, improvise, waterbend, delve) holds
   // the same slot from open, never swallowed by a suggested plan: it finishes
   // mana now. Lands staged by hand turn it into that plan's Continue when one
   // is due, else hold it disabled.
   const manualRoute = !payKey || !pilot || !advise || readNow === 'failed' || !asked?.cancel;
-  const continuing = (!payer || !!plan.length) && !insufficient && !paid?.covered && !paid?.funding && !chooser &&
-    (plan.length ? (answered || !advise) && (manualRoute || offeredAdvice?.advice.kind === 'none' || !!adviceRead?.uncounted || plan.some(p => !p.mana.length))
+  // CR 702.66a: core counts the cards that can pay generic mana, and asks which only once mana can pay the rest.
+  const delve = produce?.delve ?? null, generic = Number(remaining?.generic ?? 0);
+  const afterDelve = delve && generic && remaining && !running && !insufficient && !told?.covered ? { ...remaining, generic: String(Math.max(0, generic - delve)) } : null;
+  /** How many cards delve can still exile, what mana has to pay besides, if anything, and whether Pay is ready without. */
+  const exile = afterDelve ? { cards: Math.min(delve!, generic), rest: costTotal(afterDelve) ? afterDelve : null, instead: payable } : null;
+  const exiles = !!exile && !exile.rest && !payer;
+  const continuing = (!payer || !!plan.length) && (delve === null || !!payer || exiles || plan.some(p => !p.mana.length)) && !insufficient && !paid?.covered && !paid?.funding && !chooser &&
+    (plan.length ? (answered || !advise) && (manualRoute || exiles || offeredAdvice?.advice.kind === 'none' || !!adviceRead?.uncounted || plan.some(p => !p.mana.length))
       : manualRoute);
+  /** Pays the picks, then goes on to the question which cards to exile. */
+  const exiling = useRef<{ readonly key: string | null; readonly token: DecisionRequest['token'] } | null>(null);
+  const exileCards = () => { if (!ready || !asked) return; exiling.current = { key: payKey, token: asked.token }; pay(); };
+  useEffect(() => {
+    if (!exiling.current || !ready || !asked) return;
+    const { key, token } = exiling.current;
+    exiling.current = null;
+    if (key === payKey && token !== asked.token && hint === 'delve') respond(finishAnswer(true));
+  });
   const finishing = !!alternative && !!explanation?.submit && !manual.length && !chooser;
   const proceed = finishing || continuing || !!alternative;
-  // Pay, Auto and Space wait for core's answer on the staged plan.
-  const payable = answered && !!paid?.covered && !chooser;
   const paySpace = ready && produce && !production && payable ? pay : null;
   const staged = running ? plan : manual;
   // A source core's count leaves idle was not used, and must not look so.
@@ -647,9 +664,9 @@ export function useLivePayment({
     .map(({ by, read }) => `${cardAt(by)?.face.name ?? 'This'} may ${read.saves ? by === spell ? 'be sacrificed' : 'counter this' : 'get less from this mana'}`).join(' · ') : '';
   // What is picked or paid already covers the cost: nothing is paused, and Pay is ready.
   const resumed = note?.text === PAUSED && !!(told ?? staging?.paid)?.covered;
-  const attention = refused ? "That mana can't pay for this" : note && !resumed && note.key === payKey && note.resolving === payResolving ? note.text : null;
-  // Core has no plan of its own, which doesn't say the player has none.
-  const unplanned = handed && !!produce && !run && !insufficient && !attention && !picks.length && !produce.tapped.length
+  const attention = refused ? "That mana can't pay for this" : note && !resumed && note.key === payKey && note.resolving === payResolving ? note.text || null : null;
+  // Core has no plan of its own, which doesn't say the player has none. The bar says how delve pays.
+  const unplanned = handed && delve === null && !!produce && !run && !insufficient && !attention && !picks.length && !produce.tapped.length
     && !!readNow && readNow !== 'failed' && readNow.advice.kind === 'none' && !paid?.covered;
   const retryAdvice = !insufficient && (readNow === 'failed' || probeFailed) ? () => { setAdviceRead(null); setRetries(n => n + 1); } : null;
 
@@ -657,7 +674,7 @@ export function useLivePayment({
     payKey, sources, production, payStack, payResolving, payment, running, shape, produce, ready, nameOf, available,
     edited, manual, chooser, stage, openChooser, resetEdit, equivalent, readNow, staging, answered, advised, suggested, fill, plan, payLabel, auto, laid, unseen, creatures,
     paid, symbols, links, lines, step, probing, probe, movable, awaiting, leftOut, markOf, paysFor, reserveMana, takeReserve, poolLeft, dark, handed, tapPayers, tapReserved, tapSuggest, tapVerb, tappable, tapFor, tapsOnClick, alternative,
-    waterbend: produce?.waterbend ?? null, delve: produce?.delve ?? null, insufficient, undo, cancel, runPlan, chooseSource, choices, manaAmount, follow, orderAt, activate, halvesPick,
+    waterbend: produce?.waterbend ?? null, exile, exileCards: exiles ? exileCards : null, insufficient, undo, cancel, runPlan, chooseSource, choices, manaAmount, follow, orderAt, activate, halvesPick,
     pay, finishing, continuing, proceed, payable, paySpace, staged, used, tapKey, attention, unplanned, retryAdvice,
     stays: stays?.key === requestKey && stays.text || null,
   };

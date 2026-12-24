@@ -303,6 +303,8 @@ export interface AutoPayRun {
   readonly taps: StagedPayment['taps'];
   /** The reserve mana picked by hand; absent, core spends what it advised. */
   readonly reserve?: readonly ReservePick[] | undefined;
+  /** By core's count it pays the whole cost: false for the first part of one, paid by hand. */
+  readonly whole: boolean;
 }
 
 /** A run from advice for the current decision at `revision`, or null when
@@ -312,7 +314,7 @@ export function startAutoPay(advice: PaymentAdviceResponse | 'failed' | null, de
   if (!advice || advice === 'failed' || !advised || advised.kind === 'none' || !decision || revision === null || advice.token !== decision.token
     || advice.revision !== revision || decision.shape.shape !== 'pay' || anchorKey(paymentAnchor(decision, view)) !== anchorKey(advised.anchor)) return null;
   return { anchor: advised.anchor, resolving: advised.anchor.anchor === 'stack' && !!view.stack.at(-1)?.cast_complete, token: decision.token, plan: advised.kind === 'plan' ? advised.activations : [],
-    taps: advised.kind === 'plan' ? advised.taps : [] };
+    taps: advised.kind === 'plan' ? advised.taps : [], whole: true };
 }
 
 export type ManaColor = 'W' | 'U' | 'B' | 'R' | 'G' | 'C';
