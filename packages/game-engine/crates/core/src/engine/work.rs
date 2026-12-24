@@ -805,7 +805,7 @@ fn query_unit(
             };
             Ok(Some(QueryValue::Observation(Observation {
                 card_looks: Default::default(),
-            combat_forecast: vec![],
+                combat_forecast: vec![],
                 observation_version: crate::formats::OBSERVATION_VERSION,
                 decision_context: txn
                     .permitted_decision_context(builder.view.viewer, builder.decision.as_ref()),
@@ -850,7 +850,7 @@ fn query_unit(
                     // builder scratch intact for exact saved-work recovery.
                     *observation = Some(Box::new(Observation {
                         card_looks: Default::default(),
-            combat_forecast: vec![],
+                        combat_forecast: vec![],
                         observation_version: crate::formats::OBSERVATION_VERSION,
                         decision_context: txn.permitted_decision_context(
                             builder.view.viewer,

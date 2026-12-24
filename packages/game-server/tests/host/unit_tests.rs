@@ -2655,6 +2655,90 @@ mod worker {
         }
         assert_eq!(shown(&worker), vec![None; 4]);
     }
+    /// Every copy but half of each deck's Forests came in with a look that names
+    /// its card, and the same game without looks never differs.
+    #[test]
+    fn a_card_shows_its_look_to_who_can_see_it_and_nothing_else_changes() {
+        let config = super::pod_config();
+        let look = |oracle_id: &str, copy| format!("{}-{copy}", &oracle_id[..8]);
+        let looks = config.decks.each_ref().map(|deck| {
+            let rows = deck.cards.iter().map(|row| {
+                let looked = row.count / (1 + u32::from(row.oracle_id == FOREST));
+                let copies = (0..looked).map(|copy| Some(look(&row.oracle_id, copy % 2)));
+                (row.oracle_id.clone(), copies.collect::<Vec<_>>())
+            });
+            rows.collect::<std::collections::BTreeMap<_, _>>()
+        });
+        let mut many = looks.clone();
+        (many[0].values_mut().next().unwrap()).extend(vec![None; 100]);
+        let start = |looks| MatchStart::Decks {
+            config: config.clone(),
+            looks,
+        };
+        assert!(start(looks.clone()).check_looks().is_ok());
+        assert!(start(many).check_looks().is_err());
+        let (temp, plain) = (Temp::new(), Temp::new());
+        let create = |temp: &Temp, start| {
+            let mut worker =
+                Worker::create(&temp.pod(), catalog(), start, "a1", Instant::now()).unwrap();
+            // Time never ends a step, so both games take the same ones.
+            worker.step_budget = Duration::from_secs(600);
+            worker.set_automation(super::seats("bot,bot,bot,bot"));
+            worker
+        };
+        let mut worker = create(&temp, start(looks));
+        let mut bare = create(&plain, start(Default::default()));
+        let mut streams: [Followed; 4] = Default::default();
+        let (mut shown, mut unlooked) = (std::collections::BTreeSet::new(), 0);
+        let mut recovered = false;
+        loop {
+            for w in [&mut worker, &mut bare] {
+                w.step(now(w), Worker::advance).unwrap();
+            }
+            assert_eq!(worker.state_sha256(), bare.state_sha256());
+            let mut turn = 0;
+            for (seat, stream) in (0..).zip(&mut streams) {
+                let view = follow(&worker, seat, stream);
+                turn = view["view"]["turn"]["number"].as_u64().unwrap();
+                let empty = serde_json::json!({});
+                let looks = view.get("card_looks").unwrap_or(&empty);
+                let mut looks = looks.as_object().unwrap().clone();
+                for row in view["view"]["objects"].as_array().unwrap() {
+                    let (card, zone) = (row["oracle_id"].as_str().unwrap(), &row["zone"]);
+                    match looks.remove(row["handle"].as_str().unwrap()) {
+                        Some(look) => {
+                            let look = look.as_str().unwrap();
+                            assert!(look.starts_with(&card[..8]));
+                            shown.insert((card.to_owned(), look.to_owned()));
+                        }
+                        None if card == FOREST => unlooked += 1,
+                        None => assert!(card.is_empty() || row.get("copied_oracle_id").is_some()),
+                    }
+                    assert!(zone["zone"] != "hand" || zone["owner"] == seat);
+                }
+                assert!(looks.is_empty(), "a look without a card this seat sees");
+            }
+            if turn > 4 && recovered {
+                break;
+            }
+            if turn > 2 && !recovered {
+                recovered = true;
+                let before = last_view(&worker);
+                drop(worker);
+                worker = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
+                worker.step_budget = bare.step_budget;
+                worker.set_automation(super::seats("bot,bot,bot,bot"));
+                assert_eq!(last_view(&worker), before);
+            }
+        }
+        assert!(unlooked > 0);
+        let forests = shown.iter().filter(|(card, _)| card == FOREST);
+        assert_eq!(forests.count(), 2);
+        assert!(!last_view(&bare).contains("card_looks"));
+    }
+    fn last_view(worker: &Worker) -> String {
+        canonical(&worker.resume(0).unwrap()).unwrap()
+    }
     #[test]
     fn a_board_match_plays_on_and_recovers_and_a_refused_one_leaves_nothing() {
         // Bake into a Pie, which is on no seat's list.

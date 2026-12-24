@@ -85,15 +85,13 @@ impl MatchStart {
     pub fn check_looks(&self) -> Result<(), String> {
         let short = |look: &String| (1..=MAX_LOOK_BYTES).contains(&look.len());
         let fit = match self {
-            Self::Decks { config, looks } => {
-                config.decks.iter().zip(looks).all(|(deck, looks)| {
-                    looks.iter().all(|(oracle_id, copies)| {
-                        let row = deck.cards.iter().find(|row| row.oracle_id == *oracle_id);
-                        row.is_some_and(|row| copies.len() <= row.count as usize)
-                            && copies.iter().flatten().all(short)
-                    })
+            Self::Decks { config, looks } => config.decks.iter().zip(looks).all(|(deck, looks)| {
+                looks.iter().all(|(oracle_id, copies)| {
+                    let row = deck.cards.iter().find(|row| row.oracle_id == *oracle_id);
+                    row.is_some_and(|row| copies.len() <= row.count as usize)
+                        && copies.iter().flatten().all(short)
                 })
-            }
+            }),
             Self::Board { board, looks, .. } => looks.iter().all(|(handle, look)| {
                 short(look) && board.owned_cards().any(|(_, card, _)| card == handle)
             }),

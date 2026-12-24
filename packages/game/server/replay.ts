@@ -159,6 +159,7 @@ function validateReplay(json: string, game: GameRecord) {
   if (!isRecord(input.pools)) invalid();
   checkKeys(input.pools, new Set([...POOLED_KEYS, "looks"]));
   const pools = input.pools as ReplayPools;
+  const { looks: _, ...rows } = pools;
   let weight = 0;
   for (const key of POOLED_KEYS) {
     if (!Array.isArray(pools[key]) || pools[key].length > MAX_REPLAY_POOL) invalid();
@@ -203,7 +204,7 @@ function validateReplay(json: string, game: GameRecord) {
       for (const idx of view[key]) int(idx, 0, pools[key].length - 1);
     }
     // Validate each pooled row once with the SDK, never expanding repeated references.
-    const observation = { ...obs, view: { ...view, ...(index === 0 ? pools : { objects: [], stack: [], players: [], commanders: [] }) } };
+    const observation = { ...obs, view: { ...view, ...(index === 0 ? rows : { objects: [], stack: [], players: [], commanders: [] }) } };
     const looks = rawStep.looks as StoredReplayStep["looks"];
     if (looks !== undefined) {
       if (!Array.isArray(looks) || looks.length > view.objects.length) invalid();
