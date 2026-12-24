@@ -1027,7 +1027,8 @@ test('replay marks confirmed choices once and skips cancelled answers', () => {
   const objects = Array.from({ length: 647 }, (_, i) => card('o' + i, 'bear', field));
   const pile = Array.from({ length: 321 }, (_, i) => spell('s' + i));
   const resolving = steps(...pile.map((_, i) => view({ round: 2, turn: 5, objects, stack: pile.slice(i) })));
-  replay.append(resolving.map(s => ({ ...s, observation: { ...s.observation, decision: null, decision_context: null } })));
+  const card_looks = Object.fromEntries(objects.map((o, i) => [o.handle, `look${i % 3}`]));
+  replay.append(resolving.map(s => ({ ...s, observation: { ...s.observation, decision: null, decision_context: null, card_looks } })));
   const pres = presentation as unknown as PresentationArtifact;
   const packed = replay.pack({ protocol_version: 2, match_id: 'm1', viewer: 0, engine_build_id: 'e', server_build_id: 's', catalog_sha256: pres.catalog_sha256, profile: 'p', next: resolving.at(-1)!.cursor, state: { status: 'available', observation: c!.observation }, lifecycle: null, outcome: { outcome: 'win', player: 0 } }, pres)!;
   assert.match(packed.metadata!.cards[0]!.faces[0]!.image_url!, /^\/api\/card-images\/private\/grid\//);
@@ -1035,5 +1036,8 @@ test('replay marks confirmed choices once and skips cancelled answers', () => {
   assert.deepEqual(restored.recording.timeline().decisions, [1]);
   assert.equal(restored.recording.at(restored.recording.timeline().rounds.get(2)!).step.observation.view.stack[0]!.spell, 's0');
   assert.equal(restored.recording.steps.at(-1)!.observation.view.stack[0]!.spell, 's320');
+  assert.deepEqual(restored.recording.steps.at(-1)!.observation.card_looks, card_looks);
+  assert.equal(restored.recording.steps[0]!.observation.card_looks, undefined);
+  assert.equal(packed.pools.looks!.length, objects.length);
   assert.equal(restored.recording.steps[0]!.observation.decision?.token, decision.token);
 });

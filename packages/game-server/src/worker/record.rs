@@ -204,7 +204,7 @@ pub(super) fn publications(
         let mut buf = Vec::with_capacity(16 * 1024);
         let forecasts = game.combat_forecasts();
         for seat in 0..4u8 {
-            let committed = observe_committed(game, seat, &forecasts)?;
+            let committed = observe_committed(game, seat, &forecasts, previous.looks())?;
             let index = usize::from(seat);
             after.ready[index] = committed.decision.is_some();
             let decision = committed.decision.as_ref().map(|d| d.id.0.clone());

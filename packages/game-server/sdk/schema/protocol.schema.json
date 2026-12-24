@@ -7554,6 +7554,13 @@
     "Observation": {
       "additionalProperties": false,
       "properties": {
+        "card_looks": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The look each physical card came into the game with, for every row of\n`view.objects` that names this viewer that card and shows its own\nprinting: never a token, a copy or a card the viewer can't identify.\nDisplay only; no rule reads it.\nThe host fills it; the engine leaves it empty.",
+          "type": "object"
+        },
         "combat_forecast": {
           "description": "CR 510: what the attack under way would do to each player and planeswalker\nattacked.\nThe host fills it; the engine leaves it empty.",
           "items": {
@@ -12689,6 +12696,13 @@
         "set": {
           "additionalProperties": false,
           "properties": {
+            "card_looks": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "The look each physical card came into the game with, for every row of\n`view.objects` that names this viewer that card and shows its own\nprinting: never a token, a copy or a card the viewer can't identify.\nDisplay only; no rule reads it.\nThe host fills it; the engine leaves it empty.",
+              "type": "object"
+            },
             "combat_forecast": {
               "description": "CR 510: what the attack under way would do to each player and planeswalker\nattacked.\nThe host fills it; the engine leaves it empty.",
               "items": {
