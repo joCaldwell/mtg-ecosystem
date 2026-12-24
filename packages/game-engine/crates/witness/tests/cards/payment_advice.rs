@@ -1296,6 +1296,8 @@ fn mana_hints_match_the_payment_that_follows() {
         record!("69d4ecac-4735-4667-bfc1-c8800b436d08"),
         record!("f1266a1b-bae6-4ded-b4d5-7586a5b6c5d0"),
         record!("1861e642-21d5-4232-89f3-b5557f2946c1"),
+        record!("eaabd151-2160-4bff-82c0-3fa88659be98"),
+        record!("68954295-54e3-4303-a6bc-fc4547a4e3a3"),
         record!("faa0055b-c1d2-4ce7-875f-41b4be8030bd"),
         record!("4eafe717-4ba4-4901-8c67-11757230eb54"),
         record!("4ea488b2-5ba0-4565-b928-570c8e03b926"),
@@ -1454,6 +1456,13 @@ fn mana_hints_match_the_payment_that_follows() {
             "",
             "cast 0",
             true,
+        ),
+        // CR 113.6b, 702.10b: Anger gives haste once the Tower has sacrificed it.
+        (
+            "0H Grizzly Bears; 0H Llanowar Elves; 0B Forest; 0B Anger; 0B Mountain; 0B Phyrexian Tower",
+            "cast 1; pay 2; settle_stack",
+            "cast 0; mana 5.1; pickc 3; mana 1; pay -; settle_stack; chk zone 0=B",
+            false,
         ),
         // CR 611.3a, 700.5, 702.176a: a permanent that only stops being a
         // creature hides no shortage, but may make mana while it is one.
