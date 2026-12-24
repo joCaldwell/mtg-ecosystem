@@ -332,18 +332,7 @@ fn shown_card(cx: &StepCx<'_>, of: &ast::ObjectRef) -> Result<Option<SetExpr>, F
 
 /// Whether a bound X's value itself reads the announced X.
 pub(super) fn contains_x(amount: &Amount) -> bool {
-    match amount {
-        Amount::Var {
-            of: Ref::AnnouncedX,
-        } => true,
-        Amount::Times { of, .. } => contains_x(of),
-        Amount::Sum { terms } => terms.iter().any(contains_x),
-        Amount::Difference {
-            minuend,
-            subtrahend,
-        } => contains_x(minuend) || contains_x(subtrahend),
-        _ => false,
-    }
+    amount.is_announced_x() || amount.parts().any(contains_x)
 }
 
 /// CR 107.3, 608.2h: the number "where X is" says X is, for the steps of the

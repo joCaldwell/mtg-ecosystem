@@ -284,26 +284,12 @@ impl Walk<'_, '_> {
                 Atom::ControlledBy { player }
                 | Atom::OwnedBy { player }
                 | Atom::CommanderOf { player } => self.player(player)?,
-                // CR 105.2, 608.2h: a filter compares each candidate with
-                // its value; no candidate reader counts colours, so a colour
-                // count there is refused rather than read as zero.
                 Atom::Power { value, .. }
                 | Atom::Toughness { value, .. }
                 | Atom::ManaValue { value, .. } => {
                     if let Some((of, what)) = atom.answer_read() {
                         self.expect(&of, &[RefKind::Value(what)], "chosen number")?;
                         continue;
-                    }
-                    if value.any_ask(|ask| {
-                        matches!(
-                            ask,
-                            Ask::Things {
-                                fact: OfThings::Distinct(_),
-                                ..
-                            }
-                        )
-                    }) {
-                        return kind("distinct count inside a filter comparison");
                     }
                     self.amount(value)?
                 }

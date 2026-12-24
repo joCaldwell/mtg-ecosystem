@@ -165,7 +165,7 @@ impl Walk<'_, '_> {
             if total.as_fixed().is_some_and(Quantity::is_negative) {
                 return kind("negative division total");
             }
-            self.counts(Read::Flat, total)?;
+            self.counts(Read::Step, total)?;
         }
         self.bind(var, RefKind::Pool)?;
         self.permanent_choices.push((var, among.clone(), false));

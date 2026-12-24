@@ -47,6 +47,45 @@ pub(super) fn compare(
     }
 }
 
+/// CR 105.2: "[color] is the most common color among [set] or is tied for
+/// most common": something is that color, and no color is on more of them.
+pub(super) fn most_common_color(
+    site: &Site<'_>,
+    most: &ast::ConditionMostCommonColor,
+) -> Result<Cond, Failure> {
+    let ast::ConditionMostCommonColor { color, among, ties } = most;
+    let ast::ObjectRef::All(all) = among.as_ref() else {
+        return Err((site.reject)("most_common_color:set"));
+    };
+    require(
+        site,
+        *ties == ast::ConditionMostCommonColorTies::Included,
+        "most_common_color:alone",
+    )?;
+    let set = (site.set)(&all.filter, None)?;
+    let mut of_color = set.clone();
+    let kir::SetExpr::Matching { filter, .. } = &mut of_color else {
+        return Err((site.reject)("most_common_color:set"));
+    };
+    filter.0.push(Atom::Color {
+        color: crate::operands::color(color),
+    });
+    let count = kir::Amount::Count { set: of_color };
+    Ok(Cond::All {
+        conditions: vec![
+            fixed_compare(count.clone(), Cmp::AtLeast, 1.into()),
+            compare_amounts(
+                count,
+                ast::ComparisonOp::Ge,
+                kir::Amount::MostAlike {
+                    set,
+                    sharing: kir::SharedCharacteristic::Color,
+                },
+            ),
+        ],
+    })
+}
+
 /// CR 107.1b, 608.2h: "if its power is less than the number of ...": both
 /// read as the condition is.
 fn between(site: &Site<'_>, path: &str, compare: &ast::ConditionCompare) -> Result<Cond, Failure> {

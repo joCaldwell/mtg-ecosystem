@@ -973,7 +973,7 @@ fn only_falls(amount: &Amount, board: BoardReads) -> bool {
         Row::Math(Math::Times(factor)) if factor.is_negative() => false,
         // What is taken away may fall too.
         Row::Math(Math::Difference | Math::Among(_)) => false,
-        Row::Math(Math::Times(_) | Math::Fraction | Math::Sum(_)) => {
+        Row::Math(Math::Times(_) | Math::Fraction | Math::Sum(_) | Math::GreaterOf(_)) => {
             amount.parts().all(|part| only_falls(part, board))
         }
     }

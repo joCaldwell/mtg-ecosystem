@@ -196,8 +196,12 @@ impl Stat {
 impl DistinctCharacteristic {
     pub fn needs(self) -> Needs {
         match self {
-            Self::CardType | Self::BasicLandType => Needs::settled(Layer::Type),
+            Self::Name | Self::ManaValue => Needs::settled(Layer::Copy),
+            Self::CardType | Self::BasicLandType | Self::CreatureType => {
+                Needs::settled(Layer::Type)
+            }
             Self::Color => Needs::settled(Layer::Color),
+            Self::CounterKind => Needs::default(),
             Self::Power => Stat::Power.needs(),
         }
     }

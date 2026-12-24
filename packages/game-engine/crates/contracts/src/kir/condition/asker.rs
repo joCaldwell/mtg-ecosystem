@@ -261,7 +261,7 @@ impl Knows for Asker<'_> {
             }
             Ask::Player { who, fact } => {
                 let known = match fact {
-                    OfPlayer::Life | OfPlayer::StartingLife => self.one(who),
+                    OfPlayer::Life | OfPlayer::StartingLife | OfPlayer::Party => self.one(who),
                     OfPlayer::Counters | OfPlayer::Number => self.player(who),
                     OfPlayer::Devotion(colors) => {
                         self.one(who) && !colors.is_empty() && !colors.contains(&Color::C)
@@ -294,7 +294,11 @@ impl Knows for Asker<'_> {
     fn works_out(&self, math: Math<'_>) -> Result<(), KirError> {
         match math {
             Math::Among(players) => open(self.player(players), "player_domain"),
-            Math::Times(_) | Math::Fraction | Math::Sum(_) | Math::Difference => Ok(()),
+            Math::Times(_)
+            | Math::Fraction
+            | Math::Sum(_)
+            | Math::GreaterOf(_)
+            | Math::Difference => Ok(()),
         }
     }
     fn may_lack(&self, ask: Ask<'_>) -> bool {

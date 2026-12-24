@@ -4,10 +4,11 @@
 //! instruction takes less than none as none (CR 107.1b).
 use super::meaning::Found;
 use super::*;
+use crate::query::ObjectFacts as _;
 use kir::control;
 use mtg_contracts::kir::{
     CounterKind, DistinctCharacteristic, Domain, Extremum, HistoryQuery, HistoryWindow, Past,
-    SetExpr, StepRole,
+    SetExpr, SharedCharacteristic, StepRole,
 };
 use mtg_contracts::{CastOptionKey, PaidOptions};
 use std::borrow::Cow;
@@ -31,6 +32,20 @@ macro_rules! present {
     };
 }
 
+/// CR 201.2b: the most things of which no two share a name, by the names of
+/// each. One with two names (CR 709.5) is tried in and out; one with none
+/// never counts.
+fn differently_named(mut names: BTreeSet<Vec<String>>) -> usize {
+    names.retain(|own| !own.is_empty());
+    let Some(several) = names.iter().find(|own| own.len() > 1).cloned() else {
+        return names.len();
+    };
+    names.remove(&several);
+    let mut apart = names.clone();
+    apart.retain(|own| own.iter().all(|name| !several.contains(name)));
+    (1 + differently_named(apart)).max(differently_named(names))
+}
+
 fn counted(n: usize) -> Result<Quantity, String> {
     let n = i64::try_from(n).map_err(|_| "count exceeds object limit")?;
     Ok(n.into())
@@ -46,6 +61,13 @@ impl<'a> Binder<'a> {
                     sum.add(&present!(self.number(txn, term)?));
                 }
                 sum
+            }
+            Amount::GreaterOf { terms } => {
+                let mut greatest = None;
+                for term in terms {
+                    greatest = greatest.max(Some(present!(self.number(txn, term)?)));
+                }
+                greatest.ok_or("the greatest of no numbers")?
             }
             Amount::Difference {
                 minuend,
@@ -99,7 +121,16 @@ impl<'a> Binder<'a> {
                 characteristic,
             } => return self.distinct(txn, set, *characteristic),
             Amount::MostAlike { set, sharing } => {
-                counted(triggers::most_alike(txn, *sharing, &self.facts(txn, set)?)?)?
+                let members = present!(self.found(txn, set)?);
+                counted(match sharing {
+                    SharedCharacteristic::Name => {
+                        triggers::most(self.names(txn, &members)?.into_iter().flatten())
+                    }
+                    sharing => {
+                        let values = self.characteristics(txn, &members, sharing.needs())?;
+                        triggers::most_alike(*sharing, values.iter().map(AsRef::as_ref))
+                    }
+                })?
             }
             Amount::Count { set } => return self.size(txn, set),
             Amount::Var { of } => return self.held(txn, of),
@@ -132,6 +163,7 @@ impl<'a> Binder<'a> {
                 };
                 txn.player_counter_sum(&players, *counter)
             }
+            Amount::Party { player } => return self.party(txn, player),
             Amount::StartingLife { player } => txn
                 .prepared
                 .config
@@ -488,17 +520,96 @@ impl<'a> Binder<'a> {
     /// CR 105.1, 205.2a, 205.3i: how many different values the things `set`
     /// names have.
     fn distinct(&self, txn: &RulesTxn, set: &SetExpr, what: DistinctCharacteristic) -> Number {
-        let mut values: Vec<Cow<'_, Characteristics>> = vec![];
         let members = present!(self.found(txn, set)?);
-        for member in &members {
-            values.push(match member {
-                Found::Now(row) => {
-                    (txn.facts_at(self.at, row, what.needs(), None)?).into_characteristics()
+        match what {
+            DistinctCharacteristic::Name => {
+                let names = self.names(txn, &members)?.into_iter().collect();
+                counted(differently_named(names)).map(Resolved::Present)
+            }
+            DistinctCharacteristic::ManaValue => {
+                let values = present!(self.stats(txn, set, Stat::ManaValue)?);
+                counted(values.into_iter().collect::<BTreeSet<_>>().len()).map(Resolved::Present)
+            }
+            DistinctCharacteristic::CounterKind => {
+                let mut kinds = BTreeSet::new();
+                for member in &members {
+                    match member {
+                        Found::Now(row) => kinds.extend(row.counter_kinds()),
+                        Found::Last(_) => return Err("kinds of counters nothing kept".into()),
+                    }
                 }
-                Found::Last(facts) => Cow::Borrowed(&facts.characteristics),
-            });
+                counted(kinds.len()).map(Resolved::Present)
+            }
+            _ => {
+                let values = self.characteristics(txn, &members, what.needs())?;
+                effects::distinct_values(what, values.iter().map(AsRef::as_ref))
+                    .map(Resolved::Present)
+            }
         }
-        effects::distinct_values(what, values.iter().map(AsRef::as_ref)).map(Resolved::Present)
+    }
+
+    /// CR 201.2, 613.1a: the names of each, which no layer after copying
+    /// changes; none for a face-down one.
+    fn names(&self, txn: &RulesTxn, members: &[Found<'_>]) -> Result<Vec<Vec<String>>, String> {
+        let names = members.iter().map(|member| {
+            let names = match member {
+                Found::Now(row) => {
+                    let facts = txn.object_facts(row);
+                    let names = facts.names().ok_or("a name nothing here holds")?;
+                    return Ok(names.into_iter().map(str::to_owned).collect());
+                }
+                Found::Last(facts) => txn.fact_names(facts)?,
+            };
+            Ok(names.into_iter().map(str::to_owned).collect())
+        });
+        names.collect()
+    }
+
+    fn characteristics<'t>(
+        &'t self,
+        txn: &'t RulesTxn,
+        members: &'t [Found<'t>],
+        needs: mtg_contracts::kir::Needs,
+    ) -> Result<Vec<Cow<'t, Characteristics>>, String> {
+        let values = members.iter().map(|member| {
+            Ok(match member {
+                Found::Now(row) => txn
+                    .facts_at(self.at, row, needs, None)?
+                    .into_characteristics(),
+                Found::Last(facts) => Cow::Borrowed(&facts.characteristics),
+            })
+        });
+        values.collect()
+    }
+
+    /// CR 700.8a-c: the most creatures `player` controls that can each stand
+    /// for another of the four types.
+    fn party(&self, txn: &RulesTxn, player: &PlayerExpr) -> Number {
+        const ROLES: [&str; 4] = ["Cleric", "Rogue", "Warrior", "Wizard"];
+        let set = SetExpr::battlefield(Pred(vec![
+            Atom::Type {
+                kind: CardKind::Creature,
+            },
+            Atom::ControlledBy {
+                player: player.clone(),
+            },
+        ]));
+        let members = present!(self.found(txn, &set)?);
+        let needs = Amount::Party {
+            player: player.clone(),
+        }
+        .needs();
+        // Which roles some of the creatures so far can fill, as bits.
+        let mut filled = BTreeSet::from([0u8]);
+        for c in self.characteristics(txn, &members, needs)? {
+            let mut next = filled.clone();
+            for (role, _) in (ROLES.iter().enumerate()).filter(|(_, role)| c.has_subtype(role)) {
+                next.extend(filled.iter().map(|roles| roles | 1 << role));
+            }
+            filled = next;
+        }
+        let most = filled.iter().map(|roles| roles.count_ones()).max();
+        counted(most.unwrap_or_default() as usize).map(Resolved::Present)
     }
 
     /// CR 102.2-102.3, 608.2h: how many players a set names, with those who

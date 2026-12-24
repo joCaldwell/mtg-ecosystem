@@ -512,6 +512,18 @@ pub(crate) fn distinct_values<'a>(
             ),
             // CR 107.1b, 208.3: a negative power is a value too.
             D::Power => seen.extend(c.power.as_ref().map(|power| format!("{power:?}"))),
+            // CR 205.3m, 702.73a: each creature type there is, for a changeling.
+            D::CreatureType => {
+                let mut own = triggers::CreatureTypeSet::default();
+                own.add(c);
+                if own.every {
+                    seen.extend(mtg_contracts::kir::CreatureType::all().map(String::from));
+                }
+                seen.extend(own.types);
+            }
+            D::Name | D::ManaValue | D::CounterKind => {
+                return Err("a value no characteristics hold".into());
+            }
         }
     }
     let card_types = types.iter().filter(|counted| **counted).count();

@@ -87,6 +87,11 @@ pub enum Amount {
     LifeOf {
         player: PlayerExpr,
     },
+    /// CR 700.8a-c: how many creatures are in `player`'s party: at most one
+    /// each of Cleric, Rogue, Warrior and Wizard.
+    Party {
+        player: PlayerExpr,
+    },
     /// CR 103.4: the life total one player began the game with.
     StartingLife {
         player: PlayerExpr,
@@ -134,6 +139,11 @@ pub enum Amount {
     },
     /// CR 107.1, 208.2a: the sum of two or more numbers.
     Sum {
+        terms: Vec<Amount>,
+    },
+    /// CR 107.1: the greatest of two or more numbers ("A or B, whichever is
+    /// greater").
+    GreaterOf {
         terms: Vec<Amount>,
     },
     /// CR 107.1b: `minuend` minus `subtrahend`. The difference stays signed
@@ -192,6 +202,12 @@ pub enum DistinctCharacteristic {
     BasicLandType,
     Color,
     Power,
+    /// CR 201.2b: the most of them no two of which share a name.
+    Name,
+    ManaValue,
+    /// CR 122.1: the kinds of counters on them.
+    CounterKind,
+    CreatureType,
 }
 
 /// A number fixed by how often the costs `options` were paid.
@@ -228,7 +244,7 @@ impl Amount {
     /// The numbers this one is worked out from; none for a leaf.
     pub fn parts(&self) -> impl Iterator<Item = &Amount> {
         let (list, one, other): (&[Amount], _, _) = match self {
-            Self::Sum { terms } => (terms, None, None),
+            Self::Sum { terms } | Self::GreaterOf { terms } => (terms, None, None),
             Self::Times { of, .. }
             | Self::Fraction { of, .. }
             | Self::Greatest { of, .. }

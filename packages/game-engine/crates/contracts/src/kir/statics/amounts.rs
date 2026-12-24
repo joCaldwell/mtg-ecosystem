@@ -168,20 +168,15 @@ impl<'a> Counting<'a> {
         };
         let board = *zone == ZoneExpr::Battlefield;
         let known = match (self.read, fact) {
-            (Read::Define | Read::Modify(_), OfThings::Distinct(what)) => {
-                what != DistinctCharacteristic::Power
+            (
+                Read::Condition | Read::Cost | Read::Define | Read::Modify(_),
+                OfThings::Distinct(what),
+            ) => {
+                let needs = what.needs();
+                !needs.stats && self.site.moment.supplies(needs.settled)
             }
             (Read::Define | Read::Modify(_), OfThings::Greatest(stat)) => stat == Stat::ManaValue,
-            (
-                Read::Condition | Read::Cost,
-                OfThings::Distinct(DistinctCharacteristic::CardType),
-            ) => {
-                matches!(zone, ZoneExpr::Graveyard { .. })
-            }
             (Read::Condition, OfThings::Alike(_)) => board,
-            (Read::Cost, OfThings::Distinct(what)) => {
-                board && what != DistinctCharacteristic::Power
-            }
             (Read::Cost | Read::Entry(_), OfThings::Total(Stat::ManaValue)) => true,
             (Read::Cost | Read::Entry(_), OfThings::Total(_)) => board,
             (Read::Cost | Read::Entry(_), OfThings::Greatest(stat)) => {
@@ -228,6 +223,8 @@ impl<'a> Counting<'a> {
             OfPlayer::Devotion(colors) => {
                 you && !entry && !colors.is_empty() && colors.iter().all(|c| *c != Color::C)
             }
+            // CR 700.8.
+            OfPlayer::Party => you && !entry && self.site.moment.supplies(Some(Layer::Type)),
             OfPlayer::CommanderColors => false,
             OfPlayer::Number => {
                 (who.is_opponents_of_you() || *who == PlayerExpr::EachPlayer)

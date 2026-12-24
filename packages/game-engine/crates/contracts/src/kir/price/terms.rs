@@ -149,7 +149,9 @@ impl Knows for LifePrice {
         match math {
             Math::Fraction => Ok(()),
             Math::Sum(_) => refused("sum"),
-            Math::Times(_) | Math::Difference | Math::Among(_) => refused("amount"),
+            Math::Times(_) | Math::GreaterOf(_) | Math::Difference | Math::Among(_) => {
+                refused("amount")
+            }
         }
     }
 }

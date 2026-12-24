@@ -33,7 +33,7 @@ pub(super) fn support(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Instr
 /// them, and puts N +1/+1 counters on it. Not targeted; a tie is the
 /// controller's choice and with no creature nothing happens.
 pub(super) fn bolster(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Instruction, Failure> {
-    let count = crate::operands::fixed_positive_amount(amount)?;
+    let count = cx.number(amount)?;
     let you = PlayerExpr::you(cx.context);
     let yours = || {
         Pred(vec![
@@ -84,7 +84,7 @@ pub(super) fn bolster(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Instr
                     pool: Ref::BoundVar { id: chosen.id() },
                 },
                 kir::CounterKind::PlusOnePlusOne,
-                Amount::Fixed { value: count },
+                count,
             ))),
             keep: None,
         },

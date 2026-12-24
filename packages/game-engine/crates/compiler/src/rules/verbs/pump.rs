@@ -34,8 +34,8 @@ pub(super) fn lower(
             (per_object(power, &count)?, per_object(toughness, &count)?)
         }
         (None, bound) => (
-            delta(power, bound.as_ref())?,
-            delta(toughness, bound.as_ref())?,
+            delta(cx, power, bound.as_ref())?,
+            delta(cx, toughness, bound.as_ref())?,
         ),
     };
     Ok(cx.act(continuous::effect(
@@ -141,8 +141,21 @@ fn per_object(value: &ast::SignedAmount, count: &Amount) -> Result<Amount, Failu
 }
 
 /// CR 107.3: "+X" reads the announced or bound X; "-X" is its negative.
-fn delta(value: &ast::SignedAmount, bound: Option<&Amount>) -> Result<Amount, Failure> {
+fn delta(
+    cx: &mut StepCx<'_>,
+    value: &ast::SignedAmount,
+    bound: Option<&Amount>,
+) -> Result<Amount, Failure> {
     let negative = *value.sign == ast::SignedAmountSign::Minus1;
+    if let ast::Amount::Product(product) = &*value.amount
+        && let [each @ ast::Amount::Fixed(_), of] = product.factors.as_slice()
+    {
+        let each = ast::SignedAmount {
+            sign: value.sign.clone(),
+            amount: Box::new(each.clone()),
+        };
+        return per_object(&each, &cx.number(of)?);
+    }
     if matches!(*value.amount, ast::Amount::X(_)) {
         let magnitude = bound.cloned().unwrap_or_else(Amount::announced_x);
         Ok(signed(magnitude, negative))

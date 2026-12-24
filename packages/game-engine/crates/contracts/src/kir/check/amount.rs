@@ -32,6 +32,7 @@ impl Walk<'_, '_> {
         if matches!(
             amount,
             Amount::Sum { .. }
+                | Amount::GreaterOf { .. }
                 | Amount::Difference { .. }
                 | Amount::Times { .. }
                 | Amount::Fraction { .. }
@@ -191,7 +192,9 @@ impl Walk<'_, '_> {
                 self.amount(of)
             }
             Amount::Times { of, .. } => self.amount(of),
-            Amount::Sum { terms } => terms.iter().try_for_each(|term| self.amount(term)),
+            Amount::Sum { terms } | Amount::GreaterOf { terms } => {
+                terms.iter().try_for_each(|term| self.amount(term))
+            }
             Amount::Difference {
                 minuend,
                 subtrahend,
@@ -201,6 +204,7 @@ impl Walk<'_, '_> {
             }
             Amount::Devotion { player, .. }
             | Amount::LifeOf { player }
+            | Amount::Party { player }
             | Amount::StartingLife { player } => self.player(player),
             // CR 122.1: a player's counters are read at runtime.
             Amount::PlayerCounters { player, .. } => {

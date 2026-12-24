@@ -190,14 +190,7 @@ fn grant_step(
 }
 fn reads_announced_x(change: &Change) -> bool {
     fn reads(amount: &Amount) -> bool {
-        match amount {
-            Amount::Var {
-                of: Ref::AnnouncedX,
-            } => true,
-            Amount::Times { of, .. } => reads(of),
-            Amount::Sum { terms } => terms.iter().any(reads),
-            _ => false,
-        }
+        amount.is_announced_x() || amount.parts().any(reads)
     }
     match change {
         Change::PowerToughness { power, toughness } => reads(power) || reads(toughness),

@@ -149,13 +149,16 @@ fn amount_names(amount: &Amount, named: Ref) -> bool {
                 || amount_names(of, named)
         }
         Amount::Times { of, .. } | Amount::Fraction { of, .. } => amount_names(of, named),
-        Amount::Sum { terms } => terms.iter().any(|term| amount_names(term, named)),
+        Amount::Sum { terms } | Amount::GreaterOf { terms } => {
+            terms.iter().any(|term| amount_names(term, named))
+        }
         Amount::Difference {
             minuend,
             subtrahend,
         } => amount_names(minuend, named) || amount_names(subtrahend, named),
         Amount::Devotion { player, .. }
         | Amount::LifeOf { player }
+        | Amount::Party { player }
         | Amount::StartingLife { player }
         | Amount::CommanderIdentityColors { player }
         | Amount::PlayerCounters { player, .. } => player_names(player, named),

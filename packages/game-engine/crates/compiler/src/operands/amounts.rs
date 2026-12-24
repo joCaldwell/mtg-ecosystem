@@ -301,6 +301,15 @@ pub(crate) fn lower_number(at: &mut dyn Place, amount: &ast::Amount) -> Result<A
             }
             Amount::Sum { terms }
         }
+        A::GreaterOf(greater) => {
+            let (a, b) = &greater.of;
+            Amount::GreaterOf {
+                terms: vec![lower_number(at, a)?, lower_number(at, b)?],
+            }
+        }
+        A::PartySize(party) => Amount::Party {
+            player: at.player(&party.who)?,
+        },
         A::Minus(difference) => Amount::Difference {
             minuend: Box::new(lower_number(at, &difference.a)?),
             subtrahend: Box::new(lower_number(at, &difference.b)?),
@@ -347,6 +356,10 @@ pub(crate) fn lower_number(at: &mut dyn Place, amount: &ast::Amount) -> Result<A
                     C::CardType => kir::DistinctCharacteristic::CardType,
                     C::BasicLandType => kir::DistinctCharacteristic::BasicLandType,
                     C::Power => kir::DistinctCharacteristic::Power,
+                    C::Name => kir::DistinctCharacteristic::Name,
+                    C::ManaValue => kir::DistinctCharacteristic::ManaValue,
+                    C::CounterKind => kir::DistinctCharacteristic::CounterKind,
+                    C::CreatureType => kir::DistinctCharacteristic::CreatureType,
                     other => {
                         let what = format!("distinct_count:{}", variant(&other));
                         return Err(operand("amount", what));

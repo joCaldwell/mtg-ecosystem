@@ -6,8 +6,6 @@ use super::*;
 pub(super) enum Read {
     /// An instruction of a program, with what its other steps left.
     Step,
-    /// An instruction that is read apart from any other.
-    Flat,
     /// CR 611.2c, 613.4: a change to power or toughness, as it begins.
     Size,
     /// CR 107.1b, 613.4b: a base power or toughness, sign kept.
@@ -48,7 +46,7 @@ impl Counting<'_, '_, '_> {
     /// Nothing here supplies it.
     fn closed(&self) -> Result<(), KirError> {
         unaudited(match self.read {
-            Read::Step | Read::Flat | Read::Size | Read::Base => "resolution count",
+            Read::Step | Read::Size | Read::Base => "resolution count",
             Read::Question(_) => "control amount",
             Read::Copies => "spell copy count",
             Read::Price => "resolution mana price",
@@ -67,7 +65,6 @@ impl Counting<'_, '_, '_> {
     fn size(&self, set: &SetExpr) -> Result<(), KirError> {
         let walk = self.walk;
         match (self.read, set) {
-            (Read::Copies, _) => self.closed(),
             (Read::Step | Read::Question(_), SetExpr::Past { .. }) => Ok(()),
             // CR 401.3, 402.3: a hand's or library's size is public, its
             // cards are not.
@@ -90,8 +87,10 @@ impl Counting<'_, '_, '_> {
             }
             (Read::Question(_), set) => walk.audit_control_set(set),
             (Read::Step, set) if walk.audit_control_set(set).is_ok() => Ok(()),
-            (Read::Price, set) if !matches!(set, SetExpr::Matching { .. }) => self.closed(),
-            (Read::Step | Read::Flat | Read::Size | Read::Base | Read::Price, set) => {
+            (Read::Price | Read::Copies, set) if !matches!(set, SetExpr::Matching { .. }) => {
+                self.closed()
+            }
+            (Read::Step | Read::Size | Read::Base | Read::Price | Read::Copies, set) => {
                 walk.audit_verb_count(set)
             }
         }
@@ -100,7 +99,8 @@ impl Counting<'_, '_, '_> {
     /// CR 208.1, 202.3, 105.2, 205.2a: one number over the things of a set.
     /// Which sets show it at all is the operand's own check (`Walk::amount`).
     fn over(&self, set: &SetExpr, fact: OfThings) -> Result<(), KirError> {
-        if matches!(self.read, Read::Copies | Read::Price) {
+        let board = matches!(set, SetExpr::Matching { .. });
+        if matches!(self.read, Read::Price) || matches!(self.read, Read::Copies) && !board {
             return self.closed();
         }
         let step = matches!(self.read, Read::Step | Read::Question(_));
@@ -130,15 +130,19 @@ impl Counting<'_, '_, '_> {
             }
             (
                 SetExpr::Past { .. },
-                OfThings::Total(_) | OfThings::Distinct(_) | OfThings::Greatest(_),
+                OfThings::Total(_)
+                | OfThings::Distinct(
+                    DistinctCharacteristic::CardType
+                    | DistinctCharacteristic::BasicLandType
+                    | DistinctCharacteristic::Color
+                    | DistinctCharacteristic::Power,
+                )
+                | OfThings::Greatest(_),
             ) => self.open(step || self.sized() && set.kept_id().is_some()),
-            // CR 105.2: of one event object everyone sees.
-            (
-                SetExpr::One {
-                    object: Ref::EventObject { .. },
-                },
-                OfThings::Distinct(DistinctCharacteristic::Color),
-            ) => self.open(step),
+            // CR 105.2: of one thing whose facts are kept.
+            (SetExpr::One { object }, OfThings::Distinct(DistinctCharacteristic::Color)) => {
+                self.of_thing(object, OfThing::Stat(Stat::ManaValue))
+            }
             _ => self.closed(),
         }
     }
@@ -210,6 +214,8 @@ impl Counting<'_, '_, '_> {
             OfPlayer::Devotion(colors) => {
                 self.open(who.is_you() && !colors.is_empty() && !colors.contains(&Color::C))
             }
+            OfPlayer::Party if step => self.one(who),
+            OfPlayer::Party => self.open(who.is_you()),
             OfPlayer::CommanderColors => self.closed(),
             // CR 102.2-102.3.
             OfPlayer::Number if step => self.walk.names(who),
@@ -229,7 +235,7 @@ impl Counting<'_, '_, '_> {
             // CR 701.38b.
             (read, Held::Votes) => matches!(read, Read::Step | Read::Question(_)),
             (Read::Step | Read::Question(_), Held::Number(_)) => true,
-            (Read::Flat | Read::Size | Read::Base, Held::Number(of)) => match of {
+            (Read::Size | Read::Base, Held::Number(of)) => match of {
                 // CR 107.3a, 602.2b: the number the activation cost paid.
                 Ref::Past {
                     of: Past::Cost,
@@ -257,7 +263,7 @@ impl Knows for Counting<'_, '_, '_> {
             Read::Step if value.is_negative() => kind("negative quantity"),
             Read::Price => self.open(!value.is_negative()),
             Read::Step | Read::Base | Read::Question(_) | Read::Copies => Ok(()),
-            Read::Flat | Read::Size => self.closed(),
+            Read::Size => self.closed(),
         }
     }
     fn measures(&self, ask: Ask<'_>) -> Result<(), KirError> {
@@ -315,13 +321,12 @@ impl Knows for Counting<'_, '_, '_> {
             (Read::Step | Read::Question(_), Math::Among(players)) => self.walk.names(players),
             (Read::Step | Read::Question(_), Math::Times(factor)) => self.open(*factor >= one),
             (Read::Price, Math::Times(factor)) => self.open(!factor.is_negative()),
-            (Read::Flat | Read::Size | Read::Base, Math::Times(factor)) => self.open(*factor > one),
+            (Read::Size | Read::Base, Math::Times(factor)) => self.open(*factor > one),
             (Read::Step | Read::Question(_), Math::Fraction | Math::Difference)
             | (Read::Copies, Math::Difference)
             | (Read::Base, Math::Sum(_)) => Ok(()),
-            (Read::Step | Read::Question(_) | Read::Price, Math::Sum(terms)) => {
-                self.open(terms >= 2)
-            }
+            (Read::Step | Read::Question(_) | Read::Price, Math::Sum(terms))
+            | (Read::Step | Read::Question(_), Math::GreaterOf(terms)) => self.open(terms >= 2),
             _ => self.closed(),
         }
     }

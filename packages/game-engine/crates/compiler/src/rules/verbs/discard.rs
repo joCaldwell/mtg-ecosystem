@@ -71,12 +71,11 @@ pub(super) fn lower(
                     None => Some(cx.number(&cards.count)?),
                 }
             }
-            // CR 201.4: "reveals their hand and discards all cards with that
-            // name", among the cards shown.
+            // CR 701.9b: "reveals their hand and discards all nonland cards",
+            // among the cards shown.
             ast::ObjectRef::All(cards)
-                if cards.filter.chosen_name.is_some()
-                    && cards.filter.cls == Some(ast::ObjectFilterCls::Card)
-                    && present_fields(&cards.filter).len() == 2
+                if cards.filter.cls == Some(ast::ObjectFilterCls::Card)
+                    && cards.filter.zone.is_none()
                     && !random
                     && for_each.is_none() =>
             {

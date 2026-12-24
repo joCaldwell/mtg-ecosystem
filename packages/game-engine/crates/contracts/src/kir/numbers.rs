@@ -50,6 +50,7 @@ pub enum OfPlayer<'a> {
     Counters,
     Devotion(&'a [Color]),
     CommanderColors,
+    Party,
     /// How many players there are.
     Number,
 }
@@ -71,6 +72,8 @@ pub enum Math<'a> {
     Fraction,
     /// Of so many terms.
     Sum(usize),
+    /// The greatest of so many terms.
+    GreaterOf(usize),
     Difference,
     /// CR 102.2-102.3: the greatest or least for one of these players.
     Among(&'a PlayerExpr),
@@ -118,6 +121,7 @@ impl Amount {
             Self::UpkeepsInControl { object, player } => thing(object, OfThing::Upkeeps(player)),
             Self::LifeOf { player: who } => player(who, OfPlayer::Life),
             Self::StartingLife { player: who } => player(who, OfPlayer::StartingLife),
+            Self::Party { player: who } => player(who, OfPlayer::Party),
             Self::PlayerCounters { player: who, .. } => player(who, OfPlayer::Counters),
             Self::Devotion {
                 player: who,
@@ -134,6 +138,7 @@ impl Amount {
             Self::Times { factor, .. } => Row::Math(Math::Times(factor)),
             Self::Fraction { .. } => Row::Math(Math::Fraction),
             Self::Sum { terms } => Row::Math(Math::Sum(terms.len())),
+            Self::GreaterOf { terms } => Row::Math(Math::GreaterOf(terms.len())),
             Self::Difference { .. } => Row::Math(Math::Difference),
         }
     }
@@ -149,7 +154,11 @@ impl Amount {
                         who,
                         fact: OfPlayer::Number,
                     }),
-                    Math::Times(_) | Math::Fraction | Math::Sum(_) | Math::Difference => true,
+                    Math::Times(_)
+                    | Math::Fraction
+                    | Math::Sum(_)
+                    | Math::GreaterOf(_)
+                    | Math::Difference => true,
                 };
                 among && self.parts().all(|part| part.all_asks(test))
             }
@@ -208,6 +217,10 @@ impl Ask<'_> {
                 // CR 700.5: mana costs are copiable.
                 (_, OfPlayer::Devotion(_)) => Needs {
                     settled: Some(Layer::Control),
+                    ..board
+                },
+                (_, OfPlayer::Party) => Needs {
+                    settled: Some(Layer::Type),
                     ..board
                 },
                 (
@@ -312,6 +325,7 @@ impl Knows for Announcing<'_> {
                 OfPlayer::Life
                 | OfPlayer::StartingLife
                 | OfPlayer::Counters
+                | OfPlayer::Party
                 | OfPlayer::Devotion(_) => player(who),
                 OfPlayer::Number => who.is_opponents_of_you(),
                 OfPlayer::CommanderColors => false,
@@ -330,7 +344,11 @@ impl Knows for Announcing<'_> {
     }
     fn works_out(&self, math: Math<'_>) -> Result<(), KirError> {
         match math {
-            Math::Times(_) | Math::Fraction | Math::Sum(_) | Math::Difference => Ok(()),
+            Math::Times(_)
+            | Math::Fraction
+            | Math::Sum(_)
+            | Math::GreaterOf(_)
+            | Math::Difference => Ok(()),
             Math::Among(_) => Err(KirError::Unaudited("number of a later moment".into())),
         }
     }

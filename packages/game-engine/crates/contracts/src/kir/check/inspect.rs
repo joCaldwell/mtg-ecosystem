@@ -181,7 +181,7 @@ impl Walk<'_, '_> {
         if self.scan || count.is_announced_x() {
             return Ok(());
         }
-        self.counts(Read::Flat, count)
+        self.counts(Read::Step, count)
     }
 
     /// CR 701.40a, 701.40e: a player manifests the top cards of their own

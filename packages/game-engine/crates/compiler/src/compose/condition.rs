@@ -350,6 +350,15 @@ fn lower_part(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Co
                 n,
             )
         }
+        // CR 700.8c: one of each of the four types.
+        C::FullParty(party) => fixed_compare(
+            kir::Amount::Party {
+                player: players::player(site, &format!("{path}/who"), &party.who)?,
+            },
+            Cmp::AtLeast,
+            4.into(),
+        ),
+        C::MostCommonColor(most) => board::most_common_color(site, most)?,
         C::Compare(compare) => board::compare(site, path, compare)?,
         // CR 400.1: the cards in a zone or the permanents matching a filter.
         C::Count(count) => {

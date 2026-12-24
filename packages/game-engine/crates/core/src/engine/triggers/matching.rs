@@ -73,24 +73,32 @@ impl<'a> SharedValues<'a> {
                 let names = objects.iter().map(|facts| txn.fact_names(facts));
                 Self::Names(names.collect::<Result<Vec<_>, _>>()?.concat())
             }
+            what => {
+                let objects = objects.iter().map(|facts| &facts.characteristics);
+                Self::of_characteristics(what, objects)
+            }
+        })
+    }
+
+    /// The same of anything but a name, which no characteristics hold.
+    fn of_characteristics<'c>(
+        characteristic: kir::SharedCharacteristic,
+        objects: impl Iterator<Item = &'c Characteristics>,
+    ) -> Self {
+        match characteristic {
+            kir::SharedCharacteristic::Name => Self::Names(vec![]),
             kir::SharedCharacteristic::CreatureType => {
                 let mut types = CreatureTypeSet::default();
-                for facts in objects {
-                    types.add(&facts.characteristics);
-                }
+                objects.for_each(|c| types.add(c));
                 Self::CreatureTypes(types)
             }
-            kir::SharedCharacteristic::CardType => Self::CardTypes(
-                (objects.iter())
-                    .flat_map(|facts| card_types(&facts.characteristics))
-                    .collect(),
-            ),
-            kir::SharedCharacteristic::Color => Self::Colors(
-                (objects.iter())
-                    .flat_map(|facts| facts.characteristics.colors.iter().copied())
-                    .collect(),
-            ),
-        })
+            kir::SharedCharacteristic::CardType => {
+                Self::CardTypes(objects.flat_map(card_types).collect())
+            }
+            kir::SharedCharacteristic::Color => {
+                Self::Colors(objects.flat_map(|c| c.colors.iter().copied()).collect())
+            }
+        }
     }
 
     pub(in crate::engine) fn shared_by(&self, candidate: &impl ObjectFacts) -> bool {
@@ -110,31 +118,32 @@ impl<'a> SharedValues<'a> {
     }
 }
 
-/// CR 201.2a, 205.3m: how many of `objects` have the value most of them have.
-pub(in crate::engine) fn most_alike(
-    txn: &RulesTxn,
-    sharing: kir::SharedCharacteristic,
-    objects: &[ObjectBefore],
-) -> Result<usize, String> {
-    fn most<T: Ord>(values: impl IntoIterator<Item = T>) -> usize {
-        let mut counts = std::collections::BTreeMap::<T, usize>::new();
-        for value in values {
-            *counts.entry(value).or_default() += 1;
-        }
-        counts.into_values().max().unwrap_or(0)
+/// How many of `values` the one most of them are is.
+pub(in crate::engine) fn most<T: Ord>(values: impl IntoIterator<Item = T>) -> usize {
+    let mut counts = std::collections::BTreeMap::<T, usize>::new();
+    for value in values {
+        *counts.entry(value).or_default() += 1;
     }
+    counts.into_values().max().unwrap_or(0)
+}
+
+/// CR 205.3m: how many of `objects` have the value most of them have.
+pub(in crate::engine) fn most_alike<'c>(
+    sharing: kir::SharedCharacteristic,
+    objects: impl Iterator<Item = &'c Characteristics>,
+) -> usize {
     let mut every = 0;
-    let (mut names, mut colors, mut kinds, mut types) = (vec![], vec![], vec![], vec![]);
-    for object in objects {
-        match SharedValues::of(txn, sharing, std::slice::from_ref(object))? {
-            SharedValues::Names(own) => names.extend(own),
+    let (mut colors, mut kinds, mut types) = (vec![], vec![], vec![]);
+    for c in objects {
+        match SharedValues::of_characteristics(sharing, std::iter::once(c)) {
+            SharedValues::Names(_) => {}
             SharedValues::Colors(own) => colors.extend(own),
             SharedValues::CardTypes(own) => kinds.extend(own),
             SharedValues::CreatureTypes(own) if own.every => every += 1,
             SharedValues::CreatureTypes(own) => types.extend(own.types),
         }
     }
-    Ok(every + most(names) + most(colors) + most(kinds) + most(types))
+    every + most(colors) + most(kinds) + most(types)
 }
 
 /// CR 205.2a: an object's card types.
