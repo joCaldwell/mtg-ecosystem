@@ -17,42 +17,54 @@ impl RulesTxn {
         cancel_payment(self)
     }
 
-    /// Whether the decision on the current frame offers `Answer::Back`.
+    /// The question `Answer::Back` reopens from the decision on the current
+    /// frame, if it offers one.
     #[inline]
-    pub(in crate::engine) fn backable(&self) -> Result<bool, String> {
-        backable(self)
+    pub(in crate::engine) fn back_to(&self) -> Result<Option<BackTo>, String> {
+        back_to(self)
     }
 
     #[inline]
-    pub(in crate::engine) fn back_to_hybrid(&mut self) -> Result<(), String> {
-        back_to_hybrid(self)
+    pub(in crate::engine) fn go_back(&mut self) -> Result<(), String> {
+        go_back(self)
     }
 }
 
-/// CR 601.2b: the decision right after a spell or ability's hybrid
-/// announcement, before any target, mana or payment: announcing again
-/// changes nothing already done.
-fn backable(txn: &RulesTxn) -> Result<bool, String> {
-    let cast = match &txn.state.rules.frame {
-        Frame::Targets { cast } => cast,
+/// CR 601.2b-c: before any mana or payment, asking again changes nothing
+/// already done: the targets once they set the price, else the hybrid
+/// announcement until a target is chosen.
+fn back_to(txn: &RulesTxn) -> Result<Option<BackTo>, String> {
+    let (cast, paying) = match &txn.state.rules.frame {
+        Frame::Targets { cast } => (cast, false),
         Frame::Mana { cast }
             if cast.mana_activations.is_empty()
                 && cast.spending.is_none()
                 && cast.tap_payment.is_none() =>
         {
-            cast
+            (cast, true)
         }
-        _ => return Ok(false),
+        _ => return Ok(None),
     };
     let entry = txn.top()?;
-    Ok(cast.stack_id == entry.id
-        && entry.payment.paid.is_none()
-        && !entry.declaration.hybrid.is_empty()
-        && entry.targets.count() == 0
-        && txn.cancellable(entry.controller)?)
+    if cast.stack_id != entry.id
+        || entry.payment.paid.is_some()
+        || !txn.cancellable(entry.controller)?
+    {
+        return Ok(None);
+    }
+    if paying
+        && !entry.targets.unannounced()
+        && !txn.announces_no_targets()?
+        && txn.targets_cut(entry)? != costs::OpenCut::None
+    {
+        return Ok(Some(BackTo::Targets));
+    }
+    let announced = !entry.declaration.hybrid.is_empty() && entry.targets.count() == 0;
+    Ok(announced.then_some(BackTo::Announcement))
 }
 
-fn back_to_hybrid(txn: &mut RulesTxn) -> Result<(), String> {
+fn go_back(txn: &mut RulesTxn) -> Result<(), String> {
+    let to = txn.back_to()?.ok_or("no question to return to")?;
     txn.rules_mut().pending = None;
     let cast = txn
         .state
@@ -62,8 +74,12 @@ fn back_to_hybrid(txn: &mut RulesTxn) -> Result<(), String> {
         .ok_or("no announcement to return to")?
         .clone();
     let entry = txn.rules_mut().stack.last_mut().ok_or("missing entry")?;
+    if to == BackTo::Announcement {
+        entry.declaration.hybrid.clear();
+    }
+    entry.targets = Default::default();
+    entry.target_triggers.clear();
     // Both kinds lock after their announcement (CR 601.2f, 602.2b).
-    entry.declaration.hybrid.clear();
     entry.payment.lock = None;
     if entry.kind.is_spell() {
         entry.payment.total = zero_mana_cost();

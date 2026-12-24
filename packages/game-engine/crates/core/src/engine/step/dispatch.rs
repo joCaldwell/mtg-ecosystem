@@ -42,7 +42,7 @@ fn step(txn: &mut RulesTxn) -> Result<(), RuleError> {
         .as_ref()
         .is_some_and(|input| matches!(input.answer, Answer::Back))
     {
-        txn.back_to_hybrid()?;
+        txn.go_back()?;
     } else if let Frame::Mana { cast } = &txn.state.rules.frame
         && cast.tap_payment.is_none()
         && txn.state.rules.pending.is_none()

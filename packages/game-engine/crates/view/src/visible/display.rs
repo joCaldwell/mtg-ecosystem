@@ -73,32 +73,16 @@ impl From<DoorHalf> for mtg_contracts::kir::SplitHalf {
 #[serde(transparent)]
 pub struct VisibleAbilityLine(pub String);
 
-/// CR 602.5, 605.1a: activated abilities forbidden on a permanent.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum VisibleActivationBan {
-    All,
-    NonMana,
-}
-
-impl VisibleActivationBan {
-    pub fn covers(self, is_mana_ability: bool) -> bool {
-        match self {
-            Self::All => true,
-            Self::NonMana => !is_mana_ability,
-        }
-    }
-}
-
-impl From<mtg_contracts::kir::ActivationBan> for VisibleActivationBan {
-    fn from(ban: mtg_contracts::kir::ActivationBan) -> Self {
-        match ban {
-            mtg_contracts::kir::ActivationBan::All => Self::All,
-            mtg_contracts::kir::ActivationBan::NonMana => Self::NonMana,
-        }
-    }
+/// CR 602.5: a rule that forbids activating abilities of a permanent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleActivationBan {
+    /// The name of the rule's source; absent while that is face down.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The source's line that makes the rule.
+    pub text: String,
+    pub abilities: mtg_contracts::kir::ActivationBan,
 }
 
 /// CR 702.143c, 716.3d: public exile play-permission designation.

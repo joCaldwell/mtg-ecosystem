@@ -211,7 +211,7 @@ pub(super) fn project_or_reuse_stored_object(
         gained_abilities,
         copy_exceptions,
         restrictions,
-        activation_ban,
+        activation_bans,
         token,
         mana_text,
         plus_one_counters,
@@ -281,7 +281,7 @@ pub(super) fn project_or_reuse_stored_object(
         && *basic_land_types_set == core.basic_land_types_set
         && *statics == core.statics
         && *restrictions == core.restrictions
-        && *activation_ban == core.activation_ban
+        && *activation_bans == core.activation_bans
         && *token == core.token
         && *mana_text == core.mana_text
         && *designations == core.designations
@@ -436,7 +436,7 @@ fn project_exiled_face_down<H, E>(
         gained_abilities: vec![],
         copy_exceptions: None,
         restrictions: vec![],
-        activation_ban: None,
+        activation_bans: vec![],
         attachments: vec![],
         attached_to: None,
         attached_player: None,
@@ -514,7 +514,7 @@ fn project_visible_object<H: Clone + Ord, E>(
         granted,
         statics,
         restrictions,
-        activation_ban,
+        activation_bans,
         token,
         mana_text,
         copied_oracle_id,
@@ -586,7 +586,7 @@ fn project_visible_object<H: Clone + Ord, E>(
             .collect(),
         statics,
         restrictions,
-        activation_ban,
+        activation_bans,
         token,
         mana_text,
         // CR 708.2a: the printed card a copy shows goes with identity, like
