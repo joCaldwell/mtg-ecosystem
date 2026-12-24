@@ -28,8 +28,8 @@ pub use play::{
     TurnUseLimit,
 };
 pub use rules::{
-    DelayedEvent, EventChange, InstallableRule, MoveCause, NamedTurn, ReplacedEvent, ReplacedKind,
-    Replacement, ReplacementUses,
+    EventChange, InstallableRule, MoveCause, NamedTurn, ReplacedEvent, ReplacedKind, Replacement,
+    ReplacementUses, WaitTimes, Waits,
 };
 pub use tokens::{TokenPart, TokenSpec};
 
@@ -508,6 +508,19 @@ impl Verb {
     /// CR 406.3, 607.2a: [`Self::exiles_linked`], face down.
     pub fn exiles_linked_face_down(&self) -> bool {
         self.linked_exile_face_down() == Some(true)
+    }
+
+    /// CR 607.2a, 610.3: whether the cards this exiles are kept for its
+    /// source, which must then be an object.
+    pub(crate) fn exiles_for_source(&self) -> bool {
+        self.linked_exile_face_down().is_some()
+            || matches!(
+                self,
+                Self::Move {
+                    to: Destination::ExileUntilSourceLeaves,
+                    ..
+                }
+            )
     }
 
     fn linked_exile_face_down(&self) -> Option<bool> {

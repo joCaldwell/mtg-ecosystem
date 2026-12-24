@@ -24,11 +24,14 @@ import { useDraftCheck } from '../decisions/useDraftCheck.ts';
 import { useDecisionMats, usePanorama } from './use-panorama.ts';
 import { useBoardFocus, useDecisionBoard } from './board-focus.ts';
 import { LIVE_HOTKEYS, REPLAY_HOTKEYS } from './live-hotkeys.ts';
-import { LiveBar, type LiveBack } from './LiveBar.tsx';
+import { liveThumb } from './live-media.tsx';
+import { LiveBar, type LiveBack, type PassOffer } from './LiveBar.tsx';
+import { muteOffers } from './ability-mutes.ts';
 import { useLiveDecisionBand } from './LiveDecisionBand.tsx';
 import { clickable, foesOf, handByName, MOVES, NO_CARDS, NO_RULES, partnerBoard, sharedBoard, sourceName, tableCards, withHandOrder, type BrowseState, type DraftState, type DraftStep, type LiveBeats, type Move, type TableRules } from './live-table-model.ts';
 import { useStackDecision } from './StackDecision.tsx';
 import { useLiveAdapter } from './use-live-adapter.ts';
+import { useOutLine } from './use-out-line.ts';
 import { useLiveAutopilot } from './use-live-autopilot.ts';
 import { useLiveBar } from './use-live-bar.tsx';
 import { useLiveDrawers } from './use-live-drawers.tsx';
@@ -51,6 +54,7 @@ const NONE: ReadonlySet<string> = new Set();
 const PILED: ReadonlySet<string> = new Set(['library', 'graveyard', 'exile']);
 const NO_PRINTED: ReadonlyMap<string, PrintedSource> = new Map();
 const NO_TRAIL: readonly TrailStep[] = [];
+const NO_OFFERS: readonly PassOffer[] = [];
 
 /** The live game on the shared table under one top bar. Core supplies
  * every choice: the table lights exactly the candidates it offers, a click
@@ -338,7 +342,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   /** Sends an answer to the current decision; false when nothing was sent. */
   function sendIntent(intent: DecisionIntent) {
     answeredFor.current = requestKey;
-    if (!autopilot.forcing) { actedOnTurn?.(); late.acted(sendingPass.current ? leaving : /main$/.test(view.turn.step) ? null : undefined); }
+    if (!autopilot.forcing) { actedOnTurn?.(); late.acted(); }
     // An answer sent while browsing makes the browse serve this decision; a pass makes it serve none.
     const pass = sendingPass.current;
     setBrowse((was) => was && { ...was, served: pass ? undefined : requestKey });
@@ -383,14 +387,12 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
 
   // Combat playback has no draft. Only the host's current priority can pass.
   const live = beats?.liveDuringCombat;
-  // The turn whose main phase a pass now would leave.
-  const leaving = !view.stack.length && /main$|^beginning_combat$/.test(view.turn.step) ? view.turn.number : undefined;
   const actedOnTurn = view.turn_owner === view.viewer ? onCastsSeen : undefined;
   const pilotRequest = live ? live.decision : request;
   const autopilot = useLiveAutopilot({
     view: live?.view ?? view, request: pilotRequest, asked, current, command, stops, rules, onRulesChange, held, onHeldChange, manaWarning, pilot, printed, cardAt,
     requestKey: pilotRequest ? `${pilotRequest.player}:${pilotRequest.token}` : '', passKey, inFlight, move, send, respond, sendingPass,
-    onYield: () => { actedOnTurn?.(); late.acted(leaving); }, onPassed: (token) => setMoved({ token, to: 'pass', id: '' }), holdDecisionToken: back?.holdDecisionToken,
+    onYield: () => { actedOnTurn?.(); late.acted(); }, onPassed: (token) => setMoved({ token, to: 'pass', id: '' }), holdDecisionToken: back?.holdDecisionToken,
   });
   flushStops.current = autopilot.flushStops;
 
@@ -456,7 +458,9 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   const boardPick = handles.some((handle) => ownField.has(handle) || opponentCards.has(handle));
   const ownBoard = !model.player.out && (!!payment.payment || current && asked?.shape.shape === 'pay' || handles.length > 0 && !pickBoard && [ownField, foes].some((all) => handles.every((handle) => all.has(handle))));
   const partner = partnerBoard(pairing, state.armed, opponentCards);
-  useDecisionBoard(identity, form.splitBoard, pickBoard, partner, state.past.length, shownSince, ownBoard, catching || inFlight, !current && request?.player !== view.viewer, boardFocus);
+  boardFocus.aims.current = pickBoards;
+  useDecisionBoard(identity, form.splitBoard, pickBoard, partner, state.past.length, shownSince, ownBoard, catching || inFlight, !current && request?.player !== view.viewer,
+    !!request && request.player !== view.viewer || current && asked?.reason.reason === 'priority', current && asked?.reason.reason === 'attackers', boardFocus);
 
   // While the same request waits for its answer, keep its mat in view.
   const needed = current ? partner ?? form.splitBoard ?? pickBoard ?? null
@@ -479,10 +483,13 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   const hold = () => { unseen.current = catching; setSpaceHeld(requestKey); };
 
   const barView = beat.playingView?.view ?? view;
+  const muteName = (key: { readonly oracle: string }, handle: string | null) => printed.get(key.oracle)?.name ?? sourceName(handle ? cardAt(handle)?.face.name : undefined) ?? 'Ability';
+  const mutable = current && onRulesChange && asked?.reason.reason === 'priority' && autopilot.verdict?.verdict === 'stop' ? muteOffers(pick?.options ?? [], autopilot.pilotStatus?.abilities ?? [], rules.mutes,
+    muteName, (key, handle) => liveThumb(cardAt, printed, handle, key.oracle), (mutes) => onRulesChange({ ...rules, mutes })) : NO_OFFERS;
   const bar = useLiveBar({
     model, view: barView, request, asked, draft, binding, current, catching, over, requestKey,
     stops, onStopsChange, rules, onRulesChange, printed, passedSource, cardAt, chipNames, seatName,
-    beats, beat, move, declaring: !!declaring, paymentRunning: !!payment.running, autopilot, onHold: hold,
+    beats, beat, move, declaring: !!declaring, paymentRunning: !!payment.running, autopilot, mutable, onHold: hold,
   });
 
   const adapter = useLiveAdapter({
@@ -511,6 +518,8 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
     current, paymentRunning: !!payment.running, hasChoices: payment.choices.length > 0,
     produce: !!payment.produce, undo: payment.undo, stepBack,
   });
+
+  const { line: outs, fell } = useOutLine(beats?.trail ?? NO_TRAIL, beats?.recent ?? NO_TRAIL, view, seatName, (oracle) => printed.get(oracle)?.name);
 
   // The viewer's move: any decision of theirs the client does not answer.
   const yourMove = !!request && request.player === view.viewer && !autopilot.passing && !autopilot.forcing && autopilot.askState !== 'sent';
@@ -548,7 +557,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
       menu={menu} menuAt={menuAt} readOnly={Boolean(replay)} />
     <div className={styles.field}>
       <PlayTable model={table} adapter={adapter} settings={settings} label={replay ? "Replay table" : "Live table"} prompt={replay ?? (ended && beat.resultReady && back?.recap ?
-        <TableDecisionBar label="Game result" layoutKey="result" name={view.setup ? null : `Round ${view.turn.round}`} prompt={<strong>{over}</strong>}
+        <TableDecisionBar label="Game result" layoutKey="result" name={view.setup ? null : `Round ${view.turn.round}`} prompt={<strong>{over}</strong>} note={fell && `You: ${fell.n ? `${fell.n} ` : ''}${fell.text}`}
           commits={<><TableAction onClick={back.go}>Back to Play</TableAction><TableAction tone="go" onClick={() => back.recap?.(winner)}>View recap</TableAction></>} />
         : ended && beat.resultReady && back?.practice && back.replayBack ?
           <TableDecisionBar label="Practice result" layoutKey="result" name="Practice" prompt={<strong>{over}</strong>}
@@ -558,8 +567,9 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
         panorama={panorama} focus={focus} onFocusChange={setFocus} keepFocus={pickedHere} rollNotice={rollNotice} revealNotice={revealNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={drawers.alternate}
         stage={stage.buildStage(stackDecision.stage)}
         {...form.overlay} />
+      {outs && over === null && <div key={outs.key} className={styles.feedback} role="status"><span>{outs.text}</span></div>}
       {autopilot.pilotStatus && <PassFeedback turn={barView.turn.number} total={bar.passed?.total ?? 0}
-        text={deciding || autopilot.warn || over !== null || barView.setup ? null : bar.feedback} />}
+        text={deciding || autopilot.warn || over !== null || outs || barView.setup ? null : bar.feedback} />}
     </div>
     {autopilot.warn && <dialog ref={autopilot.dialog} className={styles.warning} aria-label="Pass with mana floating?"
       onCancel={(e) => { e.preventDefault(); autopilot.keepMana(); }}>

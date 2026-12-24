@@ -58,6 +58,7 @@ fn expire_end_of_combat(txn: &mut RulesTxn) -> Vec<EffectId> {
     txn.rules_mut()
         .effects
         .retain(|e| e.duration.until != Until::EndOfCombat);
+    txn.end_waiting_rows(|lasts| *lasts.until == Until::EndOfCombat);
     ended
 }
 
@@ -380,12 +381,13 @@ fn cleanup_effects_event(txn: &mut RulesTxn) -> Result<EventFacts, String> {
         .rules
         .effects
         .iter()
-        .filter(|e| !e.survives_cleanup(owner, turn) || spent(txn, e))
+        .filter(|e| !e.lasts().survives_cleanup(owner, turn) || spent(txn, e))
         .map(|e| e.id)
         .collect();
     if !expired.is_empty() {
         txn.rules_mut().effects.retain(|e| !expired.contains(&e.id));
     }
+    txn.end_waiting_rows(|lasts| !lasts.survives_cleanup(owner, turn));
     // CR 514.2, 611.2a, 613.7: an entry copy made "until end of
     // turn" ends; the copy it covered is in effect again.
     if txn

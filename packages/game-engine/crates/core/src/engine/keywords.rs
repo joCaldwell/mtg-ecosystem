@@ -194,11 +194,30 @@ fn targeting_characteristics<'a>(
     txn: &'a RulesTxn,
     entry: &'a StackInstance,
 ) -> Result<std::borrow::Cow<'a, Characteristics>, String> {
-    if txn
-        .current(entry.source_id()?)
-        .is_ok_and(|o| o.phased_out.is_none())
-    {
-        txn.color_layer(entry.source_id()?)
+    let Some(source) = entry.source else {
+        // CR 114.3: an emblem has no card types, mana cost or color. Kindred
+        // stands for no type: no protection or target reads it.
+        return Ok(std::borrow::Cow::Owned(Characteristics {
+            kind: CardKind::Kindred,
+            additional_types: Vec::new(),
+            subtypes: Vec::new(),
+            all_creature_types: false,
+            basic: false,
+            legendary: false,
+            snow: false,
+            hybrid_mana: Vec::new(),
+            mana_cost: ManaCost::default(),
+            mana_cost_x: 0,
+            colors: Vec::new(),
+            color_identity: Vec::new(),
+            power: None,
+            toughness: None,
+            loyalty: None,
+            front_face_mana_value: None,
+        }));
+    };
+    if txn.current(source).is_ok_and(|o| o.phased_out.is_none()) {
+        txn.color_layer(source)
     } else {
         entry
             .source_facts

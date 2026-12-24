@@ -153,17 +153,21 @@ fn payments(keyword: CastKeyword, cost: &CastOption) -> Amount {
 fn delayed_created(block: u32, step: BeginningStep, of: u32, verb: Verb) -> Instruction {
     kernel(
         kir::Node::Delayed {
-            event: kir::DelayedEvent::step(step, PlayerExpr::EachPlayer, None),
+            ability: Box::new(TriggeredAbility::created(
+                kir::EventPattern::StepBegins {
+                    step,
+                    active: PlayerExpr::EachPlayer,
+                },
+                SpellProgram::instructions(SpellTiming::Instant)
+                    .with_instructions([Instruction::act(verb, block)]),
+            )),
+            waits: kir::Waits::next(),
             take: vec![kir::Take {
                 id: 0,
                 from: kir::TakeFrom::Past {
                     of: kir::Past::Kept { id: of },
                 },
             }],
-            program: Box::new(
-                SpellProgram::instructions(SpellTiming::Instant)
-                    .with_instructions([Instruction::act(verb, block)]),
-            ),
         },
         block,
     )

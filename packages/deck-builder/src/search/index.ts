@@ -1,8 +1,9 @@
 import { requireDeck } from "../deck/service.ts";
 import type { Actor } from "../actor.ts";
 import type { Database } from "../sqlite.ts";
-import { ACCOUNT_QUERY_LIMITS, ANONYMOUS_QUERY_LIMITS, parse, nameText, SearchError } from "./parse.ts";
+import { ACCOUNT_QUERY_LIMITS, ANONYMOUS_QUERY_LIMITS, parse, nameText, SearchError, type Node } from "./parse.ts";
 import { typedNames } from "../card-names.ts";
+import { closestNames } from "./closest.ts";
 import { compile } from "./compile.ts";
 import { priceResolver, type ResolvedPrice } from "../prices.ts";
 
@@ -38,6 +39,8 @@ export interface SearchPage {
   cards: SearchResult[];
   /** Every match, including those past the limit. */
   total: number;
+  /** No card has the typed name; these have the closest ones, best first. */
+  closest?: true;
 }
 
 /** `match` puts the card named as typed first, then names starting with the text. */
@@ -86,10 +89,11 @@ export function search(db: Database, actor: Actor | null, query: string, opts: S
   if (opts.deckId !== undefined) requireDeck(db, actor!, opts.deckId);
   const prices = priceResolver(db, actor);
   const parsed = parse(query, actor && !opts.anonymousLimits ? ACCOUNT_QUERY_LIMITS : ANONYMOUS_QUERY_LIMITS);
-  const { sql, params } = compile(parsed, { deckId: opts.deckId, prices: { USD: priceResolver(db, actor, "USD").sql("cards.oracle_id"), EUR: priceResolver(db, actor, "EUR").sql("cards.oracle_id") } });
-  const clauses = [sql, opts.deckId === undefined ? "retired = 0" :
+  const context = { deckId: opts.deckId, prices: { USD: priceResolver(db, actor, "USD").sql("cards.oracle_id"), EUR: priceResolver(db, actor, "EUR").sql("cards.oracle_id") } };
+  const { sql, params } = compile(parsed, context);
+  const scope = [opts.deckId === undefined ? "retired = 0" :
     "(retired = 0 OR oracle_id IN (SELECT oracle_id FROM deck_cards WHERE deck_id = ?))"];
-  if (opts.deckId !== undefined) params.push(opts.deckId);
+  const scopeParams = opts.deckId === undefined ? [] : [opts.deckId];
   let ciMask = opts.colorIdentityMask;
   if (ciMask === undefined && opts.deckId !== undefined && opts.filterByDeckIdentity !== false) {
     const deck = db.prepare("SELECT ci_mask FROM decks WHERE id = ?").get(opts.deckId) as
@@ -98,12 +102,30 @@ export function search(db: Database, actor: Actor | null, query: string, opts: S
     if (deck?.ci_mask != null) ciMask = deck.ci_mask;
   }
   if (ciMask !== undefined) {
-    clauses.push(`(ci_mask & ~${ciMask}) = 0`);
+    scope.push(`(ci_mask & ~${ciMask}) = 0`);
   }
   const limit = opts.limit ?? 50;
+  /** For a name no card has: the cards with the closest names that meet the
+   * rest of the search. A real name the rest rules out finds nothing. */
+  const closest = (query: Node): SearchResult[] => {
+    const terms = query.kind === "and" ? query.children : [query];
+    const names = terms.filter((term) => term.kind === "name"), rest = terms.filter((term) => term.kind !== "name");
+    if (!names.length) return [];
+    const sources = opts.tokens ? [TOKEN_CARDS, ""] : [""];
+    const named = compile({ kind: "and", children: names }, context);
+    if (sources.some((source) => db.prepare(`${source} SELECT 1 FROM cards WHERE ${named.sql} LIMIT 1`).get(...named.params))) return [];
+    const filter = rest.length ? compile({ kind: "and", children: rest }, context) : { sql: "1", params: [] };
+    const rows = sources.flatMap((source) => db.prepare(`${source} SELECT oracle_id, search_name, commander_legality = 'legal' AS legal
+      FROM cards WHERE ${[filter.sql, ...scope].join(" AND ")}`).all(...filter.params, ...scopeParams) as unknown as Array<{ oracle_id: string; search_name: string; legal: number }>);
+    const ids = closestNames(names.map((term) => term.value).join(" "), rows), marks = ids.map(() => "?").join(", ");
+    const found = new Map(sources.flatMap((source) => db.prepare(`${source} SELECT ${RESULT_COLUMNS}${source && ", 1 AS token"} FROM cards WHERE oracle_id IN (${marks})`)
+      .all(...ids) as unknown as SearchResult[]).map((card) => [card.oracle_id, card]));
+    return ids.map((id) => found.get(id)!);
+  };
   try {
     // SQLite reports an oversized expression when preparing, so both are inside.
-    const where = `WHERE ${clauses.join(" AND ")}`;
+    const where = `WHERE ${[sql, ...scope].join(" AND ")}`;
+    params.push(...scopeParams);
     // The token named as typed (Treasure), then names starting with it, then
     // plain tokens before the two-sided ones that join their names.
     const typed = query.trim();
@@ -128,6 +150,10 @@ export function search(db: Database, actor: Actor | null, query: string, opts: S
     const count = (source = "") => (db.prepare(`${source} SELECT count(*) AS n FROM cards ${where}`).get(...params) as { n: number }).n;
     const total = (opts.tokens && tokens.length === limit ? count(TOKEN_CARDS) : tokens.length)
       + (cards.length < room ? cards.length : count());
+    if (total === 0) {
+      const near = closest(parsed);
+      if (near.length) return { cards: prices.resolve(near.slice(0, limit)), total: near.length, closest: true };
+    }
     return { cards: prices.resolve([...tokens, ...cards]), total };
   } catch (e) {
     // The limits above should keep SQLite inside its own; if not, it is still the query's fault.

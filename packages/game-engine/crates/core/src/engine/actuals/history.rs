@@ -113,14 +113,7 @@ fn reduce_history<'a>(
         if let Some(Facet::ZoneAction(ZoneAction::Discard { player, cycled })) =
             actual.facet(FacetKind::ZoneAction)
         {
-            let card = match actual.facet(FacetKind::Moved) {
-                Some(Facet::Moved { change, .. })
-                    if matches!(change.destination, Zone::Graveyard { .. }) =>
-                {
-                    Some(change.successor)
-                }
-                _ => None,
-            };
+            let card = actual.zone_change().map(|change| change.successor);
             let cycled = *cycled;
             push(*player, HistoryFact::Discarded { cycled, card });
         }
@@ -189,7 +182,7 @@ fn exiling_instruction(txn: &RulesTxn, actual: &Actual) -> Option<ExilingInstruc
     let mut later = program.instructions.iter().skip(cursor as usize + 1);
     let taken = later.any(|instruction| {
         let Instruction::Kernel { node, .. } = instruction;
-        (node.resolution_followup()).is_some_and(|(trigger, _)| {
+        (node.resolution_followup()).is_some_and(|trigger| {
             let mut takes = trigger.takes().iter();
             takes.any(|take| take.kept().is_some_and(|(_, of)| of == name))
         })

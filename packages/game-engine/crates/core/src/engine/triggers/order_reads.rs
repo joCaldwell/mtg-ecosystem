@@ -209,26 +209,20 @@ impl OrderReads {
             reads.stack |= next.stack;
             Ok(())
         };
-        match ability {
-            EffectiveTriggerAbility::Gained { .. }
-            | EffectiveTriggerAbility::FaceDown { .. }
-            | EffectiveTriggerAbility::Intrinsic { .. }
-            | EffectiveTriggerAbility::Granted { .. }
-            | EffectiveTriggerAbility::Emblem { .. } => {
-                let definition = txn.effective_trigger(key, ability)?;
-                for program in definition.programs() {
-                    add(program)?;
-                }
-                // CR 603.4: the players the "if" is about; what else it
-                // reads is not shown.
-                if let Some(condition) = definition.condition.intervening_if() {
-                    reads.players.extend(kir::event_players(condition));
-                }
+        if txn.has_definition(ability)? {
+            let definition = txn.effective_trigger(key, ability)?;
+            for program in definition.programs() {
+                add(program)?;
             }
-            EffectiveTriggerAbility::Followup { creator, cursor } => {
-                add(txn.resolution_trigger_program(ResolutionTriggerKey { creator, cursor })?)?
+            // CR 603.4: the players the "if" is about; what else it
+            // reads is not shown.
+            if let Some(condition) = definition.condition.intervening_if() {
+                reads.players.extend(kir::event_players(condition));
             }
-            EffectiveTriggerAbility::Rule { .. } => {}
+        } else if let Some(key) = ability.followup() {
+            for program in txn.resolution_trigger_programs(key)? {
+                add(program)?;
+            }
         }
 
         let mut objects: BTreeMap<_, Vec<_>> = BTreeMap::new();

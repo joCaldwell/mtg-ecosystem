@@ -2,7 +2,7 @@
 
 use mtg_contracts::{
     CardFace, Definition, SpellProgram,
-    kir::{CopyException, Node, TokenPart, TokenSpec},
+    kir::{CopyException, TokenPart, TokenSpec},
 };
 
 use super::{TokenIdentity, TokenOrigin, TokenTemplate};
@@ -246,9 +246,7 @@ pub(in crate::engine) fn creator_program_holds(
     }
     let mut created = vec![];
     face.each_text_node(&mut |node| {
-        if let Node::Delayed { program, .. } | Node::Reflexive { program, .. } = node {
-            created.push(&**program);
-        }
+        created.extend(node.created_programs());
     });
     Ok(created.into_iter().any(holds))
 }
