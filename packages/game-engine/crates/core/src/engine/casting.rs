@@ -104,6 +104,8 @@ pub(super) struct SpellAnnouncement {
     /// CR 702.37c: cast face down using its morph ability.
     pub face_down: bool,
     pub play_permission: Option<PlayPermissionId>,
+    /// CR 608.2g: what an instruction casting it asks instead of its cost.
+    pub price: PlayCost,
     /// CR 601.3b: only [`proposals::timed_option`] allows it now.
     pub late: bool,
     /// [`cast::CastFacts::as_printed`].
@@ -134,7 +136,6 @@ pub(super) enum ResolutionCastEnd {
 pub(super) struct ResolutionCast {
     pub owner: StackId,
     pub resume: FrameLink,
-    pub cost: PlayCost,
     pub graveyard_exile: bool,
 }
 
@@ -171,20 +172,9 @@ impl RulesTxn {
         owner: StackId,
         scope: &[ObjectId],
         spell: Option<&Pred>,
+        price: PlayCost,
     ) -> Result<Option<SpellAnnouncement>, String> {
-        announcement::resolution_spell_announcement(self, player, arg1, owner, scope, spell)
-    }
-
-    /// CR 608.2g: begin casting `object` during the resolution of `owner`.
-    #[inline]
-    pub(super) fn announce_resolution_spell(
-        &mut self,
-        player: PlayerId,
-        arg1: (ObjectId, CardFace),
-        spell: Option<&Pred>,
-        resolution: ResolutionCast,
-    ) -> Result<(), String> {
-        announcement::announce_resolution_spell(self, player, arg1, spell, resolution)
+        announcement::resolution_spell_announcement(self, player, arg1, owner, scope, spell, price)
     }
 
     // CR 601.2a-i: one proposal constructor owns the move, fresh stack identity

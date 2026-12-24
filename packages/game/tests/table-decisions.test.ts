@@ -90,7 +90,8 @@ test('a card glows unless every action it offers activates a mana ability; its h
   // A hand card dropped on the board takes its one play or cast; an ability is not one.
   assert.deepEqual(playOffers(request, pick.options.filter(o => o.handle === 'h-b')).map(o => o.index), [5]);
   const short: Decision = { ...request, mana_hint: { kind: 'short_casts', candidates: [5] } };
-  assert.equal(cardOffers(short, pick.options.filter(o => o.index === 5)).quiet, true);
+  // CR 608.2g: at priority or offered by a resolving instruction.
+  for (const from of [short, { ...short, reason: { reason: 'optional_effect' } } as unknown as Decision]) assert.equal(cardOffers(from, pick.options.filter(o => o.index === 5)).quiet, true);
   // Listed in offered order; an action core says the player can't pay for says so on the card, as on the bar.
   assert.deepEqual(cardOffers(short, pick.options.filter(o => o.handle === 'h-b')), { quiet: false, offers: [{ label: row(4), quiet: false }, { label: `${row(5)}: not enough mana`, quiet: true }] });
   // An offer to pay mana that can't be paid marks Pay, not the refusal.
