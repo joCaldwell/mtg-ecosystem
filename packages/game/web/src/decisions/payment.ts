@@ -306,10 +306,15 @@ export function productions(source: PaymentSource, name: string): Production[] {
 }
 
 /** What a whole plan does besides its mana: one total each of the damage,
- * life and energy its sources name, every other effect source by source. */
+ * life and energy its sources name, one count of like sacrifices, every other effect source by source. */
 export function planEffects(plan: readonly Production[]): string[] {
-  const totals = new Map<string, bigint>();
+  const totals = new Map<string, bigint>(), gone = new Map<string, number>();
   const said = plan.flatMap((p) => p.ability.effects?.length ? p.ability.effects.flatMap((e) => {
+    if (e.effect === 'sacrifice' && e.source) {
+      const n = gone.get(p.name) ?? 0;
+      gone.set(p.name, n + 1);
+      return n ? [] : [() => `${effectText(e, p.name)}${gone.get(p.name)! > 1 ? ` ×${gone.get(p.name)}` : ''}`];
+    }
     if ((e.effect !== 'damage' && e.effect !== 'life' && e.effect !== 'energy') || !e.amount) return [() => effectText(e, p.name)];
     const { effect } = e, sum = totals.get(effect);
     totals.set(effect, (sum ?? 0n) + BigInt(e.amount));

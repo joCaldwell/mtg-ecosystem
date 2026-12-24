@@ -4,8 +4,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::query::production::{
-    BoardReads, Holder, admits_noncreature, damage_moves_counters, moves_no_counter, own_change,
-    pred_reads_pt, set_reads_pt, static_interference, tap_stable,
+    BoardReads, Holder, admits_noncreature, damage_moves_counters, gives_mana_from_graveyard,
+    moves_no_counter, own_change, pred_reads_pt, set_reads_pt, static_interference, tap_stable,
 };
 use crate::query::{CharacteristicsFacts, PlayerView, Tri, matches_atom, player_in};
 use mana::{BoardProduction, board_interference};
@@ -314,6 +314,15 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
         .flat_map(|(_, ability)| &ability.costs.0)
         .any(|term| matches!(term, CostTerm::PlaceCounters { .. }));
     whole.holding.retain(|object| object.controller == player);
+    // One that gives more from the graveyard holds it back until it leaves.
+    for &(id, _) in &sources {
+        let object = txn.current(id).ok()?;
+        for card in object.components() {
+            if gives_mana_from_graveyard(txn.physical_definition(card.card).ok()?) {
+                whole.holding.push(object);
+            }
+        }
+    }
     let account = &txn.state.rules.players[player.0 as usize];
     let mut pool = Bound::default();
     for (&color, amount) in &account.mana {

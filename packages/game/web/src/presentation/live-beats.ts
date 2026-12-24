@@ -91,6 +91,12 @@ export function stepBeats(key: string, before: { readonly view: View; readonly s
     if (e.destination?.zone === 'hand') beat.lands.push({ kind: 'hand', player: e.destination.owner, delta: 1 });
   };
   const land = (landing: BeatLanding) => (open ?? start(null, [])).lands.push(landing);
+  /** Core draws one card at a time (CR 121.2): a beat's draws are one total for each player. */
+  const draw = (player: number, count: number) => {
+    const lands = (open ?? start(null, [])).lands, at = lands.findIndex((l) => l.kind === 'drawn' && l.player === player), prior = lands[at];
+    if (prior?.kind === 'drawn') lands[at] = { ...prior, count: prior.count + count };
+    else lands.push({ kind: 'drawn', player, count });
+  };
   for (const e of events) {
     switch (e.kind) {
       case 'pushed': {
@@ -118,7 +124,7 @@ export function stepBeats(key: string, before: { readonly view: View; readonly s
       case 'token_created': land({ kind: 'appear', id: e.object, creator: e.creator }); break;
       case 'counters_changed': land({ kind: 'counter', object: e.holder.entity === 'object' ? e.holder.object : null,
         player: e.holder.entity === 'player' ? e.holder.player : null, delta: quantity(e.current) - quantity(e.previous), counter: e.counter }); break;
-      case 'drawn': land({ kind: 'drawn', player: e.player, count: quantity(e.count) }); land({ kind: 'hand', player: e.player, delta: quantity(e.count) }); break;
+      case 'drawn': draw(e.player, quantity(e.count)); land({ kind: 'hand', player: e.player, delta: quantity(e.count) }); break;
       case 'life_changed': land({ kind: 'life', player: e.player, delta: quantity(e.current) - quantity(e.previous) }); break;
     }
   }
