@@ -4,22 +4,21 @@ use super::{
     PROMPT_LIMIT, casting, choices, counter_name, decline, menu, nouns, payment, replacement,
     source_name, targets,
 };
-use crate::engine::display::capital;
 use crate::engine::decision_context::{
     identified_candidate_object, object_candidate_text, reminders,
 };
+use crate::engine::display::capital;
 use crate::engine::{
-    Action, Candidate, CardKind, Decision, DecisionContext, Flag, Frame, HybridPayment, ObjectHandle,
-    ObjectId, PlayerId, Quantity, RulesTxn, Shape, Viewer, Zone, battlefield_entry, kir,
-    replacement::ReplacementChoice,
+    Action, Candidate, CardKind, Decision, DecisionContext, Flag, Frame, HybridPayment,
+    ObjectHandle, ObjectId, PlayerId, Quantity, RulesTxn, Shape, Viewer, Zone, battlefield_entry,
+    kir, replacement::ReplacementChoice,
 };
 use mtg_contracts::{
     CostTerm, Keyword,
     kir::{
         Amount, Atom, AttackEntry, ChoiceBy, ChoiceDomain, CombatAct, CombatOther, CombatRule,
-        CombatSays, CombatScope, Destination, EntryFace, FaceDownEntry,
-        KeywordAction, LibraryPlace, Node, PlayCost, PlayerExpr, Ref, SetExpr, TokenSpec, Verb,
-        ZoneExpr,
+        CombatSays, CombatScope, Destination, EntryFace, FaceDownEntry, KeywordAction,
+        LibraryPlace, Node, PlayCost, PlayerExpr, Ref, SetExpr, TokenSpec, Verb, ZoneExpr,
     },
 };
 
@@ -1005,7 +1004,8 @@ fn follows_a_step(txn: &RulesTxn, task: &kir::Task) -> bool {
     txn.kernel_root().is_ok_and(|root| root.cursor > 0) || task.path().iter().any(|&at| at > 0)
 }
 
-/// CR 608.2c-d: the printed line from its first later "may" sentence on.
+/// CR 608.2c-d: the printed line from its first later "may" sentence on, when
+/// no sentence before that one offers anything.
 fn from_may(line: &str) -> Option<String> {
     let start = line.match_indices(". ").find_map(|(at, stop)| {
         let rest = &line[at + stop.len()..];
@@ -1013,6 +1013,9 @@ fn from_may(line: &str) -> Option<String> {
         (sentence.starts_with("you may ") || sentence.starts_with("then you may "))
             .then_some(at + stop.len())
     })?;
+    if line[..start].to_lowercase().contains("may ") {
+        return None;
+    }
     let rest = &line[start..];
     Some(capital(rest.strip_prefix("Then ").unwrap_or(rest)))
 }
@@ -1126,9 +1129,9 @@ pub(super) fn optional(
                         Some(Verb::Move {
                             what: kept @ SetExpr::Past { .. },
                             to: Destination::OwnerHand,
-                        }) if node.verb().is_some_and(|verb| {
-                            matches!(verb, Verb::Play { what, .. } if what == kept)
-                        }) =>
+                        }) if node.verb().is_some_and(
+                            |verb| matches!(verb, Verb::Play { what, .. } if what == kept),
+                        ) =>
                         {
                             "Put into hand".into()
                         }
@@ -1194,7 +1197,11 @@ pub(super) fn optional(
     };
     let mut prompt = prompt;
     if let Frame::Kernel { task } = frame
-        && let Some(node @ Node::Optional { node: step, .. }) = node
+        && let Some(node @ Node::Optional {
+            chooser, node: step, ..
+        }) = node
+        // Another player's "may" is not the line's "you may".
+        && chooser.is_you()
         && follows_a_step(txn, task)
         && let Some(open) = (ctx.instruction.as_ref()).and_then(|line| from_may(&line.text))
     {

@@ -400,9 +400,11 @@ fn taken_land_permission(
     object: &Object,
     face: CardFace,
 ) -> Result<Option<(PlayPermissionId, bool)>, String> {
-    Ok((txn.play_permissions(player, object, face, true)?.into_iter())
-        .map(|(id, limit)| (id, limit.is_some()))
-        .min_by_key(|(id, limited)| (*limited, gives(txn, id))))
+    Ok((txn
+        .play_permissions(player, object, face, true)?
+        .into_iter())
+    .map(|(id, limit)| (id, limit.is_some()))
+    .min_by_key(|(id, limited)| (*limited, gives(txn, id))))
 }
 
 /// CR 305.1: what allows a land play from outside the hand, to name on it.

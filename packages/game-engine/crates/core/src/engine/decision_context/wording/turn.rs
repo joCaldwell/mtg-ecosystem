@@ -1,9 +1,9 @@
 //! Priority, opening-hand setup, commander return, legend rule, untap, discard, and triggers.
 
 use super::{Prompt, choices, counted, menu, nouns, offers};
+use crate::engine::decision_context::{departed_label, object_candidate_text};
 use crate::engine::display::capital;
 use crate::engine::kir;
-use crate::engine::decision_context::{departed_label, object_candidate_text};
 use crate::engine::{
     Candidate, Decision, DecisionContext, Flag, Frame, OrderDirection, Reason, Rules, RulesTxn,
     Shape, UntapQuestion, Viewer,

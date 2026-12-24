@@ -6,8 +6,8 @@ use super::{
 };
 use crate::engine::decision_context::player_name;
 use crate::engine::{
-    Candidate, Decision, DecisionContext, ObjectId, OrderDirection, PlayerId, Reason, RulesTxn,
-    Quantity, Shape, Slot, Space, Viewer, VisiblePickFate, Zone,
+    Candidate, Decision, DecisionContext, ObjectId, OrderDirection, PlayerId, Quantity, Reason,
+    RulesTxn, Shape, Slot, Space, Viewer, VisiblePickFate, Zone,
 };
 use mtg_contracts::kir::{
     Atom, ChoiceBy, ChoiceDomain, Destination, Domain, LibraryPlace, Node, PlayerExpr, Pred, Ref,
@@ -298,9 +298,10 @@ pub(super) fn counters_on_chosen(node: &Node) -> Option<String> {
         return None;
     }
     // "You control" goes without saying for the one who pays with their own.
-    let kinds = filter.0.iter().filter(|atom| {
-        !matches!(atom, Atom::ControlledBy { player } if player.is_you())
-    });
+    let kinds = filter
+        .0
+        .iter()
+        .filter(|atom| !matches!(atom, Atom::ControlledBy { player } if player.is_you()));
     let noun = nouns::object_noun(&Pred(kinds.cloned().collect()), "permanent")?;
     let words = menu::counted_words(verb, &[])?;
     Some(format!("{words} on {}", noun.one(false)))

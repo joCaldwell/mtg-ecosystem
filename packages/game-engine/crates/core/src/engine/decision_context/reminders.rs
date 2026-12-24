@@ -222,22 +222,33 @@ fn reminder(line: &str) -> Option<String> {
     if line.contains('(') {
         return None;
     }
+    let line = line.trim_end_matches('.');
     let given = [" have ", " has ", " gain ", " gains "];
     let given = (given.iter()).filter_map(|verb| Some(line.rfind(verb)? + verb.len()));
-    // A keyword line of its own, or the list a grant ends in.
-    let list = &line[given.max().unwrap_or(0)..];
-    (list.split(", ").flat_map(|part| part.split(" and "))).find_map(|part| {
-        let part = part.trim_start_matches("and ").trim_end_matches('.');
-        let part = part.strip_suffix(" until end of turn").unwrap_or(part);
-        REMINDERS.iter().find_map(|(keyword, words)| {
-            let head = part.get(..keyword.len())?;
-            let rest = &part[keyword.len()..];
-            let whole = rest.is_empty() || rest.starts_with([' ', '—']);
-            (whole && head.eq_ignore_ascii_case(keyword)).then(|| {
-                let rest = rest.trim_start_matches([' ', '—']);
-                filled(words, rest)
-            })?
-        })
+    // The list a grant ends in; otherwise the whole line is the keyword, since
+    // an ability word or a name may begin with one.
+    let Some(at) = given.max() else {
+        return named(line);
+    };
+    let list = &line[at..];
+    let list = list.strip_suffix(" until end of turn").unwrap_or(list);
+    (list.split(", ").flat_map(|part| part.split(" and ")))
+        .find_map(|part| named(part.trim_start_matches("and ")))
+}
+
+/// The reminder of `part` when it is a keyword with its number, cost or name.
+fn named(part: &str) -> Option<String> {
+    REMINDERS.iter().find_map(|(keyword, words)| {
+        let head = part.get(..keyword.len())?;
+        let rest = &part[keyword.len()..];
+        let argument = rest.trim_start_matches([' ', '—']);
+        let number_or_cost =
+            argument.starts_with(|c: char| c.is_ascii_digit() || c == 'X' || c == '{');
+        let whole = rest.is_empty()
+            || rest.starts_with('—')
+            || (rest.starts_with(' ') && (number_or_cost || *keyword == "partner with"));
+        (whole && head.eq_ignore_ascii_case(keyword))
+            .then(|| filled(words, argument.trim_matches('"')))?
     })
 }
 

@@ -74,7 +74,9 @@ fn each_given(txn: &RulesTxn, frame: &Frame) -> Option<String> {
     })?;
     let noun = format!("{} counter", counter_name(&each.counter));
     let counters = Noun::plain(&noun).counted(each.amount.as_fixed()?.to_u32(), false);
-    Some(format!("It enters with {counters} for each one you sacrifice"))
+    Some(format!(
+        "It enters with {counters} for each one you sacrifice"
+    ))
 }
 
 fn describe_sacrifice(
@@ -227,9 +229,7 @@ pub(super) fn describe(
                     } => amount.to_u32().filter(|&amount| amount > 1),
                     _ => None,
                 }
-                .filter(|_| {
-                    (d.candidates.iter()).all(|c| matches!(c, Candidate::Color { .. }))
-                });
+                .filter(|_| (d.candidates.iter()).all(|c| matches!(c, Candidate::Color { .. })));
                 let prompt = match several {
                     Some(amount) => {
                         // What it may pay for is in the instruction.

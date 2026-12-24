@@ -5,8 +5,8 @@ use super::{PROMPT_LIMIT, choices, colour, counter_name, nouns, offers, title};
 use crate::engine::{CreatureRestriction, Quantity, TargetDomain, TargetSpec};
 use mtg_contracts::kir::{
     Amount, Atom, CardPick, Change, ChoiceDomain, ClearedStatus, Cmp, ColorsValue, CombatAct,
-    CombatObstacle, Cond, CounterKind, Domain, CombatOther, CombatRule, CombatSays, DayNight, EventChange, Fixed,
-    InspectSource, InspectVisibility, InstallableRule, KeywordAction, Lasting,
+    CombatObstacle, CombatOther, CombatRule, CombatSays, Cond, CounterKind, DayNight, Domain,
+    EventChange, Fixed, InspectSource, InspectVisibility, InstallableRule, KeywordAction, Lasting,
     LibraryPartitionDestination, Node, ObjectDesignation, PlayAction, PlayerCounterKind,
     PlayerDesignation, PlayerExpr, PlayerResult, Ref, ReplacedEvent, SetExpr, SpellCostChange,
     SpellRuleGift, SubtypeFamily, SubtypesValue, TokenPart, TokenSpec, TurnPart, ValueDomain, Verb,
