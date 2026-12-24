@@ -24,7 +24,7 @@ pub(in crate::kir::tiers) fn program(
         false,
         false,
         in_combat,
-        false,
+        kir::Links::default(),
         false,
     )
 }
@@ -72,7 +72,7 @@ pub(super) fn validate_program(
     exiles_source: bool,
     chosen_counter_removal: bool,
     in_combat: bool,
-    linked_type: bool,
+    links: kir::Links,
     aura: bool,
 ) -> Result<(), String> {
     if p.functioning_zone != FunctioningZone::Stack
@@ -158,12 +158,12 @@ pub(super) fn validate_program(
     if let Some(division) = &p.division {
         validate_division(p, division, context, own)?;
     }
-    validate_program_targets(p, Some(context), modal, event, linked_type)?;
+    validate_program_targets(p, Some(context), modal, event, links)?;
     let env = kir::Env {
         cast_options: own,
         given: None,
         in_combat,
-        linked_type,
+        links,
         aura,
         granted: false,
         context,
@@ -259,7 +259,7 @@ pub(super) fn check_spell_programs(
                     false,
                     false,
                     false,
-                    false,
+                    kir::Links::default(),
                     false,
                 )?;
             }

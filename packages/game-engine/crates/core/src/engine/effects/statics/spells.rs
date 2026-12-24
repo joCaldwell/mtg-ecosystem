@@ -109,7 +109,7 @@ fn spell_values(
     base: Characteristics,
 ) -> Result<(Object, Characteristics), String> {
     let spell = Object {
-        entry_selection: None,
+        choices: vec![],
         completion_costs: None,
         controller: caster,
         zone: Zone::Stack,

@@ -3,9 +3,9 @@
 use std::collections::BTreeSet;
 
 use mtg_contracts::{
-    BasicLandType, ChosenCostAction, ChosenObjectCost, Color, ObjectCost,
+    ChosenCostAction, ChosenObjectCost, ObjectCost,
     kir::{
-        CardPick, ChoiceDomain, CreatureType, Node, Pred, ResolutionCost, SetExpr, ValueDomain,
+        CardPick, ChoiceDomain, Node, Pred, ResolutionCost, SetExpr, ValueDomain,
         ValueKind,
     },
 };
@@ -13,6 +13,7 @@ use mtg_contracts::{
 use super::super::{AskKind, Stage, StepProgress, Task, choosing, execution, in_turn};
 use crate::engine::{
     Candidate, Decision, Flag, Frame, ObjectId, PlayerId, Quantity, Reason, Rules, RulesTxn, Shape,
+    kept,
     stored_history,
 };
 
@@ -125,60 +126,6 @@ pub(in crate::engine::kir::control) fn value_choice_request(
             1,
             1,
         ),
-        ChoiceDomain::Value {
-            kind: ValueDomain::CreatureType,
-        } => (
-            ValueKind::CreatureType.into(),
-            CreatureType::all()
-                .map(|kind| Candidate::CreatureType { kind })
-                .collect(),
-            1,
-            1,
-        ),
-        ChoiceDomain::Value {
-            kind: ValueDomain::BasicLandType,
-        } => (
-            ValueKind::BasicLandType.into(),
-            BasicLandType::ALL
-                .map(|kind| Candidate::BasicLandType { kind })
-                .into(),
-            1,
-            1,
-        ),
-        ChoiceDomain::Value {
-            kind: ValueDomain::CardType { among },
-        } => (
-            ValueKind::CardType.into(),
-            among
-                .iter()
-                .map(|&kind| Candidate::CardType { kind })
-                .collect(),
-            1,
-            1,
-        ),
-        // CR 105.4: the five colors; colorless is not a color.
-        &ChoiceDomain::Value {
-            kind: ValueDomain::Colors { minimum, maximum },
-        } => (
-            ValueKind::Colors.into(),
-            [Color::W, Color::U, Color::B, Color::R, Color::G]
-                .into_iter()
-                .map(|color| Candidate::Color { color })
-                .collect(),
-            minimum,
-            maximum,
-        ),
-        // CR 701.38a: the voter names one of the vote's words; the ballots
-        // already cast are public in the vote record (CR 101.4b).
-        ChoiceDomain::Words { words } => (
-            mtg_view::ChooseValueKind::Vote.into(),
-            (0..words.len())
-                .map(|index| u8::try_from(index).map(|index| Candidate::Instruction { index }))
-                .collect::<Result<_, _>>()
-                .map_err(|_| "too many vote words")?,
-            1,
-            1,
-        ),
         // CR 608.2d, 800.4a: a concession can remove the last
         // possible option while the chooser is deciding.
         ChoiceDomain::Instructions { options } => {
@@ -196,14 +143,24 @@ pub(in crate::engine::kir::control) fn value_choice_request(
                 1,
             )
         }
-        ChoiceDomain::Objects { .. }
-        | ChoiceDomain::Division { .. }
-        | ChoiceDomain::PerType { .. }
-        | ChoiceDomain::Players { .. }
-        | ChoiceDomain::Value {
-            kind: ValueDomain::Coin { .. } | ValueDomain::Die { .. },
-        } => {
-            return Err("missing value choice node".into());
+        domain => {
+            let candidates = kept::candidates(domain)?.ok_or("missing value choice node")?;
+            let (kind, minimum, maximum) = match domain {
+                ChoiceDomain::Value { kind } => {
+                    let (minimum, maximum) = match kind {
+                        &ValueDomain::Colors {
+                            minimum, maximum, ..
+                        } => (minimum, maximum),
+                        _ => (1, 1),
+                    };
+                    let kind = kind.kind().ok_or("missing value choice node")?;
+                    (kind.into(), minimum, maximum)
+                }
+                // CR 701.38a: the ballots already cast are public in the
+                // vote record (CR 101.4b).
+                _ => (mtg_view::ChooseValueKind::Vote.into(), 1, 1),
+            };
+            (kind, candidates, minimum, maximum)
         }
     };
     Ok(Some(txn.pick(

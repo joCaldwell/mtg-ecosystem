@@ -89,7 +89,7 @@ pub(crate) fn immediate_trigger_mana_output(
                     output.colors,
                     ManaColors::Listed { .. }
                         | ManaColors::Produced {}
-                        | ManaColors::SourceChosen {}
+                        | ManaColors::Chosen { .. }
                 )
         })
 }
@@ -124,7 +124,7 @@ impl Walk<'_, '_> {
         }
         if let Some(rule) = rule
             && (!rule.valid_production()
-                || rule.reads_creature_type_choice()
+                || rule.reads_choice()
                 || matches!(&rule.on_spend, Some(crate::ManaSpendEffect::Trigger { .. })))
         {
             return unaudited("unbound mana unit rule");
@@ -398,6 +398,7 @@ fn mana_cell(detail: impl AsRef<str>) -> Result<(), String> {
 }
 
 pub(crate) fn check_printed_mana(d: &Definition, a: &ManaAbility) -> Result<(), String> {
+    let links = Links::of(d);
     if a.costs.chosen().is_some_and(|c| c.minimum_power.is_some()) {
         return mana_cell("chosen-total-power");
     }
@@ -406,36 +407,17 @@ pub(crate) fn check_printed_mana(d: &Definition, a: &ManaAbility) -> Result<(), 
         || !immediate_mana_payment_supported(a)
         || a.spend_restriction.as_ref().is_some_and(|r| {
             !r.valid_production()
-                || r.reads_creature_type_choice()
-                    && !d.static_abilities.iter().any(|a| {
-                        matches!(
-                            a.effect,
-                            StaticEffect::ChooseOnEntry {
-                                choice: EntryChoiceSpec::CreatureType
-                            }
-                        )
-                    })
+                || !(r.answers_read().iter()).all(|(of, what)| links.answers(of, *what))
         })
         || !mana_production_supported(&a.production)
-        || a.production.reads_source_chosen()
-            && !d.static_abilities.iter().any(|a| {
-                matches!(&a.effect, StaticEffect::ChooseOnEntry { choice } if choice.is_color())
-            })
+        || !(a.production.chosen_colors()).all(|of| links.answers(of, ValueKind::Colors))
     {
         return mana_cell("production");
     }
     // CR 608.2h: a chosen color or type needs the source as the mana is made.
     if a.costs.moves_source()
-        && (a.production.reads_source_chosen() || a.production.reads_source_type())
-        || a.production.reads_source_type()
-            && !d.static_abilities.iter().any(|a| {
-                matches!(
-                    a.effect,
-                    StaticEffect::ChooseOnEntry {
-                        choice: EntryChoiceSpec::CreatureType
-                    }
-                )
-            })
+        && (a.production.reads_chosen_color() || a.production.counts_chosen())
+        || !(a.production.counted_answers().iter()).all(|(of, what)| links.answers(of, *what))
     {
         return mana_cell("source_choice");
     }
@@ -496,7 +478,7 @@ pub fn mana_ability_tiers(a: &ManaAbility) -> Result<Tiers, KirError> {
     for output in a.production.outputs() {
         activation_amount(a, &output.amount)?;
         match &output.colors {
-            ManaColors::Listed { .. } | ManaColors::Commander {} | ManaColors::SourceChosen {} => {}
+            ManaColors::Listed { .. } | ManaColors::Commander {} | ManaColors::Chosen { .. } => {}
             ManaColors::Produced {} => return unaudited("unbound event mana production"),
             ManaColors::CouldProduce { lands, .. } => could_produce_lands(lands)?,
             ManaColors::Among { set } => colors_among(a, set)?,
@@ -511,7 +493,7 @@ pub fn mana_ability_tiers(a: &ManaAbility) -> Result<Tiers, KirError> {
         ManaColors::Listed { colors } => {
             output.split == ManaSplit::Each || colors.as_slice() == ManaProduction::COLORS
         }
-        colors => matches!(colors, ManaColors::Commander {} | ManaColors::SourceChosen {}),
+        colors => matches!(colors, ManaColors::Commander {} | ManaColors::Chosen { .. }),
     }));
     Ok(
         if reviewed
@@ -573,7 +555,7 @@ fn on_payment(atom: &Atom) -> bool {
             | Atom::Untapped
             | Atom::IsNot { .. }
             | Atom::History { .. }
-            | Atom::ChosenValue { .. }
+            | Atom::Chosen { .. }
     )
 }
 
@@ -655,7 +637,7 @@ fn activation_amount(a: &ManaAbility, amount: &Amount) -> Result<(), KirError> {
             // CR 607.2d: the chosen type is read in before the set is.
             let mut rest = filter.clone();
             rest.0
-                .retain(|atom| *atom != Atom::SourceChosenCreatureType {});
+                .retain(|atom| !matches!(atom, Atom::Chosen { of, .. } if of.answer_link().is_some()));
             described(&Plain::within(zone), &rest).or_else(|_| {
                 activation_reads(&Amount::Count {
                     set: SetExpr::Matching {

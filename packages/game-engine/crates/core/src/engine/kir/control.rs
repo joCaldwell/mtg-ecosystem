@@ -21,7 +21,7 @@ mod mana;
 mod queries;
 mod transfer;
 use mtg_contracts::kir::{
-    ChoiceBy, ChoiceDomain, Cond, Domain, Past, Resolved, StepDecision, ValueDomain,
+    ChoiceBy, ChoiceDomain, Cond, Domain, Past, PickedValue, Resolved, StepDecision, ValueDomain,
 };
 mod evaluated;
 pub(in crate::engine) use answers::{Asked, ChoiceAnswer, Picked};
@@ -176,30 +176,10 @@ pub(in crate::engine) enum Shown {
     Nobody,
 }
 
-/// CR 608.2c-d: `filter` with each value an enclosing choice bound read as
-/// the one type atom that value names ([`PickedValue::atom`]), the same
-/// reading a source-linked choice gets.
-pub(in crate::engine) fn bound_values(task: &Task, filter: &Pred) -> Result<Pred, String> {
-    fn bind(pred: &mut Pred, task: &Task) -> Result<(), String> {
-        for atom in &mut pred.0 {
-            match atom {
-                Atom::ChosenValue { var, negated } => {
-                    let value = task.value(*var).ok_or("missing chosen value")?;
-                    *atom = value.atom(*negated).ok_or("chosen colors read as a type")?;
-                }
-                Atom::AnyOf { alternatives } => {
-                    for alternative in alternatives {
-                        bind(alternative, task)?;
-                    }
-                }
-                _ => {}
-            }
-        }
-        Ok(())
-    }
-    let mut pred = filter.clone();
-    bind(&mut pred, task)?;
-    Ok(pred)
+/// The value an enclosing choice gave for `of`; an error for one it should
+/// have given and didn't.
+pub(in crate::engine) fn bound_answer(task: &Task, of: &Ref) -> Result<PickedValue, String> {
+    task.answer(of).cloned().ok_or_else(|| "missing chosen value".into())
 }
 
 /// CR 705.2, 706.2, 107.3f: the number a coin flip, die roll or payment's

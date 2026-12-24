@@ -235,7 +235,7 @@ pub(super) fn scan_env() -> Env<'static> {
         // A reads scan admits nothing; definition admission decides it.
         cast_options: &[],
         given: None,
-        linked_type: true,
+        links: Links::any(),
         aura: true,
         granted: false,
         context: Context::Spell,

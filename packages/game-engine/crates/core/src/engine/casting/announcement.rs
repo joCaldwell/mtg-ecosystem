@@ -113,7 +113,7 @@ pub(in crate::engine) fn proposal_values<'a>(
     printed: &'a Characteristics,
 ) -> Result<std::borrow::Cow<'a, Characteristics>, String> {
     let spell = Object {
-        entry_selection: None,
+        choices: vec![],
         completion_costs: None,
         id: ObjectId { face, ..object.id },
         controller: player,

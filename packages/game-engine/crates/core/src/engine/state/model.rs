@@ -116,69 +116,12 @@ pub struct Card {
     pub owner: PlayerId,
     pub oracle_id: String,
 }
-/// A CR 614.1c choice attached to one public battlefield incarnation (internal rules type).
-#[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(tag = "chosen", rename_all = "snake_case", deny_unknown_fields)]
-pub enum EntrySelection {
-    Color {
-        color: Color,
-    },
-    CreatureType {
-        kind: mtg_contracts::kir::CreatureType,
-    },
-    Player {
-        player: PlayerId,
-    },
-    Anchor {
-        word: String,
-    },
-}
-
-impl EntrySelection {
-    pub fn color(&self) -> Option<Color> {
-        match *self {
-            Self::Color { color } => Some(color),
-            _ => None,
-        }
-    }
-
-    pub fn chosen_type(&self) -> Option<mtg_contracts::kir::PickedValue> {
-        match *self {
-            Self::CreatureType { kind } => {
-                Some(mtg_contracts::kir::PickedValue::CreatureType { kind })
-            }
-            _ => None,
-        }
-    }
-
-    /// CR 607.2d: the chosen creature type or color a linked trigger event
-    /// reads.
-    pub fn event_choice(&self) -> Option<mtg_contracts::kir::PickedValue> {
-        self.chosen_type().or_else(|| {
-            Some(mtg_contracts::kir::PickedValue::Colors {
-                colors: vec![self.color()?],
-            })
-        })
-    }
-
-    pub fn to_visible(&self) -> mtg_view::VisibleEntrySelection {
-        match self {
-            Self::Color { color } => mtg_view::VisibleEntrySelection::Color { color: *color },
-            Self::CreatureType { kind } => mtg_view::VisibleEntrySelection::CreatureType {
-                kind: kind.name().to_owned(),
-            },
-            Self::Player { player } => mtg_view::VisibleEntrySelection::Player { player: *player },
-            Self::Anchor { word } => mtg_view::VisibleEntrySelection::Anchor { word: word.clone() },
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Object {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub entry_selection: Option<EntrySelection>,
+    /// CR 607.2d: what the permanent's own abilities asked for, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(in crate::engine) choices: Vec<KeptChoice>,
     /// CR 400.7d, 607.2i: choices of the spell that became this permanent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub completion_costs: Option<Box<history_query::CompletionCosts>>,

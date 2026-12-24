@@ -2,16 +2,21 @@
 use super::definition;
 use mtg_contracts::{
     CardKind, Catalog, Characteristics, Color, Definition,
-    kir::{Atom, Change, Scope, StaticEffect},
+    kir::{Atom, Change, Scope, StaticEffect, ValueKind},
 };
 use mtg_core::{
     Candidate, Decision, PermittedView, PlayerTargetEntity, Reason, Slot, Viewer, Zone, query,
 };
 use std::cmp::Reverse;
 
+/// Whether `atom` compares with the answer to a choice of `what`.
+fn reads(atom: &Atom, choice: ValueKind) -> bool {
+    matches!(atom, Atom::Chosen { what, .. } if *what == choice)
+}
+
 /// CR 607.2d, 613.4c: only the linked choice feeds this fixed stat reduction.
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-fn harmful_filter<'a>(source: &'a Definition, choice: &Atom) -> Option<&'a [Atom]> {
+fn harmful_filter<'a>(source: &'a Definition, choice: ValueKind) -> Option<&'a [Atom]> {
     source.static_abilities.iter().find_map(|ability| {
         let StaticEffect::Continuous(mtg_contracts::kir::Lasting {
             hold:
@@ -41,7 +46,7 @@ fn harmful_filter<'a>(source: &'a Definition, choice: &Atom) -> Option<&'a [Atom
         (power <= &0.into()
             && toughness <= &0.into()
             && (power.is_negative() || toughness.is_negative())
-            && filter.0.contains(choice))
+            && filter.0.iter().any(|atom| reads(atom, choice)))
         .then_some(filter.0.as_slice())
     })
 }
@@ -59,9 +64,9 @@ pub(super) fn pick<'a>(
             .copied()
             .filter_map(|index| Some((index, decision.candidate(index).ok()?)))
     };
-    let choice = &match allowed().next()?.1 {
-        Candidate::Color { .. } => Atom::SourceChosenColor {},
-        Candidate::CreatureType { .. } => Atom::SourceChosenCreatureType {},
+    let choice = match allowed().next()?.1 {
+        Candidate::Color { .. } => ValueKind::Colors,
+        Candidate::CreatureType { .. } => ValueKind::CreatureType,
         _ => return None,
     };
     let subject = match &decision.reason {
@@ -93,7 +98,7 @@ pub(super) fn pick<'a>(
                 let facts = query::in_view(view, o);
                 let affected = filter
                     .iter()
-                    .filter(|&atom| atom != choice)
+                    .filter(|atom| !reads(atom, choice))
                     .all(|atom| query::matches_atom(&facts, view.viewer.into(), atom).is_yes());
                 o.characteristics.as_ref().filter(|_| affected)
             })
@@ -134,7 +139,7 @@ pub(super) fn pick<'a>(
         )
     };
     match choice {
-        Atom::SourceChosenCreatureType {} => allowed()
+        ValueKind::CreatureType => allowed()
             .filter_map(|(index, candidate)| {
                 let Candidate::CreatureType { kind } = candidate else {
                     return None;
@@ -155,7 +160,7 @@ pub(super) fn pick<'a>(
             })
             .max()
             .map(|(_, _, _, index)| index),
-        Atom::SourceChosenColor {} => {
+        ValueKind::Colors => {
             let commander_colors = view
                 .commanders
                 .iter()

@@ -271,9 +271,9 @@ fn resolve_nested_change(
         // as the effect begins.
         Change::Colors {
             op,
-            colors: ColorsValue::Chosen { var },
+            colors: ColorsValue::Chosen { of },
         } => {
-            let Some(PickedValue::Colors { colors }) = task.value(*var) else {
+            let Some(PickedValue::Colors { colors }) = task.answer(of) else {
                 return Err("missing chosen colors".into());
             };
             ResolvedChange::Colors {
@@ -286,9 +286,9 @@ fn resolve_nested_change(
         Change::Subtypes {
             op,
             family,
-            subtypes: SubtypesValue::Chosen { var },
+            subtypes: SubtypesValue::Chosen { of },
         } => {
-            let subtype = (task.value(*var).and_then(PickedValue::subtype))
+            let subtype = (task.answer(of).and_then(PickedValue::subtype))
                 .ok_or("missing chosen subtype")?;
             ResolvedChange::Types {
                 types: Change::Subtypes {
@@ -301,9 +301,9 @@ fn resolve_nested_change(
         // CR 608.2d, 105.4: the colour the enclosing choice named, saved
         // as its protection keyword.
         Change::ColorProtection {
-            colors: ColorsValue::Chosen { var },
+            colors: ColorsValue::Chosen { of },
         } => {
-            let Some(PickedValue::Colors { colors }) = task.value(*var) else {
+            let Some(PickedValue::Colors { colors }) = task.answer(of) else {
                 return Err("missing chosen colors".into());
             };
             ResolvedChange::AddKeywords {

@@ -152,8 +152,8 @@ impl Task {
         };
         let kind = match counter {
             CounterSelection::Named(counter) => counter,
-            CounterSelection::Chosen { var } => {
-                let Some(PickedValue::CounterKind { counter }) = self.value(*var) else {
+            CounterSelection::Chosen { of } => {
+                let Some(PickedValue::CounterKind { counter }) = self.answer(of) else {
                     return Err("unbound counter kind".into());
                 };
                 counter

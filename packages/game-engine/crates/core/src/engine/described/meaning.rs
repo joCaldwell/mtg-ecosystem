@@ -201,14 +201,20 @@ impl<'a> Binder<'a> {
         is: &'p Pred,
     ) -> Result<Resolved<Cow<'p, Pred>>, String> {
         let mut is = Cow::Borrowed(is);
-        if let Some(task) = self.task
-            && is.reads_chosen_value()
-        {
-            is = Cow::Owned(control::bound_values(task, &is)?);
-        }
-        if is.reads_source_type() {
-            let chosen = linked_type(txn, self.source, self.entry);
-            is = Cow::Owned(is.with_source_choice(chosen.as_ref()));
+        // CR 113.7a, 607.2d, 608.2b-d: an enclosing choice's answer, or what
+        // the source keeps, read from it as it is now or, once it has left,
+        // as it last existed.
+        if self.task.is_some() && is.reads_bound_answer() || is.reads_kept_answer() {
+            let kept = (is.reads_kept_answer())
+                .then(|| self.source_kept(txn))
+                .unwrap_or_default();
+            is = Cow::Owned(is.answered(&mut |of| match (of.answer_link(), self.task) {
+                (Some(link), _) => {
+                    Ok(Some(Kept::all(&kept).value(link).cloned()))
+                }
+                (None, Some(task)) => control::bound_answer(task, of).map(|value| Some(Some(value))),
+                (None, None) => Ok::<_, String>(None),
+            })?);
         }
         if is.computed_bounds().next().is_some() {
             is = match is.measured(&mut |value| self.number(txn, value))? {

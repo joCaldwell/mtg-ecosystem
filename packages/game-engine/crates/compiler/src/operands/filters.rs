@@ -236,18 +236,10 @@ pub(crate) fn lower_filter_for(
     }
     let mut atoms = relations(filter, standing_object)?;
     if let Some(chosen) = &filter.chosen_type {
-        atoms.push(chosen_type_atom(
-            chosen.kind.is_some(),
-            false,
-            source_choice,
-        )?);
+        atoms.push(chosen_type(chosen.kind.is_some(), false, source_choice)?);
     }
     if let Some(chosen) = &filter.not_chosen_type {
-        atoms.push(chosen_type_atom(
-            chosen.kind.is_some(),
-            true,
-            source_choice,
-        )?);
+        atoms.push(chosen_type(chosen.kind.is_some(), true, source_choice)?);
     }
     // CR 110.1: "permanent" names the zone, which the set already fixes.
     match &filter.cls {

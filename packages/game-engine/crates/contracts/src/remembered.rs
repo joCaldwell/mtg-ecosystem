@@ -10,7 +10,7 @@ use crate::{
 };
 use crate::{
     ManaTest, SourceMarks, StaticEffect,
-    kir::{EntryChoiceSpec, Pred},
+    kir::{EntryChoice, Pred},
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -34,18 +34,19 @@ pub enum RememberedFact {
 }
 
 impl Definition {
-    /// CR 614.12a: what this face's controller chooses as it enters.
-    pub fn entry_choice(&self) -> Option<&EntryChoiceSpec> {
+    /// CR 614.12a: what is chosen as a permanent with this face enters, in the
+    /// order printed.
+    pub fn entry_choices(&self) -> impl Iterator<Item = &EntryChoice> {
         self.static_abilities
             .iter()
-            .find_map(|ability| match &ability.effect {
+            .filter_map(|ability| match &ability.effect {
                 StaticEffect::ChooseOnEntry { choice } => Some(choice),
                 _ => None,
             })
     }
 
     /// The facts this card's abilities need remembered while it is on the
-    /// battlefield, besides [`Self::entry_choice`]. Its own entry is past, so
+    /// battlefield, besides [`Self::entry_choices`]. Its own entry is past, so
     /// an enters trigger and the counters it enters with need none.
     pub fn remembered_facts(&self) -> BTreeSet<RememberedFact> {
         let mut facts = BTreeSet::new();

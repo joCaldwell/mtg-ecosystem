@@ -1,7 +1,10 @@
 //! CR 106.1, 106.4, 106.7: what one instruction adds. Every printed form is a
 //! choice between lists of [`ManaOutput`], read as the instruction is applied.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use crate::{Color, is_false, kir};
+use crate::{
+    Color, is_false,
+    kir::{self, PickedValue},
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -71,9 +74,9 @@ pub enum ManaColors {
     Listed { colors: Vec<Color> },
     /// CR 903.4: the colors in the recipient's commanders' identity.
     Commander {},
-    /// CR 607.2d: the linked public color chosen as the source entered. An
-    /// ability read from its source has it bound ([`ManaProduction::bind_color`]).
-    SourceChosen {},
+    /// CR 607.2d: the color the source keeps as the answer `of`. An ability
+    /// read from its source has it bound ([`ManaProduction::bind_color`]).
+    Chosen { of: kir::Ref },
     /// CR 106.1b, 106.12a, 605.4a: the types actually added by the
     /// production that triggered this ability.
     Produced {},
@@ -203,29 +206,47 @@ impl ManaProduction {
 
     /// Whether the production reads the source's entry color (CR 607.2d)
     /// and so needs [`Self::bind_color`] before use.
-    pub fn reads_source_chosen(&self) -> bool {
-        self.outputs()
-            .any(|output| output.colors == ManaColors::SourceChosen {})
+    pub fn reads_chosen_color(&self) -> bool {
+        self.chosen_colors().next().is_some()
     }
 
-    /// Whether some amount counts objects of the type its source chose.
-    pub fn reads_source_type(&self) -> bool {
-        self.outputs().any(|output| {
-            matches!(&output.amount, kir::Amount::Count {
-                set: kir::SetExpr::Matching { filter, .. },
-            } if filter.reads_source_type())
+    /// The answers its colors come from.
+    pub fn chosen_colors(&self) -> impl Iterator<Item = &kir::Ref> {
+        self.outputs().filter_map(|output| match &output.colors {
+            ManaColors::Chosen { of } => Some(of),
+            _ => None,
         })
     }
 
+    /// Whether some amount counts objects with a value the source chose.
+    pub fn counts_chosen(&self) -> bool {
+        !self.counted_answers().is_empty()
+    }
+
+    /// The answers the filters of its amounts read, each with its kind.
+    pub fn counted_answers(&self) -> Vec<(kir::Ref, kir::ValueKind)> {
+        let mut read = vec![];
+        for output in self.outputs() {
+            if let kir::Amount::Count {
+                set: kir::SetExpr::Matching { filter, .. },
+            } = &output.amount
+            {
+                filter.answers_read(&mut read);
+            }
+        }
+        read
+    }
+
     /// CR 106.5: with no color chosen, that output has none and adds nothing.
-    pub fn bind_color(&self, chosen: Option<Color>) -> Self {
+    pub fn bind_color(&self, kept: impl Fn(u32) -> Option<PickedValue>) -> Self {
         let mut bound = self.clone();
         let mut branch = Some(&mut bound);
         while let Some(production) = branch {
             for output in production.options.iter_mut().flatten() {
-                if output.colors == (ManaColors::SourceChosen {}) {
+                if let ManaColors::Chosen { of } = &output.colors {
+                    let chosen = of.answer_link().and_then(&kept);
                     output.colors = ManaColors::Listed {
-                        colors: chosen.into_iter().collect(),
+                        colors: chosen.and_then(|value| value.color()).into_iter().collect(),
                     };
                     output.split = ManaSplit::Each;
                 }

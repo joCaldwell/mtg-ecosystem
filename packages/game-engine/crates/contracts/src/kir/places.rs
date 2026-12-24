@@ -212,9 +212,7 @@ impl Atom {
             | Self::NotNamed { .. }
             | Self::Color { .. }
             | Self::NotColor { .. }
-            | Self::SourceChosenColor {}
-            | Self::SourceChosenCreatureType {}
-            | Self::ChosenValue { .. }
+            | Self::Chosen { .. }
             | Self::SharesValue { .. }
             | Self::Keyword { .. }
             | Self::NotKeyword { .. }

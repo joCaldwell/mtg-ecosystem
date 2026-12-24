@@ -1,7 +1,7 @@
 //! Helper methods and pattern queries on control nodes and choice types.
 use crate::kir::{
     Amount, Atom, Cmp, CounterKind, CounterPart, DamageTo, Destination, Domain, Edges,
-    LibraryPlace, Past, PlayerExpr, Pred, Ref, SetExpr, StepRole, TargetUse, TokenPart, Verb,
+    LibraryPlace, Past, PlayerExpr, Pred, Ref, RefKind, SetExpr, StepRole, TargetUse, TokenPart, Verb,
     ZoneExpr, distributes_object_actions, distributes_player_actions, target_slots, target_uses,
 };
 use crate::{CardKind, Color, HybridPayment, ManaCost, Quantity, SpellProgram};
@@ -162,9 +162,9 @@ impl CardTypeName {
 impl PickedValue {
     /// CR 205.2a, 205.3: the one predicate an object "of the chosen type"
     /// satisfies, whichever carrier holds the answer. A type no admitted
-    /// object has matches nothing. Chosen colors have no such reading:
-    /// they are read only through [`crate::kir::ColorsValue::Chosen`]. `negated` is the
-    /// one predicate an object "that isn't of the chosen type" satisfies.
+    /// object has matches nothing; several colors, a kind of counter or a
+    /// word are no quality of an object. `negated` is the one predicate an
+    /// object "that isn't of the chosen type" satisfies.
     pub fn atom(&self, negated: bool) -> Option<Atom> {
         if let Some(subtype) = self.subtype().map(str::to_owned) {
             return Some(if negated {
@@ -174,6 +174,10 @@ impl PickedValue {
             });
         }
         Some(match (self, negated) {
+            (Self::Colors { colors }, _) if colors.len() == 1 => match negated {
+                false => Atom::Color { color: colors[0] },
+                true => Atom::NotColor { color: colors[0] },
+            },
             (Self::CardType { kind }, _) => match (kind.card_kind(), negated) {
                 (Some(kind), false) => Atom::Type { kind },
                 (Some(kind), true) => Atom::NotType { kind },
@@ -197,13 +201,26 @@ impl PickedValue {
         }
     }
 
-    pub fn kind(&self) -> ValueKind {
-        match self {
+    /// What a reader of the answer finds.
+    pub fn kind(&self) -> RefKind {
+        RefKind::Value(match self {
             Self::CounterKind { .. } => ValueKind::CounterKind,
             Self::CreatureType { .. } => ValueKind::CreatureType,
             Self::BasicLandType { .. } => ValueKind::BasicLandType,
             Self::CardType { .. } => ValueKind::CardType,
             Self::Colors { .. } => ValueKind::Colors,
+            Self::Word { .. } => return RefKind::Word,
+        })
+    }
+
+    /// CR 105.4: the one color this names.
+    pub fn color(&self) -> Option<Color> {
+        match self {
+            Self::Colors { colors } => match colors[..] {
+                [color] => Some(color),
+                _ => None,
+            },
+            _ => None,
         }
     }
 
@@ -216,8 +233,16 @@ impl PickedValue {
             (Self::CreatureType { .. }, ValueDomain::CreatureType)
             | (Self::BasicLandType { .. }, ValueDomain::BasicLandType) => true,
             (Self::CardType { kind }, ValueDomain::CardType { among }) => among.contains(kind),
-            (Self::Colors { colors }, &ValueDomain::Colors { minimum, maximum }) => {
-                colors_within(colors, minimum, maximum)
+            (
+                Self::Colors { colors },
+                ValueDomain::Colors {
+                    minimum,
+                    maximum,
+                    except,
+                },
+            ) => {
+                colors_within(colors, *minimum, *maximum)
+                    && !colors.iter().any(|color| except.contains(color))
             }
             _ => false,
         }

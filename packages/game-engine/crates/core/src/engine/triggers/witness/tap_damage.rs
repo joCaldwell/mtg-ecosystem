@@ -124,8 +124,9 @@ pub(in crate::engine) fn tap_effects(
             Ref::AttachedTo => object.attached_to.and_then(AttachmentHost::object),
             _ => None,
         };
-        let chosen = (object.entry_selection.as_ref()).and_then(|entry| entry.event_choice());
-        let fires = |event: &EventPattern| match event.with_source_choice(chosen.as_ref()) {
+        let kept = txn.kept(object);
+        let fires = |event: &EventPattern| match event.with_kept(&|link| kept.value(link).cloned())
+        {
             EventPattern::BecomesTapped {
                 object: pred,
                 activator,

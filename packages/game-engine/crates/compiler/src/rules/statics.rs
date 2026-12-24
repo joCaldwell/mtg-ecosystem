@@ -38,7 +38,7 @@ use conditions::*;
 pub(crate) use costs::activation_cost_change;
 pub(super) use costs::{changed, cost_change, one_generic};
 use costs::{cost_amount, own_targets, spell_cost};
-pub(crate) use entry::kicked_entry_counters;
+pub(crate) use entry::{entry_domains, kicked_entry_counters};
 use entry::{as_enters, enters_tapped, enters_with_counters, entry_payment_choice};
 use entry_copy::entry_copy;
 pub(crate) use entry_copy::{copy_change, token_copy_change};

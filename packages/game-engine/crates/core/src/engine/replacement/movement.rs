@@ -830,7 +830,7 @@ impl<'a> Mover<'a> {
         match (from, holder) {
             (Some(ZoneExpr::Battlefield), None) => Ok(true),
             (Some(ZoneExpr::Battlefield), Some(holder)) => {
-                self.last_existed(filter, effects::Holder::of(holder))
+                self.last_existed(filter, effects::Holder::of(self.txn, holder))
             }
             _ => self.fits(filter),
         }

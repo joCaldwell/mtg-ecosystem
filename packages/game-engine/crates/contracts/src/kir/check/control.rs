@@ -7,9 +7,9 @@ use super::*;
 fn saves_choice(verb: &Verb, var: u32) -> bool {
     matches!(verb, Verb::Continuous(Lasting { changes, .. }) if changes.iter().any(|change| matches!(
         change,
-        Change::Colors { colors: ColorsValue::Chosen { var: read }, .. }
-        | Change::ColorProtection { colors: ColorsValue::Chosen { var: read } }
-        | Change::Subtypes { subtypes: SubtypesValue::Chosen { var: read }, .. } if *read == var
+        Change::Colors { colors: ColorsValue::Chosen { of }, .. }
+        | Change::ColorProtection { colors: ColorsValue::Chosen { of } }
+        | Change::Subtypes { subtypes: SubtypesValue::Chosen { of }, .. } if of.answer_var() == Some(var)
     )))
 }
 

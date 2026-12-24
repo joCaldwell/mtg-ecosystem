@@ -83,7 +83,9 @@ pub(super) fn lower(
                     Category::BasicLandType => ValueDomain::BasicLandType,
                 };
                 let var = choose(domain).ok_or_else(|| gap("subtype_choice"))?;
-                SubtypesValue::Chosen { var }
+                SubtypesValue::Chosen {
+                    of: kir::Ref::answer(var),
+                }
             }
             _ => return Err(gap("subtype_list")),
         };
@@ -119,11 +121,13 @@ pub(super) fn of_chosen_type(change: &ast::TypeChange) -> Option<Change> {
             subtypes: None,
             chosen_subtype: Some(chosen),
             supertypes: None,
-        } if matches!(chosen.choice.kind, None | Some(Creature)) => Some(Change::Subtypes {
-            op: super::verbs::change_op(chosen.operation),
-            family: SubtypeFamily::Creature,
-            subtypes: SubtypesValue::SourceChosen {},
-        }),
+        } if matches!(chosen.choice.kind, None | Some(Creature)) => {
+            crate::operands::kept_creature_type().map(|of| Change::Subtypes {
+                op: super::verbs::change_op(chosen.operation),
+                family: SubtypeFamily::Creature,
+                subtypes: SubtypesValue::Chosen { of },
+            })
+        }
         _ => None,
     }
 }

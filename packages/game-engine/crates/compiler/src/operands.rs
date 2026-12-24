@@ -49,11 +49,11 @@ pub(crate) use printed::{
     lower_event_filter, lower_linked_card_filter, lower_linked_event_filter,
     lower_permanent_filter, lower_picked_card_filter, lower_search_filter, lower_static_filter,
 };
-use scope::chosen_type_atom;
 pub(crate) use scope::{
-    Chosen, ChosenObjects, EventRoles, Floor, Scope, bind_chosen, chosen_objects,
-    chosen_value_bound, counters_put_set, each_of, is_set, kept_rest, names_chosen, picked_rest,
-    read_chosen_color, read_chosen_value, read_die_result, read_vote_count, reads_chosen,
+    ChosenObjects, EventRoles, Floor, Named, Scope, chosen_color, chosen_objects, chosen_type,
+    counters_put_set, each_of, is_set, kept_creature_type, kept_link, kept_rest, next_link, names_chosen, open_choice,
+    open_kept, picked_rest, read_die_result, read_vote_count, reads_chosen,
+    resolution_names_value,
 };
 pub(crate) use stack_objects::stack_kinds;
 use stack_objects::{aimed, aims};

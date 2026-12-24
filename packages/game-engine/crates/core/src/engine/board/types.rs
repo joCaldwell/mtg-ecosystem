@@ -2,7 +2,8 @@
 //! refuse one. The whole shape is here, including what no loader takes yet.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use crate::engine::*;
-use mtg_contracts::kir::{CreatureType, EntryChoiceSpec, PlayerCounters, SplitHalf};
+use mtg_contracts::kir::{PlayerCounters, SplitHalf};
+use mtg_view::VisibleAnswer;
 use schemars::JsonSchema;
 
 /// The client's own id for a card or permanent; a refusal repeats it.
@@ -136,11 +137,10 @@ pub struct BoardPermanent {
     /// CR 702.26g: what is attached to it phases out with it, marked or not.
     pub phased_out: bool,
     pub ring_bearer: bool,
-    /// CR 614.12a: what was chosen as it entered, from the answers a
-    /// [`ChoiceAsk`] lists.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "Option<mtg_view::VisibleEntrySelection>")]
-    pub remembered: Option<EntrySelection>,
+    /// CR 614.12a: what was chosen as it entered: one answer to each choice,
+    /// in print order, from those [`BoardRefusalCode::RemembersChoice`] lists.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remembered: Vec<VisibleAnswer>,
     /// CR 607.5a: it was never asked, as a card turned face up isn't, so an
     /// ability that reads the choice does nothing.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -248,55 +248,6 @@ pub enum UnexplainedFact {
     Dungeon,
 }
 
-/// What a permanent's controller chose as it entered, with every legal
-/// answer. A game offers the same ones when it enters.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "choose", rename_all = "snake_case", deny_unknown_fields)]
-pub enum ChoiceAsk {
-    Color {
-        options: Vec<Color>,
-    },
-    CreatureType {
-        options: Vec<CreatureType>,
-    },
-    /// CR 614.12c: the printed anchor words, in print order.
-    Word {
-        options: Vec<String>,
-    },
-}
-
-impl ChoiceAsk {
-    /// `None`: a player, whom only a running game can list.
-    pub(in crate::engine) fn of(spec: &EntryChoiceSpec) -> Option<Self> {
-        Some(match spec {
-            EntryChoiceSpec::Color { .. } => Self::Color {
-                options: [Color::W, Color::U, Color::B, Color::R, Color::G]
-                    .into_iter()
-                    .filter(|&color| spec.admits_color(color))
-                    .collect(),
-            },
-            EntryChoiceSpec::CreatureType => Self::CreatureType {
-                options: CreatureType::all().collect(),
-            },
-            EntryChoiceSpec::Anchor { options } => Self::Word {
-                options: options.iter().map(|option| option.word.clone()).collect(),
-            },
-            EntryChoiceSpec::Player { .. } => return None,
-        })
-    }
-
-    pub(super) fn admits(&self, answer: &EntrySelection) -> bool {
-        match (self, answer) {
-            (Self::Color { options }, EntrySelection::Color { color }) => options.contains(color),
-            (Self::CreatureType { options }, EntrySelection::CreatureType { kind }) => {
-                options.contains(kind)
-            }
-            (Self::Word { options }, EntrySelection::Anchor { word }) => options.contains(word),
-            _ => false,
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BoardRefusal {
@@ -337,10 +288,11 @@ pub enum BoardRefusalCode {
     /// Exiled face down, or an Adventure card without its status.
     ExileStatusUnknown,
     FaceDownKindUnknown,
-    /// CR 607.2d: no legal choice was given for it. `ask` is `None` when no
-    /// answer can load, such as a chosen player.
+    /// CR 607.2d: not every choice made as it entered was given. `asks` has
+    /// each one's legal answers, in print order; it is empty when some answer
+    /// can't load, such as a chosen player.
     RemembersChoice {
-        ask: Option<ChoiceAsk>,
+        asks: Vec<Vec<VisibleAnswer>>,
     },
     RemembersPaidCost,
     /// CR 607.2a, 610.3: `exiled_with` does not say what it exiled. `ask` is

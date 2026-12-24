@@ -51,9 +51,10 @@ pub(crate) enum PlayPermissionId {
         key: copiable_identity::ValuesKey,
         /// The ability's place on that face: it may have several.
         ability: u32,
-        // CR 601.2e-g: paying for the spell may sacrifice the grantor.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        selection: Option<EntrySelection>,
+        /// CR 607.2d: the grantor's answers its rule may read. CR 601.2e-g:
+        /// paying for the spell may sacrifice the grantor.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        kept: Vec<KeptChoice>,
     },
     /// CR 716.3d, 702.143a: the rule that exiled this card so; see
     /// [`ExilePermission`].

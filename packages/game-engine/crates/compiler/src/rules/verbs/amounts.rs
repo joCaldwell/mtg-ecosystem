@@ -95,7 +95,7 @@ pub(super) fn pilot_count(
 ) -> Result<Amount, Failure> {
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
     if let Some(chosen) = &of.chosen_type
-        && crate::operands::chosen_value_bound()
+        && crate::operands::resolution_names_value()
     {
         if of.zone.is_some() {
             return Err(operand("result", "qualified_chosen_type"));
@@ -104,7 +104,11 @@ pub(super) fn pilot_count(
         filter.chosen_type = None;
         let filter = crate::references::copied(of, filter);
         let mut pred = pilot_filter_relative(cx, &filter, subject)?;
-        pred.0.push(crate::operands::read_chosen_value(chosen)?);
+        pred.0.push(crate::operands::chosen_type(
+            chosen.kind.is_some(),
+            false,
+            false,
+        )?);
         return Ok(Amount::Count {
             set: SetExpr::battlefield(pred),
         });

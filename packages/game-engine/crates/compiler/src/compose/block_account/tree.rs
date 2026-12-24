@@ -42,7 +42,7 @@ pub(super) fn entry_choices(abilities: &[ast::Ability]) -> Vec<Choice> {
 
 /// "The chosen" value a carrier names (CR 607.2d).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Chosen<'a> {
+pub(super) enum NamedChoice<'a> {
     /// The chosen type, of whichever type category the choice made.
     Type,
     /// The chosen value of one category.
@@ -50,10 +50,10 @@ pub(super) enum Chosen<'a> {
 }
 
 /// Whether "the chosen" value names a choice of `category`.
-pub(super) fn names_choice(chosen: Chosen<'_>, category: &str) -> bool {
+pub(super) fn names_choice(chosen: NamedChoice<'_>, category: &str) -> bool {
     match chosen {
-        Chosen::Type => category.ends_with("type"),
-        Chosen::Value(named) => named == Some(category),
+        NamedChoice::Type => category.ends_with("type"),
+        NamedChoice::Value(named) => named == Some(category),
     }
 }
 
@@ -62,7 +62,7 @@ pub(super) fn names_choice(chosen: Chosen<'_>, category: &str) -> bool {
 /// carrier, and each mana cost or production that prints `{X}`.
 pub(super) struct ScalarEvidence<'a> {
     pub(super) made: BTreeMap<String, &'a str>,
-    pub(super) named: BTreeMap<String, Chosen<'a>>,
+    pub(super) named: BTreeMap<String, NamedChoice<'a>>,
     pub(super) x_symbols: BTreeSet<String>,
 }
 
@@ -113,9 +113,9 @@ impl<'a> ScalarEvidence<'a> {
             .into_iter()
             .map(|(path, chosen_type)| {
                 let chosen = if chosen_type {
-                    Chosen::Type
+                    NamedChoice::Type
                 } else {
-                    Chosen::Value(categories.get(&path).copied())
+                    NamedChoice::Value(categories.get(&path).copied())
                 };
                 (path, chosen)
             })

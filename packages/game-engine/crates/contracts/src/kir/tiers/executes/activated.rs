@@ -234,7 +234,7 @@ fn try_off_battlefield_activation(
             d.characteristics.kind == CardKind::Creature,
             false,
             false,
-            false,
+            kir::Links::default(),
             false,
         ));
     }
@@ -358,7 +358,7 @@ pub(super) fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), Stri
                 a.cost.exiles_source(),
                 a.cost.chosen_counter_removal().is_some(),
                 a.only_in_combat(),
-                kir::statics::entry_choice(d, false),
+                kir::Links::of(d),
                 false,
             )?;
         }

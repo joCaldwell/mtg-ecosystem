@@ -408,7 +408,7 @@ fn quoted_trigger(
     }
     // CR 303.4: the holder is never the Aura, so an event reading the
     // source's attachment checks as a non-attachment source's would.
-    if mtg_contracts::kir::check_event(pattern, false, false).is_err()
+    if mtg_contracts::kir::check_event(pattern, false, kir::Links::default()).is_err()
         || pattern.alternatives().any(|event| {
             event
                 .object()

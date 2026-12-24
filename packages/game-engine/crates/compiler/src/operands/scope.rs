@@ -32,8 +32,8 @@ pub(crate) struct EventRoles {
     /// CR 400.3: every permanent the event sees die is a card you own.
     your_dead: bool,
     source_card: bool,
-    /// CR 607.2d: the event's mana is of the color the source chose.
-    source_chosen_mana: bool,
+    /// CR 607.2d: the answer whose color the event's mana has.
+    chosen_mana: Option<Ref>,
     amount: Option<kir::EventAmountRole>,
 }
 
@@ -75,7 +75,7 @@ impl EventRoles {
                     })
             }),
             source_card: pattern.puts_source_card(),
-            source_chosen_mana: pattern.produces_source_chosen(),
+            chosen_mana: pattern.produces_chosen(),
             amount: pattern
                 .supplies_amount(kir::EventAmountRole::Occurrence)
                 .then_some(kir::EventAmountRole::Occurrence),
@@ -123,8 +123,8 @@ impl EventRoles {
         self.your_dead
     }
 
-    pub(crate) fn source_chosen_mana(self) -> bool {
-        self.source_chosen_mana
+    pub(crate) fn chosen_mana(self) -> Option<Ref> {
+        self.chosen_mana
     }
 
     pub(crate) fn has_source_object(self) -> bool {
@@ -154,24 +154,36 @@ pub(crate) struct Floor {
     pub(crate) instructions: usize,
 }
 
-/// What a resolution choice binds for the steps lowered after it.
-#[derive(Clone)]
-pub(crate) enum Chosen {
-    /// CR 608.2c-d: a chosen type, read by "the chosen type".
-    Type,
-    /// CR 105.4, 608.2d: one chosen colour, read by "the chosen color".
-    Color,
+/// What a choice's answer gives the words after it.
+#[derive(Clone, PartialEq)]
+pub(crate) enum Named {
+    /// CR 607.2d, 608.2c-d: one value, read by "the chosen type" or "the
+    /// chosen color".
+    Value(kir::ValueKind),
     /// CR 706.2: a rolled die's result, read by "the result".
     Die,
     /// CR 701.38a-b: a finished vote between these words, read by "for each
     /// <word> vote" and "if <word> gets more votes".
-    Vote(Vec<String>),
+    Votes(Vec<String>),
     /// CR 608.2c-d: objects chosen or picked at random.
     Objects(ChosenObjects),
+    /// CR 607.2d: one player.
+    Player,
+}
+
+impl Named {
+    /// What one answer from `domain` gives.
+    fn answer_of(domain: &kir::ChoiceDomain) -> Option<Self> {
+        match domain.answer()? {
+            kir::RefKind::Value(kind) => Some(Self::Value(kind)),
+            kir::RefKind::Player => Some(Self::Player),
+            _ => None,
+        }
+    }
 }
 
 /// What the steps after a choice of objects can name.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub(crate) struct ChosenObjects {
     /// The battlefield objects the choice was made among: "the rest" is
     /// this pool without the chosen ones. `None` when no such set is named.
@@ -186,62 +198,147 @@ pub(crate) struct ChosenObjects {
     pub(crate) placed: Option<u32>,
 }
 
+struct OpenChoice {
+    of: kir::Answered,
+    named: Named,
+    read: bool,
+}
+
 thread_local! {
-    /// CR 608.2c-d: the variable a resolution choice binds while the steps
-    /// after it lower, what it binds, and whether one of them read it.
-    static CHOSEN: std::cell::RefCell<Option<(u32, Chosen, bool)>> = const { std::cell::RefCell::new(None) };
+    /// CR 607.2d, 608.2c-d: the choices whose answers the words being lowered
+    /// can read, the nearest last: first what the card's own permanent keeps,
+    /// then each choice of the resolution around those words.
+    static OPEN_CHOICES: std::cell::RefCell<Vec<OpenChoice>> = const { std::cell::RefCell::new(vec![]) };
 }
 
-/// Restores the enclosing chosen value when the choice's steps end.
-pub(crate) struct ChosenValueScope {
-    previous: Option<(u32, Chosen, bool)>,
+/// Closes the choices opened with it when their readers end.
+pub(crate) struct ChoiceScope {
+    from: usize,
 }
 
-impl ChosenValueScope {
-    /// One of the choice's steps read the chosen value.
+impl ChoiceScope {
+    fn open(choices: impl IntoIterator<Item = (kir::Answered, Named)>) -> Self {
+        OPEN_CHOICES.with_borrow_mut(|open| {
+            let from = open.len();
+            open.extend(choices.into_iter().map(|(of, named)| OpenChoice {
+                of,
+                named,
+                read: false,
+            }));
+            Self { from }
+        })
+    }
+
+    /// Some words read an answer of the choices opened with it.
     pub(crate) fn read(&self) -> bool {
-        CHOSEN.with_borrow(|chosen| chosen.as_ref().is_some_and(|(_, _, read)| *read))
+        OPEN_CHOICES.with_borrow(|open| open[self.from..].iter().any(|choice| choice.read))
     }
 }
 
-impl Drop for ChosenValueScope {
+impl Drop for ChoiceScope {
     fn drop(&mut self) {
-        CHOSEN.set(self.previous.take());
+        OPEN_CHOICES.with_borrow_mut(|open| open.truncate(self.from));
     }
 }
 
-/// Offer `var`, what a resolution choice binds, to the steps lowered while
+/// Offers what a resolution choice binds as `var` to the steps lowered while
 /// the returned scope lives.
-pub(crate) fn bind_chosen(var: u32, chosen: Chosen) -> ChosenValueScope {
-    ChosenValueScope {
-        previous: CHOSEN.replace(Some((var, chosen, false))),
-    }
+pub(crate) fn open_choice(var: u32, named: Named) -> ChoiceScope {
+    ChoiceScope::open([(kir::Answered::Var { id: var }, named)])
 }
 
-/// The variable of the enclosing choice when it binds what `wanted`
-/// accepts, marked read.
-fn read_chosen(wanted: impl Fn(&Chosen) -> bool) -> Option<(u32, Chosen)> {
-    CHOSEN.with_borrow_mut(|chosen| {
-        let (var, kind, read) = chosen.as_mut().filter(|(_, kind, _)| wanted(kind))?;
-        *read = true;
-        Some((*var, kind.clone()))
+/// CR 607.2d: offers the answers a card's permanent keeps, one for each of
+/// `domains`, to the card's own abilities. Its place there is its link.
+pub(crate) fn open_kept(domains: &[kir::ChoiceDomain]) -> ChoiceScope {
+    ChoiceScope::open(
+        (0..)
+            .zip(domains.iter().filter_map(Named::answer_of))
+            .map(|(link, named)| (kir::Answered::Kept { link }, named)),
+    )
+}
+
+/// The link of the one kept choice whose answer is of the kind `domain` gives;
+/// none when two could be meant.
+pub(crate) fn kept_link(domain: &kir::ChoiceDomain) -> Option<u32> {
+    let named = Named::answer_of(domain)?;
+    OPEN_CHOICES.with_borrow(|open| {
+        let mut links = (open.iter())
+            .filter(|choice| choice.named == named)
+            .filter_map(|choice| match choice.of {
+                kir::Answered::Kept { link } => Some(link),
+                kir::Answered::Var { .. } => None,
+            });
+        links.next().filter(|_| links.next().is_none())
     })
 }
 
-/// CR 608.2c-d: "the chosen type" names the value an enclosing resolution
-/// choice binds; reading it marks it read.
-pub(crate) fn read_chosen_value(chosen: &ast::ObjectFilterChosenType) -> Result<Atom, Failure> {
-    chosen_type_atom(chosen.kind.is_some(), false, false)
+/// The link after those of every kept choice whose answer words can name.
+pub(crate) fn next_link() -> u32 {
+    let kept = |choice: &&OpenChoice| matches!(choice.of, kir::Answered::Kept { .. });
+    let count = OPEN_CHOICES.with_borrow(|open| open.iter().filter(kept).count());
+    u32::try_from(count).unwrap_or(u32::MAX)
+}
+
+/// The nearest open choice that names what `wanted` accepts, marked read.
+fn read_choice(wanted: impl Fn(&kir::Answered, &Named) -> bool) -> Option<(kir::Answered, Named)> {
+    OPEN_CHOICES.with_borrow_mut(|open| {
+        let choice = (open.iter_mut().rev()).find(|choice| wanted(&choice.of, &choice.named))?;
+        choice.read = true;
+        Some((choice.of, choice.named.clone()))
+    })
+}
+
+fn read_objects() -> Option<(u32, ChosenObjects)> {
+    match read_choice(|_, named| matches!(named, Named::Objects(_)))? {
+        (kir::Answered::Var { id }, Named::Objects(objects)) => Some((id, objects)),
+        _ => None,
+    }
+}
+
+/// The nearest open choice of objects, unread.
+fn open_objects<T>(ask: impl Fn(&ChosenObjects) -> T) -> Option<T> {
+    OPEN_CHOICES.with_borrow(|open| {
+        (open.iter().rev()).find_map(|choice| match &choice.named {
+            Named::Objects(objects) => Some(ask(objects)),
+            _ => None,
+        })
+    })
+}
+
+fn any_type(kind: kir::ValueKind) -> bool {
+    use kir::ValueKind as Kind;
+    matches!(
+        kind,
+        Kind::CreatureType | Kind::BasicLandType | Kind::CardType
+    )
+}
+
+/// CR 607.2d, 608.2c-d: the answer that is of a kind `wanted` accepts: the
+/// resolution choice's around these words, or else the one the source keeps.
+/// Words that are read once the resolution has ended (`lasting`) can name only
+/// what is kept, and nothing while a resolution's own answer could be meant.
+fn read_value(
+    lasting: bool,
+    wanted: impl Fn(kir::ValueKind) -> bool,
+) -> Option<(Ref, kir::ValueKind)> {
+    if lasting && resolution_names_value() {
+        return None;
+    }
+    let (of, named) =
+        read_choice(|_, named| matches!(named, &Named::Value(kind) if wanted(kind)))?;
+    let Named::Value(kind) = named else {
+        return None;
+    };
+    Some((Ref::Answer { of, by: None }, kind))
 }
 
 /// CR 205.3, 607.2d, 608.2c-d: "of the chosen type" (or, `negated`, "that
-/// isn't of the chosen type"). A resolution choice in scope binds it;
-/// otherwise, at a site that reads its source's linked choice, it is that
-/// choice, which a continuous effect reads while it applies.
-pub(super) fn chosen_type_atom(
+/// isn't of the chosen type"), read as [`read_value`] does. `kind`: the words
+/// name a kind of type.
+pub(crate) fn chosen_type(
     kind: bool,
     negated: bool,
-    source_choice: bool,
+    lasting: bool,
 ) -> Result<Atom, Failure> {
     let field = if negated {
         "not_chosen_type"
@@ -251,30 +348,28 @@ pub(super) fn chosen_type_atom(
     if kind {
         return Err(operand("filter", format!("{field}:kind")));
     }
-    if source_choice {
-        // A resolution's choice is gone once that resolution ends.
-        if chosen_value_bound() {
-            return Err(operand("filter", "chosen_type:resolution"));
-        }
-        if negated {
-            return Err(operand("filter", field));
-        }
-        return Ok(Atom::SourceChosenCreatureType {});
-    }
-    let (var, _) =
-        read_chosen(|kind| matches!(kind, Chosen::Type)).ok_or_else(|| operand("filter", field))?;
-    Ok(Atom::ChosenValue { var, negated })
+    let (of, what) = read_value(lasting, any_type).ok_or_else(|| operand("filter", field))?;
+    Ok(Atom::Chosen { what, of, negated })
 }
 
-/// A resolution choice's type or colour is in scope, so "the chosen" one
-/// is never its source's entry choice.
-pub(crate) fn chosen_value_bound() -> bool {
-    CHOSEN.with_borrow(|chosen| matches!(chosen, Some((_, Chosen::Type | Chosen::Color, _))))
+/// CR 105.4, 607.2d, 608.2c-d: the answer "the chosen color" names, read as
+/// [`read_value`] does.
+pub(crate) fn chosen_color(lasting: bool) -> Option<Ref> {
+    read_value(lasting, |kind| kind == kir::ValueKind::Colors).map(|(of, _)| of)
 }
 
-/// CR 608.2d: the variable of the enclosing colour choice, marked read.
-pub(crate) fn read_chosen_color() -> Option<u32> {
-    read_chosen(|kind| matches!(kind, Chosen::Color)).map(|(var, _)| var)
+/// CR 607.2d: the creature type the source keeps as "the chosen type".
+pub(crate) fn kept_creature_type() -> Option<Ref> {
+    read_value(true, |kind| kind == kir::ValueKind::CreatureType).map(|(of, _)| of)
+}
+
+/// Whether a resolution choice around these words names a type or a color.
+pub(crate) fn resolution_names_value() -> bool {
+    OPEN_CHOICES.with_borrow(|open| {
+        open.iter().any(|choice| {
+            matches!(choice.of, kir::Answered::Var { .. }) && matches!(choice.named, Named::Value(_))
+        })
+    })
 }
 
 /// CR 706.2: "the result" of the die an enclosing roll binds.
@@ -285,8 +380,10 @@ pub(crate) fn read_die_result(result: &ast::AmountDiceResult) -> Result<Amount, 
             format!("dice-result:{}", result.measure.as_str()),
         ));
     }
-    let (var, _) = read_chosen(|kind| matches!(kind, Chosen::Die))
-        .ok_or_else(|| operand("amount", "dice-result:unbound"))?;
+    let Some((kir::Answered::Var { id: var }, _)) = read_choice(|_, named| matches!(named, Named::Die))
+    else {
+        return Err(operand("amount", "dice-result:unbound"));
+    };
     Ok(Amount::Var {
         of: Ref::BoundVar { id: var },
     })
@@ -294,7 +391,8 @@ pub(crate) fn read_die_result(result: &ast::AmountDiceResult) -> Result<Amount, 
 
 /// CR 701.38a-b: the votes for `word` in the enclosing vote, marked read.
 pub(crate) fn read_vote_count(word: &str) -> Result<Amount, Failure> {
-    let Some((var, Chosen::Vote(words))) = read_chosen(|kind| matches!(kind, Chosen::Vote(_)))
+    let Some((kir::Answered::Var { id: var }, Named::Votes(words))) =
+        read_choice(|_, named| matches!(named, Named::Votes(_)))
     else {
         return Err(operand("amount", "vote-count:unbound"));
     };
@@ -312,7 +410,7 @@ pub(crate) fn read_vote_count(word: &str) -> Result<Amount, Failure> {
 /// nonland permanents they control", "sacrifices the rest" of a per-type
 /// choice): `pool` without the kept objects. None when no pick is in scope.
 pub(crate) fn kept_rest(pool: Pred) -> Option<SetExpr> {
-    let (var, _) = read_chosen(|kind| matches!(kind, Chosen::Objects(_)))?;
+    let (var, _) = read_objects()?;
     Some(without_chosen(pool, var))
 }
 
@@ -332,10 +430,7 @@ pub(crate) fn picked_rest(what: &ast::ObjectRef, sacrificed: bool) -> Option<Set
     if !rest_of_pick(what) {
         return None;
     }
-    let (var, Chosen::Objects(chosen)) = read_chosen(|kind| matches!(kind, Chosen::Objects(_)))?
-    else {
-        return None;
-    };
+    let (var, chosen) = read_objects()?;
     let mut pool = chosen.rest?;
     if let Some(player) = chosen.whose.filter(|_| !sacrificed) {
         pool.0.push(Atom::ControlledBy { player });
@@ -349,7 +444,7 @@ pub(crate) fn chosen_objects(what: &ast::ObjectRef) -> Option<SetExpr> {
     if !names_chosen(what) {
         return None;
     }
-    let (var, _) = read_chosen(|kind| matches!(kind, Chosen::Objects(_)))?;
+    let (var, _) = read_objects()?;
     Some(SetExpr::Pool {
         pool: Ref::BoundVar { id: var },
     })
@@ -372,20 +467,14 @@ pub(crate) fn names_chosen(what: &ast::ObjectRef) -> bool {
     matches!(
         what,
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::Them(_)
-    ) && CHOSEN.with_borrow(|chosen| {
-        let Some((
-            _,
-            Chosen::Objects(ChosenObjects {
-                step: Some(step), ..
-            }),
-            _,
-        )) = chosen
-        else {
-            return false;
-        };
-        crate::references::step_result(what)
-            .is_some_and(|result| result.role == StepResultRole::Selection && result.step == *step)
+    ) && open_objects(|chosen| {
+        (chosen.step.as_ref())
+            .zip(crate::references::step_result(what))
+            .is_some_and(|(step, result)| {
+                result.role == StepResultRole::Selection && result.step == *step
+            })
     })
+    .unwrap_or(false)
 }
 
 /// CR 608.2c: "each creature that had counters put on it this way": the
@@ -420,13 +509,10 @@ pub(crate) fn counters_put_set(what: &ast::ObjectRef) -> Option<Result<SetExpr, 
     {
         return reject();
     }
-    let Some((
-        _,
-        Chosen::Objects(ChosenObjects {
-            placed: Some(id), ..
-        }),
-    )) = read_chosen(|kind| matches!(kind, Chosen::Objects(chosen) if chosen.placed.is_some()))
-    else {
+    if open_objects(|chosen| chosen.placed.is_some()) != Some(true) {
+        return reject();
+    }
+    let Some(id) = read_objects().and_then(|(_, chosen)| chosen.placed) else {
         return reject();
     };
     Some(Ok(SetExpr::kept(id)))
@@ -439,8 +525,7 @@ pub(crate) fn reads_chosen(what: &ast::ObjectRef) -> bool {
         || rest_of_pick(what)
         || matches!(what, ast::ObjectRef::Each(set)
             if matches!(set.filter.relation.as_deref(), Some(ast::ObjectRelation::CountersPut(_)))
-                && CHOSEN.with_borrow(|chosen| matches!(chosen, Some((_, Chosen::Objects(chosen), _))
-                    if chosen.placed.is_some())))
+                && open_objects(|chosen| chosen.placed.is_some()) == Some(true))
 }
 
 /// An "all"/"each" set operand, or one an enclosing choice binds.
@@ -454,7 +539,5 @@ pub(crate) fn is_set(what: &ast::ObjectRef) -> bool {
 fn rest_of_pick(what: &ast::ObjectRef) -> bool {
     matches!(what, ast::ObjectRef::Rest(rest)
         if matches!(rest.as_ref(), ast::ObjectRefRest { of: None, exclude: None }))
-        && CHOSEN.with_borrow(|chosen| {
-            matches!(chosen, Some((_, Chosen::Objects(chosen), _)) if chosen.rest.is_some())
-        })
+        && open_objects(|chosen| chosen.rest.is_some()) == Some(true)
 }

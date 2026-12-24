@@ -339,9 +339,7 @@ pub(super) fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool 
             | Atom::SharesValue { .. }
             | Atom::Counters { .. }
             | Atom::Modified
-            | Atom::SourceChosenColor {}
-            | Atom::SourceChosenCreatureType {}
-            | Atom::ChosenValue { .. }
+            | Atom::Chosen { .. }
             | Atom::History { .. }
             | Atom::Targets { .. }
             | Atom::From { .. } => false,

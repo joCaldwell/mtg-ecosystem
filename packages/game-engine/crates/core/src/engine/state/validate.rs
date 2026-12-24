@@ -193,16 +193,7 @@ pub(in crate::engine) fn validate_object_row(
         object.zone,
         object.completion_costs.as_deref(),
     )?;
-    if object.entry_selection.as_ref().is_some_and(|selection| {
-        object.zone != Zone::Battlefield
-            || match selection {
-                EntrySelection::Color { color } => *color == Color::C,
-                EntrySelection::Player { player } => player.0 as usize >= num_players,
-                EntrySelection::CreatureType { .. } => false,
-                // CR 614.12c: an anchor word is printed, never empty.
-                EntrySelection::Anchor { word } => word.trim().is_empty(),
-            }
-    }) {
+    if !kept::valid(object, num_players) {
         return Err("snapshot has an impossible entry choice".into());
     }
     // CR 702.103b, f: only an attached permanent is bestowed. It stays so as a

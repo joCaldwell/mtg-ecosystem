@@ -2,7 +2,7 @@
 use crate::Quantity;
 use crate::kir::check::{KirError, RefKind, Walk, kind, unaudited};
 use crate::kir::{
-    Amount, CounterSelection, Node, PlayerExpr, Ref, SetExpr, ValueDomain, Verb, ZoneExpr,
+    Amount, CounterSelection, Node, colors_within, PlayerExpr, Ref, SetExpr, ValueDomain, Verb, ZoneExpr,
     optional_feasible,
 };
 
@@ -31,24 +31,28 @@ impl Walk<'_, '_> {
             return kind("card type choice needs distinct types");
         }
         // CR 105.4: one to five distinct colors.
-        if let &ValueDomain::Colors { minimum, maximum } = value
-            && !(1 <= minimum && minimum <= maximum && maximum <= 5)
+        if let ValueDomain::Colors {
+            minimum,
+            maximum,
+            except,
+        } = value
+            && (!(1..=*maximum).contains(minimum)
+                || *maximum as usize + except.len() > 5
+                || !colors_within(except, 0, 4))
         {
             return kind("color choice needs one to five colors");
         }
         if matches!(value, ValueDomain::CounterKind)
-            && !matches!(body.unnamed(), Node::Do(Verb::TransferCounters {counter:CounterSelection::Chosen{var:read},..}) if *read==var)
+            && !matches!(body.unnamed(), Node::Do(Verb::TransferCounters {counter:CounterSelection::Chosen{of},..}) if of.answer_var()==Some(var))
         {
             return unaudited("counter kind needs one transfer");
         }
-        let bound = match value {
-            ValueDomain::CounterKind => RefKind::CounterKind,
-            ValueDomain::Colors { .. } => RefKind::ChosenColors,
-            _ => RefKind::PickedValue,
+        let Some(named) = value.kind() else {
+            return kind("no player names a coin or a die");
         };
-        self.bind(var, bound)?;
+        self.bind(var, RefKind::Value(named))?;
         // CR 608.2d: one decision performs its body once.
-        let outer = self.value_choice.replace((var, value.kind()));
+        let outer = self.value_choice.replace((var, named));
         let result = self.nested_with(body, true, false);
         self.value_choice = outer;
         self.bound.pop();

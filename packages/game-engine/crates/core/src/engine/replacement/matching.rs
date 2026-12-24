@@ -264,7 +264,7 @@ pub(in crate::engine) fn watches_permanent(
     if filter.0.is_empty() {
         return Ok(true);
     }
-    permanent_meets(txn, &filter, effects::Holder::of(holder), object)
+    permanent_meets(txn, &filter, effects::Holder::of(txn, holder), object)
 }
 
 /// CR 611.2c: whether an installed effect watches what happens to the

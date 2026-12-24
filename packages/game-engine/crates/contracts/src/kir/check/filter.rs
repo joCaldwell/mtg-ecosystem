@@ -116,8 +116,8 @@ impl Knows for Reading<'_, '_, '_> {
         }
     }
     // [`Walk::pred`] proves the choice is linked or encloses it.
-    fn choice(&self, atom: &Atom) -> bool {
-        !matches!(atom, Atom::SourceChosenColor {})
+    fn answer(&self, what: ValueKind, of: &Ref) -> bool {
+        what != ValueKind::Colors || of.answer_var().is_some()
     }
     fn history(&self, query: &HistoryQuery) -> Result<(), KirError> {
         if query.event.binds_candidate() {
@@ -191,8 +191,13 @@ pub(in crate::kir) fn names_object(filter: &Pred) -> bool {
     filter.0.iter().any(|atom| match atom {
         Atom::Is { .. }
         | Atom::IsNot { .. }
-        | Atom::SourceChosenColor {}
-        | Atom::SourceChosenCreatureType {}
+        | Atom::Chosen {
+            of: Ref::Answer {
+                of: Answered::Kept { .. },
+                ..
+            },
+            ..
+        }
         | Atom::Power {
             value:
                 Amount::SignedStatOf {
@@ -305,24 +310,13 @@ impl Walk<'_, '_> {
                 Atom::Targets { .. } | Atom::From { .. } => {
                     return unaudited("a spell's or ability's term in a resolving set");
                 }
-                // CR 607.2d: the source's linked answer.
-                Atom::SourceChosenCreatureType {} if self.env.linked_type => {
-                    self.reads_links = true;
-                }
-                Atom::SourceChosenColor {} | Atom::SourceChosenCreatureType {} => {
-                    return unaudited("linked static choice in resolving set");
-                }
-                // CR 608.2c-d: a value chosen by an enclosing choice.
-                Atom::ChosenValue { var, .. } => {
-                    if !self
-                        .bound
-                        .iter()
-                        .rev()
-                        .find(|(id, _)| id == var)
-                        .is_some_and(|(_, kind)| *kind == RefKind::PickedValue)
-                    {
-                        return scope("chosen value outside its choice");
+                // CR 607.2d, 608.2c-d: a value the source keeps, or an
+                // enclosing choice named.
+                Atom::Chosen { what, of, .. } => {
+                    if of.answer_link().is_some() && *what == ValueKind::Colors {
+                        return unaudited("linked static choice in resolving set");
                     }
+                    self.expect(of, &[RefKind::Value(*what)], "chosen value")?;
                 }
                 Atom::AnyOf { alternatives } => {
                     if alternatives.is_empty() {

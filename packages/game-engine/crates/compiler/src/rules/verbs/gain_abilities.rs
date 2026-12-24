@@ -186,6 +186,7 @@ pub(super) fn lower(
                 kind: kir::ValueDomain::Colors {
                     minimum: 1,
                     maximum: 1,
+                    except: vec![],
                 },
             },
             body: Box::new(node),
@@ -203,9 +204,9 @@ fn protection_changes<'v>(
     fresh: &mut Option<crate::compose::vars::BoundId<'v>>,
 ) -> Result<Vec<kir::Change>, Failure> {
     use ast::ProtectionScope as P;
-    let chosen_change = |var| {
+    let chosen_change = |of| {
         vec![kir::Change::ColorProtection {
-            colors: kir::ColorsValue::Chosen { var },
+            colors: kir::ColorsValue::Chosen { of },
         }]
     };
     match from {
@@ -216,13 +217,13 @@ fn protection_changes<'v>(
             let bound = vars.bind();
             let var = bound.id();
             *fresh = Some(bound);
-            Ok(chosen_change(var))
+            Ok(chosen_change(Ref::answer(var)))
         }
         [P::ChosenValue(chosen)]
             if chosen.value.category == ast::ChosenValueCategory::Color
                 && chosen.value.which == ast::ObjectFilterChosenColorWhich::Chosen =>
         {
-            crate::operands::read_chosen_color()
+            (crate::operands::chosen_color(false).filter(|of| of.answer_var().is_some()))
                 .map(chosen_change)
                 .ok_or_else(|| operand("granted_protection", "chosen_value"))
         }

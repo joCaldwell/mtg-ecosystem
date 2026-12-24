@@ -257,7 +257,7 @@ fn scope_reaches(
     };
     let at = ReadAt::Below(first);
     Ok(!super::enters_apart(txn, source, target)
-        && txn.described_at(filter, Holder::of(source), target, at, sources)?)
+        && txn.described_at(filter, Holder::of(txn, source), target, at, sources)?)
 }
 
 fn live_static_rules<'a>(

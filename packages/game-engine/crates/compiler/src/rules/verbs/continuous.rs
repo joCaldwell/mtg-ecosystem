@@ -489,9 +489,12 @@ pub(super) fn modify(
                             kir::ValueDomain::Colors {
                                 minimum: 1,
                                 maximum,
+                                except: vec![],
                             },
                         ));
-                        kir::ColorsValue::Chosen { var }
+                        kir::ColorsValue::Chosen {
+                            of: Ref::answer(var),
+                        }
                     }
                     _ => return Err(step("modify-characteristics", "color_choice")),
                 };

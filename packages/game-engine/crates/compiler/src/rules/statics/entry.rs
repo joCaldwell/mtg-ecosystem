@@ -62,11 +62,34 @@ pub(super) fn as_enters(x: &ast::StaticEffectAsEnters) -> Result<StaticAbility, 
             StaticEffect::DayOnEntry {},
         ));
     }
-    let choice = entry_choice(effects).ok_or_else(|| gap("entry-choice:as-enters"))?;
+    let domain = chosen_on_entry(effects).ok_or_else(|| gap("entry-choice:as-enters"))?;
+    let link = crate::operands::kept_link(&domain).ok_or_else(|| gap("entry-choice:link"))?;
+    let choice = kir::EntryChoice::yours(link, domain);
     Ok(ability(
         FunctioningZone::Battlefield,
         StaticEffect::ChooseOnEntry { choice },
     ))
+}
+
+/// CR 614.1c, 607.2d: what each "as this enters, choose" of `abilities`
+/// chooses from, in print order.
+pub(crate) fn entry_domains(abilities: &[ast::Ability]) -> Vec<kir::ChoiceDomain> {
+    fn read(effect: &ast::StaticEffect, domains: &mut Vec<kir::ChoiceDomain>) {
+        match effect {
+            ast::StaticEffect::AsEnters(entry) => domains.extend(chosen_on_entry(&entry.effects)),
+            ast::StaticEffect::Group(group) => {
+                (group.effects.iter()).for_each(|effect| read(effect, domains));
+            }
+            _ => {}
+        }
+    }
+    let mut domains = vec![];
+    for ability in abilities {
+        if let ast::Ability::Static(ability) = ability {
+            read(&ability.effect, &mut domains);
+        }
+    }
+    domains
 }
 
 /// CR 732.1: "if it's neither day nor night, it becomes day".
@@ -278,8 +301,9 @@ fn spent_on_entrant(clause: &ast::Condition) -> Option<Result<Cond, &'static str
     })
 }
 
-fn entry_choice(effects: &[ast::Sentence]) -> Option<kir::EntryChoiceSpec> {
-    use kir::EntryChoiceSpec as Choice;
+/// CR 614.1c: what one "as [this permanent] enters, choose ..." chooses from.
+fn chosen_on_entry(effects: &[ast::Sentence]) -> Option<kir::ChoiceDomain> {
+    use kir::ChoiceDomain as Domain;
     let [
         ast::Sentence {
             condition: None,
@@ -314,7 +338,7 @@ fn entry_choice(effects: &[ast::Sentence]) -> Option<kir::EntryChoiceSpec> {
             else {
                 return None;
             };
-            (who, Choice::CreatureType)
+            (who, Domain::value(kir::ValueDomain::CreatureType))
         }
         ast::Effect::Color(value) => {
             let ast::EffectColor {
@@ -341,7 +365,7 @@ fn entry_choice(effects: &[ast::Sentence]) -> Option<kir::EntryChoiceSpec> {
                 .flatten()
                 .map(crate::operands::color)
                 .collect();
-            (who, Choice::Color { excluding })
+            (who, Domain::color(excluding))
         }
         ast::Effect::ChooseObject(value) => {
             let ast::EffectChooseObject {
@@ -364,12 +388,12 @@ fn entry_choice(effects: &[ast::Sentence]) -> Option<kir::EntryChoiceSpec> {
             let ast::AmountCounterCountOn::PlayerRef(player) = what.as_ref() else {
                 return None;
             };
-            let opponent = match player.as_ref() {
-                ast::PlayerRef::APlayer(_) => false,
-                ast::PlayerRef::AnOpponent(_) => true,
+            let players = match player.as_ref() {
+                ast::PlayerRef::APlayer(_) => PlayerExpr::EachPlayer,
+                ast::PlayerRef::AnOpponent(_) => PlayerExpr::opponents_of(PlayerExpr::static_controller()),
                 _ => return None,
             };
-            (who, Choice::Player { opponent })
+            (who, Domain::player(players))
         }
         _ => return None,
     };

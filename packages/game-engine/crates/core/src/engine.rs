@@ -177,7 +177,10 @@ pub use triggers::{
 pub use triggers::{PendingTrigger, TriggerPlacement};
 pub mod history;
 pub mod history_query;
+mod kept;
 mod last_known;
+pub(crate) use kept::Kept;
+use kept::KeptChoice;
 mod payment_receipt;
 pub use history::History;
 pub mod recovery;

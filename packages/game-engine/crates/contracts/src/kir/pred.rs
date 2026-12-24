@@ -80,12 +80,12 @@ pub enum Atom {
         color: Color,
     },
     /// CR 607.2d: read the source's linked choice in a continuous scope.
-    SourceChosenColor {},
-    SourceChosenCreatureType {},
-    /// CR 608.2c-d: has the value the enclosing [`Node::Choose`] bound as
-    /// `var` ([`PickedValue::atom`]); `negated`: "isn't of the chosen type".
-    ChosenValue {
-        var: u32,
+    /// CR 607.2d, 608.2c-d: has the value the answer `of` names, whose kind
+    /// `what` the card prints ("of the chosen type"); `negated`: "isn't of the
+    /// chosen type".
+    Chosen {
+        what: ValueKind,
+        of: Ref,
         #[serde(default, skip_serializing_if = "super::is_false")]
         negated: bool,
     },
@@ -606,45 +606,6 @@ impl Pred {
         })
     }
 
-    /// Whether the predicate tests the creature type its source chose.
-    pub fn reads_source_type(&self) -> bool {
-        self.has(&|atom| matches!(atom, Atom::SourceChosenCreatureType {}))
-    }
-
-    /// Whether the predicate tests a value a choice around it bound.
-    pub fn reads_chosen_value(&self) -> bool {
-        self.has(&|atom| matches!(atom, Atom::ChosenValue { .. }))
-    }
-
-    /// CR 607.2d: the predicate with the source's linked "as this enters,
-    /// choose a creature type" or "choose a color" answer read in,
-    /// through [`PickedValue::atom`]. A source with no answer is of no chosen type, so the term matches nothing.
-    pub fn with_source_choice(&self, chosen: Option<&PickedValue>) -> Pred {
-        Pred(
-            self.0
-                .iter()
-                .map(|atom| match atom {
-                    Atom::SourceChosenCreatureType {} => chosen
-                        .filter(|value| matches!(value, PickedValue::CreatureType { .. }))
-                        .and_then(|value| value.atom(false))
-                        .unwrap_or(Atom::AnyType { kinds: vec![] }),
-                    Atom::SourceChosenColor {} => match chosen {
-                        Some(PickedValue::Colors { colors }) if colors.len() == 1 => {
-                            Atom::Color { color: colors[0] }
-                        }
-                        _ => Atom::AnyType { kinds: vec![] },
-                    },
-                    Atom::AnyOf { alternatives } => Atom::AnyOf {
-                        alternatives: alternatives
-                            .iter()
-                            .map(|alternative| alternative.with_source_choice(chosen))
-                            .collect(),
-                    },
-                    other => other.clone(),
-                })
-                .collect(),
-        )
-    }
 }
 
 #[mtg_de::via_value(crate)]

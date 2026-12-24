@@ -177,8 +177,9 @@ pub(super) fn valid_resolved_changes(
     announced_x: Option<&Quantity>,
 ) -> bool {
     // CR 608.2d: the domain of the decided choice above the step that
-    // binds `var`.
-    let domain = |var: u32| {
+    // binds the answer.
+    let domain = |of: &Ref| {
+        let var = of.answer_var()?;
         let (root, path) = scope;
         (0..path.len()).find_map(|depth| match root.at(&path[..depth])? {
             Node::Choose {
@@ -190,8 +191,8 @@ pub(super) fn valid_resolved_changes(
             _ => None,
         })
     };
-    let color_bounds = |var: u32| match domain(var) {
-        Some(ValueDomain::Colors { minimum, maximum }) => Some((*minimum, *maximum)),
+    let color_bounds = |of: &Ref| match domain(of) {
+        Some(ValueDomain::Colors { minimum, maximum, .. }) => Some((*minimum, *maximum)),
         _ => None,
     };
     let delta = |amount: &Amount, value: &Quantity| match derived_amount(amount, announced_x) {
@@ -293,16 +294,16 @@ pub(super) fn valid_resolved_changes(
                 (
                     Change::Colors {
                         op,
-                        colors: ColorsValue::Chosen { var },
+                        colors: ColorsValue::Chosen { of },
                     },
                     ResolvedChange::Colors { op: saved, colors },
-                ) if op == saved => color_bounds(*var).is_some_and(|(minimum, maximum)| {
+                ) if op == saved => color_bounds(of).is_some_and(|(minimum, maximum)| {
                     mtg_contracts::kir::colors_within(colors, minimum, maximum)
                 }),
                 // CR 608.2d, 105.4: the saved keywords name the chosen colours.
                 (
                     Change::ColorProtection {
-                        colors: ColorsValue::Chosen { var },
+                        colors: ColorsValue::Chosen { of },
                     },
                     ResolvedChange::AddKeywords { keywords },
                 ) => keywords
@@ -310,7 +311,7 @@ pub(super) fn valid_resolved_changes(
                     .map(|k| k.name.fixed_protection_color())
                     .collect::<Option<Vec<_>>>()
                     .is_some_and(|colors| {
-                        color_bounds(*var).is_some_and(|(minimum, maximum)| {
+                        color_bounds(of).is_some_and(|(minimum, maximum)| {
                             mtg_contracts::kir::colors_within(&colors, minimum, maximum)
                         })
                     }),
@@ -319,7 +320,7 @@ pub(super) fn valid_resolved_changes(
                     Change::Subtypes {
                         op,
                         family,
-                        subtypes: SubtypesValue::Chosen { var },
+                        subtypes: SubtypesValue::Chosen { of },
                     },
                     ResolvedChange::Types {
                         types:
@@ -331,7 +332,7 @@ pub(super) fn valid_resolved_changes(
                     },
                 ) => {
                     (op, family) == (saved, saved_family)
-                        && matches!(subtypes.as_slice(), [subtype] if match domain(*var) {
+                        && matches!(subtypes.as_slice(), [subtype] if match domain(of) {
                             Some(ValueDomain::CreatureType) => {
                                 mtg_contracts::kir::is_creature_subtype(subtype)
                             }

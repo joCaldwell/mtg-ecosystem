@@ -208,7 +208,7 @@ fn static_members<'a>(
         {
             continue;
         }
-        if filter.is_empty() || txn.described_at(&filter, Holder::of(source), target, at, None)? {
+        if filter.is_empty() || txn.described_at(&filter, Holder::of(txn, source), target, at, None)? {
             members.push(target);
         }
     }
@@ -413,7 +413,7 @@ fn entry_candidates(
         .filter(|target| target.id.card != entrant.id.card)
     {
         let at = ReadAt::Below(Layer::Color);
-        if txn.described_at(filter, Holder::of(entrant), target, at, None)? {
+        if txn.described_at(filter, Holder::of(txn, entrant), target, at, None)? {
             candidates.push(target.id);
         }
     }

@@ -11,7 +11,7 @@ use crate::engine::{
     RulesTxn, Shape, Viewer, Zone, battlefield_entry, kir, merge,
     replacement::{ReplacementAnswer, ReplacementChoice},
 };
-use mtg_contracts::kir::EntryChoiceSpec;
+use mtg_contracts::kir::{ChoiceDomain, EntryChoice, ValueDomain};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
@@ -140,15 +140,10 @@ pub(in crate::engine::decision_context) fn anchor_word(frame: &Frame, index: u8)
             .get(usize::from(index))
             .map(|place| (*place).into());
     }
-    let Some(ReplacementChoice::Entry {
-        spec: EntryChoiceSpec::Anchor { options },
-    }) = request(frame)
-    else {
+    let Some(ReplacementChoice::Entry { asked: choice }) = request(frame) else {
         return None;
     };
-    options
-        .get(usize::from(index))
-        .map(|option| option.word.clone())
+    choice.domain.words()?.get(usize::from(index)).cloned()
 }
 
 /// CR 614.12c: the printed line an anchor word marks, read from the card the
@@ -164,10 +159,7 @@ pub(in crate::engine::decision_context) fn anchor_source(
         return None;
     };
     let request = order.request.as_ref()?;
-    let ReplacementChoice::Entry {
-        spec: spec @ EntryChoiceSpec::Anchor { options },
-    } = &request.choice
-    else {
+    let ReplacementChoice::Entry { asked: choice } = &request.choice else {
         return None;
     };
     entering(txn, viewer, frame)?;
@@ -185,10 +177,11 @@ pub(in crate::engine::decision_context) fn anchor_source(
         }
         None => (holder, txn.proposal_definition(holder, false).ok()?),
     };
-    if definition.entry_choice() != Some(spec) {
+    if !definition.entry_choices().any(|other| other == choice) {
         return None;
     }
-    let ability = *options.get(usize::from(index))?.triggered.first()?;
+    let marked = choice.anchors.get(usize::from(index))?;
+    let ability = *marked.triggered.first()?;
     let kind = DecisionSourceKind::Triggered;
     let source = txn.described_face_source(viewer, card, Some(definition), kind, Some(ability))?;
     Some(DecisionSource {
@@ -329,16 +322,7 @@ fn replacement(frame: &Frame) -> (&'static str, &'static str) {
     use ReplacementChoice::*;
     match request(frame) {
         Some(Move { .. }) => ("Where should it go?", "Move"),
-        Some(Entry { spec }) => (
-            match spec {
-                EntryChoiceSpec::Color { .. } => "Choose a colour",
-                EntryChoiceSpec::CreatureType => "Choose a creature type",
-                EntryChoiceSpec::Player { opponent: true } => "Choose an opponent",
-                EntryChoiceSpec::Player { .. } => "Choose a player",
-                EntryChoiceSpec::Anchor { .. } => "Choose one",
-            },
-            "Choose",
-        ),
+        Some(Entry { asked: choice }) => (entry_choice(choice), "Choose"),
         // CR 731.3b: elsewhere the order is one of timestamps, with no top.
         Some(Arrange { zone, .. }) => (
             match zone {
@@ -353,6 +337,21 @@ fn replacement(frame: &Frame) -> (&'static str, &'static str) {
         // CR 614.1a: each of them is a "you may".
         Some(Order { optional: true, .. }) => ("Replace this event?", "Apply"),
         _ => ("Which effect applies first?", "Apply"),
+    }
+}
+
+fn entry_choice(choice: &EntryChoice) -> &'static str {
+    match &choice.domain {
+        ChoiceDomain::Value { kind } => match kind {
+            ValueDomain::Colors { .. } => "Choose a colour",
+            ValueDomain::CreatureType => "Choose a creature type",
+            _ => "Choose one",
+        },
+        ChoiceDomain::Players { players, .. } if players.is_opponents_of_you() => {
+            "Choose an opponent"
+        }
+        ChoiceDomain::Players { .. } => "Choose a player",
+        _ => "Choose one",
     }
 }
 

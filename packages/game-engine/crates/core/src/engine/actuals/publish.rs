@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::engine::history_query::{HistoryFact, HistoryId};
 use crate::engine::{
-    AttachmentHost, BatchCause, DamageKind, DamageRecipient, EntrySelection, Frame, MoveOutcome,
+    AttachmentHost, BatchCause, DamageKind, DamageRecipient, Frame, MoveOutcome,
     ObjectBefore, ObjectId, OccurrenceResult, OwnKnowledgeAction, ProposedEvent, RulesTxn,
     TurnStep, Zone, publish,
 };
@@ -65,13 +65,8 @@ fn unordered_visibility_order_with<K: Copy + Ord>(
                 .records
                 .keys()
                 .position(|card| *card == id.card);
-            let selection = match object.and_then(|row| row.entry_selection.as_ref()) {
-                Some(EntrySelection::Color { color }) => (Some(*color), None, None, None),
-                Some(EntrySelection::CreatureType { kind }) => (None, Some(*kind), None, None),
-                Some(EntrySelection::Player { player }) => (None, None, Some(*player), None),
-                Some(EntrySelection::Anchor { word }) => (None, None, None, Some(word.clone())),
-                None => (None, None, None, None),
-            };
+            // Links and players sort alike in every sampled world.
+            let selection = object.map_or_else(Vec::new, |row| txn.kept(row).rows());
             // A generated definition's Oracle ID embeds an engine ID. Its
             // visible template has a name and public printed characteristics.
             let token = txn

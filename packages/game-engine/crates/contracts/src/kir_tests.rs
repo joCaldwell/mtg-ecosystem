@@ -32,7 +32,7 @@ fn spell(targets: &[TargetSpec]) -> Env<'_> {
         in_combat: false,
         cast_options: &[],
         given: None,
-        linked_type: false,
+        links: Links::default(),
         aura: false,
         granted: false,
         context: Context::Spell,
@@ -80,13 +80,13 @@ fn event_patterns_scope_control_zones_and_votes() {
         k(r#"{"event":"attacks","attacker":[{"atom":"is","object":{"ref":"source"}}]}"#);
     let death: EventPattern = k(r#"{"event":"dies","object":$C}"#);
     let valid = pair(atk, pair(entry.clone(), death));
-    check_event(&valid, false, false).unwrap();
+    check_event(&valid, false, Links::default()).unwrap();
     assert!(valid.supplies_player(EventPlayerRole::ControllerOfEventObject));
     let pl: EventPattern = k(
         r#"{"event":"counters_placed","object":[],"counter":{"counter":"loyalty"},"placer":$YT,"per_counter":false}"#,
     );
     let mix = pair(pl.clone(), entry);
-    check_event(&mix, false, false).unwrap();
+    check_event(&mix, false, Links::default()).unwrap();
     for l in lines(
         r#"
 ok|0|{"event":"cast","caster":$YT,"spell":[],"not_from":"own_hand"}
@@ -105,7 +105,7 @@ err|1|{"event":"becomes_tapped","object":[],"payment":{"keyword":"crew","source"
     ) {
         let s: Vec<_> = l.splitn(3, '|').collect();
         assert_eq!(
-            check_event(&k(s[2]), s[1] == "1", false).is_ok(),
+            check_event(&k(s[2]), s[1] == "1", Links::default()).is_ok(),
             s[0] == "ok",
             "{l}"
         );

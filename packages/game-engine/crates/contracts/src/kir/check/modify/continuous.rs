@@ -33,35 +33,29 @@ impl Walk<'_, '_> {
             }
             // CR 105.4, 608.2d: colors an enclosing decided choice named.
             Change::ColorProtection {
-                colors: ColorsValue::Chosen { var },
+                colors: ColorsValue::Chosen { of },
             }
             | Change::Colors {
-                colors: ColorsValue::Chosen { var },
+                colors: ColorsValue::Chosen { of },
                 ..
             } => {
-                self.bound_reads.insert(*var);
-                if self.bound_kind(*var) != Some(RefKind::ChosenColors) {
-                    return scope("chosen colors outside their choice");
-                }
-                Ok(())
+                self.expect(of, &[RefKind::Value(ValueKind::Colors)], "chosen colors")
+                    .map(drop)
             }
             // CR 205.3d, 608.2d: a type of the family it joins, named by
             // the decided choice around the effect.
             Change::Subtypes {
                 family,
-                subtypes: SubtypesValue::Chosen { var },
+                subtypes: SubtypesValue::Chosen { of },
                 ..
             } => {
-                self.bound_reads.insert(*var);
                 let kind = match family {
                     SubtypeFamily::Creature => ValueKind::CreatureType,
                     SubtypeFamily::Land => ValueKind::BasicLandType,
                     SubtypeFamily::Artifact => return scope("chosen artifact type"),
                 };
-                if self.value_choice != Some((*var, Some(kind))) {
-                    return scope("chosen subtype outside its choice");
-                }
-                Ok(())
+                self.expect(of, &[RefKind::Value(kind)], "chosen subtype")
+                    .map(drop)
             }
             // CR 108.3, 611.2c: each member's owner; audited with the verb.
             Change::Controller {

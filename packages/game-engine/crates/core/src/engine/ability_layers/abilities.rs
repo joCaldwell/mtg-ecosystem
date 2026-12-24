@@ -4,13 +4,13 @@ use super::borrowed;
 use super::grants::{grant_origin, granted_triggered};
 use super::{AbilityRow, GrantKey, HeldTrigger, StaticSource};
 use crate::engine::{
-    ActivatedAbility, CardId, Color, EffectKey, EffectiveTriggerAbility, EntrySelection, FaceDown,
+    ActivatedAbility, CardId, Color, EffectKey, EffectiveTriggerAbility, FaceDown,
     KeywordAbility, ObjectId, ResolvedChange, ResolvedEffectKind, RulesTxn, SpellGift,
-    StackInstance, StaticEffect, Zone, cast, copiable_identity, history_query, spell_gifts,
+    StackInstance, Zone, cast, copiable_identity, history_query, spell_gifts,
     triggers,
 };
 use crate::query::GrantedRef;
-use mtg_contracts::kir::{Change, Layer, SpellRuleGift, StaticRule};
+use mtg_contracts::kir::{Change, EntryChoice, Layer, SpellRuleGift, StaticRule};
 
 pub(super) fn granted_activated_abilities(
     txn: &RulesTxn,
@@ -35,28 +35,18 @@ pub(super) fn object_triggered_abilities(
         // CR 614.12c, 607.2m: an ability an anchor word marks exists only
         // while that word is this object's entry choice; with no live
         // object there is no choice, so it does not exist.
-        let anchor = definition
-            .static_abilities
-            .iter()
-            .find_map(|static_ability| match &static_ability.effect {
-                StaticEffect::ChooseOnEntry {
-                    choice: choice @ mtg_contracts::kir::EntryChoiceSpec::Anchor { .. },
-                } => Some(choice),
-                _ => None,
-            });
-        let chosen =
-            anchor.and_then(
-                |_| match txn.current(object).ok()?.entry_selection.as_ref()? {
-                    EntrySelection::Anchor { word } => Some(word.as_str()),
-                    _ => None,
-                },
-            );
+        let kept = txn.kept(txn.current(object)?);
+        let anchored: Vec<_> = (definition.entry_choices())
+            .filter(|choice| !choice.anchors.is_empty())
+            .collect();
         let values = txn.copiable_values(copiable_identity::CopiableView::Live(object))?;
         for (index, definition) in definition.triggered.iter().enumerate() {
             let index = u32::try_from(index).map_err(|_| "trigger ability index limit")?;
-            if let Some(word) = anchor.and_then(|choice| choice.linked_word(index))
-                && chosen != Some(word)
-            {
+            let unchosen = |choice: &&EntryChoice| {
+                let word = choice.linked_word(index);
+                word.is_some_and(|word| !kept.has_word(choice.link, word))
+            };
+            if anchored.iter().any(unchosen) {
                 continue;
             }
             let (ability, key) = match FaceDown::ability_origin(txn, txn.current(object)?, index)? {

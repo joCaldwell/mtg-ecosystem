@@ -157,7 +157,7 @@ fn read_colors(
 ) -> Result<Vec<Color>, String> {
     Ok(match colors {
         ManaColors::Listed { colors } => colors.clone(),
-        ManaColors::SourceChosen {} => return Err("unbound mana production".into()),
+        ManaColors::Chosen { .. } => return Err("unbound mana production".into()),
         // CR 702.124c, 903.4: both designations contribute their original
         // color identities, independently of zone or control.
         ManaColors::Commander {} => crate::query::commander_colors(
@@ -259,13 +259,13 @@ fn read_amount(
         // CR 607.2d: the type the source chose as it entered.
         Amount::Count {
             set: SetExpr::Matching { zone, filter },
-        } if filter.reads_source_type() => {
-            let entry = source()?.entry_selection;
-            let chosen = entry.as_ref().and_then(EntrySelection::event_choice);
+        } if filter.reads_kept_answer() => {
+            let source = source()?;
+            let kept = source.kept();
             let amount = Amount::Count {
                 set: SetExpr::Matching {
                     zone: zone.clone(),
-                    filter: filter.with_source_choice(chosen.as_ref()),
+                    filter: filter.with_kept(&|link| kept.value(link).cloned()),
                 },
             };
             read_amount(txn, reader, &amount)?

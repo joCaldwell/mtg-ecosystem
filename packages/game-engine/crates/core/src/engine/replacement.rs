@@ -31,7 +31,7 @@
 //!
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use mtg_contracts::kir::{CounterKind, EntryChoiceSpec, EventChange, ReplacedEvent, ReplacedKind};
+use mtg_contracts::kir::{CounterKind, EntryChoice, EventChange, ReplacedEvent, ReplacedKind};
 pub mod body;
 mod bound;
 mod invariants;
@@ -54,7 +54,7 @@ pub use movement::MoveOffer;
 pub(super) use movement::{EntryGiver, entry_rules, paid_move_destination, settle_move};
 pub(super) use order::commander_answers;
 use order::{
-    defer_replacement, entry_copy, entry_value, order_answer, recorded_token_entry_answer,
+    defer_replacement, chosen_on_entry, entry_copy, order_answer, recorded_token_entry_answer,
     replacement_answer, replacement_candidates, replacement_order_request, replacement_order_step,
     replacement_resume, revalidate_replacement_departure, suspend_for_replacement_order,
     token_entry_answer,
@@ -195,7 +195,7 @@ pub enum ReplacementChoice {
         optional: bool,
     },
     Entry {
-        spec: EntryChoiceSpec,
+        asked: EntryChoice,
     },
     /// CR 707.5, 614.1c: which permanent the entrant enters as a copy of,
     /// among `candidates` (the matching permanents on the battlefield before
@@ -257,7 +257,7 @@ pub enum ReplacementAnswer {
         key: Option<ReplacementKey>,
     },
     Entry {
-        selection: EntrySelection,
+        picked: kir::Picked,
     },
     EntryCopy {
         original: Option<ObjectId>,
@@ -479,14 +479,14 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn entry_value(
+    pub(super) fn chosen_on_entry(
         &self,
         holder: ObjectId,
         chooser: PlayerId,
         shown: Option<ObjectId>,
-        spec: EntryChoiceSpec,
-    ) -> Result<EntrySelection, RuleError> {
-        entry_value(self, holder, chooser, shown, spec)
+        choice: EntryChoice,
+    ) -> Result<kir::Picked, RuleError> {
+        chosen_on_entry(self, holder, chooser, shown, choice)
     }
 
     /// CR 614.12a: the answer to one card-entry question about the token

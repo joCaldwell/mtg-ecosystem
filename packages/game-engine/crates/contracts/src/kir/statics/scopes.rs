@@ -36,9 +36,9 @@ pub(crate) fn declaration_pred_valid(filter: &Pred) -> bool {
         | Atom::Keyword { .. }
         | Atom::NotKeyword { .. }
         | Atom::Named { .. }
-        | Atom::NotNamed { .. }
-        | Atom::SourceChosenColor {}
-        | Atom::SourceChosenCreatureType {} => true,
+        | Atom::NotNamed { .. } => true,
+        // CR 607.2d: read from the source, which [`answers_linked`] proves.
+        Atom::Chosen { of, .. } => of.answer_link().is_some(),
         Atom::AnyType { kinds } => !kinds.is_empty(),
         Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => !subtype.is_empty(),
         // CR 903.3: commander designation belongs to the card.
@@ -55,7 +55,6 @@ pub(crate) fn declaration_pred_valid(filter: &Pred) -> bool {
             !alternatives.is_empty() && alternatives.iter().all(declaration_pred_valid)
         }
         Atom::Is { .. }
-        | Atom::ChosenValue { .. }
         | Atom::SharesValue { .. }
         | Atom::AttachedTo { .. }
         | Atom::History { .. }
@@ -70,7 +69,7 @@ pub(super) fn action_scope_valid(scope: &Scope, d: &crate::Definition) -> bool {
     host_bound(scope, d)
         && scope
             .filter()
-            .is_none_or(|p| declaration_pred_valid(&p) && choice_predicate_linked(&p, d))
+            .is_none_or(|p| declaration_pred_valid(&p) && answers_linked(&p, d))
 }
 
 pub(super) fn declaration_scope_valid(
@@ -81,7 +80,7 @@ pub(super) fn declaration_scope_valid(
     host_bound(scope, d)
         && scope.filter().is_none_or(|p| {
             player_scope(p, d, |p| {
-                declaration_pred_valid(p) && choice_predicate_linked(p, d)
+                declaration_pred_valid(p) && answers_linked(p, d)
             })
         })
         && match scope {
@@ -110,7 +109,7 @@ pub(super) fn scope_told(scope: &Scope, d: &crate::Definition, moment: Moment) -
         scope,
         d,
         Site {
-            chooser: Some(d),
+            links: Links::of(d),
             ..Site::permanents(moment)
         },
     )

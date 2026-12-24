@@ -306,9 +306,10 @@ fn lower_add_mana(
             // CR 106.12a, 607.2d: "of that color" is the chosen color only
             // when the event names it.
             ast::ManaProduction::TriggerEventColor(mana)
-                if cx.event.source_chosen_mana() && fixed_count(&mana.amount) == Some(1) =>
+                if let Some(of) = cx.event.chosen_mana()
+                    && fixed_count(&mana.amount) == Some(1) =>
             {
-                bound_production = Some(bound(ManaColors::SourceChosen {}));
+                bound_production = Some(bound(ManaColors::Chosen { of }));
             }
             ast::ManaProduction::TriggerEventColor(_) => {
                 // The parent settles a bundle, not a color choice.

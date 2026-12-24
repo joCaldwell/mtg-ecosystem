@@ -61,9 +61,8 @@ pub(in crate::kir) struct TargetSite<'a> {
     pub event: Option<&'a EventPattern>,
     /// The occurrence picks one target for each player of a set.
     pub per_player: bool,
-    /// CR 607.2d: the source's "as this enters, choose a creature type"
-    /// answer is linked to the ability.
-    pub linked_type: bool,
+    /// CR 607.2d: what the choosing abilities of its card answer with.
+    pub links: Links,
 }
 
 impl TargetSite<'_> {
@@ -216,8 +215,8 @@ impl Knows for Aimed<'_> {
             _ => false,
         }
     }
-    fn choice(&self, atom: &Atom) -> bool {
-        matches!(atom, Atom::SourceChosenCreatureType {}) && self.0.linked_type
+    fn answer(&self, what: ValueKind, of: &Ref) -> bool {
+        what == ValueKind::CreatureType && self.0.links.answers(of, what)
     }
     fn history(&self, query: &HistoryQuery) -> Result<(), KirError> {
         if self.1.card || !query.event.binds_candidate() {

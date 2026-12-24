@@ -5,7 +5,9 @@ use crate::query::{
     self,
     production::{TextLoss, text_loss},
 };
-use mtg_contracts::kir::{Amount, Atom, Lasting, Layer, Open, Pred, Ref, Scope, SetExpr, ZoneExpr};
+use mtg_contracts::kir::{
+    Amount, Atom, Lasting, Layer, Open, PickedValue, Pred, Ref, Scope, SetExpr, ZoneExpr,
+};
 use mtg_contracts::mana_spend::{Fund, Kept, spend, spend_keeping};
 use mtg_contracts::predefined_tokens::PrintedAbilities;
 use mtg_contracts::{
@@ -15,7 +17,7 @@ use mtg_contracts::{
 };
 use mtg_view::{
     CreaturePayer, GrantedAbilityId, ManaAbilityIdentity, ManaText, ObjectHandle, PermittedView,
-    PlayerId, TapPick, VisibleEffectKind, VisibleObject, Zone,
+    PlayerId, TapPick, VisibleAnswer, VisibleEffectKind, VisibleObject, Zone,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -1384,7 +1386,7 @@ fn view_made(
     table: Option<&LandTypes>,
 ) -> ManaMade {
     let production = active_production(view, controller, Some(source), production)
-        .bind_color(chosen_color(source));
+        .bind_color(|link| chosen_color(source, link));
     let members = |zone: &ZoneExpr, filter: &Pred| {
         (view.objects.iter().enumerate())
             .filter(|(_, object)| {
@@ -1452,7 +1454,11 @@ pub fn most_made(
     production: &ManaProduction,
 ) -> Quantity {
     let production = active_production(view, source.controller, Some(source), production)
-        .bind_color(Some(Color::C));
+        .bind_color(|_| {
+            Some(PickedValue::Colors {
+                colors: vec![Color::C],
+            })
+        });
     let made = ManaMade::read::<std::convert::Infallible>(
         &production,
         |colors| {
@@ -1491,7 +1497,7 @@ fn planned_outputs(
     production: &ManaProduction,
 ) -> Vec<PlannedOutput> {
     let production = active_production(view, source.controller, Some(source), production)
-        .bind_color(chosen_color(source));
+        .bind_color(|link| chosen_color(source, link));
     let made = || view_made(catalog, view, view.viewer, source, &production, None);
     let one = |makes, amount, colors: Vec<Color>| {
         let row = PlannedOutput {
@@ -1602,9 +1608,15 @@ fn active_production<'a>(
     production
 }
 
-/// CR 607.2d: the color its controller chose as `object` entered.
-fn chosen_color(object: &VisibleObject) -> Option<Color> {
-    (object.entry_selection.as_ref()).and_then(|choice| choice.color())
+/// CR 607.2d: the color `object` keeps as its last answer to `link`.
+fn chosen_color(object: &VisibleObject, link: u32) -> Option<PickedValue> {
+    let kept = object.choices.iter().rev().find(|row| row.link == link)?;
+    match kept.value {
+        VisibleAnswer::Color { color } => Some(PickedValue::Colors {
+            colors: vec![color],
+        }),
+        _ => None,
+    }
 }
 
 #[derive(Default)]
@@ -2142,7 +2154,7 @@ fn departure_stable(
 
 fn stable_colors(colors: &ManaColors, uncounted: &impl Fn(Option<&Pred>) -> bool) -> bool {
     match colors {
-        ManaColors::Listed { .. } | ManaColors::Commander {} | ManaColors::SourceChosen {} => true,
+        ManaColors::Listed { .. } | ManaColors::Commander {} | ManaColors::Chosen { .. } => true,
         // CR 106.7: an opponent's lands stay, and could produce the same as
         // long as no land that they may read departs.
         ManaColors::CouldProduce {

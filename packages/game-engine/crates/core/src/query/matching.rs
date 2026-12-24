@@ -7,7 +7,7 @@ use super::facts::{InfallibleFacts, ObjectFacts, TryObjectFacts, known, present}
 use super::{PlayerView, Tri, attacking_matches};
 use crate::{PlayerId, Zone};
 use mtg_contracts::kir::{
-    Amount, Atom, PickedValue, Cmp, Place, PlayerExpr, Pred, Ref, TargetKind, ZoneExpr,
+    Amount, Atom, Cmp, Place, PlayerExpr, Pred, Ref, TargetKind, ZoneExpr,
 };
 use mtg_contracts::{CardKind, Characteristics, Quantity};
 
@@ -124,16 +124,10 @@ pub(crate) fn try_matches_atom<F: TryObjectFacts>(
         Atom::NotNamed { name } => object.try_names()?.map_or(Tri::Unknown, |names| {
             (!names.contains(&name.as_str())).into()
         }),
-        // CR 607.2d: read the source's linked entry choice.
-        Atom::SourceChosenColor {} => match base.source_chosen_color() {
+        // CR 607.2d, 608.2c-d: a choice with no answer names no quality.
+        Atom::Chosen { of, negated, .. } => match base.answer(of) {
             None => Tri::Unknown,
-            Some(None) => Tri::No,
-            Some(Some(color)) => known(base.current(), |c| c.colors.contains(&color)),
-        },
-        Atom::SourceChosenCreatureType {} => match base.source_chosen_creature_type() {
-            None => Tri::Unknown,
-            Some(None) => Tri::No,
-            Some(Some(kind)) => match (PickedValue::CreatureType { kind }).atom(false) {
+            Some(value) => match value.and_then(|value| value.atom(*negated)) {
                 Some(chosen) => try_matches_atom(object, view, &chosen)?,
                 None => Tri::No,
             },
@@ -194,7 +188,6 @@ pub(crate) fn try_matches_atom<F: TryObjectFacts>(
         // CR 608.2h: these compare the object with something else, which
         // whoever asks answers first.
         Atom::SharesValue { .. }
-        | Atom::ChosenValue { .. }
         | Atom::History { .. }
         | Atom::Targets { .. }
         | Atom::From { .. } => {

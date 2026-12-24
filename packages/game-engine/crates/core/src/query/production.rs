@@ -568,9 +568,7 @@ fn atom_stable(atom: &Atom, counters_move: bool) -> bool {
         Atom::History { .. }
         | Atom::ManaValue { .. }
         | Atom::SharesValue { .. }
-        | Atom::SourceChosenColor {}
-        | Atom::SourceChosenCreatureType {}
-        | Atom::ChosenValue { .. }
+        | Atom::Chosen { .. }
         | Atom::ClassLevel { .. }
         | Atom::Designated { .. }
         | Atom::Attacking { .. }

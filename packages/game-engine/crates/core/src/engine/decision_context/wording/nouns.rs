@@ -4,7 +4,7 @@
 use super::{colour, kind_name, title};
 use crate::engine::{CardKind, TargetSpec};
 use mtg_contracts::kir::{
-    Amount, Atom, AttackPlayerTest, Cmp, Place, PlayerExpr, Pred, Ref, TargetKind, ZoneExpr,
+    Amount, Atom, AttackPlayerTest, Cmp, Place, PlayerExpr, Pred, Ref, TargetKind, ValueKind, ZoneExpr,
     subtype_plural,
 };
 use mtg_view::keyword_name;
@@ -455,12 +455,13 @@ impl Parts {
                 self.with.push(compared("mana value", *cmp, value)?);
                 return Some(());
             }
-            Atom::SourceChosenCreatureType {} => {
-                self.with.push("of the chosen type".into());
-                return Some(());
-            }
-            Atom::SourceChosenColor {} => {
-                self.with.push("of the chosen color".into());
+            Atom::Chosen { what, negated, .. } => {
+                let that = if *negated { "that isn't " } else { "" };
+                let quality = match what {
+                    ValueKind::Colors => "color",
+                    _ => "type",
+                };
+                self.with.push(format!("{that}of the chosen {quality}"));
                 return Some(());
             }
             Atom::ControlledBy { player } => {
@@ -480,7 +481,6 @@ impl Parts {
             | Atom::ManaCostX {}
             | Atom::Named { .. }
             | Atom::NotNamed { .. }
-            | Atom::ChosenValue { .. }
             | Atom::CommanderOf { .. }
             | Atom::SharesValue { .. }
             | Atom::ClassLevel { .. }

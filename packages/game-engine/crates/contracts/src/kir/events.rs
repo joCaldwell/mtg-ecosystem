@@ -47,9 +47,11 @@ pub enum ProducedType {
     Is {
         color: Color,
     },
-    /// CR 607.2d: the color the source chose as it entered, read in by
-    /// [`EventPattern::with_source_choice`].
-    SourceChosen {},
+    /// CR 607.2d: the color the source keeps as the answer `of`, read in by
+    /// [`EventPattern::with_kept`].
+    Chosen {
+        of: Ref,
+    },
 }
 
 impl ProducedType {
@@ -58,7 +60,7 @@ impl ProducedType {
     pub fn among(self, mut produced: impl Iterator<Item = Color>) -> bool {
         match self {
             Self::Is { color } => produced.any(|mana| mana == color),
-            Self::SourceChosen {} => false,
+            Self::Chosen { .. } => false,
         }
     }
 }
@@ -587,30 +589,33 @@ pub enum EventPattern {
 }
 
 impl EventPattern {
-    /// CR 607.2d: the pattern with its source's linked choice read in: a
-    /// chosen type ([`Pred::with_source_choice`]) or a chosen color
-    /// ([`ProducedType::SourceChosen`]).
-    pub fn with_source_choice(&self, chosen: Option<&PickedValue>) -> Self {
+    /// CR 607.2d: the pattern with the answers its source keeps read in:
+    /// qualities of its objects ([`Pred::with_kept`]) and a color of mana
+    /// ([`ProducedType::Chosen`]).
+    pub fn with_kept(&self, kept: &impl Fn(u32) -> Option<PickedValue>) -> Self {
         let mut linked = self.clone();
-        linked.each_pred(&mut |p| *p = p.with_source_choice(chosen));
-        if let Some(PickedValue::Colors { colors }) = chosen
-            && let [color] = colors.as_slice()
-        {
-            linked.bind_produced(*color);
-        }
+        linked.each_pred(&mut |p| *p = p.with_kept(kept));
+        linked.bind_produced(kept);
         linked
     }
 
-    fn bind_produced(&mut self, color: Color) {
+    fn bind_produced(&mut self, kept: &impl Fn(u32) -> Option<PickedValue>) {
         match self {
             Self::BecomesTapped {
-                produced: Some(produced @ ProducedType::SourceChosen {}),
+                produced: Some(produced),
                 ..
-            } => *produced = ProducedType::Is { color },
-            Self::Grouped { pattern, .. } => pattern.bind_produced(color),
+            } => {
+                if let ProducedType::Chosen { of } = produced
+                    && let Some(color) =
+                        (of.answer_link().and_then(kept)).and_then(|value| value.color())
+                {
+                    *produced = ProducedType::Is { color };
+                }
+            }
+            Self::Grouped { pattern, .. } => pattern.bind_produced(kept),
             Self::AnyOf { first, second } => {
-                first.bind_produced(color);
-                second.bind_produced(color);
+                first.bind_produced(kept);
+                second.bind_produced(kept);
             }
             _ => {}
         }
@@ -618,19 +623,21 @@ impl EventPattern {
 
     /// CR 607.2d: whether every alternative is a tap for mana of the color
     /// the source chose, so that color is the triggering mana's.
-    pub fn produces_source_chosen(&self) -> bool {
-        self.alternatives().all(Self::names_source_chosen)
+    pub fn produces_chosen(&self) -> Option<Ref> {
+        let mut named = self.alternatives().map(Self::names_chosen_mana);
+        let first = named.next()??;
+        named.all(|other| other == Some(first)).then_some(first)
     }
 
-    /// Whether this one event names the color the source chose.
-    pub(crate) fn names_source_chosen(&self) -> bool {
-        matches!(
-            self,
+    /// The answer whose color this one event's mana has.
+    pub(crate) fn names_chosen_mana(&self) -> Option<Ref> {
+        match self {
             Self::BecomesTapped {
-                produced: Some(ProducedType::SourceChosen {}),
+                produced: Some(ProducedType::Chosen { of }),
                 ..
-            }
-        )
+            } => Some(*of),
+            _ => None,
+        }
     }
 
     fn each_pred(&mut self, f: &mut impl FnMut(&mut Pred)) {
@@ -918,12 +925,6 @@ impl EventPattern {
             matches!(event, Self::Cast { caster, spell, .. }
                 if caster.is_you() && *spell == Pred::source())
         })
-    }
-
-    /// CR 607.2d: "a spell of the chosen color".
-    pub(crate) fn reads_chosen_color(&self) -> bool {
-        self.object()
-            .is_some_and(|object| object.has(&|atom| matches!(atom, Atom::SourceChosenColor {})))
     }
 
     /// CR 113.6k, 702.29c: "when you discard (or cycle) this card" and "when

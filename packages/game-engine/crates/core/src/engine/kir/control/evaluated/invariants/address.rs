@@ -234,18 +234,13 @@ fn validate_choose_binding(
             if !task.value(*var).is_some_and(|value| value.within(kind)) {
                 return Err("invalid chosen value binding".into());
             }
-            let bound = if matches!(kind, kir::ValueDomain::CounterKind) {
-                if !matches!(task.value(*var), Some(kir::PickedValue::CounterKind { counter }) if prefix.movable_kinds(txn)?.contains(counter))
-                {
-                    return Err("invalid counter selection".into());
-                }
-                kir::RefKind::CounterKind
-            } else if matches!(kind, kir::ValueDomain::Colors { .. }) {
-                kir::RefKind::ChosenColors
-            } else {
-                kir::RefKind::PickedValue
-            };
-            scope.insert(*var, bound);
+            if matches!(kind, kir::ValueDomain::CounterKind)
+                && !matches!(task.value(*var), Some(kir::PickedValue::CounterKind { counter }) if prefix.movable_kinds(txn)?.contains(counter))
+            {
+                return Err("invalid counter selection".into());
+            }
+            let kind = kind.kind().ok_or("invalid chosen value binding")?;
+            scope.insert(*var, kir::RefKind::Value(kind));
         }
         node @ Node::Choose {
             var,
@@ -445,7 +440,7 @@ fn validate_ancestor_binding(
 /// CR 608.2d: the record of a finished choice holds one answer for each
 /// player asked, all of the kind its readers read.
 fn valid_answers(txn: &RulesTxn, answers: &[ChoiceAnswer], kind: kir::RefKind) -> bool {
-    use kir::{PickedValue, RefKind};
+    use kir::RefKind;
     let seated = |player: &PlayerId| txn.state.rules.original_seating.contains(player);
     let members: BTreeSet<_> = answers.iter().map(|answer| answer.for_).collect();
     members.len() == answers.len()
@@ -458,17 +453,8 @@ fn valid_answers(txn: &RulesTxn, answers: &[ChoiceAnswer], kind: kir::RefKind) -
                     (Picked::Things(_) | Picked::Nothing, RefKind::Pool) => true,
                     (Picked::Players(players), RefKind::Players) => players.iter().all(seated),
                     (Picked::Nothing, RefKind::Players)
-                    | (Picked::Option(_), RefKind::Votes)
-                    | (Picked::Value(PickedValue::CounterKind { .. }), RefKind::CounterKind)
-                    | (Picked::Value(PickedValue::Colors { .. }), RefKind::ChosenColors)
-                    | (
-                        Picked::Value(
-                            PickedValue::CreatureType { .. }
-                            | PickedValue::BasicLandType { .. }
-                            | PickedValue::CardType { .. },
-                        ),
-                        RefKind::PickedValue,
-                    ) => true,
+                    | (Picked::Option(_), RefKind::Votes) => true,
+                    (Picked::Value(value), _) => value.kind() == kind,
                     _ => false,
                 }
         })

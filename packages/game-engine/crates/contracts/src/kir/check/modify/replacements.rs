@@ -162,7 +162,7 @@ impl Walk<'_, '_> {
             in_combat: false,
             cast_options: &[],
             given: None,
-            linked_type: false,
+            links: crate::kir::Links::default(),
             aura: false,
             granted: false,
             announced_x: false,

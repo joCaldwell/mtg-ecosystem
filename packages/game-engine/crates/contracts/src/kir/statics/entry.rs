@@ -1,61 +1,4 @@
 use super::*;
-use std::collections::BTreeSet;
-
-/// CR 614.1c, 614.12: a public value chosen by the entering controller.
-#[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "choose", rename_all = "snake_case", deny_unknown_fields)]
-pub enum EntryChoiceSpec {
-    /// CR 105.1: one of the five colors other than those in `excluding`
-    /// ("choose a color other than green").
-    Color {
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        excluding: Vec<crate::Color>,
-    },
-    CreatureType,
-    Player {
-        opponent: bool,
-    },
-    /// CR 614.12c, 607.2m: one of the printed anchor words. Each word's
-    /// linked triggered abilities (indices into the definition's
-    /// `triggered`) exist only while it is the permanent's entry choice.
-    Anchor {
-        options: Vec<AnchorOption>,
-    },
-}
-
-/// CR 614.12c: one anchor word and the triggered abilities it marks.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct AnchorOption {
-    pub word: String,
-    pub triggered: Vec<u32>,
-}
-
-impl EntryChoiceSpec {
-    /// CR 614.12c: the word whose choice keeps triggered ability `index`,
-    /// if an anchor word marks it.
-    pub fn linked_word(&self, index: u32) -> Option<&str> {
-        let Self::Anchor { options } = self else {
-            return None;
-        };
-        options
-            .iter()
-            .find(|option| option.triggered.contains(&index))
-            .map(|option| option.word.as_str())
-    }
-
-    /// Whether the entering controller chooses a color (CR 105.1).
-    pub fn is_color(&self) -> bool {
-        matches!(self, Self::Color { .. })
-    }
-
-    /// Whether `color` is a legal answer to a color choice: one of the five
-    /// colors (CR 105.1, colorless is not a color) and not excluded.
-    pub fn admits_color(&self, color: crate::Color) -> bool {
-        matches!(self, Self::Color { excluding } if color != crate::Color::C && !excluding.contains(&color))
-    }
-}
 
 /// CR 707.9e, 707.9f, 122.6: counters an entry copy enters with when the
 /// copy, read without them, has card type `if_type`. They join the
@@ -204,38 +147,72 @@ pub(in crate::kir) fn entry_pred(filter: &Pred) -> bool {
     Site::permanents(Moment::Below(Layer::Color)).answers(filter)
 }
 
-pub(super) fn choice_predicate_linked(pred: &Pred, definition: &crate::Definition) -> bool {
-    pred.0.iter().all(|atom| {
-        let color = match atom {
-            Atom::SourceChosenColor {} => true,
-            Atom::SourceChosenCreatureType {} => false,
-            Atom::AnyOf { alternatives } => {
-                return alternatives
-                    .iter()
-                    .all(|p| choice_predicate_linked(p, definition));
-            }
-            _ => return true,
-        };
-        entry_choice(definition, color)
-    })
+/// CR 607.2d: whether each answer `pred` reads is one `definition` asks for.
+pub(super) fn answers_linked(pred: &Pred, definition: &crate::Definition) -> bool {
+    let mut read = vec![];
+    pred.answers_read(&mut read);
+    let links = Links::of(definition);
+    read.iter().all(|(of, what)| links.answers(of, *what))
 }
 
-/// Whether `definition` chooses a color (`color`) or a creature type as it
-/// enters (CR 614.12).
-pub(crate) fn entry_choice(definition: &crate::Definition, color: bool) -> bool {
-    definition
-        .static_abilities
-        .iter()
-        .any(|ability| match &ability.effect {
-            StaticEffect::ChooseOnEntry { choice } => {
-                if color {
-                    choice.is_color()
-                } else {
-                    *choice == EntryChoiceSpec::CreatureType
-                }
+/// CR 614.12: the shape of one choice made as a permanent enters.
+fn entry_choice_valid(choice: &EntryChoice, definition: &crate::Definition) -> Result<(), &'static str> {
+    let unique = (definition.entry_choices())
+        .filter(|other| other.link == choice.link)
+        .count()
+        == 1;
+    if !unique || choice.link as usize >= Links::MOST {
+        return Err("entry-choice:link");
+    }
+    if !matches!(&choice.chooser, ChoiceBy::Decision { player } if player.is_you()) {
+        return Err("entry-choice:chooser");
+    }
+    match &choice.domain {
+        // CR 105.1: an exclusion names distinct colors and leaves one.
+        ChoiceDomain::Value {
+            kind:
+                ValueDomain::Colors {
+                    minimum: 1,
+                    maximum: 1,
+                    except,
+                },
+        } => {
+            if !except.is_empty() && !colors_within(except, 1, 4) {
+                return Err("entry-choice:excluding");
             }
-            _ => false,
-        })
+        }
+        ChoiceDomain::Value {
+            kind: ValueDomain::CreatureType,
+        } => {}
+        domain @ ChoiceDomain::Players { players, .. }
+            if domain.answer() == Some(RefKind::Player) && everyone(players) && !players.is_you() => {}
+        // CR 614.12c: two distinct words, each marking abilities of this
+        // definition that no other word marks.
+        ChoiceDomain::Words { words } => {
+            let marked = |anchor: &Anchored| {
+                !anchor.triggered.is_empty()
+                    && (anchor.triggered.iter()).all(|&i| (i as usize) < definition.triggered.len())
+            };
+            let [first, second] = &choice.anchors[..] else {
+                return Err("entry-choice:anchor");
+            };
+            if words.len() != 2
+                || words[0] == words[1]
+                || words.iter().any(|word| word.trim().is_empty())
+                || !marked(first)
+                || !marked(second)
+                || first.triggered.iter().any(|i| second.triggered.contains(i))
+            {
+                return Err("entry-choice:anchor");
+            }
+            return Ok(());
+        }
+        _ => return Err("entry-choice"),
+    }
+    match choice.anchors.is_empty() {
+        true => Ok(()),
+        false => Err("entry-choice:anchor"),
+    }
 }
 
 pub(super) fn validate_entry(
@@ -246,38 +223,9 @@ pub(super) fn validate_entry(
     let kind = definition.characteristics.kind;
     let invalid = |reason| Err(format!("cell:static:{reason}"));
     match effect {
-        // CR 105.1: an exclusion names distinct colors and leaves one.
-        StaticEffect::ChooseOnEntry {
-            choice: EntryChoiceSpec::Color { excluding },
-        } if !excluding.is_empty()
-            && (excluding.contains(&crate::Color::C)
-                || excluding.len() >= 5
-                || excluding.iter().collect::<BTreeSet<_>>().len() != excluding.len()) =>
-        {
-            invalid("entry-choice:excluding")
+        StaticEffect::ChooseOnEntry { choice } if on_battlefield => {
+            entry_choice_valid(choice, definition).or_else(invalid)
         }
-        // CR 614.12c: two distinct words, each marking triggered
-        // abilities of this definition that no other word marks.
-        StaticEffect::ChooseOnEntry {
-            choice: EntryChoiceSpec::Anchor { options },
-        } if !on_battlefield
-            || options.len() != 2
-            || options[0].word == options[1].word
-            || options.iter().any(|o| {
-                o.word.trim().is_empty()
-                    || o.triggered.is_empty()
-                    || o.triggered
-                        .iter()
-                        .any(|&i| i as usize >= definition.triggered.len())
-            })
-            || options[0]
-                .triggered
-                .iter()
-                .any(|i| options[1].triggered.contains(i)) =>
-        {
-            invalid("entry-choice:anchor")
-        }
-        StaticEffect::ChooseOnEntry { .. } if on_battlefield => Ok(()),
         StaticEffect::ChooseOnEntry { .. } => invalid("entry-choice"),
         StaticEffect::EnterAsCopy {
             choices,

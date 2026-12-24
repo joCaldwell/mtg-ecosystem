@@ -2,7 +2,7 @@
 //! what. Every reader of a choice reads this record.
 use std::borrow::Cow;
 
-use mtg_contracts::kir::PickedValue;
+use mtg_contracts::kir::{PickedValue, Ref};
 use serde::{Deserialize, Serialize};
 
 use super::{Binding, Task};
@@ -10,7 +10,7 @@ use crate::engine::{ObjectId, PlayerId};
 
 /// One question of a choice: `by` answers it, `for_` is the player it is
 /// asked of or about.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::engine) struct Asked {
     pub by: PlayerId,
@@ -19,9 +19,9 @@ pub(in crate::engine) struct Asked {
 }
 
 /// One answer. `by` is empty when chance chose.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(in crate::engine) struct ChoiceAnswer {
+pub(crate) struct ChoiceAnswer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<PlayerId>,
     #[serde(rename = "for")]
@@ -30,9 +30,9 @@ pub(in crate::engine) struct ChoiceAnswer {
 }
 
 /// What an answer names.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(in crate::engine) enum Picked {
+pub enum Picked {
     /// Distinct, at least one, in the order picked.
     Things(Vec<ObjectId>),
     /// Distinct, at least one.
@@ -174,6 +174,11 @@ impl Task {
             ] => Some(value),
             _ => None,
         }
+    }
+
+    /// The value `of` names, when an enclosing choice gave it.
+    pub(super) fn answer(&self, of: &Ref) -> Option<&PickedValue> {
+        self.value(of.answer_var()?)
     }
 
     /// CR 701.38a: the votes cast for the word at index `word`.

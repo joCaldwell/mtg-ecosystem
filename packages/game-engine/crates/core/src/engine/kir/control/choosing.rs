@@ -5,7 +5,7 @@
 
 use super::execution::{capped, hidden_pick, ordered};
 use super::*;
-use mtg_contracts::kir::{CardTypeName, PickedValue};
+use mtg_contracts::kir::CardTypeName;
 
 /// One part of a member's question: the objects it may keep and its count
 /// bounds, for one type when the domain names types.
@@ -506,23 +506,12 @@ fn picked_value(
     domain: &ValueDomain,
     input: &PendingInput,
 ) -> Result<PickedValue, String> {
-    let value = if let ValueDomain::Colors { .. } = domain {
-        PickedValue::Colors {
-            colors: input.colors()?,
-        }
-    } else {
-        match input.one()? {
-            Candidate::CreatureType { kind } => PickedValue::CreatureType { kind: *kind },
-            Candidate::BasicLandType { kind } => PickedValue::BasicLandType { kind: *kind },
-            Candidate::CounterKind { counter } if task.movable_kinds(txn)?.contains(counter) => {
-                PickedValue::CounterKind {
-                    counter: counter.clone(),
-                }
-            }
-            Candidate::CardType { kind } => PickedValue::CardType { kind: *kind },
-            _ => return Err("expected a chosen value".into()),
-        }
-    };
+    let value = kept::picked_value(input)?;
+    if let PickedValue::CounterKind { counter } = &value
+        && !task.movable_kinds(txn)?.contains(counter)
+    {
+        return Err("expected a chosen value".into());
+    }
     if !value.within(domain) {
         return Err("chosen value outside its domain".into());
     }

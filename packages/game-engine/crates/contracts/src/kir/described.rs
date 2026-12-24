@@ -45,7 +45,7 @@ pub(crate) trait Knows {
         false
     }
     /// CR 607.2d, 608.2c-d: a value chosen earlier.
-    fn choice(&self, _atom: &Atom) -> bool {
+    fn answer(&self, _what: ValueKind, _of: &Ref) -> bool {
         false
     }
     /// CR 400.7, 608.2i: what the thing itself did.
@@ -117,9 +117,7 @@ fn terms(site: &impl Knows, is: &Pred, part: bool) -> Result<(), KirError> {
                 characteristic,
                 set,
             } => site.shares(*characteristic, set),
-            Atom::SourceChosenColor {}
-            | Atom::SourceChosenCreatureType {}
-            | Atom::ChosenValue { .. } => site.choice(atom),
+            Atom::Chosen { what, of, .. } => site.answer(*what, of),
             Atom::History { query, value, .. } if !value.is_negative() => {
                 return site.history(query);
             }

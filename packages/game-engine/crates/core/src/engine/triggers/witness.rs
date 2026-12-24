@@ -454,11 +454,8 @@ fn collect_pass(
                 .and_then(AttachmentHost::object),
             _ => None,
         };
-        // CR 607.2d: the observer's linked chosen type or color. With none, the
-        // unsubstituted term reads Unknown and matches nothing.
-        let chosen = object
-            .and_then(|object| object.entry_selection.as_ref())
-            .and_then(|selection| selection.event_choice());
+        // CR 607.2d: what the observer keeps, for the events that read it.
+        let kept = (object.filter(|object| !object.choices.is_empty())).map(|o| observers.kept(o));
         for held in abilities {
             let (ability, definition) = (held.ability, held.definition);
             let printed = || held.key.ok_or("printed trigger without its values key");
@@ -470,9 +467,8 @@ fn collect_pass(
                 {
                     continue;
                 }
-                let linked = chosen
-                    .as_ref()
-                    .map(|value| pattern.with_source_choice(Some(value)));
+                let linked =
+                    kept.map(|kept| pattern.with_kept(&|link| kept.value(link).cloned()));
                 let players = PlayerView {
                     you,
                     enchanted_player: if pattern.names_enchanted_player() {

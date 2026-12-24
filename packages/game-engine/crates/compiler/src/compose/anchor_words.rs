@@ -290,9 +290,7 @@ pub(super) fn link_option(
         .get_mut(choice)
         .map(|ability| &mut ability.effect)
     {
-        Some(StaticEffect::ChooseOnEntry {
-            choice: kir::EntryChoiceSpec::Anchor { options },
-        }) => options
+        Some(StaticEffect::ChooseOnEntry { choice }) => (choice.anchors)
             .get_mut(word)
             .ok_or_else(|| invalid("anchor-words", "option out of range"))?
             .triggered

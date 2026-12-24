@@ -107,10 +107,9 @@ pub struct Env<'a> {
     /// ([`crate::kir::EventPattern::only_in_combat`],
     /// [`crate::PlayWindow::only_in_combat`]).
     pub in_combat: bool,
-    /// CR 607.2d: the source's "as this enters, choose a creature type"
-    /// answer is linked to this program, so a hidden-card or target filter
-    /// may read it.
-    pub linked_type: bool,
+    /// CR 607.2d: what the choosing abilities of this program's card answer
+    /// with.
+    pub links: Links,
     /// CR 303.4: the source face is an Aura, so its host-departure trigger
     /// may read [`Ref::SourceSuccessor`]. So may an activated ability whose
     /// cost exiled its permanent (CR 400.7j).
@@ -127,12 +126,10 @@ pub enum RefKind {
     StackObject,
     StackOrBattlefield,
     Number,
-    /// CR 608.2d: a value (not an object) a resolution choice named.
-    PickedValue,
-    CounterKind,
-    /// CR 105.4, 608.2d: the colors a resolution choice named, read only
-    /// through [`ColorsValue::Chosen`].
-    ChosenColors,
+    /// CR 607.2d, 608.2d: a value of this kind an earlier choice named.
+    Value(ValueKind),
+    /// CR 614.12c: a printed word an earlier choice named.
+    Word,
     /// CR 701.20a, 701.20e: the cards an inspection shows.
     Inspected,
     Pool,
@@ -363,7 +360,7 @@ struct Walk<'a, 'e> {
     /// being checked. That body is performed once (CR 608.2d,
     /// `Node::performed_once_at`); a durable result there is admitted only
     /// when it saves the chosen colors ([`ColorsValue::Chosen`]).
-    value_choice: Option<(u32, Option<ValueKind>)>,
+    value_choice: Option<(u32, ValueKind)>,
     /// CR 608.2d: the variable of the innermost resolution division whose
     /// body places (or moves) each chosen member's share.
     division: Option<u32>,

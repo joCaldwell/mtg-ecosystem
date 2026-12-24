@@ -410,9 +410,6 @@ pub(in crate::engine) fn bound_spend_rule(
     source: ObjectId,
     rule: &ManaUnitRule,
 ) -> Result<ManaUnitRule, String> {
-    let kind = match txn.current(source)?.entry_selection {
-        Some(EntrySelection::CreatureType { kind }) => Some(kind),
-        _ => None,
-    };
-    Ok(rule.clone().bind_creature_type(kind))
+    let kept = txn.kept(txn.current(source)?);
+    Ok((rule.clone()).bind_answers(|link| kept.value(link).cloned()))
 }

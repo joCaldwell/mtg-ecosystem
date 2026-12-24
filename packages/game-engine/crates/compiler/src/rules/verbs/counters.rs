@@ -347,7 +347,9 @@ pub(super) fn transfer(
                         from,
                         to: SetExpr::One { object: to },
                         amount: Amount::Fixed { value: amount },
-                        counter: CounterSelection::Chosen { var },
+                        counter: CounterSelection::Chosen {
+                            of: Ref::answer(var),
+                        },
                     })),
                 },
             })

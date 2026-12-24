@@ -181,8 +181,7 @@ pub fn damage_source_pred_valid(filter: &Pred) -> bool {
                 atom,
                 Atom::Named { .. }
                     | Atom::NotNamed { .. }
-                    | Atom::SourceChosenColor {}
-                    | Atom::SourceChosenCreatureType {}
+                    | Atom::Chosen { .. }
             )
         })
 }

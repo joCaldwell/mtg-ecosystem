@@ -30,11 +30,10 @@ pub use damage::{
     DamageDealer, DamageEvent, DamageKindFilter, EventRecipients, PreventionAmount,
     damage_source_pred_valid,
 };
-pub(crate) use entry::entry_choice;
 pub use entry::{
-    AnchorOption, EntryChoiceSpec, EntryCopyCounter, entry_counter_kind, entry_tap_filter,
+    EntryCopyCounter, entry_counter_kind, entry_tap_filter,
 };
-use entry::{choice_predicate_linked, validate_entry};
+use entry::{answers_linked, validate_entry};
 pub(super) use entry::{entry_pred, granted_entry_supported};
 pub(super) use grants::borrowed_abilities_supported;
 use grants::graveyard_grant;
@@ -91,7 +90,7 @@ pub enum Scope {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum StaticEffect {
     ChooseOnEntry {
-        choice: EntryChoiceSpec,
+        choice: EntryChoice,
     },
     /// CR 707.5, 614.1c: as this permanent enters, its controller has it
     /// enter as a copy of a permanent matching `choices` on the battlefield

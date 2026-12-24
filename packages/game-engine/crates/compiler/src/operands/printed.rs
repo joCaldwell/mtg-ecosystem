@@ -161,10 +161,7 @@ fn printed_terms(
         (plain.targets, plain.targets_only) = (None, None);
         // CR 607.2d: "the chosen color" is the source's linked choice.
         if let Some(chosen) = plain.chosen_color.take() {
-            if chosen_value_bound() || chosen.which != ast::ObjectFilterChosenColorWhich::Chosen {
-                return Err(operand("filter", "chosen_color"));
-            }
-            told.push(Atom::SourceChosenColor {});
+            told.push(kept_color(&chosen, "chosen_color")?);
         }
         if plain.other.is_some() {
             told.extend(excluded_object(&plain)?.map(|object| Atom::IsNot { object }));
@@ -310,13 +307,7 @@ pub(crate) fn lower_static_filter(filter: &ast::ObjectFilter) -> Result<Pred, Fa
     let plain = crate::references::copied(filter, plain);
     let mut pred = lower_filter_for(&plain, &FilterSite::linked(PlayerExpr::static_controller()))?;
     if let Some(chosen) = chosen_color {
-        if chosen_value_bound() {
-            return Err(operand("filter", "chosen-color:resolution"));
-        }
-        if chosen.which != ast::ObjectFilterChosenColorWhich::Chosen {
-            return Err(operand("filter", "chosen-color:which"));
-        }
-        pred.0.push(Atom::SourceChosenColor {});
+        pred.0.push(kept_color(&chosen, "chosen-color")?);
     }
     if let Some(children) = each {
         if children.is_empty() {
@@ -441,4 +432,17 @@ fn lower_filter_at(filter: &ast::ObjectFilter, site: &FilterSite) -> Result<Pred
     }
     pred.0.extend(other.map(|object| Atom::IsNot { object }));
     Ok(pred)
+}
+
+/// CR 607.2d: "of the chosen color", the one the source keeps.
+fn kept_color(chosen: &ast::ObjectFilterChosenColor, field: &str) -> Result<Atom, Failure> {
+    (chosen.which == ast::ObjectFilterChosenColorWhich::Chosen)
+        .then(|| chosen_color(true))
+        .flatten()
+        .map(|of| Atom::Chosen {
+            what: kir::ValueKind::Colors,
+            of,
+            negated: false,
+        })
+        .ok_or_else(|| operand("filter", field))
 }

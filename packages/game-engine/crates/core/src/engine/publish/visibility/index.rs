@@ -119,7 +119,7 @@ pub(super) fn static_source_unchanged_for_others(old: &Object, now: &Object) -> 
         zone: old_zone,
         controller: old_controller,
         default_controller: old_default_controller,
-        entry_selection: old_entry_selection,
+        choices: old_choices,
         completion_costs: old_completion_costs,
         exiled_face_down: old_exiled_face_down,
         exile_permission: old_exile_permission,
@@ -156,7 +156,7 @@ pub(super) fn static_source_unchanged_for_others(old: &Object, now: &Object) -> 
         && *old_zone == now.zone
         && *old_controller == now.controller
         && *old_default_controller == now.default_controller
-        && *old_entry_selection == now.entry_selection
+        && *old_choices == now.choices
         && *old_completion_costs == now.completion_costs
         && *old_exiled_face_down == now.exiled_face_down
         && *old_exile_permission == now.exile_permission

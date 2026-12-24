@@ -2546,7 +2546,7 @@ impl<'a> ManaTaps<'a> {
                 continue;
             };
             waits |= step_effects(trigger.ability.immediate_steps()).0 > ManaSteps::Harmless;
-            let production = production.bind_color(chosen_color(trigger.holder));
+            let production = production.bind_color(|link| chosen_color(trigger.holder, link));
             let output = production.outputs().next();
             let mut colors: Vec<Color> = match output.map(|output| &output.colors) {
                 Some(ManaColors::Listed { colors }) => colors.clone(),
@@ -2670,8 +2670,10 @@ impl TapTrigger<'_> {
             let named = match produced {
                 None => true,
                 Some(ProducedType::Is { color }) => types.contains(color),
-                Some(ProducedType::SourceChosen {}) => {
-                    chosen_color(holder).is_some_and(|color| types.contains(&color))
+                Some(ProducedType::Chosen { of }) => {
+                    (of.answer_link())
+                        .and_then(|link| chosen_color(holder, link)?.color())
+                        .is_some_and(|color| types.contains(&color))
                 }
             };
             if !named || !query::player_in(activator, Some(view.viewer), players) {

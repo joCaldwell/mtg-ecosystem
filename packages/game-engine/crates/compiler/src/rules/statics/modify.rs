@@ -611,7 +611,9 @@ pub(super) fn static_colors(
         // CR 607.2d: "the chosen color" is the source's linked entry
         // choice; the checker requires that choice.
         Colors::Choice(choice) if choice.which == ast::ObjectFilterChosenColorWhich::Chosen => {
-            Ok(kir::ColorsValue::SourceChosen {})
+            crate::operands::chosen_color(true)
+                .map(|of| kir::ColorsValue::Chosen { of })
+                .ok_or_else(|| gap("modifier:chosen-color:unchosen"))
         }
         Colors::Choice(_) => Err(gap("modifier:chosen-color:which")),
     }

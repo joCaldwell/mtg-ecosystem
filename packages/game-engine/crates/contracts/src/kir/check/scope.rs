@@ -134,7 +134,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                         *found = true;
                     }
                 }
-                Ref::BoundVar { id } => {
+                Ref::BoundVar { id }
+                | Ref::Answer {
+                    of: Answered::Var { id },
+                    ..
+                } => {
                     self.bound_reads.insert(*id);
                 }
                 _ => {}
@@ -244,7 +248,24 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.out.announced_x = true;
                 RefKind::Number
             }
-            Ref::BoundVar { id } => {
+            // CR 607.2d: the source keeps the answer.
+            Ref::Answer {
+                of: Answered::Kept { link },
+                ..
+            } => {
+                self.reads_links = true;
+                match self.env.links.kind(*link) {
+                    Some(kind) => kind,
+                    None => return scope(format!("the card chooses nothing as {link}")),
+                }
+            }
+            // CR 608.2c-d: one answer has a kind of its own; what was picked
+            // is read as a whole.
+            Ref::BoundVar { id }
+            | Ref::Answer {
+                of: Answered::Var { id },
+                ..
+            } => {
                 self.bound_reads.insert(*id);
                 match self.bound.iter().rev().find(|(bound, _)| bound == id) {
                     Some((_, kind)) => *kind,

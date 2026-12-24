@@ -54,6 +54,7 @@ fn no_operands<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<(), 
 }
 
 mod activation;
+mod answers;
 mod amount;
 mod check;
 mod condition;
@@ -75,6 +76,7 @@ pub(crate) mod tiers;
 mod verbs;
 
 pub use activation::*;
+pub use answers::*;
 pub use amount::*;
 pub use check::*;
 pub(crate) use condition::activation_reads;

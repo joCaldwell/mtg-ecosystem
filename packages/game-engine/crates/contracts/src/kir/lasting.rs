@@ -3,7 +3,7 @@
 //! the engine as it creates an effect and restore ask too.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::statics::{
-    borrowed_abilities_supported, entry_choice, held_trigger_supported, member_read,
+    borrowed_abilities_supported, held_trigger_supported, member_read,
     modifier_member,
 };
 use super::*;
@@ -208,9 +208,7 @@ impl Change {
             SubtypesValue::Listed { subtypes } => {
                 distinct(subtypes) && subtypes.iter().all(|s| fits(s))
             }
-            SubtypesValue::Chosen { .. } => at(&[H::Captured]),
-            // CR 607.2d: only a creature type is chosen on entry.
-            SubtypesValue::SourceChosen {} => false,
+            SubtypesValue::Chosen { of } => of.answer_var().is_some() && at(&[H::Captured]),
         };
         match self {
             // CR 613.4c, 613.8a: live opponents and counters on objects are
@@ -261,9 +259,8 @@ impl Change {
                     && !at(&[H::Elsewhere, H::Spell, H::Exiled])
                     && match colors {
                         ColorsValue::Listed { colors } => colors_within(colors, 1, 5),
-                        ColorsValue::Chosen { .. } => at(&[H::Captured]),
+                        ColorsValue::Chosen { of } => of.answer_var().is_some() && at(&[H::Captured]),
                         ColorsValue::OutsideCommanderIdentity {} => by_static,
-                        ColorsValue::SourceChosen {} => false,
                     }
             }
             Self::QualityProtection { qualities } => {
@@ -352,12 +349,13 @@ impl Change {
                         // CR 105.4: distinct colors, never colorless.
                         ColorsValue::Listed { colors } => colors_within(colors, 0, 5),
                         // Checked as it is named (`PickedValue::within`).
-                        ColorsValue::Chosen { .. } => at(&[H::Captured, H::Spell]),
-                        // CR 607.2d, 613.8a: the source's linked entry
-                        // color, which no layer changes.
-                        ColorsValue::SourceChosen {} => {
-                            to.printed.is_some_and(|d| entry_choice(d, true))
+                        ColorsValue::Chosen { of } if of.answer_var().is_some() => {
+                            at(&[H::Captured, H::Spell])
                         }
+                        // CR 607.2d, 613.8a: a color the source keeps, which
+                        // no layer changes.
+                        ColorsValue::Chosen { of } => (to.printed)
+                            .is_some_and(|d| Links::of(d).answers(of, ValueKind::Colors)),
                         ColorsValue::OutsideCommanderIdentity {} => false,
                     }
             }
@@ -392,8 +390,10 @@ impl Change {
                 family: SubtypeFamily::Creature,
                 subtypes,
             } => {
-                let linked = *subtypes == SubtypesValue::SourceChosen {}
-                    && to.printed.is_some_and(|d| entry_choice(d, false));
+                let linked = matches!(subtypes, SubtypesValue::Chosen { of }
+                    if to.printed.is_some_and(|d| {
+                        Links::of(d).answers(of, ValueKind::CreatureType)
+                    }));
                 creatures
                     && (linked
                         || named(subtypes, is_creature_subtype)

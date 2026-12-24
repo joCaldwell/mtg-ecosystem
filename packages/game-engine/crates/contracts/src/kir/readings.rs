@@ -98,14 +98,16 @@ impl Atom {
             | Self::Subtype { .. }
             | Self::NotSubtype { .. }
             | Self::Supertype { .. }
-            | Self::NotSupertype { .. }
-            | Self::SourceChosenCreatureType {} => Needs::settled(Layer::Type),
+            | Self::NotSupertype { .. } => Needs::settled(Layer::Type),
             // CR 301.5a, 700.9: an attachment is told by its subtypes and
             // its controller.
             Self::Equipped | Self::Enchanted | Self::Modified => Needs::settled(Layer::Type),
-            Self::Color { .. } | Self::NotColor { .. } | Self::SourceChosenColor {} => {
-                Needs::settled(Layer::Color)
-            }
+            Self::Color { .. } | Self::NotColor { .. } => Needs::settled(Layer::Color),
+            // CR 607.2d: a quality of the kind the source chose.
+            Self::Chosen { what, of, .. } if of.answer_link().is_some() => match what {
+                ValueKind::Colors => Needs::settled(Layer::Color),
+                _ => Needs::settled(Layer::Type),
+            },
             Self::Keyword { .. } | Self::NotKeyword { .. } => Needs::settled(Layer::Ability),
             // CR 208.4b: base values are final before any modification.
             Self::Power { value, base, .. } | Self::Toughness { value, base, .. } => Needs {
@@ -158,7 +160,7 @@ impl Atom {
             }
             // What these compare with may be anything.
             Self::SharesValue { .. }
-            | Self::ChosenValue { .. }
+            | Self::Chosen { .. }
             | Self::History { .. }
             | Self::Targets { .. }
             | Self::From { .. } => Needs::ALL,
@@ -217,8 +219,8 @@ pub(in crate::kir) struct Site<'a> {
     pub moment: Moment,
     /// Where the object may be.
     pub place: FoundOn,
-    /// CR 607.2d: the card whose own entry choice a description may name.
-    pub chooser: Option<&'a crate::Definition>,
+    /// CR 607.2d: what the choosing abilities of its card answer with.
+    pub links: Links,
     /// The players bound around it, one at a time.
     pub players: &'a [u32],
     /// CR 614.12: also asked of a permanent that is about to enter, which
@@ -231,7 +233,7 @@ impl<'a> Site<'a> {
         Self {
             moment,
             place: FoundOn::PERMANENT,
-            chooser: None,
+            links: Links::default(),
             players: &[],
             entering: false,
         }
@@ -297,14 +299,8 @@ impl Knows for Site<'_> {
             Compared::Related => matches!(object, Ref::Source | Ref::AttachedTo),
         }
     }
-    fn choice(&self, atom: &Atom) -> bool {
-        match atom {
-            Atom::SourceChosenColor {} => self.chooser.is_some_and(|d| entry_choice(d, true)),
-            Atom::SourceChosenCreatureType {} => {
-                self.chooser.is_some_and(|d| entry_choice(d, false))
-            }
-            _ => false,
-        }
+    fn answer(&self, what: ValueKind, of: &Ref) -> bool {
+        self.links.answers(of, what)
     }
 
     fn closed(&self, atom: &Atom, part: bool) -> bool {

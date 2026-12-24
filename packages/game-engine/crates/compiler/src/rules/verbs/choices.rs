@@ -1,10 +1,11 @@
 use super::*;
+use crate::operands::Named;
 
 struct ResolutionChoice {
     verb: &'static str,
     chooser: kir::ChoiceBy,
     domain: kir::ChoiceDomain,
-    chosen: crate::operands::Chosen,
+    chosen: Named,
     /// The counters the choosing instruction itself puts on what it chose.
     places: Option<counters::Placed>,
 }
@@ -25,7 +26,7 @@ fn match_resolution_choice(
                 kir::ChoiceDomain::Value {
                     kind: kir::ValueDomain::CreatureType,
                 },
-                crate::operands::Chosen::Type,
+                Named::Value(kir::ValueKind::CreatureType),
             ))
         }
         // CR 205.2a: a card type; CR 110.4: "permanent type" offers
@@ -44,7 +45,7 @@ fn match_resolution_choice(
                         },
                     },
                 },
-                crate::operands::Chosen::Type,
+                Named::Value(kir::ValueKind::CardType),
             ))
         }
         // CR 105.4, 608.2d: one colour, named as the effect is applied.
@@ -57,9 +58,10 @@ fn match_resolution_choice(
                     kind: kir::ValueDomain::Colors {
                         minimum: 1,
                         maximum: 1,
+                        except: vec![],
                     },
                 },
-                crate::operands::Chosen::Color,
+                Named::Value(kir::ValueKind::Colors),
             ))
         }
         _ => None,
@@ -88,7 +90,7 @@ fn match_resolution_choice(
                         modifier: None,
                     },
                 },
-                chosen: crate::operands::Chosen::Die,
+                chosen: Named::Die,
                 places: None,
             }))
         }
@@ -98,7 +100,7 @@ fn match_resolution_choice(
                 verb: "choose-random",
                 chooser: kir::ChoiceBy::Random { player },
                 domain,
-                chosen: crate::operands::Chosen::Objects(crate::operands::ChosenObjects {
+                chosen: Named::Objects(crate::operands::ChosenObjects {
                     rest: Some(pool),
                     ..Default::default()
                 }),
@@ -112,7 +114,7 @@ fn match_resolution_choice(
                 verb: "choose-object",
                 chooser,
                 domain,
-                chosen: crate::operands::Chosen::Objects(chosen),
+                chosen: Named::Objects(chosen),
                 places: None,
             })),
         // CR 101.4, 122.6: "each player puts a counter on a creature they
@@ -122,7 +124,7 @@ fn match_resolution_choice(
                 verb: "put-counters",
                 chooser,
                 domain,
-                chosen: crate::operands::Chosen::Objects(chosen),
+                chosen: Named::Objects(chosen),
                 places: Some(places),
             },
         )),
@@ -176,10 +178,10 @@ pub(super) fn try_lower_resolution_choice<'a>(
     let _names = vars.names.scope();
     (vars.names).reserve(crate::compose::names::nodes(&cx.program.instructions));
     let placement = vars.names.next();
-    if let crate::operands::Chosen::Objects(objects) = &mut chosen {
+    if let Named::Objects(objects) = &mut chosen {
         objects.placed = (first && places.is_some()).then_some(placement);
     }
-    let objects = matches!(chosen, crate::operands::Chosen::Objects(_));
+    let objects = matches!(chosen, Named::Objects(_));
     // CR 122.6: what the choosers' own step puts on their permanents is
     // theirs, so a placement of yours on them is no part of their choice.
     let choosers_place = matches!(
@@ -193,7 +195,7 @@ pub(super) fn try_lower_resolution_choice<'a>(
     // steps that read it are lowered.
     let bound = cx.vars.bind();
     let var = bound.id();
-    let scope = crate::operands::bind_chosen(var, chosen);
+    let scope = crate::operands::open_choice(var, chosen);
     let mut body: Vec<kir::Node> = places
         .into_iter()
         .map(|(counter, amount)| {

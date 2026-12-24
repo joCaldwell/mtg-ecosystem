@@ -226,28 +226,31 @@ fn type_changes(changes: &[Change]) -> Vec<Cow<'_, Change>> {
 /// first. CR 607.2d: a chosen type is the one `source` chose as it entered;
 /// with none chosen that change is left out.
 fn static_effect<'a>(
+    txn: &RulesTxn,
     source: &'a Object,
     key: StaticKey,
     lasting: &'a Lasting<Open>,
     made: usize,
 ) -> Eff<'a> {
+    let kept = txn.kept(source);
     let mut changes = type_changes(&lasting.changes);
     changes.retain_mut(|change| {
         let Change::Subtypes {
             op,
             family,
-            subtypes: SubtypesValue::SourceChosen {},
+            subtypes: SubtypesValue::Chosen { of },
         } = &**change
         else {
             return true;
         };
-        let Some(EntrySelection::CreatureType { kind }) = &source.entry_selection else {
+        let chosen = of.answer_link().and_then(|link| kept.value(link)?.subtype());
+        let Some(subtype) = chosen else {
             return false;
         };
         *change = Cow::Owned(Change::Subtypes {
             op: *op,
             family: *family,
-            subtypes: SubtypesValue::list([kind.name()]),
+            subtypes: SubtypesValue::list([subtype]),
         });
         true
     });
@@ -570,7 +573,7 @@ fn compute_global_types(txn: &RulesTxn) -> Result<GlobalTypes, String> {
         if first_layer(&lasting.changes) != Some(Layer::Type) {
             continue;
         }
-        let effect = static_effect(source, key, lasting, effects.len());
+        let effect = static_effect(txn, source, key, lasting, effects.len());
         match lasting.defines() {
             true => defining.push(effect),
             false => effects.push(effect),
@@ -628,7 +631,7 @@ fn off_battlefield_types(
         if first_layer(&lasting.changes) == Some(Layer::Type)
             && zone.is_some_and(|zone| zone_reaches(zone, target))
         {
-            effects.push(static_effect(source, key, lasting, effects.len()));
+            effects.push(static_effect(txn, source, key, lasting, effects.len()));
         }
     }
     // It became an Aura as it became a spell, after every permanent.

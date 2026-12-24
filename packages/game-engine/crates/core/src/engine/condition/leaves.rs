@@ -83,7 +83,7 @@ impl Walk<'_, '_, '_> {
                     _ => Some(*source),
                 };
                 read.map(|object| {
-                    let holder = crate::engine::effects::Holder::of(source);
+                    let holder = crate::engine::effects::Holder::of(txn, source);
                     txn.described_at(filter, holder, object, *at, None)
                 })
                 .transpose()?

@@ -291,8 +291,15 @@ pub enum ValueDomain {
     },
     /// CR 105.4: between `minimum` and `maximum` distinct colors among the
     /// five; colorless is not a color and is never offered. Its binding is
-    /// read only through [`ColorsValue::Chosen`].
-    Colors { minimum: u32, maximum: u32 },
+    /// read as a set of colors by [`ColorsValue::Chosen`], and one color also
+    /// as a quality ([`Atom::Chosen`]). None of `except` may be named ("a
+    /// color other than green").
+    Colors {
+        minimum: u32,
+        maximum: u32,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        except: Vec<Color>,
+    },
 }
 
 /// The kind of a chosen value, without its domain.
@@ -353,6 +360,10 @@ pub enum PickedValue {
     /// CR 105.4: distinct colors, in the order chosen.
     Colors {
         colors: Vec<Color>,
+    },
+    /// CR 614.12c: a printed word.
+    Word {
+        word: String,
     },
 }
 
@@ -484,7 +495,7 @@ pub enum Node {
     },
     /// CR 608.2d: `chooser` chooses from `domain` while resolving; the
     /// answer is bound as `var` while `body` is performed (objects as
-    /// `BoundVar { id: var }`, a value through [`Atom::ChosenValue`]). An
+    /// `BoundVar { id: var }`, a value through [`Ref::Answer`]). An
     /// instruction choice performs the chosen option and binds nothing.
     /// Targets never come from a choice (CR 601.2c, 115).
     Choose {

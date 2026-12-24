@@ -189,7 +189,7 @@ pub(super) fn described(
     }
     if let Some(chosen) = &filter.chosen_type {
         let linked = !crate::references::in_quoted();
-        atoms.push(chosen_type_atom(chosen.kind.is_some(), false, linked)?);
+        atoms.push(chosen_type(chosen.kind.is_some(), false, linked)?);
     }
     // CR 108.3, 903.3d: ownership and the commander designation are each
     // independent of control. "Target commander" is any player's.

@@ -272,7 +272,17 @@ fn load_permanent(
     };
     let time = txn.allocate_timestamp(None)?;
     let held = battlefield_object(txn, card)?.id;
-    let bestows = txn.copiable_definition(held)?.bestows();
+    let shown = txn.copiable_definition(held)?;
+    let bestows = shown.bestows();
+    let entered = match txn.current(held)?.copy {
+        Some(_) => shown,
+        None => {
+            let root = txn.physical_definition(card)?;
+            inspect::entered_face(root, shown, facts.back_face, facts.face_down.is_some())
+        }
+    };
+    let answers = kept::entry_given(entered, &facts.remembered)?;
+    let turn = loaded.board.turn;
     let object = object_mut(txn, card)?;
     // CR 613.7e: with no record of when it was attached, an attachment
     // keeps its own permanent's time.
@@ -289,7 +299,9 @@ fn load_permanent(
     object.attack_ready = facts.ready;
     object.control_upkeeps = Some(PAST_UPKEEPS - u64::from(facts.ready));
     object.tapped = facts.tapped;
-    object.entry_selection = facts.remembered.clone();
+    for (link, picked) in answers {
+        object.keep(link, turn, picked);
+    }
     object.marked_damage = facts.damage.clone();
     let mut goaders = facts.goaded_by.clone();
     goaders.sort_unstable();

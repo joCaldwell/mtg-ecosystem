@@ -495,9 +495,9 @@ fn own_entry_statics(
             }
         };
     }
-    // CR 614.12: the choice belongs to this incoming incarnation. Any
+    // CR 614.12: the choices belong to this incoming incarnation. Any
     // unanswered request suspends the entire entry transaction.
-    if !lost && let Some(choice) = definition.entry_choice() {
+    if !lost && definition.entry_choices().next().is_some() {
         let shown = txn
             .current(previous)
             .ok()
@@ -507,8 +507,11 @@ fn own_entry_statics(
                         || matches!(object.zone, Zone::Hand { owner } if owner == entrant.controller))
             })
             .map(|object| object.id);
-        entrant.entry_selection =
-            Some(txn.entry_value(previous, entrant.controller, shown, choice.clone())?);
+        let turn = txn.state.rules.turn.number;
+        for choice in definition.entry_choices() {
+            let picked = txn.chosen_on_entry(previous, entrant.controller, shown, choice.clone())?;
+            entrant.keep(choice.link, turn, picked);
+        }
     }
     // CR 122.6, 614.1c, 715.3a: these counters are part of the entry,
     // one contained placement per kind.

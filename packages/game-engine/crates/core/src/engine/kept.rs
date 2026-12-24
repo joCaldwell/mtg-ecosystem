@@ -1,0 +1,360 @@
+//! CR 607.2d, 614.12a: the choices a permanent's own abilities asked for and
+//! it keeps, and what a player may answer as a permanent enters.
+use mtg_contracts::kir::{ChoiceDomain, CreatureType, PickedValue, ValueDomain};
+use mtg_contracts::{BasicLandType, Color, Definition};
+use mtg_view::{VisibleAnswer, VisibleChoice};
+use serde::{Deserialize, Serialize};
+
+use super::PendingInput;
+use super::kir::{Asked, ChoiceAnswer, Picked};
+use super::{Candidate, CardId, CopiedValues, Object, ObjectBefore, PlayerId, Rules, RulesTxn, Zone};
+
+use crate::query::{PlayerView, player_in};
+
+/// One answer a permanent keeps, for as long as it is that object (CR 400.7).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct KeptChoice {
+    /// The choosing ability of the card, by the number its readers use.
+    pub link: u32,
+    /// CR 607.2d: the ability was one of a card this permanent was a copy of.
+    /// The answer goes with it; those its own printed abilities asked for stay.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub copied: bool,
+    pub turn: u64,
+    pub answer: ChoiceAnswer,
+}
+
+/// The answers a permanent's abilities read now.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Kept<'a> {
+    rows: &'a [KeptChoice],
+    copied: bool,
+}
+
+impl<'a> Kept<'a> {
+    /// The answers of rows that all count, as [`Self::rows`] gives them.
+    pub(in crate::engine) fn all(rows: &'a [KeptChoice]) -> Self {
+        Self {
+            rows,
+            copied: rows.first().is_some_and(|row| row.copied),
+        }
+    }
+
+    fn counting(self) -> impl DoubleEndedIterator<Item = &'a KeptChoice> {
+        (self.rows.iter()).filter(move |row| row.copied == self.copied)
+    }
+
+    pub(in crate::engine) fn rows(self) -> Vec<KeptChoice> {
+        self.counting().cloned().collect()
+    }
+
+    /// The last answer the choosing ability `link` got.
+    fn answer(self, link: u32) -> Option<&'a Picked> {
+        (self.counting().rev())
+            .find(|row| row.link == link)
+            .map(|row| &row.answer.picked)
+    }
+
+    pub(crate) fn value(self, link: u32) -> Option<&'a PickedValue> {
+        match self.answer(link)? {
+            Picked::Value(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    /// The last answer the choosing ability `link` got, as it is shown.
+    pub(in crate::engine) fn shown(self, link: u32) -> Option<VisibleAnswer> {
+        answer_shown(self.answer(link)?)
+    }
+
+    /// The rows as every player sees them.
+    pub(in crate::engine) fn visible(self) -> Vec<VisibleChoice> {
+        let shown = |row: &KeptChoice| {
+            let value = answer_shown(&row.answer.picked)?;
+            Some(VisibleChoice {
+                label: match value {
+                    VisibleAnswer::Color { .. } => "Chosen color",
+                    VisibleAnswer::CreatureType { .. } => "Chosen creature type",
+                    VisibleAnswer::Player { .. } => "Chosen player",
+                    VisibleAnswer::Word { .. } => "Chosen",
+                }
+                .into(),
+                link: row.link,
+                by: row.answer.by,
+                value,
+            })
+        };
+        self.counting().filter_map(shown).collect()
+    }
+
+    /// CR 614.12c: whether `word` is a kept answer.
+    pub(in crate::engine) fn has_word(self, link: u32, word: &str) -> bool {
+        matches!(self.value(link), Some(PickedValue::Word { word: kept }) if kept == word)
+    }
+}
+
+/// What `picked` names, as a player is shown it.
+pub(in crate::engine) fn answer_shown(picked: &Picked) -> Option<VisibleAnswer> {
+    Some(match picked {
+        Picked::Players(players) => match players[..] {
+            [player] => VisibleAnswer::Player { player },
+            _ => return None,
+        },
+        Picked::Value(value) => match value {
+            PickedValue::CreatureType { kind } => VisibleAnswer::CreatureType {
+                kind: kind.name().to_owned(),
+            },
+            PickedValue::Word { word } => VisibleAnswer::Word { word: word.clone() },
+            value => VisibleAnswer::Color {
+                color: value.color()?,
+            },
+        },
+        _ => return None,
+    })
+}
+
+/// Whether a permanent's abilities are those of a card it is a copy of. What
+/// merged with it doesn't change whose they are (CR 731.2a).
+fn copied(copy: Option<&CopiedValues>) -> bool {
+    match copy {
+        None => false,
+        Some(CopiedValues::Merged { host, .. }) => copied(host.as_deref()),
+        Some(_) => true,
+    }
+}
+
+impl Object {
+    /// Keeps the answer the choosing ability `link` got as this enters.
+    pub(in crate::engine) fn keep(&mut self, link: u32, turn: u64, picked: Picked) {
+        self.choices.push(KeptChoice {
+            link,
+            copied: copied(self.copy.as_ref()),
+            turn,
+            answer: Asked::own(self.controller).answered(picked),
+        });
+    }
+}
+
+impl ObjectBefore {
+    pub(in crate::engine) fn kept(&self) -> Kept<'_> {
+        Kept {
+            rows: &self.choices,
+            copied: copied(self.copy.as_ref()),
+        }
+    }
+}
+
+impl RulesTxn {
+    pub(in crate::engine) fn kept<'a>(&self, object: &'a Object) -> Kept<'a> {
+        match object.choices.is_empty() {
+            true => Kept::default(),
+            false => Kept {
+                rows: &object.choices,
+                copied: copied(self.effective_copy(object)),
+            },
+        }
+    }
+
+    /// CR 607.2d: a permanent whose copied values are replaced loses the
+    /// abilities it had only through them, and what they asked with them.
+    pub(in crate::engine) fn forget_copied_choices(&mut self, card: CardId) {
+        let keeps = |row: &KeptChoice| !row.copied;
+        if (self.state.rules.objects.get(&card)).is_some_and(|o| !o.choices.iter().all(keeps)) {
+            let rules = self.rules_mut();
+            rules.objects.get_mut(&card).map(|o| o.choices.retain(keeps));
+        }
+    }
+}
+
+/// Every answer to a choice of one listed value, in the order offered. `None`
+/// for one the game must list.
+pub(in crate::engine) fn listed(domain: &ChoiceDomain) -> Option<Vec<PickedValue>> {
+    Some(match domain {
+        ChoiceDomain::Value { kind } => match kind {
+            // CR 105.4: the five colors; colorless is not a color.
+            ValueDomain::Colors { except, .. } => {
+                [Color::W, Color::U, Color::B, Color::R, Color::G]
+                    .into_iter()
+                    .filter(|color| !except.contains(color))
+                    .map(|color| PickedValue::Colors {
+                        colors: vec![color],
+                    })
+                    .collect()
+            }
+            ValueDomain::CreatureType => CreatureType::all()
+                .map(|kind| PickedValue::CreatureType { kind })
+                .collect(),
+            ValueDomain::BasicLandType => BasicLandType::ALL
+                .map(|kind| PickedValue::BasicLandType { kind })
+                .into(),
+            ValueDomain::CardType { among } => (among.iter())
+                .map(|&kind| PickedValue::CardType { kind })
+                .collect(),
+            ValueDomain::CounterKind | ValueDomain::Coin { .. } | ValueDomain::Die { .. } => {
+                return None;
+            }
+        },
+        // CR 614.12c, 701.38a: the printed words, in print order.
+        ChoiceDomain::Words { words } => (words.iter())
+            .map(|word| PickedValue::Word { word: word.clone() })
+            .collect(),
+        _ => return None,
+    })
+}
+
+/// The rows a player is offered for a choice of one listed value; `None` as
+/// for [`listed`].
+pub(in crate::engine) fn candidates(
+    domain: &ChoiceDomain,
+) -> Result<Option<Vec<Candidate<Rules>>>, String> {
+    let Some(listed) = listed(domain) else {
+        return Ok(None);
+    };
+    let row = |(index, value)| {
+        Ok(match value {
+            PickedValue::Colors { colors } => Candidate::Color {
+                color: *colors.first().ok_or("no color offered")?,
+            },
+            PickedValue::CreatureType { kind } => Candidate::CreatureType { kind },
+            PickedValue::BasicLandType { kind } => Candidate::BasicLandType { kind },
+            PickedValue::CardType { kind } => Candidate::CardType { kind },
+            PickedValue::CounterKind { counter } => Candidate::CounterKind { counter },
+            PickedValue::Word { .. } => Candidate::Instruction {
+                index: u8::try_from(index).map_err(|_| "too many words")?,
+            },
+        })
+    };
+    (listed.into_iter().enumerate().map(row))
+        .collect::<Result<_, String>>()
+        .map(Some)
+}
+
+/// The value a player's answer names, if the game needs to list nothing.
+pub(in crate::engine) fn picked_value(input: &PendingInput) -> Result<PickedValue, String> {
+    if let Some(Candidate::Color { .. }) = input.rows()?.first() {
+        return Ok(PickedValue::Colors {
+            colors: input.colors()?,
+        });
+    }
+    Ok(match input.one()? {
+        Candidate::CreatureType { kind } => PickedValue::CreatureType { kind: *kind },
+        Candidate::BasicLandType { kind } => PickedValue::BasicLandType { kind: *kind },
+        Candidate::CardType { kind } => PickedValue::CardType { kind: *kind },
+        Candidate::CounterKind { counter } => PickedValue::CounterKind {
+            counter: counter.clone(),
+        },
+        _ => return Err("expected a chosen value".into()),
+    })
+}
+
+/// Every answer to each choice made as a permanent with this face enters, in
+/// print order; `None` if a running game must list some.
+pub(in crate::engine) fn entry_asks(face: &Definition) -> Option<Vec<Vec<VisibleAnswer>>> {
+    let shown = |value| answer_shown(&Picked::Value(value));
+    (face.entry_choices())
+        .map(|choice| listed(&choice.domain)?.into_iter().map(shown).collect())
+        .collect()
+}
+
+/// Whether `given` answers each of `asks`.
+pub(in crate::engine) fn answers_all(asks: &[Vec<VisibleAnswer>], given: &[VisibleAnswer]) -> bool {
+    asks.len() == given.len() && asks.iter().zip(given).all(|(ask, answer)| ask.contains(answer))
+}
+
+/// The answers `given` to the choices of `face`, by link.
+pub(in crate::engine) fn entry_given(
+    face: &Definition,
+    given: &[VisibleAnswer],
+) -> Result<Vec<(u32, Picked)>, String> {
+    (face.entry_choices().zip(given))
+        .map(|(choice, answer)| {
+            (listed(&choice.domain).into_iter().flatten())
+                .map(Picked::Value)
+                .find(|picked| answer_shown(picked).as_ref() == Some(answer))
+                .map(|picked| (choice.link, picked))
+                .ok_or_else(|| "no such answer to an entry choice".into())
+        })
+        .collect()
+}
+
+/// CR 614.12, 614.12a: what `chooser` may answer as a permanent enters.
+pub(in crate::engine) fn entry_candidates(
+    txn: &RulesTxn,
+    chooser: PlayerId,
+    domain: &ChoiceDomain,
+) -> Result<Vec<Candidate<Rules>>, String> {
+    if let ChoiceDomain::Players { .. } = domain {
+        return Ok((txn.apnap_seats())
+            .filter(|&player| txn.is_live(player) && offers_player(domain, chooser, player))
+            .map(|player| Candidate::Player { player })
+            .collect());
+    }
+    candidates(domain)?.ok_or_else(|| "an entry choice has no listed answers".into())
+}
+
+fn offers_player(domain: &ChoiceDomain, chooser: PlayerId, player: PlayerId) -> bool {
+    let view = PlayerView {
+        you: chooser,
+        enchanted_player: None,
+    };
+    matches!(domain, ChoiceDomain::Players { players, .. } if player_in(players, Some(player), view))
+}
+
+/// What the answer to an entry choice names.
+pub(in crate::engine) fn entry_picked(
+    domain: &ChoiceDomain,
+    input: &PendingInput,
+) -> Result<Picked, String> {
+    Ok(match (domain, input.one()?) {
+        (ChoiceDomain::Players { .. }, Candidate::Player { player }) => {
+            Picked::Players(vec![*player])
+        }
+        (ChoiceDomain::Words { words }, Candidate::Instruction { index }) => {
+            let word = words.get(usize::from(*index)).ok_or("no such word")?;
+            Picked::Value(PickedValue::Word { word: word.clone() })
+        }
+        _ => Picked::Value(picked_value(input)?),
+    })
+}
+
+/// Whether `picked` answers an entry choice `chooser` makes.
+pub(in crate::engine) fn entry_admits(
+    domain: &ChoiceDomain,
+    chooser: PlayerId,
+    picked: &Picked,
+) -> bool {
+    match (domain, picked) {
+        (ChoiceDomain::Value { kind }, Picked::Value(value)) => value.within(kind),
+        (ChoiceDomain::Words { words }, Picked::Value(PickedValue::Word { word })) => {
+            words.contains(word)
+        }
+        (ChoiceDomain::Players { .. }, Picked::Players(players)) => {
+            matches!(players[..], [player] if offers_player(domain, chooser, player))
+        }
+        _ => false,
+    }
+}
+
+/// Whether a saved object could hold these rows.
+pub(in crate::engine) fn valid(object: &Object, num_players: usize) -> bool {
+    let answers = |row: &KeptChoice| {
+        let seat = |player: PlayerId| (player.0 as usize) < num_players;
+        seat(row.answer.for_)
+            && row.answer.by.is_none_or(seat)
+            && row.answer.picked.is_canonical()
+            && match &row.answer.picked {
+                Picked::Players(players) => players.iter().all(|&player| seat(player)),
+                // CR 105.4, 614.12c: colorless is no color, and a word is
+                // printed, never empty.
+                Picked::Value(PickedValue::Colors { colors }) => {
+                    !colors.is_empty() && !colors.contains(&Color::C)
+                }
+                Picked::Value(PickedValue::Word { word }) => !word.trim().is_empty(),
+                Picked::Value(_) => true,
+                Picked::Things(_) | Picked::Option(_) | Picked::Nothing => false,
+            }
+    };
+    object.choices.is_empty()
+        || object.zone == Zone::Battlefield && object.choices.iter().all(answers)
+}
