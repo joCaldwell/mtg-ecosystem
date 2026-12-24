@@ -2,7 +2,7 @@ import { useDeckUi } from "../DeckUi.tsx";
 import { CompareDialog } from "./CompareDialog.tsx";
 import { DeleteDeckDialog } from "./DeleteDeckDialog.tsx";
 import { ForkDialog } from "./ForkDialog.tsx";
-import { ImportDialog } from "../../import/index.ts";
+import { ImportDialog } from "../../import/index.tsx";
 import { Dialog } from "../../../ui/index.ts";
 import { ExportPanel } from "./ExportPanel.tsx";
 import { useDeck } from "../DeckStore.tsx";

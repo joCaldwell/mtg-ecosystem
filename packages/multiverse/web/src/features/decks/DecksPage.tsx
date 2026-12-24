@@ -19,7 +19,7 @@ import {
   Text,
 } from "../../ui/index.ts";
 import styles from "./DecksPage.module.css";
-import { ImportDialog } from "../import/index.ts";
+import { ImportDialog } from "../import/index.tsx";
 import { NewDeckDialog } from "./NewDeckDialog.tsx";
 import { DeckActions, type DeckAction } from "./DeckActions.tsx";
 import { DeckActionDialog } from "./DeckActionDialog.tsx";

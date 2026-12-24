@@ -19,7 +19,7 @@ import type {
   EngineView,
   Finding,
   DeckComparison,
-  ExportOptions, ExportResult, ImportDiff,
+  ExportOptions, ExportResult, ImportChoices, ImportDiff,
   OwnershipEvidence,
   CardDecision, LogEntry,
   ProposalView,
@@ -70,6 +70,7 @@ export type {
   Sharing,
   ExportResult,
   Finding,
+  ImportChoices,
   ImportDiff,
   LogEntry,
 };
@@ -270,7 +271,7 @@ const accountApi = {
   setCommentsOff: (slug: string, off: boolean) => request<{ off: boolean }>("PATCH",`/api/public/decks/${encodeURIComponent(slug)}/comments`,{ off }),
   deleteComment: (id: number) => request("DELETE",`/api/comments/${id}`),
   markCommentsSeen: (at: { slug: string } | { comment_id: number }) => request("POST","/api/comments/seen",at),
-  suggest: (slug: string, input: { note: string; changes: Array<{ add?: string; cut?: string; reason?: string }> }) => request<{ proposal_id: number | null }>("POST",`/api/public/decks/${encodeURIComponent(slug)}/suggestions`,input),
+  suggest: (slug: string, input: { note: string; changes: Array<{ add?: string; cut?: string; reason?: string }> }) => request<{ ok: true }>("POST",`/api/public/decks/${encodeURIComponent(slug)}/suggestions`,input),
   moderationQueue: () => request<ModerationQueue>("GET","/api/admin/reports"),
   moderate: (id:number, action:ModerationAction, reason:string) => request<ModerationQueue>("POST",`/api/admin/reports/${id}`,{action,reason}),
   tableCard: (oracleId: string) => request<{ card: TableCard }>("GET", `/api/cards/${oracleId}/table`),
@@ -467,17 +468,18 @@ const accountApi = {
     if (opts.includeMaybe) params.set("include_maybe", "on");
     return request<ExportResult>("GET", `/api/decks/${deckId}/export?${params}`);
   },
-  previewImport: (deckId: number | null, text: string) =>
-    request<ImportDiff>("POST", deckId === null ? "/api/decks/import/preview" : `/api/decks/${deckId}/import/preview`, { text }),
-  importList: (deckId: number, text: string, note?: string) =>
+  previewImport: (deckId: number | null, text: string, choices?: ImportChoices, signal?: AbortSignal) =>
+    request<ImportDiff>("POST", deckId === null ? "/api/decks/import/preview" : `/api/decks/${deckId}/import/preview`, { text, choices }, signal),
+  /** `revision` is the previewed deck's; a deck changed since refuses (409). */
+  importList: (deckId: number, text: string, revision: number, note?: string, choices?: ImportChoices) =>
     request<{
       import: {
-        applied: { added: number; cut: number; quantity_changed: number; role_changed: number };
+        applied: { added: number; cut: number; quantity_changed: number; role_changed: number; shortlisted: number };
         log_id: number | null;
         diff: ImportDiff;
       };
       state: DeckState;
-    }>("POST", `/api/decks/${deckId}/import`, { text, note }),
+    }>("POST", `/api/decks/${deckId}/import`, { text, note, choices, expected_revision: revision }),
 
   // ---------- card search ----------
   resolveCard: (name: string) =>

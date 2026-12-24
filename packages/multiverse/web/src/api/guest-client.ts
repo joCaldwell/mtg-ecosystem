@@ -1,5 +1,5 @@
 import type { Change, GuestAction, GuestSnapshot } from "@mtg-ecosystem/deck-builder/contracts";
-import type { AccountApi, DeckState, DeckSummary, ImportDiff, PublicDeckState, TableCard } from "./client.ts";
+import type { AccountApi, DeckState, DeckSummary, ImportChoices, ImportDiff, PublicDeckState, TableCard } from "./client.ts";
 import { ApiError, localError, request } from "./transport.ts";
 import {
   changeGuestSleeves, createGuestDeck, deleteGuestDeck, guestLayout, guestLooks, listGuestDecks, readGuestDeck, saveGuestDeck, saveGuestLook,
@@ -115,7 +115,7 @@ function display(state: DeckState, deck: GuestDeck) {
     log: deck.decisions.slice(0, 40).map((d, i) => ({
       ...d, id: deck.decisions.length - i, deck_id: id, deck_name: deck.name, read_only: true, decision_reason: "",
       proposal_id: null, document_edit_id: null, author: "owner", author_via: "ui" as const, author_user_id: 0,
-      author_label: "ui", undo_of: null, undone_by: null, reviewed_at: null, hidden: 0,
+      author_label: "ui", undo_of: null, undone_by: null, reviewed_at: null, hidden: 0, shortlisted: 0,
     })),
   };
 }
@@ -189,11 +189,12 @@ export async function copyPublicDeck(shared: PublicDeckState, name: string) {
   return create(await send<Reply>(deck, { kind: "read" }));
 }
 
-export async function importGuest(id: number | null, name: string, category: GuestSnapshot["category"], text: string, note?: string) {
+export async function importGuest(id: number | null, name: string, category: GuestSnapshot["category"], text: string, revision: number, note?: string, choices?: ImportChoices) {
   return serial(id ?? 0, async (): Promise<Imported> => {
     if (id && pending.has(id)) throw new ApiError(0, "Resolve the unsaved change first.");
-    const previous = id ? await current(id) : undefined;
-    const reply = await send<Reply & Imported>(previous ?? { ...blank(name), category }, { kind: "import", text, note });
+    const previous = id ? await find(id) : undefined;
+    if (previous && previous.revision !== revision) throw new ApiError(409, "This deck changed. Read the list again.");
+    const reply = await send<Reply & Imported>(previous ?? { ...blank(name), category }, { kind: "import", text, note, choices });
     const result = previous ? await commit({ ...previous, ...contents(reply, previous) }, reply.state) : await create(reply);
     return { ...result, import: reply.import };
   });
@@ -266,8 +267,12 @@ export function guestMethods(account: AccountApi): Pick<AccountApi, Methods> {
     updateSlot: (id, key, patch) => edit(id, { kind: "slot", key, patch }),
     deleteSlot: (id, key) => edit(id, { kind: "deleteSlot", key }),
     exportDeck: async (id, options = {}) => send(pending.get(id)?.edit ?? await current(id), { kind: "export", options }),
-    previewImport: async (id, text) => send<ImportDiff>(id ? await current(id) : blank("Import"), { kind: "preview", text }),
-    importList: (id, text, note) => importGuest(id, "", "theorycrafted", text, note),
+    async previewImport(id, text, choices, signal) {
+      const deck = id ? await find(id) : undefined;
+      const diff = await send<ImportDiff>(deck ?? blank("Import"), { kind: "preview", text, choices }, signal);
+      return { ...diff, revision: deck?.revision ?? 0 };
+    },
+    importList: (id, text, revision, note, choices) => importGuest(id, "", "theorycrafted", text, revision, note, choices),
     search: async (query, options = {}, signal) => {
       const { deckId, filterIdentity: filter = true, tokens = false, sort = "match", limit = 30 } = options;
       return deckId === undefined ? account.search(query, options, signal)

@@ -43,7 +43,7 @@ export function createProposal(
   return withActivity(db, actor, "createProposal", () => {
     requireEditableDeck(db, actor, deckId);
     requireRevision(db, actor, deckId, input.expected_revision);
-    return insertProposal(db, actor, actor, authorOf(actor), deckId, input, true);
+    return insertProposal(db, actor, actor, authorOf(actor), deckId, input, true)!;
   }, result => ({ deckId: deckId, summary: `Created proposal #${result}` }));
 }
 
@@ -57,13 +57,13 @@ function insertProposal(
   deckId: number,
   input: { summary?: string; items: ProposalItemInput[] },
   reasons: boolean,
-): number {
+): number | null {
   const actor = reader;
-  const items = input.items ?? [];
-  if (!items.length) throw new ServiceError("A proposal needs at least one item");
+  const items: ProposalItemInput[] = [];
+  if (!input.items?.length) throw new ServiceError("A proposal needs at least one item");
 
   const seen = new Set<string>();
-  for (const item of items) {
+  for (const item of input.items) {
     const card = requireCardById(db, item.oracle_id);
     if (item.action !== "add" && item.action !== "cut")
       throw new ServiceError(`An item's action is 'add' or 'cut' (got '${item.action}')`);
@@ -115,13 +115,17 @@ function insertProposal(
          WHERE p.deck_id = ? AND pi.oracle_id = ? AND pi.action = ? AND pi.status = 'pending' AND p.status = 'open'`,
       )
       .get(deckId, item.oracle_id, item.action) as { id: number } | undefined;
-    if (pending)
+    // Validate the entire suggestion before dropping pending items. Otherwise
+    // a duplicated card or invalid reason could reveal a private proposal.
+    if (!pending) items.push(item);
+    else if (reader.user_id === author.user_id)
       throw new ServiceError(
         `Proposal #${pending.id} already has a pending ${item.action} of ${card.name}. ` +
           `Wait for the owner's decision on it.`,
       );
   }
   if (input.summary) lintProse(db, input.summary);
+  if (!items.length) return null;
 
   return withTransaction(db, () => {
     const r = db
@@ -158,10 +162,6 @@ export function suggestChanges(db: Database, actor: Actor, slug: string, input: 
   const deck = requireViewableDeck(db, actor, slug);
   requireSuggester(db, actor, deck.id);
   if (deck.category === "archived") throw new ServiceError(`"${deck.name}" is archived, so it takes no suggestions`, 409);
-  // A change already waiting for the owner is left out: the owner's pending
-  // proposals are private, so a suggester is never told which ones exist.
-  const waiting = db.prepare(`SELECT 1 FROM proposal_items pi JOIN proposals p ON p.id = pi.proposal_id
-    WHERE p.deck_id = ? AND pi.oracle_id = ? AND pi.action = ? AND pi.status = 'pending' AND p.status = 'open'`);
   const changes = Array.isArray(input.changes) ? input.changes : [];
   const asked: ProposalItemInput[] = [];
   changes.forEach((raw: unknown, index: number) => {
@@ -184,13 +184,9 @@ export function suggestChanges(db: Database, actor: Actor, slug: string, input: 
     if (card && (card.ci_mask & ~deck.ci_mask)) throw new ServiceError(`${card.name} is outside the deck's colour identity`);
   }
   spendAction(db, actor, "suggestion");
-  // Everything already waiting: the answer looks like any other send, so
-  // pending proposals cannot be probed; the owner already has these changes.
-  const items = asked.filter(i => !waiting.get(deck.id, i.oracle_id, i.action));
-  if (!items.length) return { id: null, owner: deck.user_id, deck_id: deck.id };
   const owner: Actor = { user_id: deck.user_id, via: "ui", label: "ui" };
   const handle = (db.prepare("SELECT handle FROM users WHERE id = ?").get(actor.user_id) as { handle: string }).handle;
-  const id = withTransaction(db, () => insertProposal(db, owner, actor, `@${handle}`, deck.id, { summary: note, items }, false));
+  const id = withTransaction(db, () => insertProposal(db, owner, actor, `@${handle}`, deck.id, { summary: note, items: asked }, false));
   return { id, owner: deck.user_id, deck_id: deck.id };
 }
 export const SUGGESTION_NOTE = 1000;

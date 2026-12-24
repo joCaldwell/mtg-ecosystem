@@ -42,7 +42,7 @@ import { AppError, ServiceError } from "./errors.ts";
 import { getFocus, setFocus } from "./focus.ts";
 import { removeEngine, setEngine, updateBrief } from "./deck/brief.ts";
 import { compareDecks, forkDeck } from "./deck/fork.ts";
-import { applyImport, diffImport, exportDeck, exportPublicDeck, previewNewImport } from "./deck/interop.ts";
+import { applyImport, exportDeck, exportPublicDeck, previewImport, readImportChoices } from "./deck/interop.ts";
 import { ownershipEvidence } from "./deck/sourcing.ts";
 import { cardHistory, hideLogEntry, listLog, unreviewedCount } from "./deck/log.ts";
 import { applyChanges, undo } from "./deck/membership.ts";
@@ -327,7 +327,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   route("POST", /^\/api\/public\/decks\/([0-9A-Za-z]+)\/suggestions$/, (actor, [slug], body) => {
     const { id, owner, deck_id } = suggestChanges(db, actor, slug, body);
     if (id != null) notify(owner, { kind: "proposal", deck_id, resources: ["deck", "decks", "inbox"] });
-    return { proposal_id: id };
+    return { ok: true };
   });
   // The join page (§18.6): signed out too.
   publicRoute(/^\/api\/public\/playgroup-links\/([0-9A-Za-z]+)$/, (viewer, [code], _b, _u, req) => (guessed(code, req), previewLink(db, viewer, code)));
@@ -677,13 +677,13 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     }),
   );
   route("POST", /^\/api\/decks\/import\/preview$/, (actor, _ids, body) =>
-    previewNewImport(db, actor, String(body.text ?? "")),
+    previewImport(db, actor, null, String(body.text ?? ""), readImportChoices(body.choices)),
   );
   route("POST", /^\/api\/decks\/(\d+)\/import\/preview$/, (actor, [id], body) =>
-    diffImport(db, actor, num(id), String(body.text ?? "")),
+    previewImport(db, actor, num(id), String(body.text ?? ""), readImportChoices(body.choices)),
   );
   route("POST", /^\/api\/decks\/(\d+)\/import$/, (actor, [id], body) => {
-    const r = applyImport(db, actor, num(id), String(body.text ?? ""), body.note);
+    const r = applyImport(db, actor, num(id), String(body.text ?? ""), body.note, readImportChoices(body.choices));
     return { import: r, state: state(actor, num(id)) };
   });
 
