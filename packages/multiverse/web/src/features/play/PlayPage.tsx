@@ -40,16 +40,17 @@ export function PlayPage({ deckId: requested, precon: requestedPrecon, server }:
   const [launching, setLaunching] = useState<string | null>(null);
   const { player, setPlayer, fallback, setFallback } = usePlaySetup();
   const listed = hostOptions(servers.data);
-  // Without `?server=`, the first host that can run a game becomes the stable
-  // default; later polls never move it to another host.
+  // Keep a listed host even when offline. Replace a removed default only
+  // once the server list offers a usable host.
+  const remembered = listed.find(option => option.value === fallback)?.value;
   const usable = listed.find(option => !option.disabled)?.value;
   useEffect(() => {
     if (server) setFallback(server);
-    else if (!fallback && usable) setFallback(usable);
-  }, [server, fallback, usable, setFallback]);
+    else if (!remembered && usable) setFallback(usable);
+  }, [server, remembered, usable, setFallback]);
   // A launch in flight stays on its host whatever the poll says next.
-  const picked = launching ?? server ?? fallback ?? usable ?? listed[0]?.value;
-  // A picked host that is gone stays picked and says so; nothing switches hosts unseen.
+  const picked = launching ?? server ?? remembered ?? usable ?? listed[0]?.value;
+  // Explicit links and launches never silently switch to another host.
   const hosts = picked && servers.data && !listed.some(option => option.value === picked)
     ? [...listed, { value: picked, label: picked === SITE ? "This site" : "Removed server", disabled: true, detail: "Unavailable", marker: <Dot tone="neutral" className={styles.dot} /> }]
     : listed;

@@ -15,14 +15,19 @@ export function randomDeck<T>(choices: readonly T[]) {
 export function dealBots(player: MatchDeck, seats: BotSeat[], library: Map<string, MatchDeck>,
   ratings: Map<number, number>, strength: Strength, shuffle: boolean): BotSeat[] {
   const previous = new Set(seats.map(s => s.key));
-  const used = new Set([deckKey(player)]);
+  const playerKey = deckKey(player);
+  const used = new Set([playerKey]);
   const commanders = new Set(player.commanders);
   const remember = (key: string) => {
     used.add(key);
     library.get(key)?.commanders.forEach(name => commanders.add(name));
   };
   // Reserve every kept seat before filling an earlier empty one.
-  const keep = (seat: BotSeat) => seat.locked || (!shuffle && !!seat.key);
+  const keep = ({ key, locked }: BotSeat) => {
+    if (locked) return true;
+    if (shuffle || !key || key === playerKey) return false;
+    return key === "self" || !library.get(key)?.commanders.some(name => player.commanders.includes(name));
+  };
   for (const seat of seats) if (keep(seat)) remember(seat.key);
   const rating = "revision" in player ? ratings.get(player.id) ?? 2 : 2;
   const target = Math.max(1, Math.min(5, rating + (strength === "relaxed" ? -1 : strength === "challenging" ? 1 : 0)));
