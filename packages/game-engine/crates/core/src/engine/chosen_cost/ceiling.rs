@@ -9,7 +9,6 @@ use crate::query::production::{
 };
 use crate::query::{CharacteristicsFacts, PlayerView, Tri, matches_atom, player_in};
 use mana::{BoardProduction, EffectEnd, board_interference, effect_end, leaving_frees_mana};
-use mana_permanents::ManaReader;
 use mtg_contracts::kir::{
     Amount, Atom, Change, EventPattern, Lasting, PlayerAction, PlayerRestriction, ProducedType,
     Ref, SetExpr, StaticEffect, StaticRule, ZoneExpr,
@@ -884,8 +883,8 @@ fn output_bound(
     let reads = board.reads;
     let count = match output.amount.as_fixed() {
         Some(n) => n.to_usize()?,
-        None if lowers_only(&output.amount, reads) => txn
-            .mana_amount(ManaReader::of(player, Some(source)), &output.amount)
+        None if lowers_only(&output.amount, reads) => Binder::sourced(player, Some(source))
+            .amount(txn, &output.amount)
             .ok()?
             .to_usize()?,
         None => UNSETTLED,

@@ -6,9 +6,9 @@ use mtg_contracts::{
 
 use super::{AnnouncedTarget, Copied, Copies, CopyProgress, updates_for};
 use crate::engine::{
-    Answer, Candidate, Decision, Frame, InstructionOutcome, JointRule, ObjectId, Pick, PlayerId,
-    Quantity, Reason, ResolutionChoice, Resolving, Rules, RulesTxn, Shape, Slot, SlotRole, StackId,
-    StackKind, modal,
+    Answer, Binder, Candidate, Decision, Frame, InstructionOutcome, JointRule, ObjectId, Pick,
+    PlayerId, Quantity, Reason, ResolutionChoice, Resolving, Rules, RulesTxn, Shape, Slot,
+    SlotRole, StackId, StackKind, modal,
     targets::{Targeting, must_differ},
 };
 
@@ -81,8 +81,8 @@ fn copy_plan<'txn>(txn: &'txn RulesTxn, frame: &Resolving) -> Result<Option<Copi
     let Some(copier) = txn.spell_copier(frame, copier)? else {
         return Ok(None);
     };
-    let count = txn
-        .kernel_amount(frame, count)?
+    let count = Binder::resolving(txn, frame, None)?
+        .amount(txn, count)?
         .max(Quantity::zero())
         .to_u32()
         .ok_or("spell copy count limit")?;

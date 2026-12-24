@@ -268,18 +268,16 @@ impl VerbDesc for Modify {
                         unaudited("multiple continuous target slots need a direct instruction")
                     }
                     // CR 608.2h: an amount is read as the nested step begins.
-                    // Only the direct executor saves an announced X or reads
-                    // each member's own stat.
+                    // Only the direct executor saves an announced X.
                     Verb::Continuous(Lasting { changes, .. })
                         if changes.iter().any(|change| {
                             (change.amounts().into_iter()).any(|amount| {
                                 let (_, magnitude) = amount.sign_split();
                                 bound_reads_announced_x(magnitude)
-                                    || matches!(magnitude, Amount::SignedStatOf { .. })
                             })
                         }) =>
                     {
-                        unaudited("nested continuous effect reads X or a member's stat")
+                        unaudited("nested continuous effect reads X")
                     }
                     _ => Ok(()),
                 }

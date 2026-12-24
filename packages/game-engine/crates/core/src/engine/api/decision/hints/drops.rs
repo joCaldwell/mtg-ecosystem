@@ -419,7 +419,7 @@ impl<'t> Reach<'t> {
             None => Some(Quantity::from(1)),
             // CR 601.2c: the cut its targets leave open covers these.
             Some(Amount::SpellTargets { .. }) => None,
-            Some(amount) => self.txn.cost_amount(holder, amount).ok()?,
+            Some(amount) => (Binder::holding(holder, ReadAt::Now).amount(self.txn, amount)).ok(),
         };
         let rise = || multiplier.map_or(Some(0), |amount| self.rise(amount));
         let times = match change {

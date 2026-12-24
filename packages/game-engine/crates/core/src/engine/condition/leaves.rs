@@ -1,48 +1,20 @@
 //! Site-specific leaf, amount, and history readers for condition evaluation.
-use super::{CondCtx, TriggerRead, TriggerStage, Walk, witnessed_cast};
-use crate::engine::history_query::{self, HistoryContext};
+use super::{CondCtx, TriggerRead, TriggerStage, Walk};
+use crate::engine::history_query::{self};
 use crate::engine::{
-    CastOptionKey, Characteristics, ObjectBefore, PaidOptions, PlayerId, Quantity, RulesTxn,
-    TargetUse, TriggerEventWitness, Zone, triggers,
+    Binder, CastOptionKey, ObjectBefore, PlayerId, Quantity, RulesTxn, TargetUse,
+    TriggerEventWitness, Zone, triggers,
 };
 use crate::query::{self, Tri};
-use mtg_contracts::kir::{
-    Amount, Cond, HistoryQuery, HistoryWindow, PlayerExpr, Pred, Ref, Resolved, SetExpr, Stat,
-};
+use mtg_contracts::kir::{Amount, Cond, PlayerExpr, Pred, Ref, Resolved, SetExpr};
 
 // The operand reads, by site.
 impl Walk<'_, '_, '_> {
-    fn bound_var(&self, id: u32) -> Result<PlayerId, String> {
-        self.vars
-            .iter()
-            .rev()
-            .find(|(var, _)| *var == id)
-            .map(|(_, player)| *player)
-            .ok_or_else(|| "unbound condition player".into())
-    }
-
-    /// The players `expr` denotes, in seat order.
+    /// The players `expr` denotes; none for a player the event lacks.
     pub(super) fn read_players(&self, expr: &PlayerExpr) -> Result<Vec<PlayerId>, String> {
-        let txn = self.txn;
-        let you = self.ctx.you(txn)?;
-        Ok(match expr {
-            _ if expr.is_you() => vec![you],
-            player if player.is_opponents_of_you() => txn.opponents(you),
-            PlayerExpr::EachPlayer => txn.live_players(),
-            PlayerExpr::Is {
-                who: Ref::ActivePlayer,
-            } => txn.state.rules.active.into_iter().collect(),
-            PlayerExpr::Is {
-                who: Ref::BoundVar { id },
-            } => vec![self.bound_var(*id)?],
-            PlayerExpr::Is {
-                who: Ref::EventPlayer { role },
-            } if let CondCtx::Trigger(read) = self.ctx => vec![
-                read.witness
-                    .comparison_player(*role)
-                    .ok_or("missing condition event player")?,
-            ],
-            _ => return Err("condition player has no binding at this site".into()),
+        Ok(match self.asked()?.named(self.txn, expr)? {
+            Resolved::Present(players) => players,
+            Resolved::Absent(_) => vec![],
         })
     }
 
@@ -51,6 +23,13 @@ impl Walk<'_, '_, '_> {
             [player] => Ok(*player),
             _ => Err("condition reads one player".into()),
         }
+    }
+
+    pub(super) fn number(&self, amount: &Amount) -> Result<Option<Quantity>, String> {
+        Ok(match self.asked()?.number(self.txn, amount)? {
+            Resolved::Present(value) => Some(value),
+            Resolved::Absent(_) => None,
+        })
     }
 
     pub(super) fn read_leaf(&self, cond: &Cond) -> Result<Option<bool>, String> {
@@ -102,17 +81,10 @@ impl Walk<'_, '_, '_> {
                             == Tri::Yes
                 }))
             }
-            (CondCtx::Static { source, at }, Cond::Exists { set }) => {
-                Some(!txn.static_members(source, set, *at, &self.vars)?.is_empty())
-            }
-            (CondCtx::Resolution { task }, Cond::Exists { set }) => {
-                let counted = txn.counted_objects(task, set)?;
-                Some(matches!(counted, Resolved::Present(objects) if !objects.is_empty()))
-            }
-            (CondCtx::Entry { entrant }, Cond::Exists { set }) => {
-                Some(txn.entry_count(entrant, set)? > 0)
-            }
-            (_, Cond::Exists { set }) => Some(self.current_count(set)? > 0),
+            (_, Cond::Exists { set }) => match self.asked()?.size(txn, set)? {
+                Resolved::Present(n) => Some(n > Quantity::zero()),
+                Resolved::Absent(_) => Some(false),
+            },
             (CondCtx::Static { source, .. }, Cond::Among { player, players }) => {
                 let denoted = self.read_players(player)?;
                 Some(
@@ -278,159 +250,30 @@ impl Walk<'_, '_, '_> {
             _ => return Err("condition leaf has no reader at this site".into()),
         })
     }
-
-    pub(super) fn read_amount(&self, amount: &Amount) -> Result<Option<Quantity>, String> {
-        // CR 119.1, 614.12: each static or entry quantifier member is
-        // read in the same game state as its surrounding condition.
-        if let Amount::LifeOf { player } = amount
-            && matches!(self.ctx, CondCtx::Static { .. } | CondCtx::Entry { .. })
-        {
-            return self.life_of(player).map(Some);
-        }
-        if let Amount::PlayerCounters {
-            player:
-                player @ PlayerExpr::Is {
-                    who: Ref::BoundVar { .. },
-                },
-            counter,
-        } = amount
-            && matches!(self.ctx, CondCtx::Static { .. } | CondCtx::Entry { .. })
-        {
-            let player = self.one_player(player)?;
-            return Ok(Some(self.txn.player_counter_total(player, *counter)));
-        }
-        // CR 603.4, 608.2h: a signed stat is only ever the trigger source's.
-        if let (CondCtx::Trigger(read), Amount::SignedStatOf { .. }) = (self.ctx, amount) {
-            let source = trigger_source_facts(self.txn, read);
-            return Ok(source_bound(
-                source.as_ref().map(|s| &s.characteristics),
-                amount,
-            ));
-        }
-        match self.ctx {
-            CondCtx::Static { .. }
-                if let Amount::Greatest {
-                    var,
-                    over: mtg_contracts::kir::Domain::Players { players, .. },
-                    of,
-                } = amount =>
-            {
-                self.greatest_among_players(*var, players, |walk| walk.read_amount(of))
-            }
-            CondCtx::Static { source, at } => {
-                self.txn.static_amount(source, amount, *at, &self.vars)
-            }
-            // CR 608.2b: an illegal target supplies nothing to compare.
-            CondCtx::Resolution { task } if reads_named_stat(amount) => {
-                Ok(match self.txn.evaluated_amount(task, amount)? {
-                    Resolved::Present(value) => Some(value),
-                    Resolved::Absent(_) => None,
-                })
-            }
-            CondCtx::Resolution { task } => self.txn.signed_control_amount(task, amount).map(Some),
-            CondCtx::Entry { entrant } => self.txn.entry_amount(entrant, amount).map(Some),
-            CondCtx::Trigger(_) | CondCtx::Activation { .. } | CondCtx::Rule { .. } => {
-                self.current_amount(amount)
-            }
-            CondCtx::Effect { .. } => Err("condition amount has no reader at this site".into()),
-        }
-    }
-
-    pub(super) fn life_of(&self, player: &PlayerExpr) -> Result<Quantity, String> {
-        let player = self.one_player(player)?;
-        Ok(self.txn.state.rules.players[player.0 as usize].life.clone())
-    }
-
-    pub(super) fn current_history(&self, query: &HistoryQuery) -> Result<Quantity, String> {
-        let cast = match self.ctx {
-            CondCtx::Trigger(read) if query.window == HistoryWindow::CommittedCast => {
-                if !matches!(read.witness, TriggerEventWitness::SpellCast { .. })
-                    && let Some(PaidOptions::Own(options)) = query.paid_options()
-                {
-                    return entry_paid_cost(self.txn, read, options);
-                }
-                witnessed_cast(self.txn, read.source, read.witness)
-            }
-            _ => None,
-        };
-        // CR 603.2: a trigger reads history up to its own event, whose
-        // player is the event's ("your second spell each turn").
-        let (event, event_player) = match self.ctx {
-            CondCtx::Trigger(read) => (read.witness.history_id(), read.witness.event_player()),
-            _ => (None, None),
-        };
-        let spell = match self.ctx {
-            CondCtx::Activation { spell, .. } => *spell,
-            _ => None,
-        };
-        self.txn.read_history(
-            query,
-            HistoryContext {
-                source: self.source(),
-                spell,
-                cast,
-                event: event.as_ref(),
-                event_player,
-                ..HistoryContext::for_controller(self.ctx.you(self.txn)?)
-            },
-        )
-    }
 }
 
-/// CR 608.2h: the trigger source's facts on the battlefield (or in exile,
-/// CR 702.62a) now, or as it last existed there once it resolves.
-pub(super) fn trigger_source_facts(txn: &RulesTxn, read: &TriggerRead<'_>) -> Option<ObjectBefore> {
+/// CR 603.10a, 608.2h: the trigger source on the battlefield (or in exile, CR
+/// 702.62a) now, or as it last was there.
+pub(in crate::engine) fn trigger_source_facts(
+    txn: &RulesTxn,
+    read: &TriggerRead<'_>,
+) -> Option<ObjectBefore> {
     match txn.current(read.source) {
         Ok(o) if o.present_on_battlefield() || o.zone == Zone::Exile => {
             txn.object_before(read.source).ok()
         }
-        _ => (read.stage == TriggerStage::Resolution
-            && read.last_known.object == read.source
-            && read.last_known.zone == Zone::Battlefield)
-            .then(|| read.last_known.clone()),
-    }
-}
-
-/// "Its power", or one more than that, of a target or an event object.
-fn reads_named_stat(amount: &Amount) -> bool {
-    match amount {
-        Amount::StatOf { object, .. } => {
-            matches!(object, Ref::Target { .. } | Ref::EventObject { .. })
+        _ => {
+            let last = read.last_known;
+            (last.object == read.source
+                && last.zone == Zone::Battlefield
+                && last.phased_out.is_none())
+            .then(|| last.clone())
         }
-        Amount::Sum { terms } => terms.iter().any(reads_named_stat),
-        _ => false,
-    }
-}
-
-/// CR 107.1b, 208.3: a bound the checker admits for a measured event
-/// object: fixed, or the source's signed power or toughness (a comparison
-/// keeps the sign), or their sum. Absent when the source has no such stat.
-pub(super) fn source_bound(source: Option<&Characteristics>, value: &Amount) -> Option<Quantity> {
-    let stat = |stat: &Stat| match stat {
-        Stat::Power => source?.power.clone(),
-        Stat::Toughness => source?.toughness.clone(),
-        Stat::ManaValue => None,
-    };
-    match value {
-        Amount::Fixed { value } => Some(value.clone()),
-        Amount::SignedStatOf {
-            object: Ref::Source,
-            stat: s,
-        }
-        | Amount::StatOf {
-            object: Ref::Source,
-            stat: s,
-        } => stat(s),
-        Amount::Sum { terms } => terms.iter().try_fold(Quantity::zero(), |mut total, term| {
-            total.add(&source_bound(source, term)?);
-            Some(total)
-        }),
-        _ => None,
     }
 }
 
 /// CR 603.4, 608.2h: check the linked payment again on resolution.
-fn entry_paid_cost(
+pub(in crate::engine) fn entry_paid_cost(
     txn: &RulesTxn,
     read: &TriggerRead<'_>,
     options: &[CastOptionKey],
@@ -466,15 +309,8 @@ fn trigger_event_object_satisfies(
     let Some(facts) = read.binding.measured_object(txn, role)? else {
         return Ok(Some(false));
     };
-    let source = trigger_source_facts(txn, read);
-    let absent = Resolved::Absent(mtg_contracts::kir::AbsentReason::NotPerformed);
     Ok(
-        match filter.measured(&mut |value| {
-            Ok::<_, String>(Some(
-                source_bound(source.as_ref().map(|s| &s.characteristics), value)
-                    .map_or_else(|| absent.clone(), Resolved::Present),
-            ))
-        })? {
+        match filter.measured(&mut |value| Binder::triggered(read).number(txn, value).map(Some))? {
             Resolved::Present(filter) => Some(triggers::holds(
                 &filter,
                 Some(&txn.frozen_event_fact(&facts)),

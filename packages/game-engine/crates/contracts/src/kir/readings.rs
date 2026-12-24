@@ -170,6 +170,29 @@ impl Atom {
     }
 }
 
+impl Stat {
+    pub fn needs(self) -> Needs {
+        match self {
+            Self::Power | Self::Toughness => Needs {
+                stats: true,
+                ..Needs::settled(LAST)
+            },
+            // CR 202.3b: a copiable value.
+            Self::ManaValue => Needs::settled(Layer::Copy),
+        }
+    }
+}
+
+impl DistinctCharacteristic {
+    pub fn needs(self) -> Needs {
+        match self {
+            Self::CardType | Self::BasicLandType => Needs::settled(Layer::Type),
+            Self::Color => Needs::settled(Layer::Color),
+            Self::Power => Stat::Power.needs(),
+        }
+    }
+}
+
 impl Pred {
     pub fn needs(&self) -> Needs {
         self.0

@@ -270,7 +270,7 @@ pub(in crate::compose) fn paid_tokens(
 fn source_stat_plus_one(stat: kir::Stat) -> kir::Amount {
     kir::Amount::Sum {
         terms: vec![
-            kir::Amount::SignedStatOf {
+            kir::Amount::StatOf {
                 object: kir::Ref::Source,
                 stat,
             },

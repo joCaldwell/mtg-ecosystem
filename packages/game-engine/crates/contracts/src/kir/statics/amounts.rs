@@ -128,7 +128,6 @@ fn counted_amount(amount: &Amount, site: Site<'_>) -> bool {
         | Amount::History { .. }
         | Amount::Var { .. }
         | Amount::StatOf { .. }
-        | Amount::SignedStatOf { .. }
         | Amount::CountersOn { .. }
         | Amount::Total { .. }
         | Amount::CostPayments { .. }

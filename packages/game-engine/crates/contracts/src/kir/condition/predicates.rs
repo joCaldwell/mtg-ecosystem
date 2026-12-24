@@ -119,16 +119,12 @@ pub(super) fn departure_role(
     )
 }
 
-/// CR 107.1b, 208.3: a fixed value, or the source's power or toughness
-/// (signed or not), or a sum of those.
+/// CR 107.1b, 208.3: a fixed value, or the source's power or toughness,
+/// or a sum of those.
 pub(super) fn source_bound(value: &Amount, depth: usize) -> bool {
     match value {
         Amount::Fixed { .. } => true,
         Amount::StatOf {
-            object: Ref::Source,
-            stat,
-        }
-        | Amount::SignedStatOf {
             object: Ref::Source,
             stat,
         } => matches!(stat, Stat::Power | Stat::Toughness),

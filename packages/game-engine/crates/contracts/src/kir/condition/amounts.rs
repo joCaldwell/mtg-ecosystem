@@ -227,7 +227,7 @@ impl Checker<'_> {
             // CR 208.1, 608.2h: the source's own power or toughness, as it
             // is or last was. A source without one has nothing to compare:
             // both the comparison and its negation are then unmet.
-            Amount::SignedStatOf {
+            Amount::StatOf {
                 object: Ref::Source,
                 stat: Stat::Power | Stat::Toughness,
             } if let CondSite::Trigger { pattern } = self.site => trigger_source(pattern),

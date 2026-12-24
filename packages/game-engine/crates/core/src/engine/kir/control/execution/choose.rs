@@ -547,8 +547,8 @@ pub(super) fn step_object_choice(
     }
     let single = minimum.as_fixed() == Some(&Quantity::from_u64(1))
         && maximum.as_fixed() == Some(&Quantity::from_u64(1));
-    let min = txn.control_amount(&task, minimum)?;
-    let max = txn.control_amount(&task, maximum)?;
+    let min = txn.amount(&task, minimum)?;
+    let max = txn.amount(&task, maximum)?;
     if min.is_negative() || max < min {
         return Err("invalid kernel choice bounds".into());
     }
@@ -618,8 +618,8 @@ pub(super) fn step_player_choice(
         .into_iter()
         .filter(|player| txn.is_live(*player))
         .collect();
-    let min = txn.control_amount(&task, minimum)?;
-    let max = txn.control_amount(&task, maximum)?;
+    let min = txn.amount(&task, minimum)?;
+    let max = txn.amount(&task, maximum)?;
     if min.is_negative() || max < min {
         return Err("invalid kernel choice bounds".into());
     }

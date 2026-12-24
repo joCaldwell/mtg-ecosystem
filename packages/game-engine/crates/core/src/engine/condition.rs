@@ -7,21 +7,12 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 //!
 //! Modules:
-//! - `current`: current-state board, graveyard, count, amount, and measure readers.
-//! - `leaves`: site-specific leaf, amount, and history readers.
+//! - `current`: the binder of each site, and the measure readers.
+//! - `leaves`: site-specific leaf readers.
 //!
 //! The evaluator owns the condition's structure (`Not`, `All`, `AnyPlayer`,
 //! `Compare`) and the leaves that aren't amounts. Each site reads its
-//! operands through one reader:
-//!
-//! | Site | Operand reader |
-//! | --- | --- |
-//! | Static | `static_amount` / `static_members`, at the moment the effect is read |
-//! | Resolution | `control_amount` / `control_objects` (the resolving frame) |
-//! | Entry | `entry_amount` / `entry_count` and public life totals before the move |
-//! | Trigger | the current-state reader and the trigger's frozen departure facts |
-//! | Activation, mana `Instead` | the current-state reader below, over derived `object_facts` |
-//! | Effect (an "as long as" duration) | the same current-state reader, with the effect's source and controller |
+//! operands through one reader, the [`Binder`] its moment builds.
 //!
 //! An operand the site can't supply reads as absent. A leaf with an absent
 //! operand is unsatisfied, and `Not` never turns it into true.
@@ -33,6 +24,7 @@
 //! that can only have grown since it was read, and the result must
 //! reproduce `passed`. Committed spell facts are re-derived from the
 //! triggering cast or exact entry and checked against the recorded value.
+use super::described::Named;
 use super::*;
 use mtg_contracts::CardKind as Kind;
 use mtg_contracts::kir::{
@@ -42,6 +34,7 @@ use mtg_contracts::kir::{
 
 mod current;
 mod leaves;
+pub(super) use leaves::{entry_paid_cost, trigger_source_facts};
 
 /// One value a condition read: an operand, a boolean leaf (0 or 1), or the
 /// members of a player domain in seat order.
@@ -188,7 +181,7 @@ struct Walk<'t, 'c, 'r> {
     txn: &'t RulesTxn,
     ctx: &'c CondCtx<'c>,
     mode: Mode<'r>,
-    vars: Vec<(u32, PlayerId)>,
+    vars: Vec<(u32, Named)>,
 }
 
 impl RulesTxn {
@@ -200,19 +193,6 @@ impl RulesTxn {
         cond: &Cond,
     ) -> Result<bool, String> {
         evaluate_condition(self, ctx, cond)
-    }
-
-    /// CR 601.2c, 608.2b: a number a target's description compares with, as
-    /// it is now, with `you` the targeting ability's controller.
-    pub(super) fn table_amount(&self, you: PlayerId, amount: &Amount) -> Result<Quantity, String> {
-        let ctx = CondCtx::Activation {
-            player: you,
-            source: None,
-            spell: None,
-        };
-        self.walk(&ctx, Mode::Live(None))
-            .read_amount(amount)?
-            .ok_or_else(|| "a target's bound read nothing".into())
     }
 
     /// Read `cond` at `ctx` and record what it read.
@@ -235,35 +215,6 @@ impl RulesTxn {
         evidence: &ConditionEvidence,
     ) -> Result<(), String> {
         validate_condition_evidence(self, ctx, cond, evidence)
-    }
-
-    /// An amount `ctx` reads now; none for one that has no value there.
-    pub(super) fn condition_amount(
-        &self,
-        ctx: &CondCtx<'_>,
-        amount: &Amount,
-    ) -> Result<Option<Quantity>, String> {
-        self.walk(ctx, Mode::Live(None)).current_amount(amount)
-    }
-
-    /// The permanents or graveyard cards of a set `ctx` counts.
-    pub(super) fn condition_members(
-        &self,
-        ctx: &CondCtx<'_>,
-        set: &SetExpr,
-    ) -> Result<Vec<ObjectId>, String> {
-        let walk = self.walk(ctx, Mode::Live(None));
-        match set {
-            SetExpr::Matching {
-                zone: ZoneExpr::Battlefield,
-                filter,
-            } => walk.board(filter),
-            SetExpr::Matching {
-                zone: ZoneExpr::Graveyard { of },
-                filter,
-            } => Ok((walk.graveyard(of, filter)?.into_iter().map(|o| o.id)).collect()),
-            _ => Err("this set has no members a condition reads".into()),
-        }
     }
 
     #[inline]
@@ -472,7 +423,7 @@ impl Walk<'_, '_, '_> {
             let ctx = CondCtx::Resolution { task: &task };
             return self.txn.walk(&ctx, Mode::Live(None)).holds(cond);
         }
-        self.vars.push((var, member));
+        self.vars.push((var, Named::Player(member)));
         let held = self.holds(cond);
         self.vars.pop();
         held
@@ -539,7 +490,7 @@ impl Walk<'_, '_, '_> {
             return self.departure_value(&Bound::Any, value);
         }
         let bound = Bound::of_amount(amount);
-        self.value(&bound, |walk| walk.read_amount(amount))
+        self.value(&bound, |walk| walk.number(amount))
     }
 
     /// A trigger keeps the same departure facts from collection through
@@ -669,7 +620,7 @@ impl Walk<'_, '_, '_> {
                     HistoryWindow::CommittedCast | HistoryWindow::EventPrefix
                 ) =>
             {
-                *value == self.current_history(query)?
+                *value == self.asked()?.history(txn, query)?
             }
             // CR 800.4a: the live defender count may shrink as players leave.
             Bound::History(query)
@@ -679,7 +630,7 @@ impl Walk<'_, '_, '_> {
                     txn.state.rules.original_seating.len() as u64
                 ))
             }
-            Bound::History(query) => at_most(self.current_history(query)?),
+            Bound::History(query) => at_most(self.asked()?.history(txn, query)?),
             Bound::OwnedCards(of) => {
                 let owner = self.one_player(of)?;
                 let owned = txn

@@ -111,8 +111,8 @@ fn parts(
             maximum,
         } => {
             let candidates = txn.control_objects(&probe, set)?;
-            let min = txn.control_amount(&probe, minimum)?;
-            let max = txn.control_amount(&probe, maximum)?;
+            let min = txn.amount(&probe, minimum)?;
+            let max = txn.amount(&probe, maximum)?;
             if min.is_negative() || max < min {
                 return Err("invalid kernel choice bounds".into());
             }

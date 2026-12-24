@@ -370,7 +370,7 @@ fn offered(txn: &RulesTxn, mut payment: Paying) -> Result<Option<Paying>, String
         }
     }
     payment.times = match &step.times {
-        Some(CostN::Is(times)) => Some(txn.control_amount(payment.task(txn)?, times)?),
+        Some(CostN::Is(times)) => Some(txn.amount(payment.task(txn)?, times)?),
         _ => None,
     };
     if !priced_now(txn, &mut payment)? {
@@ -399,7 +399,7 @@ fn offered(txn: &RulesTxn, mut payment: Paying) -> Result<Option<Paying>, String
 fn priced_now(txn: &RulesTxn, payment: &mut Paying) -> Result<bool, String> {
     let x = match (&payment.price(txn)?.x, payment.counted(txn)) {
         // CR 107.1b: never below zero.
-        (Some(CostX::Is(amount)), Some(task)) => match txn.evaluated_amount(task, amount)? {
+        (Some(CostX::Is(amount)), Some(task)) => match txn.number(task, amount)? {
             Resolved::Present(x) => Some(x.max(Quantity::zero())),
             Resolved::Absent(_) => return Ok(false),
         },
@@ -996,7 +996,7 @@ pub(crate) fn validate(txn: &RulesTxn, payment: &Paying) -> Result<(), String> {
         (Some(CostX::Chosen { .. }), None) => early,
         (Some(CostX::Is(_)), None) => false,
         (Some(CostX::Is(amount)), Some(x)) => match payment.counted(txn) {
-            Some(task) if exact => match txn.evaluated_amount(task, amount)? {
+            Some(task) if exact => match txn.number(task, amount)? {
                 Resolved::Present(now) => now.max(Quantity::zero()) == *x,
                 Resolved::Absent(_) => false,
             },
@@ -1006,7 +1006,7 @@ pub(crate) fn validate(txn: &RulesTxn, payment: &Paying) -> Result<(), String> {
     let times_fit = match step.and_then(|step| step.times.as_ref()) {
         Some(CostN::Is(times)) => {
             payment.times.is_some()
-                && (!exact || Some(txn.control_amount(payment.task(txn)?, times)?) == payment.times)
+                && (!exact || Some(txn.amount(payment.task(txn)?, times)?) == payment.times)
         }
         _ => payment.times.is_none(),
     };

@@ -74,7 +74,7 @@ fn combat_rule_kinds(
                 {
                     // CR 107.3a, 608.2h: the announced X is fixed now, and a
                     // price of {0} is no price.
-                    *mana = mana.times(&txn.kernel_amount(frame, &by)?)?;
+                    *mana = mana.times(&Binder::resolving(txn, frame, None)?.amount(txn, &by)?)?;
                     if mana.is_zero() {
                         continue;
                     }

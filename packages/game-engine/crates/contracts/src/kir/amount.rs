@@ -40,14 +40,6 @@ pub enum Amount {
         object: Ref,
         stat: Stat,
     },
-    /// CR 107.1b: a power or toughness of one object read with its sign,
-    /// where a rule keeps a negative value ("double its power", CR
-    /// 701.10b-c). Every other read of a stat as an amount is a
-    /// [`Self::StatOf`].
-    SignedStatOf {
-        object: Ref,
-        stat: Stat,
-    },
     /// CR 608.2h: the greatest value of `of` over the members of `over`,
     /// each bound in turn as `BoundVar { id: var }`; zero when `over` is
     /// empty. "The greatest power among creatures you control" reads a
@@ -223,6 +215,23 @@ impl Amount {
             })
     }
 
+    /// The numbers this one is worked out from; none for a leaf.
+    pub fn parts(&self) -> impl Iterator<Item = &Amount> {
+        let (list, one, other): (&[Amount], _, _) = match self {
+            Self::Sum { terms } => (terms, None, None),
+            Self::Times { of, .. }
+            | Self::Fraction { of, .. }
+            | Self::Greatest { of, .. }
+            | Self::Least { of, .. } => (&[], Some(&**of), None),
+            Self::Difference {
+                minuend,
+                subtrahend,
+            } => (&[], Some(&**minuend), Some(&**subtrahend)),
+            _ => (&[], None, None),
+        };
+        list.iter().chain(one).chain(other)
+    }
+
     pub fn fixed(value: impl Into<Quantity>) -> Self {
         Self::Fixed {
             value: value.into(),
@@ -350,9 +359,7 @@ impl Amount {
             }
             | Self::History { .. } => super::announced_read(self),
             Self::CountPlayers { players } => players.is_opponents_of_you(),
-            Self::CountersOn { object: o, .. }
-            | Self::StatOf { object: o, .. }
-            | Self::SignedStatOf { object: o, .. } => object(o),
+            Self::CountersOn { object: o, .. } | Self::StatOf { object: o, .. } => object(o),
             Self::Devotion { player: p, .. }
             | Self::LifeOf { player: p }
             | Self::PlayerCounters { player: p, .. } => player(p),
@@ -468,12 +475,6 @@ impl Amount {
             of: Box::new(of),
         }
     }
-    /// CR 107.1b, 701.10b-c: the one admitted read of a signed stat: a P/T
-    /// change's delta on `axis` that reads that stat of the member it
-    /// changes ("double its power").
-    pub fn is_recipient_signed_stat(&self, axis: Stat) -> bool {
-        matches!(self, Self::SignedStatOf { object: Ref::Recipient, stat } if *stat == axis)
-    }
     /// CR 701.10e: the per-kind amount inside AddExistingCounters.
     pub fn reads_held_kind(&self) -> bool {
         matches!(
@@ -500,6 +501,14 @@ impl Amount {
         matches!(self, Self::Share { .. })
             || self.divided_share().is_some()
             || matches!(self, Self::CountersOn { object: Ref::Recipient, counter: Some(counter) } if counter == kind)
+    }
+    /// CR 107.1b: `value` as a change adds it. A count below 0 is 0, whether
+    /// the change adds it or takes it away.
+    pub fn as_change(&self, value: Quantity) -> Quantity {
+        match self {
+            Self::Times { factor, .. } if factor.is_negative() => value.min(Quantity::zero()),
+            _ => value.max(Quantity::zero()),
+        }
     }
     /// The magnitude of a signed delta and whether it is negated.
     pub fn sign_split(&self) -> (bool, &Self) {

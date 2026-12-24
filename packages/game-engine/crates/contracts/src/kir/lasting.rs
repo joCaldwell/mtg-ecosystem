@@ -240,6 +240,12 @@ impl Change {
                 H::Entering => (power.is_some() || toughness.is_some()) && self.fixed_amounts(),
                 _ => false,
             },
+            Self::MultiplyPowerToughness { power, toughness } => {
+                let printed = |times: &u8| (1..=3).contains(times);
+                at(&[H::Captured])
+                    && [power, toughness].into_iter().all(printed)
+                    && power.max(toughness) > &1
+            }
             Self::SwitchPowerToughness => at(&[H::Captured]) && alone,
             Self::AddKeywords { keywords } => match to.holder {
                 H::Source | H::Attached | H::Set | H::FromGraveyard | H::FromEmblem => {
@@ -510,7 +516,10 @@ impl Change {
     pub(super) fn moves_or_modifies(&self) -> bool {
         matches!(
             self,
-            Self::Controller { .. } | Self::PowerToughness { .. } | Self::SwitchPowerToughness
+            Self::Controller { .. }
+                | Self::PowerToughness { .. }
+                | Self::MultiplyPowerToughness { .. }
+                | Self::SwitchPowerToughness
         )
     }
 

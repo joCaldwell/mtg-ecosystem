@@ -207,13 +207,11 @@ pub(super) fn valid_resolved_changes(
     let ResolvedEffectKind::Continuous { targets, .. } = &effect.kind else {
         return false;
     };
-    // CR 611.2c, 613.4c: one delta per captured member. A delta read from
-    // each member's own stat keeps its sign (CR 107.1b, 701.10b); any other
-    // delta is read once, so every member holds the same value.
-    let pump = |amount: &Amount, axis, values: Vec<&Quantity>| {
-        amount.is_recipient_signed_stat(axis)
-            || (values.windows(2).all(|pair| pair[0] == pair[1])
-                && values.first().is_some_and(|value| delta(amount, value)))
+    // CR 611.2c, 613.4c: one delta per captured member, read once, so every
+    // member holds the same value.
+    let pump = |amount: &Amount, values: Vec<&Quantity>| {
+        values.windows(2).all(|pair| pair[0] == pair[1])
+            && values.first().is_some_and(|value| delta(amount, value))
     };
     let base = |amount: &Option<Amount>, value: &Option<Quantity>| match (amount, value) {
         (None, None) => true,
@@ -235,17 +233,14 @@ pub(super) fn valid_resolved_changes(
                     ResolvedChange::PowerToughness { deltas },
                 ) => {
                     deltas.len() == targets.len()
-                        && pump(
-                            power,
-                            Stat::Power,
-                            deltas.iter().map(|d| &d.power).collect(),
-                        )
-                        && pump(
-                            toughness,
-                            Stat::Toughness,
-                            deltas.iter().map(|d| &d.toughness).collect(),
-                        )
+                        && pump(power, deltas.iter().map(|d| &d.power).collect())
+                        && pump(toughness, deltas.iter().map(|d| &d.toughness).collect())
                 }
+                // CR 701.10b: each member's own stats, the sign kept.
+                (
+                    Change::MultiplyPowerToughness { .. },
+                    ResolvedChange::PowerToughness { deltas },
+                ) => deltas.len() == targets.len(),
                 (
                     Change::SetPowerToughness { power, toughness },
                     ResolvedChange::SetPowerToughness {

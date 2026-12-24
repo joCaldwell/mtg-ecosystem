@@ -149,7 +149,7 @@ fn inspected_cards(
             // card, or the whole library when fewer match.
             // CR 608.2h, 107.1b: counted once, as the inspection begins; a
             // number that is absent, zero or less shows nothing.
-            let count = match txn.evaluated_amount(task, count)? {
+            let count = match txn.number(task, count)? {
                 Resolved::Present(count) if count.is_positive() => {
                     count.to_u32().map_or(usize::MAX, |count| count as usize)
                 }

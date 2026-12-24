@@ -1,16 +1,14 @@
-//! Static membership, counts, amounts, devotion, and pre-entry condition readers (`static_members`).
-use mtg_contracts::kir::{
-    Amount, Atom, Cond, DistinctCharacteristic, Layer, Needs, PlayerExpr, Pred, Ref, SetExpr,
-    ZoneExpr,
-};
-use mtg_contracts::{Color, PaidOptions, Quantity};
+//! Static membership, devotion and pre-entry readers (`static_members`).
+use mtg_contracts::kir::{Atom, Cond, Layer, PlayerExpr, Pred, Ref, SetExpr, ZoneExpr};
+use mtg_contracts::{Color, Quantity};
 
-use crate::engine::{CondCtx, Object, ObjectId, PlayerId, RulesTxn, Zone, effects, history_query};
+use crate::engine::described::Named;
+use crate::engine::{CondCtx, Object, ObjectId, PlayerId, RulesTxn, Zone};
 
 use super::{Holder, ReadAt};
 
-/// The players an "an opponent …" condition has bound around what it reads.
-pub(in crate::engine) type Bound<'a> = &'a [(u32, PlayerId)];
+/// What the quantifiers around a read name.
+pub(in crate::engine) type Bound<'a> = &'a [(u32, Named)];
 
 impl RulesTxn {
     /// CR 614.12: counts read the prior zone occupancy. In particular the
@@ -36,42 +34,6 @@ impl RulesTxn {
         static_members(self, source, set, at, bound)
     }
 
-    #[inline]
-    pub(in crate::engine) fn static_amount(
-        &self,
-        source: &Object,
-        amount: &Amount,
-        at: ReadAt<'_>,
-        bound: Bound<'_>,
-    ) -> Result<Option<Quantity>, String> {
-        static_amount(self, source, amount, at, bound)
-    }
-
-    /// How many different values of `characteristic` `members` have.
-    #[inline]
-    pub(in crate::engine) fn distinct_among(
-        &self,
-        members: &[&Object],
-        characteristic: DistinctCharacteristic,
-        at: ReadAt<'_>,
-    ) -> Result<Quantity, String> {
-        distinct_among(self, members, characteristic, at)
-    }
-
-    /// CR 601.2f, 614.12: an amount read once, as a total cost is determined
-    /// or a permanent enters: a static count, a history read once, the
-    /// greatest or total power or toughness among public permanents by their
-    /// current characteristics, or a total mana value. A negative total
-    /// counts as zero (CR 107.1b).
-    #[inline]
-    pub(in crate::engine) fn cost_amount(
-        &self,
-        source: &Object,
-        amount: &Amount,
-    ) -> Result<Option<Quantity>, String> {
-        cost_amount(self, source, amount)
-    }
-
     /// CR 700.5, 700.5a: the mana symbols of `colors` among the mana costs
     /// of the permanents `player` controls; a hybrid symbol contributes at
     /// most one.
@@ -95,17 +57,6 @@ impl RulesTxn {
         entry_condition(self, entrant, condition)
     }
 
-    /// CR 614.12: the permanents matching a battlefield set before
-    /// `entrant` enters; its own card is not yet among them.
-    #[inline]
-    pub(in crate::engine) fn entry_count(
-        &self,
-        entrant: &Object,
-        set: &SetExpr,
-    ) -> Result<usize, String> {
-        entry_count(self, entrant, set)
-    }
-
     /// CR 707.5, 614.12: the permanents matching `filter` on the
     /// battlefield before `entrant` enters, which it may enter as a copy of.
     #[inline]
@@ -115,17 +66,6 @@ impl RulesTxn {
         filter: &Pred,
     ) -> Result<Vec<ObjectId>, String> {
         entry_candidates(self, entrant, filter)
-    }
-
-    /// CR 614.12, 102.3: an entry condition's battlefield count or the
-    /// number of the entering controller's opponents.
-    #[inline]
-    pub(in crate::engine) fn entry_amount(
-        &self,
-        entrant: &Object,
-        amount: &Amount,
-    ) -> Result<Quantity, String> {
-        entry_amount(self, entrant, amount)
     }
 
     /// CR 604.1, 611.3a: whether a static ability's condition holds at `at`.
@@ -167,11 +107,10 @@ fn static_members<'a>(
     let named = |player: &PlayerExpr| match player {
         PlayerExpr::Is {
             who: Ref::BoundVar { id },
-        } => bound
-            .iter()
-            .rev()
-            .find(|(var, _)| var == id)
-            .map(|(_, p)| *p),
+        } => bound.iter().rev().find_map(|(var, named)| match named {
+            Named::Player(player) if var == id => Some(*player),
+            _ => None,
+        }),
         _ => None,
     };
     let is = |of: &PlayerExpr, player: PlayerId| match named(of) {
@@ -215,167 +154,6 @@ fn static_members<'a>(
     Ok(members)
 }
 
-fn distinct_among(
-    txn: &RulesTxn,
-    members: &[&Object],
-    characteristic: DistinctCharacteristic,
-    at: ReadAt<'_>,
-) -> Result<Quantity, String> {
-    let needs = Needs {
-        settled: Some(match characteristic {
-            DistinctCharacteristic::Color => Layer::Color,
-            _ => Layer::Type,
-        }),
-        ..Needs::default()
-    };
-    let values = members
-        .iter()
-        .map(|member| {
-            Ok(txn
-                .facts_at(at, member, needs, None)?
-                .into_characteristics())
-        })
-        .collect::<Result<Vec<_>, String>>()?;
-    effects::distinct_values(characteristic, values.iter().map(AsRef::as_ref))
-}
-
-fn count_of(members: &[&Object]) -> Result<Quantity, String> {
-    i64::try_from(members.len())
-        .map(Quantity::from)
-        .map_err(|_| "count exceeds object limit".into())
-}
-
-fn static_amount(
-    txn: &RulesTxn,
-    source: &Object,
-    amount: &Amount,
-    at: ReadAt<'_>,
-    bound: Bound<'_>,
-) -> Result<Option<Quantity>, String> {
-    Ok(match amount {
-        Amount::Fixed { value } => Some(value.clone()),
-        Amount::CostPayments { options } => {
-            Some(history_query::payments(txn, source, options, None)?)
-        }
-        // CR 607.2i: what the spell that became the source paid.
-        Amount::History { query } if let Some(PaidOptions::Own(options)) = query.paid_options() => {
-            Some(history_query::payments(txn, source, options, None)?)
-        }
-        Amount::History { query } if query.static_read() => Some(txn.read_history(
-            query,
-            history_query::HistoryContext::for_controller(source.controller),
-        )?),
-        Amount::Count { set } => Some(count_of(&txn.static_members(source, set, at, bound)?)?),
-        Amount::Times { factor, of } => {
-            txn.static_amount(source, of, at, bound)?.map(|mut value| {
-                value.multiply(factor);
-                value
-            })
-        }
-        // CR 122.1: counters of one kind on the source; a count of all
-        // kinds is rejected at validation (`kir::statics`).
-        Amount::CountersOn {
-            object: Ref::Source,
-            counter: Some(counter),
-        } => Some(source.counter_count(counter)),
-        Amount::PlayerCounters { player, counter } => {
-            Some(txn.static_player_counters(player, source.controller, *counter))
-        }
-        // CR 700.5: statics admit only their controller's devotion
-        // (`kir::statics`).
-        Amount::Devotion { player, colors } => {
-            if *player != PlayerExpr::static_controller() {
-                return Ok(None);
-            }
-            Some(txn.devotion(source.controller, colors)?)
-        }
-        // CR 205.2a, 404.2: the card types among the static controller's
-        // graveyard cards (`kir::statics`), each type counted once.
-        Amount::Distinct {
-            set,
-            characteristic,
-        } => Some(txn.distinct_among(
-            &txn.static_members(source, set, at, bound)?,
-            *characteristic,
-            at,
-        )?),
-        _ => None,
-    })
-}
-
-fn cost_amount(
-    txn: &RulesTxn,
-    source: &Object,
-    amount: &Amount,
-) -> Result<Option<Quantity>, String> {
-    use mtg_contracts::kir::Stat;
-    let (set, stat) = match amount {
-        // CR 601.2f, 602.2b: use current colors when locking the cost.
-        Amount::Distinct {
-            set,
-            characteristic:
-                characteristic @ (DistinctCharacteristic::Color | DistinctCharacteristic::BasicLandType),
-        } => {
-            let members = txn.static_members(source, set, ReadAt::Now, &[])?;
-            return txn
-                .distinct_among(&members, *characteristic, ReadAt::Now)
-                .map(Some);
-        }
-        Amount::CountPlayers { players } if players.is_opponents_of_you() => {
-            return Ok(Some(Quantity::from(
-                txn.opponents(source.controller).len() as i64
-            )));
-        }
-        greatest @ Amount::Greatest { .. }
-            if let Some((set, stat @ (Stat::Power | Stat::Toughness))) =
-                greatest.greatest_stat() =>
-        {
-            (set, stat)
-        }
-        // CR 400.7: "another" excludes the reader's own incarnation.
-        Amount::History { query } if query.read_once() => {
-            let context = history_query::HistoryContext {
-                source: Some(source.id),
-                ..history_query::HistoryContext::for_controller(source.controller)
-            };
-            return txn.read_history(query, context).map(Some);
-        }
-        // CR 202.3b, 202.3e: a permanent's or a card's X is zero.
-        Amount::Total {
-            set,
-            stat: Stat::ManaValue,
-        } => {
-            let mut total = Quantity::zero();
-            for member in txn.static_members(source, set, ReadAt::Now, &[])? {
-                let c = txn.structural_characteristics(member.id)?;
-                total.add(&c.printed_mana_value());
-            }
-            return Ok(Some(total));
-        }
-        Amount::Total {
-            set,
-            stat: stat @ (Stat::Power | Stat::Toughness),
-        } => {
-            let members = txn.static_members(source, set, ReadAt::Now, &[])?;
-            let total = txn.total_stat(members.iter().map(|o| o.id), *stat)?;
-            return Ok(Some(total.max(Quantity::zero())));
-        }
-        _ => return txn.static_amount(source, amount, ReadAt::Now, &[]),
-    };
-    let mut result = Quantity::zero();
-    for member in txn.static_members(source, set, ReadAt::Now, &[])? {
-        let current = txn.characteristics(member.id)?;
-        let value = if stat == Stat::Power {
-            current.power
-        } else {
-            current.toughness
-        }
-        .unwrap_or_else(Quantity::zero);
-        result = result.max(value);
-    }
-    Ok(Some(result.max(Quantity::zero())))
-}
-
 fn devotion(txn: &RulesTxn, player: PlayerId, colors: &[Color]) -> Result<Quantity, String> {
     let mut count = Quantity::zero();
     for permanent in txn
@@ -390,17 +168,6 @@ fn devotion(txn: &RulesTxn, player: PlayerId, colors: &[Color]) -> Result<Quanti
 
 fn entry_condition(txn: &RulesTxn, entrant: &Object, condition: &Cond) -> Result<bool, String> {
     txn.evaluate_condition(&CondCtx::Entry { entrant }, condition)
-}
-
-fn entry_count(txn: &RulesTxn, entrant: &Object, set: &SetExpr) -> Result<usize, String> {
-    let SetExpr::Matching {
-        zone: ZoneExpr::Battlefield,
-        filter,
-    } = set
-    else {
-        return Err("entry condition set has no pre-entry reader".into());
-    };
-    Ok(txn.entry_candidates(entrant, filter)?.len())
 }
 
 fn entry_candidates(
@@ -419,29 +186,6 @@ fn entry_candidates(
         }
     }
     Ok(candidates)
-}
-
-fn entry_amount(txn: &RulesTxn, entrant: &Object, amount: &Amount) -> Result<Quantity, String> {
-    let count = |n: usize| {
-        i64::try_from(n)
-            .map(Quantity::from)
-            .map_err(|_| "condition count limit".to_string())
-    };
-    match amount {
-        Amount::Fixed { value } => Ok(value.clone()),
-        Amount::Count { set } => count(txn.entry_count(entrant, set)?),
-        Amount::CountPlayers { players } if players.is_opponents_of_you() => count(
-            txn.live_players()
-                .into_iter()
-                .filter(|p| *p != entrant.controller)
-                .count(),
-        ),
-        // CR 903.4f: read only as an activation's locked life cost.
-        Amount::CommanderIdentityColors { .. } => {
-            Err("commander identity colors outside an activation's life cost".into())
-        }
-        _ => Err("entry condition amount has no pre-entry reader".into()),
-    }
 }
 
 fn static_condition(

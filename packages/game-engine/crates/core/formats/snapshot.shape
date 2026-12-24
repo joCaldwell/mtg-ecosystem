@@ -3512,7 +3512,7 @@ $.state.players[] {failed_draw,last_known,life,status}
 $.state.players[].counters {energy}
 $.state.players[].counters.energy: string
 $.state.players[].failed_draw: bool
-$.state.players[].last_known {devotion,graveyard,hand_count,life,lost}
+$.state.players[].last_known {devotion,graveyard,hand_count,library_count,life,lost}
 $.state.players[].last_known.devotion[][]: number
 $.state.players[].last_known.graveyard[] {attack_ready,characteristics,controller,default_controller,keyword_rank,marked_damage,object,owner,tapped,zone}
 $.state.players[].last_known.graveyard[].attack_ready: bool
@@ -3541,6 +3541,7 @@ $.state.players[].last_known.graveyard[].zone {owner,zone}
 $.state.players[].last_known.graveyard[].zone.owner: number
 $.state.players[].last_known.graveyard[].zone.zone: string
 $.state.players[].last_known.hand_count: number
+$.state.players[].last_known.library_count: number
 $.state.players[].last_known.life: string
 $.state.players[].last_known.lost: string
 $.state.players[].last_known: null

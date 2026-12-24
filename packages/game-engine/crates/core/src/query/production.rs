@@ -132,6 +132,7 @@ pub(crate) fn static_interference(
                     | Change::Controller { .. }
                     | Change::Copy { .. } => reaches_source,
                     Change::PowerToughness { .. }
+                    | Change::MultiplyPowerToughness { .. }
                     | Change::SwitchPowerToughness
                     | Change::SetPowerToughness { .. } => moves_power,
                     // CR 702.16: protection never changes what a tap can do.
@@ -426,6 +427,7 @@ pub(crate) fn holds_mana_back(effect: &StaticEffect) -> bool {
                     keywords.contains(&KeywordAbility::Haste)
                 }
                 Change::PowerToughness { .. }
+                | Change::MultiplyPowerToughness { .. }
                 | Change::SwitchPowerToughness
                 | Change::SetPowerToughness { .. }
                 | Change::GrantAbility { .. }
@@ -496,6 +498,7 @@ pub(crate) fn gives_mana_from_graveyard(definition: &Definition) -> bool {
     let raises = |change: &Change| match change {
         Change::AddKeywords { keywords } => keywords.has(KeywordAbility::Haste),
         Change::PowerToughness { .. }
+        | Change::MultiplyPowerToughness { .. }
         | Change::SwitchPowerToughness
         | Change::SetPowerToughness { .. }
         | Change::RemoveKeywords { .. }

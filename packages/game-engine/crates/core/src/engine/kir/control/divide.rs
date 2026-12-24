@@ -57,7 +57,7 @@ fn division_plan(
     {
         return Ok(None);
     }
-    let Resolved::Present(total) = txn.evaluated_amount(task, total)? else {
+    let Resolved::Present(total) = txn.number(task, total)? else {
         return Ok(None);
     };
     let candidates = offered(txn, &txn.control_objects(task, among)?);
@@ -258,7 +258,7 @@ fn validate_division(txn: &RulesTxn, task: &Task, node: &Node) -> Result<(), Str
     else {
         return Err("missing division stage".into());
     };
-    let Resolved::Present(most) = txn.evaluated_amount(task, amount)? else {
+    let Resolved::Present(most) = txn.number(task, amount)? else {
         return Err("division total is absent".into());
     };
     let permitted = txn.control_objects(task, among)?;

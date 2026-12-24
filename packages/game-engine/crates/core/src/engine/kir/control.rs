@@ -29,7 +29,9 @@ pub(in crate::engine) use queries::places_own_choice;
 mod procedure;
 use super::capacities::REPEAT_LIMIT;
 use evaluated::StepProgress;
-pub(in crate::engine) use evaluated::{KeptSteps, NamedStep, Taken, nothing_kept, result_zone};
+pub(in crate::engine) use evaluated::{
+    KeptSteps, NamedStep, Taken, kept_members, nothing_kept, result_zone,
+};
 
 /// One announced pick of an APNAP choice: the player it is for and the object.
 type Pick = (PlayerId, ObjectId);
@@ -210,7 +212,7 @@ pub(in crate::engine) fn bound_values(task: &Task, filter: &Pred) -> Result<Pred
 
 /// CR 705.2, 706.2: the number a coin flip or die roll an enclosing node
 /// bound to `id`.
-pub(super) fn bound_number(task: &Task, id: u32) -> Result<Quantity, String> {
+pub(in crate::engine) fn bound_number(task: &Task, id: u32) -> Result<Quantity, String> {
     match task.bindings.get(&id) {
         Some(Binding::Coin(flip)) => Ok(flip.reading()),
         Some(Binding::Die { value, .. }) => Ok(Quantity::from(i64::from(*value))),
@@ -219,7 +221,11 @@ pub(super) fn bound_number(task: &Task, id: u32) -> Result<Quantity, String> {
 }
 
 /// CR 608.2d: the share the division bound to `id` gave `object`.
-pub(super) fn bound_share(task: &Task, id: u32, object: ObjectId) -> Result<Quantity, String> {
+pub(in crate::engine) fn bound_share(
+    task: &Task,
+    id: u32,
+    object: ObjectId,
+) -> Result<Quantity, String> {
     let Some(Binding::Shares(shares)) = task.bindings.get(&id) else {
         return Err("amount variable has no division binding".into());
     };
@@ -231,7 +237,7 @@ pub(super) fn bound_share(task: &Task, id: u32, object: ObjectId) -> Result<Quan
 }
 
 /// CR 608.2h: the one member a player filter bound to `id`.
-pub(super) fn bound_player(task: &Task, id: u32) -> Result<PlayerId, String> {
+pub(in crate::engine) fn bound_player(task: &Task, id: u32) -> Result<PlayerId, String> {
     match task.bindings.get(&id) {
         Some(Binding::Players(players)) if players.len() == 1 => Ok(players[0]),
         _ => Err("history player variable has no member binding".into()),
@@ -240,7 +246,7 @@ pub(super) fn bound_player(task: &Task, id: u32) -> Result<PlayerId, String> {
 
 /// CR 701.38a: the votes cast for word `word` in the finished vote bound
 /// to `id`.
-pub(super) fn bound_votes(task: &Task, id: u32, word: u32) -> Result<Quantity, String> {
+pub(in crate::engine) fn bound_votes(task: &Task, id: u32, word: u32) -> Result<Quantity, String> {
     let Some(Binding::Ballots { ballots, .. }) = task.bindings.get(&id) else {
         return Err("amount variable has no vote binding".into());
     };

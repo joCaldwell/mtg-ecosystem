@@ -180,14 +180,14 @@ pub(super) fn perform_damage(
     let mut amounts = Vec::with_capacity(hits.len() * readers.len().max(1));
     for hit in hits {
         if readers.is_empty() {
-            let read = txn.evaluated_amount(&task, &hit.amount)?;
+            let read = txn.number(&task, &hit.amount)?;
             let Some(amount) = RulesTxn::present_operand(quantity, read)? else {
                 return txn.complete_evaluated(&task, None, [empty]);
             };
             amounts.push(amount.max(Quantity::zero()));
         }
         for member in &readers {
-            let read = txn.evaluated_amount(member, &hit.amount)?;
+            let read = txn.number(member, &hit.amount)?;
             let amount = RulesTxn::present_operand(quantity, read)?.unwrap_or_default();
             amounts.push(amount.max(Quantity::zero()));
         }
@@ -775,7 +775,7 @@ fn validate_damage_amounts(
                 return Err("kernel damage amount exceeds its step's bound".into());
             }
         } else if matches!(expression, Amount::Fixed { .. } | Amount::Var { .. })
-            && txn.evaluated_amount(reader, expression)? != Resolved::Present(amount.clone())
+            && txn.number(reader, expression)? != Resolved::Present(amount.clone())
         {
             return Err("kernel damage amount differs from its step".into());
         }

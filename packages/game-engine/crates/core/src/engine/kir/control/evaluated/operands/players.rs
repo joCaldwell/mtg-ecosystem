@@ -24,7 +24,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(in crate::engine::kir::control::evaluated) fn evaluated_players(
+    pub(in crate::engine) fn evaluated_players(
         &self,
         task: &Task,
         player: &PlayerExpr,
@@ -35,7 +35,7 @@ impl RulesTxn {
     /// CR 800.4i: how many players who have left the game a counted group still
     /// includes, because its test is something that happened to them this turn.
     #[inline]
-    pub(in crate::engine::kir::control) fn departed_members(
+    pub(in crate::engine) fn departed_members(
         &self,
         task: &Task,
         players: &PlayerExpr,

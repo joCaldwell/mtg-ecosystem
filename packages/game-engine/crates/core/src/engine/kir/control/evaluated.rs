@@ -9,7 +9,9 @@ use mtg_contracts::kir::{
     self, Absent, AbsentReason, Evaluated, EvaluatedVerb, OperandSlot, Past, PlayAction, Resolved,
     Side, StepDecision, StepRole,
 };
-pub(in crate::engine) use operands::{denoted_players_in_frame, measured_object, result_zone};
+pub(in crate::engine) use operands::{
+    denoted_players_in_frame, kept_members, measured_object, result_zone,
+};
 mod hidden;
 use hidden::{departed_facts, hidden_zone};
 mod movement;

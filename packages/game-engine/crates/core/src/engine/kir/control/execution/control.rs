@@ -2,7 +2,7 @@
 
 use mtg_contracts::kir::{
     Amount, ChoiceDomain, Domain, InspectSource, InspectVisibility, KeywordAction, Node,
-    PlayerExpr, Pred, SetExpr, ValueDomain, Verb, ZoneExpr,
+    PlayerExpr, Pred, Resolved, SetExpr, ValueDomain, Verb, ZoneExpr,
 };
 
 use super::super::{
@@ -217,10 +217,10 @@ pub(super) fn step_repeat_node(
 ) -> Result<(), String> {
     let more = match more {
         Some(more) => {
-            let more = txn.signed_control_amount(&task, more)?;
-            if more.is_negative() {
-                return txn.return_kernel(task.resume);
-            }
+            let more = match txn.number(&task, more)? {
+                Resolved::Present(more) if !more.is_negative() => more,
+                _ => return txn.return_kernel(task.resume),
+            };
             Some(more.to_u32().unwrap_or(u32::MAX))
         }
         None => None,

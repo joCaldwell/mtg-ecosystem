@@ -37,6 +37,7 @@ fn locks_its_reads(verb: &Verb) -> bool {
         | Change::SetCardTypes { .. }
         | Change::RemoveCardTypes { .. }
         | Change::AllCreatureTypes
+        | Change::MultiplyPowerToughness { .. }
         | Change::SwitchPowerToughness => true,
         _ => false,
     }))

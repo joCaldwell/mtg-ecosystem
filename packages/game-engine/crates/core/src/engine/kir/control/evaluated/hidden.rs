@@ -90,7 +90,7 @@ impl RulesTxn {
     /// CR 608.2h: the facts of each object [`Self::result_cards`] finds: a
     /// permanent as it last was, a card as it is, or as it was seen.
     #[inline]
-    pub(super) fn result_facts(
+    pub(in crate::engine) fn result_facts(
         &self,
         task: &Task,
         step: u32,
@@ -533,7 +533,7 @@ fn validate_private_choices(
                 | Amount::Var {
                     of: Ref::AnnouncedX,
                 }),
-            ) => txn.evaluated_amount(task, amount)? != Resolved::Present(count.clone()),
+            ) => txn.number(task, amount)? != Resolved::Present(count.clone()),
             Some(_) => false,
             None => *count != any_number(),
         }

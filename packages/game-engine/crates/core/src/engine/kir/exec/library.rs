@@ -290,7 +290,7 @@ fn valid_looked(
     looked: &[ObjectId],
     amount: &mtg_contracts::kir::Amount,
 ) -> Result<bool, String> {
-    let amount = txn.kernel_amount(frame, amount)?;
+    let amount = Binder::resolving(txn, frame, None)?.amount(txn, amount)?;
     let count = Quantity::from(i64::try_from(looked.len()).map_err(|_| "look limit")?);
     Ok(!looked.is_empty()
         && count <= amount

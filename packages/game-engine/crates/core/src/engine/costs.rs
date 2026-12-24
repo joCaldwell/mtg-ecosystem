@@ -81,21 +81,14 @@ impl LockedChange {
             }
         }
         if let Some(amount) = &change.for_each {
-            let times = match amount {
-                // CR 115.3: target instances, beyond the first few.
-                Amount::SpellTargets { beyond } => {
-                    Quantity::from(i64::from(targets.saturating_sub(*beyond)))
-                }
-                // Before the targets it changes nothing yet.
-                _ if change.reads_target() => match chosen {
-                    [target] => target_amount(txn, *target, amount)?,
-                    _ => return Ok(None),
-                },
-                // CR 107.1b: less than none is none.
-                _ => (txn.cost_amount(maker, amount)?)
-                    .ok_or("invalid cost change multiplier")?
-                    .max(Quantity::zero()),
-            };
+            // Before the targets it changes nothing yet.
+            if change.reads_target() && chosen.len() != 1 {
+                return Ok(None);
+            }
+            let times = Binder::holding(maker, effects::ReadAt::Now)
+                .priced(targets)
+                .acting_on(chosen)
+                .amount(txn, amount)?;
             let mana = by.mana_mut();
             *mana = mana.times(&times)?;
         }
@@ -166,23 +159,6 @@ impl Price {
 // is offered: floored ones (which leave one mana in a cost that had any)
 // first, then colored-only ones while the colored symbols they match are
 // still there, then the rest, which share the zero floor.
-/// CR 601.2c, 601.2f: `amount` of the one object an ability targets.
-fn target_amount(txn: &RulesTxn, target: ObjectId, amount: &Amount) -> Result<Quantity, String> {
-    let object = txn.current(target)?;
-    let value = match amount {
-        Amount::Total { stat, .. } => txn.total_stat([target], *stat)?,
-        Amount::Distinct { characteristic, .. } => {
-            txn.distinct_among(&[object], *characteristic, effects::ReadAt::Now)?
-        }
-        Amount::CountersOn {
-            counter: Some(counter),
-            ..
-        } => object.counter_count(counter),
-        _ => return Err("a cost change reads a target's unknown number".into()),
-    };
-    Ok(value.max(Quantity::zero()))
-}
-
 fn apply_static_cost_changes(cost: &mut ManaCost, changes: &[LockedChange]) -> Result<(), String> {
     for LockedChange { change, .. } in changes {
         if let ManaChange::Increase { mana } = change {

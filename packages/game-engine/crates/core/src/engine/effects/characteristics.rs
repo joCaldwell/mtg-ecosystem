@@ -1,5 +1,6 @@
 use super::*;
-use mtg_contracts::kir::{Lasting, Open};
+use crate::engine::described::Named;
+use mtg_contracts::kir::{Lasting, Open, Resolved};
 
 impl RulesTxn {
     /// Layer 4 (CR 613.1d). A printed characteristic-defining ability
@@ -452,6 +453,8 @@ fn defined_power_toughness(
     Ok(())
 }
 
+/// CR 604.3, 611.3a, 613.4: a number a static ability gives, read as the
+/// layer that uses it begins. A missing one is no change.
 fn characteristic_amount(
     txn: &RulesTxn,
     source: &Object,
@@ -459,106 +462,11 @@ fn characteristic_amount(
     recipient: Option<(u32, ObjectId)>,
     layer: Layer,
 ) -> Result<Quantity, String> {
-    // CR 604.3, 613.4: read as the layer that uses the amount begins.
-    let at = ReadAt::Below(layer);
-    let member = |id| {
-        let (_, object) = recipient
-            .filter(|(bound, _)| *bound == id)
-            .ok_or("static member read without its recipient")?;
-        txn.current(object)
-    };
-    Ok(match amount {
-        Amount::Fixed { value } => value.clone(),
-        // CR 202.3, 707.2, 708.2: mana value is a copiable value, read
-        // from the recipient's copiable values (its face-down values
-        // while face down; for a split card, both halves'). No KIR
-        // change is a layer-1 copy effect (`Change::layer`), so no copy
-        // effect changes it.
-        Amount::StatOf {
-            object: Ref::BoundVar { id },
-            stat: mtg_contracts::kir::Stat::ManaValue,
-        } => {
-            let live = member(*id)?;
-            txn.mana_value_of(live.id, &*txn.copiable_characteristics(live)?)
-        }
-        Amount::CountersOn {
-            object,
-            counter: Some(kind),
-        } => match object {
-            Ref::Source => source,
-            Ref::BoundVar { id } => member(*id)?,
-            _ => return Err("unsupported static counter subject".into()),
-        }
-        .counter_count(kind),
-        Amount::CountPlayers { players } if players.is_opponents_of_you() => {
-            Quantity::from(txn.opponents(source.controller).len() as i64)
-        }
-        Amount::History { query } if query.static_read() => txn.read_history(
-            query,
-            history_query::HistoryContext::for_controller(source.controller),
-        )?,
-        Amount::Count { set } => {
-            let count = txn.static_members(source, set, at, &[])?.len();
-            Quantity::from(i64::try_from(count).map_err(|_| "CDA count exceeds object limit")?)
-        }
-        Amount::Times { factor, of } => {
-            let mut value = txn.characteristic_amount(source, of, recipient, layer)?;
-            value.multiply(factor);
-            value
-        }
-        Amount::Sum { terms } => {
-            let mut sum = Quantity::zero();
-            for term in terms {
-                sum.add(&txn.characteristic_amount(source, term, recipient, layer)?);
-            }
-            sum
-        }
-        // CR 202.3: zero when no permanent matches (CR 208.2a).
-        greatest @ Amount::Greatest { .. }
-            if let Some((set, mtg_contracts::kir::Stat::ManaValue)) = greatest.greatest_stat() =>
-        {
-            let mut greatest = Quantity::zero();
-            for member in txn.static_members(source, set, at, &[])? {
-                let c = txn.structural_characteristics(member.id)?;
-                greatest = greatest.max(c.printed_mana_value());
-            }
-            greatest
-        }
-        // CR 607.2a, 611.3a, 613.4c: the cards the source's linked ability
-        // exiled, read each time. A card's own stats come from its defining
-        // ability and the effects that reach exile, never from a layer-7
-        // result of a permanent (CR 613.8a). CR 107.1b: no bonus is negative.
-        Amount::Total {
-            set: SetExpr::LinkedExile { .. },
-            stat,
-        } => txn
-            .total_stat(txn.linked_cards(source.id), *stat)?
-            .max(Quantity::zero()),
-        Amount::PlayerCounters { player, counter } => {
-            txn.static_player_counters(player, source.controller, *counter)
-        }
-        // CR 604.3, 613.4a: a card outside the battlefield reads its owner.
-        Amount::LifeOf { player } if *player == PlayerExpr::static_controller() => {
-            txn.state.rules.players[usize::from(source.controller.0)]
-                .life
-                .clone()
-        }
-        Amount::Devotion { player, colors } if *player == PlayerExpr::static_controller() => {
-            txn.devotion(source.controller, colors)?
-        }
-        Amount::Distinct {
-            set,
-            characteristic,
-        } => txn.distinct_among(
-            &txn.static_members(source, set, at, &[])?,
-            *characteristic,
-            at,
-        )?,
-        // CR 903.4f: read only as an activation's locked life cost.
-        Amount::CommanderIdentityColors { .. } => {
-            return Err("commander identity colors outside an activation's life cost".into());
-        }
-        _ => return Err("characteristic-defining amount has no evaluation".into()),
+    let vars = recipient.map(|(var, object)| (var, Named::Object(object)));
+    let binder = Binder::holding(source, ReadAt::Below(layer)).binding(vars.as_slice());
+    Ok(match binder.number(txn, amount)? {
+        Resolved::Present(value) => value,
+        Resolved::Absent(_) => Quantity::zero(),
     })
 }
 
@@ -600,9 +508,8 @@ pub(crate) fn distinct_values<'a>(
                     .filter(|color| **color != Color::C)
                     .map(|color| format!("{color:?}")),
             ),
-            D::Power => {
-                return Err("distinct power requires a layer-7 condition read".into());
-            }
+            // CR 107.1b, 208.3: a negative power is a value too.
+            D::Power => seen.extend(c.power.as_ref().map(|power| format!("{power:?}"))),
         }
     }
     let card_types = types.iter().filter(|counted| **counted).count();
@@ -744,12 +651,13 @@ fn modify_power_toughness(
             // An emblem's modification is fixed (`kir::emblem_static_supported`).
             let delta = |amount: &Amount| match amount.as_fixed() {
                 Some(value) => Ok(value.clone()),
-                None => txn.characteristic_amount(
+                None => (txn.characteristic_amount(
                     txn.current(source.object()?)?,
                     amount,
                     member.map(|member| (member, object)),
                     Layer::PowerToughnessModify,
-                ),
+                ))
+                .map(|value| amount.as_change(value)),
             };
             c.power.as_mut().ok_or("static power")?.add(&delta(power)?);
             c.toughness

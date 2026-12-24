@@ -48,7 +48,7 @@ pub(in crate::engine::kir::control::evaluated) fn token_creations(
         let mut given = Vec::new();
         for entry in counters {
             // CR 107.1b, 107.2: a number below zero, or none, is zero.
-            if let Resolved::Present(amount) = txn.evaluated_amount(reader, &entry.amount)?
+            if let Resolved::Present(amount) = txn.number(reader, &entry.amount)?
                 && amount > Quantity::zero()
             {
                 given.push(CounterAmount {
@@ -59,7 +59,7 @@ pub(in crate::engine::kir::control::evaluated) fn token_creations(
         }
         let mut recipes = Vec::new();
         for part in parts {
-            let Resolved::Present(count) = txn.evaluated_amount(reader, &part.count)? else {
+            let Resolved::Present(count) = txn.number(reader, &part.count)? else {
                 continue;
             };
             if count <= Quantity::zero() {
@@ -190,7 +190,7 @@ fn token_spec(
         kir::TokenSpec::Recipe(recipe) if !recipe.evaluated() => {
             let stat = |amount: &Option<Amount>| -> Result<Quantity, String> {
                 Ok(match amount {
-                    Some(amount) => match txn.evaluated_amount(task, amount)? {
+                    Some(amount) => match txn.number(task, amount)? {
                         Resolved::Present(value) => value,
                         Resolved::Absent(_) => Quantity::zero(),
                     },
@@ -304,10 +304,9 @@ pub(in crate::engine::kir::control::evaluated) fn perform_card_copies(
         amount: Some(Quantity::zero()),
         ..StepResult::default()
     };
-    let (Resolved::Present(originals), Resolved::Present(count)) = (
-        txn.evaluated_objects(task, what)?,
-        txn.evaluated_amount(task, count)?,
-    ) else {
+    let (Resolved::Present(originals), Resolved::Present(count)) =
+        (txn.evaluated_objects(task, what)?, txn.number(task, count)?)
+    else {
         return txn.complete_evaluated(task, Some(result), [empty]);
     };
     let originals: Vec<_> = originals

@@ -616,10 +616,6 @@ fn activation_amount(a: &ManaAbility, amount: &Amount) -> Result<(), KirError> {
         Amount::StatOf {
             object: Ref::Source,
             stat: Stat::Power | Stat::Toughness,
-        }
-        | Amount::SignedStatOf {
-            object: Ref::Source,
-            stat: Stat::Power | Stat::Toughness,
         } => own(true),
         // CR 700.5.
         Amount::Devotion { player, colors }

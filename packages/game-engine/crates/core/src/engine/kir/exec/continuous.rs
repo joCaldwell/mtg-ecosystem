@@ -26,7 +26,7 @@
 //!
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::super::*;
-use mtg_contracts::kir::{Amount, Change, CopyException, Fixed, Lasting, Stat, SubtypesValue};
+use mtg_contracts::kir::{Amount, Change, CopyException, Fixed, Lasting, SubtypesValue};
 
 impl RulesTxn {
     /// A change with nothing to read, as it resolves for `members`
@@ -80,12 +80,6 @@ impl RulesTxn {
         verb: &Verb,
     ) -> Result<Option<ResolvedEffectKind>, String> {
         continuous_kind(self, frame, verb)
-    }
-
-    /// A signed delta: its magnitude, a count or X, is never negative.
-    #[inline]
-    fn continuous_amount(&self, frame: &Resolving, amount: &Amount) -> Result<Quantity, String> {
-        continuous_amount(self, frame, amount)
     }
 
     #[inline]
@@ -169,7 +163,9 @@ fn fixed_resolved_change(
             types: change.clone(),
         },
         Change::SwitchPowerToughness => ResolvedChange::SwitchPowerToughness,
-        Change::Controller { .. } | Change::Copy { .. } => return Ok(None),
+        Change::MultiplyPowerToughness { .. } | Change::Controller { .. } | Change::Copy { .. } => {
+            return Ok(None);
+        }
         Change::GrantAbility { .. } | Change::AbilitiesOf { .. } => {
             return Err("resolving continuous change has no audited executor".into());
         }
@@ -320,24 +316,22 @@ fn continuous_kind(
                 ResolvedChange::Controller { player: *player }
             }
             Change::PowerToughness { power, toughness } => {
-                let read = |delta: &Amount| txn.continuous_amount(frame, delta).map(Some);
-                match pump(txn, &targets, power, toughness, read)? {
+                let binder = Binder::resolving(txn, frame, None)?;
+                match pump(targets.len(), power, toughness, |n| binder.number(txn, n))? {
                     Some(pump) => pump,
                     None => return Ok(None),
                 }
             }
+            Change::MultiplyPowerToughness { power, toughness } => {
+                multiplied(txn, &targets, *power, *toughness)?
+            }
             // CR 611.2d: a shared base stat is read once; setting power or
             // toughness keeps a negative value (CR 107.1b, 613.4b).
             Change::SetPowerToughness { power, toughness } => {
-                let stat = |amount: &Option<Amount>| {
-                    amount
-                        .as_ref()
-                        .map(|amount| txn.kernel_amount(frame, amount))
-                        .transpose()
-                };
-                ResolvedChange::SetPowerToughness {
-                    power: stat(power)?,
-                    toughness: stat(toughness)?,
+                let binder = Binder::resolving(txn, frame, None)?;
+                match set_stats(power, toughness, |n| binder.number(txn, n))? {
+                    Some(set) => set,
+                    None => return Ok(None),
                 }
             }
             // CR 113.10a, 611.2c: the grant names its step; the ability
@@ -401,70 +395,76 @@ fn copy_effect(
         values,
     }))
 }
-fn continuous_amount(
-    txn: &RulesTxn,
-    frame: &Resolving,
-    amount: &Amount,
-) -> Result<Quantity, String> {
-    if let Some(value) = amount.as_fixed() {
-        return Ok(value.clone());
-    }
-    let (negated, magnitude) = amount.sign_split();
-    Ok(signed_delta(negated, txn.kernel_amount(frame, magnitude)?))
-}
-
 /// CR 608.2h, 611.2c: a count or X is read once, as the effect begins; the
-/// delta keeps that value. CR 107.1b, 701.10b-c: a member's own stat is read
-/// for each member, sign kept, before any member changes. `None` when
-/// `read` finds nothing to count.
+/// delta keeps that value. `None` when `read` finds nothing to count.
 pub(in crate::engine::kir) fn pump(
-    txn: &RulesTxn,
-    members: &[ObjectId],
+    members: usize,
     power: &Amount,
     toughness: &Amount,
-    read: impl Fn(&Amount) -> Result<Option<Quantity>, String>,
+    read: impl Fn(&Amount) -> Result<Resolved<Quantity>, String>,
 ) -> Result<Option<ResolvedChange>, String> {
-    let values = |amount: &Amount, stat| -> Result<Option<Vec<Quantity>>, String> {
-        if !amount.is_recipient_signed_stat(stat) {
-            return Ok(read(amount)?.map(|value| vec![value; members.len()]));
-        }
-        let own = members.iter().map(|&member| {
-            let c = txn.characteristics(member)?;
-            let own = match stat {
-                Stat::Power => c.power,
-                _ => c.toughness,
-            };
-            Ok(own.unwrap_or_default())
-        });
-        own.collect::<Result<_, String>>().map(Some)
-    };
-    let Some(powers) = values(power, Stat::Power)? else {
+    let (Resolved::Present(by_power), Resolved::Present(by_toughness)) =
+        (read(power)?, read(toughness)?)
+    else {
         return Ok(None);
     };
-    let toughnesses = match toughness == power {
-        true => powers.clone(),
-        false => match values(toughness, Stat::Toughness)? {
-            Some(toughnesses) => toughnesses,
-            None => return Ok(None),
-        },
+    let delta = VisiblePtDelta {
+        power: signed(power, by_power),
+        toughness: signed(toughness, by_toughness),
     };
-    let deltas = powers
-        .into_iter()
-        .zip(toughnesses)
-        .map(|(power, toughness)| VisiblePtDelta { power, toughness })
-        .collect();
+    let deltas = vec![delta; members];
     Ok(Some(ResolvedChange::PowerToughness { deltas }))
 }
 
-/// CR 107.1b: a pump's count is never negative; the delta takes its sign.
-pub(in crate::engine::kir) fn signed_delta(negated: bool, count: Quantity) -> Quantity {
-    let count = count.max(Quantity::zero());
-    if !negated {
-        return count;
+/// A printed change keeps its sign; a count never crosses 0 (CR 107.1b).
+fn signed(amount: &Amount, value: Quantity) -> Quantity {
+    match amount.as_fixed() {
+        Some(_) => value,
+        None => amount.as_change(value),
     }
-    let mut delta = Quantity::zero();
-    delta.subtract(&count);
-    delta
+}
+
+/// CR 107.1b, 701.10b-c, 701.11: each member gets more of its own power and
+/// toughness, the sign kept, all read before any member changes.
+pub(in crate::engine::kir) fn multiplied(
+    txn: &RulesTxn,
+    members: &[ObjectId],
+    power: u8,
+    toughness: u8,
+) -> Result<ResolvedChange, String> {
+    let more = |own: Option<Quantity>, times: u8| {
+        let mut more = own.unwrap_or_default();
+        more.multiply(&Quantity::from(i64::from(times) - 1));
+        more
+    };
+    let deltas = members.iter().map(|&member| {
+        let c = txn.characteristics(member)?;
+        Ok(VisiblePtDelta {
+            power: more(c.power, power),
+            toughness: more(c.toughness, toughness),
+        })
+    });
+    let deltas = deltas.collect::<Result<_, String>>()?;
+    Ok(ResolvedChange::PowerToughness { deltas })
+}
+
+/// CR 107.1b, 611.2d, 613.4b: a base stat is read once and keeps its sign.
+/// `None` when `read` finds no value for one.
+pub(in crate::engine::kir) fn set_stats(
+    power: &Option<Amount>,
+    toughness: &Option<Amount>,
+    read: impl Fn(&Amount) -> Result<Resolved<Quantity>, String>,
+) -> Result<Option<ResolvedChange>, String> {
+    let mut stats = [None, None];
+    for (stat, amount) in stats.iter_mut().zip([power, toughness]) {
+        let Some(amount) = amount else { continue };
+        let Resolved::Present(value) = read(amount)? else {
+            return Ok(None);
+        };
+        *stat = Some(value);
+    }
+    let [power, toughness] = stats;
+    Ok(Some(ResolvedChange::SetPowerToughness { power, toughness }))
 }
 fn kernel_continuous(
     txn: &mut RulesTxn,

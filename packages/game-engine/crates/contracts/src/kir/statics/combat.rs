@@ -514,7 +514,7 @@ fn block_filter_valid(filter: &Pred) -> bool {
     filter.0.iter().all(|atom| match atom {
         Atom::Power {
             value:
-                Amount::SignedStatOf {
+                Amount::StatOf {
                     object: Ref::Recipient | Ref::Source,
                     stat: Stat::Power | Stat::Toughness,
                 },
@@ -522,7 +522,7 @@ fn block_filter_valid(filter: &Pred) -> bool {
         }
         | Atom::Toughness {
             value:
-                Amount::SignedStatOf {
+                Amount::StatOf {
                     object: Ref::Recipient | Ref::Source,
                     stat: Stat::Power | Stat::Toughness,
                 },

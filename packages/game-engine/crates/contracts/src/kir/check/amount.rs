@@ -123,8 +123,6 @@ impl Walk<'_, '_> {
             Amount::CommanderIdentityColors { .. } => {
                 scope("commander identity colors outside an activation's life cost")
             }
-            // CR 107.1b: admitted only by `resolving_change`.
-            Amount::SignedStatOf { .. } => scope("a signed stat outside a P/T change's own delta"),
             Amount::Var { of } => {
                 self.sided(of, false)?;
                 self.expect(of, &[RefKind::Number], "amount").map(drop)

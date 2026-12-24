@@ -7,6 +7,7 @@ pub struct PlayerLastKnown {
     #[serde(default, skip_serializing_if = "ManaUnits::is_empty")]
     pub mana: ManaUnits,
     pub(super) hand_count: u32,
+    pub(super) library_count: u32,
     pub(super) graveyard: Vec<ObjectBefore>,
     /// Public mana symbols grouped by the colors each symbol contributes to.
     pub(super) devotion: Vec<(u8, u32)>,
@@ -24,6 +25,7 @@ impl PlayerLastKnown {
             life: row.life.clone(),
             mana: row.mana.clone(),
             hand_count: 0,
+            library_count: 0,
             graveyard: vec![],
             devotion: vec![],
             lost: None,
@@ -359,6 +361,16 @@ impl RulesTxn {
         player_hand_count(self, player)
     }
 
+    /// CR 401.3: how many cards a player's library has, or had as they left.
+    pub(super) fn player_library_count(&self, player: PlayerId) -> usize {
+        let last = &self.state.rules.players[player.0 as usize].last_known;
+        let library = self.state.rules.libraries.get(&player);
+        last.as_ref().map_or_else(
+            || library.map_or(0, Vec::len),
+            |last| last.library_count as usize,
+        )
+    }
+
     /// CR 800.4i: capture information immediately before the player leaves.
     /// CR 402.3, 404.2: a hand contributes only its size; graveyards are public.
     /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
@@ -431,7 +443,11 @@ fn player_hand_count(txn: &RulesTxn, player: PlayerId) -> usize {
                     .rules
                     .objects
                     .values()
-                    .filter(|o| o.zone == (Zone::Hand { owner: player }))
+                    // CR 108.2: a token is no card.
+                    .filter(|o| {
+                        o.zone == (Zone::Hand { owner: player })
+                            && !txn.state.rules.tokens.contains_key(&o.id.card)
+                    })
                     .count()
             },
             |last| last.hand_count as usize,
@@ -473,6 +489,8 @@ fn capture_player_departure(
         mana: row.mana.clone(),
         hand_count: u32::try_from(txn.player_hand_count(player))
             .map_err(|_| "hand count exceeds object limit")?,
+        library_count: u32::try_from(txn.player_library_count(player))
+            .map_err(|_| "library count exceeds object limit")?,
         graveyard,
         devotion: devotion.into_iter().collect(),
         lost: Some(lost),

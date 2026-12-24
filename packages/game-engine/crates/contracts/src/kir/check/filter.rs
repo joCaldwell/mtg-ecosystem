@@ -195,7 +195,7 @@ pub(in crate::kir) fn names_object(filter: &Pred) -> bool {
         | Atom::SourceChosenCreatureType {}
         | Atom::Power {
             value:
-                Amount::SignedStatOf {
+                Amount::StatOf {
                     object: Ref::Source,
                     ..
                 },
@@ -203,7 +203,7 @@ pub(in crate::kir) fn names_object(filter: &Pred) -> bool {
         }
         | Atom::Toughness {
             value:
-                Amount::SignedStatOf {
+                Amount::StatOf {
                     object: Ref::Source,
                     ..
                 },

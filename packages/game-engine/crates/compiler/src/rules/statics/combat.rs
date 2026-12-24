@@ -168,7 +168,7 @@ fn power_bound(set: &ast::ObjectRef) -> Option<(Pred, Option<Cond>)> {
         ),
         Some(_) => return None,
     };
-    let value = kir::Amount::SignedStatOf {
+    let value = kir::Amount::StatOf {
         object,
         stat: kir::Stat::Power,
     };
@@ -232,7 +232,7 @@ pub(super) fn combat_rule(
             if crate::references::names_source(&x.attackers)
                 && let Some(cmp) = source_blocker_power(what, value) =>
         {
-            let value = kir::Amount::SignedStatOf {
+            let value = kir::Amount::StatOf {
                 object: kir::Ref::Recipient,
                 stat: kir::Stat::Power,
             };

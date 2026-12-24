@@ -6,7 +6,7 @@ use super::*;
 use crate::query::ObjectFacts;
 use crate::query::mana_made::{ManaMade, Units};
 use mtg_contracts::ManaColors;
-use mtg_contracts::kir::{Past, StepRole};
+use mtg_contracts::kir::Resolved;
 
 /// The types each land on the battlefield could produce (CR 106.7).
 type CouldProduce = BTreeMap<ObjectId, BTreeSet<Color>>;
@@ -39,6 +39,11 @@ impl<'a> ManaReader<'a> {
         }
     }
 
+    /// CR 608.2h: what the game supplies as the mana is added.
+    fn asks(&self) -> Binder<'a> {
+        Binder::sourced(self.player, self.source).producing(self.last, self.removed)
+    }
+
     pub(super) fn paid(a: &'a ManaActivation) -> Result<Self, String> {
         let receipt = a.paid.as_deref().ok_or("unpaid mana ability")?;
         Ok(Self {
@@ -67,15 +72,6 @@ impl RulesTxn {
         production: &ManaProduction,
     ) -> Result<ManaMade, String> {
         mana_made(self, reader, production)
-    }
-
-    #[inline]
-    pub(in crate::engine) fn mana_amount(
-        &self,
-        reader: ManaReader<'_>,
-        amount: &Amount,
-    ) -> Result<Quantity, String> {
-        read_amount(self, reader, amount)
     }
 
     /// CR 106.7: every type `production` could add now, whatever its costs.
@@ -146,7 +142,7 @@ fn mana_made(
     ManaMade::read(
         branch,
         |colors| read_colors(txn, reader, colors),
-        |amount| read_amount(txn, reader, amount),
+        |amount| reader.asks().amount(txn, amount),
     )
 }
 
@@ -183,7 +179,7 @@ fn read_colors(
                 }
             };
             let mut types = BTreeSet::new();
-            for land in txn.condition_members(&context(reader), lands)? {
+            for land in named(txn, reader, lands)? {
                 types.extend(table.get(&land).into_iter().flatten().copied());
             }
             if *colors_only {
@@ -193,7 +189,7 @@ fn read_colors(
         }
         ManaColors::Among { set } => {
             let mut colors = BTreeSet::new();
-            for object in txn.condition_members(&context(reader), set)? {
+            for object in named(txn, reader, set)? {
                 let facts = txn.object_facts(txn.current(object)?);
                 let read = facts.derived().ok_or("unreadable mana colors")?;
                 colors.extend(read.colors.iter().copied());
@@ -204,75 +200,11 @@ fn read_colors(
     })
 }
 
-/// CR 608.2h: a number the game supplies as the mana is added. What it reads
-/// of its source is the source as it is, or as it last was.
-fn read_amount(
-    txn: &RulesTxn,
-    reader: ManaReader<'_>,
-    amount: &Amount,
-) -> Result<Quantity, String> {
-    let source = || {
-        let source = reader.source.ok_or("this mana reads no source")?;
-        let here = (txn.current(source)).is_ok_and(Object::present_on_battlefield);
-        if here {
-            return txn.object_before(source);
-        }
-        (last_known::departed(txn, source).or(reader.last))
-            .cloned()
-            .ok_or_else(|| "the mana's source is unknown".into())
-    };
-    Ok(match amount {
-        Amount::Fixed { value } => value.clone(),
-        Amount::Times { factor, of } => {
-            let mut amount = read_amount(txn, reader, of)?;
-            amount.multiply(factor);
-            amount
-        }
-        Amount::Sum { terms } => {
-            let mut sum = Quantity::zero();
-            for term in terms {
-                sum.add(&read_amount(txn, reader, term)?);
-            }
-            sum
-        }
-        Amount::Var {
-            of:
-                Ref::Past {
-                    of: Past::Cost,
-                    role: StepRole::Amount,
-                    ..
-                },
-        } => (reader.removed.cloned()).ok_or("missing settled mana counter removal")?,
-        Amount::CountersOn {
-            object: Ref::Source,
-            counter,
-        } => source()?.counter_balance(counter.as_ref()),
-        Amount::StatOf {
-            object: Ref::Source,
-            stat,
-        }
-        | Amount::SignedStatOf {
-            object: Ref::Source,
-            stat,
-        } => txn.stat_of(&source()?, *stat),
-        Amount::Devotion { colors, .. } => txn.devotion(reader.player, colors)?,
-        // CR 607.2d: the type the source chose as it entered.
-        Amount::Count {
-            set: SetExpr::Matching { zone, filter },
-        } if filter.reads_source_type() => {
-            let entry = source()?.entry_selection;
-            let chosen = entry.as_ref().and_then(EntrySelection::event_choice);
-            let amount = Amount::Count {
-                set: SetExpr::Matching {
-                    zone: zone.clone(),
-                    filter: filter.with_source_choice(chosen.as_ref()),
-                },
-            };
-            read_amount(txn, reader, &amount)?
-        }
-        amount => txn
-            .condition_amount(&context(reader), amount)?
-            .unwrap_or_default(),
+/// The permanents or cards `set` names as the mana is added.
+fn named(txn: &RulesTxn, reader: ManaReader<'_>, set: &SetExpr) -> Result<Vec<ObjectId>, String> {
+    Ok(match reader.asks().evaluated_set(txn, set)? {
+        Resolved::Present(objects) => objects,
+        Resolved::Absent(_) => vec![],
     })
 }
 

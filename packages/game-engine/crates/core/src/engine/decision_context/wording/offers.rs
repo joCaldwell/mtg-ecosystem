@@ -794,8 +794,7 @@ fn drawn_now(txn: &RulesTxn, task: &kir::Task, node: &Node, prompt: &str) -> Opt
     let Some(Verb::Draw { amount, .. }) = optional_step(node)?.verb() else {
         return None;
     };
-    let mtg_contracts::kir::Resolved::Present(count) = txn.evaluated_amount(task, amount).ok()?
-    else {
+    let mtg_contracts::kir::Resolved::Present(count) = txn.number(task, amount).ok()? else {
         return None;
     };
     (prompt == "Draw cards?").then(|| {
@@ -1011,7 +1010,9 @@ fn paid_per_counter(txn: &RulesTxn, node: &Node) -> Option<String> {
     else {
         return None;
     };
-    let count = txn.kernel_amount(txn.kernel_root().ok()?, times).ok()?;
+    let count = crate::engine::Binder::resolving(txn, txn.kernel_root().ok()?, None)
+        .and_then(|binder| binder.amount(txn, times))
+        .ok()?;
     let noun = format!("{} counter", counter_name(counter));
     let words = nouns::Noun::plain(&noun).counted(count.to_u32(), false);
     Some(format!("Pay for {words}?")).filter(|words| words.chars().count() <= PROMPT_LIMIT)

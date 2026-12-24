@@ -302,7 +302,7 @@ pub(crate) fn mana_spent(
                         if crate::references::names_source(what) =>
                     {
                         let object = kir::Ref::Source;
-                        kir::Amount::SignedStatOf { object, stat }
+                        kir::Amount::StatOf { object, stat }
                     }
                     _ => return Err("mana_spent:comparison"),
                 };

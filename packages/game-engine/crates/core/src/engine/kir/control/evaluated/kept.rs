@@ -186,6 +186,16 @@ impl<'p> NamedStep<'p> {
 }
 
 impl RulesTxn {
+    /// The number a finished step made, if it made one.
+    pub(in crate::engine) fn kept_amount(
+        &self,
+        task: &Task,
+        id: u32,
+    ) -> Result<Option<Quantity>, String> {
+        let kept = self.kept_result(task, id)?;
+        Ok(kept.and_then(|result| result.amount.clone()))
+    }
+
     /// CR 608.2c: what the named step `id` did in the reader's loop pass,
     /// `None` when it was not performed.
     #[inline]

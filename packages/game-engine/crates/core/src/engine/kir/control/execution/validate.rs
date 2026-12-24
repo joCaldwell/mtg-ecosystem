@@ -156,7 +156,7 @@ fn validate_pick_stage(
         if matches!(amount, Amount::Count { set } if set == from) {
             return Ok(remaining.len());
         }
-        Ok(capped(&txn.control_amount(task, amount)?, remaining.len()))
+        Ok(capped(&txn.amount(task, amount)?, remaining.len()))
     };
     if minimum != bound(admitted_minimum)? || maximum != bound(admitted_maximum)? {
         return Err("kernel choice differs from its bounds".into());
@@ -195,8 +195,8 @@ fn validate_pick_inspected_stage(
             .iter()
             .any(|object| txn.current(*object).is_ok() && !pool.contains(object))
         || txn.control_objects(task, from)? != txn.inspected_offer(eligible)
-        || bound(txn.control_amount(task, admitted_minimum)?) != minimum
-        || bound(txn.control_amount(task, admitted_maximum)?) != maximum
+        || bound(txn.amount(task, admitted_minimum)?) != minimum
+        || bound(txn.amount(task, admitted_maximum)?) != maximum
         || minimum > maximum
     {
         return Err("invalid inspected choice".into());

@@ -58,6 +58,13 @@ pub enum Change {
         power: Amount,
         toughness: Amount,
     },
+    /// Layer 7c (CR 701.10a-c, 701.11): each recipient's power and toughness
+    /// that many times over, as they are when the effect begins. 1 leaves
+    /// one alone.
+    MultiplyPowerToughness {
+        power: u8,
+        toughness: u8,
+    },
     /// Layer 7b (CR 613.4b): a setter can leave either characteristic alone.
     SetPowerToughness {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -438,7 +445,9 @@ impl Change {
     /// in layer 7d, which applies straight after 7c's changes.
     pub fn layer(&self) -> Layer {
         match self {
-            Self::PowerToughness { .. } | Self::SwitchPowerToughness => Layer::PowerToughnessModify,
+            Self::PowerToughness { .. }
+            | Self::MultiplyPowerToughness { .. }
+            | Self::SwitchPowerToughness => Layer::PowerToughnessModify,
             Self::SetPowerToughness { .. } => Layer::PowerToughnessSet,
             Self::AddKeywords { .. }
             | Self::ColorProtection { .. }

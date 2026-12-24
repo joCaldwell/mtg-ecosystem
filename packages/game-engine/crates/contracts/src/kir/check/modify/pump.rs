@@ -1,6 +1,6 @@
 //! Resolving power/toughness pumps, base-stat reads, and P/T switches.
 use crate::kir::check::{KirError, Tiers, Walk, unaudited};
-use crate::kir::{Amount, Context, EventObjectRole, Past, Ref, SetExpr, Stat, StepRole, ZoneExpr};
+use crate::kir::{Amount, Context, EventObjectRole, Past, Ref, SetExpr, StepRole, ZoneExpr};
 
 impl Walk<'_, '_> {
     /// CR 208.3a, 611.2c, 613.4c, 514.2: a signed P/T change captures the
@@ -57,21 +57,6 @@ impl Walk<'_, '_> {
                 }
                 _ => unaudited("pump set"),
             };
-        }
-        // CR 107.1b, 611.2c, 701.10b-c: "double its power": each delta is
-        // fixed or the member's own stat on that axis, sign kept, read for
-        // every member as the effect begins.
-        let own = [(power, Stat::Power), (toughness, Stat::Toughness)];
-        if own
-            .iter()
-            .any(|(delta, axis)| delta.is_recipient_signed_stat(*axis))
-        {
-            if !own.iter().all(|(delta, axis)| {
-                delta.as_fixed().is_some() || delta.is_recipient_signed_stat(*axis)
-            }) {
-                return unaudited("mixed recipient stat pump");
-            }
-            return self.counted_pump_recipient(what);
         }
         // Each delta is fixed, or the magnitude of a value read as the
         // effect begins: the announced X or one resolution count.
@@ -194,7 +179,7 @@ impl Walk<'_, '_> {
     /// CR 608.2h, 611.2c: the recipients of a P/T change that reads a
     /// value as it begins: the exact source of an ability, its host, an
     /// event's creature, one announced permanent or a board-wide set.
-    fn counted_pump_recipient(&self, what: &SetExpr) -> Result<Tiers, KirError> {
+    pub(super) fn counted_pump_recipient(&self, what: &SetExpr) -> Result<Tiers, KirError> {
         match what {
             SetExpr::One {
                 object: Ref::Source,
