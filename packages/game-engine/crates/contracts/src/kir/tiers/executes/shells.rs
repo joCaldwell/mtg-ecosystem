@@ -525,8 +525,7 @@ pub(super) fn check_characteristics(d: &Definition) -> Result<(), String> {
                     && c.subtypes == ["Room"]
                     && c.additional_types.is_empty()))
                 || (s == "Vehicle" && (c.kind != CardKind::Artifact || c.subtypes != ["Vehicle"]))
-                || (matches!(s.as_str(), "Aura" | "Curse" | "Cartouche" | "Rune")
-                    && !(c.is_aura() && c.has_type(CardKind::Enchantment)))
+                || (s == "Aura" && !c.has_type(CardKind::Enchantment))
                 || (s == "Equipment"
                     && (c.kind != CardKind::Artifact || c.subtypes != ["Equipment"]))
                 || (c.kind != CardKind::Land && basic_land_color(s).is_some())
