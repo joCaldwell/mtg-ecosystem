@@ -227,7 +227,7 @@ fn changed_prices() {
             "bargained, it costs less",
             &[record!("c7b235e1-746e-4467-be54-4e11e2bf6362")],
             "any; 0H Johann's Stopgap; 0B Sol Ring; 0B Island*2; 1B Grizzly Bears; libs Forest*9",
-            "cast 0; add_cost 0; pickc 1; t 4; pay 2,3; settle_stack",
+            "cast 0; add_cost 0; t 4; pay 2,3; pickc 1; settle_stack",
             "zone 4=H1; zone 1=G0; hand 0=1",
         ),
         (
@@ -236,9 +236,9 @@ fn changed_prices() {
                 record!("ff387264-31da-4f6b-88c6-2843f56acbda"),
                 record!("08c7db90-c0cf-4482-b7ee-bb033e5996d2"),
             ],
-            "any; 0H Bite Down on Crime; 0B Forest*2; 0G Colossal Dreadmaw; 0B Grizzly Bears; 1B Colossal Dreadmaw; libs Forest*9",
-            "cast 0; add_cost 0; pickc 3; t 4|5; pay 1,2; settle_stack",
-            "zone 3=E; dmg 5=4",
+            "any; 0H Bite Down on Crime; 0B Forest*2; 0G Grizzly Bears*3; 0B Grizzly Bears; 1B Colossal Dreadmaw; libs Forest*9",
+            "cast 0; add_cost 0; t 6|7; pay 1,2; pickc 3,4,5; settle_stack",
+            "zone 3=E; zone 5=E; dmg 7=4",
         ),
         (
             "a spell that targets the creature costs more",

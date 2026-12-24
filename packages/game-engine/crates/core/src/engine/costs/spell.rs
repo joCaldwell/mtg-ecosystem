@@ -314,6 +314,9 @@ fn spell_price(
         if let Some(picked) = &row.picked {
             price.less.add(&picked.less);
         }
+        if let Some(less) = option.taken_once().filter(|_| row.times > 0) {
+            price.less.add(&i64::from(less).into());
+        }
         if let Some(mana) = option.cost().base().filter(|_| option.announced_extra()) {
             let mut owed = zero_mana_cost();
             for _ in 0..row.times {

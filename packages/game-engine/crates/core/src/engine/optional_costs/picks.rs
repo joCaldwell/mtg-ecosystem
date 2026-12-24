@@ -130,11 +130,9 @@ fn picked_reduction(
     objects: &[ObjectId],
 ) -> Result<Quantity, String> {
     let mut total = Quantity::zero();
-    let counted = match option.less {
-        Some(PaidReduction::Once(_)) => objects.len().min(1),
-        _ => objects.len(),
-    };
-    for &object in &objects[..counted] {
+    // What announcing the option takes off is no part of the pick.
+    let each = objects.iter().filter(|_| option.taken_once().is_none());
+    for &object in each {
         total.add(&object_reduction(txn, option, object)?);
     }
     Ok(total)

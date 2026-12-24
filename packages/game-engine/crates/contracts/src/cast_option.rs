@@ -413,8 +413,16 @@ impl CastOption {
     /// CR 601.2b: its objects are picked while the spell is announced, since
     /// how many or which they are sets the price.
     pub fn picks_early(&self) -> bool {
-        !self.choice()
-            && (self.things()).is_some_and(|cost| cost.picked_count() || self.less.is_some())
+        let priced = self.less.is_some() && self.taken_once().is_none();
+        !self.choice() && (self.things()).is_some_and(|cost| cost.picked_count() || priced)
+    }
+
+    /// CR 601.2f: what announcing it takes off, whatever pays for it.
+    pub fn taken_once(&self) -> Option<u32> {
+        match self.less {
+            Some(PaidReduction::Once(amount)) => Some(amount),
+            _ => None,
+        }
     }
 
     /// The nonmana terms of an option that announces no X. An "any number"
