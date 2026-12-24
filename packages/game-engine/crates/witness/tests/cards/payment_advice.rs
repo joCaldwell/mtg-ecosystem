@@ -1712,6 +1712,7 @@ fn life_a_mana_ability_opens_is_not_marked_short() {
 
 /// CR 605.1b, 602.5b, 122.1: a mana trigger, a use each turn and counters left
 /// bound the mana: the first card is out of reach, the second takes all of it.
+/// CR 611.2b: no payment here ends what either Rubinia stole.
 #[test]
 fn mana_hints_count_triggers_and_sources_that_stay() {
     use mtg_core::ManaHint;
@@ -1723,11 +1724,21 @@ fn mana_hints_count_triggers_and_sources_that_stay() {
         record!("69fd4ddf-9ed8-4c56-bef3-9944daf05e4f"),
         record!("14c8f55d-d177-4c25-a931-ebeb9e6062a0"),
         record!(witness_only "526cd570-046e-402a-986c-f6ece68eec47"),
+        record!("bd3eeaba-964b-49ea-bb11-5875a78b8a4c"),
+        record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
     ];
     for (board, stages) in [
         (
+            "0H Coiling Oracle; 0H Grizzly Bears; 0B Forest*2; 0B Llanowar Elves; 0B Rubinia Soulsinger; \
+             1B Rubinia Soulsinger; 1B Grizzly Bears; libs Forest*6",
+            &[
+                ("to_main 1; use 6 t=4; to_main 0", [true, false]),
+                ("use 5 t=7", [true, false]),
+            ][..],
+        ),
+        (
             "0H Coiling Oracle; 0H Grizzly Bears; 0H Wild Growth; 0B Forest*2",
-            &[("cast 2; t 3; pay 4; settle_stack", [true, false])][..],
+            &[("cast 2; t 3; pay 4; settle_stack", [true, false])],
         ),
         (
             "0H Sweltering Suns; 0H Grizzly Bears; 0H Mana Bloom; 0B Forest*4",
