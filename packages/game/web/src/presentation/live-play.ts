@@ -2,7 +2,7 @@ import type { SeatResume } from '@multiverse/game-server-sdk';
 import { attachedKind, attackedBadge, attackedShort, blockedBadge, blockingBadge, citysBlessingBadge, classLevelMark, commanderDamageBadge, commanderShort, commanderTaxMark, damageBadge, EXILED_FACE_DOWN, exertedBadge, exiledMark, faceDownAbilityMarks, goadedBadge, handBadge, MONSTROUS, playerKeywordBadge, PREPARED, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayCovered, PlayEffect, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
-import { byOther, liveEffects, protectionText, type EffectNames } from './live-effects.ts';
+import { byOther, isRegeneration, liveEffects, protectionText, type EffectNames } from './live-effects.ts';
 import { COLOR_WORDS, cardTypes, counters, faceOf, facesOf, grantLines, landTypeMark, limitedAbilities, LOST_ABILITIES, lostKeywordMark, objectState, roomDoors } from './live-faces.ts';
 import { manaPool } from '../mana/cost.ts';
 import { emblemMaker, namedApart, NO_TOKENS, printedCards, seatHandle, seatTones, sourceOracle, textOnlyImages, tokenPrinting, type CardImages, type Printings, type TokenPrintings, type View, type VisibleObject, type ZoneName } from './live-printings.ts';
@@ -301,6 +301,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
     const owned = object.zone.zone === 'battlefield' && object.owner !== object.controller;
     const lostQualities = object.keyword_changes?.lost_qualities ?? [];
     const blocked = attack?.blocked ? blockedBadge(attack.blockers.map((h) => faceOf(byHandle.get(h), printed, images).name)) : null;
+    const regenerates = view.effects?.some((e) => isRegeneration(e) && e.cards?.includes(object.handle));
     const facts = [
       copy,
       lost ? LOST_ABILITIES.label : null,
@@ -343,7 +344,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
     // arrives. Its type line is already in rest.characteristics, even in hand.
     const previewLand = object.zone.zone === 'hand' && c?.basic && c.kind === 'land';
     const stackKey = (object.zone.zone === 'battlefield' || previewLand) && !object.attached_to && object.attached_player == null && !attached.length && !covered.length && !object.face_down
-      ? JSON.stringify([rest, attack ? attackLabel(attack) : null, blocking.get(object.handle) ?? null, attackers.get(object.handle) ?? null, facts.filter((fact) => fact !== ENTERED && fact !== now)]) : null;
+      ? JSON.stringify([rest, attack ? attackLabel(attack) : null, blocking.get(object.handle) ?? null, attackers.get(object.handle) ?? null, regenerates, facts.filter((fact) => fact !== ENTERED && fact !== now)]) : null;
     return {
       id: object.handle,
       ...(stackKey ? { stackKey } : {}),
@@ -366,6 +367,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
         ...(object.designations?.prepared ? [PREPARED] : []),
         ...(goaded ? [goaded] : []),
         ...(exerted ? [exerted] : []),
+        ...(regenerates ? [{ key: 'regenerates', short: 'Regenerates', label: 'Regenerates this turn' }] : []),
         ...(aside ? [aside] : []),
         ...(object.marked_damage !== '0' ? [damageBadge(object.marked_damage)] : []),
         ...(land ? [land.mark] : []),

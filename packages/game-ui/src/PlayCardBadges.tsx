@@ -184,13 +184,13 @@ function useCardBadgesFit(
       const wide = (column ? parseFloat(style.maxInlineSize) : row.clientWidth) + .5, chip = parseFloat(style.fontSize) * 2.6 + gap;
       // The aim stays out; only a split aim too wide for the badges beside the chip folds like the rest.
       const aim = (item: HTMLElement) => item.hasAttribute('data-aim') && (!item.hasAttribute('data-split') || item.offsetWidth <= (column ? wide : wide - chip));
-      const kept = items.filter((item) => aim(item) || item.hasAttribute('data-merged') || (column && item.hasAttribute('data-identity')) || (!edge && item.hasAttribute('data-choice')));
+      const kept = items.filter((item) => aim(item) || item.hasAttribute('data-merged') || (column && item.hasAttribute('data-identity')) || (!edge && item.hasAttribute('data-choice')) || item.dataset.tone === 'loyalty');
       const rest = items.filter((item) => !kept.includes(item));
       let over: HTMLElement[];
       if (column) {
         // A column (an art face's, or the edge's): its count and aim (and on
         // an art face the decision's marks) show; another badge (on the edge the power/toughness too) wider than
-        // the column folds, and from the first that passes its height (less the
+        // the column folds (never a loyalty), and from the first that passes its height (less the
         // chip's, a badge high), the rest.
         const high = parseFloat(style.maxBlockSize) + .5;
         const fits = (room: number) => {
