@@ -10,6 +10,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { agentConnections } from "../src/agent-status.ts";
 import { createApp } from "../src/app.ts";
 import { INSTRUCTIONS } from "../src/mcp/playbook.ts";
+import { setVisibility } from "../src/sharing.ts";
 import { listDecks } from "../src/deck/service.ts";
 import { uiPreferences } from "../src/preferences.ts";
 import { createToken, revokeToken } from "../src/tokens.ts";
@@ -105,4 +106,16 @@ test("UI/MCP command idempotency replay, stale version conflicts, and revoked re
     revokeToken(db, OWNER, cred.credential.id);
     await assert.rejects(() => client.callTool({ name: "edit_cards", arguments: args }), /401|revoked|token/i);
   } finally { await client.close(); }
+});
+
+test("copies are bounded across adds and old oversized decks remain listable and deletable", async () => {
+  const id = newDeck(db);
+  add(db, id, "id-forest", { quantity: 1000 });
+  assert.throws(() => add(db, id, "id-forest"), { status: 400 });
+  add(db, id, "id-solring");
+  setVisibility(db, OWNER, id, "public");
+  db.prepare("UPDATE deck_cards SET quantity = ? WHERE deck_id = ?").run(Number.MAX_SAFE_INTEGER, id);
+  for (const path of ["public/decks", "public/users/owner", "decks", "settings"])
+    assert.equal((await fetch(`${base}/api/${path}`)).status, 200, path);
+  assert.equal((await fetch(`${base}/api/decks/${id}`, { method: "DELETE" })).status, 200);
 });

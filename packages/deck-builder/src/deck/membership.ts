@@ -1,3 +1,4 @@
+import { checkCopies } from "./quantity.ts";
 import { withActivity } from "../activity.ts";
 import { requireDeckOwner } from "../actor.ts";
 // Membership: the one place the contents of a deck change. Accepted
@@ -107,8 +108,7 @@ function applyAdd(
 ): LogCardInput {
   const card = requireCardById(db, c.oracle_id);
   const quantity = c.quantity ?? 1;
-  if (!Number.isInteger(quantity) || quantity < 1)
-    throw new ServiceError(`Cannot add ${quantity} copies of ${card.name}`);
+  checkCopies(quantity);
   if (c.slot_id != null && !slotExists(db, actor, deckId, c.slot_id))
     throw new ServiceError(`Slot ${c.slot_id} not found in deck ${deckId}`, 404);
 
@@ -126,6 +126,7 @@ function applyAdd(
     organizeCard(db, actor, deckId, c.oracle_id, { slotId: primary, secondarySlotIds: secondary });
     if (c.role && c.role !== "card") setRole(db, actor, deckId, c.oracle_id, c.role);
   } else if (existing) {
+    checkCopies(existing.quantity + quantity);
     // A second add is another copy (basics need it). Whether the count is
     // legal is a check's job, not a gate here.
     db.prepare(
@@ -202,6 +203,7 @@ function applyCut(
       c.oracle_id,
     );
   } else {
+    checkCopies(row.quantity - quantity);
     db.prepare(
       "UPDATE deck_cards SET quantity = quantity - ? WHERE deck_id = ? AND oracle_id = ?",
     ).run(quantity, deckId, c.oracle_id);
@@ -422,8 +424,7 @@ export function setQuantity(
   quantity: number,
 ): number | null {
   requireDeckOwner(db, actor, deckId);
-  if (!Number.isInteger(quantity) || quantity < 1)
-    throw new ServiceError("Quantity must be a whole number, at least 1");
+  checkCopies(quantity);
   const row = findDeckCard(db, actor, deckId, oracleId) as DeckCardRow | undefined;
   if (!row || row.maybe)
     throw new ServiceError(`${requireCardById(db, oracleId).name} is not in the deck`);

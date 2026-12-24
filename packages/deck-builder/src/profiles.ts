@@ -11,7 +11,7 @@ import { imageKey } from "./image-source.ts";
 import { avatar, chosenArt } from "./profile-art.ts";
 import { withTransaction } from "./db.ts";
 import { ServiceError } from "./errors.ts";
-import { containsSlur, reservedHandle } from "./handles.ts";
+import { containsSlur, PUBLIC_NAME, reservedHandle } from "./handles.ts";
 import { isAdmin, isBlocked, profileWithheld, withheldSql } from "./safety.ts";
 import { publicParent } from "./sharing.ts";
 import type { DeckCategory } from "./deck/service.ts";
@@ -50,15 +50,15 @@ const PUBLIC_DECK = (d: string, u: string) => `${d}.visibility = 'public' AND ${
 /** `/u/<handle>`, signed out too. Unknown, deleted, hidden and banned people
  * answer 404, except a hidden one to themselves and anyone to an admin (§19.6). */
 export function publicProfile(db: Database, viewer: Actor | null, handle: string): PublicProfile {
-  const user = db.prepare(`SELECT id, handle, display_name, name_chosen, created_at FROM users
+  const user = db.prepare(`SELECT id, handle, ${PUBLIC_NAME} AS display_name, created_at FROM users u
     WHERE handle = ? AND deleted_at IS NULL AND id > 0`).get(String(handle)) as
-    { id: number; handle: string; display_name: string; name_chosen: number; created_at: string } | undefined;
+    { id: number; handle: string; display_name: string; created_at: string } | undefined;
   const insider = !!user && (viewer?.user_id === user.id || isAdmin(db, viewer));
   if (!user || (!insider && profileWithheld(db, user.id))) throw new ServiceError("There is no one with that handle", 404);
   const listed = insider ? "1" : `NOT ${withheldSql("d", "u")}`;
   const decks = db.prepare(
     `SELECT d.id, d.slug, d.name, d.category, d.color_identity, d.parent_owner_handle, d.parent_slug, d.parent_name,
-            COALESCE((SELECT SUM(quantity) FROM deck_cards dc WHERE dc.deck_id = d.id AND dc.role != 'companion' AND dc.maybe = 0), 0) AS card_count
+            (SELECT TOTAL(quantity) FROM deck_cards dc WHERE dc.deck_id = d.id AND dc.role != 'companion' AND dc.maybe = 0) AS card_count
      FROM decks d JOIN users u ON u.id = d.user_id WHERE d.user_id = ? AND ${PUBLIC_DECK("d", "u")} AND ${listed} ORDER BY d.name`,
   ).all(user.id) as unknown as Array<{ id: number; slug: string; name: string; category: DeckCategory; color_identity: string; card_count: number; parent_owner_handle: string | null; parent_slug: string | null; parent_name: string | null }>;
   const commanders = db.prepare(
@@ -68,9 +68,7 @@ export function publicProfile(db: Database, viewer: Actor | null, handle: string
   const art = (deckId: number) => (commanders.all(deckId) as unknown as CardArt[]);
   return {
     handle: user.handle,
-    // A provider's name (often a real one) shows only where the person already
-    // shows it, on a Public deck's byline, or once they choose a name (§18.5).
-    display_name: insider || user.name_chosen || decks.length ? user.display_name : user.handle,
+    display_name: user.display_name,
     joined: user.created_at.slice(0, 7),
     banner: chosenArt(db, user.id, "banner"),
     avatar: avatar(db, user.id),

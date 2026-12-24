@@ -1,3 +1,4 @@
+import { checkCopies } from "./quantity.ts";
 import { withActivity } from "../activity.ts";
 import { requireDeckOwner } from "../actor.ts";
 // Forks and comparison (contract §5.3). A fork copies a deck's list,
@@ -82,7 +83,8 @@ export function forkDeck(db: Database, actor: Actor, source: DeckSource, name: s
         maybe: number;
         maybe_note: string;
         quantity: number;
-      }>)
+      }>) {
+        checkCopies(c.quantity);
         insCard.run(
           forkId,
           c.oracle_id,
@@ -92,6 +94,7 @@ export function forkDeck(db: Database, actor: Actor, source: DeckSource, name: s
           foreign ? "" : c.maybe_note,
           c.quantity,
         );
+      }
 
       const insSecondary = db.prepare("INSERT INTO deck_card_secondary_slots (deck_id, oracle_id, slot_id) VALUES (?, ?, ?)");
       for (const c of db.prepare("SELECT oracle_id, slot_id FROM deck_card_secondary_slots WHERE deck_id = ?").all(deckId) as unknown as { oracle_id: string; slot_id: number }[]) {
