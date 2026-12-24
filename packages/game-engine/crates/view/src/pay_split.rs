@@ -4,7 +4,9 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use crate::{
     Answer, Candidate, CostPart, Decision, GroupSpend, ManaFrom, ManaPool, ObjectHandle, PayAnswer,
-    Shape, Staging, Viewer, VisibleMana, VisibleManaRule, pay_staged::NamedColor,
+    Shape, Staging, Viewer, VisibleMana, VisibleManaRule,
+    pay_reads::{Strict, stricter},
+    pay_staged::NamedColor,
 };
 use mtg_contracts::mana_spend::{Fund, Kept, PAYMENT_ORDER, pay_parts, spend_keeping};
 use mtg_contracts::{Color, ManaCost, ManaPart, Quantity, SourceMarks};
@@ -134,19 +136,51 @@ pub(crate) struct Split {
     pub left: ManaCost,
     /// Every picked lot paid the part it was picked for.
     pub fits: bool,
+    /// Every stricter symbol is paid as it asks.
+    pub strict: bool,
 }
 
 impl Split {
     pub fn covered(&self) -> bool {
         self.fits && self.left.is_zero()
     }
+
+    /// The mana that `lots`, which this splits, spend. The color of what the
+    /// seat is still asked for isn't known, so that is left out.
+    pub fn spent(&self, lots: &[Lot]) -> Vec<Fund> {
+        let known = self.shares.iter().filter(|share| !lots[share.lot].asked);
+        known.map(|share| share.fund(lots)).collect()
+    }
+
+    /// The part of it that the seat picked, and the cost that leaves.
+    pub fn picked(&self, cost: &ManaCost, lots: &[Lot]) -> (Vec<Fund>, ManaCost) {
+        let mut left = cost.clone();
+        let mut funds = vec![];
+        for share in self.shares.iter().filter(|share| share.label.is_some()) {
+            take_part(&mut left, share.slot, &share.amount);
+            funds.push(share.fund(lots));
+        }
+        (funds, left)
+    }
+}
+
+impl Share {
+    fn fund(&self, lots: &[Lot]) -> Fund {
+        let lot = &lots[self.lot];
+        Fund {
+            color: lot.color,
+            from: lot.from,
+            amount: self.amount.clone(),
+        }
+    }
 }
 
 /// Splits `cost`: picks first, then its parts with a test, its colored symbols
 /// in order, and its generic mana. Unpicked mana goes in one order: what the activations made
 /// before the reserve, mana with a rule before the rest, then [`PAYMENT_ORDER`].
-/// Without `reserve`, only picked reserve pays.
-pub(crate) fn split(cost: &ManaCost, lots: &[Lot], reserve: bool) -> Split {
+/// Without `reserve`, only picked reserve pays. The symbols that `strict` makes
+/// stricter are paid as it asks when all of them can be, else like the others.
+pub(crate) fn split(cost: &ManaCost, strict: &[Strict], lots: &[Lot], reserve: bool) -> Split {
     let mut left = cost.clone();
     let mut shares = vec![];
     let mut fits = true;
@@ -178,6 +212,62 @@ pub(crate) fn split(cost: &ManaCost, lots: &[Lot], reserve: bool) -> Split {
             color,
         )
     });
+    let picked = Split {
+        shares,
+        left,
+        fits,
+        strict: strict.is_empty(),
+    };
+    if !strict.is_empty()
+        && let Some(cost) = stricter(&picked.left, strict)
+    {
+        let (mut paid, left) = pay_free(cost, free.clone());
+        if left.is_zero() {
+            // Told by the symbols of the cost itself.
+            let mut asked = strict.to_vec();
+            name_slots(&mut paid, &mut asked);
+            return Split {
+                shares: [picked.shares, paid].into_iter().flatten().collect(),
+                left,
+                strict: true,
+                ..picked
+            };
+        }
+    }
+    let (paid, left) = pay_free(picked.left, free);
+    Split {
+        shares: [picked.shares, paid].into_iter().flatten().collect(),
+        left,
+        ..picked
+    }
+}
+
+/// `shares` pay a stricter symbol: shares of the symbols it stands for.
+fn name_slots(shares: &mut Vec<Share>, strict: &mut [Strict]) {
+    let mut named = vec![];
+    for share in shares.iter_mut() {
+        for unit in strict.iter_mut().filter(|unit| unit.part() == share.slot) {
+            let amount = unit.amount.clone().min(share.amount.clone());
+            if !amount.is_zero() {
+                unit.amount.subtract(&amount);
+                share.amount.subtract(&amount);
+                named.push(Share {
+                    lot: share.lot,
+                    slot: unit.slot,
+                    label: None,
+                    amount,
+                });
+            }
+        }
+    }
+    shares.retain(|share| !share.amount.is_zero());
+    shares.extend(named);
+}
+
+/// Pays `left` from unpicked mana, in its order: what each part takes, and
+/// what stays unpaid.
+fn pay_free(mut left: ManaCost, mut free: Vec<(usize, &Lot, Quantity)>) -> (Vec<Share>, ManaCost) {
+    let mut shares = vec![];
     if !left.parts.is_empty() {
         let funds = free.iter().map(|(_, lot, spare)| Fund {
             color: lot.color,
@@ -218,7 +308,7 @@ pub(crate) fn split(cost: &ManaCost, lots: &[Lot], reserve: bool) -> Split {
         !need.is_zero()
     });
     pay(CostPart::Generic, &mut left.generic);
-    Split { shares, left, fits }
+    (shares, left)
 }
 
 /// Takes up to `amount` of one part off `cost`; what was taken.
@@ -382,6 +472,8 @@ pub struct ManaRun {
     owns: OwnCosts,
     /// The answers to the color questions that need no asking.
     named: Vec<NamedColor>,
+    /// What the payment's symbols ask besides, for those who read the mana.
+    strict: Vec<Strict>,
 }
 
 /// How a run pays its sources' own costs.
@@ -397,11 +489,13 @@ pub(crate) struct OwnCosts {
 impl ManaRun {
     pub fn new(staging: &Staging<'_>) -> Self {
         let (reserve, planned) = staging.picked_lots();
+        let (owns, strict) = staging.own_costs();
         Self {
             by_hand: staging.by_hand(),
             reserve,
             planned,
-            owns: staging.own_costs(),
+            owns,
+            strict,
             named: staging.named_colors(),
             ..Self::unpicked(None)
         }
@@ -418,6 +512,7 @@ impl ManaRun {
             activated: 0,
             owns: OwnCosts::default(),
             named: vec![],
+            strict: vec![],
         }
     }
 
@@ -544,8 +639,8 @@ impl ManaRun {
                 if !self.planned.is_empty() || lots.iter().any(own) {
                     return None;
                 }
-                let split = split(cost, &lots, last && !self.by_hand);
-                let covered = split.covered();
+                let split = split(cost, &self.strict, &lots, last && !self.by_hand);
+                let covered = split.covered() && (split.strict || last);
                 let shares = split
                     .shares
                     .into_iter()

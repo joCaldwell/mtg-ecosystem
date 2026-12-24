@@ -544,7 +544,7 @@ pub(crate) fn until_put(
     let reveal = reveal_until(step)?;
     let (puts, sentences) = puts(&reveal, rest, next)?;
     Some((|| {
-        let filter = until_filter(cx, reveal.filter)?;
+        let filter = card_filter(cx, reveal.filter, lower_card_filter)?;
         let you = kir::PlayerExpr::you(cx.context);
         // CR 701.20a: the found cards are bound inside the revealed prefix.
         let (shown, found) = (cx.vars.bind(), cx.vars.bind());
@@ -618,23 +618,6 @@ pub(crate) fn until_put(
         let source_block = cx.source_block;
         Ok((Instruction::Kernel { node, source_block }, sentences))
     })())
-}
-
-/// The filter a reveal "until" tests: a library card's printed
-/// characteristics, and one it shares with an object named before the reveal
-/// (CR 205.3m, 608.2h).
-fn until_filter(cx: &mut StepCx<'_>, printed: &ast::ObjectFilter) -> Result<kir::Pred, Failure> {
-    let mut plain = printed.clone();
-    let shared = crate::operands::shared_value(printed, &mut plain, |what| {
-        let object = referent::resolve(cx, what)?;
-        Ok(SetExpr::One { object })
-    })?;
-    if shared.is_none() {
-        return lower_card_filter(printed);
-    }
-    let mut filter = lower_card_filter(&plain)?;
-    filter.0.extend(shared);
-    Ok(filter)
 }
 
 /// CR 701.20a-b, 402.3: a player reveals their hand or cards at random from

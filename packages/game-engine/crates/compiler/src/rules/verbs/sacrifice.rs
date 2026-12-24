@@ -108,8 +108,10 @@ pub(super) fn lower(
         .then(|| pilot_amount(cx, &selection.count))
         .transpose()?;
     let mut source_filter = (*selection.filter).clone();
+    let compared = compared(cx, &selection.filter, &mut source_filter)?;
     let other = referent::other_atom(cx, &selection.filter, &mut source_filter)?;
     let mut filter = lower_sacrifice_filter(&source_filter, cx.context)?;
+    filter.0.extend(compared);
     filter.0.extend(other);
     Ok(wrap(
         cx,
@@ -245,7 +247,9 @@ fn lower_sacrifice_filter(filter: &ast::ObjectFilter, context: Context) -> Resul
                 Some([status]) if status == "attacking" => {
                     Ok(Pred(vec![Atom::Attacking { defender: None }]))
                 }
-                Some([status]) if status == "blocking" => Ok(Pred(vec![Atom::Blocking])),
+                Some([status]) if status == "blocking" => {
+                    Ok(Pred(vec![Atom::Blocking { attacker: None }]))
+                }
                 _ => Err(operand("sacrifice_filter", "combat_status")),
             })
             .collect::<Result<_, _>>()?;

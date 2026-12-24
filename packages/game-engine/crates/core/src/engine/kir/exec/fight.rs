@@ -67,10 +67,7 @@ fn fight_participant(
     let entry = txn.entry(frame.stack_id)?;
     Ok(match fighter {
         Ref::Source => Some(entry.source_id()?),
-        Ref::Target { slot } if frame.legal_targets.get(*slot as usize) == Some(&true) => {
-            txn.bound_object_target(entry, *slot as usize).copied()
-        }
-        Ref::Target { .. } => None,
+        Ref::Target { slot, member } => frame.legal_object(entry, TargetUse::of(slot, member)),
         Ref::AttachedTo => txn.source_host(entry)?,
         Ref::EventObject { role } => entry.kind.event_binding()?.live_object(txn, *role)?,
         // CR 400.7j, 603.7c: the permanent an earlier step left, or a created

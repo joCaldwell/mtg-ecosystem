@@ -394,6 +394,7 @@ fn phase_in_for_next_untap(
     }
     txn.reconcile_controllers()?;
     for &id in &ids {
+        last_known::forget_undone(txn.rules_mut(), id);
         tokens::settle_entry(txn, id, tokens::Entry::PhasedIn)?;
     }
     Ok(ids)

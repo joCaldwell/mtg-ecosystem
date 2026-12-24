@@ -418,15 +418,16 @@ fn walked_land(filter: &ast::ObjectFilter) -> Option<Pred> {
         return None;
     }
     for supertype in strings(&filter.supertypes) {
-        atoms.push(match supertype.as_str() {
-            "snow" => Atom::Snow,
-            "legendary" => Atom::Legendary,
-            _ => return None,
+        atoms.push(Atom::Supertype {
+            supertype: kir::Supertype::named(supertype)
+                .filter(|word| *word != kir::Supertype::Basic)?,
         });
     }
     match strings(&filter.non_supertypes) {
         [] => {}
-        [basic] if basic == "basic" => atoms.push(Atom::NotBasic),
+        [basic] if basic == "basic" => atoms.push(Atom::NotSupertype {
+            supertype: kir::Supertype::Basic,
+        }),
         _ => return None,
     }
     match strings(&filter.subtypes) {

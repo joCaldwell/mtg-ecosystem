@@ -3,8 +3,9 @@ import { DESIGNATED, rollLine } from '@multiverse/game-ui/badges';
 import { COLOR_WORDS } from './live-faces.ts';
 import { causer, END_WORDS, eventAt, ZONE_WORDS, type Draft, type Lines, type Offer } from './live-log-drafts.ts';
 import { seatHandle, type View } from './live-printings.ts';
+import { fromTop } from './library-words.ts';
 import { madeBy, type Under } from './log-causes.ts';
-import { amount, changeWords, joined, list, lossWords, lower, plural, sameCard, seatOwns, seatWords, type Card, type LogPart, type VisibleObject } from './log-lines.ts';
+import { amount, cardPart, changeWords, joined, list, lossWords, lower, plural, sameCard, seatOwns, seatWords, type Card, type LogPart, type VisibleObject } from './log-lines.ts';
 import { revealsIn } from './reveal-feed.ts';
 
 /** Mulligans and keeps from the opening's public tally. CR 103.5: a hand of
@@ -122,7 +123,7 @@ export function manaAdded(lines: Lines, view: View, was: ReadonlyMap<string, Vis
   }
 }
 
-const KEPT_WORDS = { regenerated: ' regenerated', shield_counter: ' wasn\'t destroyed (shield counter)', indestructible: ' wasn\'t destroyed (indestructible)', effect: ' wasn\'t destroyed' } as const;
+const KEPT_WORDS = { regenerated: ' regenerated', shield_counter: ' wasn\'t destroyed (shield counter)', indestructible: ' survived: indestructible', effect: ' wasn\'t destroyed' } as const;
 
 /** Each permanent that stayed when it would have been destroyed (CR 701.8,
  * 614.8), at its event: "Troll regenerated", its regeneration's own tap in
@@ -250,12 +251,16 @@ export function keyworded(lines: Lines, before: View, view: View, was: ReadonlyM
       : action.keyword === 'explore' || action.keyword === 'connive' ? [object ? { object } : departed ?? 'A permanent', action.keyword === 'explore' ? ' explored' : ' connived']
       : null;
     if (!head) continue;
-    const held = lines.take(madeBy(events, lines.causes, i)).flatMap(([first, ...rest]): LogPart[] => {
+    const made = madeBy(events, lines.causes, i);
+    // CR 701.22a: the headline says how many went to the bottom, which is public.
+    const bottomed = action.keyword === 'scry' ? [...made].reduce((n, k) => { const x = events[k]!; return n + (x.kind === 'library_placed' ? x.count : 0); }, 0) : 0;
+    const held = lines.take(made).flatMap(([first, ...rest]): LogPart[] => {
       const own = typeof first === 'object' && 'object' in first && first.object.handle === object?.handle, [lead, ...more] = own ? rest : [first!, ...rest];
       const brief = more.map((p) => (typeof p === 'string' ? p.replace(' from the library', '') : p));
       return typeof lead === 'string' ? [`, ${lower(lead.trimStart().replace(' from the library', ''))}`, ...brief] : [', ', lead!, ...brief];
     });
-    lines.add(player, [...head, ...held], { did: { what: 'keyword', cards, phrase: !departed && typeof head[0] === 'string' ? [lower(head[0]), ...head.slice(1)] : head } });
+    const said = !departed && typeof head[0] === 'string' ? [lower(head[0]), ...head.slice(1)] : head;
+    lines.add(player, [...head, ...held], { did: { what: 'keyword', cards, phrase: bottomed ? [...said, ` (${bottomed} to the bottom)`] : said } });
   }
 }
 
@@ -415,15 +420,53 @@ export function players(lines: Lines, before: View, view: View, events: readonly
 
 const SHUFFLED = { did: { what: 'shuffled' as const } };
 
+/** A look at another player's hand or library that this seat did not see (CR 402.3, 701.20e):
+ * who looked and where, never a card or a count. Once, and not beside a reveal of what was looked at. */
+export function looked(lines: Lines, view: View, events: readonly VisibleTableEvent[]): void {
+  const said = new Set<string>();
+  for (const [i, e] of events.entries()) {
+    if (e.kind !== 'looked_at') continue;
+    const cause = lines.causes[i], key = `${e.viewer} ${e.player} ${e.from.zone} ${cause}`;
+    if (said.has(key) || events.some((x, k) => x.kind === 'revealed' && x.player === e.player && x.from.zone === e.from.zone && lines.causes[k] === cause)) continue;
+    said.add(key);
+    const what = `looked at ${seatOwns(view, e.player)} ${e.from.zone === 'hand' ? 'hand' : 'library'}`;
+    lines.at = i;
+    lines.add(e.viewer, [`L${what.slice(1)}`], { did: { what: 'revealed', phrase: [what] } });
+  }
+}
+
+/** Cards another player's hand gave to a library (Lost Hours, CR 401.7), at core's moves: each named only when
+ * this seat held it, as a revealed or looked-at hand shows it, the rest a count. Your own read as their moves. */
+export function handed(lines: Lines, view: View, was: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+  const groups = new Map<string, { at: number; player: number; where: string; cards: VisibleObject[]; n: number }>();
+  for (const [i, e] of events.entries()) {
+    if (e.kind !== 'moved' || e.from.zone !== 'hand' || e.to.zone !== 'library' || e.from.owner === view.viewer) continue;
+    const where = e.depth ? ` ${fromTop(e.depth)} of the library` : e.position ? END_WORDS[e.position] : ' into the library';
+    const key = `${e.from.owner} ${where} ${lines.causes[i]}`, group = groups.get(key) ?? { at: i, player: e.from.owner, where, cards: [], n: 0 };
+    const held = e.previous ? was.get(e.previous) : undefined;
+    if (held?.oracle_id) group.cards.push(held);
+    group.n++;
+    groups.set(key, group);
+  }
+  for (const { at, player, where, cards, n } of groups.values()) {
+    const what: LogPart[] = cards.length ? list(cards, n - cards.length) : [n === 1 ? 'a card' : `${n} cards`];
+    lines.at = at;
+    lines.add(player, ['Put ', ...what, where], { did: { what: 'keyword', cards, n, phrase: ['put ', ...what, where] } });
+  }
+}
+
 /** Cards already in a library put on one end (CR 401.4), each named only when
- * core says this seat was shown it, the rest a count. */
+ * core says this seat was shown it, the rest a count. The owner who chose their order reads them top first. */
 export function placed(lines: Lines, events: readonly VisibleTableEvent[]): void {
   for (const [i, e] of events.entries()) {
     if (e.kind !== 'library_placed') continue;
     const cards = e.cards.map((oracle_id) => ({ oracle_id })), rest = e.count - cards.length;
-    const what: LogPart[] = cards.length ? list(cards, rest) : [plural(e.count, 'card')];
+    // One card has no order; equal cards apart in an order are each said.
+    const ordered = e.ordered && cards.length > 1;
+    const what: LogPart[] = ordered ? cards.flatMap((card, k): LogPart[] => [...(k ? [', '] : []), cardPart(card)]) : cards.length ? list(cards, rest) : [plural(e.count, 'card')];
+    const where = `${END_WORDS[e.end]}${ordered ? ', in this order' : ''}`;
     lines.at = i;
-    lines.add(e.owner, ['Put ', ...what, END_WORDS[e.end]], { did: { what: 'keyword', cards, n: e.count, phrase: ['put ', ...what, END_WORDS[e.end]] } });
+    lines.add(e.owner, ['Put ', ...what, where], { did: { what: 'keyword', cards, n: e.count, phrase: ['put ', ...what, where] } });
   }
 }
 
@@ -444,12 +487,15 @@ export function topped(lines: Lines, view: View, events: readonly VisibleTableEv
 }
 
 /** This seat's search that found nothing, before the shuffle that ends it: core sends no event for it.
- * Shown cards it may leave, the seat chose none if none left the library or was revealed. */
+ * Shown cards it may leave, the seat chose none if none left the library or was revealed, nor one it
+ * offered from a graveyard or hand searched with it. */
 export function searched(lines: Lines, view: View, events: readonly VisibleTableEvent[], offer: Offer): void {
   const own = view.viewer, shuffle = eventAt(events, (e) => e.kind === 'shuffled' && e.player === own);
   const at = offer.search === 'empty' ? shuffle ?? eventAt(events, (e) => e.kind === 'departed') : offer.search === 'open' ? shuffle : undefined;
   if (at === undefined) return;
-  if (offer.search === 'open' && events.some((e) => e.kind === 'library_placed' ? e.owner === own : (e.kind === 'moved' || e.kind === 'revealed') && e.from.zone === 'library' && e.from.owner === own)) return;
+  const outside = offer.outside ?? [];
+  if (offer.search === 'open' && events.some((e) => e.kind === 'library_placed' ? e.owner === own : (e.kind === 'moved' || e.kind === 'revealed') && e.from.zone === 'library' && e.from.owner === own
+    || (e.kind === 'moved' ? outside.includes(e.previous ?? '') : e.kind === 'revealed' && !!outside.length && e.player === own && e.from.zone !== 'library'))) return;
   const [said, phrase] = offer.search === 'empty' ? ['Found no matching cards', 'found no matching cards'] : ['Chose to find nothing', 'chose to find nothing'];
   lines.at = at - .5;
   lines.add(own, [said], { did: { what: 'keyword', cards: [], phrase: [phrase] } });
@@ -464,7 +510,7 @@ export function attached(lines: Lines, before: View, was: ReadonlyMap<string, Vi
     const from = (row: View['stack'][number]) => row.ability?.source.announced ?? row.triggered?.source?.announced ?? row.spell;
     const by = events.flatMap((e, at) => {
       const row = e.kind === 'departed' && e.outcome.result === 'resolved' ? before.stack.find((r) => r.handle === e.handle) : undefined;
-      return row && (from(row) === o.handle || row.targets.some((t) => t.announced === o.handle || t.announced === host.handle)) ? [{ at, own: from(row) === o.handle }] : [];
+      return row && (from(row) === o.handle || row.targets.some((t) => t.entity === 'object' && [o.handle, host.handle].includes(t.object.announced))) ? [{ at, own: from(row) === o.handle }] : [];
     });
     const only = by.length === 1 ? by[0]! : null;
     lines.at = only?.at;

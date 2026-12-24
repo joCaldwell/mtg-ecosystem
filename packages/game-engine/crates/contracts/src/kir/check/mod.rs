@@ -3,8 +3,7 @@
 use super::*;
 use crate::{
     BeginningStep, ChosenCostAction, ChosenObjectCost, FunctioningZone, Instruction, ObjectCost,
-    PermanentFilter, SpellProgram, SpellResolution, SpellTiming, TriggerCondition,
-    TriggeredAbility,
+    SpellProgram, SpellResolution, SpellTiming, TriggerCondition, TriggeredAbility,
 };
 
 mod amount;
@@ -41,9 +40,8 @@ mod union;
 
 use amount::{counts_distinct, counts_hidden_characteristics, public_event_object};
 pub(crate) use counters::counter_capabilities;
-use filter::{Controllers, candidate_move, candidate_move_check, without_attachment_host};
+pub(in crate::kir) use filter::names_object;
 pub use filter::{cost_characteristic_predicate, excludes_source};
-pub(in crate::kir) use filter::{hidden_card_filter, names_object};
 use kept::StepProducer;
 pub use kept::{Names, check_next};
 pub(crate) use mana::{
@@ -53,18 +51,17 @@ pub use mana::{immediate_mana_payment_supported, immediate_mana_program, mana_ab
 use queries::scan_env;
 pub use queries::{
     amount_reads_past, bound_reads, member_amount, needs_target, node_capabilities, past_reads,
-    reads_past, references_moved_object, target_slots, uses_links, visit_verbs,
+    reads_past, references_moved_object, target_slots, target_uses, uses_links, visit_verbs,
 };
 pub(crate) use queries::{
-    reads_linked_cards, reads_source, requires_target, source_free_condition, target_free_condition,
+    announced_read, reads_linked_cards, reads_source, requires_target, source_free_condition,
+    target_free_condition,
 };
 pub use reads::{
     CostRead, EventReads, cost_reads, event_players, event_reads, reads_event_subject,
 };
-use scope::{AbsentRead, bound_player, event_supplies};
-
-use target::{BoundReads, battlefield_target_atom, target_bound};
-pub(super) use target::{TargetSite, audit_target_predicate};
+use scope::{AbsentRead, event_supplies};
+pub(super) use target::TargetSite;
 #[doc(hidden)]
 pub use tokens::copy_capabilities;
 use union::union_shape;
@@ -188,6 +185,8 @@ pub struct DerivedRequirements {
     pub capabilities: BTreeSet<Capability>,
     /// Target occurrences the node reads (CR 601.2c).
     pub target_slots: BTreeSet<u32>,
+    /// Each pick or whole group a scan found named.
+    pub(crate) target_uses: BTreeSet<TargetUse>,
     pub event_player: bool,
     pub announced_x: bool,
     /// The reviews earned by the executor and operands of the checked node.
@@ -199,6 +198,7 @@ impl Default for DerivedRequirements {
         Self {
             capabilities: BTreeSet::new(),
             target_slots: BTreeSet::new(),
+            target_uses: BTreeSet::new(),
             event_player: false,
             announced_x: false,
             tiers: Tiers::ALL,
@@ -263,8 +263,8 @@ struct Walk<'a, 'e> {
     env: &'a Env<'e>,
     /// Collect references only: no scope, kind or audit judgement.
     scan: bool,
-    /// While proving a whole action, reject partial reads of this slot.
-    required_target: Option<u32>,
+    /// While proving a whole action, reject partial reads of this pick.
+    required_target: Option<TargetUse>,
     /// Scan only: a body read a card linked to its source, or a value its
     /// source's other abilities chose or recorded ([`uses_links`]).
     reads_links: bool,

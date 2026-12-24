@@ -195,7 +195,7 @@ fn play_spell(txn: &RulesTxn, task: &Task) -> Result<Resolved<Pred>, String> {
     let Node::Do(Verb::Play { spell, .. }) = txn.node_at(task)?.0 else {
         return Err("missing admitted resolution play".into());
     };
-    txn.measured_filter(task, &bound_values(task, spell)?)
+    txn.measured_filter(task, spell)
 }
 /// CR 402.3, 701.20e: whether a card of a pool only the chooser sees, their
 /// own hand or cards only they looked at, is still there. An empty hand is public.

@@ -1,13 +1,21 @@
 //! Amount, set, and board-filter admission per condition site.
 use crate::kir::{
-    Amount, Atom, DistinctCharacteristic, Domain, EventPattern, KirError, PlayerExpr, Pred, Ref,
-    SetExpr, Stat, ZoneExpr,
+    Amount, Atom, DistinctCharacteristic, Domain, EventPattern, KirError, Plain, PlayerExpr, Pred,
+    Ref, SetExpr, Stat, ZoneExpr, described,
 };
 
 use super::predicates::{
-    Subject, attachment_hosts, card_pred, collect_controllers, departure_role, facts_pred,
+    Subject, attachment_hosts, collect_controllers, departure_role, facts_pred,
 };
 use super::{Checker, CondSite, designation_domain, require, trigger_source, unread};
+
+/// CR 601.2c, 608.2b: a number a target's description compares with, read
+/// from the public game with the ability's controller as "you".
+pub(in crate::kir) fn reads_the_table(amount: &Amount) -> bool {
+    let site = CondSite::Activation { source: false };
+    let vars = vec![];
+    matches!(Checker { site, vars }.amount(amount), Ok(false))
+}
 
 impl Checker<'_> {
     /// Whether the amount can read as absent, or why the site can't read it.
@@ -41,7 +49,7 @@ impl Checker<'_> {
             CondSite::Duration { .. } => Err(unread("duration_amount")),
             // CR 119.1, 614.12: each existential member is a live seat
             // with public life and counters, including before the entrant moves.
-            CondSite::Static | CondSite::Entry
+            CondSite::Static { .. } | CondSite::Entry
                 if let Amount::LifeOf {
                     player:
                         PlayerExpr::Is {
@@ -58,8 +66,16 @@ impl Checker<'_> {
             {
                 require(self.vars.contains(id), "player")
             }
-            CondSite::Static => require(
-                crate::kir::statics::condition_amount(amount),
+            CondSite::Static { .. }
+                if let Amount::Greatest {
+                    over: Domain::Players { .. },
+                    ..
+                } = amount =>
+            {
+                return self.site_amount(amount);
+            }
+            CondSite::Static { moment } => require(
+                crate::kir::statics::condition_amount(amount, self.static_site(moment)),
                 "static_amount",
             ),
             CondSite::Entry => match amount {
@@ -149,7 +165,7 @@ impl Checker<'_> {
                 characteristic: DistinctCharacteristic::CardType,
             } => {
                 self.player(of)?;
-                require(card_pred(filter), "graveyard_filter")
+                require(described(&Plain::CARD, filter).is_ok(), "graveyard_filter")
             }
             // CR 107.3m, 603.4: a self-entry trigger reads the X of the
             // spell that became its source, zero for any other entry.
@@ -225,11 +241,11 @@ impl Checker<'_> {
     pub(super) fn set(&self, set: &SetExpr) -> Result<(), KirError> {
         match self.site {
             CondSite::Resolution { scope } => scope.set(set),
-            CondSite::Static => {
+            CondSite::Static { moment } => {
                 if let SetExpr::Matching { filter, .. } = set {
                     attachment_hosts(filter, Subject::Board)?;
                 }
-                require(crate::kir::statics::condition_set(set), "static_set")
+                require(self.static_site(moment).counts(set), "static_set")
             }
             // CR 611.2b: a battlefield set the duration reader counts.
             CondSite::Duration { .. } => match set {
@@ -259,14 +275,14 @@ impl Checker<'_> {
                     zone: ZoneExpr::Graveyards,
                     filter,
                 } if matches!(self.site, CondSite::Rule { .. }) => {
-                    require(card_pred(filter), "graveyard_filter")
+                    require(described(&Plain::CARD, filter).is_ok(), "graveyard_filter")
                 }
                 SetExpr::Matching {
                     zone: ZoneExpr::Graveyard { of },
                     filter,
                 } => {
                     self.player(of)?;
-                    require(card_pred(filter), "graveyard_filter")
+                    require(described(&Plain::CARD, filter).is_ok(), "graveyard_filter")
                 }
                 SetExpr::Matching {
                     zone: ZoneExpr::Hand { of },
@@ -294,7 +310,10 @@ impl Checker<'_> {
                             | CondSite::Rule { source: true }
                     ) =>
                 {
-                    require(card_pred(filter), "linked_exile_filter")
+                    require(
+                        described(&Plain::CARD, filter).is_ok(),
+                        "linked_exile_filter",
+                    )
                 }
                 _ => Err(unread("set")),
             },
@@ -323,7 +342,7 @@ impl Checker<'_> {
             };
             let bound = match (self.site, object) {
                 (_, Ref::Source)
-                | (CondSite::Static | CondSite::Trigger { .. }, Ref::AttachedTo) => true,
+                | (CondSite::Static { .. } | CondSite::Trigger { .. }, Ref::AttachedTo) => true,
                 (CondSite::Trigger { pattern }, Ref::EventObject { role }) => {
                     pattern.supplies_object(*role)
                 }

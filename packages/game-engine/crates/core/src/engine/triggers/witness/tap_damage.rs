@@ -1,5 +1,5 @@
 //! Tap-damage prediction for mana-production triggers.
-use crate::engine::triggers::{TriggerEventWitness, mana_producer_holds};
+use crate::engine::triggers::{TriggerEventWitness, holds};
 use crate::engine::{
     AttachmentHost, Color, CondCtx, FunctioningZone, Instruction, ManaEffect, Object, ObjectId,
     PlayerId, Quantity, RulesTxn, StackKind, mana_permanents,
@@ -158,7 +158,7 @@ pub(in crate::engine) fn tap_effects(
                     && (outputs.is_empty()
                         || produced
                             .is_none_or(|kind| kind.among(outputs.iter().flatten().copied())))
-                    && mana_producer_holds(txn, Some(holder), &pred, facts, players, &identity)
+                    && holds(&pred, Some(&facts), players, facts.facts.object, &identity)
             }
             _ => false,
         };

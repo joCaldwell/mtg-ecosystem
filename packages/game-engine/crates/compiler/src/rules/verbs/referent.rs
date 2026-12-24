@@ -16,7 +16,7 @@ use crate::references::{self, Resolved};
 use crate::resolution::vocabulary::{PlayerRelation, RefEntry, ResolvedRef};
 
 /// CR 115.1d, 608.2c: the announced target group a plural pronoun ("them",
-/// "each of them") names, as the set of its members' slots; each member is
+/// "each of them") names, as the set of its picks; each pick is
 /// acted on while it is still a legal target (CR 608.2b). `None` when the
 /// account's referent is not this program's target group.
 pub(super) fn target_group(
@@ -29,43 +29,28 @@ pub(super) fn target_group(
     let Some(resolved) = references::object(object) else {
         return Ok(None);
     };
-    let (selection, count) = match referent(&resolved) {
-        Ok(ResolvedRef::Target(target)) if cx.floor.targets == 0 => (
-            references::selection_of(target.slot),
-            cx.program.target_group(),
-        ),
-        Ok(ResolvedRef::SpellTarget(target)) if target.plural => {
-            let count = match cx.program.variable_target_count() {
-                Some(kir::VariableTargetCount::X | kir::VariableTargetCount::Computed { .. }) => {
-                    Some(1)
-                }
-                _ => cx.program.target_group(),
-            };
-            (Some(target.selection.clone()), count)
-        }
+    let selection = match referent(&resolved) {
+        Ok(ResolvedRef::Target(target)) => references::selection_of(target.slot),
+        Ok(ResolvedRef::SpellTarget(target)) if target.plural => Some(target.selection.clone()),
         _ => return Ok(None),
     };
-    let (Some(selection), Some(count)) = (selection, count) else {
+    // An earlier paragraph's slots are out of this block's slot map.
+    let Some(target) =
+        (cx.program.targets.iter()).find(|target| selection.as_ref() == Some(&target.selection_id))
+    else {
         return Ok(None);
     };
-    if cx
-        .program
-        .targets
-        .first()
-        .is_none_or(|t| t.selection_id != selection)
-    {
-        return Err(operand("object", "target:unbound"));
+    let slot = target.slot;
+    if !target.number.is_several() {
+        return Ok(None);
     }
-    let slots: Vec<u32> = (0..count as u32).collect();
-    for &slot in &slots {
-        if !battlefield(&cx.program.targets[slot as usize].domain) {
-            return Err(operand("object", "pronoun:nonpermanent_target"));
-        }
-        if moved(cx, object, Ref::Target { slot }) {
-            return Err(operand("object", "pronoun:moved_target"));
-        }
+    if target.permanent().is_none() {
+        return Err(operand("object", "pronoun:nonpermanent_target"));
     }
-    Ok(Some(SetExpr::Targets { slots }))
+    if moved(cx, object, Ref::target(slot)) {
+        return Err(operand("object", "pronoun:moved_target"));
+    }
+    Ok(Some(SetExpr::group(slot)))
 }
 
 /// CR 603.2c, 608.2c: the members of the grouped event named by the account.
@@ -242,26 +227,20 @@ fn unmeasured_board_set(
         ast::ObjectRef::Each(set) => &set.filter,
         _ => return lower_board_set(what, cx.context, cx.x.is_none()),
     };
-    let Some(host) = filter.attached_to.as_deref() else {
-        return lower_board_set(what, cx.context, cx.x.is_none());
-    };
-    let ast::DamageHistoryPredicateSourceTo::ObjectRef(host) = host else {
-        return Err(operand("filter", "attached_to:player"));
-    };
-    let host = permanent(cx, host)?;
+    let related = relations(filter, |other| permanent(cx, other))?;
     let mut plain = what.clone();
     match &mut plain {
-        ast::ObjectRef::All(set) => set.filter.attached_to = None,
-        ast::ObjectRef::Each(set) => set.filter.attached_to = None,
+        ast::ObjectRef::All(set) => take_relations(&mut set.filter),
+        ast::ObjectRef::Each(set) => take_relations(&mut set.filter),
         _ => unreachable!("checked set shape"),
     }
-    let SetExpr::Matching { zone, mut filter } =
-        lower_board_set(&plain, cx.context, cx.x.is_none())?
-    else {
-        unreachable!("board set lowering always matches the battlefield");
-    };
-    filter.0.push(Atom::AttachedTo { host });
-    Ok(SetExpr::Matching { zone, filter })
+    Ok(match lower_board_set(&plain, cx.context, cx.x.is_none())? {
+        SetExpr::Matching { zone, mut filter } => {
+            filter.0.extend(related);
+            SetExpr::Matching { zone, filter }
+        }
+        set => set,
+    })
 }
 
 /// CR 608.2c: the object `object` names.
@@ -292,12 +271,12 @@ pub(super) fn permanent(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<
     {
         return Err(operand("object", "pronoun:departed_event"));
     }
-    if let Ref::Target { slot } = resolved
+    if let Ref::Target { slot, .. } = resolved
         && !cx
             .program
             .targets
             .get(slot as usize)
-            .is_some_and(|target| battlefield(&target.domain))
+            .is_some_and(|target| target.permanent().is_some())
     {
         return Err(operand("object", "pronoun:nonpermanent_target"));
     }
@@ -318,11 +297,16 @@ pub(super) fn permanent(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<
 pub(super) fn watched(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Watched, Failure> {
     if matches!(object, ast::ObjectRef::Target(_)) {
         let slot = super::targets::printed_target(cx, object, TargetRequirement::Permanent)?;
-        return Ok(Watched::Taken(Source::Target(slot)));
+        return Ok(Watched::Taken(Source::Target(kir::TargetUse {
+            slot,
+            member: None,
+        })));
     }
     Ok(match permanent(cx, object)? {
         Ref::Source => Watched::Source,
-        Ref::Target { slot } => Watched::Taken(Source::Target(slot)),
+        Ref::Target { slot, member } => {
+            Watched::Taken(Source::Target(kir::TargetUse { slot, member }))
+        }
         Ref::EventObject { role } => Watched::Taken(Source::Event(role)),
         Ref::Past {
             of: kir::Past::Kept { id },
@@ -371,22 +355,17 @@ pub(super) fn own_graveyard_card(
     if !matches!(object, ast::ObjectRef::It(_) | ast::ObjectRef::That(_)) {
         return Ok(None);
     }
-    let Ok(Ref::Target { slot }) = convert(cx, object, true) else {
+    let Ok(Ref::Target { slot, .. }) = convert(cx, object, true) else {
         return Ok(None);
     };
-    match cx
-        .program
-        .targets
-        .get(slot as usize)
-        .map(|target| &target.domain)
-    {
-        Some(TargetDomain::OwnGraveyardCard | TargetDomain::OwnGraveyardCreatureCard) => {}
-        Some(TargetDomain::GraveyardCard { .. } | TargetDomain::PlayerGraveyardCards { .. }) => {
+    match cx.program.targets.get(slot as usize) {
+        Some(target) if target.is_own_graveyard() => {}
+        Some(target) if target.graveyard().is_some() => {
             return Err(operand("object", "pronoun:graveyard_entry_owner"));
         }
         _ => return Err(operand("object", "pronoun:noncard_entry")),
     }
-    if moved(cx, object, Ref::Target { slot }) {
+    if moved(cx, object, Ref::Target { slot, member: None }) {
         return Err(operand("object", "pronoun:moved_target"));
     }
     Ok(Some(slot))
@@ -434,11 +413,6 @@ pub(super) fn acted_on(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Set
     }
     if let Some(group) = target_group(cx, what)? {
         return Ok(group);
-    }
-    if let Some(count) = cx.bind_optional_target_group(what)? {
-        return Ok(SetExpr::Targets {
-            slots: (0..count).collect(),
-        });
     }
     match pronoun(cx, what)? {
         Some(pronoun) => Ok(pronoun),
@@ -503,6 +477,9 @@ pub(super) fn pronoun(
     if let Some(set) = named::live(cx, object)? {
         return Ok(Some(set));
     }
+    if let Some(set) = target_group(cx, object)? {
+        return Ok(Some(set));
+    }
     match object {
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => Ok(Some(SetExpr::One {
             object: permanent(cx, object)?,
@@ -557,7 +534,12 @@ fn taken_target(cx: &StepCx<'_>, slot: i64) -> Option<(u32, bool)> {
         return None;
     }
     let (slot, permanent) = cx.vars.takes.target(&selection)?;
-    Some((cx.vars.takes.take(Source::Target(slot)), permanent))
+    Some((
+        cx.vars
+            .takes
+            .take(Source::Target(kir::TargetUse { slot, member: None })),
+        permanent,
+    ))
 }
 
 /// CR 603.7c, 608.2h: the facts of what the creator's event or target was:
@@ -656,12 +638,12 @@ pub(super) fn successor(
 /// information, so it is not a damage source here.
 pub(super) fn damage_source(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Failure> {
     match convert(cx, object, false)? {
-        resolved @ Ref::Target { slot } => {
+        resolved @ Ref::Target { slot, .. } => {
             if !cx
                 .program
                 .targets
                 .get(slot as usize)
-                .is_some_and(|target| battlefield(&target.domain))
+                .is_some_and(|target| target.permanent().is_some())
             {
                 return Err(operand("object", "pronoun:nonpermanent_target"));
             }
@@ -842,9 +824,11 @@ fn related(cx: &mut StepCx<'_>, of: &ResolvedRef) -> Result<Ref, Failure> {
         ResolvedRef::Source(_) => Ref::Source,
         ResolvedRef::Target(target) => Ref::Target {
             slot: slot(cx, target.slot)?,
+            member: None,
         },
         ResolvedRef::SpellTarget(target) => Ref::Target {
             slot: spell_slot(cx, target)?,
+            member: None,
         },
         ResolvedRef::AttachedTo(_) => Ref::AttachedTo,
         ResolvedRef::SourceSuccessor(_) => Ref::SourceSuccessor,
@@ -885,9 +869,11 @@ fn convert(cx: &mut StepCx<'_>, object: &ast::ObjectRef, acting: bool) -> Result
         ResolvedRef::Source(_) => Ref::Source,
         ResolvedRef::Target(target) => Ref::Target {
             slot: slot(cx, target.slot)?,
+            member: None,
         },
         ResolvedRef::SpellTarget(target) => Ref::Target {
             slot: spell_slot(cx, target)?,
+            member: None,
         },
         ResolvedRef::AttachedTo(_) => Ref::AttachedTo,
         ResolvedRef::SourceSuccessor(_) => Ref::SourceSuccessor,
@@ -932,9 +918,11 @@ pub(super) fn other_antecedent(
         ResolvedRef::Source(_) => return Ok(None),
         ResolvedRef::Target(target) => Ref::Target {
             slot: slot(cx, target.slot)?,
+            member: None,
         },
         ResolvedRef::SpellTarget(target) => Ref::Target {
             slot: spell_slot(cx, target)?,
+            member: None,
         },
         ResolvedRef::EventObject(event) => Ref::EventObject {
             role: accounted_event_object(cx, event)?,
@@ -980,12 +968,4 @@ fn spell_slot(
         .find(|target| target.selection_id == selection)
         .map(|target| target.slot)
         .ok_or_else(|| operand("object", "target:unbound"))
-}
-
-/// CR 110.1: a target in this domain is a permanent.
-fn battlefield(domain: &TargetDomain) -> bool {
-    matches!(
-        domain,
-        TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
-    )
 }

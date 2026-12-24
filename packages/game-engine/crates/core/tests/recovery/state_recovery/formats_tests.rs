@@ -2,6 +2,7 @@
 //! as generated `crates/core/formats/*.shape` files.
 //! Observation's wire is the SDK schema snapshot (`sdk_schema_export`).
 use super::*;
+use mtg_contracts::kir::{Pred, StackPlace, TargetKind};
 use mtg_contracts::{
     CastDeparture, CastForm, CastKeyword, CastOption, CastRole, CastZone, ModeCost, canonical,
 };
@@ -553,22 +554,23 @@ fn stack_target_and_shields() -> Game {
     let mut cat = W.get().clone();
     let shield = kir::Replacement {
         uses: kir::ReplacementUses::Next,
-        ..kir::Replacement::regeneration(kir::Scope::one(kir::Ref::Target { slot: 0 }))
+        ..kir::Replacement::regeneration(kir::Scope::one(kir::Ref::target(0)))
     };
     let i0 = json!([{"node": {"do": {"replacement": shield, "until": "end_of_turn", "verb": "install_replacement"}}, "op": "kernel", "source_block": 0}]).to_string();
     let i0 = i0.as_str();
     let i1 = r#"[{"node":{"do":{"verb":"counter","what":{"ref":"target","slot":0}}},"op":"kernel","source_block":0}]"#;
     let sp = [
-        ("Unsummon", TargetDomain::BattlefieldPermanent, i0),
-        ("Giant Growth", TargetDomain::stack_spells(), i1),
+        ("Unsummon", TargetKind::permanent(Pred::creatures()), i0),
+        (
+            "Giant Growth",
+            TargetKind::stack(StackPlace::SPELLS, Pred::default()),
+            i1,
+        ),
     ];
-    for (name, dom, inst) in sp {
+    for (name, kind, inst) in sp {
         patch_def(&mut cat, name, |s| {
             let p = s.spell.as_mut().unwrap();
-            let bf = dom == TargetDomain::BattlefieldPermanent;
-            p.targets[0].filter =
-                bf.then(|| PermanentFilter::any().with_types([CardKind::Creature]));
-            (p.targets[0].domain, p.instructions) = (dom, j(inst));
+            (p.targets[0].things, p.instructions) = (vec![kind.clone()], j(inst));
         });
     }
     let h = "Unsummon;Unsummon;Unsummon;Giant Growth";
@@ -650,7 +652,8 @@ fn registered_move_capture() -> Game {
 fn registered_death_watch() -> Game {
     let raw = r#"[{"node":{"delayed":{"ability":{"functioning_zone":"command","condition":{"event":{"pattern":{"event":"dies","object":[{"atom":"is","object":{"ref":"past","of":{"past":"kept","id":0},"role":"objects"}}]}}},"program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"amount":{"amount":"fixed","value":"1"},"player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"verb":"draw"}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}},"waits":{"times":"next","until":"end_of_turn"},"take":[{"id":0,"from":{"take":"target","slot":0}}]}},"op":"kernel","source_block":0}]"#;
     let cat = edit_sp(W, "Unsummon", |p| {
-        (p.targets[0].filter, p.instructions) = (Some(PermanentFilter::any()), j(raw));
+        let any = TargetKind::permanent(Pred::default());
+        (p.targets[0].things, p.instructions) = (vec![any], j(raw));
     });
     let mut g = g4(cat, "Unsummon", "1:Sol Ring;0:Island", "Island");
     cast_res(&mut g, 0, Some(1), &[2]);
@@ -680,7 +683,8 @@ fn installed_move_replacement_shape(nested: bool) -> Game {
         r#"[{"node":{"do":{"replacement":{"change":{"instead":"destination","to":{"to":"exile"}},"event":{"event":"move","from":{"zone":"battlefield"},"object":{"filter":[{"atom":"is","object":{"ref":"target","slot":0}}],"scope":"matching"},"to":{"zone":"graveyards"}}},"until":"end_of_turn","verb":"install_replacement"}},"op":"kernel","source_block":0}]"#
     };
     let cat = edit_sp(W, "Unsummon", |p| {
-        (p.targets[0].filter, p.instructions) = (Some(PermanentFilter::any()), j(raw));
+        let any = TargetKind::permanent(Pred::default());
+        (p.targets[0].things, p.instructions) = (vec![any], j(raw));
     });
     let mut g = g4(cat, "Unsummon", "1:Sol Ring;0:Island", "Island");
     cast_res(&mut g, 0, Some(1), &[2]);
@@ -945,7 +949,7 @@ fn mana_and_cost_games() -> (Vec<Game>, Game) {
     assert!(matches!(g.req().reason, Reason::Mana { .. }));
     push_r(&mut out, g);
 
-    let rest_r = r#"{"on_spend":{"effect":"cannot_be_countered","spell":[{"atom":"legendary"}]},"permit":[{"filter":[{"alternatives":[[{"atom":"type","kind":"sorcery"}],[{"atom":"legendary"}]],"atom":"any_of"}],"purchase":"spell"},{"battlefield":true,"purchase":"activation","source":[{"atom":"type","kind":"artifact"}]}]}"#;
+    let rest_r = r#"{"on_spend":{"effect":"cannot_be_countered","spell":[{"atom":"supertype","supertype":"legendary"}]},"permit":[{"filter":[{"alternatives":[[{"atom":"type","kind":"sorcery"}],[{"atom":"supertype","supertype":"legendary"}]],"atom":"any_of"}],"purchase":"spell"},{"battlefield":true,"purchase":"activation","source":[{"atom":"type","kind":"artifact"}]}]}"#;
     let cat = edit_def(W, "Llanowar Elves", |p| {
         p.mana_abilities[0].spend_restriction = Some(j(rest_r))
     });
@@ -1262,7 +1266,7 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
 
     let mut cat = W.get().clone();
     let shock = r#"{"functioning_zone":"battlefield","effect":{"pay_life_or_enter_tapped":{"amount":"2"}}}"#;
-    let cp_t = r#"[{"slot":0,"selection_id":"line:0:7","chooser":"controller","stage":"announcement","domain":"battlefield_permanent","filter":{"types":["land"],"non_types":[],"non_colors":[],"opponent":false}}]"#;
+    let cp_t = r#"[{"slot":0,"selection_id":"line:0:7","chooser":"controller","stage":"announcement","things":[{"place":{"at":"battlefield"},"is":[{"atom":"type","kind":"land"}]}]}]"#;
     let cp_i = r#"[{"op":"kernel","source_block":0,"node":{"do":{"verb":"create_tokens","controller":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"parts":[{"count":{"amount":"fixed","value":"2"},"token":{"token":"copy","original":{"ref":"target","slot":0}}}]}}}]"#;
     patch_def(&mut cat, "Swamp", |l| l.static_abilities.push(j(shock)));
     patch_def(&mut cat, "Unsummon", |s| {
@@ -1473,7 +1477,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     // CR 122.5: counter-kind choice, suspended credit and signed result.
     let mut cat = qty_repl_cat();
     patch_def(&mut cat, "Darksteel Relic", |d| {
-        d.activated.push(j(r#"{"cost":[{"cost":{"colored":[],"generic":"1"},"term":"mana"},{"term":"tap_source"}],"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"choose":{"body":{"do":{"amount":{"amount":"fixed","value":"1"},"counter":{"chosen":{"var":0}},"from":{"ref":"target","slot":0},"to":{"set":"one","object":{"ref":"target","slot":1}},"verb":"transfer_counters"}},"chooser":{"by":"decision","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}}},"domain":{"domain":"value","kind":{"value":"counter_kind"}},"var":0}},"op":"kernel","source_block":1}],"resolution":"instructions","targets":[{"chooser":"controller","domain":"controlled_battlefield_permanent","filter":{"non_colors":[],"non_types":[],"opponent":false,"types":[]},"selection_id":"line:1:8","slot":0,"stage":"announcement"},{"announcement":{"distinct_from":[0]},"chooser":"controller","domain":"battlefield_permanent","filter":{"non_colors":[],"non_types":[],"opponent":false,"types":[]},"selection_id":"line:1:15","slot":1,"stage":"announcement"}],"timing":"main_phase"}}"#))
+        d.activated.push(j(r#"{"cost":[{"cost":{"colored":[],"generic":"1"},"term":"mana"},{"term":"tap_source"}],"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"choose":{"body":{"do":{"amount":{"amount":"fixed","value":"1"},"counter":{"chosen":{"var":0}},"from":{"ref":"target","slot":0},"to":{"set":"one","object":{"ref":"target","slot":1}},"verb":"transfer_counters"}},"chooser":{"by":"decision","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}}},"domain":{"domain":"value","kind":{"value":"counter_kind"}},"var":0}},"op":"kernel","source_block":1}],"resolution":"instructions","targets":[{"chooser":"controller","things":[{"place":{"at":"battlefield"},"is":[{"atom":"controlled_by","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}}}]}],"selection_id":"line:1:8","slot":0,"stage":"announcement"},{"distinct_from":[0],"chooser":"controller","things":[{"place":{"at":"battlefield"}}],"selection_id":"line:1:15","slot":1,"stage":"announcement"}],"timing":"main_phase"}}"#))
     });
     let mut g = g4(
         cat,
@@ -1636,12 +1640,12 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     out.push(lg.snapshot().unwrap());
 
     // Retarget shapes
-    let sh_d = r#"{"stack":{"classes":["spell"],"target_count":1}}"#;
+    let sh_d = r#"[{"place":{"at":"stack","holds":{"spells":true,"chosen":1}}}]"#;
     let sh_i = r#"[{"op":"kernel","source_block":0,"node":{"do":{"verb":"retarget_stack_object","what":{"ref":"target","slot":0},"mode":"change_all"}}}]"#;
     let oid = "c6f805c0-7d5a-4b31-a6e8-0a0000000001";
     let cat = clone_def("Lightning Bolt", "Single-target change", oid, |sh| {
         let p = sh.spell.as_mut().unwrap();
-        (p.targets[0].domain, p.instructions) = (j(sh_d), j(sh_i));
+        (p.targets[0].things, p.instructions) = (j(sh_d), j(sh_i));
     });
     let h = "Lightning Bolt;Single-target change";
     let mut rg = g4(cat, h, "0:Mountain;0:Mountain", "Mountain");
@@ -1769,7 +1773,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         [{"proposal": "destroy_permanent", "object": obj}, {"object": obj, "replacement": 1, "prevented": true, "undestroyed": "regenerated"}],
         [{"proposal": "destroy_permanent", "object": obj}, {"object": obj, "prevented": true, "undestroyed": {"effect": {"source": obj}}}],
         [{"proposal": "draw_attempt", "player": 0, "inherited":[key]}, {}],
-        [{"proposal": "counter_stack_object", "target": 0, "countering": 1, "domain": {"stack": {"classes": ["spell", "activated_ability"], "predicate": [{"atom": "not_type", "kind": "creature"}]}}}, {}],
+        [{"proposal": "counter_stack_object", "target": 0, "countering": 1}, {}],
         [{"proposal": "destroy_permanent", "object": obj}, {"movement": {"previous": obj, "successor": next, "from": {"zone": "battlefield"}, "destination": {"zone": "exile"}, "redirect": {"proposed_destination": {"zone": "graveyard", "owner": 0}, "destination": {"zone": "exile"}, "applied": [{"by": "effect", "effect": {"effect": "static_ability", "source": obj, "ability": 0}}], "printed": {"key": {"card": obj.card}, "ability": 0}}}}]
     ]);
     sa["trace"]["records"] = json!([batch_val(mid, sa_pairs)]);
@@ -2011,7 +2015,7 @@ fn saved_work_shape_fingerprint_is_pinned_to_work_version() {
     saved["data"]["task"]["builder"]["decision"] = dec;
     samples.push(jstr(&saved));
 
-    let ct = r#"{"slot":0,"selection_id":"line:0:0","chooser":"controller","stage":"announcement","domain":"battlefield_permanent","filter":{"types":["creature"],"non_types":[],"non_colors":[],"opponent":false,"predicate":[{"atom":"counters","counter":null,"cmp":"exactly","value":"0"}]}}"#;
+    let ct = r#"{"slot":0,"selection_id":"line:0:0","chooser":"controller","stage":"announcement","things":[{"place":{"at":"battlefield"},"is":[{"atom":"type","kind":"creature"},{"atom":"counters","counter":null,"cmp":"exactly","value":"0"}]}]}"#;
     let cat = edit_sp(B, "Unsummon", |p| p.targets[0] = j(ct));
     let mut cg = g0(cat, "Unsummon", "0:Grizzly Bears;0:Island");
     Driver::cast(&mut cg, CardId(0));

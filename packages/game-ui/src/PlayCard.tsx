@@ -164,8 +164,8 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   const overlays = <PlayCardOverlays card={card} size={size} ids={ids} attacks={attacks} spent={spent} edge={edge} showText={showText}
     coveredCount={covered.length} tuckedCount={tucked.length} counterButton={counterButton} counting={counting} editCounters={editCounters} cardRef={cardRef} />;
   return <div className={styles.slot} data-size={size} data-tapped={card.tapped || undefined} data-edge={edge || undefined} data-stacked={ids.length > 1 || undefined}
-    data-committed={card.committed || undefined} data-face-down={card.faceDown || undefined} data-set-aside={card.setAside || undefined} data-phased-out={card.phasedOut || undefined} data-attacking={attack ? '' : undefined}
-    data-tone={(attack ?? enchanting)?.tone ?? card.onStack?.tone} data-casting={card.onStack?.casting || undefined} data-lifted={lifted || undefined}
+    data-committed={card.committed || undefined} data-face-down={card.faceDown || undefined} data-set-aside={card.setAside || undefined} data-phased-out={card.phasedOut || undefined} data-attacking={attack ? '' : undefined} data-side={card.side ? '' : undefined}
+    data-tone={(attack ?? enchanting ?? card.side)?.tone ?? card.onStack?.tone} data-casting={card.onStack?.casting || undefined} data-lifted={lifted || undefined}
     data-play-slot="" data-play-ids={encodeHandles(ids)} data-play-first={ids[0]}
     style={tucked.length || slivers.length ? { ...style, ...(tucked.length ? { '--game-tucked': tucked.length } : {}), ...(slivers.length ? { '--game-slivers': slivers.length } : {}) } as CSSProperties : style}>
     {tucked.map((attached, index) => <PlayCardView key={attached.id} card={attached} zone={zone} size="tucked"

@@ -1,8 +1,6 @@
 use super::costs::{cost_conditions, spell_costs, ungated};
-use super::targets::{
-    domain, reject_unannounced_search_x, validate_division, validate_target_bindings,
-};
-use super::{ACTIVATED, SPELL, TRIGGERED, cell, name};
+use super::targets::{reject_unannounced_search_x, validate_division, validate_program_targets};
+use super::{cell, name};
 use crate::*;
 
 /// One ordinary instruction program of any context.
@@ -104,22 +102,25 @@ pub(super) fn validate_program(
     {
         return cell("program", "undeclared_cost_condition");
     }
-    let bit = match context {
-        Context::Spell => SPELL,
-        Context::Activated => ACTIVATED,
-        Context::Triggered => TRIGGERED,
-    };
-    if let Some(t) = p.targets.iter().find(|t| {
-        domain(&t.domain).is_none_or(|(_, contexts)| contexts & bit == 0)
-            || t.chooser != Chooser::Controller
-            || t.stage != EvaluationStage::Announcement
-    }) {
-        return cell("target", format!("{}:{}", name(&t.domain), name(&context)));
+    if let Some(t) = p
+        .targets
+        .iter()
+        .find(|t| t.chooser != Chooser::Controller || t.stage != EvaluationStage::Announcement)
+    {
+        return cell(
+            "target",
+            format!("{}:announcement:{}", t.slot, name(&context)),
+        );
     }
     // CR 107.3a, 107.3m: a trigger reading an earlier cast's X has
     // no announcement of its own for these comparisons.
     if !announced_x || context == Context::Triggered {
-        if p.targets.iter().any(TargetSpec::has_announced_x_bound) {
+        let bound = |target: &TargetSpec| {
+            target.has_announced_x_bound()
+                || matches!(&target.together, Some(Together::TotalAtMost { amount, .. })
+                    if amount.is_announced_x() && !announced_x)
+        };
+        if p.targets.iter().any(bound) {
             return cell("target", "comparison_requires_announced_x");
         }
         reject_unannounced_search_x(p)?;
@@ -129,12 +130,15 @@ pub(super) fn validate_program(
     // trigger is put on the stack; those trigger-time reads (core
     // `api/decision/build.rs`, `divided_counters.rs`) have no admitted
     // consumer yet.
-    if matches!(p.variable_target_count(), Some(kir::VariableTargetCount::X)) && !announced_x {
+    if p.targets.iter().any(|t| t.number.is_x()) && !announced_x {
         return cell("target", "variable_group_requires_announced_x");
     }
     // CR 601.2c, 603.3d: a computed count is read once, as the targets are
     // announced; it may read nothing that exists only later.
-    if let Some(kir::VariableTargetCount::Computed { count }) = p.variable_target_count() {
+    for target in &p.targets {
+        let Some(count) = target.number.computed_count() else {
+            continue;
+        };
         let own = if modal && context == Context::Spell {
             &[]
         } else {
@@ -145,16 +149,16 @@ pub(super) fn validate_program(
         }
         // An exact count is checked against the payments the spell keeps, so
         // it reads nothing else, and it is never zero (CR 115.6).
-        if p.minimum_target_count() > 0
+        if !target.number.is_optional()
             && !(context == Context::Spell && count.per_payment().is_some_and(|n| n.base > 0))
         {
             return cell("target", "exact_computed_count");
         }
     }
     if let Some(division) = &p.division {
-        validate_division(p, division)?;
+        validate_division(p, division, context, own)?;
     }
-    validate_target_bindings(p, Some(context), modal, event, linked_type)?;
+    validate_program_targets(p, Some(context), modal, event, linked_type)?;
     let env = kir::Env {
         cast_options: own,
         given: None,
@@ -200,6 +204,12 @@ pub(super) fn validate_program(
                 .target_slots,
         );
     }
+    // CR 601.2c: a player only another target's description names is announced.
+    used.extend(
+        (p.targets.iter())
+            .filter_map(|target| target.owned_by())
+            .filter_map(|player| player.target_slot()),
+    );
     if used.len() != p.targets.len() {
         return Err("unused target occurrence".into());
     }
@@ -324,7 +334,10 @@ fn survives_lost_target(node: &kir::Node, ability: bool) -> bool {
         slots.is_empty()
             || node.verb().is_some()
                 && (slots.len() == 1
-                    || joint && slots.iter().all(|&slot| kir::requires_target(node, slot)))
+                    || joint
+                        && kir::target_uses(node)
+                            .into_iter()
+                            .all(|target| kir::requires_target(node, target)))
     };
     match node.unnamed() {
         kir::Node::Seq(steps) => steps.iter().all(action),
@@ -335,7 +348,9 @@ fn survives_lost_target(node: &kir::Node, ability: bool) -> bool {
             slots.is_empty()
                 || acted.verb().is_some()
                     && slots.len() == 1
-                    && slots.iter().all(|&slot| kir::needs_target(node, slot))
+                    && kir::target_uses(node)
+                        .into_iter()
+                        .all(|target| kir::needs_target(node, target))
         }
         node => action(node),
     }
@@ -388,7 +403,6 @@ pub(in crate::kir) fn modal_shape(
         || base.functioning_zone != FunctioningZone::Stack
         || base.resolution != SpellResolution::Instructions
         || !base.targets.is_empty()
-        || base.variable_target_count().is_some()
         || !base.instructions.is_empty()
     {
         return cell("modal", "announcement_shape");
@@ -417,25 +431,17 @@ pub(in crate::kir) fn modal_shape(
                 .instructions
                 .iter()
                 .any(|i| i.source_block() != modal.source_block)
+            || (variant.targets.len() > 1 && context == Context::Activated)
             || (variant.targets.len() > 1
-                && match context {
-                    // CR 115.3: one counted group is one occurrence.
-                    Context::Spell => {
-                        variant.target_group().is_none() && !variant.independent_routes(true)
-                    }
-                    Context::Triggered => false,
-                    Context::Activated => true,
-                })
-            || (variant.targets.len() > 1
-                && variant.target_group().is_none()
                 && variant.instructions.iter().any(|instruction| {
                     let Instruction::Kernel { node, .. } = instruction;
-                    // CR 608.2b: one action over every target as a set
-                    // still acts on the legal ones.
-                    let whole = !ability && variant.whole_target_set(node);
-                    !whole && !survives_lost_target(node, ability)
+                    // CR 608.2b: an action still acts on the targets that
+                    // are left.
+                    let survives = kir::target_uses(node)
+                        .into_iter()
+                        .all(|target| variant.survives_without(node, target));
+                    !survives && !survives_lost_target(node, ability)
                 }))
-            || (ability && variant.has_optional_targets())
         {
             return cell("modal", "selection_shape");
         }

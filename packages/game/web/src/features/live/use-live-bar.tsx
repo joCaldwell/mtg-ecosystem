@@ -9,7 +9,7 @@ import { decisionImage, type PrintedSource, type View } from '../../presentation
 import type { LiveDecisionDraft } from '../../session/live-decision.ts';
 import type { TrailStep } from '../../session/read-state.ts';
 import { othersChoice, waitingTitle } from './choosing.ts';
-import type { LivePassed, LivePrimary } from './LiveBar.tsx';
+import type { LivePassed, LivePrimary, PassOffer } from './LiveBar.tsx';
 import { livePicture, liveThumb } from './live-media.tsx';
 import { sourceName, type LiveBeats, type Move, type TableRules } from './live-table-model.ts';
 import type { LiveAutopilot } from './use-live-autopilot.ts';
@@ -17,7 +17,7 @@ import type { LiveAutopilot } from './use-live-autopilot.ts';
 const ORDINAL = new Intl.PluralRules('en', { type: 'ordinal' });
 const ENDINGS: Partial<Record<Intl.LDMLPluralRule, string>> = { one: 'st', two: 'nd', few: 'rd' };
 /** 2 as "2nd". */
-const nth = (n: number) => `${n}${ENDINGS[ORDINAL.select(n)] ?? 'th'}`;
+export const nth = (n: number) => `${n}${ENDINGS[ORDINAL.select(n)] ?? 'th'}`;
 const NO_TRAIL: readonly TrailStep[] = [];
 /** A stop's chip in fewer words, where its step's name is too long for the bar. */
 const SHORT_STOPS: Partial<Record<TurnStep, string>> = {
@@ -104,6 +104,8 @@ export interface LiveBarInput {
   readonly declaring: boolean;
   readonly paymentRunning: boolean;
   readonly autopilot: LiveAutopilot;
+  /** The abilities this stop could be for, each not to stop for again. */
+  readonly mutable: readonly PassOffer[];
   readonly onHold: () => void;
 }
 
@@ -112,7 +114,7 @@ export interface LiveBarInput {
 export function useLiveBar({
   model, view, request, asked, draft, binding, current, catching, over, requestKey,
   stops, onStopsChange, rules, onRulesChange, printed, passedSource, cardAt, chipNames, seatName,
-  beats, beat, move, declaring, paymentRunning, autopilot, onHold,
+  beats, beat, move, declaring, paymentRunning, autopilot, mutable, onHold,
 }: LiveBarInput) {
   const {
     yields, setYields, ruleList, pilotStatus, verdict, askState, passIndex, forcing, passing, skipping,
@@ -195,7 +197,7 @@ export function useLiveBar({
       : { kind: 'status', busy: true, text: 'Your move', move: requestKey }
     : passIndex !== null ? { kind: 'pass', id: requestKey, disabled: !current,
       // While what led here plays, a click shows it to its end first.
-      onPass: beat.hurried ? beat.skip : () => passNow(), offers }
+      onPass: beat.hurried ? beat.skip : () => passNow(), offers: [...offers, ...mutable] }
     : { kind: 'status', busy: !current, text: 'Your move', move: requestKey };
 
   // A target warning or a named step stop waits for the bots’ turns to finish showing.
@@ -248,7 +250,7 @@ export function useLiveBar({
   const last = turnLog.at(-1);
   const latestPass = shownPasses.at(-1);
   const feedback = last && latestPass && !(notice && stopAfter) && !warning && latestPass.why.kind !== 'declare'
-    ? latestPass.object ? `Passed on ${last.name}` : `Passed through ${stepName(latestPass.step)}`
+    ? latestPass.object ? `Let ${last.name} resolve` : `Passed through ${stepName(latestPass.step)}`
     : null;
   const passed: LivePassed | null = yields.length || last ? {
     total: turnLog.reduce((n, e) => n + e.times, 0),

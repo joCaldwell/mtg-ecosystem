@@ -6,7 +6,7 @@ use super::{
     combat::{Attacker, DamageRecipient},
     events::ObjectBefore,
     frame::Frame,
-    state::{ObjectId, PaidPermanent, RulesTables},
+    state::{AttachmentHost, ObjectId, PaidPermanent, RulesTables},
     triggers::{self, AttackDestination, DeclaredAttacker, TriggerEventWitness},
 };
 use crate::query::Attacked;
@@ -56,11 +56,29 @@ fn declared_attackers(rules: &RulesTables) -> impl Iterator<Item = ObjectId> {
         .map(|row| row.attacker.object)
 }
 
+/// CR 608.2h, 113.7a: whether something on the stack comes from a permanent
+/// attached to `object`, now or as that source last was.
+pub(super) fn is_host(rules: &RulesTables, object: ObjectId) -> bool {
+    (rules.stack.iter().chain(rules.detached.values())).any(|entry| {
+        let Ok(source) = entry.source_id() else {
+            return false;
+        };
+        let now = (rules.objects.get(&source.card)).filter(|row| row.id == source);
+        let host = match (now, &entry.source_facts) {
+            (Some(row), _) if row.present_on_battlefield() => row.attached_to,
+            (_, Some(last)) => last.attached_to,
+            _ => None,
+        };
+        host.and_then(AttachmentHost::object) == Some(object)
+    })
+}
+
 /// Whether pooled trigger mana, a convoked spell, a declaration, a named
-/// step of an unfinished resolution or a created trigger still names
-/// `object`.
+/// step of an unfinished resolution, a created trigger or something from a
+/// permanent attached to it still names `object`.
 pub(super) fn is_named(rules: &RulesTables, object: ObjectId) -> bool {
     triggers::pools_mana_from(rules, object)
+        || is_host(rules, object)
         || convoked_lists(rules)
             .flatten()
             .any(|row| row.object == object)
@@ -113,7 +131,8 @@ pub(super) fn forget_unnamed(rules: &mut RulesTables) {
     rules.departed_facts = ledger;
 }
 
-/// CR 734.1: a departure that was undone left nothing to remember.
+/// CR 702.26c, 734.1: a permanent that phased in, or whose departure was
+/// undone, left nothing to remember.
 pub(super) fn forget_undone(rules: &mut RulesTables, object: ObjectId) {
     rules.departed_facts.retain(|fact| fact.object != object);
 }

@@ -1,5 +1,5 @@
 import type { Answer, Decision } from '@multiverse/game-server-sdk';
-import { candidateObject, candidateOption, declareSlots, pickError, pickedWeight, seatHandle, type DecisionContext, type Label, type Option, type PickShape } from './controls.ts';
+import { candidateObject, candidateOption, declareSlots, keysHold, pickError, pickedWeight, seatHandle, type DecisionContext, type Label, type Option, type PickShape } from './controls.ts';
 import { priceText } from './payment.ts';
 
 export { seatHandle };
@@ -181,10 +181,10 @@ const SPELLED: Readonly<Record<string, number>> = { two: 2, three: 3 };
  * something is due, so the cost itself is asked. A discard, which core words
  * by the most it takes ("Discard two cards"), says what it allows. */
 export function askedPrompt(request: Decision, { prompt, detail, source }: Pick<DecisionContext, 'prompt' | 'detail'> & Partial<Pick<DecisionContext, 'source'>>): string {
-  // CR 106.6: how much mana this adds, and what its source lets it pay for.
-  if (request.reason.reason === 'mana_color' && request.shape.shape === 'pick') {
+  // CR 106.6: how much mana this adds, and what its source lets it pay for, one color or split.
+  if (request.reason.reason === 'mana_color') {
     const { amount } = request.reason, only = /\bSpend this mana only (to [^.]+)\./.exec(source?.text ?? '')?.[1];
-    const said = amount && amount !== '1' && request.candidates.every((c) => c.candidate === 'color') ? `Add ${numberWord(amount)} mana of one color` : prompt;
+    const said = amount && amount !== '1' && request.shape.shape === 'pick' && request.candidates.every((c) => c.candidate === 'color') ? `Add ${numberWord(amount)} mana of one color` : prompt;
     return only ? `${said} (only ${only})` : said;
   }
   const said = TAKES.has(request.reason.reason) && detail && STAND_INS.has(prompt) ? detail : prompt;
@@ -458,6 +458,7 @@ export function admitsTablePick(request: Decision, draft: TableDraft, option: Pi
       const filled = rule.slots.filter((i) => (all[i]?.length ?? 0) > 0).length;
       return at.length > 0 || filled + rule.slots.filter((i) => i === option.slot).length <= rule.max;
     }
+    if (rule.rule === 'keys') return !rule.slots.includes(option.slot) || keysHold(rule, all.map((picks, i) => (i === option.slot ? [...picks, option.index] : picks)));
     // Where no pick adds weight, one that breaks the rule can't be made up for.
     if (!onlyCosts(rule)) return true;
     const sum = pickedWeight(rule.weights, [...all, [option.index]]);
@@ -632,7 +633,11 @@ export function tableProgress(request: Decision, draft: TableDraft): string {
   const [done, least, most] = joint?.rule === 'filled' ? [filledSlots(joint.slots), joint.min, joint.max]
     : slots.length > 1 && slots.every((slot) => slot.max === 1) ? [filledSlots(slots.map((_, i) => i)), slots.filter((slot) => slot.min > 0).length, slots.length]
     : [draft.reduce((n, picks) => n + picks.length, 0), slots.reduce((n, slot) => n + slot.min, 0), tableMost(request)];
-  return least >= most && most <= 99 ? `${done} of ${most}` : `${done} chosen`;
+  const chosen = least >= most && most <= 99 ? `${done} of ${most}` : `${done} chosen`;
+  // CR 601.2c: "with total mana value 8 or less" says how much of it is used.
+  const cap = request.reason.reason === 'chosen_object_cost' ? undefined : shape?.rules.find((rule): rule is WeightRule => rule.rule === 'weight_at_least' && onlyCosts(rule) && rule.weights.some((weight) => BigInt(weight) < -1n));
+  const used = cap && pickedWeight(cap.weights, draft);
+  return cap && used != null ? `${chosen} · total ${-used} of ${-BigInt(cap.min)}` : chosen;
 }
 
 /** Repeated instructions show both the round and its draft, e.g. "Round 1 of 3 · 2 chosen". */

@@ -4,8 +4,7 @@ use crate::engine::history_query;
 use crate::engine::triggers::{
     ActualTriggerContext, Frozen, TriggerEventWitness, attack_declaration_holds, cast_spell_holds,
     cast_zone_holds, combatant_holds, copy_spell_holds, counter_pattern_holds, entry_witness,
-    grouping, holds, identity_holds, mana_producer_holds, produced_type_holds, step_pattern_holds,
-    tap_payment_holds,
+    grouping, holds, identity_holds, produced_type_holds, step_pattern_holds, tap_payment_holds,
 };
 use crate::engine::{Actual, DamageKind, DamageRecipient, MoveOutcome, ObjectId, RulesTxn, Zone};
 use crate::query::{PlayerView, player_in};
@@ -99,12 +98,11 @@ pub(super) fn pattern_holds(
                     players,
                 )
                 && witness.bound_facts().is_some_and(|producer| {
-                    mana_producer_holds(
-                        observers,
-                        object.map(|o| o.id),
+                    holds(
                         pred,
-                        observers.frozen_event_fact(producer),
+                        Some(&observers.frozen_event_fact(producer)),
                         players,
+                        producer.object,
                         &identity,
                     )
                 })
@@ -165,20 +163,9 @@ pub(super) fn pattern_holds(
                 )
             })
         }
-        EventPattern::Cast {
-            targets_source,
-            target,
-            ..
-        } => {
+        EventPattern::Cast { .. } => {
             matches!(&witness, TriggerEventWitness::SpellCast { cast }
-                if (!*targets_source || object.is_some_and(|object| cast.targets.contains(&object.id)))
-                    // CR 601.2c, 115.9b: a targeted permanent as
-                    // cast; a card in another zone, or a target
-                    // that left while costs were paid, is none.
-                    && (target.is_empty() || observers.present_targets(cast).any(|o| {
-                        holds(target, Some(&observers.object_facts(o)), players, o.id, &identity)
-                    }))
-                    && cast_spell_holds(observers, pattern, cast, players, observers.is_live(cast.caster), &identity))
+                if cast_spell_holds(observers, pattern, cast, players, observers.is_live(cast.caster), &identity))
         }
         EventPattern::AttachmentChanges {
             attachment,
@@ -202,7 +189,7 @@ pub(super) fn pattern_holds(
         EventPattern::Copy { copier, spell } => {
             matches!(&witness, TriggerEventWitness::SpellCopied { copy }
                 if player_in(copier, Some(copy.copier), players)
-                    && copy_spell_holds(spell, copy, players, observers.is_live(copy.copier), &identity))
+                    && copy_spell_holds(observers, spell, copy, players, observers.is_live(copy.copier), &identity))
         }
         // CR 602.2: the source as announced, or last known.
         EventPattern::Activates {

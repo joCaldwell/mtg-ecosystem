@@ -4,8 +4,8 @@ use super::{CostLock, OpenCut, Price, locked_activation_total};
 use crate::engine::cast::BasePrice;
 use crate::engine::{
     CardFace, CardId, CastRole, CastZone, CostTerm, Definition, FaceDownCast, Frame, ManaCost,
-    ObjectId, PlayCost, PlayerId, Quantity, RulesTxn, StackInstance, TargetEntity, Zone, cast,
-    casting, optional_costs, stack_costs, zero_mana_cost,
+    ObjectId, PlayCost, PlayerId, Quantity, RulesTxn, StackInstance, Zone, cast, casting,
+    optional_costs, stack_costs, zero_mana_cost,
 };
 use mtg_contracts::{SpendOnly, kir::PermissionMana};
 
@@ -402,7 +402,7 @@ fn lock_spell_cost(txn: &mut RulesTxn) -> Result<(), String> {
         stack_costs::validate_hybrid_choice(&symbols, &entry.declaration.hybrid)?;
     }
     // CR 601.2c, 601.2f: the targets are announced; the total reads them.
-    let targets = u32::try_from(txn.bound_target_count(entry)).map_err(|_| "target count")?;
+    let targets = u32::try_from(entry.targets.count()).map_err(|_| "target count")?;
     let (lock, total) = spell_lock_at(txn, entry, targets)?;
     let entry = txn
         .rules_mut()
@@ -422,19 +422,13 @@ fn quote_announced_targets_cost(
     viewer: PlayerId,
     adding: u32,
 ) -> Result<ManaCost, String> {
-    let open = matches!(
-        txn.state.rules.frame,
-        Frame::Targets { .. }
-            | Frame::PlayerTargets { .. }
-            | Frame::StackTargets { .. }
-            | Frame::EntityTargets { .. }
-    );
+    let open = matches!(txn.state.rules.frame, Frame::Targets { .. });
     let entry = txn.top()?;
     if !open || entry.controller != viewer || !entry.kind.is_spell() || entry.payment.lock.is_some()
     {
         return Err("no spell of this player is announcing targets".into());
     }
-    let targets = u32::try_from(txn.bound_target_count(entry))
+    let targets = u32::try_from(entry.targets.count())
         .ok()
         .and_then(|n| n.checked_add(adding))
         .ok_or("target count")?;
@@ -471,7 +465,7 @@ fn spell_lock_at(
     entry: &StackInstance,
     targets: u32,
 ) -> Result<(CostLock, ManaCost), String> {
-    let chosen = entry_object_targets(entry);
+    let chosen: Vec<_> = entry.targets.objects().collect();
     let cast = entry.cast_facts()?;
     let source = entry.source_id()?;
     let lock = txn.cost_lock_inputs(
@@ -484,22 +478,4 @@ fn spell_lock_at(
     )?;
     let total = txn.construct_spell_cost(source, cast, &entry.declaration, &lock)?;
     Ok((lock, total))
-}
-
-/// CR 115.1, 601.2c: the objects `entry` announced as targets so far.
-pub(in crate::engine) fn entry_object_targets(entry: &StackInstance) -> Vec<ObjectId> {
-    entry
-        .targets
-        .iter()
-        .copied()
-        .chain(
-            entry
-                .entity_targets
-                .iter()
-                .filter_map(|target| match target {
-                    TargetEntity::Object { object } => Some(*object),
-                    TargetEntity::Player { .. } => None,
-                }),
-        )
-        .collect()
 }

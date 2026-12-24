@@ -576,7 +576,7 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                                 kir::Atom::Type {
                                     kind: CardKind::Land,
                                 },
-                                kir::Atom::Basic,
+                                kir::Atom::BASIC,
                             ]),
                             maximum: Amount::fixed(1),
                             to: kir::Destination::Battlefield {
@@ -632,16 +632,18 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                 activated: vec![activated_ability(
                     [generic(1), CostTerm::TapSource, sacrifice()],
                     SpellTiming::MainPhase,
-                    vec![
-                        TargetSpec::new(
-                            0,
-                            "line:0:0",
-                            TargetDomain::ControlledBattlefieldPermanent,
-                        )
-                        .with_filter(PermanentFilter::any().with_types([Creature])),
-                    ],
+                    vec![TargetSpec::new(
+                        0,
+                        "line:0:0",
+                        vec![kir::TargetKind::permanent(kir::Pred(vec![
+                            kir::Atom::Type { kind: Creature },
+                            kir::Atom::ControlledBy {
+                                player: kir::PlayerExpr::you(kir::Context::Activated),
+                            },
+                        ]))],
+                    )],
                     vec![Instruction::Kernel {
-                        node: kir::Node::explore(0, 1, kir::Ref::Target { slot: 0 }),
+                        node: kir::Node::explore(0, 1, kir::Ref::target(0)),
                         source_block: 0,
                     }],
                 )],
@@ -657,23 +659,15 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
             TokenRecipe::of(Artifact, &["Mutagen"]).with(activated(
                 [generic(1), CostTerm::TapSource, sacrifice()],
                 SpellTiming::MainPhase,
-                vec![
-                    TargetSpec::new(0, "line:0:0", TargetDomain::BattlefieldPermanent).with_filter(
-                        PermanentFilter {
-                            types: vec![CardKind::Creature],
-                            non_types: vec![],
-                            non_colors: vec![],
-                            opponent: false,
-                            tapped: false,
-                            power: None,
-                            predicate: None,
-                        },
-                    ),
-                ],
+                vec![TargetSpec::new(
+                    0,
+                    "line:0:0",
+                    vec![kir::TargetKind::permanent(kir::Pred::creatures())],
+                )],
                 [Verb::PutCounters {
                     parts: vec![kir::CounterPart {
                         on: kir::SetExpr::One {
-                            object: kir::Ref::Target { slot: 0 },
+                            object: kir::Ref::target(0),
                         },
                         counter: kir::CounterKind::PlusOnePlusOne,
                         amount: Amount::fixed(1),

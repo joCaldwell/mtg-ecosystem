@@ -3,8 +3,8 @@
 use super::super::{KirError, Tiers, Walk, unaudited, union_shape};
 use super::origin::{At, CROSS_ZONE, Named, Origin, Whose};
 use crate::kir::{
-    Atom, Context, Destination, EntryFace, EventObjectRole, EventPattern, FaceDownEntry,
-    LibraryOrder, LibraryPlace, PlayerExpr, Pred, Ref, SetExpr, ZoneExpr,
+    Context, Destination, EntryFace, EventObjectRole, EventPattern, FaceDownEntry, LibraryOrder,
+    LibraryPlace, PlayerExpr, Pred, Ref, SetExpr, ZoneExpr,
 };
 
 /// The place of a [`Destination`], without how the cards arrive there.
@@ -44,7 +44,8 @@ type Closed = (&'static [Named], &'static [At], &'static [&'static [Place]]);
 /// list in the change that gives the engine the same origin.
 const CLOSED: &[Closed] = {
     use At::{
-        Battlefield, Command, Exile, Graveyard, Hand, Hidden, Public, Stack, StackObject, Unproven,
+        Battlefield, BattlefieldOrGraveyard, Command, Exile, Graveyard, Hand, Hidden, Public,
+        Stack, StackObject, Unproven,
     };
     use Named::*;
     use Place as P;
@@ -130,6 +131,11 @@ const CLOSED: &[Closed] = {
             &[Graveyard],
             &[&[P::ExileUntil, P::Graveyard, P::Nth, P::BottomRandom]],
         ),
+        (
+            &[Target, Targets],
+            &[BattlefieldOrGraveyard],
+            &[&[P::ExileUntil, P::Graveyard, P::Nth, P::BottomRandom]],
+        ),
         (&[Targets], &[Battlefield], &[&[P::Graveyard]]),
         (&[Targets], &[Graveyard], &[&[P::Graveyard]]),
         (
@@ -191,14 +197,11 @@ fn closed(from: &Origin<'_>, place: Place) -> bool {
     // Whose cards: the sets of one player's zone that nothing moves yet.
     let owner = match (from.named, from.at, place) {
         (Named::Filter, At::Graveyard, P::Hand | P::Battlefield) => match from.whose {
-            Whose::You | Whose::Opponents | Whose::Everyone => false,
+            Whose::You | Whose::Everyone => false,
             Whose::AnyTarget | Whose::Player | Whose::Unsaid => true,
         },
         (Named::Filter, At::Graveyard | At::Hand, P::Exile | P::Shuffled) => {
             from.whose == Whose::Unsaid
-        }
-        (Named::Targets, At::Graveyard, P::Battlefield) => {
-            !from.creature && from.whose != Whose::You
         }
         _ => false,
     };
@@ -275,19 +278,9 @@ impl Walk<'_, '_> {
             // CR 400.3, 608.2c, 700.1: "return A and B to their owners'
             // hands", "exile A and B": each battlefield part admitted
             // alone, moved in one event.
-            Place::Exile | Place::Hand => self.union_audit(parts, |part| {
-                if let SetExpr::Matching {
-                    zone: ZoneExpr::Battlefield,
-                    filter,
-                } = part
-                    && (filter.0.iter()).any(|a| matches!(a, Atom::SharesValue { .. }))
-                {
-                    let rest = self.comparison_terms(filter, false)?;
-                    self.audited_relative_filter(&self.without_source_exclusion(&rest)?)?;
-                    return Ok(Tiers::EXECUTES);
-                }
-                self.accepts(to, &self.origin(part)?)
-            }),
+            Place::Exile | Place::Hand => {
+                self.union_audit(parts, |part| self.accepts(to, &self.origin(part)?))
+            }
             _ => unaudited("verb"),
         }
     }
@@ -316,13 +309,11 @@ impl Walk<'_, '_> {
         let covered = match what {
             SetExpr::One { object } => {
                 owns(object)
-                    || from.whose == Whose::You
-                        && from.at == At::Graveyard
-                        && names(&PlayerExpr::is_you)
+                    || (from.owner.as_ref()).is_some_and(|owner| names(&|player| player == owner))
             }
             SetExpr::Targets { slots } => {
-                from.whose == Whose::You && from.at == At::Graveyard && names(&PlayerExpr::is_you)
-                    || slots.iter().all(|slot| owns(&Ref::Target { slot: *slot }))
+                (from.owner.as_ref()).is_some_and(|owner| names(&|player| player == owner))
+                    || slots.iter().all(|slot| owns(&Ref::target(*slot)))
             }
             SetExpr::Matching {
                 zone: ZoneExpr::Graveyard { of } | ZoneExpr::Hand { of },
@@ -360,9 +351,6 @@ impl Walk<'_, '_> {
             return Ok(Tiers::EXECUTES);
         }
         self.lawful(to, place, from, refused)?;
-        if from.whose == Whose::Opponents && matches!(place, Place::Hand | Place::Battlefield) {
-            return unaudited("library card filter atom");
-        }
         if closed(from, place) {
             return unaudited(refused);
         }
@@ -527,9 +515,6 @@ impl Walk<'_, '_> {
             }
             Place::Hand => match from.named {
                 Named::Target if from.at == At::StackOrBattlefield => {
-                    if !from.sole || from.refusal.is_some() {
-                        return unaudited(CROSS_ZONE);
-                    }
                     if self.env.context == Context::Activated {
                         return unaudited("move target destination");
                     }
@@ -571,7 +556,12 @@ impl Walk<'_, '_> {
                 }
                 true
             }
-            Place::Top | Place::Bottom | Place::Nth if to.orderer().is_some() => false,
+            Place::Top | Place::Bottom | Place::Nth
+                if to.orderer().is_some()
+                    && !matches!(from.named, Named::Target | Named::Targets) =>
+            {
+                false
+            }
             // CR 401.1, 404.1, 701.24c: a set of a hand is all of it, even
             // if no card moves. A death's card is where it went.
             Place::Shuffled => match from.named {

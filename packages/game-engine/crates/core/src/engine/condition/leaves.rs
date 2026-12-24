@@ -2,12 +2,12 @@
 use super::{CondCtx, TriggerRead, TriggerStage, Walk, witnessed_cast};
 use crate::engine::history_query::{self, HistoryContext};
 use crate::engine::{
-    CastOptionKey, Characteristics, Object, ObjectBefore, PaidOptions, PlayerId, Quantity,
-    RulesTxn, TriggerEventWitness, Zone, triggers,
+    CastOptionKey, Characteristics, ObjectBefore, PaidOptions, PlayerId, Quantity, RulesTxn,
+    TargetUse, TriggerEventWitness, Zone, triggers,
 };
-use crate::query::{self, ObjectFacts, Tri};
+use crate::query::{self, Tri};
 use mtg_contracts::kir::{
-    Amount, Cmp, Cond, HistoryQuery, HistoryWindow, PlayerExpr, Pred, Ref, Resolved, SetExpr, Stat,
+    Amount, Cond, HistoryQuery, HistoryWindow, PlayerExpr, Pred, Ref, Resolved, SetExpr, Stat,
 };
 
 // The operand reads, by site.
@@ -69,16 +69,25 @@ impl Walk<'_, '_, '_> {
                 txn.current(read.source)
                     .is_ok_and(|o| o.phased_out.is_none()),
             ),
-            // CR 701.37b, 110.5: the source's monstrous designation, class
-            // level and tap status, the facts the checker admits here without
-            // reading layers.
+            // CR 604.1: the source, or what it is attached to, if anything.
             (
-                CondCtx::Static { source, .. },
+                CondCtx::Static { source, at },
                 Cond::Satisfies {
-                    object: Ref::Source,
+                    object: object @ (Ref::Source | Ref::AttachedTo),
                     filter,
                 },
-            ) => Some(static_source_satisfies(source, filter)?),
+            ) => {
+                let host = || (source.attached_to).and_then(crate::engine::AttachmentHost::object);
+                let read = match object {
+                    Ref::AttachedTo => host().and_then(|id| txn.current(id).ok()),
+                    _ => Some(*source),
+                };
+                read.map(|object| {
+                    let holder = crate::engine::effects::Holder::of(source);
+                    txn.described_at(filter, holder, object, *at, None)
+                })
+                .transpose()?
+            }
             (
                 CondCtx::Resolution { .. },
                 Cond::Satisfies {
@@ -93,8 +102,8 @@ impl Walk<'_, '_, '_> {
                             == Tri::Yes
                 }))
             }
-            (CondCtx::Static { source, types }, Cond::Exists { set }) => {
-                Some(txn.static_count(source, set, *types)? > 0)
+            (CondCtx::Static { source, at }, Cond::Exists { set }) => {
+                Some(!txn.static_members(source, set, *at, &self.vars)?.is_empty())
             }
             (CondCtx::Resolution { task }, Cond::Exists { set }) => {
                 let counted = txn.counted_objects(task, set)?;
@@ -257,15 +266,15 @@ impl Walk<'_, '_, '_> {
             (
                 CondCtx::Resolution { .. },
                 Cond::Satisfies {
-                    object: Ref::Target { slot },
+                    object: Ref::Target { slot, member },
                     filter,
                 },
-            ) => Some(resolution_target_satisfies(
+            ) => resolution_target_satisfies(
                 txn,
                 self.ctx.you(txn)?,
-                *slot,
+                TargetUse::of(slot, member),
                 filter,
-            )?),
+            )?,
             _ => return Err("condition leaf has no reader at this site".into()),
         })
     }
@@ -299,7 +308,25 @@ impl Walk<'_, '_, '_> {
             ));
         }
         match self.ctx {
-            CondCtx::Static { source, types } => self.txn.static_amount(source, amount, *types),
+            CondCtx::Static { .. }
+                if let Amount::Greatest {
+                    var,
+                    over: mtg_contracts::kir::Domain::Players { players, .. },
+                    of,
+                } = amount =>
+            {
+                self.greatest_among_players(*var, players, |walk| walk.read_amount(of))
+            }
+            CondCtx::Static { source, at } => {
+                self.txn.static_amount(source, amount, *at, &self.vars)
+            }
+            // CR 608.2b: an illegal target supplies nothing to compare.
+            CondCtx::Resolution { task } if reads_named_stat(amount) => {
+                Ok(match self.txn.evaluated_amount(task, amount)? {
+                    Resolved::Present(value) => Some(value),
+                    Resolved::Absent(_) => None,
+                })
+            }
             CondCtx::Resolution { task } => self.txn.signed_control_amount(task, amount).map(Some),
             CondCtx::Entry { entrant } => self.txn.entry_amount(entrant, amount).map(Some),
             CondCtx::Trigger(_) | CondCtx::Activation { .. } | CondCtx::Rule { .. } => {
@@ -364,6 +391,17 @@ pub(super) fn trigger_source_facts(txn: &RulesTxn, read: &TriggerRead<'_>) -> Op
     }
 }
 
+/// "Its power", or one more than that, of a target or an event object.
+fn reads_named_stat(amount: &Amount) -> bool {
+    match amount {
+        Amount::StatOf { object, .. } => {
+            matches!(object, Ref::Target { .. } | Ref::EventObject { .. })
+        }
+        Amount::Sum { terms } => terms.iter().any(reads_named_stat),
+        _ => false,
+    }
+}
+
 /// CR 107.1b, 208.3: a bound the checker admits for a measured event
 /// object: fixed, or the source's signed power or toughness (a comparison
 /// keeps the sign), or their sum. Absent when the source has no such stat.
@@ -416,40 +454,6 @@ fn entry_paid_cost(
     Ok(Quantity::from(i64::from(count > Quantity::zero())))
 }
 
-fn static_source_satisfies(source: &Object, filter: &Pred) -> Result<bool, String> {
-    struct SourceStatus<'a>(&'a Object);
-    impl ObjectFacts for SourceStatus<'_> {
-        fn zone(&self) -> Zone {
-            self.0.zone
-        }
-        fn controller(&self) -> PlayerId {
-            self.0.controller
-        }
-        fn phased_out(&self) -> bool {
-            self.0.phased_out.is_some()
-        }
-        fn level_matches(&self, cmp: Cmp, level: u8) -> Tri {
-            self.0.designations.level_matches(cmp, level).into()
-        }
-        fn designated(&self, designation: mtg_contracts::kir::ObjectDesignation) -> Tri {
-            match designation {
-                mtg_contracts::kir::ObjectDesignation::Monstrous => {
-                    self.0.designations.monstrous.into()
-                }
-                _ => Tri::Unknown,
-            }
-        }
-        fn tapped(&self) -> Tri {
-            self.0.tapped.into()
-        }
-    }
-    match query::matches_pred(&SourceStatus(source), source.controller, filter) {
-        Tri::Yes => Ok(true),
-        Tri::No => Ok(false),
-        Tri::Unknown => Err("unchecked static source condition".into()),
-    }
-}
-
 // CR 603.4, 608.2h: a live event object as it is now, or as it
 // last existed, against bounds read from the source the same way.
 // Both checks measure again; an unbound role is unsatisfied.
@@ -499,7 +503,7 @@ fn trigger_source_satisfies(txn: &RulesTxn, read: &TriggerRead<'_>, filter: &Pre
             && read.last_known.zone == Zone::Battlefield =>
         {
             let facts = triggers::Frozen {
-                names: None,
+                game: txn,
                 facts: read.last_known,
                 token: txn.is_token_card(read.last_known.components()),
                 commander: None,
@@ -555,24 +559,21 @@ fn resolution_host_satisfies(txn: &RulesTxn, you: PlayerId, filter: &Pred) -> Re
 fn resolution_target_satisfies(
     txn: &RulesTxn,
     you: PlayerId,
-    slot: u32,
+    at: TargetUse,
     filter: &Pred,
-) -> Result<bool, String> {
+) -> Result<Option<bool>, String> {
     let frame = txn.kernel_root()?;
     let entry = txn.entry(frame.stack_id)?;
-    Ok(match txn.bound_object_target(entry, slot as usize) {
-        Some(id) if frame.legal_targets.get(slot as usize) == Some(&true) => match txn.current(*id)
-        {
+    Ok(match frame.legal_object(entry, at) {
+        Some(id) => Some(match txn.current(id) {
             Ok(o) => query::matches_pred(&txn.object_facts(o), you, filter) == Tri::Yes,
             Err(_) => {
                 let facts = frame
-                    .target_facts
-                    .get(slot as usize)
-                    .and_then(Option::as_ref)
+                    .facts(at)
                     .and_then(|facts| facts.object())
                     .ok_or("missing last-known target")?;
                 let facts = triggers::Frozen {
-                    names: None,
+                    game: txn,
                     facts,
                     token: txn.is_token_card(facts.components()),
                     commander: None,
@@ -580,7 +581,8 @@ fn resolution_target_satisfies(
                 };
                 query::matches_pred(&facts, you, filter) == Tri::Yes
             }
-        },
-        _ => false,
+        }),
+        // CR 608.2b: nothing is known of a target that isn't there.
+        None => None,
     })
 }

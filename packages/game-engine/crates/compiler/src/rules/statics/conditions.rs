@@ -42,11 +42,17 @@ pub(super) fn counted_set(
         }
         Some(other) => graveyard_zone(other)?,
     };
-    if !matches!(zone, ZoneExpr::Battlefield) && terms.cls == Some(ast::ObjectFilterCls::Card) {
-        terms.cls = None;
+    // CR 110.4a: off the battlefield "permanent" is a card's type.
+    let mut permanent = None;
+    if !matches!(zone, ZoneExpr::Battlefield) {
+        if terms.cls == Some(ast::ObjectFilterCls::Card) {
+            terms.cls = None;
+        }
+        permanent = terms.permanent.take().map(|_| Atom::permanent_card());
     }
     let terms = crate::references::copied(filter, terms);
     let mut filter = static_filter(&terms)?;
+    filter.0.extend(permanent);
     if let Some(player) = controller {
         if !matches!(zone, ZoneExpr::Battlefield) {
             return Err(gap("conditional:control-zone"));
@@ -169,8 +175,33 @@ pub(super) fn take_graveyard_guard<'a>(
 pub(super) fn static_leaf(path: &str, clause: &ast::Condition) -> Result<Option<Cond>, Failure> {
     match attached_to_source(path, clause)? {
         Some(cond) => Ok(Some(cond)),
-        None => source_filter(clause),
+        None => match host_status(clause) {
+            Some(cond) => Ok(Some(cond)),
+            None => source_filter(clause),
+        },
     }
+}
+
+/// CR 301.5, 303.4, 611.3a: "as long as enchanted creature is untapped".
+fn host_status(clause: &ast::Condition) -> Option<Cond> {
+    let ast::Condition::Status(status) = clause else {
+        return None;
+    };
+    let ast::ConditionStatus {
+        what,
+        status,
+        time: None,
+    } = status.as_ref()
+    else {
+        return None;
+    };
+    if crate::references::in_quoted() || !crate::references::names_attached_host(what) {
+        return None;
+    }
+    Some(Cond::Satisfies {
+        object: kir::Ref::AttachedTo,
+        filter: Pred(vec![crate::compose::condition::status_atom(status)?]),
+    })
 }
 
 /// CR 122.1, 301.5a, 611.3a: read the source's current counters

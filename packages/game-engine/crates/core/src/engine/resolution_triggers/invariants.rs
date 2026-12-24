@@ -322,7 +322,7 @@ pub(super) fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String>
                 validate_reflexive_paid(txn, row)?;
             }
             Node::Reflexive {
-                when: mtg_contracts::kir::ReflexiveWhen::Did { of },
+                when: mtg_contracts::kir::ReflexiveWhen::Did { of, .. },
                 ..
             } => {
                 validate_reflexive_did(txn, row, of)?;

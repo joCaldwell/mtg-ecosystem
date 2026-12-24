@@ -46,3 +46,7 @@
   .names, .names li { grid-template-columns: minmax(0, 1fr); gap: var(--s-3); }
   .names { gap: var(--s-6); }
 }
+
+.misses { padding-block: var(--s-5); border-bottom: 1px solid var(--line-strong); }
+.misses > div { display: flex; gap: var(--s-5); align-items: center; justify-content: space-between; margin-top: var(--s-4); }
+.misses span { overflow-wrap: anywhere; }

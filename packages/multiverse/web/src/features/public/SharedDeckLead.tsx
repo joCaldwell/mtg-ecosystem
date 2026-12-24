@@ -1,3 +1,4 @@
+import { PriceLink } from "../deck/index.ts";
 // A shared deck's lead (contract §18.5), at the head of the page's side
 // column: the cover and deck name, the owner as a
 // sentence, the facts in one line, the thesis, and what a reader can do.
@@ -67,7 +68,7 @@ export function SharedDeckLead({ shared, own }: { shared: PublicDeckState; own: 
       </p>
       <p className={styles.facts}>
         <ColorIdentity colors={deck.color_identity} />
-        <span>{facts}{price.as_of && <>, about <span title={`Every card at its cheapest printing. Prices from ${priceSource(price)}.`}>{whole}</span>{price.unpriced > 0 && ` with ${price.unpriced} unpriced`}</>}
+        <span>{facts}{computed.chosen ? <>, <PriceLink state={shared} /></> : price.as_of && <>, about <span title={`Every card at its cheapest printing. Prices from ${priceSource(price)}.`}>{whole}</span>{price.unpriced > 0 && ` with ${price.unpriced} unpriced`}</>}
           {deck.copies > 0 && <>, copied {deck.copies === 1 ? "once" : `${deck.copies} times`}</>}</span>
       </p>
       {shared.brief.thesis.trim() && <div className={styles.thesis}><RichText text={shared.brief.thesis} /></div>}

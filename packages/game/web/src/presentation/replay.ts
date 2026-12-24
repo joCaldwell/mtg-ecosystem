@@ -225,23 +225,26 @@ export class Recording {
     const pools: ReplayPools = { objects: [], stack: [], players: [], commanders: [] };
     const objectId = indexRows(pools.objects), stackId = indexRows(pools.stack);
     const playerId = indexRows(pools.players), commanderId = indexRows(pools.commanders);
+    const lookId = indexRows<readonly [string, string]>(pools.looks = [], row => row.join(' '));
     const seenTokens = new Set<string>();
     const steps: StoredReplayStep[] = [];
     for (const step of slice) {
       if (step.observation.view.viewer !== read.viewer) return null;
       if (step.observation.decision && step.observation.decision.player !== read.viewer) return null;
       if (step.observation.decision) seenTokens.add(step.observation.decision.token);
-      const { view } = step.observation;
+      const { card_looks, ...observation } = step.observation, { view } = observation;
       steps.push({
         cursor: step.cursor,
         observation: {
-          ...step.observation,
+          ...observation,
           view: { ...view, objects: view.objects.map(objectId), stack: view.stack.map(stackId),
             players: view.players.map(playerId), commanders: view.commanders.map(commanderId) },
         },
+        ...(card_looks ? { looks: Object.entries(card_looks).map(lookId) } : {}),
         ...(step.events ? { events: step.events } : {}),
       });
     }
+    if (!pools.looks?.length) delete pools.looks;
     const choices: [string, string | null][] = [];
     for (const [token, summary] of this.choices) {
       if (seenTokens.has(token)) choices.push([token, summary?.trim().slice(0, MAX_CHOICE_SUMMARY_CHARS) || null]);
@@ -341,11 +344,11 @@ export class Recording {
 }
 
 /** Rebuild compact indices for just the retained slice on each upload attempt. */
-function indexRows<T>(pool: T[]) {
-  const ids = new Map<T, number>();
+function indexRows<T>(pool: T[], key: (value: T) => unknown = value => value) {
+  const ids = new Map<unknown, number>();
   return (value: T) => {
-    let id = ids.get(value);
-    if (id === undefined) { id = pool.length; ids.set(value, id); pool.push(value); }
+    let id = ids.get(key(value));
+    if (id === undefined) { id = pool.length; ids.set(key(value), id); pool.push(value); }
     return id;
   };
 }
@@ -387,8 +390,9 @@ export function unpackReplay(raw: unknown): { readonly recording: Recording; rea
     if (packed.observation.decision && packed.observation.decision.player !== read.viewer) return null;
     const objects = rows(pools.objects, view.objects), stack = rows(pools.stack, view.stack);
     const players = rows(pools.players, view.players), commanders = rows(pools.commanders, view.commanders);
-    if (!objects || !stack || !players || !commanders) return null;
-    const observation: Observation = { ...packed.observation, view: { ...view, objects, stack, players, commanders } };
+    const looks = packed.looks && rows(pools.looks ?? [], packed.looks);
+    if (!objects || !stack || !players || !commanders || looks === null) return null;
+    const observation: Observation = { ...packed.observation, ...(looks && { card_looks: Object.fromEntries(looks) }), view: { ...view, objects, stack, players, commanders } };
     steps.push({ cursor: packed.cursor, observation, ...(packed.events ? { events: packed.events } : {}) });
   }
   const choices: [string, string | null][] = [];
