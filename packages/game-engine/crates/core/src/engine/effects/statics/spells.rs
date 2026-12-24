@@ -4,7 +4,8 @@ use mtg_contracts::kir::{Amount, CastOrigin, StaticEffect, StaticRule, ZoneExpr}
 use mtg_contracts::{CardFace, Characteristics, Definition, FunctioningZone, Quantity};
 
 use crate::engine::{
-    FaceDown, Object, ObjectId, PlayerId, RulesTxn, SpellGift, StackInstance, Zone, costs, spell_gifts, triggers,
+    FaceDown, Object, ObjectId, PlayerId, RulesTxn, SpellGift, StackInstance, Zone, costs,
+    spell_gifts, triggers,
 };
 
 impl RulesTxn {

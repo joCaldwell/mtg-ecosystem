@@ -174,10 +174,14 @@ pub struct CandidateLabel {
     pub verb: Option<String>,
     /// The mana this option costs now. A cast from hand or the command zone
     /// carries it only when it differs from the face's printed cost (CR 601.2f,
-    /// 903.8), or is face down. None can also mean the cost is not known yet: a hybrid symbol,
-    /// or a change that counts targets or reads X.
+    /// 903.8), or is face down. Not sent while `price_open`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mana: Option<ManaCost>,
+    /// CR 601.2b-c, 601.2f: this cast's cost isn't the printed one, or has no
+    /// printed one, and is known only once hybrid symbols, targets or X are
+    /// announced.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub price_open: bool,
     /// CR 107.3a: how many {X} that cost has besides `mana`.
     #[serde(default, skip_serializing_if = "is_zero_u8")]
     pub x: u8,
@@ -310,6 +314,10 @@ pub struct DecisionContext {
     /// each rule. Empty also when they only cost too much or aren't in time.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stopped: Vec<StoppedCasts>,
+    /// CR 603.3b: on a triggered ability's question, how many more triggers of
+    /// the same ability under the same controller still follow it.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub waiting: u32,
     /// Progress through an unconditional repeat (CR 608.2c).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<DecisionProgress>,

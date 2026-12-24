@@ -726,7 +726,12 @@ fn mana_abilities(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionContex
         for effect in option.effects {
             if matches!(
                 effect,
-                ManaEffect::RemoveCounters | ManaEffect::Energy { .. } | ManaEffect::Other
+                ManaEffect::RemoveCounters
+                    | ManaEffect::Energy { .. }
+                    | ManaEffect::Exile { .. }
+                    | ManaEffect::ReturnToHand { .. }
+                    | ManaEffect::Discard
+                    | ManaEffect::Other
             ) {
                 // Every other cost, said once.
                 parts.extend(extras.take().into_iter().flatten());
@@ -741,13 +746,17 @@ fn mana_abilities(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionContex
                 ManaEffect::Sacrifice { .. } => "Sacrifice another".into(),
                 ManaEffect::TapOther => "Tap another".into(),
                 ManaEffect::Step { text } => text,
-                ManaEffect::RemoveCounters | ManaEffect::Energy { .. } | ManaEffect::Other => {
-                    unreachable!("said above")
-                }
+                ManaEffect::LastUse => "Can be used only once".into(),
+                ManaEffect::RemoveCounters
+                | ManaEffect::Energy { .. }
+                | ManaEffect::Exile { .. }
+                | ManaEffect::ReturnToHand { .. }
+                | ManaEffect::Discard
+                | ManaEffect::Other => unreachable!("said above"),
             });
         }
         if option.restricted {
-            parts.push("Restricted".into())
+            parts.push(option.rule)
         }
         if matches!(
             candidate,

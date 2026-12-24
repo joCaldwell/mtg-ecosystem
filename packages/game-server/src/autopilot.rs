@@ -913,7 +913,8 @@ fn candidate_key(candidate: &Candidate<Viewer>, view: &PermittedView) -> Option<
 fn announce(stops: &PassStops, decision: &Decision<Viewer>) -> Option<Answer> {
     let Some(ManaHint::CostOutcomes {
         announce: Some(i), ..
-    }) = &decision.mana_hint else {
+    }) = &decision.mana_hint
+    else {
         return None;
     };
     (!stops.full && matches!(decision.reason, Reason::ManaCostChoices)).then(|| Answer::Pick {

@@ -286,7 +286,12 @@ impl TableEvents {
             Frame::ResolutionPayment { frame, .. } => Some(frame.stack_id),
             _ => None,
         });
-        let mover = |object| self.movers.iter().find(|row| row.0 == object).map(|row| row.1);
+        let mover = |object| {
+            self.movers
+                .iter()
+                .find(|row| row.0 == object)
+                .map(|row| row.1)
+        };
         let batch = Arc::new(Settled {
             cause: cause.clone(),
             paid_for,
@@ -544,7 +549,10 @@ impl TableEvents {
                                 m.redirect.clone(),
                                 (shown(m), m.previous),
                                 sacrificed,
-                                (library::place(before, &facts.proposed, m), mover(m.previous)),
+                                (
+                                    library::place(before, &facts.proposed, m),
+                                    mover(m.previous),
+                                ),
                             )
                         }
                         Facet::Entered {
@@ -710,10 +718,10 @@ impl TableEvents {
                                 && after.object_handle_id(viewer, next).is_err()
                                 && before.object_handle_id(viewer, previous).is_err() =>
                         {
-                            after.visible_ability_oracle_id(card).ok().map_or_else(
-                                String::new,
-                                str::to_owned,
-                            )
+                            after
+                                .visible_ability_oracle_id(card)
+                                .ok()
+                                .map_or_else(String::new, str::to_owned)
                         }
                         _ => "~".into(),
                     });
@@ -1008,9 +1016,9 @@ impl Beat {
                     position,
                     depth,
                     actor: actor.filter(|&actor| {
-                        [from, to].into_iter().any(
-                            |zone| matches!(zone, Zone::Library { owner } if owner != actor),
-                        )
+                        [from, to]
+                            .into_iter()
+                            .any(|zone| matches!(zone, Zone::Library { owner } if owner != actor))
                     }),
                 }
             }

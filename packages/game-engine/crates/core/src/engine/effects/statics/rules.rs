@@ -432,9 +432,8 @@ fn player_bans(
     let summary = txn.static_summary();
     let mut bans = vec![];
     if (summary.unresolved || summary.player_restrictions)
-        && (txn.indexed_battlefield_statics(sources)).any(
-            |(_, _, effect)| matches!(effect, StaticEffect::Rule { rule, .. } if wanted(rule)),
-        )
+        && (txn.indexed_battlefield_statics(sources))
+            .any(|(_, _, effect)| matches!(effect, StaticEffect::Rule { rule, .. } if wanted(rule)))
     {
         for (source, key, effect) in txn.battlefield_statics_keyed(sources)? {
             if let Some(StaticRule::PlayerRestriction(PlayerRestriction {
@@ -554,11 +553,7 @@ fn forbids_cast(
 
 /// CR 205.4e: whether `spell` is a legendary instant or sorcery `player`
 /// lacks the legend for.
-fn lacks_legend(
-    txn: &RulesTxn,
-    player: PlayerId,
-    spell: &Characteristics,
-) -> Result<bool, String> {
+fn lacks_legend(txn: &RulesTxn, player: PlayerId, spell: &Characteristics) -> Result<bool, String> {
     Ok(spell.legendary
         && (spell.has_type(CardKind::Instant) || spell.has_type(CardKind::Sorcery))
         && !controls_legend_to_cast(txn, player)?)

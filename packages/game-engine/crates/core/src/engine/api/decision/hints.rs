@@ -647,7 +647,9 @@ fn any_colors(
     let floating = |total: &ManaCost| -> usize {
         let taken = |unit: &mtg_contracts::ManaUnit| {
             let asked = (total.colored.iter()).filter(|color| **color == unit.kind.color);
-            asked.count().min(unit.amount.to_usize().unwrap_or(usize::MAX))
+            asked
+                .count()
+                .min(unit.amount.to_usize().unwrap_or(usize::MAX))
         };
         pool.iter().map(taken).sum()
     };

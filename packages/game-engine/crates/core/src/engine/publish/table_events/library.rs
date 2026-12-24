@@ -132,7 +132,14 @@ fn placement(
     });
     let count = u32::try_from(cards.len()).unwrap_or(u32::MAX);
     let actor = cards.first().copied().and_then(mover);
-    Some(Beat::Placed(owner, end, count, Box::new(names), ordered, actor))
+    Some(Beat::Placed(
+        owner,
+        end,
+        count,
+        Box::new(names),
+        ordered,
+        actor,
+    ))
 }
 
 /// CR 701.20a, 701.20e: a library card this seat sees now (an inspection,

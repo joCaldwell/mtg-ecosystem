@@ -3,8 +3,8 @@
 use super::{block_line, identified_candidate_object, object_candidate_text, source_text, sources};
 use crate::engine::{
     CandidateLabel, DecisionSource, DecisionSourceKind, EffectHandle, EffectiveTriggerAbility,
-    ObjectBefore, PendingTrigger, PlayerId, ResolutionTriggerKey, RulesTxn, TriggerHandle,
-    VisibleTriggerAbility, Zone, copiable_identity, face_down,
+    Frame, ObjectBefore, PendingTrigger, PlayerId, ResolutionTriggerKey, RulesTxn, StackInstance,
+    StackKind, TriggerHandle, VisibleTriggerAbility, Zone, copiable_identity, face_down,
 };
 use mtg_contracts::ClauseAt;
 
@@ -198,4 +198,45 @@ pub(super) fn trigger_candidate_label(
         label.about = about;
     }
     Some(label)
+}
+
+/// CR 603.3b, 608.2: how many triggers equal to the one a question belongs to
+/// still follow: while it is put on the stack, those not put there yet; while
+/// it resolves, those below it.
+pub(super) fn waiting(txn: &RulesTxn) -> Option<usize> {
+    let rules = &txn.state.rules;
+    match &rules.frame {
+        Frame::TriggerTargets {
+            placement,
+            stack_id,
+        }
+        | Frame::TriggerDivide {
+            placement,
+            stack_id,
+        } => Some(placement.equal_waiting(txn, txn.entry(*stack_id).ok()?)),
+        frame => {
+            let id = match frame {
+                Frame::Kernel { .. } => txn.kernel_root().ok()?.stack_id,
+                Frame::ResolutionPayment { frame, .. } | Frame::ResolutionChoice { frame, .. } => {
+                    frame.stack_id
+                }
+                _ => return None,
+            };
+            let entry = txn.entry(id).ok()?;
+            let StackKind::Triggered { ability, .. } = &entry.kind else {
+                return None;
+            };
+            let equal = |row: &&StackInstance| {
+                row.controller == entry.controller
+                    && row.source_key == entry.source_key
+                    && matches!(&row.kind, StackKind::Triggered { ability: other, .. } if other == ability)
+            };
+            Some(
+                (rules.stack.iter())
+                    .take_while(|row| row.id != id)
+                    .filter(equal)
+                    .count(),
+            )
+        }
+    }
 }

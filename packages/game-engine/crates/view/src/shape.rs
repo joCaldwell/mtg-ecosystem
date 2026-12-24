@@ -558,6 +558,10 @@ pub struct ManaOption {
     /// The mana carries a spend restriction (CR 106.6).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub restricted: bool,
+    /// With `restricted`: what the mana may be spent on or does when spent, as
+    /// the pool says it ([`VisibleManaRule::label`]).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub rule: String,
     /// With `restricted`: this payment may spend the mana (CR 106.6).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub eligible: bool,
@@ -637,7 +641,8 @@ impl ManaOption {
         !self.taps
             && self.then <= ManaSteps::Harmless
             && (paid || !self.hybrid.is_empty())
-            && (self.effects.iter()).all(|effect| matches!(effect, ManaEffect::Step { .. }))
+            && (self.effects.iter())
+                .all(|effect| matches!(effect, ManaEffect::Step { .. } | ManaEffect::LastUse))
     }
 }
 
@@ -658,6 +663,19 @@ pub enum ManaEffect {
     Sacrifice {
         source: bool,
     },
+    /// Exiles the source itself, or (false) a chosen permanent or card.
+    Exile {
+        source: bool,
+    },
+    /// Returns the source itself, or (false) a chosen permanent, to its
+    /// owner's hand.
+    ReturnToHand {
+        source: bool,
+    },
+    /// Discards cards.
+    Discard,
+    /// CR 702.177a: uses up an ability that may be activated only once.
+    LastUse,
     /// Taps or otherwise uses another chosen object.
     TapOther,
     /// CR 118.3, 122.1: removes a fixed number of counters from the source
@@ -672,6 +690,29 @@ pub enum ManaEffect {
         text: String,
     },
     Other,
+}
+
+impl ManaEffect {
+    /// Whether the source itself leaves.
+    pub fn takes_source(&self) -> bool {
+        matches!(
+            self,
+            Self::Sacrifice { source: true }
+                | Self::Exile { source: true }
+                | Self::ReturnToHand { source: true }
+        )
+    }
+
+    /// Whether it gives up a permanent or card other than the source.
+    pub fn takes_another(&self) -> bool {
+        matches!(
+            self,
+            Self::Sacrifice { source: false }
+                | Self::Exile { source: false }
+                | Self::ReturnToHand { source: false }
+                | Self::Discard
+        )
+    }
 }
 
 #[mtg_de::via_value]

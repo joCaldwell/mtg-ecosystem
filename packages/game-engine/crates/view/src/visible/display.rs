@@ -3,6 +3,10 @@
 use super::*;
 use mtg_contracts::{ManaUntil, SourceMark, mana_spend::Fund};
 
+pub(crate) fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
+}
+
 pub(crate) fn is_zero_u8(value: &u8) -> bool {
     *value == 0
 }

@@ -203,6 +203,9 @@ fn permitted_decision_context(
     if matches!(decision.reason, Reason::Priority) {
         context.stopped = stopped::rows(txn, viewer, decision).unwrap_or_default();
     }
+    context.waiting = triggers::waiting(txn)
+        .and_then(|n| n.try_into().ok())
+        .unwrap_or(0);
     context.progress = match &txn.state.rules.frame {
         Frame::Kernel { task } => task.repeat_progress(txn),
         _ => None,

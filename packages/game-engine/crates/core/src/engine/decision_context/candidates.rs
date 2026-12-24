@@ -549,6 +549,7 @@ pub(super) fn candidate_label(
     let (mut x, mut less) = (0, None);
     let mut terms = Vec::new();
     let mut permission_oracle_id = None;
+    let mut price_open = false;
     let mut objects = None;
     let mut text = match candidate {
         Candidate::CostTerm { order } => wording::payment_order(txn, viewer, order)
@@ -657,6 +658,7 @@ pub(super) fn candidate_label(
         if let Some(price) = offer.price {
             (x, mana, less) = (price.x, Some(price.mana), price.less);
         }
+        price_open = offer.price_open;
         terms = offer.terms;
         permission_oracle_id = offer.permission_oracle_id;
     }
@@ -671,6 +673,7 @@ pub(super) fn candidate_label(
         hit,
         mana,
         x,
+        price_open,
         less: less.or_else(|| wording::picked_less(txn, viewer, candidate)),
         terms,
         permission_oracle_id,
