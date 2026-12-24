@@ -264,14 +264,11 @@ export function accountHidden(lines: Lines, before: View, view: View, moves: rea
       lines.at = at;
       lines.group(player.player, 'Put', card, { after: [FROM_LIBRARY], turn: lines.latest(), rest: i ? 0 : Math.max(0, put - named.length), what: 'hand' });
     });
+    // The rest went to hand unseen; core names a shown one on its move (`named`).
     if (put && !named.length) {
-      // Core moves a searched card to a hidden hand without an event. It went there before the shuffle that ends the
-      // search, and is the card revealed when as many were shown from there under the same cause and none is seen elsewhere.
-      const end = events.findLastIndex((e) => e.kind === 'shuffled' && e.player === player.player), own = (e: VisibleTableEvent) => (e.kind === 'moved' && e.from.zone === 'library' && e.from.owner === player.player) || (e.kind === 'library_placed' && e.owner === player.player);
-      const found = end < 0 || drawing || events.some(own) ? [] : events.flatMap((e, i) => (i < end && e.kind === 'revealed' && !e.looked && e.player === player.player && e.from.zone === 'library' && lines.causes[i] === lines.causes[end] ? e.cards : []));
-      if (end >= 0) lines.at = end - .5;
-      if (found.length === put) for (const oracle_id of found) lines.group(player.player, 'Put', { oracle_id, shows: 'front' }, { after: [FROM_LIBRARY], turn: lines.latest(), what: 'hand' });
-      else lines.add(player.player, [`Put ${put === 1 ? 'a card' : `${put} cards`}${FROM_LIBRARY}`], { did: { what: 'hand', n: put } }, lines.latest());
+      const shuffle = events.findLastIndex((e) => e.kind === 'shuffled' && e.player === player.player);
+      if (shuffle >= 0) lines.at = shuffle - .5;
+      lines.add(player.player, [`Put ${put === 1 ? 'a card' : `${put} cards`}${FROM_LIBRARY}`], { did: { what: 'hand', n: put } }, lines.latest());
     }
   }
   lines.at = undefined;
@@ -304,6 +301,12 @@ export function emitMoves(lines: Lines, before: View, view: View, was: ReadonlyM
   };
   // One that enters as a copy reads by its own card, then what it copied.
   const entering = (to: VisibleObject): LogPart[] => { const copy = copying(to, events); return copy.length ? [{ oracle_id: to.oracle_id!, shows: 'front' }, ...copy] : [{ object: to }]; };
+  // CR 401.4, 701.20e: who chose a card that moved into or out of a library, where core says it wasn't its owner.
+  const chosenBy = ({ from, to }: Move) => {
+    const e = events.find((x): x is Moved => x.kind === 'moved' && (to ? x.successor === to.handle : x.previous === from!.handle));
+    const owner = e?.from.zone === 'library' ? e.from.owner : e?.to.zone === 'library' ? e.to.owner : undefined;
+    return e?.actor != null && owner !== undefined && e.actor !== owner ? { by: e.actor, owner } : undefined;
+  };
   const tokens: VisibleObject[] = [];
   const milled = new Set(events.flatMap((e) => (e.kind === 'keyword_action' && e.action.keyword === 'mill' ? e.objects : [])));
   /** A line its card leads ("Bears died"). */
@@ -334,7 +337,8 @@ export function emitMoves(lines: Lines, before: View, view: View, was: ReadonlyM
     lines.at = eventAt(events, (e) => e.kind === 'moved' && !!to && e.successor === to.handle)
       ?? eventAt(events, (e) => e.kind === 'pushed' && !!pushed && e.handle === pushed)
       ?? eventAt(events, (e) => (part ? e === part.move : e.kind === 'moved' && !!from && e.previous === from.handle));
-    const words = source && !m.guessed ? ` from ${ZONE_WORDS[source]}` : '';
+    const chose = chosenBy(m), library = chose ? `${seatOwns(view, chose.owner)} library` : ZONE_WORDS.library;
+    const words = source && !m.guessed ? ` from ${source === 'library' ? library : ZONE_WORDS[source]}` : '';
     const why = instead(part ? part.move.replaced ?? undefined : hop(m), [view, before]);
     // Every move to a hand reads one way, a token's (gone at once, CR 704.5d) too.
     const returned = (card: Card) => lines.group((to ?? from!).owner, 'Returned', card, { after: [` to hand${source !== 'battlefield' ? words : ''}`, ...why], what: 'returned' });
@@ -351,8 +355,8 @@ export function emitMoves(lines: Lines, before: View, view: View, was: ReadonlyM
       else if (where === 'graveyard' && source === 'battlefield') buried(from!, part ? left : frontOf(from!), why, part?.covered);
       else if (where === 'hand') returned(left);
       // CR 401.7: cards that went in together share a depth, in no order, so they read as one line.
-      else if (where === 'library' && host?.depth) lines.group(from!.owner, ` was put ${fromTop(host.depth)}`, left, { after: why, subject: true, what: 'library' });
-      else if (where === 'library') leads(from!.owner, 'library', left, host?.position ? ` was put${END_WORDS[host.position]}` : ' was put into the library', ...why);
+      else if (where === 'library' && host?.depth) lines.group(from!.owner, ` was put ${fromTop(host.depth)}`, left, { after: [...(chose ? [` by ${seatWords(view, chose.by)}`] : []), ...why], subject: true, what: 'library' });
+      else if (where === 'library') leads(from!.owner, 'library', left, host?.position ? ` was put${END_WORDS[host.position]}` : ' was put into the library', ...(chose ? [` by ${seatWords(view, chose.by)}`] : []), ...why);
       else leads(source === 'battlefield' ? from!.controller : from!.owner, 'left', from!, ` left ${ZONE_WORDS[source!]}`, ...why);
       continue;
     }
@@ -392,7 +396,7 @@ export function emitMoves(lines: Lines, before: View, view: View, was: ReadonlyM
         else if (source === 'stack') lines.add(spellEntry(before, from!.handle)?.controller ?? to.owner, [{ object: to }, ' left the stack for the graveyard']);
         else if (source === 'hand') lines.group(to.owner, 'Discarded', to, { what: 'discarded' });
         // A mill's own line names its cards (`keyworded`).
-        else if (source === 'library') { if (!milled.has(to.handle)) lines.group(to.owner, 'Put', to, { after: [' into the graveyard from the library'], what: 'binned' }); }
+        else if (source === 'library') { if (!milled.has(to.handle)) lines.group(chose?.by ?? to.owner, 'Put', to, { after: [` into the graveyard from ${library}`], what: 'binned' }); }
         else leads(to.owner, 'graveyard', to, ` went to the graveyard${words}`, ...why);
         break;
       case 'exile':
@@ -402,7 +406,7 @@ export function emitMoves(lines: Lines, before: View, view: View, was: ReadonlyM
           break;
         }
         // CR 406.3: a face-down card reads by its name to a seat core lets look at it.
-        if (source === 'library' && !why.length) lines.group(to.owner, 'Exiled', to.face_down && to.oracle_id ? { oracle_id: to.oracle_id, shows: 'front' } : to, { after: [' from the library'], what: 'exiled' });
+        if (source === 'library' && !why.length) lines.group(chose?.by ?? to.owner, 'Exiled', to.face_down && to.oracle_id ? { oracle_id: to.oracle_id, shows: 'front' } : to, { after: [` from ${library}`], what: 'exiled' });
         else lines.group(to.owner, ` was exiled${source && source !== 'battlefield' ? words : ''}`, to, { after: why, subject: true, what: 'exiled' });
         break;
       case 'hand':

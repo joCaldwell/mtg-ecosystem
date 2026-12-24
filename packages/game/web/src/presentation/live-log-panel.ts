@@ -85,7 +85,9 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
     ...(e.digest ? { digest: lineText(parts(e.digest, first)) } : {}),
     ...(e.details ? { details: e.details.map((d) => ({ key: d.key, parts: d.parts.flatMap((p) => openPart(p, first)), lights: lit(d, here), ...marks(d) })) } : {}),
   });
-  const entries = winner === undefined ? log?.entries ?? [] : [...log?.entries ?? [], { key: 'won', turn: turnOf(view), player: winner, parts: ['Won the game'] }];
+  const wonWith = log?.won && log.won.player === winner ? log.won.oracle_id : null;
+  const entries = winner === undefined ? log?.entries ?? [] : [...log?.entries ?? [],
+    { key: 'won', turn: turnOf(view), player: winner, parts: ['Won the game', ...(wonWith ? [{ oracle_id: wonWith, lead: ' with ', shows: 'front' as const }] : [])] }];
   const groups: { turn: number; entries: LogEntry[] }[] = [];
   for (const entry of entries) {
     const last = groups.at(-1);

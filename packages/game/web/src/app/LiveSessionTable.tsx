@@ -185,11 +185,12 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     [passed, cause, candidates]);
   const tokens = useTokenPrintings(tokenPrintings, savedRecording ? savedRecording.steps : snapshot.trail, creators, requestFetch);
   const winner = outcome?.outcome === 'win' ? outcome.player : undefined;
+  const shownLog = useMemo(() => savedRecording ? savedRecording.at(savedRecording.steps.length - 1).log : log?.scope === coinScope ? log : null,
+    [savedRecording, log, coinScope]);
   const logPanel = useMemo(() => {
     if (!view || position !== null) return null;
-    const shownLog = savedRecording ? savedRecording.at(savedRecording.steps.length - 1).log : log?.scope === coinScope ? log : null;
     return liveLogPanel(shownLog, view, snapshot.metadata, images, tokens, winner, observation?.card_looks);
-  }, [savedRecording, position === null, log, coinScope, view, snapshot.metadata, images, tokens, winner, observation?.card_looks]);
+  }, [shownLog, position === null, view, snapshot.metadata, images, tokens, winner, observation?.card_looks]);
   function dismissCoin(id: number) {
     setCoinFeed((feed) => feed?.queue[0]?.outcome.id === id ? { ...feed, queue: feed.queue.slice(1) } : feed);
   }
@@ -368,8 +369,9 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const onRetry = () => { if (interactive) void session.retryCommand(); };
   // An ended game says who won in the bar; a stale connection line or seat
   // still "deciding" would only mislead.
-  const by = outcome?.outcome === 'win' && view ? wonBy(view, outcome.player) : null;
-  const how = by && (by === 'an effect' ? ' by an effect' : ` by ${prints.cards.get(by.oracle_id)?.faces[0]?.name ?? 'an effect'}`);
+  const won = shownLog?.won;
+  const by = outcome?.outcome !== 'win' || !view ? null : won && won.player === outcome.player ? won.oracle_id ?? 'an effect' : wonBy(view, outcome.player);
+  const how = by && ` by ${prints.cards.get(by)?.faces[0]?.name ?? 'an effect'}`;
   const over = outcome ? outcome.outcome === 'draw' ? 'Draw' : `${outcome.player === (snapshot.binding?.viewer ?? view?.viewer) ? 'You win' : `Seat ${outcome.player + 1} wins`}${how ?? ''}`
     : stopped ?? (limit ? limit.go_on ? 'Paused' : 'Stopped' : null);
   // Before a table shows: still on the way to one, or stopped (a game that ended says who won).
