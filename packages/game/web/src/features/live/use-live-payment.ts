@@ -232,18 +232,20 @@ export function useLivePayment({
   const step = funding ? awaiting.at(-1) ?? null : null;
   /** Not paid for, or not yet known to be: it makes nothing, and is not used. */
   const unpaid = (id: string) => awaiting.includes(id) || handed && readNow === null && !laid && costs(id) && !counted.includes(id);
-  /** The picks made for a source that waits: those after it that pay no part of the payment. */
-  const putIn = (id: string) => picks.slice(picks.findIndex(p => isProduction(p) && p.plan.source === id) + 1).filter((p): p is Used => isProduction(p) && !p.plan.pays);
+  /** The picks made for a source that waits, its last use: those after it that pay no part of the payment. */
+  const putIn = (id: string) => picks.slice(picks.findLastIndex(p => isProduction(p) && p.plan.source === id) + 1).filter((p): p is Used => isProduction(p) && !p.plan.pays);
   const stepPicks = step ? putIn(step) : [];
   // Which mana already used could pay for it instead, and Auto from there: core's word on the waiting sources alone.
-  const probePlan = step ? awaiting.flatMap(id => manual.find(p => p.plan.source === id)?.plan ?? []) : [];
+  const asking = [...awaiting], waits = manual.toReversed().filter(p => { const at = asking.lastIndexOf(p.plan.source); if (at >= 0) asking.splice(at, 1); return at >= 0; }).reverse();
+  const probePlan = step ? waits.map(p => p.plan) : [];
   const keptReserve = picks.filter(isReserve).filter(p => p.pays.use !== 'source' || awaiting.includes(p.pays.source));
   const probeReserve = reservePicks(keptReserve, shape?.pool ?? []);
-  const probeKey = step && manual.some(p => !awaiting.includes(p.plan.source)) && adviceFor ? JSON.stringify([adviceFor.revision, adviceFor.token, stagedKey(probePlan, probeReserve)]) : '';
+  const probeKey = step && manual.some(p => !awaiting.includes(p.plan.source)) && adviceFor ? JSON.stringify([adviceFor.revision, adviceFor.token, stagedKey(probePlan, probeReserve), retries]) : '';
   const [probeRead, setProbeRead] = useState<{ readonly key: string; readonly read: AdviceRead } | null>(null);
   useEffect(() => probeKey && adviceFor && asked && advise ? loadAdvice(advise, { revision: adviceFor.revision, token: adviceFor.token, staged: probePlan, reserve: probeReserve }, asked,
     (read) => setProbeRead({ key: probeKey, read })) : undefined, [probeKey]);
   const probing = !!probeKey && probeRead?.key !== probeKey;
+  const probeFailed = !!probeKey && !probing && probeRead?.read.advice === 'failed';
   const probe = probeKey && !probing && probeRead?.read.advice !== 'failed' ? probeRead?.read.advice.staged ?? null : null;
   /** A used source whose mana could pay for the step's instead. One that paid for another source stays there. */
   const movable = (id: string) => {
@@ -282,7 +284,7 @@ export function useLivePayment({
     ? () => setEdit({ key: identity, picks: [...picks, ...suggested, ...heldPicks(staging!.fill_reserve, shape?.pool ?? [])], chooser: null, pool: !reserve, before: edited?.picks ?? null })
     // In a step that only mana already used can pay: core's plan from the waiting sources on.
     : answered && probe?.projected?.covered ? () => setEdit({ key: identity, picks: [...picks.filter(p => 'tap' in p), ...keptReserve,
-      ...manual.filter(p => awaiting.includes(p.plan.source)), ...offeredAs(probe.fill), ...heldPicks(probe.fill_reserve, shape?.pool ?? [])], chooser: null, before: edited?.picks ?? null }) : null;
+      ...waits, ...offeredAs(probe.fill), ...heldPicks(probe.fill_reserve, shape?.pool ?? [])], chooser: null, before: edited?.picks ?? null }) : null;
   // Such a creature the player has neither chosen nor been shown by Auto.
   const unseen = !laid && creatures.some(id => !manual.some(p => p.plan.source === id) && !tapReserved.has(id));
   const payer = produce?.tap_payers[0];
@@ -422,7 +424,8 @@ export function useLivePayment({
     if (kind) { if (answered) takeReserve(id); return; }
     // The step's source again: its cost is no longer asked for, and mana moved to it goes back where it was.
     if (awaiting.includes(id)) {
-      const gone = new Set<HandPick>([...putIn(id), ...picks.filter(p => isFor(p, id))]);
+      const at = picks.findLastIndex(p => isProduction(p) && p.plan.source === id);
+      const gone = new Set<HandPick>([...putIn(id), ...picks.filter((p, i) => i >= at && isFor(p, id))]);
       stage(handPicks().flatMap(p => !gone.has(p) ? [p] : isProduction(p) && p.was ? [p.was] : []));
       return;
     }
@@ -460,7 +463,7 @@ export function useLivePayment({
     // Used mana clicked before core has answered about the source it may pay for waits for that.
     if (staged && editable && (!awaiting.length && !manual.some(p => unpaid(p.plan.source)) || unpaid(id) || !probing && answered)) release(id);
     else if (inspect && !staged) openChooser(id);
-    else if (answered) release(id);
+    else if (answered && !(staged && probing)) release(id);
     else setClicked({ key: identity, id });
   };
 
@@ -569,9 +572,9 @@ export function useLivePayment({
   const lines = !edited?.picks ? [] : [...new Map([...rows.flatMap(({ from, pays }) => !paysPart(pays) && from.from === 'step' && used.includes(from.source) ? [{ from: from.source, to: pays.source }] : []),
     ...stepPicks.flatMap(p => step && used.includes(p.plan.source) && !rows.some(r => !paysPart(r.pays) && r.from.from === 'step' && r.from.source === p.plan.source) ? [{ from: p.plan.source, to: step }] : [])]
     .map(line => [`${line.from}>${line.to}`, line])).values()];
-  const asks = step ? manual.find(p => p.plan.source === step) : undefined;
+  const asks = step ? manual.findLast(p => p.plan.source === step) : undefined;
   const payStep: PayStep | null = step && funding && asks ? { source: step, name: nameOf(step), outer: awaiting.length > 1 ? nameOf(awaiting.at(-2)!) : null,
-    cost: stillOwed(funding, [...stepPicks.map(p => p.mana), ...picks.filter(isReserve).filter(p => isFor(p, step)).map(p => Array(Number(p.amount)).fill(shape!.pool.find(mana => mana.key === p.key)!.color))]), makes: asks.mana } : null;
+    cost: stillOwed(funding, step, stepPicks, rows), makes: asks.mana } : null;
   const player = view.players.find(p => p.player === view.viewer);
   const pool = shape?.pool ?? [];
   /** The reserve by kind of mana. It is untouched until the player pays by hand; then it is what core says stays. */
@@ -643,12 +646,12 @@ export function useLivePayment({
   // Core has no plan of its own, which doesn't say the player has none.
   const unplanned = handed && !!produce && !run && !insufficient && !attention && !picks.length && !produce.tapped.length
     && !!readNow && readNow !== 'failed' && readNow.advice.kind === 'none' && !paid?.covered;
-  const retryAdvice = !insufficient && readNow === 'failed' ? () => { setAdviceRead(null); setRetries(n => n + 1); } : null;
+  const retryAdvice = !insufficient && (readNow === 'failed' || probeFailed) ? () => { setAdviceRead(null); setRetries(n => n + 1); } : null;
 
   return {
     payKey, sources, production, payStack, payResolving, payment, running, shape, produce, ready, nameOf, available,
     edited, manual, chooser, stage, openChooser, resetEdit, equivalent, readNow, staging, answered, advised, suggested, fill, plan, payLabel, auto, laid, unseen, creatures,
-    paid, symbols, links, lines, step, probe, movable, awaiting, leftOut, markOf, paysFor, reserveMana, takeReserve, poolLeft, dark, handed, tapPayers, tapReserved, tapSuggest, tapVerb, tappable, tapFor, tapsOnClick, alternative,
+    paid, symbols, links, lines, step, probing, probe, movable, awaiting, leftOut, markOf, paysFor, reserveMana, takeReserve, poolLeft, dark, handed, tapPayers, tapReserved, tapSuggest, tapVerb, tappable, tapFor, tapsOnClick, alternative,
     waterbend: produce?.waterbend ?? null, delve: produce?.delve ?? null, insufficient, undo, cancel, runPlan, chooseSource, choices, manaAmount, follow, orderAt, activate, halvesPick,
     pay, finishing, continuing, proceed, payable, paySpace, staged, used, tapKey, attention, unplanned, retryAdvice,
     stays: stays?.key === requestKey && stays.text || null,

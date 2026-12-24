@@ -95,11 +95,15 @@ export function funders(id: string, rows: readonly PaidRow[], only = false): str
   const own = [...new Set(rows.flatMap((row) => into(row) ? of(row) ?? [] : []))].filter((source) => source !== id && (!only || rows.every((row) => of(row) !== source || into(row))));
   return own.flatMap((source) => [source, ...funders(source, rows, only)]);
 }
-/** Display only, and gone once core sends what a waiting source is still owed: core tells its whole `cost` until all of it
- * is paid. This is that less what each of the `picks` for it adds, or all of it where a pick or the cost isn't plain. */
-export function stillOwed(cost: ManaCost, picks: readonly (readonly ManaColor[])[]): ManaCost {
-  if (cost.parts?.length || picks.some((mana) => !mana.length)) return cost;
-  const colored = [...cost.colored], rest = picks.flat().filter((color) => { const at = colored.indexOf(color); if (at >= 0) colored.splice(at, 1); return at < 0; });
+/** Display only, and gone once core sends what a waiting source is still owed: core tells `step`'s whole `cost`, less the
+ * reserve mana picked for it, until all of it is paid. This is that less what each of the `picks` for it adds and no other
+ * source took by core's `rows`, or all of it where a pick or the cost isn't plain. */
+export function stillOwed(cost: ManaCost, step: string, picks: readonly Production[], rows: readonly PaidRow[]): ManaCost {
+  if (cost.parts?.length || picks.some(({ mana }) => !mana.length)) return cost;
+  const colored = [...cost.colored], elsewhere = rows.flatMap(({ from, color, amount, pays }) =>
+    from.from === 'step' && !paysPart(pays) && pays.source !== step ? Array<string>(Number(amount)).fill(`${from.source} ${color}`) : []);
+  const takes = (list: string[], one: string) => { const at = list.indexOf(one); if (at >= 0) list.splice(at, 1); return at >= 0; };
+  const rest = picks.flatMap(({ plan, mana }) => mana.filter((color) => !takes(elsewhere, `${plan.source} ${color}`))).filter((color) => !takes(colored, color));
   return { ...cost, colored, generic: String(Math.max(0, Number(cost.generic) - rest.length)) };
 }
 /** The reserve mana core spent by itself, as the player's own picks, or the mana `made` by a source used since. Mana
