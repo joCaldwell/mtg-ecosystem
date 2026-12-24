@@ -651,10 +651,10 @@ test('a payment core has no plan for says to tap mana by hand, until the first p
 });
 test('delve says to tap mana first, and one press pays the picks and goes on to the cards to exile', async ({ page }) => {
   const proof = await host(page, 'board', { delve: 2, short: 'unplanned' }), exile = page.getByRole('button', { name: 'Exile cards' });
-  await expect(page.getByText('then exile up to 2 cards')).toBeVisible();
+  await expect(page.getByRole('img', { name: /^Tap mana for .*then exile up to 2 cards$/ })).toBeVisible();
   await page.getByRole('button', { name: /^Choosable: Activate mana ability, 4 × / }).click();
   // A Plains pays generic mana, which leaves {B} to tap for.
-  await expect(page.getByText('then exile up to 1 card')).toBeVisible();
+  await expect(page.getByRole('img', { name: /^Tap mana for .*then exile up to 1 card$/ })).toBeVisible();
   await expect(exile).toBeHidden();
   await page.locator(`[data-play-id="${proof.names[6]}"]`).click();
   await page.keyboard.press('b');
