@@ -389,7 +389,6 @@ pub(super) fn begin_spell_announcement(
         spending: None,
         delve: None,
         tap_payment: None,
-        spending_restricted: vec![],
         stack_id: id,
         original_object,
         pile_slot,

@@ -6,9 +6,9 @@ use crate::engine::decision_context::{
 };
 use crate::engine::{
     Candidate, CandidateLabel, ChosenObjectCost, DamageEffectKind, Decision, DecisionContext,
-    DecisionSource, DecisionSourceKind, Flag, Frame, ObjectHandle, ObjectId, PlayerId,
-    PlayerTargetEntity, Reason, ResolutionChoice, RulesTxn, Shape, Viewer, Zone, battlefield_entry,
-    kir, merge,
+    DecisionSource, DecisionSourceKind, Flag, Frame, MoveRule, ObjectHandle, ObjectId, PlayerId,
+    PlayerTargetEntity, Reason, ReplacementKey, ReplacementOption, ResolutionChoice, Rules,
+    RulesTxn, Shape, Viewer, Zone, battlefield_entry, kir, merge,
     replacement::{ReplacementAnswer, ReplacementChoice},
 };
 use mtg_contracts::kir::EntryChoiceSpec;
@@ -60,6 +60,71 @@ pub(super) fn request(frame: &Frame) -> Option<&ReplacementChoice> {
         return None;
     };
     Some(&order.request.as_ref()?.choice)
+}
+
+/// CR 616.1: where one of several move effects puts the object, and which
+/// effect or rule that is.
+pub(in crate::engine::decision_context) fn moved(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    destination: Zone,
+    rules_candidate: Option<&Candidate<Rules>>,
+    source: Option<&DecisionSource>,
+) -> String {
+    let place = match destination {
+        Zone::Exile => "Exile it",
+        Zone::Hand { .. } => "Put it into hand",
+        Zone::Command { .. } => "Put it in the command zone",
+        Zone::Library { .. } => "Put it in the library",
+        Zone::Graveyard { .. } => "Put it in the graveyard",
+        Zone::Battlefield => "Put it onto the battlefield",
+        Zone::Stack => "Put it on the stack",
+    };
+    let (rule, plays) = match (request(&txn.state.rules.frame), rules_candidate) {
+        (Some(ReplacementChoice::Move { offer }), Some(Candidate::Replacement { choice })) => (
+            offer.chosen(choice).and_then(|c| match c.key {
+                ReplacementKey::Rule { rule } => Some(rule),
+                ReplacementKey::Effect { .. } => None,
+            }),
+            matches!(
+                choice,
+                ReplacementOption::Move {
+                    grants_play: true,
+                    ..
+                }
+            ),
+        ),
+        _ => (None, false),
+    };
+    match rule {
+        Some(MoveRule::Rebound { .. }) => format!("{place} with rebound"),
+        Some(MoveRule::Adventure { .. }) => format!("{place} on an adventure"),
+        Some(MoveRule::Buyback { .. }) => format!("{place} (buyback)"),
+        Some(MoveRule::Finality) => format!("{place} (finality counter)"),
+        Some(MoveRule::StackDeparture { .. } | MoveRule::Commander) => place.into(),
+        // CR 702.35a: the one static of a card that lets it be cast from
+        // where it moves the card.
+        None if plays => format!("{place} with madness"),
+        None => match source.and_then(|source| effect_name(txn, viewer, source)) {
+            Some(name) => format!("{place} ({name})"),
+            None => place.into(),
+        },
+    }
+}
+
+/// The name of the object an effect comes from, or of its card once that
+/// object has gone.
+fn effect_name(txn: &RulesTxn, viewer: PlayerId, source: &DecisionSource) -> Option<String> {
+    let live = source.object.as_ref().filter(|handle| {
+        (txn.resolve_handle(viewer, handle).ok())
+            .is_some_and(|id| identified_candidate_object(txn, viewer, id).is_some())
+    });
+    match live {
+        Some(handle) => Some(object_candidate_text(txn, viewer, handle, false)),
+        None => (txn.prepared.catalog)
+            .definition_by_oracle_id(&source.oracle_id)
+            .map(|card| card.name.clone()),
+    }
 }
 
 /// CR 614.12c: an anchor-word option is labelled with its printed word.

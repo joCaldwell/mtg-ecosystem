@@ -1,5 +1,6 @@
 import type { DecisionContext, Decision, Answer } from '@multiverse/game-server-sdk';
 import { parseQuantity } from './quantity.ts';
+import { costTotal } from '../presentation/live-mana.ts';
 import { priceText } from './payment.ts';
 export type { DecisionContext } from '@multiverse/game-server-sdk';
 
@@ -153,7 +154,8 @@ export function xCost(source: DecisionSource | null | undefined, printed: string
 /** What a pending trigger saw, from the event objects core permits its
  * chooser (CR 603.3b): "saw Forest enter". One that has left goes by its last
  * name and size (CR 608.2h); one the table cannot name is "a card"; players are
- * `toldApart`'s, amounts stand apart, and `own`, its source, goes unsaid. */
+ * `toldApart`'s, amounts stand apart, and `own`, its source, goes unsaid, as does
+ * the spell itself of its own cast trigger. */
 export function triggerSaw(label: CandidateLabel | undefined, nameOf: (handle: string) => string | null, own?: string | null): string | null {
   const reads = (label?.event_reads ?? []).filter((read) => read.kind !== 'object' || read.object !== own);
   const named = (read: Extract<(typeof reads)[number], { kind: 'object' }>) => {
@@ -168,7 +170,7 @@ export function triggerSaw(label: CandidateLabel | undefined, nameOf: (handle: s
       if ((!name || became) && reads.some((other) => other.kind === 'object' && other.saw === read.saw && became !== (other.role === 'zone_change_successor') && named(other))) return [];
       return [read.saw ? read.saw.replace('{}', name ?? 'a card') : `saw ${name ?? 'a card'}`];
     }
-    if (read.kind === 'stack') { const name = nameOf(read.stack); return name ? [`saw ${name}`] : []; }
+    if (read.kind === 'stack') { const name = nameOf(read.stack); return name && !(own && name === nameOf(own)) ? [`saw ${name}`] : []; }
     return [];
   });
   return said.length ? [...new Set(said)].join(', ') : null;
@@ -245,8 +247,6 @@ export function candidateOption(
     ...(c?.candidate === 'color' ? { color: c.color } : c?.candidate === 'basic_land_type' ? { color: LAND_MANA[c.kind] } : {}),
   };
 }
-/** Spend field ids for restricted pool buckets, by index; colour ids are single letters. */
-const RESTRICTED = 'restricted:';
 export function decisionSurface(
   request: Decision,
   labels: readonly Label[],
@@ -356,23 +356,14 @@ export function decisionSurface(
         ...base,
         kind: 'quantities',
         maxDigits: 65536,
-        fields: [
-          ...Object.entries(shape.pool.unrestricted).map(([color, maximum]) => ({
-            id: color,
-            label: color,
-            detail: `Available ${maximum}`,
-            maximum,
-          })),
-          // CR 106.6: each restricted bucket core says this payment may use.
-          ...(shape.pool.restricted ?? []).map((unit, i, all) => ({
-            id: `${RESTRICTED}${i}`,
-            // Same-colour buckets are numbered in the pool's canonical order.
-            label: `${unit.color} (restricted${all.filter((u) => u.color === unit.color).length > 1 ? ` ${all.slice(0, i + 1).filter((u) => u.color === unit.color).length}` : ''})`,
-            detail: `Available ${unit.amount}; ${unit.short_label}`,
-            maximum: unit.amount,
-          })),
-        ],
-        total: String(BigInt(shape.cost.generic) + BigInt(shape.cost.colored.length)),
+        // CR 106.6: core lists only what this payment may use.
+        fields: shape.pool.map(({ key, color, amount, rule }, i, all) => {
+          // Same-colour mana with different rules is numbered in the pool's order.
+          const alike = all.flatMap((m, at) => m.rule && m.color === color ? [at] : []);
+          return { id: key, label: rule ? `${color} (restricted${alike.length > 1 ? ` ${alike.indexOf(i) + 1}` : ''})` : color,
+            detail: `Available ${amount}${rule ? `; ${rule.short_label}` : ''}`, maximum: amount };
+        }),
+        total: String(costTotal(shape.cost)),
       });
   }
 }
@@ -547,15 +538,11 @@ function answerFor(control: LocalControl, draft: LocalDraft): Answer | null {
         : null;
     case 'pay': {
       if (shape.step.step === 'spend') {
-        const spent = (draft.values ?? []).filter(([, v]) => v !== '0');
-        const unrestricted = Object.fromEntries(spent.filter(([id]) => !id.startsWith(RESTRICTED)));
-        // Buckets stay in core's canonical pool order, zero amounts left out.
-        const restricted = (shape.pool.restricted ?? []).flatMap((_unit, i) => {
-          const amount = spent.find(([id]) => id === `${RESTRICTED}${i}`)?.[1];
-          return amount ? [{ bucket: i, amount }] : [];
-        });
-        return { answer: 'pay',
-          pay: restricted.length ? { step: 'spend_restricted', unrestricted, restricted } : { step: 'spend', unrestricted } };
+        // In the pool's order, zero amounts left out.
+        return { answer: 'pay', pay: { step: 'spend', units: shape.pool.flatMap(({ key }, group) => {
+          const amount = draftValue(draft, key);
+          return amount && amount !== '0' ? [{ group, amount }] : [];
+        }) } };
       }
       const id = draft.selected[0]!;
       return {
@@ -642,10 +629,9 @@ export function draftError(control: LocalControl, draft: LocalDraft): string | n
     if (shape.buckets.some((b, i) => BigInt(answer.amounts[i]!) < BigInt(b.min)))
       return 'An allocation is below its minimum.';
   }
-  if (shape.shape === 'pay' && answer.answer === 'pay' && (answer.pay.step === 'spend' || answer.pay.step === 'spend_restricted')) {
-    const pay = answer.pay;
-    const spent = (color: string) => BigInt(pay.unrestricted[color as keyof typeof pay.unrestricted] ?? '0')
-      + (pay.step === 'spend_restricted' ? pay.restricted.filter((unit) => shape.pool.restricted?.[unit.bucket]?.color === color).reduce((n, unit) => n + BigInt(unit.amount), 0n) : 0n);
+  if (shape.shape === 'pay' && answer.answer === 'pay' && answer.pay.step === 'spend') {
+    const { units } = answer.pay;
+    const spent = (color: string) => units.reduce((n, { group, amount }) => shape.pool[group]?.color === color ? n + BigInt(amount) : n, 0n);
     for (const color of new Set(shape.cost.colored)) {
       if (spent(color) < BigInt(shape.cost.colored.filter((c) => c === color).length))
         return `Spend the required ${color} mana.`;

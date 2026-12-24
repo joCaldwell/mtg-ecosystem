@@ -2,6 +2,7 @@ import type { PaidAction } from '@multiverse/game-server-sdk';
 import { commanderTaxMark } from '@multiverse/game-ui/badges';
 import type { PlayCard, PlayFace, PlayStackInfo, PlayStackTarget, PlayZone } from '@multiverse/game-ui';
 import { COLOR_WORDS, faceOf } from './live-faces.ts';
+import { costText } from './live-mana.ts';
 import { anonymousTrigger, artOf, departedSource, emblemName, namedApart, seatHandle, sourceOracle, type CardImages, type Printings, type View, type VisibleObject } from './live-printings.ts';
 import { MAX_NAMES } from './log-lines.ts';
 
@@ -72,26 +73,67 @@ export function buildStack({ view, cursor, byHandle, printed, images, tones, nam
     ...(entry.entity_targets ?? []).map((t) => t.entity === 'player' ? playerTarget(t.player) : objectTarget(t.object)),
   ].map((target, i) => entry.divided?.[i] ? { ...target, share: entry.divided[i] } : target);
   // CR 700.2c: core's pairing of each chosen mode with its targets, as positions in `targetsOf`.
-  const modesOf = (entry: View['stack'][number]): PlayStackInfo['modes'] => {
+  const modesOf = (entry: View['stack'][number], text: string | null | undefined): PlayStackInfo['modes'] => {
     const players = entry.targets.length, stack = players + (entry.player_targets?.length ?? 0), entities = stack + (entry.stack_targets?.length ?? 0);
     const start = { targets: 0, player_targets: players, stack_targets: stack, entity_targets: entities };
     const modes = (entry.mode_targets ?? []).flatMap((refs, mode) => refs.length
       ? [{ text: modeLine(entry.chosen_mode_labels?.[mode] ?? ''), targets: refs.map((ref) => start[ref.list] + ref.index) }] : []);
-    return modes.length ? modes : undefined;
+    return modes.length ? modes : entry.chosen_mode_labels?.length ? undefined
+      : sentenceTargets(text, { targets: players, player_targets: stack - players, stack_targets: entities - stack, entity_targets: entry.entity_targets?.length ?? 0 });
   };
   const stackInfo = (entry: View['stack'][number]): Omit<PlayStackInfo, 'lines' | 'run'> => {
-    const modes = modesOf(entry);
+    const spell = entry.spell ? byHandle.get(entry.spell) : undefined;
+    const modes = modesOf(entry, spell ? faceOf(spell, printed, images).text : entry.ability?.text ?? entry.triggered?.text);
+    const ability = entry.triggered?.ability, source = sourceFace(entry, byHandle, printed, images);
+    // Core's text lists every mode; the chosen ones have their own lines.
+    const does = entry.chosen_mode_labels?.length ? undefined : triggerDoes(ability?.origin === 'emblem' ? ability.label : withReminder(entry.triggered?.text, source?.text), source?.name);
     return {
       ability: !entry.spell, tone: entry.controller === view.viewer ? 0 : tones.get(entry.controller) ?? 1, controller: name(entry.controller),
       targets: targetsOf(entry), casting: announcing(entry), copy: Boolean(entry.copy),
       source: entry.ability?.source.current ?? entry.triggered?.source?.current ?? null,
-      ...(modes ? { modes } : {}),
+      ...(modes ? { modes } : {}), ...(does ? { does } : {}),
     };
   };
   return {
     id: 'stack', label: 'Stack',
-    cards: view.stack.map((entry, index) => stackCard(entry, index, cursor, byHandle, printed, images, card, stackInfo(entry), name, stackRead, labelOf(entry))),
+    cards: view.stack.map((entry, index) => stackCard(entry, index, cursor, byHandle, printed, images, card, stackInfo(entry), name, stackRead,
+      (handle) => view.stack.find((e) => e.handle === handle)?.spell, labelOf(entry))),
   };
+}
+
+/** A trigger's text as its source prints it: core sends a keyword's bare name, whose reminder text is on the card. */
+export function withReminder<T extends string | null | undefined>(text: T, printed: string | null | undefined): T | string {
+  return text && /^[A-Z][a-z' -]+$/.test(text) && printed?.split('\n').find((line) => line.startsWith(`${text} (`)) || text;
+}
+
+/** What a trigger does, without what set it off (CR 603.1): "draw a card". A keyword leads its reminder text's
+ * effect ("Storm: copy it for each …"). Undefined where the condition's end is not plain, as before a list. */
+export function triggerDoes(printed: string | null | undefined, name = ''): string | undefined {
+  // A legend's own comma ends no condition.
+  const text = name.includes(',') ? printed?.replaceAll(name, name.split(',')[0]!) : printed;
+  const keyword = /^([^(—]+?) \(((?:When|Whenever|At)\b.*)\)$/s.exec(text ?? '');
+  const effect = /^(?:[^—.(]+ — )?(?:When|Whenever|At)\b[^,.]*, (.+)$/s.exec(keyword ? keyword[2]! : text?.replace(/ \([^)]*\)/g, '') ?? '')?.[1];
+  if (!effect || /^[^.]*?, (?:and|or) [^,.]*, /.test(effect)) return undefined;
+  const said = effect.replace(/\.$/, '');
+  return keyword ? `${keyword[1]}: ${said}` : said[0]!.toUpperCase() + said.slice(1);
+}
+
+/** Which sentence of its text each of an entry's targets belongs to, as positions in `targetsOf`, where each printed
+ * "target" is one choice (CR 601.2c). Core keeps stack targets in their own list and all others, in printed order, in one. */
+export function sentenceTargets(text: string | null | undefined, lists: { readonly targets: number; readonly player_targets: number; readonly stack_targets: number; readonly entity_targets: number }): { readonly text: string; readonly targets: readonly number[] }[] | undefined {
+  const plain = text?.replace(/ ?\([^)]*\)/g, '') ?? '', { targets, player_targets: players, stack_targets: stack, entity_targets: entities } = lists;
+  const others = targets + players + entities;
+  const counted = /\b(?:up to \w+|two|three|four|five|six|X|number of|or more) (?:other |another )?targets?\b/i;
+  if (plain.includes('"') || counted.test(plain) || others !== Math.max(targets, players, entities)) return undefined;
+  const first = { other: entities ? stack : 0, stack: targets + players }, seen = { other: 0, stack: 0 };
+  const rows = plain.split(/(?<=\.)\s+/).flatMap((sentence) => {
+    const found = [...sentence.matchAll(/\bany (?:other |one )?target\b|\btarget (\w+)/gi)].map((match) => {
+      const kind = /^(?:spell|instant|sorcery|activated|triggered|ability)$/.test(match[1] ?? '') ? 'stack' : 'other';
+      return first[kind] + seen[kind]++;
+    });
+    return found.length ? [{ text: sentence.replace(/\.$/, ''), targets: found }] : [];
+  });
+  return rows.length > 1 && seen.other === others && seen.stack === stack ? rows : undefined;
 }
 
 /** A chosen mode, as the log words it. */
@@ -171,12 +213,6 @@ function boundLine(action: CostChoiceAction | null | undefined, names: string): 
   return `Removed ${counters(amount, counter ? `${counter} ` : '')} from ${names}`;
 }
 
-/** "{1}{G}", as the decision bar writes an offer's mana (decisions/payment.ts
- * `costText`; presentation may not import decisions). */
-function manaText(cost: { readonly generic: string; readonly colored: readonly string[] }): string {
-  return `${cost.generic !== '0' || !cost.colored.length ? `{${cost.generic}}` : ''}${cost.colored.map((color) => `{${color}}`).join('')}`;
-}
-
 type EventReads = NonNullable<View['stack'][number]['event_reads']>;
 type Departed = NonNullable<Extract<EventReads[number], { kind: 'object' }>['was']>;
 
@@ -200,7 +236,7 @@ export const lastSize = ({ power, toughness }: Pick<Departed, 'power' | 'toughne
 /** CR 603.2, 603.3b: what a trigger's event named, as core permits this seat;
  * `own` of the trigger's own source. */
 function eventLines(entry: View['stack'][number], objectName: (handle: string) => string | null,
-  stackRead: (stack: string) => string | null, name: (seat: number) => string): { line: string; own: boolean }[] {
+  stackRead: (stack: string) => string | null, name: (seat: number) => string, spellOf: (stack: string) => string | null | undefined): { line: string; own: boolean }[] {
   const source = entry.triggered?.source;
   const words = (read: EventReads[number]) => {
     switch (read.kind) {
@@ -212,6 +248,8 @@ function eventLines(entry: View['stack'][number], objectName: (handle: string) =
     }
   };
   return oncePerMove(entry.event_reads, (handle) => objectName(handle) !== null)
+    // A spell's own cast trigger is named by that spell already (storm, CR 702.40a).
+    .filter((read) => read.kind !== 'stack' || !source || ![source.announced, source.current].includes(spellOf(read.stack) ?? ''))
     .map((read) => ({ line: words(read), own: read.kind === 'object' && (read.object === source?.announced || read.object === source?.current) }));
 }
 
@@ -219,11 +257,14 @@ function eventLines(entry: View['stack'][number], objectName: (handle: string) =
  * once with a count; `own` when they are no more than its own card. */
 function aboutLines(entry: View['stack'][number], byHandle: ReadonlyMap<string, VisibleObject>, named: (object: VisibleObject) => string): { line: string; own: boolean }[] {
   const ability = entry.triggered?.ability, objects = (ability?.origin === 'followup' ? ability.about ?? [] : []).map((handle) => byHandle.get(handle));
-  if (!objects.length) return [];
+  return objects.length ? [{ line: aboutLine(objects, named), own: objects.every((o) => !!o?.oracle_id && o.oracle_id === sourceOracle(entry.triggered)) }] : [];
+}
+/** "About: Hill Giant, Grizzly Bears ×2", each as this seat may name it. */
+export function aboutLine(objects: readonly (VisibleObject | undefined)[], named: (object: VisibleObject) => string): string {
   const counts = new Map<string, number>();
   for (const o of objects) { const name = !o ? 'a card' : o.face_down && !o.oracle_id ? 'a face-down card' : named(o); counts.set(name, (counts.get(name) ?? 0) + 1); }
   const names = [...counts].map(([name, n]) => (n > 1 ? `${name} ×${n}` : name)), rest = [...counts.values()].slice(MAX_NAMES).reduce((sum, n) => sum + n, 0);
-  return [{ line: `About: ${names.slice(0, MAX_NAMES).join(', ')}${rest ? ` and ${rest} more` : ''}`, own: objects.every((o) => !!o?.oracle_id && o.oracle_id === sourceOracle(entry.triggered)) }];
+  return `About: ${names.slice(0, MAX_NAMES).join(', ')}${rest ? ` and ${rest} more` : ''}`;
 }
 
 /** The asking trigger's name with what its event named, as its stack row says
@@ -237,12 +278,12 @@ export function askedBy(name: string, source: { kind: string; oracle_id?: string
 
 function stackCard(entry: View['stack'][number], index: number, cursor: string, byHandle: ReadonlyMap<string, VisibleObject>,
   printed: Printings, images: CardImages, card: (object: VisibleObject) => PlayCard, info: Omit<PlayStackInfo, 'lines' | 'run'>, name: (seat: number) => string,
-  stackRead: (stack: string) => string | null, rule: string | null): PlayCard {
+  stackRead: (stack: string) => string | null, spellOf: (stack: string) => string | null | undefined, rule: string | null): PlayCard {
   const object = entry.spell ? byHandle.get(entry.spell) : undefined;
   const id = entry.handle ?? entry.spell ?? `stack:${cursor}:${index}`;
   // CR 601.2b: announced options, including alternative costs, in core's order and words.
   const costs = (entry.declared ?? []).map(({ label, mana, times, player }) =>
-    `${label}${player != null ? ` to ${name(player)}` : ''}${mana ? ` ${manaText(mana)}` : ''}${times > 1 ? ` ×${times}` : ''}`);
+    `${label}${player != null ? ` to ${name(player)}` : ''}${mana ? ` ${costText(mana)}` : ''}${times > 1 ? ` ×${times}` : ''}`);
   // Life paid for a Phyrexian symbol is in the paid life line already.
   const payments = entry.hybrid_colors?.filter((choice) => choice !== 'pay_two_life' || entry.paid_costs?.life == null)
     .map((choice) => choice === 'pay_two_life' ? '2 life' : choice === 'pay_two_generic' ? '2 generic mana' : COLOR_WORDS[choice]);
@@ -258,7 +299,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
   const boundText = bound && !paidBound ? `${entry.copy ? 'Original ' : ''}${((line: string) => entry.copy ? line[0]!.toLowerCase() + line.slice(1) : line)(boundLine(entry.bound?.action, bound))}${amount != null ? ` · Amount: ${amount}` : ''}`
     : amount != null ? `Amount: ${amount}` : null;
   const about = aboutLines(entry, byHandle, (object) => named(object)!);
-  const events = [...eventLines(entry, (handle) => named(byHandle.get(handle)), stackRead, name), ...about];
+  const events = [...eventLines(entry, (handle) => named(byHandle.get(handle)), stackRead, name, spellOf), ...about];
   // Who an ability's Curse enchants, unless its event already names that player.
   const sourceHandle = entry.ability?.source.current ?? entry.triggered?.source?.current;
   const enchanted = sourceHandle ? byHandle.get(sourceHandle)?.attached_player : undefined;
@@ -312,7 +353,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     art: artOf(source?.image),
     typeLine: entry.ability ? 'Activated ability' : 'Triggered ability',
     // Core's line for the ability as it was put on the stack; else its source's text.
-    text: entry.ability?.text ?? entry.triggered?.text ?? (trigger?.origin === 'emblem' ? trigger.label : source?.text) ?? null,
+    text: entry.ability?.text ?? withReminder(entry.triggered?.text, source?.text) ?? (trigger?.origin === 'emblem' ? trigger.label : source?.text) ?? null,
   };
   return { id, seat: seatHandle(entry.controller), face, ...(facts.length ? { facts } : {}),
     onStack: { ...info, ...(source && !rule ? { name: source.name, kind } : {}), ...said, run: run(face) } };

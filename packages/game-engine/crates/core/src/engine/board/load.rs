@@ -101,8 +101,7 @@ fn load_player(
     player.counters.retain(|_, amount| some(amount));
     player.temptations = facts.ring_temptations.clone();
     player.steps = StepCounts::with_upkeeps(PAST_UPKEEPS);
-    player.mana = facts.mana.clone();
-    player.mana.retain(|_, amount| some(amount));
+    player.mana = facts.mana.clone().into();
     if facts.citys_blessing {
         rules.citys_blessing.insert(seat);
     }

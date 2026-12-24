@@ -18,6 +18,20 @@ pub enum Measure {
     /// CR 103.4: how much the activator's life total exceeds their starting
     /// life total; zero when it does not.
     LifeAboveStarting {},
+    /// CR 305.2: the lands the activator has played this turn; only the
+    /// active player can play one (CR 305.3).
+    LandsPlayed {},
     /// CR 400.7: one when the source entered the battlefield this turn.
     SourceEnteredThisTurn {},
+}
+
+impl Cond {
+    /// CR 305.2: "if you played a land this turn".
+    pub fn lands_played() -> Self {
+        Self::Measured {
+            measure: Measure::LandsPlayed {},
+            cmp: Cmp::AtLeast,
+            value: Quantity::from(1),
+        }
+    }
 }

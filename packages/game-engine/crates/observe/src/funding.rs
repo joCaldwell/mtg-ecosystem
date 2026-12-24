@@ -9,7 +9,7 @@ use mtg_view::*;
 use std::collections::BTreeMap;
 
 /// The pool is a lower bound. Ambiguous sources keep a failed payment unknown:
-/// restricted units depend on the payment, printed mana can have costs or
+/// mana with a rule depends on the payment, printed mana can have costs or
 /// riders, and tokens need not have catalog rows.
 #[doc(hidden)]
 pub fn intrinsic_supply(
@@ -19,8 +19,10 @@ pub fn intrinsic_supply(
     let Some(payer) = view.players.iter().find(|p| p.player == view.viewer) else {
         return (BTreeMap::new(), false);
     };
-    let mut pool = payer.mana.clone();
-    let mut complete = payer.restricted_mana.is_empty();
+    let (ruled, free): (Vec<_>, Vec<_>) =
+        (payer.mana.iter().cloned()).partition(|mana| mana.rule.is_some());
+    let mut pool = ManaPool(free).available();
+    let mut complete = ruled.is_empty();
     for object in view
         .objects
         .iter()

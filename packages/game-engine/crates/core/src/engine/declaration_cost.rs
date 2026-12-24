@@ -48,10 +48,7 @@ pub struct DeclarationQuote {
 impl DeclarationQuote {
     fn free() -> Self {
         Self {
-            mana: ManaCost {
-                generic: Quantity::zero(),
-                colored: vec![],
-            },
+            mana: ManaCost::default(),
             hybrid_mana: vec![],
         }
     }
@@ -60,16 +57,13 @@ impl DeclarationQuote {
         if self.hybrid_mana.len() + symbols.len() > ManaCost::MAX_REPEATED_COLORED {
             return Err("declaration symbol resource limit".into());
         }
-        self.mana.generic.add(&mana.generic);
-        self.mana.colored.extend(mana.colored);
-        self.hybrid_mana.extend(symbols);
+        self.mana.add(&mana);
+        self.hybrid_mana.extend_from_slice(symbols);
         Ok(())
     }
 
     pub fn is_free(&self) -> bool {
-        self.mana.generic == Quantity::zero()
-            && self.mana.colored.is_empty()
-            && self.hybrid_mana.is_empty()
+        self.mana.is_zero() && self.hybrid_mana.is_empty()
     }
 }
 
@@ -105,7 +99,7 @@ impl DeclarationPayment {
 
     pub(super) fn payable(&self, txn: &RulesTxn) -> Result<bool, String> {
         Ok(options::exertable(txn, self)
-            && txn.can_pay_for(self.player, &self.due(), DECLARATION_USE)?
+            && txn.can_pay_for(self.player, &self.due(), declaration_use(txn, self.player)?)?
             && txn.can_pay_life(self.player, &self.life())?)
     }
 
@@ -139,8 +133,12 @@ impl DeclarationPayment {
 // CR 106.6: neither declaration is a spell or an ability. The locked total
 // keeps no symbols, so mana spendable only on {X} costs is refused here even
 // for a tax printed as {X} (CR 107.3).
-pub(super) const DECLARATION_USE: payments::ManaUse =
-    payments::ManaUse::Resolution { x_cost: false };
+pub(super) fn declaration_use(
+    txn: &RulesTxn,
+    player: PlayerId,
+) -> Result<payments::ManaUse, String> {
+    payments::ManaUse::other(txn, player, payments::CostMarks::default())
+}
 
 impl RulesTxn {
     /// CR 508.1d, 509.1c: whether declaring `creature` alone at each
@@ -847,21 +845,20 @@ fn declaration_payment_step(
             payment.stage = Stage::Spend;
         }
         (Answer::Pay { pay }, Stage::Spend) => {
-            let (unrestricted, restricted) = pay.spending().ok_or("expected mana allocation")?;
-            let restricted = txn.resolve_restricted_spend(player, DECLARATION_USE, restricted)?;
-            let cost = payment.due();
+            let use_on = declaration_use(txn, player)?;
+            let spending = txn.selected_mana(player, &use_on, pay)?;
+            let cost = use_on.due(&payment.due());
             let life = payment.life();
             // CR 800.4a: an exerted creature may have left with its owner.
             if !payment.payable(txn)? {
                 return txn.abandon_declaration_payment(&payment, true);
             }
-            txn.validate_spending(player, &cost, DECLARATION_USE, unrestricted, &restricted)?;
+            txn.validate_spending(player, &cost, &use_on, &spending)?;
             let mut children = vec![EventGroup::Occurrence {
                 proposed: ProposedEvent::PayManaSelected {
                     player,
                     cost,
-                    spending: unrestricted.clone(),
-                    restricted,
+                    spending,
                 },
             }];
             if life > Quantity::zero() {
@@ -902,7 +899,11 @@ fn validate_declaration_payment(
         || !symbols.iter().all(ColorHybridSymbol::is_phyrexian)
         || payment.receipts.iter().any(|r| r.player != payment.player)
         || (payment.stage == Stage::Spend
-            && !txn.can_pay_for(payment.player, &payment.due(), DECLARATION_USE)?)
+            && !txn.can_pay_for(
+                payment.player,
+                &payment.due(),
+                declaration_use(txn, payment.player)?,
+            )?)
     {
         return Err("declaration payment invariant".into());
     }

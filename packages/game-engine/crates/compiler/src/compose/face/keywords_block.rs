@@ -101,9 +101,7 @@ fn lower_casting_keyword(
             let spell = definition
                 .spell
                 .as_mut()
-                .filter(|s| {
-                    s.targets.is_empty() && definition.characteristics.has_supported_aura_subtypes()
-                })
+                .filter(|s| s.targets.is_empty() && definition.characteristics.is_aura())
                 .ok_or_else(|| unsupported("keyword", "keyword:enchant:source"))?;
             spell.targets.push(keywords::enchant(one, text)?);
         }

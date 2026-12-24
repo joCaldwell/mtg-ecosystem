@@ -149,10 +149,7 @@ pub(in crate::compose) fn foretell(
 ) -> Result<(HandExileAction, CastOption), Failure> {
     Ok((
         HandExileAction {
-            cost: ManaCost {
-                generic: Quantity::from(2),
-                colored: vec![],
-            },
+            cost: ManaCost::new(Quantity::from(2), vec![]),
             timing: HandExileTiming::OwnersTurn,
             exiled: HandExiled::Foretold {},
         },

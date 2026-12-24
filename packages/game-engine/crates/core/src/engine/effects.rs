@@ -116,8 +116,8 @@ pub struct VisiblePtDelta {
     pub toughness: Quantity,
 }
 use mtg_contracts::kir::{
-    Amount, Change, ChangeOp, Cmp, CombatScope, DamageEvent, EventChange, Fixed, Lasting, Layer,
-    Node, PlayAction, PlayHolder, PlayZone, PlayerExpr, Pred, Ref, ReplacedEvent, SetExpr,
+    Amount, Change, ChangeOp, CombatScope, DamageEvent, EventChange, Fixed, Lasting, Layer, Node,
+    PlayAction, PlayHolder, PlayZone, PlayerExpr, Pred, Ref, ReplacedEvent, SetExpr,
     SpellCostChange, StaticRule, Until, Verb, ZoneExpr,
 };
 pub(in crate::engine) use statics::{Holder, UntapStepSet, live_battlefield_rules};
@@ -595,9 +595,11 @@ pub enum ResolvedEffectKind {
     /// CR 502.3, 400.7: this captured incarnation doesn't untap during its
     /// controller's untap step (`Verb::InstallRule`). A `next` rule is spent
     /// as that step's untap commits; either ends as the permanent leaves.
+    /// `of`: only in that player's untap step, whoever controls it then.
     UntapSkip {
         target: ObjectId,
         next: bool,
+        of: Option<PlayerId>,
     },
     /// CR 614.17, 701.19c: no effect that watches exactly `event` applies
     /// (`Verb::InstallRule`).

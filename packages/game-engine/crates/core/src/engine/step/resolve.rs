@@ -96,9 +96,7 @@ fn finish_spell(txn: &mut RulesTxn, id: StackId, resolved: bool) -> Result<(), R
             let host = host()?;
             (txn.aura_may_enter(source, host, controller)?).then_some(host)
         } else {
-            (printed.has_supported_aura_subtypes())
-                .then(host)
-                .transpose()?
+            (printed.is_aura()).then(host).transpose()?
         };
         if let Some(host) = host {
             txn.finish_spell_aura_entry(source, controller, host, id)?;
@@ -180,14 +178,11 @@ fn payment_pool(
     cost: &ManaCost,
 ) -> Result<BTreeMap<Color, Quantity>, payments::PaymentError> {
     use payments::PaymentError;
-    let pool = txn
-        .state
-        .rules
-        .players
-        .get(player.0 as usize)
+    let pool = (txn.state.rules.players.get(player.0 as usize))
         .ok_or(PaymentError::Invariant("missing paying player"))?
         .mana
-        .clone();
+        .only(|kind| kind.rule.is_none())
+        .by_color();
     RulesTxn::deduct_payment_cost(pool, cost)
 }
 fn deduct_payment_cost(
@@ -200,6 +195,9 @@ fn deduct_payment_cost(
     }
     if pool.values().any(Quantity::is_negative) {
         return Err(PaymentError::Invariant("negative mana pool"));
+    }
+    if !cost.parts.is_empty() {
+        return Err(PaymentError::InsufficientMana);
     }
     for color in &cost.colored {
         let n = pool.entry(*color).or_default();

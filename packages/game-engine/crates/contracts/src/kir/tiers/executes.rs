@@ -69,7 +69,7 @@ fn attachment_source(d: &Definition, program: &SpellProgram) -> Result<(), Strin
                 node.any_verb(&mut |verb| {
                     matches!(verb,
             kir::Verb::Attach { what: kir::Ref::Source, to }
-                if !c.has_supported_aura_subtypes() || matches!(to, kir::Ref::BoundVar { .. }))
+                if !c.is_aura() || matches!(to, kir::Ref::BoundVar { .. }))
                 })
             })
     {

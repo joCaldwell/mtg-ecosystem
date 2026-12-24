@@ -71,6 +71,19 @@ export interface PlayBadge {
   readonly choice?: boolean;
 }
 
+/** An ability a permanent can use only so often, as its host states it: one
+ * for good, ready or used, or one for each turn. */
+export interface PlayLimited {
+  /** Its handle on this card: a candidate that can use it now names it (PlayCandidate.uses). */
+  readonly id: string;
+  /** What its line starts with, such as "Exhaust"; `text` is the rest. */
+  readonly word?: string | undefined;
+  readonly text: string;
+  readonly used: boolean;
+  /** Used for good, not only for this turn. */
+  readonly once: boolean;
+}
+
 export interface PlayFace {
   readonly name: string;
   /** A permitted image of this face. Absent or failed images show the text face. */
@@ -97,6 +110,8 @@ export interface PlayCard {
   readonly counters?: readonly PlayBadge[];
   /** Badges that are not counters, such as commander tax or a bottom choice. */
   readonly marks?: readonly PlayBadge[];
+  /** Its marks say what is used, its preview lists each. */
+  readonly limited?: readonly PlayLimited[];
   /** A host-set power/toughness shown over the card. */
   readonly manualStats?: string | null;
   /** Current power/toughness when counters or a set value change the printed one. */
@@ -127,8 +142,10 @@ export interface PlayCard {
   readonly sleeved?: boolean;
   /** Treated as though it does not exist (CR 702.26b): drawn as a ghost. */
   readonly phasedOut?: boolean;
-  /** A face-down card's real face, when this viewer may see it. Only the
-   * hover preview shows it. */
+  /** The keywords that decide the fight this card is in, most telling first. */
+  readonly fights?: readonly string[];
+  /** A face-down card's real face, when this viewer may see it: the back
+   * carries its name, the hover preview shows it whole. */
   readonly hiddenFace?: PlayFace | null;
   /** The seat that controls this card. Absent, it is the seat whose area the
    * card is in (the viewer's own areas: the viewer). Visibility and
@@ -191,8 +208,11 @@ export interface PlayStackInfo {
   readonly name?: string;
   /** What it targets, in the host's order. */
   readonly targets?: readonly PlayStackTarget[];
-  /** Its chosen modes that have targets, each with its own (CR 700.2c), as
-   * positions in `targets`; when given, every target belongs to one. */
+  /** What a trigger does, in a few words; its row says it in place of "Trigger". */
+  readonly does?: string;
+  /** Its chosen modes that have targets, each with its own (CR 700.2c), or
+   * the sentences of its text that do, as positions in `targets`; when given,
+   * every target belongs to one. */
   readonly modes?: readonly { readonly text: string; readonly targets: readonly number[] }[];
   /** Other modes, X and costs: beside the top object and in a row's sub-line.
    * A copy's first line is "Copy". */
@@ -456,6 +476,15 @@ export interface PlayTableModel {
   readonly openingSeats?: boolean;
   /** Ongoing effects the rules host reports, in its order. */
   readonly effects?: readonly PlayEffect[];
+  /** Who blocks whom, chosen or declared, until damage is dealt: a line for
+   * each pair whose two cards are on screen. */
+  readonly blocks?: readonly PlayBlock[];
+}
+
+/** One blocker and one attacker it blocks, by card id. */
+export interface PlayBlock {
+  readonly blocker: string;
+  readonly attacker: string;
 }
 
 /** Where a drop lands: a zone, optionally a lane, before a card or at the end. */

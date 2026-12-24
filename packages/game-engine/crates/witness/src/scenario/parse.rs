@@ -204,16 +204,15 @@ pub(super) fn parse_mana_cost(s: &str) -> ManaCost {
         None => (s, None),
     };
     let generic = Quantity::from(parse_i64(gen_s));
-    let colored = match col_s {
-        Some(c) if !c.is_empty() && c != "-" => c
-            .split(',')
-            .map(str::trim)
-            .filter(|t| !t.is_empty())
-            .map(parse_color)
-            .collect(),
-        _ => Vec::new(),
-    };
-    ManaCost { generic, colored }
+    let mut cost = ManaCost::new(generic, vec![]);
+    let symbols = col_s.filter(|c| *c != "-").unwrap_or_default().split(',');
+    for symbol in symbols.map(str::trim).filter(|t| !t.is_empty()) {
+        match symbol {
+            "S" => cost.add_part(mtg_contracts::ManaPart::snow()),
+            color => cost.colored.push(parse_color(color)),
+        }
+    }
+    cost
 }
 
 pub(super) fn parse_targets(g: &Game, s: &str) -> Vec<TargetEntity> {

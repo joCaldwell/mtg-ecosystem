@@ -118,7 +118,7 @@ pub struct PendingTrigger {
 }
 impl PendingTrigger {
     /// The pending ability's intervening-condition bindings (CR 603.4).
-    fn instance(&self) -> TriggerInstance<'_> {
+    pub(super) fn instance(&self) -> TriggerInstance<'_> {
         TriggerInstance {
             ability: self.ability,
             source: self.source,
@@ -467,11 +467,9 @@ fn mana_producer_facts(txn: &RulesTxn, source: ObjectId) -> Result<ObjectBefore,
 pub(crate) fn pools_mana_from(rules: &state::RulesTables, object: ObjectId) -> bool {
     let origin = mana_origin(object);
     rules.players.iter().any(|p| {
-        p.restricted_mana.iter().any(|unit| {
-            unit.restriction
-                .spend_trigger()
-                .is_some_and(|(_, o)| o == origin)
-        })
+        (p.mana.iter())
+            .filter_map(|unit| unit.kind.rule.as_ref()?.spend_trigger())
+            .any(|(_, o)| o == origin)
     })
 }
 
@@ -554,7 +552,7 @@ impl StackKind {
 
     pub(super) fn event_binding(&self) -> Result<&EventBinding, String> {
         match self {
-            Self::Triggered { binding, .. } | Self::Replacement { binding, .. } => Ok(binding),
+            Self::Triggered { binding, .. } | Self::Body { binding, .. } => Ok(binding),
             _ => Err("event binding outside an event's invocation".into()),
         }
     }

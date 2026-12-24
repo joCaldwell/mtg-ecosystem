@@ -39,6 +39,7 @@ impl Node {
                         PlayerExpr::Is {
                             who: Ref::BoundVar { id },
                         },
+                    ..
                 },
             body,
         } = body.as_ref()

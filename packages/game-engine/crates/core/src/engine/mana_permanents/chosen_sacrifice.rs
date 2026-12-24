@@ -147,10 +147,8 @@ impl ChosenSacrifice {
         ability: &ManaAbility,
         receipt: &ManaActivationReceipt,
     ) -> bool {
-        let Some(cost) = ability
-            .costs
-            .chosen()
-            .filter(|cost| cost.action == ChosenCostAction::Sacrifice)
+        let Some(cost) =
+            recorded_choice(ability).filter(|cost| cost.action == ChosenCostAction::Sacrifice)
         else {
             return false;
         };
@@ -183,12 +181,16 @@ impl ChosenSacrifice {
         let [position, 0] = self.event.occurrence.path.as_slice() else {
             return Err("invalid chosen sacrifice cost position".into());
         };
+        // The mana that was paid with it comes first.
+        let mana = u32::from(!receipt.spent.is_empty());
         let ordered = match own_tap {
-            None => *position == 0,
+            None => *position == mana,
             Some(tap) if tap.member == 0 && tap.occurrence.batch == self.event.occurrence.batch => {
-                matches!((tap.occurrence.path.as_slice(), position), ([0], 1))
+                let tap = tap.occurrence.path.as_slice();
+                tap == [mana] && *position == mana + 1
                     || self.object != receipt.source.object
-                        && matches!((tap.occurrence.path.as_slice(), position), ([1], 0))
+                        && tap == [mana + 1]
+                        && *position == mana
             }
             _ => false,
         };
@@ -196,7 +198,7 @@ impl ChosenSacrifice {
             || !receipt.written_taps.is_empty()
             || self.event.member != 0
             || !ordered
-            || receipt.cost_events.len() != 1 + usize::from(own_tap.is_some())
+            || receipt.cost_events.len() != 1 + mana as usize + usize::from(own_tap.is_some())
             || !receipt.cost_events.contains(&self.event)
             || !txn.valid_mana_sacrifice_links(self.object, &self.event, &self.released_links)
         {
@@ -300,7 +302,9 @@ impl ChosenSacrifice {
 
     fn check_uses(&self, txn: &RulesTxn) -> Result<(), String> {
         for key in &self.mana_uses {
-            if key.source != self.object || txn.mana_limit(key).is_none() {
+            if key.source != self.object
+                || (txn.mana_limit(key)).is_none_or(|limit| key.nth >= limit.uses())
+            {
                 return Err("invalid retired mana ability use".into());
             }
         }

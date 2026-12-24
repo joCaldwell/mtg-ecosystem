@@ -5,7 +5,10 @@ import type { Placed } from './live-log-details.ts';
 import type { View } from './live-printings.ts';
 
 export type ZoneName = VisibleObject['zone']['zone'];
-export type Offer = { readonly [answer in 'accept' | 'decline']?: string | undefined };
+export type Offer = { readonly [answer in 'accept' | 'decline']?: string | undefined } & {
+  /** This seat's search was shown no card it could find. */
+  readonly fruitless?: boolean;
+};
 
 /** The zones a reveal names, as the table labels them. */
 export const ZONE_NAMES: Record<ZoneName, string> = {

@@ -18,6 +18,8 @@
 //! - `face_down`: face-down object definition helper.
 //! - `facts`: `ObjectFacts`/`TryObjectFacts` traits and characteristic/counter adapters.
 //! - `granted`: granted-ability reference and lookup helpers.
+//! - `mana_made`: what a production adds, and what its recipient is asked.
+//! - `mana_steps`: what a mana ability's steps do, as its text says.
 //! - `matching`: atom, predicate, permanent-filter, zone-set, target-domain, and stack evaluators.
 //! - `production`: mana-production query helpers.
 //! - `view_facts`: `ObjectFacts` readers over public `VisibleObject` and `PermittedView` (`InView`).
@@ -25,6 +27,8 @@
 mod face_down;
 mod facts;
 mod granted;
+pub(crate) mod mana_made;
+pub(crate) mod mana_steps;
 mod matching;
 pub(crate) mod production;
 mod view_facts;
@@ -35,8 +39,7 @@ pub(crate) use facts::{CharacteristicsFacts, TryObjectFacts, counter_balance};
 pub(crate) use granted::ability_at;
 pub use granted::{GrantedRef, granted_ability};
 pub(crate) use matching::{
-    commander_colors, mana_among, matches_permanent_filter_with_source, try_matches_atom,
-    try_matches_pred,
+    commander_colors, matches_permanent_filter_with_source, try_matches_atom, try_matches_pred,
 };
 pub use matching::{
     is_controlled_permanent, matches_atom, matches_battlefield_pred, matches_permanent_filter,

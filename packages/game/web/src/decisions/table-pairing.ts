@@ -35,6 +35,21 @@ export function tablePairing(request: Decision, labels: readonly Label[], contex
     requirement: context?.slots?.[i]?.requirement ?? null })) };
 }
 
+/** What core says has a cost to declare (CR 508.1g, 509.1d), before it is declared: the players and planeswalkers
+ * every creature pays to attack, else the creatures that pay. Core doesn't say how much until it asks. */
+export function chargedNote(request: Decision, pairing: TablePairing): string | null {
+  if (request.shape.shape !== 'declare') return null;
+  const paid = new Set(request.shape.pairs.flatMap(({ row, candidate, charge }) => charge ? [`${row}:${candidate}`] : []));
+  if (!paid.size) return null;
+  const costs = (slot: PairSlot, end: PairEnd) => paid.has(`${slot.slot}:${end.index}`), able = pairing.slots.filter((slot) => slot.allowed.length);
+  const ends = [...new Map(able.flatMap((slot) => slot.allowed.map((end) => [end.index, end] as const))).values()]
+    .filter((end) => pairing.role === 'attack' && able.every((slot) => !slot.allowed.some(({ index }) => index === end.index) || costs(slot, end)));
+  const rest = able.filter((slot) => slot.allowed.some((end) => costs(slot, end) && !ends.some(({ index }) => index === end.index)));
+  const names = (of: readonly PairEnd[]) => new Intl.ListFormat('en').format([...new Set(of.map(({ label }) => label.split(' · ')[0]!))]);
+  const doing = pairing.role === 'attack' ? 'Attacking' : 'Blocking';
+  return [...ends.length ? [`${doing} ${names(ends)} has a cost`] : [], ...rest.length ? [`${doing} with ${names(rest.map(({ subject }) => subject))} ${ends.length ? 'can have' : 'has'} a cost`] : []].join('. ');
+}
+
 /** The draft with room for `slot`: when core allows one creature in all to
  * attack or block (CR 508.1c, 509.1b), the one declared gives way to it. */
 function roomFor(request: Decision, draft: TableDraft, slot: number): TableDraft {

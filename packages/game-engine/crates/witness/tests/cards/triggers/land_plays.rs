@@ -57,9 +57,7 @@ fn resolve(g: &mut Game, pick: ObjectId) {
                 },
             },
             Reason::SpendMana { .. } => Answer::Pay {
-                pay: PayAnswer::Spend {
-                    unrestricted: Default::default(),
-                },
+                pay: PayAnswer::Spend { units: vec![] },
             },
             _ => d.pick_one(&Candidate::Object { object: pick }).unwrap(),
         };

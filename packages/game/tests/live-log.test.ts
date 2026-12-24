@@ -38,7 +38,7 @@ function card(handle: string, oracle: string, zone: Zone, owner = 0, extra: Part
   };
 }
 const seat = (player: number, over: Partial<Player> = {}): Player =>
-  ({ player, life: '40', hand_count: 7, library_count: 80, graveyard: [], mana: {}, status: 'live', ...over });
+  ({ player, life: '40', hand_count: 7, library_count: 80, graveyard: [], mana: [], status: 'live', ...over });
 function view(over: Partial<Omit<View, 'turn'>> & { turn?: number; round?: number; lands?: number; step?: View['turn']['step'] } = {}): View {
   const { turn = 3, round = 1, lands = 0, step = 'precombat_main', ...rest } = over;
   return {
@@ -261,6 +261,15 @@ test('a cancelled cast leaves no line of what it sacrificed for mana and got bac
   const all = steps(view({ objects: held }), view({ ...cast, objects: [zap, relic] }), view({ ...cast, ...paid, objects: [zap, card('x', 'relic', yard())] }), view({ ...paid, objects: held })).map((step, i) => ({ ...step, events: events[i]! }));
   assert.deepEqual([3, 4].map((n) => lines(observeLog(null, 'match', all.slice(0, n))).length), [2, 1]);
   assert.deepEqual(lines(observeLog(null, 'match', all)), ['You: Lost 1 life (39)']);
+  // A mana ability cancelled at its colour is no event: what it sacrificed stands again under its old handle, alone or while a cast is paid.
+  const gone = { kind: 'moved', from: field, to: yard(), previous: 'r', successor: 'x', sacrificed: true } as Event, alone = card('x', 'relic', yard()), paying = { priority: null, ...cast };
+  const back = (...of: [View, Event[]][]) => lines(observeLog(null, 'match', steps(...of.map(([v]) => v)).map((step, i) => ({ ...step, events: of[i]![1] }))));
+  assert.deepEqual(back([view({ objects: held }), []], [view({ priority: null, objects: [held[0]!, alone] }), [gone]], [view({ objects: held }), []]), []);
+  const twice = [view({ ...paying, objects: [zap, relic] }), view({ ...paying, objects: [zap, alone] })] as const;
+  assert.deepEqual(back([view({ objects: held }), []], [twice[0], events[1]!], [twice[1], [gone]], [twice[0], []], [twice[1], [gone]]), ['You: Sacrificed [Relic]']);
+  // One cancelled after a cast in the same resolution takes back no more than itself, and says nothing twice.
+  const whole = view({ priority: null, stack: [spell('s', 0, { handle: 'k' })], objects: [zap, relic] }), added = { kind: 'mana_added', player: 0, controller: 0, source: 'r', oracle_id: 'relic', mana: [{ color: 'G', amount: '1' }] } as unknown as Event;
+  assert.deepEqual(back([view({ objects: held }), []], [twice[0], events[1]!], [twice[0], [added]], [whole, []], [{ ...whole, objects: [zap, alone] }, [gone]], [whole, []]), ['You: [Relic] added {G}', 'You: Cast [Zap]']);
 });
 
 test('an activation completing between views is named once unless withdrawn', () => {
@@ -588,6 +597,8 @@ test('answers to a "you may" read in turn before what they led to, even to a log
   for (const begun of [undefined, []]) assert.deepEqual(resolving([says(0, false)], undefined, begun), ['You: [Zap] resolved · declined', '  Declined']);
   // This seat's own answer reads by its button, and a no that did something by what it did (fabricate's Servos).
   const offer = { decision: { candidates: [{ candidate: 'flag', flag: 'accept' }, { candidate: 'flag', flag: 'decline' }] }, decision_context: { candidates: [{ text: 'Put counters' }, { text: 'Create 2 Servos' }] } };
+  // Well of Lost Dreams: a number named is no button's words.
+  assert.deepEqual(resolving([{ ...says(1, true, 'X = 2'), number: '2' } as Event]).slice(1), ['  Seat 2 chose X = 2']);
   assert.deepEqual(resolving([says(0, false)], undefined, undefined, offer), ['You: [Zap] resolved · chose “Create 2 Servos”', '  Chose “Create 2 Servos”']);
   assert.equal(resolving([says(0, false), by('resolution'), gains(0)], [seat(0, { life: '43' }), seat(1), seat(2), seat(3)], undefined, offer)[0], 'You: [Zap] resolved · gained 3 life');
   // A no before a yes is not what the yes did.
@@ -775,6 +786,28 @@ test('a token made and gone between two views is counted and its end is said', (
   const made = (object: string) => ({ kind: 'token_created', creator: 0, object }) as Event;
   assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events: [by('resolution'), made('t1'), made('t2'), ended(), by('state_based'), { kind: 'moved', from: field, to: yard(), previous: 't2', successor: 't3' }] }])),
     ['You: [Zap] resolved · created 2 tokens, lost a token to the graveyard', '  Created [Servo]', '  Created a token', '  Lost a token to the graveyard']);
+  // Core names one no view showed.
+  const named = lines(observeLog(null, 'match', [a!, { ...b!, events: [by('resolution'), made('t1'), { ...made('t2'), name: 'Soldier Token' } as Event, ended(), by('state_based'), { kind: 'moved', from: field, to: yard(), previous: 't2', successor: 't3' }] }]));
+  assert.deepEqual(named.slice(2), ['  Created Soldier Token', '  Lost Soldier Token to the graveyard']);
+});
+test('what core sends no event for is still said: a search that finds nothing, what an Equipment went on, and a card drawn and discarded at once', () => {
+  const held = { objects: [card('s', 'bolt', stack), card('r', 'relic', field), card('b', 'bear', field)], stack: [spell('s', 0, { handle: 'k', targets: [{ announced: 'b', current: 'b' }] })] }, after = [card('g', 'bolt', yard())];
+  const read = (offer: object, to: View, ...events: Event[]) => { const [p, q] = steps(view(held), to); return lines(observeLog(null, 'match', [{ ...p!, observation: { ...p!.observation, ...offer } }, { ...q!, events: [{ kind: 'resolving', handle: 'k', passed: [0, 1] }, by('resolution'), ...events, ended()] }])); };
+  const shuffled = { kind: 'shuffled', player: 0 } as Event, kept = [...after, ...held.objects.slice(1)];
+  const search = (...candidates: object[]) => ({ decision: { player: 0, reason: { reason: 'search_library' }, candidates }, decision_context: { candidates: [] } });
+  assert.deepEqual([search(), search({ candidate: 'object', object: 'q' })].map((offer) => read(offer, view({ objects: kept }), shuffled).filter((line) => line.includes('Found'))), [['  Found no matching cards'], []]);
+  assert.ok(read({}, view({ objects: [...after, card('r', 'relic', field, 0, { attached_to: 'b' }), card('b', 'bear', field)] })).includes('  Attached [Relic] to [Bear]'));
+  const cycled = read({}, view({ objects: [...kept, card('e2', 'elf', yard())] }), { kind: 'drawn', player: 0, count: '1' }, { kind: 'moved', from: hand(), to: yard(), previous: 'e1', successor: 'e2', discarded: true } as Event);
+  assert.ok(cycled.includes('  Drew [Elf]'), cycled.join('\n'));
+});
+test('a card another player searched for and showed is named, before the shuffle, only when it is surely the one put into the hand', () => {
+  const [a, b] = steps(view({ stack: [spell('s', 1, { handle: 'k' })], objects: [card('s', 'bolt', stack, 1)] }), view({ objects: [card('g', 'bolt', yard(1), 1)], players: [seat(0), seat(1, { hand_count: 8, library_count: 79 })] }));
+  const read = (looked: boolean, cards: string[]) => lines(observeLog(null, 'match', [a!, { ...b!, events: [{ kind: 'resolving', handle: 'k', passed: [0, 1] }, by('resolution'), { kind: 'revealed', player: 1, from: { zone: 'library', owner: 1 }, cards, source: 's', looked } as Event, { kind: 'shuffled', player: 1 } as Event, ended()] }]))
+    .filter((line) => /Put|huffled/.test(line) && line.startsWith('  '));
+  const [found, unsure] = [read(false, ['elf']), read(false, ['elf', 'bear'])];
+  assert.match(found[0]!, /Put \[Elf\]/);
+  assert.match(found[1]!, /huffled/);
+  assert.match(unsure[0]!, /Put a card/);
 });
 
 test('a mutating spell says what it merged with or that it entered alone, and a merged creature says where each card went (CR 702.140, 731.3)', () => {

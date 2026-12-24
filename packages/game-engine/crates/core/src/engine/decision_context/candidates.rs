@@ -10,7 +10,7 @@ use crate::engine::{
     EffectiveTriggerAbility, FaceDownKind, FaceUpRoute, Flag, Frame, GainedAbilityLocation,
     HandExiled, ManaAbilityIdentity, ManaCost, ObjectHandle, PlayerId, Quantity, ReplacementKey,
     ReplacementOption, Rules, RulesTxn, StackInstance, StackKind, Viewer,
-    VisibleDamageEffectCandidate, Zone, ability_layers, face_down, last_known, replacement, rooms,
+    VisibleDamageEffectCandidate, ability_layers, face_down, last_known, replacement, rooms,
 };
 use mtg_contracts::kir::{Node, Ref, ReplacedEvent, SetExpr, Verb};
 use mtg_view::keyword_name;
@@ -293,6 +293,7 @@ fn replacement_candidate_label(
     txn: &RulesTxn,
     viewer: PlayerId,
     choice: &ReplacementOption<Viewer>,
+    rules_candidate: Option<&Candidate<Rules>>,
 ) -> (
     String,
     Option<DecisionSource>,
@@ -383,23 +384,13 @@ fn replacement_candidate_label(
         },
         ReplacementOption::Move {
             destination,
-            grants_play,
             effect,
+            ..
         } => {
             source = (effect.as_ref())
                 .and_then(|effect| txn.resolve_effect_handle(viewer, effect).ok())
                 .and_then(|effect| sources::effect_candidate_source(txn, viewer, &effect));
-            match (destination, grants_play) {
-                (Zone::Exile, true) => "Exile and play",
-                (Zone::Exile, false) => "Exile",
-                (Zone::Hand { .. }, _) => "Put into hand",
-                (Zone::Command { .. }, _) => "Put in the command zone",
-                (Zone::Library { .. }, _) => "Put in the library",
-                (Zone::Graveyard { .. }, _) => "Put in the graveyard",
-                (Zone::Battlefield, _) => "Put onto the battlefield",
-                (Zone::Stack, _) => "Put on the stack",
-            }
-            .into()
+            wording::moved(txn, viewer, *destination, rules_candidate, source.as_ref())
         }
     };
     (text, source, hit)
@@ -554,7 +545,8 @@ pub(super) fn candidate_label(
             object_candidate_text(txn, viewer, object, false)
         }
         Candidate::Replacement { choice } => {
-            let (text, found, damage) = replacement_candidate_label(txn, viewer, choice);
+            let (text, found, damage) =
+                replacement_candidate_label(txn, viewer, choice, rules_candidate);
             source = found;
             hit = damage;
             text

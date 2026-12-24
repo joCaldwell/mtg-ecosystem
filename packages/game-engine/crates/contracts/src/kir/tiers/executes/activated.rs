@@ -76,7 +76,9 @@ fn check_activation_costs(d: &Definition, a: &ActivatedAbility) -> Result<(), St
     {
         return cell("cost", "loyalty");
     }
-    if a.cost.loyalty().is_none() && a.programs().any(kir::immediate_mana_program) {
+    if a.cost.loyalty().is_none()
+        && (a.programs()).any(|p| kir::immediate_mana_program(p) != Some(false))
+    {
         return cell("activated", "mana_production_requires_immediate_resolution");
     }
     // CR 601.2f, 602.2b: an ability's own cost change applies to the mana
@@ -272,9 +274,7 @@ fn try_off_battlefield_activation(
             || (enters(false) && !permanent(d))
             || (enters(true) && !d.back_face.as_deref().is_some_and(permanent))
             || a.cost.mana_only().is_some_and(|cost| {
-                cost.generic.is_negative()
-                    || cost.colored.contains(&Color::C)
-                    || (cost.generic == Quantity::zero() && cost.colored.is_empty())
+                cost.generic.is_negative() || cost.colored.contains(&Color::C) || cost.is_zero()
             })
         {
             return Some(cell("activated", "unearth"));

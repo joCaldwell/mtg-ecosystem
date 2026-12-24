@@ -1,17 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { groupCards } from '../../game-ui/src/play-groups.ts';
+import { usedMarks } from '../../game-ui/src/play-badges.ts';
 import type { LimitStop, SeatResume, Decision } from '@multiverse/game-server-sdk';
 import type { PresentationArtifact } from '../generated/presentation.d.ts';
 import opening from '../fixtures/foundations-opening/opening-seat0.json' with { type: 'json' };
 import presentation from '../fixtures/foundations-opening/presentation.json' with { type: 'json' };
 import { decisionSurface, xCost } from '../web/src/decisions/controls.ts';
-import { combatForecast, type CombatForecast } from '../web/src/presentation/combat-forecast.ts';
+import { combatForecast, walkerForecast, type CombatForecast } from '../web/src/presentation/combat-forecast.ts';
 import { faceOf, facesOf } from '../web/src/presentation/live-faces.ts';
 import { goingOnWords, limitWords } from '../web/src/presentation/limit-stop.ts';
 import { livePlayModel } from '../web/src/presentation/live-play.ts';
 import { decisionImage, departedSource, ownOriginImages, printedCards, printedSources, type NamedSource, type VisibleKeyword } from '../web/src/presentation/live-printings.ts';
-import { askedBy, stackAliases } from '../web/src/presentation/live-stack.ts';
+import { askedBy, sentenceTargets, stackAliases, triggerDoes } from '../web/src/presentation/live-stack.ts';
 
 const kw = (name: string) => ({ name, text: name }) as VisibleKeyword;
 
@@ -44,6 +45,25 @@ test('a combat forecast says each outcome in core\'s own numbers, before and aft
   ]);
 });
 
+test('an attacked planeswalker says its loyalty before and after the damage', () => {
+  const card = { id: 'w', face: { name: 'Garruk' }, counters: [{ key: 'loyalty', short: '', label: 'Loyalty', value: '3' }] };
+  const row = (blocks: boolean): CombatForecast => ({ player: 1, permanent: 'w', blocks, result: { damage: '12', life: '0', poison_added: '0', poison: '0' } });
+  assert.deepEqual([false, true].map((blocks) => walkerForecast(card, [row(blocks)]).marks!.map(({ short, named, label }) => [short, named, label])),
+    [[['3 → 0', 'if unblocked', '12 combat damage if unblocked: loyalty 0']], [['3 → 0', undefined, '12 combat damage: loyalty 0']]]);
+  assert.equal(walkerForecast({ ...card, id: 'x' }, [row(false)]).marks, undefined);
+});
+
+test('a trigger says what it does, and each target the sentence it belongs to, only where the text is plain', () => {
+  assert.deepEqual([
+    ['Whenever you draw a card, Niv-Mizzet deals 1 damage to any target.'], ['When Niv-Mizzet, Parun dies, draw a card.', 'Niv-Mizzet, Parun'],
+    ['Storm (When you cast this spell, copy it for each spell cast before it this turn.)'], ['Whenever you cast an artifact, instant, or sorcery spell, draw a card.'],
+  ].map(([text, name]) => triggerDoes(text, name)), ['Niv-Mizzet deals 1 damage to any target', 'Draw a card', 'Storm: copy it for each spell cast before it this turn', undefined]);
+  const lists = { targets: 0, player_targets: 0, stack_targets: 0, entity_targets: 2 };
+  assert.deepEqual(sentenceTargets('Explosion deals X damage to any target. Target player draws X cards.', lists),
+    [{ text: 'Explosion deals X damage to any target', targets: [0] }, { text: 'Target player draws X cards', targets: [1] }]);
+  assert.equal(sentenceTargets('Destroy up to two target creatures. Target player draws a card.', { ...lists, targets: 2, entity_targets: 0 }), undefined);
+});
+
 test('a permanent says when another seat owns it and when its basic land types changed', () => {
   const changed = structuredClone(resume), objects = changed.state.status === 'available' ? changed.state.observation.view.objects : assert.fail();
   const land = objects.find(o => o.zone.zone === 'hand' && o.characteristics?.kind === 'land')!;
@@ -70,8 +90,8 @@ test('live table preserves exact totals, private hand image rules, and own-origi
   changed.state.observation.view.players[0]!.graveyard = [card.handle];
   changed.state.observation.view.players[0]!.life = '9007199254740993';
   changed.state.observation.view.players[1]!.counters = { poison: '9007199254740993' };
-  changed.state.observation.view.players[0]!.mana = { G: '9007199254740993' };
-  changed.state.observation.view.players[1]!.restricted_mana = [{ key: 'R:0', color: 'R', amount: '2', label: 'Spend only to cast creature spells', short_label: 'creature spells' }];
+  changed.state.observation.view.players[0]!.mana = [{ key: 'G', color: 'G', amount: '9007199254740992' }, { key: 'G~Turn', color: 'G', amount: '1', until: 'turn' }];
+  changed.state.observation.view.players[1]!.mana = [{ key: 'R#0', color: 'R', amount: '2', rule: { key: '0', label: 'Spend only to cast creature spells', short_label: 'creature spells' } }];
   changed.lifecycle = { status: 'resource_paused' };
   const table = livePlayModel(changed, metadata)!;
   assert.equal(table.player.life, '9007199254740993');
@@ -346,6 +366,15 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   seen.combat = [{ attacker: 'b1', defender: 0, blocked: false, blockers: [] }, { attacker: 'b2', defender: 0, planeswalker: 'jace', blocked: false, blockers: [] }];
   const attackers = livePlayModel(field, metadata, route)!.opponents!.flatMap(seat => seat.battlefield!.flat().flatMap(lane => groupCards(lane.cards)));
   assert.deepEqual(attackers.flatMap(group => group.attacks.map(a => [a.attack.short, a.count])), [['→ You', 1], ['→ Jace', 1]]);
+  // CR 602.5b: a permanent says which of its abilities are used up, and stands apart from a copy that differs in it.
+  const row = (kind: 'activated' | 'mana', used: boolean, text?: string, once = true) => ({ ability: { kind, index: 0 }, once, used, ...(text ? { text } : {}) });
+  const spent = structuredClone(field), at = spent.state.status === 'available' ? spent.state.observation.view : assert.fail(); at.combat = [];
+  const kept = [['activated', false, 'Exhaust — {U}: Draw.'], ['mana', true, 'Exhaust — {G}: Add.']] as const, bearing = (handle: string, limited_abilities: object[]) => unit(handle, { ...bear, limited_abilities });
+  at.objects = [bearing('c1', kept.map(([kind, used, text]) => row(kind, used, text))), bearing('c2', kept.map(([kind, used, text]) => row(kind, used, text))), bearing('c3', kept.map(([kind, , text]) => row(kind, false, text))),
+    bearing('c4', [row('activated', true, undefined, false)])] as typeof at.objects;
+  const piles = livePlayModel(spent, metadata, route)!.opponents!.flatMap(seat => seat.battlefield!.flat().flatMap(lane => groupCards(lane.cards)));
+  assert.deepEqual(piles.map(({ ids, card }) => [ids, usedMarks(card.limited).map((m) => [m.short, m.value, m.label])]), [[['c1', 'c2'], [['Exhaust', '1/2 used', 'Used: Exhaust — green: Add']]],
+    [['c3'], []], [['c4'], [['Ability used', undefined, 'Used this turn: Ability 1']]]]);
   // A blocked attacker says so on its card.
   seen.combat[0] = { ...seen.combat[0]!, blocked: true, blockers: ['jace'] };
   const marked = livePlayModel(field, metadata, route)!.opponents!.flatMap(seat => seat.battlefield!.flat().flatMap(lane => lane.cards));

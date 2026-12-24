@@ -8,8 +8,8 @@ use crate::query::production::{
 };
 use costs::OpenCut;
 use mtg_contracts::kir::{
-    Amount, Atom, Change, Cond, DistinctCharacteristic, HistoryEvent, Lasting, Node, Pred, Scope,
-    SetExpr, SpellCostChange, Stat, StaticEffect, StaticRule, Until, Verb, ZoneExpr,
+    Amount, Atom, Change, Cond, DistinctCharacteristic, HistoryEvent, Lasting, Measure, Node, Pred,
+    Scope, SetExpr, SpellCostChange, Stat, StaticEffect, StaticRule, Until, Verb, ZoneExpr,
 };
 use mtg_contracts::{CostCardZone, ObjectCost, SpellCostTerm};
 
@@ -21,8 +21,7 @@ pub(super) fn both(cut: OpenCut, other: OpenCut) -> OpenCut {
     }
 }
 
-/// What the mana abilities a player controls could change. Their riders only
-/// deal damage and gain life (`kir::mana_rider`).
+/// What the mana abilities a player controls could change.
 pub(super) struct Reach<'t> {
     txn: &'t RulesTxn,
     player: PlayerId,
@@ -63,18 +62,25 @@ impl<'t> Reach<'t> {
             .filter(|o| o.present_on_battlefield() && o.controller == player)
         {
             reach.bestowed |= object.bestowed;
-            for (_, ability) in txn.current_mana_abilities(object.id)? {
+            for (slot, ability) in txn.current_mana_abilities(object.id)? {
                 let taps = ability.taps_source();
-                if taps && object.tapped {
+                // CR 602.5b: used up, or not in this turn or phase.
+                if taps && object.tapped
+                    || txn.mana_uses_left(object.id, slot, &ability) == Some(0)
+                    || (ability.window.as_ref())
+                        .is_some_and(|window| !play_window::open(txn, player, window))
+                {
                     continue;
                 }
-                reach.counters |= !moves_no_counter(&ability.costs);
-                reach.acts |= !ability.riders.is_empty();
-                for rider in &ability.riders {
-                    let gains = matches!(rider, Node::Do(Verb::GainLife { .. }));
-                    reach.gains |= gains;
-                    reach.hurts |= !gains;
+                // CR 605.1: its mana comes before the announcement, where the
+                // ceiling of a payment doesn't count it.
+                if ability.timing.is_some()
+                    && (txn.validate_permanent_mana_costs(player, object.id, slot)).is_ok()
+                {
+                    return Err("mana made only with priority".into());
                 }
+                reach.counters |= !moves_no_counter(&ability.costs);
+                reach.steps(Some(object.id), ability.instructions())?;
                 for term in &ability.costs.0 {
                     let (action, taken) = match term {
                         CostTerm::Mana { .. } | CostTerm::TapSource => continue,
@@ -97,10 +103,55 @@ impl<'t> Reach<'t> {
                 }
             }
         }
+        // CR 605.4a: a mana trigger does its steps at once too.
+        for object in (txn.state.rules.objects.values()).filter(|o| o.present_on_battlefield()) {
+            for held in txn.object_triggered_abilities(object.id)? {
+                reach.steps(None, held.definition.immediate_steps())?;
+            }
+        }
         if reach.acts {
             reach.follow()?;
         }
         Ok(reach)
+    }
+
+    /// CR 605.3b: what the steps after the mana do, `own` the source of the
+    /// ability they belong to; an error for one that could do anything else.
+    fn steps(
+        &mut self,
+        own: Option<ObjectId>,
+        steps: &[mtg_contracts::Instruction],
+    ) -> Result<(), String> {
+        use mtg_contracts::kir::{InstallableRule, Ref, visit_verbs};
+        let source = SetExpr::One {
+            object: Ref::Source,
+        };
+        let (mut leaves, mut known) = (false, true);
+        for mtg_contracts::Instruction::Kernel { node, .. } in steps {
+            self.acts = true;
+            // CR 603.7: it waits until the payment is over.
+            if matches!(node, Node::Delayed { .. }) {
+                continue;
+            }
+            visit_verbs(node, &mut |verb| match verb {
+                Verb::GainLife { .. } => self.gains = true,
+                Verb::Damage { .. } | Verb::LoseLife { .. } => self.hurts = true,
+                Verb::PutCounters { .. } => self.counters = true,
+                Verb::Sacrifice { what, .. } if *what == source => leaves = true,
+                Verb::InstallRule {
+                    rule: InstallableRule::UntapSkip { .. },
+                    ..
+                } => {}
+                _ => known = false,
+            });
+        }
+        if !known || leaves && own.is_none() {
+            return Err("a mana ability's steps could change anything".into());
+        }
+        match own.filter(|_| leaves) {
+            Some(source) => self.takes(ChosenCostAction::Sacrifice, &[source]),
+            None => Ok(()),
+        }
     }
 
     /// What goes along with the permanents that leave.
@@ -307,7 +358,12 @@ impl<'t> Reach<'t> {
             Cond::Among { .. }
             | Cond::CurrentPhase { .. }
             | Cond::DayNight { .. }
-            | Cond::DeclaredAttackers { .. } => true,
+            | Cond::DeclaredAttackers { .. }
+            // CR 305.2, 400.7: a source that is still there entered when it did.
+            | Cond::Measured {
+                measure: Measure::SourceEnteredThisTurn {} | Measure::LandsPlayed {},
+                ..
+            } => true,
             Cond::Not { condition } => self.settled(condition),
             Cond::All { conditions } => conditions.iter().all(|c| self.settled(c)),
             Cond::Compare { left, right, .. } => self.keeps(left) && self.keeps(right),
