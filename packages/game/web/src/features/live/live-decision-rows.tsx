@@ -616,8 +616,11 @@ export function useDecisionRow({
   const shownRow = ownRow && mode && !stage.browsed
     ? { ...ownRow, note: mode, steadyNote: manyModes } : ownRow;
   // A "draw up to N" chooser reads the earlier answers beside its maximum.
-  const row: Row | null = shownRow ? answers && (!shownRow.progress || asked?.shape.shape === 'number') && !stage.browsed
-    ? { ...shownRow, progress: shownRow.progress ? <>{answers} · {shownRow.progress}</> : answers } : shownRow
+  // CR 603.3b: equal triggers still wait for their own question after this one.
+  const more = request && explanation?.waiting && !stage.browsed ? `${explanation.waiting} more after this` : null;
+  const asking = shownRow && more ? { ...shownRow, progress: shownRow.progress ? <>{shownRow.progress} · {more}</> : more } : shownRow;
+  const row: Row | null = asking ? answers && (!asking.progress || asked?.shape.shape === 'number') && !stage.browsed
+    ? { ...asking, progress: asking.progress ? <>{answers} · {asking.progress}</> : answers } : asking
     : answers && !request && over === null ? { name: sourceName(autopilot.topCard?.face.name) ?? 'Choosing', progress: answers, prompt: waitingTitle(view, chipNames), options: [], commits: [], busy: false } : null;
 
   return { row, refusal, stepNote };

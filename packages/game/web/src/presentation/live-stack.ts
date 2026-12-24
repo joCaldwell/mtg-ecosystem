@@ -309,6 +309,8 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     // the paid line already names it.
     boundText,
     ...events.map(({ line }) => line),
+    // CR 702.40a: a storm-like ability says how many copies it will make, as that stands now.
+    entry.copies != null ? `Will make ${entry.copies} ${entry.copies === '1' ? 'copy' : 'copies'}` : null,
     enchanted != null && !entry.event_reads?.some((read) => read.kind === 'player' && read.player === enchanted) ? `Enchanted player: ${name(enchanted)}` : null,
     ...costs,
     payments?.length ? `Payment choices: ${payments.join(', ')}` : null,
