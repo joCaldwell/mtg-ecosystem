@@ -167,7 +167,6 @@ function validateReplay(json: string, game: GameRecord) {
   }
   if (pools.looks !== undefined) {
     if (!Array.isArray(pools.looks) || pools.looks.length > MAX_REPLAY_POOL) invalid();
-    weight += pools.looks.length;
     for (const row of pools.looks) {
       if (!Array.isArray(row) || row.length !== 2) invalid();
       str(row[0], 1, 64); str(row[1], 1, 64);
