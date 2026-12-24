@@ -351,7 +351,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   const row = (kind: 'activated' | 'mana', used: boolean, text?: string, once = true) => ({ ability: { kind, index: 0 }, once, used, ...(text ? { text } : {}) });
   const spent = structuredClone(field), at = spent.state.status === 'available' ? spent.state.observation.view : assert.fail(); at.combat = [];
   const kept = [['activated', false, 'Exhaust — {U}: Draw.'], ['mana', true, 'Exhaust — {G}: Add.']] as const, bearing = (handle: string, limited_abilities: object[]) => unit(handle, { ...bear, limited_abilities });
-  at.objects = [bearing('c1', kept.map((k) => row(...k))), bearing('c2', kept.map((k) => row(...k))), bearing('c3', kept.map(([kind, , text]) => row(kind, false, text))),
+  at.objects = [bearing('c1', kept.map(([kind, used, text]) => row(kind, used, text))), bearing('c2', kept.map(([kind, used, text]) => row(kind, used, text))), bearing('c3', kept.map(([kind, , text]) => row(kind, false, text))),
     bearing('c4', [row('activated', true, undefined, false)])] as typeof at.objects;
   const piles = livePlayModel(spent, metadata, route)!.opponents!.flatMap(seat => seat.battlefield!.flat().flatMap(lane => groupCards(lane.cards)));
   assert.deepEqual(piles.map(({ ids, card }) => [ids, usedMarks(card.limited).map((m) => [m.short, m.value, m.label])]), [[['c1', 'c2'], [['Exhaust', '1/2 used', 'Used: Exhaust — green: Add']]],
