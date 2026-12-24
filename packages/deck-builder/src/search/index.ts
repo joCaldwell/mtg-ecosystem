@@ -122,9 +122,11 @@ export function search(db: Database, actor: Actor | null, query: string, opts: S
     const room = limit - tokens.length;
     const cards = room > 0 ? db.prepare(`SELECT ${RESULT_COLUMNS} FROM cards ${where} ORDER BY ${order}, name COLLATE NOCASE LIMIT ?`)
       .all(...params, ...named, room) as unknown as SearchResult[] : [];
-    const matching = cards.length < room ? cards.length
-      : (db.prepare(`SELECT count(*) AS n FROM cards ${where}`).get(...params) as { n: number }).n;
-    return { cards: prices.resolve([...tokens, ...cards]), total: tokens.length + matching };
+    // A list shorter than its limit is all there is; only a full one needs counting.
+    const count = (source = "") => (db.prepare(`${source} SELECT count(*) AS n FROM cards ${where}`).get(...params) as { n: number }).n;
+    const total = (opts.tokens && tokens.length === limit ? count(TOKEN_CARDS) : tokens.length)
+      + (cards.length < room ? cards.length : count());
+    return { cards: prices.resolve([...tokens, ...cards]), total };
   } catch (e) {
     // The limits above should keep SQLite inside its own; if not, it is still the query's fault.
     if (e instanceof Error && /Expression tree is too large|too many terms|LIKE or GLOB pattern too complex/i.test(e.message))

@@ -100,6 +100,8 @@
 }
 
 
+.stalled { display: inline-flex; align-items: center; gap: var(--s-4); }
+
 .body {
   display: grid;
   flex: 1 1 0;

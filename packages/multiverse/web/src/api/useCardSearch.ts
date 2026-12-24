@@ -20,6 +20,10 @@ export interface CardSearch {
   previous: CardData[] | null;
   /** Names the search that `results` or `previous` answers. A larger limit keeps it. */
   answers: string;
+  /** A larger limit failed to load, so `results` is still the shorter list. */
+  stalled: boolean;
+  /** Asks again after `stalled`. */
+  retry: () => void;
 }
 
 /** Searches card names or Scryfall syntax as the query changes. Each change
@@ -33,7 +37,8 @@ export function useCardSearch(query: string, {
   const q = query.trim();
   const searching = q.length >= minLength;
   const key = JSON.stringify([deckId ?? null, q, filterIdentity, tokens, sort, scope]);
-  const [response, setResponse] = useState<{ key: string; results: CardData[] | null; total: number; error: string | null } | null>(null);
+  const [response, setResponse] = useState<{ key: string; results: CardData[] | null; total: number; error: string | null; stalled?: boolean } | null>(null);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (!searching) return;
     const controller = new AbortController();
@@ -43,7 +48,7 @@ export function useCardSearch(query: string, {
         (e: unknown) => {
           if (controller.signal.aborted) return;
           // A list that could not grow keeps what it shows.
-          setResponse((held) => held?.key === key && held.results ? held : { key, results: null, total: 0, error: errorWords(e) });
+          setResponse((held) => held?.key === key && held.results ? { ...held, stalled: true } : { key, results: null, total: 0, error: errorWords(e) });
         },
       );
     }, debounceMs);
@@ -51,10 +56,15 @@ export function useCardSearch(query: string, {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [key, limit, searching, debounceMs]); // eslint-disable-line react-hooks/exhaustive-deps -- the key holds the query and options
+  }, [key, limit, attempt, searching, debounceMs]); // eslint-disable-line react-hooks/exhaustive-deps -- the key holds the query and options
   const current = searching && response?.key === key;
   return {
     results: current ? response.results : null, total: current ? response.total : 0, error: current ? response.error : null,
     loading: searching && !current, previous: searching && !current ? response?.results ?? null : null, answers: response?.key ?? "",
+    stalled: current && !!response.stalled,
+    retry: () => {
+      setResponse((held) => held && { ...held, stalled: false });
+      setAttempt((n) => n + 1);
+    },
   };
 }

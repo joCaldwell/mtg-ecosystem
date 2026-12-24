@@ -236,5 +236,6 @@ test("token printings name each creator's tokens as facts only, for a capped lis
   db.prepare("INSERT INTO token_catalog VALUES (?, ?)").run(id, JSON.stringify({ ...token, oracle_id: id }));
   db.prepare("INSERT INTO card_token_links VALUES (?, ?)").run(creator, id);
   assert.deepEqual(knownTokens(db, [id, creator]), { tokens: { [id]: { ...facts, oracle_id: id, makers: [creator] } } });
+  assert.equal(search(db, OWNER, "goblin", { tokens: true, limit: 1 }).total, 3, "a search counts the tokens past its limit too");
   assert.throws(() => tokenPrintings(db, Array.from({ length: 101 }, (_, i) => creator.replace(/.{3}$/, String(i).padStart(3, "0")))), ServiceError);
 });

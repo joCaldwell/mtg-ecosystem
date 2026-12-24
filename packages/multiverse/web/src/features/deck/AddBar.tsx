@@ -65,7 +65,7 @@ export function AddBar() {
   // Each keystroke supersedes the last search; a changed query or colour
   // scope invalidates the previous options at render time, so Enter cannot
   // pick a stale card.
-  const { results, total, error, loading, previous, answers } = useCardSearch(query, {
+  const { results, total, error, loading, previous, answers, stalled, retry } = useCardSearch(query, {
     deckId, filterIdentity: !everyColour, sort, limit, minLength: MIN_QUERY, debounceMs: DEBOUNCE_MS, scope: identityScope ?? "",
   });
   // Each search starts at its first result; a longer list keeps the place.
@@ -162,7 +162,8 @@ export function AddBar() {
     };
   }, [shown, anchored, nativePopover]);
 
-  // Keep the highlighted row in view as the arrows move through a long list.
+  // Keep the highlighted row in view as the arrows move through a long list,
+  // and at each new search; a list that only grew stays where it was scrolled.
   // Only the results scroll: scrollIntoView could also move the window,
   // which would close the results.
   useEffect(() => {
@@ -173,7 +174,7 @@ export function AddBar() {
     const c = list.getBoundingClientRect();
     if (r.top < c.top) list.scrollTop -= c.top - r.top;
     else if (r.bottom > c.bottom) list.scrollTop += r.bottom - c.bottom;
-  }, [shown, highlighted, rows]);
+  }, [shown, highlighted, answers]);
 
   async function add(r: AnnotatedResult, how: { maybe?: boolean; role?: "commander" } = {}) {
     const { card } = r;
@@ -322,6 +323,10 @@ export function AddBar() {
                 ? `First ${MOST} of ${total.toLocaleString("en-US")} cards`
                 : `${total.toLocaleString("en-US")} ${total === 1 ? "card" : "cards"}`)}
             </Text>
+            {stalled && <span className={styles.stalled}>
+              <ErrorLine>Couldn't load more cards.</ErrorLine>
+              <Button size="sm" onClick={() => { input.current?.focus({ preventScroll: true }); retry(); }}>Try again</Button>
+            </span>}
             {rows.length > 0 && <Select fitLabel aria-label="Sort results" options={SORT_OPTIONS} value={sort}
               onChange={(value) => { interaction.current++; setSort(value as SearchSort); setLimit(PAGE); }} />}
           </div>}
