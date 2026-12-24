@@ -1,4 +1,4 @@
-import type { Answer, AutopilotRequest, AutopilotResult, Decision, Observation, PassStops, PaymentAdviceResponse } from '@multiverse/game-server-sdk';
+import type { Answer, AutopilotRequest, AutopilotResult, Decision, DecisionContext, Observation, PassStops, PaymentAdviceResponse } from '@multiverse/game-server-sdk';
 import { livePool } from '../presentation/live-mana.ts';
 export type PlannedMana = NonNullable<NonNullable<AutopilotRequest['pay']>['plan']>[number];
 /** Reserve mana the player picked for one part of the payment. */
@@ -114,6 +114,12 @@ export function anyManaText({ any_mana, cost }: PayShape): string | null {
 /** "{4}{G}{U}", core's exact generic amount included. */
 export function costText(cost: ManaCost): string {
   return `${cost.generic !== '0' || !cost.colored.length ? `{${cost.generic}}` : ''}${cost.colored.map((color) => `{${color}}`).join('')}`;
+}
+/** What an option costs now, as core labels it: "{X}{R}" keeps each {X} still to
+ * choose (CR 107.3a), and says what reductions take off it. Empty when core names no price. */
+export function priceText({ x = 0, mana, less }: Pick<NonNullable<DecisionContext['candidates']>[number], 'x' | 'mana' | 'less'>): string {
+  const rest = mana && (!x || mana.generic !== '0' || mana.colored.length) ? costText(mana) : '';
+  return `${'{X}'.repeat(x)}${rest}${x && less != null ? ` · {${less}} less` : ''}`;
 }
 type HybridSymbol = NonNullable<ManaOption['hybrid']>[number];
 /** A hybrid or Phyrexian symbol's token as printed: `B/G`, `2/W`, `B/P` (CR 107.4e-f). */
@@ -301,10 +307,15 @@ export function productions(source: PaymentSource, name: string): Production[] {
 }
 
 /** What a whole plan does besides its mana: one total each of the damage,
- * life and energy its sources name, every other effect source by source. */
+ * life and energy its sources name, one count of like sacrifices, every other effect source by source. */
 export function planEffects(plan: readonly Production[]): string[] {
-  const totals = new Map<string, bigint>();
+  const totals = new Map<string, bigint>(), gone = new Map<string, number>();
   const said = plan.flatMap((p) => p.ability.effects?.length ? p.ability.effects.flatMap((e) => {
+    if (e.effect === 'sacrifice' && e.source) {
+      const n = gone.get(p.name) ?? 0;
+      gone.set(p.name, n + 1);
+      return n ? [] : [() => `${effectText(e, p.name)}${gone.get(p.name)! > 1 ? ` ×${gone.get(p.name)}` : ''}`];
+    }
     if ((e.effect !== 'damage' && e.effect !== 'life' && e.effect !== 'energy') || !e.amount) return [() => effectText(e, p.name)];
     const { effect } = e, sum = totals.get(effect);
     totals.set(effect, (sum ?? 0n) + BigInt(e.amount));

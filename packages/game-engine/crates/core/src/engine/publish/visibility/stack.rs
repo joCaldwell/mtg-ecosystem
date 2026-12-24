@@ -13,7 +13,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn visible_trigger_ability<
+    pub(in crate::engine) fn visible_trigger_ability<
         O: for<'a> From<&'a publish::StoredObjectHandle>,
         E: for<'a> From<&'a HandleId<b'e'>>,
     >(

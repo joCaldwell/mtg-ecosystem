@@ -84,13 +84,18 @@ fn describe_sacrifice(
         }
         _ => None,
     };
+    // CR 107.1c: any number, or at most `n`.
+    let mut picked = None;
     let (filter, another) = if let Some(cost) = cost {
         (Some(&cost.filter), cost.another)
     } else if let Some(Node::Do(Verb::Sacrifice {
         what: SetExpr::Matching { filter, .. },
+        count,
+        up_to,
         ..
     })) = node
     {
+        picked = up_to.then_some(count.as_ref().map(|_| n));
         (Some(filter), false)
     } else {
         (None, false)
@@ -99,7 +104,17 @@ fn describe_sacrifice(
     name = replacement::entering(txn, viewer, frame).or(name);
     let asked = match cost {
         Some(cost) if cost.picked_count() => object_cost_words(cost, None),
-        _ => sacrifice(n, filter, another),
+        _ => match picked {
+            None => sacrifice(n, filter, another),
+            Some(None) => format!(
+                "Sacrifice any number of {}",
+                sacrificed(filter, false).plural()
+            ),
+            Some(Some(most)) => format!(
+                "Sacrifice {}",
+                sacrificed(filter, most == 1).between(0, most)
+            ),
+        },
     };
     Prompt {
         heading: "Sacrifice",
@@ -501,14 +516,20 @@ pub(in crate::engine::decision_context) fn payment_order(
 /// CR 701.21a: "Sacrifice another permanent", "Sacrifice two other creatures".
 /// "Another" is the caller's, or the filter's own exclusion of its source.
 pub(super) fn sacrifice(n: u32, filter: Option<&Pred>, another: bool) -> String {
-    let noun = filter.map_or_else(
+    format!(
+        "Sacrifice {}",
+        sacrificed(filter, n == 1).spelled(Some(n), another)
+    )
+}
+
+fn sacrificed(filter: Option<&Pred>, single: bool) -> Noun {
+    filter.map_or_else(
         || Noun::plain("permanent"),
         |p| {
             object_noun(p, "permanent")
-                .unwrap_or_else(|| Noun::plain(&choices::noun(p, "permanent", n == 1)))
+                .unwrap_or_else(|| Noun::plain(&choices::noun(p, "permanent", single)))
         },
-    );
-    format!("Sacrifice {}", noun.spelled(Some(n), another))
+    )
 }
 
 pub(super) fn object_prompt(verb: &str, n: u32, item: &str, another: bool) -> String {

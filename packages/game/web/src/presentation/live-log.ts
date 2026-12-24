@@ -2,7 +2,7 @@ import { sampleRound } from './rounds.ts';
 import type { Observation, VisibleTableEvent } from '@multiverse/game-server-sdk';
 import { aimsOf, fileLines, missed, type Aimed, type OpenResolution } from './live-log-details.ts';
 import { Lines, turnOf, type Offer, type ZoneName } from './live-log-drafts.ts';
-import { answered, chosen, combat, copied, counted, damaged, designated, kept, keyworded, manaAdded, opening, phased, scheduled, piled, placed, players, prevented, revealed, rolls, stayed, tapped, turned } from './live-log-events.ts';
+import { answered, chosen, combat, copied, counted, damaged, designated, kept, keyworded, manaAdded, opening, phased, scheduled, piled, placed, players, prevented, revealed, rolls, stayed, tapped, topped, turned } from './live-log-events.ts';
 import { accountHidden, emitMoves, pairMoves } from './live-log-moves.ts';
 import { abilities, departures, rowName } from './live-log-stack.ts';
 import type { View } from './live-printings.ts';
@@ -109,14 +109,21 @@ function advance(log: LiveLog, cursor: string, view: View, sent: readonly Visibl
     rolled = rolls(lines, view, rolled);
     // CR 701.38a: a vote grows by one public ballot per voter. A resume
     // can add several ballots, even across votes with the same options.
+    // They read before what they decided, when its object is known by its card.
+    const rows = [...before.stack, ...view.stack], held = [log.open?.handle, ...events.map((e) => (e.kind === 'resolving' ? e.handle : null))];
     for (const vote of view.votes ?? []) {
       const prior = before.votes?.find((v) => v.id === vote.id)?.ballots?.length ?? 0;
       for (const { voter, choice } of vote.ballots?.slice(prior) ?? []) {
         const option = vote.options[choice];
         if (option === undefined) continue;
         const source = vote.source.oracle_id;
-        lines.add(voter, [`Voted for ${option}`, ...(source ? [' on ', { oracle_id: source }] : [])], { did: { what: 'voted' } }, vote.turn);
+        const of = new Set(source ? held.filter((h) => { const row = rows.find((r) => h && r.handle === h), name = row && rowName(row, before.stack.includes(row) ? before : view);
+          return name && typeof name !== 'string' && ('object' in name ? name.object.oracle_id : 'oracle_id' in name && name.oracle_id) === source; }) : []);
+        const first = of.size === 1 ? lines.causes.indexOf(`r:${[...of][0]!}`) : -1;
+        lines.at = first < 0 ? undefined : first - .5;
+        lines.add(voter, [`Voted for ${option}`, ...(source ? [' on ', { oracle_id: source }] : [])], { did: { what: 'voted', phrase: [option] } }, vote.turn);
       }
+      lines.at = undefined;
     }
   }
   const name = (row: View['stack'][number], at: View) => lines.called.get(row.handle ?? '') ?? rowName(row, at);
@@ -162,6 +169,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   kept(lines, was, now, events);
   manaAdded(lines, view, was, now, events);
   players(lines, before, view, events);
+  topped(lines, view, events);
   lines.at = undefined;
   return casting;
 }

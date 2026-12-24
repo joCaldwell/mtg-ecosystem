@@ -546,7 +546,8 @@ pub(super) fn validate_cast_permission(txn: &RulesTxn, player: PlayerId) -> Resu
 /// CR 601.2a, 611.2f: a spell put on the stack spends every unspent `next`
 /// rule its caster has whose zone and filter it matches; rules with other
 /// filters wait for their own spells. A copy is never put on the stack
-/// this way (CR 707.10), so it spends none.
+/// this way (CR 707.10), so it spends none. Everything but bestow that
+/// changes what the spell is was chosen before it moved.
 fn spend_next_spell_rules(
     txn: &mut RulesTxn,
     id: StackId,
@@ -589,11 +590,30 @@ fn spend_next_spell_rules(
     set_spell_rules_spent_by(txn, &spent, Some(id));
 }
 
-pub(super) fn set_spell_rules_spent_by(
+/// CR 611.2f, 702.103b: the spell `id` is cast bestowed, so it was put on the
+/// stack as an Aura and spends the `next` rules for that one alone.
+pub(in crate::engine) fn respend_next_spell_rules(
     txn: &mut RulesTxn,
-    rules: &[EffectId],
-    value: Option<StackId>,
-) {
+    id: StackId,
+) -> Result<(), String> {
+    release_next_spell_rules(txn, id);
+    let entry = txn.entry(id)?;
+    let (player, source) = (entry.controller, entry.source_id()?);
+    let from = entry.cast_facts()?.from;
+    let facts = txn.object_before(source)?;
+    spend_next_spell_rules(txn, id, player, from, &facts);
+    Ok(())
+}
+
+/// Gives back every `next` rule the spell `id` spent.
+pub(super) fn release_next_spell_rules(txn: &mut RulesTxn, id: StackId) {
+    let spent = |kind: &ResolvedEffectKind| matches!(kind, ResolvedEffectKind::SpellRule { spent_by: Some(by), .. } if *by == id);
+    let effects = txn.state.rules.effects.iter();
+    let rules: Vec<_> = effects.filter(|e| spent(&e.kind)).map(|e| e.id).collect();
+    set_spell_rules_spent_by(txn, &rules, None);
+}
+
+fn set_spell_rules_spent_by(txn: &mut RulesTxn, rules: &[EffectId], value: Option<StackId>) {
     for effect in txn
         .rules_mut()
         .effects

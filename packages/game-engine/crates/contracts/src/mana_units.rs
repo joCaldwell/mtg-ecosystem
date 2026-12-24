@@ -188,10 +188,12 @@ impl schemars::JsonSchema for ManaTest {
     }
 
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        #[derive(JsonSchema)]
-        #[allow(dead_code)]
+        #[derive(Serialize, JsonSchema)]
+        #[serde(deny_unknown_fields)]
         struct ManaTest {
-            colors: Option<Vec<Color>>,
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            colors: Vec<Color>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
             from: Option<SourceMark>,
         }
         ManaTest::json_schema(generator)

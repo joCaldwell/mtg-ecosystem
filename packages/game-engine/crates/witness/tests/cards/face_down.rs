@@ -1,8 +1,11 @@
 //! CR 116.2b, 201.2, 406.3, 601.2f, 701.40, 701.62, 702.37, 702.75, 702.143, 708:
 //! morph, megamorph, foretell, manifest, manifest dread, and hideaway.
 use mtg_core::testkit::*;
-use mtg_witness::{check, exec, record, reject_forged, setup};
+use mtg_witness::{check, exec, record, reject_forged, run_cases, setup};
 
+const ANGEL: &str = record!("2f6e9ab8-6951-4c5f-bcde-0e96e0fe87f2");
+const IMPULSE: &str = record!("584cf0fd-112a-4ca6-9c0e-1f3228a7d325");
+const KARADOR: &str = record!("304c194f-fa0b-42e5-93ca-8c587181d33c");
 const GARDENER: &str = record!("15dca6a7-8367-4b86-a86c-e44f10fb3c53");
 const NOTE: &str = record!("49c0aac5-d650-4ada-a194-3bf77f104bc1");
 const WHISPERWOOD: &str = record!("8ec7c7ce-23a5-4ba7-8cfd-4caf8601a9c8");
@@ -505,4 +508,33 @@ fn cards_looked_at_and_exiled_face_down_are_played_by_the_looker() {
         &mut g,
         "cast 12; t s0; pay 13,14; pass 4; req; chk stack=2; recover; settle; chk zone 7=G0; chk zone 9=G1; chk exile=2",
     );
+}
+
+#[test]
+fn morph_casts_from_every_zone_a_permission_opens() {
+    run_cases(&[
+        (
+            "CR 702.37c: from exile, for {3}",
+            &[IMPULSE, ANGEL],
+            "any; 0H Reckless Impulse; 0B Mountain*2; 0L Exalted Angel; 0L Island; 0B Plains*3; libs Island*6",
+            "play 0 pay=1,2; chk zone 3=E; req; chk can_cast_down 3=y; cast_down 3; req; chk cost=3; pay 5..=7; recover; settle",
+            "zone 3=B; face_down 3=y; pt 3=2/2",
+        ),
+        (
+            "Karador's one creature spell each turn: the face-down cast uses it up",
+            &[KARADOR, ANGEL, HERMIT],
+            "any; 0B Karador, Ghost Chieftain; 0G Exalted Angel; 0G Thelonite Hermit; 0B Plains*6",
+            "req; chk can_cast_down 1=y; chk can_cast_down 2=y; cast_down 1; cancel; req; chk can_cast_down 2=y; cast_down 1; pay 3..=5; recover; settle; req; chk can_cast_down 2=n",
+            "zone 1=B; face_down 1=y; zone 2=G0",
+        ),
+    ]);
+
+    // CR 108.3, 406.3, 708.5: another player's card, which only the caster has seen.
+    let g = hidden_from_the_table(
+        &[GONTI, HERMIT, AINOK],
+        "any; 0H Gonti, Lord of Luxury; 0B Swamp*7; 1L {a}; 1L {b}; 1L Island*3",
+        ["Thelonite Hermit", "Ainok Survivalist"],
+        "play 0 pay=1..=4 prio; to_choice; t p1; choice; pickc 8; settle; cast_down 8; req; chk cost=3; pay 5..=7; recover; settle; recover",
+    );
+    check(&g, "zone 8=B; ctrl 8=0; face_down 8=y");
 }

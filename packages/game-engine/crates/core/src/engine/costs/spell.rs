@@ -60,7 +60,10 @@ fn quote_declared_impl(
 ) -> Result<(ManaCost, OpenCut), String> {
     let mut quoted = entry.clone();
     declare(&mut quoted.declaration);
-    quote_declared(txn, quoted)
+    match optional_costs::as_announced(txn, entry, &quoted.declaration)? {
+        Some(aura) => quote_declared(&aura, quoted),
+        None => quote_declared(txn, quoted),
+    }
 }
 
 /// CR 601.3b: the option of the cast face that lets it be cast from this
@@ -378,9 +381,10 @@ fn quote_declared(
     cast.base = base;
     let from = cast.from;
     let mut open = txn.open_target_cut(quoted.source_id()?, quoted.controller, from)?;
-    // What a picked object takes off is generic (CR 702.119a, 702.180a).
-    if optional_costs::open_pick(txn, &quoted)?.is_some_and(|slot| slot.option.less.is_some()) {
-        open = open.max(OpenCut::Generic);
+    for slot in optional_costs::pick_slots(txn, &quoted)? {
+        if slot.picked.is_none() {
+            open = open.and(&optional_costs::most_reduction(txn, &quoted, slot.option)?);
+        }
     }
     Ok((spell_lock_at(txn, &quoted, 0)?.1, open))
 }

@@ -6,6 +6,8 @@ const ELVES: &str = record!("68954295-54e3-4303-a6bc-fc4547a4e3a3");
 const CANTOR: &str = record!("24472823-d33c-4d96-add1-233116f6f4f7");
 const RIDE: &str = record!("61978202-538b-4f92-acfc-e95f4a6ce466");
 const FESTIVAL: &str = record!("4dabba8c-0490-41ec-a03e-f7d0c9f0edb6");
+const THORN: &str = record!("0c6c5336-9233-4ab1-9d55-79f20be7ea57");
+const SCULPTOR: &str = record!("96b87445-6362-4a17-91b2-cbf203fd03fd");
 const TITANS: &str = record!("55e564b4-7c08-4109-bd67-da5f31fe002e");
 const KAINE: &str = record!("4ec8a5ea-b750-4711-8843-2bc98f4ce060");
 const COOKBOOK: &str = record!("37d5c720-d090-44bc-91df-0a7bab79a03e");
@@ -49,10 +51,16 @@ fn the_paid_creature_and_the_announced_symbols_set_an_alternative_price() {
             "zone 0=E; tap 7=n; pt 7=4/2",
         ),
         (
-            "harmonize: the X of its own price",
-            &[FESTIVAL],
-            "0G Zenith Festival; 0B Grizzly Bears; 0B Mountain*3; libs Mountain*4",
-            "cast 0; pickc 1; x 3; req; chk cost=1+R,R; pay 2..=4; settle",
+            "harmonize: the X of its own price, which an offer keeps beside a tax or what is still taken off it",
+            &[
+                FESTIVAL,
+                THORN,
+                SCULPTOR,
+                super::super::entry_x::WALKING_BALLISTA,
+            ],
+            "0G Zenith Festival; 0B Grizzly Bears; 0B Mountain*4; 1B Thorn of Amethyst; 0B Etherium Sculptor; 0H Walking Ballista; libs Mountain*4",
+            "chk can_cast 8=Cast Walking Ballista=XX0~1; chk can_cast 0=Harmonize Zenith Festival=X1+R,R=Tap up to one untapped creature; \
+             cast 0; pickc 1; x 3; req; chk cost=2+R,R; pay 2..=5; settle",
             "zone 0=E; lib 0=1",
         ),
         (

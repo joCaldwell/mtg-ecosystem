@@ -1,6 +1,6 @@
 import type { Answer, Decision } from '@multiverse/game-server-sdk';
 import { candidateObject, candidateOption, declareSlots, pickError, pickedWeight, seatHandle, type DecisionContext, type Label, type Option, type PickShape } from './controls.ts';
-import { costText } from './payment.ts';
+import { priceText } from './payment.ts';
 
 export { seatHandle };
 
@@ -185,7 +185,7 @@ export function targetNote(request: Decision, { source, slots }: Pick<DecisionCo
  * or plays or cards to pay with beside a decline, as ward's sacrifice) core's `detail`, unless that only repeats the
  * question or `shown` elsewhere, after why a decline is all there is; for exerting attackers (CR 701.43a), what it costs; for a
  * choice of player, what its line says after asking for one (Sylvan Offering asks twice), a trigger's whole
- * line if it asks in other words (Akroan Horse); for a trigger's targets, its `targetNote`. */
+ * line if it asks in other words (Akroan Horse); for a trigger's targets, its `targetNote`; for a vote, what each outcome does. */
 export function offerNote(request: Decision, context: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction' | 'among' | 'source' | 'slots'>, shown = false): string | null {
   const flag = (name: 'accept' | 'decline') => request.candidates.some((c) => c.candidate === 'flag' && c.flag === name);
   const over = context.among?.length ?? 0, plays = request.candidates.some((c) => c.candidate === 'action');
@@ -195,6 +195,7 @@ export function offerNote(request: Decision, context: Pick<DecisionContext, 'pro
   const aimed = targetNote(request, context);
   if (aimed) return aimed;
   const line = context.instruction?.text ?? '', asked = `${context.prompt}. `;
+  if (request.reason.reason === 'choose_value' && request.reason.kind === 'vote' && !shown) return line || context.source?.text || null;
   if (shown || !request.candidates.some((c) => c.candidate === 'player')) return null;
   return line.startsWith(asked) ? line.slice(asked.length) : context.source?.kind === 'triggered' && plain(line) !== plain(asked) && line ? line : null;
 }
@@ -273,13 +274,13 @@ export function idlePicks(pick: TablePick, fate: DecisionContext['fate'], tapped
 
 /** What each card costs to cast now where core says so (CR 601.2f): from hand or
  * the command zone only when that is not its printed cost. A card core names no
- * cost for, or two, has none here: it may be unknown (X, hybrid symbols). */
+ * cost for, or two, has none here: it may be unknown (hybrid symbols). */
 export function castCosts(request: Decision, context: Pick<DecisionContext, 'candidates'> | null): ReadonlyMap<string, string> {
   const said = new Map<string, Set<string>>();
   if (request.reason.reason === 'priority') for (const [i, c] of request.candidates.entries()) {
     if (c.candidate !== 'action' || c.action.action !== 'cast') continue;
-    const mana = context?.candidates?.[i]?.mana;
-    said.set(c.action.card, (said.get(c.action.card) ?? new Set()).add(mana ? costText(mana) : ''));
+    const label = context?.candidates?.[i];
+    said.set(c.action.card, (said.get(c.action.card) ?? new Set()).add(label ? priceText(label) : ''));
   }
   return new Map([...said].flatMap(([card, [cost, ...more]]) => cost && !more.length ? [[card, cost]] : []));
 }
@@ -304,6 +305,9 @@ export function playOffers(request: Decision, options: readonly TableOption[], o
     return c?.candidate === 'action' && plays.has(c.action.action) ? [[option.index, option] as const] : [];
   })).values()];
 }
+
+/** Whether every target asked for anew may stay what it was (CR 115.7d, 707.10c). */
+export const keepsTargets = (context: Pick<DecisionContext, 'slots'> | null | undefined): boolean => !!context?.slots?.length && context.slots.every((slot) => slot.original && slot.empty);
 
 /** The button that picks nothing: core's words, or for a lone pick that may stay
  * empty its question's verb ("Tap none"), as such a pick has no confirm. */
@@ -362,6 +366,13 @@ type WeightRule = Extract<PickShape['rules'][number], { rule: 'weight_at_least' 
  * are picked, where any other asks for a total such as power. */
 function onlyCosts(rule: WeightRule): boolean {
   return rule.weights.every((weight) => BigInt(weight) <= 0n);
+}
+
+/** The candidates of which core takes this one only along with some: a joint rule it breaks alone and they make room for (conspire with bestow alone). */
+export function tiedTo({ shape }: Decision, index: number): readonly number[] {
+  if (shape.shape !== 'pick') return [];
+  const tie = shape.rules.find((rule): rule is WeightRule => rule.rule === 'weight_at_least' && BigInt(rule.min) <= 0n && BigInt(rule.weights[index] ?? 0) < BigInt(rule.min));
+  return tie?.weights.flatMap((weight, i) => (BigInt(weight) > 0n ? [i] : [])) ?? [];
 }
 
 /** Whether adding the option keeps within its slot's room and repeat policy
@@ -456,9 +467,10 @@ export function chooseTablePick(request: Decision, draft: TableDraft, offered: r
   return removeTablePick(all, held.slot, all[held.slot]!.lastIndexOf(held.index));
 }
 
-/** The rule asking the picks for a total, such as power (crew), rather than a number of them. */
+/** The rule asking the picks for a total, such as power (crew). One that no pick
+ * at all meets only ties options together (conspire to bestow). */
 function totalRule(shape: PickShape | null): WeightRule | undefined {
-  return shape?.rules.find((rule): rule is WeightRule => rule.rule === 'weight_at_least' && !onlyCosts(rule));
+  return shape?.rules.find((rule): rule is WeightRule => rule.rule === 'weight_at_least' && BigInt(rule.min) > 0n);
 }
 
 /** The cards one number can pick from their stack: those of a pick of several

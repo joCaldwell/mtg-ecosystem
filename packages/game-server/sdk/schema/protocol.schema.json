@@ -3391,6 +3391,13 @@
     "CandidateLabel": {
       "additionalProperties": false,
       "properties": {
+        "about": {
+          "description": "A created trigger's `about`, as its stack row will show it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "departed_creator_oracle_id": {
           "description": "Creator of a departed token, as shown on the live token. Prefer departed_oracle_id for copies.",
           "type": [
@@ -3441,7 +3448,7 @@
               "type": "null"
             }
           ],
-          "description": "CR 601.2f: how much generic mana picking this object takes off the\nspell's cost."
+          "description": "CR 601.2f: how much generic mana picking this object takes off the\nspell's cost, or how much reductions still take off the {X} of `x`."
         },
         "mana": {
           "anyOf": [
@@ -3452,7 +3459,7 @@
               "type": "null"
             }
           ],
-          "description": "The mana this option costs now. A cast from hand or the command zone\ncarries it only when it differs from the face's printed cost (CR 601.2f,\n903.8). None can also mean the cost is not known yet: X, a hybrid\nsymbol, or a reduction that counts targets."
+          "description": "The mana this option costs now. A cast from hand or the command zone\ncarries it only when it differs from the face's printed cost (CR 601.2f,\n903.8). None can also mean the cost is not known yet: a hybrid symbol,\nor a change that counts targets or reads X."
         },
         "objects": {
           "description": "None for no card list or if the decider cannot identify every card.\nAn empty pile is Some([]) (CR 700.3d).",
@@ -3508,6 +3515,13 @@
             "string",
             "null"
           ]
+        },
+        "x": {
+          "description": "CR 107.3a: how many {X} that cost has besides `mana`.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -4138,11 +4152,10 @@
       "additionalProperties": false,
       "properties": {
         "colors": {
+          "description": "Its two ways to pay, or the three of `{G/U/P}`.",
           "items": {
             "$ref": "#/$defs/HybridPayment"
           },
-          "maxItems": 2,
-          "minItems": 2,
           "type": "array"
         }
       },
@@ -4660,7 +4673,7 @@
       ]
     },
     "CostPart": {
-      "description": "A part of a mana cost: a symbol of one color, or the generic mana.",
+      "description": "A part of a mana cost: a symbol of one color, the generic mana, or mana that\nonly some mana pays ([`mtg_contracts::ManaPart`]).",
       "oneOf": [
         {
           "enum": [
@@ -4677,6 +4690,53 @@
           },
           "required": [
             "color"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "only": {
+              "$ref": "#/$defs/ManaTest"
+            }
+          },
+          "required": [
+            "only"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "CostPartOutbound": {
+      "description": "A part of a mana cost: a symbol of one color, the generic mana, or mana that\nonly some mana pays ([`mtg_contracts::ManaPart`]).",
+      "oneOf": [
+        {
+          "enum": [
+            "generic"
+          ],
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "color": {
+              "$ref": "#/$defs/Color"
+            }
+          },
+          "required": [
+            "color"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "only": {
+              "$ref": "#/$defs/ManaTestOutbound"
+            }
+          },
+          "required": [
+            "only"
           ],
           "type": "object"
         }
@@ -6480,6 +6540,7 @@
     },
     "ManaCost": {
       "additionalProperties": false,
+      "description": "The mana of a cost. What reads it whole asks [`Self::total`] or\n[`Self::is_zero`], which count its parts too.",
       "properties": {
         "colored": {
           "items": {
@@ -6489,6 +6550,13 @@
         },
         "generic": {
           "$ref": "#/$defs/ExactQuantity"
+        },
+        "parts": {
+          "description": "Each `by` and `reducible` once, each amount positive.",
+          "items": {
+            "$ref": "#/$defs/ManaPart"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -6888,6 +6956,13 @@
             "null"
           ]
         },
+        "marks": {
+          "description": "CR 106.3: what this payment asks of a mana's source that its source is.",
+          "items": {
+            "$ref": "#/$defs/SourceMark"
+          },
+          "type": "array"
+        },
         "outputs": {
           "description": "The mana each choosable production adds, one entry per choice;\n`PayAnswer::Activate.output` names one. Empty when the choices are\ntoo many to list (the color is then asked as the ability resolves).",
           "items": {
@@ -6922,6 +6997,27 @@
       "required": [
         "outputs",
         "reversible"
+      ],
+      "type": "object"
+    },
+    "ManaPart": {
+      "additionalProperties": false,
+      "description": "Mana of a cost that only some mana pays, and that no color says: {S}\n(CR 107.4h), or what \"Spend only [mana]\" covers.",
+      "properties": {
+        "amount": {
+          "$ref": "#/$defs/ExactQuantity"
+        },
+        "by": {
+          "$ref": "#/$defs/ManaTestOutbound"
+        },
+        "reducible": {
+          "description": "CR 118.7: it is generic mana, which a cost reduction takes off.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "amount",
+        "by"
       ],
       "type": "object"
     },
@@ -6987,6 +7083,58 @@
         }
       ]
     },
+    "ManaTest": {
+      "properties": {
+        "colors": {
+          "items": {
+            "$ref": "#/$defs/Color"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "from": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceMark"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ManaTestOutbound": {
+      "properties": {
+        "colors": {
+          "items": {
+            "$ref": "#/$defs/Color"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "from": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceMark"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "colors",
+        "from"
+      ],
+      "type": "object"
+    },
     "ManaText": {
       "description": "CR 605.3b, 611.3a: what the whole text of a permanent's copiable values\nmay change about the mana a payment makes, whether or not that text is\nactive now.",
       "oneOf": [
@@ -7034,7 +7182,7 @@
         "click": {
           "description": "The parts of `pays` for which one click picks it. A side effect, mana\nchosen on activation or a tie needs the menu, but where any mana pays,\na tie that nothing visible can tell apart goes to a color not\notherwise owed.",
           "items": {
-            "$ref": "#/$defs/CostPart"
+            "$ref": "#/$defs/CostPartOutbound"
           },
           "type": "array"
         },
@@ -7048,7 +7196,7 @@
         "pays": {
           "description": "The owed parts it can pay that no pick pays yet.",
           "items": {
-            "$ref": "#/$defs/CostPart"
+            "$ref": "#/$defs/CostPartOutbound"
           },
           "type": "array"
         }
@@ -7632,6 +7780,16 @@
           "additionalProperties": false,
           "description": "`equivalent`: every legal way to pay leaves the same board (design\nE): an empty pool, no tap payment, undo or delve, and sources whose\noptions are one mana each, free of costs, side effects and spend\nrestrictions, of which exactly one multiset pays.",
           "properties": {
+            "delve": {
+              "description": "CR 601.2h, 702.66a: how many cards in the payer's graveyard could\npay this spell's generic mana, from the first question on. They\nare chosen after `PayAnswer::Finish`, which asks for them once the\nmana made can pay the rest.",
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "equivalent": {
               "type": "boolean"
             },
@@ -8016,6 +8174,16 @@
           "description": "The mana still floating once the plan has paid, except reserve mana\npicked for a source that still waits: such a source isn't in `funded`.",
           "items": {
             "$ref": "#/$defs/PaidMana"
+          },
+          "type": "array"
+        },
+        "parts": {
+          "description": "Per owed part that only some mana pays, in order: what pays it.",
+          "items": {
+            "items": {
+              "$ref": "#/$defs/PaidMana"
+            },
+            "type": "array"
           },
           "type": "array"
         },
@@ -8766,7 +8934,7 @@
         "pays": {
           "anyOf": [
             {
-              "$ref": "#/$defs/CostPart"
+              "$ref": "#/$defs/CostPartOutbound"
             },
             {
               "type": "null"
@@ -10181,7 +10349,7 @@
           "type": "integer"
         },
         "pays": {
-          "$ref": "#/$defs/ReserveUse"
+          "$ref": "#/$defs/ReserveUseOutbound"
         }
       },
       "required": [
@@ -10199,6 +10367,46 @@
           "properties": {
             "part": {
               "$ref": "#/$defs/CostPart"
+            },
+            "use": {
+              "const": "part",
+              "type": "string"
+            }
+          },
+          "required": [
+            "use",
+            "part"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The own mana cost of a staged source.",
+          "properties": {
+            "source": {
+              "type": "string"
+            },
+            "use": {
+              "const": "source",
+              "type": "string"
+            }
+          },
+          "required": [
+            "use",
+            "source"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ReserveUseOutbound": {
+      "description": "What picked reserve mana pays.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "part": {
+              "$ref": "#/$defs/CostPartOutbound"
             },
             "use": {
               "const": "part",
@@ -11435,6 +11643,23 @@
       ],
       "type": "string"
     },
+    "TapPayOutbound": {
+      "additionalProperties": false,
+      "description": "One way a tap pays: the keyword it pays under (CR 702.51a convoke: a\ncreature, for generic or one of its colours; CR 702.126a improvise: an\nartifact, for generic; CR 701.67a waterbend: either, for the generic of the\nwaterbend cost) and the symbol it pays. Only a convoke tap convokes the\nspell (CR 702.51c).",
+      "properties": {
+        "symbol": {
+          "$ref": "#/$defs/CostPartOutbound"
+        },
+        "via": {
+          "$ref": "#/$defs/TapPayKind"
+        }
+      },
+      "required": [
+        "via",
+        "symbol"
+      ],
+      "type": "object"
+    },
     "TapPayer": {
       "additionalProperties": false,
       "description": "A permanent that may tap to pay one of the listed ways (CR 701.67a,\n702.51a, 702.126a).",
@@ -11458,7 +11683,7 @@
         },
         "pays": {
           "items": {
-            "$ref": "#/$defs/TapPay"
+            "$ref": "#/$defs/TapPayOutbound"
           },
           "type": "array"
         }
@@ -11506,7 +11731,7 @@
         "pay": {
           "anyOf": [
             {
-              "$ref": "#/$defs/TapPay"
+              "$ref": "#/$defs/TapPayOutbound"
             },
             {
               "type": "null"
@@ -15378,6 +15603,17 @@
               "const": "optional_answered",
               "type": "string"
             },
+            "number": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ExactQuantity"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The number the player chose: a payment's X, how many cards to draw\nor how much to divide. `answer` says it too."
+            },
             "player": {
               "format": "uint8",
               "maximum": 255,
@@ -15634,6 +15870,13 @@
             "kind": {
               "const": "token_created",
               "type": "string"
+            },
+            "name": {
+              "description": "Its name as it was created, for a token gone before any view\nshows it; absent when it had none.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "object": {
               "type": "string"

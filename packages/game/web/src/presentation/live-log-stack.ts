@@ -30,6 +30,12 @@ export function stackName(entry: StackIdentity | undefined, was: ReadonlyMap<str
   return trigger?.origin === 'emblem' || trigger?.origin === 'rule' ? trigger.label : undefined;
 }
 
+/** An emblem's trigger by its emblem, never by its text (CR 114): the emblem's own name, or the card that made it and "emblem" after it. */
+function emblemOf(label: string, view: View): readonly [LogPart, string] {
+  const emblem = view.emblems?.find((e) => e.abilities.includes(label));
+  return emblem?.name ? [emblem.name, ''] : emblem?.creator ? [{ oracle_id: emblem.creator, shows: { says: label } }, ' emblem'] : ['Emblem', ''];
+}
+
 /** CR 707.5: what a permanent that enters as a copy copied. One an effect made a copy since has a line for that. */
 export const copying = (to: VisibleObject | undefined, events: readonly VisibleTableEvent[]): LogPart[] => (to?.copied_oracle_id && to.oracle_id && !to.token && !to.face_down
   && !events.some((e) => e.kind === 'became_copy' && e.object === to.handle) ? [' as a copy of ', { oracle_id: to.copied_oracle_id, ...(to.names ? { shows: to.names } : {}) }] : []);
@@ -55,9 +61,10 @@ const reads = (entry: StackIdentity, view: View, find?: (handle: string) => Visi
 
 function abilityLine(lines: Lines, view: View, entry: StackIdentity, name: LogPart | undefined, find: (handle: string) => VisibleObject | undefined, turn?: number): void {
   const trigger = entry.triggered?.ability, about = reads(entry, view, trigger && !entry.copy ? find : undefined);
-  if (entry.handle && name) lines.called.set(entry.handle, name);
-  if (entry.copy || entry.ability) lines.add(entry.controller, [entry.copy ? 'Copied ' : 'Activated ', name ?? 'an ability', ...paidX(entry), ...about], {}, turn).pushes = entry.handle ?? undefined;
-  else if (trigger?.origin === 'emblem') lines.add(entry.controller, [`Emblem triggered — ${trigger.label}`, ...about], {}, turn);
+  const emblem = trigger?.origin === 'emblem' ? emblemOf(trigger.label, view) : null, called = emblem?.[0] ?? name;
+  if (entry.handle && called) lines.called.set(entry.handle, called);
+  if (entry.copy || entry.ability) lines.add(entry.controller, [entry.copy ? 'Copied ' : 'Activated ', called ?? 'an ability', ...(emblem?.[1] ? [emblem[1]] : []), ...paidX(entry), ...about], {}, turn).pushes = entry.handle ?? undefined;
+  else if (trigger?.origin === 'emblem' && emblem) lines.add(entry.controller, [emblem[0], `${emblem[1]} triggered — ${trigger.label}`, ...about], {}, turn);
   else if (trigger?.origin === 'rule') lines.add(entry.controller, [`Triggered — ${trigger.label}`, ...about], {}, turn);
   else if (trigger) lines.add(entry.controller, [name ?? 'An ability', ' triggered', ...about], {}, turn);
 }
@@ -78,6 +85,9 @@ export function departures(lines: Lines, view: View, prior: PreviousStack, event
     const push = pushes.get(e.handle);
     const entry = previous ?? push?.entry;
     if (!entry) continue;
+    // Only a concession interrupts paying (CR 104.3a, 704.3): what it cut short was never cast or activated (CR 601.2i, 800.4a).
+    const quit = (player: number | undefined) => view.players.some((p) => p.player === player && p.lost === 'conceded');
+    if (previous && !previous.cast_complete && e.outcome.result === 'removed' && (quit(entry.controller) || quit(was.get(entry.spell ?? '')?.owner))) { if (entry.spell) named.add(entry.spell); continue; }
     const became = entry.spell && !previous ? ended(events, e.successor, now) : undefined;
     const name = became ? { object: became } : nameOf(entry);
     // A copy made and gone between views was never seen.
@@ -100,9 +110,10 @@ export function departures(lines: Lines, view: View, prior: PreviousStack, event
       ? [' by ', nameOf(prior.get(e.outcome.by) ?? pushes.get(e.outcome.by)?.entry) ?? 'An ability'] : [];
     const lights = [e.successor, ...(previous?.targets ?? []).map((t) => t.current)].flatMap((h) => (h && now.has(h) ? [h] : []));
     // A card's ability or copy reads as one, as its Resolve button names it, so it is not read as the card itself resolving.
-    const kind = name && typeof name !== 'string' ? `${entry.ability ? ' ability' : entry.triggered ? ' trigger' : ''}${entry.copy ? ' copy' : ''}` : '';
+    const rule = entry.triggered?.ability, emblem = rule?.origin === 'emblem' ? emblemOf(rule.label, view) : null;
+    const kind = emblem ? `${emblem[1]} trigger${entry.copy ? ' copy' : ''}` : name && typeof name !== 'string' ? `${entry.ability ? ' ability' : entry.triggered ? ' trigger' : ''}${entry.copy ? ' copy' : ''}` : '';
     const what = e.outcome.result === 'countered' ? { did: { what: 'countered' as const, cards: name && typeof name !== 'string' && 'object' in name ? [name.object] : [] } } : {};
-    lines.add(entry.controller, [name ?? 'An ability', `${kind} `, word, ...by, ...to, ...reads(entry, view)], { ...(lights.length ? { lights } : {}), ...what }).departs = e.handle;
+    lines.add(entry.controller, [emblem?.[0] ?? name ?? 'An ability', `${kind} `, word, ...by, ...to, ...reads(entry, view)], { ...(lights.length ? { lights } : {}), ...what }).departs = e.handle;
   }
   lines.at = undefined;
   return named;
@@ -122,7 +133,7 @@ const paidX = (entry: StackIdentity): LogPart[] => ('x' in entry && entry.x != n
 function chosenCosts(lines: Lines, entry: StackIdentity): LogPart[] {
   return ('declared' in entry ? entry.declared ?? [] : []).flatMap(({ label, times, mana, player }): LogPart[] => {
     if (player != null) return ['\u00a0· promised ', lines.seat(player), ` ${label.replace(/^Gift /, '')}`];
-    const [name, took] = mana || label.includes('{') ? [label, ''] : label.split(' — ');
+    const [name, took] = label.includes('{') ? [label, ''] : label.split(' — ');
     return mana || label.includes('{') || took ? [`\u00a0· ${name}${times > 1 ? ` ×${times}` : ''}`] : [];
   });
 }

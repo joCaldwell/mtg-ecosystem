@@ -139,6 +139,8 @@ interface Drag {
 /** Cards to choose among, up to `max`; at most one swaps the choice. With
  * `rows`, whole groups: `ids` are theirs. */
 export interface StageChoose {
+  /** What stands may stay (a copy's old target): no card starts with the focus, so Space is the bar's. */
+  readonly rests?: boolean | undefined;
   readonly ids: readonly string[];
   readonly max: number;
   readonly chosen: readonly string[];
@@ -210,7 +212,8 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
   const refocus = useRef<string | null>(null);
 
   // Opening puts focus on the first card, one it may take if any, so the keys work at once.
-  useEffect(() => { if (!writing(box.current?.ownerDocument)) (box.current?.querySelector<HTMLElement>('[data-stage-card]:not([data-off]) [data-face]') ?? box.current?.querySelector<HTMLElement>('[data-face]'))?.focus({ preventScroll: true }); }, []);
+  const rests = !!choose?.rests;
+  useEffect(() => { if (!writing(box.current?.ownerDocument)) (rests ? box.current : box.current?.querySelector<HTMLElement>('[data-stage-card]:not([data-off]) [data-face]') ?? box.current?.querySelector<HTMLElement>('[data-face]'))?.focus({ preventScroll: true }); }, []);
   // Before paint, and before the slides below read where cards stand. A drag
   // changes no words.
   const squeeze = useRef<Squeeze | null>(null), pickEm = useRef(0);
@@ -288,7 +291,7 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
     const from = list.slice(0, index).reduce((n, id) => n + copies(id), 1), to = from + copies(list[index]!) - 1;
     return to > from ? `${from}–${to}` : `${from}`;
   };
-  const place = (row: LibraryRow, index: number) => !row.ordered ? row.short : index === 0 && row.first ? row.first : `${row.short} ${places(placement[row.id]!, index)}`;
+  const place = (row: LibraryRow, index: number) => !row.ordered ? row.short : index === 0 && row.first && copies(placement[row.id]![0]!) === 1 ? row.first : `${row.short} ${places(placement[row.id]!, index)}`;
   function announce(next: LibraryPlacement, id: string) {
     const row = rows.find((r) => next[r.id]?.includes(id))!, list = next[row.id]!;
     setSaid(`${named(id)}, ${row.ordered ? `${row.short} ${places(list, list.indexOf(id))} of ${list.reduce((n, x) => n + copies(x), 0)}` : row.short}`);
@@ -470,7 +473,7 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
   const ghost = drag?.moved ? { card: card(drag.id), at: drag.moved,
     place: place(rowOf(drag.id), placement[drag.row]!.indexOf(drag.id)),
     font: box.current?.querySelector<HTMLElement>(`[data-stage-card="${CSS.escape(drag.id)}"] [data-face]`)?.style.fontSize } : null;
-  return <div ref={box} className={styles.stage} data-single={single || undefined} data-stacked={stacked || undefined} data-grouped={grouped || undefined} data-list={list || undefined} aria-busy={busy || undefined}
+  return <div ref={box} {...(rests ? { tabIndex: -1, 'data-rests': '' } : {})} className={styles.stage} data-single={single || undefined} data-stacked={stacked || undefined} data-grouped={grouped || undefined} data-list={list || undefined} aria-busy={busy || undefined}
     style={{ '--game-stage-n': slots } as CSSProperties}>
     <h2 className={styles.title} data-stage-words=""><b><PlayManaText text={title} /></b>{source && <span><PlayManaText text={source} /></span>}</h2>
     {detail && <p className={styles.detail} data-stage-words=""><PlayManaText text={detail} /></p>}

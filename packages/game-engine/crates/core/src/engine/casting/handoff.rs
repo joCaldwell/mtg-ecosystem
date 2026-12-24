@@ -1,12 +1,12 @@
 //! Locking spell cost into the mana frame, casting-window intrinsic mana activation, and CR 734 cast reversal.
 
 use super::ResolutionCastEnd;
-use super::announcement::set_spell_rules_spent_by;
+use super::announcement::release_next_spell_rules;
 use crate::engine::mana_permanents::units_made;
 use crate::engine::{
-    AcceptedInput, BatchCause, Casting, Color, EffectId, Event, Frame, LedgerDelta,
-    ManaAbilityIdentity, ManaActivationReceipt, ManaChildren, ManaUnits, ManaUntil, ObjectId,
-    PlayerId, Quantity, ResolvedEffectKind, RulesTxn, SmallPlayers, Zone, publish,
+    AcceptedInput, BatchCause, Casting, Color, Event, Frame, LedgerDelta, ManaAbilityIdentity,
+    ManaActivationReceipt, ManaChildren, ManaUnits, ManaUntil, ObjectId, PlayerId, Quantity,
+    RulesTxn, SmallPlayers, Zone, publish,
 };
 use std::collections::BTreeSet;
 
@@ -128,17 +128,7 @@ pub(super) fn reverse_cast(
     }
     txn.rules_mut().stack.pop();
     // CR 734.1: the reversed spell spent no rule.
-    let spent: Vec<EffectId> = txn
-        .state
-        .rules
-        .effects
-        .iter()
-        .filter(|e| {
-            matches!(e.kind, ResolvedEffectKind::SpellRule { spent_by: Some(by), .. } if by == cast.stack_id)
-        })
-        .map(|e| e.id)
-        .collect();
-    set_spell_rules_spent_by(txn, &spent, None);
+    release_next_spell_rules(txn, cast.stack_id);
     if let Some(from) = stack.cast_zone() {
         let owner = txn.state.rules.cards[&cast.original_object.card].owner;
         // CR 734.1: the card returns as it was. A hand, library or command

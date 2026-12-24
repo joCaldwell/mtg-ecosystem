@@ -24,7 +24,7 @@ export type ScheduleChange = Extract<VisibleTableEvent, { kind: 'schedule_change
 export interface Did {
   readonly what: 'died' | 'graveyard' | 'exiled' | 'returned' | 'library' | 'battlefield' | 'control' | 'command' | 'left' | 'countered' | 'phased' | 'copied' | 'created'
     | 'counters' | 'damage' | 'life' | 'drew' | 'discarded' | 'sacrificed' | 'milled' | 'binned' | 'hand' | 'keyword' | 'piles' | 'revealed' | 'shuffled' | 'voted' | 'accepted' | 'declined' | 'targeted'
-    | 'prevented' | 'kept' | 'turned' | 'mana' | 'scheduled' | 'day_night';
+    | 'prevented' | 'kept' | 'turned' | 'mana' | 'scheduled' | 'day_night' | 'gained';
   /** The cards it happened to. */
   readonly cards?: readonly Card[];
   /** How many cards, unnamed ones included, the life gained (lost: below 0), or the counters got in all. */
@@ -40,6 +40,8 @@ export interface Did {
   readonly hits?: readonly { readonly n: number; readonly to: number | VisibleObject }[];
   /** Its own words for the digest. */
   readonly phrase?: readonly LogPart[];
+  /** Its phrase counts the cards its line names. */
+  readonly brief?: boolean;
 }
 export interface LogEntry {
   /** Unique and stable: the view's cursor and the line's place in it. */
@@ -140,6 +142,12 @@ export const list = (objects: readonly Card[], rest = 0): LogPart[] => {
   });
   const hidden = runs.slice(MAX_NAMES);
   return [...named(runs.slice(0, MAX_NAMES)), ...(hidden.length ? [{ more: named(hidden), count: hidden.reduce((n, r) => n + r.n, 0), rest }] : rest > 0 ? [` and ${rest} more`] : [])];
+};
+
+/** The same list inside a sentence: "A, B and C". */
+export const joined = (objects: readonly Card[]): LogPart[] => {
+  const parts = list(objects), at = parts.lastIndexOf(', ');
+  return at < 0 || parts.some((p) => typeof p === 'object' && 'more' in p) ? parts : parts.with(at, ' and ');
 };
 
 /** In a run of one view's lines by one player that say the same of one card
