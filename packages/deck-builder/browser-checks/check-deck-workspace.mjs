@@ -212,6 +212,18 @@ try {
     assert.deepEqual(await axe(page), []);
     assert.deepEqual(watch.errors, []);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+
+    // 4. A deck opens on its slots and Brief, or card types and Stats while it has none; a picked grouping stays.
+    const slotless = (await api("/api/decks")).find((deck) => deck.name === "Hail Caesar").id;
+    const grouping = (name, pressed) => page.getByRole("group", { name: "Group the list" }).getByRole("button", { name, exact: true, pressed });
+    for (const [deck, grouped, view] of [[2, "Slots", "Brief"], [slotless, "Type", "Stats"]]) {
+      await page.goto(`${origin}/deck/${deck}`);
+      await page.getByRole("region", { name: view, exact: true }).waitFor();
+      await grouping(grouped, true).waitFor();
+    }
+    await grouping("Slots").click();
+    await page.reload();
+    await grouping("Slots", true).waitFor();
     await context.close();
   }
 
@@ -241,28 +253,6 @@ try {
     assert.equal(await details.count(), 0, "touch adds to an active selection directly");
     assert.equal(await actions.getByRole("status").textContent(), "2 selected");
     assert.deepEqual(watch.errors, []);
-    await context.close();
-  }
-
-  // ---- What a deck opens on: its slots and Brief, or card types and Stats until it has slots ----
-  {
-    const context = await newContext(browser, {
-      origin, vp: VIEWPORTS[1440], user: 1, frozenNow: "2026-10-20T17:00:00Z",
-      notes: { blocked: new Set(), imageFailures: new Set() },
-    });
-    const page = await context.newPage();
-    const slotless = (await api("/api/decks")).find((deck) => deck.name === "Hail Caesar").id;
-    const grouping = (name) => page.getByRole("group", { name: "Group the list" }).getByRole("button", { name, exact: true });
-    const opens = async (deck, grouped, view) => {
-      await page.goto(`${origin}/deck/${deck}`);
-      await page.getByRole("region", { name: view, exact: true }).waitFor();
-      assert.equal(await grouping(grouped).getAttribute("aria-pressed"), "true", `deck ${deck} opens by ${grouped}`);
-    };
-    await opens(slotless, "Type", "Stats");
-    await opens(2, "Slots", "Brief");
-    await opens(slotless, "Type", "Stats");
-    await grouping("Slots").click();
-    await opens(slotless, "Slots", "Stats");
     await context.close();
   }
 
