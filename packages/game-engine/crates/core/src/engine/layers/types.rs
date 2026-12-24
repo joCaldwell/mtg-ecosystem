@@ -243,7 +243,9 @@ fn static_effect<'a>(
         else {
             return true;
         };
-        let chosen = of.answer_link().and_then(|link| kept.value(link)?.subtype());
+        let chosen = of
+            .answer_link()
+            .and_then(|link| kept.value(link)?.subtype());
         let Some(subtype) = chosen else {
             return false;
         };

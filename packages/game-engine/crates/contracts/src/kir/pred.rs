@@ -605,7 +605,6 @@ impl Pred {
             atom => is(atom),
         })
     }
-
 }
 
 #[mtg_de::via_value(crate)]

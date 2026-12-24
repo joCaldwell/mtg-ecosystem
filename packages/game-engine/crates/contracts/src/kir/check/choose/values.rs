@@ -2,8 +2,8 @@
 use crate::Quantity;
 use crate::kir::check::{KirError, RefKind, Walk, kind, unaudited};
 use crate::kir::{
-    Amount, CounterSelection, Node, colors_within, PlayerExpr, Ref, SetExpr, ValueDomain, Verb, ZoneExpr,
-    optional_feasible,
+    Amount, CounterSelection, Node, PlayerExpr, Ref, SetExpr, ValueDomain, Verb, ZoneExpr,
+    colors_within, optional_feasible,
 };
 
 impl Walk<'_, '_> {

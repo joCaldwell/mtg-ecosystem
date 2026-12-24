@@ -288,8 +288,8 @@ fn resolve_nested_change(
             family,
             subtypes: SubtypesValue::Chosen { of },
         } => {
-            let subtype = (task.answer(of).and_then(PickedValue::subtype))
-                .ok_or("missing chosen subtype")?;
+            let subtype =
+                (task.answer(of).and_then(PickedValue::subtype)).ok_or("missing chosen subtype")?;
             ResolvedChange::Types {
                 types: Change::Subtypes {
                     op: *op,

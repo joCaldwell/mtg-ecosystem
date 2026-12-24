@@ -509,7 +509,8 @@ fn own_entry_statics(
             .map(|object| object.id);
         let turn = txn.state.rules.turn.number;
         for choice in definition.entry_choices() {
-            let picked = txn.chosen_on_entry(previous, entrant.controller, shown, choice.clone())?;
+            let picked =
+                txn.chosen_on_entry(previous, entrant.controller, shown, choice.clone())?;
             entrant.keep(choice.link, turn, picked);
         }
     }

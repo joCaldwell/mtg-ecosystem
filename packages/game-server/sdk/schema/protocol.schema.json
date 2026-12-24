@@ -1607,15 +1607,11 @@
           "type": "boolean"
         },
         "remembered": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/EntrySelection"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "CR 614.12a: what was chosen as it entered, from the answers a\n[`ChoiceAsk`] lists."
+          "description": "CR 614.12a: what was chosen as it entered: one answer to each choice,\nin print order, from those [`BoardRefusalCode::RemembersChoice`] lists.",
+          "items": {
+            "$ref": "#/$defs/ChoiceAnswer"
+          },
+          "type": "array"
         },
         "ring_bearer": {
           "type": "boolean"
@@ -1917,15 +1913,11 @@
           "type": "boolean"
         },
         "remembered": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/EntrySelection"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "CR 614.12a: what was chosen as it entered, from the answers a\n[`ChoiceAsk`] lists."
+          "description": "CR 614.12a: what was chosen as it entered: one answer to each choice,\nin print order, from those [`BoardRefusalCode::RemembersChoice`] lists.",
+          "items": {
+            "$ref": "#/$defs/ChoiceAnswer"
+          },
+          "type": "array"
         },
         "ring_bearer": {
           "type": "boolean"
@@ -2344,24 +2336,23 @@
         },
         {
           "additionalProperties": false,
-          "description": "CR 607.2d: no legal choice was given for it. `ask` is `None` when no\nanswer can load, such as a chosen player.",
+          "description": "CR 607.2d: not every choice made as it entered was given. `asks` has\neach one's legal answers, in print order; it is empty when some answer\ncan't load, such as a chosen player.",
           "properties": {
             "remembers_choice": {
               "additionalProperties": false,
               "properties": {
-                "ask": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/$defs/ChoiceAsk"
+                "asks": {
+                  "items": {
+                    "items": {
+                      "$ref": "#/$defs/ChoiceAnswer"
                     },
-                    {
-                      "type": "null"
-                    }
-                  ]
+                    "type": "array"
+                  },
+                  "type": "array"
                 }
               },
               "required": [
-                "ask"
+                "asks"
               ],
               "type": "object"
             }
@@ -4148,67 +4139,114 @@
       ],
       "type": "string"
     },
-    "ChoiceAsk": {
-      "description": "What a permanent's controller chose as it entered, with every legal\nanswer. A game offers the same ones when it enters.",
+    "Choice": {
+      "additionalProperties": false,
+      "description": "CR 607.2d: an answer a permanent keeps, for its other abilities to read.",
+      "properties": {
+        "by": {
+          "description": "Who chose; no one when chance did.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "label": {
+          "description": "What it is an answer to, such as \"Chosen color\".",
+          "type": "string"
+        },
+        "link": {
+          "description": "Which of the card's choices it is.",
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "value": {
+          "$ref": "#/$defs/ChoiceAnswer"
+        }
+      },
+      "required": [
+        "label",
+        "link",
+        "value"
+      ],
+      "type": "object"
+    },
+    "ChoiceAnswer": {
+      "description": "What one answer to a choice names.",
       "oneOf": [
         {
           "additionalProperties": false,
           "properties": {
-            "choose": {
+            "chosen": {
               "const": "color",
               "type": "string"
             },
-            "options": {
-              "items": {
-                "$ref": "#/$defs/Color"
-              },
-              "type": "array"
+            "color": {
+              "$ref": "#/$defs/Color"
             }
           },
           "required": [
-            "choose",
-            "options"
+            "chosen",
+            "color"
           ],
           "type": "object"
         },
         {
           "additionalProperties": false,
           "properties": {
-            "choose": {
+            "chosen": {
               "const": "creature_type",
               "type": "string"
             },
-            "options": {
-              "items": {
-                "$ref": "#/$defs/CreatureType"
-              },
-              "type": "array"
+            "kind": {
+              "type": "string"
             }
           },
           "required": [
-            "choose",
-            "options"
+            "chosen",
+            "kind"
           ],
           "type": "object"
         },
         {
           "additionalProperties": false,
-          "description": "CR 614.12c: the printed anchor words, in print order.",
           "properties": {
-            "choose": {
-              "const": "word",
+            "chosen": {
+              "const": "player",
               "type": "string"
             },
-            "options": {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
+            "player": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
             }
           },
           "required": [
-            "choose",
-            "options"
+            "chosen",
+            "player"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 614.12c: a printed word.",
+          "properties": {
+            "chosen": {
+              "const": "word",
+              "type": "string"
+            },
+            "word": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "chosen",
+            "word"
           ],
           "type": "object"
         }
@@ -4889,10 +4927,6 @@
           "type": "string"
         }
       ]
-    },
-    "CreatureType": {
-      "description": "A validated choice from CR 205.3m, serialized by its printed name.",
-      "type": "string"
     },
     "DamageEffectKind": {
       "oneOf": [
@@ -5804,83 +5838,6 @@
         "neutral"
       ],
       "type": "string"
-    },
-    "EntrySelection": {
-      "description": "A CR 614.1c choice attached to one public battlefield incarnation (display form).",
-      "oneOf": [
-        {
-          "additionalProperties": false,
-          "properties": {
-            "chosen": {
-              "const": "color",
-              "type": "string"
-            },
-            "color": {
-              "$ref": "#/$defs/Color"
-            }
-          },
-          "required": [
-            "chosen",
-            "color"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "chosen": {
-              "const": "creature_type",
-              "type": "string"
-            },
-            "kind": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "chosen",
-            "kind"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "chosen": {
-              "const": "player",
-              "type": "string"
-            },
-            "player": {
-              "format": "uint8",
-              "maximum": 255,
-              "minimum": 0,
-              "type": "integer"
-            }
-          },
-          "required": [
-            "chosen",
-            "player"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "description": "CR 614.12c: the chosen anchor word.",
-          "properties": {
-            "chosen": {
-              "const": "anchor",
-              "type": "string"
-            },
-            "word": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "chosen",
-            "word"
-          ],
-          "type": "object"
-        }
-      ]
     },
     "ExactQuantity": {
       "pattern": "^(0|[1-9][0-9]*|-[1-9][0-9]*)$",
@@ -14741,6 +14698,13 @@
             }
           ]
         },
+        "choices": {
+          "description": "In the order chosen.",
+          "items": {
+            "$ref": "#/$defs/Choice"
+          },
+          "type": "array"
+        },
         "controller": {
           "format": "uint8",
           "maximum": 255,
@@ -14777,16 +14741,6 @@
         },
         "entered_this_turn": {
           "type": "boolean"
-        },
-        "entry_selection": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/EntrySelection"
-            },
-            {
-              "type": "null"
-            }
-          ]
         },
         "exile_permission": {
           "anyOf": [

@@ -390,7 +390,9 @@ fn chosen_on_entry(effects: &[ast::Sentence]) -> Option<kir::ChoiceDomain> {
             };
             let players = match player.as_ref() {
                 ast::PlayerRef::APlayer(_) => PlayerExpr::EachPlayer,
-                ast::PlayerRef::AnOpponent(_) => PlayerExpr::opponents_of(PlayerExpr::static_controller()),
+                ast::PlayerRef::AnOpponent(_) => {
+                    PlayerExpr::opponents_of(PlayerExpr::static_controller())
+                }
                 _ => return None,
             };
             (who, Domain::player(players))

@@ -10,8 +10,7 @@ use crate::engine::events::{BaseStats, ObjectBefore};
 use crate::engine::layers::types::Layer4;
 use crate::engine::object_facts::{self, unsupplied};
 use crate::engine::{
-    AttachmentHost, CardId, ExilePermission, Kept, Object, ObjectId, PlayerId, RulesTxn,
-    Zone,
+    AttachmentHost, CardId, ExilePermission, Kept, Object, ObjectId, PlayerId, RulesTxn, Zone,
 };
 
 use super::enters_apart;
@@ -327,11 +326,7 @@ impl<'a> Holder<'a> {
         }
     }
 
-    pub(in crate::engine) fn permission(
-        you: PlayerId,
-        source: ObjectId,
-        kept: Kept<'a>,
-    ) -> Self {
+    pub(in crate::engine) fn permission(you: PlayerId, source: ObjectId, kept: Kept<'a>) -> Self {
         Self {
             you,
             source: Some(source),
@@ -664,7 +659,9 @@ fn declaration_scope(
 ) -> Result<bool, String> {
     match scope {
         Scope::Source => Ok(source.id == target && txn.current(target).is_ok()),
-        Scope::Matching { filter, .. } => txn.holder_matches(filter, Holder::of(txn, source), target),
+        Scope::Matching { filter, .. } => {
+            txn.holder_matches(filter, Holder::of(txn, source), target)
+        }
     }
 }
 

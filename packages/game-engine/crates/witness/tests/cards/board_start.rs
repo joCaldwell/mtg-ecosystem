@@ -760,7 +760,10 @@ fn a_remembered_choice_is_asked_for_then_works() {
     let color = |color| VisibleAnswer::Color { color };
     let creature = |kind: &str| VisibleAnswer::CreatureType { kind: kind.into() };
     let word = |word: &str| VisibleAnswer::Word { word: word.into() };
-    let grove = asks("1", [Color::W, Color::U, Color::B, Color::R].map(color).into());
+    let grove = asks(
+        "1",
+        [Color::W, Color::U, Color::B, Color::R].map(color).into(),
+    );
     let types = kir::CreatureType::all().map(|kind| creature(kind.name()));
     let banner = asks("2", types.collect());
     let siege = asks("3", ["Khans", "Dragons"].map(word).into());

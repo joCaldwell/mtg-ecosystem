@@ -467,8 +467,7 @@ fn collect_pass(
                 {
                     continue;
                 }
-                let linked =
-                    kept.map(|kept| pattern.with_kept(&|link| kept.value(link).cloned()));
+                let linked = kept.map(|kept| pattern.with_kept(&|link| kept.value(link).cloned()));
                 let players = PlayerView {
                     you,
                     enchanted_player: if pattern.names_enchanted_player() {

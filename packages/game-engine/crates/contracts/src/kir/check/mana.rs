@@ -87,9 +87,7 @@ pub(crate) fn immediate_trigger_mana_output(
             counted(&output.amount)
                 && matches!(
                     output.colors,
-                    ManaColors::Listed { .. }
-                        | ManaColors::Produced {}
-                        | ManaColors::Chosen { .. }
+                    ManaColors::Listed { .. } | ManaColors::Produced {} | ManaColors::Chosen { .. }
                 )
         })
 }
@@ -403,8 +401,10 @@ pub(crate) fn check_printed_mana(d: &Definition, a: &ManaAbility) -> Result<(), 
         return mana_cell("chosen-total-power");
     }
     // CR 113.6, 605.1a: this executor functions on the battlefield.
-    if matches!(d.characteristics.kind, CardKind::Instant | CardKind::Sorcery)
-        || !immediate_mana_payment_supported(a)
+    if matches!(
+        d.characteristics.kind,
+        CardKind::Instant | CardKind::Sorcery
+    ) || !immediate_mana_payment_supported(a)
         || a.spend_restriction.as_ref().is_some_and(|r| {
             !r.valid_production()
                 || !(r.answers_read().iter()).all(|(of, what)| links.answers(of, *what))
@@ -415,8 +415,7 @@ pub(crate) fn check_printed_mana(d: &Definition, a: &ManaAbility) -> Result<(), 
         return mana_cell("production");
     }
     // CR 608.2h: a chosen color or type needs the source as the mana is made.
-    if a.costs.moves_source()
-        && (a.production.reads_chosen_color() || a.production.counts_chosen())
+    if a.costs.moves_source() && (a.production.reads_chosen_color() || a.production.counts_chosen())
         || !(a.production.counted_answers().iter()).all(|(of, what)| links.answers(of, *what))
     {
         return mana_cell("source_choice");
@@ -636,8 +635,9 @@ fn activation_amount(a: &ManaAbility, amount: &Amount) -> Result<(), KirError> {
         {
             // CR 607.2d: the chosen type is read in before the set is.
             let mut rest = filter.clone();
-            rest.0
-                .retain(|atom| !matches!(atom, Atom::Chosen { of, .. } if of.answer_link().is_some()));
+            rest.0.retain(
+                |atom| !matches!(atom, Atom::Chosen { of, .. } if of.answer_link().is_some()),
+            );
             described(&Plain::within(zone), &rest).or_else(|_| {
                 activation_reads(&Amount::Count {
                     set: SetExpr::Matching {

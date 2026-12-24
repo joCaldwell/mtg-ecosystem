@@ -1,7 +1,7 @@
 import { playedCard, predict } from "@mtg-ecosystem/deck-builder/playtest";
 import { MANA_NAMES } from "@multiverse/game-ui/badges";
 import type { BoardRefusal, PlaytestAction, PlaytestView, TableObject, Zone } from "../../api/client.ts";
-import { dealtCards, effectAsked, engineCounter, engineSeats, exiledBy, hasType, leftOut, liveSeats, looseEffect, permanentOf, pileCards, rememberedBy, saidNoEffect, seatMode, shownBy, type BoardChoices, type FaceDownKind, type Remembered } from "./boardStart.ts";
+import { dealtCards, effectAsked, engineCounter, engineSeats, exiledBy, hasType, leftOut, liveSeats, looseEffect, permanentOf, pileCards, rememberedBy, saidNoEffect, seatMode, shownBy, type BoardChoices, type Chosen, type FaceDownKind, type Remembered } from "./boardStart.ts";
 import { faceOf } from "../../domain/table.ts";
 import { resolvesInto } from "./playPicks.ts";
 import { commanderIn, counterLabel, playedName, playerState, publicNames, seatName } from "./playModel.ts";
@@ -14,7 +14,6 @@ type Detailed = Exclude<Code, string>;
 type KeyOf<T> = T extends unknown ? keyof T : never;
 type DetailOf<K extends PropertyKey> = Detailed extends infer T ? T extends Record<K, infer D> ? D : never : never;
 type Fact = DetailOf<"unexplained">["fact"];
-type Choice = NonNullable<DetailOf<"remembers_choice">["ask"]>;
 
 export interface Fix {
   label: string;
@@ -140,21 +139,20 @@ const askFaceDown = (s: Subject, reason: string): Answer => s.obj?.token ? {
   reason, ask: "Choose how", fixes: turnedDown(s.id!),
 });
 const turnedDown = (id: string): Fix[] => FACE_DOWN_KINDS.map(({ kind, label }) => ({ label, act: { type: "face-down", ids: [id], face_down: true, kind } }));
-/** The engine's question about a remembered choice, and its answers. A new kind
- * of question or answer fails the typecheck in these two. */
-function asked(ask: Choice): { reason: string; ask: string; answers: Remembered[] } {
-  switch (ask.choose) {
-    case "color": return { reason: "Which color was chosen?", ask: "Choose a color", answers: ask.options.map((color) => ({ chosen: "color", color })) };
-    case "creature_type": return { reason: "Which creature type was chosen?", ask: "Choose a type", answers: ask.options.map((kind) => ({ chosen: "creature_type", kind })) };
-    case "word": return { reason: "Which was chosen?", ask: "Choose one", answers: ask.options.map((word) => ({ chosen: "anchor", word })) };
+/** The engine's question about a remembered choice. A new kind of answer fails
+ * the typecheck in these two. */
+function asked(answer: Chosen): { reason: string; ask: string } {
+  switch (answer.chosen) {
+    case "color": return { reason: "Which color was chosen?", ask: "Choose a color" };
+    case "creature_type": return { reason: "Which creature type was chosen?", ask: "Choose a type" };
+    case "word": return { reason: "Which was chosen?", ask: "Choose one" };
   }
 }
-function answerWords(answer: Remembered): { label: string; what: string } {
-  if (answer === "nothing") return { label: "Nothing was chosen", what: "Nothing was chosen" };
+function answerWords(answer: Chosen): { label: string; what: string } {
   switch (answer.chosen) {
     case "color": return { label: MANA_NAMES[answer.color], what: `Chosen color: ${MANA_NAMES[answer.color]}` };
     case "creature_type": return { label: answer.kind, what: `Chosen creature type: ${answer.kind}` };
-    case "anchor": return { label: answer.word, what: `Chosen: ${answer.word}` };
+    case "word": return { label: answer.word, what: `Chosen: ${answer.word}` };
   }
 }
 /** A player who is out of the game at once: an opponent may simply be out. */
@@ -285,14 +283,16 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
     return { reason: "Is something it did still going on (something it took, a card it lets you play), or was it unearthed?", question: true, ask: "Choose an answer",
       fixes: [{ label: "No", choose: (c) => ({ ...c, noEffect: { ...c.noEffect, [id]: said } }) }, leaveOut(id)] };
   },
-  remembers_choice: (s, { ask }) => {
-    const { id, obj } = s;
+  remembers_choice: (s, { asks }) => {
+    const { id, obj, view, choices } = s;
     if (!id || !obj) return remove(s, "It depends on a choice made as it entered.");
-    const shown = shownBy(s.view.session.frame, id);
+    const shown = shownBy(view.session.frame, id), kept = rememberedBy(view.session.frame, choices, id);
+    // Answers that settled nothing are asked for again from the first.
+    const given = kept && kept !== "nothing" && kept.length < asks.length ? kept : [];
+    const answers = (asks[given.length] ?? []) as Chosen[], question = answers[0] ? asked(answers[0]) : { reason: "It depends on a choice made as it entered.", ask: "Choose a fix" };
+    const fix = (label: string, answer: Remembered): Fix => ({ label, choose: (c) => ({ ...c, remembered: { ...c.remembered, [id]: { answer, shown } } }) });
     // `nothing_chosen` settles every such row, whatever the engine can list.
-    const { answers, ...question } = ask ? asked(ask) : { reason: "It depends on a choice made as it entered.", ask: "Choose a fix", answers: [] };
-    return { ...question, question: true, fixes: [...[...answers, "nothing" as const].map((answer): Fix => ({ label: answerWords(answer).label,
-      choose: (c) => ({ ...c, remembered: { ...c.remembered, [id]: { answer, shown } } }) })), leaveOut(id)] };
+    return { ...question, question: true, fixes: [...answers.map((answer) => fix(answerWords(answer).label, [...given, answer])), fix("Nothing was chosen", "nothing"), leaveOut(id)] };
   },
   copy_not_loaded: (s) => asCopy(s) ?? remove(s, "The game can't start with it as a copy."),
   cannot_merge: (s) => apart(s.id!, "The game can't merge these cards."),
@@ -489,7 +489,7 @@ export function settled(view: PlaytestView, choices: BoardChoices): { id: string
     ...Object.entries(choices.adventure).map(([id, on]) => ({ id, what: on ? "On an adventure" : "Not on an adventure", undo: (c: BoardChoices) => ({ ...c, adventure: omit(c.adventure, id) }) })),
     ...Object.keys(choices.remembered).flatMap((id) => {
       const answer = rememberedBy(f, choices, id);
-      return answer ? [{ id, what: answerWords(answer).what, undo: (c: BoardChoices) => ({ ...c, remembered: omit(c.remembered, id) }) }] : [];
+      return answer ? [{ id, what: answer === "nothing" ? "Nothing was chosen" : answer.map((one) => answerWords(one).what).join(", "), undo: (c: BoardChoices) => ({ ...c, remembered: omit(c.remembered, id) }) }] : [];
     }),
     ...Object.keys(choices.exiledWith).flatMap((id) => {
       const exiled = exiledBy(f, choices, id);

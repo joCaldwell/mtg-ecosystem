@@ -2,7 +2,7 @@
 use std::collections::BTreeSet;
 
 use crate::Quantity;
-use crate::kir::check::{CardPool, KirError, RefKind, VOTE_WORDS, Walk, kind, unaudited};
+use crate::kir::check::{CardPool, KirError, RefKind, Walk, kind, unaudited};
 use crate::kir::{Amount, ChoiceDomain, Node, PlayerExpr, Ref, SetExpr, ValueDomain, ZoneExpr};
 
 impl Walk<'_, '_> {
@@ -113,14 +113,14 @@ impl Walk<'_, '_> {
                 return unaudited("a vote starts with its controller");
             }
             let distinct: BTreeSet<_> = words.iter().collect();
-            if words.len() != VOTE_WORDS as usize
+            if words.len() < 2
                 || distinct.len() != words.len()
                 || words.iter().any(String::is_empty)
             {
-                return kind("a vote is between two distinct named words");
+                return kind("a vote is between distinct named words");
             }
         }
-        self.bind(var, RefKind::Votes)?;
+        self.bind(var, RefKind::Votes { words: words.len() })?;
         let outer = std::mem::replace(&mut self.random_value, true);
         let result = self.nested_with(body, true, false);
         self.random_value = outer;

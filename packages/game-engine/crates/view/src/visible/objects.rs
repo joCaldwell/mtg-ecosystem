@@ -78,7 +78,7 @@ pub struct VisibleCounter {
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
 #[serde(tag = "chosen", rename_all = "snake_case", deny_unknown_fields)]
-#[schemars(rename = "Answer")]
+#[schemars(rename = "ChoiceAnswer")]
 pub enum VisibleAnswer {
     Color {
         color: Color,

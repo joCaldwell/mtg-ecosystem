@@ -179,9 +179,7 @@ pub fn damage_source_pred_valid(filter: &Pred) -> bool {
         && !filter.has(&|atom| {
             matches!(
                 atom,
-                Atom::Named { .. }
-                    | Atom::NotNamed { .. }
-                    | Atom::Chosen { .. }
+                Atom::Named { .. } | Atom::NotNamed { .. } | Atom::Chosen { .. }
             )
         })
 }

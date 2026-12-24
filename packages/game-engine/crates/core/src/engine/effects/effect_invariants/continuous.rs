@@ -192,7 +192,9 @@ pub(super) fn valid_resolved_changes(
         })
     };
     let color_bounds = |of: &Ref| match domain(of) {
-        Some(ValueDomain::Colors { minimum, maximum, .. }) => Some((*minimum, *maximum)),
+        Some(ValueDomain::Colors {
+            minimum, maximum, ..
+        }) => Some((*minimum, *maximum)),
         _ => None,
     };
     let delta = |amount: &Amount, value: &Quantity| match derived_amount(amount, announced_x) {

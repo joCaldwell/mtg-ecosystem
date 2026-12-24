@@ -8,7 +8,7 @@
 //! other word.
 //!
 //! A vote another player starts, a secret vote, extra or repeated votes, a
-//! vote over objects or players, more than two words, a "most" result and a
+//! vote over objects or players, a "most" result, a result among more than two words and a
 //! reader the vote does not enclose reject under `verb:vote:<detail>`.
 //!
 //! Pinned Comprehensive Rules 2026-11-06:
@@ -76,10 +76,12 @@ pub(super) fn lower(
         ast::VoteChoices::Objects(_) => return Err(reject("object_votes")),
         ast::VoteChoices::Players(_) => return Err(reject("player_votes")),
     };
-    if words.len() != 2 {
+    if words.len() < 2 {
         return Err(reject("word_count"));
     }
-    if words.iter().any(String::is_empty) || words[0] == words[1] {
+    if words.iter().any(String::is_empty)
+        || words.iter().collect::<BTreeSet<_>>().len() != words.len()
+    {
         return Err(reject("words"));
     }
     if rest.is_empty() {
@@ -161,6 +163,9 @@ fn result(
     };
     if kind != Some(ast::SentenceConditionKind::If) {
         return Err(reject("condition_kind"));
+    }
+    if words.len() != 2 {
+        return Err(reject("result:word_count"));
     }
     let word = words
         .iter()

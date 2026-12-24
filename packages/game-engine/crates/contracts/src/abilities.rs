@@ -494,7 +494,8 @@ impl TriggeredAbility {
     /// CR 607.2d: the answers of its source whose color its event or its
     /// immediate mana has.
     pub fn chosen_mana(&self) -> impl Iterator<Item = kir::Ref> {
-        let events = (self.condition.event_alternatives()).filter_map(kir::EventPattern::names_chosen_mana);
+        let events =
+            (self.condition.event_alternatives()).filter_map(kir::EventPattern::names_chosen_mana);
         let made = self.immediate_mana_output().into_iter();
         events.chain(made.flat_map(|(_, production)| production.chosen_colors().copied()))
     }

@@ -208,7 +208,9 @@ fn static_members<'a>(
         {
             continue;
         }
-        if filter.is_empty() || txn.described_at(&filter, Holder::of(txn, source), target, at, None)? {
+        if filter.is_empty()
+            || txn.described_at(&filter, Holder::of(txn, source), target, at, None)?
+        {
             members.push(target);
         }
     }

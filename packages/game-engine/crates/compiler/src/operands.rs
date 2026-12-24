@@ -50,10 +50,10 @@ pub(crate) use printed::{
     lower_permanent_filter, lower_picked_card_filter, lower_search_filter, lower_static_filter,
 };
 pub(crate) use scope::{
-    ChosenObjects, EventRoles, Floor, Named, Scope, chosen_color, chosen_objects, chosen_type,
-    counters_put_set, each_of, is_set, kept_creature_type, kept_link, kept_rest, next_link, names_chosen, open_choice,
-    open_kept, picked_rest, read_die_result, read_vote_count, reads_chosen,
-    resolution_names_value,
+    ChoiceScope, ChosenObjects, EventRoles, Floor, Named, Scope, chosen_color, chosen_objects,
+    chosen_type, counters_put_set, each_of, is_set, kept_creature_type, kept_link, kept_rest,
+    names_chosen, next_link, open_choice, open_kept, picked_rest, read_die_result, read_vote_count,
+    reads_chosen, resolution_names_value,
 };
 pub(crate) use stack_objects::stack_kinds;
 use stack_objects::{aimed, aims};

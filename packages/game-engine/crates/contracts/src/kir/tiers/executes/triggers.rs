@@ -144,12 +144,8 @@ fn event_trigger(
 ) -> Result<(), String> {
     let kind = d.characteristics.kind;
     let key = a.condition.reporting_key();
-    kir::check_event(
-        pattern,
-        d.attaches(),
-        kir::Links::of(d),
-    )
-    .map_err(|e| format!("cell:trigger:{key}:{e}"))?;
+    kir::check_event(pattern, d.attaches(), kir::Links::of(d))
+        .map_err(|e| format!("cell:trigger:{key}:{e}"))?;
     if pattern.names_enchanted_player() && !kir::statics::enchants_player(d) {
         return cell("trigger", "enchanted_player:aura_host");
     }
@@ -269,7 +265,10 @@ fn triggered_program(d: &Definition, a: &TriggeredAbility) -> Result<(), String>
     triggered_mana_body(a)?;
     // CR 607.2d: the chosen color is an answer this definition asks for.
     let links = kir::Links::of(d);
-    if !a.chosen_mana().all(|of| links.answers(&of, kir::ValueKind::Colors)) {
+    if !a
+        .chosen_mana()
+        .all(|of| links.answers(&of, kir::ValueKind::Colors))
+    {
         return cell("trigger", "mana-production:source-chosen-color");
     }
     if let Some(modal) = &a.modal {

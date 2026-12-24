@@ -2670,11 +2670,9 @@ impl TapTrigger<'_> {
             let named = match produced {
                 None => true,
                 Some(ProducedType::Is { color }) => types.contains(color),
-                Some(ProducedType::Chosen { of }) => {
-                    (of.answer_link())
-                        .and_then(|link| chosen_color(holder, link)?.color())
-                        .is_some_and(|color| types.contains(&color))
-                }
+                Some(ProducedType::Chosen { of }) => (of.answer_link())
+                    .and_then(|link| chosen_color(holder, link)?.color())
+                    .is_some_and(|color| types.contains(&color)),
             };
             if !named || !query::player_in(activator, Some(view.viewer), players) {
                 continue;

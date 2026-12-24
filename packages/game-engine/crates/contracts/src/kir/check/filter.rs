@@ -192,10 +192,11 @@ pub(in crate::kir) fn names_object(filter: &Pred) -> bool {
         Atom::Is { .. }
         | Atom::IsNot { .. }
         | Atom::Chosen {
-            of: Ref::Answer {
-                of: Answered::Kept { .. },
-                ..
-            },
+            of:
+                Ref::Answer {
+                    of: Answered::Kept { .. },
+                    ..
+                },
             ..
         }
         | Atom::Power {

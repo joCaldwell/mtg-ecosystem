@@ -382,7 +382,10 @@ pub(super) fn step_object_choice(
 /// there to choose from, the controller chooses again among those left and that
 /// one is asked. Any other choice is skipped: nearly always it is about what was
 /// the player's own and left with them (CR 800.4a).
-pub(in crate::engine::kir::control) fn departed_choice(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
+pub(in crate::engine::kir::control) fn departed_choice(
+    txn: &mut RulesTxn,
+    mut task: Task,
+) -> Result<(), String> {
     let Some(depth) = task.path().len().checked_sub(2) else {
         return skip_pick(txn, task);
     };

@@ -6,9 +6,7 @@ use std::convert::Infallible;
 use super::facts::{InfallibleFacts, ObjectFacts, TryObjectFacts, known, present};
 use super::{PlayerView, Tri, attacking_matches};
 use crate::{PlayerId, Zone};
-use mtg_contracts::kir::{
-    Amount, Atom, Cmp, Place, PlayerExpr, Pred, Ref, TargetKind, ZoneExpr,
-};
+use mtg_contracts::kir::{Amount, Atom, Cmp, Place, PlayerExpr, Pred, Ref, TargetKind, ZoneExpr};
 use mtg_contracts::{CardKind, Characteristics, Quantity};
 
 /// CR 102.2–102.3, 108.3, 109.5, 303.4m, 800.4a: whether `candidate` satisfies

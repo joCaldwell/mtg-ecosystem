@@ -1,8 +1,9 @@
 //! Helper methods and pattern queries on control nodes and choice types.
 use crate::kir::{
     Amount, Atom, Cmp, CounterKind, CounterPart, DamageTo, Destination, Domain, Edges,
-    LibraryPlace, Past, PlayerExpr, Pred, Ref, RefKind, SetExpr, StepRole, TargetUse, TokenPart, Verb,
-    ZoneExpr, distributes_object_actions, distributes_player_actions, target_slots, target_uses,
+    LibraryPlace, Past, PlayerExpr, Pred, Ref, RefKind, SetExpr, StepRole, TargetUse, TokenPart,
+    Verb, ZoneExpr, distributes_object_actions, distributes_player_actions, target_slots,
+    target_uses,
 };
 use crate::{CardKind, Color, HybridPayment, ManaCost, Quantity, SpellProgram};
 

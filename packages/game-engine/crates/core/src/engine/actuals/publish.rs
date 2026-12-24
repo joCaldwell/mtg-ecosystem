@@ -3,9 +3,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::engine::history_query::{HistoryFact, HistoryId};
 use crate::engine::{
-    AttachmentHost, BatchCause, DamageKind, DamageRecipient, Frame, MoveOutcome,
-    ObjectBefore, ObjectId, OccurrenceResult, OwnKnowledgeAction, ProposedEvent, RulesTxn,
-    TurnStep, Zone, publish,
+    AttachmentHost, BatchCause, DamageKind, DamageRecipient, Frame, MoveOutcome, ObjectBefore,
+    ObjectId, OccurrenceResult, OwnKnowledgeAction, ProposedEvent, RulesTxn, TurnStep, Zone,
+    publish,
 };
 
 use super::{Actual, CounterHolder, EventId, Facet, FacetKind, GroupId, LedgerDelta};

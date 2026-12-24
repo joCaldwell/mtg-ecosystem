@@ -412,7 +412,7 @@ fn compose_text(
 ) -> Result<Definition, Failure> {
     // Rust accounts for every reference; a card it cannot account for is
     // rejected at the shape it declined.
-    let (mut resolution, typed_faces) = block_account::account(card)?;
+    let (mut resolution, typed_faces, _kept) = block_account::account(card)?;
     if resolution.face_count() != card.faces.len() || typed_faces.len() != card.faces.len() {
         return Err(invalid("resolution", "missing or duplicated resolved face"));
     }
@@ -429,11 +429,6 @@ fn compose_text(
             "trigger:final-chapter-ability",
         ));
     }
-    // CR 607.1b, 607.2d: what a permanent of the card keeps, either face reads.
-    let kept: Vec<_> = (typed_faces.iter())
-        .flat_map(|(typed, _)| crate::rules::entry_domains(typed))
-        .collect();
-    let _kept = crate::operands::open_kept(&kept);
     // CR 702.102: the halves a fused lowering reads again.
     // CR 709.5: the halves a Room's both-unlocked lowering reads again.
     let fused_input =

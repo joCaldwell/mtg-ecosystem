@@ -156,7 +156,10 @@ pub(super) fn answers_linked(pred: &Pred, definition: &crate::Definition) -> boo
 }
 
 /// CR 614.12: the shape of one choice made as a permanent enters.
-fn entry_choice_valid(choice: &EntryChoice, definition: &crate::Definition) -> Result<(), &'static str> {
+fn entry_choice_valid(
+    choice: &EntryChoice,
+    definition: &crate::Definition,
+) -> Result<(), &'static str> {
     let unique = (definition.entry_choices())
         .filter(|other| other.link == choice.link)
         .count()
@@ -185,7 +188,9 @@ fn entry_choice_valid(choice: &EntryChoice, definition: &crate::Definition) -> R
             kind: ValueDomain::CreatureType,
         } => {}
         domain @ ChoiceDomain::Players { players, .. }
-            if domain.answer() == Some(RefKind::Player) && everyone(players) && !players.is_you() => {}
+            if domain.answer() == Some(RefKind::Player)
+                && everyone(players)
+                && !players.is_you() => {}
         // CR 614.12c: two distinct words, each marking abilities of this
         // definition that no other word marks.
         ChoiceDomain::Words { words } => {

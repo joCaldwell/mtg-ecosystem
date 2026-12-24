@@ -223,7 +223,7 @@ fn validate_choose_binding(
             if txn.own_ballots(*record, words)? != answers {
                 return Err("vote binding differs from its record".into());
             }
-            scope.insert(*var, kir::RefKind::Votes);
+            scope.insert(*var, kir::RefKind::Votes { words: words.len() });
         }
         Node::Choose {
             var,
@@ -453,7 +453,7 @@ fn valid_answers(txn: &RulesTxn, answers: &[ChoiceAnswer], kind: kir::RefKind) -
                     (Picked::Things(_) | Picked::Nothing, RefKind::Pool) => true,
                     (Picked::Players(players), RefKind::Players) => players.iter().all(seated),
                     (Picked::Nothing, RefKind::Players)
-                    | (Picked::Option(_), RefKind::Votes) => true,
+                    | (Picked::Option(_), RefKind::Votes { .. }) => true,
                     (Picked::Value(value), _) => value.kind() == kind,
                     _ => false,
                 }

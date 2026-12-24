@@ -52,6 +52,8 @@ fn settle_vote(g: &mut Game, plan: [Option<u32>; 4]) -> Vec<u8> {
                             },
                         );
                         cast.push((d.player.0, c));
+                        // A save between two ballots asks the rest.
+                        g.checked_recoverable();
                     }
                     None => g.concede(d.player).unwrap(),
                 }

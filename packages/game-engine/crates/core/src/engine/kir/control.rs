@@ -179,7 +179,9 @@ pub(in crate::engine) enum Shown {
 /// The value an enclosing choice gave for `of`; an error for one it should
 /// have given and didn't.
 pub(in crate::engine) fn bound_answer(task: &Task, of: &Ref) -> Result<PickedValue, String> {
-    task.answer(of).cloned().ok_or_else(|| "missing chosen value".into())
+    task.answer(of)
+        .cloned()
+        .ok_or_else(|| "missing chosen value".into())
 }
 
 /// CR 705.2, 706.2, 107.3f: the number a coin flip, die roll or payment's

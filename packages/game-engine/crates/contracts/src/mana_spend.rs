@@ -10,8 +10,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::kir::{
-    Amount, Atom, Cmp, Compared, CounterKind, FoundOn, HistoryQuery, HistoryZone, Knows, PickedValue,
-    PlayerExpr, Pred, Ref, SpendAs, ValueKind, described,
+    Amount, Atom, Cmp, Compared, CounterKind, FoundOn, HistoryQuery, HistoryZone, Knows,
+    PickedValue, PlayerExpr, Pred, Ref, SpendAs, ValueKind, described,
 };
 use std::collections::BTreeMap;
 
@@ -383,7 +383,7 @@ impl ManaUnitRule {
         if !self.reads_choice() {
             return self;
         }
-        (self.predicates_mut()).for_each(|pred| bind_choice(pred, &kept));
+        (self.predicates_mut()).for_each(|pred| bind_answer(pred, &kept));
         self.normal()
     }
 
@@ -539,7 +539,7 @@ fn valid_predicate(pred: &Pred, site: Payment) -> bool {
     normal == *pred && described(&site, pred).is_ok()
 }
 
-fn bind_choice(pred: &mut Pred, kept: &impl Fn(u32) -> Option<PickedValue>) {
+fn bind_answer(pred: &mut Pred, kept: &impl Fn(u32) -> Option<PickedValue>) {
     for atom in &mut pred.0 {
         match atom {
             Atom::Chosen { of, negated, .. } => {
@@ -551,7 +551,7 @@ fn bind_choice(pred: &mut Pred, kept: &impl Fn(u32) -> Option<PickedValue>) {
             Atom::AnyOf { alternatives } => {
                 alternatives
                     .iter_mut()
-                    .for_each(|pred| bind_choice(pred, kept));
+                    .for_each(|pred| bind_answer(pred, kept));
             }
             _ => (),
         }

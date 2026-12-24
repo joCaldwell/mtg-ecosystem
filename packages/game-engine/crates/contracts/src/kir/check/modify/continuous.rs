@@ -38,10 +38,9 @@ impl Walk<'_, '_> {
             | Change::Colors {
                 colors: ColorsValue::Chosen { of },
                 ..
-            } => {
-                self.expect(of, &[RefKind::Value(ValueKind::Colors)], "chosen colors")
-                    .map(drop)
-            }
+            } => self
+                .expect(of, &[RefKind::Value(ValueKind::Colors)], "chosen colors")
+                .map(drop),
             // CR 205.3d, 608.2d: a type of the family it joins, named by
             // the decided choice around the effect.
             Change::Subtypes {

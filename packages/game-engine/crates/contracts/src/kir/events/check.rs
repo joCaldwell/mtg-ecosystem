@@ -1,8 +1,9 @@
 //! Event pattern admission (`check_event`, `check_trigger_cause`),
 //! shared atom/predicate checks, and branch orchestration.
 use crate::kir::{
-    Atom, Compared, Context, ControllerRole, FoundOn, KirError, Knows, Links, Past, Place, PlayerExpr,
-    Pred, Ref, SharedCharacteristic, StepRole, TargetKind, ValueKind, ZoneExpr, described,
+    Atom, Compared, Context, ControllerRole, FoundOn, KirError, Knows, Links, Past, Place,
+    PlayerExpr, Pred, Ref, SharedCharacteristic, StepRole, TargetKind, ValueKind, ZoneExpr,
+    described,
 };
 
 use super::check_actions;
@@ -213,11 +214,7 @@ pub(super) fn check_event_object(
 /// expressions. `attachment` states whether the source is an Aura or
 /// Equipment, the only sources with a host (CR 301.5, 303.4);
 /// `links` what its choosing abilities answer with (CR 607.2d).
-pub fn check_event(
-    pattern: &EventPattern,
-    attachment: bool,
-    links: Links,
-) -> Result<(), KirError> {
+pub fn check_event(pattern: &EventPattern, attachment: bool, links: Links) -> Result<(), KirError> {
     let source = EventSource {
         attachment,
         links,

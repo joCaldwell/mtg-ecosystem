@@ -136,8 +136,11 @@ pub enum RefKind {
     /// CR 608.2d: the players a player choice chose together; it denotes
     /// a group, never one player.
     Players,
-    /// CR 701.38a-b: a vote's ballots, read only through `Amount::Votes`.
-    Votes,
+    /// CR 701.38a-b: the ballots of a vote between `words` words, read only
+    /// through `Amount::Votes`.
+    Votes {
+        words: usize,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -435,10 +438,6 @@ fn scope<T>(detail: impl Into<String>) -> Result<T, KirError> {
 fn kind<T>(detail: impl Into<String>) -> Result<T, KirError> {
     Err(KirError::Type(detail.into()))
 }
-
-/// CR 701.38b: an admitted vote is between exactly two named words, so
-/// "gets more votes" is one comparison of two tallies.
-pub const VOTE_WORDS: u32 = 2;
 
 fn unaudited<T>(detail: impl Into<String>) -> Result<T, KirError> {
     Err(KirError::Unaudited(detail.into()))

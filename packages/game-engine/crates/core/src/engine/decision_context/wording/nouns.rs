@@ -4,8 +4,8 @@
 use super::{colour, kind_name, title};
 use crate::engine::{CardKind, TargetSpec};
 use mtg_contracts::kir::{
-    Amount, Atom, AttackPlayerTest, Cmp, Place, PlayerExpr, Pred, Ref, TargetKind, ValueKind, ZoneExpr,
-    subtype_plural,
+    Amount, Atom, AttackPlayerTest, Cmp, Place, PlayerExpr, Pred, Ref, TargetKind, ValueKind,
+    ZoneExpr, subtype_plural,
 };
 use mtg_view::keyword_name;
 

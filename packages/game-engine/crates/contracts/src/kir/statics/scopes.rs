@@ -79,9 +79,7 @@ pub(super) fn declaration_scope_valid(
 ) -> bool {
     host_bound(scope, d)
         && scope.filter().is_none_or(|p| {
-            player_scope(p, d, |p| {
-                declaration_pred_valid(p) && answers_linked(p, d)
-            })
+            player_scope(p, d, |p| declaration_pred_valid(p) && answers_linked(p, d))
         })
         && match scope {
             Scope::Source => kind == CardKind::Creature,

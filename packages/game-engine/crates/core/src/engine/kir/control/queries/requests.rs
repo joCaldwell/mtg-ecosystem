@@ -4,17 +4,13 @@ use std::collections::BTreeSet;
 
 use mtg_contracts::{
     ChosenCostAction, ChosenObjectCost, ObjectCost,
-    kir::{
-        CardPick, ChoiceDomain, Node, Pred, ResolutionCost, SetExpr, ValueDomain,
-        ValueKind,
-    },
+    kir::{CardPick, ChoiceDomain, Node, Pred, ResolutionCost, SetExpr, ValueDomain, ValueKind},
 };
 
 use super::super::{AskKind, Stage, StepProgress, Task, choosing, execution, in_turn};
 use crate::engine::{
     Candidate, Decision, Flag, Frame, ObjectId, PlayerId, Quantity, Reason, Rules, RulesTxn, Shape,
-    kept,
-    stored_history,
+    kept, stored_history,
 };
 
 impl RulesTxn {

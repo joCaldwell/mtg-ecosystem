@@ -30,9 +30,7 @@ pub use damage::{
     DamageDealer, DamageEvent, DamageKindFilter, EventRecipients, PreventionAmount,
     damage_source_pred_valid,
 };
-pub use entry::{
-    EntryCopyCounter, entry_counter_kind, entry_tap_filter,
-};
+pub use entry::{EntryCopyCounter, entry_counter_kind, entry_tap_filter};
 use entry::{answers_linked, validate_entry};
 pub(super) use entry::{entry_pred, granted_entry_supported};
 pub(super) use grants::borrowed_abilities_supported;

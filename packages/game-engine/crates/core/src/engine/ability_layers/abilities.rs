@@ -4,10 +4,9 @@ use super::borrowed;
 use super::grants::{grant_origin, granted_triggered};
 use super::{AbilityRow, GrantKey, HeldTrigger, StaticSource};
 use crate::engine::{
-    ActivatedAbility, CardId, Color, EffectKey, EffectiveTriggerAbility, FaceDown,
-    KeywordAbility, ObjectId, ResolvedChange, ResolvedEffectKind, RulesTxn, SpellGift,
-    StackInstance, Zone, cast, copiable_identity, history_query, spell_gifts,
-    triggers,
+    ActivatedAbility, CardId, Color, EffectKey, EffectiveTriggerAbility, FaceDown, KeywordAbility,
+    ObjectId, ResolvedChange, ResolvedEffectKind, RulesTxn, SpellGift, StackInstance, Zone, cast,
+    copiable_identity, history_query, spell_gifts, triggers,
 };
 use crate::query::GrantedRef;
 use mtg_contracts::kir::{Change, EntryChoice, Layer, SpellRuleGift, StaticRule};

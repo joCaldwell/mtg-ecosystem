@@ -209,10 +209,10 @@ impl<'a> Binder<'a> {
                 .then(|| self.source_kept(txn))
                 .unwrap_or_default();
             is = Cow::Owned(is.answered(&mut |of| match (of.answer_link(), self.task) {
-                (Some(link), _) => {
-                    Ok(Some(Kept::all(&kept).value(link).cloned()))
+                (Some(link), _) => Ok(Some(Kept::all(&kept).value(link).cloned())),
+                (None, Some(task)) => {
+                    control::bound_answer(task, of).map(|value| Some(Some(value)))
                 }
-                (None, Some(task)) => control::bound_answer(task, of).map(|value| Some(Some(value))),
                 (None, None) => Ok::<_, String>(None),
             })?);
         }

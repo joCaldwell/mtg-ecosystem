@@ -54,8 +54,8 @@ fn no_operands<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<(), 
 }
 
 mod activation;
-mod answers;
 mod amount;
+mod answers;
 mod check;
 mod condition;
 mod described;
@@ -76,8 +76,8 @@ pub(crate) mod tiers;
 mod verbs;
 
 pub use activation::*;
-pub use answers::*;
 pub use amount::*;
+pub use answers::*;
 pub use check::*;
 pub(crate) use condition::activation_reads;
 pub use condition::{CondSite, ResolutionScope, check_cond, check_trigger_gate};

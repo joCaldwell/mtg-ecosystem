@@ -3,9 +3,9 @@
 use super::{ExilePermission, GrantRoute, PlayPermissionId, SpellAnnouncement};
 use crate::engine::{
     CardFace, CardId, CardKind, CastKeyword, CastZone, CostTerm, Definition, ExileDesignation,
-    FaceLayout, FunctioningZone, Kept, Object, ObjectId, PlayerId, ResolvedEffect, ResolvedEffectKind,
-    RulesTxn, StackInstance, StaticEffect, Zone, attachments, cast_uses, effects, proposals,
-    tokens,
+    FaceLayout, FunctioningZone, Kept, Object, ObjectId, PlayerId, ResolvedEffect,
+    ResolvedEffectKind, RulesTxn, StackInstance, StaticEffect, Zone, attachments, cast_uses,
+    effects, proposals, tokens,
 };
 use mtg_contracts::kir::{
     PermissionCost, PermissionMana, PermissionRider, PlayAction, PlayHolder, PlayZone, Pred, Scope,
@@ -131,10 +131,7 @@ pub(super) fn play_permission_matches(
         })
     };
     let rule_admits = |filter: &Pred| {
-        let PlayPermissionId::Static {
-            source, kept, ..
-        } = &permission.id
-        else {
+        let PlayPermissionId::Static { source, kept, .. } = &permission.id else {
             return Ok(false);
         };
         let object = Object {
@@ -705,9 +702,7 @@ pub(super) fn valid_stack_play_permission(
             .iter()
             .find(|effect| effect.id == id && may_play(txn, effect, entry.controller, source.card))
             .and_then(RulesTxn::resolved_permission),
-        PlayPermissionId::Static {
-            source, kept, ..
-        } => {
+        PlayPermissionId::Static { source, kept, .. } => {
             // CR 601.2e-g: check the choice against the same incarnation
             // while it remains. A top-card grant survives its source leaving.
             let grantor = txn.current(*source).ok();

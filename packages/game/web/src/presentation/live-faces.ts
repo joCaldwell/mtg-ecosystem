@@ -51,6 +51,16 @@ export function grantLines({ granted_abilities: grants = [] }: VisibleObject): s
   return [...said].map(([text, n]) => n > 1 ? `${text} (×${n})` : text);
 }
 
+/** What one answer to a choice names. */
+export function answerWords(value: NonNullable<VisibleObject['choices']>[number]['value'], name: (player: number) => string): string {
+  switch (value.chosen) {
+    case 'color': return COLOR_WORDS[value.color] ?? value.color;
+    case 'creature_type': return value.kind;
+    case 'word': return value.word;
+    case 'player': return name(value.player);
+  }
+}
+
 /** What core states about a permanent now and its printed card cannot show:
  * gained keywords and protections (CR 613.1f, 707.2; lost ones are struck marks), granted
  * abilities (CR 113.10a), combat restrictions, an activation ban and a choice made as it entered.
@@ -62,7 +72,6 @@ export function objectState(object: VisibleObject, name: (player: number) => str
   // Core's granting lines; a count by kind while any lacks one.
   const lines = grantLines(object), granted = new Map<string, number>();
   if (!lines) for (const grant of object.granted_abilities ?? []) granted.set(grant.kind, (granted.get(grant.kind) ?? 0) + 1);
-  const choice = object.entry_selection;
   return [
     gained ? `Gained: ${gained}` : null,
     ...(lines ?? []),
@@ -70,9 +79,7 @@ export function objectState(object: VisibleObject, name: (player: number) => str
     ...(object.restrictions ?? []).map((restriction) => restriction.label),
     object.activation_ban === 'all' ? "Its activated abilities can't be activated"
       : object.activation_ban === 'non_mana' ? "Its non-mana activated abilities can't be activated" : null,
-    !choice ? null : choice.chosen === 'color' ? `Chosen color: ${COLOR_WORDS[choice.color] ?? choice.color}`
-      : choice.chosen === 'creature_type' ? `Chosen creature type: ${choice.kind}`
-      : choice.chosen === 'anchor' ? `Chosen: ${choice.word}` : `Chosen player: ${name(choice.player)}`,
+    ...(object.choices ?? []).map(({ label, value }) => `${label}: ${answerWords(value, name)}`),
   ].filter((fact): fact is string => fact !== null);
 }
 

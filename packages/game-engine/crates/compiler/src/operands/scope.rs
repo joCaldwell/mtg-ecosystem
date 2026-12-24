@@ -324,8 +324,7 @@ fn read_value(
     if lasting && resolution_names_value() {
         return None;
     }
-    let (of, named) =
-        read_choice(|_, named| matches!(named, &Named::Value(kind) if wanted(kind)))?;
+    let (of, named) = read_choice(|_, named| matches!(named, &Named::Value(kind) if wanted(kind)))?;
     let Named::Value(kind) = named else {
         return None;
     };
@@ -335,11 +334,7 @@ fn read_value(
 /// CR 205.3, 607.2d, 608.2c-d: "of the chosen type" (or, `negated`, "that
 /// isn't of the chosen type"), read as [`read_value`] does. `kind`: the words
 /// name a kind of type.
-pub(crate) fn chosen_type(
-    kind: bool,
-    negated: bool,
-    lasting: bool,
-) -> Result<Atom, Failure> {
+pub(crate) fn chosen_type(kind: bool, negated: bool, lasting: bool) -> Result<Atom, Failure> {
     let field = if negated {
         "not_chosen_type"
     } else {
@@ -367,7 +362,8 @@ pub(crate) fn kept_creature_type() -> Option<Ref> {
 pub(crate) fn resolution_names_value() -> bool {
     OPEN_CHOICES.with_borrow(|open| {
         open.iter().any(|choice| {
-            matches!(choice.of, kir::Answered::Var { .. }) && matches!(choice.named, Named::Value(_))
+            matches!(choice.of, kir::Answered::Var { .. })
+                && matches!(choice.named, Named::Value(_))
         })
     })
 }
@@ -380,7 +376,8 @@ pub(crate) fn read_die_result(result: &ast::AmountDiceResult) -> Result<Amount, 
             format!("dice-result:{}", result.measure.as_str()),
         ));
     }
-    let Some((kir::Answered::Var { id: var }, _)) = read_choice(|_, named| matches!(named, Named::Die))
+    let Some((kir::Answered::Var { id: var }, _)) =
+        read_choice(|_, named| matches!(named, Named::Die))
     else {
         return Err(operand("amount", "dice-result:unbound"));
     };

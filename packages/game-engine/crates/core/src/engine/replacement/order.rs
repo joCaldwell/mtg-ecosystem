@@ -4,10 +4,9 @@ use super::{
     ReplacementChoice, installed_replacements, movement, tokens,
 };
 use crate::engine::{
-    AttachmentHost, Candidate, Decision, EffectKey, Flag, Frame,
-    FrameLink, ObjectId, PendingInput, PlayerId, Reason, ReplacementKey, ReplacementOption,
-    RuleError, Rules, RulesTxn, Shape, Slot, SlotRole, StaticEffect, TargetEntity, destruction,
-    kept, kir,
+    AttachmentHost, Candidate, Decision, EffectKey, Flag, Frame, FrameLink, ObjectId, PendingInput,
+    PlayerId, Reason, ReplacementKey, ReplacementOption, RuleError, Rules, RulesTxn, Shape, Slot,
+    SlotRole, StaticEffect, TargetEntity, destruction, kept, kir,
 };
 use mtg_contracts::kir::{EntryChoice, Scope};
 use std::collections::BTreeSet;

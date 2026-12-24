@@ -54,7 +54,7 @@ pub use movement::MoveOffer;
 pub(super) use movement::{EntryGiver, entry_rules, paid_move_destination, settle_move};
 pub(super) use order::commander_answers;
 use order::{
-    defer_replacement, chosen_on_entry, entry_copy, order_answer, recorded_token_entry_answer,
+    chosen_on_entry, defer_replacement, entry_copy, order_answer, recorded_token_entry_answer,
     replacement_answer, replacement_candidates, replacement_order_request, replacement_order_step,
     replacement_resume, revalidate_replacement_departure, suspend_for_replacement_order,
     token_entry_answer,

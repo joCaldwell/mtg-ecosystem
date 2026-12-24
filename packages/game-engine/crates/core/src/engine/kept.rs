@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 
 use super::PendingInput;
 use super::kir::{Asked, ChoiceAnswer, Picked};
-use super::{Candidate, CardId, CopiedValues, Object, ObjectBefore, PlayerId, Rules, RulesTxn, Zone};
+use super::{
+    Candidate, CardId, CopiedValues, Object, ObjectBefore, PlayerId, Rules, RulesTxn, Zone,
+};
 
 use crate::query::{PlayerView, player_in};
 
@@ -162,7 +164,10 @@ impl RulesTxn {
         let keeps = |row: &KeptChoice| !row.copied;
         if (self.state.rules.objects.get(&card)).is_some_and(|o| !o.choices.iter().all(keeps)) {
             let rules = self.rules_mut();
-            rules.objects.get_mut(&card).map(|o| o.choices.retain(keeps));
+            rules
+                .objects
+                .get_mut(&card)
+                .map(|o| o.choices.retain(keeps));
         }
     }
 }
@@ -259,7 +264,11 @@ pub(in crate::engine) fn entry_asks(face: &Definition) -> Option<Vec<Vec<Visible
 
 /// Whether `given` answers each of `asks`.
 pub(in crate::engine) fn answers_all(asks: &[Vec<VisibleAnswer>], given: &[VisibleAnswer]) -> bool {
-    asks.len() == given.len() && asks.iter().zip(given).all(|(ask, answer)| ask.contains(answer))
+    asks.len() == given.len()
+        && asks
+            .iter()
+            .zip(given)
+            .all(|(ask, answer)| ask.contains(answer))
 }
 
 /// The answers `given` to the choices of `face`, by link.

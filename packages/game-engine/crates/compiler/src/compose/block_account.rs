@@ -175,14 +175,22 @@ use walker::{Payer, Walker, You, refs};
 /// The account Rust proves for `card` with each face's typed abilities,
 /// decoded and split once (each face's lines become its split lines), or
 /// the located shape it declines, which rejects the card.
-pub(super) fn account(
-    card: &mut CardSource,
-) -> Result<(resolution::Resolution, Vec<SplitBlocks>), Failure> {
+pub(super) fn account(card: &mut CardSource) -> Result<Account, Failure> {
     let mut faces = Vec::with_capacity(card.faces.len());
     let mut abilities = Vec::with_capacity(card.faces.len());
-    for (index, (source, face)) in card.faces.iter_mut().enumerate() {
+    let splits: Vec<_> = (card.faces.iter_mut().enumerate())
+        .map(|(index, (_, face))| {
+            super::probe::at_face(index);
+            super::anchor_words::split(face)
+        })
+        .collect::<Result<_, _>>()?;
+    // CR 607.1b, 607.2d: what a permanent of the card keeps, either face reads.
+    let kept: Vec<_> = (splits.iter().filter_map(|split| split.typed.as_deref()))
+        .flat_map(crate::rules::entry_domains)
+        .collect();
+    let kept = crate::operands::open_kept(&kept);
+    for (index, ((source, face), split)) in card.faces.iter().zip(splits).enumerate() {
         super::probe::at_face(index);
-        let split = super::anchor_words::split(face)?;
         let blocks = match face_account(source, face, split.typed)? {
             Ok((blocks, typed)) => {
                 abilities.push((typed, split.anchors));
@@ -203,8 +211,16 @@ pub(super) fn account(
         schema_version: ast::Int,
         faces,
     };
-    Ok((resolution::Resolution::proved(account), abilities))
+    Ok((resolution::Resolution::proved(account), abilities, kept))
 }
+
+/// The proved account, each face's typed blocks, and the answers a permanent
+/// of the card keeps, which its words read for as long as this lives.
+pub(super) type Account = (
+    resolution::Resolution,
+    Vec<SplitBlocks>,
+    crate::operands::ChoiceScope,
+);
 
 type FaceAccount = (Vec<resolution::BlockResolution>, Vec<ast::Ability>);
 

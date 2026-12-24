@@ -3,8 +3,7 @@
 //! the engine as it creates an effect and restore ask too.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::statics::{
-    borrowed_abilities_supported, held_trigger_supported, member_read,
-    modifier_member,
+    borrowed_abilities_supported, held_trigger_supported, member_read, modifier_member,
 };
 use super::*;
 
@@ -259,7 +258,9 @@ impl Change {
                     && !at(&[H::Elsewhere, H::Spell, H::Exiled])
                     && match colors {
                         ColorsValue::Listed { colors } => colors_within(colors, 1, 5),
-                        ColorsValue::Chosen { of } => of.answer_var().is_some() && at(&[H::Captured]),
+                        ColorsValue::Chosen { of } => {
+                            of.answer_var().is_some() && at(&[H::Captured])
+                        }
                         ColorsValue::OutsideCommanderIdentity {} => by_static,
                     }
             }
@@ -391,9 +392,9 @@ impl Change {
                 subtypes,
             } => {
                 let linked = matches!(subtypes, SubtypesValue::Chosen { of }
-                    if to.printed.is_some_and(|d| {
-                        Links::of(d).answers(of, ValueKind::CreatureType)
-                    }));
+                if to.printed.is_some_and(|d| {
+                    Links::of(d).answers(of, ValueKind::CreatureType)
+                }));
                 creatures
                     && (linked
                         || named(subtypes, is_creature_subtype)
