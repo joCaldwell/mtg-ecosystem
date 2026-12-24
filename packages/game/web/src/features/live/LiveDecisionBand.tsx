@@ -1,5 +1,6 @@
-import { Fragment, useEffect, type CSSProperties, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, type CSSProperties, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import { PlayManaText, PlayReplacedCost, spokenMana, TableAction, TableActionFind, TableActionHeading, TableActionNote, TableActions, TableDecisionBar, TableMenu, TableSetAsideMark, useSpaceAction, useTableMenu } from '@multiverse/game-ui';
+import type { LateSpace } from '../../decisions/late-space.ts';
 import { finishAnswer } from '../../decisions/payment.ts';
 import { yieldLabel } from '../../decisions/priority-stops.ts';
 import { saysName } from '../../decisions/table-choice.ts';
@@ -36,6 +37,7 @@ export interface LiveDecisionBandInput extends DecisionRowInput {
   readonly setSpaceHeld: Dispatch<SetStateAction<string | null>>;
   readonly unseen: RefObject<boolean>;
   readonly hold: () => void;
+  readonly late: LateSpace;
 }
 
 /** Builds the decision band above the hand (`PaymentStrip`, `TableDecisionBar`,
@@ -44,7 +46,7 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
   const {
     scope, model, view, request, asked, explanation, current, catching, identity, requestKey,
     status, limit, inFlight, answeredFor, pressed, cardAt, state, respond,
-    autopilot, payment, stage, bar, beatHurried, spaceHeld, setSpaceHeld, unseen, hold,
+    autopilot, payment, stage, bar, beatHurried, spaceHeld, setSpaceHeld, unseen, hold, late,
   } = input;
 
   const { row, refusal, stepNote } = useDecisionRow(input);
@@ -59,19 +61,32 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
   // Browsing, Space presses the bar's Close and nothing else: never a payment or a pass.
   const space = limit ? null : payment.choices.length || autopilot.warn ? null : stage.browsed ? rowPrimary ? press(rowPrimary, true) : null
     : state.focus !== null ? spacePass : payment.paySpace ?? (row && !row.busy && rowPrimary ? press(rowPrimary, rowPrimary.id === row.primary) : row?.spaceIdle ? null : spacePass);
-  useSpaceAction(scope, catching || beatHurried ? hold : space, { ctrl: true });
+  const held = catching || beatHurried, onSpace = held ? hold : space;
+  // A Space that comes late for what the table did by itself does nothing more, whatever the bar offers by then.
+  const declines = !catching && rowPrimary && rowPrimary.id !== row?.primary ? requestKey : null;
+  // Whether the press held is a Space: a click on Pass is never late.
+  const heldKey = useRef(false);
+  const tooLate = () => late.takes(payment.payKey, declines, performance.now());
+  useSpaceAction(scope, !limit && (onSpace || late.awaitsPay(payment.payKey, performance.now())) ? () => { if (tooLate()) return; heldKey.current = held; onSpace?.(); } : null, { ctrl: true });
+  const attack = current && !catching && asked?.reason.reason === 'attackers' && asked.candidates.length > 0;
+  const touched = state.past.length > 0;
+  useLayoutEffect(() => { if (attack) late.attackShown(requestKey, view.turn.number, performance.now(), touched); }, [attack, requestKey, touched]);
   // A held Space runs once its decision is current, as one press there; a
   // decision the game moves past drops it. Pressed before its bar showed,
   // it never declines (No attacks) a decision the player has not seen.
   useEffect(() => {
-    if (spaceHeld === null || ((catching || beatHurried) && spaceHeld === requestKey)) return;
+    if (spaceHeld === null || (held && spaceHeld === requestKey)) return;
     setSpaceHeld(null);
-    if (spaceHeld === requestKey && current && !(unseen.current && rowPrimary && rowPrimary.id !== row?.primary)) space?.();
+    const byKey = heldKey.current;
+    heldKey.current = false;
+    if (spaceHeld === requestKey && current && !(unseen.current && rowPrimary && rowPrimary.id !== row?.primary) && !(byKey && tooLate())) space?.();
   });
 
   // A yield the bar does not show, as another decision is open: its Cancel stays in reach.
-  const yieldNote = bar.yieldPrimary && !bar.holding && <TableActionNote key="yield">{yieldLabel(bar.yieldPrimary.held)}
-    <TableAction tone="plain" aria-label={`Cancel: ${yieldLabel(bar.yieldPrimary.held)}`} onClick={bar.yieldPrimary.onCancel}>Cancel</TableAction></TableActionNote>;
+  // One the valve paused says so there, instead.
+  const yieldWords = bar.yieldPrimary && (bar.paused ?? yieldLabel(bar.yieldPrimary.held));
+  const yieldNote = bar.yieldPrimary && !bar.holding && <TableActionNote key="yield">{yieldWords}
+    <TableAction tone="plain" aria-label={`Cancel: ${yieldWords}`} onClick={bar.yieldPrimary.onCancel}>Cancel</TableAction></TableActionNote>;
   const refusalNote = refusal && !row && <TableActionNote key="refused" alert><b role="status">{refusal}</b></TableActionNote>;
   // It comes with core's answer: above the bar, where it moves none of its buttons.
   const autoNote = payment.unplanned && !stage.browsed && <TableActionNote key="auto"><span role="status">Auto can't plan this. Tap your mana yourself</span></TableActionNote>;
@@ -101,7 +116,7 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
     entry={payment.payStack && !payment.payResolving ? autopilot.topEntry : undefined} view={view} cardAt={cardAt} makers={payment.payment?.makers}
     pay={payment.payable ? payment.pay : null} auto={payment.auto}
     undo={payment.undo} cancel={payment.cancel} busy={!payment.ready} alert={payment.attention} retry={payment.retryAdvice}
-    insufficient={payment.insufficient} waterbend={payment.waterbend} alternative={payment.alternative ?? null} proceed={payment.proceed ? {
+    insufficient={payment.insufficient} waterbend={payment.waterbend} delve={payment.delve} alternative={payment.alternative ?? null} proceed={payment.proceed ? {
       label: payment.finishing || !payment.continuing ? payment.alternative ?? 'Continue' : 'Continue', disabled: !payment.finishing && !payment.continuing,
       onSelect: payment.plan.length && !payment.finishing ? payment.pay : () => respond(finishAnswer(true)),
     } : null} /> : row ? <TableDecisionBar label={row.name} busy={row.busy}
