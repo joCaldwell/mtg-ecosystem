@@ -20,3 +20,12 @@ jobs:
       - name: Rust formatting
         # rustup installs the rust-toolchain.toml channel with rustfmt.
         run: cargo fmt --all --check
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - name: TypeScript for the import checks
+        run: npm ci --workspaces=false --ignore-scripts --no-audit --no-fund
+      - name: Layer boundaries
+        run: node packages/game/scripts/check-boundaries.ts && node packages/game-ui/scripts/check-boundaries.mjs
+      - name: Server image files
+        run: node packages/deck-builder/scripts/check-image-files.mjs
