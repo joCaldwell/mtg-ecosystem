@@ -207,9 +207,21 @@ export function useDecisionRow({
   if (declaring && state.picks.every((slot) => !slot.length) && !declaration.pending && declaration.result
     && (noneOk?.identity !== identity || noneOk.ok !== declaration.result.admissible)) setNoneOk({ identity, ok: declaration.result.admissible });
   const [found, setFound] = useState({ key: '', text: '' });
+  // A search asked one card at a time (CR 701.23): what the earlier answers took, by the source that asks.
+  const [taken, setTaken] = useState<{ readonly source: string; readonly key: string; readonly picked: readonly string[]; readonly before: readonly string[] } | null>(null);
+  const searching = asked?.reason.reason === 'search_library' ? explanation?.source?.object ?? null : null;
+  const picked = searching ? state.picks.flat().flatMap((i) => explanation?.candidates?.[i]?.text ?? []) : [];
+  const same = taken && taken.source === searching ? taken : null;
+  if (searching && (!same || same.key !== requestKey || same.picked.join() !== picked.join()))
+    setTaken({ source: searching, key: requestKey, picked, before: !same ? [] : same.key === requestKey ? same.before : [...same.before, ...same.picked] });
+  else if (taken && asked && !searching) setTaken(null);
+  const foundNote = searching && same?.key === requestKey && same.before.length ? `Found: ${same.before.join(', ')}` : null;
   // Mana a triggered ability adds names the card that adds it (CR 605.1b), not only "Mana".
   const maker = asked?.reason.reason === 'mana_color' && asked.reason.source ? cardAt(asked.reason.source)?.face.name : undefined;
-  const words = explanation && { name: maker ?? explanation.name, prompt: asked && !stage.galleryOpen ? askedPrompt(asked, explanation) : explanation.prompt,
+  // A stand-in question while an ability resolves names its one target (CR 608.2c), as the Aura it attaches.
+  const aims = asked?.reason.reason === 'resolve_object_choice' && explanation?.prompt === 'Choose cards' ? view.stack.at(-1)?.targets : undefined;
+  const aim = aims?.length === 1 && 'current' in aims[0]! ? cardAt(aims[0].current ?? aims[0].announced)?.face.name : undefined;
+  const words = explanation && { name: maker ?? explanation.name, prompt: aim ? `Choose cards · target ${aim}` : asked && !stage.galleryOpen ? askedPrompt(asked, explanation) : explanation.prompt,
     about: explanation.detail ?? explanation.instruction?.text ?? explanation.source?.text ?? null };
   const said = answersSoFar(view, chipNames), answers = said && <PlayArrowText text={said} />;
 
@@ -453,10 +465,12 @@ export function useDecisionRow({
       return c?.candidate === 'flag' && c.flag === 'decline';
     });
     if (pick.single && decline > 0) visible.unshift(...visible.splice(decline, 1));
-    // The viewer's creatures' types lead the list, most common first.
+    // The types the choice is likeliest about lead the list, most common first: the viewer's
+    // creatures', or their graveyard's where the line being resolved names a graveyard.
     const kindOf = ({ index }: TableOption) => { const c = asked.candidates[index]; return c?.candidate === 'creature_type' ? c.kind : null; };
     const typed = visible.some((option) => kindOf(option) !== null);
-    const ownTypes = typed ? ownCreatureTypes(view) : null, rank = (option: TableOption) => ownTypes?.get(kindOf(option) ?? '') ?? 0;
+    const buried = typed && /\bgraveyard\b/i.test(explanation.instruction?.text ?? explanation.source?.text ?? '');
+    const ownTypes = typed ? ownCreatureTypes(view, buried ? 'graveyard' : 'battlefield') : null, rank = (option: TableOption) => ownTypes?.get(kindOf(option) ?? '') ?? 0;
     if (ownTypes) visible.sort((a, b) => rank(b) - rank(a) || a.label.localeCompare(b.label));
     // A way of paying core proves unpayable is never offered first.
     if (short.length) visible.sort((a, b) => Number(short.includes(a.index)) - Number(short.includes(b.index)));
@@ -538,7 +552,7 @@ export function useDecisionRow({
     // Where the viewer's own types end and the rest begin.
     const parted = (row: RowOption, i: number): RowOption => {
       const mine = !!ownTypes?.size && rank(matching[i]!) > 0;
-      return !ownTypes?.size || (i > 0 && mine === rank(matching[i - 1]!) > 0) ? row : { ...row, heading: mine ? 'Among your creatures' : 'Other types' };
+      return !ownTypes?.size || (i > 0 && mine === rank(matching[i - 1]!) > 0) ? row : { ...row, heading: mine ? buried ? 'In your graveyard' : 'Among your creatures' : 'Other types' };
     };
     const options: RowOption[] = focused?.length ? focused.map(button)
       : choices ? []
@@ -585,7 +599,7 @@ export function useDecisionRow({
     const primary = back ? null : passOption ? 'pass' : target ? 'target' : lone || plays?.length === 1 ? null : confirmLabel ? 'confirm' : !pick.options.length ? 'none' : null;
     return { ...words, progress,
       note: asked.reason.reason === 'commander_return' ? commanderNote(asked.reason, view.effects ?? [], (effect) => model.effects?.find((e) => e.id === effect)?.source.name)
-        : choiceNote(asked, explanation, !!stage.galleryShown || !!choices), ...(untargetable ? { alert: 'No legal target' } : unpayable ? { alert: "Can't pay any cost" } : {}),
+        : foundNote ?? choiceNote(asked, explanation, !!stage.galleryShown || !!choices), ...(untargetable ? { alert: 'No legal target' } : unpayable ? { alert: "Can't pay any cost" } : {}),
       ...(choices ? { content: choices, trayed: true, trayLabel: asked.reason.reason === 'choose_modes' ? explanation.slots?.[0]?.name ?? 'Modes' : anchors ? 'Choices' : 'Costs' } : {}),
       // At priority the list only repeats what the piles mark, and it would lie over the viewer's lands.
       ...(asked.reason.reason === 'priority' && !focused?.length ? { shut: true } : {}),
