@@ -23,7 +23,7 @@ impl Definition {
         if self.attaches() {
             set.insert(Capability::AttachmentsV1);
         }
-        if self.characteristics.has_supported_aura_subtypes()
+        if self.characteristics.is_aura()
             && self.spell.as_ref().is_some_and(|spell| {
                 spell
                     .targets

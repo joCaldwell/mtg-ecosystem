@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type CSSProperties, type RefObject }
 import { usePlay } from './play-context.ts';
 import type { PlayCandidate } from './play-adapter.ts';
 import { amountIsZero, spokenMana, type PlayAttack, type PlayAttackCount, type PlayBadge, type PlayCard, type PlayCovered, type PlayDoor } from './play-model.ts';
+import { limitedLine, usedMarks } from './play-badges.ts';
 import { PlayEffectMarks } from './PlayEffects.tsx';
 import { PlayArrow, PlayArrowText } from './PlayArrow.tsx';
 import { PlayManaText } from './PlayMana.tsx';
@@ -74,6 +75,7 @@ export function cardLabel(card: PlayCard, selected: boolean, count = 1, attacks:
     ...(card.fights ?? []),
     ...(card.counters ?? []).map((c) => `${c.value ?? ''} ${c.label}`.trim()),
     ...(card.marks ?? []).map((m) => `${m.label}${m.value !== undefined ? ` ${m.value}` : ''}`),
+    ...(card.limited ?? []).map(limitedLine),
     ...lockedDoors(card).map((door) => `${door.name} locked`),
     card.manualStats ? `set to ${card.manualStats}` : null,
     // A preview fact can also be a mark, such as Ring-bearer. Speak it once.
@@ -242,7 +244,7 @@ export function PlayCardOverlays({ card, size, ids, attacks, spent, edge, showTe
   const doorMarks = showText ? lockedDoors(card).map((door): PlayBadge => ({ key: `door:${door.name}`, short: door.name, icon: 'lock', label: `${door.name}, locked` })) : [];
   // A text face and a split's edge hold the fight's keywords among their badges, an art face along its top (PlayFights).
   const fights = showText || edge ? (card.fights ?? []).map((name): PlayBadge => ({ key: `fight:${name}`, short: name, label: name })) : [];
-  const counters = card.counters ?? [], marks = [...fights, ...play.settings.cardMarks === false ? [] : card.marks ?? [], ...doorMarks];
+  const counters = card.counters ?? [], marks = [...fights, ...play.settings.cardMarks === false ? [] : [...card.marks ?? [], ...usedMarks(card.limited)], ...doorMarks];
   const mark = (badge: PlayBadge) => <PlayBadgeView key={badge.key} badge={badge} className={styles.mark} />;
   // Effect marks for every card in the stack, each effect once.
   const effects = play.marks ? [...new Set(ids.flatMap(play.marks.card))] : [];

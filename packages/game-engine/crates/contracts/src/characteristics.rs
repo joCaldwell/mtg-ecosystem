@@ -310,20 +310,6 @@ impl CardKind {
         )
     }
 
-    /// CR 303.4, 205.3h,m: the Aura and optional Curse subtypes,
-    /// independent of a kindred enchantment's creature types.
-    pub fn supports_aura(self, additional: &[Self], subtypes: &[String]) -> bool {
-        let kindred = additional.contains(&Self::Kindred);
-        let mut types = subtypes
-            .iter()
-            .map(String::as_str)
-            .filter(|s| !kindred || !kir::is_creature_subtype(s));
-        self == Self::Enchantment
-            && types.next() == Some("Aura")
-            && matches!(types.next(), None | Some("Curse"))
-            && types.next().is_none()
-    }
-
     /// CR 205.2a: all admitted card types in declaration order. Battle
     /// remains outside the admitted set.
     pub const CARD_TYPES: [CardKind; 8] = [
@@ -426,11 +412,9 @@ impl Characteristics {
         value
     }
 
-    /// CR 303.4, 205.3c,h,m: creature types on a kindred Aura are
-    /// independent of its enchantment subtypes.
-    pub fn has_supported_aura_subtypes(&self) -> bool {
-        self.kind
-            .supports_aura(&self.additional_types, &self.subtypes)
+    /// CR 303.4: an Aura, whatever other types and subtypes it has.
+    pub fn is_aura(&self) -> bool {
+        self.has_subtype("Aura")
     }
 
     pub(crate) fn is_attachment(&self) -> bool {

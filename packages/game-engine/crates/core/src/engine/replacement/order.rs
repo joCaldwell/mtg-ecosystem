@@ -405,9 +405,7 @@ pub(super) fn order_answer(
             if !offer.commander_consent =>
         {
             let candidate = offer
-                .candidates
-                .iter()
-                .find(|candidate| candidate.option() == *choice)
+                .chosen(choice)
                 .ok_or("move replacement answer outside its offer")?;
             ReplacementAnswer::Move {
                 key: Some(candidate.key),
