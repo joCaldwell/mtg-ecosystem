@@ -100,7 +100,7 @@ export interface FitResult {
 export const RATIO = 1.396;
 export const FIT = {
   min: 72,
-  least: 56, // a battlefield card's smallest, only so that a row need not wrap
+  least: 56, // a battlefield card's smallest, only so that a row need not wrap or a row come onto the board fits
   readable: 100, // auto shows two rows when the host's rows, empty, would hold cards narrower than this
   card: 150, // a card wider than this, in hand or in play, only uses room the table has over
   overlapShown: .38, // the least of each overlapped battlefield card shown
@@ -383,13 +383,15 @@ export function fitCards(input: FitInput): FitResult {
   // Auto shows two rows when three empty ones would hold cards narrower
   // than FIT.readable. Only the table's size decides it, never the cards
   // in play or in hand (the hand counts as FIT.wide cards, as for the band)
-  // or a prompt that comes and goes, so rows never rearrange in play.
+  // or a prompt that comes and goes, so rows never rearrange in play. Nor do
+  // attackers or blockers come onto the board: their row stands above its own.
   const setting = input.rowSetting ?? 'auto';
   const free = unprompted - nominal * RATIO - band;
-  const plain = Math.floor((rowShare(free, input.rows.length) - FIT.laneBlock) / RATIO);
+  const front = input.attacked ? 1 : 0;
+  const plain = Math.floor((rowShare(free, input.rows.length - front) - FIT.laneBlock) / RATIO);
   const two = setting === 2 || (setting === 'auto' && plain < FIT.readable);
   const joined = (list: FitInput['rows']) => joinRows(list, two ? 2 : list.length);
-  const rows = joined(input.rows);
+  const rows = front ? [[...input.rows[0]!], ...joined(input.rows.slice(1))] : joined(input.rows);
   // The shown board and a prompt that comes and goes never resize the hand:
   // every board's rows and a tall prompt bound it.
   const table = input.table ?? { rows: input.rows.length, tucked: Math.max(0, ...input.rows.flat().map((lane) => lane.tucked)) };
@@ -403,7 +405,8 @@ export function fitCards(input: FitInput): FitResult {
   // a prompt keeps overflowing; the prompt does not take the hand with it).
   const notice = input.notice ?? 0;
   const board = (h: number) => room - h * RATIO - band - notice;
-  const least = rowsHeight(rows, FIT.min);
+  // With a row come onto the board, its cards shrink to FIT.least before the hand does.
+  const least = front ? Math.max(rowsHeight(rows.slice(1), FIT.min), rowsHeight(rows, FIT.least)) : rowsHeight(rows, FIT.min);
   if (input.prompt && least > board(hand.hand) + notice) {
     const floor = Math.max(FIT.handMin, hand.hand - Math.ceil((input.prompt + FIT.rowGap) / RATIO));
     let held = hand.hand;
@@ -413,12 +416,15 @@ export function fitCards(input: FitInput): FitResult {
   // Whatever else takes room (a reveal, a taller prompt), the hand's growth
   // past FIT.card goes before the board's cards drop under FIT.card, or under
   // the size the attackers' row's width alone holds them to.
-  const widest = (list: FitInput['rows']) => largest(joined(list), width, Infinity, base);
-  const unroomed = input.attacked && table.rows < input.rows.length, claims = unroomed ? joined(input.rows.slice(1)) : rows;
-  const wanted = input.attacked && !unroomed && widest(input.rows.slice(1)) >= FIT.card ? Math.min(FIT.card, widest(input.rows)) : FIT.card;
+  const widest = (list: FitInput['rows']) => largest(list, width, Infinity, base);
+  const unroomed = input.attacked && table.rows < input.rows.length, claims = unroomed ? rows.slice(1) : rows;
+  const wanted = input.attacked && !unroomed && widest(rows.slice(1)) >= FIT.card ? Math.min(FIT.card, widest(rows)) : FIT.card;
   while (hand.hand > FIT.card && largest(claims, width, board(hand.hand), base) < wanted) hand = handLayout(input, 0, hand.hand - 1);
   const result = { hand: hand.hand, handStep: hand.step, handScroll: hand.scroll };
-  let card = largest(rows, width, board(hand.hand), base), gaps = laneGaps(rows, width, card);
+  let card = largest(rows, width, board(hand.hand), base);
+  // A row come onto a small board takes its height from every card, down to FIT.least.
+  while (front && card > FIT.least && rowsHeight(rows, card) > board(hand.hand)) card -= 1;
+  let gaps = laneGaps(rows, width, card);
   // A row overlapped all it may that still wraps pushes the rows under it
   // off the board: its cards shrink below FIT.min first, down to FIT.least.
   for (let size = card - 1; gaps.wraps.some(Boolean) && size >= FIT.least; size -= 1) {

@@ -62,7 +62,7 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
   views keeps the decision and assigned seats. A choice confined to a hidden
   battlefield borrows a mat until answered, undone or manually replaced.
   Blockers drop on attackers where
-  shown, with off-screen attackers against you on your front row. Centred reorderable battlefield
+  shown; off-screen attackers against you, or blockers of yours, stand above your creatures. Centred reorderable battlefield
   rows split the board evenly whatever they hold (creatures front, others, lands
   back; the Rows setting's Auto puts others and lands side by side in a back row
   when three rows would hold unreadably small cards). Identical permanents group
@@ -76,8 +76,8 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
   answers to your spells, play on the stack.
 - **Large windows (Josh, 2026-12-21).** Past 1080p, board cards, hand and preview grow
   with the window; the hand only into height the rows can spare, so no board card shrinks for it:
-  stacked attachments or a reveal can take that growth back. Through another player's whole
-  combat the live hand leaves room for an attackers' row, so attackers never resize it (Josh, 2026-12-22). The
+  stacked attachments or a reveal can take that growth back. Attackers
+  and blockers standing on your board shrink its cards, never the hand; nothing moves before blocks on your own turn (Josh, 2026-12-23). The
   playtester's opening hand is large, with every player's chip, until kept.
 - **Width (Josh, 2026-12-13).** No phones or portrait: both tables need a
   landscape window at least 64rem (1024 px, a medium iPad held sideways).
