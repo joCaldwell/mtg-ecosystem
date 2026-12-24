@@ -45,13 +45,13 @@ export interface LiveBack {
   readonly report?: LiveReport | undefined;
 }
 
-/** One row of Pass ▾: a yield, Always pass for the top trigger, or Full
- * control this turn, each with its letter. */
+/** One row of Pass ▾: a yield, Always pass for the top trigger or Full
+ * control this turn, each with its letter, or an ability not to stop for. */
 export interface PassOffer {
   readonly id: string;
-  readonly group: 'yield' | 'rule' | 'full';
+  readonly group: 'yield' | 'rule' | 'mute' | 'full';
   readonly label: string;
-  readonly key: string;
+  readonly key?: string;
   readonly media?: ReactNode;
   readonly onSelect: () => void;
 }
@@ -221,7 +221,7 @@ export function LiveBar({ turn, round = null, dayNight, owner, next, step, own, 
   readonly primary: LivePrimary;
   readonly passed?: LivePassed | null | undefined;
   readonly stack: { readonly name: string; readonly kind: string } | null;
-  readonly warning: { readonly text: string; readonly paused: string | undefined } | null;
+  readonly warning: { readonly text: string } | null;
   /** The named step stop, with shorter versions for a narrow lead. */
   readonly notice?: { readonly text: string; readonly shorter?: readonly string[] | undefined; readonly oneLine?: readonly string[] | undefined;
     readonly media?: ReactNode } | null | undefined;
@@ -326,7 +326,7 @@ export function LiveBar({ turn, round = null, dayNight, owner, next, step, own, 
     return () => watch.disconnect();
   }, [wordingKey, wording]);
   const object = stack && (stack.kind ? `${stack.name} ${stack.kind}` : stack.name);
-  const description = [warning?.text, warning?.paused, object].filter(Boolean).join('. ');
+  const description = [warning?.text, object].filter(Boolean).join('. ');
   const chip = passed && <>
     <TableBarChip {...passedMenu.trigger} aria-label={`Passed for you: ${passed.total}`} title="Passed for you this turn" className={styles.passedChip}>
       <span aria-hidden="true">↷</span>{passed.total} passed
@@ -374,9 +374,6 @@ export function LiveBar({ turn, round = null, dayNight, owner, next, step, own, 
           {(warning || stack) && <span className={styles.context} title={description}>
             {warning && <span className={styles.warning} role="status">
               <strong>{warning.text}</strong>
-              {warning.paused && <span>
-                <span>{warning.paused}</span><span>Pass paused</span>
-              </span>}
             </span>}
             {stack && <span className={styles.stack}><span>{stack.name}</span>{stack.kind && <> {stack.kind}</>}</span>}
           </span>}
@@ -584,9 +581,9 @@ function PassPrimary({ primary, full, description }: { description: string; prim
     return () => window.removeEventListener('keydown', onKey);
   }, [offered, menu.enter, setOpen]);
   const group = (name: PassOffer['group']) => primary.offers.filter((o) => o.group === name).map((o): TableMenuItem => ({
-    kind: 'action', id: o.id, label: o.label, keys: [o.key], media: o.media, onSelect: o.onSelect,
+    kind: 'action', id: o.id, label: o.label, ...(o.key ? { keys: [o.key] } : {}), media: o.media, onSelect: o.onSelect,
   }));
-  const yields = group('yield'), rule = group('rule'), control = group('full');
+  const yields = group('yield'), rule = [...group('rule'), ...group('mute')], control = group('full');
   const items: TableMenuItem[] = [
     ...(yields.length ? [{ kind: 'heading', id: 'until', label: 'Pass until' } as const, ...yields] : []),
     ...(rule.length ? [{ kind: 'separator', id: 'rule-line' } as const, ...rule] : []),

@@ -8,7 +8,7 @@ use crate::engine::triggers::{
     order_reads,
 };
 use crate::engine::{
-    Frame, ResolutionTriggerKey, RulesTxn, StackInstance, StackKind, TargetDomain, chosen_cost,
+    Frame, ResolutionTriggerKey, RulesTxn, StackInstance, StackKind, chosen_cost,
     copiable_identity, publish,
 };
 use crate::query::PlayerView;
@@ -64,7 +64,9 @@ fn check_trigger_entry(
             event,
             witness,
         )?;
-        if entry.death_controller.is_some() || !binding.handle_roles().is_empty() {
+        if !txn.has_definition(*ability)?
+            && (entry.death_controller.is_some() || !binding.handle_roles().is_empty())
+        {
             return Err("resolution trigger has intrinsic event facts".into());
         }
     }
@@ -80,7 +82,7 @@ fn check_trigger_entry(
             || entry.source_transforms != 0
             || entry.source_key.is_some()
             || (matches!(ability, EffectiveTriggerAbility::Rule { .. })
-                && txn.bound_target_count(entry) != 0)
+                && entry.targets.count() != 0)
             || !entry.payment.total.is_zero()
             || (entry.payment.paid.as_ref() != Some(&entry.payment.total)
                 && (entry.payment.paid.is_some() || txn.program_for(entry)?.targets.is_empty()))
@@ -103,9 +105,9 @@ fn check_trigger_entry(
             .ok_or("snapshot missing triggered source facts")?,
         source_handles,
     )?;
-    if !matches!(*ability, EffectiveTriggerAbility::Followup { .. }) {
+    if txn.has_definition(*ability)? {
         txn.validate_trigger_witness(
-            entry.source_id()?,
+            entry.source,
             entry.source_key,
             *ability,
             PlayerView {
@@ -124,18 +126,6 @@ fn check_trigger_entry(
         .ok_or("snapshot triggered invocation invariant")?;
     if trigger_id.0 >= txn.state.rules.next_trigger_id
         || entry.source_facts.is_none()
-        || (!entry.targets.is_empty()
-            && txn.program_for(entry)?.targets.first().is_none_or(|t| {
-                !matches!(
-                    t.domain,
-                    TargetDomain::BattlefieldPermanent
-                        | TargetDomain::StackOrBattlefield
-                        | TargetDomain::ControlledBattlefieldPermanent
-                        | TargetDomain::OwnGraveyardCreatureCard
-                        | TargetDomain::GraveyardCard { .. }
-                        | TargetDomain::OwnGraveyardCard
-                )
-            }))
         || !entry.payment.total.is_zero()
     {
         return Err("snapshot triggered invocation invariant".into());
@@ -286,7 +276,9 @@ fn validate_pending_trigger<'a>(
             &trigger.event,
             &trigger.witness,
         )?;
-        if trigger.death_controller.is_some() || !trigger.binding.handle_roles().is_empty() {
+        if !txn.has_definition(trigger.ability)?
+            && (trigger.death_controller.is_some() || !trigger.binding.handle_roles().is_empty())
+        {
             return Err("resolution trigger has intrinsic event facts".into());
         }
     }
@@ -314,9 +306,9 @@ fn validate_pending_trigger<'a>(
                 .ok_or("missing pending trigger source facts")?,
             &trigger.source_handles,
         )?;
-        if !matches!(trigger.ability, EffectiveTriggerAbility::Followup { .. }) {
+        if txn.has_definition(trigger.ability)? {
             txn.validate_trigger_witness(
-                trigger.source_id()?,
+                trigger.source,
                 trigger.source_key,
                 trigger.ability,
                 PlayerView {
@@ -372,7 +364,7 @@ fn validate_trigger_placement_frame(txn: &RulesTxn) -> Result<(), String> {
             if top.id != *stack_id
                 || !matches!(top.kind, StackKind::Triggered { .. })
                 || top.payment.paid.is_some()
-                || (txn.bound_target_count(top) != 0) != divide
+                || top.targets.unannounced() == divide
                 || Some(&top.controller) != placement.remaining.first()
             {
                 return Err("snapshot triggered target frame invariant".into());

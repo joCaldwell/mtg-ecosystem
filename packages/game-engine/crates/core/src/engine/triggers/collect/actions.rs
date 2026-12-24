@@ -1,5 +1,5 @@
 //! Spell, ability, draw, keyword-action, tap, status, mana, counter, and coin-flip trigger collection.
-use super::{observed, observes};
+use super::{observed, observed_off_objects, observes};
 use crate::engine::triggers::{
     ActivationOccurrence, ActivationOccurrenceId, CastOccurrence, CastOccurrenceId, CopyOccurrence,
     CopyOccurrenceId, CreatureTypeSet, EffectiveTriggerAbility, ManaSpentOccurrenceId,
@@ -11,6 +11,7 @@ use crate::engine::{
 };
 use crate::query::{self, ObjectFacts, Tri};
 use mtg_contracts::kir::{self, EventPattern};
+use mtg_view::Candidate;
 
 pub(super) fn tap_witness(
     txn: &RulesTxn,
@@ -41,7 +42,7 @@ pub(super) fn status_witness(
     let watched = if status.watched_by_others() {
         current.face_down.is_none() && observed(txn, watches)?
     } else {
-        observes(txn, object, watches)?
+        observes(txn, object, watches)? || observed_off_objects(txn, watches)?
     };
     Ok(if watched {
         Some(TriggerEventWitness::BecameStatus {
@@ -55,6 +56,7 @@ pub(super) fn status_witness(
 
 pub(super) fn collect_draw_static_keyword(
     txn: &RulesTxn,
+    occurrence: &OccurrenceResult,
     members: &[Actual],
     witnesses: &mut Vec<TriggerEventWitness>,
 ) -> Result<(), String> {
@@ -101,6 +103,9 @@ pub(super) fn collect_draw_static_keyword(
             witnesses.push(TriggerEventWitness::KeywordAction {
                 player: *player,
                 action: *action,
+                looked: (occurrence.actual.library.as_ref())
+                    .filter(|_| *action == kir::KeywordAction::Scry)
+                    .map(|seen| (seen.top.len() + seen.bottom.len()) as u32),
                 // CR 603.10, 608.2h. Test the completed action against the
                 // current incarnation or its last battlefield appearance.
                 chosen: completion.as_deref().and_then(CompletedAction::chosen),
@@ -187,7 +192,15 @@ pub(super) fn present_targets<'a>(
 ) -> impl Iterator<Item = &'a Object> {
     cast.targets
         .iter()
-        .filter_map(|t| txn.current(*t).ok().filter(|o| o.present_on_battlefield()))
+        .filter_map(|target| match target {
+            Candidate::Object { object } => Some(*object),
+            _ => None,
+        })
+        .filter_map(|object| {
+            txn.current(object)
+                .ok()
+                .filter(|o| o.present_on_battlefield())
+        })
 }
 
 pub(super) fn collect_cast_triggers(
@@ -208,7 +221,7 @@ pub(super) fn collect_cast_triggers(
             priority_paid_exile: from == Zone::Exile,
             spell: txn.object_before(entry.source_id()?)?,
             announcement: None,
-            targets: RulesTxn::targeted_permanents(entry).into_iter().collect(),
+            targets: entry.targets.distinct(),
             target_facts: vec![],
             comparison_types: vec![],
         }),

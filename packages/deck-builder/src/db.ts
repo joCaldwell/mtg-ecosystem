@@ -1,3 +1,4 @@
+import { searchName } from "./card-names.ts";
 import type { Actor } from "./actor.ts";
 import { Database } from "./sqlite.ts";
 import { mkdirSync } from "node:fs";
@@ -10,7 +11,11 @@ export const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const DATA_DIR = resolve(process.env.DECKBUILDER_DATA ?? join(PKG_ROOT, "data"));
 export const DEFAULT_DB_PATH = resolve(process.env.DECKBUILDER_DB ?? join(DATA_DIR, "deck-builder.db"));
 
-export const SCHEMA_VERSION = 33;
+export const SCHEMA_VERSION = 36;
+
+// Step 34, from 33: the cards an act put on the maybe list, so undo can take
+// them off. They are outside the deck, so log_cards does not hold them.
+const LOG_SHORTLISTED = "shortlisted TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(shortlisted))";
 
 // Step 33, from 32: private viewer-only archived replay attachment for a
 // finished game, separate from public round summaries.
@@ -243,6 +248,41 @@ CREATE TABLE comments_off (
 // statement's text, comments inside it included, in sqlite_master, and an
 // existing file keeps the text it was made with: change a statement only
 // together with a step that brings existing files to the same text.
+const PROPOSAL_ITEMS = `CREATE TABLE proposal_items (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  proposal_id INTEGER NOT NULL REFERENCES proposals(id) ON DELETE CASCADE,
+  action      TEXT NOT NULL CHECK (action IN ('add', 'cut', 'printing')),
+  oracle_id   TEXT NOT NULL REFERENCES cards(oracle_id),
+  slot_id     INTEGER,
+  secondary_slot_ids_json TEXT,
+  -- Spec §8.1: an accepted cut moves the card to the maybe list instead of
+  -- out of the deck. Only ever set on a cut.
+  to_maybe    INTEGER NOT NULL DEFAULT 0 CHECK (to_maybe IN (0, 1)),
+  reason      TEXT NOT NULL,
+  group_id    TEXT,
+  status      TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'rejected')),
+  resolved_at TEXT,
+  printings TEXT
+);`;
+
+const LOG_CARDS = `CREATE TABLE log_cards (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  log_id     INTEGER NOT NULL REFERENCES log(id) ON DELETE CASCADE,
+  deck_id    INTEGER NOT NULL,
+  oracle_id  TEXT NOT NULL,
+  card_name  TEXT NOT NULL,
+  -- The change in question. For a rejection it is what was proposed and not
+  -- done; for every other kind it is what was applied.
+  action     TEXT NOT NULL CHECK (action IN ('add', 'cut', 'printing', 'role')),
+  quantity   INTEGER NOT NULL DEFAULT 1,
+  item_id    INTEGER,
+  -- The proposer's reason for this item, kept beside the ruling.
+  reason     TEXT NOT NULL DEFAULT '',
+  -- Undo payload: for a cut, how the row looked before; for a role change,
+  -- the role it had.
+  before_json TEXT
+);`;
+
 const SCHEMA = `
 -- Explicit physical evidence survives deck membership, forks and deletion.
 -- NULL quantities mean unknown, never a count derived from deck appearances.
@@ -291,7 +331,7 @@ CREATE TABLE cards (
   search_text      TEXT NOT NULL,
   -- oracle text including reminder text; what fo: searches
   full_search_text TEXT NOT NULL
-, artist TEXT);
+, artist TEXT, search_name TEXT NOT NULL DEFAULT '');
 
 -- Exact-resolution table (contract §4.3): full name plus each face name,
 -- normalized. Never used for fuzzy matching.
@@ -433,21 +473,7 @@ CREATE TABLE proposals (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 , base_revision INTEGER, disposition TEXT NOT NULL DEFAULT 'current', superseded_by INTEGER, author_user_id INTEGER NOT NULL DEFAULT 1 REFERENCES users(id), author_via TEXT NOT NULL DEFAULT 'ui' CHECK (author_via IN ('ui','agent')), author_label TEXT NOT NULL DEFAULT 'ui', author_token_id INTEGER REFERENCES agent_tokens(id), author_oauth_client_id TEXT);
 
-CREATE TABLE proposal_items (
-  id          INTEGER PRIMARY KEY AUTOINCREMENT,
-  proposal_id INTEGER NOT NULL REFERENCES proposals(id) ON DELETE CASCADE,
-  action      TEXT NOT NULL CHECK (action IN ('add', 'cut')),
-  oracle_id   TEXT NOT NULL REFERENCES cards(oracle_id),
-  slot_id     INTEGER,
-  secondary_slot_ids_json TEXT,
-  -- Spec §8.1: an accepted cut moves the card to the maybe list instead of
-  -- out of the deck. Only ever set on a cut.
-  to_maybe    INTEGER NOT NULL DEFAULT 0 CHECK (to_maybe IN (0, 1)),
-  reason      TEXT NOT NULL,
-  group_id    TEXT,
-  status      TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'rejected')),
-  resolved_at TEXT
-);
+${PROPOSAL_ITEMS}
 
 -- The rulings log (contract §8) is the version history. One row per act: a
 -- ruling on one or more proposal items, a direct edit, an import, an undo.
@@ -473,25 +499,9 @@ CREATE TABLE log (
   -- Spec §8.4: unset until an agent has read this entry.
   reviewed_at   TEXT,
   ts            TEXT NOT NULL DEFAULT (datetime('now'))
-, user_id INTEGER NOT NULL DEFAULT 1 REFERENCES users(id), author_user_id INTEGER NOT NULL DEFAULT 1 REFERENCES users(id), author_via TEXT NOT NULL DEFAULT 'ui' CHECK (author_via IN ('ui','agent')), author_label TEXT NOT NULL DEFAULT 'ui', hidden INTEGER NOT NULL DEFAULT 0 CHECK (hidden IN (0, 1)));
+, user_id INTEGER NOT NULL DEFAULT 1 REFERENCES users(id), author_user_id INTEGER NOT NULL DEFAULT 1 REFERENCES users(id), author_via TEXT NOT NULL DEFAULT 'ui' CHECK (author_via IN ('ui','agent')), author_label TEXT NOT NULL DEFAULT 'ui', hidden INTEGER NOT NULL DEFAULT 0 CHECK (hidden IN (0, 1)), ${LOG_SHORTLISTED});
 
-CREATE TABLE log_cards (
-  id         INTEGER PRIMARY KEY AUTOINCREMENT,
-  log_id     INTEGER NOT NULL REFERENCES log(id) ON DELETE CASCADE,
-  deck_id    INTEGER NOT NULL,
-  oracle_id  TEXT NOT NULL,
-  card_name  TEXT NOT NULL,
-  -- The change in question. For a rejection it is what was proposed and not
-  -- done; for every other kind it is what was applied.
-  action     TEXT NOT NULL CHECK (action IN ('add', 'cut', 'role')),
-  quantity   INTEGER NOT NULL DEFAULT 1,
-  item_id    INTEGER,
-  -- The proposer's reason for this item, kept beside the ruling.
-  reason     TEXT NOT NULL DEFAULT '',
-  -- Undo payload: for a cut, how the row looked before; for a role change,
-  -- the role it had.
-  before_json TEXT
-);
+${LOG_CARDS}
 
 -- Memories (contract §7). Rows, not files, so the app can attach one to a card
 -- or a deck and surface it without the agent going looking.
@@ -1027,6 +1037,34 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
         if (from < 31) db.exec(PERFORMANCE_INDEXES);
         if (from < 32) db.exec(GAME_HISTORY);
         if (from < 33) db.exec(GAME_REPLAYS);
+        if (from < 34) db.exec(`ALTER TABLE log ADD COLUMN ${LOG_SHORTLISTED}`);
+        if (from < 35) addSearchNames(db);
+      }
+      if (Number(version) < 36) {
+        db.exec(`CREATE TABLE IF NOT EXISTS printing_catalog (
+          id TEXT PRIMARY KEY, oracle_id TEXT NOT NULL, set_code TEXT NOT NULL,
+          number TEXT NOT NULL, front INTEGER, back INTEGER, facts TEXT NOT NULL
+        ) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS printing_card ON printing_catalog(oracle_id);`);
+        if (version !== null && !db.prepare("SELECT 1 FROM pragma_table_info('proposal_items') WHERE name='printings'").get()) {
+          db.exec(`ALTER TABLE proposal_items RENAME TO old_items;
+            ${PROPOSAL_ITEMS}
+            INSERT INTO proposal_items (id, proposal_id, action, oracle_id, slot_id, secondary_slot_ids_json,
+              to_maybe, reason, group_id, status, resolved_at)
+            SELECT id, proposal_id, action, oracle_id, slot_id, secondary_slot_ids_json,
+              to_maybe, reason, group_id, status, resolved_at FROM old_items;
+            DROP TABLE old_items;
+            CREATE INDEX idx_proposal_items_proposal_status ON proposal_items(proposal_id, status);
+            ALTER TABLE log_cards RENAME TO old_cards;
+            ${LOG_CARDS}
+            INSERT INTO log_cards (id, log_id, deck_id, oracle_id, card_name, action, quantity, item_id, reason, before_json)
+            SELECT id, log_id, deck_id, oracle_id, card_name, action, quantity, item_id, reason, before_json FROM old_cards;
+            DROP TABLE old_cards;
+            CREATE INDEX idx_log_cards_card ON log_cards(deck_id, oracle_id);
+            CREATE INDEX idx_log_cards_log ON log_cards(log_id);`);
+        }
+        if (!db.prepare("SELECT 1 FROM pragma_table_info('deck_cards') WHERE name='printings'").get())
+          db.exec("ALTER TABLE deck_cards ADD COLUMN printings TEXT NOT NULL DEFAULT '[]'");
       }
       if (version !== String(SCHEMA_VERSION))
         db.prepare("INSERT INTO meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
@@ -1036,6 +1074,15 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
     db.exec("PRAGMA foreign_keys = ON");
   } catch (error) { db.close(); throw error; }
   return db;
+}
+
+// Step 35, from 34: each card's name as people type it (card-names.ts), which
+// a search by name reads. Ingest keeps it from then on.
+function addSearchNames(db: Database) {
+  db.exec("ALTER TABLE cards ADD COLUMN search_name TEXT NOT NULL DEFAULT ''");
+  const set = db.prepare("UPDATE cards SET search_name = ? WHERE oracle_id = ?");
+  for (const card of db.prepare("SELECT oracle_id, name FROM cards").all() as { oracle_id: string; name: string }[])
+    set.run(searchName(card.name), card.oracle_id);
 }
 
 // A file that already holds tables must say it is this version or 21 to 29;
@@ -1055,7 +1102,7 @@ function assertOurs(db: Database, path: string) {
   } catch {
     /* no meta table at all */
   }
-  if (found === String(SCHEMA_VERSION) || found === "32" || found === "31" || found === "30" || found === "29" || found === "28" || found === "27" || found === "26" || found === "25" || found === "24" || found === "23" || found === "22" || found === "21") return found;
+  if (found === String(SCHEMA_VERSION) || found === "35" || found === "34" || found === "33" || found === "32" || found === "31" || found === "30" || found === "29" || found === "28" || found === "27" || found === "26" || found === "25" || found === "24" || found === "23" || found === "22" || found === "21") return found;
   throw new SchemaError(
     `${path} is not a database this version of the deck builder can open ` +
       `(it reports schema ${found ?? "unknown"}; this version uses ${SCHEMA_VERSION}). ` +

@@ -1,3 +1,4 @@
+import { validatePicks, type Allocation } from "../printings.ts";
 import { priceResolver, type ResolvedPrice } from "../prices.ts";
 import { displayAuthor, requireActor } from "../actor.ts";
 import { requireDeckOwner } from "../actor.ts";
@@ -19,7 +20,8 @@ import { requireWritable, spendAction } from "../safety.ts";
 import { requireSuggester } from "../playgroups.ts";
 
 export interface ProposalItemInput {
-  action: "add" | "cut";
+  action: "add" | "cut" | "printing";
+  printings?: Omit<Allocation, "id">[];
   oracle_id: string;
   /** For an add: the slot to file the card in. Optional; slots never are required. */
   slot_id?: number | null;
@@ -43,7 +45,7 @@ export function createProposal(
   return withActivity(db, actor, "createProposal", () => {
     requireEditableDeck(db, actor, deckId);
     requireRevision(db, actor, deckId, input.expected_revision);
-    return insertProposal(db, actor, actor, authorOf(actor), deckId, input, true);
+    return insertProposal(db, actor, actor, authorOf(actor), deckId, input, true)!;
   }, result => ({ deckId: deckId, summary: `Created proposal #${result}` }));
 }
 
@@ -57,16 +59,16 @@ function insertProposal(
   deckId: number,
   input: { summary?: string; items: ProposalItemInput[] },
   reasons: boolean,
-): number {
+): number | null {
   const actor = reader;
-  const items = input.items ?? [];
-  if (!items.length) throw new ServiceError("A proposal needs at least one item");
+  const items: ProposalItemInput[] = [];
+  if (!input.items?.length) throw new ServiceError("A proposal needs at least one item");
 
   const seen = new Set<string>();
-  for (const item of items) {
+  for (const item of input.items) {
     const card = requireCardById(db, item.oracle_id);
-    if (item.action !== "add" && item.action !== "cut")
-      throw new ServiceError(`An item's action is 'add' or 'cut' (got '${item.action}')`);
+    if (item.action !== "add" && item.action !== "cut" && item.action !== "printing")
+      throw new ServiceError(`An item's action is 'add', 'cut' or 'printing' (got '${item.action}')`);
     if (reasons && !item.reason?.trim())
       throw new ServiceError(`The ${item.action} of ${card.name} needs a reason`);
     if (item.reason?.trim()) lintProse(db, item.reason);
@@ -78,6 +80,10 @@ function insertProposal(
 
     const row = findDeckCard(db, actor, deckId, item.oracle_id);
     const inDeck = !!row && !row.maybe;
+    if (item.action === "printing") {
+      if (!inDeck || !item.printings) throw new ServiceError("Choose printings for a card in the deck.");
+      item.printings = validatePicks(db, item.oracle_id, item.printings, row!.quantity);
+    } else if (item.printings) throw new ServiceError("Use a printing item to set printings.");
     if (item.action === "cut" && !inDeck)
       throw new ServiceError(`${card.name} is not in the deck, so it cannot be proposed as a cut`);
     if (item.action === "add" && inDeck && row!.quantity >= copyLimit(card))
@@ -115,13 +121,17 @@ function insertProposal(
          WHERE p.deck_id = ? AND pi.oracle_id = ? AND pi.action = ? AND pi.status = 'pending' AND p.status = 'open'`,
       )
       .get(deckId, item.oracle_id, item.action) as { id: number } | undefined;
-    if (pending)
+    // Validate the entire suggestion before dropping pending items. Otherwise
+    // a duplicated card or invalid reason could reveal a private proposal.
+    if (!pending) items.push(item);
+    else if (reader.user_id === author.user_id)
       throw new ServiceError(
         `Proposal #${pending.id} already has a pending ${item.action} of ${card.name}. ` +
           `Wait for the owner's decision on it.`,
       );
   }
   if (input.summary) lintProse(db, input.summary);
+  if (!items.length) return null;
 
   return withTransaction(db, () => {
     const r = db
@@ -129,8 +139,8 @@ function insertProposal(
       .run(deckId, (input.summary ?? "").trim(), compactAuthor, requireDeck(db, actor, deckId).revision, author.user_id, author.via, author.label, author.token_id ?? null, author.oauth_client_id ?? null);
     const proposalId = Number(r.lastInsertRowid);
     const ins = db.prepare(
-      `INSERT INTO proposal_items (proposal_id, action, oracle_id, slot_id, secondary_slot_ids_json, to_maybe, reason, group_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO proposal_items (proposal_id, action, oracle_id, slot_id, secondary_slot_ids_json, to_maybe, reason, group_id, printings)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     for (const item of items)
       ins.run(
@@ -142,6 +152,7 @@ function insertProposal(
         item.to_maybe ? 1 : 0,
         (item.reason ?? "").trim(),
         item.group?.trim() || null,
+        item.printings ? JSON.stringify(item.printings) : null,
       );
     return proposalId;
   });
@@ -158,10 +169,6 @@ export function suggestChanges(db: Database, actor: Actor, slug: string, input: 
   const deck = requireViewableDeck(db, actor, slug);
   requireSuggester(db, actor, deck.id);
   if (deck.category === "archived") throw new ServiceError(`"${deck.name}" is archived, so it takes no suggestions`, 409);
-  // A change already waiting for the owner is left out: the owner's pending
-  // proposals are private, so a suggester is never told which ones exist.
-  const waiting = db.prepare(`SELECT 1 FROM proposal_items pi JOIN proposals p ON p.id = pi.proposal_id
-    WHERE p.deck_id = ? AND pi.oracle_id = ? AND pi.action = ? AND pi.status = 'pending' AND p.status = 'open'`);
   const changes = Array.isArray(input.changes) ? input.changes : [];
   const asked: ProposalItemInput[] = [];
   changes.forEach((raw: unknown, index: number) => {
@@ -184,13 +191,9 @@ export function suggestChanges(db: Database, actor: Actor, slug: string, input: 
     if (card && (card.ci_mask & ~deck.ci_mask)) throw new ServiceError(`${card.name} is outside the deck's colour identity`);
   }
   spendAction(db, actor, "suggestion");
-  // Everything already waiting: the answer looks like any other send, so
-  // pending proposals cannot be probed; the owner already has these changes.
-  const items = asked.filter(i => !waiting.get(deck.id, i.oracle_id, i.action));
-  if (!items.length) return { id: null, owner: deck.user_id, deck_id: deck.id };
   const owner: Actor = { user_id: deck.user_id, via: "ui", label: "ui" };
   const handle = (db.prepare("SELECT handle FROM users WHERE id = ?").get(actor.user_id) as { handle: string }).handle;
-  const id = withTransaction(db, () => insertProposal(db, owner, actor, `@${handle}`, deck.id, { summary: note, items }, false));
+  const id = withTransaction(db, () => insertProposal(db, owner, actor, `@${handle}`, deck.id, { summary: note, items: asked }, false));
   return { id, owner: deck.user_id, deck_id: deck.id };
 }
 export const SUGGESTION_NOTE = 1000;
@@ -202,7 +205,8 @@ const SUGGESTION_REASON = 500;
 export interface ProposalItemView extends ResolvedPrice {
   id: number;
   proposal_id: number;
-  action: "add" | "cut";
+  action: "add" | "cut" | "printing";
+  printings?: Allocation[];
   oracle_id: string;
   card_name: string;
   mana_cost: string | null;
@@ -247,14 +251,14 @@ export interface ProposalView {
    * owner's own decisions during a review never make the rest stale. */
   stale: boolean;
   /** The cards those changes touched, newest first. */
-  changed_since: Array<{ oracle_id: string; card_name: string; action: "add" | "cut" | "role" }>;
+  changed_since: Array<{ oracle_id: string; card_name: string; action: "add" | "cut" | "role" | "printing" }>;
   disposition: "current" | "withdrawn" | "superseded";
   superseded_by: number | null;
   supersedes: number[];
   is_current: boolean;
 }
 
-const ITEM_SELECT = `SELECT pi.id, pi.proposal_id, pi.action, pi.oracle_id, c.name AS card_name,
+const ITEM_SELECT = `SELECT pi.id, pi.proposal_id, pi.printings AS picks, pi.action, pi.oracle_id, c.name AS card_name,
        c.mana_cost, c.type_line, c.oracle_text, c.power, c.toughness, c.loyalty, c.image_small, c.image_normal, c.image_art_crop,
        pi.slot_id, s.name AS slot_name, pi.secondary_slot_ids_json, pi.to_maybe, pi.reason, pi.group_id, pi.status
   FROM proposal_items pi JOIN cards c ON c.oracle_id = pi.oracle_id
@@ -283,8 +287,9 @@ function withItems(db: Database, actor: Actor, rows: Array<Omit<ProposalView, "i
   const stmt = db.prepare(ITEM_SELECT);
   return rows.map(p => {
     const slots = new Map(listSlots(db, actor, p.deck_id).map(s => [s.id, s.name]));
-    const items = priceResolver(db, actor).resolve(stmt.all(p.id) as unknown as (ProposalItemView & { secondary_slot_ids_json: string | null })[]).map(raw => {
-      const { secondary_slot_ids_json: json, ...item } = raw;
+    const items = priceResolver(db, actor).resolve(stmt.all(p.id) as unknown as (ProposalItemView & { picks: string | null; secondary_slot_ids_json: string | null })[]).map(raw => {
+      const { secondary_slot_ids_json: json, picks, ...item } = raw;
+      if (picks) item.printings = JSON.parse(picks);
       const current = findDeckCard(db, actor, p.deck_id, item.oracle_id);
       const proposedPrimary = item.slot_id != null && slots.has(item.slot_id) ? item.slot_id : null;
       const primary = item.action === "add" && item.status === "pending"
@@ -340,10 +345,11 @@ export function getProposal(db: Database, actor: Actor, proposalId: number, forW
 // ---------- decision ----------
 
 interface ItemRow {
+  picks: string | null;
   id: number;
   proposal_id: number;
   deck_id: number;
-  action: "add" | "cut";
+  action: "add" | "cut" | "printing";
   oracle_id: string;
   slot_id: number | null;
   secondary_slot_ids_json: string | null;
@@ -353,7 +359,7 @@ interface ItemRow {
   status: string;
 }
 
-const ITEM_ROW = `SELECT pi.id, pi.proposal_id, p.deck_id, pi.action, pi.oracle_id, pi.slot_id,
+const ITEM_ROW = `SELECT pi.id, pi.proposal_id, p.deck_id, pi.printings AS picks, pi.action, pi.oracle_id, pi.slot_id,
        pi.secondary_slot_ids_json, pi.to_maybe, pi.reason, pi.group_id, pi.status
   FROM proposal_items pi JOIN proposals p ON p.id = pi.proposal_id`;
 
@@ -421,7 +427,8 @@ export function acceptItems(
 
   return withTransaction(db, () => {
     // Cuts first: a swap that replaces a commander needs the seat free.
-    const changes: Change[] = [...items]
+    const printing = items.filter(i => i.action === "printing");
+    const changes: Change[] = items.filter(i => i.action !== "printing")
       .sort((a, b) => Number(a.action === "add") - Number(b.action === "add"))
       .map((i) =>
         i.action === "add"
@@ -443,6 +450,8 @@ export function acceptItems(
       );
     const logId = applyChanges(db, actor, deckId, changes, {
       kind: "accept",
+      printings: new Map(printing.map(i => [i.oracle_id, JSON.parse(i.picks!)])),
+      printingItems: new Map(printing.map(i => [i.oracle_id, i])),
       decision_reason: reason,
       proposal_id: items[0].proposal_id,
     });
@@ -481,7 +490,7 @@ export function rejectItems(
         kind: "reject",
         summary:
           cards.length === 1
-            ? `Skipped ${cards[0].action === "add" ? "adding" : "cutting"} ${cards[0].card_name}`
+            ? `Skipped ${cards[0].action === "add" ? "adding" : cards[0].action === "printing" ? "changing printings for" : "cutting"} ${cards[0].card_name}`
             : `Skipped ${cards.length} proposed changes`,
         decision_reason: reason,
         proposal_id: items[0].proposal_id,

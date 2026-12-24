@@ -1,147 +1,115 @@
 //! Builders and target-set helpers for [`SpellProgram`], delayed [`kir::Node`]s, and [`PermanentCompletion`].
-use crate::kir::Context;
+use crate::kir::{Context, TargetKind};
 use crate::{
-    CardKind, CastKeyword, Chooser, EvaluationStage, FunctioningZone, Instruction, KeywordAbility,
-    PermanentCompletion, PermanentFilter, SpellProgram, SpellResolution, SpellTiming,
-    TargetAnnouncement, TargetDomain, TargetSpec, kir,
+    CardKind, CastKeyword, FunctioningZone, Instruction, KeywordAbility, PermanentCompletion,
+    SpellProgram, SpellResolution, SpellTiming, TargetRoute, TargetSpec, TriggeredAbility, kir,
 };
 
 impl SpellProgram {
-    pub fn has_optional_targets(&self) -> bool {
-        self.targets
-            .iter()
-            .any(|target| target.announcement.optional)
-    }
-
-    /// CR 601.2c: every mandatory occurrence requires a pick, even after an optional one.
-    pub fn minimum_target_count(&self) -> usize {
-        self.targets
-            .iter()
-            .filter(|target| !target.announcement.optional)
-            .count()
-    }
-
-    /// CR 115.3, 608.2b: one instruction acts on every announced
-    /// target as one set ("destroy target A and up to one other target B").
-    /// An unchosen or illegal optional slot leaves the set smaller; it does
-    /// not skip the instruction. With a variable number of targets, a
-    /// sequence's one step that reads them may be that action: the other
-    /// steps read its result, which may be empty (CR 608.2c, 608.2h).
+    /// CR 115.3, 608.2b: one instruction acts on every pick of the target
+    /// groups it names as one set ("destroy target A and up to one other
+    /// target B"). An unchosen or illegal pick leaves the set smaller; it
+    /// does not skip the instruction. A sequence's one step that reads
+    /// targets may be that action: the other steps read its result, which
+    /// may be empty (CR 608.2c, 608.2h).
     pub fn whole_target_set(&self, node: &kir::Node) -> bool {
-        let node = match node {
-            kir::Node::Seq(steps) if self.variable_target_count.is_some() => {
-                let Some(step) = kir::Node::sole_target_reader(steps) else {
-                    return false;
-                };
-                step
-            }
-            node => node,
+        let node = match node.unnamed() {
+            kir::Node::Seq(steps) => match kir::Node::sole_target_reader(steps) {
+                Some(step) => step,
+                None => return false,
+            },
+            _ => node,
         };
-        // CR 401.4, 701.24d: cards of your graveyard go to your library
-        // together, which is still shuffled when none were chosen.
-        // CR 608.2f: those returned to the battlefield enter together.
-        let own = matches!(
-            node.verb(),
-            Some(kir::Verb::Move {
-                to: kir::Destination::Library { .. } | kir::Destination::Battlefield { .. },
-                ..
+        let shuffler = Self::target_shuffler(node);
+        kir::target_slots(node).iter().all(|&slot| {
+            self.targets.get(slot as usize).is_some_and(|target| {
+                shuffler == Some(slot)
+                    || target.permanent().is_some()
+                    || target.route() == Some(TargetRoute::Object)
+                    // CR 115.4, 120.3: only damage acts on players and
+                    // permanents alike.
+                    || target.route() == Some(TargetRoute::Entity)
+                        && matches!(node.verb(), Some(kir::Verb::Damage { .. }))
             })
-        );
-        // CR 608.2d, 608.2g: cards in any graveyard are cast one at a time,
-        // or enter together once chosen among the targets.
-        let graveyard = matches!(node, kir::Node::Choose { .. })
-            || matches!(node.verb(), Some(kir::Verb::Play { .. }));
-        // CR 115.4, 120.3: only damage acts on players and permanents alike.
-        let damage = self.variable_target_count.is_some()
-            && matches!(node.verb(), Some(kir::Verb::Damage { .. }));
-        self.targets.iter().all(|target| {
-            target.domain.is_battlefield_permanent()
-                || own
-                    && matches!(
-                        target.domain,
-                        TargetDomain::OwnGraveyardCard | TargetDomain::OwnGraveyardCreatureCard
-                    )
-                || graveyard && matches!(target.domain, TargetDomain::GraveyardCard { .. })
-                || damage && target.domain == TargetDomain::AnyDamageTarget
-        }) && node.batches_targets(self.targets.len())
+        }) && node.batches_targets()
     }
 
-    /// The variable bound for a single simultaneous target occurrence.
-    pub fn variable_target_count(&self) -> Option<&kir::VariableTargetCount> {
-        self.variable_target_count.as_ref()
-    }
-
-    /// CR 601.2c: the player set of a per-player occurrence, one optional
-    /// pick per member.
-    pub fn per_player_targets(&self) -> Option<&kir::PlayerExpr> {
-        match &self.variable_target_count {
-            Some(kir::VariableTargetCount::PerPlayer { players }) => Some(players),
+    /// CR 701.24c: the target player a move tells to shuffle cards in.
+    fn target_shuffler(node: &kir::Node) -> Option<u32> {
+        match node.verb()? {
+            kir::Verb::Move { to, .. } => to.shuffles()?.target_slot(),
             _ => None,
         }
     }
 
-    /// CR 601.2c, 115.6: the fewest and most objects the program announces
-    /// for its targets, with `eligible` legal objects and the announced X.
-    /// A counted or independent program announces its required slots and
-    /// at most every slot; a variable occurrence reads
-    /// [`kir::VariableTargetCount`]. `None` when an X it needs is
-    /// unannounced; an X past `u32` saturates, a negative X reads zero
-    /// (CR 107.1b). The one minimum every seat, copy and search reads.
-    pub fn target_count_bounds(
-        &self,
-        eligible: u32,
-        x: Option<&crate::Quantity>,
-    ) -> Option<(u32, u32)> {
-        let required = self.minimum_target_count() as u32;
-        let x = x.map(|x| match x.to_u32() {
-            Some(x) => x,
-            None if x.is_negative() => 0,
-            None => u32::MAX,
-        });
-        Some(match &self.variable_target_count {
-            Some(kir::VariableTargetCount::Any) => (required, eligible),
-            Some(kir::VariableTargetCount::X) if required == 0 => (0, x?.min(eligible)),
-            Some(kir::VariableTargetCount::X) => (x?, x?),
-            // Each pick is optional; one per player is checked per pick.
-            Some(kir::VariableTargetCount::PerPlayer { .. }) => (0, eligible),
-            // CR 601.2c: announcement caps the pick at the computed count
-            // (core `target_decision`); afterwards any announced tuple of an
-            // optional occurrence holds. An exact count is at least what no
-            // payment announces; core reads the payments.
-            Some(kir::VariableTargetCount::Computed { count }) => {
-                let least = count.per_payment().map_or(0, |count| count.base);
-                (if required == 0 { 0 } else { least }, eligible)
-            }
-            None => (required, self.targets.len() as u32),
-        })
+    /// CR 608.2b: an instruction that needs a pick which was not chosen, or
+    /// is now an illegal target, does nothing. Any other still executes, and
+    /// its own actions on that pick do nothing. A player who is an illegal
+    /// target performs no action, so shuffles no card in.
+    pub fn skips_without(&self, node: &kir::Node, target: kir::TargetUse) -> bool {
+        Self::target_shuffler(node) == Some(target.slot)
+            || !self.whole_target_set(node)
+                && !node.acts_without_target(target)
+                && kir::needs_target(node, target)
     }
 
-    /// CR 115.3, 601.2c: the number of objects one printed counted target
-    /// occurrence ("two target", "up to three target") announces. Its slots
-    /// share one domain and filter; slot zero keeps the archive selection
-    /// identity and slot `k` appends `/k`. No other compiler route mints a
-    /// `/` identity, so the shape alone identifies the group. A group is one
-    /// decision whose picks are distinct objects. Its required slots come
-    /// first ("one or two target creatures": one required, one optional).
-    pub fn target_group(&self) -> Option<usize> {
-        let [first, rest @ ..] = self.targets.as_slice() else {
-            return None;
-        };
-        (!rest.is_empty()
-            && !first.selection_id.contains('/')
-            && rest.iter().enumerate().all(|(index, spec)| {
-                spec.selection_id == format!("{}/{}", first.selection_id, index + 1)
-                    && spec.domain == first.domain
-                    && spec.filter == first.filter
-                    && spec.chooser == first.chooser
-                    && spec.stage == first.stage
-                    && spec.announcement.distinct_from == first.announcement.distinct_from
-            })
-            && self
-                .targets
-                .windows(2)
-                .all(|pair| pair[0].announcement.optional <= pair[1].announcement.optional))
-        .then_some(self.targets.len())
+    /// CR 608.2b-c: whether an instruction does exactly its other work when
+    /// this pick is absent, by [`Self::skips_without`] or because each
+    /// action that reads the pick acts on it alone.
+    pub fn survives_without(&self, node: &kir::Node, target: kir::TargetUse) -> bool {
+        if !kir::target_uses(node).contains(&target)
+            || self.whole_target_set(node)
+            || node.acts_without_target(target)
+            || kir::needs_target(node, target)
+        {
+            return true;
+        }
+        let survives = |node: &kir::Node| self.survives_without(node, target);
+        match node.unnamed() {
+            kir::Node::Seq(steps) => steps.iter().all(survives),
+            // CR 608.2h: a condition on an absent target doesn't hold, and
+            // its opposite doesn't either.
+            kir::Node::If {
+                condition,
+                then,
+                otherwise,
+            } => {
+                let free = kir::target_free_condition(condition);
+                (free || otherwise.is_none() && condition.fails_without(target))
+                    && survives(then)
+                    && otherwise.as_deref().is_none_or(survives)
+            }
+            kir::Node::Optional { node, .. } => survives(node),
+            // CR 118.12: the same payment is offered, unless it reads the
+            // target.
+            kir::Node::IfPays { node: then, .. } => {
+                !kir::target_uses(&node.bare()).contains(&target) && survives(then)
+            }
+            // CR 608.2f: the members that are there act.
+            kir::Node::ForEach { over, body, .. } => {
+                let group = matches!(
+                    over,
+                    kir::Domain::Objects {
+                        set: kir::SetExpr::Targets { .. },
+                    }
+                );
+                (group || !kir::target_uses(&node.bare()).contains(&target)) && survives(body)
+            }
+            _ => false,
+        }
+    }
+
+    /// CR 601.2d: the group whose picks the announced division is among: the
+    /// one whose shares are read.
+    pub fn divided_group(&self) -> Option<&TargetSpec> {
+        self.division.as_ref()?;
+        let mut slot = None;
+        for Instruction::Kernel { node, .. } in &self.instructions {
+            kir::visit_verbs(node, &mut |verb| {
+                slot = slot.or_else(|| verb.divided_slot())
+            });
+        }
+        self.targets.get(slot? as usize)
     }
     /// CR 608.2: a spell that resolves by following its instructions, cast
     /// from and functioning on the stack, with no costs or targets yet.
@@ -150,7 +118,6 @@ impl SpellProgram {
             timing,
             resolution: SpellResolution::Instructions,
             functioning_zone: FunctioningZone::Stack,
-            variable_target_count: None,
             division: None,
             targets: vec![],
             instructions: vec![],
@@ -165,33 +132,23 @@ impl SpellProgram {
     pub fn mutating(&self) -> Self {
         self.clone()
             .with_resolution(SpellResolution::Merge)
-            .with_targets([TargetSpec {
-                slot: 0,
-                mode: None,
-                selection_id: CastKeyword::Mutate.wire_name().into(),
-                chooser: Chooser::Controller,
-                stage: EvaluationStage::Announcement,
-                domain: TargetDomain::BattlefieldPermanent,
-                announcement: TargetAnnouncement::default(),
-                filter: Some(PermanentFilter {
-                    types: vec![CardKind::Creature],
-                    non_types: vec![],
-                    non_colors: vec![],
-                    opponent: false,
-                    tapped: false,
-                    power: None,
-                    predicate: Some(kir::Pred(vec![
-                        kir::Atom::NotSubtype {
-                            subtype: "Human".into(),
+            .with_targets([TargetSpec::new(
+                0,
+                CastKeyword::Mutate.wire_name(),
+                vec![TargetKind::permanent(kir::Pred(vec![
+                    kir::Atom::Type {
+                        kind: CardKind::Creature,
+                    },
+                    kir::Atom::NotSubtype {
+                        subtype: "Human".into(),
+                    },
+                    kir::Atom::OwnedBy {
+                        player: kir::PlayerExpr::OwnerOf {
+                            object: kir::Ref::Source,
                         },
-                        kir::Atom::OwnedBy {
-                            player: kir::PlayerExpr::OwnerOf {
-                                object: kir::Ref::Source,
-                            },
-                        },
-                    ])),
-                }),
-            }])
+                    },
+                ]))],
+            )])
     }
     /// CR 702.103b: this permanent spell cast bestowed.
     pub fn bestowed(&self) -> Self {
@@ -234,9 +191,10 @@ impl SpellProgram {
             .with_targets([TargetSpec::new(
                 slot,
                 CastKeyword::Awaken.wire_name(),
-                TargetDomain::ControlledBattlefieldPermanent,
-            )
-            .with_filter(PermanentFilter::any().with_types([CardKind::Land]))])
+                vec![TargetKind::permanent(kir::Pred::lands_you_control(
+                    Context::Spell,
+                ))],
+            )])
             .with_instructions([
                 Instruction::act(counters, block),
                 Instruction::act(becomes, block),
@@ -275,26 +233,28 @@ impl SpellProgram {
 }
 
 impl kir::Node {
-    /// CR 603.7: register a movement of the permanent `from` supplies.
+    /// CR 603.7: at the beginning of the next `step`, move the permanent
+    /// `from` supplies.
     pub fn delayed_permanent_move(
         block: u32,
-        event: kir::DelayedEvent,
+        step: crate::BeginningStep,
         from: kir::TakeFrom,
         to: kir::Destination,
     ) -> Self {
         let what = kir::SetExpr::kept(0);
         Self::delayed_act(
             block,
-            event,
+            (step, kir::PlayerExpr::EachPlayer),
             from,
             vec![kir::Node::Do(kir::Verb::Move { what, to })],
         )
     }
 
-    /// CR 603.7: `body`, which reads what the trigger takes as entry 0.
+    /// CR 603.7: at the beginning of the next `step` of `active`, `body`,
+    /// which reads what the trigger takes as entry 0.
     fn delayed_act(
         block: u32,
-        event: kir::DelayedEvent,
+        (step, active): (crate::BeginningStep, kir::PlayerExpr),
         from: kir::TakeFrom,
         body: Vec<kir::Node>,
     ) -> Self {
@@ -304,9 +264,12 @@ impl kir::Node {
             node,
         }));
         kir::Node::Delayed {
-            event,
+            ability: Box::new(TriggeredAbility::created(
+                kir::EventPattern::StepBegins { step, active },
+                program,
+            )),
+            waits: kir::Waits::next(),
             take: vec![kir::Take { id: 0, from }],
-            program: Box::new(program),
         }
     }
 
@@ -314,30 +277,17 @@ impl kir::Node {
     /// card from exile without paying its mana cost." The keyword line
     /// `block` prints it; the card it takes is the exiled one (CR 400.7).
     pub fn rebound(block: u32) -> Self {
-        let mut body = SpellProgram::instructions(SpellTiming::Instant);
-        body.instructions.push(Instruction::Kernel {
-            source_block: block,
-            node: kir::Node::Do(kir::Verb::Play {
-                what: kir::SetExpr::kept(0),
-                action: kir::PlayAction::Cast,
-                spell: kir::Pred::default(),
-                cost: kir::PlayCost::Free,
-                any_number: false,
-                graveyard_exile: false,
-            }),
+        let play = kir::Node::Do(kir::Verb::Play {
+            what: kir::SetExpr::kept(0),
+            action: kir::PlayAction::Cast,
+            spell: kir::Pred::default(),
+            cost: kir::PlayCost::Free,
+            any_number: false,
+            graveyard_exile: false,
         });
-        kir::Node::Delayed {
-            event: kir::DelayedEvent::step(
-                crate::BeginningStep::Upkeep,
-                kir::PlayerExpr::you(kir::Context::Triggered),
-                None,
-            ),
-            take: vec![kir::Take {
-                id: 0,
-                from: kir::TakeFrom::Became,
-            }],
-            program: Box::new(body),
-        }
+        let you = kir::PlayerExpr::you(kir::Context::Triggered);
+        let upkeep = (crate::BeginningStep::Upkeep, you);
+        Self::delayed_act(block, upkeep, kir::TakeFrom::Became, vec![play])
     }
 }
 
@@ -390,8 +340,7 @@ impl PermanentCompletion {
     /// What `body` does to the permanent at the beginning of the next end
     /// step.
     fn until_end_step(block: u32, grant_haste: bool, body: Vec<kir::Node>) -> Self {
-        let end =
-            kir::DelayedEvent::step(crate::BeginningStep::End, kir::PlayerExpr::EachPlayer, None);
+        let end = (crate::BeginningStep::End, kir::PlayerExpr::EachPlayer);
         Self {
             grant_haste,
             attacking: false,

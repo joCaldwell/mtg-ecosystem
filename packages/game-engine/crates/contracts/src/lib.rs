@@ -30,12 +30,12 @@ mod mana_production;
 pub mod mana_spend;
 mod mana_units;
 mod play_window;
-mod power_filtered_removal;
 pub mod predefined_tokens;
 mod quantity;
 mod remembered;
 mod requirements;
 mod spell;
+mod spent_mana;
 mod strict_io;
 pub mod strict_value;
 mod targets;
@@ -103,14 +103,12 @@ pub use spell::{
     ConditionalModeCount, ModalCountCondition, ModalSpell, ModeCost, SpellProgram, SpellResolution,
     SpellTiming,
 };
+pub use spent_mana::{SpentGoal, SpentMeasure, SpentRead, SpentReader, spent_reads};
 pub use strict_io::{
     BUFFER as STRICT_IO_BUFFER, JsonByteProof, strict_read_seekable,
     strict_read_seekable_for_build, strict_read_seekable_verified,
 };
-pub use targets::{
-    CreaturePowerFilter, PermanentFilter, StackTargetClass, TargetAnnouncement, TargetDomain,
-    TargetSpec,
-};
+pub use targets::{Compared, TargetNumber, TargetRoute, TargetSpec, Together};
 pub use typed_land_search::BasicLandType;
 
 pub(crate) use kir::{Context, PlayerExpr, Verb};

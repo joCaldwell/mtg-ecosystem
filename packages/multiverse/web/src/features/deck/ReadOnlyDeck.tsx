@@ -1,3 +1,5 @@
+import { PrintDetails } from "./printing/Choices.tsx";
+import type { DeckCard } from "../../api/client.ts";
 // The read-only composition of a deck (contract §18.5, §11): the list by slot
 // or type, checks, the brief and engines, power, the price and its source, and
 // the decisions when there are any. The public page and the phone view are
@@ -34,6 +36,7 @@ const StatsPanel = lazy(() => import("./panel/StatsPanel.tsx").then(m => ({ defa
 const ChecksPanel = lazy(() => import("./panel/ChecksPanel.tsx").then(m => ({ default: m.ChecksPanel })));
 
 export interface ReadOnlyDeckProps {
+  printingAction?: (card: DeckCard) => ReactNode;
   model: ReadOnlyDeckModel;
   /** Owner phone views provide the view with memory marks. */
   useView?: () => DeckViewModel;
@@ -48,7 +51,7 @@ export interface ReadOnlyDeckProps {
 export function ReadOnlyDeck(props: ReadOnlyDeckProps) {
   return (
     <DeckListProvider state={props.model.list} tokens={props.model.tokens} readOnly viewer={props.model.viewer}>
-      <DeckUiProvider groupBy={props.lead ? "type" : undefined}>
+      <DeckUiProvider list={props.model.list} groupBy={props.lead ? "type" : undefined}>
         <ReadOnlyBody {...props} />
       </DeckUiProvider>
     </DeckListProvider>
@@ -71,7 +74,7 @@ function usePublicView(): DeckViewModel {
   }), [layout]);
 }
 
-function ReadOnlyBody({ model, header, lead, comments, useView = usePublicView }: ReadOnlyDeckProps) {
+function ReadOnlyBody({ model, printingAction, header, lead, comments, useView = usePublicView }: ReadOnlyDeckProps) {
   const ui = useDeckUi();
   // With the lead holding the thesis and price, a reader's Brief may have nothing left.
   const briefEmpty = !!lead && model.viewer && !model.brief.constraints_md.trim() && model.engines.length === 0
@@ -87,6 +90,7 @@ function ReadOnlyBody({ model, header, lead, comments, useView = usePublicView }
     return cards;
   }, [model.list]);
   const open = ui.openCard && !ui.openCard.token ? known.get(ui.openCard.oracleId) ?? ui.openCard.info : null;
+  const entry = open && model.list.cards.find(c => c.oracle_id === open.oracle_id);
   const openToken = ui.openCard?.token ? model.tokens.tokens.find((t) => t.oracle_id === ui.openCard!.oracleId) ?? null : null;
   const { openCardPanel } = ui;
   const close = () => openCardPanel(null);
@@ -203,7 +207,9 @@ function ReadOnlyBody({ model, header, lead, comments, useView = usePublicView }
               {comments && tab === "comments" && <section className={styles.section} aria-label="Comments">{comments.panel}</section>}
             </aside>
           </div>
-          <Suspense fallback={null}>{open && <CardSheet key={open.oracle_id} card={open} onClose={close} sheet={phone} />}</Suspense>
+          <Suspense fallback={null}>{open && <CardSheet key={open.oracle_id} card={open} onClose={close} sheet={phone}>
+            {entry && !entry.maybe && (printingAction ? printingAction(entry) : entry.printings && <PrintDetails card={entry} />)}
+          </CardSheet>}</Suspense>
           <Suspense fallback={null}>{openToken && <TokenSheet token={openToken} onClose={close} sheet={phone} />}</Suspense>
         </div>
       </DeckViewProvider>

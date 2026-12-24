@@ -1,5 +1,5 @@
 import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
-import { effectDuration, playerRules, type EffectNames, type VisibleEffect } from './live-effects.ts';
+import { effectDuration, effectWords, isRegeneration, playerRules, type EffectNames, type VisibleEffect } from './live-effects.ts';
 import { seatHandle, type View } from './live-printings.ts';
 import { latest, type Resolving, type Under } from './log-causes.ts';
 import { alike, both, isType, list, lower, plural, sameCard, seatOwns, seatWords, seen, shape, type Card, type Did, type LogEntry, type LogPart, type VisibleObject } from './log-lines.ts';
@@ -105,7 +105,7 @@ export function fileLines(entries: readonly LogEntry[], open: OpenResolution | n
 }
 /** A line under another opens no further: what it caused reads after it. */
 const flat = ({ details, digest, ...line }: LogEntry): LogEntry[] => (details ? [line, ...details] : [digest ? { ...line, digest } : line]);
-/** True when core sent nothing but markers. */
+/** True when core sent nothing that has a line: markers only. */
 const quiet = (events: readonly VisibleTableEvent[]) => events.every((e) => e.kind === 'batch');
 
 /** A view whose events were lost: a resolution still on the stack was only partly seen. */
@@ -199,9 +199,10 @@ function resolved(line: LogEntry, kids: readonly LogEntry[], { from, to, open }:
   }
   // A mutating spell merges with its target, whose handle stays (CR 702.140c), or enters by itself once that is illegal
   // (CR 702.140b); any other permanent spell is new, or fizzles.
-  if (row?.spell && row.targets.length && departed.destination?.zone === 'battlefield') {
+  const onto = (row?.targets ?? []).flatMap((t) => (t.entity === 'object' ? [t.object] : []));
+  if (row?.spell && onto.length && departed.destination?.zone === 'battlefield') {
     const merged = before.objects.some((o) => o.handle === departed.successor);
-    const alone = row.targets.every((t) => t.legal === false || !before.objects.some((o) => o.handle === t.current));
+    const alone = onto.every((t) => t.legal === false || !before.objects.some((o) => o.handle === t.current));
     if (merged) {
       // The merged creature lists its cards topmost first; two alike on top and bottom don't say which way it went.
       const pile = view.objects.find((o) => o.handle === departed.successor)?.merged ?? [], own = before.objects.find((o) => o.handle === row.spell)?.oracle_id;
@@ -247,14 +248,14 @@ function happened(text: string): string | null {
 /** What these effects did to permanents, for how long: one phrase for all that the same cards got
  * ("creatures you control got +3/+3 and gained trample this turn"). A new controller is core's own event. */
 function gained(made: readonly VisibleEffect[], by: number, view: View): Given[] {
-  const changed = made.filter((e) => e.kind === 'continuous' && e.mark.icon !== 'link' && e.cards?.length);
+  const changed = made.filter((e) => ((e.kind === 'continuous' && e.mark.icon !== 'link') || isRegeneration(e)) && e.cards?.length);
   // Core says which of these cards don't have a keyword it gives, as when they can't have it: those are left out.
   const got = changed.map((e) => ({ ...e, cards: e.cards!.filter((c) => !e.unmet_on?.some((u) => u.object === c)) })).filter((e) => e.cards.length && !(e.unmet && !e.unmet_on?.length));
   return grouped(got, (e) => [[...e.cards].sort(), e.duration]).flatMap((same): Given[] => {
     const cards = view.objects.filter((o) => same[0]!.cards.includes(o.handle)), only = cards.length === 1 ? cards[0]! : null;
     if (!cards.length) return [];
-    const past = same.map((e) => happened(e.text)), lasts = same[0]!.duration.duration === 'indefinite' ? '' : ` ${effectDuration(same[0]!, effectNames(view)).inline}`;
-    const does = `${past.every((p) => p !== null) ? ` ${past.join(' and ')}` : `: ${same.map((e) => (cards.some((o) => o.names?.some((n) => e.text.startsWith(n))) ? e.text : lower(e.text))).join(', ')}`}${lasts}`;
+    const past = same.map((e) => isRegeneration(e) ? 'will regenerate' : happened(effectWords(e))), lasts = same[0]!.duration.duration === 'indefinite' ? '' : ` ${effectDuration(same[0]!, effectNames(view)).inline}`;
+    const does = `${past.every((p) => p !== null) ? ` ${past.join(' and ')}` : `: ${same.map((e) => (cards.some((o) => o.names?.some((n) => e.text.startsWith(n))) ? effectWords(e) : lower(effectWords(e)))).join(', ')}`}${lasts}`;
     const names: LogPart[] = only ? [...(holder(only) === by ? [] : whoseIs(view, holder(only))), { object: only }] : list(cards);
     const parts = [...names, does];
     return [only ? { parts, phrase: parts, cards } : { parts, phrase: [all(cards, view), does], cards, brief: true }];
@@ -277,49 +278,66 @@ const whoseIs = (view: View, player: number): LogPart[] => (player === view.view
 /** What these rows' targets are in this view, or were when `last` seen. */
 export function aimsOf(rows: readonly StackRow[], view: View, name: LogStepViews['name'], last: Aimed): Aimed {
   const aims = new Map<string, readonly [readonly LogPart[], LogPart]>();
-  const keep = ({ announced }: StackRow['targets'][number], now: readonly [readonly LogPart[], LogPart] | undefined) => {
+  const keep = (announced: string, now: readonly [readonly LogPart[], LogPart] | undefined) => {
     const aim = now ?? last.get(announced);
     if (aim) aims.set(announced, aim);
   };
   for (const row of rows) {
-    for (const t of [...row.targets, ...(row.entity_targets ?? []).flatMap((e) => (e.entity === 'player' ? [] : [e.object]))]) {
-      const o = t.current ? view.objects.find((x) => x.handle === t.current) : undefined;
-      keep(t, o && [whoseIs(view, holder(o)), { object: o }]);
-    }
-    for (const t of row.stack_targets ?? []) {
-      const at = t.current ? view.stack.find((r) => r.handle === t.current) : undefined;
-      keep(t, at && [whoseIs(view, at.controller), name(at, view) ?? 'ability']);
+    for (const t of row.targets) {
+      if (t.entity === 'object') {
+        const o = t.object.current ? view.objects.find((x) => x.handle === t.object.current) : undefined;
+        keep(t.object.announced, o && [whoseIs(view, holder(o)), { object: o }]);
+      } else if (t.entity === 'stack') {
+        const at = t.current ? view.stack.find((r) => r.handle === t.current) : undefined;
+        keep(t.announced, at && [whoseIs(view, at.controller), name(at, view) ?? 'ability']);
+      }
     }
   }
   return aims;
+}
+
+/** Each spell or ability whose targets another changed (CR 115.7): what it targets now. */
+export function retargets(before: View, view: View, name: LogStepViews['name']): { readonly player: number; readonly parts: LogPart[] }[] {
+  return view.stack.flatMap((row) => {
+    const was = row.cast_complete && row.handle ? before.stack.find((r) => r.handle === row.handle && r.cast_complete) : undefined;
+    if (!was) return [];
+    const aims = aimsOf([row], view, name, new Map());
+    const announced = (t: StackRow['targets'][number] | undefined) => (t?.entity === 'object' ? t.object.announced : t?.entity === 'stack' ? t.announced : null);
+    const now = row.targets.flatMap((t, i): LogPart[][] => {
+      if (t.entity === 'player') return was.targets.some((o) => o.entity === 'player' && o.player === t.player) ? [] : [[seatWords(view, t.player)]];
+      const at = announced(t)!, [whose, what] = aims.get(at) ?? [];
+      return announced(was.targets[i]) !== at && what ? [[...whose!, what]] : [];
+    });
+    return now.length ? [{ player: row.controller, parts: [name(row, view) ?? 'An ability', ' now targets ', ...now.flatMap((t, i) => [...(i ? [', '] : []), ...t])] }] : [];
+  });
 }
 
 /** A stack row's targets in order with their shares of a divided amount
  * (CR 601.2d) and the chosen modes each is for, as the table words them
  * (live-stack `targetsOf`, `modesOf`). */
 function targeted(row: StackRow, { name, aimed, view }: LogStepViews, before: View, fizzled: boolean): { readonly parts: LogPart[]; readonly object?: VisibleObject; readonly gone?: readonly LogPart[]; readonly modes: readonly number[] }[] {
-  const seenAt = aimsOf([row], before, name, aimed), note = (t: StackRow['targets'][number]) => (t.legal === false ? [' (illegal)'] : []);
+  type Told = { readonly parts: LogPart[]; readonly object?: VisibleObject; readonly gone?: readonly LogPart[] };
+  const seenAt = aimsOf([row], before, name, aimed), note = (t: { readonly legal?: boolean | null }) => (t.legal === false ? [' (illegal)'] : []);
   // What it was, for one that left before this resolved, or as it did (CR 608.2b).
-  const left = (t: StackRow['targets'][number], unseen: string) => {
+  const left = (t: { readonly announced: string }, unseen: string) => {
     const [whose, what] = seenAt.get(t.announced) ?? [];
     return { parts: what ? [...whose!, what, ' (gone)'] : [unseen], gone: what ? [what] : [] };
   };
-  const object = (t: StackRow['targets'][number]) => {
+  const one = (t: StackRow['targets'][number]): Told => (t.entity === 'player' ? { parts: [seatWords(before, t.player)] } : t.entity === 'object' ? object(t.object) : onStack(t));
+  const object = (t: Extract<StackRow['targets'][number], { entity: 'object' }>['object']) => {
     const o = t.current ? before.objects.find((x) => x.handle === t.current) : undefined;
     if (!o || (fizzled && !view.objects.some((x) => x.handle === o.handle))) return left(t, 'a target that is gone');
     return { parts: [...whoseIs(before, holder(o)), { object: o }, ...note(t)], object: o };
   };
-  const player = (p: number) => ({ parts: [seatWords(before, p)] });
-  const onStack = (t: StackRow['targets'][number]) => {
+  const onStack = (t: Extract<StackRow['targets'][number], { entity: 'stack' }>) => {
     const target = t.current ? before.stack.find((r) => r.handle === t.current) : undefined;
     if (!target || (fizzled && !view.stack.some((r) => r.handle === target.handle))) return left(t, 'a stack target that is gone');
     return { parts: [...whoseIs(before, target.controller), name(target, before) ?? 'ability', ...note(t)] };
   };
-  const lists = { targets: row.targets.map(object), player_targets: (row.player_targets ?? []).map(player), stack_targets: (row.stack_targets ?? []).map(onStack),
-    entity_targets: (row.entity_targets ?? []).map((t) => (t.entity === 'player' ? player(t.player) : object(t.object))) };
-  return (['targets', 'player_targets', 'stack_targets', 'entity_targets'] as const).flatMap((list) => lists[list].map((t: { readonly parts: LogPart[]; readonly object?: VisibleObject; readonly gone?: readonly LogPart[] }, index) => ({ ...t,
-    modes: (row.mode_targets ?? []).flatMap((refs, mode) => (refs.some((ref) => ref.list === list && ref.index === index) ? [mode] : [])) })))
-    .map((t, i) => (row.divided?.[i] ? { ...t, parts: [...t.parts, ` (${row.divided[i]})`] } : t));
+  return row.targets.map((target, i) => {
+    const t = one(target), share = row.divided?.[i];
+    return { ...t, ...(share ? { parts: [...t.parts, ` (${share})`] } : {}), modes: (row.mode_targets ?? []).flatMap((at, mode) => (at.includes(i) ? [mode] : [])) };
+  });
 }
 
 /** True when two views differ in nothing but the stack object that left. */

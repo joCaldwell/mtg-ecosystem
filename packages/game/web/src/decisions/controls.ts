@@ -230,7 +230,9 @@ export function candidateOption(
   };
   const lender = lenderOf(index);
   // Core numbers options it words the same; one whose lender or player tells it apart needs no number.
-  const twin = () => !lender || context?.candidates?.some((other, i) => i !== index && other.text === label?.text && lenderOf(i) === lender);
+  // So does its price: "Pay · 1 {G}" would read as {1}{G}.
+  const costs = (l: typeof label) => l && [priceText(l), l.terms, l.less];
+  const twin = () => context?.candidates?.some((other, i) => i !== index && other.text === label?.text && lenderOf(i) === lender && String(costs(other)) === String(costs(label)));
   const ordinal = label?.ordinal && !promised && twin() ? ` · ${label.ordinal}` : '';
   const bearer = label?.trigger_source ? nameOf(label.trigger_source.object) : null;
   // Its own source is named already, unless what it saw tells it from another trigger of that source.
@@ -566,6 +568,13 @@ export function pickedWeight(weights: readonly string[], picks: readonly (readon
   return sum;
 }
 
+/** Whether the picks in a rule's slots all share one key, or all differ. */
+export function keysHold(rule: Extract<PickShape['rules'][number], { rule: 'keys' }>, picks: readonly (readonly number[])[]): boolean {
+  const keys = rule.slots.flatMap((slot) => picks[slot] ?? []).map((id) => rule.keys[id]);
+  const kinds = new Set(keys).size;
+  return rule.same ? kinds <= 1 : kinds === keys.length;
+}
+
 export type PickShape = Extract<Decision['shape'], { shape: 'pick' }>;
 
 /** A declaration's creatures as slots, for tables and forms that draft picks.
@@ -603,6 +612,8 @@ export function pickError(shape: PickShape, picks: readonly (readonly number[])[
       // A slot listed n times counts n times once it holds a pick.
       const n = rule.slots.filter((i) => (picks[i]?.length ?? 0) > 0).length;
       if (n < rule.min || n > rule.max) return 'Selection is outside the supplied count.';
+    } else if (rule.rule === 'keys') {
+      if (!keysHold(rule, picks)) return rule.same ? 'Choose candidates that match each other.' : 'Choose candidates that differ from each other.';
     } else {
       unreachable(rule);
     }

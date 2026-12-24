@@ -150,6 +150,8 @@
   border-radius: .625rem;
   transition: background var(--game-fast), border-color var(--game-fast), box-shadow var(--game-fast);
 }
+/* What a choice set beside its stack pushed no card before it (LaneView). */
+.lane[data-grown]:only-child { padding-inline-start: calc(.25rem + clamp(0px, 100% - .75rem - var(--game-lane-cards), var(--game-lane-grown))); }
 /* A lane past its smallest cards overlaps them, keeping each card's left edge
    and title. Every slot takes the shift and the lane's start pads it back, so
    a wrapped line's first card stays inside the lane and the cards stay centred. */

@@ -31,6 +31,7 @@ pub(crate) struct EventRoles {
     source_objects: u32,
     /// CR 400.3: every permanent the event sees die is a card you own.
     your_dead: bool,
+    source_card: bool,
     /// CR 607.2d: the event's mana is of the color the source chose.
     source_chosen_mana: bool,
     amount: Option<kir::EventAmountRole>,
@@ -73,6 +74,7 @@ impl EventRoles {
                         })
                     })
             }),
+            source_card: pattern.puts_source_card(),
             source_chosen_mana: pattern.produces_source_chosen(),
             amount: pattern
                 .supplies_amount(kir::EventAmountRole::Occurrence)
@@ -88,12 +90,33 @@ impl EventRoles {
         self.objects & (1 << role as u32) != 0
     }
 
+    /// The one object the event is about, for "with lesser power".
+    pub(crate) fn subject(self) -> Option<kir::EventObjectRole> {
+        use kir::EventObjectRole as Role;
+        [
+            Role::Entered,
+            Role::Died,
+            Role::Sacrificed,
+            Role::Attacked,
+            Role::DealtDamage,
+            Role::CastSpell,
+        ]
+        .into_iter()
+        .find(|&role| self.supplies_object(role))
+    }
+
     pub(crate) fn supplies_battlefield_object(self, role: kir::EventObjectRole) -> bool {
         self.battlefield_objects & (1 << role as u32) != 0
     }
 
     pub(crate) fn source_object(self, role: kir::EventObjectRole) -> bool {
         self.source_objects & (1 << role as u32) != 0
+    }
+
+    /// CR 113.6k: the event put the source card into the zone the ability
+    /// triggers from.
+    pub(crate) fn source_card(self) -> bool {
+        self.source_card
     }
 
     pub(crate) fn your_dead(self) -> bool {
@@ -106,6 +129,15 @@ impl EventRoles {
 
     pub(crate) fn has_source_object(self) -> bool {
         self.source_objects != 0
+    }
+
+    /// These roles and the players of `creator`, whom a trigger it creates
+    /// may still mean.
+    pub(crate) fn with_players_of(self, creator: Self) -> Self {
+        Self {
+            players: self.players | creator.players,
+            ..self
+        }
     }
 
     pub(crate) fn supplies(self, role: kir::EventPlayerRole) -> bool {

@@ -117,7 +117,7 @@ pub(in crate::compose) fn affinity_atoms(
         {
             vec![Atom::AnyOf {
                 alternatives: vec![
-                    Pred(vec![Atom::Legendary]),
+                    Pred(vec![Atom::LEGENDARY]),
                     Pred(vec![Atom::Type {
                         kind: CardKind::Artifact,
                     }]),

@@ -1,23 +1,19 @@
 use super::*;
+use crate::references::{Copied, copied};
 
-/// CR 201.2a, 205.3m, 105.2c: compare one characteristic against a
-/// proved operand. Resolve the original node before lowering the copy.
+/// CR 201.2a, 205.2a, 205.3m, 105.2c: compare one characteristic with that of
+/// other objects, which `resolve` names. Resolve the original node before
+/// lowering the copy.
 pub(crate) fn shared_value(
     printed: &ast::ObjectFilter,
     plain: &mut ast::ObjectFilter,
-    resolve: impl FnOnce(&ast::ObjectRef) -> Result<SetExpr, Failure>,
+    resolve: impl FnOnce(&ast::CharacteristicOperand) -> Result<SetExpr, Failure>,
 ) -> Result<Option<Atom>, Failure> {
     let Some(relations) = &printed.characteristic_relations else {
         return Ok(None);
     };
     let fail = || operand("filter", "characteristic_relations");
     let [ast::CharacteristicRelation::SharedValue(shared)] = relations.as_slice() else {
-        return Err(fail());
-    };
-    let ast::CharacteristicOperand::Object(operand) = shared.with.as_ref() else {
-        return Err(fail());
-    };
-    let ast::CharacteristicOperandObjectWhat::ObjectRef(what) = operand.what.as_ref() else {
         return Err(fail());
     };
     if shared.among.is_some() {
@@ -27,12 +23,86 @@ pub(crate) fn shared_value(
         ast::SharedCharacteristic::Name => kir::SharedCharacteristic::Name,
         ast::SharedCharacteristic::Color => kir::SharedCharacteristic::Color,
         ast::SharedCharacteristic::CreatureType => kir::SharedCharacteristic::CreatureType,
+        ast::SharedCharacteristic::CardType => kir::SharedCharacteristic::CardType,
         _ => return Err(fail()),
     };
     plain.characteristic_relations = None;
     Ok(Some(Atom::SharesValue {
         characteristic,
-        set: resolve(what)?,
+        set: resolve(&shared.with)?,
+    }))
+}
+
+/// [`shared_value`] with an object named where no instruction binds one.
+pub(super) fn shared_with_one(
+    printed: &ast::ObjectFilter,
+    plain: &mut ast::ObjectFilter,
+) -> Result<Option<Atom>, Failure> {
+    shared_value(printed, plain, |with| {
+        let object = super::filters::standing_object(compared_object(with)?)?;
+        Ok(SetExpr::One { object })
+    })
+}
+
+/// The one object a printed comparison names.
+pub(crate) fn compared_object(
+    with: &ast::CharacteristicOperand,
+) -> Result<&ast::ObjectRef, Failure> {
+    if let ast::CharacteristicOperand::Object(object) = with
+        && let ast::CharacteristicOperandObjectWhat::ObjectRef(what) = object.what.as_ref()
+    {
+        Ok(what)
+    } else {
+        Err(operand("filter", "characteristic_relations"))
+    }
+}
+
+/// CR 608.2h: "with lesser power", "with equal or lesser mana value": compared
+/// with `than`, the one object the sentence is about.
+pub(crate) fn implied_comparison(
+    filter: &ast::ObjectFilter,
+    than: Option<&Ref>,
+) -> Result<Option<Atom>, Failure> {
+    use ast::ObjectFilterImplicitComparisonAttribute as Attribute;
+    use ast::ObjectFilterImplicitComparisonOp as Op;
+    let Some(implied) = filter.implicit_comparison.as_deref() else {
+        return Ok(None);
+    };
+    let object = than
+        .cloned()
+        .ok_or_else(|| operand("filter", "implicit_comparison"))?;
+    let stat = |stat| kir::Amount::StatOf { object, stat };
+    let (cmp, by) = match implied.op {
+        Op::Gt => (kir::Cmp::AtLeast, 1),
+        Op::Ge => (kir::Cmp::AtLeast, 0),
+        Op::Lt => (kir::Cmp::AtMost, 1),
+        Op::Le => (kir::Cmp::AtMost, 0),
+    };
+    let bound = |of| match (cmp, by) {
+        (_, 0) => stat(of),
+        (kir::Cmp::AtLeast, _) => kir::Amount::Sum {
+            terms: vec![stat(of), kir::Amount::fixed(by)],
+        },
+        _ => kir::Amount::Difference {
+            minuend: Box::new(stat(of)),
+            subtrahend: Box::new(kir::Amount::fixed(by)),
+        },
+    };
+    Ok(Some(match implied.attribute {
+        Attribute::Power => Atom::Power {
+            cmp,
+            value: bound(kir::Stat::Power),
+            base: false,
+        },
+        Attribute::Toughness => Atom::Toughness {
+            cmp,
+            value: bound(kir::Stat::Toughness),
+            base: false,
+        },
+        Attribute::ManaValue => Atom::ManaValue {
+            cmp,
+            value: bound(kir::Stat::ManaValue),
+        },
     }))
 }
 
@@ -71,45 +141,6 @@ pub(crate) fn attached_host(
         });
     }
     Ok(pred)
-}
-
-pub(crate) fn lower_damage_subject(
-    card: &crate::compose::Card<'_>,
-    what: &Subject<'_>,
-    combat_to_opponent: bool,
-) -> Result<Pred, Failure> {
-    match *what {
-        Subject::Source => Ok(Pred::source()),
-        Subject::Host(host) => attached_host(card, host),
-        Subject::Filter(filter, 1)
-            if strings(&filter.types).iter().any(|t| t == "creature")
-                && filter.properties.is_none() =>
-        {
-            // CR 603.2: the opponent restriction is on the recipient.
-            if combat_to_opponent
-                && present_fields(filter) == ["types"]
-                && strings(&filter.types) == ["creature"]
-            {
-                return lower_type_predicate(filter);
-            }
-            // CR 109.5: a creature "you control" deals the damage.
-            if filter.control != Some(ast::ObjectFilterControl::You) {
-                return Err(unsupported(
-                    "trigger.what.filter.control",
-                    "unsupported damage source controller",
-                ));
-            }
-            let mut pred = lower_type_predicate(filter)?;
-            pred.0.push(Atom::ControlledBy {
-                player: PlayerExpr::you(Context::Triggered),
-            });
-            Ok(pred)
-        }
-        _ => Err(unsupported(
-            "trigger.what",
-            "unsupported complete creature damage source/cardinality",
-        )),
-    }
 }
 
 /// The type tree of a printed event filter before it becomes a [`Pred`]:
@@ -286,9 +317,6 @@ pub(crate) enum Shape {
     /// An event object: required types, control, "other", nontoken,
     /// excluded subtypes and one fixed property comparison.
     Event,
-    /// A damage source: required types, control, excluded types, nested
-    /// type terms and properties.
-    Damage,
     /// An attacker: types, control, excluded types and nested type terms.
     Attacker,
 }
@@ -304,14 +332,6 @@ impl Shape {
                 "non_token",
                 "non_subtypes",
             ],
-            Self::Damage => &[
-                "types",
-                "non_types",
-                "all_of",
-                "any_of",
-                "control",
-                "properties",
-            ],
             Self::Attacker => &["types", "non_types", "all_of", "any_of", "control"],
         };
         present_fields(filter)
@@ -325,7 +345,6 @@ impl Shape {
                                 if fixed_count(&property.comparison.value).is_some())
                         })
                 }
-                Self::Damage => filter.types.is_some() && nested_type_terms(filter),
                 Self::Attacker => nested_type_terms(filter),
             }
     }
@@ -345,14 +364,14 @@ fn nested_type_terms(filter: &ast::ObjectFilter) -> bool {
 /// repeats `ast::ObjectFilter` field for field (CR 601.2i, 701.21a). Both
 /// struct patterns are exhaustive, so a field either schema gains fails to
 /// compile here until it is moved.
-pub(crate) fn cast_object(what: &ast::TriggerCastWhatObjectFilter) -> ast::ObjectFilter {
+pub(crate) fn cast_object(what: &ast::TriggerCastWhatObjectFilter) -> Copied<ast::ObjectFilter> {
     macro_rules! twin {
         ($($field:ident),* $(,)?) => {{
             let ast::TriggerCastWhatObjectFilter { $($field),* } = what.clone();
             ast::ObjectFilter { $($field),* }
         }};
     }
-    twin!(
+    let copy = twin!(
         characteristic_relations,
         all_of,
         damage_history,
@@ -431,7 +450,8 @@ pub(crate) fn cast_object(what: &ast::TriggerCastWhatObjectFilter) -> ast::Objec
         counter_constraints,
         relation,
         from_among,
-    )
+    );
+    copied(what, copy)
 }
 
 /// A filter of class, type, subtype and color terms only, nested to any

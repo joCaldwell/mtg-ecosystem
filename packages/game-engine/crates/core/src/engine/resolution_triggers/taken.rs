@@ -11,8 +11,9 @@ enum Producer {
     /// CR 111.1: the creation at this address. A loop's passes each made
     /// some tokens.
     Created(Vec<u32>),
-    /// CR 400.7j: an exile of permanents.
-    Exiled { source_block: u32 },
+    /// CR 400.7j: an exile of permanents. `asked`: later text says "if you
+    /// do" of it, so with nothing exiled there is no trigger (CR 603.7a).
+    Exiled { source_block: u32, asked: bool },
     /// CR 400.7: a move onto the battlefield.
     Entered,
 }
@@ -30,9 +31,15 @@ impl Producer {
         } else {
             Self::Exiled {
                 source_block: program.instructions[step.cursor as usize].source_block(),
+                asked: matches!(step.node, Node::Optional { .. } | Node::Attempt { .. }),
             }
         };
         Ok((step.cursor, producer))
+    }
+
+    /// Whether a step that did nothing leaves nothing to wait about.
+    fn needs_some(&self) -> bool {
+        matches!(self, Self::Entered | Self::Exiled { asked: true, .. })
     }
 
     fn reached(&self) -> Option<Zone> {
@@ -62,15 +69,15 @@ fn event_entry(
     Some(taken).filter(|taken| taken.members().next().is_some())
 }
 
-/// The legal target in `slot`: a permanent, or the controller of a spell or
+/// The legal target `at` this use: a permanent, or the controller of a spell or
 /// ability (CR 608.2h).
 fn target_entry(
     txn: &RulesTxn,
     frame: &Resolving,
     id: u32,
-    slot: u32,
+    at: TargetUse,
 ) -> Result<Option<Taken>, String> {
-    if let Some(&object) = txn.legal_kernel_object_targets(frame, &[slot])?.first()
+    if let Some(object) = frame.legal_object(txn.entry(frame.stack_id)?, at)
         && txn.is_battlefield_object(object)
     {
         let controller = txn.current(object)?.controller;
@@ -78,13 +85,11 @@ fn target_entry(
     }
     // Accepted gap: a spell whose control changes after registration keeps
     // the controller taken here.
-    Ok(stack_target_controller(frame, slot).map(|player| Taken::controller(id, player)))
+    Ok(stack_target(frame, id, at))
 }
 
-fn stack_target_controller(frame: &Resolving, slot: u32) -> Option<PlayerId> {
-    let slot = slot as usize;
-    let facts = frame.target_facts.get(slot)?.as_ref()?;
-    (frame.legal_targets.get(slot) == Some(&true)).then(|| facts.controller())
+fn stack_target(frame: &Resolving, id: u32, at: TargetUse) -> Option<Taken> {
+    (frame.facts(at).filter(|_| frame.legal(at))).map(|facts| Taken::stacked(id, facts))
 }
 
 /// What the step `of` left for a trigger created now, `None` when there is
@@ -116,7 +121,7 @@ fn step_entry(
         return Ok(Some(Taken::objects(id, created)).filter(some));
     }
     let taken = Taken::step(id, of, producer.reached(), frame);
-    Ok(Some(taken).filter(|taken| !matches!(producer, Producer::Entered) || some(taken)))
+    Ok(taken.filter(|taken| !producer.needs_some() || some(taken)))
 }
 
 /// Everything a trigger created by `frame` now takes, and whether anything a
@@ -130,7 +135,9 @@ pub(super) fn take_entries(
     let mut found = take.is_empty();
     for &Take { id, from } in take {
         let taken = match from {
-            TakeFrom::Target { slot } => target_entry(txn, frame, id, slot)?,
+            TakeFrom::Target { slot, member } => {
+                target_entry(txn, frame, id, TargetUse { slot, member })?
+            }
             TakeFrom::Event { role } => {
                 let binding = txn.entry(frame.stack_id)?.kind.event_binding()?;
                 Some(event_entry(txn, id, binding, role).ok_or("missing taken event object")?)
@@ -158,7 +165,7 @@ pub(super) fn take_reflexive(txn: &RulesTxn, frame: &Resolving) -> Result<Vec<Ta
     let program = txn.program_for(txn.entry(frame.stack_id)?)?;
     let Instruction::Kernel { node, .. } = (program.instructions.get(frame.cursor as usize))
         .ok_or("invalid reflexive trigger creator cursor")?;
-    let (trigger, _) = (node.resolution_followup()).ok_or("missing reflexive trigger")?;
+    let trigger = (node.resolution_followup()).ok_or("missing reflexive trigger")?;
     Ok(take_entries(txn, frame, trigger.takes())?.0)
 }
 
@@ -175,14 +182,14 @@ fn performed_movement<'a>(
     of: u32,
 ) -> Option<&'a MoveOutcome> {
     let Node::Reflexive {
-        when: kir::ReflexiveWhen::Did { of: performed },
+        when: kir::ReflexiveWhen::Did { of: performed, .. },
         ..
     } = trigger
     else {
         return None;
     };
     match &row.firing.as_ref()?.witness {
-        TriggerEventWitness::ResolutionPerformed { movement } => movement
+        TriggerEventWitness::ResolutionPerformed { movement, .. } => movement
             .as_ref()
             .filter(|_| performed.kept_id() == Some(of)),
         _ => None,
@@ -261,6 +268,9 @@ fn step_holds(
     if let Some(movement) = performed_movement(row, trigger, of) {
         return Ok(taken.members().eq([movement.successor]));
     }
+    if empty && producer.needs_some() {
+        return Ok(false);
+    }
     // A retired row can outlive the ledger's two turns; the accepted-input
     // replay still proves its original committed movement.
     let recorded = row.turn >= txn.state.rules.turn.number.saturating_sub(1);
@@ -276,12 +286,12 @@ fn step_holds(
             };
             created_members_match(txn, &origin, &created)
         }
-        Producer::Exiled { source_block } => {
+        Producer::Exiled { source_block, .. } => {
             let mut exiled: Vec<_> = taken.members().collect();
             exiled.sort();
             !recorded || exiled == recorded_exile(txn, creator, cursor, row, source_block)?
         }
-        Producer::Entered => !empty && (!recorded || recorded_entries(txn, row, taken)),
+        Producer::Entered => !recorded || recorded_entries(txn, row, taken),
     })
 }
 
@@ -330,7 +340,7 @@ pub(super) fn validate_taken(
                     })
             }
             // CR 603.7c: the bound target while the creator is on the stack.
-            TakeFrom::Target { slot } => {
+            TakeFrom::Target { slot, member } => {
                 let mut members = taken.members();
                 let object = members.next();
                 taken.reached().is_none()
@@ -339,7 +349,7 @@ pub(super) fn validate_taken(
                         || object.is_none() && may_be_empty(row, trigger))
                     && object.is_none_or(|object| {
                         entry.is_none_or(|entry| {
-                            txn.bound_object_target(entry, slot as usize) == Some(&object)
+                            entry.targets.object(TargetUse { slot, member }) == Some(object)
                         })
                     })
             }
@@ -388,8 +398,8 @@ fn validate_taken_from(txn: &RulesTxn, frame: &Resolving) -> Result<(), String> 
         let trigger = txn.resolution_trigger_node(row)?;
         for (taken, take) in row.taken.iter().zip(trigger.takes()) {
             let holds = match take.from {
-                TakeFrom::Target { slot } if !taken.players().is_empty() => {
-                    stack_target_controller(frame, slot).as_ref() == taken.players().first()
+                TakeFrom::Target { slot, member } if !taken.players().is_empty() => {
+                    stack_target(frame, take.id, TargetUse { slot, member }).as_ref() == Some(taken)
                 }
                 TakeFrom::Past { of } => {
                     let of = of.kept_id().ok_or("a trigger takes no cost's entry")?;
@@ -397,7 +407,10 @@ fn validate_taken_from(txn: &RulesTxn, frame: &Resolving) -> Result<(), String> 
                     match Producer::find(program, row.cursor, of)?.1 {
                         Producer::Created(path) if !path.is_empty() => true,
                         _ if taken.members().next().is_none() && may_be_empty(row, trigger) => true,
-                        producer => *taken == Taken::step(take.id, of, producer.reached(), frame),
+                        producer => {
+                            let left = Taken::step(take.id, of, producer.reached(), frame);
+                            left.as_ref() == Some(taken)
+                        }
                     }
                 }
                 _ => true,

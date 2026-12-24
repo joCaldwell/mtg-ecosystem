@@ -1,4 +1,5 @@
 use super::*;
+use std::borrow::Cow;
 mod batch;
 
 /// Address of a single execution, including any surrounding repetition.
@@ -336,10 +337,67 @@ pub enum EventGroup {
     Ordered { children: Vec<EventGroup> },
     Simultaneous { occurrences: Vec<ProposedEvent> },
 }
+/// CR 506.4, 509.1h: whether an object attacked or blocked, and whom.
+#[mtg_de::via_value]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CombatBefore {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attacked: Option<crate::query::Attacked>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unblocked: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub blocked: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub blocking: bool,
+    /// The creatures it blocked, or that blocked it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opposed: Vec<ObjectId>,
+}
+/// CR 208.4b: base power and toughness.
+#[mtg_de::via_value]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BaseStats {
+    pub power: Option<Quantity>,
+    pub toughness: Option<Quantity>,
+}
+impl BaseStats {
+    pub(super) fn of(c: &Characteristics) -> Self {
+        Self {
+            power: c.power.clone(),
+            toughness: c.toughness.clone(),
+        }
+    }
+    /// `c` with these in place of its own.
+    pub(super) fn within(&self, c: &Characteristics) -> Characteristics {
+        Characteristics {
+            power: self.power.clone(),
+            toughness: self.toughness.clone(),
+            ..c.clone()
+        }
+    }
+}
+impl CombatBefore {
+    fn is_out(&self) -> bool {
+        *self == Self::default()
+    }
+}
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ObjectBefore {
+    /// CR 506.4, 509.1h: its part in combat at that moment.
+    #[serde(default, skip_serializing_if = "CombatBefore::is_out")]
+    pub combat: CombatBefore,
+    /// CR 301.5a, 303.4b: what was attached to it, each as it was then. What
+    /// was attached to those isn't kept: Auras can enchant each other.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bearing: Vec<ObjectBefore>,
+    /// CR 208.4b: its base power and toughness, unless they were the ones in
+    /// `characteristics`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<BaseStats>,
     /// CR 506.4c, 608.2h: the destination immediately before departure.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attacked: Option<DamageRecipient>,
@@ -448,6 +506,18 @@ impl ObjectBefore {
                 .then(|| rooms::LockState::of(&self.designations)),
         }
     }
+    /// CR 208.4b: these facts with base power and toughness.
+    pub(super) fn base_characteristics(&self) -> Cow<'_, Characteristics> {
+        match &self.base {
+            Some(base) => Cow::Owned(base.within(&self.characteristics)),
+            None => Cow::Borrowed(&self.characteristics),
+        }
+    }
+    pub(super) fn bore(&self, attachment: &str) -> bool {
+        (self.bearing.iter())
+            .flat_map(|attached| &attached.characteristics.subtypes)
+            .any(|kind| kind == attachment)
+    }
     pub(super) fn counter_balance(
         &self,
         kind: Option<&mtg_contracts::kir::CounterKind>,
@@ -468,6 +538,10 @@ impl ObjectBefore {
     /// captured and restored here.
     pub(crate) fn restored_object(&self) -> Object {
         let ObjectBefore {
+            // Read off the rest of the game.
+            combat: _,
+            bearing: _,
+            base: _,
             attacked: _,
             designations,
             effective_designations: _,
@@ -921,6 +995,10 @@ fn access(
                 (keys.clone(), keys)
             }
         },
+        ProposedEvent::PlayerActed { player, .. } => {
+            let keys = BTreeSet::from([FactKey::CompletedActions(*player)]);
+            (keys.clone(), keys)
+        }
         ProposedEvent::PutCounters { object, .. }
         | ProposedEvent::PayCounterCost { object, .. }
         | ProposedEvent::RemoveCounters { object, .. } => {

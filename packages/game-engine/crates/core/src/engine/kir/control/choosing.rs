@@ -410,7 +410,7 @@ pub(super) fn answer(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<
     };
     let asked = *remaining.first().ok_or("missing member")?;
     if choice.one_chooser() && !txn.is_live(asked.by) {
-        return txn.return_kernel(task.resume);
+        return super::execution::departed_choice(txn, task);
     }
     // CR 800.4a: a member who left while asked is skipped, and one with
     // nothing left to choose is no longer asked.

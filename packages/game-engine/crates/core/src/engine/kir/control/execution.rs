@@ -18,7 +18,7 @@ mod payment;
 mod validate;
 mod verbs;
 
-pub(super) use choose::{capped, current_pick, hidden_pick, ordered};
+pub(super) use choose::{capped, current_pick, departed_choice, hidden_pick, ordered};
 pub(super) use control::offered_without_private_read;
 
 impl RulesTxn {
@@ -361,12 +361,15 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             ..
         } => txn.return_kernel(task.resume)?,
         Node::Reflexive {
-            when: ReflexiveWhen::Did {
-                of: Past::Kept { id },
-            },
+            when:
+                ReflexiveWhen::Did {
+                    of: Past::Kept { id },
+                    filter,
+                },
             ..
         } => {
-            txn.collect_reflexive_step(&task, *id)?;
+            let (id, filter) = (*id, filter.clone());
+            txn.collect_reflexive_step(&task, id, &filter)?;
             txn.return_kernel(task.resume)?;
         }
         Node::Delayed { take, .. } => {

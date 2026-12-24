@@ -17,11 +17,7 @@ export interface AnnotatedResult {
   unplayable: boolean;
 }
 
-/**
- * Search results with what the deck already knows about each card. Cards
- * that are legal in Commander come first, in the server's order; the rest
- * follow, so a not-legal card never pushes a playable one off the list.
- */
+/** Search results, in the server's order, with what the deck already knows about each card. */
 export function annotateResults(
   results: CardData[],
   state: DeckState,
@@ -30,7 +26,7 @@ export function annotateResults(
 ): AnnotatedResult[] {
   const rows = new Map(state.cards.map((c) => [c.oracle_id, c]));
   const proposed = new Map<string, "add" | "cut">();
-  for (const item of pendingOf(state)) if (!proposed.has(item.oracle_id)) proposed.set(item.oracle_id, item.action);
+  for (const item of pendingOf(state)) if (item.action !== "printing" && !proposed.has(item.oracle_id)) proposed.set(item.oracle_id, item.action);
 
   // The log is newest first, so the first reject that names a card is its latest.
   const rejection = new Map<string, { revision: number; reason: string }>();
@@ -41,7 +37,7 @@ export function annotateResults(
         rejection.set(c.oracle_id, { revision: entry.revision, reason: entry.decision_reason });
   }
 
-  const annotated = results.map((card) => {
+  return results.map((card) => {
     const row = rows.get(card.oracle_id);
     return {
       card,
@@ -54,5 +50,4 @@ export function annotateResults(
       unplayable: !!playable && !playable.has(card.oracle_id),
     };
   });
-  return [...annotated.filter((r) => r.legal), ...annotated.filter((r) => !r.legal)];
 }

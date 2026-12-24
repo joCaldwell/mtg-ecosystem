@@ -218,6 +218,7 @@ pub(super) fn lower_triggered_block(
         } else {
             // Read the original payment and body before peeling
             // control.
+            modal::certify_reflexive(effects, &face.result.lines[idx], &site)?;
             let peeled = control::peel_triggered(ability)?;
             let mut ability = lower(&peeled.sentences)?;
             // CR 603.2, 608.2c: a resolving "if" may read the

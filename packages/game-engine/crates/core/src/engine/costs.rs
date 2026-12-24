@@ -13,9 +13,7 @@ mod spell;
 mod validate;
 
 pub(crate) use spell::price_cast;
-pub(super) use spell::{
-    base_price, entry_object_targets, opened_or_transformed, opening_option, stack_base_cost,
-};
+pub(super) use spell::{base_price, opened_or_transformed, opening_option, stack_base_cost};
 pub(super) use validate::{
     PriceSymbols, base_symbols, copied_hybrid, entry_symbols, most_symbol_payments,
 };
@@ -223,6 +221,17 @@ impl CostLock {
     /// CR 903.8, 601.2f: commander tax and the changes in lock order.
     pub(super) fn reasons(&self) -> (&Quantity, &[LockedChange]) {
         (&self.increases, &self.static_changes)
+    }
+
+    /// CR 118.7: the most mana that its reductions can take off a cost.
+    pub(super) fn most_off(&self) -> Quantity {
+        let mut most = Quantity::zero();
+        for LockedChange { change, .. } in &self.static_changes {
+            if let SpellCostChange::Reduce { mana, .. } = change {
+                most.add(&mana.total());
+            }
+        }
+        most
     }
 
     /// CR 601.2f, 602.2b: an activation's own changes, read once as its
@@ -548,7 +557,7 @@ fn activation_cost_lock(
             Some(c @ mtg_contracts::kir::Cond::Measured { .. }) => {
                 txn.activation_condition_check(activator, source, c).is_ok()
             }
-            c => txn.condition_holds(object, c.as_ref())?,
+            c => txn.condition_holds(object, c.as_ref(), effects::ReadAt::Now)?,
         };
         if !holds {
             continue;

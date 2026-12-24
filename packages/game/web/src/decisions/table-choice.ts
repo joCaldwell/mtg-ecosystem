@@ -1,5 +1,5 @@
 import type { Answer, Decision } from '@multiverse/game-server-sdk';
-import { candidateObject, candidateOption, declareSlots, pickError, pickedWeight, seatHandle, type DecisionContext, type Label, type Option, type PickShape } from './controls.ts';
+import { candidateObject, candidateOption, declareSlots, keysHold, pickError, pickedWeight, seatHandle, type DecisionContext, type Label, type Option, type PickShape } from './controls.ts';
 import { priceText } from './payment.ts';
 
 export { seatHandle };
@@ -144,6 +144,18 @@ export function detailNote({ prompt, detail }: Pick<DecisionContext, 'prompt' | 
   return detail && plain(detail) !== plain(prompt) ? detail : null;
 }
 
+/** What a "you may" still asks: from its own sentence on, without the cost paid and what the lines before it did.
+ * The whole text where no single sentence is the offer. */
+export function openPart(text: string): string {
+  const bare = text.replace(/\([^)]*\)/g, (aside) => ' '.repeat(aside.length)), offers = [...bare.matchAll(/\byou may\b/gi)];
+  // Another "may" is another player's offer, which can be the one still open.
+  if (offers.length !== 1 || bare.match(/\bmay\b/gi)!.length > 1 || /["“]/.test(bare)) return text;
+  const before = bare.slice(0, offers[0]!.index), start = Math.max(before.lastIndexOf('. ') + 2, before.lastIndexOf('\n') + 1, before.lastIndexOf('}: ') + 3, 0);
+  if (start < 3) return text;
+  const open = text.slice(start).trim().replace(/^Then /, '');
+  return open.charAt(0).toUpperCase() + open.slice(1);
+}
+
 /** Decisions that take a player's own cards. */
 const TAKES: ReadonlySet<Decision['reason']['reason']> = new Set(['chosen_object_cost', 'sacrifice_cost', 'sacrifice', 'forced_sacrifice', 'discard', 'resolve_discard']);
 /** What core asks where its own words are too long for a prompt (`overflow_prompt`, decision_context/wording.rs). */
@@ -158,6 +170,9 @@ function pickRange(request: Decision): string | null {
   return slot.min === 0 ? all ? 'any number' : `up to ${slot.max}` : !all ? `${slot.min} to ${slot.max}` : slot.min === 1 ? 'one or more' : `at least ${slot.min}`;
 }
 
+const WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+const numberWord = (n: string) => WORDS[Number(n)] ?? n;
+
 /** The numbers core spells out (decision_context/wording/nouns.rs `number`). */
 const SPELLED: Readonly<Record<string, number>> = { two: 2, three: 3 };
 
@@ -165,7 +180,13 @@ const SPELLED: Readonly<Record<string, number>> = { two: 2, three: 3 };
  * power 3 or greater") moves to its `detail`, under a prompt that only says
  * something is due, so the cost itself is asked. A discard, which core words
  * by the most it takes ("Discard two cards"), says what it allows. */
-export function askedPrompt(request: Decision, { prompt, detail }: Pick<DecisionContext, 'prompt' | 'detail'>): string {
+export function askedPrompt(request: Decision, { prompt, detail, source }: Pick<DecisionContext, 'prompt' | 'detail'> & Partial<Pick<DecisionContext, 'source'>>): string {
+  // CR 106.6: how much mana this adds, and what its source lets it pay for, one color or split.
+  if (request.reason.reason === 'mana_color') {
+    const { amount } = request.reason, only = /\bSpend this mana only (to [^.]+)\./.exec(source?.text ?? '')?.[1];
+    const said = amount && amount !== '1' && request.shape.shape === 'pick' && request.candidates.every((c) => c.candidate === 'color') ? `Add ${numberWord(amount)} mana of one color` : prompt;
+    return only ? `${said} (only ${only})` : said;
+  }
   const said = TAKES.has(request.reason.reason) && detail && STAND_INS.has(prompt) ? detail : prompt;
   const range = pickRange(request), [, verb, most, what] = (range && /^(\p{L}+) (two|three|\d+) (?!.*\bcounters?\b)(.+)$/u.exec(said)) || [];
   return range && request.shape.shape === 'pick' && (SPELLED[most!] ?? Number(most)) === request.shape.slots[0]!.max ? `${verb} ${range}${range === 'any number' ? ' of' : ''} ${what}` : said;
@@ -207,7 +228,10 @@ export function choiceNote(request: Decision, context: Pick<DecisionContext, 'pr
   const over = context.among?.length ?? 0, plays = request.candidates.some((c) => c.candidate === 'action');
   const offer = request.reason.reason === 'optional_attack_costs' || flag('accept') || (flag('decline') && (!!over || plays || request.candidates.some((c) => c.candidate === 'object')));
   const none = !over || plays ? null : over === 1 ? "It can't be played now" : 'None of the cards can be played now', detail = offer && !shown ? detailNote({ prompt: askedPrompt(request, context), detail: context.detail ?? null }) : null;
-  if (offer) return none && detail ? `${none}. ${detail}` : none ?? detail;
+  if (offer) return none && detail ? `${none}. ${detail}` : none ?? (detail && openPart(detail));
+  // Core lists every permanent a limit covers: like ones read once, with their number.
+  if (request.reason.reason === 'untap_step') return detailNote({ prompt: context.prompt, detail: context.detail ?? null })
+    ?.replace(/(among |, )([^,·]+)((?:, \2(?=,| ·|$))+)/g, (_, before: string, name: string, more: string) => `${before}${name} ×${more.split(`, ${name}`).length}`) ?? null;
   if (request.reason.reason === 'choose_value' && request.reason.kind === 'vote') return shown ? null : context.instruction?.text || context.source?.text || null;
   return targetNote(request, context) || (shown ? null : resolvingNote(request, context));
 }
@@ -269,7 +293,7 @@ export const shortCasts = ({ mana_hint: hint, reason, candidates }: Decision): r
 /** Whether core says a spell can't be paid for with none of its options either: its printed price. */
 export const noneShort = ({ mana_hint: hint }: Decision): boolean => hint?.kind === 'short_casts' && !!hint.none_short;
 
-/** During priority, a mana ability or a cast short on mana stays clickable
+/** A mana ability during priority, or a cast short on mana, stays clickable
  * without a glow. Any other action keeps the card lit. Mana abilities come
  * last in the preview (CR 605.1a, 605.3a). */
 export function cardOffers(request: Decision, options: readonly TableOption[]): { quiet: boolean; offers: CardOffer[] } {
@@ -285,8 +309,8 @@ export function cardOffers(request: Decision, options: readonly TableOption[]): 
     const mana = kind === 'activate_mana', unpaid = short.includes(option.index);
     return [{ mana, offer: { label: unpaid ? `${option.label}: not enough mana` : option.label, quiet: mana || unpaid } }];
   });
-  return { quiet: request.reason.reason === 'priority' && options.length > 0 &&
-      options.every(option => action(option) === 'activate_mana' || short.includes(option.index)),
+  return { quiet: options.length > 0 && options.every(option =>
+      request.reason.reason === 'priority' && action(option) === 'activate_mana' || short.includes(option.index)),
     offers: [false, true].flatMap((last) => offers.flatMap(({ mana, offer }) => mana === last ? [offer] : [])) };
 }
 
@@ -434,6 +458,7 @@ export function admitsTablePick(request: Decision, draft: TableDraft, option: Pi
       const filled = rule.slots.filter((i) => (all[i]?.length ?? 0) > 0).length;
       return at.length > 0 || filled + rule.slots.filter((i) => i === option.slot).length <= rule.max;
     }
+    if (rule.rule === 'keys') return !rule.slots.includes(option.slot) || keysHold(rule, all.map((picks, i) => (i === option.slot ? [...picks, option.index] : picks)));
     // Where no pick adds weight, one that breaks the rule can't be made up for.
     if (!onlyCosts(rule)) return true;
     const sum = pickedWeight(rule.weights, [...all, [option.index]]);
@@ -608,7 +633,11 @@ export function tableProgress(request: Decision, draft: TableDraft): string {
   const [done, least, most] = joint?.rule === 'filled' ? [filledSlots(joint.slots), joint.min, joint.max]
     : slots.length > 1 && slots.every((slot) => slot.max === 1) ? [filledSlots(slots.map((_, i) => i)), slots.filter((slot) => slot.min > 0).length, slots.length]
     : [draft.reduce((n, picks) => n + picks.length, 0), slots.reduce((n, slot) => n + slot.min, 0), tableMost(request)];
-  return least >= most && most <= 99 ? `${done} of ${most}` : `${done} chosen`;
+  const chosen = least >= most && most <= 99 ? `${done} of ${most}` : `${done} chosen`;
+  // CR 601.2c: "with total mana value 8 or less" says how much of it is used.
+  const cap = request.reason.reason === 'chosen_object_cost' ? undefined : shape?.rules.find((rule): rule is WeightRule => rule.rule === 'weight_at_least' && onlyCosts(rule) && rule.weights.some((weight) => BigInt(weight) < -1n));
+  const used = cap && pickedWeight(cap.weights, draft);
+  return cap && used != null ? `${chosen} · total ${-used} of ${-BigInt(cap.min)}` : chosen;
 }
 
 /** Repeated instructions show both the round and its draft, e.g. "Round 1 of 3 · 2 chosen". */

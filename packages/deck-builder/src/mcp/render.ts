@@ -91,7 +91,7 @@ export function memoryLine(m: MemoryView): string {
 }
 
 export function decisionLine(r: CardDecision): string {
-  const what =
+  const what = r.action === "printing" ? `printing change (${r.kind})` :
     r.kind === "reject"
       ? `the owner rejected ${r.action === "add" ? "adding" : "cutting"} it`
       : r.kind === "accept"
@@ -180,7 +180,7 @@ function header(view: { deck: DeckView["deck"]; computed: { card_count: number; 
 
 function compactHeader(db: Database, actor: Actor, deckId: number): string {
   const deck = requireDeck(db, actor, deckId);
-  const { n } = db.prepare("SELECT COALESCE(SUM(quantity),0) n FROM deck_cards WHERE deck_id=? AND maybe=0 AND role<>'companion'").get(deckId) as { n: number };
+  const { n } = db.prepare("SELECT TOTAL(quantity) n FROM deck_cards WHERE deck_id=? AND maybe=0 AND role<>'companion'").get(deckId) as { n: number };
   const parent = deck.parent_id == null ? null : db.prepare("SELECT id,name FROM decks WHERE id=? AND user_id=?").get(deck.parent_id, actor.user_id) as { id: number; name: string } | undefined;
   return header({ deck: { ...deck, publish_decisions: !!deck.publish_decisions, parent: parent ?? null,
     upstream: deck.parent_slug && deck.parent_owner_handle ? { slug: deck.parent_slug, owner_handle: deck.parent_owner_handle, name: deck.parent_name ?? "" } : null },
@@ -210,6 +210,7 @@ export function stateLines(view: Pick<DeckView, "slots" | "computed">): string {
   if (mana.coverage.other_face_copies > 0) lines.push(`- Other printed faces, separately (not simultaneous): ${manaTypes.map(color => `${color} ${mana.other_faces.costs.fixed_symbols[color]}/${mana.other_faces.sources.land.by_type[color]}/${mana.other_faces.sources.nonland.by_type[color]}`).join("; ")}; generic ${mana.other_faces.costs.generic_units}, snow ${mana.other_faces.costs.snow_symbols}, variables ${Object.entries(mana.other_faces.costs.variable_symbols).map(([symbol, count]) => `${symbol} ${count}`).join(", ")}, flexible ${Object.entries(mana.other_faces.costs.flexible_symbols).map(([symbol, count]) => `${symbol} ×${count}`).join(", ") || "none"}; any-colour sources ${mana.other_faces.sources.land.any_color_copies} land / ${mana.other_faces.sources.nonland.any_color_copies} other.`);
   lines.push("- The mana comparison counts printed symbols and narrow direct tap-source patterns, not available mana or casting odds. It keeps flexible costs, any-colour output and other faces separate; multicolour source rows overlap. Conditional, spell, fetch and granted production is not resolved.");
   // Nothing to say until prices have been loaded once.
+  if (c.chosen) lines.push(`- Chosen printings: ${formatPrice(c.chosen.cents, c.cost.currency)} for ${c.chosen.copies - c.chosen.unpriced}/${c.chosen.copies} copies, ${c.chosen.selected} explicitly chosen.`);
   if (c.cost.as_of) lines.push(`- Estimated cost: ${costPhrase(c.cost)}`);
   if (c.pending.adds || c.pending.cuts)
     lines.push(
@@ -277,7 +278,7 @@ function listSection(view: Pick<DeckView, "cards" | "slots" | "tags" | "computed
     return cardLine(c, {
       text: withText,
       quantity: c.quantity,
-      suffix: [c.role !== "card" && c.slot_id != null ? `  [primary slot: ${slotName.get(c.slot_id)}]` : "",
+      suffix: [c.printings?.map(p => `  [${p.quantity}x ${p.set} ${p.number} ${p.finish}, ${p.cents == null ? "unpriced" : formatPrice(p.cents, c.currency)}${p.printing ? "" : ", no longer listed"}]`).join(""), c.role !== "card" && c.slot_id != null ? `  [primary slot: ${slotName.get(c.slot_id)}]` : "",
         c.secondary_slot_ids.length ? `  [secondary slots: ${c.secondary_slot_ids.map(id => slotName.get(id)).join(", ")}]` : "",
         tags.length ? `  [tags: ${tags.join(", ")}]` : ""].join(""),
     });

@@ -57,7 +57,7 @@ pub(super) fn public_event_object(role: EventObjectRole) -> bool {
     match role {
         Entered | Died | DealtDamage | Damaged | CastSpell | ManaProducer | AbilitySource
         | Attacked | CombatCounterpart | Chosen | Sacrificed | LeftBattlefield
-        | ZoneChangeSuccessor | TurnedFaceUp | Transformed | Spared | Subject => true,
+        | ZoneChangeSuccessor | TurnedFaceUp | Transformed | Spared | Host | Subject => true,
     }
 }
 
@@ -152,6 +152,12 @@ impl Walk<'_, '_> {
                 }
                 self.tested_set(set)
             }
+            // CR 202.3e, 603.7c, 608.2h: of a taken spell, only the mana value
+            // it had is known.
+            Amount::StatOf {
+                object,
+                stat: Stat::ManaValue,
+            } if self.took_controller(object) => Ok(()),
             // CR 400.7j, 608.2h: the one object an earlier step of the
             // sequence acted on and left in a public zone.
             Amount::StatOf {
@@ -169,6 +175,19 @@ impl Walk<'_, '_> {
                     return scope(format!("name {id} saves no single public object"));
                 }
                 Ok(())
+            }
+            // CR 202.3e, 608.2h: a spell's on the stack, or as it last was
+            // there. An ability has none.
+            Amount::StatOf {
+                object: object @ Ref::Target { .. },
+                stat: Stat::ManaValue | Stat::Power,
+            } if !self.scan
+                && self
+                    .stack_operand_place(object)?
+                    .is_some_and(|place| place.spells && !place.abilities()) =>
+            {
+                self.expect(object, &[RefKind::StackObject], "measured spell")
+                    .map(drop)
             }
             Amount::StatOf { object, .. } | Amount::CountersOn { object, .. } => {
                 self.sided(object, true)?;
@@ -345,13 +364,12 @@ impl Walk<'_, '_> {
             })
             .collect::<Result<Vec<_>, KirError>>()?;
         let only_target = match self.env.targets {
-            [only] if !only.announcement.optional => Some(only.slot),
+            [only] if only.number.is_one() => Some(only.slot),
             _ => None,
         };
         for read in reads.iter().flatten() {
             let shared = reads.iter().all(|part| part.contains(read));
-            let only =
-                matches!(read, AbsentRead::Ref(Ref::Target { slot }) if Some(*slot) == only_target);
+            let only = matches!(read, AbsentRead::Ref(Ref::Target { slot, .. }) if Some(*slot) == only_target);
             if !shared && !only {
                 return kind("part amounts that differ in a read that can be absent (CR 608.2b)");
             }
@@ -405,7 +423,7 @@ impl Walk<'_, '_> {
                     _,
                 )) = greatest.greatest_stat() =>
             {
-                Self::audited_filter(zone, filter)
+                self.reads(zone, filter)
             }
             // CR 208.1: "the total power of attacking creatures".
             Amount::Total {
@@ -415,7 +433,7 @@ impl Walk<'_, '_> {
                         filter,
                     },
                 stat: Stat::Power,
-            } => Self::audited_filter(zone, filter),
+            } => self.reads(zone, filter),
             Amount::Devotion { player, colors }
                 if player.is_you() && !colors.is_empty() && !colors.contains(&Color::C) =>
             {

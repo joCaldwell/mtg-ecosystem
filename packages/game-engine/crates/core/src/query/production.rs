@@ -262,6 +262,7 @@ pub(crate) fn static_interference(
             | StaticRule::AdditionalLandPlays { .. }
             | StaticRule::Skip { .. }
             | StaticRule::AdditionalTriggers { .. }
+            | StaticRule::NoTriggers { .. }
             | StaticRule::LookPermission { .. }
             | StaticRule::LinkedExileLook
             | StaticRule::RevealAsDrawn
@@ -470,7 +471,7 @@ pub(crate) fn taps_keep(filter: &Pred) -> Option<bool> {
             }
             Atom::ManaValue { value, .. } if value.as_fixed().is_some() => {}
             // CR 506.4, 509.1h: a tap ends neither an attack nor a block.
-            Atom::Attacking { .. } | Atom::Blocking | Atom::Unblocked | Atom::Equipped => {}
+            Atom::Attacking { .. } | Atom::Blocking { .. } | Atom::Unblocked | Atom::Equipped => {}
             // The colors of the spell being cast.
             atom if atom.shares_source_color() => {}
             Atom::AnyOf { alternatives } => {
@@ -524,11 +525,9 @@ fn atom_stable(atom: &Atom, counters_move: bool) -> bool {
         | Atom::NotSubtype { .. }
         | Atom::Token
         | Atom::NotToken
-        | Atom::Basic
-        | Atom::NotBasic
-        | Atom::Snow
-        | Atom::Legendary
-        | Atom::NotLegendary
+        | Atom::Supertype { .. }
+        | Atom::NotSupertype { .. }
+        | Atom::BackFaceUp
         | Atom::FaceUp
         | Atom::FaceDown
         | Atom::ManaCostX {}
@@ -562,7 +561,8 @@ fn atom_stable(atom: &Atom, counters_move: bool) -> bool {
         | Atom::Power { .. }
         | Atom::Toughness { .. }
         | Atom::Modified
-        | Atom::Equipped => false,
+        | Atom::Equipped
+        | Atom::Enchanted => false,
         // A sacrifice changes history and the sets these read; the rest
         // are unaudited here.
         Atom::History { .. }
@@ -574,13 +574,16 @@ fn atom_stable(atom: &Atom, counters_move: bool) -> bool {
         | Atom::ClassLevel { .. }
         | Atom::Designated { .. }
         | Atom::Attacking { .. }
-        | Atom::Blocking
+        | Atom::Blocking { .. }
+        | Atom::Blocked { .. }
         | Atom::Unblocked
         | Atom::Keyword { .. }
         | Atom::NotKeyword { .. }
         | Atom::Is { .. }
         | Atom::IsNot { .. }
-        | Atom::AttachedTo { .. } => false,
+        | Atom::AttachedTo { .. }
+        | Atom::Targets { .. }
+        | Atom::From { .. } => false,
     }
 }
 
@@ -817,12 +820,12 @@ pub(crate) fn offer_reads_pt(ability: &ManaAbility) -> bool {
         || ability.costs.0.iter().any(|term| match term {
             CostTerm::Object {
                 cost: ObjectCost::Chosen(cost),
-            } => pred_reads_pt(&cost.filter),
+            } => cost.filter.needs().stats,
             CostTerm::PlaceCounters {
                 subject: CounterPlacementSubject::Chosen { filter },
                 ..
             }
-            | CostTerm::RemoveChosenCounters { filter, .. } => pred_reads_pt(filter),
+            | CostTerm::RemoveChosenCounters { filter, .. } => filter.needs().stats,
             _ => false,
         })
 }
@@ -850,7 +853,7 @@ fn amount_reads_pt(amount: &Amount) -> bool {
 /// Unknown sets read them.
 pub(crate) fn set_reads_pt(set: &SetExpr) -> bool {
     match set {
-        SetExpr::Matching { filter, .. } => pred_reads_pt(filter),
+        SetExpr::Matching { filter, .. } => filter.needs().stats,
         _ => true,
     }
 }
@@ -861,9 +864,9 @@ fn cond_reads_pt(cond: &Cond) -> bool {
     match cond {
         Cond::Compare { left, right, .. } => amount_reads_pt(left) || amount_reads_pt(right),
         Cond::Exists { set } => set_reads_pt(set),
-        Cond::Satisfies { filter, .. } => pred_reads_pt(filter),
+        Cond::Satisfies { filter, .. } => filter.needs().stats,
         Cond::Measured { measure, .. } => match measure {
-            Measure::SharedName { filter } => pred_reads_pt(filter),
+            Measure::SharedName { filter } => filter.needs().stats,
             Measure::LifeAboveStarting {}
             | Measure::LandsPlayed {}
             | Measure::SourceEnteredThisTurn {} => false,
@@ -895,19 +898,6 @@ fn players_read_pt(players: &PlayerExpr) -> bool {
         | PlayerExpr::OwnerOf { .. }
         | PlayerExpr::EachPlayer => false,
     }
-}
-
-pub(crate) fn pred_reads_pt(filter: &Pred) -> bool {
-    filter.0.iter().any(|atom| match atom {
-        Atom::AnyOf { alternatives } => alternatives.iter().any(pred_reads_pt),
-        Atom::Power { .. }
-        | Atom::Toughness { .. }
-        | Atom::ManaValue { .. }
-        | Atom::SharesValue { .. }
-        | Atom::History { .. }
-        | Atom::Attacking { .. } => true,
-        _ => false,
-    })
 }
 
 /// CR 603.3, 605.1b, 605.4a: a mana tap can trigger immediate production.
@@ -947,6 +937,9 @@ fn mana_tap(event: &EventPattern, charge: &mut impl FnMut(usize) -> Option<()>) 
         | EventPattern::BecomesTarget { .. }
         | EventPattern::Draws { .. }
         | EventPattern::GainsLife { .. }
+        | EventPattern::LosesLife { .. }
+        | EventPattern::Expends { .. }
+        | EventPattern::AttachmentChanges { .. }
         | EventPattern::Sacrifices { .. }
         | EventPattern::Discards { .. }
         | EventPattern::Mills { .. }

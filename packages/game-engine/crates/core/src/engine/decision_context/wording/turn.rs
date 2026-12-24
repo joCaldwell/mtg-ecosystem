@@ -45,7 +45,12 @@ fn describe_setup(
         BottomOpening => {
             direction = Some(OrderDirection::BottomGroupTopFirst);
             commit = Some("Bottom");
-            ("Opening hand", format!("Bottom {n} · first above the rest"))
+            let order = if n > 1 {
+                " · first above the rest"
+            } else {
+                ""
+            };
+            ("Opening hand", format!("Bottom {n}{order}"))
         }
         OpeningHandAction => {
             commit = Some("Use action");

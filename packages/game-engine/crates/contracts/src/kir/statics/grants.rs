@@ -79,14 +79,14 @@ pub fn borrowed_activated_supported(a: &crate::ActivatedAbility) -> bool {
             .any(|term| matches!(term, crate::CostTerm::Loyalty { .. }))
         && !conditions.into_iter().any(reads_linked)
         && !a.programs().any(|program| {
-            program.targets.iter().any(|target| {
-                (target.filter.iter())
-                    .filter_map(|filter| filter.predicate.as_ref())
-                    .any(Pred::reads_source_type)
-            }) || program
-                .instructions
+            program
+                .targets
                 .iter()
-                .any(|crate::Instruction::Kernel { node, .. }| super::super::uses_links(node))
+                .any(|target| (target.things.iter()).any(|kind| kind.is.reads_source_type()))
+                || program
+                    .instructions
+                    .iter()
+                    .any(|crate::Instruction::Kernel { node, .. }| super::super::uses_links(node))
         })
 }
 
@@ -162,14 +162,8 @@ pub fn emblem_triggered_supported(a: &crate::TriggeredAbility) -> bool {
                 || event
                     .object()
                     .is_some_and(super::super::check::names_object)
-                || matches!(
-                    event,
-                    EventPattern::Cast {
-                        targets_source: true,
-                        ..
-                    }
-                )
-                || event.discards_source()
+                || matches!(event, EventPattern::Cast { spell, .. } if spell.aims_at_source())
+                || event.puts_source_card()
                 || event.taps_for_mana()
                 || matches!(
                     event,
@@ -203,11 +197,13 @@ pub fn emblem_static_supported(a: &crate::StaticAbility) -> bool {
                 let to = Holders::resolved(Holder::FromEmblem);
                 // CR 613.6: no card carries a layer-4 set to later layers,
                 // so a type change is the effect's only layer.
-                let typed = changes.iter().any(|c| c.layer() == Layer::Type);
+                let first_layer = changes.iter().map(Change::layer).min();
+                let typed = first_layer == Some(Layer::Type);
                 !super::super::check::names_object(filter)
-                    && (!typed
-                        || (layer4_scope(filter)
-                            && changes.iter().all(|c| c.layer() == Layer::Type)))
+                    && (!typed || changes.iter().all(|c| c.layer() == Layer::Type))
+                    && first_layer.is_some_and(|first| {
+                        Site::permanents(Moment::of_effect(first)).answers(filter)
+                    })
                     && changes.iter().all(|c| c.admitted(changes, &to))
             }
             StaticEffect::Rule {
@@ -321,12 +317,8 @@ pub fn granted_creator_refused(program: &crate::SpellProgram) -> bool {
         .any(|crate::Instruction::Kernel { node, .. }| {
             node.any_along(Edges::RESOLUTION, &mut |node| match node {
                 Node::Reflexive { .. } => true,
-                Node::Delayed {
-                    take,
-                    program: created,
-                    ..
-                } => {
-                    granted_program_creates_trigger(created)
+                Node::Delayed { take, ability, .. } => {
+                    (ability.programs()).any(granted_program_creates_trigger)
                         || take.iter().any(|take| {
                             !take.kept().is_some_and(|(_, of)| {
                                 program.instructions.iter().any(
@@ -420,7 +412,7 @@ pub(super) fn graveyard_grant(affects: &Scope, condition: Option<&Cond>) -> bool
         }
     }
     matches!(affects, Scope::Matching { zone: ZoneExpr::Battlefield, member: None, filter }
-        if predicate_in_layer(filter, Layer::Ability)
+        if Site::permanents(Moment::Below(Layer::Ability)).answers(filter)
             && filter.0.contains(&Atom::ControlledBy { player: PlayerExpr::static_controller() }))
         && condition.is_none_or(guard)
 }

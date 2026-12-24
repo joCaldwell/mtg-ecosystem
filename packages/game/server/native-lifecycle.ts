@@ -33,6 +33,11 @@ export interface NativeLifecycleOptions {
   executable: string; identity: GameIdentity; directory: string; humanOrigin: string; diagnostic?: GameDiagnosticSink;
 }
 export type NativeLifecycleAdapter = NativeGameAdapter & { close(): Promise<void>; catalogServiceRssKb(): number | null };
+/** Rust `BindingStart`. `looks` is what each copy of a card shows, by Oracle ID for each seat's
+ * deck or by the card's board handle: any text of 1-64 bytes, sent back in `Observation.card_looks`. */
+type NativeStart =
+  | { decks: { decks: { commanders: string[]; cards: { oracle_id: string; count: number }[] }[]; looks?: Record<string, (string | null)[]>[] } }
+  | { board: { board: BoardStart; looks?: Record<string, string>; opponents: GameRecord["opponents"] } };
 const MAX_PRESENTATION_CACHE = 16;
 /** Rust `start::MAX_START_BYTES`: a saved board. */
 const MAX_START_BYTES = 1024 * 1024;
@@ -127,11 +132,15 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
     if (!Number.isSafeInteger(value) || (value as number) < 0) throw unavailable();
     return value as number;
   };
-  /** The board of a match this host already began to create. */
+  /** How a match this host already began to create starts, its cards' looks included. */
+  const savedStart = (directory: string): NativeStart | null => {
+    const path = join(directory, "binding.json");
+    return existsSync(path) ? (JSON.parse(readPrivate(path, MAX_START_BYTES)) as { start: NativeStart }).start : null;
+  };
   const savedBoard = (directory: string): BoardStart => {
-    const saved = JSON.parse(readPrivate(join(directory, "binding.json"), MAX_START_BYTES)) as { start?: { board?: { board: BoardStart } } };
-    if (!saved.start?.board) throw unavailable();
-    return saved.start.board.board;
+    const start = savedStart(directory);
+    if (!start || !("board" in start)) throw unavailable();
+    return start.board.board;
   };
   const stopRunning = async (state: Running) => {
     state.stopping = true;
@@ -223,12 +232,18 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
         const previous = running.get(game.id);
         if (previous) { if (previous.binding !== immutableBinding || previous.stopping) throw unavailable(); await previous.ready; signal.throwIfAborted(); return; }
         if (running.size >= 2) throw unavailable();
-        const native = decks?.map(deck => {
+        const seatDecks = () => decks?.map(deck => {
           const commanders = deck.cards.filter(c => c.role === "commander");
           if (commanders.length < 1 || commanders.length > 2 || deck.cards.some(c => c.role === "companion")) throw unavailable();
           return { commanders: commanders.map(c => c.oracle_id), cards: deck.cards.map(c => ({ oracle_id: c.oracle_id, count: c.quantity })) };
         });
-        const start = native ? { decks: native } : { board: { board: board ?? savedBoard(directory), opponents: game.opponents } };
+        // Rust refuses a start that differs from the saved one, so a match that has one sends it back.
+        let start = savedStart(directory);
+        if (!start) {
+          const native = seatDecks();
+          if (!native && !board) throw unavailable();
+          start = native ? { decks: { decks: native } } : { board: { board: board!, opponents: game.opponents! } };
+        }
         cause = "startup_failure";
         const bindingPayload = { version: 1, generation: epoch, id: game.id, ...game.identity, deck_sha256: game.deck.sha256, human_origin: options.humanOrigin, start };
         let preparedCatalogSha: string | undefined;

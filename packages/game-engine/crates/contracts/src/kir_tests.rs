@@ -4,7 +4,7 @@ use mtg_contracts::{FunctioningZone as FZ, *};
 use std::collections::BTreeSet;
 
 const SUBS: &str = r#"
-$FIND|{"do":{"verb":"search","player":$YS,"search":{"filter":[{"atom":"type","kind":"land"},{"atom":"basic"}],"maximum":{"amount":"fixed","value":"1"},"to":{"to":"battlefield","controller":$YS,"tapped":true}}}}
+$FIND|{"do":{"verb":"search","player":$YS,"search":{"filter":[{"atom":"type","kind":"land"},{"atom":"supertype","supertype":"basic"}],"maximum":{"amount":"fixed","value":"1"},"to":{"to":"battlefield","controller":$YS,"tapped":true}}}}
 $YS|{"player":"is","who":{"ref":"controller","role":"spell_controller"}}
 $YT|{"player":"is","who":{"ref":"controller","role":"ability_controller"}}
 $OS|{"player":"opponents_of","of":{"player":"is","who":{"ref":"controller","role":"spell_controller"}}}
@@ -51,13 +51,8 @@ fn trig<'a>(targets: &'a [TargetSpec], event: Option<&'a EventPattern>) -> Env<'
     (e.context, e.source_zone, e.event) = (Context::Triggered, FZ::Battlefield, event);
     e
 }
-fn target(dom: TargetDomain, cr: bool) -> Vec<TargetSpec> {
-    let t = TargetSpec::new(0, "line:0:1", dom);
-    vec![if cr {
-        t.with_filter(PermanentFilter::any().with_types([CardKind::Creature]))
-    } else {
-        t
-    }]
+fn target(kind: TargetKind) -> Vec<TargetSpec> {
+    vec![TargetSpec::new(0, "line:0:1", vec![kind])]
 }
 fn run_table(block: &str, env: &Env<'_>) {
     for (want, raw) in lines(block).map(|l| l.split_once('|').unwrap()) {
@@ -122,8 +117,8 @@ err|1|{"event":"becomes_tapped","object":[],"payment":{"keyword":"crew","source"
         r#"{"do":{"verb":"gain_life","player":{"player":"is","who":{"ref":"target","slot":0}},"amount":{"amount":"fixed","value":"2"}}}"#,
     );
     let (pt, ct) = (
-        target(TargetDomain::AnyPlayer, false),
-        target(TargetDomain::BattlefieldPermanent, true),
+        target(TargetKind::player(PlayerExpr::EachPlayer)),
+        target(TargetKind::permanent(Pred::creatures())),
     );
     assert!(
         matches!(check(&tgain, &e), Err(KirError::Scope(_)))
@@ -157,8 +152,6 @@ ex|{"do":{"verb":"destroy","what":$BC,"regeneration_forbidden":true}}
 ok|{"do":{"verb":"destroy","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"controlled_by","player":$YS}]}}}
 ex|{"do":{"verb":"move","what":$BC,"to":{"to":"library","at":"top"}}}
 ua|{"do":{"verb":"move","what":{"set":"matching","zone":{"zone":"graveyards"},"filter":[{"atom":"tapped"}]},"to":{"to":"exile"}}}
-ua|{"do":{"verb":"destroy","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"blocking"}]}}}
-ua|{"do":{"verb":"destroy","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"controlled_by","player":{"player":"each_player"}}]}}}
 scope|{"do":{"verb":"destroy","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"mana_value","cmp":"at_most","value":{"amount":"var","of":{"ref":"announced_x"}}}]}}}
 scope|{"do":{"verb":"destroy","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"controlled_by","player":$YT}]}}}
 ex|{"seq":[{"keep":{"id":0,"node":$FIND}},{"do":{"verb":"untap","what":{"set":"past","of":{"past":"kept","id":0},"reached":{"zone":"battlefield"}}}}]}
@@ -166,7 +159,7 @@ ua|{"seq":[{"keep":{"id":0,"node":$FIND}},{"do":{"verb":"phase_out","what":{"set
 ua|{"seq":[{"keep":{"id":0,"node":$FIND}},{"do":{"verb":"put_counters","parts":[{"on":{"set":"past","of":{"past":"kept","id":0}},"counter":{"counter":"plus_one_plus_one"},"amount":{"amount":"fixed","value":"1"}}]}}]}
 ua|{"seq":[{"keep":{"id":0,"node":$FIND}},{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":{"set":"past","of":{"past":"kept","id":0}}}}}]}
 ua|{"seq":[{"keep":{"id":0,"node":$FIND}},{"do":{"verb":"untap","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"is_not","object":{"ref":"past","of":{"past":"kept","id":0},"role":"objects"}}]}}}]}
-ex|{"do":{"verb":"search","player":$YS,"search":{"filter":[{"atom":"type","kind":"land"},{"atom":"basic"}],"maximum":{"amount":"fixed","value":"1"},"to":{"to":"owner_hand"}}}}
+ex|{"do":{"verb":"search","player":$YS,"search":{"filter":[{"atom":"type","kind":"land"},{"atom":"supertype","supertype":"basic"}],"maximum":{"amount":"fixed","value":"1"},"to":{"to":"owner_hand"}}}}
 ex|{"do":{"verb":"partition_library_top","player":$YS,"amount":{"amount":"fixed","value":"2"},"destination":"graveyard"}}
 type|{"choose":{"var":0,"chooser":{"by":"each","member":90,"players":{"player":"each_player"},"vote":true,"start":$YS},"domain":{"domain":"words","words":["a"]},"body":$G1S}}
 type|{"choose":{"var":0,"chooser":{"by":"each","member":90,"players":{"player":"each_player"},"vote":true,"start":$YS},"domain":{"domain":"words","words":["a","a"]},"body":$G1S}}
@@ -212,18 +205,21 @@ scope|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"votes","var":0,
     );
     let blank = || Box::new(SpellProgram::instructions(SpellTiming::Instant));
     let del = Node::Delayed {
-        event: DelayedEvent::step(
-            mtg_contracts::BeginningStep::End,
-            PlayerExpr::EachPlayer,
-            None,
-        ),
+        ability: Box::new(mtg_contracts::TriggeredAbility::created(
+            EventPattern::StepBegins {
+                step: mtg_contracts::BeginningStep::End,
+                active: PlayerExpr::EachPlayer,
+            },
+            *blank(),
+        )),
+        waits: Waits::next(),
         take: vec![],
-        program: blank(),
     };
     let rfl = Node::Reflexive {
         when: ReflexiveWhen::Paid,
         take: vec![],
         program: blank(),
+        modal: None,
     };
     assert!(
         matches!(check(&del, &e), Err(KirError::Unaudited(_)))
@@ -247,7 +243,7 @@ scope|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"votes","var":0,
         k(r#"{"optional":{"chooser":$YS,"node":{"do":{"verb":"destroy","what":$T0}}}}"#);
     let ch = check(
         &opt_d,
-        &spell(&target(TargetDomain::BattlefieldPermanent, false)),
+        &spell(&target(TargetKind::permanent(Pred::default()))),
     )
     .unwrap();
     assert!(
@@ -257,7 +253,7 @@ scope|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"votes","var":0,
     );
     run_table(
         r#"
-ex|{"optional":{"chooser":{"player":"controller_of","object":{"ref":"target","slot":0}},"node":{"seq":[{"do":{"verb":"search","player":{"player":"controller_of","object":{"ref":"target","slot":0}},"search":{"filter":[{"atom":"type","kind":"land"},{"atom":"basic"}],"maximum":{"amount":"fixed","value":"1"},"to":{"to":"battlefield","controller":{"player":"controller_of","object":{"ref":"target","slot":0}},"tapped":true}}}},{"do":{"verb":"shuffle","player":{"player":"controller_of","object":{"ref":"target","slot":0}}}}]}}}
+ex|{"optional":{"chooser":{"player":"controller_of","object":{"ref":"target","slot":0}},"node":{"seq":[{"do":{"verb":"search","player":{"player":"controller_of","object":{"ref":"target","slot":0}},"search":{"filter":[{"atom":"type","kind":"land"},{"atom":"supertype","supertype":"basic"}],"maximum":{"amount":"fixed","value":"1"},"to":{"to":"battlefield","controller":{"player":"controller_of","object":{"ref":"target","slot":0}},"tapped":true}}}},{"do":{"verb":"shuffle","player":{"player":"controller_of","object":{"ref":"target","slot":0}}}}]}}}
 "#,
         &spell(&ct),
     );
@@ -295,7 +291,7 @@ fn continuous_durations_tiers_conditions_choices_reflexives_and_names() {
             ..trig(&[], None)
         },
     );
-    let ct = target(TargetDomain::BattlefieldPermanent, true);
+    let ct = target(TargetKind::permanent(Pred::creatures()));
     let mut env = spell(&ct);
     (env.context, env.source_zone) = (Context::Triggered, FZ::Graveyard);
     let bf = Env {
@@ -318,7 +314,7 @@ fn continuous_durations_tiers_conditions_choices_reflexives_and_names() {
         r#"ua|{"do":{"verb":"continuous","hold":{"what":$T0,"until":"end_of_turn"},"changes":[{"change":"subtypes","op":"add","family":"creature","subtypes":{"value":"listed","subtypes":[]}}]}}"#,
         &spell(&ct),
     );
-    let pt = target(TargetDomain::BattlefieldPermanent, false);
+    let pt = target(TargetKind::permanent(Pred::default()));
     let ab = trig(&pt, None);
     run_table(
         r#"
@@ -440,7 +436,9 @@ end of combat outside a combat phase|{"do":{"verb":"continuous","hold":{"what":$
             source: true,
             single: false,
         },
-        "stat" => CondSite::Static,
+        "stat" => CondSite::Static {
+            moment: Moment::Below(Layer::Ability),
+        },
         "ent" => CondSite::Entry,
         "open" => CondSite::Resolution { scope: &open_s },
         "closed" => CondSite::Resolution { scope: &closed_s },
@@ -578,9 +576,11 @@ ua|{"seq":[{"keep":{"id":0,"node":{"do":{"verb":"create_tokens","controller":$YT
     let refl = Node::Reflexive {
         when: ReflexiveWhen::Did {
             of: Past::Kept { id: 0 },
+            filter: Pred::default(),
         },
         take: vec![],
         program: Box::new(rprog),
+        modal: None,
     };
     for (w, raw) in lines(r#"
 ok|{"optional":{"chooser":$YT,"node":{"do":{"verb":"mill","player":$YT,"amount":{"amount":"fixed","value":"4"}}}}}
@@ -591,16 +591,6 @@ reflexive trigger actor|{"do":{"verb":"mill","player":$OT,"amount":{"amount":"fi
         let res = check(&Node::Seq(vec![k::<Node>(raw).keep(0), refl.clone()]), &env);
         if w == "ok" { res.unwrap(); } else { assert_eq!(res.unwrap_err(), KirError::Unaudited(w.into())); }
     }
-    let na = Node::Seq(vec![
-        k::<Node>(r#"{"do":{"verb":"mill","player":$YT,"amount":{"amount":"fixed","value":"4"}}}"#)
-            .keep(0),
-        k("$G1T"),
-        refl,
-    ]);
-    assert_eq!(
-        check(&na, &env).unwrap_err(),
-        KirError::Unaudited("reflexive trigger producer adjacency".into())
-    );
 
     let e = spell(&[]);
     assert!(!damage_source_pred_valid(&Pred(vec![Atom::ControlledBy {
@@ -621,12 +611,8 @@ reflexive trigger actor|{"do":{"verb":"mill","player":$OT,"amount":{"amount":"fi
         let c = Amount::Count {
             set: SetExpr::battlefield(f.clone()),
         };
-        assert!(pt_modifier_amount(&c) && cda_amount(&c));
+        assert!(pt_modifier_amount(&c, None) && cda_amount(&c, None));
         assert!(!damage_source_pred_valid(&f) && !cost_characteristic_predicate(&f, true));
-        assert!(matches!(
-            check_event(&EventPattern::Dies { object: f.clone() }, false, false),
-            Err(KirError::Unaudited(_))
-        ));
         assert!(
             check_cond(
                 site("act"),

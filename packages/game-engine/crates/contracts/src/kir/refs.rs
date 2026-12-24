@@ -63,6 +63,9 @@ pub enum EventObjectRole {
     Transformed,
     /// CR 614.6: the permanent an effect kept from being destroyed.
     Spared,
+    /// CR 701.3a, d: the permanent something became attached to or
+    /// unattached from.
+    Host,
     /// CR 603.2: the permanent the event happened to, where no other role
     /// names it: it became tapped, untapped, a target or a blocker, got
     /// counters, or performed a keyword action.
@@ -76,7 +79,7 @@ impl EventObjectRole {
         matches!(self, Self::Died | Self::Sacrificed | Self::LeftBattlefield)
     }
 
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::Entered,
         Self::Died,
         Self::DealtDamage,
@@ -93,6 +96,7 @@ impl EventObjectRole {
         Self::TurnedFaceUp,
         Self::Transformed,
         Self::Spared,
+        Self::Host,
         Self::Subject,
     ];
 }
@@ -111,8 +115,6 @@ pub enum EventPlayerRole {
     DamagedPlayer,
     /// CR 121.1: the player who drew one card.
     DrawingPlayer,
-    /// CR 119.9: the player who gained life.
-    GainingPlayer,
     /// CR 509.3g: the player the unblocked creature is attacking.
     DefendingPlayer,
     /// CR 508.1: the player who declared the triggering attack.
@@ -125,18 +127,17 @@ pub enum EventPlayerRole {
     /// CR 115.1, 603.2: the controller of the spell or ability that made the
     /// triggering object its target.
     TargetingPlayer,
-    /// CR 603.2: the player who discarded, milled, sacrificed, flipped the
-    /// coin or performed the keyword action.
+    /// CR 603.2: the player who discarded, milled, sacrificed, gained or
+    /// lost life, flipped the coin or performed the keyword action.
     ActingPlayer,
 }
 
 impl EventPlayerRole {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 11] = [
         Self::Caster,
         Self::ActivatingPlayer,
         Self::DamagedPlayer,
         Self::DrawingPlayer,
-        Self::GainingPlayer,
         Self::DefendingPlayer,
         Self::AttackingPlayer,
         Self::AttackingOpponent,
@@ -226,9 +227,13 @@ pub enum Ref {
     /// CR 102.1: the player whose turn it is when this reference is read.
     #[serde(deserialize_with = "no_operands")]
     ActivePlayer,
-    /// CR 601.2c, 115.1: the announced target occurrence `slot`.
+    /// CR 601.2c, 115.1: the pick announced for target group `slot`. A
+    /// group that can hold several says which `member`, the first being zero;
+    /// [`SetExpr::Targets`] names all of them.
     Target {
         slot: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        member: Option<u32>,
     },
     /// CR 301.5, 303.4: the permanent the source is attached to.
     #[serde(deserialize_with = "no_operands")]
@@ -271,8 +276,8 @@ pub enum Ref {
     #[serde(deserialize_with = "no_operands")]
     AnnouncedX,
     /// CR 601.2d, 608.2d: the share of the program's divided amount
-    /// announced for target slot `slot` as it was put on the stack; zero
-    /// for a slot no target was announced for.
+    /// announced for the pick of target group `slot` that this damage or
+    /// placement acts on, as it was put on the stack.
     DividedShare {
         slot: u32,
     },
@@ -333,6 +338,35 @@ pub enum PlayerExpr {
     },
 }
 
+/// What of target group `slot` a step names: its sole pick, one `member` of a
+/// group that can hold several, or, by [`SetExpr::Targets`], every pick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct TargetUse {
+    pub slot: u32,
+    pub member: Option<u32>,
+}
+
+impl TargetUse {
+    /// The use a matched [`Ref::Target`] names.
+    pub fn of(slot: &u32, member: &Option<u32>) -> Self {
+        Self {
+            slot: *slot,
+            member: *member,
+        }
+    }
+    pub fn reference(self) -> Ref {
+        Ref::Target {
+            slot: self.slot,
+            member: self.member,
+        }
+    }
+    pub fn set(self) -> SetExpr {
+        SetExpr::One {
+            object: self.reference(),
+        }
+    }
+}
+
 impl Ref {
     /// The players or the number the step named `id` settled.
     pub fn kept(id: u32, role: StepRole) -> Self {
@@ -351,6 +385,10 @@ impl Ref {
         }
     }
 
+    /// The sole pick of target group `slot`.
+    pub const fn target(slot: u32) -> Self {
+        Self::Target { slot, member: None }
+    }
     pub fn controller(context: Context) -> Self {
         Self::Controller {
             role: context.controller_role(),
@@ -418,7 +456,7 @@ impl PlayerExpr {
     }
     pub fn target(slot: u32) -> Self {
         Self::Is {
-            who: Ref::Target { slot },
+            who: Ref::target(slot),
         }
     }
     pub fn event(role: EventPlayerRole) -> Self {
@@ -438,7 +476,7 @@ impl PlayerExpr {
     pub fn target_slot(&self) -> Option<u32> {
         match self {
             Self::Is {
-                who: Ref::Target { slot },
+                who: Ref::Target { slot, .. },
             } => Some(*slot),
             _ => None,
         }

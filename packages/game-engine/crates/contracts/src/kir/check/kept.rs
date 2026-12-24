@@ -11,8 +11,6 @@ pub struct Names {
     kept: Vec<KeptStep>,
     /// Every name given, in scope or not. A name is given once.
     pub(super) given: BTreeSet<u32>,
-    /// CR 603.12: the name of the step just before the reader.
-    pub(super) latest: Option<u32>,
     /// CR 603.7c: the entries a created trigger took ([`Take`]).
     taken: Vec<TakenEntry>,
     /// Whether the program's first instruction is behind the reader.
@@ -49,6 +47,14 @@ impl TakenEntry {
             objects: None,
             controller,
         }
+    }
+}
+
+impl TakenEntry {
+    /// The entry's name, when it holds at most one object.
+    pub(super) fn single(&self) -> Option<u32> {
+        let supply = self.objects.as_ref()?.supply.as_ref()?;
+        supply.one.then_some(self.id)
     }
 }
 
@@ -261,7 +267,8 @@ impl Walk<'_, '_> {
     }
 
     /// CR 603.7c, 608.2h: whether `object` is the target this created
-    /// trigger took, with the controller it had.
+    /// trigger took from the stack, with the controller and mana value it
+    /// had.
     pub(super) fn took_controller(&self, object: &Ref) -> bool {
         (self.names.taken.iter())
             .any(|entry| entry.controller && *object == Ref::kept(entry.id, StepRole::Objects))
@@ -291,7 +298,6 @@ impl Walk<'_, '_> {
 
     pub(super) fn gathering(&mut self, node: &Node) -> Result<(), KirError> {
         let id = self.give(node)?;
-        self.names.latest = None;
         if self.joins(node) {
             self.member(node.unnamed(), false, false)?;
         } else {
@@ -364,10 +370,7 @@ impl Walk<'_, '_> {
 
     /// Whether every member of `what` is on the battlefield.
     fn all_permanents(&self, what: &SetExpr) -> bool {
-        let target = |slot: u32| {
-            self.domain(slot)
-                .is_ok_and(TargetDomain::is_battlefield_permanent)
-        };
+        let target = |slot: u32| self.permanent_target(slot) == Ok(true);
         match what {
             SetExpr::One {
                 object: Ref::Source,
@@ -376,7 +379,7 @@ impl Walk<'_, '_> {
                     && self.env.source_zone == FunctioningZone::Battlefield
             }
             SetExpr::One {
-                object: Ref::Target { slot },
+                object: Ref::Target { slot, .. },
             } => target(*slot),
             SetExpr::One {
                 object: Ref::EventObject { role },
@@ -665,7 +668,6 @@ impl Walk<'_, '_> {
                 until: own_until.cloned(),
             });
         }
-        self.names.latest = kept;
         Ok(())
     }
 }

@@ -131,7 +131,7 @@ fn modal_allows_optional_cost(
         evidence.as_ref(),
         entry.controller,
         &source,
-        Some(entry.source_id()?),
+        entry.source,
         Some(entry),
         true,
     )
@@ -175,11 +175,8 @@ pub(super) fn announcement_unchanged(txn: &RulesTxn, entry: &StackInstance) -> b
         Frame::AnnounceX { cast }
         | Frame::AnnounceCounterRemoval { cast }
         | Frame::HybridCost { cast }
-        | Frame::EntityTargets { cast }
         | Frame::Divide { cast }
         | Frame::Targets { cast }
-        | Frame::StackTargets { cast }
-        | Frame::PlayerTargets { cast }
         | Frame::Mana { cast }
         | Frame::SpendMana { cast } => {
             cast.stack_id == entry.id && cast.mana_activations.is_empty()
@@ -229,6 +226,24 @@ fn mode_condition(
         .transpose()
 }
 
+/// CR 107.3f, 700.2: whether `entry` paid for as many modes as `key` has,
+/// where its count is the X it paid.
+fn announced_count(
+    txn: &RulesTxn,
+    modal: &ModalSpell,
+    entry: Option<&StackInstance>,
+    key: u8,
+) -> Result<bool, String> {
+    if !modal.up_to_x {
+        return Ok(true);
+    }
+    let entry = entry.ok_or("a mode count without its payment")?;
+    let paid = txn
+        .announced_x(entry)?
+        .ok_or("a mode count without its X")?;
+    Ok(Quantity::from(i64::from(key.count_ones())) <= paid)
+}
+
 /// The selections with legal targets, and with a payable mode cost for
 /// `entry` when `payable`.
 fn legal_selections<'a>(
@@ -246,8 +261,16 @@ fn legal_selections<'a>(
         if !modal.allows_selection(key, condition_holds) {
             return None;
         }
+        match announced_count(txn, modal, entry, key) {
+            Ok(true) => {}
+            Ok(false) => return None,
+            Err(reason) => return Some(Err(reason)),
+        }
         let legal = txn
-            .has_target_domain(program, player, source, source_object, entry)
+            .has_required_targets(
+                program,
+                &targets::Targeting::proposed(player, source, source_object, entry),
+            )
             .and_then(|has_targets| match entry {
                 Some(entry) if payable && has_targets => can_pay_mode(txn, entry, key),
                 _ => Ok(has_targets),
@@ -347,13 +370,20 @@ fn modal_declaration<'txn>(
         entry.kind,
         StackKind::Triggered {
             // An emblem's trigger is never modal (`kir::emblem_triggered_supported`).
-            ability: EffectiveTriggerAbility::Rule { .. }
-                | EffectiveTriggerAbility::Emblem { .. }
-                | EffectiveTriggerAbility::Followup { .. },
+            ability: EffectiveTriggerAbility::Rule { .. } | EffectiveTriggerAbility::Emblem { .. },
             ..
         }
     ) {
         return Ok(None);
+    }
+    if let StackKind::Triggered {
+        ability: EffectiveTriggerAbility::Followup { creator, cursor },
+        ..
+    } = entry.kind
+    {
+        return Ok(txn
+            .resolution_trigger_text(ResolutionTriggerKey { creator, cursor })?
+            .1);
     }
     // CR 113.7a: an ability keeps the face it came from.
     let definition = txn.stack_definition(entry)?;
@@ -392,8 +422,6 @@ fn modal_declaration<'txn>(
         )?
         .modal
         .as_ref(),
-        // A follow-up trigger's program comes from its creator and is
-        // never modal.
         StackKind::Triggered {
             ability:
                 EffectiveTriggerAbility::Followup { .. }
@@ -426,7 +454,7 @@ fn mode_offer(
         evidence.as_ref(),
         entry.controller,
         &source,
-        Some(entry.source_id()?),
+        entry.source,
         Some(entry),
         true,
     ) {
@@ -678,7 +706,10 @@ fn validate_modes(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
     match (modal, entry.declaration.modes) {
         (None, None) if !announcing => {}
         (Some(_), None) if choosing || stopped => {}
-        (Some(modal), Some(mask)) if modal.selections.contains_key(&mask) && !announcing => {}
+        (Some(modal), Some(mask))
+            if modal.selections.contains_key(&mask)
+                && !announcing
+                && announced_count(txn, modal, Some(entry), mask)? => {}
         _ => return Err("modal announcement binding invariant".into()),
     }
     let conditional = modal

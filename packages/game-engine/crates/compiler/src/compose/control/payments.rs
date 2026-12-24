@@ -177,11 +177,11 @@ impl Site<'_> {
         // CR 700.2d: the account numbers a mode's target past earlier
         // occurrences. Translate only the counter's own target.
         if let PlayerExpr::ControllerOf {
-            object: Ref::Target { slot: account },
+            object: Ref::Target { slot: account, .. },
         } = payer
             && matches!(player, ast::PlayerRef::Controller(_))
             && let Node::Do(Verb::Counter {
-                what: object @ Ref::Target { slot },
+                what: object @ Ref::Target { slot, .. },
             }) = node
         {
             if targets
@@ -244,6 +244,19 @@ pub(super) fn payment_x<'e>(
 ) -> Result<Option<PaymentX<&'e ast::Amount>>, ()> {
     let bindings = sentence.bindings.as_deref().unwrap_or_default();
     let constraints = pay.variable_constraints.as_deref().unwrap_or_default();
+    if let Some(times) = pay.times.as_deref() {
+        return match (pay.costs.as_slice(), bindings, constraints) {
+            (costs @ [ast::Cost::Mana(_)], [], []) if !reads_x(costs) => {
+                Ok(Some(PaymentX::Times {
+                    maximum: match times {
+                        ast::EffectPayCostTimes::AnyNumber => None,
+                        ast::EffectPayCostTimes::UpTo(most) => Some(&most.up_to),
+                    },
+                }))
+            }
+            _ => Err(()),
+        };
+    }
     match (pay.costs.as_slice(), bindings, constraints) {
         (costs, [], []) if !reads_x(costs) => Ok(None),
         (costs, [], constraints) if reads_x(costs) => match (constraints, maximum(constraints)) {

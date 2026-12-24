@@ -1,18 +1,15 @@
 //! Move origin classification, presence checks, stack/linked/manifest sources, and surviving members.
 
-use mtg_contracts::{
-    TargetDomain,
-    kir::{
-        self, ChoiceDomain, Destination, Domain, EntryFace, Node, Past, Pred, Ref, Resolved,
-        SetExpr, Verb, ZoneExpr,
-    },
+use mtg_contracts::kir::{
+    self, ChoiceDomain, Destination, Domain, EntryFace, Node, Past, Place, Ref, Resolved, SetExpr,
+    TargetKind, Verb, ZoneExpr,
 };
 
 use super::super::super::{Binding, Task};
 use super::super::Taken;
 use crate::engine::{
-    AttachmentHost, Object, ObjectId, PlayerId, Resolving, RulesTxn, StackInstance, Zone,
-    faces::EnteringFace, kir::EntryTerms,
+    AttachmentHost, Object, ObjectId, PlayerId, Resolving, RulesTxn, StackInstance, TargetUse,
+    Zone, faces::EnteringFace, kir::EntryTerms,
 };
 
 impl RulesTxn {
@@ -93,10 +90,12 @@ fn move_zone(txn: &RulesTxn, object: ObjectId, to: &Destination) -> Result<Zone,
 pub(super) enum MoveOrigin {
     Battlefield,
     Graveyard,
+    /// CR 601.2c: one target group names permanents and graveyard cards.
+    BattlefieldOrGraveyard,
     Hand,
-    /// CR 701.17c: cards picked from a mill's live result, each in the
-    /// public zone its own move reached (graveyard, or face-up exile).
-    Milled,
+    /// CR 400.7j, 608.2c: what an earlier step acted on, wherever that step
+    /// left it. Any further move would have made it a new object.
+    Result,
     Exile,
     Command,
 }
@@ -107,14 +106,29 @@ fn move_member_present(txn: &RulesTxn, object: ObjectId, origin: MoveOrigin) -> 
             && match origin {
                 MoveOrigin::Battlefield => o.present_on_battlefield(),
                 MoveOrigin::Graveyard => matches!(o.zone, Zone::Graveyard { .. }),
+                MoveOrigin::BattlefieldOrGraveyard => {
+                    o.present_on_battlefield() || matches!(o.zone, Zone::Graveyard { .. })
+                }
                 MoveOrigin::Hand => matches!(o.zone, Zone::Hand { .. }),
                 MoveOrigin::Exile => o.zone == Zone::Exile,
                 MoveOrigin::Command => matches!(o.zone, Zone::Command { .. }),
-                MoveOrigin::Milled => {
-                    matches!(o.zone, Zone::Graveyard { .. })
-                        || (o.zone == Zone::Exile && o.exiled_face_down.is_none())
+                // CR 111.8: a token that left the battlefield can't move.
+                MoveOrigin::Result => {
+                    o.present_on_battlefield()
+                        || (o.zone != Zone::Battlefield
+                            && !txn.state.rules.tokens.contains_key(&object.card))
                 }
             }
+    })
+}
+
+/// Checked in debug builds: a move leaves out only what is gone. An object that
+/// is still the same one has not moved (CR 400.7), so leaving it out means it
+/// was looked for in the wrong zone, and the player would see nothing happen.
+pub(super) fn passed_over_only_gone(txn: &RulesTxn, found: &[ObjectId], kept: &[ObjectId]) -> bool {
+    found.iter().filter(|id| !kept.contains(id)).all(|id| {
+        !move_member_present(txn, *id, MoveOrigin::Result)
+            || !txn.is_live(txn.state.rules.cards[&id.card].owner)
     })
 }
 
@@ -150,18 +164,17 @@ fn move_origin(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<MoveOrigin
     ) {
         return Ok(MoveOrigin::Hand);
     }
+    if matches!(what, SetExpr::Past { .. }) {
+        return Ok(MoveOrigin::Result);
+    }
     if let Some(origin) = picked_from(txn, task, what)? {
         return Ok(origin);
     }
-    Ok(if moves_graveyard_cards(txn, task, what)? {
-        MoveOrigin::Graveyard
-    } else {
-        MoveOrigin::Battlefield
-    })
+    public_origin(txn, task, what)
 }
 
 /// CR 608.2d, 701.17c: where the cards are that an enclosing choice took from
-/// a hand, the command zone, a mill's live result or exiled cards (CR 607.2a).
+/// a hand, the command zone, an earlier step's result or exiled cards (CR 607.2a).
 fn picked_from(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<Option<MoveOrigin>, String> {
     let SetExpr::Pool {
         pool: Ref::BoundVar { id },
@@ -186,17 +199,8 @@ fn picked_from(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<Option<Mov
                     zone: ZoneExpr::Command { .. },
                     ..
                 } => Some(MoveOrigin::Command),
-                SetExpr::LinkedExile { .. }
-                | SetExpr::Past {
-                    reached: Some(ZoneExpr::Exile),
-                    ..
-                } => Some(MoveOrigin::Exile),
-                SetExpr::Past {
-                    of: Past::Kept { id },
-                    reached: None,
-                    ..
-                } => matches!(txn.kept_verb(&binder, *id)?, Some(Verb::Mill { .. }))
-                    .then_some(MoveOrigin::Milled),
+                SetExpr::LinkedExile { .. } => Some(MoveOrigin::Exile),
+                SetExpr::Past { .. } => Some(MoveOrigin::Result),
                 _ => None,
             });
         }
@@ -223,25 +227,28 @@ pub(super) fn picked_in_order(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Re
     Ok(false)
 }
 
-fn moves_graveyard_cards(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<bool, String> {
-    let graveyard_target = |slot: usize| -> Result<bool, String> {
+/// The public zone the members of `what` are in.
+fn public_origin(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<MoveOrigin, String> {
+    let announced = |slot: usize| -> Result<MoveOrigin, String> {
         let entry = txn.entry(txn.kernel_root()?.stack_id)?;
         let target = txn
             .program_for(entry)?
             .targets
             .get(slot)
             .ok_or("missing move target")?;
-        Ok(matches!(
-            target.domain,
-            TargetDomain::OwnGraveyardCard
-                | TargetDomain::OwnGraveyardCreatureCard
-                | TargetDomain::GraveyardCard { .. }
-        ))
+        let cards = |kind: &TargetKind| matches!(kind.place, Place::Cards { .. });
+        Ok(
+            match target.things.iter().filter(|kind| cards(kind)).count() {
+                0 => MoveOrigin::Battlefield,
+                all if all == target.things.len() => MoveOrigin::Graveyard,
+                _ => MoveOrigin::BattlefieldOrGraveyard,
+            },
+        )
     };
-    Ok(match what {
+    let graveyard = match what {
         SetExpr::One {
-            object: Ref::Target { slot },
-        } => return graveyard_target(*slot as usize),
+            object: Ref::Target { slot, .. },
+        } => return announced(*slot as usize),
         // CR 113.6m, 400.7: an ability that functions from its card's
         // graveyard moves that card only while it is the same object there.
         SetExpr::One {
@@ -256,20 +263,18 @@ fn moves_graveyard_cards(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<
             object: Ref::SourceSuccessor,
         } => true,
         SetExpr::Targets { slots } => {
-            let Some(slot) = slots.first() else {
-                return Ok(false);
-            };
-            return graveyard_target(*slot as usize);
+            let mut origins = slots.iter().map(|slot| announced(*slot as usize));
+            let first = origins.next().unwrap_or(Ok(MoveOrigin::Battlefield))?;
+            return origins.try_fold(first, |all, one| {
+                Ok(if one? == all {
+                    all
+                } else {
+                    MoveOrigin::BattlefieldOrGraveyard
+                })
+            });
         }
         SetExpr::Matching { zone, .. } => {
             matches!(zone, ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. })
-        }
-        // CR 400.7e, 603.7c: a taken successor card of a death.
-        SetExpr::Past { of, .. } if let Some(taken) = taken_past(txn, *of)? => {
-            taken.live(txn).any(|id| {
-                txn.current(id)
-                    .is_ok_and(|o| matches!(o.zone, Zone::Graveyard { .. }))
-            })
         }
         // CR 608.2d: the cards an enclosing object choice took, from the
         // zone that choice read.
@@ -277,7 +282,10 @@ fn moves_graveyard_cards(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<
             pool: Ref::BoundVar { id },
         } => {
             if let Some(zone) = txn.counted_zone(task, *id)? {
-                return Ok(matches!(zone, Zone::Graveyard { .. }));
+                return Ok(match zone {
+                    Zone::Graveyard { .. } => MoveOrigin::Graveyard,
+                    _ => MoveOrigin::Battlefield,
+                });
             }
             let mut binder = task.clone();
             while binder.path.pop().is_some() {
@@ -290,15 +298,20 @@ fn moves_graveyard_cards(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<
                 {
                     return match set {
                         SetExpr::Matching { .. } | SetExpr::Targets { .. } => {
-                            moves_graveyard_cards(txn, &binder, set)
+                            public_origin(txn, &binder, set)
                         }
-                        _ => Ok(false),
+                        _ => Ok(MoveOrigin::Battlefield),
                     };
                 }
             }
             false
         }
         _ => false,
+    };
+    Ok(if graveyard {
+        MoveOrigin::Graveyard
+    } else {
+        MoveOrigin::Battlefield
     })
 }
 
@@ -311,21 +324,18 @@ pub(super) fn stack_spell_target<'a>(
     what: &SetExpr,
 ) -> Result<Option<&'a StackInstance>, String> {
     let SetExpr::One {
-        object: Ref::Target { slot },
+        object: Ref::Target { slot, member },
     } = what
     else {
         return Ok(None);
     };
-    let slot = *slot as usize;
+    let at = TargetUse::of(slot, member);
     let invocation = txn.entry(frame.stack_id)?;
-    let Some(target) = txn.bound_stack_target(invocation, slot) else {
+    let Some(target) = invocation.targets.stack(at).filter(|_| frame.legal(at)) else {
         return Ok(None);
     };
-    if frame.legal_targets.get(slot) != Some(&true) {
-        return Ok(None);
-    }
     Ok(txn.state.rules.stack.iter().find(|entry| {
-        entry.id == *target
+        entry.id == target
             && entry.kind.is_spell()
             && entry
                 .source
@@ -413,26 +423,6 @@ pub(super) fn exiled_present(txn: &RulesTxn, object: ObjectId) -> bool {
 /// CR 607.2a, 400.7: the cards linked to the resolving object's source.
 pub(super) fn linked_members(txn: &RulesTxn) -> Result<Vec<ObjectId>, String> {
     Ok(txn.linked_cards(txn.entry(txn.kernel_root()?.stack_id)?.source_id()?))
-}
-
-/// [`linked_members`] matching `filter`, read as cards in exile (CR 406.3).
-pub(in crate::engine::kir::control::evaluated) fn linked_matching(
-    txn: &RulesTxn,
-    task: &Task,
-    filter: &Pred,
-) -> Result<Vec<ObjectId>, String> {
-    let mut members = linked_members(txn)?;
-    let Resolved::Present(filter) = txn.measured_filter(task, filter)? else {
-        return Ok(vec![]);
-    };
-    let you = txn.entry(txn.kernel_root()?.stack_id)?.controller;
-    members.retain(|id| {
-        txn.current(*id).is_ok_and(|object| {
-            filter.is_empty()
-                || crate::query::matches_pred(&txn.object_facts(object), you, &filter).is_yes()
-        })
-    });
-    Ok(members)
 }
 
 /// How a battlefield move brings its cards in under `under`: the face they
@@ -535,18 +525,12 @@ pub(super) fn surviving_move_members(
         SetExpr::LinkedExile { .. } => linked_members(txn)?,
         _ => vec![],
     };
-    Ok(objects
+    let live: Vec<_> = objects
         .iter()
         .copied()
         .filter(|o| {
             (match what {
                 _ if taken.is_some() => captured.contains(o),
-                SetExpr::Past {
-                    reached: Some(ZoneExpr::Exile),
-                    ..
-                } => txn
-                    .current(*o)
-                    .is_ok_and(|object| object.zone == Zone::Exile),
                 // CR 400.7: still where it was inspected.
                 SetExpr::Revealed { .. } => txn.current(*o).is_ok_and(|object| {
                     matches!(object.zone, Zone::Library { .. } | Zone::Hand { .. })
@@ -573,5 +557,7 @@ pub(super) fn surviving_move_members(
                 _ => txn.move_member_present(*o, origin),
             }) && txn.is_live(txn.state.rules.cards[&o.card].owner)
         })
-        .collect())
+        .collect();
+    debug_assert!(passed_over_only_gone(txn, objects, &live), "{what:?}");
+    Ok(live)
 }

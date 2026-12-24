@@ -1,14 +1,16 @@
 //! Resolution-created abilities (CR 400.7j, 603.7, 603.12).
 //! Each lowers its text through the shared verb lowerer and takes what that
 //! reads of its creator (`takes`, CR 603.7c).
-//! Turn watches follow a targeted permanent dying or the next matching cast.
+//! A trigger that waits for an event reads it as a printed one does
+//! ([`events::pattern`]); an object it names again is its first entry.
 //! A reflexive trigger after a resolution payment is that payment's body
 //! (`control::peel`); one after an action reads that action's result.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::takes::{Creator, Source, Takes};
 use super::*;
-use kir::{DelayedEvent, NamedTurn, Node, PlayerExpr};
-use mtg_contracts::BeginningStep;
+use crate::rules::card_result::{ResultFamily, ThisWay, this_way};
+use kir::{EventPattern, NamedTurn, Node, PlayerExpr, Until, WaitTimes, Waits};
+use mtg_contracts::{BeginningStep, TriggerCondition, TriggeredAbility};
 use std::rc::Rc;
 
 fn reject(field: &str) -> Failure {
@@ -18,55 +20,176 @@ fn reject(field: &str) -> Failure {
     )
 }
 
+/// Whether a created trigger waits for a step to begin, which has no object.
+pub(super) fn waits_for_step(trigger: &ast::Trigger) -> bool {
+    matches!(
+        trigger,
+        ast::Trigger::Variant37(_) | ast::Trigger::PhaseInTurn(_)
+    )
+}
+
+/// CR 603.7c: `trigger` with each object it names again, one the creating
+/// ability knows, replaced by one printed of that noun, or of `noun`.
+/// `None` when it names none.
+pub(super) fn unwatched(
+    trigger: &ast::Trigger,
+    noun: Option<&serde_json::Value>,
+) -> Option<ast::Trigger> {
+    let mut value = serde_json::to_value(trigger).ok()?;
+    let mut any = false;
+    watched_objects(&mut value, "", &mut |_, what| {
+        let printed = noun.cloned().unwrap_or_else(|| {
+            let mut filter = what["filter"].take();
+            if let Some(filter) = filter.as_object_mut() {
+                filter.retain(|field, _| matches!(field.as_str(), "types" | "subtypes" | "cls"));
+            }
+            filter
+        });
+        let printed = match printed {
+            serde_json::Value::Object(fields) if !fields.is_empty() => fields.into(),
+            _ => serde_json::json!({"cls": "permanent"}),
+        };
+        *what = serde_json::json!({
+            "ref": "filter",
+            "filter": printed,
+            "count": {"amount": "fixed", "value": 1},
+        });
+        any = true;
+    });
+    any.then(|| serde_json::from_value(value).ok()).flatten()
+}
+
+/// The paths in `trigger` of the objects [`unwatched`] replaces.
+pub(super) fn watched_paths(trigger: &ast::Trigger) -> Vec<String> {
+    let mut paths = vec![];
+    if let Ok(mut value) = serde_json::to_value(trigger) {
+        watched_objects(&mut value, "", &mut |at, _| paths.push(at.to_owned()));
+    }
+    paths
+}
+
+fn watched_objects(
+    trigger: &mut serde_json::Value,
+    at: &str,
+    visit: &mut impl FnMut(&str, &mut serde_json::Value),
+) {
+    if let Some(events) = trigger.get_mut("events").and_then(|e| e.as_array_mut()) {
+        for (index, event) in events.iter_mut().enumerate() {
+            watched_objects(event, &format!("{at}/events/{index}"), visit);
+        }
+    } else if let Some(what) = trigger.get_mut("what")
+        && matches!(what["ref"].as_str(), Some("that" | "it" | "target"))
+    {
+        visit(&format!("{at}/what"), what);
+    }
+}
+
+/// The objects of `trigger`, that of `step`, the creating ability knows.
+pub(crate) fn watched_refs<'a>(
+    step: &'a ast::Effect,
+    trigger: &ast::Trigger,
+) -> Vec<&'a ast::ObjectRef> {
+    let paths = watched_paths(trigger);
+    let mut refs = vec![];
+    step.visit_operands(|at, node| {
+        if let ast::AbilityNode::Object(object) = node
+            && let Some(at) = at.strip_prefix("/trigger")
+            && paths.iter().any(|path| path == at)
+        {
+            refs.push(object);
+        }
+    });
+    refs
+}
+
+/// The object a created trigger's event names again (CR 603.7c).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Watched {
+    /// The creating ability's source, which every trigger can name.
+    Source,
+    Taken(Source),
+}
+
 /// Register a delayed ability with its own scope (CR 603.7a, 603.7e).
+/// `until`: its printed duration, `watched`: the object its event names.
 pub(crate) fn delayed(
     cx: &mut crate::rules::StepCx<'_>,
     effect: &ast::EffectCreateDelayedTrigger,
-    watched_target: Option<u32>,
+    until: Option<Until>,
+    watched: Option<Watched>,
 ) -> Result<Instruction, Failure> {
-    let reject = delayed_reject;
-    let context = cx.context;
-    let event = match effect.duration.as_deref() {
-        None => delayed_step(effect, context, false, cx.program.instructions.last())?,
-        Some(ast::Duration::ThisTurn(_)) => {
-            // CR 603.7b, d–e: "next" consumes the watch once even with
-            // a duration. A repeating cast watch has no representation.
-            if let ast::Trigger::Cast(cast) = effect.trigger.as_ref() {
-                if effect.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Next
-                    || effect.next_only.is_none()
-                {
-                    return Err(reject("occurrence"));
-                }
-                if !matches!(cast.who.as_ref(), ast::PlayerRef::You(_))
-                    || effect
-                        .trigger
-                        .first_unread_field(&["who", "what", "from", "notFrom"])
-                        .is_some()
-                {
-                    return Err(reject("trigger"));
-                }
-                DelayedEvent {
-                    pattern: crate::rules::cast_trigger(cast, context)?,
-                    turn: Some(NamedTurn::This),
-                }
-            } else {
-                if effect.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each
-                    || effect.next_only.is_some()
-                {
-                    return Err(reject("occurrence"));
-                }
-                DelayedEvent::target_dies_this_turn(
-                    watched_target.ok_or_else(|| reject("duration"))?,
-                )
-            }
-        }
-        Some(_) => return Err(reject("duration")),
+    let (event, waits) = if waits_for_step(&effect.trigger) {
+        let (event, waits) = delayed_step(effect, false, cx.program.instructions.last())?;
+        (event, Waits { until, ..waits })
+    } else {
+        delayed_event(effect, until, watched)?
     };
-    let creator = (event.turn != Some(NamedTurn::This)).then(|| Rc::new(Creator::of(cx)));
-    let at = (context, cx.source_block);
-    let (program, taken) = delayed_body(effect, &event, at, creator)?;
+    let intervening = (effect.condition.as_deref())
+        .map(|clause| events::intervening(clause, &event, None))
+        .transpose()?;
+    let creator = Rc::new(Creator::of(cx));
+    let at = (cx.context, cx.source_block);
+    let taken = watched.and_then(|watched| match watched {
+        Watched::Source => None,
+        Watched::Taken(from) => Some(from),
+    });
+    let (program, taken) = delayed_body(effect, &event, at, taken, Some(creator))?;
     let take = takes(cx, taken);
-    Ok(delayed_node(event, take, program, cx.source_block))
+    let mut ability = TriggeredAbility::created(event, program);
+    ability.condition = match ability.condition {
+        TriggerCondition::Event { pattern, .. } => TriggerCondition::on_if(pattern, intervening),
+        state => state,
+    };
+    Ok(delayed_node(ability, waits, take, cx.source_block))
+}
+
+/// The event of a created trigger that waits for anything but a step, and
+/// how long it does (CR 603.7b): once if it says "next", or if it waits for
+/// one object to leave; else each time within its duration.
+fn delayed_event(
+    effect: &ast::EffectCreateDelayedTrigger,
+    until: Option<Until>,
+    watched: Option<Watched>,
+) -> Result<(EventPattern, Waits), Failure> {
+    // A created trigger sits on no card, so it reads none.
+    let card = Card {
+        kind: CardKind::Instant,
+        additional_types: &[],
+        subtypes: &[],
+        bestows: false,
+        door: None,
+    };
+    let printed = watched.and_then(|_| {
+        unwatched(
+            &effect.trigger,
+            Some(&serde_json::json!({"types": ["creature"]})),
+        )
+    });
+    let (mut event, None) = events::pattern(&card, printed.as_ref().unwrap_or(&effect.trigger))?
+    else {
+        return Err(delayed_reject("while"));
+    };
+    if let Some(watched) = watched {
+        let object = match watched {
+            Watched::Source => kir::Ref::Source,
+            // The watched object is the first entry the trigger takes.
+            Watched::Taken(_) => kir::Ref::kept(0, kir::StepRole::Objects),
+        };
+        event.each_subject(&mut |subject| *subject = kir::Pred(vec![kir::Atom::Is { object }]));
+    }
+    let next = effect.occurrence == ast::EffectCreateDelayedTriggerOccurrence::Next;
+    if next && effect.next_only.is_none() {
+        return Err(delayed_reject("nextOnly"));
+    }
+    let times = if next || watched.is_some() && event.looks_back() {
+        WaitTimes::Next
+    } else if until.is_some() {
+        WaitTimes::Each
+    } else {
+        return Err(delayed_reject("duration"));
+    };
+    let turn = None;
+    Ok((event, Waits { times, until, turn }))
 }
 
 /// The entries a created trigger reads, as its creator names them.
@@ -79,7 +202,9 @@ fn takes(cx: &mut crate::rules::StepCx<'_>, taken: Vec<(u32, Source)>) -> Vec<ki
                 kir::TakeFrom::Past { of }
             }
             Source::Event(role) => kir::TakeFrom::Event { role },
-            Source::Target(slot) => kir::TakeFrom::Target { slot },
+            Source::Target(kir::TargetUse { slot, member }) => {
+                kir::TakeFrom::Target { slot, member }
+            }
             Source::Successor => kir::TakeFrom::SourceSuccessor,
         };
         kir::Take { id, from }
@@ -97,50 +222,78 @@ pub(crate) fn opening_hand(
     if effect.duration.is_some() {
         return Err(delayed_reject("duration"));
     }
-    let context = Context::Triggered;
-    let event = delayed_step(effect, context, true, None)?;
-    let (program, _) = delayed_body(effect, &event, (context, source_block), None)?;
-    Ok(delayed_node(event, vec![], program, source_block))
+    let (event, waits) = delayed_step(effect, true, None)?;
+    let at = (Context::Triggered, source_block);
+    let (program, _) = delayed_body(effect, &event, at, None, None)?;
+    let ability = TriggeredAbility::created(event, program);
+    Ok(delayed_node(ability, waits, vec![], source_block))
 }
 
 /// A delayed trigger's own text and the entries it takes of `creator`.
 fn delayed_body(
     effect: &ast::EffectCreateDelayedTrigger,
-    event: &DelayedEvent,
+    event: &EventPattern,
     (context, source_block): (Context, u32),
+    watched: Option<Source>,
     creator: Option<Rc<Creator>>,
 ) -> Result<(SpellProgram, Vec<(u32, Source)>), Failure> {
     if effect.effects.is_empty() {
         return Err(delayed_reject("effects"));
     }
     direct_sentences(&effect.effects)?;
-    let mut scope = Scope {
+    let scope = Scope {
         spell_source: context == Context::Spell,
-        ..Scope::default()
+        ..crate::rules::trigger_scope(&TriggerCondition::on(event.clone()))
     };
-    if event.turn == Some(NamedTurn::This) {
-        scope.event = crate::operands::EventRoles::of(&event.pattern);
+    let onto = SpellProgram::instructions(SpellTiming::Instant);
+    let (program, taken) = created_body(
+        &effect.effects,
+        source_block,
+        scope,
+        watched,
+        creator,
+        &[],
+        &onto,
+    )?;
+    // CR 115.1, 603.3d: in "Destroy target creature at end of combat" the
+    // creating ability announces the target, not the trigger.
+    if effect.targets == ast::EffectCreateDelayedTriggerTargets::EnclosingAbility
+        && !program.targets.is_empty()
+    {
+        return Err(delayed_reject("targets"));
     }
-    // A death watch takes the target it watches, which its text never reads.
-    let watched = event.watched_target().map(Source::Target);
-    created_body(&effect.effects, source_block, scope, watched, creator)
+    Ok((program, taken))
 }
 
 /// A created trigger's own text, an ability with its own targets and names
-/// (CR 603.7, 603.12), and the entries it reads of `creator`.
+/// (CR 603.7, 603.12), and the entries it reads of `creator`. A name it
+/// gives is none that `before`, the modes before it, gave. It follows
+/// `onto`, the text of the modes chosen with it, whose targets and
+/// instructions its pronouns don't mean (CR 700.2d).
 fn created_body(
     effects: &[ast::Sentence],
     source_block: u32,
     scope: Scope,
     watched: Option<Source>,
     creator: Option<Rc<Creator>>,
+    before: &[Instruction],
+    onto: &SpellProgram,
 ) -> Result<(SpellProgram, Vec<(u32, Source)>), Failure> {
+    let scope = Scope {
+        floor: crate::operands::Floor {
+            targets: onto.targets.len(),
+            instructions: onto.instructions.len(),
+        },
+        ..scope
+    };
     let mut known = Vec::from_iter(watched);
     // The text is lowered again once its entries are known, so that their
     // names come before its own.
     loop {
         let vars = VarIds::taking(Takes::new(creator.clone(), &known));
-        let mut program = SpellProgram::instructions(SpellTiming::Instant);
+        vars.names.reserve(names::nodes(before));
+        vars.names.reserve(names::nodes(&onto.instructions));
+        let mut program = onto.clone();
         crate::references::own_program(|| {
             append_spell_effects(
                 &mut program,
@@ -167,16 +320,16 @@ fn created_body(
 }
 
 fn delayed_node(
-    event: DelayedEvent,
+    ability: TriggeredAbility,
+    waits: Waits,
     take: Vec<kir::Take>,
-    program: SpellProgram,
     source_block: u32,
 ) -> Instruction {
     Instruction::Kernel {
         node: Node::Delayed {
-            event,
+            ability: Box::new(ability),
+            waits,
             take,
-            program: Box::new(program),
         },
         source_block,
     }
@@ -193,12 +346,16 @@ fn delayed_reject(field: &str) -> Failure {
 /// name the game's first turn (CR 103.6b); no other creator can.
 fn delayed_step(
     effect: &ast::EffectCreateDelayedTrigger,
-    context: Context,
     opening_hand: bool,
     previous: Option<&Instruction>,
-) -> Result<DelayedEvent, Failure> {
+) -> Result<(EventPattern, Waits), Failure> {
     use ast::{PhaseName, Trigger, TriggerAnyOfInPhasePhase, TriggerVariant37Whose, TurnOwner};
     let reject = delayed_reject;
+    let step = |step, active, turn| {
+        let event = EventPattern::StepBegins { step, active };
+        let waits = Waits::next();
+        (event, Waits { turn, ..waits })
+    };
     let trigger = effect.trigger.as_ref();
     if matches!(trigger, Trigger::Leaves(_)) {
         return Err(reject("departure_capture"));
@@ -215,29 +372,26 @@ fn delayed_step(
     }
     match trigger {
         Trigger::Variant37(phase) if trigger.first_unread_field(&["phase", "whose"]).is_none() => {
-            let step = match phase.phase {
-                PhaseName::EndStep => BeginningStep::End,
-                PhaseName::Upkeep => BeginningStep::Upkeep,
-                PhaseName::EndOfCombat => BeginningStep::EndOfCombat,
-                _ => return Err(reject("trigger")),
-            };
+            let begins = events::beginning(phase.phase).ok_or_else(|| reject("trigger"))?;
             let active = match phase.whose.as_ref() {
                 TriggerVariant37Whose::TurnOwner(TurnOwner::EachPlayer) => PlayerExpr::EachPlayer,
-                TriggerVariant37Whose::TurnOwner(TurnOwner::Your) => PlayerExpr::you(context),
+                TriggerVariant37Whose::TurnOwner(TurnOwner::Your) => {
+                    PlayerExpr::you(Context::Triggered)
+                }
                 _ => return Err(reject("trigger")),
             };
             // The admitted end-of-combat wording has no player filter.
-            if step == BeginningStep::EndOfCombat && active != PlayerExpr::EachPlayer {
+            if begins == BeginningStep::EndOfCombat && active != PlayerExpr::EachPlayer {
                 return Err(reject("trigger"));
             }
-            Ok(DelayedEvent::step(step, active, None))
+            Ok(step(begins, active, None))
         }
         Trigger::PhaseInTurn(phase)
             if trigger.first_unread_field(&["phase", "turn"]).is_none()
                 && phase.phase == TriggerAnyOfInPhasePhase::Upkeep
                 && matches!(phase.turn.as_ref(), ast::TurnRef::Next(next) if next.whose.is_none()) =>
         {
-            Ok(DelayedEvent::step(
+            Ok(step(
                 BeginningStep::Upkeep,
                 PlayerExpr::EachPlayer,
                 Some(NamedTurn::Next),
@@ -252,7 +406,7 @@ fn delayed_step(
             if !previous.is_some_and(Instruction::adds_own_turn) {
                 return Err(reject("turn:that"));
             }
-            Ok(DelayedEvent::step(
+            Ok(step(
                 BeginningStep::End,
                 PlayerExpr::EachPlayer,
                 Some(NamedTurn::That),
@@ -268,7 +422,7 @@ fn delayed_step(
             if trigger.first_unread_field(&["phase", "turn"]).is_some() {
                 return Err(reject("trigger"));
             }
-            let step = match phase.phase {
+            let begins = match phase.phase {
                 TriggerAnyOfInPhasePhase::Upkeep => BeginningStep::Upkeep,
                 TriggerAnyOfInPhasePhase::PrecombatMain => BeginningStep::PrecombatMain,
                 _ => return Err(reject("trigger")),
@@ -277,19 +431,60 @@ fn delayed_step(
             // revealer's, the next such step of their turn.
             let active = match first.whose.as_deref() {
                 None => PlayerExpr::EachPlayer,
-                Some(ast::PlayerRef::You(_)) => PlayerExpr::you(context),
+                Some(ast::PlayerRef::You(_)) => PlayerExpr::you(Context::Triggered),
                 Some(_) => return Err(reject("trigger")),
             };
-            Ok(DelayedEvent::step(step, active, None))
+            Ok(step(begins, active, None))
         }
         _ => Err(reject("trigger")),
     }
 }
 
-/// "When you do": the event is the preceding action of "you".
-pub(crate) fn performed_by_you(trigger: &ast::EffectCreateReflexiveTrigger) -> bool {
-    matches!(trigger.event.as_ref(), ast::EffectCreateReflexiveTriggerEvent::PrecedingAction(action)
-        if action.performed && matches!(action.who.as_ref(), ast::PlayerRef::You(_)))
+/// The action a reflexive trigger's event names (CR 603.12).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Performed {
+    /// "When you do": the one printed just before.
+    Before,
+    /// "When you [verb] a card this way".
+    ThisWay(ast::ObjectRelationEventResultEvent),
+}
+
+/// The action of "you" that is the event of `trigger`, and that "you".
+pub(crate) fn performed_by_you(
+    trigger: &ast::EffectCreateReflexiveTrigger,
+) -> Option<(Performed, &ast::PlayerRef)> {
+    use ast::EffectCreateReflexiveTriggerEvent as Event;
+    let (performed, who) = match trigger.event.as_ref() {
+        Event::PrecedingAction(action) if action.performed => (Performed::Before, &*action.who),
+        // "When you pay this cost one or more times".
+        Event::RepeatedPayment(payment) => (Performed::Before, &*payment.who),
+        Event::EventResult(result)
+            if matches!(&*result.comparison, ast::Comparison { op: ast::ComparisonOp::Ge, value }
+                if matches!(&**value, ast::Amount::Fixed(one) if one.value == 1))
+                && (discarded_this_way(trigger).is_some()
+                    || present_fields(&result.of)
+                        .iter()
+                        .all(|field| matches!(*field, "cls" | "relation"))
+                        && result.of.cls == Some(ast::ObjectFilterCls::Card)) =>
+        {
+            let Some(ast::ObjectRelation::EventResult(this_way)) = result.of.relation.as_deref()
+            else {
+                return None;
+            };
+            let ast::ObjectRelationEventResult {
+                period: None,
+                who: Some(who),
+                event,
+                scope: ast::ObjectRelationEventResultScope::ThisWay,
+            } = &**this_way
+            else {
+                return None;
+            };
+            (Performed::ThisWay(*event), &**who)
+        }
+        _ => return None,
+    };
+    matches!(who, ast::PlayerRef::You(_)).then_some((performed, who))
 }
 
 /// CR 603.12: "When you do, ...". After a resolution payment,
@@ -303,12 +498,18 @@ pub(crate) fn reflexive(
     cx: &mut crate::rules::StepCx<'_>,
     trigger: &ast::EffectCreateReflexiveTrigger,
 ) -> Result<Instruction, Failure> {
-    let you = reflexive_actor(trigger)?;
-    let when = match crate::references::performed_producer(you) {
-        Some((_, at)) => kir::ReflexiveWhen::Did {
-            of: performed_step(cx, at)?,
-        },
-        None => kir::ReflexiveWhen::Paid,
+    let (performed, you) = reflexive_actor(trigger)?;
+    let when = match (performed, crate::references::performed_producer(you)) {
+        (_, Some((_, at))) => {
+            let of = performed_step(cx, performed, at)?;
+            let filter = match discarded_this_way(trigger) {
+                Some(way) => performed_card(cx, &way, at, of)?,
+                None => kir::Pred::default(),
+            };
+            kir::ReflexiveWhen::Did { of, filter }
+        }
+        (Performed::Before, None) => kir::ReflexiveWhen::Paid,
+        (Performed::ThisWay(_), None) => return Err(reject("producer")),
     };
     for sentence in &trigger.effects {
         direct_sentence(sentence)?;
@@ -326,54 +527,94 @@ pub(crate) fn reflexive(
             object: kir::Pred::default(),
         });
     }
+    scope.event = scope.event.with_players_of(cx.event);
     let creator = Rc::new(Creator::of(cx));
-    let (program, taken) = created_body(
-        &trigger.effects,
-        cx.source_block,
-        scope,
-        None,
-        Some(creator),
-    )?;
+    let text = |effects: &[ast::Sentence], before: &[Instruction], onto: &SpellProgram| {
+        let creator = Some(creator.clone());
+        created_body(effects, cx.source_block, scope, None, creator, before, onto)
+    };
+    let base = SpellProgram::instructions(SpellTiming::Instant);
+    let ((program, taken), modal) = if modal::declared(&trigger.effects) {
+        let (modal, taken) = modal::reflexive(&trigger.effects, cx.source_block, cx.vars, text)?;
+        ((base, taken), Some(Box::new(modal)))
+    } else {
+        (text(&trigger.effects, &[], &base)?, None)
+    };
     let take = takes(cx, taken);
     Ok(Instruction::Kernel {
         node: Node::Reflexive {
             when,
             take,
             program: Box::new(program),
+            modal,
         },
         source_block: cx.source_block,
     })
 }
 
-/// The "you" whose preceding action a reflexive trigger reads, once its body
-/// is admitted.
+/// "When you discard a nonland card this way": what the event says of the
+/// discarded card.
+fn discarded_this_way(trigger: &ast::EffectCreateReflexiveTrigger) -> Option<ThisWay<'_>> {
+    use ast::EffectCreateReflexiveTriggerEvent as Event;
+    match trigger.event.as_ref() {
+        Event::EventResult(result) => this_way(&result.of)
+            .ok()?
+            .filter(|way| way.family == ResultFamily::Discard),
+        _ => None,
+    }
+}
+
+/// The action a reflexive trigger reads and the "you" whose it is, once its
+/// body is admitted.
 fn reflexive_actor(
     trigger: &ast::EffectCreateReflexiveTrigger,
-) -> Result<&ast::PlayerRef, Failure> {
-    let ast::EffectCreateReflexiveTriggerEvent::PrecedingAction(action) = trigger.event.as_ref()
-    else {
-        return Err(reject("preceding_action"));
-    };
-    if !performed_by_you(trigger) {
-        return Err(reject("preceding_action"));
-    }
+) -> Result<(Performed, &ast::PlayerRef), Failure> {
+    let event = performed_by_you(trigger).ok_or_else(|| reject("preceding_action"))?;
     if trigger.effects.is_empty() {
         return Err(reject("body"));
     }
-    Ok(&action.who)
+    Ok(event)
+}
+
+/// CR 603.12a: what `way` says of the one card the step at `at`, kept as
+/// `of`, discarded.
+fn performed_card(
+    cx: &crate::rules::StepCx<'_>,
+    way: &ThisWay<'_>,
+    at: Option<usize>,
+    of: kir::Past,
+) -> Result<kir::Pred, Failure> {
+    let step = at.and_then(|at| cx.program.instructions.get(at));
+    let Some(Instruction::Kernel { node, .. }) = step else {
+        return Err(reject("producer"));
+    };
+    let you = Some(PlayerExpr::you(cx.context));
+    match way.members(node, of, you, cx.context, false)? {
+        kir::SetExpr::Past { filter, .. } => Ok(filter),
+        _ => Err(reject("producer")),
+    }
 }
 
 /// CR 603.12, 608.2c: the producing action lowered to `at`, the block's
-/// last instruction, and is the controller's own admitted action
-/// ([`kir::performed_producer`]). A "may" the peel left for that action
+/// last instruction unless the event names its verb, and is the controller's
+/// own admitted action ([`kir::performed_producer`]). "When you discard a
+/// card this way" would trigger for each of several (CR 603.12a), so its
+/// action is one of a single object. A "may" the peel left for that action
 /// wraps only it later (`control::apply`); the checker then proves the
 /// chooser.
 fn performed_step(
     cx: &mut crate::rules::StepCx<'_>,
+    performed: Performed,
     at: Option<usize>,
 ) -> Result<kir::Past, Failure> {
     let instructions = &cx.program.instructions;
-    let Some(from) = at.filter(|at| at + 1 == instructions.len()) else {
+    let admitted = |at: usize| match performed {
+        Performed::Before => at + 1 == instructions.len(),
+        Performed::ThisWay(_) => {
+            crate::rules::step_supply(instructions, at).is_some_and(|supply| supply.one)
+        }
+    };
+    let Some(from) = at.filter(|&at| admitted(at)) else {
         return Err(reject("producer"));
     };
     let Instruction::Kernel { node, source_block } = &instructions[from];

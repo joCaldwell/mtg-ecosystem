@@ -3,7 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use crate::{
     Capability, CardKind, Quantity,
-    kir::{Atom, Pred},
+    kir::{Atom, Pred, Supertype},
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, de, ser::SerializeStruct};
@@ -242,6 +242,7 @@ keywords! {
     Vanishing "vanishing" made();
     CumulativeUpkeep "cumulative upkeep" made();
     Fading "fading" made();
+    Firebending "firebending" made();
     Frenzy "frenzy" made();
     Increment "increment" made();
     Ingest "ingest" made();
@@ -413,9 +414,12 @@ impl Keyword {
                 let mut land = "land".to_owned();
                 for atom in &quality.0 {
                     match atom {
-                        Atom::Snow => before.push_str("snow "),
-                        Atom::Legendary => before.push_str("legendary "),
-                        Atom::NotBasic => before.push_str("nonbasic "),
+                        Atom::Supertype { supertype } => {
+                            before.push_str(&format!("{} ", supertype.word()));
+                        }
+                        Atom::NotSupertype {
+                            supertype: Supertype::Basic,
+                        } => before.push_str("nonbasic "),
                         Atom::Type {
                             kind: CardKind::Artifact,
                         } => before.push_str("artifact "),

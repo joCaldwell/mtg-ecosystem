@@ -505,7 +505,7 @@ fn record_ability_activated(
         ability,
     })?;
     txn.collect_activation_triggers(stack_id, player)?;
-    txn.finish_target_triggers(stack_id)
+    triggers::targeting::finish_targeting(txn, stack_id)
 }
 fn graveyard_activation_source_payable(txn: &RulesTxn, player: PlayerId, source: ObjectId) -> bool {
     txn.is_live(player)
@@ -547,37 +547,17 @@ fn hand_activation_source_payable(txn: &RulesTxn, player: PlayerId, source: Obje
             .get(&source.card)
             .is_some_and(|c| c.owner == player)
 }
-/// CR 601.2c, 602.2b: casts and activations use the selected program's
-/// routes. A count announced as zero has nothing to ask: the empty choice is
-/// made here, and the frame is the one after it.
+/// CR 601.2c, 602.2b: a number of targets announced as zero has nothing to
+/// ask: the empty choice is made here, and the frame is the one after it.
 pub(super) fn target_frame(txn: &mut RulesTxn, cast: Casting) -> Result<Frame, String> {
-    let frame = target_route_frame(txn.program()?, cast.clone())?;
-    if !announces_zero_targets(txn)? {
+    let frame = Frame::Targets { cast: cast.clone() };
+    if !txn.announces_no_targets()? {
         return Ok(frame);
     }
+    targets::store_no_targets(txn, cast.stack_id)?;
     txn.rules_mut().frame = frame;
     txn.after_targets(cast)?;
     Ok(txn.state.rules.frame.clone())
-}
-/// CR 601.2c, 603.3d: the top entry's target count is variable and is zero as
-/// announced. A modal entry's modes are bound first.
-pub(super) fn announces_zero_targets(txn: &RulesTxn) -> Result<bool, String> {
-    let entry = txn.top()?;
-    let program = txn.program_for(entry)?;
-    Ok(program.variable_target_count().is_some()
-        && txn.announced_target_bounds(entry, program, u32::MAX)?.1 == 0)
-}
-fn target_route_frame(program: &SpellProgram, cast: Casting) -> Result<Frame, String> {
-    if program.uses_mixed_entity_targets() {
-        return Ok(Frame::EntityTargets { cast });
-    }
-    Ok(match program.targets.first().and_then(TargetSpec::route) {
-        Some(TargetRoute::Player) => Frame::PlayerTargets { cast },
-        Some(TargetRoute::Stack) => Frame::StackTargets { cast },
-        Some(TargetRoute::Object | TargetRoute::StackOrBattlefield) => Frame::Targets { cast },
-        Some(TargetRoute::Entity) => Frame::EntityTargets { cast },
-        None => return Err("missing independent announcement route".into()),
-    })
 }
 fn loyalty_after_cost(
     txn: &RulesTxn,
@@ -877,7 +857,6 @@ fn validate_activated_entry(
             entry.payment.lock.as_ref(),
         )?
     };
-    let program = txn.program_for(entry)?;
     // CR 602.5b: a paid activation recorded its use; an unpaid one may
     // still begin, and an ability with one use has no other.
     if let Some(limit) = activated.limit().filter(|_| !copy).map(Limit::uses)
@@ -927,10 +906,7 @@ fn validate_activated_entry(
         | Frame::AnnounceX { cast }
         | Frame::AnnounceCounterRemoval { cast }
         | Frame::Targets { cast }
-        | Frame::PlayerTargets { cast }
-        | Frame::EntityTargets { cast }
         | Frame::Divide { cast }
-        | Frame::StackTargets { cast }
         | Frame::Mana { cast }
         | Frame::ChosenObjectCost { cast, .. }
         | Frame::SpendMana { cast }
@@ -942,37 +918,7 @@ fn validate_activated_entry(
             Frame::Fault { .. } | Frame::Finished { .. }
         ),
     };
-    let player_target_domain = !program.uses_mixed_entity_targets()
-        && program.targets.first().is_some_and(|t| {
-            matches!(
-                t.domain,
-                TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer
-            )
-        });
     if source_handles.len() != 4
-        || (!entry.targets.is_empty()
-            && program.targets.first().is_none_or(|t| {
-                !matches!(
-                    t.domain,
-                    TargetDomain::ControlledBattlefieldPermanent
-                        | TargetDomain::BattlefieldPermanent
-                        | TargetDomain::GraveyardCard { .. }
-                        | TargetDomain::OwnGraveyardCard
-                        | TargetDomain::OwnGraveyardCreatureCard
-                        | TargetDomain::StackOrBattlefield
-                )
-            }))
-        || (!entry.player_targets.is_empty()
-            && (!player_target_domain
-                || !matches!(entry.player_targets.as_slice(), [p] if p.0 < 4)))
-        || (entry.payment.paid.is_some() && player_target_domain && entry.player_targets.len() != 1)
-        || (!entry.stack_targets.is_empty()
-            && program.targets.first().is_none_or(|t| {
-                !matches!(
-                    t.domain,
-                    TargetDomain::Stack { .. } | TargetDomain::StackOrBattlefield
-                )
-            }))
         || entry.payment.total != expected
         || entry.source_facts.as_ref().map(|fact| fact.zone)
             != Some(match activated.functioning_zone {
@@ -1174,7 +1120,7 @@ fn validate_counter_removal_binding(
 }
 
 fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
-    let retargeted = spell_copy::validate_live_target_update(txn, entry)?;
+    spell_copy::validate_live_target_update(txn, entry)?;
     // CR 601.2a, 707.10: a cast spell, and nothing else, has its facts.
     if entry.cast.is_some() != (entry.kind.is_spell() && !txn.is_spell_copy(entry)) {
         return Err("cast facts belong to a cast spell".into());
@@ -1328,74 +1274,6 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
     let before_counters = before_x
         || matches!(&txn.state.rules.frame, Frame::HybridCost { cast } if cast.stack_id == entry.id);
     validate_counter_removal_binding(txn, entry, before_counters, unfinished)?;
-    let program = txn.program_for(entry)?;
-    let stack_domain = program
-        .targets
-        .iter()
-        .any(|target| target.route() == Some(TargetRoute::Stack));
-    let mixed = program
-        .targets
-        .first()
-        .is_some_and(|target| target.domain == TargetDomain::StackOrBattlefield);
-    if mixed
-        && (!entry.player_targets.is_empty()
-            || !entry.entity_targets.is_empty()
-            || entry.targets.len() + entry.stack_targets.len() > 1
-            || entry.payment.paid.is_some() && entry.targets.len() + entry.stack_targets.len() != 1)
-    {
-        return Err("snapshot mixed target binding invariant".into());
-    }
-    if !entry.stack_targets.is_empty() {
-        if !(stack_domain || mixed)
-            || !entry.targets.is_empty()
-            || !entry.player_targets.is_empty()
-            || entry.stack_targets.len() > program.targets.len()
-            || entry.announced_stack_targets.len() != 4
-            || entry
-                .announced_stack_targets
-                .iter()
-                .any(|entries| entries.len() != entry.stack_targets.len())
-            || !retargeted && entry.stack_targets.iter().any(|target| *target >= entry.id)
-        {
-            return Err("snapshot stack target binding invariant".into());
-        }
-    } else if !entry.announced_stack_targets.is_empty() {
-        return Err("snapshot stack target announcement invariant".into());
-    }
-    if mixed {
-        // A departed or moved target may be stale at restore. Compare both
-        // kinds of live binding with the same viewer handles as announcement.
-        if let [target] = entry.stack_targets.as_slice()
-            && let Some(selected) = txn.state.rules.stack.iter().find(|row| row.id == *target)
-            && (!selected.kind.is_spell()
-                || (0..4).any(|viewer| {
-                    txn.stack_handle_id(PlayerId(viewer), *target).ok()
-                        != entry.announced_stack_targets[viewer as usize].first()
-                }))
-        {
-            return Err("snapshot mixed spell target handle invariant".into());
-        }
-        if let [target] = entry.targets.as_slice()
-            && let Ok(selected) = txn.current(*target)
-            && (selected.zone != Zone::Battlefield
-                || (0..4).any(|viewer| {
-                    txn.object_handle_id(PlayerId(viewer), *target)
-                        .ok()
-                        .is_some_and(|handle| {
-                            entry
-                                .announced_targets
-                                .get(viewer as usize)
-                                .and_then(|targets| targets.first())
-                                != Some(handle)
-                        })
-                }))
-        {
-            return Err("snapshot mixed permanent target handle invariant".into());
-        }
-    }
-    if stack_domain && (!entry.targets.is_empty() || !entry.player_targets.is_empty()) {
-        return Err("snapshot wrong target binding domain".into());
-    }
     Ok(())
 }
 fn spell_cannot_be_countered(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, String> {

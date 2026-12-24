@@ -46,8 +46,6 @@ fn own_cast() -> EventPattern {
     EventPattern::Cast {
         caster: PlayerExpr::you(Context::Triggered),
         spell: Pred::source(),
-        targets_source: false,
-        target: Pred::default(),
         from: None,
         not_from: None,
     }
@@ -228,8 +226,6 @@ fn increment(block: u32) -> TriggeredAbility {
         EventPattern::Cast {
             caster: PlayerExpr::you(Context::Triggered),
             spell: Pred::default(),
-            targets_source: false,
-            target: Pred::default(),
             from: None,
             not_from: None,
         },
@@ -267,6 +263,7 @@ pub(super) fn cast_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                     }),
                     required: false,
                     x: None,
+                    times: None,
                     node: Box::new(Node::Seq(vec![
                         Node::Do(Verb::LoseLife {
                             player: PlayerExpr::opponents(Context::Triggered),
@@ -286,8 +283,6 @@ pub(super) fn cast_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
             EventPattern::Cast {
                 caster: you,
                 spell: Pred::default(),
-                targets_source: false,
-                target: Pred::default(),
                 from: None,
                 not_from: None,
             }
@@ -303,8 +298,6 @@ pub(super) fn cast_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                 spell: Pred(vec![Atom::NotType {
                     kind: CardKind::Creature,
                 }]),
-                targets_source: false,
-                target: Pred::default(),
                 from: None,
                 not_from: None,
             }

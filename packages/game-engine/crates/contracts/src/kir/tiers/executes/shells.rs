@@ -469,15 +469,17 @@ pub(super) fn check_opening_hand(d: &Definition) -> Result<(), String> {
             p.instructions.as_slice(),
             [Instruction::Kernel {
                 node: kir::Node::Delayed {
-                    event: kir::DelayedEvent {
-                        pattern: kir::EventPattern::StepBegins { .. },
-                        turn: None,
-                    },
+                    ability,
+                    waits,
                     take,
-                    ..
                 },
                 ..
             }] if take.is_empty()
+                && *waits == kir::Waits::next()
+                && matches!(
+                    ability.condition.event(),
+                    Some(kir::EventPattern::StepBegins { .. })
+                )
         );
         if !delayed_step || !p.targets.is_empty() {
             return cell("opening_hand", "reveal_program");
@@ -620,8 +622,6 @@ pub(super) fn check_card_kind_shell(d: &Definition) -> Result<(), String> {
         p.functioning_zone == FunctioningZone::Stack
             && p.timing == cast_timing
             && p.resolution == SpellResolution::Permanent
-            && !p.has_optional_targets()
-            && p.variable_target_count().is_none()
             && (if c.is_aura() {
                 enchant_target(&p.targets)
             } else {

@@ -13,19 +13,10 @@ pub(super) fn event_supplies(event: &EventPattern, role: EventPlayerRole) -> boo
     event.supplies_player(role)
 }
 
-/// Whether `id` is a player variable in `bound`, innermost binding first.
-pub(super) fn bound_player(bound: &[(u32, RefKind)], id: u32) -> bool {
-    bound
-        .iter()
-        .rev()
-        .find(|(var, _)| *var == id)
-        .is_some_and(|(_, kind)| *kind == RefKind::Player)
-}
-
 impl<'a, 'e> Walk<'a, 'e> {
-    pub(super) fn domain(&self, slot: u32) -> Result<&'e TargetDomain, KirError> {
+    pub(super) fn target(&self, slot: u32) -> Result<&'e TargetSpec, KirError> {
         match self.env.targets.get(slot as usize) {
-            Some(target) if target.slot == slot => Ok(&target.domain),
+            Some(target) if target.slot == slot => Ok(target),
             _ => scope(format!("target slot {slot} is not announced")),
         }
     }
@@ -33,85 +24,107 @@ impl<'a, 'e> Walk<'a, 'e> {
     // The permanent filter is checked at both target boundaries (CR 601.2c,
     // 608.2b). A disjunction that includes another type cannot prove creature.
     pub(super) fn creature_target(&self, slot: u32) -> Result<bool, KirError> {
-        Ok(matches!(
-            self.domain(slot)?,
-            TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
-        ) && self.env.targets[slot as usize]
-            .filter
-            .as_ref()
-            .is_some_and(PermanentFilter::requires_creature))
+        Ok(self.target(slot)?.is_creature())
     }
 
     // CR 208.3, 301.7b: an announced Vehicle has its own printed stats.
     pub(super) fn vehicle_target(&self, slot: u32) -> Result<bool, KirError> {
-        Ok(self.permanent_target(slot)?
-            && self.env.targets[slot as usize]
-                .filter
-                .as_ref()
-                .is_some_and(PermanentFilter::requires_vehicle))
+        Ok((self.target(slot)?.permanent()).is_some_and(Pred::only_vehicles))
     }
 
     // CR 109.2, 608.2b: one announced battlefield permanent, its filter
     // checked at both target boundaries.
     pub(super) fn permanent_target(&self, slot: u32) -> Result<bool, KirError> {
-        Ok(matches!(
-            self.domain(slot)?,
-            TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
-        ))
+        Ok(self.target(slot)?.permanent().is_some())
     }
 
     pub(super) fn unqualified_creature_target(&self, slot: u32) -> Result<bool, KirError> {
-        Ok(self.domain(slot)? == &TargetDomain::BattlefieldPermanent
-            && self.env.targets[slot as usize]
-                .filter
-                .as_ref()
-                .is_some_and(PermanentFilter::is_unqualified_creature))
+        Ok(self.target(slot)?.permanent() == Some(&Pred::creatures()))
     }
 
-    /// The target domain of a player expression that names one target.
+    /// The target group of a player expression that names one target.
     pub(super) fn player_target(
         &self,
         player: &PlayerExpr,
-    ) -> Result<Option<&'e TargetDomain>, KirError> {
+    ) -> Result<Option<&'e TargetSpec>, KirError> {
         player
             .target_slot()
-            .map(|slot| self.domain(slot))
+            .map(|slot| self.target(slot))
             .transpose()
+    }
+
+    /// The player named is a target that may be any player (CR 102.1).
+    pub(super) fn any_player_target(&self, player: &PlayerExpr) -> Result<bool, KirError> {
+        Ok((self.player_target(player)?)
+            .is_some_and(|target| target.players() == Some(&PlayerExpr::EachPlayer)))
     }
 
     /// CR 608.2h: the resolving frame records this target's current or
     /// last-known controller.
     pub(super) fn target_records_controller(&self, slot: u32) -> bool {
-        self.env
-            .targets
-            .get(slot as usize)
-            .is_some_and(|target| target.domain.records_controller())
+        self.target(slot).is_ok_and(TargetSpec::records_controller)
     }
 
     /// Filtered battlefield targets save current or last-known facts.
     pub(super) fn target_has_facts(&self, slot: u32) -> bool {
-        self.env.targets.get(slot as usize).is_some_and(|target| {
-            target.domain == TargetDomain::BattlefieldPermanent && target.filter.is_some()
-        })
+        self.permanent_target(slot) == Ok(true)
     }
 
     /// CR 608.2h: a read that measures an object of an earlier action says
-    /// which side of the action it means; any other read has none.
+    /// which side of the action it means; any other read has none. A scan
+    /// does not know what a created trigger took.
     pub(super) fn sided(&self, reference: &Ref, measured: bool) -> Result<(), KirError> {
         match reference {
-            Ref::Past { side, .. } if side.is_some() != measured => {
+            Ref::Past { side, .. } if !self.scan && side.is_some() != measured => {
                 kind("the side of an earlier action's object")
             }
             _ => Ok(()),
         }
     }
 
+    fn names_target(&mut self, slot: u32, member: Option<u32>) {
+        self.out.target_slots.insert(slot);
+        self.out.target_uses.insert(TargetUse { slot, member });
+    }
+
+    /// CR 115.1: a step that acts on one pick of a group that can hold
+    /// several says which, so none meant for all acts on the first alone.
+    fn names_member(&self, slot: u32, member: Option<u32>) -> Result<(), KirError> {
+        self.target(slot)?;
+        let number = &self.env.targets[slot as usize].number;
+        let most = number.fixed().map(|(_, most)| most);
+        match member {
+            None if number.is_several() => scope("one pick of a target group of several"),
+            Some(member) if !number.is_several() || most.is_none_or(|most| member >= most) => {
+                scope("a member the target group may not hold")
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Every pick of target group `slot`, as one set.
+    pub(super) fn target_group(
+        &mut self,
+        slot: u32,
+        kinds: &[RefKind],
+        role: &'static str,
+    ) -> Result<(), KirError> {
+        if self.scan {
+            return self.reference(&Ref::target(slot)).map(drop);
+        }
+        self.names_target(slot, None);
+        if !kinds.contains(&target_kind(self.target(slot)?)) {
+            return kind(role);
+        }
+        Ok(())
+    }
+
     pub(super) fn reference(&mut self, reference: &Ref) -> Result<RefKind, KirError> {
         if self.scan {
             self.reads.insert(*reference);
             match reference {
-                Ref::Target { slot } => {
-                    self.out.target_slots.insert(*slot);
+                Ref::Target { slot, member } => {
+                    self.names_target(*slot, *member);
                 }
                 Ref::Past { of, .. } => {
                     self.past_reads.insert(*of);
@@ -164,14 +177,14 @@ impl<'a, 'e> Walk<'a, 'e> {
             Ref::Grantor => return scope("grantor outside a granted ability"),
             // Read only by its enclosing per-recipient change.
             Ref::Recipient => return scope("recipient outside a per-recipient amount"),
-            // Read only through a per-player slot's filter (`audit_target_predicate`).
+            // Read only through a per-player slot's filter ([`TargetSite`]).
             Ref::PickPlayer => return scope("pick player outside a per-player target filter"),
             Ref::ActivePlayer => RefKind::Player,
             // CR 601.2d, 608.2d: a slot's announced share, read only as the
             // amount of the damage hit dealt to, or the counters put on,
             // that slot's target.
             Ref::DividedShare { slot } => {
-                self.domain(*slot)?;
+                self.target(*slot)?;
                 if !self.env.divided || self.divided_hit != Some(*slot) {
                     return scope("divided share outside its slot's damage hit or counter part");
                 }
@@ -186,23 +199,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 RefKind::Player
             }
-            Ref::Target { slot } => {
-                let domain = self.domain(*slot)?;
-                self.out.target_slots.insert(*slot);
-                match domain {
-                    TargetDomain::BattlefieldPermanent
-                    | TargetDomain::ControlledBattlefieldPermanent
-                    | TargetDomain::OwnGraveyardCreatureCard
-                    | TargetDomain::GraveyardCard { .. }
-                    | TargetDomain::OwnGraveyardCard => RefKind::Object,
-                    TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker => {
-                        RefKind::Entity
-                    }
-                    TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer => RefKind::Player,
-                    TargetDomain::Stack { .. } => RefKind::StackObject,
-                    TargetDomain::StackOrBattlefield => RefKind::StackOrBattlefield,
-                    TargetDomain::PlayerGraveyardCards { .. } => RefKind::Pool,
-                }
+            Ref::Target { slot, member } => {
+                self.names_member(*slot, *member)?;
+                self.names_target(*slot, *member);
+                target_kind(self.target(*slot)?)
             }
             Ref::EventPlayer { role } => {
                 let Some(event) = self
@@ -397,10 +397,10 @@ impl<'a, 'e> Walk<'a, 'e> {
         &self,
         read: impl FnOnce(&mut Self) -> Result<(), KirError>,
     ) -> Result<(), KirError> {
-        if let Some(slot) = self.required_target {
+        if let Some(target) = self.required_target {
             let mut part = Self::scan(self.env, None);
             read(&mut part)?;
-            if part.out.target_slots.contains(&slot) {
+            if part.out.target_uses.contains(&target) {
                 return unaudited("optional target inside a compound operand");
             }
         }
@@ -545,6 +545,19 @@ impl<'a, 'e> Walk<'a, 'e> {
     }
 
     pub(super) fn bound_player(&self, id: u32) -> bool {
-        bound_player(&self.bound, id)
+        (self.bound.iter().rev())
+            .find(|(var, _)| *var == id)
+            .is_some_and(|(_, kind)| *kind == RefKind::Player)
+    }
+}
+
+/// What a pick of this group is.
+fn target_kind(target: &TargetSpec) -> RefKind {
+    match target.route() {
+        Some(TargetRoute::Object) | None => RefKind::Object,
+        Some(TargetRoute::Entity) => RefKind::Entity,
+        Some(TargetRoute::Player) => RefKind::Player,
+        Some(TargetRoute::Stack) => RefKind::StackObject,
+        Some(TargetRoute::StackOrBattlefield) => RefKind::StackOrBattlefield,
     }
 }

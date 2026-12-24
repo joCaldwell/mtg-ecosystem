@@ -50,8 +50,9 @@ export function buildStack({ view, cursor, byHandle, printed, images, tones, nam
     return source ? `${source.name}: ${kind}` : entry.ability ? 'An ability' : 'A trigger';
   };
   // A present illegal target keeps its handle, seat and name.
-  type Target = View['stack'][number]['targets'][number];
-  const targetInfo = (t: Target, label: string): PlayStackTarget => ({
+  type StackTarget = View['stack'][number]['targets'][number];
+  type Target = Extract<StackTarget, { entity: 'object' }>['object'];
+  const targetInfo = (t: { readonly current?: string | null; readonly legal?: boolean | null }, label: string): PlayStackTarget => ({
     label: t.current && t.legal === false ? `${label} (illegal)` : label,
     ...(t.legal == null ? {} : { legal: t.legal }),
     ...(!t.current ? { gone: true } : {}),
@@ -66,20 +67,17 @@ export function buildStack({ view, cursor, byHandle, printed, images, tones, nam
   };
   const playerTarget = (player: number): PlayStackTarget => ({ label: name(player), seat: seatHandle(player) });
   // CR 601.2d: a divided amount's shares follow the targets in order.
-  const targetsOf = (entry: View['stack'][number]): PlayStackTarget[] => [
-    ...entry.targets.map(objectTarget),
-    ...(entry.player_targets ?? []).map(playerTarget),
-    ...(entry.stack_targets ?? []).map((t) => t.current ? { ...targetInfo(t, stackName(t.current)), stack: t.current } : targetInfo(t, 'a stack target that is gone')),
-    ...(entry.entity_targets ?? []).map((t) => t.entity === 'player' ? playerTarget(t.player) : objectTarget(t.object)),
-  ].map((target, i) => entry.divided?.[i] ? { ...target, share: entry.divided[i] } : target);
+  const targetOf = (t: StackTarget): PlayStackTarget => t.entity === 'player' ? playerTarget(t.player) : t.entity === 'object' ? objectTarget(t.object)
+    : t.current ? { ...targetInfo(t, stackName(t.current)), stack: t.current } : targetInfo(t, 'a stack target that is gone');
+  const targetsOf = (entry: View['stack'][number]): PlayStackTarget[] => entry.targets.map((t, i) => {
+    const target = targetOf(t), share = entry.divided?.[i];
+    return share ? { ...target, share } : target;
+  });
   // CR 700.2c: core's pairing of each chosen mode with its targets, as positions in `targetsOf`.
   const modesOf = (entry: View['stack'][number], text: string | null | undefined): PlayStackInfo['modes'] => {
-    const players = entry.targets.length, stack = players + (entry.player_targets?.length ?? 0), entities = stack + (entry.stack_targets?.length ?? 0);
-    const start = { targets: 0, player_targets: players, stack_targets: stack, entity_targets: entities };
-    const modes = (entry.mode_targets ?? []).flatMap((refs, mode) => refs.length
-      ? [{ text: modeLine(entry.chosen_mode_labels?.[mode] ?? ''), targets: refs.map((ref) => start[ref.list] + ref.index) }] : []);
-    return modes.length ? modes : entry.chosen_mode_labels?.length ? undefined
-      : sentenceTargets(text, { targets: players, player_targets: stack - players, stack_targets: entities - stack, entity_targets: entry.entity_targets?.length ?? 0 });
+    const modes = (entry.mode_targets ?? []).flatMap((targets, mode) => targets.length
+      ? [{ text: modeLine(entry.chosen_mode_labels?.[mode] ?? ''), targets }] : []);
+    return modes.length ? modes : entry.chosen_mode_labels?.length ? undefined : sentenceTargets(text, entry.targets.length);
   };
   const stackInfo = (entry: View['stack'][number]): Omit<PlayStackInfo, 'lines' | 'run'> => {
     const spell = entry.spell ? byHandle.get(entry.spell) : undefined;
@@ -119,21 +117,17 @@ export function triggerDoes(printed: string | null | undefined, name = ''): stri
 }
 
 /** Which sentence of its text each of an entry's targets belongs to, as positions in `targetsOf`, where each printed
- * "target" is one choice (CR 601.2c). Core keeps stack targets in their own list and all others, in printed order, in one. */
-export function sentenceTargets(text: string | null | undefined, lists: { readonly targets: number; readonly player_targets: number; readonly stack_targets: number; readonly entity_targets: number }): { readonly text: string; readonly targets: readonly number[] }[] | undefined {
-  const plain = text?.replace(/ ?\([^)]*\)/g, '') ?? '', { targets, player_targets: players, stack_targets: stack, entity_targets: entities } = lists;
-  const others = targets + players + entities;
+ * "target" is one choice (CR 601.2c). Core keeps targets in printed order. */
+export function sentenceTargets(text: string | null | undefined, targets: number): { readonly text: string; readonly targets: readonly number[] }[] | undefined {
+  const plain = text?.replace(/ ?\([^)]*\)/g, '') ?? '';
   const counted = /\b(?:up to \w+|two|three|four|five|six|X|number of|or more) (?:other |another )?targets?\b/i;
-  if (plain.includes('"') || counted.test(plain) || others !== Math.max(targets, players, entities)) return undefined;
-  const first = { other: entities ? stack : 0, stack: targets + players }, seen = { other: 0, stack: 0 };
+  if (plain.includes('"') || counted.test(plain)) return undefined;
+  let seen = 0;
   const rows = plain.split(/(?<=\.)\s+/).flatMap((sentence) => {
-    const found = [...sentence.matchAll(/\bany (?:other |one )?target\b|\btarget (\w+)/gi)].map((match) => {
-      const kind = /^(?:spell|instant|sorcery|activated|triggered|ability)$/.test(match[1] ?? '') ? 'stack' : 'other';
-      return first[kind] + seen[kind]++;
-    });
+    const found = [...sentence.matchAll(/\bany (?:other |one )?target\b|\btarget \w+/gi)].map(() => seen++);
     return found.length ? [{ text: sentence.replace(/\.$/, ''), targets: found }] : [];
   });
-  return rows.length > 1 && seen.other === others && seen.stack === stack ? rows : undefined;
+  return rows.length > 1 && seen === targets ? rows : undefined;
 }
 
 /** A chosen mode, as the log words it. */

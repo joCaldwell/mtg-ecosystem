@@ -139,24 +139,6 @@ impl RulesTxn {
     ) -> Result<Decision<Rules>, String> {
         hybrid_pick(self, player, symbols)
     }
-
-    #[inline]
-    pub(in crate::engine) fn target_decision(&self) -> Result<Decision<Rules>, String> {
-        target_decision(self)
-    }
-
-    /// CR 601.2c: the fewest and most targets `entry` may announce for its
-    /// counted occurrence among `eligible` ones. Once announced, the number
-    /// never changes.
-    #[inline]
-    pub(in crate::engine) fn announced_target_bounds(
-        &self,
-        entry: &StackInstance,
-        program: &SpellProgram,
-        eligible: u32,
-    ) -> Result<(u32, u32), String> {
-        announced_target_bounds(self, entry, program, eligible)
-    }
 }
 
 fn decision(
@@ -320,6 +302,19 @@ fn public_candidate_order(
                             let mut slots: Vec<u32> = slots.iter().map(s).collect();
                             slots.sort_unstable();
                             JointRule::Distinct { slots }
+                        }
+                        JointRule::Keys { slots, keys, same } => {
+                            let mut ordered = keys.clone();
+                            for (old, key) in keys.into_iter().enumerate() {
+                                ordered[map[old] as usize] = key;
+                            }
+                            let mut slots: Vec<u32> = slots.iter().map(s).collect();
+                            slots.sort_unstable();
+                            JointRule::Keys {
+                                slots,
+                                keys: ordered,
+                                same,
+                            }
                         }
                         // A slot listed twice counts twice: sort, no dedup.
                         JointRule::Filled { slots, min, max } => {
@@ -1071,176 +1066,6 @@ fn hybrid_pick(
             }],
             rules: vec![],
         },
-    ))
-}
-fn announced_target_bounds(
-    txn: &RulesTxn,
-    entry: &StackInstance,
-    program: &SpellProgram,
-    eligible: u32,
-) -> Result<(u32, u32), String> {
-    let variable = program.variable_target_count();
-    let announced = match variable {
-        Some(_) => txn.announced_x(entry)?,
-        None => None,
-    };
-    let (min, max) = program
-        .target_count_bounds(eligible, announced.as_ref())
-        .ok_or("invalid X target count")?;
-    if let Some(count) = division::exact_target_count(txn, program, entry)? {
-        return Ok((count, count));
-    }
-    Ok(
-        match division::computed_target_count(txn, program, entry)? {
-            Some(count) => (min, max.min(count)),
-            None => (min, max),
-        },
-    )
-}
-fn target_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
-    let entry = txn.top()?;
-    let mut candidates = vec![];
-    let mut slots = vec![];
-    let program = txn.program()?;
-    // CR 115.3, 601.2c: one counted occurrence is one pick of distinct
-    // objects: exactly its count, or any number up to it.
-    // CR 601.2c: a per-player occurrence offers one optional pick for each
-    // live player of its set, in turn order from the controller, of the
-    // objects that player controls.
-    if let Some(players) = program.per_player_targets() {
-        let spec = program
-            .targets
-            .first()
-            .ok_or("per-player pick without a spec")?;
-        let mut ranked = vec![];
-        for player in txn.live_players() {
-            if let Some(rank) = staples::per_player_rank(entry.controller, players, player)? {
-                ranked.push((rank, player));
-            }
-        }
-        ranked.sort();
-        for (_, player) in ranked {
-            let subject = candidate_index(&mut candidates, Candidate::Player { player });
-            let mut allowed = Vec::new();
-            for object in txn.state.rules.objects.values() {
-                if txn.object_target_legal_for(entry, object.id, spec, Some(player))? {
-                    allowed.push(candidate_index(
-                        &mut candidates,
-                        Candidate::Object { object: object.id },
-                    ));
-                }
-            }
-            slots.push(Slot {
-                role: SlotRole::Target { spec: spec.slot },
-                subject: Some(subject),
-                min: 0,
-                max: u32::from(!allowed.is_empty()),
-                allowed,
-                repeat: false,
-            });
-        }
-        return Ok(txn.decision(
-            entry.controller,
-            Reason::Targets {
-                specs: vec![spec.clone()],
-            },
-            candidates,
-            Shape::Pick {
-                slots,
-                rules: vec![],
-            },
-        ));
-    }
-    let grouped = program.target_group().is_some();
-    let specs = if grouped {
-        &program.targets[..1]
-    } else {
-        &program.targets
-    };
-    for (slot, spec) in specs.iter().enumerate() {
-        let allowed = match spec.route() {
-            Some(TargetRoute::Entity) => txn
-                .eligible_entities(slot)?
-                .into_iter()
-                .map(|entity| {
-                    let target = match entity {
-                        TargetEntity::Player { player } => Candidate::Player { player },
-                        TargetEntity::Object { object } => Candidate::Object { object },
-                    };
-                    candidate_index(&mut candidates, target)
-                })
-                .collect(),
-            Some(TargetRoute::Player) => txn
-                .eligible_players(&spec.domain, entry.controller)?
-                .into_iter()
-                .map(|player| candidate_index(&mut candidates, Candidate::Player { player }))
-                .collect(),
-            Some(TargetRoute::Stack) => txn
-                .eligible_stack_targets_for(spec, entry.controller, Some(entry.id))
-                .into_iter()
-                .map(|stack| candidate_index(&mut candidates, Candidate::Stack { stack }))
-                .collect(),
-            Some(TargetRoute::Object | TargetRoute::StackOrBattlefield) => {
-                let mut allowed = Vec::new();
-                for object in txn.state.rules.objects.values() {
-                    if txn.object_target_legal_for(entry, object.id, spec, None)? {
-                        allowed.push(candidate_index(
-                            &mut candidates,
-                            Candidate::Object { object: object.id },
-                        ));
-                    }
-                }
-                if spec.domain == TargetDomain::StackOrBattlefield {
-                    allowed.extend(
-                        txn.eligible_stack_targets_for(spec, entry.controller, Some(entry.id))
-                            .into_iter()
-                            .map(|stack| {
-                                candidate_index(&mut candidates, Candidate::Stack { stack })
-                            }),
-                    );
-                }
-                allowed
-            }
-            None => {
-                return Err("target domain outside the admitted decision algebra".into());
-            }
-        };
-        // CR 601.2c, 115.6: one occurrence's bounds; an independent slot
-        // announces one object, or none when optional.
-        let (min, max) = if grouped || program.variable_target_count().is_some() {
-            let eligible = u32::try_from(candidates.len()).map_err(|_| "target choice limit")?;
-            announced_target_bounds(txn, entry, program, eligible)?
-        } else {
-            (u32::from(!spec.announcement.optional), 1)
-        };
-        slots.push(Slot {
-            role: SlotRole::Target { spec: spec.slot },
-            subject: None,
-            allowed,
-            min,
-            max,
-            repeat: false,
-        });
-    }
-    // CR 115.3: "other" refers to the already-announced occurrence.
-    let rules = specs
-        .iter()
-        .flat_map(|spec| {
-            spec.announcement
-                .distinct_from
-                .iter()
-                .map(move |&other| JointRule::Distinct {
-                    slots: vec![other, spec.slot],
-                })
-        })
-        .collect();
-    Ok(txn.decision(
-        entry.controller,
-        Reason::Targets {
-            specs: specs.to_vec(),
-        },
-        candidates,
-        Shape::Pick { slots, rules },
     ))
 }
 

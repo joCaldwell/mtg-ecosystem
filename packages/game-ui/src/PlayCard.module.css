@@ -284,6 +284,8 @@
 .fights > span { flex: none; padding-inline: .4em; border-radius: 999px; background: rgb(10 10 10 / .9); color: #ffd98a; }
 .fights > [data-more] { pointer-events: auto; }
 .fights > [data-over] { position: absolute; visibility: hidden; }
+.fights > [data-alone] { padding-inline: .2em; }
+.fights > [data-above] { position: absolute; inset-block-end: 100%; }
 .slot:has(> .fights) { --game-fights-room: calc(clamp(.625rem, var(--game-w) * .085, .75rem) * 1.6 + .25rem); }
 /* On a small tapped card, whose height the badges need, the row stands over its
    top edge instead, in the room its slot keeps for standing up. */
@@ -424,6 +426,13 @@
   max-inline-size: clamp(0px, (var(--game-mark-room, 100vw) - var(--game-mark-letters) * .54em - var(--game-mark-frame, 2.1em)) * 9999, 100vw);
   overflow-x: clip;
 }
+/* One that names whom a creature fights on a board not shown breaks between words. */
+.badges .badge[data-wraps] { max-inline-size: var(--game-mark-room); border-radius: .8em; line-height: 1.15; }
+.badges .badge[data-wraps] .badgeShort { white-space: normal; text-wrap: balance; }
+.badges .badge[data-wraps][data-seat] .badgeShort { overflow-wrap: anywhere; }
+/* Taller than its column under the fight's keywords, it reaches down over the type line. */
+.slot:not([data-tapped]) > .badges:has(> [data-wraps]) { justify-content: flex-end; }
+.slot:not([data-tapped]) > .badges > [data-wraps] { flex-shrink: 0; }
 /* A mark's row of mana symbols shrinks to its card, but in the command zone, where marks may be wider. */
 .slot:not([data-size='mini']) > .badges .badgeShort { --game-mana-size: clamp(.4375rem, (var(--game-mark-room, 100vw) - 2.1em) / var(--game-mark-symbols, 1) - .125rem, 1rem); }
 /* Its stand-in where the name does not show: an attacked planeswalker's
@@ -636,7 +645,7 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 .slot[data-tone='4'] { --game-seat: var(--game-seat-4); }
 .slot[data-tone='5'] { --game-seat: var(--game-seat-5); }
 /* Its ring yields to a selection, target or choice ring; the label keeps the seat. */
-:where(.slot[data-attacking]) > .card { --game-ring: var(--game-seat); --game-face-edge: transparent; }
+:where(.slot:is([data-attacking], [data-side])) > .card { --game-ring: var(--game-seat); --game-face-edge: transparent; }
 .attack {
   padding: .125rem .375rem;
   border: 1.5px solid var(--game-seat);

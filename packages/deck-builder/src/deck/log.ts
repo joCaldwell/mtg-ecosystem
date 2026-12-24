@@ -27,12 +27,18 @@ export function decisionReason(reason: unknown): string {
 export interface LogCardInput {
   oracle_id: string;
   card_name: string;
-  action: "add" | "cut" | "role";
+  action: "add" | "cut" | "role" | "printing";
   quantity?: number;
   item_id?: number | null;
   reason?: string;
   /** Undo payload; see deck/membership.ts. */
   before?: unknown;
+}
+
+/** An add or cut already describes its accompanying allocation change. Keep the undo row in storage. */
+export function summaryCards<T extends Pick<LogCardInput, "oracle_id" | "action" | "item_id">>(cards: T[]): T[] {
+  const moved = new Set(cards.filter(c => c.action === "add" || c.action === "cut").map(c => c.oracle_id));
+  return cards.filter(c => c.action !== "printing" || c.item_id != null || !moved.has(c.oracle_id));
 }
 
 export interface LogInput {
@@ -44,6 +50,8 @@ export interface LogInput {
   proposal_id?: number | null;
   document_edit_id?: number | null;
   undo_of?: number | null;
+  /** Cards the act put on the maybe list (oracle_ids). */
+  shortlisted?: string[];
 }
 
 // Spec §8. An entry waits for an agent to read it when it is something the
@@ -77,8 +85,8 @@ export function writeLog(
   const r = db
     .prepare(
       `INSERT INTO log (deck_id, revision, kind, summary, ruling_reason, proposal_id,
-                        document_edit_id, author, undo_of, user_id, author_user_id, author_via, author_label, reviewed_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${
+                        document_edit_id, author, undo_of, user_id, author_user_id, author_via, author_label, shortlisted, reviewed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${
          awaitsReview(actor, entry.kind, deck?.category ?? null) ? "NULL" : "datetime('now')"
        })`,
     )
@@ -92,6 +100,7 @@ export function writeLog(
       entry.document_edit_id ?? null,
       authorOf(actor),
       entry.undo_of ?? null, actor.user_id, actor.user_id, actor.via, actor.label,
+      JSON.stringify(entry.shortlisted ?? []),
     );
   const logId = Number(r.lastInsertRowid);
 
@@ -121,7 +130,7 @@ export function writeLog(
 export interface LogCard {
   oracle_id: string;
   card_name: string;
-  action: "add" | "cut" | "role";
+  action: "add" | "cut" | "role" | "printing";
   quantity: number;
   item_id: number | null;
   reason: string;
@@ -152,12 +161,14 @@ export interface LogEntry {
   ts: string;
   /** Left off the public page's decisions log by the owner (§18.2). */
   hidden: number;
+  /** How many cards the act put on the maybe list, which `cards` leaves out. */
+  shortlisted: number;
   cards: LogCard[];
 }
 
 const ENTRY_SELECT = `SELECT l.id, l.deck_id, (d.category = 'archived') AS read_only, d.name AS deck_name, l.revision, l.kind, l.summary,
        l.ruling_reason AS decision_reason, l.proposal_id, l.document_edit_id, l.author, l.author_user_id, l.author_via, l.author_label, l.undo_of, l.undone_by,
-       l.reviewed_at, l.ts, l.hidden
+       l.reviewed_at, l.ts, l.hidden, json_array_length(l.shortlisted) AS shortlisted
   FROM log l LEFT JOIN decks d ON d.id = l.deck_id`;
 
 function withCards(db: Database, _actor: Actor, rows: Array<Omit<LogEntry, "cards">>): LogEntry[] {
@@ -236,7 +247,7 @@ export function getLogEntry(db: Database, actor: Actor, logId: number): LogEntry
 export interface CardDecision {
   log_id: number;
   kind: LogKind;
-  action: "add" | "cut" | "role";
+  action: "add" | "cut" | "role" | "printing";
   revision: number;
   /** The proposer's reason for the item, if it came from a proposal. */
   reason: string;

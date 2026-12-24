@@ -177,7 +177,7 @@ function usePlayground(): CardInfo[] | null | "error" {
   useEffect(() => {
     let live = true;
     api.search("t:legendary t:creature mv=4")
-      .then((rows: CardInfo[]) => {
+      .then(({ cards: rows }) => {
         // Alchemy rebalances ("A-" names) have no printed image on Scryfall, so they would only show the placeholder.
         const withArt = rows.filter((r) => !r.name.startsWith("A-"));
         if (live) setCards(withArt.slice(0, 3));

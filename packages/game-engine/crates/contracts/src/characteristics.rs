@@ -277,6 +277,24 @@ impl SpendOnly {
         }
     }
 
+    /// Takes an announced X back off the total it was added to; what of it
+    /// reductions had taken off already.
+    pub fn take_x(only: Option<&Self>, cost: &mut ManaCost, mut x: Quantity) -> Quantity {
+        let paid = match only {
+            Some(only) => (cost.parts.iter_mut())
+                .find(|part| part.reducible && part.by == only.mana)
+                .map(|part| &mut part.amount),
+            None => Some(&mut cost.generic),
+        };
+        if let Some(paid) = paid {
+            let taken = paid.clone().min(x.clone());
+            paid.subtract(&taken);
+            x.subtract(&taken);
+        }
+        cost.parts.retain(|part| !part.amount.is_zero());
+        x
+    }
+
     /// CR 601.2f: the locked total, as only some mana pays it.
     pub fn total(only: Option<&Self>, cost: ManaCost) -> ManaCost {
         match only.filter(|only| !only.on_x) {
@@ -611,8 +629,8 @@ pub enum CreatureRestriction {
 
 /// Exact step predicates; delayed and conditional boundaries are excluded.
 /// CR 503-507, 511-513: the beginning of the upkeep, draw, beginning of
-/// combat, end of combat and end steps, and of the precombat and postcombat
-/// main phases. Added main phases are postcombat main phases (CR 505.1a);
+/// combat, end of combat, end and cleanup steps, and of the precombat and
+/// postcombat main phases; `Main` is either. Added main phases are postcombat main phases (CR 505.1a);
 /// `SecondMain` is only the turn's second main phase (CR 505.1b).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -625,10 +643,12 @@ pub enum BeginningStep {
     EndOfCombat,
     PostcombatMain,
     SecondMain,
+    Main,
+    Cleanup,
 }
 
 impl BeginningStep {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 10] = [
         Self::PrecombatMain,
         Self::Upkeep,
         Self::Draw,
@@ -637,6 +657,8 @@ impl BeginningStep {
         Self::EndOfCombat,
         Self::PostcombatMain,
         Self::SecondMain,
+        Self::Main,
+        Self::Cleanup,
     ];
 
     /// CR 506.1: the step is part of a combat phase.
@@ -648,7 +670,9 @@ impl BeginningStep {
             | Self::Draw
             | Self::End
             | Self::PostcombatMain
-            | Self::SecondMain => false,
+            | Self::SecondMain
+            | Self::Main
+            | Self::Cleanup => false,
         }
     }
 }

@@ -15,6 +15,7 @@ mod filters;
 mod players;
 mod printed;
 mod scope;
+mod stack_objects;
 mod subjects;
 mod target_filter;
 mod targets;
@@ -31,7 +32,8 @@ pub(crate) use extremum::{GreatestAmong, greatest_among};
 pub(crate) use filters::{
     FilterSite, attacked_planeswalker, attacked_player, board_filter, lower_board_set,
     lower_counter_comparison, lower_filter, lower_filter_for, lower_fixed_property,
-    lower_object_filter, measured_property, one_filter, present_fields, type_alternatives,
+    lower_object_filter, measured_property, one_filter, present_fields, relations, standing_object,
+    take_relations, type_alternatives,
 };
 use filters::{
     excluded_object, filter_property, lower_color_cardinality, lower_control,
@@ -41,12 +43,11 @@ pub(crate) use players::{
     filtered_players, lower_player_count, lower_player_ref, named_player_counter,
     player_filter_fields, selector,
 };
-use printed::excludes_this;
+use printed::{excludes_this, lower_stack_spell_filter};
 pub(crate) use printed::{
     lower_card_filter, lower_cast_filter, lower_cost_permanent_filter, lower_declaration_filter,
     lower_event_filter, lower_linked_card_filter, lower_linked_event_filter,
-    lower_permanent_filter, lower_picked_card_filter, lower_search_filter, lower_stack_control,
-    lower_stack_spell_filter, lower_static_filter,
+    lower_permanent_filter, lower_picked_card_filter, lower_search_filter, lower_static_filter,
 };
 use scope::chosen_type_atom;
 pub(crate) use scope::{
@@ -54,18 +55,19 @@ pub(crate) use scope::{
     chosen_value_bound, counters_put_set, each_of, is_set, kept_rest, names_chosen, picked_rest,
     read_chosen_color, read_chosen_value, read_die_result, read_vote_count, reads_chosen,
 };
+pub(crate) use stack_objects::stack_kinds;
+use stack_objects::{aimed, aims};
+use subjects::shared_with_one;
 pub(crate) use subjects::{
-    Shape, Subject, attached_host, cast_object, is_other_creature, lower_attack_subject,
-    lower_damage_subject, shared_value,
+    Shape, Subject, attached_host, cast_object, compared_object, implied_comparison,
+    is_other_creature, lower_attack_subject, shared_value,
 };
-use target_filter::{combat_history, target_properties};
+use target_filter::{combat_history, described, one_of, target_properties};
 pub(crate) use target_filter::{lower_target_filter, zone_change_history};
-use targets::cross_zone_arms;
 pub(crate) use targets::{
     ChosenCards, TargetReads, TargetRequirement, battlefield, bind_any_target,
-    bind_graveyard_target, bind_optional_target_group, bind_printed_target, bind_target,
-    chosen_cards, object_target_occurrence, optional_targets, target_occurrence, target_zone,
-    zoned_card_filter,
+    bind_graveyard_target, bind_printed_target, bind_target, chosen_cards, target_number,
+    target_occurrence, target_zone, zoned_card_filter,
 };
 pub(crate) use tokens::lower_token_recipe;
 

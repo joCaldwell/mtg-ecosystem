@@ -1,0 +1,96 @@
+.preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6);
+  min-block-size: 0;
+  min-inline-size: 0;
+  padding: var(--s-5);
+}
+
+/* Long rules text scrolls here, so the choices below stay in reach. */
+.card {
+  display: flex;
+  flex: 0 1 auto;
+  gap: var(--s-6);
+  min-block-size: 6rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.picture {
+  flex: none;
+  align-self: flex-start;
+  position: sticky;
+  inset-block-start: 0;
+  inline-size: min(var(--add-drop-card-w), 50%);
+}
+
+.facts {
+  display: grid;
+  flex: 1;
+  align-content: start;
+  gap: var(--s-3);
+  min-inline-size: 0;
+}
+
+.name {
+  font-size: var(--text-xl);
+  overflow-wrap: anywhere;
+}
+
+.flags { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.flags:empty { display: none; }
+.said { margin: 0; color: var(--cut); font-size: var(--text-sm); }
+
+.actions { display: grid; flex: none; justify-items: start; gap: var(--s-5); }
+
+.slots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3);
+  /* A deck with dozens of slots must not push the buttons out. */
+  max-block-size: min(9rem, 16dvh);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: auto;
+}
+
+.slots legend { margin-block-end: var(--s-4); padding: 0; color: var(--muted); font-size: var(--text-sm); }
+
+.slot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-3);
+  min-block-size: var(--h-button-sm);
+  padding-inline: var(--s-5);
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  background: var(--button-bg);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.slot:hover { background: var(--hover); }
+.slot input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.count { color: var(--faint); font-variant-numeric: tabular-nums; }
+.slot:has(:checked) { background: var(--on); color: var(--on-ink); }
+.slot:has(:checked) .count { color: inherit; }
+.slot:has(:focus-visible) { outline: 2px solid var(--sel); outline-offset: -2px; }
+
+.buttons { display: flex; flex-wrap: wrap; gap: var(--s-3); max-inline-size: 100%; }
+.buttons button { max-inline-size: 100%; }
+.buttons button[aria-disabled="true"] { opacity: 0.5; cursor: progress; }
+/* The chosen slot above has the name in full. */
+.target { overflow: hidden; max-inline-size: 24ch; text-overflow: ellipsis; white-space: nowrap; }
+
+@media (max-width: 1099px) { .slot { min-block-size: var(--tap); } }
+
+/* Under the list, on a narrow window, the picture gives its room to the rules. */
+@container add-drop (max-width: 639px) { .picture { display: none; } }
+
+@media (forced-colors: active) {
+  .slot:has(:checked) { forced-color-adjust: none; background: SelectedItem; color: SelectedItemText; }
+}

@@ -178,8 +178,6 @@ pub fn cast_trigger_admitted(a: &crate::TriggeredAbility) -> bool {
             == Some(&EventPattern::Cast {
                 caster: PlayerExpr::you(Context::Triggered),
                 spell: Pred::source(),
-                targets_source: false,
-                target: Pred::default(),
                 from: None,
                 not_from: None,
             })
@@ -520,9 +518,10 @@ fn all_hands(set: &SetExpr) -> bool {
 /// characteristics, and the total mana value (CR 202.3) of public
 /// permanents or graveyard cards.
 pub(crate) fn cost_amount(amount: &Amount) -> bool {
+    let site = Site::permanents(Moment::Now);
     match amount {
         Amount::History { query } => query.command_zone_casts() || query.read_once(),
-        Amount::Count { set } => condition_set(set) || all_hands(set),
+        Amount::Count { set } => site.counts(set) || all_hands(set),
         Amount::Total {
             set:
                 set @ SetExpr::Matching {
@@ -530,7 +529,7 @@ pub(crate) fn cost_amount(amount: &Amount) -> bool {
                     ..
                 },
             stat: Stat::ManaValue,
-        } => condition_set(set),
+        } => site.counts(set),
         Amount::Distinct {
             set:
                 SetExpr::Matching {
@@ -538,7 +537,7 @@ pub(crate) fn cost_amount(amount: &Amount) -> bool {
                     filter,
                 },
             characteristic: DistinctCharacteristic::Color,
-        } => predicate_in_layer(filter, Layer::Color),
+        } => site.answers(filter),
         Amount::CountPlayers { players } => players.is_opponents_of_you(),
         greatest @ Amount::Greatest { .. }
             if let Some((
@@ -549,7 +548,7 @@ pub(crate) fn cost_amount(amount: &Amount) -> bool {
                 Stat::Power | Stat::Toughness,
             )) = greatest.greatest_stat() =>
         {
-            predicate_in_layer(filter, Layer::Color)
+            site.answers(filter)
         }
         Amount::Total {
             set:
@@ -558,9 +557,9 @@ pub(crate) fn cost_amount(amount: &Amount) -> bool {
                     filter,
                 },
             stat: Stat::Power | Stat::Toughness,
-        } => predicate_in_layer(filter, Layer::Color),
+        } => site.answers(filter),
         Amount::LifeOf { .. } => false,
-        other => condition_amount(other),
+        other => condition_amount(other, site),
     }
 }
 
@@ -582,7 +581,8 @@ pub fn activation_cost_change_supported(change: &crate::ActivationCostChange) ->
             && mana.generic == Quantity::zero()
             && change.multiplier.is_none()
             && change.targets.is_none()
-            && (change.condition.as_ref()).is_none_or(|c| *c == entered || condition_supported(c));
+            && (change.condition.as_ref())
+                .is_none_or(|c| *c == entered || condition_supported(c, Moment::Now));
     }
     !change.change.floored()
         && !change.change.colored_only()
@@ -594,7 +594,7 @@ pub fn activation_cost_change_supported(change: &crate::ActivationCostChange) ->
             .multiplier
             .as_ref()
             .is_none_or(|m| cost_amount(m) && !m.as_fixed().is_some_and(Quantity::is_negative))
-        && change.condition.as_ref().is_none_or(condition_supported)
+        && change.condition.as_ref().is_none_or(|c| condition_supported(c, Moment::Now))
         // CR 601.2c, 602.2b: only a reduction waits on the ability's own
         // targets. CR 605.1a: a mana ability is a `ManaAbility`, which has no
         // cost changes, so a mana ability never carries one.
@@ -647,9 +647,7 @@ pub(super) fn validate_spell_or_player_rule(
         s.attachment().is_none()
             && action_scope_valid(s, definition)
             && s.filter().is_none_or(|p| {
-                !super::super::events::any_atom(&p, &|atom| {
-                    matches!(atom, Atom::Keyword { .. } | Atom::NotKeyword { .. })
-                })
+                !p.has(&|atom| matches!(atom, Atom::Keyword { .. } | Atom::NotKeyword { .. }))
             })
     };
     match rule {
@@ -735,17 +733,14 @@ pub(super) fn validate_spell_or_player_rule(
         } => {
             on_battlefield
                 && *count > 0
-                && matches!(
-                    affects,
-                    Scope::Matching {
-                        zone: ZoneExpr::Battlefield,
-                        member: None,
-                        ..
-                    }
-                )
-                && affects.attachment().is_none()
-                && scope_valid(affects, definition, Layer::Ability)
-                && super::super::events::check_additional_trigger_cause(cause).is_ok()
+                && permanents_scope(affects, definition)
+                && (cause.as_ref())
+                    .is_none_or(|cause| super::super::events::check_trigger_cause(cause).is_ok())
+        }
+        StaticRule::NoTriggers { cause, affects } => {
+            on_battlefield
+                && (affects.as_ref()).is_none_or(|affects| permanents_scope(affects, definition))
+                && super::super::events::check_trigger_cause(cause).is_ok()
         }
         StaticRule::RevealAsDrawn => {
             functioning_zone == crate::FunctioningZone::Hand && condition.is_none()
@@ -832,4 +827,16 @@ pub(super) fn validate_spell_or_player_rule(
         }
         _ => unreachable!("non-spell/player rule passed to validate_spell_or_player_rule"),
     }
+}
+
+/// Permanents whose triggered abilities a static counts where they trigger.
+fn permanents_scope(affects: &Scope, definition: &crate::Definition) -> bool {
+    matches!(
+        affects,
+        Scope::Matching {
+            zone: ZoneExpr::Battlefield,
+            member: None,
+            ..
+        }
+    ) && action_scope_valid(affects, definition)
 }

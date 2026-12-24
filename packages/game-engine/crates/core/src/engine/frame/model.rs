@@ -65,9 +65,10 @@ pub struct Resolving {
     pub condition_check: Option<ConditionEvidence>,
     pub stack_id: StackId,
     pub cursor: u32,
-    pub legal_targets: Vec<bool>,
+    /// CR 608.2b: which picks of each target group were legal as this began.
+    pub legal_targets: Vec<Vec<bool>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub target_facts: Vec<Option<TargetFacts>>,
+    pub target_facts: Vec<Vec<Option<TargetFacts>>>,
     pub outcomes: Vec<InstructionOutcome>,
     /// CR 608.2c: what the named steps so far did, for the later words that
     /// read them.
@@ -177,17 +178,8 @@ pub enum Frame {
         placement: TriggerPlacement,
         stack_id: StackId,
     },
-    EntityTargets {
-        cast: Casting,
-    },
     /// CR 601.2d: the caster divides the amount among the announced targets.
     Divide {
-        cast: Casting,
-    },
-    StackTargets {
-        cast: Casting,
-    },
-    PlayerTargets {
         cast: Casting,
     },
     SpendMana {

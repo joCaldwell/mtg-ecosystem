@@ -4,11 +4,11 @@
 use super::*;
 use mtg_contracts::kir::{
     ActivationBan, Amount, Atom, ChangeOp, Cmp, CombatAct, CombatObstacle, CombatOther, CombatRule,
-    CombatSays, CombatScope, Cond, ControllerRole, DamageAssignment, DamageKindFilter,
-    DelayedEvent, Destination, EventChange, EventObjectRole, EventPattern, HandSizeChange,
-    HistoryZone, LibraryPlace, NamedTurn, Node, PlayAction, PlayHolder, PlayZone, PlayerAction,
-    PlayerExpr, Pred, Ref, ReplacedEvent, ReplacementUses, Scope, SetExpr, SpendAs, SubtypeFamily,
-    Supertype, TokenChange, Verb, ZoneExpr,
+    CombatSays, CombatScope, Cond, ControllerRole, DamageAssignment, DamageKindFilter, Destination,
+    EventChange, EventObjectRole, EventPattern, HandSizeChange, HistoryZone, LibraryPlace,
+    NamedTurn, Node, PlayAction, PlayHolder, PlayZone, PlayerAction, PlayerExpr, Pred, Ref,
+    ReplacedEvent, ReplacementUses, Scope, SetExpr, SpendAs, SubtypeFamily, TokenChange, Verb,
+    Waits, ZoneExpr,
 };
 use mtg_contracts::{ManaPurchase, ManaSpendEffect, mana_spend::CostMark};
 use mtg_view::{
@@ -322,8 +322,7 @@ pub(in crate::engine) fn noun_phrase(
                 Atom::Type { .. }
                     | Atom::Subtype { .. }
                     | Atom::NotSubtype { .. }
-                    | Atom::Basic
-                    | Atom::Legendary
+                    | Atom::Supertype { .. }
                     | Atom::AnyOf { .. }
             )
         {
@@ -358,18 +357,19 @@ pub(in crate::engine) fn noun_phrase(
             Atom::NotType { kind } => before.push(format!("non{}", kind_word(*kind))),
             Atom::Subtype { subtype } => subtypes.push(subtype.clone()),
             Atom::NotSubtype { subtype } => before.push(format!("non-{subtype}")),
-            Atom::Legendary => before.push("legendary".into()),
-            Atom::Basic => before.push("basic".into()),
+            Atom::Supertype { supertype } => before.push(supertype.word().into()),
+            Atom::NotSupertype { supertype } => before.push(format!("non{}", supertype.word())),
             Atom::Tapped => before.push("tapped".into()),
             Atom::Untapped => before.push("untapped".into()),
             Atom::FaceUp => before.push("face-up".into()),
             Atom::FaceDown => before.push("face-down".into()),
             Atom::Attacking { .. } => before.push("attacking".into()),
-            Atom::Blocking => before.push("blocking".into()),
+            Atom::Blocking { attacker: None } => before.push("blocking".into()),
+            Atom::Blocked { by: None } => before.push("blocked".into()),
+            Atom::Equipped => before.push("equipped".into()),
+            Atom::Enchanted => before.push("enchanted".into()),
+            Atom::BackFaceUp => before.push("transformed".into()),
             Atom::Modified => before.push("modified".into()),
-            Atom::NotLegendary => before.push("nonlegendary".into()),
-            Atom::NotBasic => before.push("nonbasic".into()),
-            Atom::Snow => before.push("snow".into()),
             Atom::Color { color } => before.push(color.word().into()),
             Atom::NotColor { color } => {
                 if *color == Color::C {
@@ -674,6 +674,7 @@ fn cast_zone(from: Option<HistoryZone>, caster: PlayerId, viewer: PlayerId) -> S
         Some(HistoryZone::Exile) => " from exile".into(),
         Some(HistoryZone::Battlefield) => " from the battlefield".into(),
         Some(HistoryZone::Command) => " from the command zone".into(),
+        Some(HistoryZone::Library) => " from a library".into(),
     }
 }
 
@@ -907,7 +908,7 @@ fn prevention_followup(
 fn ref_name(r: &Ref, source: &str, recipient: Option<&str>) -> Option<String> {
     match r {
         Ref::Source => Some(source.to_owned()),
-        Ref::Target { slot: 0 } | Ref::Recipient => recipient.map(str::to_owned),
+        Ref::Target { slot: 0, .. } | Ref::Recipient => recipient.map(str::to_owned),
         _ => None,
     }
 }
@@ -945,7 +946,7 @@ pub(in crate::engine) fn format_condition(
                     Atom::FaceUp => states.push("face-up"),
                     Atom::FaceDown => states.push("face-down"),
                     Atom::Attacking { .. } => states.push("attacking"),
-                    Atom::Blocking => states.push("blocking"),
+                    Atom::Blocking { attacker: None } => states.push("blocking"),
                     Atom::ControlledBy { player } if filter.0.len() == 1 => {
                         let who = controller_of(player, controller)?;
                         return Some(format!("{} {obj}", controls(viewer, who)));
@@ -981,13 +982,17 @@ pub(in crate::engine) fn format_condition(
     }
 }
 
-fn delayed_event_text(event: &DelayedEvent, viewer: PlayerId, controller: PlayerId) -> String {
-    if let EventPattern::StepBegins { step, active } = &event.pattern {
+fn delayed_event_text(
+    (event, waits): (&EventPattern, &Waits),
+    viewer: PlayerId,
+    controller: PlayerId,
+) -> String {
+    if let EventPattern::StepBegins { step, active } = event {
         let anyone = matches!(active, PlayerExpr::EachPlayer);
         let mine = controller_of(active, controller);
         let whose: Option<String> = if anyone {
             Some(
-                match event.turn {
+                match waits.turn {
                     Some(NamedTurn::This) => "this turn\u{2019}s",
                     Some(NamedTurn::Next) => "the next turn\u{2019}s",
                     Some(NamedTurn::That) => "the extra turn\u{2019}s",
@@ -996,7 +1001,7 @@ fn delayed_event_text(event: &DelayedEvent, viewer: PlayerId, controller: Player
                 .into(),
             )
         } else if let Some(who) = mine
-            && event.turn.is_none()
+            && waits.turn.is_none()
         {
             Some(format!("{} next", possessive(viewer, who)))
         } else {
@@ -1014,11 +1019,8 @@ fn delayed_event_text(event: &DelayedEvent, viewer: PlayerId, controller: Player
             return format!("At the beginning of {whose} {step_str}");
         }
     }
-    let tag = serde_json::to_value(&event.pattern)
-        .ok()
-        .and_then(|v| v.get("event").and_then(|e| e.as_str()).map(str::to_owned))
-        .unwrap_or_default();
-    format!("Delayed trigger: {}", tag.replace('_', " "))
+    // Its printed line, when the card has one to show, says for what.
+    "Waits for something to happen".into()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1213,15 +1215,13 @@ fn change_text(
 fn type_text(change: &Change, plural: bool) -> Option<String> {
     let verb = |singular: &'static str, many: &'static str| if plural { many } else { singular };
     match change {
-        Change::AddSupertype { supertype } => Some(format!(
-            "{} {}",
-            verb("is", "are"),
-            supertype_word(*supertype)
-        )),
+        Change::AddSupertype { supertype } => {
+            Some(format!("{} {}", verb("is", "are"), supertype.word()))
+        }
         Change::RemoveSupertype { supertype } => Some(format!(
             "{} {}",
             verb("isn\u{2019}t", "aren\u{2019}t"),
-            supertype_word(*supertype)
+            supertype.word()
         )),
         Change::RemoveCardTypes { kinds } => {
             let words: Vec<String> = kinds.iter().map(|&k| kind_word(k).into()).collect();
@@ -1235,14 +1235,6 @@ fn type_text(change: &Change, plural: bool) -> Option<String> {
             .then(|| format!("{} all creature types", verb("loses", "lose"))),
         Change::AllCreatureTypes => Some(format!("{} all creature types", verb("has", "have"))),
         _ => None,
-    }
-}
-
-fn supertype_word(supertype: Supertype) -> &'static str {
-    match supertype {
-        Supertype::Basic => "basic",
-        Supertype::Legendary => "legendary",
-        Supertype::Snow => "snow",
     }
 }
 
@@ -1435,6 +1427,22 @@ fn every_player(players: &[PlayerId], live: &[PlayerId]) -> bool {
     !live.is_empty() && live.iter().all(|p| players.contains(p))
 }
 
+/// CR 611.2a, 603.7b: the end of what `player` made in turn `turn`, when a
+/// point in the turn order ends it.
+fn plain_duration(until: &Until, turn: u64, player: PlayerId) -> Option<VisibleDuration> {
+    Some(match until {
+        Until::EndOfTurn => VisibleDuration::EndOfTurn { turn },
+        Until::EndOfCombat => VisibleDuration::EndOfCombat { turn },
+        Until::ControllerNextTurn => VisibleDuration::UntilTurnOf { player },
+        Until::EndOfControllerNextTurn => VisibleDuration::ThroughTurnOf { player, turn },
+        Until::ControllerNextStep { step } => VisibleDuration::UntilStepOf {
+            player,
+            step: beginning_step_label(*step),
+        },
+        Until::AsLongAs { .. } | Until::DuringNextTurn | Until::Indefinite => return None,
+    })
+}
+
 /// Build the flat display `VisibleEffect` for a waiting delayed trigger.
 pub(in crate::engine) fn build_delayed_effect<H, O>(
     txn: &RulesTxn,
@@ -1445,7 +1453,8 @@ pub(in crate::engine) fn build_delayed_effect<H, O>(
     source_handle: Option<O>,
     oracle_id: Option<String>,
     text: Option<String>,
-    event: &DelayedEvent,
+    event: (&EventPattern, &Waits),
+    turn: u64,
     members: &[(ObjectId, O)],
 ) -> VisibleEffect<H, O>
 where
@@ -1479,7 +1488,9 @@ where
         handle,
         kind: VisibleEffectKind::DelayedTrigger,
         origin,
-        duration: VisibleDuration::Indefinite {},
+        duration: (event.1.until.as_ref())
+            .and_then(|until| plain_duration(until, turn, controller))
+            .unwrap_or(VisibleDuration::Indefinite {}),
         text: text.unwrap_or_else(|| delayed_event_text(event, viewer, controller)),
         affects,
         cards,
@@ -1541,15 +1552,8 @@ where
     let duration = {
         let turn = effect.duration.turn;
         let player = effect.origin.controller;
-        match &effect.duration.until {
-            Until::EndOfTurn => VisibleDuration::EndOfTurn { turn },
-            Until::EndOfCombat => VisibleDuration::EndOfCombat { turn },
-            Until::ControllerNextTurn => VisibleDuration::UntilTurnOf { player },
-            Until::EndOfControllerNextTurn => VisibleDuration::ThroughTurnOf { player, turn },
-            Until::ControllerNextStep { step } => VisibleDuration::UntilStepOf {
-                player,
-                step: beginning_step_label(*step),
-            },
+        let until = &effect.duration.until;
+        plain_duration(until, turn, player).unwrap_or_else(|| match until {
             Until::AsLongAs { cond } => VisibleDuration::AsLongAs {
                 condition: format_condition(
                     cond,
@@ -1564,8 +1568,8 @@ where
                 Some(player) => VisibleDuration::DuringNextTurnOf { player, pending },
                 None => VisibleDuration::Indefinite {},
             },
-            Until::Indefinite => VisibleDuration::Indefinite {},
-        }
+            _ => VisibleDuration::Indefinite {},
+        })
     };
 
     let once_duration = matches!(

@@ -96,7 +96,19 @@ function withBack(back: string | null | undefined): { image_back?: string | null
 export function dealtDeck(db: Database, actor: Actor, deckId: number): DealtDeck {
   const { deck, cards } = getDeck(db, actor, deckId);
   return { id: deckId, name: deck.name, revision: deck.revision,
-    cards: cards.filter((c) => !c.maybe).map((c) => ({ card: tableCard(db, actor, c.oracle_id), role: c.role, quantity: c.quantity })) };
+    cards: cards.filter(c => !c.maybe).flatMap(c => {
+      const card = tableCard(db, actor, c.oracle_id);
+      let defaults = c.quantity;
+      const groups: DealtDeck["cards"] = [];
+      for (const pick of c.printings ?? []) {
+        if (!pick.printing?.image_normal || (card.image_back && !pick.printing.image_back)) continue;
+        const { image_normal, image_back, image_art_crop } = pick.printing;
+        groups.push({ card, role: c.role, quantity: pick.quantity, printing: { image_normal, image_back, image_art_crop } });
+        defaults -= pick.quantity;
+      }
+      if (defaults) groups.push({ card, role: c.role, quantity: defaults });
+      return groups;
+    }) };
 }
 const saved = (db: Database, actor: Actor, deckId: number) => (db
   .prepare("SELECT payload_json FROM playtest_sessions WHERE deck_id = ? AND user_id = ?")

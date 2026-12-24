@@ -70,16 +70,18 @@ pub(super) fn collect_damage_dealt(
     Ok(())
 }
 
-pub(super) fn collect_life_gained(members: &[Actual], witnesses: &mut Vec<TriggerEventWitness>) {
+pub(super) fn collect_life_changes(members: &[Actual], witnesses: &mut Vec<TriggerEventWitness>) {
     // CR 119.9, 120.3f: each source's positive life gain is its own
-    // life-gain event; lifelink gains arrive grouped by source.
+    // life-gain event; lifelink gains arrive grouped by source. CR 120.3a,
+    // 510.2: the damage one player is dealt at once is one loss.
     for member in members {
         let Some(Facet::Life(change)) = member.facet(FacetKind::Life) else {
             continue;
         };
-        if change.current > change.previous {
-            witnesses.push(TriggerEventWitness::LifeGained {
+        if change.current != change.previous {
+            witnesses.push(TriggerEventWitness::LifeChanged {
                 player: change.player,
+                gain: change.current > change.previous,
                 amount: change.amount(),
                 controller_at_match: change.player,
                 member: member.id.clone(),

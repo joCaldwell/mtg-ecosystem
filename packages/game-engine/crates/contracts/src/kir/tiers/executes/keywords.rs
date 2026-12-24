@@ -323,8 +323,8 @@ pub(super) fn check_cast_keywords(d: &Definition) -> Result<bool, String> {
         && (!instant_or_sorcery
             || d.spell.is_none()
             || d.back_face.is_some()
-            || !matches!(node, kir::Node::Delayed { program, .. }
-                if program.instructions.first().is_some_and(|i| *node == kir::Node::rebound(i.source_block()))))
+            || !matches!(node, kir::Node::Delayed { ability, .. }
+                if ability.program.instructions.first().is_some_and(|i| *node == kir::Node::rebound(i.source_block()))))
     {
         return cell("keyword", "rebound");
     }
@@ -475,9 +475,7 @@ fn alternative(
                         .zip(option.program())
                         .is_some_and(|(base, changed)| {
                             (option.keyword == Some(Cleave)
-                                || !base.targets.is_empty()
-                                    && changed.targets.is_empty()
-                                    && changed.variable_target_count().is_none())
+                                || !base.targets.is_empty() && changed.targets.is_empty())
                                 && changed.timing == base.timing
                                 && changed.resolution == base.resolution
                         })
@@ -582,8 +580,8 @@ fn completes(option: &CastOption, keyword: fn(u32) -> PermanentCompletion) -> bo
     let Some(completion) = &option.completion else {
         return false;
     };
-    matches!(&completion.delayed, Some(kir::Node::Delayed { program, .. })
-        if program.instructions.first().is_some_and(|i| *completion == keyword(i.source_block())))
+    matches!(&completion.delayed, Some(kir::Node::Delayed { ability, .. })
+        if ability.program.instructions.first().is_some_and(|i| *completion == keyword(i.source_block())))
 }
 
 /// CR 702.188a, 702.190a: mana, and one creature returned to its owner's hand.

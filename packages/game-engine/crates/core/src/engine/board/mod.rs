@@ -22,7 +22,7 @@ pub const BOARD_PROFILE: &str = "commander-board";
 /// then what its copying cards are copies of, in the order of their ids.
 pub struct LoadedBoard {
     board: BoardStart,
-    cards: BTreeMap<BoardHandle, CardId>,
+    pub(in crate::engine) cards: BTreeMap<BoardHandle, CardId>,
     /// CR 731.2c: by the handle of a permanent with others under it, the
     /// card or token that was there first, which its one object keeps.
     firsts: BTreeMap<BoardHandle, CardId>,

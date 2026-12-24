@@ -12,14 +12,13 @@ fn check_equip_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), St
             && d.characteristics.subtypes == ["Equipment"]
             && a.program.timing == SpellTiming::MainPhase
             && matches!(a.program.targets.as_slice(), [t]
-                if !t.announcement.optional && t.domain == TargetDomain::ControlledBattlefieldPermanent
-                    && t.filter.as_ref().is_some_and(equip_filter))
+                if t.number.is_one() && t.permanent().is_some_and(equip_filter))
             && matches!(
                 a.program.instructions.as_slice(),
                 [Instruction::Kernel {
                     node: kir::Node::Do(kir::Verb::Attach {
                         what: kir::Ref::Source,
-                        to: kir::Ref::Target { slot: 0 }
+                        to: kir::Ref::Target { slot: 0, .. }
                     }),
                     ..
                 }]
@@ -155,13 +154,13 @@ fn check_crew_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), Str
             object: kir::Ref::Source,
         } => vehicle,
         kir::SetExpr::One {
-            object: kir::Ref::Target { slot },
+            object: kir::Ref::Target { slot, .. },
         } => program
             .targets
             .iter()
             .find(|target| target.slot == *slot)
-            .and_then(|target| target.filter.as_ref())
-            .is_some_and(PermanentFilter::requires_vehicle),
+            .and_then(TargetSpec::permanent)
+            .is_some_and(kir::Pred::only_vehicles),
         _ => false,
     };
     let unsupported_animation = a.programs().any(|program| {
@@ -318,6 +317,9 @@ pub(super) fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), Stri
         if a.functioning_zone != FunctioningZone::Battlefield {
             return cell("modal", "activation_source");
         }
+        if modal.up_to_x {
+            return cell("modal", "announced_count");
+        }
         modal_shape(&a.program, modal, Context::Activated)?;
     }
     if let Some(result) = try_off_battlefield_activation(d, a) {
@@ -365,11 +367,9 @@ pub(super) fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), Stri
 }
 
 /// CR 702.6c: additional equip restrictions apply only while targeting.
-fn equip_filter(filter: &PermanentFilter) -> bool {
-    filter.requires_creature()
-        && filter.non_types.is_empty()
-        && filter.non_colors.is_empty()
-        && !filter.opponent
-        && !filter.tapped
-        && filter.power.is_none()
+fn equip_filter(filter: &kir::Pred) -> bool {
+    filter.0.contains(&kir::Atom::Type {
+        kind: CardKind::Creature,
+    }) && (filter.0.iter())
+        .any(|atom| matches!(atom, kir::Atom::ControlledBy { player } if player.is_you()))
 }

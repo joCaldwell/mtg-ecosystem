@@ -63,6 +63,14 @@ impl Resolved {
             if matches!(&*row.r#ref, ResolvedRef::BoundVar(bound) if bound.id == path))
     }
 
+    /// Whether this mention denotes what the instruction's phrase at `path`
+    /// selected.
+    pub(crate) fn names_selection(&self, path: &str) -> bool {
+        matches!(&self.entry, RefEntry::Ref(row)
+            if matches!(&*row.r#ref, ResolvedRef::StepResult(result)
+                if result.step == path && result.role == crate::resolution::StepResultRole::Selection))
+    }
+
     pub(crate) fn event_object_role(&self) -> Option<mtg_contracts::kir::EventObjectRole> {
         let RefEntry::Ref(entry) = &self.entry else {
             return None;
@@ -173,6 +181,8 @@ struct Table {
 pub(crate) enum PaymentX<A> {
     /// CR 107.3f: the payer chooses it, up to any printed maximum.
     Chosen { maximum: Option<A> },
+    /// CR 107.3f: how many times the payer pays, up to any printed maximum.
+    Times { maximum: Option<A> },
     /// CR 107.3c: the payment's text defines it.
     Defined { amount: A },
 }

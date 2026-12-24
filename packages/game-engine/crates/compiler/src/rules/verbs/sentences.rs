@@ -38,6 +38,16 @@ fn resolve_sentence_x<'a>(
     // CR 107.3: an X this sentence reads from its optional payment is the
     // variable the payment's `IfPays` binds.
     let bound = match bound {
+        // CR 603.12: the text of "When you do" is an ability of its own,
+        // which has that X as a spell has its announced one.
+        None if matches!(
+            sentence.steps.as_slice(),
+            [ast::Effect::CreateReflexiveTrigger(_)]
+        ) =>
+        {
+            paid_x(cx, sentence)?;
+            None
+        }
         None if result_x.is_none() && x_readers.contains(&true) => paid_x(cx, sentence)?,
         bound => bound,
     };
@@ -74,7 +84,7 @@ fn paid_x(cx: &mut StepCx<'_>, sentence: &ast::Sentence) -> Result<Option<Amount
         Ok(lowered)
     };
     let value = match printed {
-        PaymentX::Chosen { maximum } => kir::PaidXValue::Chosen {
+        PaymentX::Chosen { maximum } | PaymentX::Times { maximum } => kir::PaidXValue::Chosen {
             maximum: maximum.map(|maximum| lower(&maximum)).transpose()?,
         },
         PaymentX::Defined { amount } => kir::PaidXValue::Defined {
@@ -416,15 +426,10 @@ fn lower_sentence_steps<'a>(
             at += 1;
             continue;
         }
-        // A group step that reads a bound X stays on the single-target
-        // path, which rejects the counted occurrence: one printed count
-        // is never re-evaluated per member (CR 608.2h). "Up to X target"
-        // reads it once, as its computed count (CR 601.2c).
-        let computed = reads(at..at + 1) && result_x.is_none() && target_group::computed_count(s);
-        if computed {
-            cx.x = bound.clone();
-        }
-        if (!reads(at..at + 1) || computed)
+        // A number the sentence binds is read once for the whole group.
+        let group_x = reads(at..at + 1).then(|| bound.clone()).flatten();
+        cx.x = group_x;
+        if (!reads(at..at + 1) || cx.x.is_some() && result_x.is_none())
             && let Some(instructions) = target_group::lower(&mut cx, s)?
         {
             if cx.x.is_some() && !cx.x_consumed {
@@ -544,7 +549,9 @@ fn lower_sentence_steps<'a>(
         if let (Some((named, slot)), Some((_, original))) = (target_x, &result_x)
             && (cx.program.targets.len() != slot + 1
                 || referent::resolve(&mut cx, named).ok()
-                    != u32::try_from(slot).ok().map(|slot| Ref::Target { slot }))
+                    != u32::try_from(slot)
+                        .ok()
+                        .map(|slot| Ref::Target { slot, member: None }))
         {
             return Err(original.clone());
         }
@@ -601,7 +608,7 @@ fn own_target_stat<'a>(
         return None;
     }
     let slot = u32::try_from(cx.program.targets.len()).ok()?;
-    let object = Ref::Target { slot };
+    let object = Ref::Target { slot, member: None };
     Some((named, Amount::StatOf { object, stat }))
 }
 

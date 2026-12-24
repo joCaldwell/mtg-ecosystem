@@ -73,27 +73,27 @@ fn myriad(block: u32) -> TriggeredAbility {
 fn mentor(block: u32) -> TriggeredAbility {
     use kir::{Atom, Node, Pred, SetExpr, Verb};
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
-    program.targets.push(
-        TargetSpec::new(0, "mentor-creature", TargetDomain::BattlefieldPermanent).with_filter(
-            PermanentFilter {
-                predicate: Some(Pred(vec![
-                    Atom::Attacking { defender: None },
-                    Atom::Power {
-                        cmp: kir::Cmp::AtMost,
-                        value: kir::Amount::Difference {
-                            minuend: Box::new(kir::Amount::StatOf {
-                                object: kir::Ref::Source,
-                                stat: kir::Stat::Power,
-                            }),
-                            subtrahend: Box::new(kir::Amount::fixed(1)),
-                        },
-                    },
-                ])),
-                ..PermanentFilter::any()
-            }
-            .with_types([CardKind::Creature]),
-        ),
-    );
+    program.targets.push(TargetSpec::new(
+        0,
+        "mentor-creature",
+        vec![kir::TargetKind::permanent(Pred(vec![
+            Atom::Type {
+                kind: CardKind::Creature,
+            },
+            Atom::Attacking { defender: None },
+            Atom::Power {
+                cmp: kir::Cmp::AtMost,
+                value: kir::Amount::Difference {
+                    minuend: Box::new(kir::Amount::StatOf {
+                        object: kir::Ref::Source,
+                        stat: kir::Stat::Power,
+                    }),
+                    subtrahend: Box::new(kir::Amount::fixed(1)),
+                },
+                base: false,
+            },
+        ]))],
+    ));
     program.instructions.push(kernel(
         Node::Do(Verb::put_counters(
             SetExpr::target(0),
@@ -117,17 +117,18 @@ fn mentor(block: u32) -> TriggeredAbility {
 fn provoke(block: u32) -> TriggeredAbility {
     use kir::{Atom, CombatAct, CombatOther, CombatRule, CombatScope, Node, Pred, Ref, SetExpr};
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
-    program.targets.push(
-        TargetSpec::new(0, "provoked-creature", TargetDomain::BattlefieldPermanent).with_filter(
-            PermanentFilter {
-                predicate: Some(Pred(vec![Atom::ControlledBy {
-                    player: PlayerExpr::event(kir::EventPlayerRole::DefendingPlayer),
-                }])),
-                ..PermanentFilter::any()
-            }
-            .with_types([CardKind::Creature]),
-        ),
-    );
+    program.targets.push(TargetSpec::new(
+        0,
+        "provoked-creature",
+        vec![kir::TargetKind::permanent(Pred(vec![
+            Atom::Type {
+                kind: CardKind::Creature,
+            },
+            Atom::ControlledBy {
+                player: PlayerExpr::event(kir::EventPlayerRole::DefendingPlayer),
+            },
+        ]))],
+    ));
     let block_this = Verb::SetCombatRules {
         affects: CombatScope::Target {
             target: SetExpr::target(0),
@@ -159,14 +160,14 @@ fn provoke(block: u32) -> TriggeredAbility {
 /// CR 702.181a: "Whenever this creature attacks, create N 1/1 red Warrior
 /// creature tokens. Those tokens enter tapped and attacking. Sacrifice them
 /// at the beginning of the next end step."
-fn mobilize(n: u32, block: u32) -> TriggeredAbility {
+fn mobilize(n: Amount, block: u32) -> TriggeredAbility {
     use kir::{Node, SetExpr};
     let you = PlayerExpr::you(Context::Triggered);
     let one = || Quantity::from(1);
     let tokens = Node::Do(Verb::CreateTokens {
         controller: you.clone(),
         parts: vec![kir::TokenPart {
-            count: Amount::fixed(i64::from(n)),
+            count: n,
             token: kir::TokenSpec::Recipe(TokenRecipe::creature(
                 vec![Color::R],
                 vec!["Warrior".into()],
@@ -215,9 +216,11 @@ pub(super) fn combat_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
             EventPattern::AnyOf {
                 first: Box::new(EventPattern::Blocks {
                     blocker: Pred::source(),
+                    attackers: None,
                 }),
                 second: Box::new(EventPattern::BecomesBlocked {
                     attacker: Pred::source(),
+                    blockers: None,
                 }),
             }
         }
@@ -238,6 +241,7 @@ pub(super) fn combat_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                 block,
             ));
             EventPattern::AttacksAlone {
+                defender: None,
                 attacker: Pred(vec![
                     Atom::Type {
                         kind: CardKind::Creature,
@@ -288,6 +292,7 @@ pub(super) fn combat_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                 .push(kernel(counted_pump(this, times(n, beyond)), block));
             EventPattern::BecomesBlocked {
                 attacker: Pred::source(),
+                blockers: None,
             }
         }
         // CR 702.91a: "Whenever this creature attacks, each other attacking
@@ -359,6 +364,7 @@ pub(super) fn combat_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
             ));
             EventPattern::BecomesBlocked {
                 attacker: Pred::source(),
+                blockers: None,
             }
         }
         // CR 702.86a: "Whenever this creature attacks, defending player
@@ -388,6 +394,20 @@ pub(super) fn combat_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                 attacker: Pred::source(),
             }
         }
+        // CR 702.189a: "Whenever this creature attacks, add N {R}. Until end
+        // of combat, you don't lose this mana as steps and phases end."
+        "firebending" => {
+            program.instructions.push(kernel(
+                Node::Do(Verb::AddMana {
+                    player: PlayerExpr::you(Context::Triggered),
+                    production: ManaProduction::repeated([Color::R], i.number()?),
+                    spend_restriction: None,
+                    until: ManaUntil::Combat,
+                }),
+                block,
+            ));
+            this_attacks()
+        }
         // CR 702.70a: "Whenever this creature deals combat damage to a
         // player, that player gets N poison counters." CR 702.115a: "...,
         // that player exiles the top card of their library."
@@ -410,13 +430,14 @@ pub(super) fn combat_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
             program.instructions.push(kernel(Node::Do(verb), block));
             EventPattern::DealsDamage {
                 source: Pred::source(),
-                combat: true,
+                dealer: mtg_contracts::kir::DamageDealer::Permanent,
+                kind: mtg_contracts::kir::DamageKindFilter::Combat,
                 recipient: Some(PlayerExpr::EachPlayer),
                 permanent_recipient: None,
             }
         }
         "mentor" => return made(mentor(block)),
-        "mobilize" => return made(mobilize(n, block)),
+        "mobilize" => return made(mobilize(i.number()?, block)),
         "provoke" => return made(provoke(block)),
         "flanking" => return made(TriggeredAbility::flanking(block)),
         "decayed" => return made(TriggeredAbility::decayed(block)),

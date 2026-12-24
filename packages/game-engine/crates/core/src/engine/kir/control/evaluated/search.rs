@@ -116,6 +116,20 @@ impl RulesTxn {
         search_operands(self, task)
     }
 
+    /// The cards found so far and the most there may be, of a grouped
+    /// search asking for its next card (CR 701.23a).
+    pub(in crate::engine) fn grouped_search_progress(&self) -> Option<(&[ObjectId], u32)> {
+        let task = self.active_kernel_task()?;
+        let Stage::Step(StepProgress::Search { search }) = &task.stage else {
+            return None;
+        };
+        let SearchPhase::Pick { found } = &search.phase else {
+            return None;
+        };
+        self.search_operands(task).ok()?.1.group.as_ref()?;
+        Some((found, search.maximum))
+    }
+
     #[inline]
     fn suspend_search(
         &mut self,
@@ -164,8 +178,8 @@ impl RulesTxn {
     }
 }
 
-/// CR 107.3a, 701.23a: use the same announced X for the offer,
-/// the answer and recovery. Only the main filter can have a bound.
+/// CR 107.3a, 608.2h, 701.23a: what the search is for, read the same way for
+/// the offer, the answer and recovery.
 fn measured_search_bounds(
     txn: &RulesTxn,
     task: &Task,
@@ -173,20 +187,8 @@ fn measured_search_bounds(
     search: &SearchSpec,
     maximum: u32,
 ) -> Result<SearchBounds, String> {
-    if search.filter.computed_bounds().next().is_none() {
-        return txn.search_bounds(chooser, search, maximum);
-    }
-    let Resolved::Present(filter) = txn.measured_filter(task, &search.filter)? else {
-        return Err("missing announced X in search filter".into());
-    };
-    txn.search_bounds(
-        chooser,
-        &SearchSpec {
-            filter,
-            ..search.clone()
-        },
-        maximum,
-    )
+    let binder = Binder::resolving(txn, txn.kernel_root()?, Some(task))?;
+    txn.search_bounds(&binder.for_player(chooser), chooser, search, maximum)
 }
 
 fn begin_search(
@@ -561,6 +563,14 @@ fn complete_search(
 ) -> Result<(), String> {
     let (player, search) = txn.search_operands(&task)?;
     let (is_group, search) = (player.is_group(), search.clone());
+    // CR 701.23a-b: the player searched, whatever they found.
+    txn.commit(
+        ProposedEvent::PlayerActed {
+            player: chooser,
+            action: kir::KeywordAction::Search,
+        },
+        txn.search_cause(&task)?,
+    )?;
     if is_group {
         // CR 101.4a: the pick stays face down in its library until every
         // searcher has picked.
@@ -594,8 +604,13 @@ fn complete_search(
             },
             txn.search_cause(&task)?,
         )?;
-        if let Some(object) = top.filter(|_| search.reveal) {
-            txn.remember_revealed_library_top(object);
+        if let Some(object) = top {
+            if search.reveal {
+                txn.remember_revealed_library_top(object);
+            } else {
+                // CR 701.23a: the searcher alone knows what they put there.
+                txn.remember_looked_library_cards(chooser, &[object]);
+            }
         }
         return txn.complete_evaluated(
             &task,

@@ -1,9 +1,8 @@
 //! Helper methods and pattern queries on control nodes and choice types.
 use crate::kir::{
-    ActivationProhibition, Amount, Atom, Cmp, CombatScope, CounterKind, CounterPart, DamageHit,
-    DamageTo, Destination, Domain, Edges, InstallableRule, LibraryPlace, Past, PlayerExpr, Pred,
-    Ref, SetExpr, StepRole, TokenPart, Verb, ZoneExpr, distributes_object_actions,
-    distributes_player_actions, target_slots,
+    Amount, Atom, Cmp, CounterKind, CounterPart, DamageTo, Destination, Domain, Edges,
+    LibraryPlace, Past, PlayerExpr, Pred, Ref, SetExpr, StepRole, TargetUse, TokenPart, Verb,
+    ZoneExpr, distributes_object_actions, distributes_player_actions, target_slots, target_uses,
 };
 use crate::{CardKind, Color, HybridPayment, ManaCost, Quantity, SpellProgram};
 
@@ -494,17 +493,27 @@ impl Node {
     }
 
     /// The final action may create one independent resolution trigger.
-    pub fn resolution_followup(&self) -> Option<(&Self, &SpellProgram)> {
+    pub fn resolution_followup(&self) -> Option<&Self> {
         match self {
-            Self::Delayed { program, .. } | Self::Reflexive { program, .. } => {
-                Some((self, program))
-            }
+            Self::Delayed { .. } | Self::Reflexive { .. } => Some(self),
             Self::Seq(nodes) => nodes.last()?.resolution_followup(),
             Self::IfPays { .. } if let Some((_, _, trigger)) = self.reflexive_payment() => {
                 trigger.resolution_followup()
             }
             _ => self.guarded_delay()?.resolution_followup(),
         }
+    }
+
+    /// CR 603.7, 603.12, 700.2: each text the trigger this node creates can
+    /// have, one for every choice of its modes.
+    pub fn created_programs(&self) -> impl Iterator<Item = &SpellProgram> {
+        let text = match self {
+            Self::Delayed { ability, .. } => Some((&ability.program, ability.modal.as_ref())),
+            Self::Reflexive { program, modal, .. } => Some((&**program, modal.as_deref())),
+            _ => None,
+        };
+        text.into_iter()
+            .flat_map(|(program, modal)| crate::spell::modal_programs(program, modal))
     }
 
     /// CR 603.7a: the delayed trigger that is all a condition or payment
@@ -563,6 +572,17 @@ impl Node {
         )
     }
 
+    /// CR 107.3f: a payment that asks for its number alone, where zero is
+    /// not to pay.
+    pub fn asks_amount(&self) -> bool {
+        self.pays_any() || self.pays_times()
+    }
+
+    /// CR 107.3f: a payment made as many times as its payer chooses.
+    pub fn pays_times(&self) -> bool {
+        matches!(self.unnamed(), Self::IfPays { times: Some(_), .. })
+    }
+
     /// CR 608.2e-f: a single token batch can follow another action in
     /// a sequence. Each player's quantity reads the same settled results.
     pub fn distributes_tokens(&self) -> bool {
@@ -593,32 +613,103 @@ impl Node {
             && matches!(body.unnamed(), Self::Do(Verb::InstallReplacement { .. })))
     }
 
-    /// CR 115.3, 608.2b: the node acts once on every announced slot,
-    /// `0..count`, as one set. A value chosen once for the whole set (CR
+    /// This action on one target, said of pick `member` of the target's group.
+    pub fn of_member(&self, target: u32, member: u32) -> Self {
+        self.renamed(&|value| {
+            let named = value.get("ref").is_some_and(|name| name == "target")
+                && value.get("slot").is_some_and(|slot| *slot == target);
+            if named {
+                value["member"] = member.into();
+            }
+        })
+    }
+
+    /// This action on one target, done once to every pick of the target's
+    /// group. `None` when it also reads that one target for itself.
+    pub fn over_group(&self, target: u32) -> Option<Self> {
+        let json = |value| serde_json::to_value(value).expect("an operand serializes");
+        let one = Ref::Target {
+            slot: target,
+            member: Some(0),
+        };
+        let own = json(SetExpr::One { object: one });
+        let dealt = serde_json::to_value(DamageTo::Ref { who: one }).ok()?;
+        let group = json(SetExpr::group(target));
+        let dealt_group = serde_json::to_value(DamageTo::Objects {
+            set: SetExpr::group(target),
+        })
+        .ok()?;
+        // CR 701.24c: each owner of the picks shuffles.
+        let shuffled = |object| {
+            serde_json::to_value(LibraryPlace::Shuffled {
+                whose: PlayerExpr::OwnerOf { object },
+            })
+        };
+        let library = shuffled(one).ok()?;
+        let libraries = shuffled(Ref::target(target)).ok()?;
+        let whole = self.of_member(target, 0).renamed(&|value| {
+            if *value == own {
+                value.clone_from(&group);
+            } else if *value == library {
+                value.clone_from(&libraries);
+            } else if *value == dealt {
+                value.clone_from(&dealt_group);
+            }
+        });
+        let uses = target_uses(&whole);
+        let read = |member| {
+            uses.contains(&TargetUse {
+                slot: target,
+                member,
+            })
+        };
+        (read(None) && !read(Some(0))).then_some(whole)
+    }
+
+    /// The node with each of its operands passed through `rename`.
+    fn renamed(&self, rename: &dyn Fn(&mut serde_json::Value)) -> Self {
+        fn walk(value: &mut serde_json::Value, rename: &dyn Fn(&mut serde_json::Value)) {
+            rename(value);
+            match value {
+                serde_json::Value::Object(fields) => {
+                    fields.values_mut().for_each(|value| walk(value, rename));
+                }
+                serde_json::Value::Array(items) => {
+                    items.iter_mut().for_each(|value| walk(value, rename));
+                }
+                _ => {}
+            }
+        }
+        let mut value = serde_json::to_value(self).expect("a node serializes");
+        walk(&mut value, rename);
+        serde_json::from_value(value).expect("a node with renamed operands parses")
+    }
+
+    /// CR 115.3, 608.2b: the node acts once on every pick of the target
+    /// groups it names, as one set. A value chosen once for the whole set (CR
     /// 608.2d: "the color of your choice") may lead a uniform continuous
     /// effect over it, and a choice among the whole set may lead the move of
     /// the chosen members.
-    pub fn batches_targets(&self, count: usize) -> bool {
+    pub fn batches_targets(&self) -> bool {
         match self.unnamed() {
-            Self::Do(verb) => verb.batches_targets(count),
+            Self::Do(verb) => verb.batches_targets(),
             Self::Choose {
                 domain: ChoiceDomain::Value { .. },
                 body,
                 ..
             } => matches!(body.unnamed(), Self::Do(verb)
-                if verb.uniform_continuous().is_some() && verb.batches_targets(count)),
+                if verb.uniform_continuous().is_some() && verb.batches_targets()),
             Self::Choose {
                 var,
                 domain:
                     ChoiceDomain::Objects {
-                        set: SetExpr::Targets { slots },
+                        set: SetExpr::Targets { .. },
                         ..
                     },
                 body,
                 ..
             } => {
-                slots.iter().copied().eq(0..count as u32)
-                    && matches!(body.verb(), Some(Verb::Move {
+                matches!(body.verb(), Some(Verb::Move {
                         what: SetExpr::Pool { pool: Ref::BoundVar { id } },
                         to: Destination::Battlefield { .. },
                     }) if id == var)
@@ -634,78 +725,57 @@ impl Node {
         readers.next().filter(|_| readers.next().is_none())
     }
 
-    /// CR 608.2b-c: a counter placement whose every part naming `slot` puts
-    /// counters on that target alone, with an amount that does not read it.
-    /// Without that target those parts have no recipient and the other
-    /// parts still place, so the instruction is not skipped.
-    pub fn places_without_target(&self, slot: u32) -> bool {
-        let Some(Verb::PutCounters { parts }) = self.verb() else {
-            return false;
+    /// CR 608.2b-c: one damage event or counter placement of several parts,
+    /// each naming `target` only as what it acts on, in an amount that does
+    /// not read it. Without that target those parts have no recipient and the
+    /// others still act, so the instruction is not skipped.
+    pub fn acts_without_target(&self, target: TargetUse) -> bool {
+        let reads = |verb: Verb| target_uses(&Node::Do(verb)).contains(&target);
+        let on = |set: &SetExpr| match set {
+            SetExpr::Targets { slots } => target.member.is_none() && *slots == [target.slot],
+            set => *set == target.set(),
         };
-        let reads = |part: CounterPart| {
-            target_slots(&Node::Do(Verb::PutCounters { parts: vec![part] })).contains(&slot)
-        };
-        parts.len() > 1
-            && parts.iter().all(|part| {
-                !reads(part.clone())
-                    || (part.on == SetExpr::target(slot)
-                        && !reads(CounterPart {
+        match self.verb() {
+            Some(Verb::PutCounters { parts }) => {
+                parts.len() > 1
+                    && parts.iter().all(|part| {
+                        let elsewhere = CounterPart {
                             on: SetExpr::source(),
                             ..part.clone()
-                        }))
-            })
+                        };
+                        let alone =
+                            |part: CounterPart| reads(Verb::PutCounters { parts: vec![part] });
+                        !alone(part.clone()) || on(&part.on) && !alone(elsewhere)
+                    })
+            }
+            Some(Verb::Damage { source, hits }) => {
+                let one = |to: DamageTo, amount: &Amount| {
+                    reads(Verb::damage(*source, to, amount.clone()))
+                };
+                hits.iter().map(|hit| hit.to.len()).sum::<usize>() > 1
+                    && hits.iter().all(|hit| {
+                        !one(DamageTo::Ref { who: Ref::Source }, &hit.amount)
+                            && hit.to.iter().all(|to| {
+                                !one(to.clone(), &Amount::fixed(1))
+                                    || match to {
+                                        DamageTo::Ref { who } => *who == target.reference(),
+                                        DamageTo::Objects { set } => on(set),
+                                        _ => false,
+                                    }
+                            })
+                    })
+            }
+            _ => false,
+        }
     }
 
-    /// CR 608.2b: the one announced object a target-group leaf acts on.
-    /// The leaf's whole action applies to that object, so it is skipped
-    /// when the object was not chosen or is an illegal target.
-    pub fn group_leaf_slot(&self) -> Option<u32> {
-        let one = |set: &SetExpr| match set {
-            SetExpr::One {
-                object: Ref::Target { slot },
-            } => Some(*slot),
-            _ => None,
-        };
-        let slot = match self.verb()? {
-            Verb::Destroy { what, .. }
-            | Verb::Move { what, .. }
-            | Verb::Tap { what }
-            | Verb::Untap { what }
-            | Verb::PhaseOut { what }
-            | Verb::ChangeFace { what }
-            | Verb::ExchangeControl { what }
-            | Verb::ClearStatus { what, .. } => one(what)?,
-            verb if let Some(part) = verb.sole_counter_part() => one(&part.on)?,
-            verb if let Some((what, _)) = verb.temporary_modification() => one(what)?,
-            Verb::Damage {
-                source: Ref::Source,
-                hits,
-            } => match hits.as_slice() {
-                [DamageHit { to, .. }] => match to.as_slice() {
-                    [
-                        DamageTo::Ref {
-                            who: Ref::Target { slot },
-                        },
-                    ] => *slot,
-                    _ => return None,
-                },
-                _ => return None,
-            },
-            Verb::SetCombatRules {
-                affects: CombatScope::Target { target },
-                ..
-            } => one(target)?,
-            Verb::InstallRule {
-                rule:
-                    InstallableRule::Activation(ActivationProhibition {
-                        affects: Ref::Target { slot },
-                        ..
-                    }),
-                ..
-            } => *slot,
-            _ => return None,
-        };
-        (crate::kir::target_slots(self) == std::collections::BTreeSet::from([slot])).then_some(slot)
+    /// This offer or iteration around nothing.
+    pub(crate) fn bare(&self) -> Self {
+        let mut bare = self.unnamed().clone();
+        if let Self::IfPays { node, .. } | Self::ForEach { body: node, .. } = &mut bare {
+            **node = Self::Seq(vec![]);
+        }
+        bare
     }
 
     /// CR 107.1c, 608.2d: one pick of any number, tapping just that pool.

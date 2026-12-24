@@ -12,11 +12,11 @@ import { useAttempt } from "./useAttempt.ts";
 export function ForkDialog({ onClose }: { onClose: () => void }) {
   const { deckId } = useDeck();
   const { folderOf } = useFolders();
-  const destination = useDestination(folderOf(deckId)?.id);
   const state = useDeckState();
   const { deck } = state;
   const [name, setName] = useState(`${deck.name} (fork)`);
   const { error, busy, attempt } = useAttempt();
+  const destination = useDestination(folderOf(deckId)?.id, busy);
   const formId = useId();
 
   async function submit(e: FormEvent) {

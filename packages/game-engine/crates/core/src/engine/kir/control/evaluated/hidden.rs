@@ -322,25 +322,10 @@ fn result_members(
         // state-based check (CR 903.9a), so it is one.
         Some(fixed) => Some(super::operands::result_zone(fixed)?),
     };
-    // CR 109.5: "you" is the resolving controller; any other controller
-    // term names the players it denotes now.
-    let you = txn.entry(txn.kernel_root()?.stack_id)?.controller;
-    let mut controllers: Option<Vec<PlayerId>> = None;
-    let mut printed = Pred::default();
-    for atom in &filter.0 {
-        let Atom::ControlledBy { player } = atom else {
-            printed.0.push(atom.clone());
-            continue;
-        };
-        let players = match txn.evaluated_players(task, player)? {
-            Resolved::Present(players) => players,
-            Resolved::Absent(_) => vec![],
-        };
-        controllers = Some(match controllers {
-            None => players,
-            Some(known) => known.into_iter().filter(|p| players.contains(p)).collect(),
-        });
-    }
+    let binder = Binder::resolving(txn, txn.kernel_root()?, Some(task))?;
+    let Resolved::Present(is) = binder.bind(txn, filter)? else {
+        return Ok(Resolved::Present(vec![]));
+    };
     let mut matching = vec![];
     // CR 731.3a: a merged permanent counts once as the permanent it was, and
     // otherwise as each card it became.
@@ -366,7 +351,7 @@ fn result_members(
         // state-based actions are next checked.
         if to_hand {
             let object = successor.ok_or("missing result card successor")?;
-            if printed.0.is_empty() || !txn.state.rules.tokens.contains_key(&object.card) {
+            if filter.is_empty() || !txn.state.rules.tokens.contains_key(&object.card) {
                 matching.push((object, None));
             }
             continue;
@@ -378,11 +363,7 @@ fn result_members(
             // CR 608.2h: a permanent that left the battlefield is read as it
             // last existed there, under its last-known controller, never as
             // the card it became (Kaya's Wrath with a stolen creature).
-            if controllers
-                .as_ref()
-                .is_none_or(|players| players.contains(&facts.controller))
-                && txn.damage_fact_matches(&printed, you, None, facts)
-            {
+            if is.held_by(txn, facts)? {
                 let successor = successor.ok_or("missing result card successor")?;
                 matching.push((successor, known(facts)));
             }
@@ -403,11 +384,7 @@ fn result_members(
             let facts = current.as_ref().unwrap_or(facts);
             // CR 108.4a: a card that isn't a permanent is controlled by
             // its owner, so a discarded card by the player who discarded it.
-            if controllers
-                .as_ref()
-                .is_none_or(|players| players.contains(&facts.controller))
-                && txn.damage_fact_matches(&printed, you, None, facts)
-            {
+            if is.held_by(txn, facts)? {
                 matching.push((object, known(facts)));
             }
         }
@@ -676,7 +653,6 @@ fn perform_library_exile_until(
     };
     let mut movements = Vec::new();
     if let Resolved::Present(until) = txn.measured_filter(task, until)? {
-        let you = txn.entry(txn.kernel_root()?.stack_id)?.controller;
         for player in players {
             let mut found = Quantity::zero();
             // Each card is exiled at most once: a replacement that keeps
@@ -712,16 +688,12 @@ fn perform_library_exile_until(
                         departed_facts(movement, Some(&batch)),
                     );
                     movements.push(movement.clone());
+                    let exiled = txn.current(movement.successor);
                     if movement.destination == Zone::Exile
-                        && txn.current(movement.successor).is_ok_and(|exiled| {
-                            exiled.zone == Zone::Exile
-                                && crate::query::matches_pred(
-                                    &txn.object_facts(exiled),
-                                    you,
-                                    &until,
-                                )
-                                .is_yes()
-                        })
+                        && let Some(exiled) = exiled.ok().filter(|card| card.zone == Zone::Exile)
+                        && let binder = Binder::resolving(txn, txn.kernel_root()?, Some(task))?
+                        && let Resolved::Present(until) = binder.bind(txn, &until)?
+                        && until.holds(txn, &txn.object_facts(exiled), exiled.into())?
                     {
                         found.add(&1.into());
                     }

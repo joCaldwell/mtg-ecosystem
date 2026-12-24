@@ -1,3 +1,6 @@
+import { stageCatalog } from "../src/printings.ts";
+import { dealtDeck } from "../src/playtest/service.ts";
+import { newSession, readSession } from "../src/playtest/session.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PermissionError } from "../src/actor.ts";
@@ -6,12 +9,14 @@ import { cardHistory, getLogEntry, markReviewed, unreviewedCount } from "../src/
 import { applyChanges, undo } from "../src/deck/membership.ts";
 import { acceptItems, applyReview, createProposal, undoReview, getProposal, listProposals, pendingItemIds, rejectItems } from "../src/deck/proposals.ts";
 import { ingestCards, toRow } from "../src/ingest.ts";
+import { applyImport, exportDeck, previewImport } from "../src/deck/interop.ts";
 import { commanderPair } from "../src/deck/roles.ts";
-import { createSlot, createTag, deleteSlot, getDeck, organizeCard, setDeckCategory } from "../src/deck/service.ts";
+import { createSlot, createTag, deleteSlot, getDeck, organizeCard, setDeckCategory, shortlistCard } from "../src/deck/service.ts";
 import { OWNER } from "./actors.ts";
 import { knownTokens, tokenPrintings } from "../src/deck/tokens.ts";
 import { ServiceError } from "../src/errors.ts";
 import { FIXTURES } from "./fixtures.ts";
+import { search } from "../src/search/index.ts";
 import { AGENT, add, cut, newDeck, testDb } from "./helpers.ts";
 
 const db = testDb();
@@ -79,6 +84,9 @@ test("membership batches, rollback, Theorycrafted/Paper gates, undo, history and
   assert.throws(() => undo(db, OWNER, undone.log_id), /cannot itself be undone/);
   const parked = cut(db, u, "id-solring", { park: true })!;
   assert.equal(getDeck(db, OWNER, u).cards[0].maybe, 1);
+  shortlistCard(db, OWNER, u, "id-solring", "Keep for ramp");
+  undo(db, OWNER, add(db, u, "id-solring")!);
+  assert.equal(getDeck(db, OWNER, u).cards[0].maybe_note, "Keep for ramp");
   undo(db, OWNER, parked);
   assert.equal(getDeck(db, OWNER, u).cards[0].maybe, 0);
   undo(db, OWNER, addId);
@@ -155,6 +163,36 @@ test("proposals validate items/reasons/duplicates/prose, rule atomically as grou
   assert.ok(listProposals(db, OWNER, { status: "open" }).length >= 2);
 });
 
+test("a search leads with the card named as typed, then names starting with the text, and counts every match", () => {
+  const db = testDb();
+  const extra = (name: string, commander = "legal") => ({ ...FIXTURES[0]!, oracle_id: `id-${name}`, name, legalities: { commander } });
+  ingestCards(db, [...FIXTURES, extra("Absolute Law"), extra("Sol Grail"), extra("Solar Flare", "not_legal"), extra("A Sol Ring Copy"),
+    extra("Lightning Bolt"), { ...extra("Emeritus of Conflict // Lightning Bolt"), card_faces: [{ name: "Emeritus of Conflict" }, { name: "Lightning Bolt" }] }]);
+  const found = (query: string) => search(db, OWNER, query).cards.map((c) => c.name);
+  assert.deepEqual(found("sol"), ["Sol Grail", "Sol Ring", "A Sol Ring Copy", "Absolute Law", "Solar Flare"]);
+  assert.deepEqual(found('!"Lightning Bolt"'), ["Lightning Bolt", "Emeritus of Conflict // Lightning Bolt"]);
+  assert.equal(found("sol ring")[0], "Sol Ring");
+  assert.equal(found("solar flare")[0], "Solar Flare");
+  assert.equal(search(db, OWNER, "sol", { limit: 2 }).total, 5);
+});
+
+test("a search finds a name however its punctuation is typed, and the closest names when it is misspelt", () => {
+  const db = testDb();
+  const names = ["Painter's Servant", "Lim-Dûl's Vault", "Will-o'-the-Wisp", "Minsc & Boo, Timeless Heroes"];
+  ingestCards(db, [...FIXTURES, ...names.map((name) => ({ ...FIXTURES[0]!, oracle_id: `id-${name}`, name }))]);
+  const typed = { "Painter's Servant": ["painters", "painter’s servant", '"painters servant"'], "Lim-Dûl's Vault": ["limduls vault", "lim-dul", "lim dûl"],
+    "Will-o'-the-Wisp": ["will o the wisp", "willo"], "Minsc & Boo, Timeless Heroes": ["minsc and boo", "minsc & boo"] };
+  for (const [name, queries] of Object.entries(typed)) for (const query of queries)
+    assert.deepEqual(search(db, OWNER, query).cards.map((c) => c.name), [name], query);
+  const misspelt = { "Painter's Servant": ["paniters servent", "the painter servnat", "paintersservent"], "Lim-Dûl's Vault": ["lim dull vualt"] };
+  for (const [name, queries] of Object.entries(misspelt)) for (const query of queries) {
+    const page = search(db, OWNER, query);
+    assert.deepEqual([page.cards[0]?.name, page.closest], [name, true], query);
+  }
+  // A real name the rest of the search rules out, and one near nothing, still find nothing.
+  for (const query of ["painters mv>90", "paniters mv>90", "qqqzzzxx"]) assert.deepEqual(search(db, OWNER, query), { cards: [], total: 0 }, query);
+});
+
 // CR 903.3: a legendary creature, Vehicle, or Spacecraft with a power/toughness box.
 // Fields are the 2026-12-08 Scryfall Oracle Cards values.
 test("commander eligibility admits legendary Vehicles and Spacecraft with a power/toughness box", () => {
@@ -180,6 +218,77 @@ test("commander pairs need a shared partner ability, each other's name, a Backgr
     commanderPair(c("A", "Choose a Background"), c("B", "", "Legendary Enchantment — Background")),
     commanderPair(c("A", "Doctor’s companion"), c("B", "", "Legendary Creature — Time Lord Doctor")),
   ], ["partner", null, "partner_with", null, "background", "doctors_companion"]);
+});
+
+test("an import proposes a lone near name and a lone possible commander, and applies only what it is sent", async () => {
+  const db = testDb();
+  const split = newDeck(db);
+  const catalog = stageCatalog(db);
+  const land = FIXTURES.find(c => c.oracle_id === "id-forest")!;
+  for (const n of [1,2,3]) {
+    const id = `00000000-0000-0000-0000-00000000000${n}`;
+    catalog.add({ ...land, id, set: "test", collector_number: `0${n}`, games: ["paper"], finishes: ["foil"],
+      image_uris: { normal: `https://cards.scryfall.io/normal/front/0/0/${id}.jpg?1` }, prices: { usd_foil: n === 2 ? null : "1.00" } });
+  }
+  await catalog.publish();
+  const list = "4 Forest (TEST) 01 *F*\n3 Forest (TEST) 02 *F*\n3 Forest (TEST) 03 *F*\n2 Forest (TEST) 99";
+  const imported = applyImport(db, OWNER, split, list);
+  assert.equal(imported.diff.printing_misses?.[0].quantity, 2);
+  const picked = () => getDeck(db, OWNER, split);
+  assert.partialDeepStrictEqual(picked().computed.chosen, { selected: 10, copies: 12, unpriced: 5, cents: 700 });
+  const cut = applyImport(db, OWNER, split, "7 Forest").log_id!;
+  assert.deepEqual(picked().cards[0].printings?.map(p => p.quantity), [4, 3]);
+  undo(db, OWNER, cut);
+  const saved = newSession(dealtDeck(db, OWNER, split), "practice", 0, null);
+  const objects = readSession(JSON.stringify(saved), split, true).frame.objects;
+  assert.deepEqual(Object.values(objects).map(o => o.printing?.image_normal.at(-7)).sort(),
+    ["1","1","1","1","2","2","2","3","3","3",undefined,undefined]);
+  db.exec("UPDATE printing_catalog SET id = 'replacement' WHERE number = '01'");
+  assert.equal(picked().cards[0].printings?.[0].printing, null);
+  assert.equal(exportDeck(db, OWNER, split, { categories: false }).text, list.replace(" (TEST) 99", "\n"));
+
+  const typo = "1 Sol Rng\n1 Golos, Tireless Pilgrim";
+  const shown = previewImport(db, OWNER, null, typo);
+  assert.equal(shown.unresolved[0].used?.name, "Sol Ring");
+  assert.deepEqual([shown.card_count, shown.commanders], [2, ["id-golos"]]);
+  assert.equal(previewImport(db, OWNER, null, typo, { fixes: { "Sol Rng": null } }).card_count, 1, "left out");
+  assert.deepEqual(previewImport(db, OWNER, null, `${typo}\n1 Kenrith, the Returned King`).commanders, [], "two could lead: ask");
+  assert.deepEqual(previewImport(db, OWNER, null, "1 Golos, Tireless Pilgrim [Companion]\n1 Forest").commanders, [], "a companion is not the commander");
+
+  // One bad count stays on its line; the list applies only once it is left out.
+  const counts = "600 Forest\n600 Forest\n0 Sol Ring\n1 Golos, Tireless Pilgrim";
+  const bad = previewImport(db, OWNER, null, counts);
+  assert.deepEqual([bad.card_count, bad.miscounted.map(l => l.line_no)], [601, [2, 3]]);
+  const some = newDeck(db);
+  assert.throws(() => applyImport(db, OWNER, some, counts, undefined, { left_out: [2] }), { status: 400 });
+  assert.equal(applyImport(db, OWNER, some, counts, undefined, { left_out: [2, 3] }).applied.added, 601, "the good line stays");
+
+  const deck = newDeck(db);
+  const roles = () => Object.fromEntries(getDeck(db, OWNER, deck).cards.map(c => [c.oracle_id, c.role]));
+  assert.equal(applyImport(db, OWNER, deck, "1 Sol Rng\n1 Forest").applied.added, 1, "nothing is corrected silently");
+  add(db, deck, "id-golos", { role: "commander" });
+  const swap = applyImport(db, OWNER, deck, `${typo}\n1 Kenrith, the Returned King`, undefined, { fixes: { "Sol Rng": "id-solring" }, commanders: ["id-kenrith"] });
+  assert.deepEqual(roles(), { "id-golos": "card", "id-kenrith": "commander", "id-solring": "card" });
+  undo(db, OWNER, swap.log_id!);
+  assert.deepEqual(roles(), { "id-forest": "card", "id-golos": "commander" });
+
+  // Undo takes off only what the import shortlisted, and returns whole what it moved in or out.
+  const board = newDeck(db), slot = createSlot(db, OWNER, board, "Ramp"), other = createSlot(db, OWNER, board, "Other"), tag = createTag(db, OWNER, board, "rock");
+  add(db, board, "id-solring", { slotId: slot });
+  add(db, board, "id-forest", { quantity: 7 });
+  organizeCard(db, OWNER, board, "id-solring", { tagIds: [tag] });
+  shortlistCard(db, OWNER, board, "id-kenrith", "mine");
+  organizeCard(db, OWNER, board, "id-kenrith", { slotId: slot, secondarySlotIds: [other], tagIds: [tag] });
+  shortlistCard(db, OWNER, board, "id-counterspell", "mine too");
+  const held = () => getDeck(db, OWNER, board).cards.map(c => [c.oracle_id, c.quantity, c.maybe, c.maybe_note, c.slot_id, c.secondary_slot_ids, c.tag_ids]).sort();
+  const before = held(), aside = "1 Sol Ring\n1 Forest\n1 Counterspell\n1 Golos, Tireless Pilgrim";
+  const moved = applyImport(db, OWNER, board, `1 Kenrith, the Returned King [Other]\n\nMaybeboard\n${aside}`);
+  assert.deepEqual([moved.applied.shortlisted, held().filter(c => c[2]).length], [3, 4]);
+  undo(db, OWNER, moved.log_id!);
+  assert.deepEqual(held(), before);
+  const only = applyImport(db, OWNER, some, "Maybeboard\n1 Kenrith, the Returned King");
+  assert.deepEqual(undo(db, OWNER, only.log_id!).skipped, []);
+  assert.equal(getDeck(db, OWNER, some).cards.some(c => c.maybe), false, "an import of maybes alone undoes too");
 });
 
 test("a review applies kept and skipped changes across proposals in one act, and one undo puts them all back", () => {
@@ -224,5 +333,6 @@ test("token printings name each creator's tokens as facts only, for a capped lis
   db.prepare("INSERT INTO token_catalog VALUES (?, ?)").run(id, JSON.stringify({ ...token, oracle_id: id }));
   db.prepare("INSERT INTO card_token_links VALUES (?, ?)").run(creator, id);
   assert.deepEqual(knownTokens(db, [id, creator]), { tokens: { [id]: { ...facts, oracle_id: id, makers: [creator] } } });
+  assert.equal(search(db, OWNER, "goblin", { tokens: true, limit: 1 }).total, 3, "a search counts the tokens past its limit too");
   assert.throws(() => tokenPrintings(db, Array.from({ length: 101 }, (_, i) => creator.replace(/.{3}$/, String(i).padStart(3, "0")))), ServiceError);
 });

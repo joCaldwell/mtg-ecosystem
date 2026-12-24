@@ -1,23 +1,30 @@
 import { useState } from "react";
 import { api, type GameHistoryItem } from "../../api/client.ts";
-import { useQuery } from "../../api/useQuery.ts";
+import type { Query } from "../../api/useQuery.ts";
 import { useFolders } from "../../app/Folders.tsx";
 import { gameBrowserHost } from "../../app/game-host.ts";
+import { gameDate, gameResult, shortCommanders, type DeckRecord } from "../../domain/gameHistory.ts";
 import { DeckThumbnail } from "../../mtg/index.ts";
 import { Button, ConfirmDialog, ErrorLine, ErrorPanel, Icon, IconButton, Loading, Select, TextField } from "../../ui/index.ts";
 import { Recap, RenameGame } from "./Recap.tsx";
-import styles from "./Recap.module.css";
+import { WinLoss } from "./WinLoss.tsx";
+import styles from "./SavedGames.module.css";
 
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 const results = ["All results", "Won", "Lost", "Draw", "Ended"].map(label => ({ value: label, label }));
-const result = ({ outcome }: GameHistoryItem) => !outcome ? "Ended" : outcome.kind === "draw" ? "Draw" : outcome.winner === 0 ? "Won" : "Lost";
+const PAGE = 10, CHIPS = 5;
 
-export function SavedGames({ query }: { query: ReturnType<typeof gameBrowserHost.useSavedGames> }) {
+export function SavedGames({ query, history, records }: {
+  query: ReturnType<typeof gameBrowserHost.useSavedGames>; history: Query<{ games: GameHistoryItem[] }>;
+  /** Each played deck's record, the last played first. */
+  records: readonly DeckRecord[];
+}) {
   const { decks } = useFolders();
-  const history = useQuery(() => query.data ? api.gameHistory() : Promise.resolve({ games: [] }), [query.data], { resources: [] });
   const [term, setTerm] = useState("");
   const [filter, setFilter] = useState("All results");
-  const [count, setCount] = useState(3);
+  const [picked, setPicked] = useState<number | null>(null);
+  const [allDecks, setAllDecks] = useState(false);
+  const [count, setCount] = useState(PAGE);
   const [open, setOpen] = useState<{ game: GameHistoryItem; action: "rename" | "recap" | "remove" } | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState(false);
@@ -31,35 +38,62 @@ export function SavedGames({ query }: { query: ReturnType<typeof gameBrowserHost
   if (query.error || history.error) return <ErrorPanel title="Couldn't load your games" onRetry={query.error ? query.reload : history.reload}>{query.error ?? history.error}</ErrorPanel>;
   if (history.loading) return <Loading />;
   if (!history.data?.games.length) return null;
-  const library = new Map(decks.data?.map(d => [d.id, d.name]));
-  const matches = history.data.games.filter(game => (filter === "All results" || result(game) === filter) &&
-    [game.title, library.get(game.deckId), ...game.seats.flatMap(s => [...s.commanders, s.deckId && library.get(s.deckId)])]
+  const games = history.data.games;
+  const library = new Map(decks.data?.map(d => [d.id, d]));
+  // Removing a deck's last game removes its filter too.
+  const deckId = records.some(r => r.deckId === picked) ? picked : null;
+  const deckName = (game: GameHistoryItem) => game.deckId === undefined ? game.preconName : library.get(game.deckId)?.name;
+  const matches = games.filter(game => (deckId === null || game.deckId === deckId) && (filter === "All results" || gameResult(game) === filter) &&
+    [game.title, deckName(game), ...game.seats.flatMap(s => [...s.commanders, s.deckId && library.get(s.deckId)?.name])]
       .join(" ").toLowerCase().includes(term.trim().toLowerCase()));
+  const collapsed = records.filter((r, i) => i < CHIPS || r.deckId === deckId), hidden = records.length - collapsed.length;
+  const pick = (id: number | null) => { setPicked(id); setCount(PAGE); };
   return <section className={styles.history} aria-label="Game history">
     <div className={styles.heading}>
       <h2>Game history</h2>
       <TextField type="search" aria-label="Search game history" placeholder="Game, deck or commander…" value={term}
-        onChange={e => { setTerm(e.target.value); setCount(3); }} />
-      <Select fitLabel aria-label="Result" options={results} value={filter} onChange={value => { setFilter(value); setCount(3); }} />
+        onChange={e => { setTerm(e.target.value); setCount(PAGE); }} />
+      <Select fitLabel aria-label="Result" options={results} value={filter} onChange={value => { setFilter(value); setCount(PAGE); }} />
+    </div>
+    <div className={styles.decks} role="group" aria-label="Filter by deck">
+      <button type="button" aria-pressed={deckId === null} onClick={() => pick(null)}>All decks <span>{games.length}</span></button>
+      {(allDecks ? records : collapsed).map(record => {
+        const deck = library.get(record.deckId), seat = games.find(g => g.deckId === record.deckId && g.seats.length)?.seats[0];
+        const name = deck?.name ?? (seat?.commanders.join(" + ") || "Deleted deck");
+        return <button key={record.deckId} type="button" title={name} aria-pressed={record.deckId === deckId} onClick={() => pick(record.deckId === deckId ? null : record.deckId)}>
+          <span className={styles.thumb}><DeckThumbnail cards={deck?.commander_art ?? seat?.art} className={styles.image} /></span>
+          <strong>{name}</strong><WinLoss record={record} />
+        </button>;
+      })}
+      {hidden > 0 && <Button variant="ghost" aria-expanded={allDecks} onClick={() => setAllDecks(!allDecks)}>{allDecks ? "Fewer decks" : `${hidden} more`}</Button>}
     </div>
     {matches.slice(0, count).map(game => {
-      const deck = library.get(game.deckId), commander = game.seats[0]?.commanders.join(" + ");
+      const deck = deckName(game), commander = game.seats[0]?.commanders.join(" + ");
       const title = game.title || deck || commander || (game.seats.length ? "Deleted deck" : "Playtest");
-      const meta = [game.title && deck || (commander !== title && commander), !game.seats.length && "From a playtest", !!game.round && `Round ${game.round}`].filter(Boolean);
+      const details = game.title && deck ? [deck, game.preconName && commander] : [commander !== title && commander];
+      const meta = [...details, !game.seats.length && "From a playtest"].filter(Boolean).join(", ");
+      const result = gameResult(game), winner = game.outcome?.kind === "win" ? game.outcome.winner : null;
       return <div className={styles.row} key={game.id}>
         <button className={styles.open} onClick={() => setOpen({ game, action: "recap" })}>
-          <span className={styles.thumb}><DeckThumbnail cards={game.seats[0]?.art} className={styles.image} /></span>
-          <span className={styles.copy}><strong>{title}</strong><small>{meta.join(", ")}</small></span>
-          <span className={styles.result}><strong className={result(game) === "Won" ? styles.won : undefined}>{result(game)}</strong>
-            <time dateTime={new Date(game.ended).toISOString()}>{date.format(game.ended)}</time></span>
+          <strong className={styles.result} data-won={result === "Won" || undefined}>{result}</strong>
+          <span className={styles.copy}><strong title={title}>{title}</strong><small title={meta}>{meta}</small></span>
+          <span className={styles.seats}>{game.seats.slice(1).map((seat, i) => {
+            const name = seat.commanders.join(" + ") || "Unknown commander", won = winner === i + 1;
+            return <span key={i} title={won ? `${name}, won` : name} data-won={won || undefined}>
+              <span className={styles.thumb}><DeckThumbnail cards={seat.art} className={styles.image} /></span>
+              <span className={styles.name}>{shortCommanders(seat.commanders) || name}</span>{won && <span className="visually-hidden">won</span>}
+            </span>;
+          })}</span>
+          <span className={styles.round}>{!!game.round && `Round ${game.round}`}</span>
+          <time dateTime={new Date(game.ended).toISOString()} title={date.format(game.ended)}>{gameDate(game.ended)}</time>
         </button>
         <IconButton label={`Rename ${title}`} onClick={() => setOpen({ game, action: "rename" })}><Icon name="pencil" /></IconButton>
         <IconButton label={`Remove ${title}`} onClick={() => setOpen({ game, action: "remove" })}><Icon name="trash" /></IconButton>
       </div>;
     })}
-    {!matches.length && <div className={styles.more}>No games found. <Button variant="ghost" onClick={() => { setFilter("All results"); setTerm(""); }}>Clear filters</Button></div>}
-    {matches.length > 3 && <div className={styles.more}><Button variant="ghost" onClick={() => setCount(count < matches.length ? count + 3 : 3)}>
-      {count < matches.length ? "Show older games" : "Show fewer games"}<Icon name="chevronDown" className={count >= matches.length ? styles.up : undefined} />
+    {!matches.length && <div className={styles.more}>No games found. <Button variant="ghost" onClick={() => { setFilter("All results"); setTerm(""); pick(null); }}>Clear filters</Button></div>}
+    {matches.length > PAGE && <div className={styles.more}><Button variant="ghost" onClick={() => setCount(count < matches.length ? count + PAGE : PAGE)}>
+      {count < matches.length ? `Show ${Math.min(PAGE, matches.length - count)} more` : "Show fewer games"}<Icon name="chevronDown" className={count >= matches.length ? styles.up : undefined} />
     </Button></div>}
     {open?.action === "recap" && <Recap gameId={open.game.id} onClose={close} onRename={history.reload} />}
     {open?.action === "rename" && <RenameGame item={open.game} onClose={close} onSave={history.reload} />}

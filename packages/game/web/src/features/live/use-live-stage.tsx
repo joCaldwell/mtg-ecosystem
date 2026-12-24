@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CenterStage, Gallery, placeAll, placementSteps, type GalleryDisplay, type LibraryPlacement, type PlayCard, type PlayPile, type PlayStage } from '@multiverse/game-ui';
 import type { DecisionCompletion, DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
-import { castPool, emptyLook, libraryCards, stagedOrder, type LibraryLayout, type StagedLibrary } from '../../decisions/library-view.ts';
+import { castPool, emptyLook, evenSplit, libraryCards, stagedOrder, type LibraryLayout, type StagedLibrary } from '../../decisions/library-view.ts';
 import type { AutoPayRun, paymentSources } from '../../decisions/payment.ts';
 import { askedPrompt, choiceNote, listNote, seatHandle, type TableDraft, type TablePick } from '../../decisions/table-choice.ts';
 import type { TablePairing } from '../../decisions/table-pairing.ts';
@@ -61,10 +61,16 @@ export function useLiveStage({
   // once, and a refused attempt (`tried`) leaves that order to the player.
   const kept = useRef<{ staged: StagedLibrary; tried: string } | null>(null);
   const carried = current && asked && kept.current && kept.current.tried !== requestKey ? stagedOrder(asked, kept.current.staged) : null;
+  // One of two equal cards enters without a question; a refused attempt asks it.
+  const evened = useRef('');
+  const even = asked && (evened.current !== requestKey || !current) ? evenSplit(asked, (id) => view.objects.find((o) => o.handle === id)?.oracle_id) : null;
 
   useEffect(() => {
     if (!current || !asked) return;
-    if (carried) {
+    if (even) {
+      evened.current = requestKey;
+      respond(even);
+    } else if (carried) {
       const group = asked.reason.reason === 'order_library_top' ? 'top' : 'bottom';
       kept.current = { staged: { ...kept.current!.staged, [group]: [] }, tried: requestKey };
       respond(carried);
@@ -83,9 +89,10 @@ export function useLiveStage({
   // Scry, surveil, orders and a few looked-at cards show on the centred
   // stage, titled by count or by core's prompt; the table, set aside, keeps the draft.
   // Answered, it closes: the draft outlives its decision while another player acts.
-  const stageAs = library?.stage && shelved && request ? library.stage : null;
+  const stageAs = library?.stage && shelved && request && !even ? library.stage : null;
   const onStage = stageAs && library;
-  const stageTitle = stageAs ? stageAs.title ?? (explanation && askedPrompt(request!, explanation)) ?? '' : '';
+  const stageAsked = stageAs ? stageAs.heading ?? stageAs.title ?? (explanation && askedPrompt(request!, explanation)) ?? '' : '';
+  const stageTitle = stageAs?.of ? `${stageAs.of} library · ${stageAsked.charAt(0).toLowerCase()}${stageAsked.slice(1)}` : stageAsked;
   const stageDetail = onStage && explanation ? choiceNote(request!, explanation) : null;
   // A lone card whose every row has a move takes it straight from the bar.
   const lone = onStage?.mode === 'arrange' && onStage.rows.length > 1 && onStage.rows.every((row) => row.put)
@@ -190,7 +197,7 @@ export function useLiveStage({
     : stackStage ?? (galleryShown ? { open: galleryOpen, onToggle: toggleGallery, origin: galleryShown.origin, content: <>{decisionGallery}</> } : null);
 
   return {
-    shelved, setShelf, shelfDraft, carried, libraryDone, stageAs, onStage, stageSource, lone, toggleStage, allMove, arrange, unarrange,
+    shelved, setShelf, shelfDraft, carried, even, libraryDone, stageAs, onStage, stageSource, lone, toggleStage, allMove, arrange, unarrange,
     pileTitle, browsed, pooled, galleryIds, galleryShown, galleryOn, galleryOpen, toggleGallery, tileCopies, buildStage,
   };
 }

@@ -140,16 +140,13 @@ impl Walk<'_, '_> {
     ) -> Result<(), KirError> {
         match set {
             SetExpr::Matching {
-                zone: ZoneExpr::Battlefield,
+                zone: zone @ ZoneExpr::Battlefield,
                 filter,
-            } => self.bound_filter(
-                &ZoneExpr::Battlefield,
-                &self.without_source_exclusion(filter)?,
-            )?,
+            } => self.reads(zone, filter)?,
             SetExpr::Matching {
                 zone: zone @ ZoneExpr::Graveyard { of },
                 filter,
-            } if of.is_you() => self.bound_filter(zone, filter)?,
+            } if of.is_you() => self.reads(zone, filter)?,
             // A description would tell that the hand holds such a card.
             SetExpr::Matching {
                 zone: ZoneExpr::Hand { of },

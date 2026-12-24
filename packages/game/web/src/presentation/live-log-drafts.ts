@@ -6,8 +6,10 @@ import type { View } from './live-printings.ts';
 
 export type ZoneName = VisibleObject['zone']['zone'];
 export type Offer = { readonly [answer in 'accept' | 'decline']?: string | undefined } & {
-  /** This seat's search was shown no card it could find. */
-  readonly fruitless?: boolean;
+  /** This seat's search was shown no card it could find, or cards it may leave. */
+  readonly search?: 'empty' | 'open';
+  /** The cards that open search offered from outside the library: a graveyard or hand searched with it. */
+  readonly outside?: readonly string[];
 };
 
 /** The zones a reveal names, as the table labels them. */

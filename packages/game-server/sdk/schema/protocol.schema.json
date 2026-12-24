@@ -3459,7 +3459,7 @@
               "type": "null"
             }
           ],
-          "description": "The mana this option costs now. A cast from hand or the command zone\ncarries it only when it differs from the face's printed cost (CR 601.2f,\n903.8). None can also mean the cost is not known yet: a hybrid symbol,\nor a change that counts targets or reads X."
+          "description": "The mana this option costs now. A cast from hand or the command zone\ncarries it only when it differs from the face's printed cost (CR 601.2f,\n903.8), or is face down. None can also mean the cost is not known yet: a hybrid symbol,\nor a change that counts targets or reads X."
         },
         "objects": {
           "description": "None for no card list or if the decider cannot identify every card.\nAn empty pile is Some([]) (CR 700.3d).",
@@ -6455,6 +6455,44 @@
         },
         {
           "additionalProperties": false,
+          "description": "CR 601.2c: the picks of `slots` all have one key, or each a key of its\nown. One key per candidate in table order.",
+          "properties": {
+            "keys": {
+              "items": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "rule": {
+              "const": "keys",
+              "type": "string"
+            },
+            "same": {
+              "type": "boolean"
+            },
+            "slots": {
+              "items": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "rule",
+            "slots",
+            "keys",
+            "same"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "The number of nonempty slots among `slots` lies in `[min, max]`; a\nslot listed n times counts n times. It counts subjects, not picks.",
           "properties": {
             "max": {
@@ -6580,6 +6618,7 @@
             "vanishing",
             "cumulative upkeep",
             "fading",
+            "firebending",
             "frenzy",
             "increment",
             "ingest",
@@ -7216,7 +7255,7 @@
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "The candidates this player provably can't pay for, by index: at\npriority, casts, activations, and the special actions that cost mana\n(unlock a door, turn face up, foretell, suspend); while announcing a\nspell's costs, its options.",
+          "description": "The candidates this player provably can't pay for, by index: at\npriority, casts, activations, and the special actions that cost mana\n(unlock a door, turn face up, foretell, suspend); the casts a\nresolving instruction offers; while announcing a spell's costs, its\noptions.",
           "properties": {
             "candidates": {
               "items": {
@@ -7695,6 +7734,13 @@
     "Observation": {
       "additionalProperties": false,
       "properties": {
+        "card_looks": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The look each physical card came into the game with, for every row of\n`view.objects` that names this viewer that card and shows its own\nprinting: never a token, a copy or a card the viewer can't identify.\nDisplay only; no rule reads it.\nThe host fills it; the engine leaves it empty.",
+          "type": "object"
+        },
         "combat_forecast": {
           "description": "CR 510: what the attack under way would do to each player and planeswalker\nattacked.\nThe host fills it; the engine leaves it empty.",
           "items": {
@@ -11566,6 +11612,153 @@
         }
       ]
     },
+    "SpentGoal": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "amount": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "goal": {
+              "const": "at_least",
+              "type": "string"
+            }
+          },
+          "required": [
+            "goal",
+            "amount"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "amount": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "goal": {
+              "const": "at_most",
+              "type": "string"
+            }
+          },
+          "required": [
+            "goal",
+            "amount"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Each one more counts.",
+          "properties": {
+            "goal": {
+              "const": "more",
+              "type": "string"
+            }
+          },
+          "required": [
+            "goal"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "SpentMeasure": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "How much mana passes the test.",
+          "properties": {
+            "measure": {
+              "const": "mana",
+              "type": "string"
+            },
+            "test": {
+              "$ref": "#/$defs/ManaTest"
+            }
+          },
+          "required": [
+            "measure",
+            "test"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "How many colors it has.",
+          "properties": {
+            "measure": {
+              "const": "colors",
+              "type": "string"
+            }
+          },
+          "required": [
+            "measure"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The most mana of one color.",
+          "properties": {
+            "measure": {
+              "const": "same_color",
+              "type": "string"
+            }
+          },
+          "required": [
+            "measure"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "SpentRead": {
+      "additionalProperties": false,
+      "description": "One number read from the mana spent, and what the payer wants it to be.",
+      "properties": {
+        "goal": {
+          "$ref": "#/$defs/SpentGoal"
+        },
+        "measure": {
+          "$ref": "#/$defs/SpentMeasure"
+        },
+        "saves": {
+          "description": "Unless the goal is met, the spell is countered or its permanent\nsacrificed.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "measure",
+        "goal"
+      ],
+      "type": "object"
+    },
+    "SpentWish": {
+      "additionalProperties": false,
+      "description": "Rules text that reads the mana spent on the spell being paid for.",
+      "properties": {
+        "by": {
+          "description": "The spell itself, or the permanent that reads it.",
+          "type": "string"
+        },
+        "read": {
+          "$ref": "#/$defs/SpentRead"
+        }
+      },
+      "required": [
+        "by",
+        "read"
+      ],
+      "type": "object"
+    },
     "SplitHalf": {
       "description": "CR 709.5: one half of a split card (a Room's door).",
       "enum": [
@@ -11581,36 +11774,6 @@
       ],
       "type": "string"
     },
-    "StackTargetList": {
-      "description": "The target list of a [`VisibleStackEntry`] a reference points into.",
-      "enum": [
-        "targets",
-        "player_targets",
-        "stack_targets",
-        "entity_targets"
-      ],
-      "type": "string"
-    },
-    "StackTargetRef": {
-      "additionalProperties": false,
-      "description": "One row of a stack entry's target lists.",
-      "properties": {
-        "index": {
-          "format": "uint32",
-          "maximum": 9007199254740991,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "list": {
-          "$ref": "#/$defs/StackTargetList"
-        }
-      },
-      "required": [
-        "list",
-        "index"
-      ],
-      "type": "object"
-    },
     "StagedPayment": {
       "additionalProperties": false,
       "properties": {
@@ -11625,6 +11788,13 @@
           "description": "When the seat pays by hand: the reserve mana that `projected` uses\nbeyond the seat's own picks.",
           "items": {
             "$ref": "#/$defs/ReservePickOutbound"
+          },
+          "type": "array"
+        },
+        "left_out": {
+          "description": "Who reads the mana spent and gets less from this payment, proposed\npart included, than the offered mana may give.",
+          "items": {
+            "$ref": "#/$defs/SpentWish"
           },
           "type": "array"
         },
@@ -12676,6 +12846,13 @@
         "set": {
           "additionalProperties": false,
           "properties": {
+            "card_looks": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "The look each physical card came into the game with, for every row of\n`view.objects` that names this viewer that card and shows its own\nprinting: never a token, a copy or a card the viewer can't identify.\nDisplay only; no rule reads it.\nThe host fills it; the engine leaves it empty.",
+              "type": "object"
+            },
             "combat_forecast": {
               "description": "CR 510: what the attack under way would do to each player and planeswalker\nattacked.\nThe host fills it; the engine leaves it empty.",
               "items": {
@@ -14113,47 +14290,6 @@
       ],
       "type": "object"
     },
-    "VisibleEntityTarget": {
-      "oneOf": [
-        {
-          "additionalProperties": false,
-          "properties": {
-            "entity": {
-              "const": "player",
-              "type": "string"
-            },
-            "player": {
-              "format": "uint8",
-              "maximum": 255,
-              "minimum": 0,
-              "type": "integer"
-            }
-          },
-          "required": [
-            "entity",
-            "player"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "entity": {
-              "const": "object",
-              "type": "string"
-            },
-            "object": {
-              "$ref": "#/$defs/VisibleTarget"
-            }
-          },
-          "required": [
-            "entity",
-            "object"
-          ],
-          "type": "object"
-        }
-      ]
-    },
     "VisibleExileDesignation": {
       "description": "CR 702.143c, 716.3d: public exile play-permission designation.",
       "oneOf": [
@@ -15486,12 +15622,6 @@
           },
           "type": "array"
         },
-        "entity_targets": {
-          "items": {
-            "$ref": "#/$defs/VisibleEntityTarget"
-          },
-          "type": "array"
-        },
         "event_reads": {
           "description": "CR 603.2, 603.3b: a trigger's event operands, as its order choice\npermitted this viewer when it was put on the stack.",
           "items": {
@@ -15536,10 +15666,13 @@
           ]
         },
         "mode_targets": {
-          "description": "CR 601.2c, 700.2c-d: each chosen mode's targets, in `chosen_modes`\norder, as references into the target lists of this entry.",
+          "description": "CR 601.2c, 700.2c-d: each chosen mode's targets, in `chosen_modes`\norder, as positions in `targets`.",
           "items": {
             "items": {
-              "$ref": "#/$defs/StackTargetRef"
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
             },
             "type": "array"
           },
@@ -15562,30 +15695,16 @@
             "null"
           ]
         },
-        "player_targets": {
-          "items": {
-            "format": "uint8",
-            "maximum": 255,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "type": "array"
-        },
         "spell": {
           "type": [
             "string",
             "null"
           ]
         },
-        "stack_targets": {
+        "targets": {
+          "description": "CR 601.2c: every target, in printed order.",
           "items": {
             "$ref": "#/$defs/VisibleStackTarget"
-          },
-          "type": "array"
-        },
-        "targets": {
-          "items": {
-            "$ref": "#/$defs/VisibleTarget"
           },
           "type": "array"
         },
@@ -15715,27 +15834,75 @@
       ]
     },
     "VisibleStackTarget": {
-      "additionalProperties": false,
-      "properties": {
-        "announced": {
-          "type": "string"
+      "description": "CR 601.2c: one target of an object on the stack.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "entity": {
+              "const": "player",
+              "type": "string"
+            },
+            "player": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "entity",
+            "player"
+          ],
+          "type": "object"
         },
-        "current": {
-          "type": [
-            "string",
-            "null"
-          ]
+        {
+          "additionalProperties": false,
+          "properties": {
+            "entity": {
+              "const": "object",
+              "type": "string"
+            },
+            "object": {
+              "$ref": "#/$defs/VisibleTarget"
+            }
+          },
+          "required": [
+            "entity",
+            "object"
+          ],
+          "type": "object"
         },
-        "legal": {
-          "type": "boolean"
+        {
+          "additionalProperties": false,
+          "properties": {
+            "announced": {
+              "type": "string"
+            },
+            "current": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "entity": {
+              "const": "stack",
+              "type": "string"
+            },
+            "legal": {
+              "description": "CR 608.2b.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "entity",
+            "legal",
+            "announced",
+            "current"
+          ],
+          "type": "object"
         }
-      },
-      "required": [
-        "legal",
-        "announced",
-        "current"
-      ],
-      "type": "object"
+      ]
     },
     "VisibleStatic": {
       "additionalProperties": false,
@@ -16147,7 +16314,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "CR 401.4: `count` cards already in `owner`'s library were put on its\n`end`. `cards` names, by oracle id and sorted, only those this seat\nwas already shown; never the order they went in.",
+          "description": "CR 401.4: `count` cards already in `owner`'s library were put on its\n`end`. `cards` names, by oracle id, only those this seat was already\nshown: sorted, or with `ordered` in the order they went in, top first.\nOnly the owner who chose that order gets it.",
           "properties": {
             "cards": {
               "items": {
@@ -16167,6 +16334,9 @@
             "kind": {
               "const": "library_placed",
               "type": "string"
+            },
+            "ordered": {
+              "type": "boolean"
             },
             "owner": {
               "format": "uint8",
@@ -16468,7 +16638,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "CR 701.8, 614.8: a permanent that would have been destroyed stayed\non the battlefield. Handle only: a face-down one stays unnamed.",
+          "description": "CR 701.8, 614.8: a permanent that would have been destroyed stayed\non the battlefield. Damage an indestructible creature outlives (CR\n704.5g-h) sends one, after the last hit of that damage. Handle only: a\nface-down one stays unnamed.",
           "properties": {
             "by": {
               "$ref": "#/$defs/VisibleDestructionBy"
@@ -16756,7 +16926,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "CR 701.20a, 701.20c, 701.20e, 708.9: `player`'s cards shown from\n`from`, named only by oracle id, once per reveal action, again on a\nrepeat. Every seat gets a reveal; a look at another player's hand or\nlibrary reaches the looker alone (`looked`, 701.20e). A player's own\nprivate looks emit nothing. Like every event it is absent from resume\nreads, from seats whose view did not change, from replayed rows and\nfrom a view too large to carry it, so no reveal is guaranteed here.",
+          "description": "CR 701.20a, 701.20c, 701.20e, 708.9: `player`'s cards shown from\n`from`, named only by oracle id, once per reveal action, again on a\nrepeat. Every seat gets a reveal; a look at another player's hand or\nlibrary reaches the looker alone (`looked`, 701.20e), and every other\nseat gets `looked_at` instead. A player's own\nprivate looks emit nothing. Like every event it is absent from resume\nreads, from seats whose view did not change, from replayed rows and\nfrom a view too large to carry it, so no reveal is guaranteed here.",
           "properties": {
             "cards": {
               "items": {
@@ -16793,6 +16963,38 @@
             "from",
             "cards",
             "looked"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 402.3, 701.20e: `viewer` looked at cards of `player` in `from`, a\nhand or library, which this seat did not see. Never which or how many.",
+          "properties": {
+            "from": {
+              "$ref": "#/$defs/Zone"
+            },
+            "kind": {
+              "const": "looked_at",
+              "type": "string"
+            },
+            "player": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "viewer": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "viewer",
+            "player",
+            "from"
           ],
           "type": "object"
         },

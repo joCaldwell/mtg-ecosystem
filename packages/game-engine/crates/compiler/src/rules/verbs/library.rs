@@ -81,12 +81,13 @@ pub(super) fn search(
     {
         return Err(search_error("zones"));
     }
+    let announced = cx.x.is_none();
     let Found {
         filter,
         maximum,
         up_to,
         group,
-    } = found(&searched.r#for, cx.x.is_none())?;
+    } = found(cx, &searched.r#for, announced)?;
     if joined_x && (player.is_group() || !up_to || !matches!(maximum, Maximum::X)) {
         return Err(search_error("found_cards"));
     }
@@ -169,7 +170,7 @@ pub(super) fn search(
         && matches!(
             &filter.0[..],
             [
-                kir::Atom::Basic,
+                kir::Atom::BASIC,
                 kir::Atom::Type {
                     kind: CardKind::Land
                 }
@@ -177,7 +178,7 @@ pub(super) fn search(
                 kir::Atom::Type {
                     kind: CardKind::Land
                 },
-                kir::Atom::Basic
+                kir::Atom::BASIC
             ]
         )
     {
@@ -458,11 +459,22 @@ fn shuffle_part(
             if into(Owner::Your) && crate::operands::target_zone(&target.filter).is_some() =>
         {
             let slot = graveyard_target(cx, what, true)?;
-            if cx.program.targets[slot as usize].announcement.optional {
-                SetExpr::Targets { slots: vec![slot] }
+            if cx.program.targets[slot as usize].number.is_optional() {
+                SetExpr::group(slot)
             } else {
                 SetExpr::target(slot)
             }
+        }
+        // CR 601.2c, 701.24d: a target player's cards are targets too.
+        (ast::PlayerRef::TargetPlayer(_), ast::ObjectRef::Target(target))
+            if into(Owner::Their) && crate::operands::target_zone(&target.filter).is_some() =>
+        {
+            let player = pilot_player(cx, who)?;
+            let slot = graveyard_group(cx, what, false)?;
+            if cx.program.targets[slot as usize].owned_by() != Some(player) {
+                return Err(reject());
+            }
+            announced_set(cx, slot)
         }
         // CR 109.2, 301.5f, 303.4m: a target permanent, or the source's host.
         (ast::PlayerRef::You(_), ast::ObjectRef::Target(target))
@@ -493,14 +505,14 @@ fn shuffle_part(
                     printed_target(cx, target, TargetRequirement::Permanent)?
                 }
                 pronoun @ ast::ObjectRef::It(_) => {
-                    let Ref::Target { slot } = referent::permanent(cx, pronoun)? else {
+                    let Ref::Target { slot, .. } = referent::permanent(cx, pronoun)? else {
                         return Err(reject());
                     };
                     slot
                 }
                 _ => return Err(reject()),
             };
-            if cx.program.has_optional_targets() {
+            if (cx.program.targets.iter()).any(|target| target.number.is_optional()) {
                 return Err(reject());
             }
             SetExpr::target(slot)
@@ -525,6 +537,18 @@ fn shuffle_part(
                 ast::PlayerRef::You(_)
                     if matches!(&*cards.owner, ast::PlayerRef::You(_))
                         && (into(Owner::Your) || into(Owner::ItsOwner)) =>
+                {
+                    PlayerExpr::you(cx.context)
+                }
+                // CR 108.4a: this card's trigger from its graveyard is its
+                // owner's.
+                ast::PlayerRef::Owner(owner)
+                    if into(Owner::Their)
+                        && cx.event.source_card()
+                        && crate::references::names_source(&owner.of)
+                        && crate::references::player(&cards.owner)
+                            .zip(crate::references::player_path(who))
+                            .is_some_and(|(owner, who)| owner.names_selection(&who)) =>
                 {
                     PlayerExpr::you(cx.context)
                 }
@@ -626,7 +650,11 @@ fn searcher(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Fai
 /// card, a blue card, and a black card"), each found card filling a
 /// different slot. A player may fail to find any of them (CR 701.23b), so
 /// "and" and "and/or" between the slots find the same groups.
-fn found(find: &ast::ObjectRef, announced: bool) -> Result<Found<'_>, Failure> {
+fn found<'f>(
+    cx: &mut StepCx<'_>,
+    find: &'f ast::ObjectRef,
+    announced: bool,
+) -> Result<Found<'f>, Failure> {
     let found = match find {
         ast::ObjectRef::Filter(found) => found,
         ast::ObjectRef::CardExtractionGroup(group) => return extraction_group(group),
@@ -663,7 +691,9 @@ fn found(find: &ast::ObjectRef, announced: bool) -> Result<Found<'_>, Failure> {
         Some(true) => true,
         Some(false) => return Err(search_error("for")),
     };
-    let filter = crate::operands::lower_search_filter(&found.filter, announced)?;
+    let filter = card_filter(cx, &found.filter, |filter| {
+        crate::operands::lower_search_filter(filter, announced)
+    })?;
     if group.is_some() && filter.0.is_empty() {
         return Err(search_error("group"));
     }

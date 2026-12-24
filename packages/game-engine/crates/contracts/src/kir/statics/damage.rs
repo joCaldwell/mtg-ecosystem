@@ -1,12 +1,47 @@
 use super::*;
 
-/// CR 120.2, 510.2: the damage a damage rule or prevention effect watches.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+/// CR 120.2, 510.2: the damage a damage rule, prevention effect or trigger
+/// watches.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum DamageKindFilter {
+    #[default]
     All,
     Combat,
     Noncombat,
+}
+
+impl DamageKindFilter {
+    /// Whether combat damage, or damage outside combat, passes.
+    pub fn admits(self, combat: bool) -> bool {
+        match self {
+            Self::All => true,
+            Self::Combat => combat,
+            Self::Noncombat => !combat,
+        }
+    }
+
+    pub fn is_all(&self) -> bool {
+        *self == Self::All
+    }
+}
+
+/// CR 109.2, 109.2c, 120.2: what a damage trigger's filter describes. "A
+/// creature" is a permanent and "a spell" is on the stack; only "a source"
+/// deals its damage from any zone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DamageDealer {
+    #[default]
+    Permanent,
+    Spell,
+    Source,
+}
+
+impl DamageDealer {
+    pub fn is_permanent(&self) -> bool {
+        *self == Self::Permanent
+    }
 }
 
 /// CR 609.7a, 615.1, 614.1a: the damage events a static damage rule watches,
@@ -101,13 +136,10 @@ pub struct EventRecipients {
 
 impl EventRecipients {
     /// CR 115.4, 120.1: the recipient announced for `slot`, whichever of a
-    /// player and a permanent its `domain` lets it be.
-    pub fn target(slot: u32, domain: &crate::TargetDomain) -> Self {
-        let who = Ref::Target { slot };
-        let player = matches!(
-            domain,
-            crate::TargetDomain::AnyDamageTarget | crate::TargetDomain::PlayerOrPlaneswalker
-        );
+    /// player and a permanent its group lets it be.
+    pub fn target(slot: u32, spec: &crate::TargetSpec) -> Self {
+        let who = Ref::Target { slot, member: None };
+        let player = spec.route() == Some(crate::TargetRoute::Entity);
         Self {
             players: player.then_some(PlayerExpr::Is { who }),
             permanents: Some(Scope::one(who)),
@@ -116,7 +148,7 @@ impl EventRecipients {
 
     /// The slot of the one announced recipient ([`Self::target`]).
     pub fn announced(&self) -> Option<u32> {
-        let who @ Ref::Target { slot } = *self.permanents.as_ref()?.named()?.0 else {
+        let who @ Ref::Target { slot, .. } = *self.permanents.as_ref()?.named()?.0 else {
             return None;
         };
         let same = self.permanents == Some(Scope::one(who))
@@ -144,7 +176,7 @@ pub enum PreventionAmount {
 /// Filters read nothing else.
 pub fn damage_source_pred_valid(filter: &Pred) -> bool {
     declaration_pred_valid(filter)
-        && !super::super::events::any_atom(filter, &|atom| {
+        && !filter.has(&|atom| {
             matches!(
                 atom,
                 Atom::Named { .. }

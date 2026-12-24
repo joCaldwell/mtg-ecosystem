@@ -12,7 +12,7 @@ Kind: Contract.
 
 ## Read-only product admission
 
-`mtg-server admit-client` reads at most 65,536 bytes of strict duplicate-aware JSON on stdin and checks pod/catalog admission of all four seat decks without mutating state. It answers per seat: `admitted` with the deck the game plays, or `rejected`; a `commander-dynamic` rejection carries `inspection` (Rust `DeckInspection`): deck issues and every failing card with its gap codes. A seat sent with `fill` (a bot's precon, `commander-dynamic` only) has each main-deck card that cannot execute replaced by a basic land of its commander's colour identity (Wastes if colourless).
+`mtg-server admit-client` reads at most 65,536 bytes of strict duplicate-aware JSON on stdin and checks pod/catalog admission of all four seat decks without mutating state. It answers per seat: `admitted` with the deck the game plays, or `rejected`; a `commander-dynamic` rejection carries `inspection` (Rust `DeckInspection`): deck issues and every failing card with its gap codes. A seat sent with `fill` (a precon, `commander-dynamic` only) has each main-deck card that cannot execute replaced by a basic land of its commander's colour identity (Wastes if colourless).
 
 The same command answers `operation: "check_board"` for a hand-built board (Rust `BoardStart`, at most 768 KiB with its request, and 16 makers and 16 keywords a token; `commander-dynamic` only): `checked` with every `BoardRefusal`, none meaning it can start. Any other failure is `rejected`, never a refusal.
 

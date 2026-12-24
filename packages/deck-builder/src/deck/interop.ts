@@ -1,3 +1,5 @@
+import { findPrinting, type Allocation } from "../printings.ts";
+import { checkCopies, MAX_COPIES } from "./quantity.ts";
 import { requireDeckOwner } from "../actor.ts";
 import { requireDeck } from "./service.ts";
 // Archidekt interop (contract §12). Deck construction happens here; playtesting
@@ -34,10 +36,8 @@ import { requireDeck } from "./service.ts";
 //    only thing saying which cards are the commander and which are outside
 //    the deck, so the parser applies it to every line beneath it.
 //
-// EXPORT therefore emits only `QTY Name [Category]`: we key cards on
-// oracle_id and store neither set code nor finish, so there is nothing to
-// gain from the risky fields. IMPORT accepts the whole superset, because the
-// text being pasted back was produced by Archidekt, not by us.
+// Explicit copies carry (SET) number and optional *F* or *E* before categories.
+// Other copies retain the name-only format.
 // ---------------------------------------------------------------------------
 
 // Category syntax rechecked 2026-10-17:
@@ -75,19 +75,22 @@ import { requireDeck } from "./service.ts";
 //    12 decks). "Copy for Moxfield" lists it first with no marker at all, so
 //    it cannot be told from the deck; we do not guess (the alphabetical-order
 //    break that would hint at it is wrong for 2 of the 12 decks), and the
-//    preview says so. "Copy for Arena" uses About / Name / Companion /
+//    import screen asks. "Copy for Arena" uses About / Name / Companion /
 //    Commander / Deck / Sideboard headings and drops cards Arena lacks.
 //
 // Moxfield publishes no import grammar beyond the help text, and its API is
 // not public; nothing here fetches from Moxfield.
 // ---------------------------------------------------------------------------
 
+import { z } from "zod";
+import { type CardArt, creditedArt } from "../art.ts";
 import type { Database } from "../sqlite.ts";
 import { ServiceError } from "../errors.ts";
 import { type Actor, requireUi } from "../actor.ts";
-import { type CardRow, CardResolutionError, type ResolutionFailure, tryResolveCard } from "../cards.ts";
+import { type CardRow, CardResolutionError, isNearMiss, type ResolutionFailure, tryResolveCard } from "../cards.ts";
 import { type Change, applyChanges } from "./membership.ts";
-import { type Role, findDeckCard, getDeck, shortlistCard } from "./service.ts";
+import { commanderPair, isBackground } from "./roles.ts";
+import { type Role, findDeckCard, getDeck } from "./service.ts";
 import { publicDeckState } from "../state.ts";
 
 // Categories we emit for cards that aren't in a user slot. "Commander" is
@@ -111,6 +114,7 @@ const IGNORED_CATEGORY = "Not part of the deck";
 export interface ExportOptions {
   // Emit [Category] tags derived from slots / role. Off = bare "QTY Name".
   categories?: boolean;
+  printings?: boolean;
   /** Restrict the export to these deck-card identities. An empty list exports nothing. */
   oracleIds?: string[];
   includeMaybe?: boolean;
@@ -136,13 +140,13 @@ export function exportDeck(
 
 /** A shared deck's list as Archidekt text, for anyone who can read it (§18.5).
  * Built from the public projection, so it carries nothing the page does not. */
-export function exportPublicDeck(db: Database, viewer: Actor | null, slug: string, opts: Pick<ExportOptions, "categories" | "includeMaybe"> = {}): Omit<ExportResult, "revision"> & { name: string } {
+export function exportPublicDeck(db: Database, viewer: Actor | null, slug: string, opts: Pick<ExportOptions, "categories" | "includeMaybe" | "printings"> = {}): Omit<ExportResult, "revision"> & { name: string } {
   const shared = publicDeckState(db, viewer, slug);
   return { name: shared.deck.name, ...exportLines(shared, opts) };
 }
 
 function exportLines(
-  { slots, cards }: { slots: Array<{ id: number; name: string }>; cards: Array<{ oracle_id: string; name: string; quantity: number; role: Role; maybe: number; slot_id: number | null }> },
+  { slots, cards }: { slots: Array<{ id: number; name: string }>; cards: Array<{ printings?: Allocation[]; oracle_id: string; name: string; quantity: number; role: Role; maybe: number; slot_id: number | null }> },
   opts: ExportOptions,
 ): Omit<ExportResult, "revision"> {
   const slotName = new Map(slots.map((s) => [s.id, s.name]));
@@ -174,11 +178,18 @@ function exportLines(
         a.card.name.localeCompare(b.card.name),
     );
 
-  const lines = rows.map(({ card, category }) =>
-    opts.categories === false
-      ? `${card.quantity} ${card.name}`
-      : `${card.quantity} ${card.name} [${category}]`,
-  );
+  const lines = rows.flatMap(({ card, category }) => {
+    const suffix = opts.categories === false ? "" : ` [${category}]`;
+    let copies = card.quantity;
+    const result = [];
+    if (opts.printings !== false) for (const p of card.printings ?? []) {
+      const finish = p.finish === "foil" ? " *F*" : p.finish === "etched" ? " *E*" : "";
+      result.push(`${p.quantity} ${card.name} (${p.set}) ${p.number}${finish}${suffix}`);
+      copies -= p.quantity;
+    }
+    if (copies) result.push(`${copies} ${card.name}${suffix}`);
+    return result;
+  });
 
   return {
     text: lines.join("\n") + (lines.length ? "\n" : ""),
@@ -189,7 +200,9 @@ function exportLines(
 
 // ---------- parsing (permissive — accepts the whole Archidekt superset) ----------
 
+type Reference = Pick<Allocation, "set" | "number" | "finish">;
 export interface ParsedLine {
+  printing?: Reference;
   line_no: number;
   raw: string;
   quantity: number;
@@ -254,7 +267,7 @@ const COUNT_HEADER = /^([A-Za-z][A-Za-z '\/-]*?)\s*\(\d+\)\s*$/;
 // "(SET) NUMBER": 2–6 character set codes, collector numbers with letters,
 // stars and dashes as Moxfield writes them (259p, 1492★, CSP-105).
 // Tested on the text from the line's last "(", so it is anchored at both ends.
-const PRINTING = /^\([0-9A-Za-z_]{2,6}\)( [0-9A-Za-z][0-9A-Za-z★†-]*)?$/;
+const PRINTING = /^\(([0-9A-Za-z_]{2,10})\)(?: ([^\s()[\]]+))?$/;
 
 export function parseDeckList(text: string): ParseResult {
   const lines = text.split(/\r?\n/);
@@ -280,7 +293,6 @@ export function parseDeckList(text: string): ParseResult {
   let block = 0;
   let blockLabelled = false;
   const blocks: Array<{ labelled: boolean; entries: ParsedLine[] }> = [];
-  let printed = 0;
 
   lines.forEach((raw, i) => {
     const lineNo = i + 1;
@@ -344,6 +356,8 @@ export function parseDeckList(text: string): ParseResult {
     // (endsWith / lastIndexOf) and only its own tail is tested, so a pass is
     // one linear look and a name containing e.g. "//" is never eaten.
     const categories: string[] = [];
+    let finish: Allocation["finish"] = "nonfoil";
+    let printing: RegExpMatchArray | null = null;
     // Passes are capped: a real line has a handful of fields (label,
     // category, tags, finish, printing). Whatever is left over stays in the
     // name and fails to resolve, visibly.
@@ -391,18 +405,20 @@ export function parseDeckList(text: string): ParseResult {
         cut(space);
       }
       // *F*, *E*, *F**E*
-      while (/^\*[A-Za-z]\*$/.test(line.slice(-3))) cut(line.length - 3);
+      while (/^\*[A-Za-z]\*$/.test(line.slice(-3))) {
+        if (line.slice(-3).toUpperCase() === "*E*") finish = "etched";
+        if (line.slice(-3).toUpperCase() === "*F*" && finish !== "etched") finish = "foil";
+        cut(line.length - 3);
+      }
       // (set) optionally followed by a collector number
       const open = line.lastIndexOf("(");
-      if (open >= 0 && PRINTING.test(line.slice(open))) {
-        printed++;
-        cut(open);
-      }
+      const ref = open >= 0 && line.slice(open).match(PRINTING);
+      if (ref) { printing = ref; cut(open); }
       if (line === before) break;
     }
 
     const name = line.trim();
-    if (!name || quantity < 1) {
+    if (!name) {
       unparsed.push({ line_no: lineNo, raw });
       return;
     }
@@ -412,7 +428,8 @@ export function parseDeckList(text: string): ParseResult {
       ignored.push({ line_no: lineNo, name, section: sectionLabel });
       return;
     }
-    const entry = { line_no: lineNo, raw, quantity, name, categories };
+    const entry: ParsedLine = { line_no: lineNo, raw, quantity, name, categories };
+    if (printing || finish !== "nonfoil") entry.printing = { set: printing?.[1].toUpperCase() ?? "", number: printing?.[2] ?? "", finish };
     entries.push(entry);
     blocks[block] ??= { labelled: blockLabelled, entries: [] };
     blocks[block].entries.push(entry);
@@ -441,11 +458,6 @@ export function parseDeckList(text: string): ParseResult {
   }
 
   const notes: string[] = [];
-  if (entries.length && printed >= entries.length * 0.9 && !explicitCommandZone && !entries.some((e) => e.categories.includes(COMMANDER_CATEGORY)))
-    notes.push(
-      "This looks like Moxfield's “Copy for Moxfield” export, which does not mark the commander. " +
-        "Set the commander after importing, or paste Moxfield's “Copy Plain Text” export instead: it lists the commander last.",
-    );
   if (guessed && entries.some((e) => e.categories.includes(SIDEBOARD_CATEGORY)))
     notes.push(
       "Moxfield keeps a companion under SIDEBOARD:, so sideboard cards go to the maybe list. " +
@@ -458,7 +470,7 @@ export function parseDeckList(text: string): ParseResult {
 
 /** Commander-eligible (§5.1), or a Background, which shares the command zone. */
 function canLeadADeck(card: CardRow): boolean {
-  return !!card.is_commander || /\bBackground\b/.test(card.type_line);
+  return !!card.is_commander || isBackground(card);
 }
 
 /** Distinct unresolved names that get suggestions in one paste. A miss's
@@ -475,7 +487,43 @@ function resolveListed(db: Database, name: string, suggest: boolean) {
 
 // ---------- diff ----------
 
+/** What the owner settled on the import screen. */
+export const importChoices = z.strictObject({
+  printings: z.record(z.string().regex(/^\d+$/), z.strictObject({
+    set: z.string().max(10), number: z.string().max(40), finish: z.enum(["nonfoil","foil","etched"]),
+  })).optional(),
+  /** A written name whose line cannot be used as it stands, to the name or
+   * oracle_id used for it; null leaves the line out. */
+  fixes: z.record(z.string().max(MAX_LINE_LENGTH), z.string().max(MAX_LINE_LENGTH).nullable()).optional(),
+  /** Lines (from 1) left out, whatever their name's fix. */
+  left_out: z.array(z.int().positive()).max(MAX_LIST_LINES).optional(),
+  /** The whole command zone, in place of what the list or the deck says. */
+  commanders: z.array(z.string().max(80)).max(2).optional(),
+});
+export type ImportChoices = z.infer<typeof importChoices>;
+
+/** Choices as they arrive over HTTP. */
+export function readImportChoices(raw: unknown): ImportChoices {
+  const parsed = importChoices.safeParse(raw ?? {});
+  if (!parsed.success) throw new ServiceError("Check the chosen names and commanders.");
+  return parsed.data;
+}
+
+type Used = { oracle_id: string; name: string } | null;
+
+export interface CommanderOption extends Partial<CardArt> {
+  oracle_id: string;
+  name: string;
+  color_identity: string;
+  /** False for a Background, which only leads beside another commander. */
+  leads: boolean;
+  /** Can share the command zone with the first commander. */
+  pairs: boolean;
+}
+
 export interface ImportDiff {
+  printings?: Record<string, Allocation[]>;
+  printing_misses?: Array<{ line_no: number; oracle_id: string; name: string; raw: string; quantity: number }>;
   adds: Array<{
     oracle_id: string;
     name: string;
@@ -484,12 +532,15 @@ export interface ImportDiff {
     slot_name: string | null;
     category: string | null;
     role: Role;
+    mana_cost: string | null;
+    type_line: string;
   }>;
   cuts: Array<{ oracle_id: string; name: string; quantity: number; role: string }>;
   quantity_changes: Array<{ oracle_id: string; name: string; from: number; to: number }>;
   // Cards already in the deck that the list names as commander or companion.
   // A list only ever promotes: a bare list carries no roles at all, so its
   // silence about the current commander is not an instruction to demote it.
+  // Only the owner's own choice of commanders demotes one.
   role_changes: Array<{ oracle_id: string; name: string; from: Role; to: Role }>;
   // Physical card counts, not distinct database rows. Quantity increases and
   // decreases contribute to these totals, so 30 Forests really reads as 30
@@ -497,39 +548,56 @@ export interface ImportDiff {
   add_count: number;
   cut_count: number;
   unchanged: number;
-  // Names the exact resolver could not match. Never guessed — suggestions are
-  // shown for the owner to fix by hand (contract §4.3 applies to pasted text too:
-  // exact match or nothing).
-  unresolved: Array<{ line_no: number; name: string; suggestions: string[] }>;
+  /** Copies in the deck once the list is in, the command zone included. */
+  card_count: number;
+  /** The command zone once the list is in. */
+  commanders: string[];
+  /** Every card of that deck that can be in the command zone. */
+  commander_options: CommanderOption[];
+  // Names the exact resolver could not match, and the card used instead. A
+  // preview proposes a lone near miss; applying uses only what the owner sent
+  // (contract §4.3 applies to pasted text too: exact match or nothing).
+  unresolved: Array<{ line_no: number; name: string; suggestions: string[]; used: Used }>;
   // The same printed name on several cards; needs the owner to pick.
   ambiguous: Array<{
     line_no: number;
     name: string;
     candidates: Array<{ name: string; oracle_id: string }>;
+    used: Used;
   }>;
   // Lines in a Maybeboard or Sideboard category or section: shortlisted, not added.
   set_aside: Array<{ oracle_id: string; name: string; category: string }>;
   unparsed: Array<{ line_no: number; raw: string }>;
+  /** Lines that ask for no copy, or that take a card past `max_copies`. None
+   * is in the result, and the list cannot be applied until each is left out. */
+  miscounted: Array<{ line_no: number; name: string; quantity: number; left_out: boolean }>;
+  max_copies: number;
   ignored: ParseResult["ignored"];
   notes: string[];
   revision: number;
 }
 
-export function diffImport(db: Database, actor: Actor, deckId: number, text: string): ImportDiff {
+export function diffImport(db: Database, actor: Actor, deckId: number, text: string, choices: ImportChoices = {}): ImportDiff {
   requireDeck(db, actor, deckId);
-  return diffAgainst(db, getDeck(db, actor, deckId), text);
+  return diffAgainst(db, getDeck(db, actor, deckId), text, choices, false);
 }
 
-/** Preview a new owner deck without creating or mutating any records (§12). */
-export function previewNewImport(db: Database, actor: Actor, text: string): ImportDiff {
-  requireUi(actor, "preview a new deck import");
-  return diffAgainst(db, { deck: { revision: 0 }, slots: [], cards: [] }, text);
+/** The import screen's live result (§12), for a deck or for a new one: nothing
+ * is written. It proposes a near name and a lone possible commander, which
+ * the owner sees, can change, and sends back as choices to apply. */
+export function previewImport(db: Database, actor: Actor, deckId: number | null, text: string, choices: ImportChoices = {}): ImportDiff {
+  requireUi(actor, "preview an import");
+  if (deckId !== null) requireDeck(db, actor, deckId);
+  const deck = deckId === null ? { deck: { revision: 0 }, slots: [], cards: [] } : getDeck(db, actor, deckId);
+  return diffAgainst(db, deck, text, choices, true);
 }
 
 function diffAgainst(
   db: Database,
   { deck, slots, cards }: Pick<ReturnType<typeof getDeck>, "slots" | "cards"> & { deck: { revision: number } },
   text: string,
+  choices: ImportChoices,
+  propose: boolean,
 ): ImportDiff {
   const { entries, unparsed, ignored, notes } = parseDeckList(text);
 
@@ -541,15 +609,30 @@ function diffAgainst(
 
   const unresolved: ImportDiff["unresolved"] = [];
   const ambiguous: ImportDiff["ambiguous"] = [];
+  const miscounted: ImportDiff["miscounted"] = [];
   const setAside = new Map<string, { oracle_id: string; name: string; category: string }>();
 
   // oracle_id → total quantity in the pasted list (a card may appear on more
   // than one line, e.g. split across categories).
-  const pasted = new Map<string, { name: string; quantity: number; categories: string[] }>();
+  const printings: Record<string, Allocation[]> = {};
+  const misses: NonNullable<ImportDiff["printing_misses"]> = [];
+  const pasted = new Map<string, { card: CardRow; name: string; quantity: number; categories: string[] }>();
 
+  const choice = (name: string) => choices.fixes && Object.hasOwn(choices.fixes, name) ? choices.fixes[name] : undefined;
+  // `total` is the card's count with this line. A preview reports a bad one on
+  // its line; applying refuses the list until that line is left out.
+  const leftOut = new Set(choices.left_out);
+  const miscounts = ({ line_no, name, quantity }: ParsedLine, total: number) => {
+    const left_out = leftOut.has(line_no);
+    if (!left_out && total >= 1 && total <= MAX_COPIES) return false;
+    if (!propose && !left_out) checkCopies(total);
+    miscounted.push({ line_no, name, quantity, left_out });
+    return true;
+  };
   const resolved = new Map<string, ReturnType<typeof resolveListed>>();
   let suggested = 0;
   for (const entry of entries) {
+    if (miscounts(entry, entry.quantity)) continue;
     // Each distinct name is resolved once per paste.
     const key = entry.name.toLowerCase();
     let hit = resolved.get(key);
@@ -558,19 +641,20 @@ function diffAgainst(
       if ("problem" in hit && hit.problem === "unknown") suggested++;
       resolved.set(key, hit);
     }
+    let card: CardRow;
     if ("problem" in hit) {
       const failure = hit as ResolutionFailure;
-      if (failure.problem === "ambiguous")
-        ambiguous.push({
-          line_no: entry.line_no,
-          name: entry.name,
-          candidates: failure.candidates,
-        });
-      else
-        unresolved.push({ line_no: entry.line_no, name: entry.name, suggestions: failure.suggestions });
-      continue;
-    }
-    const card = hit as CardRow;
+      const settled = choice(entry.name);
+      const chosen = settled !== undefined ? settled
+        : propose && isNearMiss(entry.name, failure.suggestions) ? failure.suggestions[0] : null;
+      const found = chosen ? tryResolveCard(db, chosen, { suggest: false }) : null;
+      const fixed = found && !("problem" in found) ? found : null;
+      const line = { line_no: entry.line_no, name: entry.name, used: fixed && { oracle_id: fixed.oracle_id, name: fixed.name } };
+      if (failure.problem === "ambiguous") ambiguous.push({ ...line, candidates: failure.candidates });
+      else unresolved.push({ ...line, suggestions: failure.suggestions });
+      if (!fixed) continue;
+      card = fixed;
+    } else card = hit;
     // A guessed command zone holds only what could be a commander there.
     if (entry.guessed_commander && !canLeadADeck(card))
       entry.categories = entry.categories.filter((c) => c !== COMMANDER_CATEGORY);
@@ -581,14 +665,23 @@ function diffAgainst(
     }
     const prev = pasted.get(card.oracle_id);
     if (prev) {
+      if (miscounts(entry, prev.quantity + entry.quantity)) continue;
       prev.quantity += entry.quantity;
       prev.categories.push(...entry.categories);
     } else {
       pasted.set(card.oracle_id, {
+        card,
         name: card.name,
         quantity: entry.quantity,
         categories: [...entry.categories],
       });
+    }
+    if (entry.printing) {
+      const pick = choices.printings?.[entry.line_no] ?? entry.printing;
+      const found = findPrinting(db, card.oracle_id, pick, "USD");
+      const group = printings[card.oracle_id] ??= [];
+      if (found) group.push({ id: found.id, set: found.set, number: found.number, finish: pick.finish, quantity: entry.quantity });
+      else misses.push({ line_no: entry.line_no, oracle_id: card.oracle_id, name: card.name, raw: entry.raw, quantity: entry.quantity });
     }
   }
 
@@ -605,9 +698,15 @@ function diffAgainst(
     2 - main.filter((c) => c.role === "commander" && pasted.has(c.oracle_id)).length;
   let companionRoom =
     1 - main.filter((c) => c.role === "companion" && pasted.has(c.oracle_id)).length;
-  const claimRole = (categories: string[]): Role => {
+  // A chosen commander the list no longer holds is dropped; when none is left
+  // the list is read as if nothing had been chosen.
+  const kept = choices.commanders?.filter((id) => pasted.has(id));
+  const zone = kept && (kept.length || !choices.commanders!.length) ? new Set(kept) : null;
+  const claimRole = (oracleId: string, categories: string[]): Role => {
     const lowered = categories.map((c) => c.toLowerCase());
-    if (lowered.some((c) => c === "commander" || c === "commanders") && commanderRoom > 0) {
+    if (zone) {
+      if (zone.has(oracleId)) return "commander";
+    } else if (lowered.some((c) => c === "commander" || c === "commanders") && commanderRoom > 0) {
       commanderRoom--;
       return "commander";
     }
@@ -629,17 +728,17 @@ function diffAgainst(
           from: existing.quantity,
           to: p.quantity,
         });
-      if (existing.role === "card") {
-        const role = claimRole(p.categories);
-        if (role !== "card")
-          roleChanges.push({ oracle_id: oracleId, name: p.name, from: existing.role, to: role });
-      }
+      const role = zone && (zone.has(oracleId) || existing.role === "commander")
+        ? (zone.has(oracleId) ? "commander" : "card")
+        : existing.role === "card" ? claimRole(oracleId, p.categories) : existing.role;
+      if (role !== existing.role)
+        roleChanges.push({ oracle_id: oracleId, name: p.name, from: existing.role, to: role });
       continue;
     }
     // First category that names an existing slot wins; Commander/Companion/
     // Unslotted are our own export categories and map to no slot.
     const slot = p.categories.map((c) => slotByName.get(c.toLowerCase())).find(Boolean) ?? null;
-    const role = claimRole(p.categories);
+    const role = claimRole(oracleId, p.categories);
     adds.push({
       oracle_id: oracleId,
       name: p.name,
@@ -648,8 +747,48 @@ function diffAgainst(
       slot_name: slot?.name ?? null,
       category: p.categories[0] ?? null,
       role,
+      mana_cost: p.card.mana_cost,
+      type_line: p.card.type_line,
     });
   }
+
+  const roleOf = new Map<string, Role>([
+    ...main.map((c) => [c.oracle_id, c.role] as const),
+    ...adds.map((c) => [c.oracle_id, c.role] as const),
+    ...roleChanges.map((c) => [c.oracle_id, c.to] as const),
+  ]);
+  const listed = [...pasted.values()];
+  // A companion is not the commander, even when nothing else could be.
+  const leaders = listed.filter((p) => p.card.is_commander && roleOf.get(p.card.oracle_id) !== "companion"
+    && !p.categories.some((c) => c.toLowerCase() === "companion"));
+  let commanders = listed.filter((p) => roleOf.get(p.card.oracle_id) === "commander");
+  if (propose && !zone && !commanders.length && leaders.length === 1) {
+    commanders = leaders;
+    const { oracle_id, name } = leaders[0].card;
+    const added = adds.find((c) => c.oracle_id === oracle_id);
+    if (added) added.role = "commander";
+    else {
+      const from = inDeck.get(oracle_id)!.role;
+      const change = roleChanges.find((c) => c.oracle_id === oracle_id);
+      if (change) change.to = "commander";
+      else roleChanges.push({ oracle_id, name, from, to: "commander" });
+    }
+  }
+  // A Background stands second, whatever the list's order.
+  commanders.sort((a, b) => Number(isBackground(a.card)) - Number(isBackground(b.card)));
+  const first = commanders[0]?.card;
+  const artist = db.prepare("SELECT artist FROM cards WHERE oracle_id = ?");
+  const commanderOptions = listed
+    .filter((p) => canLeadADeck(p.card) || commanders.includes(p))
+    .map(({ card }): CommanderOption => ({
+      ...creditedArt({ ...card, ...(artist.get(card.oracle_id) as { artist: string | null }) }),
+      oracle_id: card.oracle_id,
+      name: card.name,
+      color_identity: card.color_identity,
+      leads: !!card.is_commander,
+      pairs: !!first && first !== card && commanderPair(first, card) !== null,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
 
   const cuts = main
     .filter((c) => !pasted.has(c.oracle_id))
@@ -668,6 +807,8 @@ function diffAgainst(
     quantityChanges.reduce((total, change) => total + Math.max(0, change.from - change.to), 0);
 
   return {
+    ...(Object.keys(printings).length ? { printings } : {}),
+    ...(misses.length ? { printing_misses: misses } : {}),
     adds: adds.sort((a, b) => a.name.localeCompare(b.name)),
     cuts: cuts.sort((a, b) => a.name.localeCompare(b.name)),
     quantity_changes: quantityChanges.sort((a, b) => a.name.localeCompare(b.name)),
@@ -675,10 +816,15 @@ function diffAgainst(
     add_count: addCount,
     cut_count: cutCount,
     unchanged,
+    card_count: listed.reduce((total, p) => total + p.quantity, 0),
+    commanders: commanders.map((p) => p.card.oracle_id),
+    commander_options: commanderOptions,
     unresolved,
     ambiguous,
     set_aside: [...setAside.values()].filter((c) => !pasted.has(c.oracle_id)),
     unparsed,
+    miscounted,
+    max_copies: MAX_COPIES,
     ignored,
     notes,
     revision: deck.revision,
@@ -686,20 +832,26 @@ function diffAgainst(
 }
 
 export interface ImportResult {
-  applied: { added: number; cut: number; quantity_changed: number; role_changed: number };
-  // Null when the list matched the deck exactly — nothing was written.
+  /** `shortlisted`: cards new to the maybe list, those moved out of the deck included. */
+  applied: { added: number; cut: number; quantity_changed: number; role_changed: number; shortlisted: number };
+  // Null when nothing was written.
   log_id: number | null;
   diff: ImportDiff;
 }
 
 function changesFor(diff: ImportDiff): Change[] {
+  // A card the list only moves to the maybe list keeps its slots and tags there.
+  const aside = new Set(diff.set_aside.map((c) => c.oracle_id));
   // Cuts first, so a commander leaving frees its seat before one arrives.
   return [
-    ...diff.cuts.map((c) => ({ action: "cut" as const, oracle_id: c.oracle_id, quantity: "all" as const })),
+    ...diff.cuts.map((c) => ({ action: "cut" as const, oracle_id: c.oracle_id, quantity: "all" as const, park: aside.has(c.oracle_id) })),
     ...diff.quantity_changes
       .filter((q) => q.to < q.from)
       .map((q) => ({ action: "cut" as const, oracle_id: q.oracle_id, quantity: q.from - q.to })),
-    ...diff.role_changes.map((r) => ({ action: "role" as const, oracle_id: r.oracle_id, role: r.to })),
+    // A commander stepping down frees its seat before the next one takes it.
+    ...[...diff.role_changes]
+      .sort((a, b) => Number(a.to !== "card") - Number(b.to !== "card"))
+      .map((r) => ({ action: "role" as const, oracle_id: r.oracle_id, role: r.to })),
     ...diff.adds.map((a) => ({
       action: "add" as const,
       oracle_id: a.oracle_id,
@@ -726,17 +878,17 @@ function land(
     cut: diff.cut_count,
     quantity_changed: diff.quantity_changes.length,
     role_changed: diff.role_changes.length,
+    shortlisted: diff.set_aside.filter((c) => !findDeckCard(db, actor, deckId, c.oracle_id)?.maybe).length,
   };
   const summary =
     note?.trim() ||
     `Imported a list at revision ${diff.revision}: +${applied.added}/−${applied.cut}` +
       (applied.quantity_changed ? `, ${applied.quantity_changed} quantity change(s)` : "") +
-      (applied.role_changed ? `, ${applied.role_changed} role change(s)` : "");
-  const logId = applyChanges(db, actor, deckId, changesFor(diff), { kind, summary });
-  for (const c of diff.set_aside) {
-    const existing = findDeckCard(db, actor, deckId, c.oracle_id);
-    if (!existing) shortlistCard(db, actor, deckId, c.oracle_id, `From the pasted list's ${c.category}`);
-  }
+      (applied.role_changed ? `, ${applied.role_changed} role change(s)` : "") +
+      (applied.shortlisted ? `, ${applied.shortlisted} to the maybe list` : "");
+  const logId = applyChanges(db, actor, deckId, changesFor(diff), { kind, summary, printings: new Map(Object.entries(diff.printings ?? {})),
+    shortlist: diff.set_aside.map((c) => ({ oracle_id: c.oracle_id, note: `From the pasted list's ${c.category}` })),
+  });
   return { applied, log_id: logId, diff };
 }
 
@@ -750,10 +902,11 @@ export function applyImport(
   deckId: number,
   text: string,
   note?: string,
+  choices: ImportChoices = {},
 ): ImportResult {
   requireDeckOwner(db, actor, deckId);
   requireUi(actor, "import a list over an existing deck");
-  return land(db, actor, deckId, diffImport(db, actor, deckId, text), "import", note);
+  return land(db, actor, deckId, diffImport(db, actor, deckId, text, choices), "import", note);
 }
 
 // Filling a deck from a pasted list on an agent's behalf (create_deck). The

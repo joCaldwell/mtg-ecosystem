@@ -280,7 +280,7 @@ pub(super) fn exile_object(
         }));
     }
     let to = Destination::exile();
-    let what = moving::which(cx, what, &to, TargetRequirement::Permanent)?;
+    let what = moving::which(cx, what, &to, TargetRequirement::Object)?;
     Ok(cx.act(Verb::Move { what, to }))
 }
 

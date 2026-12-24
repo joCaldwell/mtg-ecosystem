@@ -2,6 +2,7 @@
 // A key is generated on the server machine and only its SHA-256 reaches this
 // service. It authorizes hosting for its owner and nothing else: it never
 // resolves to an Actor, so no deck, account or MCP route accepts it.
+import { PUBLIC_NAME } from "./handles.ts";
 import { createHash, randomBytes, randomInt } from "node:crypto";
 import type { Database } from "./sqlite.ts";
 import { type Actor, requireUi } from "./actor.ts";
@@ -111,7 +112,7 @@ export function pairingState(db: Database, key: string | undefined, now = Date.n
   if (!key || !SERVER_KEY.test(key)) return null;
   const principal = verifyServerKey(db, key);
   if (principal) {
-    const row = db.prepare("SELECT s.name, u.display_name FROM game_servers s JOIN users u ON u.id = s.user_id WHERE s.id = ?").get(principal.server_id) as { name: string; display_name: string };
+    const row = db.prepare(`SELECT s.name, ${PUBLIC_NAME} AS display_name FROM game_servers s JOIN users u ON u.id = s.user_id WHERE s.id = ?`).get(principal.server_id) as { name: string; display_name: string };
     return { state: "connected" as const, server: { id: principal.server_id, name: row.name }, owner: { display_name: row.display_name } };
   }
   return db.prepare("SELECT 1 FROM game_server_pairings WHERE key_hash = ? AND expires_at > ?").get(digest(key), now) ? { state: "pending" as const } : null;

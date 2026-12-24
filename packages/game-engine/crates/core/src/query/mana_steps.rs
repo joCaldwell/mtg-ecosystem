@@ -93,8 +93,8 @@ fn step(node: &Node, guarded: bool, effects: &mut Vec<ManaEffect>) -> ManaSteps 
             return class.max().unwrap_or_default();
         }
         // CR 603.7: it waits until the payment is over.
-        Node::Delayed { program, .. } => {
-            let draws = matches!(program.instructions.as_slice(),
+        Node::Delayed { ability, .. } => {
+            let draws = matches!(ability.program.instructions.as_slice(),
                 [Instruction::Kernel { node: Node::Do(Verb::Draw { player, .. }), .. }]
                     if player.is_you());
             effects.push(ManaEffect::Step {

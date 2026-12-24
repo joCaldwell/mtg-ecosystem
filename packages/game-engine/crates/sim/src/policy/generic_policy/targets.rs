@@ -1,14 +1,15 @@
 //! Target legality, value ranking, defensive untap, stack targeting, and target-count pricing.
 
 use super::{
-    contains_untap, defensive_untap_spell, tap_source_creature_untap, tapped_destroy_program,
+    contains_untap, defensive_untap_spell, scoring::group_slot, tap_source_creature_untap,
+    tapped_destroy_program,
 };
 use crate::policy::{
     CardKind, JointRule, ManaCost, ObjectHandle, PlayerId, Quantity, Strategy, mana_policy,
 };
 use mtg_contracts::{
     Definition, KeywordAbility, SpellProgram, SpellResolution, SpellTiming, StaticEffect,
-    TargetDomain, TargetSpec, announced_x, fixed, kernel, kir, target_object, target_player,
+    TargetSpec, announced_x, fixed, kernel, kir, target_object, target_player,
 };
 use mtg_core::query::{self, Tri};
 use mtg_core::{PermittedView, StackHandle, VisibleObject};
@@ -25,7 +26,7 @@ fn activated_permanent_tap_program(d: &Definition, p: &SpellProgram) -> bool {
         && p.timing == SpellTiming::Instant
         && p.resolution == SpellResolution::Instructions
         && p.targets.len() == 1
-        && p.targets[0].domain == TargetDomain::BattlefieldPermanent
+        && p.targets[0].permanent().is_some()
         && matches!(
             p.instructions.as_slice(),
             [i] if matches!(i.verb(), kernel!(Tap { what: target_object!(0) }))
@@ -162,7 +163,7 @@ impl Strategy<'_> {
         p.instructions.iter().any(|i| match i.verb() {
             // CR 122.1a: a -1/-1 counter shrinks its recipient.
             kernel!(PutCounters { parts }) => parts.iter().any(|part| {
-                matches!(part.on, target_object!(target_slot) if target_slot == slot)
+                group_slot(&part.on) == Some(slot)
                     && !matches!(
                         part.counter,
                         kir::CounterKind::MinusOneMinusOne | kir::CounterKind::Stun
@@ -175,17 +176,19 @@ impl Strategy<'_> {
                 },
                 ..
             }) => object.named().iter().any(
-                |(what, _)| matches!(what, kir::Ref::Target { slot: target } if *target == slot),
+                |(what, _)| matches!(what, kir::Ref::Target { slot: target, .. } if *target == slot),
             ),
             verb if let Some((
-                target_object!(target_slot),
+                what,
                 kir::Change::PowerToughness {
                     power: fixed!(power),
                     toughness: fixed!(toughness),
                 },
             )) = verb.and_then(kir::Verb::temporary_modification) =>
             {
-                *target_slot == slot && !power.is_negative() && !toughness.is_negative()
+                group_slot(what) == Some(slot)
+                    && !power.is_negative()
+                    && !toughness.is_negative()
             }
             kernel!(GainLife {
                 player: target_player!(target_slot),
@@ -203,9 +206,10 @@ impl Strategy<'_> {
         })
     }
 
-    // Core decides legality; this ranks only objects that inhabit the domain
-    // and satisfy the filter under the shared evaluators. An unknown answer is
-    // settled by core's own candidate list, never by a guess.
+    // Core decides legality; this ranks only objects of the kinds described
+    // under the shared evaluators. An unknown answer is
+    // settled by core's own candidate list, never by a guess. A graveyard card
+    // whose mana value is held to X fits, as X is chosen to reach it.
     pub(super) fn object_matches(
         &self,
         v: &PermittedView,
@@ -213,37 +217,24 @@ impl Strategy<'_> {
         t: &TargetSpec,
         authoritative_candidate: bool,
     ) -> bool {
-        // Graveyard-group cards are chosen with their owner, never ranked here.
-        if o.characteristics.is_none()
-            || matches!(t.domain, TargetDomain::PlayerGraveyardCards { .. })
-        {
+        if o.characteristics.is_none() {
             return false;
         }
         let facts = query::in_view(v, o);
-        let settled = |answer: Tri| match answer {
-            Tri::Yes => true,
-            Tri::No => false,
-            Tri::Unknown => authoritative_candidate,
-        };
-        let domain = match &t.domain {
-            TargetDomain::StackOrBattlefield => &TargetDomain::BattlefieldPermanent,
-            pure => pure,
-        };
-        if !settled(query::matches_target_domain(&facts, v.viewer, domain)) {
-            return false;
-        }
-        if matches!(
-            t.domain,
-            TargetDomain::GraveyardCard { .. }
-                | TargetDomain::OwnGraveyardCard
-                | TargetDomain::OwnGraveyardCreatureCard
-        ) {
-            return true;
-        }
-        self.targetable(v, o)
-            && t.filter
-                .as_ref()
-                .is_none_or(|f| settled(query::matches_permanent_filter(&facts, v.viewer, f)))
+        t.things.iter().any(|kind| {
+            let mut kind = std::borrow::Cow::Borrowed(kind);
+            if t.announced_x_mana_value().is_some() {
+                (kind.to_mut().is.0).retain(|atom| {
+                    !matches!(atom, kir::Atom::ManaValue { value, .. } if value.is_announced_x())
+                });
+            }
+            let fits = match query::matches_target_kind(&facts, v.viewer, &kind) {
+                Tri::Yes => true,
+                Tri::No => false,
+                Tri::Unknown => authoritative_candidate,
+            };
+            fits && (kind.place != kir::Place::Battlefield || self.targetable(v, o))
+        })
     }
 
     pub(in super::super) fn object_target(
@@ -258,7 +249,7 @@ impl Strategy<'_> {
             matches!(
                 i.verb(),
                 kernel!(Untap {
-                    what: target_object!(_)
+                    what: target_object!()
                 })
             )
         }) {
@@ -290,8 +281,8 @@ impl Strategy<'_> {
         t: &'v TargetSpec,
         candidates: Option<&'v [ObjectHandle]>,
     ) -> impl Iterator<Item = &'v VisibleObject> {
-        let own = self.target_beneficial(d, p, t.slot)
-            || t.domain == TargetDomain::OwnGraveyardCreatureCard;
+        let own =
+            self.target_beneficial(d, p, t.slot) || t.is_own_graveyard() && t.graveyard_creature();
         // A paid source-tap activation should change its target's status.
         // Ordinary tap spells may still gain value from their draw follow-up.
         let needs_untapped = activated_permanent_tap_program(d, p);
@@ -362,10 +353,8 @@ impl Strategy<'_> {
                 let handle = threat
                     .targets
                     .get(*target_slot as usize)?
-                    .current
-                    .as_ref()?;
+                    .current_object()?;
                 let spec = incoming.targets.get(*target_slot as usize)?;
-                let filter = spec.filter.as_ref()?;
                 v.objects.iter().find(|o| {
                     &o.handle == handle
                     && o.controller == v.viewer && o.tapped
@@ -377,12 +366,10 @@ impl Strategy<'_> {
                     && (o.controller == threat.controller
                         || !o.has_keyword_ability(KeywordAbility::Hexproof))
                     // The incoming filter is relative to its own controller.
-                    && query::matches_permanent_filter(
-                        &query::in_view(v, o),
-                        threat.controller,
-                        filter,
-                    )
-                    .is_yes()
+                    && (spec.things.iter()).any(|kind| {
+                        query::matches_target_kind(&query::in_view(v, o), threat.controller, kind)
+                            .is_yes()
+                    })
                 })
             })
             .max_by_key(|o| (self.value(o), &o.handle))
@@ -427,70 +414,10 @@ impl Strategy<'_> {
                         .is_some_and(|h| candidates.is_none_or(|cs| cs.contains(h)))
             })
             .filter(|s| {
-                use mtg_contracts::StackTargetClass;
-                let (classes, predicate, target_count) = match &t.domain {
-                    TargetDomain::Stack {
-                        classes,
-                        predicate,
-                        target_count,
-                    } => (classes.as_slice(), predicate.as_ref(), *target_count),
-                    TargetDomain::StackOrBattlefield => {
-                        (&[StackTargetClass::Spell][..], None, None)
-                    }
-                    _ => return false,
-                };
-                if target_count.is_some_and(|count| {
-                    s.targets.len()
-                        + s.player_targets.len()
-                        + s.entity_targets.len()
-                        + s.stack_targets.len()
-                        != count as usize
-                }) {
-                    return false;
-                }
-                if s.controller == v.viewer && !predicate.is_some_and(|p| p.names_you()) {
-                    return false;
-                }
-                if s.spell.is_some() {
-                    classes.contains(&StackTargetClass::Spell)
-                        && predicate.is_none_or(|predicate| {
-                            self.entry_program(v, s, None).is_some_and(|(d, _)| {
-                                // CR 611.2c: the published spell carries
-                                // changes to its characteristics.
-                                let characteristics = v
-                                    .objects
-                                    .iter()
-                                    .find(|o| Some(&o.handle) == s.spell.as_ref())
-                                    .and_then(|o| o.characteristics.as_ref())
-                                    .map(|c| std::borrow::Cow::Owned(c.to_characteristics()))
-                                    .unwrap_or_else(|| {
-                                        std::borrow::Cow::Borrowed(&d.characteristics)
-                                    });
-                                let mana_value = s
-                                    .mana_value
-                                    .clone()
-                                    .unwrap_or_else(|| d.characteristics.printed_mana_value());
-                                query::stack_object_matches_predicate(
-                                    Some((characteristics.as_ref(), &mana_value)),
-                                    s.controller,
-                                    v.viewer,
-                                    predicate,
-                                )
-                            })
-                        })
-                } else {
-                    (s.ability.is_some() && classes.contains(&StackTargetClass::ActivatedAbility)
-                        || s.triggered.is_some()
-                            && classes.contains(&StackTargetClass::TriggeredAbility))
-                        && predicate.is_none_or(|predicate| {
-                            query::stack_object_matches_predicate(
-                                None,
-                                s.controller,
-                                v.viewer,
-                                predicate,
-                            )
-                        })
-                }
+                (t.things.iter()).any(|kind| match &kind.place {
+                    kir::Place::Stack { holds } => self.stack_entry_is(v, s, holds, &kind.is),
+                    _ => false,
+                })
             })
             .max_by_key(|s| {
                 (
@@ -505,5 +432,52 @@ impl Strategy<'_> {
                 )
             })
             .and_then(|s| s.handle.clone())
+    }
+
+    /// Whether `s` may be what a target describes. What it targets and its
+    /// source are left to the offered candidates.
+    fn stack_entry_is(
+        &self,
+        v: &PermittedView,
+        s: &mtg_core::VisibleStackEntry,
+        holds: &kir::StackPlace,
+        is: &kir::Pred,
+    ) -> bool {
+        let sort = if s.spell.is_some() {
+            holds.spells
+        } else {
+            s.ability.is_some() && holds.activated || s.triggered.is_some() && holds.triggered
+        };
+        if !sort
+            || (holds.chosen).is_some_and(|count| s.targets.len() != count as usize)
+            || s.controller == v.viewer && !is.names_you()
+        {
+            return false;
+        }
+        let matches = |spell: Option<(&mtg_contracts::Characteristics, &Quantity)>| {
+            query::matches_stack_pred(spell, s.controller, v.viewer, is, &|_| {
+                Ok::<_, std::convert::Infallible>(None)
+            })
+            .is_ok_and(|answer| answer != Tri::No)
+        };
+        if s.spell.is_none() || is.is_empty() {
+            return is.is_empty() || matches(None);
+        }
+        self.entry_program(v, s, None).is_some_and(|(d, _)| {
+            // CR 611.2c: the published spell carries changes to its
+            // characteristics.
+            let characteristics = v
+                .objects
+                .iter()
+                .find(|o| Some(&o.handle) == s.spell.as_ref())
+                .and_then(|o| o.characteristics.as_ref())
+                .map(|c| std::borrow::Cow::Owned(c.to_characteristics()))
+                .unwrap_or_else(|| std::borrow::Cow::Borrowed(&d.characteristics));
+            let mana_value = s
+                .mana_value
+                .clone()
+                .unwrap_or_else(|| d.characteristics.printed_mana_value());
+            matches(Some((characteristics.as_ref(), &mana_value)))
+        })
     }
 }

@@ -292,10 +292,11 @@ impl Amount {
         }
     }
     /// CR 601.2c, 603.3d: a number read as targets are announced, before
-    /// any target, step result, event value or vote exists: a fixed value,
-    /// counters, devotion, life or a stat of the source or its players, and
-    /// payments of a repeatable cost among `costs`: a trigger's source's, or
-    /// the spell's own, announced before its targets (CR 601.2b).
+    /// any target, step result or vote exists: a fixed value, counters,
+    /// devotion, life or a stat of the source or its players, a public count
+    /// or history, a triggered ability's own event's number, and payments of
+    /// a repeatable cost among `costs`: a trigger's source's, or the spell's
+    /// own, announced before its targets (CR 601.2b).
     pub fn announcement_readable(&self, context: Context, own: &[CastOption]) -> bool {
         let object = |r: &Ref| {
             matches!(
@@ -318,6 +319,37 @@ impl Amount {
                 context != Context::Activated && counts_repeatable(own, options)
             }
             Self::Mutations {} => context == Context::Triggered,
+            Self::Var {
+                of: Ref::EventAmount,
+            } => context == Context::Triggered,
+            Self::Count {
+                set: SetExpr::Matching { zone, .. },
+            } => {
+                let public = match zone {
+                    ZoneExpr::Battlefield | ZoneExpr::Graveyards => true,
+                    ZoneExpr::Graveyard { of } => of.is_you(),
+                    _ => false,
+                };
+                public && super::announced_read(self)
+            }
+            Self::Distinct {
+                set:
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        ..
+                    },
+                ..
+            }
+            | Self::Total {
+                set:
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        ..
+                    },
+                ..
+            }
+            | Self::History { .. } => super::announced_read(self),
+            Self::CountPlayers { players } => players.is_opponents_of_you(),
             Self::CountersOn { object: o, .. }
             | Self::StatOf { object: o, .. }
             | Self::SignedStatOf { object: o, .. } => object(o),
@@ -452,10 +484,21 @@ impl Amount {
             }
         )
     }
+    /// CR 601.2d: the target group whose picks each read their announced share.
+    pub fn divided_share(&self) -> Option<u32> {
+        match self {
+            Self::Var {
+                of: Ref::DividedShare { slot },
+            } => Some(*slot),
+            _ => None,
+        }
+    }
     /// An amount read once for each placement recipient: the number of these
-    /// counters already on it (CR 701.10e) or its divided share (CR 608.2d).
+    /// counters already on it (CR 701.10e) or its divided share (CR 601.2d,
+    /// 608.2d).
     pub fn reads_per_recipient(&self, kind: &CounterKind) -> bool {
         matches!(self, Self::Share { .. })
+            || self.divided_share().is_some()
             || matches!(self, Self::CountersOn { object: Ref::Recipient, counter: Some(counter) } if counter == kind)
     }
     /// The magnitude of a signed delta and whether it is negated.

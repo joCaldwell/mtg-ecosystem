@@ -1,0 +1,52 @@
+.commanders { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-5) var(--s-7); }
+.commander { display: flex; flex: 1 1 20rem; align-items: center; gap: var(--s-6); min-width: 0; }
+.commander > button { margin-inline-start: auto; }
+.commander .art { width: 7rem; height: 5.125rem; border-radius: var(--r-lg); }
+.who { min-width: 0; }
+
+/* The end fades while more cards follow (scroll-driven: no listener, and no
+   fade when everything fits or where the timeline is unsupported). */
+@property --fade-end { syntax: "<length>"; inherits: false; initial-value: 0px; }
+.scroll {
+  display: flex; flex: 1; flex-direction: column; gap: var(--s-6); min-height: 0; overflow-y: auto; scrollbar-gutter: stable;
+  mask: linear-gradient(black, black) no-clip subtract, linear-gradient(transparent, black) 0 100% / 100% var(--fade-end) no-repeat no-clip;
+  animation: hide-fade-end linear both;
+  animation-timeline: scroll(self block);
+  animation-range: calc(100% - var(--s-9)) 100%;
+  scroll-padding-block: var(--s-9);
+}
+.scroll > * { flex: none; }
+.scroll:focus-visible { outline-offset: calc(-1 * var(--focus-width)); }
+@keyframes hide-fade-end { from { --fade-end: var(--s-9); } }
+
+.section { display: grid; gap: var(--s-4); }
+.names { display: grid; grid-template-columns: fit-content(45%) minmax(0, 1fr); gap: var(--s-4) var(--s-5); margin: 0; padding: 0; list-style: none; }
+.names li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; }
+.written { overflow-wrap: anywhere; color: var(--muted); }
+.written s { text-decoration-color: var(--warn); }
+.line { color: var(--text-soft); white-space: nowrap; }
+.line:hover { text-decoration: underline; }
+.options { display: flex; flex-wrap: wrap; gap: var(--s-3); min-width: 0; }
+.option { max-width: 100%; padding-inline: var(--s-4); font-size: var(--text-sm); font-weight: inherit; }
+.option[aria-pressed="true"], .option[aria-pressed="true"]:hover:not(:disabled) { background: var(--sel); color: var(--on-ink); }
+.unread { display: grid; gap: var(--s-2); margin: 0; padding: 0; color: var(--muted); overflow-wrap: anywhere; list-style: none; }
+
+.counts { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-6); margin: 0; color: var(--muted); font-size: var(--text-sm); }
+.counts b { color: var(--text); font-weight: 600; }
+.cards { columns: 20rem auto; column-gap: var(--s-7); margin: 0; padding: 0; font-size: var(--text-sm); list-style: none; --mana-gap: var(--mana-list-gap); }
+.cards li { display: flex; align-items: center; gap: var(--s-4); padding-block: var(--s-1); break-inside: avoid; }
+.quantity { flex: none; min-width: 2ch; color: var(--muted); text-align: right; }
+.name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+:is(.name, .who) [data-card-ref]:not(:hover) { border-bottom-color: transparent; }
+.detail { max-width: 50%; overflow-wrap: anywhere; color: var(--muted); text-align: right; }
+
+/* A phone scrolls the whole form, so the result takes its full height. */
+@media (max-width: 719px) {
+  .scroll { flex: none; overflow: visible; mask: none; animation: none; }
+  .names, .names li { grid-template-columns: minmax(0, 1fr); gap: var(--s-3); }
+  .names { gap: var(--s-6); }
+}
+
+.misses { padding-block: var(--s-5); border-bottom: 1px solid var(--line-strong); }
+.misses > div { display: flex; gap: var(--s-5); align-items: center; justify-content: space-between; margin-top: var(--s-4); }
+.misses span { overflow-wrap: anywhere; }

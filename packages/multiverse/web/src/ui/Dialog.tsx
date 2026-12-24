@@ -14,8 +14,9 @@ export interface DialogProps {
   onEscape?: () => void;
   /** A pending write keeps the dialog open until the result is known. */
   busy?: boolean;
-  /** `sm` is the confirmation: narrow, a smaller question, soft body text. */
-  width?: "sm" | "md" | "lg" | "wide";
+  /** `sm` is the confirmation: narrow, a smaller question, soft body text.
+   *  `gallery` fits five deck covers across. */
+  width?: "sm" | "md" | "lg" | "wide" | "xl" | "gallery";
   /** `sheet` rises from the bottom edge at full width: the touch form (DESIGN.md). */
   placement?: "center" | "sheet" | "drawer";
   children: ReactNode;

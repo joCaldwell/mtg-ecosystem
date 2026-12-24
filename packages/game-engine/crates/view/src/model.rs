@@ -75,8 +75,9 @@ pub struct Decision<S: Space> {
 pub enum ManaHint {
     /// The candidates this player provably can't pay for, by index: at
     /// priority, casts, activations, and the special actions that cost mana
-    /// (unlock a door, turn face up, foretell, suspend); while announcing a
-    /// spell's costs, its options.
+    /// (unlock a door, turn face up, foretell, suspend); the casts a
+    /// resolving instruction offers; while announcing a spell's costs, its
+    /// options.
     ShortCasts {
         candidates: Vec<u32>,
         /// Only while announcing a spell's costs: choosing none of the options

@@ -49,6 +49,12 @@ impl BlockingChanges {
                 .any(|m| m.successor == blocker && m.destination == Zone::Battlefield);
             let b = Box::new(if entering { after } else { before }.object_before(blocker)?);
             let a = Box::new(before.object_before(attacker)?);
+            // CR 509.3f: creatures of one block, each as it was declared.
+            let declared = |ids: &mut dyn Iterator<Item = ObjectId>| {
+                ids.filter(|id| before.current(*id).is_ok())
+                    .map(|id| before.object_before(id))
+                    .collect::<Result<Vec<_>, _>>()
+            };
             if !entering {
                 witnesses.push(TriggerEventWitness::BlockedCreature {
                     controller_at_match: b.controller,
@@ -65,14 +71,21 @@ impl BlockingChanges {
                 && !before.state.rules.blocking_creatures.contains(&blocker)
                 && self.blockers.insert(blocker)
             {
+                let combat = &after.state.rules.combat;
                 witnesses.push(TriggerEventWitness::Blocked {
                     controller_at_match: b.controller,
+                    attackers: declared(
+                        &mut (combat.iter())
+                            .filter(|a| a.blockers.contains(&blocker))
+                            .map(|a| a.attacker),
+                    )?,
                     blocker: b,
                 });
             }
             if was.is_some_and(|old| !old.blocked) && self.attackers.insert(attacker) {
                 witnesses.push(TriggerEventWitness::BecameBlocked {
                     controller_at_match: a.controller,
+                    blockers: declared(&mut now.blockers.iter().copied())?,
                     attacker: a,
                     defender: now.defender,
                 });
@@ -155,6 +168,12 @@ pub(super) fn collect_attack_declaration<'a>(
             attacker: Box::new(before.object_before(attacker)?),
             defender: row.defender,
             alone: declared.len() == 1,
+            alone_there: matches!(row.defender, AttackDestination::Player { .. })
+                && (declared
+                    .iter()
+                    .filter(|other| other.defender == row.defender))
+                .count()
+                    == 1,
             outpowered: row
                 .attacker
                 .characteristics

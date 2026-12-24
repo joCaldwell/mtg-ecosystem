@@ -96,12 +96,7 @@ pub(super) fn lower(
     if let Some(supertypes) = supertypes {
         use ast::TypeChangeSupertypesOperation as Operation;
         for name in &supertypes.types {
-            let supertype = match name.as_str() {
-                "basic" => Supertype::Basic,
-                "legendary" => Supertype::Legendary,
-                "snow" => Supertype::Snow,
-                _ => return Err(gap("supertype")),
-            };
+            let supertype = Supertype::named(name).ok_or_else(|| gap("supertype"))?;
             out.push(match supertypes.operation {
                 Operation::Add => Change::AddSupertype { supertype },
                 Operation::Remove => Change::RemoveSupertype { supertype },

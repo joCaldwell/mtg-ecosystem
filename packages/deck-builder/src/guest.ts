@@ -1,3 +1,4 @@
+import { MAX_COPIES } from "./deck/quantity.ts";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { Actor } from "./actor.ts";
@@ -5,11 +6,11 @@ import type { Database } from "./sqlite.ts";
 import { ServiceError } from "./errors.ts";
 import { deckState, type DeckState } from "./state.ts";
 import { dealtDeck } from "./playtest/service.ts";
-import { search } from "./search/index.ts";
+import { MAX_RESULTS, SEARCH_SORTS, search } from "./search/index.ts";
 import { applyChanges } from "./deck/membership.ts";
 import { addCard, patchCard, removeCard } from "./deck/card-edit.ts";
 import { updateBrief } from "./deck/brief.ts";
-import { applyImport, diffImport, exportDeck, type ImportDiff } from "./deck/interop.ts";
+import { applyImport, exportDeck, importChoices, previewImport, type ImportDiff } from "./deck/interop.ts";
 import {
   createDeck, createSlot, createTag, deleteSlot, deleteTag, listDecks, organizeCard,
   renameDeck, renameTag, setDeckCategory, shortlistCard, updateSlot,
@@ -23,7 +24,9 @@ const target = z.int().min(0).max(1000).nullable();
 const slot = z.strictObject({ name, target_min: target, target_max: target });
 const brief = z.strictObject({ thesis: z.string().max(16000), constraints_md: z.string().max(16000) });
 const fields = z.strictObject({
-  role: z.enum(["commander", "companion", "card"]), quantity: z.int().min(1).max(1000),
+  printings: z.array(z.strictObject({ id: oid, set: z.string().regex(/^[A-Z0-9]{1,10}$/), number: z.string().regex(/^[^\s()[\]]{1,40}$/),
+    quantity: z.int().min(1).max(MAX_COPIES), finish: z.enum(["nonfoil", "foil", "etched"]) })).max(MAX_COPIES).optional(),
+  role: z.enum(["commander", "companion", "card"]), quantity: z.int().min(1).max(MAX_COPIES),
   maybe_note: z.string().max(2000), slot_id: key.nullable(),
   secondary_slot_ids: z.array(key).max(32), tag_ids: z.array(key).max(64),
 });
@@ -44,18 +47,19 @@ const action = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("add"), oid, patch }),
   z.strictObject({ kind: z.literal("patch"), oid, patch }),
   z.strictObject({ kind: z.literal("remove"), oid }),
-  z.strictObject({ kind: z.literal("brief"), patch: brief.partial() }),
+  z.strictObject({ kind: z.literal("brief"), patch: brief.partial(), expected: brief.partial() }),
   z.strictObject({ kind: z.literal("tag"), key: key.optional(), name }),
   z.strictObject({ kind: z.literal("slot"), key: key.optional(), patch: slot.partial() }),
   z.strictObject({ kind: z.literal("deleteTag"), key }),
   z.strictObject({ kind: z.literal("deleteSlot"), key }),
-  z.strictObject({ kind: z.literal("search"), query: z.string().max(1000), filter: z.boolean(), tokens: z.boolean() }),
+  z.strictObject({ kind: z.literal("search"), query: z.string().max(1000), filter: z.boolean(), tokens: z.boolean(),
+    sort: z.enum(SEARCH_SORTS), limit: z.int().min(1).max(MAX_RESULTS) }),
   z.strictObject({ kind: z.literal("export"), options: z.strictObject({
-    categories: z.boolean().optional(), includeMaybe: z.boolean().optional(), oracleIds: z.array(oid).max(300).optional(),
+    printings: z.boolean().optional(), categories: z.boolean().optional(), includeMaybe: z.boolean().optional(), oracleIds: z.array(oid).max(300).optional(),
   }) }),
   z.strictObject({ kind: z.literal("table") }),
-  z.strictObject({ kind: z.literal("preview"), text: paste }),
-  z.strictObject({ kind: z.literal("import"), text: paste, note: z.string().max(2000).optional() }),
+  z.strictObject({ kind: z.literal("preview"), text: paste, choices: importChoices.optional() }),
+  z.strictObject({ kind: z.literal("import"), text: paste, note: z.string().max(2000).optional(), choices: importChoices.optional() }),
 ]);
 const input = z.strictObject({ deck: snapshot, action });
 export type GuestSnapshot = z.infer<typeof snapshot>;
@@ -109,6 +113,11 @@ export function guestDeck(db: Database, body: unknown) {
       const p = assignments(c);
       organizeCard(db, actor, id, c.oracle_id, { slotId: p.slot_id, secondarySlotIds: p.secondary_slot_ids, tagIds: p.tag_ids });
     }
+    // Only restore inert references from a saved snapshot. All artwork
+    // and quotes still come from the server catalog, with fallback for delisted IDs.
+    const selected = deck.cards.filter(c => c.printings?.length);
+    if (selected.length) applyChanges(db, actor, id, [], { kind: "edit", restoringGuest: true,
+      printings: new Map(selected.map(c => [c.oracle_id, c.printings!])) });
     if (deck.brief.thesis || deck.brief.constraints_md) updateBrief(db, actor, id, deck.brief);
     if (deck.category !== "theorycrafted") setDeckCategory(db, actor, id, deck.category);
     const projectDiff = (diff: ImportDiff) => {
@@ -117,18 +126,18 @@ export function guestDeck(db: Database, body: unknown) {
     };
     let imported;
     switch (a.kind) {
-      case "search": return search(db, actor, a.query, { deckId: id, filterByDeckIdentity: a.filter, tokens: a.tokens, limit: 30, anonymousLimits: true });
+      case "search": return search(db, actor, a.query, { deckId: id, filterByDeckIdentity: a.filter, tokens: a.tokens, sort: a.sort, limit: a.limit, anonymousLimits: true });
       case "export": return exportDeck(db, actor, id, a.options);
       case "table": return { cards: dealtDeck(db, actor, id).cards };
-      case "preview": return projectDiff(diffImport(db, actor, id, a.text));
+      case "preview": return projectDiff(previewImport(db, actor, id, a.text, a.choices));
       case "import": {
-        const result = applyImport(db, actor, id, a.text, a.note);
+        const result = applyImport(db, actor, id, a.text, a.note, a.choices);
         imported = { applied: result.applied, log_id: null, diff: projectDiff(result.diff) };
         break;
       }
       case "rename": renameDeck(db, actor, id, a.name); break;
       case "category": setDeckCategory(db, actor, id, a.category); break;
-      case "brief": updateBrief(db, actor, id, a.patch); break;
+      case "brief": updateBrief(db, actor, id, a.patch, a.expected); break;
       case "add": addCard(db, actor, id, a.oid, { ...a.patch, ...assignments(a.patch) }); break;
       case "patch": patchCard(db, actor, id, a.oid, { ...a.patch, ...assignments(a.patch) }); break;
       case "remove": removeCard(db, actor, id, a.oid); break;
@@ -156,8 +165,9 @@ export function guestDeck(db: Database, body: unknown) {
       brief: { thesis: view.brief.thesis, constraints_md: view.brief.constraints_md },
       tags: view.tags.map(t => ({ id: tags.project(t.id), name: t.name })),
       slots: view.slots.map(({ id, name, target_min, target_max }) => ({ id: slots.project(id), name, target_min, target_max })),
-      cards: cards.map(({ oracle_id, quantity, role, maybe, maybe_note, slot_id, secondary_slot_ids, tag_ids }) =>
-        ({ oracle_id, quantity, role, maybe, maybe_note, slot_id, secondary_slot_ids, tag_ids })),
+      cards: cards.map(({ oracle_id, quantity, role, maybe, maybe_note, slot_id, secondary_slot_ids, tag_ids, printings }) =>
+        ({ oracle_id, quantity, role, maybe, maybe_note, slot_id, secondary_slot_ids, tag_ids,
+          printings: printings?.map(({ id, set, number, finish, quantity }) => ({ id, set, number, finish, quantity })) })),
     });
     if (!next.success || Buffer.byteLength(JSON.stringify(next.data)) > 384000) throw new ServiceError("This deck exceeds the browser deck limits.");
     const state: DeckState = {

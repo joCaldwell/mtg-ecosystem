@@ -1,6 +1,5 @@
 //! Resolving condition and game-history auditing for KIR nodes.
 use super::*;
-use crate::StackTargetClass;
 
 impl Walk<'_, '_> {
     /// CR 608.2h: when scanning, the references a history query reads
@@ -59,9 +58,12 @@ impl Walk<'_, '_> {
                 preds.extend(counterpart);
             }
             HistoryEvent::Damage { source, .. } => preds.push(source),
-            HistoryEvent::CountersPlaced { holder } => preds.push(holder),
+            HistoryEvent::CountersPlaced { holder, .. } => preds.push(holder),
             HistoryEvent::Sacrifice { object } => preds.push(object),
             HistoryEvent::Discard { card, .. } => preds.push(card),
+            HistoryEvent::BecomeTarget { .. } => {
+                self.reads.insert(Ref::Source);
+            }
             HistoryEvent::Activate { .. }
             | HistoryEvent::Life { .. }
             | HistoryEvent::Draw {}
@@ -126,15 +128,11 @@ impl Walk<'_, '_> {
             }
             // CR 608.2h: an announced spell, on the stack or gone from it.
             HistoryWindow::CommittedCast if let Some(object) = query.named_cast() => {
-                let Ref::Target { slot } = object else {
+                let Ref::Target { slot, .. } = object else {
                     return scope("a named cast is an announced spell's");
                 };
-                match self.domain(slot)? {
-                    TargetDomain::Stack { classes, .. }
-                        if *classes == [StackTargetClass::Spell] =>
-                    {
-                        Ok(())
-                    }
+                match self.target(slot)?.stack() {
+                    Some(sorts) if !sorts.abilities() => Ok(()),
                     _ => scope("a named cast is an announced spell's"),
                 }
             }
@@ -321,9 +319,9 @@ impl ResolutionScope for Walk<'_, '_> {
         let known_exclusion = member
             && match players {
                 PlayerExpr::Is {
-                    who: Ref::Target { slot: 0 },
-                } => matches!(self.env.targets, [target] if !target.announcement.optional
-                    && matches!(target.domain, TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer)),
+                    who: Ref::Target { slot: 0, .. },
+                } => matches!(self.env.targets, [target] if target.number.is_one()
+                    && target.is_player()),
                 PlayerExpr::Is {
                     who:
                         Ref::EventPlayer {
@@ -351,7 +349,7 @@ impl ResolutionScope for Walk<'_, '_> {
             // CR 608.2c: a condition is read once, not per member, so no
             // member binds the candidate a move in its history names.
             SetExpr::Matching { filter, .. }
-                if crate::kir::events::any_atom(filter, &|atom| {
+                if filter.has(&|atom| {
                     matches!(atom, Atom::History { query, .. }
                         if matches!(query.event, HistoryEvent::Move { candidate: true, .. }))
                 }) =>
@@ -398,15 +396,9 @@ impl ResolutionScope for Walk<'_, '_> {
             {
                 Ok(())
             }
-            Ref::Target { slot }
-                if matches!(
-                    self.domain(*slot)?,
-                    TargetDomain::BattlefieldPermanent
-                        | TargetDomain::ControlledBattlefieldPermanent
-                        | TargetDomain::GraveyardCard { .. }
-                        | TargetDomain::OwnGraveyardCard
-                        | TargetDomain::OwnGraveyardCreatureCard
-                ) && crate::kir::condition::object_facts_pred(filter) =>
+            Ref::Target { slot, .. }
+                if self.target(*slot)?.route() == Some(TargetRoute::Object)
+                    && crate::kir::condition::object_facts_pred(filter) =>
             {
                 Ok(())
             }

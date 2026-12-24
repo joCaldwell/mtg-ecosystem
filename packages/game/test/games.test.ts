@@ -113,16 +113,20 @@ test("request retries and concurrent retries deduplicate; changed input conflict
   } finally { await f.coordinator.close(); f.db.close(); }
 });
 
-test("a bot seat plays a filled precon, and a seat's unplayable cards come back named", async () => {
+test("player and bot seats play filled precons, and a seat's unplayable cards come back named", async () => {
   const f = fixture();
   try {
-    const id = (await f.coordinator.precons())[0].id, filled = [{ oracle_id: "id-atraxa", role: "commander" as const, quantity: 1 }];
-    const seats = [f.seats()[0], { precon: id }, ...f.seats().slice(2)];
+    const { id, name } = (await f.coordinator.precons())[0]!, filled = [{ oracle_id: "id-atraxa", role: "commander" as const, quantity: 1 }];
+    const seats = [{ precon: id }, { precon: id }, ...f.seats().slice(2)];
     let fills: boolean[] = [];
-    f.adapter.admit = async decks => { fills = decks.map(d => d.fill); return { state: "supported", identity, decks: decks.map((d, i) => i === 1 ? filled : d.cards) }; };
+    f.adapter.admit = async decks => { fills = decks.map(d => d.fill); return { state: "supported", identity, decks: decks.map(d => d.fill ? filled : d.cards) }; };
     const game = (await f.coordinator.launch(OWNER, seats, key)).game!;
-    assert.deepEqual(fills, [false, true, false, false]);
-    assert.deepEqual(game.bots![0], { precon: id, cards: filled, sha256: game.bots![0].sha256 });
+    assert.deepEqual(fills, [true, true, false, false]);
+    assert.deepEqual(game.deck, { precon: id, name, cards: filled, sha256: createHash("sha256").update(JSON.stringify(filled)).digest("hex") });
+    assert.deepEqual(game.bots![0], game.deck);
+    await f.coordinator.endGame(OWNER, game.id);
+    const [entry] = await f.coordinator.history(OWNER);
+    assert.deepEqual([entry?.preconName, entry?.deckId], [name, undefined]);
     f.adapter.admit = async () => ({ state: "unsupported", code: "deck", seat: 1, unplayable: [{ oracle_id: "id-solring", reasons: ["unsupported:effect"] }] });
     assert.deepEqual(await f.coordinator.admission(OWNER, seats), { state: "unsupported", code: "deck", seat: 1, unplayable: [{ oracle_id: "id-solring", name: "Sol Ring", reasons: ["unsupported:effect"] }] });
   } finally { await f.coordinator.close(); f.db.close(); }
@@ -149,7 +153,7 @@ test("a board starts a game once nothing in it is refused, and its host keeps it
     assert.equal(JSON.stringify(exportAccount(f.db, OWNER)).includes("private-board"), false);
     sent.length = 0; f.setStatus({ consumers: ["running", "running", "running"] });
     const game = (await launch()).game!;
-    assert.deepEqual([game.state, game.bots, game.deck.deck_id], ["paused", null, f.id]);
+    assert.deepEqual([game.state, game.bots, "deck_id" in game.deck && game.deck.deck_id], ["paused", null, f.id]);
     await assert.rejects(f.coordinator.board(agent("owner-agent"), game.id), { status: 403 });
     await assert.rejects(f.coordinator.board({ ...OWNER, user_id: 999 }, game.id), { status: 404 });
     await assert.rejects(f.coordinator.launchBoard(OWNER, { ...board, turn: 2 } as BoardStart, opponents, f.id, key), { status: 409 });
@@ -350,6 +354,8 @@ test("the playable list is served only as release.json pins it, and marks the de
   const f = fixture();
   add(f.db, f.id, "id-forest", { quantity: 98 });
   const other = newDeck(f.db); add(f.db, other, "id-atraxa", { role: "commander" }); add(f.db, other, "id-counterspell"); add(f.db, other, "id-forest", { quantity: 98 });
+  const pair = newDeck(f.db); add(f.db, pair, "id-atraxa", { role: "commander" }); add(f.db, pair, "id-solring", { role: "commander" }); add(f.db, pair, "id-forest", { quantity: 98 });
+  const twice = newDeck(f.db); add(f.db, twice, "id-atraxa", { role: "commander", quantity: 2 }); add(f.db, twice, "id-forest", { quantity: 98 });
   const bytes = new TextEncoder().encode(JSON.stringify({ oracle_ids: ["id-atraxa", "id-forest", "id-solring"] }));
   const asset = { url: "https://example.invalid/playable.json", sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length };
   assert.equal(await playableList(asset, async () => bytes.map(b => b === 0x61 ? 0x62 : b))(), null);
@@ -362,7 +368,9 @@ test("the playable list is served only as release.json pins it, and marks the de
     assert.equal(list.headers.get("etag"), `"${asset.sha256}"`);
     assert.deepEqual((await list.json()).oracle_ids, ["id-atraxa", "id-forest", "id-solring"]);
     assert.equal((await fetch(base + "/api/games/playable", { headers: { "If-None-Match": `"${asset.sha256}"` } })).status, 304);
-    assert.deepEqual((await fetch(base + "/api/games/playable/decks").then(r => r.json())).deck_ids, [f.id]);
+    const marked = await fetch(base + "/api/games/playable/decks").then(r => r.json());
+    assert.deepEqual(marked.deck_ids, [f.id, pair]);
+    assert.deepEqual(marked.blocked, [{ deck_id: other, reason: "cards", count: 1 }, { deck_id: twice, reason: "copies", count: 2 }]);
   } finally { await app.close(); await f.coordinator.close(); f.db.close(); }
 });
 test("public presentation artifact still requires owner UI, active identity and post-I/O authority", async () => {
@@ -462,10 +470,10 @@ test("archived replay: owner/UI boundary, late completion, untrusted rejection, 
       read: { match_id: id, viewer: 0, profile: identity.profile, catalog_sha256: "c".repeat(64), protocol_version: 2, engine_build_id: identity.engine_build_id, server_build_id: identity.server_build_id, next: "3", outcome: { outcome: "win", player: 0 } },
       partial: false,
       metadata: meta,
-      pools: { objects, stack, players, commanders },
+      pools: { objects, stack, players, commanders, looks: [[objects[0].handle, "art"]] },
       steps: [
         { cursor: "1", observation: { ...obs0, view: { ...obs0.view, ...refs } }, events: [] },
-        { cursor: "2", observation: { ...obs1, view: { ...obs1.view, ...refs } }, events: [] },
+        { cursor: "2", observation: { ...obs1, view: { ...obs1.view, ...refs } }, looks: [0], events: [] },
         { cursor: "3", observation: { ...obs2, view: { ...obs2.view, ...refs } }, events: [] },
       ],
       choices: [],
@@ -500,6 +508,7 @@ test("archived replay: owner/UI boundary, late completion, untrusted rejection, 
     const stored = JSON.parse((await f.coordinator.getReplay(OWNER, id)).json) as StoredReplay;
     assert.deepEqual(stored.steps.map(s => s.cursor), ["1", "2", "3"]);
     assert.equal(stored.steps[1]!.observation.decision?.token, "tok-final");
+    assert.deepEqual([stored.pools.looks, stored.steps.map(s => s.looks)], [[[objects[0].handle, "art"]], [undefined, [0], undefined]]);
     assert.deepEqual(stored.choices, [["tok-final", "Pass"]]);
     assert.equal(typeof exportAccount(f.db, OWNER).tables.game_replays[0]!.payload, "string");
     // HTTP replay route enforces owner/UI/no-store boundary and gzip round-trip.

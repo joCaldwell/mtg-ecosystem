@@ -249,6 +249,7 @@ pub(super) fn read_history(
     let mut defenders = BTreeSet::new();
     let mut participants = BTreeSet::new();
     let mut colors = BTreeSet::new();
+    let mut counted = None;
     let mut spent = ManaUnits::new();
     for record in records {
         if query.window == HistoryWindow::CommittedCast {
@@ -265,7 +266,12 @@ pub(super) fn read_history(
         }
         match &query.aggregate {
             HistoryAggregate::Exists {} => return Ok(1.into()),
-            HistoryAggregate::Count {} => total.add(&1.into()),
+            // CR 122.6: several players' one placement is a row each.
+            HistoryAggregate::Count {} => {
+                if counted.replace(&record.id) != Some(&record.id) {
+                    total.add(&1.into());
+                }
+            }
             HistoryAggregate::Sum { field } => total.add(&record.field(*field)?),
             // CR 119.3, 120.4, 800.4i: life and damage rows are keyed
             // by the affected player, including one who has left.
@@ -422,8 +428,10 @@ pub(super) fn history_matches(
         atom.matches_characteristics(characteristics) == Some(true)
     };
     let holds = |filter: &Pred, object: Option<ObjectId>, characteristics: &Characteristics| {
-        triggers::predicate_holds(filter, object.map(same_incarnation), &identity, &|atom| {
-            characteristic(atom, characteristics)
+        let object = object.map(same_incarnation);
+        triggers::all_hold(filter, &|atom| {
+            triggers::names(atom, object, &identity)
+                .unwrap_or_else(|| characteristic(atom, characteristics).into())
         })
     };
     let appearance_holds = |filter: &Pred, appearance: &HistoryAppearance| {
@@ -452,18 +460,18 @@ pub(super) fn history_matches(
         ) => {
             zone_matches(*from, *prior, actor)
                 && zone_matches(*to, *current, actor)
-                && triggers::predicate_holds(
-                    object,
-                    appearance.object.map(same_incarnation),
-                    &identity,
+                && triggers::all_hold(object, &|atom| match atom {
                     // CR 111.1, 111.7: a token that left is still known as one.
-                    &|atom| match atom {
-                        Atom::NotToken => {
-                            !(appearance.token || txn.is_token_card(appearance.components()))
-                        }
-                        atom => characteristic(atom, &appearance.characteristics),
-                    },
-                )
+                    Atom::NotToken => {
+                        (!(appearance.token || txn.is_token_card(appearance.components()))).into()
+                    }
+                    atom => {
+                        triggers::names(atom, appearance.object.map(same_incarnation), &identity)
+                            .unwrap_or_else(|| {
+                                characteristic(atom, &appearance.characteristics).into()
+                            })
+                    }
+                })
         }
         (
             HistoryEvent::CombatDeclaration {
@@ -523,24 +531,22 @@ pub(super) fn history_matches(
             },
         ) => {
             (!combat || *actual_combat)
-                && triggers::predicate_holds(
-                    source,
-                    facts.object.map(same_incarnation),
-                    &identity,
-                    // CR 702.76a, 702.173a: as it dealt the damage.
-                    &|atom| match atom {
-                        Atom::ControlledBy { .. } => facts.controller == context.controller,
-                        Atom::CommanderOf { .. } => {
-                            facts.commander || txn.commander_of(facts.components()).is_some()
-                        }
-                        Atom::SharesValue { .. } => context.spell.is_some_and(|spell| {
+                // CR 702.76a, 702.173a: as it dealt the damage.
+                && triggers::all_hold(source, &|atom| match atom {
+                    Atom::ControlledBy { .. } => (facts.controller == context.controller).into(),
+                    Atom::CommanderOf { .. } => {
+                        (facts.commander || txn.commander_of(facts.components()).is_some()).into()
+                    }
+                    Atom::SharesValue { .. } => (context.spell)
+                        .is_some_and(|spell| {
                             let mut types = triggers::CreatureTypeSet::default();
                             types.add(spell);
                             types.shared_by(&facts.characteristics)
-                        }),
-                        atom => characteristic(atom, &facts.characteristics),
-                    },
-                )
+                        })
+                        .into(),
+                    atom => triggers::names(atom, facts.object.map(same_incarnation), &identity)
+                        .unwrap_or_else(|| characteristic(atom, &facts.characteristics).into()),
+                })
         }
         (HistoryEvent::Life { gain }, HistoryFact::Life { gain: actual, .. }) => gain == actual,
         (HistoryEvent::Draw {}, HistoryFact::Drew {})
@@ -554,9 +560,16 @@ pub(super) fn history_matches(
         ) => {
             (!cycled || *actual)
                 && (card.is_empty()
-                    || became.is_some_and(|card| {
-                        Some(same_incarnation(card)) == context.source.map(same_incarnation)
-                    }))
+                    || match became {
+                        Some(became) if card.reads_characteristics() => {
+                            let printed = txn.physical_definition(became.card)?;
+                            holds(card, Some(*became), &printed.characteristics)
+                        }
+                        Some(became) => {
+                            Some(same_incarnation(*became)) == context.source.map(same_incarnation)
+                        }
+                        None => false,
+                    })
         }
         (
             HistoryEvent::KeywordAction { action },
@@ -565,14 +578,23 @@ pub(super) fn history_matches(
         // CR 122.1, 608.2i: the holder as it was just after the placement;
         // a player holding counters is no permanent.
         (
-            HistoryEvent::CountersPlaced { holder },
+            HistoryEvent::CountersPlaced { holder, counter },
             HistoryFact::CountersPlaced {
                 holder: Some(facts),
+                change,
                 ..
             },
         ) => {
             facts.zone == Zone::Battlefield
+                && (counter.as_ref()).is_none_or(|counter| *counter == change.counter)
                 && holds(holder, Some(facts.object), &facts.characteristics)
+        }
+        (HistoryEvent::BecomeTarget { of }, HistoryFact::Targeted { objects, spell }) => {
+            of.matches(*spell)
+                && context.source.is_some_and(|source| {
+                    let source = same_incarnation(source);
+                    objects.iter().any(|&id| same_incarnation(id) == source)
+                })
         }
         // CR 701.21a, 608.2h: the permanent as it last existed on the
         // battlefield.
@@ -622,6 +644,7 @@ pub(in crate::engine) fn zone_matches(
         | (HistoryZone::Hand, Some(Zone::Hand { .. }))
         | (HistoryZone::Graveyard, Some(Zone::Graveyard { .. }))
         | (HistoryZone::Exile, Some(Zone::Exile))
+        | (HistoryZone::Library, Some(Zone::Library { .. }))
         | (HistoryZone::Command, Some(Zone::Command { .. })) => true,
         (HistoryZone::OwnHand, Some(Zone::Hand { owner }))
         | (HistoryZone::OwnGraveyard, Some(Zone::Graveyard { owner })) => owner == actor,

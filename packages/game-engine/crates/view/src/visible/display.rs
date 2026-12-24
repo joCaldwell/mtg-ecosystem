@@ -410,7 +410,7 @@ impl VisibleCopyExceptions {
                         out.added_types.push(card_kind_str(*kind).to_owned());
                     }
                     for sup in remove_supertypes {
-                        out.removed_supertypes.push(supertype_str(*sup).to_owned());
+                        out.removed_supertypes.push(sup.word().to_owned());
                     }
                     any = true;
                 }
@@ -749,14 +749,6 @@ pub fn parse_card_kind(s: &str) -> Option<CardKind> {
         "planeswalker" => Some(CardKind::Planeswalker),
         "kindred" => Some(CardKind::Kindred),
         _ => None,
-    }
-}
-
-fn supertype_str(s: mtg_contracts::kir::Supertype) -> &'static str {
-    match s {
-        mtg_contracts::kir::Supertype::Legendary => "legendary",
-        mtg_contracts::kir::Supertype::Basic => "basic",
-        mtg_contracts::kir::Supertype::Snow => "snow",
     }
 }
 
@@ -1160,6 +1152,8 @@ pub fn beginning_step_label(step: mtg_contracts::BeginningStep) -> String {
         S::PrecombatMain => "precombat main phase",
         S::PostcombatMain => "postcombat main phase",
         S::SecondMain => "second main phase",
+        S::Main => "main phase",
+        S::Cleanup => "cleanup step",
     }
     .into()
 }
@@ -1187,6 +1181,7 @@ pub fn event_object_role_display(
         R::TurnedFaceUp => "Turned face up",
         R::Transformed => "Transformed",
         R::Spared => "Not destroyed",
+        R::Host => "Attached to",
         R::Subject => "Triggered by",
     };
     let saw = match role {
@@ -1206,6 +1201,7 @@ pub fn event_object_role_display(
         | R::CombatCounterpart
         | R::Chosen
         | R::ZoneChangeSuccessor
+        | R::Host
         | R::Subject => None,
     };
     (key, label.into(), saw.map(str::to_owned))
@@ -1220,7 +1216,6 @@ pub fn event_player_role_display(role: mtg_contracts::kir::EventPlayerRole) -> (
         R::ActivatingPlayer => "Activating player",
         R::DamagedPlayer => "Damaged player",
         R::DrawingPlayer => "Drawing player",
-        R::GainingPlayer => "Player gaining life",
         R::DefendingPlayer => "Defending player",
         R::AttackingPlayer | R::AttackingOpponent => "Attacking player",
         R::ActivePlayer => "Active player",

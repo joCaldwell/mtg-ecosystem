@@ -29,6 +29,18 @@ impl Instance<'_> {
         amount(self.keyword).ok_or_else(|| self.refuse("amount"))
     }
 
+    /// The printed N, or what "where X is" says of X (CR 107.3), read as its
+    /// triggered ability resolves.
+    pub(super) fn number(&self) -> Result<Amount, Failure> {
+        match self.keyword.bindings.as_deref() {
+            None => Ok(Amount::fixed(i64::from(self.n()?))),
+            Some([bound]) if is_x(self.keyword) => {
+                crate::operands::lower_number(&bound.value, Context::Triggered, &VarIds::default())
+            }
+            Some(_) => Err(self.refuse("amount")),
+        }
+    }
+
     /// Its cost, as an activated ability pays it.
     pub(super) fn cost(&self) -> Result<costs::Paid, Failure> {
         costs::keyword_paid(self.keyword, self.line)
@@ -173,6 +185,8 @@ const COST: &[&[&str]] = &[&["cost"]];
 const FROM: &[&[&str]] = &[&["from"]];
 const FILTER: &[&[&str]] = &[&["filter"]];
 const NUMBER: &[&[&str]] = &[&["amount"]];
+/// A number, or X and what it is.
+const NUMBER_OR_X: &[&[&str]] = &[&["amount"], &["amount", "bindings"]];
 const NUMBER_COST: &[&[&str]] = &[&["amount", "cost"]];
 
 /// A keyword that is only its name.
@@ -272,7 +286,8 @@ fn row(name: K) -> Option<Row> {
         | K::Mentor
         | K::Myriad
         | K::Training => creature(NONE, combat_trigger),
-        K::Frenzy | K::Mobilize | K::Poisonous => creature(NUMBER, combat_trigger),
+        K::Firebending | K::Mobilize => creature(NUMBER_OR_X, combat_trigger),
+        K::Frenzy | K::Poisonous => creature(NUMBER, combat_trigger),
         K::Ingest | K::Provoke => creature(NONE, combat_trigger),
         K::Exalted => permanent(NONE, combat_trigger),
         K::Prowess => creature(NONE, cast_trigger),
@@ -403,15 +418,16 @@ fn walked_land(filter: &ast::ObjectFilter) -> Option<Pred> {
         return None;
     }
     for supertype in strings(&filter.supertypes) {
-        atoms.push(match supertype.as_str() {
-            "snow" => Atom::Snow,
-            "legendary" => Atom::Legendary,
-            _ => return None,
+        atoms.push(Atom::Supertype {
+            supertype: kir::Supertype::named(supertype)
+                .filter(|word| *word != kir::Supertype::Basic)?,
         });
     }
     match strings(&filter.non_supertypes) {
         [] => {}
-        [basic] if basic == "basic" => atoms.push(Atom::NotBasic),
+        [basic] if basic == "basic" => atoms.push(Atom::NotSupertype {
+            supertype: kir::Supertype::Basic,
+        }),
         _ => return None,
     }
     match strings(&filter.subtypes) {
@@ -531,8 +547,11 @@ pub(crate) fn expand(instance: &Instance<'_>) -> Result<Recipe, Failure> {
         return Err(instance.refuse(&format!("field:{field}")));
     }
     // A fixed positive N; other amounts are not read. "X" is what
-    // bloodthirst defines it as.
-    if keyword.amount.is_some() && !(name == K::Bloodthirst && is_x(keyword)) {
+    // bloodthirst, or the line itself, defines it as.
+    if keyword.amount.is_some()
+        && keyword.bindings.is_none()
+        && !(name == K::Bloodthirst && is_x(keyword))
+    {
         instance.n()?;
     }
     let holds = match row.holder {

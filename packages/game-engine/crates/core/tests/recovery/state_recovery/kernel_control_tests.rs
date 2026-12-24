@@ -25,7 +25,8 @@ pub(crate) fn suspended_control() -> Game {
 pub(super) fn suspended_counted_draw() -> Game {
     let raw = r#"{"op":"kernel","node":{"seq":[{"keep":{"id":0,"node":{"optional":{"chooser":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"node":{"do":{"verb":"draw","player":{"player":"is","who":{"ref":"target","slot":0}},"amount":{"amount":"fixed","value":"2"}}}}}}},{"do":{"verb":"draw","player":{"player":"is","who":{"ref":"target","slot":0}},"amount":{"amount":"fixed","value":"0"}}},{"do":{"verb":"gain_life","player":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"amount":{"amount":"fixed","value":"0"}}},{"do":{"verb":"gain_life","player":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"amount":{"amount":"var","of":{"ref":"past","of":{"past":"kept","id":0},"role":"amount"}}}}]},"source_block":0}"#;
     let prep = edict_prep(|_, p| {
-        (p.targets[0].domain, p.instructions) = (TargetDomain::AnyPlayer, vec![j(raw)]);
+        let player = kir::TargetKind::player(kir::PlayerExpr::EachPlayer);
+        (p.targets[0].things, p.instructions) = (vec![player], vec![j(raw)]);
     });
     let mut g = cast_edict(prep);
     pick_flag(&mut g, Flag::Accept);
@@ -42,7 +43,11 @@ pub(super) fn suspended_counted_draw() -> Game {
 pub(crate) fn suspended_computed_payment() -> Game {
     let raw = r#"{"op":"kernel","node":{"if_pays":{"payer":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"payment":{"term":"mana","cost":{"generic":{"amount":"count","set":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"type","kind":"land"},{"atom":"untapped"},{"atom":"controlled_by","player":{"player":"is","who":{"ref":"controller","role":"spell_controller"}}}]}},"colored":[]}},"node":{"do":{"verb":"gain_life","player":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"amount":{"amount":"fixed","value":"1"}}}}},"source_block":0}"#;
     let prep = edict_prep(|_, p| {
-        (p.targets[0].domain, p.instructions) = (TargetDomain::OpponentPlayer, vec![j(raw)]);
+        let you = kir::PlayerExpr::you(kir::Context::Spell);
+        let opponent = kir::TargetKind::player(kir::PlayerExpr::OpponentsOf {
+            player: Box::new(you),
+        });
+        (p.targets[0].things, p.instructions) = (vec![opponent], vec![j(raw)]);
     });
     let mut g = cast_edict(prep);
     assert_eq!(g.next_test_decision().reason, Reason::OptionalEffect);

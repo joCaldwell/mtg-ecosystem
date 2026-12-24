@@ -38,13 +38,16 @@ pub(super) fn lower(
             ) => {
                 let spells = named::acted_target(cx, id)
                     .and_then(|slot| cx.program.targets.iter().find(|t| t.slot == slot))
-                    .and_then(|target| target.filter.as_ref())
-                    .is_some_and(|filter| {
-                        !filter.types.is_empty()
-                            && filter
-                                .types
-                                .iter()
-                                .all(|kind| matches!(kind, CardKind::Instant | CardKind::Sorcery))
+                    .is_some_and(|target| {
+                        let spell =
+                            |kind: &CardKind| matches!(kind, CardKind::Instant | CardKind::Sorcery);
+                        (target.things.iter()).all(|kind| {
+                            kind.is.0.iter().any(|atom| match atom {
+                                Atom::Type { kind } => spell(kind),
+                                Atom::AnyType { kinds } => kinds.iter().all(spell),
+                                _ => false,
+                            })
+                        })
                     });
                 (set, spells)
             }

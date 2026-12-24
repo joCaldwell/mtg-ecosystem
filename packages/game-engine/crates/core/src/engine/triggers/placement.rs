@@ -659,7 +659,8 @@ fn begin_trigger_targets(
     placement: TriggerPlacement,
     stack_id: StackId,
 ) -> Result<(), String> {
-    if !txn.unbound_modes(txn.top()?)? && stack_costs::announces_zero_targets(txn)? {
+    if !txn.unbound_modes(txn.top()?)? && txn.announces_no_targets()? {
+        targets::store_no_targets(txn, stack_id)?;
         return txn.place_entity_trigger(placement, stack_id);
     }
     txn.rules_mut().frame = Frame::TriggerTargets {
@@ -750,20 +751,14 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                     trigger.ability,
                     trigger.controller,
                 )?;
-                let targeted = match trigger.ability {
-                    EffectiveTriggerAbility::Gained { .. }
-                    | EffectiveTriggerAbility::FaceDown { .. }
-                    | EffectiveTriggerAbility::Intrinsic { .. }
-                    | EffectiveTriggerAbility::Granted { .. }
-                    | EffectiveTriggerAbility::Emblem { .. } => {
-                        let ability = txn.effective_trigger(trigger.source_key, trigger.ability)?;
-                        !ability.program.targets.is_empty() || ability.modal.is_some()
-                    }
-                    EffectiveTriggerAbility::Followup { creator, cursor } => !txn
-                        .resolution_trigger_program(ResolutionTriggerKey { creator, cursor })?
-                        .targets
-                        .is_empty(),
-                    EffectiveTriggerAbility::Rule { .. } => false,
+                let targeted = if txn.has_definition(trigger.ability)? {
+                    let ability = txn.effective_trigger(trigger.source_key, trigger.ability)?;
+                    !ability.program.targets.is_empty() || ability.modal.is_some()
+                } else if let Some(key) = trigger.ability.followup() {
+                    let (program, modal) = txn.resolution_trigger_text(key)?;
+                    !program.targets.is_empty() || modal.is_some()
+                } else {
+                    false
                 };
                 // CR 701.27g: the transform count as an ability is put on
                 // the stack, or as a delayed trigger was created.
@@ -855,7 +850,7 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
             placement,
             stack_id,
         } => {
-            if !txn.top_has_target_domain()? {
+            if !txn.top_has_required_targets()? {
                 txn.rules_mut().pending = None;
                 return txn.reject_trigger_placement(
                     placement,
@@ -866,65 +861,16 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
             if txn.unbound_modes(txn.top()?)? {
                 return txn.bind_trigger_modes(placement, stack_id);
             }
-            let mixed_stack = txn
-                .program()?
-                .targets
-                .first()
-                .is_some_and(|t| t.domain == TargetDomain::StackOrBattlefield)
-                && matches!(
-                    txn.state
-                        .rules
-                        .pending
-                        .as_ref()
-                        .ok_or("missing trigger target input")?
-                        .one()?,
-                    Candidate::Stack { .. }
-                );
-            let program = txn.program()?;
-            let route = program.targets.first().and_then(TargetSpec::route);
-            if program.uses_mixed_entity_targets() || route == Some(TargetRoute::Entity) {
-                return txn.bind_trigger_entity_targets(placement, stack_id);
+            txn.store_targets(stack_id)?;
+            // CR 603.3d, 601.2d: the division follows the targets.
+            if txn.begin_division(stack_id)? {
+                txn.rules_mut().frame = Frame::TriggerDivide {
+                    placement,
+                    stack_id,
+                };
+                return Ok(());
             }
-            if !mixed_stack
-                && matches!(
-                    route,
-                    Some(TargetRoute::Object | TargetRoute::StackOrBattlefield)
-                )
-            {
-                return txn.bind_trigger_object_targets(placement, stack_id);
-            }
-            let input = txn
-                .rules_mut()
-                .pending
-                .take()
-                .ok_or("missing trigger target input")?;
-            let stack_slots = route == Some(TargetRoute::Stack);
-            let players = if stack_slots || mixed_stack {
-                txn.store_stack_targets(stack_id, input.stack_targets()?)?;
-                Vec::new()
-            } else {
-                input.players()?
-            };
-            let top = txn
-                .rules_mut()
-                .stack
-                .last_mut()
-                .ok_or("missing targeted trigger")?;
-            if top.id != stack_id {
-                return Err("targeted trigger identity invariant".into());
-            }
-            let StackKind::Triggered { trigger_id, .. } = top.kind else {
-                return Err("targeted trigger kind invariant".into());
-            };
-            top.player_targets = players;
-            top.payment.paid = Some(top.payment.total.clone());
-            let controller = top.controller;
-            txn.record_event(Event::TriggerPlaced {
-                trigger_id,
-                stack_id,
-                player: controller,
-            })?;
-            txn.rules_mut().frame = Frame::TriggerOrder { placement };
+            txn.place_entity_trigger(placement, stack_id)?;
         }
         Frame::TriggerDivide {
             placement,

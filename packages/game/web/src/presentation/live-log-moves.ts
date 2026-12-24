@@ -393,6 +393,11 @@ export function emitMoves(lines: Lines, before: View, view: View, was: ReadonlyM
         else leads(to.owner, 'graveyard', to, ` went to the graveyard${words}`, ...why);
         break;
       case 'exile':
+        // CR 702.170a: plotting is a special action, so only this move says it; an effect that plots is `designated`'s.
+        if (source === 'hand' && to.exile_permission?.designation === 'plotted' && !events.some((e) => e.kind === 'object_designated' && e.object === to.handle)) {
+          lines.add(to.owner, ['Plotted ', { object: to }], { did: { what: 'keyword', cards: [to], phrase: ['plotted ', { object: to }] } });
+          break;
+        }
         // CR 406.3: a face-down card reads by its name to a seat core lets look at it.
         if (source === 'library' && !why.length) lines.group(to.owner, 'Exiled', to.face_down && to.oracle_id ? { oracle_id: to.oracle_id, shows: 'front' } : to, { after: [' from the library'], what: 'exiled' });
         else lines.group(to.owner, ` was exiled${source && source !== 'battlefield' ? words : ''}`, to, { after: why, subject: true, what: 'exiled' });

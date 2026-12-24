@@ -12,6 +12,7 @@
 //! - `players`: player, turn/phase, hand-size, life-total, player-counter, and designation clauses.
 
 mod board;
+pub(crate) use board::status_atom;
 mod players;
 
 use super::*;

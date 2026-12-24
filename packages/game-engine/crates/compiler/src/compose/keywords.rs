@@ -82,10 +82,6 @@ use triggered_entry::{
 pub(crate) use ward_grants::Holder;
 use ward_grants::ward;
 
-fn target(domain: TargetDomain, filter: Option<PermanentFilter>) -> TargetSpec {
-    TargetSpec::enchant(domain, filter)
-}
-
 fn trigger_on(pattern: EventPattern, program: SpellProgram) -> TriggeredAbility {
     trigger_on_if(pattern, None, program)
 }
@@ -153,17 +149,21 @@ fn payments(keyword: CastKeyword, cost: &CastOption) -> Amount {
 fn delayed_created(block: u32, step: BeginningStep, of: u32, verb: Verb) -> Instruction {
     kernel(
         kir::Node::Delayed {
-            event: kir::DelayedEvent::step(step, PlayerExpr::EachPlayer, None),
+            ability: Box::new(TriggeredAbility::created(
+                kir::EventPattern::StepBegins {
+                    step,
+                    active: PlayerExpr::EachPlayer,
+                },
+                SpellProgram::instructions(SpellTiming::Instant)
+                    .with_instructions([Instruction::act(verb, block)]),
+            )),
+            waits: kir::Waits::next(),
             take: vec![kir::Take {
                 id: 0,
                 from: kir::TakeFrom::Past {
                     of: kir::Past::Kept { id: of },
                 },
             }],
-            program: Box::new(
-                SpellProgram::instructions(SpellTiming::Instant)
-                    .with_instructions([Instruction::act(verb, block)]),
-            ),
         },
         block,
     )

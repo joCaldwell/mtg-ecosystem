@@ -9,8 +9,8 @@ use mtg_contracts::kir::{
 use super::super::super::Task;
 use super::measured_object;
 use crate::engine::{
-    AttackDefender, EntryAttack, PlayerId, Quantity, Resolving, RulesTxn, StackInstance, condition,
-    history_query,
+    AttackDefender, EntryAttack, PlayerId, Quantity, Resolving, RulesTxn, StackInstance, TargetUse,
+    condition, history_query,
 };
 
 impl RulesTxn {
@@ -111,11 +111,11 @@ fn denoted_player_is(
             }
             Some(player) => vec![player],
         },
-        Ref::Target { slot } => {
-            let Some(&player) = txn.bound_player_target(entry, *slot as usize) else {
+        Ref::Target { slot, member } => {
+            let Some(player) = entry.targets.player(TargetUse::of(slot, member)) else {
                 return Ok(Resolved::Absent(AbsentReason::NotChosen));
             };
-            if frame.legal_targets.get(*slot as usize) != Some(&true) {
+            if !frame.legal(TargetUse::of(slot, member)) {
                 return Ok(Resolved::Absent(AbsentReason::IllegalTarget));
             }
             vec![player]
@@ -195,17 +195,32 @@ fn denoted_player_of(
             };
             vec![owner]
         }
+        // CR 108.3, 608.2b: each owner of a group's legal picks.
+        PlayerExpr::OwnerOf {
+            object: Ref::Target { slot, member: None },
+        } if (txn.entry(frame.stack_id)?.targets.group(*slot)).len() > 1 => {
+            let picks = txn.legal_kernel_object_targets(frame, &[*slot])?;
+            let owners = (picks.iter())
+                .map(|object| txn.state.rules.cards.get(&object.card).map(|c| c.owner))
+                .collect::<Option<BTreeSet<_>>>()
+                .ok_or("missing owned card")?;
+            if owners.is_empty() {
+                return Ok(Resolved::Absent(AbsentReason::IllegalTarget));
+            }
+            txn.apnap_seats().filter(|p| owners.contains(p)).collect()
+        }
         PlayerExpr::ControllerOf { object } | PlayerExpr::OwnerOf { object } => {
             let owner = matches!(player, PlayerExpr::OwnerOf { .. });
-            if let Ref::Target { slot } = object {
-                if frame.legal_targets.get(*slot as usize) != Some(&true) {
-                    return Ok(Resolved::Absent(AbsentReason::IllegalTarget));
-                }
-                // CR 601.2c: "up to" targets may leave a slot unchosen.
-                if matches!(frame.target_facts.get(*slot as usize), Some(None)) {
+            if let Ref::Target { slot, member } = object {
+                let at = TargetUse::of(slot, member);
+                // CR 601.2c: "up to" targets may leave a pick unchosen.
+                if txn.entry(frame.stack_id)?.targets.pick(at).is_none() {
                     return Ok(Resolved::Absent(AbsentReason::NotChosen));
                 }
-                let target = txn.kernel_target_facts(frame, *slot)?;
+                if !frame.legal(at) {
+                    return Ok(Resolved::Absent(AbsentReason::IllegalTarget));
+                }
+                let target = txn.kernel_target_facts(frame, at)?;
                 vec![if owner {
                     target.object().ok_or("missing target object facts")?.owner
                 } else {
@@ -223,7 +238,7 @@ fn denoted_player_of(
     Ok(Resolved::Present(players))
 }
 
-pub(in crate::engine::kir) fn denoted_players_in_frame(
+pub(in crate::engine) fn denoted_players_in_frame(
     txn: &RulesTxn,
     frame: &Resolving,
     task: Option<&Task>,

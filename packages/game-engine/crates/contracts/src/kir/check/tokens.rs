@@ -265,7 +265,7 @@ impl Walk<'_, '_> {
                 who: Ref::Target { .. } | Ref::ChosenOpponent,
             } => {}
             PlayerExpr::ControllerOf {
-                object: Ref::Target { slot },
+                object: Ref::Target { slot, .. },
             } if self.target_records_controller(*slot) => {}
             PlayerExpr::ControllerOf {
                 object: Ref::EventObject { .. },
@@ -338,8 +338,8 @@ impl Walk<'_, '_> {
                 .rev()
                 .find(|(var, _, single)| var == id && *single)
                 .and_then(|(_, set, _)| copy_original(OriginalDomain::Chosen(set))),
-            Ref::Target { slot } => {
-                self.domain(*slot)?;
+            Ref::Target { slot, .. } => {
+                self.target(*slot)?;
                 self.env
                     .targets
                     .get(*slot as usize)
@@ -418,36 +418,21 @@ pub(crate) enum CopyOriginal {
 /// `PermanentCopyTokensV1` for [`CopyOriginal::Permanent`], so a build
 /// that only copies tokens refuses a wider original.
 pub(crate) fn copy_original(domain: OriginalDomain<'_>) -> Option<CopyOriginal> {
-    let tokens = |predicate: Option<&Pred>| predicate.is_some_and(|p| p.0.contains(&Atom::Token));
+    let tokens = |filter: &Pred| filter.0.contains(&Atom::Token);
     match domain {
-        OriginalDomain::Target(target) if target.domain.is_battlefield_permanent() => Some(
-            if target.domain == TargetDomain::ControlledBattlefieldPermanent
-                && tokens(
-                    target
-                        .filter
-                        .as_ref()
-                        .and_then(|filter| filter.predicate.as_ref()),
-                )
-            {
-                CopyOriginal::Token
-            } else {
-                CopyOriginal::Permanent
-            },
-        ),
-        // CR 707.2: a card in a graveyard, or the one an earlier step moved
-        // from there; the engine makes no token of an instant or sorcery
-        // card (CR 111.5).
-        OriginalDomain::Target(TargetSpec {
-            domain:
-                TargetDomain::OwnGraveyardCard
-                | TargetDomain::OwnGraveyardCreatureCard
-                | TargetDomain::GraveyardCard { .. },
-            ..
-        }) => Some(CopyOriginal::Permanent),
+        // CR 707.2: a permanent, or a card in a graveyard; the engine makes
+        // no token of an instant or sorcery card (CR 111.5).
+        OriginalDomain::Target(target) => match target.route()? {
+            TargetRoute::Object => Some(match target.permanent() {
+                Some(is) if is.names_you() && tokens(is) => CopyOriginal::Token,
+                _ => CopyOriginal::Permanent,
+            }),
+            _ => None,
+        },
         OriginalDomain::Chosen(SetExpr::Matching {
             zone: ZoneExpr::Battlefield,
             filter,
-        }) => Some(if tokens(Some(filter)) {
+        }) => Some(if tokens(filter) {
             CopyOriginal::Token
         } else {
             CopyOriginal::Permanent
@@ -469,7 +454,7 @@ pub fn copy_capabilities(targets: &[TargetSpec], node: &Node, out: &mut BTreeSet
             return;
         };
         let domain = match original {
-            Ref::Target { slot } => targets.get(*slot as usize).map(OriginalDomain::Target),
+            Ref::Target { slot, .. } => targets.get(*slot as usize).map(OriginalDomain::Target),
             Ref::BoundVar { id } => {
                 // Sibling scopes may reuse a binder id, so every choice or
                 // object for-each (CR 608.2f) that binds it is classified:

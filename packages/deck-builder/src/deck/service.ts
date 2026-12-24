@@ -1,3 +1,4 @@
+import { chosenPrinting, type Allocation, type ChosenPrinting } from "../printings.ts";
 import { forgetDeckLook } from "../preferences.ts";
 import { forgetFiledDeck } from "../folders.ts";
 import { memoRead } from "../read-context.ts";
@@ -232,8 +233,8 @@ export function listDecks(db: Database, actor: Actor): DeckSummary[] {
     .prepare(
       `SELECT d.id, d.name, d.category, CASE WHEN p.id IS NOT NULL THEN d.parent_id END AS parent_id, p.name AS parent_name, d.color_identity,
               d.revision, d.edit_version, d.created_at, COALESCE(e.edited_at, d.created_at) AS edited_at, d.visibility, d.slug,
-              COALESCE((SELECT SUM(quantity) FROM deck_cards dc
-                        WHERE dc.deck_id = d.id AND dc.role != 'companion' AND dc.maybe = 0), 0) AS card_count,
+              (SELECT TOTAL(quantity) FROM deck_cards dc
+                        WHERE dc.deck_id = d.id AND dc.role != 'companion' AND dc.maybe = 0) AS card_count,
               (SELECT COUNT(*) FROM proposal_items pi JOIN proposals pr ON pr.id = pi.proposal_id
                WHERE pr.deck_id = d.id AND pr.status = 'open' AND pi.status = 'pending') AS pending_items,
               (SELECT COUNT(*) FROM document_edits de
@@ -836,6 +837,7 @@ export function unshortlistCard(db: Database, actor: Actor, deckId: number, orac
 // ---------- the deck view ----------
 
 export interface DeckCardView extends ResolvedPrice {
+  printings?: ChosenPrinting[];
   oracle_id: string;
   name: string;
   mana_cost: string | null;
@@ -888,11 +890,22 @@ function readDeck(db: Database, actor: Actor, deckId: number, opts: { pricesFor?
       `SELECT c.oracle_id, c.name, c.mana_cost, c.cmc, c.type_line, c.oracle_text,
               c.power, c.toughness, c.loyalty, c.color_identity, c.ci_mask, c.layout, c.faces_json,
               c.commander_legality, c.is_commander, c.image_small, c.image_normal, c.image_art_crop, c.artist, c.retired,
-              dc.slot_id, dc.role, dc.maybe, dc.maybe_note, dc.quantity
+              dc.slot_id, dc.role, dc.maybe, dc.maybe_note, dc.quantity, dc.printings AS picks
        FROM deck_cards dc JOIN cards c ON c.oracle_id = dc.oracle_id
        WHERE dc.deck_id = ? ORDER BY c.name`,
     )
-    .all(deckId) as unknown as (DeckCardView & Pick<ManaCard, "layout" | "faces_json">)[]);
+    .all(deckId) as unknown as (DeckCardView & { picks: string } & Pick<ManaCard, "layout" | "faces_json">)[]).map(({ picks, ...card }) => {
+      if (picks !== "[]") {
+        card.printings = (JSON.parse(picks) as Allocation[]).map(p => chosenPrinting(db, card.oracle_id, p, prices.currency));
+        const art = card.printings[0]?.printing;
+        if (art?.image_normal) {
+          card.image_normal = card.image_small = art.image_normal;
+          card.image_art_crop = art.image_art_crop;
+          card.artist = art.artist;
+        }
+      }
+      return card;
+    });
 
   const tagRows = db
     .prepare("SELECT oracle_id, tag_id FROM deck_card_tags WHERE deck_id = ?")
@@ -926,7 +939,7 @@ function readDeck(db: Database, actor: Actor, deckId: number, opts: { pricesFor?
        FROM proposal_items pi
        JOIN proposals p ON p.id = pi.proposal_id
        LEFT JOIN deck_cards dc ON dc.deck_id = p.deck_id AND dc.oracle_id = pi.oracle_id
-       WHERE p.deck_id = ? AND p.status = 'open' AND pi.status = 'pending' ORDER BY pi.id`,
+       WHERE p.deck_id = ? AND p.status = 'open' AND pi.status = 'pending' AND pi.action != 'printing' ORDER BY pi.id`,
     )
     .all(deckId) as unknown as PendingItem[]);
 
@@ -1092,6 +1105,21 @@ function computeState(
   // sits outside the 100.
   const cost = { ...estimateCost(deckCards), currency: prices.currency, store: prices.store, as_of: prices.as_of, source: prices.source };
 
+  const chosen = { cents: 0, copies: 0, selected: 0, unpriced: 0, cheapest_unpriced: 0 };
+  for (const card of deckCards) {
+    chosen.copies += card.quantity;
+    if (card.cents == null) chosen.cheapest_unpriced += card.quantity;
+    let defaults = card.quantity;
+    for (const p of card.printings ?? []) {
+      defaults -= p.quantity;
+      chosen.selected += p.quantity;
+      if (p.cents == null) chosen.unpriced += p.quantity;
+      else chosen.cents += p.cents * p.quantity;
+    }
+    if (card.cents == null) chosen.unpriced += defaults;
+    else chosen.cents += card.cents * defaults;
+  }
+
   // Price projection follows membership's one-copy add/cut and whole-card
   // parking rules. Simulate by oracle id so copies and unpriced distinct cards
   // stay correct when several proposals touch the same card (§4.4).
@@ -1146,6 +1174,7 @@ function computeState(
     mana: analyzeMana(cards),
     type_counts: typeCounts,
     cost,
+    ...(chosen.selected ? { chosen } : {}),
   };
 }
 

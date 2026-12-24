@@ -1,5 +1,5 @@
 //! Tap-damage prediction for mana-production triggers.
-use crate::engine::triggers::{TriggerEventWitness, mana_producer_holds};
+use crate::engine::triggers::{TriggerEventWitness, holds};
 use crate::engine::{
     AttachmentHost, Color, CondCtx, FunctioningZone, Instruction, ManaEffect, Object, ObjectId,
     PlayerId, Quantity, RulesTxn, StackKind, mana_permanents,
@@ -17,8 +17,7 @@ enum TapStruck {
 }
 
 /// Whom a trigger on a tap hits, when it has no condition, limit or choice
-/// and only deals one fixed amount. No static makes it trigger again
-/// (`kir::check_additional_trigger_cause`).
+/// and only deals one fixed amount.
 fn tap_hit(ability: &mtg_contracts::TriggeredAbility) -> Option<(TapStruck, &Quantity)> {
     let condition = &ability.condition;
     let plain = condition.intervening_if().is_none()
@@ -140,7 +139,7 @@ pub(in crate::engine) fn tap_effects(
                     && (outputs.is_empty()
                         || produced
                             .is_none_or(|kind| kind.among(outputs.iter().flatten().copied())))
-                    && mana_producer_holds(txn, Some(holder), &pred, facts, players, &identity)
+                    && holds(&pred, Some(&facts), players, facts.facts.object, &identity)
             }
             _ => false,
         };

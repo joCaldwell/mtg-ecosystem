@@ -1,7 +1,7 @@
 //! Generate answers from the permitted shape and feed them through the real viewer receipt.
 use mtg_contracts::{Color, Quantity};
-use mtg_core::{Answer as A, JointRule as J, PayAnswer as PA, Shape as S, *};
-use std::collections::{BTreeMap, BTreeSet};
+use mtg_core::{Answer as A, PayAnswer as PA, Shape as S, *};
+use std::collections::BTreeMap;
 
 fn next(seed: &mut u64, count: usize) -> usize {
     *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
@@ -28,34 +28,7 @@ fn sample(shape: &Shape, seed: &mut u64) -> Answer {
                     picks.push(opts);
                 }
             }
-            let cnt = |c: &u32| picks.iter().flatten().filter(|i| *i == c).count();
-            let in_r = |a: u32, b: u32, v: usize| (a as usize..=b as usize).contains(&v);
-            let ok = rules.iter().all(|r| match r {
-                J::WeightAtLeast { .. } => pick_feasible(
-                    slots,
-                    std::slice::from_ref(r),
-                    &mut picks.clone(),
-                    slots.len(),
-                ),
-                J::Distinct { slots } => {
-                    let mut seen = BTreeSet::new();
-                    slots
-                        .iter()
-                        .all(|&s| picks[s as usize].iter().all(|i| seen.insert(i)))
-                }
-                J::PickedAtMost { candidates, count } => {
-                    candidates.iter().all(|c| cnt(c) <= *count as usize)
-                }
-                J::Filled { slots, min, max } => in_r(
-                    *min,
-                    *max,
-                    slots
-                        .iter()
-                        .filter(|&&s| !picks[s as usize].is_empty())
-                        .count(),
-                ),
-            });
-            if ok {
+            if rules.iter().all(|rule| rule.holds(&picks)) {
                 break A::Pick { picks };
             }
         },

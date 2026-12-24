@@ -1,92 +1,29 @@
 //! Target slot names, targeting/retargeting/attachment/division prompts, and original targets.
 
-use super::{PROMPT_LIMIT, Prompt, colour, counted, counter_name, kind_name, nouns, title};
+use super::{PROMPT_LIMIT, Prompt, counted, counter_name, nouns};
 use crate::engine::decision_context::object_candidate_text;
 use crate::engine::{
-    Candidate, CreaturePowerFilter, Decision, DecisionContext, Frame, Instruction, ObjectId,
-    OriginalTarget, PermanentFilter, Quantity, Reason, ResolutionChoice, Rules, RulesTxn, Shape,
-    Slot, StackTargetClass, TargetDomain, TargetSpec, Viewer, spell_copy,
+    Candidate, Decision, DecisionContext, Frame, Instruction, ObjectId, OriginalTarget, Quantity,
+    Reason, ResolutionChoice, Rules, RulesTxn, Shape, Slot, TargetSpec, Viewer, spell_copy,
 };
-use mtg_contracts::kir::{Amount, CounterSelection, Node, Ref, Verb};
+use mtg_contracts::kir::{Amount, CounterSelection, Node, PlayerExpr, Pred, Ref, TargetKind, Verb};
 use std::borrow::Cow;
 
-/// CR 115.1: the target's whole description in at most 36 characters, or
-/// the domain's words when it has no further condition; "Target" when a
-/// condition has no words or the whole description is longer.
+/// CR 115.1: the target's whole description in at most 36 characters, its
+/// type when that is longer, or "Target" when a condition has no words.
 pub(super) fn target_name(spec: &TargetSpec) -> String {
-    use TargetDomain::*;
-    if let Some(label) = nouns::target_noun(spec)
-        .map(|noun| noun.label())
-        .filter(|label| label.chars().count() <= 36)
-    {
-        return label;
+    if spec.things == TargetKind::any_target() {
+        return "Any target".into();
     }
-    if spec.filter.as_ref().is_some_and(|f| f.predicate.is_some())
-        || matches!(
-            &spec.domain,
-            Stack {
-                predicate: Some(_),
-                ..
-            }
-        )
-    {
+    let Some(whole) = nouns::described(spec) else {
         return "Target".into();
-    }
-    let mut role = match &spec.domain {
-        OpponentPlayer => "Opponent",
-        AnyPlayer => "Player",
-        PlayerOrPlaneswalker => "Player or planeswalker",
-        AnyDamageTarget => "Any target",
-        StackOrBattlefield => "Spell or permanent",
-        PlayerGraveyardCards { .. } => "Cards in one graveyard",
-        OwnGraveyardCard => "Card in your graveyard",
-        OwnGraveyardCreatureCard => "Creature card in your graveyard",
-        GraveyardCard {
-            opponents_only: true,
-        } => "Card in an opponent's graveyard",
-        GraveyardCard { .. } => "Card in a graveyard",
-        Stack { classes, .. } if classes == &[StackTargetClass::Spell] => "Spell",
-        Stack { classes, .. } if classes.contains(&StackTargetClass::Spell) => "Spell or ability",
-        Stack { .. } => "Ability",
-        BattlefieldPermanent | ControlledBattlefieldPermanent => "Permanent",
-    }
-    .to_owned();
-    if let Some(filter) = &spec.filter {
-        if !filter.types.is_empty() {
-            role = title(
-                &filter
-                    .types
-                    .iter()
-                    .map(kind_name)
-                    .collect::<Vec<_>>()
-                    .join(" or "),
-            );
-        }
-        for excluded in filter
-            .non_types
-            .iter()
-            .map(kind_name)
-            .chain(filter.non_colors.iter().map(colour))
-        {
-            role = format!("Non{} {}", excluded.to_lowercase(), role.to_lowercase());
-        }
-        if filter.tapped {
-            role = format!("Tapped {}", role.to_lowercase());
-        }
-        if filter.opponent {
-            role.push_str(" an opponent controls");
-        }
-        if let Some(power) = &filter.power {
-            role.push_str(&match power {
-                CreaturePowerFilter::AtLeast { value } => format!(" with power ≥{value}"),
-                CreaturePowerFilter::AtMost { value } => format!(" with power ≤{value}"),
-            });
-        }
-    }
-    if spec.domain == ControlledBattlefieldPermanent {
-        role.push_str(" you control");
-    }
-    role
+    };
+    [Some(whole), nouns::target_type(spec)]
+        .into_iter()
+        .flatten()
+        .map(|noun| noun.label())
+        .find(|label| label.chars().count() <= 36)
+        .unwrap_or_else(|| "Target".into())
 }
 
 /// The one thing every share in `nodes` is, with the word for giving it out.
@@ -233,8 +170,9 @@ pub(super) fn describe(
             verb = Some("Target");
             let prompt = if one.is_some_and(|s| s.subject.is_some()) {
                 if matches!(
-                    txn.program().ok().and_then(|p| p.per_player_targets()),
-                    Some(mtg_contracts::kir::PlayerExpr::OpponentsOf { .. })
+                    (txn.program().ok())
+                        .and_then(|p| p.targets.iter().find_map(|spec| spec.number.each.as_ref())),
+                    Some(PlayerExpr::OpponentsOf { .. })
                 ) {
                     "Up to 1 per opponent"
                 } else {
@@ -279,12 +217,8 @@ pub(super) fn describe(
                 .and_then(|def| def.spell.as_ref())
                 .and_then(|s| s.targets.first());
             let prompt = match spec {
-                Some(s) if s.domain == TargetDomain::AnyPlayer => "Attach to a player",
-                Some(s)
-                    if s.filter
-                        .as_ref()
-                        .is_some_and(PermanentFilter::requires_creature) =>
-                {
+                Some(s) if s.is_player() => "Attach to a player",
+                Some(s) if s.permanent().is_some_and(Pred::only_creatures) => {
                     "Attach to a creature"
                 }
                 _ => "Choose what to attach to",

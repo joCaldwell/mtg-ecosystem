@@ -15,19 +15,20 @@ mod replacement;
 mod scopes;
 mod spells;
 
+pub(super) use amounts::condition_amount;
 pub use amounts::{cda_amount, pt_modifier_amount};
-pub(super) use amounts::{condition_amount, condition_set};
-use amounts::{condition_supported, layered_predicate, predicate_in_layer, pt_operand};
+use amounts::{condition_supported, pt_operand};
 use combat::validate_combat_rule;
 pub use combat::{
     CombatAct, CombatObstacle, CombatOther, CombatRule, CombatSays, CombatWanted,
     ContributionValue, CostContribution, DamageAssignment, Declaration, UntapStepRule,
 };
-use continuous::{layer4_scope, validate_continuous, validate_define_power_toughness};
 pub(super) use continuous::{member_read, modifier_member};
+use continuous::{validate_continuous, validate_define_power_toughness};
 use damage::damage_event_valid;
 pub use damage::{
-    DamageEvent, DamageKindFilter, EventRecipients, PreventionAmount, damage_source_pred_valid,
+    DamageDealer, DamageEvent, DamageKindFilter, EventRecipients, PreventionAmount,
+    damage_source_pred_valid,
 };
 pub(crate) use entry::entry_choice;
 pub use entry::{
@@ -50,7 +51,7 @@ pub use replacement::{ReplacementOrigin, TokenAugmentCount, TokenChange};
 pub(in crate::kir) use replacement::{counted_change, move_subject, uncast_entrant};
 pub(crate) use scopes::declaration_pred_valid;
 pub(super) use scopes::enchants_player;
-use scopes::{action_scope_valid, declaration_scope_valid, host_bound, scope_valid};
+use scopes::{action_scope_valid, declaration_scope_valid, host_bound, scope_answered, scope_told};
 use spells::validate_spell_or_player_rule;
 pub use spells::{
     ActivationBan, ActivationProhibition, Allowance, CastOrigin, HandSizeChange, LookAudience,
@@ -258,14 +259,22 @@ pub enum StaticRule {
         player: PlayerExpr,
         allowance: Allowance,
     },
-    /// CR 603.2d: when `cause` causes a triggered ability of a permanent
-    /// in `affects` to trigger, that ability triggers `count` additional
-    /// times. `cause` is read as a trigger's event is, with "you" this
-    /// static's controller.
+    /// CR 603.2d: when a triggered ability of a permanent in `affects`
+    /// triggers, because of `cause` if there is one, that ability triggers
+    /// `count` additional times. `cause` is read as a trigger's event is,
+    /// with "you" this static's controller.
     AdditionalTriggers {
         affects: Scope,
-        cause: EventPattern,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cause: Option<EventPattern>,
         count: u32,
+    },
+    /// CR 603.2: "[cause] doesn't cause abilities to trigger": none does, or
+    /// only those of permanents in `affects` don't.
+    NoTriggers {
+        cause: EventPattern,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        affects: Option<Scope>,
     },
     /// CR 401.5: look at or reveal the top card of each named player's library.
     LookPermission {
@@ -565,6 +574,7 @@ impl StaticRule {
                 affects, targets, ..
             } => std::iter::once(affects).chain(targets).collect(),
             Self::AdditionalTriggers { affects, .. } => vec![affects],
+            Self::NoTriggers { affects, .. } => affects.iter().collect(),
             Self::Replacement { replacement } => replacement.event.scopes(),
             Self::DamageCantBePrevented { event } => event.scopes().collect(),
             Self::RestrictStackActions
@@ -936,6 +946,7 @@ fn validate_rule(
         | StaticRule::AdditionalLandPlays { .. }
         | StaticRule::Skip { .. }
         | StaticRule::AdditionalTriggers { .. }
+        | StaticRule::NoTriggers { .. }
         | StaticRule::RevealAsDrawn
         | StaticRule::LinkedExileLook
         | StaticRule::LookPermission { .. }

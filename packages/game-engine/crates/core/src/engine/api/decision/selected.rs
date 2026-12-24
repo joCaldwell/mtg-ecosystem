@@ -70,26 +70,6 @@ impl PendingInput {
             .map(|slot| slot.iter().map(object).collect())
             .collect()
     }
-    /// CR 601.2c: the player each picked target was picked for, in pick
-    /// order; empty when no target slot names a player.
-    pub(in crate::engine) fn pick_players(&self) -> Result<Vec<PlayerId>, String> {
-        let (Answer::Pick { picks }, Shape::Pick { slots, .. }) =
-            (&self.answer, &self.decision.shape)
-        else {
-            return Ok(vec![]);
-        };
-        let mut players = vec![];
-        for (slot, picked) in slots.iter().zip(picks) {
-            let (SlotRole::Target { .. }, Some(subject)) = (slot.role, slot.subject) else {
-                continue;
-            };
-            let Candidate::Player { player } = self.decision.candidate(subject)? else {
-                return Err("target pick subject is not a player".into());
-            };
-            players.extend(picked.iter().map(|_| *player));
-        }
-        Ok(players)
-    }
     pub(in crate::engine) fn object(&self) -> Result<ObjectId, String> {
         let Candidate::Object { object } = self.one()? else {
             return Err("expected an object".into());
@@ -112,15 +92,6 @@ impl PendingInput {
             .map(|c| match c {
                 Candidate::Player { player } => Ok(*player),
                 _ => Err("expected a player".into()),
-            })
-            .collect()
-    }
-    pub(in crate::engine) fn stack_targets(&self) -> Result<Vec<StackId>, String> {
-        self.rows()?
-            .into_iter()
-            .map(|c| match c {
-                Candidate::Stack { stack } => Ok(*stack),
-                _ => Err("expected a stack target".into()),
             })
             .collect()
     }

@@ -2,14 +2,15 @@
 //! are menu labels only; an optional question keeps its own words.
 
 use super::{PROMPT_LIMIT, choices, colour, counter_name, nouns, offers, title};
-use crate::engine::{CreatureRestriction, Quantity, TargetDomain, TargetSpec};
+use crate::engine::{CreatureRestriction, Quantity, TargetSpec};
 use mtg_contracts::kir::{
     Amount, Atom, CardPick, Change, ChoiceDomain, ClearedStatus, ColorsValue, CombatAct,
     CombatObstacle, CombatOther, CombatRule, CombatSays, DayNight, EventChange, Fixed,
     InspectSource, InspectVisibility, InstallableRule, KeywordAction, Lasting,
     LibraryPartitionDestination, Node, ObjectDesignation, PlayAction, PlayerCounterKind,
     PlayerDesignation, PlayerExpr, PlayerResult, Ref, ReplacedEvent, SetExpr, SpellCostChange,
-    SpellRuleGift, TokenPart, TokenSpec, TurnPart, ValueDomain, Verb, ZoneExpr,
+    SpellRuleGift, SubtypeFamily, SubtypesValue, TokenPart, TokenSpec, TurnPart, ValueDomain, Verb,
+    ZoneExpr,
 };
 use mtg_view::{keyword_name, keyword_text};
 
@@ -95,26 +96,55 @@ fn continuous(changes: &[Change]) -> Option<String> {
     (!gives.is_empty()).then(|| format!("Give {}", and_list(&gives)))
 }
 
-/// CR 613.4b: the size `changes` first sets the one target, or the source
-/// itself, to.
-fn set_size(what: &SetExpr, changes: &[Change], targets: &[TargetSpec]) -> Option<String> {
-    let Change::SetPowerToughness {
-        power: Some(power),
-        toughness: Some(toughness),
-    } = changes.first()?
-    else {
+/// CR 613.1d-e, 613.4b: the size `changes` sets the one target, or the source
+/// itself, to, and the creature types it then has: "Become a 3/3 Elk". Only new
+/// types and colors may come before the size.
+fn set_size(
+    what: &SetExpr,
+    changes: &[Change],
+    targets: &[TargetSpec],
+    fits: impl Fn(&String) -> bool,
+) -> Option<String> {
+    let mut becomes = String::new();
+    for change in changes {
+        match change {
+            Change::SetPowerToughness {
+                power: Some(power),
+                toughness: Some(toughness),
+            } => {
+                let size = format!("{}/{}", power.as_fixed()?, toughness.as_fixed()?);
+                becomes.insert_str(0, &size);
+                break;
+            }
+            Change::Subtypes {
+                family: SubtypeFamily::Creature,
+                subtypes: SubtypesValue::Listed { subtypes },
+                ..
+            } => subtypes.iter().for_each(|name| {
+                becomes.push(' ');
+                becomes.push_str(name);
+            }),
+            Change::SetCardTypes { .. } | Change::Colors { .. } => {}
+            _ => return None,
+        }
+    }
+    if !becomes.starts_with(|c: char| c.is_ascii_digit()) {
         return None;
-    };
-    let size = format!("{}/{}", power.as_fixed()?, toughness.as_fixed()?);
+    }
+    if becomes.contains(' ') {
+        becomes = format!("{} {becomes}", nouns::article(&becomes));
+    }
     match what {
         SetExpr::One {
             object: Ref::Source,
-        } => Some(format!("Become {size}")),
+        } => Some(format!("Become {becomes}")).filter(fits),
         SetExpr::One {
-            object: Ref::Target { slot },
+            object: Ref::Target { slot, .. },
         } => {
-            let noun = nouns::target_noun(targets.get(*slot as usize)?)?;
-            Some(title(&format!("{} becomes {size}", noun.target())))
+            let named = nouns::target_noun(targets.get(*slot as usize)?)
+                .map(|noun| title(&format!("{} becomes {becomes}", noun.target())));
+            let short = format!("Make it {becomes}");
+            named.into_iter().chain([short]).find(fits)
         }
         _ => None,
     }
@@ -160,15 +190,10 @@ fn player_action(
             who: Ref::AttachedPlayer,
         } => "Enchanted player",
         PlayerExpr::Is {
-            who: Ref::Target { slot },
+            who: Ref::Target { slot, .. },
         } => {
             let target = targets.get(*slot as usize)?;
-            if target.announcement.optional
-                || !matches!(
-                    target.domain,
-                    TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer
-                )
-            {
+            if !target.number.is_one() || !target.is_player() {
                 return None;
             }
             let noun = nouns::target_noun(target)?;
@@ -244,7 +269,7 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
     };
     let named = |action: &str, what: &SetExpr| match what {
         SetExpr::One {
-            object: Ref::Target { slot },
+            object: Ref::Target { slot, .. },
         } => target(action, *slot),
         SetExpr::Targets { slots } if slots.len() == 1 => target(action, slots[0]),
         SetExpr::Matching { zone, filter } => {
@@ -383,14 +408,14 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         Verb::AddMana { .. } => "Add mana".into(),
         Verb::Search { .. } => "Search library".into(),
         Verb::Counter { what } => match what {
-            Ref::Target { slot } => target("Counter", *slot),
+            Ref::Target { slot, .. } => target("Counter", *slot),
             _ => None,
         }
         .unwrap_or_else(|| "Counter".into()),
         Verb::AdditionalLandPlays { .. } => "Play extra lands".into(),
         Verb::Attach { what, to } => match (what, to) {
-            (Ref::Target { slot }, _) => target("Attach", *slot),
-            (_, Ref::Target { slot }) => target("Attach to", *slot),
+            (Ref::Target { slot, .. }, _) => target("Attach", *slot),
+            (_, Ref::Target { slot, .. }) => target("Attach to", *slot),
             _ => None,
         }
         .unwrap_or_else(|| "Attach".into()),
@@ -407,12 +432,12 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
             ) = (what, changes.first())
             {
                 let copied = match of {
-                    Ref::Target { slot } => target("Become a copy of", *slot),
+                    Ref::Target { slot, .. } => target("Become a copy of", *slot),
                     _ => None,
                 };
                 return Some(copied.unwrap_or_else(|| "Become a copy".into()));
             }
-            return set_size(what, changes, targets).filter(fits).or_else(|| {
+            return set_size(what, changes, targets, fits).or_else(|| {
                 let gives = continuous(changes).or_else(|| first_change(changes))?;
                 let to = format!("{gives} to");
                 let named = match what {
@@ -656,7 +681,13 @@ pub(super) fn compound_words(node: &Node, targets: &[TargetSpec], limit: usize) 
             KeywordAction::Explore => "Explore".into(),
             KeywordAction::Tempt => "The Ring tempts you".into(),
             KeywordAction::ManifestDread => "Manifest dread".into(),
-            KeywordAction::Surveil | KeywordAction::Exert => inner(body, limit)?,
+            KeywordAction::Surveil
+            | KeywordAction::Exert
+            | KeywordAction::Scry
+            | KeywordAction::Shuffle
+            | KeywordAction::Search
+            | KeywordAction::Proliferate
+            | KeywordAction::CommitCrime => inner(body, limit)?,
         },
         Node::Optional { chooser, node, .. } if chooser.is_you() => inner(node, limit)?,
         Node::BindObjects { body, .. } | Node::ForEach { body, .. } => inner(body, limit)?,

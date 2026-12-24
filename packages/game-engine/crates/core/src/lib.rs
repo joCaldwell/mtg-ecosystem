@@ -33,6 +33,8 @@ pub mod testkit;
 // re-exports them (see testkit.rs).
 pub use engine::decision_context::refusal_reason;
 pub use engine::history_query::{HistoryFact, HistoryId, HistoryRecord};
+/// How often a description was asked a fact its reader lacks (CR 613).
+pub use engine::object_facts::unsupplied_facts;
 #[allow(unused_imports)]
 pub(crate) use engine::*;
 pub use engine::{
@@ -70,19 +72,18 @@ pub use engine::{
     SampledWorldProjection, ScenarioConfig, ScenarioInitial, SearchCapture, SearchCaptureData,
     SearchContext, SearchRejection, SeatHypothesis, SetupAction, SetupOutcome, SetupPhase, Shape,
     Slot, SlotRole, Snapshot, SnapshotVerifier, SnapshotWriteInfo, Space, StackBefore, StackHandle,
-    StackId, StackTargetList, StackTargetRef, StepRef, TableKeywordAction, TargetEntity,
-    TraceEvidence, TraceMode, TraceRecord, TraceVerification, TriggerEventRead,
-    TriggerEventWitness, TriggerHandle, TriggerId, TriggerOccurrenceId, TriggerPlacementFailure,
-    TriggerSourceRef, TurnAdvance, TurnBefore, TurnState, TurnStep, ValidatedPod,
-    ValidatedResponse, Viewer, VisibleAbility, VisibleAttacker, VisibleBatchCause, VisibleBound,
-    VisibleChoosing, VisibleCommander, VisibleCommanderReturnChoice, VisibleCostChange,
-    VisibleDamageEffectCandidate, VisibleDuration, VisibleEffect, VisibleEffectSource,
-    VisibleEmblem, VisibleEntityTarget, VisibleGrantedAbility, VisibleObject, VisiblePaidCosts,
-    VisiblePaidCounters, VisiblePaidObject, VisiblePendingTrigger, VisiblePile, VisiblePlayer,
-    VisibleScheduleChange, VisibleSetup, VisibleSetupPhase, VisibleSetupPlayer, VisibleStackEntry,
-    VisibleStackOutcome, VisibleStackTarget, VisibleTableEvent, VisibleTarget, VisibleToken,
-    VisibleTriggerAbility, VisibleTriggered, Vote, Work, WorldProposal, Zone, ZoneAction,
-    ZoneRedirect, admit_dynamic_pod, distinct_payment_choices, granted_triggered,
+    StackId, StepRef, TableKeywordAction, TargetEntity, TraceEvidence, TraceMode, TraceRecord,
+    TraceVerification, TriggerEventRead, TriggerEventWitness, TriggerHandle, TriggerId,
+    TriggerOccurrenceId, TriggerPlacementFailure, TriggerSourceRef, TurnAdvance, TurnBefore,
+    TurnState, TurnStep, ValidatedPod, ValidatedResponse, Viewer, VisibleAbility, VisibleAttacker,
+    VisibleBatchCause, VisibleBound, VisibleChoosing, VisibleCommander,
+    VisibleCommanderReturnChoice, VisibleCostChange, VisibleDamageEffectCandidate, VisibleDuration,
+    VisibleEffect, VisibleEffectSource, VisibleEmblem, VisibleGrantedAbility, VisibleObject,
+    VisiblePaidCosts, VisiblePaidCounters, VisiblePaidObject, VisiblePendingTrigger, VisiblePile,
+    VisiblePlayer, VisibleScheduleChange, VisibleSetup, VisibleSetupPhase, VisibleSetupPlayer,
+    VisibleStackEntry, VisibleStackOutcome, VisibleStackTarget, VisibleTableEvent, VisibleTarget,
+    VisibleToken, VisibleTriggerAbility, VisibleTriggered, Vote, Work, WorldProposal, Zone,
+    ZoneAction, ZoneRedirect, admit_dynamic_pod, distinct_payment_choices, granted_triggered,
     inspect_dynamic_deck, json_integers_js_safe, match_profile, playable_oracle_ids, policy_digest,
     validate_pod,
 };
@@ -105,7 +106,7 @@ pub use engine::{
     VisibleCreatureRestriction, VisibleCreatureRestrictionKind, VisibleEffectKind,
     VisibleEntrySelection, VisibleExileDesignation, VisibleKeyword, VisibleMana, VisibleManaRule,
     VisibleObjectDesignation, VisiblePickFate, VisiblePlayerRule, VisibleUnmet,
-    card_type_name_label, counter_kind_label, event_object_role_display,
+    card_type_name_label, counter_kind_label, event_object_role_display, event_player_role_display,
 };
 pub use engine::{ChosenOption, Declaration, OptionRef, Proposal};
 pub use engine::{CombatForecast, CombatForecastResult, CommanderDamageForecast, ForecastLoss};

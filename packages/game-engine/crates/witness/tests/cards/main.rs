@@ -9,6 +9,7 @@ mod artifact_lands;
 mod attachments;
 mod attack_costs;
 mod board_start;
+mod bot_choices;
 mod card_movement;
 mod cast_prohibitions;
 mod changeling;
@@ -57,6 +58,7 @@ mod installed_rules;
 mod keyword_parts;
 mod keywords;
 mod lasting_durations;
+mod layered_reads;
 mod library;
 mod library_exile_until;
 mod mana_production;
@@ -81,6 +83,7 @@ mod player_counters;
 mod player_counts;
 mod player_rules;
 mod preparation;
+mod qualities;
 mod removal_wipes;
 mod repeat_process;
 mod replacement_prevention;
@@ -302,6 +305,7 @@ fn placed_on_creature(g: &mtg_core::testkit::Game, seat: u8) -> bool {
         window: kir::HistoryWindow::Turn,
         player: HistoryPlayer::Controller,
         event: HistoryEvent::CountersPlaced {
+            counter: None,
             holder: kir::Pred(vec![kir::Atom::Type {
                 kind: mtg_contracts::CardKind::Creature,
             }]),

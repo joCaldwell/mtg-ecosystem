@@ -12,6 +12,8 @@ const PRIMAL_COMMAND: &str = record!("350f5c0a-563f-41c5-8f7b-10f409bb4d3b");
 const SWAT: &str = record!("ae120613-97d6-4393-b39d-c3e6c076f5d6");
 const EXCLUSION_MAGE: &str = record!("fd28fe55-36cd-4242-8dd4-edb58fbb9895");
 const WILLBENDER: &str = record!("0aae277e-e58e-4115-b5fd-0459451e17ec");
+const PATCH_UP: &str = record!("34a7026f-c6ca-4d89-8364-fd60fb613634");
+const SPHINX: &str = record!("516101be-be39-4d84-8fee-d8a79930dd0a");
 
 #[test]
 fn spell_and_ability_retargeting_scenarios() {
@@ -57,6 +59,13 @@ fn spell_and_ability_retargeting_scenarios() {
             "any; 0H Willbender; 1H Lightning Bolt; 0B Grizzly Bears; 1B Grizzly Bears; 0B Island*5; 1B Mountain; libs Forest*8",
             "cast_down 0; req; pay 4..=6; settle; pass; play 1 t=2 pay=9 prio; pass 3; face_up 0; pay 7,8; t s0; restore; choice; t 3; req; restore; settle",
             "zone 2=B; zone 3=G1",
+        ),
+        (
+            "CR 115.7a: shunt can't move a target to a card its group's total refuses",
+            &[SHUNT, PATCH_UP, SPHINX],
+            "any; 0H Patch Up; 0G Grizzly Bears; 0G Sphinx of the Second Sun; 0B Plains*3; 1H Shunt; 1B Mountain*3; libs Forest*8",
+            "cast 0; t 1; pay 3,4,5; pass; cast 6; t s0; pay 7,8,9; settle",
+            "zone 1=B; zone 2=G0",
         ),
     ]);
 }

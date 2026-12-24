@@ -559,8 +559,8 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
     txn.validate_commander_state()?;
     txn.validate_actions_state()?;
 
-    // CR 608.2h: a retained row is an earlier incarnation's, last seen on
-    // the battlefield.
+    // CR 608.2h, 702.26b: a retained row is an earlier incarnation's or a
+    // phased-out permanent's, last seen on the battlefield.
     let ledger = &s.rules.departed_facts;
     if !ledger
         .windows(2)
@@ -574,7 +574,7 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
             || s.rules
                 .objects
                 .get(&object.card)
-                .is_some_and(|o| o.id == object)
+                .is_some_and(|o| o.id == object && o.phased_out.is_none())
         {
             return Err("snapshot departed facts invariant".into());
         }
@@ -622,14 +622,6 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
         txn.validate_stack_bindings(stack)?;
         txn.validate_stack_cast_history(stack)?;
         let program = txn.program_for(stack)?;
-        if stack.announced_targets.len() != 4
-            || stack
-                .announced_targets
-                .iter()
-                .any(|a| a.len() != stack.targets.len())
-        {
-            return Err("snapshot target announcement invariant".into());
-        }
         let incomplete_top = index + 1 == s.rules.stack.len()
             && (matches!(
                 txn.underlying_mana_frame(&s.rules.frame)?,
@@ -641,10 +633,7 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
                     | Frame::HybridCost { .. }
                     | Frame::AnnounceX { .. }
                     | Frame::AnnounceCounterRemoval { .. }
-                    | Frame::EntityTargets { .. }
                     | Frame::Targets { .. }
-                    | Frame::StackTargets { .. }
-                    | Frame::PlayerTargets { .. }
                     | Frame::Mana { .. }
                     | Frame::SpendMana { .. }
                     | Frame::ChosenObjectCost { .. }
@@ -656,12 +645,8 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
                 && !txn.is_spell_copy(stack)));
         // CR 601.2c, 601.2f, 602.2b: targets are bound before the cost
         // locks, so a locked entry keeps them even when the game ends unpaid.
-        if (!incomplete_top
-            || stack.payment.lock.is_some()
-            || !stack.declaration.target_players.is_empty())
-            && !txn.announced_target_count_valid(program, stack)?
-        {
-            return Err("snapshot announced target invariant".into());
+        if !incomplete_top || stack.payment.lock.is_some() || !stack.targets.unannounced() {
+            txn.validate_targets(stack)?;
         }
         if !txn.division_valid(program, stack)? {
             return Err("snapshot division invariant".into());
@@ -714,11 +699,8 @@ fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
         | Frame::HybridCost { cast }
         | Frame::AnnounceX { cast }
         | Frame::AnnounceCounterRemoval { cast }
-        | Frame::EntityTargets { cast }
         | Frame::Divide { cast }
         | Frame::Targets { cast }
-        | Frame::StackTargets { cast }
-        | Frame::PlayerTargets { cast }
         | Frame::Mana { cast }
         | Frame::SpendMana { cast }
         | Frame::ChosenObjectCost { cast, .. }
@@ -786,11 +768,8 @@ fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
                         | Frame::HybridCost { .. }
                         | Frame::AnnounceX { .. }
                         | Frame::AnnounceCounterRemoval { .. }
-                        | Frame::EntityTargets { .. }
                         | Frame::Divide { .. }
                         | Frame::Targets { .. }
-                        | Frame::PlayerTargets { .. }
-                        | Frame::StackTargets { .. }
                 ) && (!cast.mana_activations.is_empty() || cast.undo_mana))
                 || (matches!(
                     txn.underlying_mana_frame(&s.rules.frame)?,
@@ -813,19 +792,7 @@ fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
                 }
                 txn.mana_due(top, cast)?;
             }
-            let target_stage = matches!(
-                stage,
-                Frame::EntityTargets { .. }
-                    | Frame::Targets { .. }
-                    | Frame::PlayerTargets { .. }
-                    | Frame::StackTargets { .. }
-            );
-            if target_stage
-                && txn.program()?.uses_mixed_entity_targets()
-                && !matches!(stage, Frame::EntityTargets { .. })
-            {
-                return Err("snapshot mixed entity target frame invariant".into());
-            }
+            let target_stage = matches!(stage, Frame::Targets { .. });
             if (target_stage
                 || matches!(
                     stage,
@@ -835,16 +802,13 @@ fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
                         | Frame::AnnounceX { .. }
                         | Frame::AnnounceCounterRemoval { .. }
                 ))
-                && txn.bound_target_count(top) != 0
+                && !top.targets.unannounced()
             {
                 return Err("snapshot announcement target invariant".into());
             }
             // CR 601.2b-c: the X or payments announced leave that many
             // targets to choose.
-            if target_stage
-                && txn.program()?.variable_target_count().is_some()
-                && !txn.top_has_target_domain()?
-            {
+            if target_stage && !txn.top_has_required_targets()? {
                 return Err("snapshot announced target invariant".into());
             }
             if matches!(
@@ -853,9 +817,8 @@ fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
                     | Frame::SpendMana { .. }
                     | Frame::ChosenObjectCost { .. }
                     | Frame::Payment { .. }
-            ) && !txn.announced_target_count_valid(txn.program()?, top)?
-            {
-                return Err("snapshot payment target invariant".into());
+            ) {
+                txn.validate_targets(top)?;
             }
             if let Frame::ChosenObjectCost { counter_source, .. } = stage {
                 txn.validate_chosen_cost_frame(top, cast, *counter_source)?;
