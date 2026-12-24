@@ -274,6 +274,7 @@ const accountApi = {
   suggest: (slug: string, input: { note: string; changes: Array<{ add?: string; cut?: string; reason?: string }> }) => request<{ ok: true }>("POST",`/api/public/decks/${encodeURIComponent(slug)}/suggestions`,input),
   moderationQueue: () => request<ModerationQueue>("GET","/api/admin/reports"),
   moderate: (id:number, action:ModerationAction, reason:string) => request<ModerationQueue>("POST",`/api/admin/reports/${id}`,{action,reason}),
+  paperPrintings: (oracleId: string) => request<{ printings: import("@mtg-ecosystem/deck-builder/contracts").Printing[] }>("GET", `/api/cards/${oracleId}/paper-printings`),
   tableCard: (oracleId: string) => request<{ card: TableCard }>("GET", `/api/cards/${oracleId}/table`),
   /** With the table this tab holds, an unchanged one is not sent again. */
   getPlaytest: (deckId: number, held?: { id: string; version: number }) =>
@@ -308,9 +309,10 @@ const accountApi = {
   hideLogEntry: (deckId: number, logId: number, hidden: boolean) =>
     request<StateResponse>("PATCH", `/api/decks/${deckId}/log/${logId}`, { hidden }),
   publicDeck: (slug: string) => request<{ deck: PublicDeckState }>("GET", `/api/public/decks/${encodeURIComponent(slug)}`),
-  publicExport: (slug: string, opts: { categories?: boolean; includeMaybe?: boolean } = {}) => {
+  publicExport: (slug: string, opts: { printings?: boolean; categories?: boolean; includeMaybe?: boolean } = {}) => {
     const params = new URLSearchParams();
     if (opts.categories === false) params.set("categories", "off");
+    if (opts.printings === false) params.set("printings", "off");
     if (opts.includeMaybe) params.set("include_maybe", "on");
     return request<{ name: string; text: string; card_count: number; line_count: number }>("GET", `/api/public/decks/${encodeURIComponent(slug)}/export?${params}`);
   },
@@ -332,6 +334,7 @@ const accountApi = {
     deckId: number,
     oracleId: string,
     patch: Partial<{
+      printings: import("@mtg-ecosystem/deck-builder/contracts").Allocation[];
       slot_id: number | null;
       secondary_slot_ids: number[];
       role: DeckCard["role"];
@@ -465,6 +468,7 @@ const accountApi = {
     const params = new URLSearchParams();
     if (opts.categories === false) params.set("categories", "off");
     if (opts.oracleIds !== undefined) params.set("oracle_ids", opts.oracleIds.join(","));
+    if (opts.printings === false) params.set("printings", "off");
     if (opts.includeMaybe) params.set("include_maybe", "on");
     return request<ExportResult>("GET", `/api/decks/${deckId}/export?${params}`);
   },

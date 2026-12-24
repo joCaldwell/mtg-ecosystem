@@ -62,7 +62,7 @@ export function ImportDialog({ folder, deckId = null, onClose, onApplied, onCrea
   function write(text: string) {
     setPaste(text);
     // Line numbers mean other lines once the list is edited.
-    if (choices.left_out) setChoices({ ...choices, left_out: undefined });
+    if (choices.left_out || choices.printings) setChoices({ ...choices, left_out: undefined, printings: undefined });
   }
   function close() {
     if (busy) return;
@@ -78,7 +78,7 @@ export function ImportDialog({ folder, deckId = null, onClose, onApplied, onCrea
   async function commit(diff: ImportDiff) {
     setBusy(true); setError(null);
     try {
-      const settled = shownChoices(diff);
+      const settled = { ...shownChoices(diff), printings: choices.printings };
       const result = guestMode ? await importGuest(deckId, deckName, category, paste, diff.revision, note, settled) : await applyImportDraft(api, {
         deckId: deckId ?? created.current, name: deckName, category, paste, note, choices: settled, revision: diff.revision,
       }, id => { created.current = id; setName(deckName); });

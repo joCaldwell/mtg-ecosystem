@@ -135,11 +135,11 @@ function resolver(db: Database, choice: PriceSource, currency?: Currency) {
 // copy or its Collectors' Edition one, at a fraction of the real price.
 // Scryfall reports legality per card, not per printing, so `legalities` says
 // "legal" on those too; the set type is what tells them apart.
-function isPlayablePaper(p: ScryfallPrinting): boolean {
+export function isPlayablePaper(p: ScryfallPrinting): boolean {
   return (p.games ?? []).includes("paper") && !p.oversized && p.set_type !== "memorabilia";
 }
 
-function toCents(price: string | null | undefined): number | null {
+export function toCents(price: string | null | undefined): number | null {
   if (price == null || !/^\d+(\.\d+)?$/.test(price)) return null;
   return Math.round(Number(price) * 100);
 }

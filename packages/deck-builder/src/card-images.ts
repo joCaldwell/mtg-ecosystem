@@ -7,6 +7,7 @@
  * and Scryfall asks clients to cache what they download for at least 24 hours:
  * https://scryfall.com/docs/api/rate-limits
  */
+import { catalogFace } from "./printings.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { gunzipSync } from "node:zlib";
 import { CARD_IMAGE_ROUTE, FACE, MANAGED, scryfallImage, validWebp } from "./image-source.ts";
@@ -71,6 +72,7 @@ function imageCatalog(db: Database, gate: Gate, offered: Offered, store: Promise
       faces = await loading;
     }
     if (faces.has(face)) return "store";
+    if (await gate(() => catalogFace(db, face))) return "fallback";
     // Only the first read waits. A reseed replaces the last validated
     // catalog atomically, and a transient failure keeps that catalog usable.
     if (!refresh && Date.now() >= expires) {

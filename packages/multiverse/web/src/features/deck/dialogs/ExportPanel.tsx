@@ -10,6 +10,7 @@ export function ExportPanel() {
   const { deckId } = useDeck();
   const { deck, cards } = useDeckState();
   const { matches } = useSharedDeckView();
+  const [printings, setPrintings] = useState(true);
   const [filtered, setFiltered] = useState(matches.active);
   const [categories, setCategories] = useState(!matches.active);
   // When every match is on the maybe list, a filtered export without it would
@@ -24,10 +25,10 @@ export function ExportPanel() {
   useEffect(() => () => window.clearTimeout(copiedTimer.current), []);
 
   const oracleIds = filtered ? [...matches.cardIds].sort() : undefined;
-  const queryKey = JSON.stringify([deckId, categories, includeMaybe, oracleIds, deck.revision]);
+  const queryKey = JSON.stringify([deckId, printings, categories, includeMaybe, oracleIds, deck.revision]);
   // Keep a previous scope's response from being copied while the new export loads.
   const exported = useQuery(
-    async () => ({ key: queryKey, result: await api.exportDeck(deckId, { categories, oracleIds, includeMaybe }) }),
+    async () => ({ key: queryKey, result: await api.exportDeck(deckId, { printings, categories, oracleIds, includeMaybe }) }),
     [queryKey], { resources: ["deck"], deckId },
   );
   const result = exported.data?.key === queryKey && !exported.error ? exported.data.result : null;
@@ -59,6 +60,7 @@ export function ExportPanel() {
     <Stack gap={5}>
       <Row gap={6} wrap>
         <Checkbox checked={filtered} onChange={setFiltered} disabled={!matches.active && !filtered} label="Only current filter matches" />
+        {cards.some(c => c.printings) && <Checkbox checked={printings} onChange={setPrintings} label="Include chosen printings" />}
         <Checkbox checked={includeMaybe} onChange={setIncludeMaybe} label="Include maybe list" />
         <Checkbox checked={categories} onChange={setCategories} label="Include categories" />
       </Row>

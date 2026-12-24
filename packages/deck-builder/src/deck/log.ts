@@ -27,7 +27,7 @@ export function decisionReason(reason: unknown): string {
 export interface LogCardInput {
   oracle_id: string;
   card_name: string;
-  action: "add" | "cut" | "role";
+  action: "add" | "cut" | "role" | "printing";
   quantity?: number;
   item_id?: number | null;
   reason?: string;
@@ -124,7 +124,7 @@ export function writeLog(
 export interface LogCard {
   oracle_id: string;
   card_name: string;
-  action: "add" | "cut" | "role";
+  action: "add" | "cut" | "role" | "printing";
   quantity: number;
   item_id: number | null;
   reason: string;
@@ -241,7 +241,7 @@ export function getLogEntry(db: Database, actor: Actor, logId: number): LogEntry
 export interface CardDecision {
   log_id: number;
   kind: LogKind;
-  action: "add" | "cut" | "role";
+  action: "add" | "cut" | "role" | "printing";
   revision: number;
   /** The proposer's reason for the item, if it came from a proposal. */
   reason: string;

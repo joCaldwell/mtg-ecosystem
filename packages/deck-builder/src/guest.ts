@@ -24,6 +24,8 @@ const target = z.int().min(0).max(1000).nullable();
 const slot = z.strictObject({ name, target_min: target, target_max: target });
 const brief = z.strictObject({ thesis: z.string().max(16000), constraints_md: z.string().max(16000) });
 const fields = z.strictObject({
+  printings: z.array(z.strictObject({ id: oid, set: z.string().regex(/^[A-Z0-9]{1,10}$/), number: z.string().min(1).max(40),
+    quantity: z.int().min(1).max(MAX_COPIES), finish: z.enum(["nonfoil", "foil", "etched"]) })).max(MAX_COPIES).optional(),
   role: z.enum(["commander", "companion", "card"]), quantity: z.int().min(1).max(MAX_COPIES),
   maybe_note: z.string().max(2000), slot_id: key.nullable(),
   secondary_slot_ids: z.array(key).max(32), tag_ids: z.array(key).max(64),
@@ -53,7 +55,7 @@ const action = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("search"), query: z.string().max(1000), filter: z.boolean(), tokens: z.boolean(),
     sort: z.enum(SEARCH_SORTS), limit: z.int().min(1).max(MAX_RESULTS) }),
   z.strictObject({ kind: z.literal("export"), options: z.strictObject({
-    categories: z.boolean().optional(), includeMaybe: z.boolean().optional(), oracleIds: z.array(oid).max(300).optional(),
+    printings: z.boolean().optional(), categories: z.boolean().optional(), includeMaybe: z.boolean().optional(), oracleIds: z.array(oid).max(300).optional(),
   }) }),
   z.strictObject({ kind: z.literal("table") }),
   z.strictObject({ kind: z.literal("preview"), text: paste, choices: importChoices.optional() }),
@@ -105,7 +107,7 @@ export function guestDeck(db: Database, body: unknown) {
     const main = deck.cards.filter(c => !c.maybe);
     if (main.length) applyChanges(db, actor, id, main.map(c => ({
       action: "add", oracle_id: c.oracle_id, role: c.role, quantity: c.quantity, ...assignments(c),
-    })), { kind: "edit" });
+    })), { kind: "edit", printings: new Map(main.filter(c => c.printings).map(c => [c.oracle_id, c.printings!])) });
     for (const c of deck.cards) if (c.maybe) {
       shortlistCard(db, actor, id, c.oracle_id, c.maybe_note);
       const p = assignments(c);
@@ -158,8 +160,9 @@ export function guestDeck(db: Database, body: unknown) {
       brief: { thesis: view.brief.thesis, constraints_md: view.brief.constraints_md },
       tags: view.tags.map(t => ({ id: tags.project(t.id), name: t.name })),
       slots: view.slots.map(({ id, name, target_min, target_max }) => ({ id: slots.project(id), name, target_min, target_max })),
-      cards: cards.map(({ oracle_id, quantity, role, maybe, maybe_note, slot_id, secondary_slot_ids, tag_ids }) =>
-        ({ oracle_id, quantity, role, maybe, maybe_note, slot_id, secondary_slot_ids, tag_ids })),
+      cards: cards.map(({ oracle_id, quantity, role, maybe, maybe_note, slot_id, secondary_slot_ids, tag_ids, printings }) =>
+        ({ oracle_id, quantity, role, maybe, maybe_note, slot_id, secondary_slot_ids, tag_ids,
+          printings: printings?.map(({ id, set, number, finish, quantity }) => ({ id, set, number, finish, quantity })) })),
     });
     if (!next.success || Buffer.byteLength(JSON.stringify(next.data)) > 384000) throw new ServiceError("This deck exceeds the browser deck limits.");
     const state: DeckState = {
