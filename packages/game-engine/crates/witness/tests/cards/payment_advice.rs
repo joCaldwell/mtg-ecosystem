@@ -377,6 +377,26 @@ fn payment_advice_pays_what_it_names() {
             "",
         ),
         (
+            // CR 119.4, 601.2h: the damage changes no creature that is owed.
+            &[record!("0c936582-d4c0-4da8-bc7e-49da5a433939"), doubled[0]][..],
+            "any; 0H Bone Splinters; 0B Caves of Koilos; 0B Grizzly Bears; 1B Grizzly Bears",
+            "cast 0; t 3",
+            "chk life 0=39; pickc 2",
+        ),
+        (
+            &[record!("1e414a4f-6e76-4cbe-9c69-d52852cd5bc0"), brass][..],
+            "any; 0B Heartfire Immolator; 0B City of Brass; 1B Grizzly Bears",
+            "act 0; t 2",
+            "chk zone 0=G0",
+        ),
+        (
+            // CR 605.3a: two lands stay, where six lands would strand both Signets.
+            &[signet, record!("77637eff-2963-4402-88f3-ca346f762fc8")][..],
+            "any; 0H Capsize; 0B Izzet Signet*2; 0B Island*6; 1B Forest",
+            "cast 0; add_cost buyback; t 9",
+            "chk tap 1=y; chk tap 2=y; chk tap 7=n; chk tap 8=n",
+        ),
+        (
             // CR 702.78a: two creatures that share a color with the spell.
             &[
                 record!("d6b67c7e-3b24-4f60-8e3a-c6ca45229d7f"),
@@ -1614,6 +1634,7 @@ fn mana_hints_match_the_payment_that_follows() {
         record!("de6fd93e-16d8-4855-a655-1cc0755c5d15"),
         record!("de75e5dd-8a52-406c-b55c-96d686885500"),
         GLORIOUS_ANTHEM,
+        record!("2fda4fe7-8b0c-489c-a000-6d358e614e34"),
         COUNTED_SIZES[0],
         COUNTED_SIZES[1],
         COUNTED_SIZES[2],
@@ -1659,6 +1680,8 @@ fn mana_hints_match_the_payment_that_follows() {
             false,
         ),
         ("0B Time Bomb", "", "act 0", true),
+        // CR 601.2h, 602.2b: each Signet waits for the other's {1}.
+        ("0H Think Twice; 0B Izzet Signet*2", "", "cast 0", true),
         ("0B Time Bomb; 0B Plains", "", "act 0", false),
         (
             "0H Mulldrifter; 0B Island*3",

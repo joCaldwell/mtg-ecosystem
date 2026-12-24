@@ -363,12 +363,12 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
     whole.holding = holding;
     let account = &txn.state.rules.players[player.0 as usize];
     let mut pool = Bound::default();
-    let mut optimistic = Bound::default();
+    let mut startable = Bound::default();
     let mut rules = vec![];
     let mut restricted_pool = vec![];
     for unit in &account.mana {
         let output = Bound::any_of(&[unit.kind.color], unit.amount.to_usize()?);
-        optimistic.add(output)?;
+        startable.add(output)?;
         match &unit.kind.rule {
             None => pool.add(output)?,
             Some(rule) => {
@@ -379,16 +379,25 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
     }
     let mut groups = vec![];
     for (id, abilities) in sources {
-        source_ceiling_groups(
-            txn,
-            player,
-            id,
-            abilities,
-            &whole,
-            &mut rules,
-            &mut optimistic,
-            &mut groups,
-        )?;
+        source_ceiling_groups(txn, player, id, abilities, &whole, &mut rules, &mut groups)?;
+    }
+    // CR 601.2h, 602.2b: mana that floats, or that sources already started
+    // add, starts the next one. Two that wait for each other never start.
+    let mut waiting = groups;
+    let mut groups = vec![];
+    loop {
+        let before = groups.len();
+        for row in std::mem::take(&mut waiting) {
+            if row.2.best(Some(startable), true)?.best(|_| true) == Bound::default() {
+                waiting.push(row);
+            } else {
+                startable.add(row.3)?;
+                groups.push(row);
+            }
+        }
+        if groups.len() == before {
+            break;
+        }
     }
     let mut funds_mana = vec![false; rules.len()];
     let mut outputs = vec![];
@@ -400,9 +409,8 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
             }
         }
         // CR 605.3a,c: exclude every alternative using this same tap or
-        // sacrifice. Other priced sources may fund it, even cyclically here:
-        // the ceiling deliberately makes no assumptions about activation order.
-        let others = Some(optimistic.without(best));
+        // sacrifice. Any other that can start may fund it, whatever the order.
+        let others = Some(startable.without(best));
         let made = [group.best(others, false)?, group.best(others, true)?];
         outputs.push((id, taps, made));
     }
@@ -427,7 +435,6 @@ fn source_ceiling_groups(
     abilities: Vec<(mana_permanents::ManaSlot, ManaAbility)>,
     whole: &BoardProduction<'_>,
     rules: &mut Vec<ManaUnitRule>,
-    optimistic: &mut Bound,
     groups: &mut Vec<(ObjectId, bool, Alternatives, Bound)>,
 ) -> Option<()> {
     // CR 602.5: a published ban outlasts this payment, unless its holder
@@ -539,7 +546,6 @@ fn source_ceiling_groups(
     {
         let best = group.best(None, false)?.best(|_| true);
         if best != Bound::default() {
-            optimistic.add(best)?;
             groups.push((id, taps, group, best));
         }
     }

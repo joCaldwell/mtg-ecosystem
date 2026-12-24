@@ -210,6 +210,8 @@ struct Planner<'a> {
     /// Whether a source with a cost of its own is the first to pay a part of
     /// the cost that only some mana pays, not the last.
     filters_first: bool,
+    /// Whether a source with a cost of its own comes before those without.
+    feeds: bool,
     /// The view index of each object that what is being paid for targets:
     /// tapped after its equals.
     targets: BTreeSet<usize>,
@@ -838,7 +840,7 @@ impl Planner<'_> {
                         (
                             source.converts.is_some(),
                             source.steps,
-                            source.cost.is_some(),
+                            source.cost.is_some() != (self.feeds && !nested),
                         ),
                         !ready(index, source),
                         (
@@ -2438,6 +2440,7 @@ fn plan_quote(
         by_class: false,
         shuns: |_| false,
         filters_first: false,
+        feeds: false,
         targets: BTreeSet::new(),
         colorless_first: false,
         later: BTreeMap::new(),

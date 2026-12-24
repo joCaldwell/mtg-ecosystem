@@ -9,7 +9,9 @@ use crate::policy::{
 use mtg_contracts::{
     Definition, FunctioningZone, Instruction as I, fixed, kernel, kir, source_object,
 };
-use mtg_core::{ActivatedAbilityIdentity, PermittedView, VisibleObject};
+use mtg_core::{
+    ActivatedAbilityIdentity, PermittedView, VisibleObject, VisibleStackEntry, VisibleStackTarget,
+};
 
 /// The most times a turn a seat uses one ability of one object, which
 /// another permanent can make free.
@@ -54,17 +56,21 @@ impl Strategy<'_> {
             return false;
         };
 
-        // CR 702.21a: an opponent's ward would counter our spell or ability.
+        // CR 118.12a, 702.21a: an opponent's ward or "counter target spell
+        // unless its controller pays" would counter our spell or ability.
         // Pay its generic mana when this view can fund it, and its life only
         // while at least twice that much life remains.
         if s.controller != v.viewer
             && bought(p, block).any(|(pay, paid, node)| {
-                if paid
-                    || *node
-                        != kir::Node::Do(kir::Verb::Counter {
-                            what: kir::Ref::EventStackObject,
-                        })
-                {
+                let ours = match node {
+                    kir::Node::Do(kir::Verb::Counter { what }) => match what {
+                        kir::Ref::EventStackObject => true,
+                        kir::Ref::Target { slot, .. } => aims_at_ours(v, s, *slot),
+                        _ => false,
+                    },
+                    _ => false,
+                };
+                if paid || !ours {
                     return false;
                 }
                 if let Some(mana) = pay.price.fixed_mana() {
@@ -323,6 +329,18 @@ impl Strategy<'_> {
             },
         })
     }
+}
+
+/// Whether target `slot` of `entry` is a spell or ability the viewer controls.
+fn aims_at_ours(v: &PermittedView, entry: &VisibleStackEntry, slot: u32) -> bool {
+    let Some(VisibleStackTarget::Stack {
+        current: Some(target),
+        ..
+    }) = entry.targets.get(slot as usize)
+    else {
+        return false;
+    };
+    (v.stack.iter()).any(|row| row.handle.as_ref() == Some(target) && row.controller == v.viewer)
 }
 
 /// CR 118.12: the payments of `program`, in `block` when it is given, each

@@ -78,7 +78,7 @@ impl OptionRef {
         self.key() == Some(key)
     }
 
-    fn key(&self) -> Option<CastOptionKey> {
+    pub(super) fn key(&self) -> Option<CastOptionKey> {
         match self {
             Self::Printed(key) | Self::Choosing { key, .. } => Some(*key),
             Self::Granted(_) => None,
