@@ -32,7 +32,7 @@ pub(super) fn install(blocks: &[ast::Ability]) -> Face {
                 .filter_map(|one| keyword_place(&one.keyword))
                 .collect(),
             ast::Ability::AdditionalCost(cost) => match cost.costs.as_slice() {
-                [ast::Cost::Choice(choice)] => vec![(2, None, false); choice.options.len()],
+                [ast::Cost::Choice(_)] => vec![(2, None, false)],
                 _ => vec![(u8::from(cost.optional.is_none()), None, false)],
             },
             ast::Ability::Static(printed) => printed_alternative::declared(&printed.effect)
@@ -92,7 +92,7 @@ fn place(option: &CastOption) -> Place {
         0
     } else if option.required() {
         1
-    } else if option.branch() {
+    } else if option.choice() {
         2
     } else if option.alternative() {
         3

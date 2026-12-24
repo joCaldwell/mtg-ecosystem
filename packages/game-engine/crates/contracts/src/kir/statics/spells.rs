@@ -308,7 +308,6 @@ impl SpellOptionGift {
                 crate::CastRole::Extra { .. } => {
                     option.optional() && self.trigger.is_some() && self.limit.is_none()
                 }
-                crate::CastRole::Branch => false,
             }
     }
 }

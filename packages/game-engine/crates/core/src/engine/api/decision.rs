@@ -153,8 +153,8 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
             let required = txn.required_option(entry)?;
             let needed = |key: &cast::OptionRef| required.is_some_and(|required| key.is(required));
             group(1, &|(key, _)| needed(key));
-            // CR 118.8: exactly one branch of a required choice.
-            group(1, &|(_, option)| option.branch());
+            // CR 118.8: exactly one cost of a required choice.
+            group(1, &|(key, _)| key.one_of());
             // CR 702.174a: one opponent.
             group(0, &|(key, _)| key.opponent().is_some() && !needed(key));
             // CR 118.9a: one alternative cost.

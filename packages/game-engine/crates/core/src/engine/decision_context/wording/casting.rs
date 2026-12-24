@@ -159,8 +159,8 @@ pub(in crate::engine) fn declared_options(
     selected
         .iter()
         .map(|row| {
-            let option = row.option.resolve(definition);
-            let option = option.ok_or("missing announced option")?;
+            let option = row.option.priced(definition);
+            let option = &*option.ok_or("missing announced option")?;
             Ok(DeclaredOption {
                 label: cost_name(option).ok_or("missing announced option label")?,
                 times: row.times,

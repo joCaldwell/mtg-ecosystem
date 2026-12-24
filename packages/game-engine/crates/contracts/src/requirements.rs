@@ -124,13 +124,9 @@ impl Definition {
             .cast_options
             .iter()
             .filter(|option| {
-                option.announced() && !option.branch() && !option.cost().terms.is_empty()
+                option.announced() && option.price.0.iter().any(|cost| !cost.terms.is_empty())
             })
-            .count()
-            + usize::from(
-                (self.cast_options.iter())
-                    .any(|option| option.branch() && !option.cost().terms.is_empty()),
-            );
+            .count();
         let may_order = |mode: usize| {
             let count = self.required_terms().count() + announced + mode;
             let route = (self.play_permission_costs())

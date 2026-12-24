@@ -77,7 +77,7 @@ fn spell_sacrifice<'a>(d: &'a Definition, p: &SpellProgram) -> Option<&'a Things
 fn has_required_cost(d: &Definition) -> bool {
     d.cast_options
         .iter()
-        .any(|option| option.required() || option.branch())
+        .any(|option| option.required() || option.choice())
 }
 
 fn tapped_destroy_program(d: &Definition, p: &SpellProgram) -> bool {

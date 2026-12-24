@@ -58,6 +58,22 @@ impl OptionRef {
         }
     }
 
+    /// The option with the one cost this names.
+    pub(super) fn priced<'d>(
+        &'d self,
+        definition: &'d Definition,
+    ) -> Option<std::borrow::Cow<'d, CastOption>> {
+        match self {
+            Self::Printed(key) => definition.priced_option(*key),
+            _ => self.resolve(definition).map(std::borrow::Cow::Borrowed),
+        }
+    }
+
+    /// Whether it is one cost of a required choice.
+    pub(super) fn one_of(&self) -> bool {
+        self.key().is_some_and(CastOptionKey::one_of)
+    }
+
     pub(super) fn is(&self, key: CastOptionKey) -> bool {
         self.key() == Some(key)
     }

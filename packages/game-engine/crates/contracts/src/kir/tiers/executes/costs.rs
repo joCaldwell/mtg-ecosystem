@@ -93,7 +93,7 @@ fn optional_extra(d: &Definition, option: &CastOption) -> bool {
                 !option.repeats()
                     && option.cost().mana.is_none()
                     && option.less.is_none()
-                    && !(d.cast_options.iter()).any(|o| o.required() || o.branch())
+                    && !(d.cast_options.iter()).any(|o| o.required() || o.choice())
                     && d.cast_options.iter().filter(|o| o.optional()).count() == 1
                     && counter_placement(term)
             }
@@ -184,10 +184,9 @@ fn required_extra(option: &CastOption) -> bool {
             .all(|term| required_term(term) || takes_all_of(term, &option.cost().terms))
 }
 
-/// CR 118.8, 601.2b: one branch of a required choice: only mana, or one
-/// other cost.
-fn branch(option: &CastOption) -> bool {
-    match (option.cost().base(), option.cost().terms.as_slice()) {
+/// CR 118.8, 601.2b: one cost of a required choice: only mana, or one other.
+fn one_of(cost: &kir::Cost) -> bool {
+    match (cost.base(), cost.terms.as_slice()) {
         (Some(mana), []) => some_mana(mana),
         (None, [term]) if term.places_on_one() => counter_placement(term),
         (None, [term]) => !term.announces_x() && required_term(term),
@@ -205,23 +204,31 @@ pub(super) fn spell_costs(d: &Definition) -> bool {
             .iter()
             .filter(|option| option.announced_extra() || option.required())
     };
-    let branches = extras().filter(|option| option.branch()).count();
-    let required = extras().filter(|option| option.required()).count();
-    let chooses = |option: &&CastOption| option.things().is_some();
-    let optional_cohorts = extras().filter(|o| o.optional()).filter(chooses).count();
-    let branch_cohorts = extras().filter(|o| o.branch()).filter(chooses).count();
-    required + usize::from(branches > 0) <= 1
-        && branches != 1
-        && optional_cohorts + branch_cohorts.min(1) <= 1
+    let announced_cohorts = extras()
+        .filter(|option| !option.required())
+        .filter(|option| {
+            option
+                .price
+                .0
+                .iter()
+                .any(|cost| cost.terms.things().is_some())
+        })
+        .count();
+    extras().filter(|option| !option.optional()).count() <= 1
+        && announced_cohorts <= 1
         // CR 701.67b: only the mana an option adds is told apart from the rest.
+        && d.cast_options.iter().all(|option| {
+            option.choice() && !option.price.0.iter().any(kir::Cost::by_tapping)
+                || !option.choice() && option.price.0.len() == 1
+        })
         && d.cast_options.iter().all(|option| {
             !option.cost().by_tapping()
                 || option.cost().mana.is_some() && (option.announced_extra() || option.required())
         })
         && extras().enumerate().all(|(n, option)| {
             option.usable_from.is_empty()
-                && option.cost().hybrid().is_empty()
-                && (option.cost().xs() == 0 || option.required())
+                && (option.price.0.iter())
+                    .all(|cost| cost.hybrid().is_empty() && (cost.xs() == 0 || option.required()))
                 && option.when.is_none()
                 && (option.becomes.is_none() || program_extra(d, option))
                 && option.completion.is_none()
@@ -234,8 +241,8 @@ pub(super) fn spell_costs(d: &Definition) -> bool {
                         && option.then.is_none()
                         && option.less.is_none()
                         && option.opens.is_empty()
-                        && if option.branch() {
-                            branch(option)
+                        && if option.choice() {
+                            option.price.0.iter().all(one_of)
                         } else {
                             required_extra(option)
                         }
@@ -264,7 +271,9 @@ pub(super) fn printed_alternative_terms(d: &Definition, option: &CastOption) -> 
         && (chosen == 0
             || d.cast_options
                 .iter()
-                .all(|o| !o.announced_extra() || o.things().is_none()))
+                .filter(|o| o.announced_extra())
+                .flat_map(|o| &o.price.0)
+                .all(|cost| cost.terms.things().is_none()))
 }
 
 pub(super) fn paid_cost_reads<'a>(c: &'a kir::Cond, out: &mut Vec<&'a PaidOptions>) {

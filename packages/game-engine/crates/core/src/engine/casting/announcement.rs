@@ -418,8 +418,8 @@ pub(super) fn spell_announcement_frame(txn: &mut RulesTxn, cast: Casting) -> Res
         let public = txn.publicly_offered_optional_costs(stack)?;
         let selected = match public.as_slice() {
             [] => vec![],
-            [(key, option)]
-                if (option.branch()
+            [(key, _)]
+                if (key.one_of()
                     || (txn.required_option(stack)?).is_some_and(|required| key.is(required)))
                     && txn.offered_optional_costs(stack)? == public =>
             {

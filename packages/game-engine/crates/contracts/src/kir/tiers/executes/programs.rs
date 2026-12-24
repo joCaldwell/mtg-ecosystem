@@ -269,7 +269,7 @@ pub(super) fn check_spell_programs(
 /// announce, of a card with these cast options.
 fn names_extras(own: &[CastOption], paid: &PaidOptions) -> bool {
     matches!(paid, PaidOptions::Own(keys) if !keys.is_empty()
-    && keys.iter().all(|key| key.of(own).is_some_and(|option| !option.required())))
+    && keys.iter().all(|key| key.of(own).is_some_and(|option| !option.required() && !option.choice())))
 }
 
 /// CR 601.2b, 700.2a: a modal spell takes additional costs only as one

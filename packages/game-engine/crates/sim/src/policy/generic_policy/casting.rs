@@ -343,10 +343,11 @@ impl Strategy<'_> {
         // CR 118.8: the cost it pays of a required choice, mana before
         // anything it would give up.
         let mut branch = None;
-        if d.cast_options.iter().any(CastOption::branch) {
+        if d.cast_options.iter().any(CastOption::choice) {
             let (game, way) = quote?;
-            let mut payable = game.payable_branches(way).ok()?;
-            payable.sort_by_key(|key| d.cast_option(*key).is_none_or(|o| o.cost().mana.is_none()));
+            let mut payable = game.payable_choices(way).ok()?;
+            payable
+                .sort_by_key(|key| (d.priced_option(*key)).is_none_or(|o| o.cost().mana.is_none()));
             let branched = payable.into_iter().find(|key| {
                 let declared = Declaration::announcing([OptionRef::Printed(*key)], x.as_ref(), &[]);
                 game.quote(way, &declared).is_ok_and(|cost| {

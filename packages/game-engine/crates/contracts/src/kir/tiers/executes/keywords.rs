@@ -178,7 +178,8 @@ pub(super) fn check_cast_keywords(d: &Definition) -> Result<bool, String> {
         .cast_options
         .iter()
         .filter(|option| option.announced_extra() || option.required())
-        .flat_map(|option| option.cost().terms.iter())
+        .flat_map(|option| &option.price.0)
+        .flat_map(|cost| cost.terms.iter())
         .filter_map(kir::CostTerm::things);
     if d.delve
         && chosen_costs()
@@ -230,7 +231,8 @@ pub(super) fn check_cast_keywords(d: &Definition) -> Result<bool, String> {
         && d.cast_options
             .iter()
             .filter(|option| option.announced_extra())
-            .flat_map(|option| option.cost().terms.iter())
+            .flat_map(|option| &option.price.0)
+            .flat_map(|cost| cost.terms.iter())
             .any(|term| term.places_on_one())
     {
         return cell("keyword", "graveyard-cast-payment");

@@ -400,8 +400,8 @@ impl<'t> Reach<'t> {
         };
         definition.cast_options.iter().any(|option| {
             option.when.as_ref().is_some_and(|when| self.begins(when))
-                || (option.alternative() || option.branch() || option.less.is_some())
-                    && option.cost().terms.iter().any(arrives)
+                || (option.alternative() || option.choice() || option.less.is_some())
+                    && (option.price.0.iter()).any(|cost| cost.terms.iter().any(arrives))
         })
     }
 

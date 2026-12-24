@@ -8,6 +8,7 @@ use crate::{
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -105,6 +106,31 @@ impl Definition {
 
     pub fn cast_option(&self, key: CastOptionKey) -> Option<&CastOption> {
         key.of(&self.cast_options)
+    }
+
+    /// The option with the one cost `key` names.
+    pub fn priced_option(&self, key: CastOptionKey) -> Option<Cow<'_, CastOption>> {
+        let option = self.cast_option(key)?;
+        match key {
+            CastOptionKey::OneOf { cost, .. } => {
+                option.each_cost().nth(cost.into()).map(Cow::Owned)
+            }
+            _ => Some(Cow::Borrowed(option)),
+        }
+    }
+
+    /// CR 601.2b: the costs of the required choices, one of each of which is
+    /// announced.
+    pub fn choices_of_cost(&self) -> impl Iterator<Item = (CastOptionKey, CastOption)> + '_ {
+        (0u8..)
+            .zip(&self.cast_options)
+            .filter(|(_, option)| option.choice())
+            .flat_map(|(index, option)| {
+                (0u8..).zip(option.each_cost()).map(move |(cost, one)| {
+                    let option = index;
+                    (CastOptionKey::OneOf { option, cost }, one)
+                })
+            })
     }
 
     /// CR 601.2f-h: the terms every cast of this face pays beside its mana.

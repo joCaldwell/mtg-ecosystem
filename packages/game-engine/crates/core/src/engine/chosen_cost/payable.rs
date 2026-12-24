@@ -175,7 +175,7 @@ impl SpellPayer {
         }
         let definition = txn.stack_definition(entry)?;
         for other in entry.declaration.chosen() {
-            let option = (other.option.resolve(definition)).ok_or("foreign additional cost")?;
+            let option = (other.option.priced(definition)).ok_or("foreign additional cost")?;
             let rival = option.things().filter(|_| !option.picks_early());
             if let Some(rival) = rival.filter(|rival| rivals(cost, rival)) {
                 let count = rival.least_count() * other.times as usize;

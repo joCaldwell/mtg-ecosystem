@@ -309,7 +309,7 @@ fn spell_price(
     for row in chosen {
         let option = row
             .option
-            .resolve(definition)
+            .priced(definition)
             .ok_or("foreign additional cost")?;
         if let Some(picked) = &row.picked {
             price.less.add(&picked.less);

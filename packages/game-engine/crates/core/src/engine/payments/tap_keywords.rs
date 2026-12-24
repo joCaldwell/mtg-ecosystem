@@ -76,12 +76,10 @@ fn waterbend_mana(txn: &RulesTxn, entry: &StackInstance) -> Result<u32, String> 
             }
         }
         for row in entry.declaration.chosen() {
-            let option = row
-                .option
-                .resolve(definition)
-                .filter(|o| o.cost().by_tapping());
-            for _ in 0..option.map_or(0, |_| row.times) {
-                mana.add(&option.map_or_else(Quantity::zero, |o| o.cost().base_mana().generic));
+            let option = (row.option.priced(definition)).filter(|o| o.cost().by_tapping());
+            if let Some(option) = option {
+                let bend = option.cost().base_mana().generic;
+                (0..row.times).for_each(|_| mana.add(&bend));
             }
         }
     } else if entry.kind.activated().is_some() {

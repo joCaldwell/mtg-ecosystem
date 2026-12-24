@@ -111,10 +111,12 @@ impl CastKeyword {
 #[serde(rename_all = "snake_case")]
 pub enum CastOptionKey {
     /// The index in the face's finished `cast_options` list. The list holds
-    /// the optional extras, the required extras, the branches of a required
-    /// choice, the alternatives to announce and the options that open a zone,
+    /// the optional extras, the required extras, the required choices, the alternatives to announce and the options that open a zone,
     /// in that order and each group in printed order, so an index is not a printed line number.
     Printed(u8),
+    /// CR 118.8, 601.2b: one of the costs of the option at `option`, which
+    /// chooses between them ([`CastOption::choice`]).
+    OneOf { option: u8, cost: u8 },
     /// The option the same gift gave the spell; only the trigger given with
     /// it names it ([`kir::SpellOptionGift`]).
     Given,
@@ -124,9 +126,13 @@ impl CastOptionKey {
     /// The option this names among a face's `own`.
     pub fn of(self, own: &[CastOption]) -> Option<&CastOption> {
         match self {
-            Self::Printed(index) => own.get(usize::from(index)),
+            Self::Printed(index) | Self::OneOf { option: index, .. } => own.get(usize::from(index)),
             Self::Given => None,
         }
+    }
+
+    pub fn one_of(self) -> bool {
+        matches!(self, Self::OneOf { .. })
     }
 }
 
@@ -156,9 +162,6 @@ pub enum CastRole {
         #[serde(default, skip_serializing_if = "crate::is_false")]
         repeat: bool,
     },
-    /// CR 118.8, 601.2b: one of the costs a required "[cost] or [cost]"
-    /// chooses from. Every cast of the face pays exactly one of its branches.
-    Branch,
 }
 
 /// A zone a card can be cast from.
@@ -281,6 +284,14 @@ pub struct CastOption {
     pub completion: Option<PermanentCompletion>,
 }
 
+impl CastRole {
+    /// CR 118.8: an additional cost the caster may announce once.
+    pub const EXTRA: Self = Self::Extra {
+        required: false,
+        repeat: false,
+    };
+}
+
 impl CastOption {
     /// An option with this role and nothing else yet.
     pub fn new(keyword: Option<CastKeyword>, role: CastRole) -> Self {
@@ -313,19 +324,33 @@ impl CastOption {
         )
     }
 
-    /// [`CastRole::Branch`].
-    pub fn branch(&self) -> bool {
-        self.role == CastRole::Branch
+    fn always(&self) -> bool {
+        matches!(self.role, CastRole::Extra { required: true, .. }) && self.opens.is_empty()
+    }
+
+    /// CR 118.8, 601.2b: "[cost] or [cost]", of which every cast of the face
+    /// pays exactly one.
+    pub fn choice(&self) -> bool {
+        self.always() && self.price.0.len() > 1
+    }
+
+    /// Its costs one by one, each as an option of its own.
+    pub fn each_cost(&self) -> impl Iterator<Item = CastOption> + '_ {
+        self.price.0.iter().map(|cost| Self {
+            role: CastRole::EXTRA,
+            price: cost.clone().into(),
+            ..self.clone()
+        })
     }
 
     /// CR 118.8, 601.2f: it adds to the total cost when it is announced.
     pub fn announced_extra(&self) -> bool {
-        self.optional() || self.branch()
+        self.optional() || self.choice()
     }
 
-    /// CR 601.2f-h: an additional cost of every cast of the card.
+    /// CR 601.2f-h: the one additional cost of every cast of the card.
     pub fn required(&self) -> bool {
-        matches!(self.role, CastRole::Extra { required: true, .. }) && self.opens.is_empty()
+        self.always() && !self.choice()
     }
 
     /// CR 118.9, 601.2b: an alternative cost the caster may announce where
@@ -378,7 +403,8 @@ impl CastOption {
     /// CR 601.2b: its objects are picked while the spell is announced, since
     /// how many or which they are sets the price.
     pub fn picks_early(&self) -> bool {
-        (self.things()).is_some_and(|cost| cost.picked_count() || self.less.is_some())
+        !self.choice()
+            && (self.things()).is_some_and(|cost| cost.picked_count() || self.less.is_some())
     }
 
     /// The nonmana terms of an option that announces no X. An "any number"

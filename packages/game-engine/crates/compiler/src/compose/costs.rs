@@ -799,12 +799,16 @@ pub(super) fn spell_additional(
     if !line.starts_with(prefix) || definition.cast_options.iter().any(own) {
         return Err(unread_additional("printed"));
     }
-    let extra = |costs: &[ast::Cost], role| {
+    let role = CastRole::Extra {
+        required: optional.is_none(),
+        repeat: false,
+    };
+    let extra = |costs: &[ast::Cost], between: bool| {
         let mut option = CastOption::new(None, role);
         let (mut price, mut terms) = (None, kir::Terms::default());
         for cost in costs {
             match cost {
-                ast::Cost::Mana(mana) if role == CastRole::Branch && price.is_none() => {
+                ast::Cost::Mana(mana) if between && price.is_none() => {
                     price = Some(mana_cost(&keywords::printed_mana(unmultiplied(mana)?))?.into());
                 }
                 // CR 701.67a: "waterbend [cost]" pays that mana.
@@ -828,17 +832,15 @@ pub(super) fn spell_additional(
     if let ([ast::Cost::Choice(choice)], None, None) =
         (costs.as_slice(), optional, cost_modifications)
     {
-        return choice
-            .options
-            .iter()
-            .map(|costs| extra(costs, CastRole::Branch))
-            .collect();
+        let mut option = CastOption::new(None, role);
+        option.price = kir::Price(
+            (choice.options.iter())
+                .map(|costs| Ok(extra(costs, true)?.cost().clone()))
+                .collect::<Result<_, Failure>>()?,
+        );
+        return Ok(vec![option]);
     }
-    let role = CastRole::Extra {
-        required: optional.is_none(),
-        repeat: false,
-    };
-    let mut option = extra(costs, role)?;
+    let mut option = extra(costs, false)?;
     if let Some(changes) = cost_modifications {
         let less = match (changes.as_slice(), option.things()) {
             ([change], Some(cost)) if optional.is_some() => paid_reduction(change, cost),
