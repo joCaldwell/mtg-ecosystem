@@ -61,6 +61,16 @@ impl RulesTxn {
         protected_from(self, target, source)
     }
 
+    #[inline]
+    pub(crate) fn target_barred(
+        &self,
+        target: ObjectId,
+        controller: PlayerId,
+        source: &Characteristics,
+    ) -> Result<bool, String> {
+        target_barred(self, target, controller, source)
+    }
+
     // CR 608.2b: when the exact ability source has left, use its LKI,
     // even if the same physical card has since returned.
     #[inline]
@@ -110,13 +120,13 @@ fn has_keyword<'a>(
 ) -> Result<bool, String> {
     Ok(match object.into() {
         KeywordSource::Current(object) => txn.current_keywords(object)?.contains(&keyword),
-        KeywordSource::Historical(object) => object.keywords.contains(&keyword),
+        KeywordSource::Historical(object) => object.keywords.has(keyword),
     })
 }
 fn printed_protection_from_everything(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
     Ok(txn
         .copiable_keywords(object)?
-        .contains(&KeywordAbility::ProtectionFromEverything)
+        .has(KeywordAbility::ProtectionFromEverything)
         && !txn.printed_abilities_lost(object)?)
 }
 fn effective_protection_colors(
@@ -140,7 +150,7 @@ fn protected_from(
     {
         return Ok(false);
     }
-    let held = attachments::current_abilities(txn, target, None)?;
+    let held = attachments::current_abilities::<KeywordAbility>(txn, target, None)?;
     Ok(held
         .keywords
         .contains(&KeywordAbility::ProtectionFromEverything)
@@ -154,15 +164,60 @@ fn protected_from(
             .iter()
             .any(|q| q.matches_characteristics(source) == Some(true)))
 }
+/// CR 702.11b,d, 702.16b: whether protection, or hexproof from a quality of
+/// the source of a spell or ability `controller` controls, keeps it from
+/// targeting `target`.
+fn target_barred(
+    txn: &RulesTxn,
+    target: ObjectId,
+    controller: PlayerId,
+    source: &Characteristics,
+) -> Result<bool, String> {
+    if txn.protected_from(target, source)? {
+        return Ok(true);
+    }
+    let Ok(o) = txn.current(target) else {
+        return Ok(false);
+    };
+    if o.controller == controller
+        || !o.present_on_battlefield()
+        || !(txn.current_keywords(target)?).contains(&KeywordAbility::HexproofFrom)
+    {
+        return Ok(false);
+    }
+    Ok(txn.current_keyword_values(target)?.iter().any(|k| {
+        k.name == KeywordAbility::HexproofFrom
+            && (k.quality.as_ref()).is_some_and(|q| q.matches_characteristics(source) == Some(true))
+    }))
+}
 fn targeting_characteristics<'a>(
     txn: &'a RulesTxn,
     entry: &'a StackInstance,
 ) -> Result<std::borrow::Cow<'a, Characteristics>, String> {
-    if txn
-        .current(entry.source_id()?)
-        .is_ok_and(|o| o.phased_out.is_none())
-    {
-        txn.color_layer(entry.source_id()?)
+    let Some(source) = entry.source else {
+        // CR 114.3: an emblem has no card types, mana cost or color. Kindred
+        // stands for no type: no protection or target reads it.
+        return Ok(std::borrow::Cow::Owned(Characteristics {
+            kind: CardKind::Kindred,
+            additional_types: Vec::new(),
+            subtypes: Vec::new(),
+            all_creature_types: false,
+            basic: false,
+            legendary: false,
+            snow: false,
+            hybrid_mana: Vec::new(),
+            mana_cost: ManaCost::default(),
+            mana_cost_x: 0,
+            colors: Vec::new(),
+            color_identity: Vec::new(),
+            power: None,
+            toughness: None,
+            loyalty: None,
+            front_face_mana_value: None,
+        }));
+    };
+    if txn.current(source).is_ok_and(|o| o.phased_out.is_none()) {
+        txn.color_layer(source)
     } else {
         entry
             .source_facts
@@ -236,7 +291,18 @@ fn landwalk_prevents_block(
         .iter()
         .filter_map(|keyword| keyword.basic_landwalk_type())
         .collect();
-    if land_types.is_empty() {
+    let mut walked = vec![];
+    if keywords.contains(&KeywordAbility::Landwalk) {
+        let Ok(values) = txn.current_keyword_values(attacker) else {
+            return false;
+        };
+        walked.extend(
+            values
+                .into_iter()
+                .filter_map(|k| k.quality.filter(|_| k.name == KeywordAbility::Landwalk)),
+        );
+    }
+    if land_types.is_empty() && walked.is_empty() {
         return false;
     }
     let Some(attack) = txn
@@ -256,8 +322,10 @@ fn landwalk_prevents_block(
             return false;
         };
         land.has_type(CardKind::Land)
-            && land_types
+            && (land_types
                 .iter()
                 .any(|land_type| land.subtypes.iter().any(|s| s == land_type.subtype()))
+                || (walked.iter())
+                    .any(|land_is| land_is.matches_characteristics(&land) == Some(true)))
     })
 }

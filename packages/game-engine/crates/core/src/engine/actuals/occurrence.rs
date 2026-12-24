@@ -212,7 +212,8 @@ fn damage_members(
             resolving_source,
             assigned: entry.original_amount.clone(),
             replacements: entry.applied.clone(),
-            counters: placements.iter().any(|p| p.hits.contains(&hit.id)),
+            // CR 702.164c: toxic's counters come beside the damage's results.
+            counters: (placements.iter()).any(|p| !p.toxic && p.hits.contains(&hit.id)),
         }]);
     }
     for result in results {

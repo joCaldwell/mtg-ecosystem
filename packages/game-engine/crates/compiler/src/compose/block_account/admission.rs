@@ -61,10 +61,12 @@ fn admitted_node(tree: &Tree<'_>, path: &str, node: &ast::AbilityNode<'_>) -> Pr
         N::Trigger(ast::Trigger::Variant37(phase))
             if !matches!(
                 phase.phase,
-                ast::PhaseName::Combat
+                ast::PhaseName::Cleanup
+                    | ast::PhaseName::Combat
                     | ast::PhaseName::DrawStep
                     | ast::PhaseName::EndOfCombat
                     | ast::PhaseName::EndStep
+                    | ast::PhaseName::Main
                     | ast::PhaseName::PostcombatMain
                     | ast::PhaseName::PrecombatMain
                     | ast::PhaseName::SecondMain
@@ -164,6 +166,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
         E::Variant76(e) => matches!(
             e.effect,
             ast::EffectVariant76Effect::Support
+                | ast::EffectVariant76Effect::Adapt
                 | ast::EffectVariant76Effect::Monstrosity
                 | ast::EffectVariant76Effect::Bolster
         ),
@@ -185,6 +188,10 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
         _ => matches!(
             effect,
             E::Explore(_)
+                | E::Airbend(_)
+                | E::Blight(_)
+                | E::Endure(_)
+                | E::Recruit(_)
                 | E::Connive(_)
                 | E::DoubleCounters(_)
                 | E::MoveCounters(_)
@@ -278,6 +285,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::Variant104(_)
                 | E::AddPhases(_)
                 | E::AddTurns(_)
+                | E::LoseUnspentMana(_)
                 | E::SkipTime(_)
                 | E::Variant4(_)
                 | E::Vote(_)
@@ -377,6 +385,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
         S::CrewContribution(_)
             | S::AdditionalLandPlays(_)
             | S::AdditionalTriggers(_)
+            | S::TriggerSuppression(_)
             | S::AlternativeCost(_)
             | S::AsEnters(_)
             | S::BeginOnBattlefield(_)
@@ -401,7 +410,9 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::Modify(_)
             | S::LevelBand(_)
             | S::LookPermission(_)
+            | S::ManaSpending(_)
             | S::OptionalUntap(_)
+            | S::PaymentRestriction(_)
             | S::PlayRevealed(_)
             | S::PlayPermission(_)
             | S::PlayPermissionChoice(_)
@@ -421,19 +432,21 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
 }
 
 fn admitted_trigger(trigger: &ast::Trigger) -> bool {
-    if matches!(trigger, ast::Trigger::TapsForMana(_)) {
+    if matches!(
+        trigger,
+        ast::Trigger::TapsForMana(_) | ast::Trigger::AddsManaFromAbility(_)
+    ) {
         return true;
     }
     use ast::Trigger as T;
     match trigger {
-        T::Variant59(t) => t.trigger == ast::TriggerVariant59Trigger::RingTempts,
         T::Variant51(t) => t.trigger == ast::TriggerVariant51Trigger::ChoosesRingBearer,
         T::BecomesClassLevel(t) => {
             matches!(&*t.what, ast::ObjectRef::This(this) if this.noun == "class")
         }
         T::BecomesStatus(t) => t.status == ast::TriggerBecomesStatusStatus::Monstrous,
         T::UnlocksDoor(t) => matches!(t.who.as_ref(), ast::PlayerRef::You(_)),
-        T::Recipient(t) => t.trigger == ast::TriggerRecipientTrigger::Crews,
+        T::Recipient(t) => super::super::events::card_crews(t),
         T::Variant34(t) => matches!(
             t.trigger,
             ast::TriggerVariant34Trigger::Explores | ast::TriggerVariant34Trigger::Connives
@@ -442,8 +455,12 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
         T::Exerts(t) => matches!(&*t.who, ast::PlayerRef::You(_)),
         // CR 603.8: a state trigger reads only its condition.
         T::State(_) => trigger.first_unread_field(&["condition"]).is_none(),
-        T::PutIntoZone(put) => super::super::events::leave_destination(put).is_some(),
+        T::PutIntoZone(put) => {
+            super::super::events::leave_destination(put).is_some()
+                || super::super::events::put_into_exile(put).is_some()
+        }
         T::Variant33(_) | T::Transforms(_) => true,
+        _ if super::super::events::acting_player(trigger).is_some() => true,
         _ => matches!(
             trigger,
             T::AnyOf(_)
@@ -453,6 +470,9 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
                 | T::AttacksAndIsntBlocked(_)
                 | T::BecomesBlocked(_)
                 | T::BecomesTarget(_)
+                | T::PlayerBecomesTarget(_)
+                | T::BecomesAttached(_)
+                | T::BecomesUnattached(_)
                 | T::Blocks(_)
                 | T::Cast(_)
                 | T::Copy(_)
@@ -465,7 +485,6 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
                 | T::Discards(_)
                 | T::CoinFlip(_)
                 | T::Mills(_)
-                | T::Variant50(_)
                 | T::Draws(_)
                 | T::Enters(_)
                 | T::FirstEachTurn(_)
@@ -473,6 +492,8 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
                 | T::GainsLife(_)
                 | T::IsAttacked(_)
                 | T::IsDealtDamage(_)
+                | T::LosesLife(_)
+                | T::PlayerDealtDamage(_)
                 | T::Leaves(_)
                 | T::LeavesZone(_)
                 | T::PhaseInTurn(_)
@@ -554,6 +575,7 @@ fn admitted_cost(cost: &ast::Cost) -> bool {
             | C::Choice(_)
             | C::Exile(_)
             | C::Mana(_)
+            | C::ManaAmount(_)
             | C::Energy(_)
             | C::PayLife(_)
             | C::PutCounters(_)
@@ -631,7 +653,7 @@ fn admitted_duration(duration: &ast::Duration) -> bool {
 /// CR 702: a keyword printing the account reads is its name, costs,
 /// restriction, amount, bindings and protection or enchant filters; its
 /// other printings (an alternative cost's additional costs, a prototype,
-/// a gift, a companion condition, a pairing, craft materials, variable
+/// a gift, a companion condition, a pairing, variable
 /// constraints, an enchanted player) decline. Cost modifications decline
 /// in the walk, with their keyword's position.
 fn keyword_printing(keyword: &ast::KeywordInstance) -> Proof<()> {
@@ -663,7 +685,10 @@ fn keyword_printing(keyword: &ast::KeywordInstance) -> Proof<()> {
             }),
         ),
         ("gift", gift.is_some() && keyword.keyword != "gift"),
-        ("materials", materials.is_some()),
+        (
+            "materials",
+            materials.is_some() && keyword.keyword != "craft",
+        ),
         // CR 702.124j: a pairing names a card, not an object.
         (
             "paired-with",

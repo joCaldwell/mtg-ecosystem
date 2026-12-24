@@ -1,16 +1,45 @@
 use super::*;
 
-/// CR 603.7b, 603.7c: a delayed watch of an ordinary event pattern.
+/// CR 603.7b: how long a created trigger waits, and how often it triggers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct DelayedEvent {
-    pub pattern: EventPattern,
-    /// The one turn it watches; without one, it waits until its event.
+pub struct Waits {
+    pub times: WaitTimes,
+    /// The stated duration it ends with; without one, only its event ends it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<Until>,
+    /// The turn whose step it waits for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn: Option<NamedTurn>,
 }
 
-/// CR 603.7b: the turn a [`DelayedEvent`] names. It ends with that turn, or
+/// CR 603.7b: whether the next time its event occurs uses the trigger up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WaitTimes {
+    Next,
+    Each,
+}
+
+impl Waits {
+    /// For the next time its event occurs, whenever that is.
+    pub fn next() -> Self {
+        Self {
+            times: WaitTimes::Next,
+            until: None,
+            turn: None,
+        }
+    }
+
+    pub fn until(self, until: Until) -> Self {
+        Self {
+            until: Some(until),
+            ..self
+        }
+    }
+}
+
+/// CR 603.7b: the turn a [`Waits`] names. It ends with that turn, or
 /// when that turn turns out not to happen (CR 500.7, 614.10a).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -21,43 +50,6 @@ pub enum NamedTurn {
     Next,
     /// "That turn": the one turn the instruction just before added.
     That,
-}
-
-impl DelayedEvent {
-    pub fn step(step: crate::BeginningStep, active: PlayerExpr, turn: Option<NamedTurn>) -> Self {
-        Self {
-            pattern: EventPattern::StepBegins { step, active },
-            turn,
-        }
-    }
-
-    /// CR 400.7, 603.7c, 700.4: test the captured target's identity at death.
-    pub fn target_dies_this_turn(slot: u32) -> Self {
-        Self {
-            pattern: EventPattern::Dies {
-                object: Pred(vec![Atom::Is {
-                    object: Ref::Target { slot },
-                }]),
-            },
-            turn: Some(NamedTurn::This),
-        }
-    }
-
-    pub fn watched_target(&self) -> Option<u32> {
-        match &self.pattern {
-            EventPattern::Dies { object } if self.turn == Some(NamedTurn::This) => {
-                match object.0.as_slice() {
-                    [
-                        Atom::Is {
-                            object: Ref::Target { slot },
-                        },
-                    ] => Some(*slot),
-                    _ => None,
-                }
-            }
-            _ => None,
-        }
-    }
 }
 
 /// CR 614.1, 615.1, 616: one replacement or prevention effect, whether a
@@ -541,7 +533,14 @@ pub enum InstallableRule {
     /// installed doesn't untap during its controller's untap step. A `next`
     /// rule is spent by the first such step to begin (Vorinclex, Voice of
     /// Hunger); otherwise it lasts its "as long as" bound (Tidebinder Mage).
-    UntapSkip { affects: SetExpr, next: bool },
+    /// `yours`: the step is that of the player who installs it, whoever
+    /// controls the permanent then ("during your next untap step").
+    UntapSkip {
+        affects: SetExpr,
+        next: bool,
+        #[serde(default, skip_serializing_if = "crate::kir::is_false")]
+        yours: bool,
+    },
     /// CR 614.17, 701.19c: no effect that watches exactly this event applies:
     /// a regenerated destruction for "can't be regenerated". What the event
     /// names is bound as the rule is installed.

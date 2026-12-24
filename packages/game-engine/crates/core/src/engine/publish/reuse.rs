@@ -184,11 +184,11 @@ impl Published {
             && objects.shares_rows(&was.objects)
             && Shared::same(stack, &was.stack)
             // Rows show whether an object entered this turn; the step and the
-            // land count are refreshed by the reuse path, except that kept mana
-            // empties at Cleanup (CR 514.2) and changes `VisiblePlayer::emptying_mana`.
+            // land count are refreshed by the reuse path, except that what is lost
+            // as the step ends (CR 500.5, 514.2) changes with it.
             && turn.number == was.turn.number
-            && ((turn.step == TurnStep::Cleanup) == (was.turn.step == TurnStep::Cleanup)
-                || players.iter().all(|p| p.kept_mana.is_empty()))
+            && (turn.step == was.turn.step
+                || players.iter().all(|p| p.mana.is_empty()))
             && *active == was.active
             && *turn_owner == was.turn_owner
             && *players == was.players
@@ -205,7 +205,7 @@ impl Published {
             // Shown only in the turn, which the reuse path refreshes.
             turn_order: _,
             mana_ability_uses,
-            activation_uses: _,
+            activation_uses,
             trigger_uses: _,
             action_uses: _,
             tokens,
@@ -224,10 +224,7 @@ impl Published {
             next_vote: _,
             pending_triggers,
             departed_facts,
-            // Delayed-trigger rows (controller, event, capture) are fixed at
-            // registration; a row appears or retires with a stack or turn
-            // change, and its targets' zones are read from `objects`.
-            resolution_triggers: _,
+            resolution_triggers,
             next_trigger_id,
             libraries,
             graveyards,
@@ -274,6 +271,7 @@ impl Published {
             && *day_night == was.day_night
             && *citys_blessing == was.citys_blessing
             && *pending_triggers == was.pending_triggers
+            && *resolution_triggers == was.resolution_triggers
             && *departed_facts == was.departed_facts
             && *random_outcomes == was.random_outcomes
             && *votes == was.votes
@@ -286,6 +284,7 @@ impl Published {
             && *linked_exile == was.linked_exile
             && *match_state == was.match_state
             && *mana_ability_uses == was.mana_ability_uses
+            && *activation_uses == was.activation_uses
             && *assign_as_unblocked == was.assign_as_unblocked
             && *damage_choices == was.damage_choices
             && *defender_damage_choices == was.defender_damage_choices

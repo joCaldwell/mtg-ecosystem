@@ -2,7 +2,6 @@
 //! regeneration shields, shield counters, umbra armor, and Delighted Halfling mana.
 use mtg_core::testkit::*;
 use mtg_witness::{exec, record, run_cases, setup};
-use std::collections::BTreeMap;
 
 const COUNTERSPELL: &str = record!("cc187110-1148-4090-bbb8-e205694a39f5");
 const THINK_TWICE: &str = record!("fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4");
@@ -150,41 +149,14 @@ fn counterspell_regeneration_shield_and_umbra_scenarios() {
         "any; profile=r4-counter-regeneration; 0B Delighted Halfling; 0H Isamaru, Hound of Konda; 0H Llanowar Elves; 0B Forest; 1H Counterspell; 1B Island*2; libs Forest*4",
     );
     exec(&mut g, "mana 0; pick 1; col W; mana 3; restore");
-    let bucket = g.state.rules.players[0].restricted_mana.clone();
     let mut nonleg = restore_snapshot(&g, &g.snapshot().unwrap());
     exec(&mut nonleg, "cast 2");
     let Shape::Pay { pool, .. } = nonleg.req().shape else {
         panic!("pay")
     };
-    assert!(pool.restricted.is_empty());
+    assert!(!pool.has_rules());
     exec(&mut g, "cast 1");
-    let d = g.req();
-    g.reply(
-        &d,
-        Answer::Pay {
-            pay: PayAnswer::Finish {
-                undo_on_failure: true,
-            },
-        },
-    );
-    let d = g.req();
-    let restricted = bucket
-        .iter()
-        .enumerate()
-        .map(|(i, u)| RestrictedSpend {
-            bucket: i as u32,
-            amount: u.amount.clone(),
-        })
-        .collect();
-    g.reply(
-        &d,
-        Answer::Pay {
-            pay: PayAnswer::SpendRestricted {
-                unrestricted: BTreeMap::new(),
-                restricted,
-            },
-        },
-    );
+    g.finish_with_ruled_mana();
     exec(
         &mut g,
         "req; pass; cast 4; t s0; pay 5,6; pass 4; req; chk stack=1; recover",

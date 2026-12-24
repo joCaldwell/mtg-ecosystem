@@ -42,7 +42,7 @@ fn spell(targets: &[TargetSpec]) -> Env<'_> {
         announced_x: false,
         divided: false,
         single_cost_object: false,
-        exiles_graveyard_source: false,
+        exiles_source: false,
         chosen_counter_removal: false,
     }
 }
@@ -155,7 +155,7 @@ ua|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":{"set
 ok|{"do":{"verb":"move","what":$BC,"to":{"to":"exile"}}}
 ex|{"do":{"verb":"destroy","what":$BC,"regeneration_forbidden":true}}
 ok|{"do":{"verb":"destroy","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"controlled_by","player":$YS}]}}}
-ua|{"do":{"verb":"move","what":$BC,"to":{"to":"owner_library_top"}}}
+ex|{"do":{"verb":"move","what":$BC,"to":{"to":"library","at":"top"}}}
 ua|{"do":{"verb":"move","what":{"set":"matching","zone":{"zone":"graveyards"},"filter":[{"atom":"tapped"}]},"to":{"to":"exile"}}}
 ua|{"do":{"verb":"destroy","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"blocking"}]}}}
 ua|{"do":{"verb":"destroy","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"controlled_by","player":{"player":"each_player"}}]}}}
@@ -212,18 +212,21 @@ scope|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"votes","var":0,
     );
     let blank = || Box::new(SpellProgram::instructions(SpellTiming::Instant));
     let del = Node::Delayed {
-        event: DelayedEvent::step(
-            mtg_contracts::BeginningStep::End,
-            PlayerExpr::EachPlayer,
-            None,
-        ),
+        ability: Box::new(mtg_contracts::TriggeredAbility::created(
+            EventPattern::StepBegins {
+                step: mtg_contracts::BeginningStep::End,
+                active: PlayerExpr::EachPlayer,
+            },
+            *blank(),
+        )),
+        waits: Waits::next(),
         take: vec![],
-        program: blank(),
     };
     let rfl = Node::Reflexive {
         when: ReflexiveWhen::Paid,
         take: vec![],
         program: blank(),
+        modal: None,
     };
     assert!(
         matches!(check(&del, &e), Err(KirError::Unaudited(_)))
@@ -378,7 +381,7 @@ end of combat outside a combat phase|{"do":{"verb":"continuous","hold":{"what":$
         definition_tiers(&b).unwrap() == Tiers::ALL
             && unqualified(&b, T::Hosting).unwrap() == (vec![], false)
     );
-    b.keywords.push(KeywordAbility::Flying);
+    b.keywords.push(KeywordAbility::Flying.into());
     assert!(
         definition_tiers(&b).unwrap() == Tiers::HOSTING
             && unqualified(&b, T::Search).unwrap().0 == [Capability::FlyingV1]
@@ -581,6 +584,7 @@ ua|{"seq":[{"keep":{"id":0,"node":{"do":{"verb":"create_tokens","controller":$YT
         },
         take: vec![],
         program: Box::new(rprog),
+        modal: None,
     };
     for (w, raw) in lines(r#"
 ok|{"optional":{"chooser":$YT,"node":{"do":{"verb":"mill","player":$YT,"amount":{"amount":"fixed","value":"4"}}}}}
@@ -591,16 +595,6 @@ reflexive trigger actor|{"do":{"verb":"mill","player":$OT,"amount":{"amount":"fi
         let res = check(&Node::Seq(vec![k::<Node>(raw).keep(0), refl.clone()]), &env);
         if w == "ok" { res.unwrap(); } else { assert_eq!(res.unwrap_err(), KirError::Unaudited(w.into())); }
     }
-    let na = Node::Seq(vec![
-        k::<Node>(r#"{"do":{"verb":"mill","player":$YT,"amount":{"amount":"fixed","value":"4"}}}"#)
-            .keep(0),
-        k("$G1T"),
-        refl,
-    ]);
-    assert_eq!(
-        check(&na, &env).unwrap_err(),
-        KirError::Unaudited("reflexive trigger producer adjacency".into())
-    );
 
     let e = spell(&[]);
     assert!(!damage_source_pred_valid(&Pred(vec![Atom::ControlledBy {

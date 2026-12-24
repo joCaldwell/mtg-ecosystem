@@ -26,8 +26,6 @@ export interface EffectNames {
   zone(handle: string): string | null;
   /** Whether a visible object's identity is hidden from the viewer (face down, CR 708; or no published card). */
   hidden?(handle: string): boolean;
-  /** A battlefield permanent's current keywords, or null elsewhere or unseen. */
-  keywords?(handle: string): readonly string[] | null;
   qualities?(handle: string): readonly string[] | null;
   /** A printed card's name by `oracle_id`, or null when it is unknown. */
   oracle(oracleId: string): string | null;
@@ -68,6 +66,33 @@ export function playerRules(effects: readonly VisibleEffect[], names: EffectName
   });
 }
 
+/** Keywords core gives together with the ability each stands for (compose/keywords/recipes.rs). */
+const CARRIES = /\b(?:afflict|afterlife|annihilator|battle cry|bushido|cumulative upkeep|decayed|dethrone|echo|evolve|exalted|extort|fabricate|firebending|flanking|frenzy|graft|increment|ingest|melee|mentor|mobilize|modular|myriad|persist|poisonous|provoke|prowess|rampage|soulshift|training|undying|ward)\b/gi;
+/** Core's words for an effect, without the "gains an ability" that only repeats a keyword just named. */
+export function effectWords({ text }: Pick<VisibleEffect, 'text'>): string {
+  let said = 0;
+  return text.split(', ').filter((part) => {
+    if (/^gains? an ability$/i.test(part)) return said-- <= 0;
+    said = Math.max(said, 0) + (part.match(CARRIES)?.length ?? 0);
+    return true;
+  }).join(', ');
+}
+/** CR 903.9: what the commander question can't say from its own words: what waits on the card (a
+ * delayed trigger core names it in, CR 603.7) and whether that brings it back, else a move core
+ * asks about before it happens. Core names no source for the move itself. */
+export function commanderNote({ object, destination }: { readonly object: string | null; readonly destination: { readonly zone: string } },
+  effects: readonly VisibleEffect[], source: (effect: string) => string | undefined): string | null {
+  const waits = object ? effects.find((e) => e.kind === 'delayed_trigger' && e.cards?.includes(object)) : undefined;
+  if (waits) {
+    const at = /^At the beginning of (the next [a-z ]+), return (?:that card|that creature|it) to the battlefield\b/.exec(waits.text)?.[1];
+    return [source(waits.handle), at ? `returns at ${at}` : waits.text].filter(Boolean).join(' · ');
+  }
+  return destination.zone === 'hand' || destination.zone === 'library' ? `On its way to your ${destination.zone}` : null;
+}
+
+/** A regeneration shield (CR 701.19a), which core lists as an effect of its own. */
+export const isRegeneration = (effect: VisibleEffect) => effect.kind === 'other' && effect.text === 'Regeneration shield';
+
 export function liveEffect(effect: VisibleEffect, names: EffectNames, more: readonly VisibleEffect[] = []): PlayEffect {
   const source = names.source(effect.origin);
   const ends = effectDuration(effect, names);
@@ -76,7 +101,7 @@ export function liveEffect(effect: VisibleEffect, names: EffectNames, more: read
   const pending = delayed || ('pending' in effect.duration && effect.duration.pending);
   const players = effect.players ?? [];
   const grouped = more.length > 0 && effect.player_rule != null;
-  const text = grouped ? groupedPlayerText([effect, ...more], names) : effect.text;
+  const text = grouped ? groupedPlayerText([effect, ...more], names) : effectWords(effect);
   // An effect on its own source alone reads "→ itself", not its name twice; the host
   // words a copy of a Room "Unidentified card" where the table can name it.
   const own = effect.origin.source?.current ?? null, only = effect.cards?.length === 1 ? effect.cards[0]! : null;
@@ -131,8 +156,8 @@ export function protectionText(qualities: readonly string[]): string {
 
 export function effectDuration(effect: VisibleEffect, names: EffectNames): { ends: PlayEffectEnds; label: string; inline: string } {
   const at = (ends: PlayEffectEnds, label: string) => ({ ends, label, inline: label === 'Ongoing' ? 'ongoing' : lower(label) });
-  if (effect.kind === 'delayed_trigger') return at('until', 'When it triggers');
   const d = effect.duration;
+  if (effect.kind === 'delayed_trigger' && d.duration === 'indefinite') return at('until', 'When it triggers');
   switch (d.duration) {
     case 'end_of_turn':
       return at('turn', d.turn === names.turn ? 'This turn' : `Until end of turn ${d.turn}`);

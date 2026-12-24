@@ -247,8 +247,10 @@ mod autopilot {
             let mut floating = observation.clone();
             let seat = floating.view.viewer;
             let player = floating.view.players.iter_mut().find(|p| p.player == seat);
-            let mana = &mut player.unwrap().emptying_mana;
-            mana.insert(Color::G, mtg_contracts::Quantity::from_u64(1));
+            player.unwrap().mana.push(mtg_core::VisibleMana {
+                emptying: true,
+                ..mtg_core::VisibleMana::plain(Color::G, 1.into())
+            });
             let held = pilot.status(Some(&floating)).unwrap().open.unwrap().verdict;
             assert_eq!(
                 matches!(held, Verdict::Pass { floating: true, .. }),
@@ -1084,7 +1086,10 @@ mod lifecycle {
             server_build_id: mtg_server::SERVER_BUILD_ID.clone(),
             catalog_sha256: p.catalog_sha256.clone(),
             deck_sha256: "b".repeat(64),
-            start: BindingStart::Decks(p.decks.clone()),
+            start: BindingStart::Decks {
+                decks: p.decks.clone(),
+                looks: Default::default(),
+            },
             human_origin: "http://127.0.0.1:8787".into(),
         }
     }
@@ -1101,7 +1106,7 @@ mod lifecycle {
         b.catalog_sha256.push('0');
         assert!(check(&b).is_err());
         let mut b = binding();
-        let BindingStart::Decks(decks) = &mut b.start else {
+        let BindingStart::Decks { decks, .. } = &mut b.start else {
             unreachable!()
         };
         decks[3].cards[0].count = 0;
@@ -1187,7 +1192,7 @@ mod policy {
         o["decision"]["candidates"] = json!([{"candidate": "action", "action": {"action": "activate_mana", "object": "prism"}}]);
         let mut seats = super::seats("bot,person,person,person");
         let mut answer = |sources: serde_json::Value| {
-            o["decision"]["shape"] = json!({"shape": "pay", "cost": {"generic": "0", "colored": ["U"]}, "pool": {"unrestricted": {}},
+            o["decision"]["shape"] = json!({"shape": "pay", "cost": {"generic": "0", "colored": ["U"]}, "pool": [],
                 "step": {"step": "produce", "sources": sources, "tap_payers": [], "tapped": [], "equivalent": false}});
             let observation = serde_json::from_value(o.clone()).unwrap();
             let v = serde_json::to_value(seats.decide(0, &observation, 0).unwrap()).unwrap();
@@ -2598,7 +2603,8 @@ mod worker {
             mtg_core::board_catalog(&catalog(), &board).unwrap(),
             [3; 32],
         );
-        let start = MatchStart::Board { board, seed };
+        let looks = Default::default();
+        let start = MatchStart::Board { board, looks, seed };
         let temp = Temp::new();
         let mut worker = Worker::create(&temp.pod(), cards, start, "a1", Instant::now()).unwrap();
         let mut id = 0;
@@ -2649,6 +2655,90 @@ mod worker {
         }
         assert_eq!(shown(&worker), vec![None; 4]);
     }
+    /// Every copy but half of each deck's Forests came in with a look that names
+    /// its card, and the same game without looks never differs.
+    #[test]
+    fn a_card_shows_its_look_to_who_can_see_it_and_nothing_else_changes() {
+        let config = super::pod_config();
+        let look = |oracle_id: &str, copy| format!("{}-{copy}", &oracle_id[..8]);
+        let looks = config.decks.each_ref().map(|deck| {
+            let rows = deck.cards.iter().map(|row| {
+                let looked = row.count / (1 + u32::from(row.oracle_id == FOREST));
+                let copies = (0..looked).map(|copy| Some(look(&row.oracle_id, copy % 2)));
+                (row.oracle_id.clone(), copies.collect::<Vec<_>>())
+            });
+            rows.collect::<std::collections::BTreeMap<_, _>>()
+        });
+        let mut many = looks.clone();
+        (many[0].values_mut().next().unwrap()).extend(vec![None; 100]);
+        let start = |looks| MatchStart::Decks {
+            config: config.clone(),
+            looks,
+        };
+        assert!(start(looks.clone()).check_looks().is_ok());
+        assert!(start(many).check_looks().is_err());
+        let (temp, plain) = (Temp::new(), Temp::new());
+        let create = |temp: &Temp, start| {
+            let mut worker =
+                Worker::create(&temp.pod(), catalog(), start, "a1", Instant::now()).unwrap();
+            // Time never ends a step, so both games take the same ones.
+            worker.step_budget = Duration::from_secs(600);
+            worker.set_automation(super::seats("bot,bot,bot,bot"));
+            worker
+        };
+        let mut worker = create(&temp, start(looks));
+        let mut bare = create(&plain, start(Default::default()));
+        let mut streams: [Followed; 4] = Default::default();
+        let (mut shown, mut unlooked) = (std::collections::BTreeSet::new(), 0);
+        let mut recovered = false;
+        loop {
+            for w in [&mut worker, &mut bare] {
+                w.step(now(w), Worker::advance).unwrap();
+            }
+            assert_eq!(worker.state_sha256(), bare.state_sha256());
+            let mut turn = 0;
+            for (seat, stream) in (0..).zip(&mut streams) {
+                let view = follow(&worker, seat, stream);
+                turn = view["view"]["turn"]["number"].as_u64().unwrap();
+                let empty = serde_json::json!({});
+                let looks = view.get("card_looks").unwrap_or(&empty);
+                let mut looks = looks.as_object().unwrap().clone();
+                for row in view["view"]["objects"].as_array().unwrap() {
+                    let (card, zone) = (row["oracle_id"].as_str().unwrap(), &row["zone"]);
+                    match looks.remove(row["handle"].as_str().unwrap()) {
+                        Some(look) => {
+                            let look = look.as_str().unwrap();
+                            assert!(look.starts_with(&card[..8]));
+                            shown.insert((card.to_owned(), look.to_owned()));
+                        }
+                        None if card == FOREST => unlooked += 1,
+                        None => assert!(card.is_empty() || row.get("copied_oracle_id").is_some()),
+                    }
+                    assert!(zone["zone"] != "hand" || zone["owner"] == seat);
+                }
+                assert!(looks.is_empty(), "a look without a card this seat sees");
+            }
+            if turn > 4 && recovered {
+                break;
+            }
+            if turn > 2 && !recovered {
+                recovered = true;
+                let before = last_view(&worker);
+                drop(worker);
+                worker = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
+                worker.step_budget = bare.step_budget;
+                worker.set_automation(super::seats("bot,bot,bot,bot"));
+                assert_eq!(last_view(&worker), before);
+            }
+        }
+        assert!(unlooked > 0);
+        let forests = shown.iter().filter(|(card, _)| card == FOREST);
+        assert_eq!(forests.count(), 2);
+        assert!(!last_view(&bare).contains("card_looks"));
+    }
+    fn last_view(worker: &Worker) -> String {
+        canonical(&worker.resume(0).unwrap()).unwrap()
+    }
     #[test]
     fn a_board_match_plays_on_and_recovers_and_a_refused_one_leaves_nothing() {
         // Bake into a Pie, which is on no seat's list.
@@ -2673,7 +2763,8 @@ mod worker {
         let cards = board_cards(composed, &[FOOD_MAKER], &board("1"));
         let board = |damage| {
             let (board, seed) = (Box::new(board(damage)), [3; 32]);
-            MatchStart::Board { board, seed }
+            let looks = Default::default();
+            MatchStart::Board { board, looks, seed }
         };
         let temp = Temp::new();
         // CR 704.5g: the first check would destroy it.
@@ -2842,7 +2933,11 @@ mod worker {
         let mut worker = Worker::create(
             &temp.pod(),
             cards.clone(),
-            MatchStart::Board { board, seed },
+            MatchStart::Board {
+                board,
+                looks: Default::default(),
+                seed,
+            },
             "a1",
             Instant::now(),
         )
@@ -3163,6 +3258,7 @@ mod worker {
         const SPHERE: &str = "0bd8917c-bec4-4603-bc3f-8e0c2afae56a";
         const CROW: &str = "000d5588-5a4c-434e-988d-396632ade42c";
         const ADEPT: &str = "fd9b5462-6578-4bf6-8026-23eaf5af3eee";
+        const CRUISE: &str = "5b6bdf5a-2742-4851-92cd-a857a3852836";
         type Staged = &'static [(usize, Option<CostPart>)];
         struct Row {
             spell: &'static str,
@@ -3177,7 +3273,7 @@ mod worker {
             left: Option<&'static [Color]>,
         }
         let row = |spell, board, staged, reserve, auto, left: Option<&'static [Color]>| Row {
-            floats: spell != ADEPT,
+            floats: ![ADEPT, CRUISE].contains(&spell),
             spell,
             board,
             staged,
@@ -3203,6 +3299,8 @@ mod worker {
                 Some(&[]),
             ),
             row(SPHERE, &[], &[], Some(None), true, Some(&[])),
+            // CR 702.66a: lands alone pay for a delve spell, so it exiles nothing.
+            row(CRUISE, &[(ISLAND, false); 8], &[], None, true, Some(&[])),
             // The Mountain funds the Signet; the reserve isn't touched.
             row(
                 CROW,
@@ -3273,7 +3371,11 @@ mod worker {
                 0 if row.floats => serde_json::json!({"B": "1"}),
                 _ => serde_json::json!({}),
             };
-            let seats = [0, 1, 2, 3].map(|seat| board_seat(seat, row.spell, mana(seat)));
+            let mut seats = [0, 1, 2, 3].map(|seat| board_seat(seat, row.spell, mana(seat)));
+            let seat = seats[0]["playing"].as_object_mut().unwrap();
+            let mut buried = seat["hand"][0].clone();
+            buried["handle"] = "buried".into();
+            seat["graveyard"] = vec![buried].into();
             let handles: Vec<_> = (0..row.board.len()).map(|i| format!("land{i}")).collect();
             let lands: Vec<_> = (row.board.iter().zip(&handles))
                 .map(|((id, _), handle)| {
@@ -3283,10 +3385,11 @@ mod worker {
                 .collect();
             let board = board_start(&seats, &lands);
             let ir = include_str!("../../../game-engine/tests/fixtures/expected-witness-ir.json");
-            let extra = [ISLAND, MOUNTAIN, SIGNET, SPHERE, CROW, ADEPT];
+            let extra = [ISLAND, MOUNTAIN, SIGNET, SPHERE, CROW, ADEPT, CRUISE];
             let cards = board_cards(ir, &extra, &board);
             let start = MatchStart::Board {
                 board: Box::new(board),
+                looks: Default::default(),
                 seed: [3; 32],
             };
             let temp = Temp::new();
@@ -3332,8 +3435,7 @@ mod worker {
                 .collect();
             let reserve: Option<Vec<_>> = row.reserve.map(|pick| {
                 let pick = pick.map(|part| ReservePick {
-                    color: B,
-                    bucket: None,
+                    group: 0,
                     pays: mtg_core::ReserveUse::Part { part },
                     amount: 1.into(),
                 });
@@ -3386,13 +3488,15 @@ mod worker {
                 let object = view.objects.iter().find(|o| o.handle == *handle);
                 object.is_some_and(|o| !o.tapped)
             };
+            let mut graves = view.objects.iter().map(|o| &o.zone);
+            let grave = mtg_core::Zone::Graveyard { owner: PlayerId(0) };
+            assert!(graves.any(|zone| *zone == grave), "row {n}");
             let kept: Vec<_> = taken.iter().map(untapped).collect();
             let expected: Vec<_> = row.board.iter().map(|(_, kept)| *kept).collect();
             assert_eq!(kept, expected, "row {n}");
             let progress = progress.unwrap();
             let told: Vec<_> = progress.left.iter().filter_map(|mana| mana.color).collect();
-            let pool = (view.players[0].mana.iter()).filter(|(_, amount)| !amount.is_zero());
-            let floats: Vec<_> = pool.map(|(color, _)| *color).collect();
+            let floats: Vec<_> = view.players[0].mana.iter().map(|mana| mana.color).collect();
             assert!(progress.covered, "row {n}");
             assert_eq!((&told[..], &floats[..]), (left, left), "row {n}");
         }
@@ -4249,7 +4353,7 @@ mod worker {
         binding.id = src_id.clone();
         let profile = mtg_core::match_profile(&binding.profile).unwrap();
         let cat = profile.catalog();
-        let cfg = MatchStart::Decks(
+        let cfg = MatchStart::from(
             mtg_core::MatchConfig::for_profile(&profile.name, [7u8; 32], PlayerId(0)).unwrap(),
         );
         for (name, body) in [

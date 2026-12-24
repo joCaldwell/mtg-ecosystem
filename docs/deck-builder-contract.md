@@ -4,42 +4,41 @@ Kind: Contract.
 
 ## 1. Core model
 
-- Humans and MCP agents share one `Actor` capability layer.
-- The server computes all deck checks, counts, deltas and price estimates.
-- Human approval is required for card edits on Paper decks.
+- Humans and agents share `Actor` permissions.
+- Server computes checks, counts, deltas and prices.
 
 ## 2. Non-goals
 
-- Independent of Card IR and the Rust game engine.
-- No LLM calls or embeddings inside the backend.
+- Independent of Card IR and Rust rules.
+- No backend LLM calls or embeddings.
 
 ## 4. Card data and search
 
 ### 4.1 Card data
 
-Card facts come solely from Scryfall `oracle_cards`.
+Scryfall `oracle_cards` supplies rules, `default_cards` supplies optional per-copy art and finish. Cut defaults first, then newest choices. Preserve delisted set/number/finish.
 
 ### 4.2 Search
 
-Cross-deck membership is off by default; `include_my_decks: true` opts in.
+Cross-deck membership requires `include_my_decks: true`.
 
 ### 4.3 Referring to cards
 
-Card names resolve strictly against exact Scryfall names.
+Require exact Scryfall names.
 
 ### 4.4 Prices
 
-Wire fields: `cents`, `currency`, `store`, `as_of`, `source: "Scryfall"`. Unknown price is distinct from `0` (free).
+Wire fields: `cents`, `currency`, `store`, `as_of`, `source: "Scryfall"`. Unknown differs from free. Price exact finishes, defaults cheapest. Compare complete totals only.
 
 ### 4.5 Tokens and emblems
 
-Tokens and emblems are excluded from normal deck membership and card search.
+Exclude tokens and emblems from membership and card search.
 
 ## 5. Decks
 
 ### 5.2 Lifecycle and editing permissions
 
-Lifecycle transitions (`paper`, `theorycrafted`, `archived`) are owner-only.
+Only owners change lifecycle.
 
 | Action | Theorycrafted | Paper | Archived |
 | --- | --- | --- | --- |
@@ -50,11 +49,11 @@ Lifecycle transitions (`paper`, `theorycrafted`, `archived`) are owner-only.
 
 ### 5.3 Forks
 
-Decision and memory history stays inside the owner boundary.
+Keep decisions and memories private.
 
 ### 5.5 Physical assembly through tags
 
-The `Have` tag proves physical card ownership.
+`Have` proves physical ownership.
 
 ### 5.7 Deck power
 
@@ -116,6 +115,8 @@ Stored agent prose writes card references as `[[Card Name]]`. Unresolved names f
 
 Paste-only interop, no live deck-site APIs.
 
+The import screen shows every name and commander it proposes; applying uses only what it sends back, for the deck revision it showed.
+
 ## 17. Accounts, modes and roles
 
 ### 17.1 Modes and users
@@ -163,12 +164,13 @@ Cross-owner forks copy only list (maybes without notes), slots, thesis, constrai
 
 ### 18.5 Pages
 
-- `/u/<handle>`: handle, name (handle until chosen or on a Public deck), join month, banner, avatar, Public decks and latest 100 comments on visible, comments-enabled Public decks. No playgroups or presence. No comments for agents or blockers. Without Public decks use `noindex`.
+- Show others the handle until a display name is chosen.
+- `/u/<handle>`: handle, name, join month, banner, avatar, Public decks and latest 100 comments on visible, comments-enabled Public decks. No playgroups or presence. No comments for agents or blockers. Without Public decks use `noindex`.
 - Choose banner and avatar independently from server-offered credited Scryfall printings.
 
 ### 18.6 Without an account
 
-Anonymous hosted endpoints include stateless `POST /api/guest/deck` (browser-owned snapshots, no account access or durable writes), `GET /api/public/decks`, `GET /api/public/decks/:slug`, `/export`, `GET /api/public/users/:handle`, `GET /api/public/playgroup-links/:code` (a missing code charges the claim limiter), `GET/HEAD /api/card-images/public/{grid|art}/{face}/{printing}@{revision}`, deckless `/api/search`, `/api/resolve`, `/api/token-printings`, `/api/cards/:id/table`.
+Anonymous hosted endpoints include stateless `POST /api/guest/deck` (browser-owned snapshots, no account access or durable writes), `GET /api/public/decks`, `GET /api/public/decks/:slug`, `/export`, `GET /api/public/users/:handle`, `GET /api/public/playgroup-links/:code` (a missing code charges the claim limiter), `GET/HEAD /api/card-images/public/{grid|art}/{face}/{printing}@{revision}`, deckless `/api/search`, `/api/resolve`, `/api/token-printings`, `/api/cards/:id/table`, `/api/cards/:id/paper-printings`.
 
 `GET /api/public/decks` lists Public tiles (§18.3). Copies count distinct cross-owner forkers. Filters: `q` (name/card/handle), `name`, `creator`, `commander` (oracle ID), repeated `include`/`exclude` (exact card names), `complete` (100 cards), `colors` (WUBRG or C), `max_cents`, `bracket`. Pagination/sorting follow `PublicDeckQuery`.
 

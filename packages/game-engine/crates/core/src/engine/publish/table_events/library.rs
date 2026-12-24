@@ -96,19 +96,21 @@ pub(super) fn beats(
 }
 
 /// CR 401.4: cards already in a library put on one end, from a placement
-/// or a scry's bottom (701.22a). Each seat gets the oracle ids, sorted, of
-/// only the cards it was already shown, never the order they went in.
+/// or a scry's bottom (701.22a). Each seat gets the oracle ids of only the
+/// cards it was already shown, sorted. The owner, who arranges them, gets the
+/// order they went in when it was not random and hides no card from them.
 fn placement(before: &RulesTxn, facts: &OccurrenceResult) -> Option<Beat> {
     let change = facts.actual.library.as_ref()?;
-    let (owner, end, cards) = match (&facts.proposed, &change.placed) {
+    let (owner, end, cards, random) = match (&facts.proposed, &change.placed) {
         (ProposedEvent::PlaceInLibrary { owner, .. }, Some(placed)) => {
-            (*owner, placed.end, &placed.cards)
+            (*owner, placed.end, &placed.cards, placed.random)
         }
         (ProposedEvent::PartitionLibraryTop { player, .. }, None) if !change.bottom.is_empty() => {
-            (*player, LibraryEnd::Bottom, &change.bottom)
+            (*player, LibraryEnd::Bottom, &change.bottom, false)
         }
         _ => return None,
     };
+    let mut ordered = false;
     let names = std::array::from_fn(|seat| {
         let seat = PlayerId(seat as u8);
         let mut names: Vec<_> = cards
@@ -116,11 +118,15 @@ fn placement(before: &RulesTxn, facts: &OccurrenceResult) -> Option<Beat> {
             .filter(|&&id| shown(before, seat, id))
             .filter_map(|id| Some(before.card_definition(id.card).ok()?.oracle_id.clone()))
             .collect();
-        names.sort();
+        if seat == owner && !random && names.len() > 1 && names.len() == cards.len() {
+            ordered = true;
+        } else {
+            names.sort();
+        }
         names
     });
     let count = u32::try_from(cards.len()).unwrap_or(u32::MAX);
-    Some(Beat::Placed(owner, end, count, Box::new(names)))
+    Some(Beat::Placed(owner, end, count, Box::new(names), ordered))
 }
 
 /// CR 701.20a, 701.20e: a library card this seat sees now (an inspection,

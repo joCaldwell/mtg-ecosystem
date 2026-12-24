@@ -212,7 +212,7 @@ fn activation_cost(
     let SpellCostChange::Reduce { mana, .. } = cost_change(&x.change)? else {
         return Err(gap("cost-modification:activation:increase"));
     };
-    if !mana.colored.is_empty() {
+    if mana.total() != mana.generic {
         return Err(gap("cost-modification:symbols"));
     }
     let rule_for = |affects, abilities, activator, keyword, targets| {
@@ -272,8 +272,11 @@ fn activation_cost(
                 Some(_) => return Err(gap("cost-modification:activation:targets")),
             };
             let keyword = match keyword {
-                ast::CostModificationScopeActivateKeyword::Equip => ActivationKeyword::Equip,
-                ast::CostModificationScopeActivateKeyword::Cycling => ActivationKeyword::Cycling,
+                ast::CostModificationScopeActivateKeyword::Equip => KeywordAbility::Equip,
+                ast::CostModificationScopeActivateKeyword::Cycling => KeywordAbility::Cycling,
+                ast::CostModificationScopeActivateKeyword::Boast => KeywordAbility::Boast,
+                ast::CostModificationScopeActivateKeyword::Exhaust => KeywordAbility::Exhaust,
+                ast::CostModificationScopeActivateKeyword::PowerUp => KeywordAbility::PowerUp,
                 _ => return Err(gap("cost-modification:activation:keyword")),
             };
             Ok(rule_for(
@@ -349,6 +352,7 @@ pub(crate) fn activation_cost_change(
     };
     Ok(mtg_contracts::ActivationCostChange {
         change,
+        own_mana_cost: false,
         multiplier,
         condition: clause,
         targets,
@@ -487,8 +491,5 @@ pub(in crate::rules) fn changed(
 
 /// The {1} a cost change by {X} multiplies.
 pub(in crate::rules) fn one_generic() -> ManaCost {
-    ManaCost {
-        generic: 1.into(),
-        colored: vec![],
-    }
+    ManaCost::new(1, vec![])
 }

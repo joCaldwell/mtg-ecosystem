@@ -227,9 +227,7 @@ pub fn is_land(o: &VisibleObject) -> bool {
 }
 pub fn mana_value(o: &VisibleObject) -> u64 {
     o.characteristics.as_ref().map_or(0, |c| {
-        num(&c.mana_cost.generic).max(0) as u64
-            + c.mana_cost.colored.len() as u64
-            + c.hybrid_mana.len() as u64
+        num(&c.mana_cost.total()).max(0) as u64 + c.hybrid_mana.len() as u64
     })
 }
 /// What losing or gaining the object is worth: tokens least, lands as two.

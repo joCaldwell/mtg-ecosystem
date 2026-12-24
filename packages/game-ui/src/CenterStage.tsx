@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties
 import { FLOW_EASE, FLOW_MS } from './bar-flow.ts';
 import { PlayFaceView, useTextFace } from './PlayCardFace.tsx';
 import { PlayManaText } from './PlayMana.tsx';
-import { stackLine, StackRow } from './PlayStack.tsx';
+import { seatStyle, stackLine, StackRow } from './PlayStack.tsx';
 import { usePlay } from './play-context.ts';
 import { writing } from './play-dismiss.ts';
 import type { PlayCard } from './play-model.ts';
@@ -149,6 +149,20 @@ export interface StageChoose {
   readonly off?: ReadonlySet<string> | undefined;
 }
 
+/** The cards as they stand in one line of several rows: one that changes row keeps its place, so
+ * the buttons under the others never move. New cards stand row by row, as do the
+ * cards of a row whose own order changed (or that a drag holds), in the places that row has. */
+function standing(was: { readonly ids: readonly string[]; readonly placement: LibraryPlacement } | null, rows: readonly (readonly [LibraryRow, readonly string[]])[], held: string | undefined): readonly string[] {
+  const all = rows.flatMap(([, ids]) => ids);
+  if (!was || was.ids.length !== all.length || !all.every((id) => was.ids.includes(id))) return all;
+  return rows.reduce((line, [row, ids]) => {
+    const before = was.placement[row.id] ?? [];
+    if (row.id !== held && (before.join() === ids.join() || before.length !== ids.length || !ids.every((id) => before.includes(id)))) return line;
+    let next = 0;
+    return line.map((id) => ids.includes(id) ? ids[next++]! : id);
+  }, was.ids);
+}
+
 const NO_ROWS: readonly LibraryRow[] = [];
 const NOWHERE: LibraryPlacement = {};
 /** Rows past this many pick from a menu, not a row of buttons. */
@@ -160,10 +174,10 @@ const PICK_BUTTONS = 3;
  * large with its source, moved from the bar when every row has a `put`;
  * otherwise each card shows its place ("Next draw", "Bottom 2") and a
  * pick of row. A card in an ordered row reorders within
- * it by drag or, focused, by ←/→, and a row's key moves it there; each
- * move is announced. A click inspects the card in the table's preview, and
+ * it by drag or, focused, by ←/→, and a row's key moves it there, without
+ * moving it on the stage; each move is announced. A click inspects the card in the table's preview, and
  * Space stays the bar's; with `choose` both choose the card, as its Choose
- * button does.
+ * button does, and once it is chosen Space is the bar's again.
  * Stack objects to order that would be too narrow as cards are a list of the
  * stack's rows, each with its words once, moved by drag or ↑/↓.
  * With `grouped`, each row shows as its own labelled group, an empty one
@@ -172,20 +186,22 @@ const PICK_BUTTONS = 3;
  * chooses it whole, an empty one too.
  * It holds no rules and sends nothing: the host answers from the
  * placement or the chosen cards. */
-export function CenterStage({ title, source, detail, card, copies = () => 1, onSplit, rows = NO_ROWS, placement = NOWHERE, onChange = () => {}, choose, busy, stacked, grouped: moved = false }: {
+export function CenterStage({ title, source, detail, card, copies = () => 1, onSplit, rows = NO_ROWS, placement = NOWHERE, onChange = () => {}, choose, busy, stacked, owners, grouped: moved = false }: {
   readonly title: string;
   /** What is asking, such as the trigger's card. */
   readonly source?: string | null | undefined;
   /** What the choice does beyond its title ("The other pile goes to the graveyard."). */
   readonly detail?: string | null | undefined;
   readonly card: (id: string) => PlayCard;
-  /** How many alike cards `id` stands for in an ordered row (1), each taking a place; `onSplit` parts them. */
+  /** How many alike cards `id` stands for (1), in an ordered row each taking a place; `onSplit` parts them. */
   readonly copies?: ((id: string) => number) | undefined;
   readonly onSplit?: ((id: string) => void) | undefined;
   readonly busy?: boolean | undefined;
   /** The cards are stack objects (triggers to order, spells to target):
    * each shows its kind (a text face has it) and its whole stack line under it. */
   readonly stacked?: boolean | undefined;
+  /** Several players may have put them there: each says whose it is. */
+  readonly owners?: boolean | undefined;
 } & ({
   readonly rows: readonly LibraryRow[];
   readonly placement: LibraryPlacement;
@@ -242,7 +258,10 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
   // cards stood before this commit moves them. Only a change of order moves
   // them: the stage settling in or resizing does not.
   const painted = useRef<{ cards: Map<string, DOMRect>; ghost: { id: string; rect: DOMRect } | null } | null>(null);
-  const order = choose ? choose.ids.join() : listed.map(([row, ids]) => `${row.id}:${ids.join()}`).join('|');
+  const stood = useRef<{ readonly ids: readonly string[]; readonly placement: LibraryPlacement } | null>(null);
+  const line = choose || grouped ? [] : standing(stood.current, listed, drag?.moved && drag.row);
+  useLayoutEffect(() => { stood.current = { ids: line, placement }; });
+  const order = choose ? choose.ids.join() : !grouped ? line.join() : listed.map(([row, ids]) => `${row.id}:${ids.join()}`).join('|');
   const ordered = useRef(order);
   const element = box.current;
   if (element && moves(element)) {
@@ -320,7 +339,9 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
     const row = rowOf(id), ids = placement[row.id]!, at = ids.indexOf(id);
     const step = e.key === 'ArrowLeft' || (list && e.key === 'ArrowUp') ? -1 : e.key === 'ArrowRight' || (list && e.key === 'ArrowDown') ? 1 : 0;
     const to = rows.find((r) => r.key === e.key.toLowerCase());
-    if (step && row.ordered) { if (at + step >= 0 && at + step < ids.length) put(id, row, at + step); }
+    const end = row.ordered ? e.key === 'Home' ? 0 : e.key === 'End' ? ids.length - 1 : -1 : -1;
+    if (end >= 0) { if (end !== at) put(id, row, end); }
+    else if (step && row.ordered) { if (at + step >= 0 && at + step < ids.length) put(id, row, at + step); }
     else if (to && !step) { if (to !== row) put(id, to); }
     else return;
     e.preventDefault();
@@ -358,7 +379,7 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
       slots = ids.map((id) => {
         const at = cardAt(id).getBoundingClientRect();
         return at.left + at.width / 2;
-      });
+      }).sort((a, b) => a - b);
     }
     setDrag({ ...d, moved: { slots, dx, dy } });
     pointerY.current = e.clientY;
@@ -418,7 +439,7 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
   const { textFace, onFail } = useTextFace(), textOnly = (shown: PlayCard) => textFace(shown.face);
   // Notes that only repeat what every text face already says are left out.
   const told = (shown: PlayCard) => textOnly(shown) && !shown.onStack?.targets?.length && shown.onStack?.lines?.join(' · ') === shown.face.text;
-  const noted = stacked && !list && !(choose ? choose.ids : listed.flatMap(([, ids]) => ids)).every((id) => told(card(id)));
+  const noted = stacked && !list && !(choose ? choose.ids : listed.flatMap(([, ids]) => ids)).every((id) => !owners && told(card(id)));
 
   const asMenu = rows.length > PICK_BUTTONS || (trio && menus);
   const entry = (id: string, shown: PlayCard, at: string) => <>
@@ -431,11 +452,11 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
     return <div key={id} className={styles.item} data-stage-card={id} data-lower={lower || undefined}
       data-dragging={drag?.moved && drag.id === id || undefined} data-off={off || undefined}>
       {row && !fixed && !grouped && !list && <span className={styles.place} data-stage-words="">{place(row, index)}</span>}
-      <button type="button" className={list ? styles.entry : styles.card} data-face="" data-leaves-space={choose ? undefined : ''} data-text={textOnly(shown) || undefined} data-chosen={chosen || undefined}
-        aria-label={!row || fixed ? shown.face.name : `${named(id)}, ${place(row, index)}`}
+      <button type="button" className={list ? styles.entry : styles.card} data-face="" data-leaves-space={choose && !chosen ? undefined : ''} data-text={textOnly(shown) || undefined} data-chosen={chosen || undefined}
+        aria-label={!row || fixed ? named(id) : `${named(id)}, ${place(row, index)}`}
         aria-describedby={list ? `${notes}${id}` : describedBy}
         aria-roledescription={ordered ? 'reorderable card' : undefined}
-        aria-keyshortcuts={!row || fixed ? undefined : [...ordered ? list ? ['ArrowUp', 'ArrowDown'] : ['ArrowLeft', 'ArrowRight'] : [], ...rows.length > 1 ? rows.map((r) => r.key.toUpperCase()) : []].join(' ') || undefined}
+        aria-keyshortcuts={!row || fixed ? undefined : [...ordered ? [...list ? ['ArrowUp', 'ArrowDown'] : ['ArrowLeft', 'ArrowRight'], 'Home', 'End'] : [], ...rows.length > 1 ? rows.map((r) => r.key.toUpperCase()) : []].join(' ') || undefined}
         onPointerEnter={(e) => { if (!drag) play.hover(shown, e.currentTarget); }} onPointerLeave={() => play.hover(null, null)}
         onPointerDown={(e) => down(e, id)} onPointerMove={travel} onPointerUp={up} onPointerCancel={cancel}
         onClick={(e) => {
@@ -451,7 +472,9 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
         </>}
       </button>
       {noted && <span id={`${notes}${id}`} className={styles.note} data-stage-note="" data-stage-words="">
-        {!textOnly(shown) && <span>{shown.face.typeLine}</span>}
+        {owners && shown.onStack ? <><b className={styles.owner} style={seatStyle(shown.onStack.tone)}>{shown.onStack.controller}</b>
+          <span>{shown.onStack.kind === 'trigger' ? 'Trigger' : shown.onStack.kind === 'ability' ? 'Ability' : shown.face.typeLine}</span></>
+          : !textOnly(shown) && <span>{shown.face.typeLine}</span>}
         {line && <span className={styles.line}>{line}</span>}
       </span>}
       {picks && asMenu && <RowMenu name={shown.face.name} row={row} words={rows.map((to) => to.short)} rows={rows.filter((to) => room(to, id))} busy={busy}
@@ -464,7 +487,7 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
         <button type="button" aria-label={`Split ${named(id)}`} disabled={busy} onClick={() => { refocus.current = id; onSplit(id); }}><Word word="Split" /></button>
       </span>}
       {choose && !whole && <span className={styles.pick} data-stage-words="">
-        <button type="button" aria-pressed={chosen} aria-label={`Choose ${shown.face.name}`} aria-describedby={describedBy}
+        <button type="button" data-leaves-space={chosen ? '' : undefined} aria-pressed={chosen} aria-label={`Choose ${named(id)}`} aria-describedby={describedBy}
           disabled={busy || off || (!chosen && choose.max !== 1 && choose.chosen.length >= choose.max)} onClick={() => toggle(id)}><Word word="Choose" /></button>
       </span>}
     </div>;
@@ -490,7 +513,10 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
         </span>}
       </div>)}
     </div> : <div className={styles.row} role="group" aria-label={title}>
-      {choose ? choose.ids.map((id) => item(id, null, 0, false)) : listed.flatMap(([row, ids], r) => ids.map((id, i) => item(id, row, i, r > 0)))}
+      {choose ? choose.ids.map((id) => item(id, null, 0, false)) : line.map((id) => {
+        const row = rowOf(id);
+        return item(id, row, placement[row.id]!.indexOf(id), row !== rows[0]);
+      })}
     </div>}
     <span className={styles.said} role="status" aria-live="polite">{said}</span>
     {ghost && drag && <span className={`${list ? styles.entry : styles.card} ${styles.ghost}`} aria-hidden="true" data-ghost={drag.id}

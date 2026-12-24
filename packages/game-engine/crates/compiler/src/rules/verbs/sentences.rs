@@ -38,6 +38,16 @@ fn resolve_sentence_x<'a>(
     // CR 107.3: an X this sentence reads from its optional payment is the
     // variable the payment's `IfPays` binds.
     let bound = match bound {
+        // CR 603.12: the text of "When you do" is an ability of its own,
+        // which has that X as a spell has its announced one.
+        None if matches!(
+            sentence.steps.as_slice(),
+            [ast::Effect::CreateReflexiveTrigger(_)]
+        ) =>
+        {
+            paid_x(cx, sentence)?;
+            None
+        }
         None if result_x.is_none() && x_readers.contains(&true) => paid_x(cx, sentence)?,
         bound => bound,
     };
@@ -74,7 +84,7 @@ fn paid_x(cx: &mut StepCx<'_>, sentence: &ast::Sentence) -> Result<Option<Amount
         Ok(lowered)
     };
     let value = match printed {
-        PaymentX::Chosen { maximum } => kir::PaidXValue::Chosen {
+        PaymentX::Chosen { maximum } | PaymentX::Times { maximum } => kir::PaidXValue::Chosen {
             maximum: maximum.map(|maximum| lower(&maximum)).transpose()?,
         },
         PaymentX::Defined { amount } => kir::PaidXValue::Defined {
@@ -195,13 +205,16 @@ fn push_step_instruction(
     program: &mut SpellProgram,
     s: &ast::Effect,
     instruction: Instruction,
-    context: Context,
 ) -> Result<(), Failure> {
     let Instruction::Kernel { node, .. } = &instruction;
     if kir::reads_past(node)
-        && matches!(s, ast::Effect::ModifyCharacteristics(m) if m.stated_as.is_some())
+        && match s {
+            ast::Effect::ModifyCharacteristics(m) => m.stated_as.is_some(),
+            ast::Effect::SetPt(m) => m.duration.is_none(),
+            _ => false,
+        }
     {
-        continuous::on_entry(program, instruction, context)?;
+        continuous::on_entry(program, instruction)?;
     } else {
         program.instructions.push(instruction);
         crate::references::lowered(s, program.instructions.len() - 1);
@@ -327,10 +340,13 @@ fn lower_sentence_steps<'a>(
         // shuffle steps. Only its count ("up to X ...") reads a bound X.
         if matches!(s, ast::Effect::Search(_)) {
             if reads(at..at + 1) {
-                if let Some((_, original)) = &result_x {
-                    return Err(original.clone());
-                }
-                cx.x = bound.clone();
+                cx.x = match &result_x {
+                    // CR 608.2h: read once, as the search begins.
+                    Some((value, original)) => {
+                        Some(pilot_amount(&mut cx, value).map_err(|_| original.clone())?)
+                    }
+                    None => bound.clone(),
+                };
             }
             let consumed = search_run::lower(&mut cx, sentence, at, sentences)?;
             if (cx.x.is_some() && !cx.x_consumed) || reads(at + 1..at + consumed) {
@@ -544,7 +560,7 @@ fn lower_sentence_steps<'a>(
         }
         let Instruction::Kernel { node, .. } = &instruction;
         let read = kir::past_reads(node).unwrap_or_default();
-        push_step_instruction(program, s, instruction, context)?;
+        push_step_instruction(program, s, instruction)?;
         if let Some((range, _)) = &member_sequence
             && at == *range.end()
         {
@@ -567,7 +583,7 @@ fn lower_sentence_steps<'a>(
             program.instructions.push(Instruction::Kernel {
                 node: kir::Node::ForEach {
                     var: member.id(),
-                    over: kir::Domain::Players { players },
+                    over: kir::Domain::players(players),
                     body: Box::new(kir::Node::Seq(nodes)),
                 },
                 source_block,

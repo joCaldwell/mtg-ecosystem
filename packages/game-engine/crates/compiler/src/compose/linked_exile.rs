@@ -64,7 +64,7 @@ pub(crate) fn links(blocks: &[ast::Ability]) -> Result<Option<Links>, Failure> {
         // CR 702.75a: a keyword whose trigger exiles is the face's
         // exiling ability as a printed one is.
         let keyword_exiles = matches!(block, ast::Ability::Keywords(ability)
-            if ability.keywords.iter().any(keywords::exiles_linked));
+            if ability.keywords.iter().any(keywords::links_exile));
         if reads {
             readers.push(index);
         }

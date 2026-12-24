@@ -2,8 +2,8 @@ use crate::{
     Capability, CardKind, CastZone, ChosenCostAction, CostTerm, Definition, FaceLayout,
     FunctioningZone, HandExiled, HybridPayment, Instruction, ObjectCost, OpeningHandAction,
     PermanentFilter, SpellProgram, StackTargetClass, StaticEffect, TargetDomain, TargetSpec,
-    TriggeredAbility, activated_artifact_draw_ability, cast_subtype, fixed,
-    intrinsic_keyword_capability, kernel, kir, target_object,
+    TriggeredAbility, activated_artifact_draw_ability, cast_subtype, fixed, kernel, kir,
+    target_object,
 };
 use kir::{Context, PlayerExpr, Verb};
 use std::collections::BTreeSet;
@@ -23,7 +23,7 @@ impl Definition {
         if self.attaches() {
             set.insert(Capability::AttachmentsV1);
         }
-        if self.characteristics.has_supported_aura_subtypes()
+        if self.characteristics.is_aura()
             && self.spell.as_ref().is_some_and(|spell| {
                 spell
                     .targets
@@ -172,6 +172,9 @@ impl Definition {
         {
             set.insert(Capability::ChosenObjectCostV1);
         }
+        for program in self.mana_abilities.iter().filter_map(|a| a.then.as_deref()) {
+            add_program_requirements(set, program);
+        }
         for ability in &self.activated {
             set.insert(Capability::ActivatedAbilityV1);
             if activated_artifact_draw_ability(ability) {
@@ -274,7 +277,7 @@ impl Definition {
             set.insert(Capability::QualityProtectionV1);
         }
         for keyword in &self.keywords {
-            set.extend(intrinsic_keyword_capability(*keyword));
+            set.extend(keyword.name.facts().capability);
         }
         for ability in self.static_abilities.iter().chain(self.emblem_statics()) {
             set.insert(ability.effect.capability(self.characteristics.kind));
@@ -494,9 +497,10 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
         E::StepBegins { .. } => Capability::StepBeginningTriggerV1,
         E::DealsDamage {
             source,
-            combat,
+            kind,
             recipient,
             permanent_recipient: None,
+            ..
         } => {
             if ability.programs().any(has_controller_discard) {
                 caps.push(Capability::DamageControllerDiscardV1);
@@ -504,7 +508,9 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
             if !source.0.iter().any(|a| matches!(a, Atom::Is { .. })) {
                 caps.push(Capability::FilteredDamageTriggerV1);
             }
-            if *combat && *recipient == Some(PlayerExpr::EachPlayer) {
+            if *kind == crate::kir::DamageKindFilter::Combat
+                && *recipient == Some(PlayerExpr::EachPlayer)
+            {
                 Capability::DamageTriggerV1
             } else {
                 Capability::SourceDamageTriggerV2
@@ -705,7 +711,9 @@ fn add_program_requirements(set: &mut BTreeSet<Capability>, program: &SpellProgr
         set.extend(kir::node_capabilities(node));
         kir::copy_capabilities(&program.targets, node, set);
         add_kernel_leaf_requirements(set, &program.targets, node);
-        if let Some((_, program)) = node.resolution_followup() {
+        for program in
+            (node.resolution_followup().into_iter()).flat_map(kir::Node::created_programs)
+        {
             add_program_requirements(set, program);
         }
     }

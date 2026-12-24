@@ -95,13 +95,7 @@ pub(super) fn mana(
     else {
         return None;
     };
-    let mut amounts = BTreeMap::<Color, Quantity>::new();
-    for bucket in &production.buckets {
-        amounts.entry(bucket.color).or_default().add(&bucket.amount);
-    }
-    let mana: Vec<_> = amounts
-        .into_iter()
-        .filter(|(_, amount)| *amount > Quantity::zero())
+    let mana: Vec<_> = (production.units.by_color().into_iter())
         .map(|(color, amount)| VisibleAddedMana { color, amount })
         .collect();
     let source = (production.source, before.zone(production.source));
@@ -179,6 +173,29 @@ pub(super) fn kept(
 }
 
 impl TableEvents {
+    /// CR 702.12b, 704.5g-h: a creature damage would destroy stays only
+    /// because it is indestructible. Told once, after the last hit on it.
+    pub(super) fn settle_survivors(&mut self, after: &RulesTxn) {
+        let mut hits = BTreeMap::new();
+        for (at, queued) in self.pending.iter().enumerate() {
+            if let Beat::Damage(hit, _) = &queued.beat
+                && let DamageRecipient::Permanent { object } = hit.recipient
+            {
+                hits.insert(object, at);
+            }
+        }
+        let mut stay: Vec<_> = (hits.into_iter())
+            .filter(|(object, _)| after.outlives_damage(*object))
+            .map(|(object, at)| (at, object))
+            .collect();
+        stay.sort();
+        for (at, object) in stay.into_iter().rev() {
+            let cause = self.pending[at].cause.clone();
+            let beat = Beat::Kept(object, Undestroyed::Indestructible);
+            self.pending.insert(at + 1, Queued { cause, beat });
+        }
+    }
+
     /// CR 110.2, 613.1b: control changes the batch made, after its other
     /// results. A reconciliation batch nested in another (an exile of what
     /// lost its controller) leaves them to the batch that caused them.

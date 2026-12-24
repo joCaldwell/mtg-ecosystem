@@ -157,7 +157,9 @@ try {
     const actions = page.getByRole("group", { name: `Actions for ${commander.name}`, exact: true });
     // With no commander yet, a card that can lead the deck offers that first.
     await actions.getByRole("button", { name: /^Add as commander/ }).waitFor();
-    await input.focus(); await page.keyboard.press("Tab");
+    await input.focus();
+    // The sort, the card's text, then its actions.
+    for (let i = 0; i < 3; i++) await page.keyboard.press("Tab");
     assert.equal(await actions.evaluate(el => el.contains(document.activeElement)), true, "Tab reaches the result actions");
     assert(await actions.evaluate(el => {
       const box = el.getBoundingClientRect();
@@ -166,7 +168,22 @@ try {
     await page.keyboard.press("Escape");
     assert(await input.evaluate(el => el === document.activeElement));
     assert.equal(await input.getAttribute("aria-expanded"), "false");
-    assert.equal((await (await context.request.get(`/api/decks/${fresh.state.deck.id}`)).json()).state.cards.length, 0);
+    const deckNow = async () => (await (await context.request.get(`/api/decks/${fresh.state.deck.id}`)).json()).state;
+    assert.equal((await deckNow()).cards.length, 0);
+
+    // A chosen slot files the card; a long list keeps growing as it scrolls.
+    await context.request.post(`/api/decks/${fresh.state.deck.id}/slots`, { headers: { Origin: origin }, data: { name: "ramp" } });
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await input.fill("sol ring");
+    await page.getByRole("radio", { name: /^ramp/ }).check();
+    await page.keyboard.press("Enter");
+    await page.getByText(/^Added Sol Ring to ramp\./).waitFor();
+    const { cards: [added], slots: [ramp] } = await deckNow();
+    assert.deepEqual([added.name, added.slot_id], ["Sol Ring", ramp.id]);
+    await input.fill("t:creature");
+    const options = list.getByRole("option");
+    await options.nth(99).scrollIntoViewIfNeeded();
+    await options.nth(150).waitFor();
   });
   assert.deepEqual(pageErrors, []);
   console.log(JSON.stringify({ browser: browser.version(), checks }, null, 2));

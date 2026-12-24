@@ -46,9 +46,10 @@ fn player_names(player: &PlayerExpr, named: Ref) -> bool {
 
 fn zone_names(zone: &ZoneExpr, named: Ref) -> bool {
     match zone {
-        ZoneExpr::Graveyard { of } | ZoneExpr::Hand { of } | ZoneExpr::Library { of } => {
-            player_names(of, named)
-        }
+        ZoneExpr::Graveyard { of }
+        | ZoneExpr::Hand { of }
+        | ZoneExpr::Library { of }
+        | ZoneExpr::Command { of } => player_names(of, named),
         ZoneExpr::Anywhere
         | ZoneExpr::Battlefield
         | ZoneExpr::Graveyards
@@ -102,6 +103,7 @@ fn pred_names(pred: &Pred, named: Ref) -> bool {
         | Atom::NotLegendary
         | Atom::Basic
         | Atom::NotBasic
+        | Atom::Snow
         | Atom::ManaCostX {}
         | Atom::Named { .. }
         | Atom::NotNamed { .. }

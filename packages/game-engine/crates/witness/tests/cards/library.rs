@@ -54,6 +54,13 @@ fn reject_forged_search_found(g: &Game, ids: &[u32]) {
 fn library_search_scry_surveil_and_shuffle_scenarios() {
     run_cases(&[
         (
+            "only the searcher knows the card a hidden tutor puts on top",
+            &[record!("ededbdae-d9dc-4206-9335-d7158f2d7700")],
+            "empty; 0H Vampiric Tutor; 0B Swamp; 0L Forest; 0L Island; 0L Plains",
+            "cast 0; pay 1; choice; pickc 3; settle",
+            "known 0=0/0:1; known 1=0/; known 2=0/; life 0=38",
+        ),
+        (
             "a search finds only cards with mana value at most the announced X",
             &[
                 record!("152b91c9-cc07-4ca8-944f-9bc2242a2283"),
@@ -90,6 +97,34 @@ fn library_search_scry_surveil_and_shuffle_scenarios() {
             "0G Struggle; 0G Swamp; 1G Forest*2; 3G Plains; 0B Forest*2; libs Island*4",
             "cast_back 0; pay 5,6; settle",
             "zone 0=E; lib 0=5; lib 1=6; lib 2=4; lib 3=5; shuffles 0=1; shuffles 1=1; shuffles 2=1; shuffles 3=1",
+        ),
+        (
+            "each player shuffles hand and graveyard together once; the spell stays out",
+            &[record!("c823e687-6311-4c99-974b-fd77d204141a")],
+            "0H Timetwister; 0H Forest; 0G Swamp; 1H Grizzly Bears*2; 1G Swamp; 0B Island*3; libs Island*8",
+            "play 0 pay=6,7,8",
+            "zone 0=G0; hand 0=7; hand 1=7; hand 2=7; gy 0=1; gy 1=0; lib 0=3; lib 1=4; lib 2=1; shuffles 0=1; shuffles 1=1; shuffles 2=1; shuffles 3=1",
+        ),
+        (
+            "a graveyard without creature cards still shuffles its owner's library",
+            &[record!("3a225d39-c1f8-4ab0-98ec-dad63bf268db")],
+            "0H Repopulate; 0G Grizzly Bears; 1G Swamp; 0B Forest*2; libs Island*4",
+            "play 0 t=p1 pay=3,4",
+            "zone 1=G0; zone 2=G1; lib 1=4; shuffles 0=0; shuffles 1=1",
+        ),
+        (
+            "the owner of two lands orders them on top, and only they know the order",
+            &[record!("23b36aef-961f-4a78-9652-8594ad73102e")],
+            "empty; 0H Plow Under; 0B Forest*5; 1B Swamp; 1B Island; 1L Grizzly Bears",
+            "cast 0; t 6,7; pay 1..=5; choice; chk reason=1:OrderLibraryTop; recover; orderc 7,6; settle; chk known 0=0/",
+            "lib_order 1=7,6,8",
+        ),
+        (
+            "third from the top of a shorter library is its bottom",
+            &[record!("4a3f1110-919c-4fd0-8154-9c9441a7d770")],
+            "empty; 0H Lost Hours; 0B Swamp*2; 1H Grizzly Bears; 1H Forest; 1L Island",
+            "play 0 t=p1 pay=1,2 prio; choice; chk offer_objs=3; pickc 3; settle",
+            "lib_order 1=5,3; hand 1=1",
         ),
         (
             "the owner, not the controller, shuffles and draws",

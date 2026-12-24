@@ -130,22 +130,45 @@ pub(super) fn entry_payment_choice(
 /// CR 614.1c, 122.6: "[this permanent / permanents] enters with [N / X] counters".
 pub(super) fn enters_with_counters(
     x: &ast::StaticEffectEntersWithCounters,
+    only_if: Option<&ast::Condition>,
 ) -> Result<StaticAbility, Failure> {
     let affects = entry_scope(&x.what, "enters-with-counters:scope")?;
     let own = affects == Scope::Source;
     if own == x.additional.is_some() {
         return Err(gap("enters-with-counters:additional"));
     }
+    // CR 400.7d, 601.2h: "for each mana from a Treasure spent to cast them"
+    // is read from each entrant's own cast.
+    let each = match x.multiplier.as_deref() {
+        Some(ast::Amount::ManaSpent(spent)) if !own => {
+            if !matches!(
+                &*spent.what,
+                ast::ObjectRef::It(_) | ast::ObjectRef::Them(_)
+            ) || !one(&x.count)
+            {
+                return Err(gap("enters-with-counters:multiplier"));
+            }
+            Some(crate::compose::spent_amount(spent).map_err(gap)?.amount())
+        }
+        _ => None,
+    };
     if !own
         && (x.bindings.is_some()
-            || x.multiplier.is_some()
+            || x.multiplier.is_some() != each.is_some()
             || x.condition.is_some()
             || x.condition_kind.is_some()
             || !matches!(*x.count, ast::Amount::Fixed(_)))
     {
         return Err(gap("enters-with-counters:additional-modifier"));
     }
-    let condition = match (x.condition.as_deref(), x.condition_kind) {
+    let printed = match only_if {
+        Some(clause) if x.condition.is_none() => {
+            (Some(clause), Some(ast::SentenceConditionKind::If))
+        }
+        Some(_) => return Err(gap("enters-with-counters:condition")),
+        None => (x.condition.as_deref(), x.condition_kind),
+    };
+    let condition = match printed {
         (None, None) => None,
         (Some(clause), Some(ast::SentenceConditionKind::If))
             if x.multiplier.is_none() && matches!(&*x.count, ast::Amount::Fixed(_)) =>
@@ -155,6 +178,8 @@ pub(super) fn enters_with_counters(
                 && what.is_none_or(crate::references::names_source)
             {
                 Some(query.compare(kir::Cmp::AtLeast, 1.into()))
+            } else if let Some(spent) = spent_on_entrant(clause) {
+                Some(spent.map_err(gap)?)
             } else {
                 let (test, negate) = match clause {
                     ast::Condition::Not(not) => (not.of.as_ref(), true),
@@ -198,6 +223,8 @@ pub(super) fn enters_with_counters(
             FunctioningZone::Battlefield,
             StaticEffect::EntersWithAnnouncedXCounters { kind },
         ));
+    } else if let Some(each) = each {
+        each
     } else {
         let count = entry_amount(&x.count)?;
         match x.multiplier.as_deref().map(entry_amount).transpose()? {
@@ -219,8 +246,36 @@ pub(super) fn enters_with_counters(
             kind,
             amount,
             condition,
+            otherwise: None,
         },
     ))
+}
+
+/// CR 400.7d, 601.2h: a test of the mana spent to cast the entrant itself.
+/// An entry that wasn't cast spent none, so "it wasn't cast or no mana was
+/// spent to cast it" is the second half alone.
+fn spent_on_entrant(clause: &ast::Condition) -> Option<Result<Cond, &'static str>> {
+    let clause = match clause {
+        ast::Condition::Conditions(either)
+            if either.condition == ast::ConditionConditionsCondition::AnyOf
+                && let [
+                    ast::Condition::Not(not),
+                    spent @ ast::Condition::ManaSpentToCast(mana),
+                ] = either.conditions.as_slice()
+                && matches!(&*not.of, ast::Condition::WasCast(cast)
+                    if (&cast.by, &cast.from, &cast.not_from, &cast.when)
+                        == (&None, &None, &None, &None))
+                && matches!(&*mana.comparison.value, ast::Amount::Fixed(n) if n.value == 0)
+                && mana.comparison.op == ast::ComparisonOp::Eq =>
+        {
+            spent
+        }
+        _ => clause,
+    };
+    crate::compose::mana_spent(clause, "", &|_, what| {
+        (matches!(what, ast::ObjectRef::This(_)) || crate::references::names_source(what))
+            .then_some(None)
+    })
 }
 
 fn entry_choice(effects: &[ast::Sentence]) -> Option<kir::EntryChoiceSpec> {
@@ -367,31 +422,8 @@ fn entry_amount(value: &ast::Amount) -> Result<Amount, Failure> {
 /// entrant), or your commander casts from the command zone this game.
 fn entry_history(amount: &ast::Amount) -> Result<Amount, Failure> {
     let refused = || gap("enters-with-counters:history");
-    let query = match amount {
-        ast::Amount::ManaSpent(spent) if matches!(*spent.what, ast::ObjectRef::It(_)) => {
-            if !crate::references::names_source(&spent.what) {
-                return Err(refused());
-            }
-            let this = ast::ObjectRef::This(Box::new(ast::ObjectRefThis {
-                noun: "permanent".into(),
-            }));
-            crate::compose::history_amount(&ast::Amount::ManaSpent(Box::new(
-                ast::AmountManaSpent {
-                    what: Box::new(this),
-                    ..(**spent).clone()
-                },
-            )))
-        }
-        _ => crate::compose::history_amount(amount),
-    };
-    match query {
-        Ok(Some(query))
-            if query == kir::HistoryQuery::colors_spent()
-                || query == kir::HistoryQuery::mana_spent(None)
-                || query.command_zone_casts() =>
-        {
-            Ok(query.amount())
-        }
+    match crate::compose::history_amount(amount) {
+        Ok(Some(query)) if query.cast_number() || query.command_zone_casts() => Ok(query.amount()),
         _ => Err(refused()),
     }
 }

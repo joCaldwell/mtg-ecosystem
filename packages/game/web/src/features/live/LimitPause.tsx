@@ -5,7 +5,7 @@ import type { KeptMoment, LiveBack } from './LiveBar.tsx';
 import styles from './LivePlayTable.module.css';
 
 /** Words over the room of all that can show there, so the bar keeps its size as they change. */
-const Held = ({ text, room }: { text: string; room: readonly string[] }) => <span className={styles.standIn}><span>{text}</span>
+export const Held = ({ text, room }: { text: string; room: readonly string[] }) => <span className={styles.standIn}><span>{text}</span>
   {room.map((words) => <span key={words} data-hold={words} aria-hidden="true" />)}</span>;
 const NONE_KEPT = 'No board kept. Goes back to the one you started from';
 
@@ -31,6 +31,14 @@ export function LimitPause({ stop, running, card, owner, waiting, back, onGoOn }
   const paused = limitWords(stop, card);
   const onward = offer && goingOnWords(stop.limit, offer);
   const words: LimitWords = going && onward || paused;
+  // It counts while it works, so a long wait doesn't look like a stuck game.
+  const [since, setSince] = useState(0);
+  useEffect(() => {
+    setSince(0);
+    if (!going) return;
+    const timer = setInterval(() => setSince((s) => s + 1), 1000);
+    return () => clearInterval(timer);
+  }, [stop, going]);
   const note = !owner ? `Waiting for ${waiting}.` : !going && mine?.refused || words.note;
   const goOn = () => {
     if (going || !offer) return;
@@ -57,7 +65,7 @@ export function LimitPause({ stop, running, card, owner, waiting, back, onGoOn }
   const room = (part: 'label' | 'prompt' | 'note') => onward ? [paused[part], onward[part]] : [paused[part]];
   return <TableDecisionBar label={paused.label} layoutKey={`limit:${stop.limit}:${stop.number}:${typeof kept === 'string' ? kept : !!kept}`}
     name={<Held text={words.label} room={room('label')} />} prompt={<Held text={words.prompt} room={room('prompt')} />}
-    note={<span role="status"><Held text={note} room={owner ? room('note') : []} /></span>}
+    note={<><span role="status"><Held text={note} room={owner ? room('note') : []} /></span>{onward && <span className={styles.elapsed} data-on={(going && since > 0) || undefined} aria-hidden="true">Working · {since} s</span>}</>}
     commits={owner ? <>
       {back?.end && <TableAction className={styles.ivory} tone={offer || rulesOff ? 'quiet' : 'go'} disabled={going} onClick={back.end}>End game</TableAction>}
       {rulesOff}

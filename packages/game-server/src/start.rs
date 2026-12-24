@@ -3,18 +3,20 @@
 use mtg_contracts::Catalog;
 use mtg_core::{
     BOARD_PROFILE, BoardCopyOf, BoardHandle, BoardHost, BoardPermanentKind, BoardSeat, BoardStart,
-    DeckEntry, Decklist, HOSTED_DYNAMIC_PROFILE, MatchConfig, PlayerId, Prepared,
+    CardId, DeckEntry, Decklist, HOSTED_DYNAMIC_PROFILE, MatchConfig, PlayerId, Prepared,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
-/// A request that carries decks, or none.
-pub const MAX_REQUEST_BYTES: usize = 65_536;
+/// A request that carries decks, or none. Four decks of 100 different cards,
+/// each with a look, are about 70 KiB.
+pub const MAX_REQUEST_BYTES: usize = 128 * 1024;
 /// A request that carries a board. The largest legal board is 400 cards and
 /// 256 tokens: a permanent with every field and full handles is about 700
-/// bytes, a token's own facts about 600 more and its makers 620, so about
-/// 750 KiB in all. The site also takes no larger body than 1 MiB.
-pub const MAX_BOARD_REQUEST_BYTES: usize = 768 * 1024;
+/// bytes, a token's own facts about 600 more and its makers 620, and a look
+/// with its handle about 130, so about 800 KiB in all. The site also takes no
+/// larger body than 1 MiB.
+pub const MAX_BOARD_REQUEST_BYTES: usize = 832 * 1024;
 /// A saved start: a board's omitted optional fields are written out as null.
 pub const MAX_START_BYTES: usize = 1024 * 1024;
 /// Handles are the sender's text. Rows over the legal count still get their
@@ -25,19 +27,42 @@ const MAX_BOARD_ROWS: usize = 1_024;
 /// the token, and each keyword is looked for in the token's text.
 const MAX_TOKEN_NAMES: usize = 16;
 
+const MAX_LOOK_BYTES: usize = 64;
+
+/// By seat and Oracle ID, what each copy looks like: any short text the
+/// product chose, or none. Kept out of the decklists, which every player sees.
+pub type DeckLooks = [BTreeMap<String, Vec<Option<String>>>; 4];
+/// The same for a board, by the handle of a card.
+pub type BoardLooks = BTreeMap<BoardHandle, String>;
+/// A match's looks by physical card. Beside the game and never in it.
+pub type CardLooks = Arc<BTreeMap<CardId, String>>;
+
+pub(crate) fn no_looks(looks: &DeckLooks) -> bool {
+    looks.iter().all(BTreeMap::is_empty)
+}
+
 /// Neither Debug nor logged: it holds the seed and every hidden card.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum MatchStart {
-    Decks(MatchConfig),
+    Decks {
+        config: MatchConfig,
+        #[serde(default, skip_serializing_if = "no_looks")]
+        looks: DeckLooks,
+    },
     Board {
         board: Box<BoardStart>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        looks: BoardLooks,
         seed: [u8; 32],
     },
 }
 impl From<MatchConfig> for MatchStart {
     fn from(config: MatchConfig) -> Self {
-        Self::Decks(config)
+        Self::Decks {
+            config,
+            looks: Default::default(),
+        }
     }
 }
 impl MatchStart {
@@ -45,9 +70,9 @@ impl MatchStart {
     /// name its cards, so they stay out of the error.
     pub fn prepare(&self, catalog: Catalog) -> Result<Prepared, String> {
         match self {
-            Self::Decks(config) => Prepared::admit_pod(catalog, config.clone())
+            Self::Decks { config, .. } => Prepared::admit_pod(catalog, config.clone())
                 .map_err(|e| format!("match admission: {e:?}")),
-            Self::Board { board, seed } => {
+            Self::Board { board, seed, .. } => {
                 if !bounded(board) {
                     return Err("board exceeds bound".into());
                 }
@@ -56,39 +81,96 @@ impl MatchStart {
             }
         }
     }
+    /// Whether every look is short and belongs to a card of this start.
+    pub fn check_looks(&self) -> Result<(), String> {
+        let short = |look: &String| (1..=MAX_LOOK_BYTES).contains(&look.len());
+        let fit = match self {
+            Self::Decks { config, looks } => config.decks.iter().zip(looks).all(|(deck, looks)| {
+                looks.iter().all(|(oracle_id, copies)| {
+                    let row = deck.cards.iter().find(|row| row.oracle_id == *oracle_id);
+                    row.is_some_and(|row| copies.len() <= row.count as usize)
+                        && copies.iter().flatten().all(short)
+                })
+            }),
+            Self::Board { board, looks, .. } => looks.iter().all(|(handle, look)| {
+                short(look) && board.owned_cards().any(|(_, card, _)| card == handle)
+            }),
+        };
+        fit.then_some(())
+            .ok_or_else(|| "looks do not fit the start's cards".into())
+    }
+    /// Each look at the physical card that `prepared`, made from this start,
+    /// gave it. Which of a card's equal copies gets which look is arbitrary.
+    pub fn looks(&self, prepared: &Prepared) -> CardLooks {
+        let cards = match self {
+            Self::Decks { looks, .. } => (0..4u8)
+                .zip(looks)
+                .flat_map(|(seat, looks)| {
+                    looks.iter().flat_map(move |(oracle_id, copies)| {
+                        let cards = prepared.copies_of(PlayerId(seat), oracle_id);
+                        cards
+                            .zip(copies)
+                            .filter_map(|(card, look)| Some((card, look.clone()?)))
+                    })
+                })
+                .collect(),
+            Self::Board { looks, .. } => looks
+                .iter()
+                .filter_map(|(handle, look)| Some((prepared.board_card(handle)?, look.clone())))
+                .collect(),
+        };
+        Arc::new(cards)
+    }
     pub fn profile(&self) -> &str {
         match self {
-            Self::Decks(config) => &config.profile,
+            Self::Decks { config, .. } => &config.profile,
             Self::Board { .. } => BOARD_PROFILE,
         }
     }
     /// A board plays any card the dynamic profile does, under its policy.
     pub fn policy_digest(&self) -> Result<String, String> {
         mtg_core::policy_digest(match self {
-            Self::Decks(config) => &config.profile,
+            Self::Decks { config, .. } => &config.profile,
             Self::Board { .. } => HOSTED_DYNAMIC_PROFILE,
         })
     }
     /// Its catalog is a projection of the shipped bulk catalog.
     pub fn is_projected(&self) -> bool {
         match self {
-            Self::Decks(config) => config.profile == HOSTED_DYNAMIC_PROFILE,
+            Self::Decks { config, .. } => config.profile == HOSTED_DYNAMIC_PROFILE,
             Self::Board { .. } => true,
         }
     }
     pub fn same_but_seed(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Decks(a), Self::Decks(b)) => {
+            (
+                Self::Decks { config, looks },
+                Self::Decks {
+                    config: b,
+                    looks: others,
+                },
+            ) => {
                 let seed = b.seed;
-                MatchConfig { seed, ..a.clone() } == *b
+                let same = MatchConfig {
+                    seed,
+                    ..config.clone()
+                };
+                same == *b && looks == others
             }
-            (Self::Board { board: a, .. }, Self::Board { board: b, .. }) => a == b,
+            (
+                Self::Board { board, looks, .. },
+                Self::Board {
+                    board: b,
+                    looks: others,
+                    ..
+                },
+            ) => board == b && looks == others,
             _ => false,
         }
     }
     pub fn starting_player(&self) -> PlayerId {
         match self {
-            Self::Decks(config) => config.starting_player,
+            Self::Decks { config, .. } => config.starting_player,
             Self::Board { board, .. } => board.active,
         }
     }
@@ -96,7 +178,7 @@ impl MatchStart {
     /// any of them is.
     pub fn decks(&self) -> [Decklist; 4] {
         match self {
-            Self::Decks(config) => config.decks.clone(),
+            Self::Decks { config, .. } => config.decks.clone(),
             Self::Board { board, .. } => std::array::from_fn(|seat| {
                 let owned = || {
                     board

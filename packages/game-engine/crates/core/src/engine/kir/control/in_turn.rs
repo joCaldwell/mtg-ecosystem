@@ -34,7 +34,7 @@ fn tapped_for(txn: &RulesTxn) -> Result<Vec<ObjectId>, String> {
         StackKind::Triggered { witness, .. } => {
             super::super::entry_convoked(txn, entry.source_id()?, witness)
         }
-        StackKind::Activated { .. } | StackKind::Replacement { .. } => {
+        StackKind::Activated { .. } | StackKind::Body { .. } => {
             Err("only a spell is convoked".into())
         }
     }

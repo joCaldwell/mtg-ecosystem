@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { decodeHandles, PlayArrow, PlayManaChips, PlayManaReserve, PlayManaSymbol, PlayManaText, spokenMana, usePlay, type PlayCard, TableAction, TableActions, type PlayManaPool } from '@multiverse/game-ui';
-import { anyManaText, costText, hybridToken, partSymbol, type CostPart, type PayShape } from '../../decisions/payment.ts';
+import { anyManaText, hybridToken, type PayShape } from '../../decisions/payment.ts';
+import { costSymbols, costText, partKey } from '../../mana/cost.ts';
+import { partWords } from '../../presentation/live-mana.ts';
 import type { View } from '../../presentation/live-printings.ts';
 import type { LivePayment } from './use-live-payment.ts';
 import styles from './PaymentStrip.module.css';
@@ -75,21 +77,18 @@ export function PaymentCost({ shape, payment, pool, spell, base, printed, tax = 
   const manaText = route ? costText(route) : printed;
   const symbols = manaText?.match(/[^{}]+(?=})/g) ?? (!route && base ? [
     ...Array.from({ length: base.mana_cost_x ?? 0 }, () => 'X'),
-    ...(base.mana_cost.generic === '0' ? [] : [base.mana_cost.generic]),
-    ...base.mana_cost.colored, ...(base.hybrid_mana ?? []).map(hybridToken),
+    ...costSymbols(base.mana_cost).map(({ symbol }) => symbol).filter((symbol) => symbol !== '0'), ...(base.hybrid_mana ?? []).map(hybridToken),
   ] : []);
   // The whole cost, taps' share (CR 702.51a, 702.126a) included. Tax is already in its generic amount.
   const generic = BigInt(total.generic) + BigInt(tapped.filter(({ pay }) => pay?.symbol === 'generic').length);
-  const colored = total.colored.length + tapped.filter(({ pay }) => pay && pay.symbol !== 'generic').length;
+  const colored = costSymbols(total).filter(({ part }) => part !== 'generic').length + tapped.filter(({ pay }) => pay && pay.symbol !== 'generic').length;
   // A chosen alternative cost (evoke) is the route itself.
   const hasChosenCosts = !!spell?.declared?.some(({ instead }) => !instead);
   const reasons = tax > 0n ? [...changes, `+${tax} tax`] : changes;
   // The last reasons in words alone run on into the arrow, as one text.
   const words = reasons.findLastIndex((text) => text.includes('{')) + 1;
   const showPrinted = symbols.length > 0 && (!!spell?.hybrid_colors?.length || !route && !!base?.mana_cost_x || reasons.length > 0 || hasChosenCosts);
-  const parts: { part: CostPart; at: number; symbol: string }[] = [...left.generic === '0' && left.colored.length ? [] : [{ part: 'generic' as const, at: 0, symbol: left.generic }],
-    ...left.colored.map((color, i) => ({ part: { color }, at: left.colored.slice(0, i).filter((c) => c === color).length, symbol: color }))];
-  const shown = paid ? [] : parts, lit = usePartners(links, shown.map(({ part }) => partSymbol(part, 'generic')));
+  const shown = paid ? [] : costSymbols(left), lit = usePartners(links, shown.map(({ part }) => partKey(part)));
   const owes = spokenMana(costText(left));
   // Spoken, never the braces: "3 generic, black, −2 generic from Price of Fame, 1 generic, black".
   const description = spokenMana([showPrinted && symbols.map(s => `{${s}}`).join(''), ...reasons, costText(total), anyKind,
@@ -102,8 +101,8 @@ export function PaymentCost({ shape, payment, pool, spell, base, printed, tax = 
       {/* The whole cost keeps its room, so nothing beside it moves as it is paid. */}
       <span className={styles.owed} style={{ '--symbols': colored + (generic > 0n || !colored ? 1 : 0) } as CSSProperties}>
         {shown.map(({ part, at, symbol }) => {
-          const key = partSymbol(part, 'generic'), words = part === 'generic' ? `${symbol} generic` : spokenMana(`{${symbol}}`), pick = choose(part, at);
-          const now = !!next && partSymbol(next.part, 'generic') === key && next.at === at;
+          const key = partKey(part), words = partWords(part, symbol), pick = choose(part, at);
+          const now = !!next && partKey(next.part) === key && next.at === at;
           const point = { onPointerEnter: () => lit.setAt(key), onPointerLeave: () => lit.setAt(null) };
           const state = { 'data-next': now || undefined, 'data-lit': lit.part(key) || undefined };
           return handed ? <button key={`${key}${at}`} type="button" className={styles.symbol} {...state} {...point} onFocus={() => lit.setAt(key)} onBlur={() => lit.setAt(null)}
@@ -126,10 +125,12 @@ export function PaymentCost({ shape, payment, pool, spell, base, printed, tax = 
 /** The strip's two zones: the spell on the left, and on the right the same
  * buttons from the first frame on, each disabled until it applies (Undo is
  * an icon, so the name keeps its room). It hugs them as the bar does. */
-export function PaymentStrip({ name, prompt, cancelLabel, label, clearable, pay, auto, undo, cancel, busy, alert, insufficient, waterbend, alternative, proceed, retry, ...cost }: StackCostProps & {
+export function PaymentStrip({ name, prompt, cancelLabel, label, clearable, pay, auto, undo, cancel, busy, alert, insufficient, waterbend, delve, alternative, proceed, retry, ...cost }: StackCostProps & {
   insufficient: boolean;
   /** CR 701.67b: how much of a waterbend cost taps can still pay. */
   waterbend: number | null;
+  /** CR 702.66a: how many cards delve could exile, asked once the mana is made. */
+  delve: number | null;
   name: string; prompt: string; cancelLabel: string | null | undefined; clearable: boolean;
   /** Pay and what it does besides: side effects, creatures tapped. */
   label: string;
@@ -151,6 +152,7 @@ export function PaymentStrip({ name, prompt, cancelLabel, label, clearable, pay,
       <StackPaymentCost {...cost} />
     </div>
     {waterbend !== null && <span><PlayManaText text={`Tap for up to {${waterbend}}`} /></span>}
+    {delve !== null && <span><PlayManaText text={`Delve can pay {${delve}}`} /></span>}
     {insufficient && <span role="status">Insufficient mana</span>}
     {alert && <span role="alert">{alert}</span>}
     {retry && <TableAction tone="quiet" disabled={busy} onClick={retry} title="Payment check failed">Retry</TableAction>}

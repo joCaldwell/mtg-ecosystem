@@ -238,7 +238,7 @@ impl Site<'_> {
         })
     }
 
-    /// CR 113.7a, 122.1, 608.2c/h: read this triggered source's power or
+    /// CR 113.7a, 122.1, 608.2c/h: read this ability's source's power or
     /// counters now, using retained facts after departure or phasing. A
     /// move by this effect could change the referent (CR 400.7).
     fn source_comparison(
@@ -246,12 +246,17 @@ impl Site<'_> {
         clause: &ast::Condition,
         source_moved: bool,
     ) -> Result<Option<Cond>, Failure> {
-        let Some(trigger) = self.trigger else {
-            return Ok(None);
-        };
-        let own = |what: &ast::ObjectRef| {
-            self.context == Context::Triggered
-                && crate::compose::condition::names_own_source(what, trigger.roles)
+        let own = |what: &ast::ObjectRef| match (self.context, self.trigger) {
+            (Context::Triggered, Some(trigger)) => {
+                crate::compose::condition::names_own_source(what, trigger.roles)
+            }
+            // An activated ability reads its source's counters alone.
+            (Context::Activated, _) => {
+                matches!(clause, ast::Condition::IsFilter(is)
+                    if crate::compose::condition::counter_comparison(is).is_some())
+                    && crate::references::names_source(what)
+            }
+            _ => false,
         };
         let power = |comparison: &ast::Comparison| -> Result<_, Failure> {
             let (cmp, n) = compare_fixed(comparison)?;
@@ -306,7 +311,9 @@ impl Site<'_> {
             }
             _ => return Ok(None),
         };
-        if trigger.zone != mtg_contracts::FunctioningZone::Battlefield {
+        if (self.trigger)
+            .is_some_and(|trigger| trigger.zone != mtg_contracts::FunctioningZone::Battlefield)
+        {
             return reject("condition:source_zone");
         }
         if source_moved {
@@ -442,29 +449,6 @@ impl Site<'_> {
         (who, outcome): (Option<&ast::PlayerRef>, ast::PlayerFilterPrecedingAction),
         siblings: Option<&Siblings<'_>>,
     ) -> Result<Cond, Failure> {
-        // CR 608.2d: "you may exile a card from your hand" is the one choice
-        // of a card, so "if you do" asks whether that step exiled one.
-        if let (None, ast::PlayerFilterPrecedingAction::Performed) = (who, outcome)
-            && path == top
-            && let Some(siblings) = siblings
-            && let Some(last) = siblings.nodes.len().checked_sub(1)
-            && let Node::Do(kir::Verb::Search { player, search }) = siblings.nodes[last].unnamed()
-            && search.optional
-            && *player == PlayerExpr::you(self.context)
-            && let Some(zone @ kir::ZoneExpr::Exile) = search.result_zone()
-        {
-            return Ok(Cond::Compare {
-                left: kir::Amount::Count {
-                    set: SetExpr::Past {
-                        of: siblings.past(last),
-                        reached: Some(zone),
-                        filter: Pred::default(),
-                    },
-                },
-                cmp: Cmp::AtLeast,
-                right: kir::Amount::fixed(1),
-            });
-        }
         // CR 118.12: the sibling immediately before the reader, when it
         // records a decision: one player's action or a resolution payment,
         // possibly under its own condition. An intervening instruction cannot
@@ -500,17 +484,16 @@ impl Site<'_> {
         }
         // CR 400.2, 402.3: whether a pick of hidden cards was impossible is
         // the chooser's to know.
-        let hidden = decided.decided_search().is_some()
-            || decided.decided_choice().is_some_and(|(_, from)| {
-                !matches!(
-                    from,
-                    SetExpr::Past { .. }
-                        | SetExpr::Matching {
-                            zone: kir::ZoneExpr::Battlefield | kir::ZoneExpr::Graveyard { .. },
-                            ..
-                        }
-                )
-            });
+        let hidden = decided.decided_choice().is_some_and(|(_, from)| {
+            !matches!(
+                from,
+                SetExpr::Past { .. }
+                    | SetExpr::Matching {
+                        zone: kir::ZoneExpr::Battlefield | kir::ZoneExpr::Graveyard { .. },
+                        ..
+                    }
+            )
+        });
         if outcome == ast::PlayerFilterPrecedingAction::Unable && hidden {
             return reject("decision:hidden_choice");
         }
@@ -561,19 +544,26 @@ impl Site<'_> {
         {
             return Ok(Some(query.compare(kir::Cmp::AtLeast, Quantity::from(1))));
         }
-        if self.context == Context::Triggered
-            && matches!(condition, C::ManaSpentToCast(_))
-            && let ast::Ability::Triggered(ability) = self.typed
-            && let refs = self.resolution.block_refs(self.index)?
-            && let Some(check) = crate::compose::turn_facts::entry_mana(
-                Some(&ability.trigger),
-                refs,
-                path,
-                condition,
-            )
-            .or_else(|| crate::compose::turn_facts::event_mana(refs, path, condition))
-        {
-            return Ok(Some(check.query.compare(check.cmp, check.value)));
+        let refs = self.resolution.block_refs(self.index)?;
+        let cast = |at: &str, what: &ast::ObjectRef| match self.typed {
+            ast::Ability::Triggered(ability) if self.context == Context::Triggered => {
+                turn_facts::trigger_reads_cast(Some(&ability.trigger), refs, at).then_some(None)
+            }
+            _ if self.context != Context::Spell => None,
+            _ if matches!(what, ast::ObjectRef::This(this) if this.noun == "spell")
+                || crate::references::names_source(what) =>
+            {
+                Some(None)
+            }
+            _ => {
+                let slot = self.resolution.target_slot_at(self.index, at).ok()??;
+                Some(Some(Ref::Target { slot }))
+            }
+        };
+        if let Some(read) = turn_facts::mana_spent(condition, path, &cast) {
+            return read
+                .map(Some)
+                .map_err(|why| unsupported("compose.control", format!("condition:{why}")));
         }
         Ok(Some(match condition {
             // CR 608.2c, 701.20a, 701.20e: "if it's a [card filter]" of the
@@ -836,7 +826,6 @@ fn decider_of(decided: &Node) -> Option<&PlayerExpr> {
     match decided {
         Node::Optional { chooser: actor, .. } | Node::Attempt { actor, .. } => Some(actor),
         Node::Choose { .. } => Some(decided.decided_choice()?.0),
-        Node::Do(_) => decided.decided_search(),
         Node::IfPays { payer, .. } | Node::UnlessPays { payer, .. } => Some(payer),
         _ => None,
     }
@@ -1003,11 +992,7 @@ fn moved_to_hidden(nodes: &[Node], slot: u32) -> bool {
                 kir::Verb::Move {
                     what,
                     to: kir::Destination::OwnerHand
-                        | kir::Destination::OwnerLibraryTop
-                        | kir::Destination::OwnerLibraryBottom
-                        | kir::Destination::OwnerLibraryNth { .. }
-                        | kir::Destination::OwnerLibraryBottomRandom
-                        | kir::Destination::OwnerLibraryShuffled,
+                        | kir::Destination::Library { .. },
                 },
             ) if match what {
                 SetExpr::One { object: Ref::Target { slot: s } } => *s == slot,

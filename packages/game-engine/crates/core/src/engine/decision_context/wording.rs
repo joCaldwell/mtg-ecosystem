@@ -16,11 +16,11 @@
 use super::{identified_candidate_object, object_candidate_text};
 use crate::engine::{
     Action, Answer, Candidate, CandidateLabel, CardKind, ChoiceGroup, Color, Decision,
-    DecisionContext, Frame, KeywordAbility, OrderDirection, PlayerId, Reason, Rules, RulesTxn,
-    Shape, Slot, SlotLabel, SlotRole, Viewer, Zone,
+    DecisionContext, Frame, OrderDirection, PlayerId, Reason, Rules, RulesTxn, Shape, Slot,
+    SlotLabel, SlotRole, Viewer, Zone,
 };
 use mtg_contracts::kir::{CounterKind, Declaration, Destination, Node};
-use mtg_view::ChooseValueKind;
+use mtg_view::{ChooseValueKind, keyword_name};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
@@ -42,11 +42,16 @@ pub(in crate::engine::decision_context) use casting::{
 };
 pub(in crate::engine) use casting::{declared_options, option_offer, plain_mana};
 pub use declaration::refusal_reason;
+
+/// The menu words for one instruction that has no target.
+pub(crate) fn verb_words(verb: &mtg_contracts::kir::Verb) -> Option<String> {
+    menu::verb_words(verb, &[], 36)
+}
 pub(in crate::engine) use menu::option_words;
 pub(in crate::engine) use offers::answer_words;
 pub(in crate::engine::decision_context) use payment::payment_order;
 pub(in crate::engine::decision_context) use replacement::{
-    anchor_source, anchor_word, arranged_card,
+    anchor_source, anchor_word, arranged_card, moved,
 };
 
 /// CR 608.2c, 614.1a: where a pending search or inspected pick is
@@ -87,6 +92,17 @@ fn pending_node(txn: &RulesTxn) -> Option<&Node> {
     }
 }
 
+/// The payment a player is being asked for as an ability resolves.
+fn resolution_payment(txn: &RulesTxn) -> Option<&Node> {
+    let Frame::ResolutionPayment { payment, .. } = &txn.state.rules.frame else {
+        return None;
+    };
+    let Ok(Frame::Kernel { task }) = txn.saved_frame(payment.resume) else {
+        return None;
+    };
+    Some(txn.node_at(task).ok()?.0)
+}
+
 fn counted(verb: &str, n: u32, noun: &str) -> String {
     let plural = if n == 1 { "" } else { "s" };
     format!("{verb} {n} {noun}{plural}")
@@ -124,28 +140,10 @@ fn both(first: Option<String>, then: Option<String>) -> Option<String> {
 fn counter_name(counter: &CounterKind) -> String {
     match counter {
         CounterKind::Named { name } => name.clone(),
-        CounterKind::Keyword { keyword } => keyword_name(keyword),
+        CounterKind::Keyword { keyword } => keyword_name(*keyword),
         CounterKind::PlusOnePlusOne => "+1/+1".into(),
         CounterKind::MinusOneMinusOne => "−1/−1".into(),
         _ => format!("{counter:?}").to_lowercase(),
-    }
-}
-
-/// CR 702: a keyword as printed in rules text ("first strike", "protection from red").
-pub(super) fn keyword_name(keyword: &KeywordAbility) -> String {
-    use KeywordAbility::*;
-    let protection = |color| format!("protection from {color}");
-    match keyword {
-        FirstStrike => "first strike".into(),
-        DoubleStrike => "double strike".into(),
-        ProtectionFromWhite => protection("white"),
-        ProtectionFromBlue => protection("blue"),
-        ProtectionFromBlack => protection("black"),
-        ProtectionFromRed => protection("red"),
-        ProtectionFromGreen => protection("green"),
-        ProtectionFromEverything => protection("everything"),
-        // Every other keyword is one word.
-        _ => format!("{keyword:?}").to_lowercase(),
     }
 }
 
@@ -423,7 +421,7 @@ fn dispatch_reason(
         | ResolveDiscard
         | OrderTriggers => turn::describe(txn, d, rules, ctx, n, name),
         OptionalAttackCosts | Attackers | Blockers | AttackDestination | CombatDamage { .. } => {
-            declaration::describe_combat(txn, d, ctx, object, name)
+            declaration::describe_combat(txn, d, ctx, name)
         }
         OrderLibraryTop
         | OrderLibraryBottom
@@ -490,6 +488,7 @@ fn overflow_prompt(reason: &Reason<Viewer>) -> &'static str {
         CombatDamage { .. } => "Assign combat damage",
         UntapStep { .. } => "Choose the next untap",
         StayTapped => "Keep it tapped?",
+        AttackDestination => "Choose what it attacks",
         ChosenObjectCost { .. } => "Choose what pays the cost",
         OptionalEffect => "Use this effect?",
         _ => "Choose cards",

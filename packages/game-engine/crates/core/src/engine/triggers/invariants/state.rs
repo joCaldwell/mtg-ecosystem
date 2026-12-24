@@ -8,8 +8,8 @@ use crate::engine::triggers::{
     order_reads,
 };
 use crate::engine::{
-    BatchCompletion, Frame, ManaCost, Quantity, ResolutionTriggerKey, RulesTxn, StackInstance,
-    StackKind, TargetDomain, chosen_cost, copiable_identity, publish,
+    Frame, ResolutionTriggerKey, RulesTxn, StackInstance, StackKind, TargetDomain, chosen_cost,
+    copiable_identity, publish,
 };
 use crate::query::PlayerView;
 use std::collections::BTreeSet;
@@ -64,7 +64,9 @@ fn check_trigger_entry(
             event,
             witness,
         )?;
-        if entry.death_controller.is_some() || !binding.handle_roles().is_empty() {
+        if !txn.has_definition(*ability)?
+            && (entry.death_controller.is_some() || !binding.handle_roles().is_empty())
+        {
             return Err("resolution trigger has intrinsic event facts".into());
         }
     }
@@ -81,8 +83,7 @@ fn check_trigger_entry(
             || entry.source_key.is_some()
             || (matches!(ability, EffectiveTriggerAbility::Rule { .. })
                 && txn.bound_target_count(entry) != 0)
-            || entry.payment.total.generic != Quantity::zero()
-            || !entry.payment.total.colored.is_empty()
+            || !entry.payment.total.is_zero()
             || (entry.payment.paid.as_ref() != Some(&entry.payment.total)
                 && (entry.payment.paid.is_some() || txn.program_for(entry)?.targets.is_empty()))
             || trigger_id.0 >= txn.state.rules.next_trigger_id
@@ -104,9 +105,9 @@ fn check_trigger_entry(
             .ok_or("snapshot missing triggered source facts")?,
         source_handles,
     )?;
-    if !matches!(*ability, EffectiveTriggerAbility::Followup { .. }) {
+    if txn.has_definition(*ability)? {
         txn.validate_trigger_witness(
-            entry.source_id()?,
+            entry.source,
             entry.source_key,
             *ability,
             PlayerView {
@@ -137,11 +138,7 @@ fn check_trigger_entry(
                         | TargetDomain::OwnGraveyardCard
                 )
             }))
-        || entry.payment.total
-            != (ManaCost {
-                generic: Quantity::zero(),
-                colored: vec![],
-            })
+        || !entry.payment.total.is_zero()
     {
         return Err("snapshot triggered invocation invariant".into());
     }
@@ -168,10 +165,7 @@ pub(super) fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
     let frames = txn.state.rules.all_frames().collect::<Vec<_>>();
     let immediate = frames.iter().copied().flat_map(|frame| match frame {
         Frame::ManaTrigger { mana } => mana.ordered.as_slice(),
-        Frame::SettleBatch { batch } => match &batch.completion {
-            BatchCompletion::Mana { activation } => activation.children.as_slice(),
-            _ => &[],
-        },
+        Frame::ManaAbility { activation } => activation.children.as_slice(),
         _ => &[],
     });
     if txn.state.rules.pending_triggers.len()
@@ -294,7 +288,9 @@ fn validate_pending_trigger<'a>(
             &trigger.event,
             &trigger.witness,
         )?;
-        if trigger.death_controller.is_some() || !trigger.binding.handle_roles().is_empty() {
+        if !txn.has_definition(trigger.ability)?
+            && (trigger.death_controller.is_some() || !trigger.binding.handle_roles().is_empty())
+        {
             return Err("resolution trigger has intrinsic event facts".into());
         }
     }
@@ -322,9 +318,9 @@ fn validate_pending_trigger<'a>(
                 .ok_or("missing pending trigger source facts")?,
             &trigger.source_handles,
         )?;
-        if !matches!(trigger.ability, EffectiveTriggerAbility::Followup { .. }) {
+        if txn.has_definition(trigger.ability)? {
             txn.validate_trigger_witness(
-                trigger.source_id()?,
+                trigger.source,
                 trigger.source_key,
                 trigger.ability,
                 PlayerView {

@@ -257,8 +257,6 @@ pub(super) fn compose_face(
     }
     // Checked once every block lowered, so a block that fails keeps its own
     // first blocker.
-    let lines: Vec<String> = result.lines.iter().map(|l| l.text.clone()).collect();
-    keywords::triggered_instances_printed(&lines, &typed_blocks)?;
     assemble::stars_defined(&definition.static_abilities, &stars)?;
     opening_hand::entry_admitted(&definition)?;
     labels.clauses = match seed {
@@ -301,13 +299,6 @@ fn lower_block(
         };
         if let Some(effects) = effects {
             printed::bind_evaluated_choosers(effects, line, &segments);
-        }
-    }
-    // CR 702.21a: ward instances lower whole from the typed AST; every
-    // other keyword instance is admitted by name before a row reads it.
-    if let ast::Ability::Keywords(ability) = &mut ability {
-        for keyword in ability.keywords.iter_mut().filter(|k| k.keyword != "ward") {
-            keywords::admit(keyword)?;
         }
     }
     // Before the account table borrows the block.
@@ -483,21 +474,38 @@ fn check_block_targets(
     if paid.is_some() {
         targets = branched::announced(targets, own(paid, paid_targets)?);
     }
-    let reflexive = program
-        .and_then(|p| p.instructions.last())
-        .and_then(|i| match i {
-            Instruction::Kernel { node, source_block } if *source_block == label => {
-                node.resolution_followup().and_then(|(trigger, program)| {
-                    matches!(trigger, kir::Node::Reflexive { .. })
-                        .then_some(program.targets.as_slice())
-                })
-            }
-            _ => None,
-        });
-    face.resolution.target_slots_with_reflexive(
-        block,
-        &face.typed_blocks[block],
-        &targets,
-        reflexive,
-    )
+    let mut created = vec![];
+    for Instruction::Kernel { node, source_block } in program.iter().flat_map(|p| &p.instructions) {
+        if *source_block == label {
+            node.each_node(&mut |node| match node {
+                kir::Node::Delayed { .. } | kir::Node::Reflexive { .. } => {
+                    created.push(created_targets(node));
+                }
+                _ => {}
+            });
+        }
+    }
+    face.resolution
+        .target_slots_with_created(block, &face.typed_blocks[block], &targets, &created)
+}
+
+/// The targets of the trigger `node` creates, numbered as printed: across
+/// all its modes, which announce only their own (CR 603.3d, 700.2c).
+fn created_targets(node: &kir::Node) -> Vec<TargetSpec> {
+    let mut targets: Vec<TargetSpec> = vec![];
+    let modal = matches!(node, kir::Node::Reflexive { modal: Some(_), .. });
+    for target in node.created_programs().flat_map(|program| &program.targets) {
+        if !modal {
+            targets.push(target.clone());
+        } else if targets
+            .iter()
+            .all(|t| t.selection_id != target.selection_id)
+        {
+            targets.push(TargetSpec {
+                slot: targets.len() as u32,
+                ..target.clone()
+            });
+        }
+    }
+    targets
 }

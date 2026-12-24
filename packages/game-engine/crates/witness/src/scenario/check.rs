@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use crate::names;
+use mtg_contracts::Quantity;
 use mtg_contracts::kir::PlayerCounterKind;
-use mtg_contracts::{Color, Quantity};
 use mtg_core::testkit::*;
 use serde_json::json;
 
@@ -134,12 +134,18 @@ fn check_state(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -> bool {
 fn check_characteristics(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -> bool {
     let obj = || g.current(resolve_obj(g, arg)).unwrap();
     let keywords = |s: &str| values(s).map(parse_keyword).collect::<Vec<_>>();
-    let kw_wire = |s| values(s).map(|k| keyword_wire(parse_keyword(k)));
+    let shown = |got: &[mtg_core::VisibleKeyword], want: &str| {
+        let want = values(want).map(|k| k.replace('_', " ").to_lowercase());
+        assert!(
+            got.iter().map(|k| k.text.clone()).eq(want),
+            "{raw}: {got:?}"
+        );
+    };
     let colors = || values(rhs).map(parse_color).collect::<Vec<_>>();
     match key {
         "player_kw" => {
             let got = &g.observe_seat(0).view.players[parse_u8(arg) as usize].keywords;
-            assert!(got.iter().cloned().eq(kw_wire(rhs)));
+            assert!(got.iter().map(String::as_str).eq(values(rhs)), "{raw}");
         }
         "kw" => {
             let mut got = g.current_keywords(resolve_obj(g, arg));
@@ -153,13 +159,19 @@ fn check_characteristics(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -
             let can = g.can_block(obj().id, attacker);
             assert_eq!(can, !rhs.starts_with('!'), "{raw}");
         }
-        "kw_changes" | "qualities" | "level" | "prepared" | "statics" => {
+        "kw_changes" | "qualities" | "level" | "prepared" | "statics" | "limited" => {
             let view = g.observe_seat(0).view;
             let handle = g.handle_for(view.viewer, resolve_obj(g, arg)).unwrap();
             let row = view.objects.iter().find(|o| o.handle == handle).unwrap();
             if key == "statics" {
                 let indices: Vec<_> = row.statics.iter().map(|s| s.index).collect();
                 assert_eq!(indices, parse_u32_list(rhs), "{raw}");
+            } else if key == "limited" {
+                let rows = row.limited_abilities.iter();
+                let got: Vec<_> = rows
+                    .map(|a| if a.used { "used" } else { "ready" })
+                    .collect();
+                assert_eq!(got, values(rhs).collect::<Vec<_>>(), "{raw}");
             } else if key == "prepared" {
                 assert_eq!(row.designations.prepared, parse_bool(rhs), "{raw}");
             } else if key == "level" {
@@ -175,8 +187,8 @@ fn check_characteristics(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -
                 }
             } else if let Some(changes) = &row.keyword_changes {
                 let (gained, lost) = rhs.split_once('/').expect("gained/lost");
-                assert!(changes.gained.iter().cloned().eq(kw_wire(gained)), "{raw}");
-                assert!(changes.lost.iter().cloned().eq(kw_wire(lost)), "{raw}");
+                shown(&changes.gained, gained);
+                shown(&changes.lost, lost);
             } else {
                 assert_eq!(rhs, "-", "{raw}");
             }
@@ -207,11 +219,8 @@ fn check_characteristics(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -
                     want.insert(parse_color(c), Quantity::from(parse_i64(n)));
                 }
             }
-            let pool: BTreeMap<Color, Quantity> = g.state.rules.players[usize::from(parse_u8(arg))]
-                .mana
-                .iter()
-                .filter_map(|(c, n)| (*n > Quantity::zero()).then_some((*c, n.clone())))
-                .collect();
+            let pool = &g.state.rules.players[usize::from(parse_u8(arg))].mana;
+            let pool = pool.only(|kind| kind.rule.is_none()).by_color();
             assert_eq!(pool, want, "{raw}");
         }
         "subtypes" => {

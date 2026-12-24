@@ -31,6 +31,7 @@ pub enum HistoryId {
     Cast(StackId),
     Activation(StackId),
     TargetUpdate(spell_copy::TargetUpdateId),
+    Targeting(triggers::TargetOccurrenceId),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,6 +105,12 @@ pub enum HistoryFact {
     TargetUpdate {
         update: Box<spell_copy::TargetUpdate>,
     },
+    /// CR 115.1, 601.2c: what the record's player targeted, once each; for a
+    /// changed target only what is new.
+    Targeted {
+        objects: Vec<ObjectId>,
+        spell: bool,
+    },
     Moved {
         from: Option<Zone>,
         to: Option<Zone>,
@@ -144,7 +151,7 @@ pub enum HistoryFact {
     Drew {},
     Discarded {
         cycled: bool,
-        /// CR 400.7: the object the card became in a graveyard.
+        /// CR 400.7: the object the card became.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         card: Option<ObjectId>,
     },
@@ -377,7 +384,8 @@ pub struct HistoryCastFacts {
     pub step: TurnStep,
     pub active: PlayerId,
     pub mana_value: Quantity,
-    pub spent: BTreeMap<Color, Quantity>,
+    /// CR 601.2h: the mana that paid for it.
+    pub spent: ManaUnits,
     /// Options of the cast face ([`paid_options`]).
     pub paid_costs: Vec<ChosenOption>,
     /// The canonical announcement owned by a pending or resolving cast trigger.
@@ -449,6 +457,29 @@ impl HistoryLedger {
             })
     }
 
+    /// CR 700.14: whether paying for this spell brought the mana its caster
+    /// spent on spells that turn from less than `amount` to at least that.
+    pub(super) fn expended(&self, id: StackId, amount: u32) -> bool {
+        let Some(paid) = (self.records.iter()).position(|row| row.id == HistoryId::Cast(id)) else {
+            return false;
+        };
+        let (row, amount) = (&self.records[paid], Quantity::from_u64(amount.into()));
+        let mut total = Quantity::zero();
+        for earlier in &self.records[..=paid] {
+            let HistoryFact::Cast { cast } = &earlier.fact else {
+                continue;
+            };
+            if (earlier.player, earlier.turn) != (row.player, row.turn) {
+                continue;
+            }
+            if earlier.id == row.id && total >= amount {
+                return false;
+            }
+            total.add(&cast.spent.total());
+        }
+        total >= amount
+    }
+
     pub(super) fn cast_mut(&mut self, id: StackId) -> Option<&mut HistoryCastFacts> {
         let row = self
             .records
@@ -498,15 +529,11 @@ impl HistoryLedger {
         successor: ObjectId,
         event: Option<&OccurrenceId>,
     ) -> bool {
-        use mtg_contracts::kir::{Ref, SelectionZone, SetExpr, Verb, ZoneExpr};
+        use mtg_contracts::kir::{Ref, SetExpr, Verb, ZoneExpr};
         // CR 400.7, 608.2f: the zone each card came from, where the text
         // names it; any other set may span zones.
         let from = match producer {
-            Verb::Search { search, .. } => Some(match search.from {
-                SelectionZone::Library => Zone::Library { owner },
-                SelectionZone::Hand => Zone::Hand { owner },
-                SelectionZone::Graveyard => Zone::Graveyard { owner },
-            }),
+            Verb::Search { .. } => Some(Zone::Library { owner }),
             Verb::Move { what, .. } => match what {
                 SetExpr::Past {
                     reached: Some(ZoneExpr::Exile),
@@ -692,17 +719,16 @@ impl RulesTxn {
     pub(super) fn record_cast_history(
         &mut self,
         entry: &StackInstance,
-        unrestricted: &BTreeMap<Color, Quantity>,
-        spent_units: &[RestrictedMana],
+        spent: &ManaUnits,
     ) -> Result<(), String> {
-        record_cast_history(self, entry, unrestricted, spent_units)
+        record_cast_history(self, entry, spent)
     }
 
     #[inline]
     fn history_cast_facts(
         &self,
         entry: &StackInstance,
-        spent: BTreeMap<Color, Quantity>,
+        spent: ManaUnits,
         completed: bool,
     ) -> Result<HistoryCastFacts, String> {
         history_cast_facts(self, entry, spent, completed)
@@ -774,17 +800,15 @@ fn history_record(
 fn record_cast_history(
     txn: &mut RulesTxn,
     entry: &StackInstance,
-    unrestricted: &BTreeMap<Color, Quantity>,
-    spent_units: &[RestrictedMana],
+    spent: &ManaUnits,
 ) -> Result<(), String> {
-    let mut spent = unrestricted.clone();
     let mut spend_triggers = Vec::new();
     let mut end = 0u32;
-    for entry in spent_units {
-        spent.entry(entry.color).or_default().add(&entry.amount);
-        if let Some((ability, origin)) = entry.restriction.spend_trigger() {
+    for unit in spent {
+        let rule = unit.kind.rule.as_ref();
+        if let Some((ability, origin)) = rule.and_then(|rule| rule.spend_trigger()) {
             end = end
-                .checked_add(entry.amount.to_u32().ok_or("mana-spent unit count limit")?)
+                .checked_add(unit.amount.to_u32().ok_or("mana-spent unit count limit")?)
                 .ok_or("mana-spent unit count limit")?;
             let source = ObjectId {
                 card: CardId(origin.card),
@@ -803,7 +827,7 @@ fn record_cast_history(
             });
         }
     }
-    let mut cast = txn.history_cast_facts(entry, spent, true)?;
+    let mut cast = txn.history_cast_facts(entry, spent.remembered(), true)?;
     cast.spend_triggers = spend_triggers;
     let record = txn.history_record(
         HistoryId::Cast(entry.id),
@@ -839,7 +863,7 @@ pub(super) fn paid_options(txn: &RulesTxn, entry: &StackInstance) -> Vec<ChosenO
 fn history_cast_facts(
     txn: &RulesTxn,
     entry: &StackInstance,
-    spent: BTreeMap<Color, Quantity>,
+    spent: ManaUnits,
     completed: bool,
 ) -> Result<HistoryCastFacts, String> {
     Ok(HistoryCastFacts {

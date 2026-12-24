@@ -8,10 +8,10 @@
 //! - `origins`: move origin classification, presence checks, stack/linked/manifest sources, and surviving members.
 //! - `validate`: entry-question sequencing, move performability, and suspended-move validation.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use mtg_contracts::kir::{
-    self, AbsentReason, Destination, EntryFace, PlayerExpr, Ref, Resolved, SetExpr, Verb, ZoneExpr,
+    self, AbsentReason, Destination, EntryFace, Ref, Resolved, SetExpr, Verb, ZoneExpr,
 };
 
 use super::super::{Stage, Task, bound_values};
@@ -19,6 +19,7 @@ use super::{StepProgress, StepResult, departed_facts};
 use crate::engine::{
     ActualJournal, AttachmentHost, BatchCause, CommittedBatch, EventGroup, FaceDownExile,
     InstructionOutcome, ObjectId, PlayerId, ProposedEvent, Quantity, RulesTxn, Zone, face_down,
+    kir::EntryTerms,
 };
 
 mod library;
@@ -27,11 +28,13 @@ mod validate;
 
 pub(super) use origins::linked_matching;
 
-use library::{library_depth, library_placements, next_library_order, order_library_entrants};
+use library::{
+    library_depth, library_orderer, library_placements, next_library_order, order_library_entrants,
+};
 use origins::{
-    MoveOrigin, entering_face, exiled_present, exiled_source_move, manifest_member,
-    manifest_member_present, move_controller, owner_return, reads_filter, stack_spell_target,
-    surviving_move_members,
+    MoveOrigin, entry_terms, exiled_present, exiled_source_move, manifest_member,
+    manifest_member_present, move_controller, owner_return, passed_over_only_gone, picked_in_order,
+    reads_filter, stack_spell_target, surviving_move_members,
 };
 use validate::entry_question;
 
@@ -149,8 +152,10 @@ fn move_members(
             Resolved::Present(found)
         });
     }
-    if exiled_source_move(txn, task, what)? {
-        return Ok(match txn.evaluated_object(task, &Ref::Source)? {
+    if let SetExpr::One { object } = what
+        && exiled_source_move(txn, task, what)?
+    {
+        return Ok(match txn.evaluated_object(task, object)? {
             Resolved::Present(id) if exiled_present(txn, id) => Resolved::Present(vec![id]),
             _ => Resolved::Absent(AbsentReason::NoEventMember),
         });
@@ -209,16 +214,14 @@ fn move_members(
         }
         _ => return Err("move set has no audited evaluation".into()),
     };
-    Ok(Resolved::Present(
-        objects
-            .into_iter()
-            .filter(|id| {
-                !(matches!(origin, MoveOrigin::Graveyard | MoveOrigin::Milled)
-                    && txn.state.rules.tokens.contains_key(&id.card))
-                    && txn.move_member_present(*id, origin)
-            })
-            .collect(),
-    ))
+    let live: Vec<_> = (objects.iter().copied())
+        .filter(|id| {
+            !(origin == MoveOrigin::Graveyard && txn.state.rules.tokens.contains_key(&id.card))
+                && txn.move_member_present(*id, origin)
+        })
+        .collect();
+    debug_assert!(passed_over_only_gone(txn, &objects, &live), "{what:?}");
+    Ok(Resolved::Present(live))
 }
 
 fn begin_move(
@@ -235,8 +238,9 @@ fn begin_move(
     let objects = match txn.move_members(&task, what)? {
         Resolved::Present(objects) => objects,
         // CR 701.24c: the successor left, but the instruction still shuffles.
-        Resolved::Absent(AbsentReason::NoEventMember)
-            if *to == Destination::OwnerLibraryShuffled =>
+        Resolved::Absent(_)
+            if let Some(whose) = to.shuffles()
+                && let Resolved::Present(_) = txn.evaluated_players(&task, whose)? =>
         {
             vec![]
         }
@@ -293,8 +297,7 @@ fn begin_move(
                 &[],
                 &[],
                 &[],
-                Some(player),
-                entering_face(to),
+                &entry_terms(txn, &task, to, Some(player))?,
             )?
             .is_none()
         {
@@ -337,7 +340,8 @@ fn step_moves(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         return Err("missing move progress".into());
     };
     let Some(controller) = controller else {
-        let Some((owner, cards, _)) = next_library_order(txn, &task, &objects, &orders)? else {
+        let Some((owner, cards, _, orderer)) = next_library_order(txn, &task, &objects, &orders)?
+        else {
             return txn.commit_moves(&task, &objects, &[], &[], &[], &orders, block);
         };
         let input = txn
@@ -346,7 +350,7 @@ fn step_moves(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             .take()
             .ok_or("missing library order")?;
         let ordered = input.objects()?;
-        if input.player != owner || !RulesTxn::same_cards(&cards, &ordered) {
+        if input.player != orderer || !RulesTxn::same_cards(&cards, &ordered) {
             return Err("invalid library order".into());
         }
         orders.push((owner, ordered));
@@ -427,78 +431,56 @@ fn commit_battlefield_moves(
         }
         return face_down::commit_entry(txn, cause, player, entry, live).map(Some);
     }
-    if owners {
-        // CR 110.2a, 608.2f: one event; each entrant under its owner.
-        let Destination::Battlefield {
-            tapped, attacking, ..
-        } = to
-        else {
-            return Err("owner return outside the battlefield".into());
+    // CR 110.2a, 608.2f: one event, each entrant under the named player or,
+    // in an owner return, its owner.
+    let player = if owners {
+        None
+    } else {
+        let Some(Resolved::Present(player)) = move_controller(txn, task, to)? else {
+            return Err("battlefield move lost its controller".into());
         };
-        let attacking = txn.evaluated_entry_attack(task, attacking.as_ref())?;
-        let entering = txn.search_entrants(live, hosts, None, entering_face(to))?;
-        return if entering.is_empty() {
-            Ok(None)
-        } else {
-            txn.commit_entry_group(
-                cause,
-                None,
-                &entering,
-                (*tapped, attacking, entering_face(to)),
-                &[],
-                None,
-                paid,
-                revealed,
-                vec![],
-            )
-            .map(Some)
-        };
-    }
-    let Some(controller) = move_controller(txn, task, to)? else {
-        return Err("battlefield move lost its controller".into());
+        Some(player)
     };
-    let (tapped, attacking) = match to {
-        Destination::Battlefield {
-            tapped, attacking, ..
-        } => (*tapped, attacking.as_ref()),
-        _ => (false, None),
+    let Destination::Battlefield {
+        tapped,
+        attacking,
+        changes,
+        ..
+    } = to
+    else {
+        return Err("entry outside the battlefield".into());
     };
-    let attacking = txn.evaluated_entry_attack(task, attacking)?;
-    let Resolved::Present(player) = controller else {
-        return Err("battlefield move lost its controller".into());
-    };
-    let counters = to.entry_counters();
-    let counters = counters
+    let counters = to
+        .entry_counters()
         .iter()
         .map(|entry| match txn.evaluated_amount(task, &entry.amount)? {
             Resolved::Present(count) => Ok((entry.counter.clone(), count)),
             _ => Err("entry counter amount is unmeasured".to_string()),
         })
         .collect::<Result<Vec<_>, String>>()?;
-    let entering = txn.search_entrants(live, hosts, Some(player), entering_face(to))?;
+    let terms = EntryTerms {
+        tapped: *tapped,
+        attacking: txn.evaluated_entry_attack(task, attacking.as_ref())?,
+        counters: &counters,
+        changed: !changes.is_empty(),
+        ..entry_terms(txn, task, to, player)?
+    };
+    let entering = txn.search_entrants(live, hosts, &terms)?;
     if entering.is_empty() {
-        Ok(None)
-    } else {
-        txn.commit_entry_group(
-            cause,
-            Some(player),
-            &entering,
-            (tapped, attacking, entering_face(to)),
-            &counters,
-            Some(player),
-            paid,
-            revealed,
-            vec![],
-        )
-        .map(Some)
+        return Ok(None);
     }
+    if terms.changed {
+        // CR 611.2e: the effect it creates is read from this step.
+        txn.install_kernel(task.clone());
+    }
+    txn.commit_entry_group(cause, player, &entering, &terms, paid, revealed, vec![])
+        .map(Some)
 }
 
 #[allow(clippy::too_many_arguments)]
 fn commit_zone_moves(
     txn: &mut RulesTxn,
     task: &Task,
-    what: &SetExpr,
     to: &Destination,
     cause: BatchCause,
     live: &[ObjectId],
@@ -526,7 +508,7 @@ fn commit_zone_moves(
         }),
         // CR 401.4: the randomized order is the order the
         // cards are placed beneath the library, one batch.
-        _ if *to == Destination::OwnerLibraryBottomRandom => Some(EventGroup::Ordered {
+        _ if *to == Destination::bottom_at_random() => Some(EventGroup::Ordered {
             children: occurrences
                 .into_iter()
                 .map(|proposed| EventGroup::Occurrence { proposed })
@@ -550,19 +532,15 @@ fn commit_zone_moves(
             _ => Some(EventGroup::Ordered { children }),
         };
     }
-    // CR 701.24c: the object's owner shuffles even when the object
-    // went elsewhere or had already left that zone.
-    if *to == Destination::OwnerLibraryShuffled {
+    // CR 608.2h, 701.24c-d: the named players shuffle, even when an object
+    // went elsewhere or had already left, or a zone held no card.
+    if let Some(whose) = to.shuffles() {
         let mut children: Vec<_> = group.into_iter().collect();
-        let owners = shuffle_owners(txn, task, what)?;
-        children.extend(
-            owners
-                .into_iter()
-                .filter(|p| txn.is_live(*p))
-                .map(|player| EventGroup::Occurrence {
-                    proposed: ProposedEvent::ShuffleLibrary { player },
-                }),
-        );
+        if let Resolved::Present(owners) = txn.evaluated_players(task, whose)? {
+            children.extend(owners.into_iter().map(|player| EventGroup::Occurrence {
+                proposed: ProposedEvent::ShuffleLibrary { player },
+            }));
+        }
         group = match children.len() {
             0 => None,
             1 => children.pop(),
@@ -706,32 +684,39 @@ fn commit_moves(
     } else {
         None
     };
-    let mut live =
-        if to == Destination::OwnerLibraryShuffled && matches!(what, SetExpr::Union { .. }) {
-            // CR 400.7, 800.4a: recheck each frozen incarnation in the
-            // origin of its own part, including a graveyard beside a source.
-            let Resolved::Present(current) = rules_txn.move_members(task, &what)? else {
-                return Err("missing shuffle union".into());
-            };
-            objects
-                .iter()
-                .copied()
-                .filter(|id| {
-                    current.contains(id)
-                        && rules_txn.is_live(rules_txn.state.rules.cards[&id.card].owner)
-                })
-                .collect()
-        } else {
-            surviving_move_members(rules_txn, task, &what, objects)?
+    let mut live = if to.shuffles().is_some() && matches!(what, SetExpr::Union { .. }) {
+        // CR 400.7, 800.4a: recheck each frozen incarnation in the
+        // origin of its own part, including a graveyard beside a source.
+        let Resolved::Present(current) = rules_txn.move_members(task, &what)? else {
+            return Err("missing shuffle union".into());
         };
+        objects
+            .iter()
+            .copied()
+            .filter(|id| {
+                current.contains(id)
+                    && rules_txn.is_live(rules_txn.state.rules.cards[&id.card].owner)
+            })
+            .collect()
+    } else {
+        surviving_move_members(rules_txn, task, &what, objects)?
+    };
     let stack_move = stack_spell_target(rules_txn, rules_txn.kernel_root()?, &what)?
         .filter(|spell| spell.source.is_some_and(|source| live.contains(&source)))
         .map(|spell| spell.id);
-    let placements = library_placements(rules_txn, &to, &mut live, orders)?;
-    order_library_entrants(rules_txn, &to, &mut live, orders)?;
+    let placements = library_placements(rules_txn, task, &to, &mut live, orders)?;
+    let picked = picked_in_order(rules_txn, task, &what)?;
+    if picked {
+        // CR 401.4: the first card picked is the highest of them.
+        if library_depth(&to).is_some() {
+            live.reverse();
+        }
+    } else {
+        order_library_entrants(rules_txn, task, &to, &mut live, orders)?;
+    }
     // CR 401.4: each owner's cards go beneath their library in a random
     // order, drawn from that owner's seat-local stream.
-    if to == Destination::OwnerLibraryBottomRandom {
+    if to == Destination::bottom_at_random() {
         let mut ordered = Vec::with_capacity(live.len());
         for owner in rules_txn.apnap_seats().collect::<Vec<_>>() {
             let mut cards: Vec<_> = live
@@ -769,11 +754,7 @@ fn commit_moves(
         _ => BTreeMap::new(),
     };
     let (batch, journal) = rules_txn.with_actual_journal(|txn| {
-        if matches!(
-            to,
-            Destination::Battlefield { .. } | Destination::BattlefieldWithEffects { .. }
-        ) || owners.is_some()
-        {
+        if matches!(to, Destination::Battlefield { .. }) {
             commit_battlefield_moves(
                 txn,
                 task,
@@ -789,7 +770,6 @@ fn commit_moves(
             commit_zone_moves(
                 txn,
                 task,
-                &what,
                 &to,
                 cause,
                 &live,
@@ -799,6 +779,37 @@ fn commit_moves(
             )
         }
     })?;
+    // CR 401.4, 701.20e: the player who put them there knows where they are.
+    // Their owner is told only that it happened.
+    if to.orderer().is_some() {
+        for card in objects.iter().map(|object| object.card) {
+            let Some(object) = rules_txn.object_id(card) else {
+                continue;
+            };
+            if let Some(Zone::Library { owner }) = rules_txn.zone(object)
+                && let Some(orderer) = library_orderer(rules_txn, task, &to, owner)?
+                && orderer != owner
+            {
+                rules_txn.remember_looked_library_cards(orderer, &[object]);
+            }
+        }
+    }
+    // CR 401.4, 614.6: only its owner knows the order of the cards that
+    // actually reached the library.
+    else if library_depth(&to) == Some(1) && (picked || !orders.is_empty()) {
+        let mut tops: BTreeMap<PlayerId, Vec<ObjectId>> = BTreeMap::new();
+        for movement in journal.actuals.iter().rev().filter_map(|a| a.zone_change()) {
+            if let Zone::Library { owner } = movement.destination
+                && live.contains(&movement.previous)
+                && (picked || orders.iter().any(|(ordered, _)| *ordered == owner))
+            {
+                tops.entry(owner).or_default().push(movement.successor);
+            }
+        }
+        for (owner, top) in tops {
+            rules_txn.remember_library_order(owner, &top)?;
+        }
+    }
     // CR 400.7, 405.1: retire the exact spell once its movement has
     // settled. During a replacement question it still belongs on the stack.
     if let Some(stack) = stack_move {
@@ -823,43 +834,4 @@ fn commit_moves(
         batch,
         journal,
     )
-}
-
-/// CR 608.2h, 701.24c–d: the operands name the libraries, even for
-/// empty sets, objects that left their zone and replaced moves. OwnerOf
-/// reads last known information for a departed source or death successor.
-fn shuffle_owners(
-    txn: &RulesTxn,
-    task: &Task,
-    what: &SetExpr,
-) -> Result<BTreeSet<PlayerId>, String> {
-    let mut owners = BTreeSet::new();
-    for part in what.parts() {
-        let player = match part {
-            SetExpr::One { object } => {
-                txn.measured_player(task, &PlayerExpr::OwnerOf { object: *object })?
-            }
-            SetExpr::Matching {
-                zone: ZoneExpr::Graveyard { of } | ZoneExpr::Hand { of },
-                ..
-            } => txn.measured_player(task, of)?,
-            // CR 701.24d: each player shuffles, whoever has no graveyard too.
-            SetExpr::Matching {
-                zone: ZoneExpr::Graveyards,
-                ..
-            } => {
-                owners.extend(txn.apnap_players());
-                continue;
-            }
-            // The audit proves these slots all read your graveyard.
-            SetExpr::Targets { .. } => {
-                Resolved::Present(txn.entry(txn.kernel_root()?.stack_id)?.controller)
-            }
-            _ => return Err("missing shuffle library".into()),
-        };
-        if let Resolved::Present(owner) = player {
-            owners.insert(owner);
-        }
-    }
-    Ok(owners)
 }

@@ -394,6 +394,15 @@ test("an opponent's combat lands damage before the next spell", async ({ page })
   show('declare_attackers', ['g-y2']);
   await expect(page.getByRole('group', { name: /^Attacking you/ })).toBeVisible();
 
+  // The spell stands for under 100 ms, less than a poll's wait, so the page keeps what it showed.
+  await page.evaluate(() => {
+    const shown: string[] = [], label = (start: string) => document.querySelector(`button[aria-label^="${start}"]`)?.getAttribute('aria-label')?.match(/\d+/)?.[0] ?? '0';
+    new MutationObserver(() => {
+      const now = `life ${label('You life')}, stack ${label('Stack, ')}`;
+      if (shown.at(-1) !== now) { shown.push(now); document.body.dataset.shown = shown.join('; '); }
+    }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-label'] });
+  });
+
   // One host page after no blocks. A later spell changes the same seat's life.
   const hit = structuredClone(last().observation);
   hit.view.turn.step = 'combat_damage';
@@ -411,9 +420,7 @@ test("an opponent's combat lands damage before the next spell", async ({ page })
   publish(done, [{ kind: 'resolving', handle: 'heal', passed: [1, 2, 3, 0] },
     { kind: 'life_changed', player: 0, previous: '37', current: '39' },
     { kind: 'departed', handle: 'heal', outcome: { result: 'resolved' }, destination: { zone: 'battlefield' }, successor: 'healed' }]);
-  await expect(page.getByRole('button', { name: /^You life 37\b/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: /^Stack, 1 object/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: /^You life 39\b/ })).toBeVisible();
+  await expect(page.locator('body')).toHaveAttribute('data-shown', /life 37, stack 0; life 37, stack 1; (?:life 37, stack 0; )?life 39, stack 0$/);
 });
 
 test('the bar shows day or night as of the step on screen, not the newest view', async ({ page }) => {

@@ -83,6 +83,17 @@ pub(super) fn record_number(
     )
 }
 
+/// CR 608.2c: adds what one payer paid to the number of `task`'s loop.
+pub(super) fn add_number(txn: &mut RulesTxn, task: &Task, amount: &Quantity) -> Result<(), String> {
+    txn.add_result(
+        task,
+        &StepResult {
+            amount: Some(amount.clone()),
+            ..StepResult::default()
+        },
+    )
+}
+
 /// CR 608.2c: the permanents one instruction acted on, still the objects
 /// they were.
 pub(super) fn record_acted_on(

@@ -275,8 +275,7 @@ impl Export<'_> {
             .filter(|object| object.loyalty_used_turn == Some(*number))
             .map(|object| object.id)
             .collect();
-        let mana = mana_ability_uses.iter().filter(|u| u.turn == *number);
-        used.extend(mana.map(|used| used.source));
+        used.extend(mana_ability_uses.iter().map(|used| used.source));
         used.extend(activation_uses.iter().map(|used| used.source));
         used.extend(trigger_uses.iter().map(|used| used.source));
         used.extend(action_uses.iter().map(|used| used.source));
@@ -313,8 +312,6 @@ impl Export<'_> {
             counters,
             life,
             mana,
-            kept_mana,
-            restricted_mana,
             // `ready` tells what it is compared with (CR 702.30a).
             steps: _,
             // The check before priority reads it (CR 704.5b).
@@ -323,11 +320,12 @@ impl Export<'_> {
             status: _,
             last_known: _,
         } = facts;
-        for _ in 0..restricted_mana.len() + kept_mana.len() {
-            self.drop_fact(At::Player(seat), None, DropKind::ManaRule);
+        for unit in mana {
+            if unit.kind.rule.is_some() || !unit.kind.until.is_step() {
+                self.drop_fact(At::Player(seat), None, DropKind::ManaRule);
+            }
         }
-        let mut mana = mana.clone();
-        mana.retain(|_, amount| *amount > Quantity::zero());
+        let mana = mana.only(|kind| kind.rule.is_none()).by_color();
 
         let rules = &txn.state.rules;
         let mut commanders = vec![];
@@ -1117,11 +1115,12 @@ fn token_facts(
     let face = values.current()?;
     let is = values.characteristics()?;
     let keywords: Vec<_> = (values.keywords()?.iter())
-        .map(|keyword| mtg_view::keyword_wire(*keyword).replace('_', " "))
+        .filter_map(mtg_view::VisibleKeyword::shown)
+        .map(|keyword| keyword.text)
         .collect();
     let line = keywords.join(", ");
     let only_keywords = !is.all_creature_types
-        && PrintedAbilities::of_keywords(face.keywords.clone()).matches(face);
+        && PrintedAbilities::of_keywords(face.keywords.iter().map(|k| k.name)).matches(face);
     let text = match &face.source_labels {
         _ if only_keywords => Some(line),
         Some(labels) => Some(format!("{line}\n{}", labels.text).trim().to_owned()),

@@ -2,7 +2,7 @@
 use crate::kir::{Atom, HistoryZone, KirError, Pred, Ref};
 
 use super::EventPattern;
-use super::check::{ObjectReads, any_atom, event_pred, mentions};
+use super::check::{ObjectReads, any_atom, event_players, event_pred, mentions};
 
 pub(super) fn check_shape(pattern: &EventPattern) -> Result<(), KirError> {
     match pattern {
@@ -45,6 +45,37 @@ pub(super) fn check_shape(pattern: &EventPattern) -> Result<(), KirError> {
         } => {
             return Err(KirError::Scope("competing cast-origin zones".into()));
         }
+        // CR 406.3: what is put into exile is asked only whose card it is.
+        EventPattern::Moves {
+            object,
+            not_from: None,
+            to: Some(HistoryZone::Exile),
+            ..
+        } if object.0.contains(&Atom::NotToken)
+            && (object.0.iter()).all(|atom| {
+                matches!(
+                    atom,
+                    Atom::NotToken
+                        | Atom::OwnedBy { .. }
+                        | Atom::IsNot {
+                            object: Ref::Source
+                        }
+                )
+            }) => {}
+        // CR 113.6k: a card's own ability, from the graveyard it reached.
+        EventPattern::Moves {
+            object,
+            from,
+            not_from: None,
+            to: Some(to),
+        } if *object == Pred::source()
+            && to.is_graveyard()
+            && matches!(from, None | Some(HistoryZone::Library)) => {}
+        EventPattern::Discards {
+            cause: Some(cause), ..
+        } if !event_players(cause) => {
+            return Err(KirError::Unaudited("discard cause".into()));
+        }
         // CR 400.2, 603.6c: read a public graveyard. Without any origin
         // restriction even a dying token could reach it (CR 111.7).
         EventPattern::Moves {
@@ -61,13 +92,17 @@ pub(super) fn check_shape(pattern: &EventPattern) -> Result<(), KirError> {
         {
             return Err(KirError::Unaudited("moves zones".into()));
         }
-        // CR 603.6c, 700.4: a leave into exile only; a death is `Dies`, and
-        // "without dying" names no destination.
+        // CR 603.6c, 700.4: a leave into exile or a hand; a death is `Dies`,
+        // and "without dying" names no destination.
         EventPattern::LeavesBattlefield {
             to: Some(to),
             without_dying,
             ..
-        } if *to != HistoryZone::Exile || *without_dying => {
+        } if !matches!(
+            to,
+            HistoryZone::Exile | HistoryZone::Hand | HistoryZone::OwnHand
+        ) || *without_dying =>
+        {
             return Err(KirError::Unaudited("leave destination".into()));
         }
         _ => {}
@@ -113,7 +148,7 @@ pub(super) fn check_card_atoms(pattern: &EventPattern, object: &Pred) -> Result<
         || matches!(
             pattern,
             EventPattern::Moves { .. } | EventPattern::Mills { .. }
-        ))
+        ) && !pattern.puts_source_card())
         && any_atom(object, &|a| {
             if matches!(pattern, EventPattern::Moves { .. })
                 && matches!(a, Atom::NotToken | Atom::OwnedBy { .. })
@@ -133,6 +168,7 @@ pub(super) fn check_card_atoms(pattern: &EventPattern, object: &Pred) -> Result<
                     | Atom::NotLegendary
                     | Atom::Basic
                     | Atom::NotBasic
+                    | Atom::Snow
                     | Atom::ManaCostX {}
                     | Atom::ManaValue { .. }
                     | Atom::AnyOf { .. }

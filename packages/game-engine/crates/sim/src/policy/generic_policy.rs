@@ -3,11 +3,13 @@
 //!
 //! - `activation`: activated ability selection and optional resolution-effect choices.
 //! - `casting`: casting, X-choice, mana planning, face-up/face-down, and land-entry heuristics.
+//! - `free`: what a resolving choice gives and costs the seat that makes it.
 //! - `scoring`: combat and stack damage estimates, board-wipe scoring, sacrifice ranking, and damage targets.
 //! - `targets`: target legality, value ranking, defensive untap, stack targeting, and target-count pricing.
 
 mod activation;
 mod casting;
+mod free;
 mod scoring;
 mod targets;
 
@@ -15,7 +17,7 @@ use super::*;
 use crate::announced::{ability_program, spell_program};
 use mtg_contracts::{
     CardFace, ChosenObjectCost, Definition, FaceLayout, Instruction as I, KeywordAbility,
-    SpellProgram, SpellResolution, SpellTiming, TargetDomain, announced_x, kernel,
+    KeywordList, SpellProgram, SpellResolution, SpellTiming, TargetDomain, announced_x, kernel,
     kir::{self, SetExpr},
     target_object, target_player,
 };
@@ -623,7 +625,7 @@ impl Strategy<'_> {
         if v.active != Some(v.viewer) && v.turn.step == TurnStep::End && v.stack.is_empty() {
             for o in v.objects.iter().filter(|o| in_viewers_hand(v, o)) {
                 let d = self.def(o.values_oracle_id())?;
-                if d.keywords.contains(&KeywordAbility::Flash)
+                if d.keywords.has(KeywordAbility::Flash)
                     && let Some(r) = self.cast(v, o, d, game)
                 {
                     return Ok(r);
@@ -668,7 +670,7 @@ impl Strategy<'_> {
         Ok(Action::Pass)
     }
 
-    fn library_count(&self, v: &PermittedView) -> usize {
+    pub(super) fn library_count(&self, v: &PermittedView) -> usize {
         v.players
             .iter()
             .find(|p| p.player == v.viewer)

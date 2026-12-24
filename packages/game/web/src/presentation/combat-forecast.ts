@@ -1,5 +1,5 @@
 import type { Observation } from '@multiverse/game-server-sdk';
-import type { PlayForecast } from '@multiverse/game-ui';
+import type { PlayBadge, PlayCard, PlayForecast } from '@multiverse/game-ui';
 import { seatHandle } from './live-printings.ts';
 
 export type CombatForecast = NonNullable<Observation['combat_forecast']>[number];
@@ -27,7 +27,16 @@ export function combatForecast({ blocks, result }: CombatForecast, commanders: R
     label: `${damage} combat damage${open}: life ${life}${poisoned ? `, poison ${poison}` : ''}` };
 }
 
-/** The rows by seat handle. */
+/** The players' rows by seat handle, without those of attacked planeswalkers. */
 export function seatForecasts(rows: readonly CombatForecast[] | undefined, commanders: ReadonlyMap<string, string>): ReadonlyMap<string, PlayForecast> {
-  return new Map((rows ?? []).flatMap((row) => { const said = combatForecast(row, commanders); return said ? [[seatHandle(row.player), said] as const] : []; }));
+  return new Map((rows ?? []).flatMap((row) => { const said = row.permanent ? undefined : combatForecast(row, commanders); return said ? [[seatHandle(row.player), said] as const] : []; }));
+}
+
+/** An attacked planeswalker with the loyalty it has and will have; without a result, as it was. */
+export function walkerForecast(card: PlayCard, rows: readonly CombatForecast[]): PlayCard {
+  const row = rows.find((r) => r.permanent === card.id), now = card.counters?.find((c) => c.key === 'loyalty')?.value;
+  if (!row?.result || now === undefined) return card;
+  const { damage, life } = row.result, open = row.blocks ? '' : ' if unblocked';
+  const mark: PlayBadge = { key: 'forecast', short: `${now} → ${life}`, ...(open ? { named: open.trim() } : {}), tone: 'bad', choice: true, label: `${damage} combat damage${open}: loyalty ${life}` };
+  return { ...card, stackKey: null, marks: [...card.marks ?? [], mark] };
 }

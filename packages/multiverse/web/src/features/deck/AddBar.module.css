@@ -57,15 +57,23 @@
   inset: auto;
   margin: 0;
   z-index: var(--z-pop);
+  container: add-drop / inline-size;
   display: flex;
   flex-direction: column;
-  max-inline-size: calc(100vw - 2 * var(--s-4));
+  inline-size: min(var(--add-drop-min-w), 100vw - 2 * var(--s-4));
   overflow: auto;
   overscroll-behavior: contain;
   border: 1px solid var(--control-line);
   border-radius: var(--r-lg);
   background: var(--overlay);
   box-shadow: var(--elevation-1);
+}
+
+/* With cards to show it takes one size, so moving through them never resizes it. */
+.drop[data-results] {
+  inline-size: min(var(--add-drop-w), 100vw - 2 * var(--s-4));
+  block-size: var(--add-drop-h);
+  overflow: hidden;
 }
 
 .drop[popover]:not(:popover-open) { display: none; }
@@ -76,19 +84,32 @@
     position-area: block-end span-inline-end;
     position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
     position-try-order: most-block-size;
-    inline-size: max(var(--add-drop-min-w), anchor-size(width));
+    max-inline-size: calc(100% - var(--s-4));
     max-block-size: calc(100% - var(--s-4));
     margin-block: var(--s-2);
   }
 }
 
+.body {
+  display: grid;
+  flex: 1 1 0;
+  grid-template: minmax(0, 1fr) / 48% minmax(0, 1fr);
+  min-block-size: 0;
+}
+
+/* A fast search never flickers: the wait shows only once it is one. */
+.body[inert] { opacity: 0.6; transition: opacity var(--base) var(--base); }
+
+@container add-drop (max-width: 639px) {
+  .body { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
+  .results { border-inline-end: 0; border-block-end: 1px solid var(--line); }
+}
+
 .results {
-  flex: 1 1 auto;
-  min-block-size: var(--tap);
-  max-block-size: 420px;
   overflow: auto;
   overscroll-behavior: contain;
-  padding: var(--s-2);
+  padding: var(--s-3);
+  border-inline-end: 1px solid var(--line);
 }
 
 .none {
@@ -99,7 +120,7 @@
   padding: var(--s-4);
 }
 
-/* One compact line: the keys, then the colour scope. */
+/* One compact line: the keys, then the count, the order and the colour scope. */
 .foot {
   display: flex;
   flex: none;
@@ -121,6 +142,9 @@
   gap: var(--s-4);
 }
 
+/* The toolbar's tap height is for its fields; the checkbox's label carries its own. */
+.limit input[type="checkbox"] { min-height: 0; }
+
 /* Touch: the field inside is a full tap target (base.css, DeckToolbar), so
    the frame around it grows with it. */
 @media (max-width: 1099px) { .bar { height: auto; min-height: var(--tap); } }
@@ -128,17 +152,6 @@
 @media (pointer: coarse) {
   .bar > kbd { display: none; }
 }
-
-.actions {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  gap: var(--s-2);
-  padding: var(--s-3) var(--s-4);
-  border-top: 1px solid var(--line);
-}
-
-.actions button[aria-disabled="true"] { opacity: 0.5; cursor: progress; }
 
 @media (forced-colors: active) {
   .bar:focus-within { outline: 2px solid Highlight; outline-offset: 2px; }

@@ -65,20 +65,26 @@ pub(super) fn crews(
     trigger: &ast::Trigger,
     t: &ast::TriggerRecipient,
 ) -> Result<EventPattern, Failure> {
+    use ast::TriggerRecipientTrigger as T;
+    use mtg_contracts::KeywordAbility;
+    let name = trigger.tag();
+    let keyword = match t.trigger {
+        T::Crews => KeywordAbility::Crew,
+        T::Saddles => KeywordAbility::Saddle,
+        T::Enlists | T::Mentors => return Err(trigger_field(name, "unlowered")),
+    };
     if let Some(field) = trigger.first_unread_field(&["what", "recipient"]) {
-        return Err(trigger_field("crews", field));
+        return Err(trigger_field(name, field));
     }
     let source =
-        lower_event_filter(one(&t.recipient).ok_or_else(|| trigger_field("crews", "recipient"))?)?;
+        lower_event_filter(one(&t.recipient).ok_or_else(|| trigger_field(name, "recipient"))?)?;
     Ok(EventPattern::BecomesTapped {
         object: subject(card, &t.what)?,
         activator: None,
         produced: None,
+        any_ability: false,
         untapped: false,
-        payment: Some(mtg_contracts::kir::TapPayment {
-            keyword: mtg_contracts::ActivationKeyword::Crew,
-            source,
-        }),
+        payment: Some(mtg_contracts::kir::TapPayment { keyword, source }),
     })
 }
 
@@ -132,6 +138,35 @@ pub(super) fn taps_for_mana(
         object,
         activator: Some(activator),
         produced,
+        any_ability: false,
+        payment: None,
+        untapped: false,
+    })
+}
+
+/// CR 605.1b: "Whenever a land's ability causes you to add one or more mana
+/// of the chosen color".
+pub(super) fn adds_mana(
+    trigger: &ast::Trigger,
+    added: &ast::TriggerAddsManaFromAbility,
+) -> Result<EventPattern, Failure> {
+    let fail = |field| trigger_field("adds-mana-from-ability", field);
+    if let Some(field) = trigger.first_unread_field(&["who", "abilitySource", "color", "quantity"])
+    {
+        return Err(fail(field));
+    }
+    if added.color.which != ast::ObjectFilterChosenColorWhich::Chosen
+        || added.quantity.op != ast::ComparisonOp::Ge
+        || !matches!(&*added.quantity.value, ast::Amount::Fixed(n) if n.value == 1)
+    {
+        return Err(fail("quantity"));
+    }
+    let source = one(&added.ability_source).ok_or_else(|| fail("abilitySource"))?;
+    Ok(EventPattern::BecomesTapped {
+        object: lower_event_filter(source)?,
+        activator: Some(player_match(&added.who).ok_or_else(|| fail("who"))?),
+        produced: Some(kir::ProducedType::SourceChosen {}),
+        any_ability: true,
         payment: None,
         untapped: false,
     })
@@ -216,29 +251,34 @@ pub(super) fn counter_change(
     })
 }
 
+/// The step or phase a printed name begins.
+pub(in crate::compose) fn beginning(phase: ast::PhaseName) -> Option<BeginningStep> {
+    Some(match phase {
+        ast::PhaseName::Upkeep => BeginningStep::Upkeep,
+        ast::PhaseName::DrawStep => BeginningStep::Draw,
+        ast::PhaseName::EndStep => BeginningStep::End,
+        ast::PhaseName::Cleanup => BeginningStep::Cleanup,
+        // CR 507.1, 511.1: the beginning and end of combat steps.
+        ast::PhaseName::Combat => BeginningStep::BeginningOfCombat,
+        ast::PhaseName::EndOfCombat => BeginningStep::EndOfCombat,
+        // CR 505.1a: the main phase before combat, and every main
+        // phase after it. CR 505.1b: the turn's second main phase.
+        ast::PhaseName::PrecombatMain => BeginningStep::PrecombatMain,
+        ast::PhaseName::PostcombatMain => BeginningStep::PostcombatMain,
+        ast::PhaseName::SecondMain => BeginningStep::SecondMain,
+        ast::PhaseName::Main => BeginningStep::Main,
+        _ => return None,
+    })
+}
+
 pub(super) fn phase_begins(
     card: &Card<'_>,
     trigger: &ast::Trigger,
     phase: &ast::TriggerVariant37,
 ) -> Result<EventPattern, Failure> {
     let name = trigger.tag();
-    let step = match phase.phase {
-        ast::PhaseName::Upkeep => Ok(BeginningStep::Upkeep),
-        ast::PhaseName::DrawStep => Ok(BeginningStep::Draw),
-        ast::PhaseName::EndStep => Ok(BeginningStep::End),
-        // CR 507.1, 511.1: the beginning and end of combat steps.
-        ast::PhaseName::Combat => Ok(BeginningStep::BeginningOfCombat),
-        ast::PhaseName::EndOfCombat => Ok(BeginningStep::EndOfCombat),
-        // CR 505.1a: the main phase before combat, and every main
-        // phase after it. CR 505.1b: the turn's second main phase.
-        ast::PhaseName::PrecombatMain => Ok(BeginningStep::PrecombatMain),
-        ast::PhaseName::PostcombatMain => Ok(BeginningStep::PostcombatMain),
-        ast::PhaseName::SecondMain => Ok(BeginningStep::SecondMain),
-        _ => Err(unsupported(
-            "abilities.trigger.phase",
-            "unsupported beginning step",
-        )),
-    };
+    let step = beginning(phase.phase)
+        .ok_or_else(|| unsupported("abilities.trigger.phase", "unsupported beginning step"));
     let typed = step.and_then(|step| {
         use ast::TriggerVariant37Whose::TurnOwner as Whose;
         let active = match *phase.whose {
@@ -281,6 +321,7 @@ pub(super) fn tap_change(
             object: Pred::source(),
             activator: None,
             produced: None,
+            any_ability: false,
             payment: None,
             untapped,
         }),
@@ -294,6 +335,7 @@ pub(super) fn tap_change(
             object: subject(card, &change.what)?,
             activator: None,
             produced: None,
+            any_ability: false,
             payment: None,
             untapped,
         }))
@@ -410,6 +452,48 @@ pub(super) fn transforms(
     })
 }
 
+/// CR 115.1: what targets something: whose spell or ability, which of the
+/// two, and what the text asks of a spell.
+pub(super) fn targeting(
+    of: &ast::ObjectFilter,
+) -> Result<Option<(PlayerExpr, kir::TargetingKind, Pred)>, Failure> {
+    use ast::ObjectFilterCls::{Ability, Spell};
+    use kir::TargetingKind;
+    let mut of = of.clone();
+    let by = match of.control.take() {
+        None => PlayerExpr::EachPlayer,
+        Some(ast::ObjectFilterControl::You) => PlayerExpr::you(Context::Triggered),
+        Some(ast::ObjectFilterControl::Opponent) => PlayerExpr::opponents(Context::Triggered),
+        _ => return Ok(None),
+    };
+    // A filter printing exactly one class.
+    let class = |filter: &ast::ObjectFilter| {
+        (present_fields(filter) == ["cls"])
+            .then_some(filter.cls)
+            .flatten()
+    };
+    let kind = match (class(&of), of.all_of.as_deref()) {
+        (Some(Spell), _) => TargetingKind::Spell,
+        (Some(Ability), _) => TargetingKind::Ability,
+        (None, Some([either]))
+            if present_fields(&of) == ["all_of"]
+                && present_fields(either) == ["any_of"]
+                && either.any_of.as_deref().is_some_and(|any| {
+                    matches!(any, [a, b]
+                        if class(a) == Some(Spell) && class(b) == Some(Ability))
+                }) =>
+        {
+            TargetingKind::SpellOrAbility
+        }
+        _ if of.cls.take_if(|cls| *cls == Spell).is_some() => {
+            let spell = lower_event_filter(&of)?;
+            return Ok(Some((by, TargetingKind::Spell, spell)));
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some((by, kind, Pred::default())))
+}
+
 /// CR 115.1: this object becomes the target of a spell, an ability or
 /// either, optionally one a given player controls.
 pub(super) fn becomes_target(
@@ -417,46 +501,72 @@ pub(super) fn becomes_target(
     trigger: &ast::Trigger,
     targeted: &ast::TriggerBecomesTarget,
 ) -> Result<EventPattern, Failure> {
-    let you = PlayerExpr::you(Context::Triggered);
     tiers(trigger, None, Err(unbound()), || {
-        use kir::TargetingKind;
         if !only(trigger, &["what", "of"]) {
             return Ok(None);
         }
-        let mut of = targeted.of.as_ref().clone();
-        let by = match of.control.take() {
-            None => PlayerExpr::EachPlayer,
-            Some(ast::ObjectFilterControl::You) => you,
-            Some(ast::ObjectFilterControl::Opponent) => PlayerExpr::opponents(Context::Triggered),
-            _ => return Ok(None),
-        };
-        // A filter printing exactly one class.
-        let class = |filter: &ast::ObjectFilter| {
-            (present_fields(filter) == ["cls"])
-                .then_some(filter.cls)
-                .flatten()
-        };
-        use ast::ObjectFilterCls::{Ability, Spell};
-        let kind = match (class(&of), of.all_of.as_deref()) {
-            (Some(Spell), _) => TargetingKind::Spell,
-            (Some(Ability), _) => TargetingKind::Ability,
-            (None, Some([either]))
-                if present_fields(&of) == ["all_of"]
-                    && present_fields(either) == ["any_of"]
-                    && either.any_of.as_deref().is_some_and(|any| {
-                        matches!(any, [a, b]
-                            if class(a) == Some(Spell) && class(b) == Some(Ability))
-                    }) =>
-            {
-                TargetingKind::SpellOrAbility
-            }
-            _ => return Ok(None),
+        let Some((by, kind, spell)) = targeting(&targeted.of)? else {
+            return Ok(None);
         };
         Ok(Some(EventPattern::BecomesTarget {
+            player: None,
             object: subject(card, &targeted.what)?,
             by,
             kind,
+            spell,
         }))
+    })
+}
+
+/// CR 115.1: a player becomes the target of a spell or ability.
+pub(super) fn player_becomes_target(
+    trigger: &ast::Trigger,
+    targeted: &ast::TriggerPlayerBecomesTarget,
+) -> Result<EventPattern, Failure> {
+    let name = trigger.tag();
+    if let Some(field) = trigger.first_unread_field(&["who", "of"]) {
+        return Err(trigger_field(name, field));
+    }
+    let player = player_match(&targeted.who).ok_or_else(|| trigger_field(name, "who"))?;
+    let (by, kind, spell) = targeting(&targeted.of)?.ok_or_else(|| trigger_field(name, "of"))?;
+    Ok(EventPattern::BecomesTarget {
+        player: Some(player),
+        object: Pred::default(),
+        by,
+        kind,
+        spell,
+    })
+}
+
+/// CR 701.3a, d: `what` becomes attached to or unattached from `host`.
+pub(super) fn attachment(
+    card: &Card<'_>,
+    trigger: &ast::Trigger,
+    (what, host): (&ast::ObjectRef, &ast::ObjectRef),
+    detached: bool,
+) -> Result<EventPattern, Failure> {
+    if let Some(field) = trigger.first_unread_field(&["what", "to", "from"]) {
+        return Err(trigger_field(trigger.tag(), field));
+    }
+    Ok(EventPattern::AttachmentChanges {
+        attachment: subject(card, what)?,
+        host: subject(card, host)?,
+        detached,
+    })
+}
+
+/// CR 700.14.
+pub(super) fn expends(
+    trigger: &ast::Trigger,
+    expends: &ast::TriggerExpends,
+) -> Result<EventPattern, Failure> {
+    let name = trigger.tag();
+    if let Some(field) = trigger.first_unread_field(&["who", "amount"]) {
+        return Err(trigger_field(name, field));
+    }
+    Ok(EventPattern::Expends {
+        player: player_match(&expends.who).ok_or_else(|| trigger_field(name, "who"))?,
+        amount: u32::try_from(expends.amount).map_err(|_| trigger_field(name, "amount"))?,
     })
 }
 
@@ -628,20 +738,57 @@ pub(super) fn exerts(
     })
 }
 
-/// CR 701.25c-d: "[player] surveils".
-pub(super) fn surveils(
+/// The action "[player] scries" and the like name.
+pub(super) fn player_action(
     trigger: &ast::Trigger,
-    surveil: &ast::TriggerVariant50,
+) -> Option<(kir::KeywordAction, &ast::PlayerRef)> {
+    use ast::{Trigger as T, TriggerVariant50Trigger as Looks, TriggerVariant59Trigger as Does};
+    use kir::KeywordAction as Action;
+    Some(match trigger {
+        T::Variant50(t) => {
+            let action = match t.trigger {
+                Looks::Scries => Action::Scry,
+                Looks::Surveils => Action::Surveil,
+            };
+            (action, &t.who)
+        }
+        T::Variant59(t) => {
+            let action = match t.trigger {
+                Does::RingTempts => Action::Tempt,
+                Does::Proliferates => Action::Proliferate,
+                Does::SearchesLibrary => Action::Search,
+                Does::ShufflesLibrary => Action::Shuffle,
+                Does::Investigates
+                | Does::CompletesDungeon
+                | Does::LosesGame
+                | Does::BecomesMonarch
+                | Does::CollectsEvidence
+                | Does::Forages => return None,
+            };
+            (action, &t.who)
+        }
+        T::CommitsCrime(t) => (Action::CommitCrime, &t.who),
+        _ => return None,
+    })
+}
+
+/// CR 603.2: "[player] scries", "[player] commits a crime".
+pub(super) fn acts(
+    trigger: &ast::Trigger,
+    action: kir::KeywordAction,
+    who: &ast::PlayerRef,
 ) -> Result<EventPattern, Failure> {
     let name = trigger.tag();
-    tiers(trigger, None, Err(unbound()), || {
-        if let Some(field) = trigger.first_unread_field(&["who"]) {
-            return Err(trigger_field(name, field));
-        }
-        let player = player_match(&surveil.who).ok_or_else(|| trigger_field(name, "who"))?;
-        Ok(Some(EventPattern::KeywordAction {
-            subject: kir::ActionSubject::Player(player),
-            action: kir::KeywordAction::Surveil,
-        }))
+    if let Some(field) = trigger.first_unread_field(&["who"]) {
+        return Err(trigger_field(name, field));
+    }
+    let player = player_match(who).ok_or_else(|| trigger_field(name, "who"))?;
+    // CR 701.54a: each player's own Ring tempts them.
+    if action == kir::KeywordAction::Tempt && !player.is_you() {
+        return Err(trigger_field(name, "who"));
+    }
+    Ok(EventPattern::KeywordAction {
+        subject: kir::ActionSubject::Player(player),
+        action,
     })
 }

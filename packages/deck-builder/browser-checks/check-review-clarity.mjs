@@ -25,7 +25,7 @@ const api = async (path, init = {}, user = 1) => {
 };
 const post = (path, body, user = 1) => api(path, { method: "POST", body: JSON.stringify(body) }, user);
 const deck = async () => (await api("/api/decks/2")).state;
-const oracle = async (name) => (await api(`/api/search?q=${encodeURIComponent(name)}`)).find((c) => c.name === name).oracle_id;
+const oracle = async (name) => (await api(`/api/search?q=${encodeURIComponent(name)}`)).cards.find((c) => c.name === name).oracle_id;
 const PHONE = { width: 390, height: 844, touch: true, mobile: true };
 const notes = { blocked: new Set(), imageFailures: new Set() };
 
@@ -160,8 +160,7 @@ try {
   const list = page.getByRole("region", { name: "Deck list" });
   const tabs = page.getByRole("navigation", { name: "Deck panel views" });
   await tabs.getByRole("button", { name: "History" }).click();
-  await page.getByRole("combobox", { name: "Group the list" }).click();
-  await page.getByRole("option", { name: "Card type" }).click();
+  await page.getByRole("group", { name: "Group the list" }).getByRole("button", { name: "Type" }).click();
   const review = page.getByRole("button", { name: "Review 5 changes" }).filter({ visible: true }).first();
   await review.waitFor();
   if (out) await shoot(page, join(out, "deck-review-header-1280.png"), { full: false });

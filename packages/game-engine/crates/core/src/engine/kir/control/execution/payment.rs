@@ -10,7 +10,7 @@ use mtg_contracts::{
     },
 };
 
-use super::super::{AskKind, Frame, FrameLink, Stage, Task, optional_answered};
+use super::super::{AskKind, Frame, FrameLink, Stage, Task, evaluated, optional_answered};
 use crate::engine::{
     BatchCause, Candidate, CommittedBatch, EventGroup, Flag, ObjectId, PlayerId, ProposedEvent,
     Quantity, RulesTxn, StackKind, activation_payment, payments, triggers,
@@ -44,7 +44,10 @@ pub(super) fn scalar_payment(
                 }
                 _ => task,
             };
-            let amount = txn.control_amount(task, amount)?;
+            let mut amount = txn.control_amount(task, amount)?;
+            if let Some(times) = payment_times(txn, task, node)? {
+                amount.multiply(&times);
+            }
             let event = (txn.is_live(player) && txn.can_pay_life(player, &amount)?)
                 .then(|| activation_payment::life_cost_event(player, amount.clone()));
             Ok((amount, event))
@@ -84,7 +87,26 @@ pub(super) fn defined_x(
     })
 }
 
+/// CR 608.2h, 702.24a: how many times the payment of `node` is made, all or
+/// none, read as it is offered; `None` for a payment made once.
+fn payment_times(txn: &RulesTxn, task: &Task, node: &Node) -> Result<Option<Quantity>, String> {
+    match node {
+        Node::UnlessPays {
+            times: Some(times), ..
+        } => txn.control_amount(task, times).map(Some),
+        _ => Ok(None),
+    }
+}
+
 impl RulesTxn {
+    /// [`payment_times`] of the payment waiting at `task`.
+    pub(in crate::engine) fn resolution_times(
+        &self,
+        task: &Task,
+    ) -> Result<Option<Quantity>, String> {
+        payment_times(self, task, self.node_at(task)?.0)
+    }
+
     /// CR 107.3f: the most X the payer of the payment waiting at `resume`
     /// may choose, read now; `None` when the text prints no maximum.
     #[inline]
@@ -329,14 +351,31 @@ pub(super) fn step_payment_node(
         ResolutionCost::Mana { cost } => {
             // CR 605.3a, 608.2h: the instruction determines this
             // price before the payer can activate mana abilities.
+            let times = payment_times(txn, &task, node)?;
+            // CR 118.3: no one has the mana for more symbols than a price holds.
+            let symbols = cost.colored.len() + cost.hybrid_mana.len();
+            let most = ManaCost::MAX_REPEATED_COLORED.checked_div(symbols);
+            if let (Some(times), Some(most)) = (&times, most)
+                && times.to_usize().is_none_or(|n| n > most)
+            {
+                return txn.decide(task, node, false, false);
+            }
             let locked = txn.bind_resolution_mana(&task, cost, None)?;
-            if cost.colored.is_empty()
+            // A payment made as often as its payer chooses is offered to one
+            // who may pay it once.
+            let least = match node.pays_times() {
+                true => txn.bind_resolution_mana(&task, cost, Some(&1.into()))?,
+                false => locked.clone(),
+            };
+            if (cost.colored.is_empty() && cost.parts.is_empty())
                 || txn.can_pay_for(
                     player,
-                    &locked,
-                    payments::ManaUse::Resolution {
-                        x_cost: cost.contains_x,
-                    },
+                    &least,
+                    payments::ManaUse::other(
+                        txn,
+                        player,
+                        payments::CostMarks::of(&least).with_x(cost.contains_x),
+                    )?,
                 )?
                 || txn
                     .state
@@ -345,7 +384,7 @@ pub(super) fn step_payment_node(
                     .values()
                     .any(|object| txn.validate_mana_activation(player, object.id).is_ok())
             {
-                txn.begin_kernel_payment(task, player, locked)?;
+                txn.begin_kernel_payment(task, player, locked, node.asks_amount(), times)?;
             } else {
                 txn.decide(task, node, false, false)?;
             }
@@ -399,9 +438,16 @@ fn bind_resolution_mana(
         _ if x.is_some() => return Err("payment X without its binder".into()),
         _ => task,
     };
-    Ok(ManaCost {
-        generic: txn.control_amount(task, &requirement.generic)?,
-        colored: requirement.colored.clone(),
+    let once = requirement.of(txn.control_amount(task, &requirement.generic)?);
+    let times = match txn.node_at(task)?.0 {
+        Node::IfPays {
+            times: Some(times), ..
+        } => Some(txn.control_amount(task, times)?),
+        _ => txn.resolution_times(task)?,
+    };
+    Ok(match times {
+        Some(times) => once.times(&times)?,
+        None => once,
     })
 }
 
@@ -410,23 +456,31 @@ fn payment_x_maximum(txn: &RulesTxn, resume: FrameLink) -> Result<Option<Quantit
         return Err("missing kernel payment parent".into());
     };
     let Node::IfPays {
-        x:
-            Some(PaidX {
-                value:
-                    PaidXValue::Chosen {
-                        maximum: Some(maximum),
-                    },
-                ..
-            }),
+        payment: ResolutionCost::Mana { cost },
+        x: Some(PaidX {
+            value: PaidXValue::Chosen { maximum },
+            ..
+        }),
         ..
     } = txn.node_at(task)?.0
     else {
         return Ok(None);
     };
-    match txn.evaluated_amount(task, maximum)? {
-        Resolved::Present(value) => Ok(Some(value.max(Quantity::zero()))),
-        Resolved::Absent(_) => Err("payment X maximum read an absent operand".into()),
-    }
+    let printed = match maximum {
+        Some(maximum) => match txn.evaluated_amount(task, maximum)? {
+            Resolved::Present(value) => Some(value.max(Quantity::zero())),
+            Resolved::Absent(_) => {
+                return Err("payment X maximum read an absent operand".into());
+            }
+        },
+        None => None,
+    };
+    // CR 118.3: no one has the mana for more symbols than a price holds.
+    let held = (txn.node_at(task)?.0.pays_times())
+        .then(|| ManaCost::MAX_REPEATED_COLORED.checked_div(cost.colored.len()))
+        .flatten()
+        .map(|most| Quantity::from_u64(most as u64));
+    Ok(printed.into_iter().chain(held).min())
 }
 
 fn finish_kernel_payment(
@@ -493,7 +547,14 @@ fn paid(
 ) -> Result<(), String> {
     if let Some((_, payment, _)) = node.reflexive_payment() {
         let batch = batch.ok_or("reflexive payment without its event")?;
-        txn.collect_reflexive_payment(payment, batch)?;
+        // CR 107.3f: what the payer chose for X.
+        let x = match node {
+            Node::IfPays { x: Some(paid), .. } => {
+                Some(super::super::bound_number(&task, paid.var)?)
+            }
+            _ => None,
+        };
+        txn.collect_reflexive_payment(payment, x, batch)?;
     }
     txn.decide(task, node, true, true)
 }
@@ -520,6 +581,22 @@ pub(super) fn action_spent(txn: &RulesTxn) -> Result<bool, String> {
     Ok(resolving_action(txn)?.is_some_and(|used| txn.state.rules.action_uses.contains(&used)))
 }
 
+/// CR 608.2c: the mana of one "pay any amount of mana", for its own name or
+/// added to its loop's.
+fn record_paid(txn: &mut RulesTxn, task: &Task, node: &Node, paid: bool) -> Result<(), String> {
+    let amount = match node {
+        Node::IfPays { x: Some(x), .. } if paid => super::super::bound_number(task, x.var)?,
+        _ => Quantity::zero(),
+    };
+    let mut around = task.clone();
+    around.path.pop();
+    if task.path.is_empty() || !txn.node_at(&around)?.0.pays_any() {
+        return evaluated::record_number(txn, task, amount);
+    }
+    around.iterations.pop();
+    evaluated::add_number(txn, &around, &amount)
+}
+
 fn decide(
     txn: &mut RulesTxn,
     task: Task,
@@ -540,6 +617,9 @@ fn decide(
         _ => return Err("invalid kernel decision node".into()),
     };
     txn.record_decision(&task, decision)?;
+    if node.pays_any() {
+        record_paid(txn, &task, node, perform)?;
+    }
     // CR 603.2h: taking the indicated action spends the turn's allowance
     // before the action is performed. A payment has been made by now; a
     // trigger its own events caused is declined as it resolves.

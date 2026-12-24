@@ -235,6 +235,69 @@
   border: 3px solid #120d08;
 }
 
+/* The name of a face-down card its viewer may see, over the back's top edge and
+   upright when tapped, in the part of the card the next one leaves in view. */
+.downName {
+  position: absolute;
+  z-index: 3;
+  container-type: inline-size;
+  inset-block-start: calc(var(--game-w) * .04);
+  inset-inline: calc(var(--game-w) * .04) calc(var(--game-w) * .04 - var(--game-amount-shift, 0px));
+  pointer-events: none;
+}
+.downName > span {
+  display: block;
+  padding: .125rem .25rem;
+  border: 1px solid #6d5a34;
+  border-radius: .3125rem;
+  background: rgb(12 12 12 / .93);
+  color: #f2e6cb;
+  text-align: center;
+  white-space: nowrap;
+  font: 600 .75rem/1.25 var(--game-sans);
+  font-size: clamp(.5rem, (100cqi - .625rem) / (var(--game-name-letters) * .56), var(--game-name-size));
+}
+.slot:has(> .downName) { --game-name-size: clamp(.625rem, var(--game-w) * .092, 1rem); }
+.slot[data-tapped] > .downName { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 + var(--game-w) * .04); }
+.downName[data-long] > span { font-size: clamp(.5rem, (100cqi - .625rem) / (var(--game-line-letters) * .56), var(--game-name-size)); }
+.downName[data-long] > span > span { display: block; }
+@container (max-width: 6.75rem) {
+  .downName > span { font-size: clamp(.5rem, (100cqi - .625rem) / (var(--game-line-letters) * .56), var(--game-name-size)); }
+  .downName > span > span { display: block; }
+}
+
+/* The keywords that decide a fight, in one row under the name bar, or at the top
+   of a tapped card, in the part of it the next card leaves in view. The badge
+   column ends below them. */
+.fights {
+  position: absolute;
+  z-index: 3;
+  inset-block-start: calc(var(--game-h) * .125);
+  inset-inline: .1875rem calc(.125rem - var(--game-amount-shift, 0px));
+  display: flex;
+  gap: .125rem;
+  font: 600 .75rem/1.6 var(--game-sans);
+  font-size: clamp(.625rem, calc(var(--game-w) * .085), .75rem);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.fights > span { flex: none; padding-inline: .4em; border-radius: 999px; background: rgb(10 10 10 / .9); color: #ffd98a; }
+.fights > [data-more] { pointer-events: auto; }
+.fights > [data-over] { position: absolute; visibility: hidden; }
+.fights > [data-alone] { padding-inline: .2em; }
+.fights > [data-above] { position: absolute; inset-block-end: 100%; }
+.slot:has(> .fights) { --game-fights-room: calc(clamp(.625rem, var(--game-w) * .085, .75rem) * 1.6 + .25rem); }
+/* On a small tapped card, whose height the badges need, the row stands over its
+   top edge instead, in the room its slot keeps for standing up. */
+.slot[data-tapped]:has(> .fights) {
+  --game-fights-at: clamp(-.75rem, (var(--game-w) - 5.25rem) * 99, .25rem);
+  --game-fights-room: calc(clamp(.625rem, var(--game-w) * .085, .75rem) * 1.6 + var(--game-fights-at));
+}
+.slot[data-tapped] > .fights { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 + var(--game-fights-at)); }
+.slot[data-tapped]:has(> .token) > .fights { inset-inline-start: calc(var(--game-token-room) + .125rem); }
+[data-overlap] > .slot[data-attacking]:not(:last-child) > .fights { --game-amount-shift: var(--game-attacker-shift, 0px); }
+[data-overlap] > .slot[data-attacking][data-tapped]:not(:last-child) > .fights { --game-amount-shift: var(--game-attacker-wide, 0px); }
+
 /* A folded corner of the card's back, over a face only this viewer sees. */
 .downMark {
   position: absolute;
@@ -280,10 +343,10 @@
 /* The column ends under the printed name bar, whose foot is 12% down the
    card: what does not fit folds into "⋯N" (PlayCardView), the count, the
    decision's marks and power/toughness never. */
-.slot:not([data-tapped], [data-size='mini']):has(> .card:not([data-text])) > .badges { max-block-size: calc(var(--game-h) * .43 - .125rem); }
+.slot:not([data-tapped], [data-size='mini']):has(> .card:not([data-text])) > .badges { max-block-size: calc(var(--game-h) * .43 - .125rem - var(--game-fights-room, 0px)); }
 /* A banner's name is at its foot, so its column has the height above. */
 .slot[data-size='banner']:not([data-tapped]):has(> .card:not([data-text])) > .badges { max-block-size: calc(var(--game-h) * .55 - .25rem); }
-.slot[data-tapped]:not([data-edge]):has(> .card:not([data-text])) > .badges { max-block-size: calc(var(--game-w) - .25rem - var(--game-badge-lift, .25rem) - var(--game-token-room, 0px)); }
+.slot[data-tapped]:not([data-edge]):has(> .card:not([data-text])) > .badges { max-block-size: calc(var(--game-w) - .25rem - var(--game-badge-lift, .25rem) - max(var(--game-token-room, 0px), var(--game-fights-room, 0px))); }
 /* A text-only face has no art to hold them: its words end clear of a foot
    that holds the current power/toughness and the badges, laid in one row
    there; only a decision's mark too wide for it goes above. Tapped, that foot is the rotated face's right edge. */
@@ -363,6 +426,13 @@
   max-inline-size: clamp(0px, (var(--game-mark-room, 100vw) - var(--game-mark-letters) * .54em - var(--game-mark-frame, 2.1em)) * 9999, 100vw);
   overflow-x: clip;
 }
+/* One that names whom a creature fights on a board not shown breaks between words. */
+.badges .badge[data-wraps] { max-inline-size: var(--game-mark-room); border-radius: .8em; line-height: 1.15; }
+.badges .badge[data-wraps] .badgeShort { white-space: normal; text-wrap: balance; }
+.badges .badge[data-wraps][data-seat] .badgeShort { overflow-wrap: anywhere; }
+/* Taller than its column under the fight's keywords, it reaches down over the type line. */
+.slot:not([data-tapped]) > .badges:has(> [data-wraps]) { justify-content: flex-end; }
+.slot:not([data-tapped]) > .badges > [data-wraps] { flex-shrink: 0; }
 /* A mark's row of mana symbols shrinks to its card, but in the command zone, where marks may be wider. */
 .slot:not([data-size='mini']) > .badges .badgeShort { --game-mana-size: clamp(.4375rem, (var(--game-mark-room, 100vw) - 2.1em) / var(--game-mark-symbols, 1) - .125rem, 1rem); }
 /* Its stand-in where the name does not show: an attacked planeswalker's
@@ -575,7 +645,7 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 .slot[data-tone='4'] { --game-seat: var(--game-seat-4); }
 .slot[data-tone='5'] { --game-seat: var(--game-seat-5); }
 /* Its ring yields to a selection, target or choice ring; the label keeps the seat. */
-:where(.slot[data-attacking]) > .card { --game-ring: var(--game-seat); --game-face-edge: transparent; }
+:where(.slot:is([data-attacking], [data-side])) > .card { --game-ring: var(--game-seat); --game-face-edge: transparent; }
 .attack {
   padding: .125rem .375rem;
   border: 1.5px solid var(--game-seat);
@@ -719,10 +789,10 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 .slot:not([data-size='mini']):has(> [data-play-amount]) > .badges { inset-block-end: calc(var(--game-amount-at) + var(--game-amount-h) + .1875rem); }
 .slot:not([data-tapped], [data-size='mini']):has(> [data-play-amount]):has(> .card:not([data-text])) > .badges {
   inset-block-end: max(var(--game-h) * .45, var(--game-amount-at) + var(--game-amount-h) + .1875rem);
-  max-block-size: calc(min(var(--game-h) * .43, var(--game-h) * .88 - var(--game-amount-at) - var(--game-amount-h) - .1875rem) - .125rem);
+  max-block-size: calc(min(var(--game-h) * .43, var(--game-h) * .88 - var(--game-amount-at) - var(--game-amount-h) - .1875rem) - .125rem - var(--game-fights-room, 0px));
 }
 .slot[data-tapped]:not([data-edge], [data-size='mini']):has(> [data-play-amount]):has(> .card:not([data-text])) > .badges {
-  max-block-size: calc((var(--game-h) + var(--game-w)) / 2 - var(--game-amount-at) - var(--game-amount-h) - .4375rem - var(--game-token-room, 0px));
+  max-block-size: calc((var(--game-h) + var(--game-w)) / 2 - var(--game-amount-at) - var(--game-amount-h) - .4375rem - max(var(--game-token-room, 0px), var(--game-fights-room, 0px)));
 }
 /* On a text face the amount takes the badge row while it is chosen, the
    badges folding into it, so the words keep the reserve they had. */

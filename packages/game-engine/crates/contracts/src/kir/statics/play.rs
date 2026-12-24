@@ -76,11 +76,11 @@ impl PermissionRider {
                 **program == SpellProgram::body(node.clone(), *source_block)
                     && matches!(changes.as_slice(), [change] if match change {
                         Change::AddKeywords { keywords } => {
-                            matches!(keywords.as_slice(), [KeywordAbility::Haste])
+                            *keywords == [KeywordAbility::Haste.into()]
                         }
                         Change::GrantAbility {
                             ability: GrantedAbility::Triggered(ability),
-                        } => granted_triggered_supported(None, ability),
+                        } => granted_triggered_supported(ability),
                         _ => false,
                     })
             }

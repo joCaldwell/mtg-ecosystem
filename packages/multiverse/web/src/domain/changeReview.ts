@@ -15,7 +15,7 @@ export interface Change {
   key: string;
   proposalId: number;
   /** swap = exactly one cut and one add proposed together; group = any other set. */
-  kind: "swap" | "add" | "cut" | "group";
+  kind: "printing" | "swap" | "add" | "cut" | "group";
   adds: ProposalItem[];
   cuts: ProposalItem[];
   /** Every pending item, cuts first. */
@@ -44,8 +44,9 @@ export function changesOf(proposal: Proposal): Change[] {
   return [...byKey].map(([key, items]) => {
     const adds = items.filter((i) => i.action === "add");
     const cuts = items.filter((i) => i.action === "cut");
+    const ordered = [...cuts, ...adds, ...items.filter(i => i.action === "printing")];
     const kind = items.length === 1 ? items[0].action : adds.length === 1 && cuts.length === 1 ? "swap" : "group";
-    return { key, proposalId: proposal.id, kind, adds, cuts, items: [...cuts, ...adds], why: [...new Set([...cuts, ...adds].map((i) => i.reason.trim()).filter(Boolean))] };
+    return { key, proposalId: proposal.id, kind, adds, cuts, items: ordered, why: [...new Set(ordered.map((i) => i.reason.trim()).filter(Boolean))] };
   });
 }
 
@@ -110,12 +111,13 @@ export function reviewDecisions(changes: readonly Change[], verdicts: ReadonlyMa
 /** One change as the cards it moves: what comes in, what goes out (and
  *  whether to Maybe). A swap is the only phrase that joins an add and a cut. */
 export interface ChangePhrase {
+  printing?: string;
   add?: string;
   cut?: string;
   maybe?: boolean;
 }
 
-interface PhraseCard { card_name: string; action: "add" | "cut" | "role"; group_id: string | null; to_maybe: number }
+interface PhraseCard { card_name: string; action: "add" | "cut" | "role" | "printing"; group_id: string | null; to_maybe: number }
 
 /** Phrases for a decision's cards: cards that shared one proposed swap read
  *  "+ A for B"; every other card reads alone, so nothing that was proposed
@@ -125,6 +127,7 @@ export function changePhrases(cards: readonly PhraseCard[]): ChangePhrase[] {
   const out: Array<ChangePhrase | PhraseCard[]> = [];
   for (const card of cards) {
     if (card.action === "role") continue;
+    if (card.action === "printing") { out.push([{ ...card, group_id: null }]); continue; }
     if (!card.group_id) { out.push([card]); continue; }
     const group = groups.get(card.group_id);
     if (group) group.push(card);
@@ -132,6 +135,7 @@ export function changePhrases(cards: readonly PhraseCard[]): ChangePhrase[] {
   }
   return out.flatMap((group): ChangePhrase[] => {
     const parts = group as PhraseCard[];
+    if (parts[0].action === "printing") return [{ printing: parts[0].card_name }];
     const adds = parts.filter((c) => c.action === "add"), cuts = parts.filter((c) => c.action === "cut");
     if (adds.length === 1 && cuts.length === 1) return [{ add: adds[0].card_name, cut: cuts[0].card_name, maybe: !!cuts[0].to_maybe }];
     return parts.map((c) => (c.action === "add" ? { add: c.card_name } : { cut: c.card_name, maybe: !!c.to_maybe }));
@@ -145,6 +149,7 @@ export function phrasesOf(changes: readonly Change[]): ChangePhrase[] {
 
 /** "+ A for B", "+ A", "− B", "− B to Maybe". */
 export function phraseText(p: ChangePhrase): string {
+  if (p.printing) return `Printing for ${p.printing}`;
   if (p.add && p.cut) return `+ ${p.add} for ${p.cut}${p.maybe ? " (to Maybe)" : ""}`;
   if (p.add) return `+ ${p.add}`;
   return `− ${p.cut}${p.maybe ? " to Maybe" : ""}`;

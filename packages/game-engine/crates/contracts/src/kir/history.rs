@@ -2,6 +2,7 @@
 //! named time. Event filters read the appearance belonging to the occurrence.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use crate::ManaTest;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -81,8 +82,9 @@ pub enum HistoryEvent {
     Draw {},
     Discard {
         cycled: bool,
-        /// Empty for any card, else the reader's own source: the object the
-        /// discarded card became (CR 400.7).
+        /// Empty for any card, else the reader's own source, the object the
+        /// discarded card became (CR 400.7), or for a turn ordinal what its
+        /// event asks of the card.
         #[serde(default, skip_serializing_if = "Pred::is_empty")]
         card: Pred,
     },
@@ -92,6 +94,13 @@ pub enum HistoryEvent {
     /// Counters a player gets have no permanent holder and never match.
     CountersPlaced {
         holder: Pred,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        counter: Option<CounterKind>,
+    },
+    /// CR 115.1, 601.2c: the player's spell or ability had the reader's own
+    /// source as a target.
+    BecomeTarget {
+        of: TargetingKind,
     },
     /// CR 701.21a: the player sacrificed a permanent matching `object` as it
     /// last existed on the battlefield. A replacement that changes only where
@@ -122,6 +131,10 @@ pub struct HistoryCast {
     pub paid_cost: Option<PaidOptions>,
     #[serde(default, skip_serializing_if = "super::is_false")]
     pub exclude_invocation: bool,
+    /// CR 608.2h: whose [`HistoryWindow::CommittedCast`] is read: an
+    /// announced spell's. The reader's own, or its event's, when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<super::Ref>,
 }
 
 #[derive(
@@ -138,6 +151,8 @@ pub enum HistoryZone {
     OwnGraveyard,
     Exile,
     Command,
+    /// CR 401.1: any library, only as a zone cards left.
+    Library,
 }
 
 impl HistoryZone {
@@ -181,6 +196,9 @@ pub enum HistoryAggregate {
     /// spent": the colours among the mana paid on the matched casts.
     /// Colorless is not a colour.
     Colors {},
+    /// CR 105.1, 601.2h: "mana of the same color": the most mana of one
+    /// color paid on the matched casts.
+    SameColor {},
     /// CR 119.3, 120.4, 800.4i: the greatest total over the players the occurrences
     /// are keyed to, departed players included. With no field each matched
     /// occurrence weighs one; with a field it weighs that recorded value.
@@ -224,20 +242,25 @@ pub enum HistoryCombatRole {
 pub enum HistoryField {
     Amount {},
     ManaValue {},
-    /// CR 601.2h: the mana of one type paid, or with no type every
-    /// paid mana, colorless included.
+    /// CR 601.2h: the paid mana that passes the test, colorless included.
     ManaSpent {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        color: Option<Color>,
+        #[serde(default, skip_serializing_if = "ManaTest::is_any")]
+        test: ManaTest,
     },
 }
 
 impl HistoryEvent {
     /// Whether a sampled search world keeps the rows this event reads. The
-    /// projection drops counter placements and sacrifices, whose subjects
-    /// are raw objects.
+    /// projection drops counter placements, sacrifices and targets, whose
+    /// subjects are raw objects, and what a hidden discarded card is.
     pub fn sampled(&self) -> bool {
-        !matches!(self, Self::CountersPlaced { .. } | Self::Sacrifice { .. })
+        match self {
+            Self::CountersPlaced { .. } | Self::Sacrifice { .. } | Self::BecomeTarget { .. } => {
+                false
+            }
+            Self::Discard { card, .. } => card.is_empty() || card.is_ref(Ref::Source),
+            _ => true,
+        }
     }
 }
 
@@ -299,16 +322,104 @@ impl HistoryQuery {
         Self::count(window, HistoryEvent::Cast { filter }, player)
     }
 
+    /// CR 603.2: how often the event had occurred this turn as it occurs
+    /// this time. An event no other of its kind is simultaneous with counts
+    /// the turn so far; any other counts up to its own row.
     pub fn event_prefix(pattern: &EventPattern, player: HistoryPlayer) -> Option<Self> {
+        // The player an event of the source, or of a group, is counted for.
+        let counts = |who: &PlayerExpr| {
+            player
+                == match who {
+                    PlayerExpr::EachPlayer => HistoryPlayer::Any,
+                    who if who.is_you() => HistoryPlayer::Controller,
+                    who if *who == PlayerExpr::opponents(Context::Triggered) => {
+                        HistoryPlayer::Opponents
+                    }
+                    _ => return false,
+                }
+        };
+        let mut window = HistoryWindow::EventPrefix;
         let event = match pattern {
-            // A zoned cast is no unzoned count (`HistoryCast.from` has no
-            // negation), so it has no prefix.
+            EventPattern::BecomesTarget {
+                player: None,
+                object,
+                by,
+                kind,
+                spell,
+            } if *object == Pred::source() && spell.is_empty() && counts(by) => {
+                window = HistoryWindow::Turn;
+                HistoryEvent::BecomeTarget { of: *kind }
+            }
+            EventPattern::Attacks {
+                attacker,
+                defender: None,
+            } if *attacker == Pred::source() && player == HistoryPlayer::Any => {
+                window = HistoryWindow::Turn;
+                HistoryEvent::CombatDeclaration {
+                    role: HistoryCombatRole::Attacker,
+                    participant: Pred::source(),
+                    defender: None,
+                    counterpart: None,
+                    candidate: false,
+                }
+            }
+            // CR 510.1b: a creature deals its combat damage to one player.
+            EventPattern::DealsDamage {
+                source,
+                kind: DamageKindFilter::Combat,
+                recipient: Some(recipient),
+                permanent_recipient: None,
+                ..
+            } if *source == Pred::source() && counts(recipient) => {
+                window = HistoryWindow::Turn;
+                HistoryEvent::Damage {
+                    source: Pred::source(),
+                    combat: true,
+                }
+            }
+            EventPattern::CountersPlaced {
+                object,
+                counter,
+                placer: None,
+                per_counter: false,
+            } if *object == Pred::source() && player == HistoryPlayer::Any => {
+                HistoryEvent::CountersPlaced {
+                    holder: Pred::source(),
+                    counter: counter.clone(),
+                }
+            }
+            EventPattern::Grouped {
+                pattern,
+                by: EventGroupBy::Event,
+            } => match &**pattern {
+                EventPattern::Discards {
+                    player: who,
+                    card,
+                    cycled: false,
+                    cause: None,
+                } if counts(who) => HistoryEvent::Discard {
+                    cycled: false,
+                    card: card.clone(),
+                },
+                // CR 111.2: a token's creator is its owner.
+                EventPattern::Enters {
+                    object,
+                    from: None,
+                    created: true,
+                } if matches!(&object.0[..], [Atom::Token, Atom::OwnedBy { player: who }]
+                    if counts(who)) =>
+                {
+                    HistoryEvent::CreateToken {}
+                }
+                _ => return None,
+            },
+            // `HistoryCast.from` has no negation.
             EventPattern::Cast {
                 caster,
                 spell,
                 targets_source: false,
                 target,
-                from: None,
+                from,
                 not_from: None,
             } if target.is_empty()
                 && (player == HistoryPlayer::EventPlayer
@@ -316,6 +427,7 @@ impl HistoryQuery {
             {
                 HistoryEvent::Cast {
                     filter: HistoryCast {
+                        from: *from,
                         spell: spell.clone(),
                         ..HistoryCast::default()
                     },
@@ -327,8 +439,14 @@ impl HistoryQuery {
             EventPattern::GainsLife { .. } if player == HistoryPlayer::EventPlayer => {
                 HistoryEvent::Life { gain: true }
             }
+            EventPattern::LosesLife { .. } if player == HistoryPlayer::EventPlayer => {
+                HistoryEvent::Life { gain: false }
+            }
             EventPattern::Discards {
-                cycled: true, card, ..
+                cycled: true,
+                card,
+                cause: None,
+                ..
             } if player == HistoryPlayer::EventPlayer
                 && !card.reads_characteristics()
                 && !card.is_ref(Ref::Source) =>
@@ -343,8 +461,27 @@ impl HistoryQuery {
             }
             _ => return None,
         };
-        let query = Self::count(HistoryWindow::EventPrefix, event, player);
-        query.check().ok().map(|()| query)
+        let query = Self::count(window, event, player);
+        (query.check_at(HistoryReader::Trigger).ok()).map(|()| query)
+    }
+
+    /// CR 603.2: whether `condition` is a turn ordinal of `pattern`: its first
+    /// to fourth occurrence each turn, or any but the first. Simultaneous
+    /// members are one occurrence but several rows, so only the first of
+    /// those is counted.
+    pub fn is_ordinal(pattern: &EventPattern, condition: &Cond) -> bool {
+        let Some((query, cmp, value)) = Self::compared(condition) else {
+            return false;
+        };
+        let rows = matches!(
+            pattern,
+            EventPattern::Grouped { .. } | EventPattern::CountersPlaced { .. }
+        );
+        value.to_u32().is_some_and(|nth| match cmp {
+            Cmp::Exactly => (1..=if rows { 1 } else { 4 }).contains(&nth),
+            Cmp::AtLeast => nth == 2 && !rows,
+            _ => false,
+        }) && Self::event_prefix(pattern, query.player).as_ref() == Some(query)
     }
 
     /// CR 702.187b: whether the controller discarded the reader's own card
@@ -401,16 +538,16 @@ impl HistoryQuery {
     pub fn colors_spent() -> Self {
         Self {
             aggregate: HistoryAggregate::Colors {},
-            ..Self::mana_spent(None)
+            ..Self::mana_spent(ManaTest::ANY)
         }
     }
 
-    /// CR 601.2h, 400.7d: the amount of this type, or of all mana, paid on
-    /// one committed cast.
-    pub fn mana_spent(color: Option<Color>) -> Self {
+    /// CR 601.2h, 400.7d: how much mana that passes the test was paid on one
+    /// committed cast.
+    pub fn mana_spent(test: ManaTest) -> Self {
         Self {
             aggregate: HistoryAggregate::Sum {
-                field: HistoryField::ManaSpent { color },
+                field: HistoryField::ManaSpent { test },
             },
             ..Self::casts(
                 HistoryWindow::CommittedCast,
@@ -420,19 +557,46 @@ impl HistoryQuery {
         }
     }
 
-    /// CR 400.7d: the supported single-symbol threshold on a self-entry.
-    pub(super) fn entry_mana_test(&self, cmp: Cmp, value: &Quantity) -> bool {
-        cmp == Cmp::AtLeast
-            && *value == Quantity::from(1)
-            && matches!(self.aggregate, HistoryAggregate::Sum { field: HistoryField::ManaSpent { color: color @ Some(_) } }
-                if *self == Self::mana_spent(color))
+    /// CR 202.3: the mana value of one committed cast's spell.
+    pub fn cast_value() -> Self {
+        Self {
+            aggregate: HistoryAggregate::Sum {
+                field: HistoryField::ManaValue {},
+            },
+            ..Self::mana_spent(ManaTest::ANY)
+        }
     }
 
-    /// CR 601.2h, 608.2h: mana of one type, or all mana, paid on a cast
-    /// trigger's event spell.
-    pub(super) fn event_mana_test(&self) -> bool {
-        matches!(self.aggregate, HistoryAggregate::Sum { field: HistoryField::ManaSpent { color } }
-            if *self == Self::mana_spent(color))
+    /// The same number read from the cast of the spell `object` names.
+    pub fn of_cast(mut self, object: super::Ref) -> Self {
+        if let HistoryEvent::Cast { filter } = &mut self.event {
+            filter.of = Some(object);
+        }
+        self
+    }
+
+    /// The spell a cast window names, if it isn't the reader's own.
+    pub fn named_cast(&self) -> Option<super::Ref> {
+        match &self.event {
+            HistoryEvent::Cast { filter } => filter.of,
+            _ => None,
+        }
+    }
+
+    /// CR 601.2h: a number that one cast's own record holds: the mana paid
+    /// for it, its colors, or the spell's mana value. A spell copy, or a
+    /// permanent that wasn't cast, has no record and reads 0.
+    pub fn cast_number(&self) -> bool {
+        matches!(
+            self.aggregate,
+            HistoryAggregate::Sum {
+                field: HistoryField::ManaSpent { .. } | HistoryField::ManaValue {}
+            } | HistoryAggregate::Colors {}
+                | HistoryAggregate::SameColor {}
+        ) && self.window == HistoryWindow::CommittedCast
+            && self.player == HistoryPlayer::Any
+            && matches!(&self.event, HistoryEvent::Cast { filter }
+                if *filter == HistoryCast { of: filter.of, ..HistoryCast::default() })
     }
 
     pub fn paid_cost(paid: PaidOptions) -> Self {
@@ -478,6 +642,29 @@ impl HistoryQuery {
             cmp,
             right: Amount::Fixed { value },
         }
+    }
+
+    /// CR 702.54a-b: damage from any source dealt to your opponents this turn.
+    pub fn damage_to_opponents(aggregate: HistoryAggregate) -> Self {
+        Self {
+            aggregate,
+            ..Self::count(
+                HistoryWindow::Turn,
+                HistoryEvent::Damage {
+                    source: Pred::default(),
+                    combat: false,
+                },
+                HistoryPlayer::Opponents,
+            )
+        }
+    }
+
+    /// CR 614.12: damage a permanent reads as it enters.
+    pub fn entry_damage(&self) -> bool {
+        self.window == HistoryWindow::Turn
+            && self.player == HistoryPlayer::Opponents
+            && matches!(self.event, HistoryEvent::Damage { .. })
+            && self.check().is_ok()
     }
 
     /// CR 611.3a, 903.8: a history a static reads continuously: its
@@ -590,16 +777,24 @@ impl HistoryQuery {
             return Err(error("cast window requires a cast occurrence"));
         }
         if let CountersPlaced { .. } = self.event {
-            // CR 603.4: only a trigger condition reads a placement, and only
-            // whether one occurred this turn.
+            // CR 603.4: only a trigger condition reads a placement: whether
+            // one occurred this turn, or the first that did.
             if reader != HistoryReader::Trigger {
                 return Err(error("counter placement is read only by a trigger"));
             }
-            if self.aggregate != (Exists {}) || self.window != Turn {
+            if !matches!(
+                (&self.aggregate, self.window),
+                (Exists {}, Turn) | (Count {}, EventPrefix)
+            ) {
                 return Err(error(
                     "counter placement is read only as existence this turn",
                 ));
             }
+        }
+        if matches!(self.event, BecomeTarget { .. })
+            && (reader != HistoryReader::Trigger || self.window != Turn)
+        {
+            return Err(error("targets are counted only by a trigger this turn"));
         }
         if let Sacrifice { .. } = self.event {
             // CR 603.4, 602.5b: a trigger condition, an activation restriction
@@ -626,7 +821,7 @@ impl HistoryQuery {
                 },
             )
             | (MaxPerPlayer { field: None }, _)
-            | (Colors {}, Cast { .. })
+            | (Colors {} | SameColor {}, Cast { .. })
             | (
                 Sum {
                     field: HistoryField::Amount {},
@@ -678,6 +873,7 @@ impl HistoryQuery {
                 if matches!(&filter.paid_cost, Some(PaidOptions::Own(keys)) if keys.is_empty())
                     || self.window == CastInProgress && filter.paid_cost.is_some()
                     || filter.exclude_invocation && !matches!(self.window, Turn | EventPrefix)
+                    || filter.of.is_some() && !self.cast_number()
                 {
                     return Err(error("cast selector is unavailable in this window"));
                 }
@@ -760,8 +956,13 @@ impl HistoryQuery {
                 Some(participant)
             }
             Damage { source, .. } => Some(source),
-            CountersPlaced { holder } => Some(holder),
+            CountersPlaced { holder, .. } => Some(holder),
             Sacrifice { object } => Some(object),
+            Discard { card, .. }
+                if reader == HistoryReader::Trigger && self.window == EventPrefix =>
+            {
+                Some(card)
+            }
             Discard { card, .. } if !card.is_empty() => {
                 if reader != HistoryReader::Activation || *card != Pred::source() {
                     return Err(error("only a source's own discard names its card"));
@@ -773,6 +974,7 @@ impl HistoryQuery {
             | Draw {}
             | Discard { .. }
             | CreateToken {}
+            | BecomeTarget { .. }
             | KeywordAction { .. } => None,
         };
         let moved = matches!(self.event, Move { .. });

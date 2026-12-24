@@ -11,7 +11,8 @@ use mtg_contracts::{
 use super::super::super::{Binding, Task};
 use super::super::Taken;
 use crate::engine::{
-    ObjectId, PlayerId, Resolving, RulesTxn, StackInstance, Zone, faces::EnteringFace,
+    AttachmentHost, Object, ObjectId, PlayerId, Resolving, RulesTxn, StackInstance, Zone,
+    faces::EnteringFace, kir::EntryTerms,
 };
 
 impl RulesTxn {
@@ -77,15 +78,10 @@ fn move_zone(txn: &RulesTxn, object: ObjectId, to: &Destination) -> Result<Zone,
         | Destination::ExileUntilSourceLeaves
         | Destination::ExileLinkedToSource { .. } => Zone::Exile,
         Destination::OwnerHand => Zone::Hand { owner },
-        Destination::OwnerLibraryTop
-        | Destination::OwnerLibraryBottom
-        | Destination::OwnerLibraryNth { .. }
-        | Destination::OwnerLibraryBottomRandom
-        | Destination::OwnerLibraryShuffled => Zone::Library { owner },
+        Destination::Library { .. } => Zone::Library { owner },
         Destination::OwnerGraveyard => Zone::Graveyard { owner },
-        Destination::Battlefield { .. } | Destination::BattlefieldWithEffects { .. } => {
-            Zone::Battlefield
-        }
+        Destination::Command => Zone::Command { owner },
+        Destination::Battlefield { .. } => Zone::Battlefield,
         Destination::OneTappedRestOwnerHand => {
             return Err("search destination outside a search".into());
         }
@@ -98,10 +94,11 @@ pub(super) enum MoveOrigin {
     Battlefield,
     Graveyard,
     Hand,
-    /// CR 701.17c: cards picked from a mill's live result, each in the
-    /// public zone its own move reached (graveyard, or face-up exile).
-    Milled,
+    /// CR 400.7j, 608.2c: what an earlier step acted on, wherever that step
+    /// left it. Any further move would have made it a new object.
+    Result,
     Exile,
+    Command,
 }
 
 fn move_member_present(txn: &RulesTxn, object: ObjectId, origin: MoveOrigin) -> bool {
@@ -112,11 +109,24 @@ fn move_member_present(txn: &RulesTxn, object: ObjectId, origin: MoveOrigin) -> 
                 MoveOrigin::Graveyard => matches!(o.zone, Zone::Graveyard { .. }),
                 MoveOrigin::Hand => matches!(o.zone, Zone::Hand { .. }),
                 MoveOrigin::Exile => o.zone == Zone::Exile,
-                MoveOrigin::Milled => {
-                    matches!(o.zone, Zone::Graveyard { .. })
-                        || (o.zone == Zone::Exile && o.exiled_face_down.is_none())
+                MoveOrigin::Command => matches!(o.zone, Zone::Command { .. }),
+                // CR 111.8: a token that left the battlefield can't move.
+                MoveOrigin::Result => {
+                    o.present_on_battlefield()
+                        || (o.zone != Zone::Battlefield
+                            && !txn.state.rules.tokens.contains_key(&object.card))
                 }
             }
+    })
+}
+
+/// Checked in debug builds: a move leaves out only what is gone. An object that
+/// is still the same one has not moved (CR 400.7), so leaving it out means it
+/// was looked for in the wrong zone, and the player would see nothing happen.
+pub(super) fn passed_over_only_gone(txn: &RulesTxn, found: &[ObjectId], kept: &[ObjectId]) -> bool {
+    found.iter().filter(|id| !kept.contains(id)).all(|id| {
+        !move_member_present(txn, *id, MoveOrigin::Result)
+            || !txn.is_live(txn.state.rules.cards[&id.card].owner)
     })
 }
 
@@ -152,6 +162,9 @@ fn move_origin(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<MoveOrigin
     ) {
         return Ok(MoveOrigin::Hand);
     }
+    if matches!(what, SetExpr::Past { .. }) {
+        return Ok(MoveOrigin::Result);
+    }
     if let Some(origin) = picked_from(txn, task, what)? {
         return Ok(origin);
     }
@@ -163,7 +176,7 @@ fn move_origin(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<MoveOrigin
 }
 
 /// CR 608.2d, 701.17c: where the cards are that an enclosing choice took from
-/// a mill's live result or from exiled ones (CR 607.2a).
+/// a hand, the command zone, an earlier step's result or exiled cards (CR 607.2a).
 fn picked_from(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<Option<MoveOrigin>, String> {
     let SetExpr::Pool {
         pool: Ref::BoundVar { id },
@@ -180,22 +193,40 @@ fn picked_from(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<Option<Mov
                 return Ok(None);
             };
             return Ok(match set {
-                SetExpr::LinkedExile { .. }
-                | SetExpr::Past {
-                    reached: Some(ZoneExpr::Exile),
+                SetExpr::Matching {
+                    zone: ZoneExpr::Hand { .. },
                     ..
-                } => Some(MoveOrigin::Exile),
-                SetExpr::Past {
-                    of: Past::Kept { id },
-                    reached: None,
+                } => Some(MoveOrigin::Hand),
+                SetExpr::Matching {
+                    zone: ZoneExpr::Command { .. },
                     ..
-                } => matches!(txn.kept_verb(&binder, *id)?, Some(Verb::Mill { .. }))
-                    .then_some(MoveOrigin::Milled),
+                } => Some(MoveOrigin::Command),
+                SetExpr::LinkedExile { .. } => Some(MoveOrigin::Exile),
+                SetExpr::Past { .. } => Some(MoveOrigin::Result),
                 _ => None,
             });
         }
     }
     Ok(None)
+}
+
+/// CR 401.4: whether an enclosing choice already put `what` in order, the
+/// first card picked on top.
+pub(super) fn picked_in_order(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<bool, String> {
+    let SetExpr::Pool {
+        pool: Ref::BoundVar { id },
+    } = what
+    else {
+        return Ok(false);
+    };
+    let mut binder = task.clone();
+    while binder.path.pop().is_some() {
+        let node = txn.node_at(&binder)?.0;
+        if matches!(node.unnamed(), Node::Choose { var, .. } if var == id) {
+            return Ok(node.card_pick().is_some_and(|pick| pick.ordered()));
+        }
+    }
+    Ok(false)
 }
 
 fn moves_graveyard_cards(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<bool, String> {
@@ -238,13 +269,6 @@ fn moves_graveyard_cards(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<
         }
         SetExpr::Matching { zone, .. } => {
             matches!(zone, ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. })
-        }
-        // CR 400.7e, 603.7c: a taken successor card of a death.
-        SetExpr::Past { of, .. } if let Some(taken) = taken_past(txn, *of)? => {
-            taken.live(txn).any(|id| {
-                txn.current(id)
-                    .is_ok_and(|o| matches!(o.zone, Zone::Graveyard { .. }))
-            })
         }
         // CR 608.2d: the cards an enclosing object choice took, from the
         // zone that choice read.
@@ -351,12 +375,20 @@ pub(super) fn manifest_member_present(txn: &RulesTxn, object: ObjectId) -> bool 
 }
 
 /// CR 702.35a: the source move into its owner's graveyard, which the
-/// checker admits only for an exile-functioning trigger's own card.
+/// checker admits only for an exile-functioning trigger's own card; or the
+/// move of the card its ability's cost exiled (CR 702.167a).
 pub(super) fn exiled_source_move(
     txn: &RulesTxn,
     task: &Task,
     what: &SetExpr,
 ) -> Result<bool, String> {
+    if let SetExpr::One {
+        object: Ref::SourceSuccessor,
+    } = what
+    {
+        let entry = txn.entry(txn.kernel_root()?.stack_id)?;
+        return Ok(entry.kind.activated().is_some());
+    }
     Ok(matches!(
         what,
         SetExpr::One {
@@ -403,15 +435,37 @@ pub(in crate::engine::kir::control::evaluated) fn linked_matching(
     Ok(members)
 }
 
-/// CR 712.11: the face a battlefield move brings its cards in with.
-pub(super) fn entering_face(to: &Destination) -> EnteringFace {
-    match to {
-        Destination::Battlefield {
-            face: EntryFace::Transformed,
-            ..
-        } => EnteringFace::Transformed,
-        _ => EnteringFace::Front,
+/// How a battlefield move brings its cards in under `under`: the face they
+/// show (CR 712.11), and the host its words name, which is no host unless it
+/// is one permanent on the battlefield (CR 301.5e, 303.4i).
+pub(super) fn entry_terms(
+    txn: &RulesTxn,
+    task: &Task,
+    to: &Destination,
+    under: Option<PlayerId>,
+) -> Result<EntryTerms<'static>, String> {
+    let mut terms = EntryTerms {
+        under,
+        ..EntryTerms::default()
+    };
+    if let Destination::Battlefield { face, attached, .. } = to {
+        if *face == EntryFace::Transformed {
+            terms.face = EnteringFace::Transformed;
+        }
+        if let Some(host) = attached {
+            let hosts = match txn.evaluated_objects(task, host)? {
+                Resolved::Present(hosts) => hosts,
+                Resolved::Absent(_) => vec![],
+            };
+            let present =
+                |id: &ObjectId| txn.current(*id).is_ok_and(Object::present_on_battlefield);
+            terms.onto = Some(match hosts[..] {
+                [host] if present(&host) => Some(AttachmentHost::Object(host)),
+                _ => None,
+            });
+        }
     }
+    Ok(terms)
 }
 
 fn present_entrants(txn: &RulesTxn, objects: &[ObjectId]) -> Vec<ObjectId> {
@@ -429,10 +483,7 @@ pub(super) fn move_controller(
     to: &Destination,
 ) -> Result<Option<Resolved<PlayerId>>, String> {
     Ok(match to {
-        Destination::Battlefield { controller, .. }
-        | Destination::BattlefieldWithEffects { controller, .. } => {
-            Some(txn.measured_player(task, controller)?)
-        }
+        Destination::Battlefield { controller, .. } => Some(txn.measured_player(task, controller)?),
         _ => None,
     })
 }
@@ -484,18 +535,12 @@ pub(super) fn surviving_move_members(
         SetExpr::LinkedExile { .. } => linked_members(txn)?,
         _ => vec![],
     };
-    Ok(objects
+    let live: Vec<_> = objects
         .iter()
         .copied()
         .filter(|o| {
             (match what {
                 _ if taken.is_some() => captured.contains(o),
-                SetExpr::Past {
-                    reached: Some(ZoneExpr::Exile),
-                    ..
-                } => txn
-                    .current(*o)
-                    .is_ok_and(|object| object.zone == Zone::Exile),
                 // CR 400.7: still where it was inspected.
                 SetExpr::Revealed { .. } => txn.current(*o).is_ok_and(|object| {
                     matches!(object.zone, Zone::Library { .. } | Zone::Hand { .. })
@@ -522,5 +567,7 @@ pub(super) fn surviving_move_members(
                 _ => txn.move_member_present(*o, origin),
             }) && txn.is_live(txn.state.rules.cards[&o.card].owner)
         })
-        .collect())
+        .collect();
+    debug_assert!(passed_over_only_gone(txn, objects, &live), "{what:?}");
+    Ok(live)
 }

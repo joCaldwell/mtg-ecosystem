@@ -80,10 +80,11 @@ async function main() {
         process.exit(1);
       }
       try {
-        const results = search(db, localActor(), query, { limit: 20 });
+        const { cards, total, closest } = search(db, localActor(), query, { limit: 20 });
         console.log(priceSourceLine(priceResolver(db, localActor())));
-        for (const c of results) console.log(formatCard(c) + "\n");
-        console.log(`${results.length} result(s)${results.length === 20 ? " (limit 20)" : ""}`);
+        if (closest) console.log("No card has that name. Closest names:\n");
+        for (const c of cards) console.log(formatCard(c) + "\n");
+        console.log(`${cards.length} of ${total} result(s)`);
       } catch (e) {
         if (e instanceof SearchError) {
           console.error(`Search error: ${e.message}`);

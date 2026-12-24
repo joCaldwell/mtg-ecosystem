@@ -212,7 +212,8 @@ pub(super) fn trigger_object_mentions(
         T::Sacrifices(_) => &[("what", Role::Sacrificed)],
         T::Cast(_) | T::Copy(_) => &[("what", Role::CastSpell)],
         T::TapsForMana(_) => &[("what", Role::ManaProducer)],
-        T::Recipient(t) if t.trigger == ast::TriggerRecipientTrigger::Crews => {
+        T::AddsManaFromAbility(_) => &[("abilitySource", Role::ManaProducer)],
+        T::Recipient(t) if super::super::events::card_crews(t) => {
             &[("recipient", Role::AbilitySource)]
         }
         T::Attacks(attack) if attack.grouping.is_none() => &[("what", Role::Attacked)],
@@ -222,13 +223,24 @@ pub(super) fn trigger_object_mentions(
             &[("with", Role::Attacked)]
         }
         T::IsDealtDamage(_) => &[("what", Role::Damaged)],
+        // The source named as either stays the source.
+        T::BecomesAttached(event) => match (is_source(&event.what), is_source(&event.to)) {
+            (true, _) => &[("to", Role::Host)],
+            (_, true) => &[("what", Role::Subject)],
+            _ => &[("what", Role::Subject), ("to", Role::Host)],
+        },
+        T::BecomesUnattached(event) if !is_source(&event.from) => &[("from", Role::Host)],
         T::Variant33(turn) if turn.trigger == ast::TriggerVariant33Trigger::TurnedFaceUp => {
             &[("what", Role::TurnedFaceUp)]
         }
         // The source named as the subject stays the source.
         T::Transforms(turn) if !is_source(&turn.what) => &[("what", Role::Transformed)],
-        T::Blocks(event) if event.blocking.is_some() => &[("blocking", Role::CombatCounterpart)],
-        T::BecomesBlocked(event) if event.by.is_some() => &[("by", Role::CombatCounterpart)],
+        T::Blocks(event) if event.blocking.is_some() && event.blocking_grouping.is_none() => {
+            &[("blocking", Role::CombatCounterpart)]
+        }
+        T::BecomesBlocked(event) if event.by.is_some() && event.by_grouping.is_none() => {
+            &[("by", Role::CombatCounterpart)]
+        }
         // The source named as the subject stays the source.
         T::BecomesBlocked(event) if event.grouping.is_none() && !is_source(&event.what) => {
             &[("what", Role::Attacked)]
@@ -431,7 +443,7 @@ pub(super) fn affected_player(
         ast::ReplacementEvent::Variant4(event)
             if event.event == ast::ReplacementEventVariant4Event::GainLife =>
         {
-            Role::GainingPlayer
+            Role::ActingPlayer
         }
         _ => return None,
     };
@@ -669,6 +681,12 @@ impl Walker<'_> {
             E::Exile(e) => head!(e, e.who.as_deref(), e.for_each.is_some()),
             E::Destroy(e) => head!(e, None, e.for_each.is_some()),
             E::RemoveCounters(e) => head!(e, None, e.for_each.is_some()),
+            // CR 107.3f: the amount of mana its payer chose and paid.
+            E::PayCost(e) => head!(
+                e,
+                Some(&*e.who),
+                !matches!(e.costs.as_slice(), [ast::Cost::ManaAmount(_)])
+            ),
             _ => return Err(no("amount:quantity:unsupported-producer")),
         };
         if iterated {

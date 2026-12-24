@@ -10,11 +10,12 @@ use crate::engine::{
     CardFace, Characteristics, Color, ObjectId, PaidOptions, Phase, PlayerId, Quantity, RulesTxn,
     StackInstance, StackKind, TriggerOccurrenceId, Zone, triggers,
 };
+use mtg_contracts::ManaUnits;
 use mtg_contracts::kir::{
     Atom, CandidateRoute, HistoryAggregate, HistoryCast, HistoryCombatRole, HistoryEvent,
     HistoryField, HistoryPhase, HistoryQuery, HistoryWindow, HistoryZone, Pred, Ref,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 pub(super) fn entered_this_turn(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
     let current = txn.current(object)?;
@@ -47,6 +48,17 @@ pub(super) fn source_successor(
     entry: &StackInstance,
 ) -> Result<Option<ObjectId>, String> {
     let source = entry.source_id()?;
+    // CR 400.7j: the restored payment proves its cost's exile, the one move
+    // to there an incarnation can make.
+    if entry.kind.activated().is_some() {
+        let row = txn.state.rules.objects.get(&source.card);
+        return Ok(row
+            .filter(|row| {
+                row.zone == Zone::Exile
+                    && source.incarnation.checked_add(1) == Some(row.id.incarnation)
+            })
+            .map(|row| row.id));
+    }
     let StackKind::Triggered {
         event: TriggerOccurrenceId::Batch(trigger),
         ..
@@ -191,7 +203,7 @@ pub(super) fn read_history(
             let entry = context
                 .staged_cast
                 .ok_or("history requires an announced cast")?;
-            let cast = txn.history_cast_facts(entry, BTreeMap::new(), false)?;
+            let cast = txn.history_cast_facts(entry, ManaUnits::new(), false)?;
             staged = StoredRow::new(txn.history_record(
                 HistoryId::Cast(entry.id),
                 entry.controller,
@@ -237,6 +249,8 @@ pub(super) fn read_history(
     let mut defenders = BTreeSet::new();
     let mut participants = BTreeSet::new();
     let mut colors = BTreeSet::new();
+    let mut counted = None;
+    let mut spent = ManaUnits::new();
     for record in records {
         if query.window == HistoryWindow::CommittedCast {
             if !matches!(record.id, HistoryId::Cast(id) if Some(id) == context.cast) {
@@ -252,7 +266,12 @@ pub(super) fn read_history(
         }
         match &query.aggregate {
             HistoryAggregate::Exists {} => return Ok(1.into()),
-            HistoryAggregate::Count {} => total.add(&1.into()),
+            // CR 122.6: several players' one placement is a row each.
+            HistoryAggregate::Count {} => {
+                if counted.replace(&record.id) != Some(&record.id) {
+                    total.add(&1.into());
+                }
+            }
             HistoryAggregate::Sum { field } => total.add(&record.field(*field)?),
             // CR 119.3, 120.4, 800.4i: life and damage rows are keyed
             // by the affected player, including one who has left.
@@ -296,11 +315,16 @@ pub(super) fn read_history(
                     return Err("spent colours read a non-cast occurrence".into());
                 };
                 colors.extend(
-                    cast.spent
-                        .iter()
-                        .filter(|(color, paid)| **color != Color::C && **paid != Quantity::zero())
-                        .map(|(color, _)| *color),
+                    (cast.spent.iter())
+                        .map(|unit| unit.kind.color)
+                        .filter(|color| *color != Color::C),
                 );
+            }
+            HistoryAggregate::SameColor {} => {
+                let HistoryFact::Cast { cast } = &record.fact else {
+                    return Err("spent colours read a non-cast occurrence".into());
+                };
+                spent.add_all(&cast.spent);
             }
         }
     }
@@ -308,6 +332,11 @@ pub(super) fn read_history(
         HistoryAggregate::DistinctDefenders {} => Quantity::from_u64(defenders.len() as u64),
         HistoryAggregate::DistinctParticipants {} => Quantity::from_u64(participants.len() as u64),
         HistoryAggregate::Colors {} => Quantity::from_u64(colors.len() as u64),
+        HistoryAggregate::SameColor {} => ([Color::W, Color::U, Color::B, Color::R, Color::G]
+            .into_iter())
+        .map(|color| spent.sum(|kind| kind.color == color))
+        .max()
+        .unwrap_or_default(),
         HistoryAggregate::MaxPerPlayer { .. } => by_player.into_iter().max().unwrap_or_default(),
         _ => total,
     })
@@ -337,6 +366,8 @@ fn matches_cast(
         own_turn,
         paid_cost,
         exclude_invocation,
+        // The window reads that cast's record alone.
+        of: _,
     } = filter;
     Ok(
         from.is_none_or(|zone| zone_matches(zone, Some(cast.from), actor))
@@ -529,9 +560,16 @@ pub(super) fn history_matches(
         ) => {
             (!cycled || *actual)
                 && (card.is_empty()
-                    || became.is_some_and(|card| {
-                        Some(same_incarnation(card)) == context.source.map(same_incarnation)
-                    }))
+                    || match became {
+                        Some(became) if card.reads_characteristics() => {
+                            let printed = txn.physical_definition(became.card)?;
+                            holds(card, Some(*became), &printed.characteristics)
+                        }
+                        Some(became) => {
+                            Some(same_incarnation(*became)) == context.source.map(same_incarnation)
+                        }
+                        None => false,
+                    })
         }
         (
             HistoryEvent::KeywordAction { action },
@@ -540,14 +578,23 @@ pub(super) fn history_matches(
         // CR 122.1, 608.2i: the holder as it was just after the placement;
         // a player holding counters is no permanent.
         (
-            HistoryEvent::CountersPlaced { holder },
+            HistoryEvent::CountersPlaced { holder, counter },
             HistoryFact::CountersPlaced {
                 holder: Some(facts),
+                change,
                 ..
             },
         ) => {
             facts.zone == Zone::Battlefield
+                && (counter.as_ref()).is_none_or(|counter| *counter == change.counter)
                 && holds(holder, Some(facts.object), &facts.characteristics)
+        }
+        (HistoryEvent::BecomeTarget { of }, HistoryFact::Targeted { objects, spell }) => {
+            of.matches(*spell)
+                && context.source.is_some_and(|source| {
+                    let source = same_incarnation(source);
+                    objects.iter().any(|&id| same_incarnation(id) == source)
+                })
         }
         // CR 701.21a, 608.2h: the permanent as it last existed on the
         // battlefield.
@@ -578,16 +625,9 @@ impl HistoryRecord {
                 HistoryFact::Life { amount, .. } | HistoryFact::Damaged { amount, .. },
             ) => Ok(amount.clone()),
             (HistoryField::ManaValue {}, HistoryFact::Cast { cast }) => Ok(cast.mana_value.clone()),
-            (HistoryField::ManaSpent { color: Some(color) }, HistoryFact::Cast { cast }) => {
-                Ok(cast.spent.get(&color).cloned().unwrap_or_default())
+            (HistoryField::ManaSpent { test }, HistoryFact::Cast { cast }) => {
+                Ok(cast.spent.sum(|kind| test.admits(kind)))
             }
-            (HistoryField::ManaSpent { color: None }, HistoryFact::Cast { cast }) => Ok(cast
-                .spent
-                .values()
-                .fold(Quantity::zero(), |mut total, paid| {
-                    total.add(paid);
-                    total
-                })),
             _ => Err("history occurrence has no selected numeric field".into()),
         }
     }
@@ -604,6 +644,7 @@ pub(in crate::engine) fn zone_matches(
         | (HistoryZone::Hand, Some(Zone::Hand { .. }))
         | (HistoryZone::Graveyard, Some(Zone::Graveyard { .. }))
         | (HistoryZone::Exile, Some(Zone::Exile))
+        | (HistoryZone::Library, Some(Zone::Library { .. }))
         | (HistoryZone::Command, Some(Zone::Command { .. })) => true,
         (HistoryZone::OwnHand, Some(Zone::Hand { owner }))
         | (HistoryZone::OwnGraveyard, Some(Zone::Graveyard { owner })) => owner == actor,

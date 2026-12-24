@@ -202,6 +202,10 @@ fn denoted_player_of(
                 if frame.legal_targets.get(*slot as usize) != Some(&true) {
                     return Ok(Resolved::Absent(AbsentReason::IllegalTarget));
                 }
+                // CR 601.2c: "up to" targets may leave a slot unchosen.
+                if matches!(frame.target_facts.get(*slot as usize), Some(None)) {
+                    return Ok(Resolved::Absent(AbsentReason::NotChosen));
+                }
                 let target = txn.kernel_target_facts(frame, *slot)?;
                 vec![if owner {
                     target.object().ok_or("missing target object facts")?.owner

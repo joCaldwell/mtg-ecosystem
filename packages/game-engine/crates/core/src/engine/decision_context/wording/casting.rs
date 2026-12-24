@@ -186,7 +186,7 @@ pub(in crate::engine::decision_context) fn zone_cast_offer(
     action: &Action<Viewer>,
 ) -> Option<ZoneCastOffer> {
     let action = proposals::CastAction::of(action, |handle| txn.resolve_handle(viewer, handle));
-    let action = action.ok()?.filter(|cast| !cast.face_down)?;
+    let action = action.ok()??;
     let (cast, prices) = proposals::propose(txn, viewer, action, proposals::Prices::First).ok()?;
     let (id, face) = (cast.original_object, cast.face);
     let object = identified_candidate_object(txn, viewer, id)?;
@@ -201,7 +201,10 @@ pub(in crate::engine::decision_context) fn zone_cast_offer(
         proposals::open_price(txn, way.ok()?.first()?).ok()?
     };
     let price = quote().filter(|price| {
-        let shown = if printed_route {
+        // CR 702.37c, 708.4: no printed cost says what a face-down cast takes.
+        let shown = if cast.face_down {
+            true
+        } else if printed_route {
             txn.proposal_definition(ObjectId { face, ..id }, false)
                 .is_ok_and(|d| {
                     let printed = &d.characteristics;
@@ -217,7 +220,7 @@ pub(in crate::engine::decision_context) fn zone_cast_offer(
         };
         shown && txn.open_target_cut(cast.source(), viewer, cast.cast_from) == Ok(OpenCut::None)
     });
-    if printed_route {
+    if printed_route || cast.face_down {
         return Some(ZoneCastOffer {
             keyword: None,
             price: Some(price?),
@@ -342,13 +345,10 @@ fn cost_name(option: &CastOption) -> Option<String> {
 fn announced_symbols(option: &CastOption) -> Option<String> {
     let mana = option.mana.as_ref().filter(|_| option.announces_mana())?;
     let generic = ManaCost {
-        generic: mana.generic.clone(),
         colored: vec![],
+        ..mana.clone()
     };
-    let colored = ManaCost {
-        generic: Quantity::zero(),
-        colored: mana.colored.clone(),
-    };
+    let colored = ManaCost::new(Quantity::zero(), mana.colored.clone());
     let x = "{X}".repeat(usize::from(option.x));
     let hybrid = payment::hybrid_symbols(&option.hybrid);
     Some(x + &mana_symbols(&generic) + &hybrid + &mana_symbols(&colored))
@@ -432,13 +432,11 @@ fn escalate(txn: &RulesTxn) -> Option<String> {
     };
     let fee = match terms.as_slice() {
         [CostTerm::Mana { cost }] => {
-            let mut symbols = String::new();
-            if cost.generic != Quantity::zero() || cost.colored.is_empty() {
-                symbols.push_str(&format!("{{{}}}", cost.generic));
-            }
-            for symbol in &cost.colored {
-                symbols.push_str(&format!("{{{symbol:?}}}"));
-            }
+            let symbols = if cost.is_zero() {
+                "{0}".into()
+            } else {
+                mana_symbols(cost)
+            };
             format!("Pay {symbols}")
         }
         [term] => payment::object_cost_name(term.chosen_object()?),
@@ -640,9 +638,11 @@ fn activation_words(
 /// CR 608.2c: both steps of an effect that has two, when both have words and
 /// fit within `limit`; otherwise the first step alone.
 fn effect_words(program: &SpellProgram, limit: usize) -> String {
-    let words = |step: &Node, limit| match step.verb() {
-        Some(verb) => menu::verb_words(verb, &program.targets, limit),
-        None => offers::action_words(step).map(|words| words.1.into()),
+    let words = |step: &Node, limit| {
+        menu::action_words(step, &program.targets, limit).or_else(|| match step.verb() {
+            Some(_) => None,
+            None => offers::action_words(step).map(|words| words.1.into()),
+        })
     };
     let steps = offers::printed_steps(program.instructions.iter().flat_map(|instruction| {
         let Instruction::Kernel { node, .. } = instruction;

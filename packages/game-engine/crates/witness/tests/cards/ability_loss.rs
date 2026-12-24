@@ -74,6 +74,8 @@ fn a_land_whose_basic_land_types_were_set_says_so() {
 fn graveyard_grants() {
     const ANGER: &str = record!("eaabd151-2160-4bff-82c0-3fa88659be98");
     const PORTAL: &str = record!("8d7e05ba-5406-4d5e-bb8f-a4a6f3b0eaa7");
+    const SURVIVAL: &str = record!("119d719d-e965-45b4-9bc9-ac03211b10c2");
+    const RAIN_OF_FILTH: &str = record!("aa77980d-0434-40f0-990f-1c8c50610174");
     run_cases(&[
         (
             "a stolen Anger dies, then a Mountain enables its owner's new creatures",
@@ -88,6 +90,13 @@ fn graveyard_grants() {
             "any; 0B Riftstone Portal; 0G Riftstone Portal; 1B Island; 0H Llanowar Elves",
             "chk mana_abils 0=C,G,W; chk mana_abils 2=U; cast 3; mana 0; pick 1; col G; finish; settle",
             "tap 0=y; zone 3=B; mana 0=-",
+        ),
+        (
+            "an ability with a chosen cost is offered when a land sacrificed for mana gives its colour from the graveyard",
+            &[PORTAL, SURVIVAL, RAIN_OF_FILTH],
+            "any; 0B Survival of the Fittest; 0B Riftstone Portal; 0B Swamp*2; 0H Rain of Filth; 0H Grizzly Bears; libs Forest*6",
+            "chk can_act 0=n; play 4 pay=3 check; chk can_act 0=y; act 0; mana 1; pick 1; mana 2; pick 2; col G; finish; pickc 5; req; recover",
+            "zone 1=G0; zone 5=G0; stack=1",
         ),
     ]);
 }
@@ -143,6 +152,16 @@ fn ability_loss_layers_dependencies_and_land_types() {
             "any; 0B Lord of Atlantis; 0B Kiora's Follower; 0B Keiga, the Tide Star; 0B Tarmogoyf; 0H Humility; 0H Lightfoot Technique; 0B Plains*6; libs Forest*6",
             "play 4 pay=6,7,8,9 check; play 5 t=2 pay=10,11 check",
             "pt 0=1/1; kw 0=-; pt 1=1/1; kw 1=-; pt 3=1/1; kw 3=-; has_kw 2=flying; pt 2=2/2",
+        ),
+        (
+            "an effect that starts in layer 4 keeps applying once Humility took its ability",
+            &[
+                HUMILITY,
+                record!("90569b99-8b63-4d2e-b7de-b578b8adbdcb"), // Circle of the Moon Druid
+            ],
+            "0B Humility; 0B Circle of the Moon Druid; libs Forest*6",
+            "chk subtypes 1=Bear; chk pt 1=4/2; to_turn 1",
+            "subtypes 1=Human,Elf,Druid; pt 1=1/1; kw 1=-",
         ),
         (
             "Living Lands depends on Yavimaya regardless of entry order",

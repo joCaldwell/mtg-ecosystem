@@ -1,13 +1,12 @@
 use super::*;
 
 /// CR 702.16a,g: None denotes the existing per-member own-color rule.
-pub(super) fn granted_keywords(
+pub(super) fn granted_protection(
     grant: &ast::GainedAbility,
     what: &ast::ObjectRef,
 ) -> Result<Option<Vec<Change>>, Failure> {
-    let one = |k| Change::AddKeywords { keywords: vec![k] };
     let ast::GainedAbility::Keyword(g) = grant else {
-        return keyword(grant).map(|k| Some(vec![one(k)]));
+        return Err(gap(&format!("modifier:grant:{}", variant(grant))));
     };
     let ast::GainedAbilityKeyword {
         keyword: k,
@@ -26,11 +25,9 @@ pub(super) fn granted_keywords(
     }
     let k = &**k;
     let (true, Some(from)) = (k.keyword == "protection", k.from.as_deref()) else {
-        return keyword(grant).map(|k| Some(vec![one(k)]));
+        return Err(gap("modifier:parameterized-keyword"));
     };
-    let mut bare = k.clone();
-    bare.from = None;
-    if !bare_keyword(&bare, "protection") {
+    if crate::compose::keywords::parameters(k) != ["from"] {
         return Err(gap("modifier:parameterized-keyword"));
     }
     use ast::ProtectionScope as P;

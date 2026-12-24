@@ -230,10 +230,7 @@ pub struct FaceDownCast {
 impl FaceDownCast {
     /// CR 702.37a: the alternative cost of a face-down cast.
     pub fn cast_cost() -> ManaCost {
-        ManaCost {
-            generic: Quantity::from(3),
-            colored: vec![],
-        }
+        ManaCost::new(Quantity::from(3), vec![])
     }
 }
 

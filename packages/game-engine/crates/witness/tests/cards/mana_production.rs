@@ -136,11 +136,10 @@ fn mana_production_multipliers_and_combinations() {
         "use 0 pay=1; to_main 0; use 0 pay=2; to_main 0; mana 0; pick 1; num 2; pick 0; chk reason=ManaColor; cols U,B; req",
     );
     check(&g, "ctr 0:storage=0; mana 0=-");
-    let mut pool: Vec<_> = (g.state.rules.players[0].restricted_mana.iter())
-        .map(|m| (m.color, m.amount.clone()))
-        .collect();
-    pool.sort();
-    assert_eq!(pool, [(Color::U, 1.into()), (Color::B, 1.into())]);
+    let pool = &g.state.rules.players[0].mana;
+    let ruled = pool.only(|kind| kind.rule.is_some());
+    let want = [(Color::U, 1.into()), (Color::B, 1.into())];
+    assert_eq!(ruled.by_color(), want.into());
 }
 
 #[test]

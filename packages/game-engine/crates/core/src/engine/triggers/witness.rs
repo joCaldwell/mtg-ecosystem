@@ -1,15 +1,20 @@
 //! Trigger witness observer passes, occurrence visitation, and trigger enqueuing.
 //!
 //! Modules:
-//! - `pattern`: `pattern_holds`, milled-card matching, and additional-trigger statics.
+//! - `pattern`: `pattern_holds` and milled-card matching.
+//! - `times`: how often an event makes an ability trigger (CR 603.2d).
 //! - `tap_damage`: tap-damage prediction for mana-production triggers.
+use super::invariants::Referents;
 use super::*;
+use crate::engine::resolution_triggers::WaitingRow;
 
 mod pattern;
 mod tap_damage;
+mod times;
 
-use pattern::{additional_triggers, first_milled, pattern_holds};
-pub(in crate::engine) use tap_damage::{tap_damage, tap_damage_due};
+use pattern::{first_milled, pattern_holds};
+pub(in crate::engine) use tap_damage::{TapEffects, tap_damage_due, tap_effects};
+pub(super) use times::TriggerStatics;
 
 impl PendingTrigger {
     /// Visits every committed occurrence id this trigger was captured with.
@@ -58,7 +63,7 @@ impl TriggerEventWitness {
                 }
             }
             Self::CardDrawn { member, .. }
-            | Self::LifeGained { member, .. }
+            | Self::LifeChanged { member, .. }
             | Self::Discarded { member, .. }
             | Self::Milled { member, .. }
             | Self::StaticApplied { member, .. }
@@ -73,6 +78,8 @@ impl TriggerEventWitness {
             | Self::AttackDeclared { .. }
             | Self::AttackerUnblocked { .. }
             | Self::BecameTarget { .. }
+            | Self::PlayerBecameTarget { .. }
+            | Self::AttachmentChanged { .. }
             | Self::CoinFlip { .. }
             | Self::Blocked { .. }
             | Self::BecameBlocked { .. }
@@ -117,28 +124,36 @@ fn collect_trigger_witness(
     // state. Even a direct collector failure publishes nothing.
     let mut staged: Option<RulesTxn> = None;
     let outcome = (|| -> Result<(), String> {
-        // CR 601.2i: the paid cast has its own occurrence id. Mana spent
-        // shares the cast witness but must not fire the watch again.
-        if matches!(event, TriggerOccurrenceId::Cast(_))
-            && !txn.state.rules.resolution_triggers.is_empty()
-        {
-            let out = staged.get_or_insert_with(|| {
-                let mut s = txn.fork();
-                s.in_rule_step = txn.in_rule_step;
-                s
-            });
-            out.collect_delayed_triggers(txn, &event, &witness)?;
-        }
         // CR 603.6c, 603.10a: "from anywhere" never looks back, even
         // when a permanent dies. The same move can also have look-back
-        // observers, as can a card leaving a graveyard and entering play.
-        let passes: &[Option<bool>] = if witness.leaves_graveyard() || witness.dies() {
+        // observers, as can a card leaving a graveyard and entering play,
+        // and a permanent put into exile.
+        let passes: &[Option<bool>] = if witness.leaves_graveyard()
+            || witness.dies()
+            || (witness.leaves() && witness.reaches_exile() && collect::watches_exile(txn)?)
+        {
             &[Some(false), Some(true)]
         } else {
             &[None]
         };
-        for &split in passes {
-            collect_pass(txn, &mut staged, before.as_mut(), &event, &witness, split)?;
+        // CR 603.7: the created abilities that wait observe first.
+        let waiting = txn.waiting_rows(&event, &witness);
+        let waiting = waiting.collect::<Result<Vec<_>, _>>()?;
+        for watching in [Watching::Created(&waiting), Watching::Held] {
+            if matches!(watching, Watching::Created([])) {
+                continue;
+            }
+            for &split in passes {
+                let before = before.as_mut();
+                collect_pass(
+                    txn,
+                    &mut staged,
+                    before,
+                    (&event, &witness),
+                    split,
+                    watching,
+                )?;
+            }
         }
         if let Some(out) = staged.as_mut() {
             out.check_history_capacity()?;
@@ -210,23 +225,31 @@ fn intrinsic_trigger_cards(observers: &RulesTxn) -> &[CardId] {
         .as_ref()
 }
 
+/// Whose abilities one collection pass visits.
+#[derive(Clone, Copy)]
+enum Watching<'a> {
+    /// CR 603.7: abilities that resolutions created.
+    Created(&'a [WaitingRow<'a>]),
+    /// Those of cards and emblems.
+    Held,
+}
+
 /// One collection pass: with `split`, only the patterns that do (`true`) or
 /// don't look back.
 fn collect_pass(
     after: &RulesTxn,
     staged: &mut Option<RulesTxn>,
     mut before: Option<&mut ActualTriggerContext<'_>>,
-    event: &TriggerOccurrenceId,
-    witness: &TriggerEventWitness,
+    (event, witness): (&TriggerOccurrenceId, &TriggerEventWitness),
     split: Option<bool>,
+    watching: Watching<'_>,
 ) -> Result<(), String> {
     let dies = witness.dies();
     let enters = witness.enters();
 
     let subject = witness.subject();
-    // CR 603.2d: the additional-triggers statics, read once per event from
-    // the game just after it (CR 603.10).
-    let mut additional = None;
+    // CR 603.2d: the statics on what triggers, read once per event.
+    let mut statics = None;
     let look_back = split.unwrap_or_else(|| witness.looks_back());
     // CR 400.7e, 603.6c: even a post-event observer of a death
     // binds the departed permanent from before and the successor from after.
@@ -267,7 +290,6 @@ fn collect_pass(
         witness,
         look_back,
         enters,
-        dies,
         subject,
         dying,
     };
@@ -280,7 +302,12 @@ fn collect_pass(
     enum Holder<'a> {
         Card(&'a Object),
         Emblem(&'a emblems::Emblem),
+        Waiting(&'a WaitingRow<'a>),
     }
+    let (waiting, held) = match watching {
+        Watching::Created(rows) => (rows, false),
+        Watching::Held => (&[][..], true),
+    };
     let summary = observers.static_summary();
     let may_have_granted_triggers =
         summary.unresolved || summary.grant_ability || !observers.state.rules.effects.is_empty();
@@ -288,7 +315,9 @@ fn collect_pass(
         && !status_change
         && cast_source.is_none()
         && !matches!(&witness, TriggerEventWitness::StaticApplied { .. });
-    let candidate_cards: &[CardId] = if use_intrinsic_cache {
+    let candidate_cards: &[CardId] = if !held {
+        &[]
+    } else if use_intrinsic_cache {
         intrinsic_trigger_cards(observers)
     } else {
         observers.state.rules.objects.outside_libraries()
@@ -301,7 +330,7 @@ fn collect_pass(
                 && (!source_status || Some(object.id) == subject)
                 && !public_order.contains(&object.id)
         })
-        .chain(wave.filter(|o| !source_status || Some(o.id) == subject))
+        .chain(wave.filter(|o| held && (!source_status || Some(o.id) == subject)))
         .map(Holder::Card);
     // CR 114.4: each emblem observes from the command zone.
     let emblems = observers
@@ -309,7 +338,7 @@ fn collect_pass(
         .rules
         .emblems
         .iter()
-        .filter(|_| !status_change)
+        .filter(|_| held && !status_change)
         .map(Holder::Emblem);
     // CR 707.9a: a copy can trigger even when its base face cannot.
     let no_triggers = |object: &Object| -> Result<bool, String> {
@@ -320,7 +349,8 @@ fn collect_pass(
                 .is_empty()
             && observers.gained_abilities(object).is_empty())
     };
-    for holder in objects.chain(emblems) {
+    let waiting = waiting.iter().map(Holder::Waiting);
+    for holder in objects.chain(emblems).chain(waiting) {
         let (object, you, abilities) = match holder {
             // CR 113.6m, 702.29c: a card in a graveyard observes through its
             // graveyard abilities (a discarded card's among them), under its
@@ -378,13 +408,47 @@ fn collect_pass(
                 emblem.owner,
                 observers.emblem_triggered_abilities(emblem)?,
             ),
+            // CR 603.7d-e: its creator's controller controls it.
+            Holder::Waiting(waiting) => (
+                None,
+                waiting.controller(),
+                vec![ability_layers::HeldTrigger {
+                    ability: waiting.ability(),
+                    key: waiting.source_values(after)?.1,
+                    definition: waiting.definition,
+                }],
+            ),
+        };
+        let waiting = match holder {
+            Holder::Waiting(waiting) => Some(waiting),
+            _ => None,
+        };
+        let source = match waiting {
+            Some(waiting) => waiting.row.source(),
+            None => object.map(|object| object.id),
+        };
+        // CR 603.7b: read from the live table, so that of simultaneous
+        // events only one uses it up.
+        let used = |staged: &Option<RulesTxn>| {
+            waiting.is_some_and(|waiting| {
+                let live = staged.as_ref().unwrap_or(after);
+                live.waiting_row_used(waiting.key)
+            })
         };
         let attached_player = match object.and_then(|object| object.attached_to) {
             Some(AttachmentHost::Player { player }) => Some(player),
             _ => None,
         };
         let identity = |r: &Ref| match r {
-            Ref::Source => object.map(|object| object.id),
+            Ref::Source => source,
+            // CR 603.7c: by identity, whatever the object is by now.
+            Ref::Past { .. } => waiting.and_then(|waiting| {
+                let referents = Referents {
+                    this: source,
+                    taken: Some(waiting.row.taken()),
+                };
+                referents.object(r)
+            }),
             Ref::AttachedTo => object
                 .and_then(|object| object.attached_to)
                 .and_then(AttachmentHost::object),
@@ -399,7 +463,9 @@ fn collect_pass(
             let (ability, definition) = (held.ability, held.definition);
             let printed = || held.key.ok_or("printed trigger without its values key");
             for pattern in definition.condition.event_alternatives() {
-                if pattern.casts_source() != object.is_some_and(|object| object.zone == Zone::Stack)
+                if used(staged)
+                    || pattern.casts_source()
+                        != object.is_some_and(|object| object.zone == Zone::Stack)
                     || split.is_some_and(|back| pattern.looks_back() != back)
                 {
                     continue;
@@ -418,7 +484,11 @@ fn collect_pass(
                         let Some(host) = identity(&Ref::AttachedTo) else {
                             continue;
                         };
-                        Some(observers.current(host)?.controller)
+                        // CR 603.2: a host this very event took away has none.
+                        let Ok(host) = observers.current(host) else {
+                            continue;
+                        };
+                        Some(host.controller)
                     } else {
                         None
                     },
@@ -474,9 +544,16 @@ fn collect_pass(
                         Some(object) => super::functions_in(definition, &object.zone),
                         None => definition.functioning_zone == FunctioningZone::Command,
                     }
-                    && observers.is_live(you)
+                    && waiting.map_or(observers, |_| after).is_live(you)
                 {
                     let mut matched_witness = matched_member.unwrap_or_else(|| witness.clone());
+                    let statics = match &mut statics {
+                        Some(statics) => statics,
+                        None => statics.insert(TriggerStatics::read(observers)?),
+                    };
+                    if statics.stops(object, &seen, &matched_witness)? {
+                        continue;
+                    }
                     if pattern.matches_each_counter_placed()
                         && let TriggerEventWitness::CounterChanged { ordinal, .. } =
                             &mut matched_witness
@@ -491,7 +568,7 @@ fn collect_pass(
                         controller_at_match,
                         ..
                     }
-                    | TriggerEventWitness::LifeGained {
+                    | TriggerEventWitness::LifeChanged {
                         controller_at_match,
                         ..
                     }
@@ -565,6 +642,26 @@ fn collect_pass(
                             .collect::<Result<_, _>>()?;
                         cast.target_facts = facts;
                     }
+                    // CR 509.3e: so are the creatures on the other side.
+                    if let TriggerEventWitness::Blocked {
+                        attackers: others, ..
+                    }
+                    | TriggerEventWitness::BecameBlocked {
+                        blockers: others, ..
+                    } = &mut matched_witness
+                        && !matches!(
+                            pattern,
+                            EventPattern::Blocks {
+                                attackers: Some(_),
+                                ..
+                            } | EventPattern::BecomesBlocked {
+                                blockers: Some(_),
+                                ..
+                            }
+                        )
+                    {
+                        others.clear();
+                    }
                     // The discarded card is evidence only when the pattern
                     // read its characteristics.
                     if let TriggerEventWitness::Discarded { movement, card, .. } =
@@ -602,9 +699,11 @@ fn collect_pass(
                     {
                         *match_recipient = reads.damage_match_recipient.clone();
                     }
-                    let source_facts = object
-                        .map(|object| observers.object_before(object.id))
-                        .transpose()?;
+                    let source_facts = match (waiting, object) {
+                        (Some(waiting), _) => waiting.source_values(after)?.0.cloned(),
+                        (None, Some(object)) => Some(observers.object_before(object.id)?),
+                        (None, None) => None,
+                    };
                     let member_key = before.as_deref().and_then(|context| {
                         context.member.as_ref().map(|member| {
                             (
@@ -692,7 +791,7 @@ fn collect_pass(
                                 condition,
                                 &TriggerInstance {
                                     ability,
-                                    source: object.map(|object| object.id),
+                                    source,
                                     key: held.key,
                                     controller: you,
                                     source_facts: source_facts.as_ref(),
@@ -732,6 +831,18 @@ fn collect_pass(
                             })?;
                         }
                         if !check.passed {
+                            // CR 603.7b: the event came all the same, unless
+                            // the condition is part of it.
+                            if let Some(waiting) = waiting.filter(|waiting| waiting.once)
+                                && definition.condition.intervening_if().is_some()
+                            {
+                                let txn = staged.get_or_insert_with(|| {
+                                    let mut s = after.fork();
+                                    s.in_rule_step = after.in_rule_step;
+                                    s
+                                });
+                                txn.use_waiting_row(waiting.key)?;
+                            }
                             continue;
                         }
                     }
@@ -764,12 +875,7 @@ fn collect_pass(
                     let times = match (use_key, object) {
                         (Some(_), _) | (None, None) => 1,
                         (None, Some(object)) => {
-                            1 + additional_triggers(
-                                after,
-                                &mut additional,
-                                (&seen, &matched_witness),
-                                (object, ability, event),
-                            )?
+                            1 + statics.extra(object, ability, Some((&seen, &matched_witness)))?
                         }
                     };
                     let copies = units
@@ -826,6 +932,10 @@ fn collect_pass(
                         )?;
                     }
 
+                    if let Some(waiting) = waiting.filter(|waiting| waiting.once) {
+                        txn.use_waiting_row(waiting.key)?;
+                    }
+
                     // A single witness can satisfy multiple alternatives (CR 603.2c).
                     break;
                 }
@@ -837,13 +947,12 @@ fn collect_pass(
 
 /// What one event shows every observer: the facts its patterns read.
 #[derive(Clone, Copy)]
-struct EventSeen<'a> {
+pub(super) struct EventSeen<'a> {
     observers: &'a RulesTxn,
     witness: &'a TriggerEventWitness,
     /// CR 603.10a: the observers are the game before the event.
     look_back: bool,
     enters: bool,
-    dies: bool,
     subject: Option<ObjectId>,
     dying: Option<&'a Object>,
 }

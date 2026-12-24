@@ -62,7 +62,7 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
   views keeps the decision and assigned seats. A choice confined to a hidden
   battlefield borrows a mat until answered, undone or manually replaced.
   Blockers drop on attackers where
-  shown, with off-screen attackers against you on your front row. Centred reorderable battlefield
+  shown; off-screen attackers against you, or blockers of yours, stand above your creatures. Centred reorderable battlefield
   rows split the board evenly whatever they hold (creatures front, others, lands
   back; the Rows setting's Auto puts others and lands side by side in a back row
   when three rows would hold unreadably small cards). Identical permanents group
@@ -76,8 +76,8 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
   answers to your spells, play on the stack.
 - **Large windows (Josh, 2026-12-21).** Past 1080p, board cards, hand and preview grow
   with the window; the hand only into height the rows can spare, so no board card shrinks for it:
-  stacked attachments or a reveal can take that growth back. Through another player's whole
-  combat the live hand leaves room for an attackers' row, so attackers never resize it (Josh, 2026-12-22). The
+  stacked attachments or a reveal can take that growth back. Attackers
+  and blockers on your board shrink cards, never the hand; on your turn nothing moves before blocks (Josh, 2026-12-23). The
   playtester's opening hand is large, with every player's chip, until kept.
 - **Width (Josh, 2026-12-13).** No phones or portrait: both tables need a
   landscape window at least 64rem (1024 px, a medium iPad held sideways).
@@ -90,7 +90,7 @@ format-1 sessions migrate or restart explicitly, never misread).
 
 3. **Live client on the table.** Live games render on the shared table: supplied
    candidates light up (mana-only sources don't), hover lists actions, click casts
-   or targets, and attackers/blockers pair by clicking. The decision bar above
+   or targets, and attackers/blockers pair by clicking; an attacking stack carries its number, sent to the player clicked. In combat (Josh, 2026-12-23) a line joins each blocker to its attacker until damage, past eight only the pointed creature's; attackers and blockers show the fight keywords core reports. The decision bar above
    the hand (`TableDecisionBar`) holds the rest in zones: L source name,
    progress and prompt; C options in core's order; R secondaries, Cancel
    (wire `cancel` only), primary last on Space. The bottom bar stays centred
@@ -102,7 +102,7 @@ format-1 sessions migrate or restart explicitly, never misread).
    number chosen from it, and one click takes what an exact count still needs, else
    one; Clear only when max ≥ 3. Esc undoes in the order things were done, another
    seat's board opened since the last pick included; Space never declines while a
-   creature waits for its partner, nor casts without targets. Mana is always the real
+   creature waits for its partner, nor gives an attack up, nor casts without targets. Mana is always the real
    symbol: bright chosen or paid, dim owed, grey unpayable. Equivalent payments run immediately.
    Otherwise the cost strip preselects dotted advice. By hand, one owed symbol is
    always next (click another to change it, and sources that can't pay it go dark);
@@ -126,7 +126,7 @@ format-1 sessions migrate or restart explicitly, never misread).
    eligibility only from core's decision (the playtester's from the recorded
    action), no opponent library, View table/Esc keeps its draft, search and
    scroll. A face-down exiled card shows its face,
-   corner-marked, only to a viewer core lets look. Top bar: Back; steps (independent stops, white dot your turn, orange others’; Combat ▾ opens its steps);
+   corner-marked, only to a viewer core lets look; on the battlefield its back carries its name, for that viewer. Top bar: Back; steps (independent stops, white dot your turn, orange others’; Combat ▾ opens its steps);
    primary button (Resolve/Pass, ▾ yields/Always pass/Full control, held yield with
    Cancel, or acting seat; it hugs its words and resizes like the decision bar); auto-pass `↷` chip; Log, Effects and Settings (including game actions). The
    steps hold the bar's midline and never move: the turn grows leftward, the

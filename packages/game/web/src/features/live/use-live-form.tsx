@@ -21,7 +21,8 @@ export interface LiveFormInput {
   readonly binding: DecisionBinding | null;
   readonly checkDraft: CheckDraft;
   readonly cardAt: (id: string) => PlayCard | undefined;
-  readonly opponentCards: ReadonlyMap<string, string>;
+  /** The one board all these cards show on (sharedBoard). */
+  readonly boardOf: (ids: readonly string[]) => string | null | undefined;
   readonly chipNames: ReadonlyMap<string, string>;
   readonly payment: LivePayment;
   readonly respond: (response: DecisionCompletion['response']) => boolean;
@@ -33,7 +34,7 @@ export interface LiveFormInput {
  * overlays (`PlayManaSplit`, `PlayManaChooser`, and `CountPrompt` for a pile's attack or pick). */
 export function useLiveForm({
   asked, labels, explanation, current, identity, pick, pairing, attacking, binding,
-  checkDraft, cardAt, opponentCards, chipNames, payment, respond, onSplitAttack, piles,
+  checkDraft, cardAt, boardOf, chipNames, payment, respond, onSplitAttack, piles,
 }: LiveFormInput) {
   // A decision the table cannot answer by clicking: the bar's form, from
   // core's defaults. Combat damage waits on the host's check of the split.
@@ -81,8 +82,7 @@ export function useLiveForm({
   };
   // When every card amount lives on one board, that board shows once per
   // decision; the viewer may look elsewhere after. Mixed boards keep the chips.
-  const splitBoards = splitOn && current ? new Set([...splitOn.at.keys()].map((id) => opponentCards.get(id) ?? null)) : null;
-  const splitBoard = splitBoards?.size === 1 ? [...splitBoards][0]! : undefined;
+  const splitBoard = splitOn && current ? boardOf([...splitOn.at.keys()]) : undefined;
 
   // How many of a stack: attack the seat `at` it was dropped on, or are picked where it lies.
   const [splitting, setSplitting] = useState<{ ids: readonly string[]; at: string; pick?: true; identity: string } | null>(null);
@@ -116,7 +116,7 @@ export function useLiveForm({
   } : {};
 
   return {
-    control, formDraft, setFormDraft, splitAt, damageCheck, splitOn, splitStep, stepSplit, splitBoard, setSplitting, overlay,
+    control, formDraft, setFormDraft, touched: formAt?.identity === identity, splitAt, damageCheck, splitOn, splitStep, stepSplit, splitBoard, setSplitting, overlay,
   };
 }
 

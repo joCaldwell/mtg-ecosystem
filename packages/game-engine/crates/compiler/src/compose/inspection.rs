@@ -48,11 +48,19 @@ fn chosen_player(domain: &kir::ChoiceDomain, body: &Node) -> Option<u32> {
     }
 }
 
-/// Whether `node` binds cards or a player for the siblings that read them:
-/// an inspection or a choice among objects or players, before its body is
-/// folded.
-fn unfolded_binder(node: &Node) -> bool {
-    match node.unnamed() {
+/// The node that binds cards or a player for the siblings that read them: an
+/// inspection or a choice among objects or players, before its body is
+/// folded. It may be optional ("you may look at"), or show what chance picked.
+fn binder(node: &Node) -> Option<&Node> {
+    let open = match node.unnamed() {
+        Node::Optional { node, .. } if matches!(node.unnamed(), Node::Inspect { .. }) => {
+            return binder(node);
+        }
+        Node::Choose {
+            chooser: kir::ChoiceBy::Random { .. },
+            body,
+            ..
+        } if matches!(&**body, Node::Inspect { .. }) => return binder(body),
         Node::Inspect { body, .. }
         | Node::Choose {
             domain: kir::ChoiceDomain::Objects { .. },
@@ -61,15 +69,21 @@ fn unfolded_binder(node: &Node) -> bool {
         } => empty(body),
         Node::Choose { domain, body, .. } => chosen_player(domain, body).is_some(),
         _ => false,
-    }
+    };
+    open.then_some(node.unnamed())
+}
+
+fn unfolded_binder(node: &Node) -> bool {
+    binder(node).is_some()
 }
 
 /// The variables whose reads read the cards `binder` binds: its own, and,
 /// for an inspection, those its source names ("reveal it" shows the card an
 /// earlier look bound, and "put it into your hand" then reads that look's
 /// variable).
-fn shown_vars(binder: &Node) -> Result<BTreeSet<u32>, Failure> {
-    match binder.unnamed() {
+fn shown_vars(node: &Node) -> Result<BTreeSet<u32>, Failure> {
+    let binder = binder(node).expect("a binder");
+    match binder {
         Node::Inspect { var, .. } => {
             let Some(mut vars) = kir::bound_reads(binder) else {
                 return reject("unscanned_reader");
@@ -88,8 +102,16 @@ fn shown_vars(binder: &Node) -> Result<BTreeSet<u32>, Failure> {
 
 /// The body of an [`unfolded_binder`].
 fn binder_body(node: &mut Node) -> &mut Box<Node> {
+    let shows_pick = matches!(node, Node::Choose { chooser: kir::ChoiceBy::Random { .. }, body, .. }
+        if matches!(&**body, Node::Inspect { .. }));
+    if shows_pick {
+        let Node::Choose { body, .. } = node else {
+            unreachable!("a random pick")
+        };
+        return binder_body(body);
+    }
     match node {
-        Node::Keep { node, .. } => binder_body(node),
+        Node::Keep { node, .. } | Node::Optional { node, .. } => binder_body(node),
         Node::Choose {
             domain: kir::ChoiceDomain::Players { .. },
             body,
@@ -340,9 +362,9 @@ fn hidden_match_decides(var: u32, node: &Node) -> Result<(), Failure> {
 /// Whether it asks anything must not depend on them: a choice over a
 /// filtered pool is asked only when some card matches, so it rejects as
 /// `compose.inspection:private_match_decision`; an unfiltered pool's size
-/// is public. A chosen card may then move only to a public zone: a library
-/// or a hand would need the looker's memory to follow it, so that rejects
-/// as `compose.inspection:private_hidden_destination`.
+/// is public. A chosen card may then move only to a public zone, or where the
+/// looker orders it into a library: a hand would need their memory to follow
+/// it, so that rejects as `compose.inspection:private_hidden_destination`.
 ///
 /// The viewer's own library prefix (`own_prefix`) is the exception: its
 /// choice is asked whenever the prefix is not empty, whatever its filter
@@ -367,13 +389,16 @@ fn private_choices(var: u32, own_prefix: bool, node: &Node) -> Result<(), Failur
             body,
             ..
         } if *pool == var => {
+            if splits_library(*pool, *chosen, body) {
+                return reject("private_library_split");
+            }
             if own_prefix {
-                if splits_library(*pool, *chosen, body) {
-                    return reject("private_library_split");
-                }
-            } else if !filter.is_empty() {
+                return Ok(());
+            }
+            if !filter.is_empty() {
                 return reject("private_match_decision");
-            } else if hides(*chosen, body) {
+            }
+            if hides(*chosen, body) {
                 return reject("private_hidden_destination");
             }
             Ok(())
@@ -390,12 +415,7 @@ fn splits_library(pool: u32, chosen: u32, node: &Node) -> bool {
     let Ok(()) = node.try_walk(kir::Edges::BODIES, &mut |node| {
         if let Node::Do(kir::Verb::Move {
             what: kir::SetExpr::Revealed { var, except, .. },
-            to:
-                D::OwnerLibraryTop
-                | D::OwnerLibraryBottom
-                | D::OwnerLibraryNth { .. }
-                | D::OwnerLibraryBottomRandom
-                | D::OwnerLibraryShuffled,
+            to: D::Library { .. },
         }) = node
         {
             if *var == chosen {
@@ -418,15 +438,11 @@ fn hides(chosen: u32, node: &Node) -> bool {
         matches!(
             node,
             Node::Do(kir::Verb::Move {
-                to: D::OwnerHand
-                    | D::OwnerLibraryTop
-                    | D::OwnerLibraryBottom
-                    | D::OwnerLibraryNth { .. }
-                    | D::OwnerLibraryBottomRandom
-                    | D::OwnerLibraryShuffled
-                    | D::OneTappedRestOwnerHand,
+                to: to @ (D::OwnerHand
+                    | D::Library { .. }
+                    | D::OneTappedRestOwnerHand),
                 what,
-            }) if !matches!(what, kir::SetExpr::Revealed { var, except, .. }
+            }) if to.orderer().is_none() && !matches!(what, kir::SetExpr::Revealed { var, except, .. }
                 if *var != chosen && *except == Some(chosen))
         ) && kir::bound_reads(node).is_none_or(|reads| reads.contains(&chosen))
     })

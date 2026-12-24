@@ -4,14 +4,17 @@ import { PlayContext, type PlayContextValue } from './play-context.ts';
 import { guardAdapter, viewerModel, type PlayAdapter, type PlayMenuTarget, type PlaySettings } from './play-adapter.ts';
 import type { PlayEffect } from './play-effect-model.ts';
 import { Board, PlayPanorama, type Panorama } from './PlayPanorama.tsx';
-import type { PlayDrawer, PlayFace, PlayTableModel, PlayZone } from './play-model.ts';
+import type { PlayBlock, PlayDrawer, PlayFace, PlayTableModel, PlayZone } from './play-model.ts';
 import type { PlayRollOutcome } from './PlayRollNotice.tsx';
 import type { PlayReveal } from './PlayRevealNotice.tsx';
 import { PlayCastsView, type PlayCasts } from './PlayCasts.tsx';
 import { TableVoid } from './TableVoid.tsx';
 import { PlaySeatView } from './PlaySeat.tsx';
 import { PlayHorizon } from './PlayHorizon.tsx';
+import { PlayBlockLines } from './PlayBlockLines.tsx';
 import { PlayStackArrows, type PlayStackDot, type PlayStackOrder } from './PlayStack.tsx';
+import { FIT } from './play-fit.ts';
+import { PlayAnswer } from './PlayAnswer.tsx';
 import { PlayStackButton, type StackPeek } from './PlayStackButton.tsx';
 import { PlayManaPoolView } from './PlayMana.tsx';
 import mana from './PlayMana.module.css';
@@ -23,6 +26,10 @@ import { useStackDrawer, useTableLayout, useTableSeats } from './use-play-layout
 import { menuTitle, useTableControls, useTableEffects, useTableHover } from './use-play-table.ts';
 import surface from './surface.module.css';
 import styles from './PlayTable.module.css';
+
+/** The mana pool's most width, in px, with lines of words under it. */
+const POOL_MOST = 208;
+const NO_BLOCKS: readonly PlayBlock[] = [];
 
 export interface PlayTableProps {
   model: PlayTableModel;
@@ -49,6 +56,9 @@ export interface PlayTableProps {
   stackAction?: ReactNode;
   /** The live table's pass dots in the stack header, in priority order. */
   stackDots?: readonly PlayStackDot[] | null | undefined;
+  /** The viewer may answer the stack now: its top object stands open by
+   * itself, until this ends or they put that object away. */
+  answering?: boolean | undefined;
   /** The current turn, any value that changes when it does: the dice tray
    * keys its roll to it. */
   turn?: unknown;
@@ -115,12 +125,13 @@ export interface PlayStage {
  * panel, hover preview, card menu and side drawer. The host supplies the
  * model and decides what every gesture means. */
 export function PlayTable({ model: given, adapter: host, settings, selected, onSelectionChange, onHoverChange, alternate = false, renderText,
-  label = 'Table', stackSlot, stackOrder, stackAction, stackDots, turn, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, panorama, focus, onFocusChange, keepFocus = false, highlight, rollNotice, revealNotice, casts, onCastsDismiss, onTableMenu, stage: given_stage = null }: PlayTableProps) {
+  label = 'Table', stackSlot, stackOrder, stackAction, stackDots, answering = false, turn, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, panorama, focus, onFocusChange, keepFocus = false, highlight, rollNotice, revealNotice, casts, onCastsDismiss, onTableMenu, stage: given_stage = null }: PlayTableProps) {
   const root = useRef<HTMLDivElement>(null), stageRef = useRef<HTMLDivElement>(null), listedRef = useRef<PlayZone | null>(null);
   const [draggedSeat, setDraggedSeat] = useState<string | null>(null);
   const [peek, setPeek] = useState<StackPeek | null>(null);
   const view = useMemo(() => viewerModel(host, given), [host, given]);
-  const model = view.model, actable = view.actable;
+  const model = view.model, actable = view.actable, side = model.player.id, viewer = model.viewer;
+  const mine = useCallback((seat: string | undefined) => seat === undefined || side === undefined || seat === side || seat === viewer, [side, viewer]);
   const adapter = useMemo(() => guardAdapter(host, actable), [host, actable]);
   const { focusId, setFocus, dragging, draggingStack, setDragging, over, setOver, pointed, setPointed, menu, setMenu, counters, setCounters, pendingCounters, shown, setShown, dock, setDock, frameHeight, setFrameHeight, timer, showing, shownRef, access, cards, hoverChange, select } = useTableControls({
     model, view, actable, selected, onSelectionChange, onHoverChange, focus, onFocusChange,
@@ -149,8 +160,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const stackZone = model.stack?.id ?? null;
   const context = useMemo<PlayContextValue>(() => ({
     cards, adapter, settings, selected, select, hover, yields, inspect, openMenu, openPileMenu, stackZone, dragging, draggingStack, beginDrag, registerDrop, over, openCounters,
-    counting: counters?.id ?? null, renderText, actable, lit: effectLit, light, marks, tip: showTip,
-  }), [cards, adapter, settings, selected, select, hover, yields, inspect, openMenu, openPileMenu, stackZone, dragging, draggingStack, beginDrag, registerDrop, over, openCounters, counters, renderText, actable, effectLit, light, marks, showTip]);
+    counting: counters?.id ?? null, renderText, actable, mine, lit: effectLit, light, marks, tip: showTip,
+  }), [cards, adapter, settings, selected, select, hover, yields, inspect, openMenu, openPileMenu, stackZone, dragging, draggingStack, beginDrag, registerDrop, over, openCounters, counters, renderText, actable, mine, effectLit, light, marks, showTip]);
 
   const opening = model.handReveal === 'full';
   const revealShown = Boolean(revealNotice && !rollNotice && !overlay && !opening);
@@ -176,6 +187,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const look = useContext(TableLookContext);
   const board = shownSeat?.seat, zones = board?.zones ?? model.player.zones, piles = board?.piles ?? model.piles;
   const railRef = useRef<HTMLElement>(null);
+  // The pool's lines take the room the hand, centred in the field's column, leaves beside it.
+  const poolRoom = fit && box ? { maxInlineSize: Math.round(Math.max(FIT.rail, Math.min(POOL_MOST, FIT.rail
+    + (box.width - 3 * FIT.pad - FIT.rail - fit.hand - fit.handStep * Math.max(0, model.hand.cards.length - 1)) / 2 - FIT.handCount))) } : undefined;
   useRailNames(railRef, zones.map((zone) => [...zone.cards.map((card) => `${card.id}:${card.face.name}`), ...(zone.emblems ?? []).map((emblem) => `${emblem.name}:${emblem.text}`)].join(',')).join('|'));
   const matTone = useRef(1);
   if (board) matTone.current = board.tone ?? 1;
@@ -183,6 +197,10 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   // Only the player opens and closes the stack: emptying leaves it as it is.
   const listed = stack && listOpen ? stack : null;
   const { stackButton, asideRef, listId, closeList, focusList } = useStackDrawer({ listed, listedRef, setListOpen });
+  // Put away by hand, an object stays away, also when it is on top again.
+  const [away, setAway] = useState<readonly string[]>([]);
+  const top = stack?.cards.at(-1);
+  const answer = answering && top && !listed && !opening && !staged && !away.includes(top.id) ? top : null;
   const opened = drawer?.open ? drawer : null, aside = Boolean(opened || listed), leaving = staged && !given_stage;
   useStageBox({ layout, stageBarRef, promptRef, staged, leaving, origin, box, model, setStageBox });
   const covered = Boolean(opened) || Boolean(overlay);
@@ -233,7 +251,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
             : <Board seat={board} rows={board?.battlefield ?? model.battlefield} fit={fit} />}
           {prompted && <div ref={promptRef} className={styles.prompt} data-play-prompt=""><TableVoid>{prompt}</TableVoid></div>}
           <div className={styles.handRow}>{hand}</div>
-          {model.player.pool && <PlayManaPoolView className={mana.shelf} pool={model.player.pool} label={`${model.player.name}: mana pool`}
+          {model.player.pool && <PlayManaPoolView className={mana.shelf} style={poolRoom} pool={model.player.pool} label={`${model.player.name}: mana pool`}
             onAdjust={adapter.adjustMana && ((delta) => adapter.adjustMana!(delta))} />}
         </>}
         <PlayTableRail railRef={railRef} label={`${board?.name ?? model.player.name}: command zone and piles`} board={board} zones={zones} piles={piles}
@@ -260,6 +278,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         menuItems={menuItems} pendingCounters={pendingCounters} openCounters={openCounters} refocus={refocus} setMenu={setMenu}
         counters={counters} counterCard={counterCard} setCounters={setCounters} adapter={adapter} model={model}
         alternate={alternate} hold={hold} setFrameHeight={setFrameHeight} />
+      {!opening && <PlayBlockLines table={root} blocks={model.blocks ?? NO_BLOCKS} />}
+      {answer && <PlayAnswer key={answer.id} table={root} layout={layout} zone={stack!} card={answer} lines={!peek}
+        onClose={() => setAway([...away, answer.id])} onOpen={() => setListOpen(true)} />}
       {peek && stack && <PlayStackArrows table={root} source={peek.source} cards={[...stack.cards, ...stackOrder?.cards ?? []]} shown={[peek.shown]} />}
     </div>
     {stack && stackSlot?.(<PlayStackButton zone={stack} order={stackOrder} open={Boolean(listed)} list={listId} button={stackButton} action={stackAction}

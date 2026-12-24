@@ -82,16 +82,17 @@ impl RulesTxn {
 
     /// CR 401.4, 400.7: put cards already in `owner`'s library on one end
     /// of it, in the given or a random order. The owner remembers the
-    /// order they chose, or how many cards went beneath at random.
+    /// order they chose, or how many cards went there in an order they
+    /// don't know.
     #[inline]
     pub(super) fn apply_library_placement(
         &mut self,
         owner: PlayerId,
         cards: &[ObjectId],
         end: LibraryEnd,
-        random: bool,
+        order: LibraryOrdering,
     ) -> Result<EventFacts, String> {
-        apply_library_placement(self, owner, cards, end, random)
+        apply_library_placement(self, owner, cards, end, order)
     }
 
     /// CR 701.22a-d, 701.25a-d: settle both parts of the private prefix.
@@ -197,8 +198,9 @@ fn apply_library_placement(
     owner: PlayerId,
     cards: &[ObjectId],
     end: LibraryEnd,
-    random: bool,
+    order: LibraryOrdering,
 ) -> Result<EventFacts, String> {
+    let random = order == LibraryOrdering::Random;
     if !txn.is_live(owner)
         || cards.is_empty()
         || cards.iter().collect::<BTreeSet<_>>().len() != cards.len()
@@ -212,8 +214,13 @@ fn apply_library_placement(
         return Err("unsupported random placement on top of a library".into());
     }
     let mut placed = cards.to_vec();
-    let randomized = random && placed.len() > 1;
-    if randomized {
+    // CR 701.20e: one card has no order, but its owner may not have seen it.
+    let known = order == LibraryOrdering::Owner
+        || random
+            && (placed.as_slice())
+                .first()
+                .is_some_and(|only| placed.len() == 1 && txn.inspection_visible(owner, *only));
+    if random && placed.len() > 1 {
         txn.randomize_library_remainder(owner, &mut placed)?;
     }
     let moving: BTreeSet<CardId> = placed.iter().map(|object| object.card).collect();
@@ -235,15 +242,18 @@ fn apply_library_placement(
         }
         LibraryEnd::Bottom => library.extend(placed.iter().map(|object| object.card)),
     }
-    match (end, randomized) {
-        (LibraryEnd::Top, _) => txn.remember_library_order(owner, &placed)?,
-        (LibraryEnd::Bottom, true) => txn.remember_library_action(
+    match (end, known) {
+        (LibraryEnd::Top, true) => txn.remember_library_order(owner, &placed)?,
+        (LibraryEnd::Top, false) => {
+            txn.remember_library_action(owner, OwnKnowledgeAction::LibraryTopReordered)?;
+        }
+        (LibraryEnd::Bottom, false) => txn.remember_library_action(
             owner,
             OwnKnowledgeAction::LibraryBottomRandomized {
                 count: placed.len(),
             },
         )?,
-        (LibraryEnd::Bottom, false) => {
+        (LibraryEnd::Bottom, true) => {
             let sequence = txn.state.knowledge.visibility[owner.0 as usize]
                 .own_knowledge
                 .len();
@@ -321,8 +331,12 @@ fn apply_library_partition(
     Ok(EventFacts {
         movements,
         player: Some(player),
-        // CR 701.25d: a surveil completes even when it moved nothing.
-        keyword_action: to_graveyard.then_some(mtg_contracts::kir::KeywordAction::Surveil),
+        // CR 701.22d, 701.25d: both complete even when nothing moved.
+        keyword_action: Some(if to_graveyard {
+            mtg_contracts::kir::KeywordAction::Surveil
+        } else {
+            mtg_contracts::kir::KeywordAction::Scry
+        }),
         library: Some(LibraryChange {
             top: top.to_vec(),
             bottom: bottom.to_vec(),
@@ -439,6 +453,8 @@ fn apply_library_shuffle(
     }
     Ok(EventFacts {
         player: Some(player),
+        // CR 701.24e: even with no card to move.
+        keyword_action: Some(mtg_contracts::kir::KeywordAction::Shuffle),
         library: Some(LibraryChange {
             shuffles: Some(count),
             ..Default::default()

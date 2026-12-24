@@ -50,8 +50,8 @@ export interface FitInput {
    * under one host on any of them: they bound how far the hand grows
    * (grownHand). Absent, as `rows`. */
   readonly table?: { readonly rows: number; readonly tucked: number };
-  /** The front row is attackers come onto the player's board: however wide,
-   * it takes no growth from the hand. */
+  /** The front row is attackers or blockers come onto the player's board: it
+   * takes no growth from the hand. */
   readonly attacked?: boolean;
   /** Choosing an opening hand: large cards in the middle, no battlefield. */
   readonly opening: boolean;
@@ -99,7 +99,7 @@ export interface FitResult {
 export const RATIO = 1.396;
 export const FIT = {
   min: 72,
-  least: 56, // a battlefield card's smallest, only so that a row need not wrap
+  least: 56, // a battlefield card's smallest, only so that a row need not wrap or a row come onto the board fits
   readable: 100, // auto shows two rows when the host's rows, empty, would hold cards narrower than this
   card: 150, // a card wider than this, in hand or in play, only uses room the table has over
   overlapShown: .38, // the least of each overlapped battlefield card shown
@@ -286,9 +286,10 @@ function laneGaps(rows: FitInput['rows'], width: number, card: number, opponent 
 /** Keep opponents at the height their rows allow until overlap runs out.
  * Their attackers keep FIT.attackerShown in view down to FIT.least cards, or
  * all of them as `text`, whose name is at a tapped card's far edge. The viewer
- * keeps full faces down to FIT.min, like the focused board. */
-export function fitMat(lanes: FitInput['rows'], width: number, height: number, setting: FitInput['rowSetting'], opponent: boolean, text = false) {
-  const rows = joinRows(lanes, setting === 3 ? 3 : 2);
+ * keeps full faces down to FIT.min, like the focused board, and their own rows
+ * under a `fronted` one (PlayTableModel.fronted). */
+export function fitMat(lanes: FitInput['rows'], width: number, height: number, setting: FitInput['rowSetting'], opponent: boolean, text = false, fronted = false) {
+  const rows = joinRows(lanes, (setting === 3 ? 3 : 2) + (fronted ? 1 : 0));
   const limit = Math.floor((rowShare(height, rows.length) - FIT.laneBlock) / RATIO);
   const least = 32;
   let card = Math.max(least, limit);
@@ -382,13 +383,14 @@ export function fitCards(input: FitInput): FitResult {
   // Auto shows two rows when three empty ones would hold cards narrower
   // than FIT.readable. Only the table's size decides it, never the cards
   // in play or in hand (the hand counts as FIT.wide cards, as for the band)
-  // or a prompt that comes and goes, so rows never rearrange in play.
+  // or a prompt that comes and goes, so rows never rearrange in play. Nor do
+  // attackers or blockers come onto the board: their row stands above its own.
   const setting = input.rowSetting ?? 'auto';
   const free = unprompted - nominal * RATIO - band;
-  const plain = Math.floor((rowShare(free, input.rows.length) - FIT.laneBlock) / RATIO);
+  const front = input.attacked ? 1 : 0;
+  const plain = Math.floor((rowShare(free, input.rows.length - front) - FIT.laneBlock) / RATIO);
   const two = setting === 2 || (setting === 'auto' && plain < FIT.readable);
-  const joined = (list: FitInput['rows']) => joinRows(list, two ? 2 : list.length);
-  const rows = joined(input.rows);
+  const rows = joinRows(input.rows, two ? 2 + front : input.rows.length);
   // The shown board and a prompt that comes and goes never resize the hand:
   // every board's rows and a tall prompt bound it.
   const table = input.table ?? { rows: input.rows.length, tucked: Math.max(0, ...input.rows.flat().map((lane) => lane.tucked)) };
@@ -402,7 +404,8 @@ export function fitCards(input: FitInput): FitResult {
   // a prompt keeps overflowing; the prompt does not take the hand with it).
   const notice = input.notice ?? 0;
   const board = (h: number) => room - h * RATIO - band - notice;
-  const least = rowsHeight(rows, FIT.min);
+  // With a row come onto the board, its cards shrink to FIT.least before the hand does.
+  const least = front ? Math.max(rowsHeight(rows.slice(1), FIT.min), rowsHeight(rows, FIT.least)) : rowsHeight(rows, FIT.min);
   if (input.prompt && least > board(hand.hand) + notice) {
     const floor = Math.max(FIT.handMin, hand.hand - Math.ceil((input.prompt + FIT.rowGap) / RATIO));
     let held = hand.hand;
@@ -410,13 +413,13 @@ export function fitCards(input: FitInput): FitResult {
     hand = handLayout(input, 0, held);
   }
   // Whatever else takes room (a reveal, a taller prompt), the hand's growth
-  // past FIT.card goes before the board's cards drop under FIT.card, or under
-  // the size the attackers' row's width alone holds them to.
-  const widest = (list: FitInput['rows']) => largest(joined(list), width, Infinity, base);
-  const wanted = input.attacked && widest(input.rows.slice(1)) >= FIT.card ? Math.min(FIT.card, widest(input.rows)) : FIT.card;
-  while (hand.hand > FIT.card && largest(rows, width, board(hand.hand), base) < wanted) hand = handLayout(input, 0, hand.hand - 1);
+  // past FIT.card goes before the board's own cards drop under FIT.card.
+  while (hand.hand > FIT.card && largest(rows.slice(front), width, board(hand.hand), base) < FIT.card) hand = handLayout(input, 0, hand.hand - 1);
   const result = { hand: hand.hand, handStep: hand.step, handScroll: hand.scroll };
-  let card = largest(rows, width, board(hand.hand), base), gaps = laneGaps(rows, width, card);
+  let card = largest(rows, width, board(hand.hand), base);
+  // A row come onto a small board takes its height from every card, down to FIT.least.
+  while (front && card > FIT.least && rowsHeight(rows, card) > board(hand.hand)) card -= 1;
+  let gaps = laneGaps(rows, width, card);
   // A row overlapped all it may that still wraps pushes the rows under it
   // off the board: its cards shrink below FIT.min first, down to FIT.least.
   for (let size = card - 1; gaps.wraps.some(Boolean) && size >= FIT.least; size -= 1) {

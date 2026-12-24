@@ -100,7 +100,7 @@
 
 /* Rows, newest first: art, name and a sub-line, which
    wraps to two lines while there is room for that in every row. Past the
-   section's share they shrink to names only. */
+   section's share they shrink to one line. */
 .rows {
   --game-row-h: 2.75rem;
   display: flex;
@@ -117,7 +117,7 @@
 .thumb { flex: none; inline-size: 2.5rem; block-size: 1.75rem; aspect-ratio: auto; border-radius: .25rem; }
 .thumb.round { inline-size: 1.75rem; margin-inline: .375rem; border-radius: 999px; }
 .thumb.crop img { object-fit: cover; }
-/* Names only: an ability keeps a small round mark, so it never reads as
+/* One line, the name before the rest: an ability keeps a small round mark, so it never reads as
    its source's spell. */
 .rows[data-compact] .thumb:not(.round) { display: none; }
 .rows[data-compact] .thumb.round { inline-size: 1.25rem; block-size: 1.25rem; margin-inline: .25rem; }
@@ -127,7 +127,8 @@
 .rowSub { color: var(--game-muted); font-size: var(--game-text-small); line-height: 1.45; }
 /* A cost's mana symbols sit inside the line's own height. */
 .rowSub, .facts { --game-mana-size: 1em; }
-.rows[data-compact] .rowSub { display: none; }
+.rows[data-compact] .rowText:not(:has([data-paid])) { display: flex; align-items: baseline; gap: .5em; }
+.rows[data-compact] .rowText:not(:has([data-paid])) .rowName { flex: 0 0 auto; max-inline-size: 65%; }
 .rows[data-wraps] :is([data-play-slot], [data-play-card]) { block-size: auto; }
 .rows[data-wraps] :is([data-play-card], .row) { position: relative; }
 .rows[data-wraps] .row { min-block-size: 2.75rem; padding-block: .625rem; }
@@ -144,6 +145,9 @@
 .rows[data-compact] .rowRest { display: none; }
 .rows:is([data-wraps], [data-compact]) .rowDot { display: none; }
 .rows[data-wraps] .rowSub { display: -webkit-box; white-space: normal; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+/* Which target each sentence has is never cut. */
+.rows[data-wraps] .rowSub[data-modes] { display: block; }
+.rows[data-wraps] [data-modes] .rowRest { overflow: visible; white-space: normal; }
 
 /* Objects being ordered: dashed rows between "Resolves first" and "Resolves last";
    past the section's share they scroll. */
@@ -172,20 +176,6 @@
 .stageRow .rowName, .stageRow .rowSub { overflow: visible; white-space: normal; overflow-wrap: break-word; }
 .stageRow .rowSub { --game-mana-size: 1em; color: var(--game-soft); }
 
-/* Target arrows over the whole table: 2px in the controller's colour over a
-   5px dark halo, ending in a haloed head; dashed to a gone or illegal target.
-   A solid line draws in from the stack, then its head and ring settle. */
-.arrows { position: absolute; inset: 0; z-index: 25; pointer-events: none; }
-.arrows > svg { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; overflow: visible; }
-.arrows path, .arrows rect { fill: none; stroke-linecap: round; stroke-linejoin: round; }
-.halo { stroke: rgb(0 0 0 / .7); stroke-width: 5px; }
-.line, .ring { stroke: var(--game-seat); stroke-width: 2px; }
-.arrows .head { fill: var(--game-seat); stroke: rgb(0 0 0 / .7); stroke-width: 1.5px; paint-order: stroke; }
-[data-gone] > .line, [data-illegal] > .line, [data-illegal] > .ring { stroke-dasharray: 5 4; }
-.draw[pathLength] { stroke-dasharray: 1; animation: draw 260ms cubic-bezier(.2, .7, .3, 1) backwards; }
-.settle { animation: fade 160ms 200ms ease-out backwards; }
-@keyframes draw { from { stroke-dashoffset: 1; } }
-@keyframes fade { from { opacity: 0; } }
 /* A target's share of a divided amount: beside its name, and on its ring. */
 .share {
   display: inline-grid;
@@ -201,6 +191,6 @@
 }
 .onRing { position: absolute; margin: 0; transform: translate(-50%, -50%); box-shadow: 0 0 0 2px rgb(0 0 0 / .55); }
 @media (prefers-reduced-motion: reduce) {
-  .draw[pathLength], .settle, .tag, .pass[data-holding], .pass[data-hosted][data-passed] { animation: none; }
+  .tag, .pass[data-holding], .pass[data-hosted][data-passed] { animation: none; }
   .pass::after { transition: none; }
 }

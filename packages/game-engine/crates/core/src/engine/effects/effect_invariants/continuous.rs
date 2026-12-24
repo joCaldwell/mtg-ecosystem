@@ -307,7 +307,7 @@ pub(super) fn valid_resolved_changes(
                     ResolvedChange::AddKeywords { keywords },
                 ) => keywords
                     .iter()
-                    .map(|k| k.fixed_protection_color())
+                    .map(|k| k.name.fixed_protection_color())
                     .collect::<Option<Vec<_>>>()
                     .is_some_and(|colors| {
                         color_bounds(*var).is_some_and(|(minimum, maximum)| {
@@ -451,7 +451,7 @@ fn battlefield_capture(
     {
         return false;
     }
-    if let Verb::CreateTokens { parts, .. } = producer {
+    if let Verb::CreateTokens { .. } = producer {
         return resolution_triggers::created_members_match(
             txn,
             &tokens::TokenOrigin {
@@ -460,9 +460,6 @@ fn battlefield_capture(
                 instruction: cursor,
                 path,
             },
-            origin.source,
-            origin.controller,
-            parts,
             targets,
         );
     }

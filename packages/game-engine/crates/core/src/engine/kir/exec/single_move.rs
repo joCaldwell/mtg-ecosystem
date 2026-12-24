@@ -77,7 +77,7 @@ fn move_resolving_spell(
         let object = entry.source_id()?;
         let cause = txn.instruction_cause(&frame, source_block)?;
         match destination {
-            Destination::OwnerLibraryShuffled => {
+            to if to.shuffles().is_some() => {
                 let owner = txn.state.rules.cards[&object.card].owner;
                 txn.move_and_shuffle_owner_library(object, Zone::Library { owner }, cause)?;
             }

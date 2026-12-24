@@ -158,6 +158,9 @@ pub(crate) fn payment_binds_x(body: String, payment: String, x: PaymentX<&ast::A
         PaymentX::Chosen { maximum } => PaymentX::Chosen {
             maximum: maximum.map(held_amount),
         },
+        PaymentX::Times { maximum } => PaymentX::Times {
+            maximum: maximum.map(held_amount),
+        },
         PaymentX::Defined { amount } => PaymentX::Defined {
             amount: held_amount(amount),
         },
@@ -228,7 +231,7 @@ pub(crate) fn performed_producer(who: &ast::PlayerRef) -> Option<(String, Option
         let block = block.borrow();
         let table = block.as_ref()?;
         let path = table.held(Node::Player(who))?.path.as_str();
-        let step = path.strip_suffix("/event/who")?;
+        let (step, _) = path.split_once("/event/")?;
         let producer = table.performed.get(step)?;
         Some((producer.clone(), table.lowered.get(producer).copied()))
     })
@@ -404,6 +407,27 @@ pub(crate) fn objects_step(what: &ast::ObjectRef) -> Option<String> {
 /// and those cards' owner.
 pub(crate) fn inspection(what: &ast::ObjectRef) -> Option<(u32, mtg_contracts::kir::PlayerExpr)> {
     inspected_entry(what).map(|(var, owner, _)| (var, owner))
+}
+
+/// CR 701.20e: only `player` sees the cards `var` binds.
+pub(crate) fn looked_by(var: u32, player: mtg_contracts::kir::PlayerExpr) {
+    BLOCK.with(|block| {
+        if let Some(table) = block.borrow_mut().as_mut() {
+            table.lookers.push((var, player));
+        }
+    });
+}
+
+/// The one player who sees the cards `var` binds; `None` when they were
+/// revealed.
+pub(crate) fn looker(var: u32) -> Option<mtg_contracts::kir::PlayerExpr> {
+    BLOCK.with(|block| {
+        let block = block.borrow();
+        let mut lookers = block.as_ref()?.lookers.iter();
+        lookers
+            .find(|(bound, _)| *bound == var)
+            .map(|(_, player)| player.clone())
+    })
 }
 
 /// The owner of the cards the inspection bound to `var` showed.

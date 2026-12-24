@@ -8,7 +8,9 @@
 //! | --- | --- | --- |
 //! | no parameter | its name | "Flying", "Prowess", "Myriad" |
 //! | a printed number | name and number | "Bushido 1", "Crew 2" |
-//! | landwalk for one land subtype (CR 702.14a) | "[subtype]walk" | "Mountainwalk" |
+//! | X and what it is (CR 107.3) | name, X and its meaning | "Firebending X, where X is this creature's power." |
+//! | landwalk for one land (CR 702.14a) | "[subtype]walk", "[quality] landwalk" | "Mountainwalk", "Nonbasic landwalk" |
+//! | hexproof from fixed qualities (CR 702.11d) | "hexproof from [quality]" | "Hexproof from blue" |
 //! | protection from fixed qualities (CR 702.16a) | "protection from [quality]" | "Protection from black and from red" |
 //! | protection from each color (CR 702.16a, 105.1) | "protection from each color" | "Flying, protection from each color" |
 //! | a mana cost (CR 702.29a, 702.30a, 702.84a, 702.141a) | name and cost | "Cycling {2}", "Echo {1}{G}" |
@@ -17,14 +19,15 @@
 //! | affinity for a basic land type (CR 702.41a, 205.3i) | "affinity for [type]s" | "Affinity for Islands" |
 //! | affinity for a supported compound quality (CR 702.41a) | "Affinity for [quality]" | "Affinity for tokens" |
 //! | escape for mana and exiling other cards (CR 702.138a) | exact compound cost | "Escape—{3}{B}{B}, Exile four other cards from your graveyard." |
+//! | craft with a number of one type or subtype (CR 702.167a) | "craft with [materials] [cost]" | "Craft with two creatures {5}{B}" |
 //! | suspend for a number and a mana cost (CR 702.62a) | "Suspend N—[cost]" | "Suspend 2—{G}" |
 //! | impending and awaken for a number and a mana cost (CR 702.113a, 702.176a) | "[name] N—[cost]" | "Impending 4—{2}{W}{W}" |
 //! | reinforce for a number and a mana cost (CR 702.77a) | "Reinforce N—[cost]" | "Reinforce 3—{3}{G}" |
 //! | fixed keyword payment (CR 702.6a, 702.21a, 702.27a, 702.33a, 702.84a) | recorded terms | "Equip—Sacrifice a creature.", "Unearth—Pay eight {E}." |
 //! | flashback for fixed life or a sacrifice, optionally with mana (CR 702.34a) | exact cost | "Flashback—Sacrifice three creatures." |
 //! | equip a supported quality (CR 702.6c) | "equip [quality] [cost]" | "Equip legendary creature {3}" |
+//! | equip once each turn (CR 702.6a) | "equip [cost]. Activate only once each turn." | "Equip {0}. Activate only once each turn." |
 //! | enchant a lowered permanent restriction (CR 702.5a), its one rendering | "enchant [quality]" | "Enchant creature you control" |
-//! | nonbasic landwalk (CR 702.14c) | "nonbasic landwalk" | "Nonbasic landwalk" |
 //!
 //! Any other cost, quality or further field is declined. Which
 //! keywords the card's rules support is the keyword lowerer's question, not
@@ -61,7 +64,7 @@ pub(super) fn proved(block: &ast::AbilityKeywords, line: &SourceLine) -> Result<
     }
     if ability_word.is_none()
         && let [keyword] = keywords.as_slice()
-        && keywords::deck_construction(keyword)
+        && keywords::named(keyword).is_some_and(KeywordAbility::deck_construction)
     {
         if !keywords::deck_construction_line(keyword, text) {
             return Err(unsupported(
@@ -80,9 +83,18 @@ pub(super) fn proved(block: &ast::AbilityKeywords, line: &SourceLine) -> Result<
         text
     };
     if matches!(keywords.as_slice(), [keyword] if keyword.keyword == "for mirrodin!"
-        && keywords::bare(keyword))
+        && keywords::alone(keyword).is_some())
     {
         return Ok(text == "For Mirrodin!");
+    }
+    // CR 107.3: what X is reads as in any other sentence.
+    if let [keyword] = keywords.as_slice()
+        && keywords::parameters(keyword) == ["amount", "bindings"]
+    {
+        let named = text.split_once(" X, where X is ");
+        return Ok(
+            named.is_some_and(|(name, _)| spells(name, std::slice::from_ref(&keyword.keyword)))
+        );
     }
     let Some(phrases) = keywords.iter().map(phrase).collect::<Option<Vec<_>>>() else {
         return Ok(matches!(keywords.as_slice(), [keyword]
@@ -115,7 +127,7 @@ pub(super) fn proved(block: &ast::AbilityKeywords, line: &SourceLine) -> Result<
 /// The printed form of one keyword instance this proof reads, or `None`
 /// for any other instance (a non-mana cost, a quality outside the forms
 /// below, or any further field), which is declined.
-fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
+pub(super) fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
     if keyword.enchant_player == Some(ast::KeywordInstanceEnchantPlayer::Player) {
         return super::keywords::enchant(keyword, "Enchant player")
             .ok()
@@ -125,11 +137,17 @@ fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
     if keyword.keyword == "enchant" && keyword.enchant_player.is_none() {
         return super::keywords::enchant_form(keyword);
     }
+    // CR 702.167a: "craft with [materials] [cost]".
+    if keyword.keyword == "craft" && keywords::parameters(keyword) == ["cost", "materials"] {
+        let (materials, ..) = keywords::materials(keyword)?;
+        let cost = mana_cost(keyword.cost.as_deref()?)?;
+        return Some(format!("craft with {materials} {cost}"));
+    }
     let ast::KeywordInstance {
         keyword: name,
         cost,
         cost_modifications: None,
-        restriction: None,
+        restriction,
         amount,
         bindings: None,
         variable_constraints: None,
@@ -150,6 +168,14 @@ fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
         None => None,
         Some(cost) => Some(mana_cost(cost)?),
     };
+    // CR 702.6a: "Equip [cost]. Activate only once each turn."
+    let after = match restriction.as_deref() {
+        None => "",
+        Some(ast::ActivationRestriction::OnceEachTurn(_)) if name == "equip" && mana.is_some() => {
+            ". Activate only once each turn."
+        }
+        Some(_) => return None,
+    };
     let fields = filter.as_deref().map(present_fields);
     let fields = fields.as_deref();
     let printed = match (amount.as_deref(), from, filter.as_deref(), &mana) {
@@ -158,31 +184,32 @@ fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
         (Some(ast::KeywordInstanceAmount::Number(count @ 0..)), None, None, None) => {
             format!("{name} {count}")
         }
+        // CR 702.54b: its own X.
+        (Some(ast::KeywordInstanceAmount::X), None, None, None) if name == "bloodthirst" => {
+            format!("{name} X")
+        }
+        // CR 702.82c: "devour [quality] N", for one type or subtype.
+        (Some(ast::KeywordInstanceAmount::Number(count @ 0..)), None, Some(filter), None)
+            if name == "devour" =>
+        {
+            let (types, subtypes) = (strings(&filter.types), strings(&filter.subtypes));
+            match (fields, types, subtypes) {
+                (Some(["types"]), [quality], _) | (Some(["subtypes"]), _, [quality]) => {
+                    format!("{name} {quality} {count}")
+                }
+                _ => return None,
+            }
+        }
         // CR 702.77a: "Reinforce 3—{3}{G}".
         (Some(ast::KeywordInstanceAmount::Number(count @ 0..)), None, None, Some(mana))
             if name == "reinforce" =>
         {
             return Some(format!("{name} {count}—{mana}"));
         }
-        // CR 702.14a: "[land type]walk" for one land subtype.
-        // CR 702.14c: "nonbasic landwalk".
-        (None, None, Some(filter), None)
-            if name == "landwalk"
-                && fields == Some(&["types", "non_supertypes"])
-                && strings(&filter.types) == ["land"]
-                && strings(&filter.non_supertypes) == ["basic"] =>
-        {
-            "nonbasic landwalk".to_owned()
-        }
-        (None, None, Some(filter), None) if name == "landwalk" => {
-            let [subtype] = strings(&filter.subtypes) else {
-                return None;
-            };
-            (fields == Some(&["types", "subtypes"])
-                && strings(&filter.types) == ["land"]
-                && !subtype.is_empty())
-            .then(|| format!("{}walk", subtype.to_lowercase()))?
-        }
+        // CR 702.14a: "[quality] landwalk" and "[land type]walk".
+        (None, None, Some(_), None) if name == "landwalk" => keywords::quality_phrase(keyword)?,
+        // CR 702.11d.
+        (None, Some(_), None, None) if name == "hexproof" => keywords::quality_phrase(keyword)?,
         // CR 702.29e: "[subtype]cycling" for one subtype, and "basic
         // landcycling".
         (None, None, Some(filter), Some(_)) if name == "typecycling" => {
@@ -198,6 +225,10 @@ fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
                 (fields == Some(&["subtypes"]) && !subtype.is_empty())
                     .then(|| format!("{}cycling", subtype.to_lowercase()))?
             }
+        }
+        // CR 702.6c: "equip [quality]".
+        (None, None, Some(filter), Some(_)) if name == "equip" => {
+            format!("equip {}", keywords::equip_quality(filter)?.0)
         }
         // CR 702.41a, 205.3i: "affinity for [basic land type]s"; Plains is
         // its own plural.
@@ -229,13 +260,18 @@ fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
         _ => return None,
     };
     Some(match mana {
-        Some(mana) => format!("{printed} {mana}"),
+        Some(mana) => format!("{printed} {mana}{after}"),
         None => printed,
     })
 }
 
-/// A cost of only mana symbols, printed as "{2}{W}".
+/// A cost of only mana symbols, printed as "{2}{W}", or a choice of such
+/// costs, "{W} or {U}".
 fn mana_cost(cost: &[ast::Cost]) -> Option<String> {
+    if let [ast::Cost::Choice(choice)] = cost {
+        let options = choice.options.iter().map(|option| mana_cost(option));
+        return Some(options.collect::<Option<Vec<_>>>()?.join(" or "));
+    }
     let mut printed = String::new();
     for part in cost {
         let ast::Cost::Mana(mana) = part else {

@@ -1,5 +1,4 @@
 //! Trigger event predicate evaluation and frozen-fact matching helpers.
-#[cfg(feature = "testkit")]
 use super::grouping;
 use super::{AttackDestination, CastOccurrence, CopyOccurrence, TriggerEventWitness};
 use crate::engine::history_query;
@@ -11,6 +10,7 @@ use crate::engine::{
     chosen_cost,
 };
 use crate::query::{self, Attacked, ObjectFacts, PlayerView, Tri, player_in};
+use mtg_contracts::KeywordList;
 use mtg_contracts::kir::{self, Atom, EventObjectRole, EventPattern, Pred, Ref};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -217,7 +217,7 @@ impl ObjectFacts for Frozen<'_> {
         Some(Cow::Borrowed(&self.facts.characteristics))
     }
     fn has_keyword(&self, keyword: KeywordAbility) -> Tri {
-        self.facts.keywords.contains(&keyword).into()
+        self.facts.keywords.has_any(keyword).into()
     }
     fn controller_is_live(&self) -> Tri {
         self.live.into()
@@ -264,13 +264,7 @@ pub(super) fn produced_type_holds(
     production: &ManaProductionFacts,
 ) -> bool {
     required.is_none_or(|required| {
-        required.among(
-            production
-                .buckets
-                .iter()
-                .filter(|bucket| bucket.amount > Quantity::zero())
-                .map(|bucket| bucket.color),
-        )
+        required.among((production.units.iter()).map(|unit| unit.kind.color))
     })
 }
 
@@ -559,6 +553,82 @@ pub(super) fn attack_defender_holds(
     }
 }
 
+/// CR 506.5, 506.6, 508.3a, 509.3a, 509.3c, 509.3e: one creature attacks,
+/// blocks or becomes blocked. Matching and restore read it here alike.
+pub(super) fn combatant_holds<'a>(
+    pattern: &EventPattern,
+    witness: &'a TriggerEventWitness,
+    players: PlayerView,
+    facts: impl Fn(&'a ObjectBefore, &Pred) -> bool,
+) -> bool {
+    use TriggerEventWitness as W;
+    let opposed = |others: &'a [ObjectBefore], test: &Option<kir::OpposingCreatures>| {
+        test.as_ref().is_none_or(|test| {
+            let matching = |creature: &&'a ObjectBefore| facts(creature, &test.creature);
+            others.iter().filter(matching).count() >= test.at_least as usize
+        })
+    };
+    match (pattern, witness) {
+        (
+            EventPattern::Attacks {
+                attacker: pred,
+                defender: test,
+            },
+            W::CreatureAttacked {
+                attacker, defender, ..
+            },
+        ) => attack_defender_holds(test.as_ref(), *defender, players) && facts(attacker, pred),
+        (
+            EventPattern::AttacksAlone {
+                attacker: pred,
+                defender: test,
+            },
+            W::CreatureAttacked {
+                attacker,
+                defender,
+                alone,
+                alone_there,
+                ..
+            },
+        ) => {
+            (if test.is_some() { *alone_there } else { *alone })
+                && attack_defender_holds(test.as_ref(), *defender, players)
+                && facts(attacker, pred)
+        }
+        (
+            EventPattern::AttacksWithGreaterPower { attacker: pred },
+            W::CreatureAttacked {
+                attacker,
+                outpowered,
+                ..
+            },
+        ) => *outpowered && facts(attacker, pred),
+        (
+            EventPattern::Blocks {
+                blocker: pred,
+                attackers: test,
+            },
+            W::Blocked {
+                blocker: creature,
+                attackers: others,
+                ..
+            },
+        )
+        | (
+            EventPattern::BecomesBlocked {
+                attacker: pred,
+                blockers: test,
+            },
+            W::BecameBlocked {
+                attacker: creature,
+                blockers: others,
+                ..
+            },
+        ) => facts(creature, pred) && opposed(others, test),
+        _ => false,
+    }
+}
+
 /// CR 508.3a, c–d, 603.2c: evaluate the whole declaration, independently of how many
 /// separate attackers also cause ordinary attack triggers.
 pub(super) fn attack_declaration_holds<'a>(
@@ -621,24 +691,29 @@ pub(super) fn attack_count<'a>(
     holds.then_some(matches)
 }
 
-pub(in crate::engine) fn beginning_step(step: BeginningStep) -> TurnStep {
-    match step {
+/// Whether `step` begins as the turn enters `turn`. CR 505.1b: the second
+/// main phase is the turn's second main phase, which an added main phase
+/// can be (CR 500.8).
+pub(in crate::engine) fn step_begins(step: BeginningStep, turn: &TurnState) -> bool {
+    let begins = match step {
         BeginningStep::Upkeep => TurnStep::Upkeep,
         BeginningStep::Draw => TurnStep::Draw,
         BeginningStep::PrecombatMain => TurnStep::PrecombatMain,
         BeginningStep::End => TurnStep::End,
         BeginningStep::BeginningOfCombat => TurnStep::BeginningCombat,
         BeginningStep::EndOfCombat => TurnStep::EndCombat,
-        BeginningStep::PostcombatMain | BeginningStep::SecondMain => TurnStep::PostcombatMain,
-    }
-}
-
-/// Whether `step` begins as the turn enters `turn`. CR 505.1b: the second
-/// main phase is the turn's second main phase, which an added main phase
-/// can be (CR 500.8).
-pub(in crate::engine) fn step_begins(step: BeginningStep, turn: &TurnState) -> bool {
-    beginning_step(step) == turn.step
-        && (step != BeginningStep::SecondMain || turn.schedule.main_phases() == 2)
+        BeginningStep::PostcombatMain => TurnStep::PostcombatMain,
+        BeginningStep::SecondMain if turn.schedule.main_phases() != 2 => return false,
+        BeginningStep::SecondMain => TurnStep::PostcombatMain,
+        BeginningStep::Main => {
+            return matches!(
+                turn.step,
+                TurnStep::PrecombatMain | TurnStep::PostcombatMain
+            );
+        }
+        BeginningStep::Cleanup => TurnStep::Cleanup,
+    };
+    begins == turn.step
 }
 
 pub(in crate::engine) fn step_pattern_holds(
@@ -654,9 +729,8 @@ pub(in crate::engine) fn step_pattern_holds(
 
 // CR 109.5/603.3a/603.10: an ordinary trigger observes its source's
 // controller at the occurrence, independently of the controller of the damage
-// invocation and of assignment-time source facts. A pattern that reads the
-// source's characteristics reads its live, nontoken battlefield appearance;
-// one that only compares identity reads the actual damage source.
+// invocation. A pattern reads the source's battlefield appearance, or the
+// source as it last existed (CR 113.7a, 608.2h).
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 #[cfg(feature = "testkit")]
 pub fn damage_matches(
@@ -669,21 +743,20 @@ pub fn damage_matches(
 ) -> bool {
     let identity = |r: &Ref| (*r == Ref::Source).then_some(source);
     condition.event_alternatives().any(|pattern| {
-        let appearance = match_source.map(|facts| Frozen {
+        let appearance = Frozen {
             names: None,
-            facts,
+            facts: match_source.unwrap_or(&damage.source),
             token: false,
             commander: None,
             live: true,
-        });
-        pattern.object().is_some_and(Pred::reads_characteristics) == appearance.is_some()
-            && grouping::damage_holds(
-                pattern,
-                kind,
-                damage,
-                (appearance, None),
-                controller.into(),
-                &identity,
-            )
+        };
+        grouping::damage_holds(
+            pattern,
+            kind,
+            damage,
+            (appearance, None),
+            controller.into(),
+            &identity,
+        )
     })
 }

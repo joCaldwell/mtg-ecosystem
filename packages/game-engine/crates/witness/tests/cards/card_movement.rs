@@ -20,6 +20,11 @@ const DREAMTAIL_HERON: &str = record!("1cadb1e1-19b6-4ce5-8eb5-7851cec7dfa3");
 const INSATIABLE_HEMOPHAGE: &str = record!("46bfdcec-7cdc-413e-aa77-ed98b64f147b");
 const TIME_EBB: &str = record!("30cc8f7b-3c28-40f5-8f8f-157e8212280b");
 const LOST_TO_LEGEND: &str = record!("a92edf30-6c7f-481c-855e-2a7dc4963ea7");
+const FRODO: &str = record!("58ee8c10-7be8-4889-944d-13cae0a4166d");
+const SAM: &str = record!("2837be10-23ad-49d2-943e-b1e00edbbbd9");
+const HAUNTED_DEAD: &str = record!("03259490-a789-4f96-8c5b-b410425bdd02");
+const COMMAND_BEACON: &str = record!("7e8c2a18-e404-40ff-a9e0-ec3eeb6d576e");
+const LEADERSHIP_VACUUM: &str = record!("5f9dd005-1648-451e-b888-69ef81331c95");
 const FORCED_LANDING: &str = record!("a787b18d-d33f-41ea-a0f8-f05e272d06eb");
 
 fn assert_hidden(g: &Game, viewer: u8, zone: Zone) {
@@ -45,6 +50,24 @@ fn card_movement_eternal_witness_self_exile_and_ponder_scenarios() {
             "any; profile=r4-card-movement; seed=29; 0H Eternal Witness; 0B Forest*3; 0G Grizzly Bears; 1G Island; empty",
             "cast 0; pay 1..=3; choice; chk offer_objs=4; t 4; choice; chk reason=0:OptionalEffect; opt n; settle",
             "zone 4=G0; inc 4=0",
+        ),
+        (
+            "an exiled creature comes back with the counter its return gives",
+            &[record!("094c4486-6cae-4268-850e-ff0082e5ad10")],
+            "any; 0H Daydream; 0B Grizzly Bears; 0B Plains",
+            "play 0 t=1 pay=2",
+            "zone 1=B; inc 1=2; ctr 1:+1/+1=1; pt 1=3/3",
+        ),
+        (
+            "CR 611.2e: a card said to be 4/4 enters as one, so its power counts as it enters",
+            &[
+                record!("4df179b4-7c6b-4e63-9d7d-62f4df377989"),
+                record!("d9a7e5a6-3e41-4fc6-987a-18fe1b9d67dd"),
+                record!("280148c5-3a2f-48f7-a147-4578f2068073"),
+            ],
+            "any; 0B Admiral Brass, Unsinkable; 0B Elemental Bond; 0G Kukemssa Pirates; libs Island*4",
+            "choice; t 2; choice; opt y; settle_stack",
+            "zone 2=B; pt 2=4/4; has_kw 2=haste; hand 0=1",
         ),
         (
             "thrilling discovery discards two chosen cards, then draws three",
@@ -123,6 +146,34 @@ fn card_movement_eternal_witness_self_exile_and_ponder_scenarios() {
             "any; 0H Dreamtail Heron; 0H Forced Landing; 0B Grizzly Bears; 0B Island*4; 0B Forest*2; libs Island*3",
             "cast 0; add_cost mutate; t 2; pay 3..=6; choice; inst 0; settle_order; cast 1; t 2; pay 7,8; choice; order 1,0; settle",
             "lib_order 0=10,11,2,0",
+        ),
+        (
+            "a card returns itself from the graveyard, its cost taking cards from the hand",
+            &[HAUNTED_DEAD],
+            "0G Haunted Dead; 0H Island*3; 0B Swamp*2",
+            "act 0; pay 4,5; pickc 1,2; pick 0; chk gy 0=3; settle",
+            "zone 0=B; tap 0=y; gy 0=2; hand 0=1; tok 0:Spirit Token=1",
+        ),
+        (
+            "with two commanders in the command zone, their owner chooses one (CR 702.124e, 903.9b)",
+            &[COMMAND_BEACON, FRODO, SAM],
+            "any; 0B Command Beacon; 0C! Frodo, Adventurous Hobbit; 0C! Sam, Loyal Attendant",
+            "act 0; choice; chk offer_objs=1,2; recover; pickc 2; choice; flag dest; settle",
+            "zone 0=G0; zone 1=C0; zone 2=H0",
+        ),
+        (
+            "a card a player puts in on their own upkeep is theirs (CR 110.2a)",
+            &[record!("359b8f2c-831e-47d0-9267-dae79cecb63a")],
+            "any; 0B Braids, Conjurer Adept; 1H Grizzly Bears; 1H Lightning Bolt; libs Island*3",
+            "next_turn; to_choice; chk offer_objs=1; recover; pickc 1; settle",
+            "zone 1=B; ctrl 1=1",
+        ),
+        (
+            "each commander a player controls goes to its own owner's command zone",
+            &[LEADERSHIP_VACUUM],
+            "any; 0H Leadership Vacuum; 1B! Isamaru, Hound of Konda; 0>1B! Llanowar Elves; 1B Grizzly Bears; 0B Island*3",
+            "play 0 t=p1 pay=4..=6",
+            "zone 1=C1; zone 2=C0; zone 3=B; hand 0=1",
         ),
     ]);
 

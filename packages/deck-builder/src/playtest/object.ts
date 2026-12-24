@@ -45,6 +45,8 @@ export interface TableCard extends CardFace {
  * attachments, commander identity) are kept even where the manual table has
  * no behaviour for them yet (docs/play-table.md, phase 4). */
 export interface TableObject {
+  /** The physical copy's two sides. Its Oracle facts remain shared. */
+  printing?: { image_normal: string; image_back: string | null; image_art_crop: string | null };
   id: string;
   oracle_id: string;
   token: boolean;
@@ -347,6 +349,7 @@ const faceSchema = z.object({
   loyalty: z.string().nullable().optional(),
 });
 export const objectSchema = z.object({
+  printing: z.object({ image_normal: z.string(), image_back: z.string().nullable(), image_art_crop: z.string().nullable() }).optional(),
   id: z.string(),
   oracle_id: z.string(),
   token: z.boolean(),

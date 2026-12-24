@@ -42,7 +42,7 @@ pub(in crate::engine) use matching::{
     predicate_holds, step_begins, step_pattern_holds,
 };
 use matching::{
-    attack_count, attack_declaration_holds, attack_defender_holds, copy_spell_holds,
+    attack_count, attack_declaration_holds, combatant_holds, copy_spell_holds,
     counter_pattern_holds, identity_holds, in_turn_window, mana_producer_holds,
     produced_type_holds, spent_on, tap_payment_holds, type_comparison_sets,
 };
@@ -53,7 +53,7 @@ use mtg_contracts::kir::{self, EventAmountRole, EventObjectRole, EventPattern, P
 /// replacement sent the card to (CR 603.2f); any other from its own zone.
 fn functions_in(ability: &TriggeredAbility, zone: &Zone) -> bool {
     match zone {
-        Zone::Battlefield | Zone::Exile | Zone::Graveyard { .. } if discards_source(ability) => {
+        Zone::Battlefield | Zone::Exile | Zone::Graveyard { .. } if puts_source_card(ability) => {
             true
         }
         Zone::Battlefield => ability.functioning_zone == FunctioningZone::Battlefield,
@@ -65,11 +65,11 @@ fn functions_in(ability: &TriggeredAbility, zone: &Zone) -> bool {
     }
 }
 
-fn discards_source(ability: &TriggeredAbility) -> bool {
+fn puts_source_card(ability: &TriggeredAbility) -> bool {
     ability
         .condition
         .event()
-        .is_some_and(EventPattern::discards_source)
+        .is_some_and(EventPattern::puts_source_card)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -118,7 +118,7 @@ pub struct PendingTrigger {
 }
 impl PendingTrigger {
     /// The pending ability's intervening-condition bindings (CR 603.4).
-    fn instance(&self) -> TriggerInstance<'_> {
+    pub(super) fn instance(&self) -> TriggerInstance<'_> {
         TriggerInstance {
             ability: self.ability,
             source: self.source,
@@ -467,11 +467,9 @@ fn mana_producer_facts(txn: &RulesTxn, source: ObjectId) -> Result<ObjectBefore,
 pub(crate) fn pools_mana_from(rules: &state::RulesTables, object: ObjectId) -> bool {
     let origin = mana_origin(object);
     rules.players.iter().any(|p| {
-        p.restricted_mana.iter().any(|unit| {
-            unit.restriction
-                .spend_trigger()
-                .is_some_and(|(_, o)| o == origin)
-        })
+        (p.mana.iter())
+            .filter_map(|unit| unit.kind.rule.as_ref()?.spend_trigger())
+            .any(|(_, o)| o == origin)
     })
 }
 
@@ -554,7 +552,7 @@ impl StackKind {
 
     pub(super) fn event_binding(&self) -> Result<&EventBinding, String> {
         match self {
-            Self::Triggered { binding, .. } | Self::Replacement { binding, .. } => Ok(binding),
+            Self::Triggered { binding, .. } | Self::Body { binding, .. } => Ok(binding),
             _ => Err("event binding outside an event's invocation".into()),
         }
     }

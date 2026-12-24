@@ -3,7 +3,8 @@
 use std::collections::BTreeSet;
 
 use crate::policy::{
-    Action, PaymentAction, Quantity, Strategy, TurnStep, Viewer, Zone, available_tap, mana_policy,
+    Action, Decision, PaymentAction, Quantity, Strategy, TurnStep, Viewer, Zone, available_tap,
+    mana_policy,
 };
 use mtg_contracts::{
     Definition, FunctioningZone, Instruction as I, fixed, kernel, kir, source_object,
@@ -14,26 +15,38 @@ use mtg_core::{ActivatedAbilityIdentity, PermittedView, VisibleObject};
 /// another permanent can make free.
 const MAX_USES: usize = 16;
 
-impl Strategy<'_> {
-    pub(in super::super) fn optional_effect(&self, v: &PermittedView, block: Option<u32>) -> bool {
-        fn group_draw_amount(node: &kir::Node) -> Option<u32> {
-            match node {
-                kir::Node::Seq(nodes) => nodes.iter().find_map(group_draw_amount),
-                kir::Node::Optional { chooser, node, .. }
-                    if matches!(chooser, kir::PlayerExpr::EachPlayer)
-                        || chooser.is_opponents_of_you() =>
-                {
-                    match node.verb()? {
-                        kir::Verb::Draw { player, amount } if player == chooser => {
-                            amount.as_fixed()?.to_u32()
-                        }
-                        _ => None,
-                    }
-                }
-                _ => None,
-            }
-        }
+/// The most times a turn a seat says yes to one ability's choice, which can
+/// make itself come back for nothing (CR 733.2a).
+const MAX_YES: usize = 50;
 
+impl Strategy<'_> {
+    /// [`Self::wants_effect`], until the same ability asked too often.
+    pub(in super::super) fn optional_effect(
+        &mut self,
+        v: &PermittedView,
+        block: Option<u32>,
+        question: &Decision<Viewer>,
+    ) -> bool {
+        let wanted = self.wants_effect(v, block, question);
+        let Some((d, _)) = self.top_program(v).filter(|_| wanted) else {
+            return false;
+        };
+        let asked = (v.turn.number, v.viewer, d.oracle_id.clone(), block);
+        let said = &mut self.memory.said_yes;
+        said.retain(|(turn, ..)| *turn == v.turn.number);
+        let again = said.iter().filter(|earlier| **earlier == asked).count() < MAX_YES;
+        if again {
+            said.push(asked);
+        }
+        again
+    }
+
+    fn wants_effect(
+        &self,
+        v: &PermittedView,
+        block: Option<u32>,
+        question: &Decision<Viewer>,
+    ) -> bool {
         let Some(s) = v.stack.last() else {
             return false;
         };
@@ -76,16 +89,8 @@ impl Strategy<'_> {
             return true;
         }
 
-        // CR 121.2c, 104.3c: each chooser may take the draw when their own
-        // library can supply it, regardless of who controls the source.
-        if let Some(amount) = p.instructions.iter().find_map(|instruction| {
-            let I::Kernel { node, source_block } = instruction;
-            block
-                .is_none_or(|expected| expected == *source_block)
-                .then(|| group_draw_amount(node))
-                .flatten()
-        }) {
-            return amount as usize <= self.library_count(v);
+        if self.free(v, s, p, block, question) {
+            return true;
         }
 
         // The mana window already plans and spends the exact colored cost.
@@ -112,29 +117,6 @@ impl Strategy<'_> {
                     mana_policy::plan_for(self.catalog, v, &mana, None).is_some()
                 })
         }) {
-            return true;
-        }
-
-        if s.controller == v.viewer
-            && p.instructions.iter().any(|instruction| {
-                let I::Kernel { node, source_block } = instruction;
-                let node = match node {
-                    kir::Node::ForEach { body, .. } => body.as_ref(),
-                    node => node,
-                };
-                block == Some(*source_block)
-                    && matches!(node, kir::Node::Optional { node, .. } if matches!(
-                        node.as_ref(),
-                        kir::Node::Do(kir::Verb::CreateTokens { .. })
-                    ) || matches!(
-                        node.as_ref(),
-                        kir::Node::Do(kir::Verb::PutCounters { parts }) if parts.iter().any(|part| matches!(
-                            part.on,
-                            kir::SetExpr::Matching { zone: kir::ZoneExpr::Battlefield, .. }
-                        ))
-                    ))
-            })
-        {
             return true;
         }
 
@@ -338,8 +320,7 @@ impl Strategy<'_> {
         // Nothing runs out when an ability costs nothing: once a turn is enough.
         // A symbol paid with life (CR 107.4f) leaves no mana but isn't free.
         if hybrid.is_empty()
-            && cost.colored.is_empty()
-            && cost.generic == Quantity::zero()
+            && cost.is_zero()
             && (terms.0.iter()).all(|term| matches!(term, mtg_contracts::CostTerm::Mana { .. }))
         {
             self.memory.payment.failed[usize::from(v.viewer.0)].push(action.clone());

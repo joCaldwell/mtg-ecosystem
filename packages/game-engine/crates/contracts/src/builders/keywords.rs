@@ -18,6 +18,7 @@ impl TriggeredAbility {
                     object: Ref::EventStackObject,
                 },
                 payment,
+                times: None,
                 node: Box::new(Node::Do(Verb::Counter {
                     what: Ref::EventStackObject,
                 })),
@@ -28,6 +29,8 @@ impl TriggeredAbility {
             modal: None,
             functioning_zone: FunctioningZone::Battlefield,
             condition: TriggerCondition::on(kir::EventPattern::BecomesTarget {
+                player: None,
+                spell: kir::Pred::default(),
                 object: Pred::source(),
                 by: PlayerExpr::opponents(Context::Triggered),
                 kind: TargetingKind::SpellOrAbility,
@@ -90,13 +93,32 @@ impl TriggeredAbility {
     }
 }
 
+/// "Sacrifice this permanent", of a triggered ability.
+fn sacrifice_this() -> kir::Verb {
+    kir::Verb::Sacrifice {
+        player: kir::PlayerExpr::you(Context::Triggered),
+        count: Some(kir::Amount::fixed(1)),
+        up_to: false,
+        what: kir::SetExpr::source(),
+    }
+}
+
+/// How many `kind` counters this permanent has.
+fn counters_on_this(kind: kir::CounterKind) -> kir::Amount {
+    kir::Amount::CountersOn {
+        object: kir::Ref::Source,
+        counter: Some(kind),
+    }
+}
+
 /// The permanent "has a time counter on it".
 fn has_time_counter() -> kir::Cond {
+    has_counter(kir::CounterKind::Time)
+}
+
+fn has_counter(kind: kir::CounterKind) -> kir::Cond {
     kir::Cond::Compare {
-        left: kir::Amount::CountersOn {
-            object: kir::Ref::Source,
-            counter: Some(kir::CounterKind::Time),
-        },
+        left: counters_on_this(kind),
         cmp: kir::Cmp::AtLeast,
         right: kir::Amount::fixed(1),
     }
@@ -127,6 +149,7 @@ impl StaticAbility {
                 kind: kir::CounterKind::Time,
                 amount: kir::Amount::fixed(i64::from(count)),
                 condition: Some(was_paid(paid)),
+                otherwise: None,
             },
             kir::StaticEffect::Continuous(kir::Lasting {
                 hold: kir::Open {
@@ -149,21 +172,16 @@ impl TriggeredAbility {
     /// CR 702.30a: "At the beginning of your upkeep, if this permanent came
     /// under your control since the beginning of your last upkeep, sacrifice
     /// it unless you pay [cost]." The keyword line `block` prints it.
-    pub fn echo(block: u32, cost: ManaCost) -> Self {
+    pub fn echo(block: u32, payment: kir::ResolutionCost) -> Self {
         let you = kir::PlayerExpr::you(Context::Triggered);
-        let payment = kir::ResolutionCost::mana(cost);
         let mut program = SpellProgram::instructions(SpellTiming::Instant);
         program.instructions.push(Instruction::Kernel {
             source_block: block,
             node: kir::Node::UnlessPays {
-                payer: you.clone(),
+                payer: you,
                 payment,
-                node: Box::new(kir::Node::Do(kir::Verb::Sacrifice {
-                    player: you,
-                    count: Some(kir::Amount::fixed(1)),
-                    up_to: false,
-                    what: kir::SetExpr::source(),
-                })),
+                times: None,
+                node: Box::new(kir::Node::Do(sacrifice_this())),
             },
         });
         Self {
@@ -187,6 +205,65 @@ impl TriggeredAbility {
             },
             program,
         }
+    }
+
+    /// CR 702.24a: "At the beginning of your upkeep, if this permanent is on
+    /// the battlefield, put an age counter on this permanent. Then you may pay
+    /// [cost] for each age counter on it. If you don't, sacrifice it."
+    pub fn cumulative_upkeep(block: u32, payment: kir::ResolutionCost) -> Self {
+        let age = kir::CounterKind::Named { name: "age".into() };
+        let put =
+            kir::Verb::put_counters(kir::SetExpr::source(), age.clone(), kir::Amount::fixed(1));
+        let unless = kir::Node::UnlessPays {
+            payer: kir::PlayerExpr::you(Context::Triggered),
+            payment,
+            times: Some(counters_on_this(age)),
+            node: Box::new(kir::Node::Do(sacrifice_this())),
+        };
+        let program = SpellProgram::instructions(SpellTiming::Instant).with_instructions([
+            Instruction::act(put, block),
+            Instruction::Kernel {
+                source_block: block,
+                node: unless,
+            },
+        ]);
+        Self::zone_trigger(
+            FunctioningZone::Battlefield,
+            kir::EventPattern::your_upkeep(),
+            Some(kir::Cond::Exists {
+                set: kir::SetExpr::source(),
+            }),
+            program,
+        )
+    }
+
+    /// CR 702.32a: "At the beginning of your upkeep, remove a fade counter
+    /// from this permanent. If you can't, sacrifice the permanent."
+    pub fn fading(block: u32) -> Self {
+        let fade = kir::CounterKind::Named {
+            name: "fade".into(),
+        };
+        let node = kir::Node::If {
+            condition: has_counter(fade.clone()),
+            then: Box::new(kir::Node::Do(kir::Verb::RemoveCounters {
+                from: kir::SetExpr::source(),
+                counter: Some(fade),
+                amount: Some(Quantity::from(1)),
+            })),
+            otherwise: Some(Box::new(kir::Node::Do(sacrifice_this()))),
+        };
+        let program = SpellProgram::instructions(SpellTiming::Instant).with_instructions([
+            Instruction::Kernel {
+                source_block: block,
+                node,
+            },
+        ]);
+        Self::zone_trigger(
+            FunctioningZone::Battlefield,
+            kir::EventPattern::your_upkeep(),
+            None,
+            program,
+        )
     }
 
     /// CR 702.62a: "At the beginning of your upkeep, if this card is
@@ -248,16 +325,8 @@ impl TriggeredAbility {
     /// counter from it" and "When the last time counter is removed from this
     /// permanent, sacrifice it."
     pub fn vanishing(block: u32) -> [Self; 2] {
-        let program =
-            SpellProgram::instructions(SpellTiming::Instant).with_instructions([Instruction::act(
-                kir::Verb::Sacrifice {
-                    player: kir::PlayerExpr::you(Context::Triggered),
-                    count: Some(kir::Amount::fixed(1)),
-                    up_to: false,
-                    what: kir::SetExpr::source(),
-                },
-                block,
-            )]);
+        let program = SpellProgram::instructions(SpellTiming::Instant)
+            .with_instructions([Instruction::act(sacrifice_this(), block)]);
         [
             Self::upkeep_time_counter(FunctioningZone::Battlefield, has_time_counter(), block),
             Self::zone_trigger(
@@ -306,7 +375,7 @@ impl TriggeredAbility {
                     },
                 },
                 vec![kir::Change::AddKeywords {
-                    keywords: vec![KeywordAbility::Haste],
+                    keywords: vec![KeywordAbility::Haste.into()],
                 }],
             ),
             block,
@@ -455,20 +524,20 @@ impl TriggeredAbility {
             block,
         );
         let delayed = kir::Node::Delayed {
-            event: kir::DelayedEvent::step(
-                BeginningStep::EndOfCombat,
-                kir::PlayerExpr::EachPlayer,
-                None,
-            ),
+            ability: Box::new(Self::created(
+                kir::EventPattern::StepBegins {
+                    step: BeginningStep::EndOfCombat,
+                    active: kir::PlayerExpr::EachPlayer,
+                },
+                SpellProgram::instructions(SpellTiming::Instant).with_instructions([sacrifice]),
+            )),
+            waits: kir::Waits::next(),
             take: vec![kir::Take {
                 id: 0,
                 from: kir::TakeFrom::Event {
                     role: kir::EventObjectRole::Attacked,
                 },
             }],
-            program: Box::new(
-                SpellProgram::instructions(SpellTiming::Instant).with_instructions([sacrifice]),
-            ),
         };
         Self {
             chapter: None,
@@ -569,7 +638,7 @@ impl ActivatedAbility {
     pub fn unearth(block: u32, cost: ActivationCost<kir::Amount>) -> Self {
         let delayed = kir::Node::delayed_permanent_move(
             block,
-            kir::DelayedEvent::step(crate::BeginningStep::End, kir::PlayerExpr::EachPlayer, None),
+            crate::BeginningStep::End,
             kir::TakeFrom::Past {
                 of: kir::Past::Kept { id: 0 },
             },
@@ -581,13 +650,7 @@ impl ActivatedAbility {
                 source_block: block,
                 node: kir::Node::Do(kir::Verb::Move {
                     what: kir::SetExpr::source(),
-                    to: kir::Destination::Battlefield {
-                        controller: kir::PlayerExpr::you(Context::Activated),
-                        tapped: false,
-                        counters: vec![],
-                        attacking: None,
-                        face: kir::EntryFace::Front,
-                    },
+                    to: kir::Destination::battlefield(kir::PlayerExpr::you(Context::Activated)),
                 })
                 .keep(0),
             },
@@ -600,7 +663,7 @@ impl ActivatedAbility {
                     },
                     kir::Until::Indefinite,
                     vec![kir::Change::AddKeywords {
-                        keywords: vec![KeywordAbility::Haste],
+                        keywords: vec![KeywordAbility::Haste.into()],
                     }],
                 ),
                 block,
@@ -633,6 +696,7 @@ impl ActivatedAbility {
             name: None,
             functioning_zone: FunctioningZone::Graveyard,
             x_mana: 0,
+            spend_only: None,
             tap_generic: false,
             hybrid_mana: vec![],
             restriction: None,
@@ -644,19 +708,64 @@ impl ActivatedAbility {
     }
 }
 
-impl kir::Change {
-    /// CR 702.62a: gaining suspend in exile gives the card the keyword
-    /// and both triggers. Only a printed suspend cost allows hand exile.
-    pub fn suspend_grant(block: u32) -> Vec<Self> {
-        let trigger = |a| Self::GrantAbility {
-            ability: kir::GrantedAbility::Triggered(a),
+impl kir::Node {
+    /// CR 701.44a–c: `object` explores: reveal in place. With no land (even
+    /// an empty library) it gets its counter before the optional graveyard
+    /// move. `actor` binds its controller and `var` the revealed card.
+    pub fn explore(actor: u32, var: u32, object: kir::Ref) -> Self {
+        use kir::{
+            Amount, Atom, Cond, Destination, InspectSource, InspectVisibility, Node, PlayerExpr,
+            Pred, Ref, SetExpr, Verb,
         };
-        vec![
-            Self::AddKeywords {
-                keywords: vec![KeywordAbility::Suspend],
+        let viewer = PlayerExpr::Is {
+            who: Ref::BoundVar { id: actor },
+        };
+        let shown = |filter| SetExpr::Revealed {
+            var,
+            filter,
+            except: None,
+        };
+        let land = shown(Pred(vec![Atom::Type {
+            kind: CardKind::Land,
+        }]));
+        let other = shown(Pred::default());
+        let body = Node::Inspect {
+            var,
+            viewer: viewer.clone(),
+            visibility: InspectVisibility::Public,
+            source: InspectSource::LibraryTop {
+                player: viewer.clone(),
+                count: Amount::fixed(1),
+                until: None,
             },
-            trigger(TriggeredAbility::suspend_upkeep(block)),
-            trigger(TriggeredAbility::suspend_last_counter(block)),
-        ]
+            body: Box::new(Node::If {
+                condition: Cond::Exists { set: land.clone() },
+                then: Box::new(Node::Do(Verb::Move {
+                    what: land,
+                    to: Destination::OwnerHand,
+                })),
+                otherwise: Some(Box::new(Node::Seq(vec![
+                    Node::Do(Verb::put_counters(
+                        SetExpr::One { object },
+                        kir::CounterKind::PlusOnePlusOne,
+                        Amount::fixed(1),
+                    )),
+                    Node::Optional {
+                        chooser: viewer,
+                        up_to: false,
+                        node: Box::new(Node::Do(Verb::Move {
+                            what: other,
+                            to: Destination::OwnerGraveyard,
+                        })),
+                    },
+                ]))),
+            }),
+        };
+        Node::Perform {
+            actor,
+            participant: object,
+            action: kir::KeywordAction::Explore,
+            body: Box::new(body),
+        }
     }
 }

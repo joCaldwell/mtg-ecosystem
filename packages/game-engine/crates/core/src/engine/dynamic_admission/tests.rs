@@ -235,9 +235,12 @@ fn dynamic_pair_runtime_order_invariance_and_substitution() {
     let prep = pod.prepared;
     let mut g = Game::with_trace(prep.clone(), TraceMode::Off);
     assert_eq!(g.opening_library_sizes, [98, 99, 99, 99]);
-    let cols = g
-        .mana_colors(PlayerId(0), &ManaProduction::CommanderColor, None)
-        .unwrap();
+    let commander = ManaProduction::of([mtg_contracts::ManaOutput {
+        colors: mtg_contracts::ManaColors::Commander {},
+        amount: mtg_contracts::kir::Amount::fixed(1),
+        split: mtg_contracts::ManaSplit::One,
+    }]);
+    let cols = g.mana_colors(PlayerId(0), &commander, None).unwrap();
     assert_eq!(cols, [Color::W, Color::B, Color::G]);
     assert!(matches!(
         g.observe(PlayerId(1), Budget::unlimited()),

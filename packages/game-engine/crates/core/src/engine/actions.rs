@@ -44,15 +44,38 @@ pub enum StackKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         condition: Option<ConditionEvidence>,
     },
-    /// CR 614.6, 615.5: what a replacement or prevention effect does right
-    /// after its event. It is never on the stack.
-    Replacement {
+    /// Instructions that run at once and are never on the stack
+    /// ([`replacement::body`]).
+    Body {
         program: Box<SpellProgram>,
-        /// The event the effect changed.
+        /// The event a replacement effect changed; empty for a mana ability.
         binding: triggers::EventBinding,
+        by: BodyCause,
+    },
+}
+
+/// Whose instructions a body performs.
+#[mtg_de::via_value]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "cause", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BodyCause {
+    /// CR 614.6, 615.5: what a replacement or prevention effect does right
+    /// after its event.
+    Replacement {
         /// CR 614.5: the effects that changed that event, this one last.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         applied: Vec<ReplacementKey>,
+    },
+    /// CR 605.3b, 608.2c: what a mana ability does after adding its mana.
+    /// `index` is its place on the face the entry's source key names.
+    ManaAbility {
+        index: u32,
+        source_handles: Vec<publish::StoredObjectHandle>,
+    },
+    /// CR 605.4a, 608.2c: what a triggered mana ability does after adding
+    /// its mana.
+    ManaTrigger {
+        source_handles: Vec<publish::StoredObjectHandle>,
     },
 }
 impl StackKind {
@@ -69,7 +92,7 @@ impl StackKind {
             Self::Spell => Some(StackTargetClass::Spell),
             Self::Activated { .. } => Some(StackTargetClass::ActivatedAbility),
             Self::Triggered { .. } => Some(StackTargetClass::TriggeredAbility),
-            Self::Replacement { .. } => None,
+            Self::Body { .. } => None,
         }
     }
 
@@ -116,7 +139,7 @@ impl StackKind {
         match self {
             Self::Activated { grantor, .. } => grantor.as_deref().map(|record| &record.grantor),
             Self::Triggered { grantor, .. } => grantor.as_deref(),
-            Self::Spell | Self::Replacement { .. } => None,
+            Self::Spell | Self::Body { .. } => None,
         }
     }
 
@@ -127,7 +150,7 @@ impl StackKind {
             Self::Activated { source_handles, .. } | Self::Triggered { source_handles, .. } => {
                 source_handles
             }
-            Self::Spell | Self::Replacement { .. } => return false,
+            Self::Spell | Self::Body { .. } => return false,
         };
         self.grantor_facts()
             .is_some_and(|grantor| grantor.granted_by(source, handles))
@@ -143,7 +166,7 @@ impl StackKind {
                 ability: EffectiveTriggerAbility::Granted { key, .. },
                 ..
             } => Some(*key),
-            Self::Triggered { .. } | Self::Spell | Self::Replacement { .. } => None,
+            Self::Triggered { .. } | Self::Spell | Self::Body { .. } => None,
         }
     }
 }
@@ -435,7 +458,7 @@ fn top_has_target_domain(txn: &RulesTxn) -> Result<bool, String> {
             modal,
             top.controller,
             &source,
-            Some(top.source_id()?),
+            top.source,
             top.declaration.options.as_deref().unwrap_or_default(),
             // CR 603.3d: a modal trigger's mode targets read its event too.
             Some(top),
@@ -444,13 +467,7 @@ fn top_has_target_domain(txn: &RulesTxn) -> Result<bool, String> {
     let program = txn.program_for(top)?;
     let source = txn.targeting_characteristics(top)?;
     // CR 603.3d: a trigger's targets read its frozen event.
-    txn.has_target_domain(
-        program,
-        top.controller,
-        &source,
-        Some(top.source_id()?),
-        Some(top),
-    )
+    txn.has_target_domain(program, top.controller, &source, top.source, Some(top))
 }
 /// CR 115.4, 601.2c: how many distinct members one counted or variable
 /// occurrence may announce: the objects `legal` admits and, for "any target",
@@ -768,7 +785,17 @@ fn validate_activation(
             ability.keyword,
             mana.as_ref(),
         )? {
-            return Err("no payable chosen-object cost".into());
+            let taps = ability.cost.taps_source();
+            let now = txn.eligible_cost_objects(player, object, cost, taps, true)?;
+            // Any other term may be paid with the source where it is.
+            let keeps = (ability.cost.0.iter()).any(|term| {
+                term.chosen_object().is_none() && !matches!(term, CostTerm::Mana { .. })
+            });
+            if mana.is_some_and(|mana| mana == zero_mana_cost())
+                || !chosen_cost::count_in_reach(txn, player, cost, now, keeps.then_some(object))?
+            {
+                return Err("no payable chosen-object cost".into());
+            }
         }
     }
     let source = txn.color_layer(object)?;
@@ -1045,7 +1072,7 @@ fn validate_resolving_children(
         {
             return Err("snapshot resolving owner/child binding".into());
         }
-    } else if txn.invocation_lives(entry) && !matches!(entry.kind, StackKind::Replacement { .. }) {
+    } else if txn.invocation_lives(entry) && !matches!(entry.kind, StackKind::Body { .. }) {
         return Err("snapshot detached invocation invariant".into());
     }
     Ok(())

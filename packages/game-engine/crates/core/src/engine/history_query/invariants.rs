@@ -195,14 +195,10 @@ fn validate_cast_record<'a>(
 ) -> Result<bool, String> {
     let rules = &txn.state.rules;
     txn.validate_history_appearance(&cast.spell, record.turn)?;
-    if let Some(units) = cast.spend_triggers.last() {
-        let mut spent_total = Quantity::zero();
-        for value in cast.spent.values() {
-            spent_total.add(value);
-        }
-        if Quantity::from_u64(u64::from(units.end)) > spent_total {
-            return Err("snapshot mana trigger units exceed committed payment".into());
-        }
+    if let Some(units) = cast.spend_triggers.last()
+        && Quantity::from_u64(u64::from(units.end)) > cast.spent.total()
+    {
+        return Err("snapshot mana trigger units exceed committed payment".into());
     }
     casts.insert(id, (record.turn, cast));
     Ok(id.0 < rules.next_stack_id
@@ -212,7 +208,7 @@ fn validate_cast_record<'a>(
         && valid_player(cast.active)
         && (cast.announcement_sha256.is_none() || txn.has_frozen_cast(id))
         && !cast.mana_value.is_negative()
-        && cast.spent.values().all(|value| !value.is_negative())
+        && cast.spent == cast.spent.remembered()
         && {
             let mut start = 0;
             cast.spend_triggers.iter().all(|units| {
@@ -432,7 +428,7 @@ fn validate_keyword_action_fact<'a>(
         {
             return Err(invalid());
         }
-    } else if action != mtg_contracts::kir::KeywordAction::Surveil
+    } else if !action.stands_alone()
         && txn
             .sampled_history_origin
             .is_none_or(|origin| record.turn > origin)
@@ -593,6 +589,13 @@ pub(super) fn validate_history(txn: &RulesTxn) -> Result<(), String> {
             (HistoryId::TargetUpdate(id), HistoryFact::TargetUpdate { update }) => {
                 seen.insert((&record.id, 0))
                     && spell_copy::valid_target_update(txn, *id, record.player, update)?
+            }
+            (HistoryId::Targeting(id), HistoryFact::Targeted { objects, .. }) => {
+                id.targeting.0 < rules.next_stack_id
+                    && seen.insert((&record.id, 0))
+                    && !objects.is_empty()
+                    && objects.is_sorted_by(|left, right| left < right)
+                    && (objects.iter()).all(|id| rules.cards.contains_key(&id.card))
             }
             (HistoryId::Activation(id), HistoryFact::Activated { from, payment }) => {
                 id.0 < rules.next_stack_id

@@ -112,11 +112,11 @@ fn replacements_that_do_something_else_instead() {
             "zone 2=G0; tok 0:Zombie Token=1; tok 1=0",
         ),
         (
-            "Leyline exiles only what goes to an opponent's graveyard",
+            "two Leylines exile only what goes to an opponent's graveyard, and ask nothing",
             &[LEYLINE],
-            "any; 0B Leyline of the Void; 1B Grizzly Bears; 0H Murder; 0B Swamp*3; libs Island*6",
-            "play 2 t=1 pay=3,4,5; settle",
-            "zone 1=E; zone 2=G0",
+            "any; 0B Leyline of the Void*2; 1B Grizzly Bears; 0H Murder; 0B Swamp*3; libs Island*6",
+            "play 3 t=2 pay=4,5,6; settle",
+            "zone 2=E; zone 3=G0",
         ),
         (
             "a milled Colossus is shuffled into its owner's library",
@@ -457,7 +457,7 @@ fn chosen_creature_type_mana_can_only_pay_the_linked_purchase() {
         let Shape::Pay { pool, .. } = &g.req().shape else {
             panic!()
         };
-        assert_eq!(pool.restricted.len(), usize::from(ok));
+        assert_eq!(pool.has_rules(), ok);
         exec(&mut g, "finish_undo");
         g.req();
         if ok {

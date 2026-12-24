@@ -24,6 +24,7 @@ mod targets;
 mod triggers;
 
 pub(in crate::kir) use costs::given_cost_admitted;
+pub(in crate::kir) use programs::modal_shape;
 pub(super) use programs::program;
 pub(crate) use shells::{labels_fit, validate, validate_detached};
 pub use targets::Route;
@@ -69,7 +70,7 @@ fn attachment_source(d: &Definition, program: &SpellProgram) -> Result<(), Strin
                 node.any_verb(&mut |verb| {
                     matches!(verb,
             kir::Verb::Attach { what: kir::Ref::Source, to }
-                if !c.has_supported_aura_subtypes() || matches!(to, kir::Ref::BoundVar { .. }))
+                if !c.is_aura() || matches!(to, kir::Ref::BoundVar { .. }))
                 })
             })
     {
@@ -110,7 +111,6 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
 /// CR 602.2, 603.1, 605.3: the decision and resolution surfaces of a face's
 /// own mana, activated and triggered abilities.
 pub(super) fn ability_surfaces(d: &Definition) -> Result<(), String> {
-    keywords::paired_keywords(d)?;
     mana::check_printed_mana(d)?;
     u32::try_from(d.activated.len()).map_err(|_| "activated ability index limit")?;
     for a in &d.activated {

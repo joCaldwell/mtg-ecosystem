@@ -21,15 +21,18 @@ mod choose;
 pub(super) mod contribution;
 mod mana;
 mod payable;
+mod reach;
 mod record;
 mod validate;
 
 pub(super) use ceiling::{
-    Bound, ManaCeiling, bound_short, life_ceiling, life_in_reach, mana_ceiling, power_may_rise,
+    Bound, ManaCeiling, Supply, bound_short, life_ceiling, life_in_reach, mana_ceiling,
+    power_may_rise, uses_staying,
 };
 pub(super) use choose::{coverable, pay_chosen_costs, pick_reason, reverse_unpayable_choice};
 pub(super) use mana::{ChosenFunding, FundingVerdict};
 pub(super) use payable::SpellPayer;
+pub(super) use reach::count_in_reach;
 pub(super) use record::payment_reads;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -184,7 +187,7 @@ impl RulesTxn {
         source: ObjectId,
         terms: &ActivationCost<A>,
         cost: &ChosenObjectCost,
-        label: Option<ActivationKeyword>,
+        label: Option<KeywordAbility>,
         mana: Option<&ManaCost>,
     ) -> Result<bool, String> {
         can_choose_cost(self, player, source, terms, cost, label, mana)
@@ -348,9 +351,10 @@ pub(super) fn take_all(
     selected: &mut [Vec<ObjectId>],
 ) -> Result<(), String> {
     let terms = txn.choosing_terms(entry)?;
+    let payer = (entry.controller, entry.source_id()?);
     for (index, term) in terms.iter().enumerate().take(selected.len()) {
         if term.chosen_object().is_some_and(|cost| cost.takes_all()) {
-            selected[index] = left_for(txn, entry, &terms, selected, index)?;
+            selected[index] = left_for(txn, payer, &terms, selected, index)?;
         }
     }
     Ok(())
@@ -586,6 +590,12 @@ fn cost_candidate(
             from: CostCardZone::Graveyard,
         } => object.zone == (Zone::Graveyard { owner: player }),
         Exile {
+            from: CostCardZone::BattlefieldOrGraveyard,
+        } => {
+            object.zone == (Zone::Graveyard { owner: player })
+                || object.present_on_battlefield() && object.controller == player
+        }
+        Exile {
             from: CostCardZone::Hand,
         } => object.zone == (Zone::Hand { owner: player }),
         // CR 601.2h: a permanent reserved to tap for convoke or improvise
@@ -600,7 +610,7 @@ fn cost_candidate(
     // state-based actions make it cease to exist outside the battlefield.
     matches_zone
         && (!receipt
-            || cost.action.takes_permanents()
+            || object.zone == Zone::Battlefield
             || !txn.state.rules.tokens.contains_key(&object.id.card))
         && {
             let facts = txn.object_facts(object);
@@ -614,7 +624,7 @@ fn cost_candidate(
 }
 /// The keyword of the activation being paid for, which decides what a
 /// creature contributes to its total-power cost.
-fn activation_label(txn: &RulesTxn) -> Result<Option<ActivationKeyword>, String> {
+fn activation_label(txn: &RulesTxn) -> Result<Option<KeywordAbility>, String> {
     Ok(txn.entry_activated(txn.top()?)?.keyword)
 }
 /// CR 601.2h, 702.122a: a member is possible if it can reach the
@@ -623,7 +633,7 @@ fn total_power_choices(
     txn: &RulesTxn,
     eligible: &[ObjectId],
     minimum: u32,
-    label: Option<ActivationKeyword>,
+    label: Option<KeywordAbility>,
 ) -> Result<Vec<(ObjectId, Quantity)>, String> {
     let required = Quantity::from(i64::from(minimum));
     let mut possible = Quantity::zero();
@@ -651,7 +661,7 @@ fn can_choose_cost<A: LifeAmount>(
     source: ObjectId,
     terms: &ActivationCost<A>,
     cost: &ChosenObjectCost,
-    label: Option<ActivationKeyword>,
+    label: Option<KeywordAbility>,
     mana: Option<&ManaCost>,
 ) -> Result<bool, String> {
     let eligible = txn.eligible_cost_objects(player, source, cost, terms.taps_source(), true)?;
@@ -668,7 +678,7 @@ fn can_choose_cost<A: LifeAmount>(
             mana,
             ChosenFunding {
                 player,
-                use_on: txn.activation_mana_use(source, None)?,
+                use_on: txn.activation_mana_use(player, source)?,
                 cost,
                 eligible: &eligible,
                 reserved_tap: terms.taps_source().then_some(source),
@@ -705,12 +715,12 @@ pub(super) fn picks_payable(
         let payable = match term.chosen_object() {
             // CR 601.2h: a random cost is drawn from what the others leave.
             Some(cost) if cost.random && picked.is_empty() => {
-                let pool = left_for(txn, entry, terms, selected, index)?;
+                let pool = left_for(txn, (player, source), terms, selected, index)?;
                 pool.len() >= cost.locked_count()? as usize
             }
             // CR 601.2h: it is filled once every other group is picked.
             Some(cost) if cost.takes_all() => {
-                *picked == left_for(txn, entry, terms, selected, index)?
+                *picked == left_for(txn, (player, source), terms, selected, index)?
                     || picked.is_empty() && terms.len() < txn.choosing_terms(entry)?.len()
             }
             Some(cost) => {
@@ -736,14 +746,13 @@ pub(super) fn picks_payable(
 /// cost gives up. Ascending.
 pub(super) fn left_for(
     txn: &RulesTxn,
-    entry: &StackInstance,
+    (player, source): (PlayerId, ObjectId),
     terms: &[CostTerm],
     selected: &[Vec<ObjectId>],
     index: usize,
 ) -> Result<Vec<ObjectId>, String> {
     let cost =
         (terms.get(index).and_then(CostTerm::chosen_object)).ok_or("missing unasked cost")?;
-    let (player, source) = (entry.controller, entry.source_id()?);
     let mut pool = txn.eligible_cost_objects(player, source, cost, false, true)?;
     for (other, (term, picked)) in terms.iter().zip(selected).enumerate() {
         let gone = |other: &ChosenObjectCost| rivals(other, cost);

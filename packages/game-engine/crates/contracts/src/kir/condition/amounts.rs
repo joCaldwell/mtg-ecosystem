@@ -107,7 +107,7 @@ impl Checker<'_> {
             // one player of a domain, each bound in turn as `var`.
             Amount::Greatest {
                 var,
-                over: Domain::Players { players },
+                over: Domain::Players { players, .. },
                 of,
             } => {
                 require(
@@ -208,6 +208,13 @@ impl Checker<'_> {
                     "devotion",
                 )
             }
+            // CR 208.1, 608.2h: the source's own power or toughness, as it
+            // is or last was. A source without one has nothing to compare:
+            // both the comparison and its negation are then unmet.
+            Amount::SignedStatOf {
+                object: Ref::Source,
+                stat: Stat::Power | Stat::Toughness,
+            } if let CondSite::Trigger { pattern } = self.site => trigger_source(pattern),
             Amount::History { query } => self.history(query),
             _ => Err(unread("amount")),
         }?;

@@ -34,12 +34,6 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.warning > span { font-size: var(--game-text-small); }
-.warning > span > :last-child { display: none; }
-@container (width < 10rem) {
-  .warning > span > :first-child { display: none; }
-  .warning > span > :last-child { display: inline; }
-}
 .stack { display: flex; align-items: flex-end; gap: .25em; white-space: nowrap; }
 .warning + .stack { font-size: var(--game-text-small); }
 .notes { display: flex; flex: 1 1 0; align-items: center; justify-content: flex-end; gap: 6px; min-inline-size: 0; }

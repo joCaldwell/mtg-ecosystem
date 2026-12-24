@@ -848,8 +848,6 @@ fn sync_visible_player_in_place(
         lost_to_oracle_id,
         life,
         mana,
-        restricted_mana,
-        emptying_mana,
         hand_count,
         library_count,
         cant_lose_life,
@@ -889,12 +887,6 @@ fn sync_visible_player_in_place(
     if old.mana != *mana {
         target.mana.clone_from(mana);
     }
-    if old.restricted_mana != *restricted_mana {
-        target.restricted_mana.clone_from(restricted_mana);
-    }
-    if old.emptying_mana != *emptying_mana {
-        target.emptying_mana.clone_from(emptying_mana);
-    }
     if old.keywords != *keywords {
         target.keywords.clone_from(keywords);
     }
@@ -916,6 +908,7 @@ fn sync_visible_object_in_place(
         entry_selection,
         entered_this_turn,
         mana_ability_used,
+        limited_abilities,
         attached_to,
         attached_player,
         attachments,
@@ -1018,6 +1011,9 @@ fn sync_visible_object_in_place(
     }
     if old.statics != *statics {
         target.statics.clone_from(statics);
+    }
+    if old.limited_abilities != *limited_abilities {
+        target.limited_abilities.clone_from(limited_abilities);
     }
     if old.gained_abilities != *gained_abilities {
         target.gained_abilities.clone_from(gained_abilities);
@@ -3388,6 +3384,7 @@ impl PublicViewCache {
         let inserted = slot.insert(CachedSeatObservation {
             stored: stored.clone(),
             observation: Observation {
+                card_looks: Default::default(),
                 combat_forecast: vec![],
                 observation_version,
                 decision_context,
@@ -3406,6 +3403,8 @@ impl PublicViewCache {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommittedObservation {
     pub(in crate::engine) view: StoredPermittedView,
+    /// `Observation::card_looks`, which only the host sets and writes out.
+    pub card_looks: Arc<BTreeMap<ObjectHandle, String>>,
     pub combat_forecast: Vec<CombatForecast>,
     pub decision: Option<Decision<Viewer>>,
     pub decision_context: Option<DecisionContext>,
@@ -3416,6 +3415,7 @@ impl CommittedObservation {
     pub fn from_observation(observation: Observation) -> Self {
         Self {
             view: StoredPermittedView::from(observation.view),
+            card_looks: Arc::new(observation.card_looks),
             combat_forecast: observation.combat_forecast,
             decision: observation.decision,
             decision_context: observation.decision_context,
@@ -3443,8 +3443,10 @@ impl CommittedObservation {
         self.view.stack.len == 0
     }
 
+    /// What a policy or the autopilot reads: no looks, so none can depend on one.
     pub fn to_observation(&self) -> Observation {
         Observation {
+            card_looks: Default::default(),
             combat_forecast: self.combat_forecast.clone(),
             observation_version: self.observation_version,
             decision_context: self.decision_context.clone(),
@@ -3456,6 +3458,13 @@ impl CommittedObservation {
     /// Streams exact canonical lexical-key JSON for `Observation`.
     pub fn write_canonical<W: Write>(&self, writer: &mut W) -> Result<(), String> {
         writer.write_all(b"{").map_err(|e| e.to_string())?;
+        if !self.card_looks.is_empty() {
+            writer
+                .write_all(br#""card_looks":"#)
+                .map_err(|e| e.to_string())?;
+            write_canonical_field(writer, &*self.card_looks)?;
+            writer.write_all(b",").map_err(|e| e.to_string())?;
+        }
         if !self.combat_forecast.is_empty() {
             writer
                 .write_all(br#""combat_forecast":"#)
@@ -3492,6 +3501,11 @@ impl CommittedObservation {
     pub fn write_canonical_checked(&self, buf: &mut Vec<u8>) -> Result<bool, String> {
         let mut all_safe = true;
         buf.push(b'{');
+        if !self.card_looks.is_empty() {
+            buf.extend_from_slice(br#""card_looks":"#);
+            write_canonical_field(buf, &*self.card_looks)?;
+            buf.push(b',');
+        }
         if !self.combat_forecast.is_empty() {
             buf.extend_from_slice(br#""combat_forecast":"#);
             let start = buf.len();
@@ -3547,6 +3561,9 @@ impl CommittedObservation {
         };
 
         // 1. Top-level Observation `set` and `remove` (excluding `view`).
+        let looks_changed = previous.card_looks != self.card_looks;
+        let looks_removed = looks_changed && self.card_looks.is_empty();
+        let looks_set = looks_changed && !looks_removed;
         let forecast_changed = previous.combat_forecast != self.combat_forecast;
         let forecast_removed = forecast_changed && self.combat_forecast.is_empty();
         let forecast_set = forecast_changed && !forecast_removed;
@@ -3555,11 +3572,21 @@ impl CommittedObservation {
         let ctx_set =
             self.decision_context.is_some() && previous.decision_context != self.decision_context;
         let version_changed = previous.observation_version != self.observation_version;
-        if forecast_set || decision_changed || ctx_set || version_changed {
+        if looks_set || forecast_set || decision_changed || ctx_set || version_changed {
             sep(writer, &mut wrote_section)?;
             writer.write_all(br#""set":{"#).map_err(|e| e.to_string())?;
             let mut first = true;
+            if looks_set {
+                first = false;
+                writer
+                    .write_all(br#""card_looks":"#)
+                    .map_err(|e| e.to_string())?;
+                write_canonical_field(writer, &*self.card_looks)?;
+            }
             if forecast_set {
+                if !first {
+                    writer.write_all(b",").map_err(|e| e.to_string())?;
+                }
                 first = false;
                 writer
                     .write_all(br#""combat_forecast":"#)
@@ -3602,17 +3629,22 @@ impl CommittedObservation {
             }
             writer.write_all(b"}").map_err(|e| e.to_string())?;
         }
-        let removed = match (forecast_removed, ctx_removed) {
-            (true, true) => r#""remove":["combat_forecast","decision_context"]"#,
-            (true, false) => r#""remove":["combat_forecast"]"#,
-            (false, true) => r#""remove":["decision_context"]"#,
-            (false, false) => "",
-        };
+        let mut removed = vec![];
+        for (gone, key) in [
+            (looks_removed, "card_looks"),
+            (forecast_removed, "combat_forecast"),
+            (ctx_removed, "decision_context"),
+        ] {
+            if gone {
+                removed.push(key);
+            }
+        }
         if !removed.is_empty() {
             sep(writer, &mut wrote_section)?;
             writer
-                .write_all(removed.as_bytes())
+                .write_all(br#""remove":"#)
                 .map_err(|e| e.to_string())?;
+            write_canonical_field(writer, &removed)?;
         }
 
         // 2. Compare `objects` (keyed by unique handle).

@@ -121,7 +121,7 @@ pub(super) fn admitted(left: &Definition, right: &Definition) -> Result<(), Fail
             || !h.triggered.is_empty()
             || !h.static_abilities.is_empty()
             || !h.mana_abilities.is_empty()
-            || !h.keywords.is_empty()
+            || h.keywords.iter().any(|k| k.name != KeywordAbility::Fuse)
             || !h.protection_qualities.is_empty()
             || !h.cast_options.is_empty()
             || h.only_from_graveyard

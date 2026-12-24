@@ -7,12 +7,16 @@ use crate::{
     policy::SeatMode,
     protocol::{ResumeState, RulesResult},
     registry::MatchRegistry,
-    start::{MAX_BOARD_REQUEST_BYTES, MAX_REQUEST_BYTES, MAX_START_BYTES, MatchStart, bounded},
+    start::{
+        BoardLooks, DeckLooks, MAX_BOARD_REQUEST_BYTES, MAX_REQUEST_BYTES, MAX_START_BYTES,
+        MatchStart, bounded, no_looks,
+    },
     worker::ClockControl,
 };
 use mtg_core::{BoardStart, Decklist, MatchConfig, PlayerId, match_profile, validate_pod};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeMap,
     fs::{self, File, OpenOptions},
     io::{BufRead, Read, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
@@ -44,9 +48,15 @@ pub struct Binding {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BindingStart {
-    Decks([Decklist; 4]),
+    Decks {
+        decks: [Decklist; 4],
+        #[serde(default, skip_serializing_if = "no_looks")]
+        looks: DeckLooks,
+    },
     Board {
         board: Box<BoardStart>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        looks: BoardLooks,
         /// Seats 1-3; an unused seat's mode says nothing.
         opponents: [SeatMode; 3],
     },
@@ -55,13 +65,13 @@ impl BindingStart {
     /// The most one request line carrying this start may hold.
     pub(crate) fn max_request_bytes(&self) -> usize {
         match self {
-            Self::Decks(_) => MAX_REQUEST_BYTES,
+            Self::Decks { .. } => MAX_REQUEST_BYTES,
             Self::Board { .. } => MAX_BOARD_REQUEST_BYTES,
         }
     }
     pub(crate) fn seats(&self) -> [SeatMode; 4] {
         let [a, b, c] = match self {
-            Self::Decks(_) => [SeatMode::Bot; 3],
+            Self::Decks { .. } => [SeatMode::Bot; 3],
             Self::Board { opponents, .. } => *opponents,
         };
         [SeatMode::Person, a, b, c]
@@ -244,13 +254,16 @@ pub fn check(binding: &Binding) -> Result<MatchStart, String> {
     {
         return Err("lifecycle catalog differs".into());
     }
-    let decks = match &binding.start {
-        BindingStart::Decks(decks) => decks,
-        BindingStart::Board { board, opponents }
-            if dynamic && bounded(board) && !opponents.contains(&SeatMode::Person) =>
-        {
-            let board = board.clone();
-            return Ok(MatchStart::Board { board, seed });
+    let (decks, looks) = match &binding.start {
+        BindingStart::Decks { decks, looks } => (decks, looks.clone()),
+        BindingStart::Board {
+            board,
+            looks,
+            opponents,
+        } if dynamic && bounded(board) && !opponents.contains(&SeatMode::Person) => {
+            let (board, looks) = (board.clone(), looks.clone());
+            let start = MatchStart::Board { board, looks, seed };
+            return start.check_looks().map(|()| start);
         }
         BindingStart::Board { .. } => return Err("unsupported lifecycle board".into()),
     };
@@ -265,12 +278,14 @@ pub fn check(binding: &Binding) -> Result<MatchStart, String> {
         }
     }
     if dynamic {
-        return Ok(MatchStart::Decks(MatchConfig {
+        let config = MatchConfig {
             profile: binding.profile.clone(),
             decks: decks.clone(),
             starting_player: PlayerId(0),
             seed,
-        }));
+        };
+        let start = MatchStart::Decks { config, looks };
+        return start.check_looks().map(|()| start);
     }
     let p = match_profile(&binding.profile).ok_or("unsupported lifecycle profile")?;
     if p.catalog_sha256 != binding.catalog_sha256 {
@@ -281,7 +296,8 @@ pub fn check(binding: &Binding) -> Result<MatchStart, String> {
     let mut config = MatchConfig::for_profile(&binding.profile, seed, PlayerId(0)).map_err(err)?;
     config.decks = decks.clone();
     validate_pod(p.catalog(), &config).map_err(|_| "unsupported lifecycle deck")?;
-    Ok(MatchStart::Decks(config))
+    let start = MatchStart::Decks { config, looks };
+    start.check_looks().map(|()| start)
 }
 /// The match's start, with the seed drawn when it was first saved. The saved
 /// binding and start never change; only the generation does.

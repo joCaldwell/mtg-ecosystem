@@ -6,12 +6,12 @@ use super::{
 };
 use crate::engine::decision_context::player_name;
 use crate::engine::{
-    Candidate, Decision, DecisionContext, ObjectId, OrderDirection, Reason, RulesTxn, Shape, Slot,
-    Space, Viewer, VisiblePickFate, Zone,
+    Candidate, Decision, DecisionContext, ObjectId, OrderDirection, PlayerId, Reason, RulesTxn,
+    Shape, Slot, Space, Viewer, VisiblePickFate, Zone,
 };
 use mtg_contracts::kir::{
-    Atom, ChoiceBy, ChoiceDomain, Destination, Domain, Node, PlayerExpr, Pred, Ref, SetExpr, Verb,
-    ZoneExpr,
+    Atom, ChoiceBy, ChoiceDomain, Destination, Domain, LibraryPlace, Node, PlayerExpr, Pred, Ref,
+    SearchGroup, SetExpr, Verb, ZoneExpr,
 };
 use mtg_view::{ChooseValueKind, LibraryPartitionEnd};
 use std::borrow::Cow;
@@ -64,21 +64,27 @@ pub(super) fn destination(to: &Destination) -> &'static str {
     use Destination::*;
     match to {
         OwnerHand => "Put into hand",
-        OwnerLibraryTop => "Put on top of the library",
-        OwnerLibraryBottom | OwnerLibraryBottomRandom => "Put on the bottom of the library",
-        OwnerLibraryNth { depth: 2 } => "Put second from the top of the library",
-        OwnerLibraryNth { depth: 3 } => "Put third from the top of the library",
-        OwnerLibraryNth { depth: 4 } => "Put fourth from the top of the library",
-        OwnerLibraryNth { depth: 5 } => "Put fifth from the top of the library",
-        OwnerLibraryNth { depth: 6 } => "Put sixth from the top of the library",
-        OwnerLibraryNth { depth: 7 } => "Put seventh from the top of the library",
-        OwnerLibraryNth { .. } => "Put into the library",
-        OwnerLibraryShuffled => "Shuffle into the library",
+        Library { at, .. } => match at {
+            LibraryPlace::Top => "Put on top of the library",
+            LibraryPlace::Bottom => "Put on the bottom of the library",
+            LibraryPlace::Nth { depth: 2 } => "Put second from the top of the library",
+            LibraryPlace::Nth { depth: 3 } => "Put third from the top of the library",
+            LibraryPlace::Nth { depth: 4 } => "Put fourth from the top of the library",
+            LibraryPlace::Nth { depth: 5 } => "Put fifth from the top of the library",
+            LibraryPlace::Nth { depth: 6 } => "Put sixth from the top of the library",
+            LibraryPlace::Nth { depth: 7 } => "Put seventh from the top of the library",
+            LibraryPlace::Nth { .. } => "Put into the library",
+            LibraryPlace::Shuffled { .. } => "Shuffle into the library",
+        },
         OwnerGraveyard => "Put into the graveyard",
+        Command => "Put into the command zone",
         OneTappedRestOwnerHand => "Put one into play tapped and the rest into hand",
         Battlefield { tapped: true, .. } => "Put into play tapped",
-        Battlefield { .. } | BattlefieldWithEffects { .. } => "Put into play",
-        ExileLinkedToSource { face_down: true } => "Exile face down",
+        Battlefield { .. } => "Put into play",
+        ExileLinkedToSource { face_down: true }
+        | Exile {
+            face_down: true, ..
+        } => "Exile face down",
         Exile { .. } | ExileUntilSourceLeaves | ExileLinkedToSource { .. } => "Exile",
     }
 }
@@ -110,14 +116,15 @@ pub(super) fn unmoved(to: &Destination) -> &'static str {
     use Destination::*;
     match to {
         OwnerHand => "Don't put into hand",
-        OwnerLibraryTop => "Don't put on top",
-        OwnerLibraryBottom | OwnerLibraryBottomRandom => "Don't put on the bottom",
-        OwnerLibraryNth { .. } => "Don't put into the library",
-        OwnerLibraryShuffled => "Don't shuffle in",
+        Library { at, .. } => match at {
+            LibraryPlace::Top => "Don't put on top",
+            LibraryPlace::Bottom => "Don't put on the bottom",
+            LibraryPlace::Nth { .. } => "Don't put into the library",
+            LibraryPlace::Shuffled { .. } => "Don't shuffle in",
+        },
         OwnerGraveyard => "Don't put into the graveyard",
-        OneTappedRestOwnerHand | Battlefield { .. } | BattlefieldWithEffects { .. } => {
-            "Don't put into play"
-        }
+        Command => "Don't put into the command zone",
+        OneTappedRestOwnerHand | Battlefield { .. } => "Don't put into play",
         Exile { .. } | ExileUntilSourceLeaves | ExileLinkedToSource { .. } => "Don't exile",
     }
 }
@@ -216,26 +223,38 @@ fn fate(node: &Node) -> Option<VisiblePickFate> {
     moves_chosen(what, *var).then_some(fate)
 }
 
-/// CR 608.2c: where the next step puts the looked-at cards a pick leaves.
+/// CR 608.2c: where the looked-at cards a pick leaves go: in a later step of
+/// the pick itself, or in the step after it.
 fn left(txn: &RulesTxn, node: &Node) -> Option<String> {
     let Node::Choose {
+        var: picked,
         domain:
             ChoiceDomain::Objects {
                 set: SetExpr::Revealed { var: shown, .. },
                 ..
             },
+        body,
         ..
     } = node
     else {
         return None;
     };
-    match offers::next_step(txn, txn.active_kernel_task()?)?.verb()? {
+    let unpicked = |step: &Node, beside| match step.verb()? {
         Verb::Move {
-            what: SetExpr::Revealed { var, filter, .. },
+            what:
+                SetExpr::Revealed {
+                    var,
+                    filter,
+                    except,
+                },
             to,
-        } if var == shown && filter.is_empty() => Some(format!("The rest: {}", destination(to))),
+        } if var == shown && filter.is_empty() && *except == beside => Some(destination(to)),
         _ => None,
-    }
+    };
+    let to = (offers::steps(body).into_iter())
+        .find_map(|step| unpicked(step, Some(*picked)))
+        .or_else(|| unpicked(offers::next_step(txn, txn.active_kernel_task()?)?, None))?;
+    Some(format!("The rest: {to}"))
 }
 
 /// CR 608.2c: what a keeping choice's instruction does to what is not chosen.
@@ -294,7 +313,7 @@ fn counted_action(node: &Node, min: u32, max: u32) -> Option<String> {
         .filter(|words| words.chars().count() <= PROMPT_LIMIT)
 }
 
-/// The one graveyard, hand or exile every offered card is in, as the player
+/// The one graveyard, hand, exile or command zone every offered card is in, as the player
 /// who chooses reads it.
 fn one_place(txn: &RulesTxn, d: &Decision<Viewer>) -> Option<String> {
     let mut zones = d.candidates.iter().map(|row| {
@@ -312,6 +331,7 @@ fn one_place(txn: &RulesTxn, d: &Decision<Viewer>) -> Option<String> {
         Zone::Graveyard { owner } => (owner, "graveyard"),
         Zone::Hand { owner } => (owner, "hand"),
         Zone::Exile => return Some("exile".into()),
+        Zone::Command { .. } => return Some("the command zone".into()),
         _ => return None,
     };
     Some(if owner == d.player {
@@ -346,10 +366,7 @@ pub(super) fn pick_route<'a, S: Space>(
     let whole = match to {
         OwnerHand
         | OwnerGraveyard
-        | OwnerLibraryTop
-        | OwnerLibraryBottom
-        | OwnerLibraryBottomRandom
-        | OwnerLibraryShuffled
+        | Command
         | OneTappedRestOwnerHand
         | Exile { .. }
         | ExileUntilSourceLeaves
@@ -360,14 +377,18 @@ pub(super) fn pick_route<'a, S: Space>(
             counters,
             attacking,
             face,
+            attached: None,
+            changes,
             ..
         } => {
-            counters.is_empty()
+            changes.is_empty()
+                && counters.is_empty()
                 && attacking.is_none()
                 && face.is_front()
                 && chooser.is_none_or(|p| p == controller)
         }
-        BattlefieldWithEffects { .. } | OwnerLibraryNth { .. } => false,
+        Battlefield { .. } => false,
+        Library { at, .. } => !matches!(at, LibraryPlace::Nth { .. }),
     };
     whole.then_some(PickRoute::To(to))
 }
@@ -386,11 +407,19 @@ fn chosen_kinds(node: Option<&Node>, min: u32, max: u32, fits: impl Fn(&str) -> 
         Some(Node::Choose {
             domain:
                 ChoiceDomain::Objects {
-                    set: SetExpr::Matching { filter, zone },
+                    set:
+                        SetExpr::Matching {
+                            filter,
+                            zone:
+                                ZoneExpr::Graveyards
+                                | ZoneExpr::Graveyard { .. }
+                                | ZoneExpr::Hand { .. }
+                                | ZoneExpr::Command { .. },
+                        },
                     ..
                 },
             ..
-        }) if *zone == ZoneExpr::Graveyards => ("card", Some(filter)),
+        }) => ("card", Some(filter)),
         Some(Node::Choose {
             domain:
                 ChoiceDomain::Objects {
@@ -425,6 +454,44 @@ fn chosen_kinds(node: Option<&Node>, min: u32, max: u32, fits: impl Fn(&str) -> 
     }
 }
 
+/// What ties the cards of a search that asks for them one at a time.
+fn found_so_far(
+    txn: &RulesTxn,
+    group: Option<&SearchGroup>,
+    so_far: Option<(&[ObjectId], u32)>,
+) -> Option<String> {
+    match group? {
+        SearchGroup::DifferentNames => {
+            let names: Vec<_> = (so_far?.0.iter())
+                .filter_map(|&card| txn.object_names(txn.current(card).ok()?).ok())
+                .flatten()
+                .collect();
+            Some(if names.is_empty() {
+                "With different names".into()
+            } else {
+                format!("With a name other than {}", names.join(" or "))
+            })
+        }
+        SearchGroup::SharedLandType => Some("Sharing a land type".into()),
+        SearchGroup::Separate { .. } => None,
+    }
+}
+
+/// The player whose library the cards of an order question go to: a card goes
+/// to its owner's (CR 400.3).
+fn ordered_library(txn: &RulesTxn, d: &Decision<Viewer>) -> Option<PlayerId> {
+    if !matches!(
+        d.reason,
+        Reason::OrderLibraryTop | Reason::OrderLibraryBottom
+    ) {
+        return None;
+    }
+    let Candidate::Object { object } = d.candidates.first()? else {
+        return None;
+    };
+    txn.card_owner(txn.resolve_handle(d.player, object).ok()?.card)
+}
+
 fn describe_library(
     txn: &RulesTxn,
     d: &Decision<Viewer>,
@@ -441,30 +508,51 @@ fn describe_library(
     let mut verb = None;
     let mut direction = None;
     let mut place = None;
+    // CR 401.4: another player's library is named when an effect tells the
+    // viewer to order its cards.
+    let owner = ordered_library(txn, d).filter(|owner| *owner != viewer);
+    let of = |words: &str| {
+        owner.map_or_else(String::new, |owner| {
+            format!("{words}{}'s library", player_name(owner))
+        })
+    };
     let (heading, prompt) = match &d.reason {
         OrderLibraryTop => {
             direction = Some(OrderDirection::TopFirst);
             if let Some(Verb::Move {
-                to: Destination::OwnerLibraryNth { depth },
+                to:
+                    Destination::Library {
+                        at: LibraryPlace::Nth { depth },
+                        ..
+                    },
                 ..
             }) = node.and_then(Node::verb)
             {
                 commit = Some("Set order");
                 // CR 401.7: a shorter library takes them at its bottom.
-                let held = txn.state.rules.libraries.get(&viewer).map_or(0, Vec::len);
+                let held = (txn.state.rules.libraries)
+                    .get(&owner.unwrap_or(viewer))
+                    .map_or(0, Vec::len);
                 let at = u32::try_from(held + 1).map_or(*depth, |end| end.min(*depth));
                 place = Some(at).filter(|&place| place > 1);
                 let named = crate::engine::effects::display::from_top(at);
-                ("Library", format!("Put {named} · top first"))
+                ("Library", format!("Put {named}{} · top first", of(" in ")))
             } else {
                 commit = Some("Set order");
-                ("Library", format!("Put {n} on top · top first"))
+                (
+                    "Library",
+                    format!("Put {n} on top{} · top first", of(" of ")),
+                )
             }
         }
         OrderLibraryBottom => {
             direction = Some(OrderDirection::BottomGroupTopFirst);
             commit = Some("Set order");
-            ("Library", "Order bottom · first above the rest".into())
+            let of = of(" of ");
+            (
+                "Library",
+                format!("Order bottom{of} · first above the rest"),
+            )
         }
         LibraryPartition { destination } => {
             empty = Some("Keep all");
@@ -483,6 +571,14 @@ fn describe_library(
             commit = Some("Find");
             empty = Some("Find nothing");
             let mut full = None;
+            let so_far = txn.grouped_search_progress();
+            let find = |noun: &nouns::Noun| match so_far {
+                Some((found, most)) => {
+                    let one = noun.one(!found.is_empty());
+                    format!("Find {one} ({} of {most})", found.len() + 1)
+                }
+                None => format!("Find {}", noun.between(min, n)),
+            };
             let noun = if let Some(Verb::Search { search, .. }) = node.and_then(Node::verb) {
                 // CR 107.3a, 701.23a: the limit the search itself uses.
                 let measured = (txn.active_kernel_task())
@@ -497,16 +593,22 @@ fn describe_library(
                 full = compound
                     .then(|| nouns::object_noun(filter, "card"))
                     .flatten()
-                    .map(|noun| (format!("Find {}", noun.between(min, n)), noun.label()));
-                // A condition without words leaves the printed instruction.
+                    .map(|noun| (find(&noun), noun.label()));
+                let separate = matches!(search.group, Some(SearchGroup::Separate { .. }));
+                // A condition without words leaves the printed instruction,
+                // as do cards that must each fill a slot of their own.
                 let printed = (ctx.instruction.as_ref())
-                    .filter(|_| compound && full.is_none())
+                    .filter(|_| separate || compound && full.is_none())
                     .map(|instruction| instruction.text.clone());
                 let long = full.take_if(|(asked, _)| asked.chars().count() > PROMPT_LIMIT);
                 let detail = types
                     .filter(|_| n != 1 && !typed)
                     .or(long.map(|(_, label)| label));
-                ctx.detail = printed.or_else(|| both(detail, caption.map(Into::into)));
+                let tied = found_so_far(txn, search.group.as_ref(), so_far);
+                ctx.detail = match printed {
+                    Some(printed) => both(tied, Some(printed)),
+                    None => both(both(detail, tied), caption.map(Into::into)),
+                };
                 noun(filter, "card", n == 1)
             } else {
                 "card".into()
@@ -514,6 +616,7 @@ fn describe_library(
             let prompt = match full {
                 _ if n == 0 => "No matching cards".into(),
                 Some((asked, _)) => asked,
+                None if so_far.is_some() => find(&nouns::Noun::plain(&noun)),
                 None => counted(if min == n { "Find" } else { "Find up to" }, n, &noun),
             };
             ("Library", prompt)
@@ -617,16 +720,13 @@ fn describe_selection(
             let rest = node.and_then(|node| rest(node).or_else(|| left(txn, node)));
             ctx.detail = both(ctx.detail.take(), rest);
             // CR 608.2c-d: say which of your zones the cards come from.
-            let put: Vec<_> = match node.and_then(Node::verb) {
-                Some(Verb::Search { player, search }) if action == "Put into play" => {
-                    menu::chosen_cards(player, search, action)
-                }
-                _ => None,
-            }
-            .into_iter()
-            .flatten()
-            .flatten()
-            .collect();
+            let put: Vec<_> = (node.and_then(Node::card_pick))
+                .filter(|_| action == "Put into play")
+                .and_then(|pick| menu::chosen_cards(&pick, action))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .collect();
             let whole = put.iter().find(|p| p.chars().count() <= PROMPT_LIMIT);
             // The button already says where they go, so the zone comes first.
             let from = (whole.is_none() && prompt == offers::PUT_INTO_PLAY)

@@ -61,6 +61,7 @@ impl Site<'_> {
         Ok(ResolutionCost::mana(kir::ManaRequirement {
             generic,
             colored: vec![],
+            parts: vec![],
             hybrid_mana: vec![],
             contains_x: false,
         }))
@@ -243,6 +244,19 @@ pub(super) fn payment_x<'e>(
 ) -> Result<Option<PaymentX<&'e ast::Amount>>, ()> {
     let bindings = sentence.bindings.as_deref().unwrap_or_default();
     let constraints = pay.variable_constraints.as_deref().unwrap_or_default();
+    if let Some(times) = pay.times.as_deref() {
+        return match (pay.costs.as_slice(), bindings, constraints) {
+            (costs @ [ast::Cost::Mana(_)], [], []) if !reads_x(costs) => {
+                Ok(Some(PaymentX::Times {
+                    maximum: match times {
+                        ast::EffectPayCostTimes::AnyNumber => None,
+                        ast::EffectPayCostTimes::UpTo(most) => Some(&most.up_to),
+                    },
+                }))
+            }
+            _ => Err(()),
+        };
+    }
     match (pay.costs.as_slice(), bindings, constraints) {
         (costs, [], []) if !reads_x(costs) => Ok(None),
         (costs, [], constraints) if reads_x(costs) => match (constraints, maximum(constraints)) {
@@ -290,8 +304,7 @@ pub(in super::super) fn capped_payment(
 
 fn generic_mana(symbols: &[String]) -> Result<Quantity, Failure> {
     let mana = crate::ingest::activation_mana(symbols, "compose.control")?;
-    if symbols.is_empty() || mana.x > 0 || !mana.hybrid.is_empty() || !mana.base.colored.is_empty()
-    {
+    if mana.x > 0 || !mana.hybrid.is_empty() || mana.base.total() != mana.base.generic {
         return reject("payment:mana_symbol");
     }
     Ok(mana.base.generic)
@@ -343,10 +356,7 @@ pub(in super::super) fn sentence_payment(
 
 /// CR 118.12a: a sentence or keyword offers one term. Only a mana
 /// requirement can incorporate a bound X (CR 107.3).
-pub(in super::super) fn payment(
-    term: CostTerm,
-    x: Option<kir::Amount>,
-) -> Result<ResolutionCost, Failure> {
+fn payment(term: CostTerm, x: Option<kir::Amount>) -> Result<ResolutionCost, Failure> {
     Ok(match (term, x) {
         (CostTerm::Mana { cost }, None) => ResolutionCost::mana(cost),
         (CostTerm::Mana { cost }, Some(x)) => ResolutionCost::mana(kir::ManaRequirement {
@@ -363,6 +373,7 @@ pub(in super::super) fn payment(
                 }
             },
             colored: cost.colored,
+            parts: cost.parts,
             hybrid_mana: vec![],
             contains_x: true,
         }),

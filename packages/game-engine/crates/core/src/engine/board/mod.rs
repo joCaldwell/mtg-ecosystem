@@ -22,7 +22,7 @@ pub const BOARD_PROFILE: &str = "commander-board";
 /// then what its copying cards are copies of, in the order of their ids.
 pub struct LoadedBoard {
     board: BoardStart,
-    cards: BTreeMap<BoardHandle, CardId>,
+    pub(in crate::engine) cards: BTreeMap<BoardHandle, CardId>,
     /// CR 731.2c: by the handle of a permanent with others under it, the
     /// card or token that was there first, which its one object keeps.
     firsts: BTreeMap<BoardHandle, CardId>,
@@ -331,7 +331,7 @@ impl BoardPermanentKind {
 /// own text returns it transformed.
 fn enters_back_up(card: &Definition) -> bool {
     card.layout == FaceLayout::ModalDoubleFaced
-        || (card.keywords).contains(&mtg_contracts::KeywordAbility::Daybound)
+        || (card.keywords).has(mtg_contracts::KeywordAbility::Daybound)
         || card.transformed_cast().is_some()
         || inspect::lasting_faces(card, card, false)
             .into_iter()
@@ -394,7 +394,7 @@ fn counter_kind(name: &str) -> Option<CounterKind> {
 /// The name [`counter_kind`] reads back as `kind`.
 fn counter_name(kind: &CounterKind) -> String {
     match kind {
-        CounterKind::Keyword { keyword } => mtg_view::keyword_wire(*keyword),
+        CounterKind::Keyword { keyword } => keyword.name().to_owned(),
         kind => mtg_view::counter_kind_label(kind),
     }
 }

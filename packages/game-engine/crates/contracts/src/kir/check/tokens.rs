@@ -348,7 +348,7 @@ impl Walk<'_, '_> {
             Ref::Source
                 if self.env.context == Context::Activated
                     && self.env.source_zone == FunctioningZone::Graveyard
-                    && self.env.exiles_graveyard_source =>
+                    && self.env.exiles_source =>
             {
                 copy_original(OriginalDomain::Reference)
             }
@@ -542,15 +542,15 @@ fn capabilities(token: &TokenSpec, out: &mut BTreeSet<Capability>) {
             let keywords = &spec.abilities.keywords;
             if keywords
                 .iter()
-                .any(|k| matches!(k, KeywordAbility::Hexproof | KeywordAbility::Shroud))
+                .any(|k| matches!(k.name, KeywordAbility::Hexproof | KeywordAbility::Shroud))
             {
                 out.insert(Capability::AttachmentsV1);
             }
             out.extend(
                 keywords
                     .iter()
-                    .filter(|k| k.fixed_protection_color().is_some())
-                    .filter_map(|k| crate::intrinsic_keyword_capability(*k)),
+                    .filter(|k| k.name.is_color_protection())
+                    .filter_map(|k| k.name.facts().capability),
             );
         }
     }
@@ -560,6 +560,6 @@ fn indestructible(recipe: &TokenRecipe) -> Option<Capability> {
     recipe
         .abilities
         .keywords
-        .contains(&KeywordAbility::Indestructible)
+        .has(KeywordAbility::Indestructible)
         .then_some(Capability::IndestructibleV1)
 }

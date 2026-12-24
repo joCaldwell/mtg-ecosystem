@@ -41,13 +41,16 @@ export type StoredReplayFace = StoredReplayCard["faces"][number];
 
 export const POOLED_KEYS = ["objects", "stack", "players", "commanders"] as const;
 type PooledKey = typeof POOLED_KEYS[number];
-export type ReplayPools = Pick<Observation["view"], PooledKey>;
+/** `looks`: each card handle with its look, for a match whose cards have any. */
+export type ReplayPools = Pick<Observation["view"], PooledKey> & { looks?: (readonly [handle: string, look: string])[] };
 
 export interface StoredReplayStep {
   readonly cursor: string;
-  readonly observation: Omit<Observation, "view"> & {
+  readonly observation: Omit<Observation, "view" | "card_looks"> & {
     readonly view: Omit<Observation["view"], PooledKey> & Record<PooledKey, readonly number[]>;
   };
+  /** The observation's `card_looks`, as rows of `pools.looks`. */
+  readonly looks?: readonly number[];
   readonly events?: readonly VisibleTableEvent[];
 }
 

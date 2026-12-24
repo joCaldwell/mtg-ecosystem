@@ -19,12 +19,14 @@ try {
   await page.goto("/decks");
   await button(page, "Import deck").click();
   await page.locator("dialog textarea").fill("1 Sol Ring\n60 Forest");
-  await button(page, "Preview").click();
-  await button(page, "Apply the import").click();
+  await button(page, "Import 61 cards").click();
   await button(page, "Saved in this browser").waitFor();
   const url = page.url();
   await other.goto(url);
-  for (const tab of [page, other]) await button(tab, "Edit the thesis").click();
+  for (const tab of [page, other]) {
+    await button(tab, "Brief").click();
+    await button(tab, "Edit the thesis").click();
+  }
   await page.locator("textarea").fill("First edit");
   await other.locator("textarea").fill("Second edit");
   await button(page, "Save").click();
@@ -34,9 +36,32 @@ try {
   await other.waitForURL(next => next.href !== url);
   for (const [tab, value] of [[page, "First edit"], [other, "Second edit"]]) {
     await tab.reload();
+    await button(tab, "Brief").click();
     await tab.getByText(value, { exact: true }).first().waitFor();
     await tab.getByText("Sol Ring", { exact: true }).first().waitFor();
   }
+
+  // A card saved by another tab after the list was read is shown before it is cut.
+  await page.goto(url);
+  await button(page, "More").click();
+  await page.getByText("Import", { exact: true }).click();
+  const list = page.getByRole("dialog");
+  await list.locator("textarea").fill("1 Sol Ring\n59 Forest");
+  await list.getByRole("button", { name: "Import", exact: true }).click();
+  await list.getByText("Cut 1 card?").waitFor();
+  await other.goto(url);
+  const adding = other.getByPlaceholder("Card name or query…");
+  await adding.fill('!"Ornithopter"');
+  await other.getByRole("option").first().waitFor();
+  await adding.press("Enter");
+  await other.getByText(/^Added Ornithopter/).first().waitFor();
+  await list.getByRole("button", { name: "Import", exact: true }).click();
+  await list.getByText(/^This deck changed/).waitFor();
+  await list.getByText("Ornithopter", { exact: true }).waitFor();
+  await list.getByRole("button", { name: "Import", exact: true }).click();
+  await list.getByText("Cut 2 cards?").waitFor();
+  await list.getByRole("button", { name: "Go back" }).click();
+  await list.getByRole("button", { name: "Cancel" }).click();
 
   // Moves stay in this browser, reload resumes them, and a second tab follows.
   const turn = (tab, number) => tab.getByText(`Turn ${number}`, { exact: true }).first().waitFor();

@@ -39,6 +39,7 @@ impl Node {
                         PlayerExpr::Is {
                             who: Ref::BoundVar { id },
                         },
+                    ..
                 },
             body,
         } = body.as_ref()
@@ -50,6 +51,16 @@ impl Node {
             && *minimum == Amount::fixed(1)
             && minimum == maximum)
             .then_some((*member, body))
+    }
+
+    /// The variables a choice of exactly one opponent binds: the chosen set, and
+    /// that opponent as the action's one member.
+    pub fn chosen_opponent_vars(&self) -> Option<(u32, u32)> {
+        let Node::Choose { var, .. } = self else {
+            return None;
+        };
+        self.chosen_opponent_action()
+            .map(|(member, _)| (*var, member))
     }
 
     /// CR 608.2d, 104.2a: a choice of exactly one opponent performs its body

@@ -1,7 +1,8 @@
 //! Resolution selection prompts and optional/yes-no/payment offer wording.
 
 use super::{
-    PROMPT_LIMIT, casting, choices, decline, nouns, payment, replacement, source_name, targets,
+    PROMPT_LIMIT, casting, choices, counter_name, decline, nouns, payment, replacement,
+    source_name, targets,
 };
 use crate::engine::decision_context::{identified_candidate_object, object_candidate_text};
 use crate::engine::{
@@ -10,10 +11,11 @@ use crate::engine::{
     replacement::ReplacementChoice,
 };
 use mtg_contracts::{
-    CostTerm,
+    CostTerm, Keyword,
     kir::{
-        Atom, ChoiceBy, ChoiceDomain, Destination, EntryFace, FaceDownEntry, KeywordAction, Node,
-        PlayCost, PlayerExpr, Ref, SelectionZone, SetExpr, Verb, ZoneExpr,
+        Atom, AttackEntry, ChoiceBy, ChoiceDomain, Destination, EntryFace, FaceDownEntry,
+        KeywordAction, LibraryPlace, Node, PlayCost, PlayerExpr, Ref, SetExpr, TokenSpec, Verb,
+        ZoneExpr,
     },
 };
 
@@ -54,23 +56,21 @@ fn from_battlefield(node: Option<&Node>) -> bool {
     )
 }
 
-/// The instruction takes its cards only from graveyards.
+/// The choice takes its cards only from graveyards.
 fn from_graveyard(node: Option<&Node>) -> bool {
-    match node {
+    matches!(
+        node,
         Some(Node::Choose {
-            domain:
-                ChoiceDomain::Objects {
-                    set: SetExpr::Matching { zone, .. },
+            domain: ChoiceDomain::Objects {
+                set: SetExpr::Matching {
+                    zone: ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. },
                     ..
                 },
+                ..
+            },
             ..
-        }) => matches!(zone, ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. }),
-        Some(node) => matches!(
-            node.verb(),
-            Some(Verb::Search { search, .. }) if search.from == SelectionZone::Graveyard
-        ),
-        None => false,
-    }
+        })
+    )
 }
 
 /// Asked until the zone of the offered cards says more (`one_place`).
@@ -109,7 +109,31 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
             ) {
                 return ("Choose players to proliferate", "Proliferate", "No players");
             }
-            let prompt = if matches!(players, PlayerExpr::OpponentsOf { .. }) {
+            // CR 700.3: who separates the cards, or picks one of the piles.
+            let action = match body.as_ref() {
+                Node::ForEach { body, .. } => Some(body),
+                _ => None,
+            };
+            // CR 702.116a: a token copy for each chosen player, attacking them.
+            if let Some(Verb::CreateTokens {
+                attacking: Some(AttackEntry::Chosen { player: Some(_) }),
+                parts,
+                ..
+            }) = action.and_then(|node| node.verb())
+                && (parts.iter()).all(|part| matches!(part.token, TokenSpec::Copy { .. }))
+            {
+                let prompt = if max == 1 {
+                    "A token copy attacks which player?"
+                } else {
+                    "Token copies attack which players?"
+                };
+                return (prompt, "Create", "Create none");
+            }
+            let prompt = if action.is_some_and(|node| node.pile_partition().is_some()) {
+                "Choose an opponent to make the piles"
+            } else if action.is_some_and(|node| node.pile_pair().is_some()) {
+                "Choose an opponent to pick a pile"
+            } else if matches!(players, PlayerExpr::OpponentsOf { .. }) {
                 "Choose an opponent"
             } else {
                 "Choose a player"
@@ -175,7 +199,7 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
             "Return none",
         ),
         // CR 400.7: every card the instruction offers comes from a graveyard.
-        Some(OwnerHand) if from_graveyard(effect) => (
+        Some(OwnerHand) if from_graveyard(node) || from_graveyard(effect) => (
             if max == 1 {
                 "Return a card from graveyard to hand"
             } else {
@@ -212,9 +236,13 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
             (true, true) => ("Put a card into play face down", "Cloak", "Cloak none"),
             (true, false) => ("Put cards into play face down", "Cloak", "Cloak none"),
         },
-        Some(Battlefield { .. } | BattlefieldWithEffects { .. }) => {
+        Some(Battlefield { .. }) => {
             let land = max == 1
-                && matches!(effect.and_then(Node::verb),Some(Verb::Search {search,..}) if search.filter.0.contains(&Atom::Type{kind:CardKind::Land}));
+                && (node.and_then(Node::card_pick)).is_some_and(|pick| {
+                    (pick.filter.0).contains(&Atom::Type {
+                        kind: CardKind::Land,
+                    })
+                });
             (
                 if land {
                     "Put a land into play"
@@ -225,7 +253,12 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
                 "Put none into play",
             )
         }
-        Some(ExileLinkedToSource { face_down: true }) => (
+        Some(
+            ExileLinkedToSource { face_down: true }
+            | Exile {
+                face_down: true, ..
+            },
+        ) => (
             "Choose what to exile face down",
             "Exile face down",
             "Exile none",
@@ -233,28 +266,21 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
         Some(Exile { .. } | ExileUntilSourceLeaves | ExileLinkedToSource { .. }) => {
             // CR 608.2d: the instructed player acts on their own objects,
             // even while another player's spell or ability is resolving.
-            let prompt = match node {
-                Some(Node::Choose {
+            let other = matches!(node, Some(Node::Choose {
                     chooser: ChoiceBy::Decision { player },
                     domain: ChoiceDomain::Objects { .. },
                     ..
-                }) if player.is_target() || player.is_event_player() => match max {
-                    1 => "Exile one of your permanents",
-                    2 => "Exile 2 of your permanents",
-                    _ => "Exile permanents you control",
-                },
-                _ => match effect.and_then(Node::verb) {
-                    Some(Verb::Search { search, .. })
-                        if search.from == SelectionZone::Graveyard =>
-                    {
-                        if max == 1 {
-                            "Exile a card from your graveyard"
-                        } else {
-                            "Exile cards from your graveyard"
-                        }
-                    }
-                    _ => "Choose what to exile",
-                },
+                }) if player.is_target() || player.is_event_player());
+            let cards = node.and_then(Node::card_pick);
+            let prompt = match (cards.map(|pick| pick.hidden()), max) {
+                (Some(false), 1) => "Exile a card from your graveyard",
+                (Some(false), _) => "Exile cards from your graveyard",
+                (Some(true), 1) if other => "Exile a card from your hand",
+                (Some(true), _) if other => "Exile cards from your hand",
+                (None, 1) if other => "Exile one of your permanents",
+                (None, 2) if other => "Exile 2 of your permanents",
+                (None, _) if other => "Exile permanents you control",
+                _ => "Choose what to exile",
             };
             (prompt, "Exile", "Exile none")
         }
@@ -359,15 +385,16 @@ fn plain_words(step: &Node) -> Option<Selection> {
             | Destination::ExileLinkedToSource { .. } => "Exile?",
             Destination::OwnerHand => "Put into hand?",
             Destination::OwnerGraveyard => "Put into the graveyard?",
-            Destination::OneTappedRestOwnerHand
-            | Destination::Battlefield { .. }
-            | Destination::BattlefieldWithEffects { .. } => "Put into play?",
-            Destination::OwnerLibraryShuffled => "Shuffle into the library?",
-            Destination::OwnerLibraryTop => "Put on top?",
-            Destination::OwnerLibraryBottom | Destination::OwnerLibraryBottomRandom => {
-                "Put on the bottom?"
+            Destination::OneTappedRestOwnerHand | Destination::Battlefield { .. } => {
+                "Put into play?"
             }
-            Destination::OwnerLibraryNth { .. } => "Put into the library?",
+            Destination::Library { at, .. } => match at {
+                LibraryPlace::Shuffled { .. } => "Shuffle into the library?",
+                LibraryPlace::Top => "Put on top?",
+                LibraryPlace::Bottom => "Put on the bottom?",
+                LibraryPlace::Nth { .. } => "Put into the library?",
+            },
+            Destination::Command => "Put into the command zone?",
         };
         (prompt, choices::destination(to), choices::unmoved(to))
     };
@@ -376,10 +403,7 @@ fn plain_words(step: &Node) -> Option<Selection> {
             ("Draw a card?", "Draw", "Skip draw")
         }
         Some(Draw { .. }) => ("Draw cards?", "Draw", "Skip draw"),
-        Some(Search { search, .. }) if search.from.is_library() => {
-            ("Search your library?", "Search", "Skip search")
-        }
-        Some(Search { search, .. }) => move_words(&search.to),
+        Some(Search { .. }) => ("Search your library?", "Search", "Skip search"),
         Some(Discard { .. }) => ("Discard?", "Discard", "Skip discard"),
         Some(Sacrifice {
             what: SetExpr::One { .. },
@@ -988,6 +1012,31 @@ pub(super) fn optional(
                 }) => {
                     let (verb, skip) = payment::object_action(cost.action);
                     offer(&format!("{}?", payment::object_cost_name(cost)), verb, skip)
+                }
+                // CR 702.98a, 702.136a.
+                Some(ReplacementChoice::EntryQuestion {
+                    question:
+                        kir::EntryQuestion::Counters {
+                            counter,
+                            count,
+                            otherwise,
+                            ..
+                        },
+                }) => {
+                    let counters = match count.to_u32() {
+                        Some(1) => format!("a {} counter", counter_name(counter)),
+                        _ => format!("{count} {} counters", counter_name(counter)),
+                    };
+                    let words: Vec<_> = otherwise.iter().filter_map(Keyword::words).collect();
+                    let no = match words.is_empty() {
+                        true => "No counter".into(),
+                        false => crate::engine::display::capital(&words.join(", ")),
+                    };
+                    offer(
+                        &format!("Enter with {counters}?"),
+                        counters.trim_start_matches("a "),
+                        &no,
+                    )
                 }
                 _ => offer("Reveal a qualifying card?", "Reveal", "Keep private"),
             },

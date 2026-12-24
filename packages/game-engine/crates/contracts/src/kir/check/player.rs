@@ -55,6 +55,7 @@ impl VerbDesc for Player {
             } => walk.single_player(player),
             Verb::GameResult { player, .. }
             | Verb::AddTurns { player, .. }
+            | Verb::LoseMana { player }
             | Verb::Skip { player, .. } => walk.player(player),
             // CR 114.4: each ability functions in the command zone.
             Verb::CreateEmblem {
@@ -84,17 +85,9 @@ impl VerbDesc for Player {
                     if scan.reads_declaration {
                         return kind("emblem trigger reads its declaration");
                     }
-                    // CR 114.3: only effects on players whose execution
-                    // and targeting need no source characteristics or
-                    // card identity can resolve from the command zone.
-                    if ability.program.targets.iter().any(|t| {
-                        !matches!(
-                            t.domain,
-                            TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer
-                        )
-                    }) {
-                        return kind("emblem trigger needs card targeting source");
-                    }
+                    // CR 114.3: only effects whose execution needs no source
+                    // characteristics or card identity can resolve from the
+                    // command zone.
                     if ability.program.instructions.iter().any(
                         |Instruction::Kernel { node, .. }| {
                             node.any_verb(&mut |verb| {
@@ -106,17 +99,16 @@ impl VerbDesc for Player {
                                         | Verb::SetLife { .. }
                                         | Verb::GameResult { .. }
                                         | Verb::Discard { .. }
-                                        | Verb::Sacrifice {
-                                            player: PlayerExpr::EachPlayer,
-                                            what: SetExpr::Past { reached: None, .. },
-                                            count: None,
-                                            up_to: false,
-                                        }
+                                        | Verb::Sacrifice { .. }
+                                        | Verb::Move { .. }
+                                        | Verb::Search { .. }
+                                        | Verb::Shuffle { .. }
                                         | Verb::SetDesignation { .. }
                                         | Verb::AddPhases { .. }
                                         | Verb::AddTurns { .. }
+                                        | Verb::LoseMana { .. }
                                         | Verb::Skip { .. }
-                                )
+                                ) || verb.exiles_for_source()
                             })
                         },
                     ) {
@@ -208,6 +200,7 @@ impl VerbDesc for Player {
                         walk.audit_evaluated_player(player)
                     }
                     Verb::AddTurns { .. } => kind("no turn added"),
+                    Verb::LoseMana { player } => walk.audit_evaluated_player(player),
                     Verb::Skip {
                         player,
                         what,
@@ -228,6 +221,7 @@ impl VerbDesc for Player {
         match verb {
             Verb::AddPhases { .. }
             | Verb::AddTurns { .. }
+            | Verb::LoseMana { .. }
             | Verb::Skip { .. }
             | Verb::SetDayNight { .. } => Ok(()),
             _ => nested_default(verb),
@@ -286,6 +280,7 @@ impl VerbDesc for Player {
             Verb::GameResult { .. }
             | Verb::AddPhases { .. }
             | Verb::AddTurns { .. }
+            | Verb::LoseMana { .. }
             | Verb::Skip { .. }
             | Verb::EndTurn {} => {}
             Verb::SetDayNight { .. } => {

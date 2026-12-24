@@ -42,7 +42,7 @@ import { AppError, ServiceError } from "./errors.ts";
 import { getFocus, setFocus } from "./focus.ts";
 import { removeEngine, setEngine, updateBrief } from "./deck/brief.ts";
 import { compareDecks, forkDeck } from "./deck/fork.ts";
-import { applyImport, diffImport, exportDeck, exportPublicDeck, previewNewImport } from "./deck/interop.ts";
+import { applyImport, exportDeck, exportPublicDeck, previewImport, readImportChoices } from "./deck/interop.ts";
 import { ownershipEvidence } from "./deck/sourcing.ts";
 import { cardHistory, hideLogEntry, listLog, unreviewedCount } from "./deck/log.ts";
 import { applyChanges, undo } from "./deck/membership.ts";
@@ -83,9 +83,10 @@ import {
   reviseMemory,
   setBudgets,
 } from "./memory.ts";
+import { listPrintings } from "./printings.ts";
 import { priceStatus, priceResolver, getPriceSource, setPriceSource } from "./prices.ts";
 import type { Jobs } from "./jobs.ts";
-import { SearchError, search } from "./search/index.ts";
+import { MAX_RESULTS, SEARCH_SORTS, SearchError, search } from "./search/index.ts";
 import { deckState, publicDeckState } from "./state.ts";
 import { listPublicDecks, recordView, type PublicDeckSort } from "./discover.ts";
 import { setPublishDecisions, setVisibility } from "./sharing.ts";
@@ -327,7 +328,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   route("POST", /^\/api\/public\/decks\/([0-9A-Za-z]+)\/suggestions$/, (actor, [slug], body) => {
     const { id, owner, deck_id } = suggestChanges(db, actor, slug, body);
     if (id != null) notify(owner, { kind: "proposal", deck_id, resources: ["deck", "decks", "inbox"] });
-    return { proposal_id: id };
+    return { ok: true };
   });
   // The join page (§18.6): signed out too.
   publicRoute(/^\/api\/public\/playgroup-links\/([0-9A-Za-z]+)$/, (viewer, [code], _b, _u, req) => (guessed(code, req), previewLink(db, viewer, code)));
@@ -400,12 +401,16 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     return { deck: publicDeckState(db, viewer, slug) };
   });
   publicRoute(/^\/api\/public\/decks\/([0-9A-Za-z]+)\/export$/, (viewer, [slug], _b, url) =>
-    exportPublicDeck(db, viewer, slug, { categories: url.searchParams.get("categories") !== "off", includeMaybe: url.searchParams.get("include_maybe") === "on" }));
+    exportPublicDeck(db, viewer, slug, { printings: url.searchParams.get("printings") !== "off", categories: url.searchParams.get("categories") !== "off", includeMaybe: url.searchParams.get("include_maybe") === "on" }));
   publicRoute(/^\/api\/public\/users\/([a-z0-9_-]+)$/i, (viewer, [handle]) => ({ profile: publicProfile(db, viewer, handle) }));
   route("POST", /^\/api\/public\/decks\/([0-9A-Za-z]+)\/fork$/, (actor, [slug], body) => (spend(actor, "deck"), {
     state: state(actor, forkDeck(db, actor, { slug }, String(body.name ?? ""))),
   }));
 
+  publicRoute(/^\/api\/cards\/([0-9a-z-]+)\/paper-printings$/, (viewer, [id]) => {
+    const { currency } = priceResolver(db, viewer);
+    return { currency, printings: listPrintings(db, id, currency) };
+  });
   publicRoute(/^\/api\/cards\/([0-9a-z-]+)\/table$/, (viewer, [id]) => ({ card: tokenSource(db, viewer, id) }));
   // Owner's private solo table: capability-layer permissions and validation.
   // History comes as steps; a write answers lean when it can.
@@ -529,7 +534,8 @@ export function createApp(db: Database, opts: AppOptions = {}) {
 
   // ---------- documents (contract §6) ----------
   route("PUT", /^\/api\/decks\/(\d+)\/brief$/, (actor, [id], body) => {
-    updateBrief(db, actor, num(id), { thesis: body.thesis, constraints_md: body.constraints_md });
+    updateBrief(db, actor, num(id), { thesis: body.thesis, constraints_md: body.constraints_md },
+      { thesis: body.expected?.thesis, constraints_md: body.expected?.constraints_md });
     return { state: state(actor, num(id)) };
   });
   route("POST", /^\/api\/decks\/(\d+)\/engines$/, (actor, [id], body) => {
@@ -670,19 +676,19 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   // ---------- Archidekt interop (contract §12) ----------
   route("GET", /^\/api\/decks\/(\d+)\/export$/, (actor, [id], _b, url) =>
     exportDeck(db, actor, num(id), {
-      categories: url.searchParams.get("categories") !== "off",
+      printings: url.searchParams.get("printings") !== "off", categories: url.searchParams.get("categories") !== "off",
       oracleIds: url.searchParams.has("oracle_ids") ? url.searchParams.get("oracle_ids")!.split(",").filter(Boolean) : undefined,
       includeMaybe: url.searchParams.get("include_maybe") === "on",
     }),
   );
   route("POST", /^\/api\/decks\/import\/preview$/, (actor, _ids, body) =>
-    previewNewImport(db, actor, String(body.text ?? "")),
+    previewImport(db, actor, null, String(body.text ?? ""), readImportChoices(body.choices)),
   );
   route("POST", /^\/api\/decks\/(\d+)\/import\/preview$/, (actor, [id], body) =>
-    diffImport(db, actor, num(id), String(body.text ?? "")),
+    previewImport(db, actor, num(id), String(body.text ?? ""), readImportChoices(body.choices)),
   );
   route("POST", /^\/api\/decks\/(\d+)\/import$/, (actor, [id], body) => {
-    const r = applyImport(db, actor, num(id), String(body.text ?? ""), body.note);
+    const r = applyImport(db, actor, num(id), String(body.text ?? ""), body.note, readImportChoices(body.choices));
     return { import: r, state: state(actor, num(id)) };
   });
 
@@ -695,9 +701,12 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   publicRoute(/^\/api\/search$/, (actor, _p, _b, url) => {
     const q = url.searchParams.get("q") ?? "";
     const deckParam = url.searchParams.get("deck");
+    const sort = SEARCH_SORTS.find((s) => s === (url.searchParams.get("sort") ?? "match"));
+    if (!sort) throw new ServiceError(`Sort by one of: ${SEARCH_SORTS.join(", ")}`);
     try {
       return search(db, actor, q, {
-        limit: Math.min(num(url.searchParams.get("limit") ?? 30), 100),
+        sort,
+        limit: Math.min(num(url.searchParams.get("limit") ?? 30), MAX_RESULTS),
         deckId: deckParam ? num(deckParam) : undefined,
         filterByDeckIdentity: url.searchParams.get("filter") !== "off",
         tokens: url.searchParams.get("tokens") === "on",

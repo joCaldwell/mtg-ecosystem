@@ -18,6 +18,7 @@ export function anonymousTrigger(trigger: View['stack'][number]['triggered']): s
 /** The permitted view a live table renders. */
 export type View = Observation['view'];
 export type VisibleObject = View['objects'][number];
+export type VisibleKeyword = NonNullable<VisibleObject['keywords']>[number];
 export type ZoneName = VisibleObject['zone']['zone'];
 export type Printed = Pick<PresentationArtifact['cards'][number], 'oracle_id' | 'faces'>;
 
@@ -129,7 +130,7 @@ export function tokenPrinting(object: VisibleObject, tokens: TokenPrintings): To
   // same stats and colours, counters and continuous effects must not hide
   // the art. Otherwise require corroboration from the visible object.
   if (candidates.some((t) => !t.keywords)) return;
-  const key = keywordKey(token.keywords);
+  const key = keywordKey(token.keywords.map((k) => k.name));
   const matches = candidates.filter((t) => keywordKey(t.keywords!) === key);
   const t = matches[0];
   if (!t || matches.length !== 1) return;
@@ -176,6 +177,7 @@ export interface PrintedSource {
   readonly oracle_id: string;
   readonly name: string;
   readonly image: string | null;
+  readonly text?: string | null;
 }
 
 /** Single-face printed cards from producer metadata, for a decision source
@@ -186,7 +188,7 @@ export interface PrintedSource {
 export function printedSources(metadata: PresentationArtifact | null, images: CardImages = textOnlyImages, zone: ZoneName = 'hand'): ReadonlyMap<string, PrintedSource> {
   return new Map((metadata?.cards ?? []).flatMap((card) => {
     const face = card.faces.length === 1 ? card.faces[0] : undefined;
-    return face ? [[card.oracle_id, { oracle_id: card.oracle_id, name: face.name, image: face.image_url ? images(face.image_url, zone) : null }] as const] : [];
+    return face ? [[card.oracle_id, { oracle_id: card.oracle_id, name: face.name, image: face.image_url ? images(face.image_url, zone) : null, text: face.oracle_text }] as const] : [];
   }));
 }
 

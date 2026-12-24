@@ -79,6 +79,10 @@ pub struct ModalSpell {
     pub mode_cost: Option<ModeCost>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conditional_count: Option<ConditionalModeCount>,
+    /// CR 107.3f, 700.2: "choose up to that many": no more modes than the X
+    /// its controller paid.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub up_to_x: bool,
     pub selections: BTreeMap<u8, SpellProgram>,
 }
 

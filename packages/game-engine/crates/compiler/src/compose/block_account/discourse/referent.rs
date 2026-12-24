@@ -202,6 +202,25 @@ impl Walker<'_> {
         Err(no("ref:ambiguous"))
     }
 
+    /// Whether the object at `path` is the spell of "mana spent to cast it",
+    /// or of "its mana value" compared with that.
+    pub(super) fn mana_spent_on(&self, path: &str) -> bool {
+        use ast::AbilityNode::{Amount, Condition};
+        let spent = |at: &str| {
+            self.tree.nodes(at).any(|node| {
+                matches!(
+                    node,
+                    Condition(ast::Condition::ManaSpentToCast(_))
+                        | Amount(ast::Amount::ManaSpent(_))
+                )
+            })
+        };
+        path.strip_suffix("/what").is_some_and(spent)
+            || (path.strip_suffix("/comparison/value/of"))
+                .is_some_and(|compared| spent(&format!("{compared}/value")))
+            || (path.strip_suffix("/a/of")).is_some_and(|less| spent(&format!("{less}/b")))
+    }
+
     /// Stage 2: whether the mention agrees with the anaphor's noun.
     pub(super) fn agrees(
         &self,
@@ -220,7 +239,10 @@ impl Walker<'_> {
             }
         ) && self.paths.object(at).is_none()
         {
-            return anaphor.cls.is_some() && anaphor.cls == self.paths.filter_class(at);
+            // CR 601.2h: only a spell has mana spent to cast it.
+            let cast_with_mana = anaphor.it && self.mana_spent_on(anaphor.path);
+            return cast_with_mana
+                || anaphor.cls.is_some() && anaphor.cls == self.paths.filter_class(at);
         }
         // CR 201.5: nor is an event's object that the trigger prints as
         // "this <type>" or by the source's name.
@@ -313,6 +335,22 @@ impl Walker<'_> {
             && self
                 .produced_number(at)
                 .is_some_and(|one| one != anaphor.one)
+        {
+            return false;
+        }
+        // CR 509.3e: "it" is not the several creatures on the other side of
+        // a block.
+        if matches!(named, Named::UnprovedTriggerObject)
+            && anaphor.one
+            && match trigger {
+                Some(ast::Trigger::Blocks(block)) => {
+                    block.blocking_grouping.is_some() && at.ends_with("/blocking")
+                }
+                Some(ast::Trigger::BecomesBlocked(block)) => {
+                    block.by_grouping.is_some() && at.ends_with("/by")
+                }
+                _ => false,
+            }
         {
             return false;
         }

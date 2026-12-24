@@ -28,7 +28,7 @@ export function ProposalHistory({ unreviewed }: { unreviewed: number }) {
       subject={proposal.deck_name} author={proposal.author_display ?? proposal.author} createdAt={proposal.created_at}
       basis={proposal.superseded_by ? `Replaced by #${proposal.superseded_by}` : ""}>
       <RichText text={proposal.summary} />
-      {proposal.items.map(item => <Stack key={item.id} gap={1}><Row wrap><Text>{item.action === "add" ? "Add" : "Cut"} {item.card_name}</Text><Chip>{item.status}</Chip></Row><RichText text={item.reason} /></Stack>)}
+      {proposal.items.map(item => <Stack key={item.id} gap={1}><Row wrap><Text>{item.action === "printing" ? "Change printing for" : item.action === "add" ? "Add" : "Cut"} {item.card_name}</Text><Chip>{item.status}</Chip></Row><RichText text={item.reason} /></Stack>)}
     </HistoryEntry>)}
   </Stack>;
 }

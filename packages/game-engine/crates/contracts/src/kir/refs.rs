@@ -63,6 +63,9 @@ pub enum EventObjectRole {
     Transformed,
     /// CR 614.6: the permanent an effect kept from being destroyed.
     Spared,
+    /// CR 701.3a, d: the permanent something became attached to or
+    /// unattached from.
+    Host,
     /// CR 603.2: the permanent the event happened to, where no other role
     /// names it: it became tapped, untapped, a target or a blocker, got
     /// counters, or performed a keyword action.
@@ -76,7 +79,7 @@ impl EventObjectRole {
         matches!(self, Self::Died | Self::Sacrificed | Self::LeftBattlefield)
     }
 
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::Entered,
         Self::Died,
         Self::DealtDamage,
@@ -93,6 +96,7 @@ impl EventObjectRole {
         Self::TurnedFaceUp,
         Self::Transformed,
         Self::Spared,
+        Self::Host,
         Self::Subject,
     ];
 }
@@ -111,8 +115,6 @@ pub enum EventPlayerRole {
     DamagedPlayer,
     /// CR 121.1: the player who drew one card.
     DrawingPlayer,
-    /// CR 119.9: the player who gained life.
-    GainingPlayer,
     /// CR 509.3g: the player the unblocked creature is attacking.
     DefendingPlayer,
     /// CR 508.1: the player who declared the triggering attack.
@@ -125,18 +127,17 @@ pub enum EventPlayerRole {
     /// CR 115.1, 603.2: the controller of the spell or ability that made the
     /// triggering object its target.
     TargetingPlayer,
-    /// CR 603.2: the player who discarded, milled, sacrificed, flipped the
-    /// coin or performed the keyword action.
+    /// CR 603.2: the player who discarded, milled, sacrificed, gained or
+    /// lost life, flipped the coin or performed the keyword action.
     ActingPlayer,
 }
 
 impl EventPlayerRole {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 11] = [
         Self::Caster,
         Self::ActivatingPlayer,
         Self::DamagedPlayer,
         Self::DrawingPlayer,
-        Self::GainingPlayer,
         Self::DefendingPlayer,
         Self::AttackingPlayer,
         Self::AttackingOpponent,
@@ -238,7 +239,8 @@ pub enum Ref {
     AttachedPlayer,
     /// CR 400.7f, 603.6e, 704.5m: the card an Aura source became in its
     /// owner's graveyard when its host left, read by the Aura's
-    /// host-departure trigger.
+    /// host-departure trigger. CR 400.7j, 702.167a: also the card in exile
+    /// a permanent became as the cost of the ability that reads it.
     #[serde(deserialize_with = "no_operands")]
     SourceSuccessor,
     EventObject {

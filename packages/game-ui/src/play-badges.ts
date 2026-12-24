@@ -1,6 +1,6 @@
 import { playerAttachments, type PlayEffect } from './play-effect-model.ts';
-import { spokenMana, type PlayAmount, type PlayBadge, type PlayCard, type PlayFace, type PlayTableModel } from './play-model.ts';
-export { attachedKind, attackedShort, commanderShort, MANA_NAMES } from './play-model.ts';
+import { commanderShort, spokenMana, type PlayAmount, type PlayBadge, type PlayCard, type PlayFace, type PlayLimited, type PlayTableModel } from './play-model.ts';
+export { attachedKind, attackedShort, commanderShort, MANA_NAMES, spokenMana } from './play-model.ts';
 
 /** Badges and faces both tables build the same way; each host supplies its
  * own numbers and names. */
@@ -46,15 +46,27 @@ export function damageBadge(value: PlayAmount, adjustable = false): PlayBadge {
   return { key: 'damage', short: 'Dmg', label: 'Damage marked', value, adjustable, tone: 'bad' };
 }
 
-/** The attackers a permanent blocks, by name (CR 509.1a). */
-export function blockingBadge(names: readonly string[]): PlayBadge {
-  return { key: 'blocking', short: 'Blk', label: `Blocking ${names.join(', ')}`, tone: 'accent' };
+/** Whether so many block lines, by the attacker each goes to, can't be followed at once: only the
+ * pointed-at creature's show then. Those onto one or two attackers always can. */
+export const linesCrowded = (attackers: readonly string[]) => attackers.length > 8 && new Set(attackers).size > 2;
+
+/** Names a fight's other end where the screen doesn't show it: the one's name, else how many. */
+const awayWords = (word: string, names: readonly string[]) => ({ short: `${word} ${names.length === 1 ? commanderShort(names[0]!) : names.length}`, wraps: true });
+
+/** The attackers a permanent blocks, by name (CR 509.1a); `away` while one of them is on a board not shown, or its line isn't. */
+export function blockingBadge(names: readonly string[], away = false): PlayBadge {
+  return { key: 'blocking', ...(away ? { ...awayWords('Blocks', names), choice: true } : { short: 'Blocks' }), label: `Blocking ${names.join(', ')}`, tone: 'accent' };
 }
 
-/** An attacker's blockers by name (CR 509.1h: it stays blocked with none left); `will` while the block is still drafted. */
-export function blockedBadge(names: readonly string[], will = false): PlayBadge {
-  return { key: 'blocked', short: names.length ? `Blocked ×${names.length}` : 'Blocked', tone: 'bad', choice: true,
+/** An attacker's blockers by name (CR 509.1h: it stays blocked with none left); `will` while the block is still drafted, `away` while one of them is on a board not shown. */
+export function blockedBadge(names: readonly string[], will = false, away = false): PlayBadge {
+  return { key: 'blocked', ...(names.length && away ? awayWords('Blocked by', names) : { short: names.length ? `Blocked ×${names.length}` : 'Blocked' }), tone: 'bad', choice: true,
     label: `${will ? 'Will be blocked' : 'Blocked'}${names.length ? ` by ${names.join(', ')}` : ''}` };
+}
+
+/** What attacks a planeswalker, by name; `will` while the attack is still drafted. */
+export function attackedBadge(names: readonly string[], will = false): PlayBadge {
+  return { key: 'attacked', short: `Attacked ×${names.length}`, tone: 'bad', choice: true, label: `${will ? 'Will be attacked' : 'Attacked'} by ${names.join(', ')}` };
 }
 
 /** The permanent's designation, also named in its preview facts. */
@@ -75,6 +87,23 @@ export function goadedBadge(names: readonly string[]): PlayBadge {
  * next untap step of each (CR 701.43a). */
 export function exertedBadge(names: readonly string[]): PlayBadge {
   return { key: 'exerted', short: 'Exerted', label: `Exerted by ${names.join(', ')}` };
+}
+
+/** Whether an ability can be used now, within its limit alone. */
+export const limitedState = ({ used, once }: PlayLimited) => !used ? 'Ready' : once ? 'Used' : 'Used this turn';
+/** The ability's own line, without its full stop. */
+export const limitedText = ({ word, text }: Pick<PlayLimited, 'word' | 'text'>) => `${word ? `${word} — ` : ''}${text.replace(/\.$/, '')}`;
+/** Both, as spoken. */
+export const limitedLine = (ability: PlayLimited) => `${limitedState(ability)}: ${spokenMana(limitedText(ability))}`;
+
+/** Which abilities a permanent has used up, one mark for each keyword: "Exhaust 2/3 used". Those
+ * of one turn are listed only once used, so they are never counted. */
+export function usedMarks(abilities: readonly PlayLimited[] = []): PlayBadge[] {
+  return [...new Set(abilities.filter((a) => a.used).map((a) => a.word))].map((word) => {
+    const all = abilities.filter((a) => a.word === word), used = all.filter((a) => a.used), short = word ?? 'Ability';
+    const base = { key: `used:${short}`, label: used.map(limitedLine).join('; ') };
+    return all.length > 1 && all.every((a) => a.once) ? { ...base, short, value: `${used.length}/${all.length} used` } : { ...base, short: `${short} used` };
+  });
 }
 
 /** What both logs say as a permanent is goaded (before its name) or becomes

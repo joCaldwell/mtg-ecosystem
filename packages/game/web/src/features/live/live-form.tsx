@@ -1,5 +1,6 @@
 import { Fragment, type ReactNode } from 'react';
-import { PlayManaSymbol, PlayManaText, TableAction, TableActionHeading, TableActionNote, TableActionStepper, type PlayManaColor } from '@multiverse/game-ui';
+import { PlayManaSymbol, PlayManaText, spokenMana, TableAction, TableActionHeading, TableActionNote, TableActionStepper, type PlayManaColor } from '@multiverse/game-ui';
+import { manaWord } from '../../mana/cost.ts';
 import { completeDecision, decisionSurface, draftValue, emptyDraft, initialDraft, setDraftValue, toggleDraft, type DecisionCompletion, type DecisionContext, type DecisionRequest, type Label, type LocalControl, type LocalDraft, type Option, type QuantityField } from '../../decisions/controls.ts';
 import { COLOR_WORDS } from '../../presentation/live-faces.ts';
 
@@ -130,7 +131,7 @@ export function liveForm({ request, labels, context, control, draft, onDraft, on
       const min = shape.shape === 'number' ? shape.min : '0', max = shape.shape === 'number' ? shape.max ?? null : null;
       const name = reason.reason === 'announce_x' ? 'X' : null;
       return done(<>
-        <TableActionStepper label={control.title} value={draft.quantity} min={min} max={max} disabled={disabled} blankable
+        <TableActionStepper label={control.title} value={draft.quantity} min={min} max={max} disabled={disabled} blankable sends
           onChange={(quantity) => onDraft({ ...draft, quantity })}>{name ?? undefined}</TableActionStepper>
         {cost && <TableActionNote>Costs <PlayManaText text={cost} /></TableActionNote>}
         {highest && <TableActionNote>You can pay for up to {highest}</TableActionNote>}
@@ -146,13 +147,11 @@ export function liveForm({ request, labels, context, control, draft, onDraft, on
       };
       const stepper = (field: QuantityField, i: number) => {
         const { min, max: most, up } = steps[i]!;
-        const spend = shape.shape === 'pay';
-        const restricted = spend && field.id.startsWith('restricted:');
-        const color = spend ? (restricted ? field.label.split(' ')[0]! : field.label) : null;
-        return <TableActionStepper key={field.id} label={color ? `${COLOR_WORDS[color] ?? color}${restricted ? ' (restricted)' : ''}` : name(field)}
+        const mana = shape.shape === 'pay' ? shape.pool[i] : undefined, color = mana?.color, word = mana && manaWord(mana);
+        return <TableActionStepper key={field.id} label={color ? `${COLOR_WORDS[color] ?? color}${word ? ` (${spokenMana(word)})` : ''}` : name(field)}
           media={color ? <PlayManaSymbol symbol={color} /> : mark(field)} value={min === '0' ? String(value(field.id)) : draftValue(draft, field.id)} min={min} max={most}
-          up={up} disabled={disabled} blankable={min !== '0'}
-          onChange={(next) => onDraft(steps[i]!.to(next))}>{color ? restricted ? 'restricted' : undefined : <PlayManaText text={name(field)} />}</TableActionStepper>;
+          up={up} disabled={disabled} blankable={min !== '0'} sends={shape.shape !== 'pay'}
+          onChange={(next) => onDraft(steps[i]!.to(next))}>{color ? word && <PlayManaText text={word} /> : <PlayManaText text={name(field)} />}</TableActionStepper>;
       };
       const shown = control.fields.flatMap((field, i) => inPlace?.has(field.id) ? [] : [[field, i] as const]);
       const heads = new Set(shown.map(([field]) => field.group));

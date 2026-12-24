@@ -4,10 +4,11 @@ const layers: Record<string, readonly string[]> = {
   hosted: ['hosted', 'app'],
   app: ['app', 'fixtures', 'features', 'session', 'presentation', 'design', 'ui'],
   fixtures: ['fixtures', 'presentation'],
-  features: ['features', 'cards', 'decisions', 'presentation', 'ui', 'session'],
+  features: ['features', 'cards', 'mana', 'decisions', 'presentation', 'ui', 'session'],
   cards: ['cards', 'presentation', 'ui'],
-  presentation: ['presentation'],
-  decisions: ['decisions'],
+  presentation: ['presentation', 'mana'],
+  decisions: ['decisions', 'mana'],
+  mana: ['mana'],
   session: ['session', 'decisions', 'presentation'],
   ui: ['ui'],
 };
@@ -18,7 +19,7 @@ const browserGlobals = new Set(['window', 'document', 'navigator', 'globalThis',
 export function boundaryViolations(file: string, source: string): string[] {
   const issues: string[] = [];
   const layer = file.split('/')[0] ?? '';
-  const pure = ['presentation', 'decisions'].includes(layer) || (layer === 'session' && !file.startsWith('session/effects/'));
+  const pure = ['presentation', 'decisions', 'mana'].includes(layer) || (layer === 'session' && !file.startsWith('session/effects/'));
   const canEffect = file.startsWith('session/effects/');
   const parsed = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith('tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   function checkImport(specifier: string, typeOnly: boolean) {
@@ -52,7 +53,7 @@ export function boundaryViolations(file: string, source: string): string[] {
     }
     if (specifier.startsWith('@multiverse/game-server-sdk')) {
       if (!['@multiverse/game-server-sdk', '@multiverse/game-server-sdk/browser'].includes(specifier)) issues.push('Only public SDK entrypoints are permitted');
-      if (!['app', 'fixtures', 'session', 'presentation', 'decisions'].includes(layer) || (!typeOnly && !canEffect)) issues.push('SDK runtime belongs only in session/effects');
+      if (!['app', 'fixtures', 'session', 'presentation', 'decisions', 'mana'].includes(layer) || (!typeOnly && !canEffect)) issues.push('SDK runtime belongs only in session/effects');
       return;
     }
     if (pure || !['react', 'react-dom', 'react-dom/client', 'react-router'].includes(specifier)) issues.push(`Forbidden external import: ${specifier}`);

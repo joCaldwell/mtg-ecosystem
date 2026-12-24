@@ -149,3 +149,63 @@ fn panharmonicon_and_veyran_double_only_matching_permanent_triggers() {
         check(&g, "stack=4");
     }
 }
+
+#[test]
+fn a_static_changes_how_often_an_event_triggers() {
+    const VISIONARY: &str = record!("c6a3a882-a127-4590-93d7-679ef4313efe");
+    mtg_witness::run_cases(&[
+        (
+            "attacking causes the attacker's ability and \"whenever you attack\"",
+            &[
+                record!("65114758-9a75-43a7-96e8-0aa68faa6b24"),
+                record!("464bfcdb-a82b-4573-92a4-c5e463724fbe"),
+                record!("a89994d0-2110-4ca0-abfc-5dd232981acf"),
+            ],
+            "any; 0B Isshin, Two Heavens as One; 0B Military Intelligence; 0B Mortis Dogs; \
+             0B Grizzly Bears; libs Island*8",
+            "atk 2->1,3->1; restore; settle_order",
+            "hand 0=2; pt 2=6/2",
+        ),
+        (
+            "a death counts while the static dies with it",
+            &[
+                record!("644eeefd-e684-4ca8-8aef-a892ca130c07"),
+                record!("b544f690-e4bf-4a5b-984d-9256518fd574"),
+                record!("0230de18-8d15-4cfa-9d42-7ccddd9f9570"),
+            ],
+            "any; 0B Teysa Karlov; 0B Filigree Familiar; 1B Filigree Familiar; 0H Supreme Verdict; \
+             0B Plains*3; 0B Island; libs Island*8",
+            "play 3; restore; settle_order",
+            "hand 0=2; hand 1=1",
+        ),
+        (
+            "no cause: becoming a target also counts, for the chosen type",
+            &[
+                record!("3640c29b-1534-4952-b297-619ade948431"),
+                record!("a9530416-d5fb-4ddd-ae6f-0eefb9f276c5"),
+                record!("5748ebf1-24e3-499d-ab7c-c2cebd462a24"),
+            ],
+            "any; 0H Roaming Throne; 0B Stormchaser Drake; 0H Giant Growth*2; 0B Forest*6; libs Island*8",
+            "play 0 prio; to_choice; ctype Drake; settle; play 2 t=1 prio; restore; settle_order",
+            "hand 0=3",
+        ),
+        (
+            "of a creature with power 2 or less",
+            &[record!("245d0ccf-87b6-460a-8b99-9e2079f2d375"), VISIONARY],
+            "any; 0B Delney, Streetwise Lookout; 0H Elvish Visionary; 0B Forest*2; libs Island*8",
+            "play 1; settle",
+            "hand 0=2",
+        ),
+        (
+            "creatures entering cause nothing, not even once more",
+            &[
+                record!("97326cad-b13c-4e52-82ce-850a39e5ff08"),
+                PANHARMONICON,
+                VISIONARY,
+            ],
+            "any; 1B Torpor Orb; 0B Panharmonicon; 0H Elvish Visionary; 0B Forest*2; libs Island*8",
+            "play 2; settle",
+            "hand 0=0; zone 2=B",
+        ),
+    ]);
+}

@@ -29,6 +29,7 @@ Kind: Architecture.
 - The black rail pairs icons with labels, highlights the current row and keeps ivory counts. Deck shortcuts follow, with the avatar, handle and sign-out action at the foot. A phone has a top bar (mark, section, Inbox count) and bottom tabs: Home, Decks, Browse, Groups, Play.
 - Single-level folders, their order and expansion are private owner preferences shared by the rail and My decks. Search reveals collapsed matches temporarily. Filing any deck, including an archived one, leaves its data and sharing unchanged. Removing a folder keeps its decks.
 - Nav order: Home, My decks, Browse, Playgroups, Play, Inbox, Memories, Activity, Settings, then decks. Playgroups is always visible when signed in; Inbox shows while something waits; Memories and Activity once an agent is connected or they hold something; the open page keeps its item. Signed out, the rail is Home, My decks, Browse, Play, Settings (Table only) and Sign in.
+- A deck without slots opens by card type, on Stats once it has cards. One with slots opens on its slots and Brief; only a picked Type carries to other decks.
 - Deck panel views follow the same rule: Memories with an agent or content; Power, Checks and History once the deck holds more than its commander.
 - Direct sign-in, registration and private links use a full-screen glass form over credited art. In-page actions open the same form in a centered dialog. Agent setup lives in Settings ▸ Connections, linked from the deck’s More menu and commander-only empty state.
 

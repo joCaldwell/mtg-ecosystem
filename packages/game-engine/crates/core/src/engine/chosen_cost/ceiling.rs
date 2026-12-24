@@ -4,16 +4,17 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::query::production::{
-    BoardReads, Holder, admits_noncreature, damage_moves_counters, gives_mana_from_graveyard,
-    moves_no_counter, own_change, pred_reads_pt, set_reads_pt, static_interference, tap_stable,
+    BoardReads, Holder, admits_noncreature, damage_moves_counters, moves_no_counter, own_change,
+    pred_reads_pt, set_reads_pt, static_interference, tap_stable,
 };
 use crate::query::{CharacteristicsFacts, PlayerView, Tri, matches_atom, player_in};
-use mana::{BoardProduction, board_interference};
-use mtg_contracts::CostTerm;
+use mana::{BoardProduction, EffectEnd, board_interference, effect_end, leaving_frees_mana};
+use mana_permanents::ManaReader;
 use mtg_contracts::kir::{
-    Amount, Atom, Change, EventPattern, Lasting, Node, PlayerAction, PlayerRestriction,
-    ProducedType, Ref, SetExpr, StaticEffect, StaticRule, Until, Verb, ZoneExpr,
+    Amount, Atom, Change, EventPattern, Lasting, PlayerAction, PlayerRestriction, ProducedType,
+    Ref, SetExpr, StaticEffect, StaticRule, ZoneExpr,
 };
+use mtg_contracts::{CostTerm, ManaColors, ManaOutput, ManaSplit};
 use payments::ManaUse;
 use std::{cell::RefCell, rc::Rc};
 
@@ -195,10 +196,28 @@ impl Supply {
 
     // CR 602.2b, 601.2h: a source tapped for an ability's cost can't also
     // tap for mana; what it adds by sacrifice alone stays counted.
-    pub(in crate::engine) fn reserving(&self, source: ObjectId) -> Bound {
+    fn reserving(&self, source: ObjectId) -> Bound {
         self.taps
             .get(&source)
             .map_or(self.all, |&tap| self.all.without(tap))
+    }
+
+    /// CR 702.51a, 702.126a: `taps` that each pay without making mana, beside
+    /// everything else but `reserved`. One permanent taps for the better.
+    pub(in crate::engine) fn beside_taps(
+        &self,
+        reserved: Option<ObjectId>,
+        taps: impl IntoIterator<Item = (ObjectId, Bound)>,
+    ) -> Option<Bound> {
+        let mut all = reserved.map_or(self.all, |source| self.reserving(source));
+        for (id, mut pays) in taps.into_iter().filter(|(id, _)| reserved != Some(*id)) {
+            if let Some(&makes) = self.taps.get(&id) {
+                all = all.without(makes);
+                pays.join(makes);
+            }
+            all.add(pays)?;
+        }
+        Some(all)
     }
 }
 
@@ -210,14 +229,25 @@ pub(in crate::engine) fn bound_short(
     available: Bound,
     grave: usize,
 ) -> Option<bool> {
-    let generic = cost.generic.to_usize()?.saturating_sub(grave);
+    let grave = grave.min(cost.generic.to_usize()?);
     let needed = Bound::fixed(&cost.colored, 1)?;
-    let colors = set_of(&cost.colored);
+    let mut colors = set_of(&cost.colored);
+    // CR 107.4h: what a part's source must be is the caller's question.
+    let mut parts = vec![];
+    for part in cost.parts.iter().filter(|part| !part.by.colors.is_empty()) {
+        let set = set_of(&Vec::from(part.by.colors));
+        parts.push((set, part.amount.to_usize()?));
+        colors |= set;
+    }
+    let asked = |within: usize| -> usize {
+        let parts = parts.iter().filter(|(set, _)| set & !within == 0);
+        needed.0[within] + parts.map(|(_, amount)| amount).sum::<usize>()
+    };
     Some(
-        generic.saturating_add(cost.colored.len()) > available.0[FULL]
+        cost.total().to_usize()? - grave > available.0[FULL]
             || (1..=FULL)
                 .filter(|set| set & !colors == 0)
-                .any(|set| needed.0[set] > available.0[set]),
+                .any(|set| asked(set) > available.0[set]),
     )
 }
 
@@ -308,36 +338,38 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
     let counters_move = (sources.iter())
         .flat_map(|(_, abilities)| abilities)
         .any(|(_, ability)| !moves_no_counter(&ability.costs));
-    let mut whole = board_interference(txn, false, counters_move).ok()??;
+    let places = (sources.iter())
+        .flat_map(|(_, abilities)| abilities)
+        .any(|(_, ability)| mana_permanents::steps_place_counters(ability));
+    let mut whole = board_interference(txn, player, false, counters_move || places).ok()??;
     whole.places_counters |= (sources.iter())
         .flat_map(|(_, abilities)| abilities)
         .flat_map(|(_, ability)| &ability.costs.0)
-        .any(|term| matches!(term, CostTerm::PlaceCounters { .. }));
-    whole.holding.retain(|object| object.controller == player);
-    // One that gives more from the graveyard holds it back until it leaves.
+        .any(|term| matches!(term, CostTerm::PlaceCounters { .. }))
+        || places;
+    let mut holding = vec![];
     for &(id, _) in &sources {
         let object = txn.current(id).ok()?;
-        for card in object.components() {
-            if gives_mana_from_graveyard(txn.physical_definition(card.card).ok()?) {
-                whole.holding.push(object);
-            }
+        if leaving_frees_mana(txn, object, &whole.holding).ok()? {
+            holding.push(object);
         }
     }
+    whole.holding = holding;
     let account = &txn.state.rules.players[player.0 as usize];
     let mut pool = Bound::default();
-    for (&color, amount) in &account.mana {
-        let n = amount.to_usize()?;
-        pool.add(Bound::any_of(&[color], n))?;
-    }
-    let mut optimistic = pool;
+    let mut optimistic = Bound::default();
     let mut rules = vec![];
     let mut restricted_pool = vec![];
-    for unit_in_pool in &account.restricted_mana {
-        let n = unit_in_pool.amount.to_usize()?;
-        let output = Bound::any_of(&[unit_in_pool.color], n);
+    for unit in &account.mana {
+        let output = Bound::any_of(&[unit.kind.color], unit.amount.to_usize()?);
         optimistic.add(output)?;
-        let rule = rule_index(&mut rules, unit_in_pool.restriction.clone());
-        restricted_pool.push((rule, output));
+        match &unit.kind.rule {
+            None => pool.add(output)?,
+            Some(rule) => {
+                let rule = rule_index(&mut rules, ManaUnitRule::clone(rule));
+                restricted_pool.push((rule, output));
+            }
+        }
     }
     let mut groups = vec![];
     for (id, abilities) in sources {
@@ -356,7 +388,7 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
     let mut outputs = vec![];
     for (id, taps, group, best) in groups {
         if !rules.is_empty() && !group.priced.is_empty() {
-            let use_on = txn.activation_mana_use(id, None);
+            let use_on = txn.activation_mana_use(player, id);
             for (funds, rule) in funds_mana.iter_mut().zip(&rules) {
                 *funds |= use_on.as_ref().map_or(true, |use_on| use_on.permits(rule));
             }
@@ -405,7 +437,7 @@ fn source_ceiling_groups(
         .filter(|_| tappable)
     {
         let mut output = Bound::any_of(&[color], 1);
-        output.add(triggered_bound(txn, player, id, output, whole)?)?;
+        output.add(triggered_bound(txn, player, id, output, true, whole)?)?;
         tap.free.include(output, None);
     }
     let mut stays = vec![];
@@ -413,8 +445,9 @@ fn source_ceiling_groups(
         let taps_source = ability.taps_source();
         // Tapped, summoning sick or used up: unusable all payment.
         if (taps_source && !tappable)
-            || (ability.restriction.is_some()
-                && (slot.printed().is_none() || txn.mana_slot_used(id, slot)))
+            || ability.timing.is_some()
+            || (ability.window.as_ref()).is_some_and(|w| !play_window::open(txn, player, w))
+            || (txn.mana_uses_left(id, slot, &ability)).is_some_and(|left| left == 0)
         {
             continue;
         }
@@ -422,14 +455,22 @@ fn source_ceiling_groups(
         {
             return None;
         }
-        let mut output = production_bound(txn, player, id, &ability.production, whole)?;
-        let mut extra = Bound::default();
+        // A step may do anything; one that only the player can judge may make
+        // more mana, and any may end what holds the rest back.
+        if ability.then.is_some()
+            && (!whole.holding.is_empty()
+                || mana_permanents::step_effects(ability.instructions()).0 == ManaSteps::Unknown)
+        {
+            return None;
+        }
+        let mut output = production_bound(txn, player, id, &ability.production, &[], whole)?;
         let mut uses = 1;
+        let extra = triggered_bound(txn, player, id, output, taps_source, whole)?;
+        output.add(extra)?;
         if taps_source {
-            extra = triggered_bound(txn, player, id, output, whole)?;
-            output.add(extra)?;
+            // Its tap is used once.
         } else if !ability.costs.has_source_object_cost(Sacrifice) {
-            uses = uses_staying(txn, id, &ability, whole.places_counters)?;
+            uses = uses_staying(txn, id, slot, &ability, whole.places_counters)?;
             output = output.times(uses)?;
         }
         let rule = match &ability.spend_restriction {
@@ -467,8 +508,7 @@ fn source_ceiling_groups(
                 payment.add_to(&mut price);
             }
             let price = costs::locked_activation_total(price, lock.as_ref()).ok()?;
-            let amount = price.generic.to_usize()?.checked_add(price.colored.len())?;
-            let spent = amount.checked_mul(uses)?;
+            let spent = price.total().to_usize()?.checked_mul(uses)?;
             for &(output, rule) in &offers {
                 (group.priced).push((price.clone(), output.net_of(spent), rule));
             }
@@ -503,7 +543,16 @@ fn takes_any(
         };
         let taken = match cost {
             ObjectCost::Source { .. } => vec![source],
-            ObjectCost::Chosen(cost) if !matches!(cost.action, Sacrifice | ReturnToHand) => {
+            ObjectCost::Chosen(cost)
+                if !matches!(
+                    cost.action,
+                    Sacrifice
+                        | ReturnToHand
+                        | Exile {
+                            from: CostCardZone::Battlefield
+                        }
+                ) =>
+            {
                 continue;
             }
             // CR 611.3a: power may move, and with it what the cost takes.
@@ -560,12 +609,11 @@ pub(in crate::engine) fn life_ceiling(
             continue;
         }
         for (slot, ability) in txn.current_mana_abilities(object.id)? {
-            let gained: Vec<_> = (ability.riders.iter())
-                .filter_map(|rider| match rider {
-                    Node::Do(Verb::GainLife { amount, .. }) if gains => Some(amount.as_fixed()),
-                    _ => None,
-                })
-                .collect();
+            let gained = if gains {
+                mana_permanents::life_gained(&ability)
+            } else {
+                vec![]
+            };
             let frees = banned
                 && takes_any(txn, player, object.id, &ability.costs, &holders).unwrap_or(true);
             if gained.is_empty() && !frees
@@ -575,10 +623,18 @@ pub(in crate::engine) fn life_ceiling(
             }
             banned &= !frees;
             let once = ability.taps_source() || ability.costs.has_source_object_cost(Sacrifice);
+            let uses = if once {
+                Some(1)
+            } else {
+                txn.mana_uses_left(object.id, slot, &ability)
+            };
             for amount in gained {
-                most = match (most, amount) {
-                    (Some(mut most), Some(amount)) if once && !txn.life_gain_replaced()? => {
-                        most.add(amount);
+                most = match (most, amount, uses) {
+                    (Some(mut most), Some(mut amount), Some(uses))
+                        if !txn.life_gain_replaced()? =>
+                    {
+                        amount.multiply(&Quantity::from(i64::from(uses)));
+                        most.add(&amount);
                         Some(most)
                     }
                     _ => None,
@@ -613,14 +669,18 @@ pub(in crate::engine) fn power_may_rise(
             return Ok(true);
         }
     }
-    if (rules.effects.iter()).any(|e| matches!(e.duration.until, Until::AsLongAs { .. })) {
+    let lasts = |effect| matches!(effect_end(txn, player, effect, true), EffectEnd::Never);
+    if !rules.effects.iter().all(lasts) {
         return Ok(true);
     }
     for object in (rules.objects.values()).filter(|o| o.present_on_battlefield()) {
         let own = object.controller == player;
-        if own
-            && (txn.current_mana_abilities(object.id)?.iter())
-                .any(|(_, ability)| !moves_no_counter(&ability.costs))
+        let moved = |ability: &ManaAbility| {
+            !moves_no_counter(&ability.costs)
+                || mana_permanents::steps_place_counters(ability)
+                || mana_permanents::step_effects(ability.instructions()).0 == ManaSteps::Unknown
+        };
+        if own && (txn.current_mana_abilities(object.id)?.iter()).any(|(_, ability)| moved(ability))
         {
             return Ok(true);
         }
@@ -654,15 +714,16 @@ fn holds_power_down(effect: &StaticEffect) -> bool {
 }
 
 /// CR 602.5b, 122.1: how often a payment could use an ability that neither
-/// taps nor sacrifices its source: once if limited to once a turn, else
+/// taps nor sacrifices its source: as often as its limit still allows, and
 /// while the counters it removes last. `None` when nothing bounds it.
-fn uses_staying(
+pub(in crate::engine) fn uses_staying(
     txn: &RulesTxn,
     source: ObjectId,
+    slot: mana_permanents::ManaSlot,
     ability: &ManaAbility,
     places_counters: bool,
 ) -> Option<usize> {
-    let limit = ability.restriction.as_ref().map(|_| 1);
+    let limit = (txn.mana_uses_left(source, slot, ability)).map(|left| left as usize);
     let paid = (ability.costs.removed_counters())
         .filter(|_| !places_counters)
         .and_then(|cost| {
@@ -677,13 +738,14 @@ fn uses_staying(
 }
 
 /// CR 605.1b, 106.12a: the most every mana trigger together could add to one
-/// tap of `source` that makes `output`. A trigger is left out only when no
+/// activation of `source` that makes `output`, a tap of it if `taps`. A trigger is left out only when no
 /// payment could make it match.
 fn triggered_bound(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
     output: Bound,
+    taps: bool,
     board: &BoardProduction,
 ) -> Option<Bound> {
     let mut sum = Bound::default();
@@ -701,6 +763,7 @@ fn triggered_bound(
             object: filter,
             activator: Some(activator),
             produced,
+            any_ability,
             ..
         }) = ability.condition.event()
         else {
@@ -718,6 +781,7 @@ fn triggered_bound(
         };
         // Every other recipient is the player who taps their own source.
         if !named
+            || !(taps || *any_ability)
             || !player_in(activator, Some(player), view)
             || recipient.is_you() && holder.controller != player
         {
@@ -740,15 +804,18 @@ fn triggered_bound(
         if !matches {
             continue;
         }
-        sum.add(match production.bind_color(chosen) {
-            ManaProduction::EventProducedType {} => {
-                let types: Vec<_> = (WUBRG.into_iter().chain([Color::C]))
-                    .filter(|&color| output.makes(color))
-                    .collect();
-                Bound::any_of(&types, 1)
-            }
-            production => production_bound(txn, player, source, &production, board)?,
-        })?;
+        let types: Vec<_> = (WUBRG.into_iter().chain([Color::C]))
+            .filter(|&color| output.makes(color))
+            .collect();
+        let production = production.bind_color(chosen);
+        sum.add(production_bound(
+            txn,
+            player,
+            source,
+            &production,
+            &types,
+            board,
+        )?)?;
     }
     Some(sum)
 }
@@ -757,87 +824,89 @@ fn triggered_bound(
 const UNSETTLED: usize = u32::MAX as usize;
 
 /// The most one activation of `production` could add during the payment. What
-/// may rise is as much, or any color, as it could be.
+/// may rise is as much, or any color, as it could be. `produced` are the types
+/// the production it answers could add.
 fn production_bound(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
     production: &ManaProduction,
+    produced: &[Color],
+    board: &BoardProduction,
+) -> Option<Bound> {
+    let mut bound = Bound::default();
+    for option in production.branches().flat_map(|branch| &branch.options) {
+        let mut sum = Bound::default();
+        for output in option {
+            sum.add(output_bound(txn, player, source, output, produced, board)?)?;
+        }
+        bound.join(sum);
+    }
+    Some(bound)
+}
+
+fn output_bound(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    output: &ManaOutput,
+    produced: &[Color],
     board: &BoardProduction,
 ) -> Option<Bound> {
     let reads = board.reads;
-    let count = |amount: &Amount| match amount.as_fixed() {
-        Some(n) => n.to_usize(),
-        None if lowers_only(amount, reads) => txn
-            .immediate_mana_count(player, Some(source), amount)
+    let count = match output.amount.as_fixed() {
+        Some(n) => n.to_usize()?,
+        None if lowers_only(&output.amount, reads) => txn
+            .mana_amount(ManaReader::of(player, Some(source)), &output.amount)
             .ok()?
-            .to_usize(),
-        None => Some(UNSETTLED),
+            .to_usize()?,
+        None => UNSETTLED,
     };
-    // An unlisted choice may be any colour.
-    let any = |colors: &[Color]| {
-        if colors.is_empty() {
-            WUBRG.to_vec()
-        } else {
-            colors.to_vec()
+    let now = || {
+        let one = ManaOutput {
+            amount: Amount::fixed(1),
+            ..output.clone()
+        };
+        txn.mana_colors(player, &ManaProduction::of([one]), Some(source))
+            .ok()
+    };
+    let colors = match &output.colors {
+        ManaColors::Listed { colors } => colors.clone(),
+        ManaColors::SourceChosen {} => WUBRG.to_vec(),
+        ManaColors::Produced {} => produced.to_vec(),
+        ManaColors::CouldProduce { .. } if board.lands_read_pt => {
+            WUBRG.into_iter().chain([Color::C]).collect()
         }
-    };
-    Some(match production {
-        ManaProduction::Fixed { symbols } => Bound::fixed(symbols, 1)?,
-        ManaProduction::Bundles { options } => {
-            let mut bound = Bound::default();
-            for option in options {
-                bound.join(Bound::fixed(option, 1)?);
+        // A placed counter, a size or a creature that stops being one could
+        // add a member, so a set that isn't read the same either way counts
+        // as every colour.
+        ManaColors::Among { set } => {
+            let steady = match set {
+                SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    filter,
+                } => {
+                    (tap_stable(filter, true) || !reads.counters_move)
+                        && !(reads.creatures_stop && admits_noncreature(filter))
+                }
+                // CR 701.21a: a sacrificed card can join a graveyard.
+                _ => false,
+            };
+            if !steady || set_reads_pt(set) {
+                WUBRG.to_vec()
+            } else {
+                now()?
             }
-            bound
         }
-        ManaProduction::Repeated { symbols, count: n } => Bound::fixed(symbols, count(n)?)?,
-        ManaProduction::Combination { colors, count: n } => Bound::any_of(&any(colors), count(n)?),
-        ManaProduction::Choose { colors, amount, .. } => {
-            Bound::any_of(&any(colors), count(amount)?)
-        }
-        ManaProduction::AnyColor | ManaProduction::SourceChosenColor => Bound::any_of(&WUBRG, 1),
-        ManaProduction::LandsCouldProduce { .. } if board.lands_read_pt => Bound::any_of(
-            &[Color::W, Color::U, Color::B, Color::R, Color::G, Color::C],
-            1,
-        ),
         // CR 903.4f, 106.7: no colours, no mana.
-        ManaProduction::CommanderColor | ManaProduction::LandsCouldProduce { .. } => {
-            Bound::any_of(&txn.mana_colors(player, production, Some(source)).ok()?, 1)
+        ManaColors::Commander {} | ManaColors::CouldProduce { .. } => now()?,
+    };
+    match output.split {
+        ManaSplit::Each => Bound::fixed(&colors, count),
+        ManaSplit::One | ManaSplit::Combination | ManaSplit::Different => {
+            Some(Bound::any_of(&colors, count))
         }
-        // One mana of each colour in the set (CAP-272 resolves it from the
-        // full state). A placed counter or a size could add a member, so a
-        // set that isn't read the same either way counts as every colour.
-        ManaProduction::EachColorAmong { set } => {
-            let steady =
-                matches!(set, SetExpr::Matching { filter, .. } if tap_stable(filter, true));
-            let may_grow = reads.creatures_stop
-                && !matches!(set, SetExpr::Matching { filter, .. } if !admits_noncreature(filter));
-            if reads.counters_move && !steady || may_grow || set_reads_pt(set) {
-                return Bound::fixed(&WUBRG, 1);
-            }
-            Bound::fixed(&txn.mana_colors(player, production, Some(source)).ok()?, 1)?
-        }
-        // CR 700.5: one colour, as many as the devotion to it.
-        ManaProduction::ChooseDevotion {} => {
-            let mut bound = Bound::default();
-            for color in WUBRG {
-                let n = txn.devotion(player, &[color]).ok()?.to_usize()?;
-                bound.join(Bound::any_of(&[color], n));
-            }
-            bound
-        }
-        ManaProduction::Instead {
-            original,
-            replacement,
-            ..
-        } => {
-            let mut bound = production_bound(txn, player, source, original, board)?;
-            bound.join(production_bound(txn, player, source, replacement, board)?);
-            bound
-        }
-        ManaProduction::EventProducedType {} => return None,
-    })
+    }
 }
 
 /// A count that tapping or sacrificing can only lower.
@@ -860,6 +929,9 @@ fn lowers_only(amount: &Amount, board: BoardReads) -> bool {
             ..
         } => !board.counters_move,
         Amount::Times { of, .. } => lowers_only(of, board),
+        Amount::Sum { terms } => terms.iter().all(|term| lowers_only(term, board)),
+        // CR 700.5: no payment adds a permanent with a mana cost.
+        Amount::Devotion { .. } => true,
         _ => false,
     }
 }

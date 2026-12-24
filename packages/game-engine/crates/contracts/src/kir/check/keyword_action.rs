@@ -121,7 +121,7 @@ impl Walk<'_, '_> {
             }
             _ => false,
         };
-        if action == KeywordAction::Surveil || !participant {
+        if !action.has_participant() || !participant {
             return unaudited("keyword action participant");
         }
         self.expect(object, &[RefKind::Object], "keyword action object")?;
@@ -218,8 +218,8 @@ impl Walk<'_, '_> {
                         } if *set == revealed(*chosen)
                             && matches!(step.as_ref(), Node::Do(Verb::Move {
                                 what: SetExpr::One { object: Ref::BoundVar { id } },
-                                to: Destination::Battlefield { controller, tapped: false, counters, face: EntryFace::FaceDown(FaceDownEntry { listing: None, ward: false }), attacking: None },
-                            }) if id == member && *controller == player && counters.is_empty()) =>
+                                to: Destination::Battlefield { controller, tapped: false, counters, face: EntryFace::FaceDown(FaceDownEntry { listing: None, ward: false }), attacking: None, attached: None, changes },
+                            }) if id == member && *controller == player && counters.is_empty() && changes.is_empty()) =>
                         {
                             Some(*member)
                         }

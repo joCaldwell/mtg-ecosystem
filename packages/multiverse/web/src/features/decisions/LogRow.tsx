@@ -44,6 +44,7 @@ function cardsPhrase(cards: LogCard[]): ReactNode {
   const parts: Array<[string, LogCard[]]> = [
     ["adding", cards.filter((c) => c.action === "add")],
     ["cutting", cards.filter((c) => c.action === "cut")],
+    ["changing the printing of", cards.filter(c => c.action === "printing")],
     ["changing the role of", cards.filter((c) => c.action === "role")],
   ];
   const used = parts.filter(([, list]) => list.length > 0);
@@ -62,7 +63,7 @@ function decisionPhrase(cards: LogCard[]): ReactNode {
   const shown = phrases.slice(0, MAX_NAMED);
   const more = phrases.length - shown.length;
   const one = (p: ChangePhrase) =>
-    p.add && p.cut ? <><CardRef name={p.add} /> for <CardRef name={p.cut} />{p.maybe && " (to Maybe)"}</>
+    p.printing ? <>changing the printing of <CardRef name={p.printing} /></> : p.add && p.cut ? <><CardRef name={p.add} /> for <CardRef name={p.cut} />{p.maybe && " (to Maybe)"}</>
       : p.add ? <>adding <CardRef name={p.add} /></>
       : <>{p.maybe ? "moving" : "cutting"} <CardRef name={p.cut!} />{p.maybe && " to Maybe"}</>;
   return <>{shown.map((p, i) => <span key={i}>{i > 0 && (i === shown.length - 1 && !more ? " and " : ", ")}{one(p)}</span>)}{more > 0 && ` and ${more} more`}</>;
@@ -70,11 +71,14 @@ function decisionPhrase(cards: LogCard[]): ReactNode {
 
 /** Everything after the leading word. */
 function describe(entry: LogEntry): ReactNode {
-  const { kind, cards } = entry;
+  const { kind } = entry;
+  // Short entries build a sentence from the rows instead of the saved summary.
+  const moved = new Set(entry.cards.filter(c => c.action === "add" || c.action === "cut").map(c => c.oracle_id));
+  const cards = entry.cards.filter(c => c.action !== "printing" || c.item_id != null || !moved.has(c.oracle_id));
   // Historical generated summaries also feed agent-facing records. Remove
   // their version markers here and keep optional authored notes as supplied.
   const summary = entry.summary
-    .replace(/^(Imported a list) at revision \d+(?=: \+\d+\/−\d+(?:, \d+ quantity change\(s\))?(?:, \d+ role change\(s\))?$)/, "$1")
+    .replace(/^(Imported a list) at revision \d+(?=: \+\d+\/−\d+(?:, \d+ quantity change\(s\))?(?:, \d+ role change\(s\))?(?:, \d+ to the maybe list)?$)/, "$1")
     .replace(/^(Forked from "[^\n]*") at its revision \d+(?=(?:, with \d+ deck memor(?:y|ies))?$)/, "$1");
   // The lead word already says "Imported".
   if (kind === "import") return summary.replace(/^Imported /, "") || "a list";
@@ -100,7 +104,7 @@ function CardReasons({ cards }: { cards: LogCard[] }) {
     <div className={styles.reasons}>
       {shown.map((c) => (
         <div key={`${c.oracle_id}-${c.action}`} className={styles.cardReason}>
-          {cards.length > 1 && !shared && (
+          {cards.length > 1 && !shared && c.action !== "printing" && (
             <span className={styles.sign} aria-label={c.action === "cut" ? "cut" : "add"}>
               {c.action === "cut" ? "−" : "+"}
             </span>

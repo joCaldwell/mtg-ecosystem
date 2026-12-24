@@ -195,6 +195,16 @@ fn casts_from_among_exiled_and_looked_at_cards() {
             "atk 0->1; choice; chk offer_count=3; chk can_cast 3=y; chk can_cast 4=y; cast 3; pay 1,2; settle; recover",
             "zone 3=B; lib 0=7; exile=0",
         ),
+        (
+            "a cast from sanwell's offer is cancelled, offered again and declined",
+            &[
+                record!("4884ad6c-2290-44fc-ab9e-6e6b75b2d69a"),
+                record!("49136bdc-bc50-49a2-999a-1ef9c16ea130"),
+            ],
+            "any; step=BeginCombat; 0B Sanwell, Avenger Ace; 0B Island; 0L Smuggler's Copter; 0L Grizzly Bears*5; 0L Forest*4",
+            "atk 0->1; choice; cast 2; mana 1; cancel; recover; chk tap 1=n; chk offer_count=2; chk can_cast 2=y; flag decline; to_main 1",
+            "lib 0=10; exile=0",
+        ),
     ]);
 }
 

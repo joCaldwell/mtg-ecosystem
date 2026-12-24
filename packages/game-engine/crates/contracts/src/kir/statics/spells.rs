@@ -343,6 +343,7 @@ impl SpellRule {
                     let mana = change.mana();
                     !change.floored()
                         && !change.colored_only()
+                        && mana.parts.is_empty()
                         && !mana.generic.is_negative()
                         && !mana.colored.contains(&Color::C)
                 }
@@ -568,8 +569,24 @@ pub(crate) fn cost_amount(amount: &Amount) -> bool {
 /// repeats every symbol it names.
 pub fn activation_cost_change_supported(change: &crate::ActivationCostChange) -> bool {
     let mana = change.change.mana();
+    if change.own_mana_cost {
+        let entered = Cond::Measured {
+            measure: Measure::SourceEnteredThisTurn {},
+            cmp: Cmp::AtLeast,
+            value: 1.into(),
+        };
+        return matches!(change.change, SpellCostChange::Reduce { .. })
+            && !change.change.floored()
+            && !change.change.colored_only()
+            && mana.colored.is_empty()
+            && mana.generic == Quantity::zero()
+            && change.multiplier.is_none()
+            && change.targets.is_none()
+            && (change.condition.as_ref()).is_none_or(|c| *c == entered || condition_supported(c));
+    }
     !change.change.floored()
         && !change.change.colored_only()
+        && mana.parts.is_empty()
         && !mana.generic.is_negative()
         && (mana.generic > Quantity::zero() || !mana.colored.is_empty())
         && !mana.colored.contains(&Color::C)
@@ -675,6 +692,7 @@ pub(super) fn validate_spell_or_player_rule(
                 && cast_from.is_none_or(CastOrigin::admitted)
                 && spell_scope(affects)
                 && player_is_bound(caster)
+                && mana.parts.is_empty()
                 && !mana.generic.is_negative()
                 && multiplier.as_ref().is_none_or(|m| {
                     // A repeated change names no {C}, as the
@@ -692,6 +710,12 @@ pub(super) fn validate_spell_or_player_rule(
             on_battlefield
                 && player_is_bound(player)
                 && !matches!(change, HandSizeChange::Set { size } if size.is_negative())
+        }
+        StaticRule::UnspentMana { player, .. } => on_battlefield && player_is_bound(player),
+        StaticRule::SpendMana { player, on, .. } => {
+            on_battlefield
+                && player_is_bound(player)
+                && crate::mana_spend::valid_static_purchases(on)
         }
         StaticRule::AdditionalLandPlays { player, allowance } => {
             on_battlefield
@@ -711,17 +735,14 @@ pub(super) fn validate_spell_or_player_rule(
         } => {
             on_battlefield
                 && *count > 0
-                && matches!(
-                    affects,
-                    Scope::Matching {
-                        zone: ZoneExpr::Battlefield,
-                        member: None,
-                        ..
-                    }
-                )
-                && affects.attachment().is_none()
-                && scope_valid(affects, definition, Layer::Ability)
-                && super::super::events::check_additional_trigger_cause(cause).is_ok()
+                && permanents_scope(affects, definition)
+                && (cause.as_ref())
+                    .is_none_or(|cause| super::super::events::check_trigger_cause(cause).is_ok())
+        }
+        StaticRule::NoTriggers { cause, affects } => {
+            on_battlefield
+                && (affects.as_ref()).is_none_or(|affects| permanents_scope(affects, definition))
+                && super::super::events::check_trigger_cause(cause).is_ok()
         }
         StaticRule::RevealAsDrawn => {
             functioning_zone == crate::FunctioningZone::Hand && condition.is_none()
@@ -788,6 +809,7 @@ pub(super) fn validate_spell_or_player_rule(
                 }
                 && player_is_bound(activator)
                 && mana.colored.is_empty()
+                && mana.parts.is_empty()
                 && mana.generic > Quantity::zero()
         }
         StaticRule::ActivationCost { .. } => false,
@@ -807,4 +829,16 @@ pub(super) fn validate_spell_or_player_rule(
         }
         _ => unreachable!("non-spell/player rule passed to validate_spell_or_player_rule"),
     }
+}
+
+/// Permanents whose triggered abilities a static counts where they trigger.
+fn permanents_scope(affects: &Scope, definition: &crate::Definition) -> bool {
+    matches!(
+        affects,
+        Scope::Matching {
+            zone: ZoneExpr::Battlefield,
+            member: None,
+            ..
+        }
+    ) && action_scope_valid(affects, definition)
 }

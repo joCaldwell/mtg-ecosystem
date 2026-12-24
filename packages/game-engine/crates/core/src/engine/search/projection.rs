@@ -6,7 +6,6 @@ use crate::engine::history_query::{
     HistoryLedger, HistoryRecord,
 };
 use mtg_contracts::kir::HistoryCombatRole;
-use mtg_contracts::mana_spend::RestrictedMana;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -192,7 +191,7 @@ enum ProjectedHistoryFact {
         step: TurnStep,
         active: PlayerId,
         mana_value: Quantity,
-        spent: BTreeMap<Color, Quantity>,
+        spent: ManaUnits,
         paid_costs: Vec<ChosenOption>,
     },
     Life {
@@ -444,11 +443,8 @@ pub(super) struct BattlefieldHistory {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct PlayerHistory {
-    pub(super) mana: BTreeMap<Color, Quantity>,
-    /// CR 106.4: public, like the pool it marks.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub(super) kept_mana: BTreeMap<Color, Quantity>,
-    pub(super) restricted_mana: Vec<RestrictedMana>,
+    /// CR 106.4a-b, 106.6: public, with the rules future payments apply.
+    pub(super) mana: ManaUnits,
     pub(super) steps: StepCounts,
 }
 
@@ -522,15 +518,38 @@ fn project_sampled_world(
     if rules.history.combat.is_some() {
         return Err(history_rejection("history.combat"));
     }
+    // A sampled world gets the used-up abilities the rows list. A count this
+    // turn isn't public, and no row says that a permanent without its
+    // abilities has used one.
+    let unlisted = |source, limit| {
+        let stack = rules.activation_uses.iter().map(|k| k.source);
+        let mana = rules.mana_ability_uses.iter().map(|k| k.source);
+        let uses = stack.chain(mana).filter(|used| *used == source).count();
+        limit != Some(Limit::Once {})
+            || txn.handle_for(view.viewer, source).map_or(true, |handle| {
+                let row = view.objects.iter().find(|row| row.handle == handle);
+                let rows = row.iter().flat_map(|row| &row.limited_abilities);
+                rows.filter(|a| a.once && a.used).count() < uses
+            })
+    };
     for (populated, path) in [
         (
             rules.cast_uses.iter().any(|uses| !uses.is_empty()),
             "cast_uses",
         ),
-        (!rules.activation_uses.is_empty(), "activation_uses"),
+        (
+            rules.activation_uses.iter().any(|k| {
+                let limit = txn.activation_limit(k.key, k.ability).ok().flatten();
+                unlisted(k.source, limit)
+            }),
+            "activation_uses",
+        ),
         (!rules.trigger_uses.is_empty(), "trigger_uses"),
         (!rules.action_uses.is_empty(), "action_uses"),
-        (!rules.mana_ability_uses.is_empty(), "mana_ability_uses"),
+        (
+            (rules.mana_ability_uses.iter()).any(|k| unlisted(k.source, txn.mana_limit(k))),
+            "mana_ability_uses",
+        ),
         (!rules.resolution_triggers.is_empty(), "resolution_triggers"),
     ] {
         if populated {
@@ -722,13 +741,7 @@ fn project_sampled_world(
         .players
         .iter()
         .map(|row| PlayerHistory {
-            mana: row.mana.clone(),
-            kept_mana: rules.players[usize::from(row.player.0)].kept_mana.clone(),
-            // CR 106.4a-b and 106.6: the permitted pool includes the
-            // same bound restriction that future payments must apply.
-            restricted_mana: rules.players[usize::from(row.player.0)]
-                .restricted_mana
-                .clone(),
+            mana: rules.players[usize::from(row.player.0)].mana.clone(),
             steps: rules.players[usize::from(row.player.0)].steps,
         })
         .collect::<Vec<_>>()
@@ -828,10 +841,11 @@ fn project_sampled_world(
             },
             HistoryFact::CreatedToken {} => ProjectedHistoryFact::CreatedToken {},
             // Sampled worlds restore no live trigger from these receipts, and
-            // a condition reading a counter placement or a sacrifice never
+            // a condition reading a counter placement, sacrifice or target never
             // earns Search (`HistoryEvent::sampled`).
             HistoryFact::CountersPlaced { .. }
             | HistoryFact::Sacrificed { .. }
+            | HistoryFact::Targeted { .. }
             | HistoryFact::TargetUpdate { .. } => continue,
             HistoryFact::Activated { from, .. } => ProjectedHistoryFact::Activated { from: *from },
             HistoryFact::Moved {

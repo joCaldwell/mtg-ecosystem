@@ -154,7 +154,16 @@ pub(super) fn departure(trigger: &Trigger) -> bool {
         Trigger::Dies(trigger) => &trigger.what,
         Trigger::Leaves(trigger) => &trigger.what,
         Trigger::LeavesZone(trigger) => &trigger.what,
-        Trigger::PutIntoGraveyard(trigger) => &trigger.what,
+        // CR 113.6k: put there from anywhere, the source is the card in the
+        // graveyard.
+        Trigger::PutIntoGraveyard(trigger)
+            if matches!(
+                *trigger.from,
+                ast::TriggerPutIntoGraveyardFrom::Zone(ast::Zone::Battlefield)
+            ) =>
+        {
+            &trigger.what
+        }
         Trigger::PutIntoZone(trigger) => &trigger.what,
         _ => return false,
     };
@@ -224,7 +233,8 @@ pub(super) fn produced(effect: &Effect) -> Option<Produced> {
         {
             Some(Produced::InPlace)
         }
-        Effect::CopyCard(_)
+        Effect::Airbend(_)
+        | Effect::CopyCard(_)
         | Effect::CreateToken(_)
         | Effect::Draw(_)
         | Effect::Exile(_)
@@ -297,7 +307,8 @@ pub(super) fn finds(effect: &Effect) -> bool {
 /// object for the next instruction (CR 400.7, 702.26b, d).
 pub(super) fn blocks_prior_object(effect: &Effect) -> bool {
     match effect {
-        Effect::Discard(_)
+        Effect::Airbend(_)
+        | Effect::Discard(_)
         | Effect::Exile(_)
         | Effect::MoveZone(_)
         | Effect::ReturnToHand(_)

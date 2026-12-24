@@ -49,6 +49,11 @@ pub(super) fn lower_static_block(
         }
     } else if let ast::StaticEffect::BeginOnBattlefield(action) = &**effect {
         definition.opening_hand_action = Some(opening_hand::begin(action, definition)?);
+    } else if let ast::StaticEffect::PaymentRestriction(paid) = &**effect {
+        let only = turn_facts::spend_only(&paid.restriction)?;
+        if definition.spend_only.replace(only).is_some() {
+            return Err(unsupported("static", "static:payment-restriction:second"));
+        }
     } else if let ast::StaticEffect::Reveal(reveal) = &**effect {
         definition.opening_hand_action = Some(opening_hand::reveal(reveal, label, definition)?);
     } else {
@@ -213,6 +218,7 @@ pub(super) fn lower_triggered_block(
         } else {
             // Read the original payment and body before peeling
             // control.
+            modal::certify_reflexive(effects, &face.result.lines[idx], &site)?;
             let peeled = control::peel_triggered(ability)?;
             let mut ability = lower(&peeled.sentences)?;
             // CR 603.2, 608.2c: a resolving "if" may read the

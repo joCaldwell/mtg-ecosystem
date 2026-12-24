@@ -285,7 +285,7 @@ fn facts(
     authority: BatchAuthority<'_>,
 ) -> Result<PreEventFacts, String> {
     let entries = authority.entry_overrides();
-    let entry_effect = authority.entry_effect().is_some();
+    let entry_effect = entries.iter().any(|(_, entry)| entry.changed);
     let mut damage_sources = vec![];
     let effects_event = entry_effect
         || events.iter().any(|e| {
@@ -356,6 +356,9 @@ fn facts(
         match event {
             ProposedEvent::CompleteAction { completion } => {
                 players.insert(completion.player());
+            }
+            ProposedEvent::PlayerActed { player, .. } => {
+                players.insert(*player);
             }
             ProposedEvent::Mill {
                 player,
@@ -649,7 +652,7 @@ fn facts(
                 players.insert(*player);
             }
             ProposedEvent::SetDayNight { .. } => {}
-            ProposedEvent::ClearMana { player } => {
+            ProposedEvent::ClearMana { player, .. } => {
                 players.insert(*player);
             }
             ProposedEvent::PayManaSelected { player, .. } => {
@@ -747,7 +750,6 @@ fn facts(
                 player,
                 life: p.life.clone(),
                 mana: p.mana.clone(),
-                restricted_mana: p.restricted_mana.clone(),
                 status: p.status,
             })
         })
@@ -876,73 +878,6 @@ fn commit_ordered_payment_batch(
     txn.commit_batch_inner(cause, group, &[], None, BoundBatch::Payment(payment))
 }
 
-/// CR 400.7, 608.2b, 611.2e: the source block of a Move that changes what it
-/// puts onto the battlefield: its target, or the card its event's object
-/// became (each card of a merged permanent, CR 731.3c). Only the Move for
-/// these exact cards can affect their successors. An immediate step still
-/// has its Resolve frame.
-/// A saved entry choice resumes at the same instruction via Kernel.
-fn entry_effect(
-    txn: &RulesTxn,
-    cause: &BatchCause,
-    events: &[&ProposedEvent],
-) -> Result<Option<u32>, String> {
-    use mtg_contracts::kir::{Destination, Ref, SetExpr};
-    if !matches!(
-        events.last(),
-        Some(ProposedEvent::Move {
-            destination: Zone::Battlefield,
-            ..
-        })
-    ) {
-        return Ok(None);
-    }
-    let frame = match &txn.state.rules.frame {
-        Frame::Resolve { frame } => frame,
-        Frame::Kernel { task } if task.path().is_empty() => txn.kernel_root()?,
-        _ => return Ok(None),
-    };
-    let entry = txn.entry(frame.stack_id)?;
-    let instructions = &txn.program_for(entry)?.instructions;
-    let Some(instruction) = instructions.get(frame.cursor as usize) else {
-        return Ok(None);
-    };
-    let kernel!(Move {
-        what: SetExpr::One { object: named },
-        to: Destination::BattlefieldWithEffects { .. },
-    }) = instruction.verb()
-    else {
-        return Ok(None);
-    };
-    let block = instruction.source_block();
-    if *cause != txn.instruction_cause(frame, block)? {
-        return Err("unbound entry effects".into());
-    }
-    let named = match named {
-        Ref::Target { slot } if frame.legal_targets.get(*slot as usize) == Some(&true) => txn
-            .bound_object_target(entry, *slot as usize)
-            .copied()
-            .into_iter()
-            .collect(),
-        Ref::EventObject { role } => entry.kind.event_binding()?.live_objects(txn, *role),
-        _ => vec![],
-    };
-    for event in events {
-        let ProposedEvent::Move {
-            object,
-            destination: Zone::Battlefield,
-        } = event
-        else {
-            return Err("entry effects beside another event".into());
-        };
-        if !named.contains(object) || !matches!(txn.current(*object)?.zone, Zone::Graveyard { .. })
-        {
-            return Err("entry effects require the resolving move's card".into());
-        }
-    }
-    Ok(Some(block))
-}
-
 fn commit_batch_inner(
     txn: &mut RulesTxn,
     cause: BatchCause,
@@ -1050,7 +985,6 @@ fn commit_batch_inner(
         }
         _ => None,
     };
-    let entry_effect = entry_effect(txn, &cause, &events)?;
     if payment
         .iter()
         .flatten()
@@ -1113,13 +1047,11 @@ fn commit_batch_inner(
         } else if !entry_override.is_empty()
             || land.is_some()
             || resolving_spell.is_some()
-            || entry_effect.is_some()
         {
             BatchAuthority::BattlefieldEntry {
                 entries: entry_override,
                 land,
                 resolving_spell,
-                entry_effect,
             }
         } else if rooms::unlock_batch(&cause, &events) {
             BatchAuthority::Unlock
@@ -1558,28 +1490,28 @@ fn apply_leaf(
         && let ProposedEvent::AddMana {
             player,
             source,
-            buckets,
+            units,
             activation: Some(evidence),
         } = proposed
     {
         // CR 614.15, 616.1f: printed self-replacement has already selected
-        // the base bundle. Every external multiplier applies once per bucket.
-        let mut buckets = buckets.clone();
+        // the base bundle. Every external multiplier applies once per kind.
+        let mut made = ManaUnits::new();
         let member = replacement::QuantityMember::Mana {
             source: *source,
             activator: evidence.activator,
             recipient: *player,
         };
-        for bucket in &mut buckets {
-            let application = txn.replace_quantity(member, &bucket.amount, false);
+        for unit in units {
+            let application = txn.replace_quantity(member, &unit.amount, false);
             let application = txn.defer_replacement(application)?;
-            bucket.amount = application.amount.clone();
+            made.add(unit.kind.clone(), &application.amount);
             txn.record_quantity(application);
         }
         Some(ProposedEvent::AddMana {
             player: *player,
             source: *source,
-            buckets,
+            units: made,
             activation: Some(evidence.clone()),
         })
     } else {
@@ -1602,7 +1534,10 @@ fn apply_leaf(
         .as_mut()
         .and_then(|change| change.production.as_mut())
     {
-        production.producer_at_tap = producer;
+        production.producer = producer.or_else(|| match authority {
+            BatchAuthority::ActivateMana(Some(paid)) => Some(Box::new(paid.source.clone())),
+            _ => None,
+        });
     }
     // CR 702.29a, d, f: cycling (including typecycling) is a discard
     // paying the discarded card's own cycling cost.
@@ -1625,7 +1560,7 @@ fn apply_leaf(
                 .copiable_definition(*source)?
                 .activated
                 .get(index as usize)
-                .is_some_and(hand_discard_activation),
+                .is_some_and(|ability| ability.counts_as(KeywordAbility::Cycling)),
             // Grants and copy exceptions reach only battlefield
             // permanents, so such an ability never discards its source
             // from hand.

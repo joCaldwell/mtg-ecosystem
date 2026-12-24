@@ -37,6 +37,7 @@ mod fuse;
 mod inspection;
 pub(crate) mod keywords;
 pub(crate) mod linked_exile;
+mod mana_steps;
 pub(crate) mod meanings;
 mod modal;
 pub(crate) mod names;
@@ -52,7 +53,8 @@ mod sagas;
 pub(crate) mod takes;
 pub(crate) mod turn_facts;
 pub(crate) use turn_facts::{
-    departure, history_amount, moves_this_turn, player_history, reads_player_history,
+    departure, history_amount, mana_spent, moves_this_turn, player_history, reads_player_history,
+    spent_amount,
 };
 pub(crate) mod vars;
 
@@ -66,7 +68,7 @@ use quoted::{
     QuotedSite, ResolvingQuotes, granted_keyword, quoted_abilities, quoted_ability, quoted_path,
     replaced_draw,
 };
-pub(crate) use quoted::{resolving_quoted, token_labels};
+pub(crate) use quoted::{TokenText, resolving_quoted, token_labels};
 
 /// Facts about the printed card that block tables may consult. A table never
 /// sees sibling blocks, so a row cannot depend on the rest of the card.
@@ -81,14 +83,11 @@ pub(super) struct Card<'a> {
 }
 impl Card<'_> {
     /// CR 301.5, 303.4: an Equipment is attached as equipment and an Aura as
-    /// an enchantment, including an Aura with kindred creature types.
+    /// an enchantment.
     pub fn attaches_as(&self, kind: ast::ObjectRefVariant29Ref) -> bool {
         match kind {
             ast::ObjectRefVariant29Ref::Enchanted => {
-                self.bestows
-                    || self
-                        .kind
-                        .supports_aura(self.additional_types, self.subtypes)
+                self.bestows || self.subtypes.iter().any(|s| s == "Aura")
             }
             ast::ObjectRefVariant29Ref::Equipped => self.subtypes == ["Equipment"],
         }
@@ -308,7 +307,7 @@ fn control_env<'a>(
         // Definition admission decides it, as for X.
         divided: true,
         single_cost_object: false,
-        exiles_graveyard_source: false,
+        exiles_source: false,
         chosen_counter_removal: false,
         granted: false,
     }
@@ -472,17 +471,7 @@ fn compose_text(
         .pop()
         .ok_or_else(|| invalid("faces", "no lowered face"))?;
     if let Some(mut back) = back {
-        let keywords: Vec<_> = front
-            .keywords
-            .iter()
-            .chain(&back.keywords)
-            .copied()
-            .collect();
-        keywords::printed(
-            &card.source,
-            &keywords,
-            !front.protection_qualities.is_empty() || !back.protection_qualities.is_empty(),
-        )?;
+        keywords::printed(&card.source, &front, Some(&back))?;
         match card.layout {
             // CR 202.3b, 712.6d: the back face's mana value uses the front
             // face's mana cost.
@@ -529,7 +518,7 @@ fn compose_text(
         }
         front.capabilities = front.requirements();
     } else {
-        keywords::printed_with_grants(&card.source, &front)?;
+        keywords::printed(&card.source, &front, None)?;
     }
     Ok(front)
 }

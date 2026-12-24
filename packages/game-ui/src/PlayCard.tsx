@@ -10,7 +10,7 @@ import { PlayAmount } from './PlayAmount.tsx';
 import { seenFaceDown } from './play-badges.ts';
 import { TableSleeve } from './TableLook.tsx';
 import { PlayFaceView, useTextFace } from './PlayCardFace.tsx';
-import { cardLabel, coveredName, FaceDownMark, PlayCardOverlays, PlayDoors } from './PlayCardBadges.tsx';
+import { cardLabel, coveredName, FaceDownMark, PlayCardOverlays, PlayDoors, PlayFights, PlayHiddenName } from './PlayCardBadges.tsx';
 import styles from './PlayCard.module.css';
 
 export { PlayFaceView } from './PlayCardFace.tsx';
@@ -43,6 +43,8 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
 }) {
   const play = usePlay();
   const peek = seenFaceDown(card);
+  // The back names a card for its own player only, whatever else the preview may show.
+  const downName = card.faceDown && (peek || play.mine(card.seat)) ? card.hiddenFace?.name : undefined;
   const ids = group && group.length > 1 ? group : [card.id];
   const selected = ids.some((id) => play.selected.has(id));
   const lit = play.lit ? ids.map(play.lit).find(Boolean) : undefined;
@@ -162,8 +164,8 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   const overlays = <PlayCardOverlays card={card} size={size} ids={ids} attacks={attacks} spent={spent} edge={edge} showText={showText}
     coveredCount={covered.length} tuckedCount={tucked.length} counterButton={counterButton} counting={counting} editCounters={editCounters} cardRef={cardRef} />;
   return <div className={styles.slot} data-size={size} data-tapped={card.tapped || undefined} data-edge={edge || undefined} data-stacked={ids.length > 1 || undefined}
-    data-committed={card.committed || undefined} data-face-down={card.faceDown || undefined} data-set-aside={card.setAside || undefined} data-phased-out={card.phasedOut || undefined} data-attacking={attack ? '' : undefined}
-    data-tone={(attack ?? enchanting)?.tone ?? card.onStack?.tone} data-casting={card.onStack?.casting || undefined} data-lifted={lifted || undefined}
+    data-committed={card.committed || undefined} data-face-down={card.faceDown || undefined} data-set-aside={card.setAside || undefined} data-phased-out={card.phasedOut || undefined} data-attacking={attack ? '' : undefined} data-side={card.side ? '' : undefined}
+    data-tone={(attack ?? enchanting ?? card.side)?.tone ?? card.onStack?.tone} data-casting={card.onStack?.casting || undefined} data-lifted={lifted || undefined}
     data-play-slot="" data-play-ids={encodeHandles(ids)} data-play-first={ids[0]}
     style={tucked.length || slivers.length ? { ...style, ...(tucked.length ? { '--game-tucked': tucked.length } : {}), ...(slivers.length ? { '--game-slivers': slivers.length } : {}) } as CSSProperties : style}>
     {tucked.map((attached, index) => <PlayCardView key={attached.id} card={attached} zone={zone} size="tucked"
@@ -174,7 +176,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       data-quiet={candidate?.quiet || undefined} data-candidate={candidate?.picked || copyPicked ? 'picked' : candidate && !candidate.quiet && !candidate.dark ? '' : undefined} data-dark={candidate?.dark || undefined} aria-disabled={candidate?.dark || undefined} data-suggested={suggest.length ? '' : undefined}
       data-counting={counting || undefined} data-lit={lit} data-current={card.current || undefined} ref={(el) => { cardRef.current = el; drop.ref.current = el; }}
       {...drop.state}
-      role="button" tabIndex={0} aria-label={cardLabel(card, selected, ids.length, attacks, candidate, spent, suggest, amount?.pile?.said)}
+      role="button" tabIndex={0} aria-label={cardLabel(card, selected, ids.length, attacks, candidate, spent, suggest, amount?.pile?.said, downName)}
       aria-describedby={offerList ? offersId : undefined}
       data-drag={draggable || undefined}
       onClick={click} onDoubleClick={doubleClick} onKeyDown={keyDown}
@@ -231,6 +233,8 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       {offers.some(o => o?.locked && o.suggest) && <PlayIcon name="lock" />}
       {suggest.map((color, i) => <PlayManaSymbol key={i} symbol={color} />)}
     </span>}
+    {size === 'field' && !edge && downName && !peek && <PlayHiddenName name={downName} />}
+    {size === 'field' && !edge && !showText && !!card.fights?.length && <PlayFights names={card.fights} />}
     {size !== 'hand' && size !== 'row' && overlays}
     {amount && size !== 'tucked' && <PlayAmount id={card.id} group={ids} step={amount} />}
   </div>;

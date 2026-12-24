@@ -1,16 +1,10 @@
 use super::*;
 
 fn mana(amt: i64) -> ProposedEvent {
-    let b = ManaBucket {
-        color: Color::U,
-        amount: q(amt),
-        restriction: None,
-        kept: false,
-    };
     ProposedEvent::AddMana {
         player: p(0),
         source: oid(0, 0),
-        buckets: vec![b],
+        units: BTreeMap::from([(Color::U, q(amt))]).into(),
         activation: None,
     }
 }
@@ -44,7 +38,7 @@ fn ordered_and_simultaneous_batches_capture_prior_state_lineage_and_successors()
     assert_eq!(r.occurrences[1].id, id);
     let m = r.result(&[1, 0]).unwrap().mana.as_ref().unwrap();
     let prod = m.production.as_ref().unwrap();
-    assert!(prod.buckets[0].amount == q(1) && r.result(&[9]).is_none() && batches(&g) == vec![&r]);
+    assert!(prod.units.total() == q(1) && r.result(&[9]).is_none() && batches(&g) == vec![&r]);
 
     let mut g = Game::new(prep);
     let bear = g.obj(2);
@@ -77,7 +71,6 @@ fn failed_children_conflicts_limits_and_overflows_roll_back_state_and_evidence()
         player: p(0),
         cost: mcost(-1, &[]),
         spending: Default::default(),
-        restricted: vec![],
     };
     let over = vec![leaf(mana(1)); init.event_group_limit() + 1];
     let tap = ProposedEvent::Tap { object: oid(0, 0) };

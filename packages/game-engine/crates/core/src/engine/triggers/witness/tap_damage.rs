@@ -1,8 +1,8 @@
 //! Tap-damage prediction for mana-production triggers.
 use crate::engine::triggers::{TriggerEventWitness, mana_producer_holds};
 use crate::engine::{
-    AttachmentHost, Color, FunctioningZone, Instruction, ManaEffect, Object, ObjectId, PlayerId,
-    Quantity, RulesTxn, StackKind, mana_permanents,
+    AttachmentHost, Color, CondCtx, FunctioningZone, Instruction, ManaEffect, Object, ObjectId,
+    PlayerId, Quantity, RulesTxn, StackKind, mana_permanents,
 };
 use crate::query::{PlayerView, player_in};
 use mtg_contracts::kir::{self, EventObjectRole, EventPattern, Ref};
@@ -17,8 +17,7 @@ enum TapStruck {
 }
 
 /// Whom a trigger on a tap hits, when it has no condition, limit or choice
-/// and only deals one fixed amount. No static makes it trigger again
-/// (`kir::check_additional_trigger_cause`).
+/// and only deals one fixed amount.
 fn tap_hit(ability: &mtg_contracts::TriggeredAbility) -> Option<(TapStruck, &Quantity)> {
     let condition = &ability.condition;
     let plain = condition.intervening_if().is_none()
@@ -30,12 +29,16 @@ fn tap_hit(ability: &mtg_contracts::TriggeredAbility) -> Option<(TapStruck, &Qua
         && ability.program.targets.is_empty()
         && (condition.event_alternatives())
             .all(|e| matches!(e, EventPattern::BecomesTapped { .. }));
+    let steps = match ability.immediate_steps() {
+        [] => ability.program.instructions.as_slice(),
+        steps => steps,
+    };
     let [
         Instruction::Kernel {
             node: kir::Node::Do(kir::Verb::Damage { source, hits }),
             ..
         },
-    ] = ability.program.instructions.as_slice()
+    ] = steps
     else {
         return None;
     };
@@ -75,25 +78,36 @@ fn tap_hit(ability: &mtg_contracts::TriggeredAbility) -> Option<(TapStruck, &Qua
     plain.then_some((struck, amount.as_fixed()?))
 }
 
-/// CR 603.2, 106.12a: the damage battlefield triggers surely deal `player`,
-/// who taps `source` for one of `outputs` (unknown when empty).
-pub(in crate::engine) fn tap_damage(
+/// What triggers do as a player taps a permanent for mana.
+#[derive(Default)]
+pub(in crate::engine) struct TapEffects {
+    /// The damage they surely deal that player, by its source.
+    pub hits: Vec<(ObjectId, Option<Quantity>)>,
+    /// One does more than add mana before the tap could be taken back
+    /// (CR 605.4a, 734.1).
+    pub keeps: bool,
+}
+
+/// CR 603.2, 106.12a: what battlefield triggers do to `player`, who taps
+/// `source` for one of `outputs` (unknown when empty).
+pub(in crate::engine) fn tap_effects(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
     outputs: &[Vec<Color>],
-) -> Result<Vec<(ObjectId, Option<Quantity>)>, String> {
+) -> Result<TapEffects, String> {
     let rules = &txn.state.rules;
     let holders = rules.tap_damage_cache().get_or_init(|| {
-        let hurts = |object: &&Object| {
+        let acts = |ability| tap_hit(ability).is_some() || !ability.immediate_steps().is_empty();
+        let acts_here = |object: &&Object| {
             object.present_on_battlefield()
                 && (txn.object_triggered_abilities(object.id))
-                    .is_ok_and(|held| held.iter().any(|held| tap_hit(held.definition).is_some()))
+                    .is_ok_and(|held| held.iter().any(|held| acts(held.definition)))
         };
-        let holders = rules.objects.values().filter(hurts);
+        let holders = rules.objects.values().filter(acts_here);
         holders.map(|object| object.id).collect()
     });
-    let mut found = vec![];
+    let mut found = TapEffects::default();
     if holders.is_empty() {
         return Ok(found);
     }
@@ -116,6 +130,7 @@ pub(in crate::engine) fn tap_damage(
                 object: pred,
                 activator,
                 produced,
+                any_ability: _,
                 payment: None,
                 untapped: false,
             } => {
@@ -129,7 +144,26 @@ pub(in crate::engine) fn tap_damage(
             _ => false,
         };
         for held in txn.object_triggered_abilities(holder)? {
-            let Some((who, amount)) = tap_hit(held.definition) else {
+            let ability = held.definition;
+            let hit = tap_hit(ability);
+            if hit.is_none() && ability.immediate_steps().is_empty()
+                || !ability.condition.event_alternatives().any(fires)
+            {
+                continue;
+            }
+            found.keeps |= !ability.immediate_steps().is_empty()
+                && match ability.condition.intervening_if() {
+                    Some(condition) => {
+                        let ctx = CondCtx::Activation {
+                            player: object.controller,
+                            source: Some(holder),
+                            spell: None,
+                        };
+                        txn.evaluate_condition(&ctx, condition).unwrap_or(true)
+                    }
+                    None => true,
+                };
+            let Some((who, amount)) = hit else {
                 continue;
             };
             let hurts = match who {
@@ -137,8 +171,8 @@ pub(in crate::engine) fn tap_damage(
                 TapStruck::You => object.controller == player,
                 TapStruck::Controller => facts.controller == player,
             };
-            if hurts && held.definition.condition.event_alternatives().any(fires) {
-                found.push((holder, Some(amount.clone())));
+            if hurts {
+                found.hits.push((holder, Some(amount.clone())));
             }
         }
     }
@@ -194,7 +228,7 @@ pub(in crate::engine) fn tap_damage_due(
                 let (id, was) = match witness {
                     TriggerEventWitness::Tapped { object, .. } => (object.object, Some(object)),
                     TriggerEventWitness::ManaProduced { production, .. } => {
-                        (production.source, production.producer_at_tap.as_ref())
+                        (production.source, production.producer.as_ref())
                     }
                     _ => continue,
                 };

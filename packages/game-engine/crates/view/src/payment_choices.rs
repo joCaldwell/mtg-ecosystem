@@ -1,6 +1,9 @@
+use crate::pay_split::give_part;
 use crate::{
-    AnyMana, CostPart, PayStep, Shape, Slot, SlotRole, Space, TapPay, TapPayKind, TapPayer, TapPick,
+    AnyMana, CostPart, ManaPool, PayStep, Shape, Slot, SlotRole, Space, TapPay, TapPayKind,
+    TapPayer, TapPick,
 };
+use mtg_contracts::mana_spend::past_parts;
 use mtg_contracts::{Color, ManaCost, Quantity};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -76,10 +79,7 @@ impl Due {
         };
         for pick in tapped {
             let pay = pick.pay.ok_or("unassigned staged tap")?;
-            match pay.symbol {
-                CostPart::Color(c) => due.cost.colored.push(c),
-                CostPart::Generic => due.cost.generic.add(&1.into()),
-            }
+            give_part(&mut due.cost, pay.symbol);
             if pay.via == TapPayKind::Waterbend {
                 due.waterbend = due.waterbend.saturating_add(1);
             }
@@ -93,6 +93,13 @@ impl Due {
         }
         pay.symbol.deduct(&mut self.cost)
     }
+}
+
+/// By color, the mana of `pool` that no part of `cost` with a test takes; none
+/// when it can't pay those, which no tap does.
+fn past_tests(cost: &ManaCost, pool: &ManaPool) -> Option<BTreeMap<Color, Quantity>> {
+    let (left, mana) = past_parts(cost.clone(), pool.funds());
+    left.parts.is_empty().then_some(mana)
 }
 
 /// The pool, and under `any_mana` (CR 609.4b) the only colors that mana of
@@ -232,7 +239,7 @@ impl<S: Space> Shape<S> {
         let payment = tap_coverage(
             &Due::before(owed, *waterbend, &[]).ok()?,
             &available,
-            Some((&pool.available(), strict)),
+            Some((&past_tests(cost, pool)?, strict)),
         )?;
         let mut picks = tapped.clone();
         picks.extend(payment.into_iter().flatten().map(|candidate| TapPick {
@@ -321,13 +328,13 @@ impl<S: Space> Shape<S> {
                 open.push(payer);
             }
         }
-        let mana = pool.available();
+        let mana = past_tests(cost, pool);
         let strict = any_mana.as_ref().map(|_| cost.colored.as_slice());
-        let funds = Some((&mana, strict));
+        let funds = mana.as_ref().map(|mana| (mana, strict));
         let mandatory = open.len();
         // Prefer finishing with the chosen payers and pool alone. For a
         // partial selection keep an extension to the other payers possible.
-        let complete = if mandatory == 0 {
+        let complete = if mandatory == 0 || funds.is_none() {
             false
         } else if tap_coverage(&due, &open, funds).is_some() {
             true
