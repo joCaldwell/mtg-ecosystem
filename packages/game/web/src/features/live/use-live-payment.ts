@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { PLAY_MANA, type PlayCard, type PlayManaChoice, type PlayManaColor, type PlayManaPool, type PlayReserveMana } from '@multiverse/game-ui';
 import type { DecisionCompletion, DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
 import { adviceAt, announce, autoPayState, costParts, finishAnswer, hybridPick, hybridToken, loadAdvice, optionCostText, paidRows, paysPart, paymentAnchor, anchorKey, paymentSources, planEffects, productions, reservePicks, heldMana, heldPicks, samePart, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type CostPart, type PaidRow, type Pilot, type PlannedMana, type Production, type HeldMana } from '../../decisions/payment.ts';
+import type { LateSpace } from '../../decisions/late-space.ts';
 import { costSymbols, costText, partKey, partSymbol } from '../../mana/cost.ts';
 import { partWords } from '../../presentation/live-mana.ts';
 import type { TableOption, TablePick } from '../../decisions/table-choice.ts';
@@ -54,6 +55,7 @@ export interface LivePaymentInput {
   readonly advise?: Advise | undefined;
   readonly pilot?: Pilot | undefined;
   readonly autopilot: LiveAutopilot;
+  readonly late: LateSpace;
   readonly respond: (response: DecisionCompletion['response']) => boolean;
   readonly onTake: (options: readonly TableOption[]) => void;
 }
@@ -65,7 +67,7 @@ const TAP_VERB = { convoke: 'Convoke', improvise: 'Improvise', waterbend: 'Water
  * hybrid-half announcements and source mana choosers. */
 export function useLivePayment({
   view, asked, draft, request, explanation, current, inFlight, identity, requestKey,
-  pick, browse, cardAt, advise, pilot, autopilot, respond, onTake,
+  pick, browse, cardAt, advise, pilot, autopilot, late, respond, onTake,
 }: LivePaymentInput) {
   const { exchange, settleStops, hostSent, waiting, topEntry } = autopilot;
   const sources = useMemo(() => asked ? paymentSources(asked) : null, [asked]);
@@ -98,10 +100,10 @@ export function useLivePayment({
   // New stops replace the host's auto-pay, so they wait for it to end; this
   // runs before the auto-pay effects below, as it must.
   useSyncHostStops(pilot, autopilot, !!running);
-  const stopRun = (from: AutoPayRun, text: string) => { setRun((now) => now === from ? null : now); setNote({ key: anchorKey(from.anchor), resolving: from.resolving, text }); };
+  const stopRun = (from: AutoPayRun, text: string) => { late.payStopped(); setRun((now) => now === from ? null : now); setNote({ key: anchorKey(from.anchor), resolving: from.resolving, text }); };
   useEffect(() => {
     if (run && runState === 'stopped') stopRun(run, PAUSED);
-    else if (run && runState === 'done') { setRun(null); setResume(null); }
+    else if (run && runState === 'done') { late.payDone(performance.now()); setRun(null); setResume(null); }
   });
   const shape = asked?.shape.shape === 'pay' ? asked.shape : null;
   const produce = shape?.step.step === 'produce' ? shape.step : null;
@@ -208,7 +210,13 @@ export function useLivePayment({
   const spared = (id: string) => (sources?.find(s => s.handle === id)?.creature ?? tapPayers.get(id)?.creature) === 'other';
   const advisedTaps = useFill ? (staging?.taps ?? []).flatMap(p => objectAt(p.candidate) ?? []) : [];
   const creatures = [...new Set([...plan.map(p => p.plan.source), ...tapReserved.keys(), ...advisedTaps])].filter(spared);
-  const payLabel = ['Pay', [...planEffects(plan), creatures.length > 0 && `taps ${creatures.length === 1 ? 'a creature' : `${creatures.length} creatures`}`]
+  // An ability good for once only (exhaust), where it is the source's one way to make mana here.
+  const onceOnly = plan.flatMap(({ plan: { source }, name }) => {
+    const limited = view.objects.find((o) => o.handle === source)?.limited_abilities?.filter((a) => a.ability.kind === 'mana' && a.once && !a.used);
+    return limited?.length === 1 && sources?.find((s) => s.handle === source)?.options.length === 1
+      ? [`uses ${name.split(',')[0]}'s ${/^(\p{Lu}[\p{L}-]*) — /u.exec(limited[0]!.text ?? '')?.[1]?.toLowerCase() ?? 'one-time ability'}`] : [];
+  });
+  const payLabel = ['Pay', [...planEffects(plan), ...onceOnly, creatures.length > 0 && `taps ${creatures.length === 1 ? 'a creature' : `${creatures.length} creatures`}`]
     .filter(Boolean).join(', ')].filter(Boolean).join(' · ');
   // Auto is offered only when it would settle the whole cost.
   const finishes = !!(staging?.projected ?? staging?.paid)?.covered || !!adviceRead?.uncounted;
@@ -303,6 +311,7 @@ export function useLivePayment({
   useEffect(() => {
     if (equivalent && !run && ready && !waiting && asked && attempted.current !== identity) {
       attempted.current = identity;
+      late.payBegan(payKey!);
       runPlan({ anchor: payAnchor!, resolving: payResolving, token: asked.token, plan: [], taps: [] }, false);
     }
   });
@@ -542,10 +551,10 @@ export function useLivePayment({
   const retryAdvice = !insufficient && readNow === 'failed' ? () => { setAdviceRead(null); setRetries(n => n + 1); } : null;
 
   return {
-    sources, production, payStack, payResolving, payment, running, shape, produce, ready, nameOf, available,
+    payKey, sources, production, payStack, payResolving, payment, running, shape, produce, ready, nameOf, available,
     edited, manual, chooser, stage, openChooser, resetEdit, equivalent, readNow, staging, answered, advised, suggested, fill, plan, payLabel, auto, laid, unseen, creatures,
     paid, symbols, links, markOf, reserveMana, takeReserve, poolLeft, dark, handed, tapPayers, tapReserved, tapSuggest, tapVerb, tappable, tapFor, tapsOnClick, alternative,
-    waterbend: produce?.waterbend ?? null, insufficient, undo, cancel, runPlan, chooseSource, choices, manaAmount, follow, orderAt, activate, halvesPick,
+    waterbend: produce?.waterbend ?? null, delve: produce?.delve ?? null, insufficient, undo, cancel, runPlan, chooseSource, choices, manaAmount, follow, orderAt, activate, halvesPick,
     pay, finishing, continuing, proceed, payable, paySpace, staged, used, tapKey, attention, unplanned, retryAdvice,
   };
 }

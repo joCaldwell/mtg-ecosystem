@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { PlayCard } from '@multiverse/game-ui';
 import type { DecisionCompletion, DecisionRequest } from '../../decisions/controls.ts';
 import type { AutopilotAsk, AutopilotResult, PassStops, Pilot, PilotStatus } from '../../decisions/payment.ts';
-import { addYield, autoPassStep, dropRule, eitherStops, hostPassStops, hostYield, putRule, type HeldPasses, type PassRule, type PriorityStops, type PriorityYield, type TriggerKey } from '../../decisions/priority-stops.ts';
+import { addYield, autoPassStep, dropRule, eitherStops, hostPassStops, hostYield, putRule, sawAim, stackAims, type HeldPasses, type PassRule, type PriorityStops, type PriorityYield, type TriggerKey } from '../../decisions/priority-stops.ts';
 import { emptyTableDraft, offeredPass, tableAnswer, type TableDraft } from '../../decisions/table-choice.ts';
 import type { CommandSnapshot } from '../../session/command.ts';
 import type { PrintedSource, View } from '../../presentation/live-printings.ts';
@@ -189,11 +189,15 @@ export function useLiveAutopilot({
   const step = forced ? autoPassStep(requestKey, sent.current,
     { ready: command.phase === 'ready' && current && passKey === requestKey, settled: inFlight ? null : command.disposition }) : null;
   const forcing = forced && step !== 'player';
-  const passing = !!hostPass && askState !== 'player';
-  const skipping = passing && hostPass.why.kind === 'declare';
-
   const topEntry = view.stack.at(-1);
   const topId = stackIds.at(-1) ?? null;
+  // The valve stops at every object aimed at the viewer, and a yield chosen
+  // at that stop passes it: one chosen with the object in sight still does.
+  const valve = verdict?.verdict === 'stop' && verdict.why.kind === 'valve' && !latched.current.has(requestKey) ? verdict.why : null;
+  const knew = valve && topId ? yields.filter((y) => sawAim(y, topId, valve, view.viewer)) : [];
+  const passing = (!!hostPass || knew.length > 0) && askState !== 'player';
+  const skipping = passing && hostPass?.why.kind === 'declare';
+
   const topCard = topId ? cardAt(topId) : undefined;
   const topSource = sourceName(topCard?.face.name);
   const topOracle = topEntry ? topEntry.triggered?.oracle_id ?? topEntry.ability?.oracle_id
@@ -235,8 +239,14 @@ export function useLiveAutopilot({
   const emptying = () => (view.players.find((p) => p.player === view.viewer)?.mana ?? []).filter((mana) => mana.emptying);
   useEffect(() => {
     // A verdict by stops since changed waits for the host's next one.
-    if (!hostPass || !request || askState || inFlight || move || waiting || hostSent.current !== hostKey) return;
+    if (!passing || !request || askState || inFlight || move || waiting || hostSent.current !== hostKey) return;
     const token = request.token, key = requestKey;
+    if (!hostPass) {
+      const next = yields.map((y) => knew.includes(y) ? { ...y, at: token } : y);
+      setYields(next);
+      answerBy(token, key, hostPassStops(stops, next, ruleList, full, rules.mutes));
+      return;
+    }
     if (hostPass.floating && floatWarn()) { if (current && !warn) setWarning({ key, go: () => answerBy(token, key) }); return; }
     answerBy(token, key);
   });
@@ -268,7 +278,7 @@ export function useLiveAutopilot({
   // valve, Ctrl, Full control, cleanup); only later forced stops interrupt it.
   const takeYield = (y: PriorityYield) => {
     onYield?.();
-    const next = addYield(yields, { ...y, at: asked?.token ?? null });
+    const next = addYield(yields, { ...y, at: asked?.token ?? null, seen: stackAims(view.stack) });
     setYields(next);
     setSettled(stops);
     if (!asked || passKey !== requestKey || command.phase !== 'ready') return;

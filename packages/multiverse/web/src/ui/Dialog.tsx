@@ -16,7 +16,7 @@ export interface DialogProps {
   busy?: boolean;
   /** `sm` is the confirmation: narrow, a smaller question, soft body text.
    *  `gallery` fits five deck covers across. */
-  width?: "sm" | "md" | "lg" | "wide" | "gallery";
+  width?: "sm" | "md" | "lg" | "wide" | "xl" | "gallery";
   /** `sheet` rises from the bottom edge at full width: the touch form (DESIGN.md). */
   placement?: "center" | "sheet" | "drawer";
   children: ReactNode;

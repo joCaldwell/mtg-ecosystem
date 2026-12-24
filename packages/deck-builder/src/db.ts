@@ -10,7 +10,11 @@ export const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const DATA_DIR = resolve(process.env.DECKBUILDER_DATA ?? join(PKG_ROOT, "data"));
 export const DEFAULT_DB_PATH = resolve(process.env.DECKBUILDER_DB ?? join(DATA_DIR, "deck-builder.db"));
 
-export const SCHEMA_VERSION = 33;
+export const SCHEMA_VERSION = 34;
+
+// Step 34, from 33: the cards an act put on the maybe list, so undo can take
+// them off. They are outside the deck, so log_cards does not hold them.
+const LOG_SHORTLISTED = "shortlisted TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(shortlisted))";
 
 // Step 33, from 32: private viewer-only archived replay attachment for a
 // finished game, separate from public round summaries.
@@ -473,7 +477,7 @@ CREATE TABLE log (
   -- Spec §8.4: unset until an agent has read this entry.
   reviewed_at   TEXT,
   ts            TEXT NOT NULL DEFAULT (datetime('now'))
-, user_id INTEGER NOT NULL DEFAULT 1 REFERENCES users(id), author_user_id INTEGER NOT NULL DEFAULT 1 REFERENCES users(id), author_via TEXT NOT NULL DEFAULT 'ui' CHECK (author_via IN ('ui','agent')), author_label TEXT NOT NULL DEFAULT 'ui', hidden INTEGER NOT NULL DEFAULT 0 CHECK (hidden IN (0, 1)));
+, user_id INTEGER NOT NULL DEFAULT 1 REFERENCES users(id), author_user_id INTEGER NOT NULL DEFAULT 1 REFERENCES users(id), author_via TEXT NOT NULL DEFAULT 'ui' CHECK (author_via IN ('ui','agent')), author_label TEXT NOT NULL DEFAULT 'ui', hidden INTEGER NOT NULL DEFAULT 0 CHECK (hidden IN (0, 1)), ${LOG_SHORTLISTED});
 
 CREATE TABLE log_cards (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1027,6 +1031,7 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
         if (from < 31) db.exec(PERFORMANCE_INDEXES);
         if (from < 32) db.exec(GAME_HISTORY);
         if (from < 33) db.exec(GAME_REPLAYS);
+        if (from < 34) db.exec(`ALTER TABLE log ADD COLUMN ${LOG_SHORTLISTED}`);
       }
       if (version !== String(SCHEMA_VERSION))
         db.prepare("INSERT INTO meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
@@ -1055,7 +1060,7 @@ function assertOurs(db: Database, path: string) {
   } catch {
     /* no meta table at all */
   }
-  if (found === String(SCHEMA_VERSION) || found === "32" || found === "31" || found === "30" || found === "29" || found === "28" || found === "27" || found === "26" || found === "25" || found === "24" || found === "23" || found === "22" || found === "21") return found;
+  if (found === String(SCHEMA_VERSION) || found === "33" || found === "32" || found === "31" || found === "30" || found === "29" || found === "28" || found === "27" || found === "26" || found === "25" || found === "24" || found === "23" || found === "22" || found === "21") return found;
   throw new SchemaError(
     `${path} is not a database this version of the deck builder can open ` +
       `(it reports schema ${found ?? "unknown"}; this version uses ${SCHEMA_VERSION}). ` +

@@ -33,8 +33,8 @@ use library::{
 };
 use origins::{
     MoveOrigin, entry_terms, exiled_present, exiled_source_move, manifest_member,
-    manifest_member_present, move_controller, owner_return, picked_in_order, reads_filter,
-    stack_spell_target, surviving_move_members,
+    manifest_member_present, move_controller, owner_return, passed_over_only_gone, picked_in_order,
+    reads_filter, stack_spell_target, surviving_move_members,
 };
 use validate::entry_question;
 
@@ -214,16 +214,14 @@ fn move_members(
         }
         _ => return Err("move set has no audited evaluation".into()),
     };
-    Ok(Resolved::Present(
-        objects
-            .into_iter()
-            .filter(|id| {
-                !(matches!(origin, MoveOrigin::Graveyard | MoveOrigin::Milled)
-                    && txn.state.rules.tokens.contains_key(&id.card))
-                    && txn.move_member_present(*id, origin)
-            })
-            .collect(),
-    ))
+    let live: Vec<_> = (objects.iter().copied())
+        .filter(|id| {
+            !(origin == MoveOrigin::Graveyard && txn.state.rules.tokens.contains_key(&id.card))
+                && txn.move_member_present(*id, origin)
+        })
+        .collect();
+    debug_assert!(passed_over_only_gone(txn, &objects, &live), "{what:?}");
+    Ok(Resolved::Present(live))
 }
 
 fn begin_move(

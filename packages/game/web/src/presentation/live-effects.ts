@@ -66,6 +66,20 @@ export function playerRules(effects: readonly VisibleEffect[], names: EffectName
   });
 }
 
+/** Keywords core gives together with the ability each stands for (compose/keywords/recipes.rs). */
+const CARRIES = /\b(?:afflict|afterlife|annihilator|battle cry|bushido|cumulative upkeep|decayed|dethrone|echo|evolve|exalted|extort|fabricate|flanking|frenzy|graft|increment|ingest|melee|mentor|mobilize|modular|myriad|persist|poisonous|provoke|prowess|rampage|soulshift|training|undying|ward)\b/gi;
+/** Core's words for an effect, without the "gains an ability" that only repeats a keyword just named. */
+export function effectWords({ text }: Pick<VisibleEffect, 'text'>): string {
+  let said = 0;
+  return text.split(', ').filter((part) => {
+    if (/^gains? an ability$/i.test(part)) return said-- <= 0;
+    said = Math.max(said, 0) + (part.match(CARRIES)?.length ?? 0);
+    return true;
+  }).join(', ');
+}
+/** A regeneration shield (CR 701.19a), which core lists as an effect of its own. */
+export const isRegeneration = (effect: VisibleEffect) => effect.kind === 'other' && effect.text === 'Regeneration shield';
+
 export function liveEffect(effect: VisibleEffect, names: EffectNames, more: readonly VisibleEffect[] = []): PlayEffect {
   const source = names.source(effect.origin);
   const ends = effectDuration(effect, names);
@@ -74,7 +88,7 @@ export function liveEffect(effect: VisibleEffect, names: EffectNames, more: read
   const pending = delayed || ('pending' in effect.duration && effect.duration.pending);
   const players = effect.players ?? [];
   const grouped = more.length > 0 && effect.player_rule != null;
-  const text = grouped ? groupedPlayerText([effect, ...more], names) : effect.text;
+  const text = grouped ? groupedPlayerText([effect, ...more], names) : effectWords(effect);
   // An effect on its own source alone reads "→ itself", not its name twice; the host
   // words a copy of a Room "Unidentified card" where the table can name it.
   const own = effect.origin.source?.current ?? null, only = effect.cards?.length === 1 ? effect.cards[0]! : null;

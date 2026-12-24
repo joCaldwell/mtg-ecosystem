@@ -15,7 +15,7 @@ import styles from './PlayStack.module.css';
 
 /** From this many objects, neighbouring rows with equal `run` keys fold into one. */
 export const FOLD_AT = 12;
-/** The section's share of the drawer before its rows shrink to names only. */
+/** The section's share of the drawer before its rows shrink to one line. */
 const SECTION_SHARE = .7;
 /** The preview's rounded corner: an arrow starting lower leaves by its bottom edge. */
 const CORNER = 14;
@@ -120,7 +120,7 @@ function RowSub({ card }: { card: PlayCard }) {
  * object as a banner of its art with its facts under it (with no art, its
  * face as a card with its facts beside it), then rows, their line wrapping to
  * two while every row could. At 12+ objects runs fold into one row; past
- * the drawer, or 70% of it over an open panel, the rows show names only. The top never scrolls away.
+ * the drawer, or 70% of it over an open panel, each row is one line. The top never scrolls away.
  * Objects the viewer orders (`order`) sit above it, dashed, from "Resolves
  * first" to "Resolves last". ↑↓ walk the objects; Enter opens one's menu.
  * It stays when the stack empties, and says so. */
@@ -149,7 +149,7 @@ export function PlayStack({ zone, order, action, dots, onPoint, id, shares }: {
   const play = usePlay();
   const [broken, setBroken] = useState<ReadonlySet<string>>(() => new Set());
   const art = !play.settings.textCards && top?.face.art && !broken.has(top.face.art) ? top.face.art : null;
-  // Names only once full rows would push the section past its share.
+  // One line each once full rows would push the section past its share.
   const [room, setRoom] = useState(Infinity);
   useLayoutEffect(() => {
     const element = section.current, drawer = element?.parentElement;

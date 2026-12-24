@@ -208,6 +208,14 @@ export function suggestNames(db: Database, name: string, limit = 5): string[] {
     .map((c) => c.name);
 }
 
+/** Whether the first suggestion is a plain typo of `name` that no other
+ * suggestion fits as well: about one slip in five letters, three at most. */
+export function isNearMiss(name: string, suggestions: string[]): boolean {
+  const norm = normalizeName(name);
+  const [best = Infinity, next = Infinity] = suggestions.slice(0, 2).map((s) => closeness(norm, s));
+  return best <= Math.min(3, Math.floor(norm.length / 5)) && best < next;
+}
+
 // Distance to the nearer of the full name and its first face, so a typo of a
 // double-faced card's front name is not penalized for the half left out.
 function closeness(norm: string, candidate: string): number {

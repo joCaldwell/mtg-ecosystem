@@ -106,7 +106,29 @@ export type PriorityYield = (
   /** The decision token it was chosen at: the forced stop shown there does
    * not end it. */
   readonly at?: string | null;
+  /** What each object then on the stack was aimed at, by its id: the viewer
+   * has seen those, so only another one aimed at them interrupts this. */
+  readonly seen?: SeenStack;
 };
+
+type StackEntry = Observation['view']['stack'][number];
+export type SeenStack = Readonly<Record<string, readonly (string | number)[]>>;
+/** The players (by number) and objects (by handle) each stack object targets. */
+export function stackAims(stack: readonly StackEntry[]): SeenStack {
+  return Object.fromEntries(stack.flatMap((e) => {
+    const id = e.handle ?? e.spell;
+    return id ? [[id, [
+      ...(e.player_targets ?? []), ...[...e.targets, ...(e.stack_targets ?? [])].flatMap((t) => t.current ?? []),
+      ...(e.entity_targets ?? []).flatMap((t) => t.entity === 'player' ? t.player : t.object.current ?? []),
+    ]]] : [];
+  }));
+}
+/** Whether the object the host's safety valve stopped at was already on the
+ * stack, aimed at the same things of the viewer's, when `y` was chosen. */
+export function sawAim(y: PriorityYield, top: string, valve: { readonly player: boolean; readonly objects: readonly string[] }, viewer: number): boolean {
+  const aims = y.seen && Object.hasOwn(y.seen, top) ? y.seen[top]! : null;
+  return !!aims && (!valve.player || aims.includes(viewer)) && valve.objects.every((id) => aims.includes(id));
+}
 
 /** The condition on a stop, as the grid's sub-label says it. */
 export type StopCondition = 'attacked' | 'attacks' | 'me';
@@ -143,8 +165,8 @@ export function addYield(yields: readonly PriorityYield[], y: PriorityYield): re
 /** The yields in force and the turn under Full control. */
 export interface HeldPasses { readonly yields: readonly PriorityYield[]; readonly fullTurn: number | null }
 
-/** A yield as the host's autopilot holds it: names left out. */
-export function hostYield({ at, ...y }: PriorityYield): NonNullable<PassStops['yields']>[number] {
+/** A yield as the host's autopilot holds it: names and what was seen left out. */
+export function hostYield({ at, seen: _, ...y }: PriorityYield): NonNullable<PassStops['yields']>[number] {
   const until = y.kind === 'object' ? { kind: y.kind, id: y.id, covers: [...y.covers] }
     : y.kind === 'run' ? { kind: y.kind, key: y.key, covers: [...y.covers], count: y.count }
     : y.kind === 'stack' ? { kind: y.kind, covers: [...y.covers] } : y;

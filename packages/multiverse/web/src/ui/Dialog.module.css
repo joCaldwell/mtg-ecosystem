@@ -60,6 +60,10 @@
   max-width: var(--measure-wide);
 }
 
+.xl {
+  max-width: var(--measure-xl);
+}
+
 .gallery {
   max-width: var(--dialog-gallery-w);
 }
