@@ -50,8 +50,9 @@ export interface FitInput {
    * under one host on any of them: they bound how far the hand grows
    * (grownHand). Absent, as `rows`. */
   readonly table?: { readonly rows: number; readonly tucked: number };
-  /** The front row is attackers come onto the player's board: however wide,
-   * it takes no growth from the hand. */
+  /** The front row is attackers or blockers come onto the player's board: it
+   * takes no growth from the hand, however wide, nor any where the hand
+   * left it no room (`table.rows`). */
   readonly attacked?: boolean;
   /** Choosing an opening hand: large cards in the middle, no battlefield. */
   readonly opening: boolean;
@@ -413,8 +414,9 @@ export function fitCards(input: FitInput): FitResult {
   // past FIT.card goes before the board's cards drop under FIT.card, or under
   // the size the attackers' row's width alone holds them to.
   const widest = (list: FitInput['rows']) => largest(joined(list), width, Infinity, base);
-  const wanted = input.attacked && widest(input.rows.slice(1)) >= FIT.card ? Math.min(FIT.card, widest(input.rows)) : FIT.card;
-  while (hand.hand > FIT.card && largest(rows, width, board(hand.hand), base) < wanted) hand = handLayout(input, 0, hand.hand - 1);
+  const unroomed = input.attacked && table.rows < input.rows.length, claims = unroomed ? joined(input.rows.slice(1)) : rows;
+  const wanted = input.attacked && !unroomed && widest(input.rows.slice(1)) >= FIT.card ? Math.min(FIT.card, widest(input.rows)) : FIT.card;
+  while (hand.hand > FIT.card && largest(claims, width, board(hand.hand), base) < wanted) hand = handLayout(input, 0, hand.hand - 1);
   const result = { hand: hand.hand, handStep: hand.step, handScroll: hand.scroll };
   let card = largest(rows, width, board(hand.hand), base), gaps = laneGaps(rows, width, card);
   // A row overlapped all it may that still wraps pushes the rows under it

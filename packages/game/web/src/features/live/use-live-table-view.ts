@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { PlayCard, PlayPile, PlayReveal, PlayTableModel } from '@multiverse/game-ui';
 import type { DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
 import { castCosts, costCuts, seatHandle, type TableDraft, type TablePick } from '../../decisions/table-choice.ts';
@@ -8,7 +8,7 @@ import { seatForecasts, walkerForecast, type CombatForecast } from '../../presen
 import { heldSeat } from '../../presentation/live-beats.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import { decisionImage, type PrintedSource, type View } from '../../presentation/live-printings.ts';
-import { declareStep, mapCards, undeclared, withAttackers, withAway, withCosts, withCurrent, withCuts, withFights, withMove, withPairs, withReasons, withSlotMarks, withTapped, type Declaration, type Move } from './live-table-model.ts';
+import { declareStep, mapCards, undeclared, withAway, withCosts, withCurrent, withCuts, withFights, withFront, withMove, withPairs, withReasons, withSlotMarks, withTapped, type Declaration, type Move } from './live-table-model.ts';
 import type { LivePayment } from './use-live-payment.ts';
 
 export interface LiveTableViewInput {
@@ -64,7 +64,9 @@ export function useLiveTableView({
   const bottoming = asked?.reason.reason === 'bottom_opening';
   // Pairs are drawn only while their decision is current.
   const costed = asked && (current || inFlight) ? asked : null;
-  const fronted = useMemo(() => withAway(withAttackers(costed ? withCuts(withCosts(ordered, castCosts(costed, explanation)), costCuts(costed, explanation)) : ordered, view, cards, visibleSeats),
+  // The order the front row's blockers stand in, kept through the combat.
+  const places = useRef(new Map<string, number>());
+  const fronted = useMemo(() => withAway(withFront(costed ? withCuts(withCosts(ordered, castCosts(costed, explanation)), costCuts(costed, explanation)) : ordered, view, cards, visibleSeats, places.current),
     view, cards, new Set(visibleSeats ? [own, ...visibleSeats] : [focus ?? own])), [ordered, view, cards, costed, explanation, visibleSeats, focus, own]);
   // The card a choice is about, such as a land entering, rings as what the
   // viewer is answering; it is not a pick.

@@ -470,6 +470,9 @@ export interface PlayTableModel {
    * because an attackers' row can come in front any moment: the hand keeps
    * its size when it does. */
   readonly rowsAhead?: number;
+  /** The front row is other players' creatures come to fight on this board:
+   * it takes nothing from the hand. */
+  readonly fronted?: boolean;
   readonly hand: PlayZone;
   readonly piles: readonly PlayPile[];
   readonly stack?: PlayZone | null;

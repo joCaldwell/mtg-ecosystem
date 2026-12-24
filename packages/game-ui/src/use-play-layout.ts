@@ -120,9 +120,10 @@ export function useTableSeats({ model, view, adapter, settings, access, cards, s
   const fitted = useMemo(() => {
     if (!box) return undefined;
     const split = candidateSplit(adapter);
-    const attacked = !shownSeat?.seat.battlefield && model.battlefield.length === model.rowsAhead;
+    const attacked = !shownSeat?.seat.battlefield && !!model.fronted;
     const rows = (shownSeat?.seat.battlefield ?? model.battlefield).map((row, r) => row.map((lane) => fitLane(lane.cards, split, !!shownSeat?.seat.battlefield || attacked && r === 0)));
-    const boards = [model.battlefield, ...(model.opponents ?? []).flatMap((seat) => seat.battlefield ? [seat.battlefield] : [])];
+    // Blockers come onto the board unannounced (PlayTableModel.fronted): the hand never counts their row.
+    const boards = [model.battlefield.slice(model.fronted ? 1 : 0), ...(model.opponents ?? []).flatMap((seat) => seat.battlefield ? [seat.battlefield] : [])];
     const table = { rows: Math.max(model.rowsAhead ?? 0, ...boards.map((board) => board.length)), tucked: Math.max(0, ...boards.flat(2).map((lane) => fitLane(lane.cards).tucked)) };
     return (hand: number) => fitCards({ ...box, rows, table, attacked, hand, opening, seats: seats.map(({ seat }) => ({ out: Boolean(seat.out) })),
       prompt: promptRow, notice: noticeRow, rowSetting: settings.rows ?? 'auto', ...tableWidth ? { handWidth: tableWidth } : {} });

@@ -209,16 +209,17 @@ export function withPairs(model: PlayTableModel, pairing: TablePairing, asked: D
 }
 
 /** The table with each creature whose fight has its other end on a board not in
- * `shown`, where no line can go, naming it on its mark. */
+ * `shown`, where no line can go, naming it on its mark. The front row
+ * (withFront) is on the viewer's board while that shows. */
 export function withAway(model: PlayTableModel, view: View, cards: ReadonlyMap<string, PlayCard>, shown: ReadonlySet<string>): PlayTableModel {
-  const own = shown.has(seatHandle(view.viewer)), badges = new Map<string, PlayBadge>(), blocking = new Map<string, string[]>();
-  const away = (id: string) => { const seat = cards.get(id)?.seat; return seat !== undefined && !shown.has(seat); };
-  const names = (ids: readonly string[]) => ids.map((id) => cards.get(id)?.face.name ?? 'a card');
+  const badges = new Map<string, PlayBadge>(), blocking = new Map<string, string[]>();
   const crowded = linesCrowded(model.blocks?.map((pair) => pair.attacker) ?? []);
-  for (const { attacker, blockers, defender } of view.combat) {
+  const front = new Set(model.fronted && !crowded && shown.has(seatHandle(view.viewer)) ? model.battlefield[0]!.flatMap((lane) => lane.cards.map((card) => card.id)) : []);
+  const away = (id: string) => { const seat = cards.get(id)?.seat; return seat !== undefined && !shown.has(seat) && !front.has(id); };
+  const names = (ids: readonly string[]) => ids.map((id) => cards.get(id)?.face.name ?? 'a card');
+  for (const { attacker, blockers } of view.combat) {
     if (blockers.some(away)) badges.set(attacker, blockedBadge(names(blockers), false, true));
-    // The viewer's attackers stand on their own board (withAttackers).
-    if (crowded || away(attacker) && !(own && defender === view.viewer)) for (const id of blockers) blocking.set(id, [...blocking.get(id) ?? [], attacker]);
+    if (crowded || away(attacker)) for (const id of blockers) blocking.set(id, [...blocking.get(id) ?? [], attacker]);
   }
   for (const [id, attackers] of blocking) badges.set(id, blockingBadge(names(attackers), true));
   return badges.size ? mapCards(model, (card) => { const badge = badges.get(card.id); return badge ? { ...card, marks: card.marks?.map((mark) => mark.key === badge.key ? badge : mark) ?? [] } : card; }) : model;
@@ -317,22 +318,36 @@ export function withSlotMarks(table: PlayTableModel, { view, chipNames, tones, r
   return table.stack ? { ...next, stack: { ...table.stack, cards: table.stack.cards.map(marked) } } : next;
 }
 
-/** The creatures attacking the viewer as a front row on their board, so a
- * blocker drops on the attacker it blocks. They keep their controller's
- * seat: only core's offers act on them. The hand leaves room for that row
- * through the whole of another player's combat, whoever is attacked, so its
- * cards never move as attackers come and go. */
-export function withAttackers(model: PlayTableModel, view: View, cards: ReadonlyMap<string, PlayCard>, visibleSeats?: readonly string[]): PlayTableModel {
-  // An attacker already on a visible battlefield is its own block target.
-  const attackers = view.combat.filter((attack) => attack.defender === view.viewer).flatMap((attack) => {
-    const card = cards.get(attack.attacker);
-    if (card?.seat && visibleSeats?.includes(card.seat)) return [];
-    return card ? [card] : [];
+/** The creatures attacking the viewer, or blocking the viewer's own attackers,
+ * as a front row on their board, so that each fight has both its ends there.
+ * They keep their controller's seat: only core's offers act on them. One on
+ * a visible battlefield stays there alone. Blockers stand in the order their
+ * attackers have on the board, and keep it in `places` as others come and go.
+ * The hand leaves room for the row through the whole of another player's
+ * combat, whoever is attacked, so its cards never move as attackers do; on
+ * the viewer's own turn nothing moves until there are blocks. */
+export function withFront(model: PlayTableModel, view: View, cards: ReadonlyMap<string, PlayCard>, visibleSeats?: readonly string[], places: Map<string, number> = new Map()): PlayTableModel {
+  const own = seatHandle(view.viewer), blocked = view.turn_owner === view.viewer, foes = new Map<string, number>();
+  // A pile stands where its first card does.
+  const piles = new Map<string, number>(), stand = new Map(model.battlefield.flat().flatMap((lane) => lane.cards).map((card, i, all) => {
+    const pile = card.stackKey ?? card.id;
+    if (!piles.has(pile)) piles.set(pile, i);
+    return [card.id, piles.get(pile)! + i / all.length];
+  }));
+  for (const { attacker, blockers, defender } of view.combat) {
+    if (defender === view.viewer) foes.set(attacker, 0);
+    else if (cards.get(attacker)?.seat === own) for (const id of blockers) foes.set(id, Math.min(foes.get(id) ?? Infinity, stand.get(attacker) ?? Infinity));
+  }
+  for (const id of places.keys()) if (!foes.has(id)) places.delete(id);
+  for (const [id, place] of foes) if (!places.has(id)) places.set(id, place);
+  const row = [...foes.keys()].sort((a, b) => places.get(a)! - places.get(b)!).flatMap((id) => {
+    const card = cards.get(id);
+    if (!card || card.seat && visibleSeats?.includes(card.seat)) return [];
+    // Equal blockers stand apart, each near its own attacker.
+    return blocked && card.stackKey ? { ...card, stackKey: JSON.stringify([card.stackKey, card.stackPart]) } : card;
   });
-  const combat = view.turn_owner !== view.viewer && (COMBAT_STEPS as readonly string[]).includes(view.turn.step);
-  const ahead = combat ? { ...model, rowsAhead: model.battlefield.length + 1 } : model;
-  if (!attackers.length) return ahead;
-  return { ...ahead, battlefield: [[{ id: 'attackers', label: 'Attacking you', cards: attackers }], ...model.battlefield] };
+  const ahead = !blocked && (COMBAT_STEPS as readonly string[]).includes(view.turn.step) ? { ...model, rowsAhead: model.battlefield.length + 1 } : model;
+  return !row.length ? ahead : { ...ahead, fronted: true, battlefield: [[blocked ? { id: 'blockers', label: 'Blocking you', cards: row } : { id: 'attackers', label: 'Attacking you', cards: row }], ...model.battlefield] };
 }
 
 /** The table as a move from the hand leaves it: a land in its matching
