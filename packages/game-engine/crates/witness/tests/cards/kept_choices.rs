@@ -20,6 +20,9 @@ const SEWER_NEMESIS: &str = record!(witness_only "c7f1a49a-cc22-432f-bf3e-50ba61
 const BY_INVITATION_ONLY: &str = record!(witness_only "d64e96bf-6815-462c-93b4-c9c22dc43eda");
 const FROSTCLIFF_SIEGE: &str = record!(witness_only "e7af31ff-fa1b-4225-b3bc-fde80ac72d0a");
 const PIRS_WHIM: &str = record!(witness_only "01c2b66a-66d1-4282-a078-b1fa737c57f4");
+const GRIMDANCER: &str = record!(witness_only "4afd88fa-f8bb-46d4-9ba7-09419e6f858c");
+const TEMPORAL_CLEANSING: &str = record!(witness_only "5f67698a-28db-43cd-aaf1-52371b0b47eb");
+const FANATIC_OF_XENAGOS: &str = record!(witness_only "f1072af9-9e6f-45ce-8c4b-8e678e7da8ce");
 const DALEK_EMPEROR: &str = record!(witness_only "07799012-7051-400e-adde-b54b41b80c70");
 const SYCORAX_COMMANDER: &str = record!(witness_only "78ed3e01-6d22-429a-a9db-baff38d7bc03");
 
@@ -149,6 +152,34 @@ fn a_player_picks_what_happens() {
             "any; life 2=20; 0H Sycorax Commander; 0B Swamp*2; 0B Mountain*2; 1H Grizzly Bears*3; 2H Grizzly Bears*2; libs Island*12",
             "cast 0; pay 1..=4; choice; inst 0; inst 1; inst 0; settle",
             "hand 1=2; life 2=18; hand 2=2; hand 3=0",
+        ),
+        (
+            "the opponent chosen for tribute pays it",
+            &[FANATIC_OF_XENAGOS],
+            "any; 0H Fanatic of Xenagos; 0B Mountain; 0B Forest*2; libs Island*8",
+            "cast 0; pay 1..=3; choice; pickp 2; choice; chk asks=2; inst 0; settle",
+            "ctr 0:+1=1; no_kw 0=haste",
+        ),
+        (
+            "tribute that wasn't paid",
+            &[FANATIC_OF_XENAGOS],
+            "any; 0H Fanatic of Xenagos; 0B Mountain; 0B Forest*2; libs Island*8",
+            "cast 0; pay 1..=3; choice; pickp 2; inst 1; settle",
+            "ctr 0:+1=0; pt 0=4/4; has_kw 0=haste",
+        ),
+        (
+            "two of three counters it could enter with",
+            &[GRIMDANCER],
+            "any; 0H Grimdancer; 0B Swamp*3; libs Island*8",
+            "cast 0; pay 1..=3; choice; inst 1; settle",
+            "has_kw 0=menace; has_kw 0=lifelink; no_kw 0=deathtouch",
+        ),
+        (
+            "the owner says where their permanent goes",
+            &[TEMPORAL_CLEANSING],
+            "any; 0H Temporal Cleansing; 0B Island*4; 1B Grizzly Bears; libs Island*8",
+            "cast 0; t 5; pay 1..=4; choice; chk asks=1; inst 1; settle",
+            "zone 5=L1",
         ),
         (
             "friends and foes",

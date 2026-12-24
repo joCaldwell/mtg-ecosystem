@@ -116,6 +116,53 @@ pub(super) fn devour(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     })])
 }
 
+/// CR 702.104b: the word of an opponent who pays tribute.
+const PAID: &str = "Pay tribute";
+
+/// CR 702.104a: "choose an opponent. That player may ...": what is chosen from.
+pub(crate) fn tribute_choices() -> [kir::ChoiceDomain; 2] {
+    let opponents = PlayerExpr::opponents_of(PlayerExpr::static_controller());
+    [
+        kir::ChoiceDomain::player(opponents),
+        kir::ChoiceDomain::Words {
+            words: vec![PAID.into(), "Don't pay tribute".into()],
+        },
+    ]
+}
+
+/// CR 702.104b: whether tribute was paid.
+pub(crate) fn tribute_paid() -> Option<kir::Cond> {
+    crate::operands::kept_word(PAID)
+}
+
+/// CR 702.104a: "As this creature enters, choose an opponent. That player may
+/// put an additional N +1/+1 counters on it as it enters."
+pub(super) fn tribute(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
+    let [opponent, answer] = tribute_choices();
+    let link = |domain: &kir::ChoiceDomain| {
+        crate::operands::kept_link(domain).ok_or_else(|| i.refuse("link"))
+    };
+    let (named, word) = (link(&opponent)?, link(&answer)?);
+    let chosen = kir::EntryChoice::yours(named, opponent);
+    let answered = kir::EntryChoice {
+        link: word,
+        chooser: kir::ChoiceBy::decision(PlayerExpr::chosen(named)),
+        domain: answer,
+    };
+    let amount = Amount::fixed(i64::from(i.n()?));
+    let mut counters = enters_with(kir::CounterKind::PlusOnePlusOne, amount);
+    if let kir::StaticEffect::EntersWithCounters { condition, .. } = &mut counters.effect {
+        *condition = tribute_paid();
+    }
+    let choose = |choice| StaticAbility {
+        functioning_zone: FunctioningZone::Battlefield,
+        effect: kir::StaticEffect::ChooseOnEntry { choice },
+    };
+    Ok([choose(chosen), choose(answered), counters]
+        .map(Piece::Static)
+        .into())
+}
+
 /// CR 702.44a: a counter for each color of mana spent to cast this, +1/+1
 /// counters on a creature and charge counters on anything else.
 pub(super) fn sunburst(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {

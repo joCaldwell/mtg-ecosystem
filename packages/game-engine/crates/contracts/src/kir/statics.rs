@@ -30,9 +30,9 @@ pub use damage::{
     DamageDealer, DamageEvent, DamageKindFilter, EventRecipients, PreventionAmount,
     damage_source_pred_valid,
 };
-pub(super) use entry::answers_linked;
 use entry::validate_entry;
 pub use entry::{EntryCopyCounter, entry_counter_kind, entry_tap_filter};
+pub(super) use entry::{answers_linked, words_linked};
 pub(super) use entry::{entry_pred, granted_entry_supported};
 pub(super) use grants::borrowed_abilities_supported;
 use grants::graveyard_grant;
@@ -190,7 +190,8 @@ impl StaticEffect {
             hold: Open { condition, .. },
             ..
         })
-        | Self::Rule { condition, .. }) = self
+        | Self::Rule { condition, .. }
+        | Self::EntersWithCounters { condition, .. }) = self
         else {
             return None;
         };

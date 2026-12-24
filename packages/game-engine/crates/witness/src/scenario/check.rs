@@ -278,6 +278,12 @@ fn check_view_and_stack(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) ->
             assert_eq!(modes.collect::<Vec<_>>().join("|"), rhs, "{raw}");
         }
         "title" => assert_eq!(context().name, rhs, "{raw}"),
+        // Who is asked now.
+        "asks" => assert_eq!(
+            g.next_test_decision().player,
+            PlayerId(parse_u8(rhs)),
+            "{raw}"
+        ),
         "choosing" => {
             let got = g.observe_seat(parse_u8(arg)).view.choosing.map(|c| {
                 let mut text = format!("{},{},{}", c.chooser.0, c.member.0, c.picks.len());

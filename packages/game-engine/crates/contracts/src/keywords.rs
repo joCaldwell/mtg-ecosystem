@@ -236,6 +236,7 @@ keywords! {
     Sunburst "sunburst" made();
     Training "training" made();
     Transmute "transmute" made();
+    Tribute "tribute" made();
     Typecycling "typecycling" made();
     UmbraArmor "umbra armor" made();
     Undying "undying" made();

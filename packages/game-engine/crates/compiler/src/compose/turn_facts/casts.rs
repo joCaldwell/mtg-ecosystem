@@ -443,6 +443,12 @@ pub(crate) fn paid_cost_read(
     }
 }
 
+/// CR 702.104b: "tribute was paid", an answer given as the creature entered.
+pub(crate) fn asks_tribute(clause: &ast::Condition) -> bool {
+    matches!(clause, ast::Condition::KeywordChoice(asked)
+        if asked.keyword == ast::LinkedChoiceKeyword::Tribute && asked.what.is_none())
+}
+
 /// CR 607.2i: this card's own options with the keyword.
 pub(crate) fn own_paid(keyword: CastKeyword) -> HistoryQuery {
     HistoryQuery::paid_cost(PaidOptions::Own(cast_options::own(keyword)))

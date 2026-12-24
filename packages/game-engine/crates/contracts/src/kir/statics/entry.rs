@@ -163,6 +163,15 @@ pub(in crate::kir) fn answers_linked(pred: &Pred, definition: &crate::Definition
     read.iter().all(|(of, what)| links.answers(of, *what))
 }
 
+/// CR 607.2d: whether each word `condition` reads is one `definition` chooses.
+pub(in crate::kir) fn words_linked(condition: &Cond, definition: &crate::Definition) -> bool {
+    !condition.any_cond(&mut |c| {
+        matches!(c, Cond::ChoseWord { of, .. }
+            if (of.answer_link()).and_then(|link| Links::of(definition).kind(link))
+                != Some(RefKind::Word))
+    })
+}
+
 /// CR 614.12: the shape of one choice made as a permanent enters.
 fn entry_choice_valid(
     choice: &EntryChoice,
@@ -175,7 +184,17 @@ fn entry_choice_valid(
     if !unique || choice.link as usize >= Links::MOST {
         return Err("entry-choice:link");
     }
-    if !matches!(&choice.chooser, ChoiceBy::Decision { player } if player.is_you()) {
+    // CR 702.104a: or the player an earlier of these choices named.
+    let named = |player: &PlayerExpr| {
+        (definition.entry_choices())
+            .take_while(|other| other.link != choice.link)
+            .any(|other| {
+                Some(other.link) == player.answer_link()
+                    && other.domain.answer() == Some(RefKind::Player)
+            })
+    };
+    if !matches!(&choice.chooser, ChoiceBy::Decision { player } if player.is_you() || named(player))
+    {
         return Err("entry-choice:chooser");
     }
     match &choice.domain {
@@ -188,16 +207,13 @@ fn entry_choice_valid(
             if domain.answer() == Some(RefKind::Player)
                 && everyone(players)
                 && !players.is_you() => {}
-        // CR 614.12c: two distinct words, each marking abilities.
+        // CR 614.12c: distinct words, read by abilities of the card.
         ChoiceDomain::Words { words } => {
             let marked = |word: &String| {
                 (definition.static_abilities.iter())
                     .any(|ability| ability.effect.anchor() == Some((choice.link, word)))
             };
-            if !matches!(&words[..], [first, second] if first != second)
-                || words.iter().any(|word| word.trim().is_empty())
-                || !words.iter().all(marked)
-            {
+            if !distinct_words(words) || !words.iter().any(marked) {
                 return Err("entry-choice:anchor");
             }
         }
@@ -352,12 +368,15 @@ pub(super) fn validate_entry(
             let fixed = matches!(amount, Amount::Fixed { .. });
             let scope = match affects {
                 Scope::Source => condition.as_ref().is_none_or(|c| {
+                    let chosen = matches!(c, Cond::ChoseWord { of, .. }
+                        if of.answer_link().is_some() && words_linked(c, definition));
                     fixed
-                        && c.entry_history_test().is_some_and(|(query, ..)| {
-                            query
-                                .paid_options()
-                                .is_none_or(|paid| definition.declares_paid(paid))
-                        })
+                        && (chosen
+                            || c.entry_history_test().is_some_and(|(query, ..)| {
+                                query
+                                    .paid_options()
+                                    .is_none_or(|paid| definition.declares_paid(paid))
+                            }))
                 }),
                 Scope::Matching {
                     filter,

@@ -307,6 +307,7 @@ fn row(name: K) -> Option<Row> {
             devour,
         ),
         K::Riot | K::Unleash => permanent(NONE, counters_or),
+        K::Tribute => permanent(NUMBER, tribute),
         K::Evolve | K::Ravenous => permanent(NONE, entry_trigger),
         K::ForMirrodin | K::JobSelect | K::LivingWeapon => permanent(NONE, token_equipment),
         K::Hideaway => Row {

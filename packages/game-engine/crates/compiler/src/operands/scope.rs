@@ -179,6 +179,7 @@ impl Named {
         match domain.answer()? {
             kir::RefKind::Value(kind) => Some(Self::Value(kind)),
             kir::RefKind::Player => Some(Self::Player),
+            kir::RefKind::Word => Some(Self::Word),
             _ => None,
         }
     }
@@ -468,6 +469,14 @@ pub(crate) fn the_chosen_player(lasting: bool) -> Option<PlayerExpr> {
         *named == Named::Player && !(lasting && matches!(of, kir::Answered::Var { .. }))
     })?;
     Some(PlayerExpr::Is { who: of })
+}
+
+/// CR 607.2d: that `word` is what the card's one choice of a word got.
+pub(crate) fn kept_word(word: &str) -> Option<kir::Cond> {
+    let (of, _) =
+        read_choice(|of, named| *named == Named::Word && matches!(of, kir::Answered::Kept { .. }))?;
+    let word = word.to_owned();
+    Some(kir::Cond::ChoseWord { of, word })
 }
 
 /// CR 608.2d: that the player bound to `member` was given `word`.

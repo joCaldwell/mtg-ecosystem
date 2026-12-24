@@ -337,6 +337,9 @@ fn trigger_event(
                         .map(Some)
                         .map_err(|why| unsupported("abilities.condition", why));
                 }
+                if turn_facts::asks_tribute(clause) {
+                    return Ok(super::keywords::tribute_paid());
+                }
                 Ok(turn_facts::trigger_cast(&pattern, refs, path, clause)
                     .map(|check| check.query.compare(check.cmp, check.value)))
             };

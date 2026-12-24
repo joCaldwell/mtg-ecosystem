@@ -596,7 +596,7 @@ pub(crate) fn lower_static(
         S::EntersWithAbilities(_) => return Err(gap("enters-with-abilities")),
         S::UntapStepSuppression(x) => untap_step_skip(x)?,
         S::EntersWithCounters(x) => enters_with_counters((&**x).into(), None)?,
-        S::EntersWithCounterChoice(_) => return Err(gap("enters-with-counter-choice")),
+        S::EntersWithCounterChoice(x) => return entry::counters_chosen(x),
         S::AttachmentLimit(_) => return Err(gap("attachment-limit")),
         S::PlayerCombatRule(x) => rule(FunctioningZone::Battlefield, declaration_limit(x)?, None),
         S::CrewContribution(x) => rule(

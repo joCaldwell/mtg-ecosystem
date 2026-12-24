@@ -421,6 +421,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::CostModification(_)
             | S::EntersPrepared(_)
             | S::EntersTapped(_)
+            | S::EntersWithCounterChoice(_)
             | S::EntersWithCounters(_)
             | S::EntryChoice(_)
             | S::EntryCopy(_)
@@ -527,7 +528,9 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
 
 fn admitted_condition(condition: &ast::Condition) -> bool {
     use ast::Condition as C;
-    if super::super::turn_facts::paid_cost_read(condition).is_some() {
+    if super::super::turn_facts::paid_cost_read(condition).is_some()
+        || super::super::turn_facts::asks_tribute(condition)
+    {
         return true;
     }
     // CR 601.2c, 601.2f: "if it targets [an object]" reads the announcing

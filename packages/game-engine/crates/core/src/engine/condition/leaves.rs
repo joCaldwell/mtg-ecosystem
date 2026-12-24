@@ -175,6 +175,16 @@ impl Walk<'_, '_, '_> {
                 (source.and_then(|id| txn.current(id).ok()))
                     .is_some_and(|source| txn.kept(source).has_word(of, word)),
             ),
+            // CR 113.7a: a source that left is read as it last existed.
+            (CondCtx::Trigger(read), Cond::ChoseWord { of, word }) => {
+                match txn.current(read.source) {
+                    Ok(source) => Some(txn.kept(source).has_word(of, word)),
+                    Err(_) if read.last_known.object == read.source => {
+                        Some(read.last_known.kept().has_word(of, word))
+                    }
+                    Err(_) => None,
+                }
+            }
             // CR 608.2d: a player who left before answering has no word.
             (CondCtx::Resolution { task }, Cond::ChoseWord { of, word }) => Some(
                 matches!(task.answer(of), Some(mtg_contracts::kir::PickedValue::Word { word: chosen }) if chosen == word),

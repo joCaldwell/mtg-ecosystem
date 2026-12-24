@@ -283,6 +283,8 @@ pub(in crate::kir) fn held_trigger_supported(
         && (a.condition.intervening_if()).is_none_or(|condition| {
             super::super::check_cond(super::super::CondSite::Trigger { pattern: event }, condition)
                 .is_ok()
+                // CR 607.5a: nor chose a word.
+                && !condition.any_cond(&mut |c| matches!(c, Cond::ChoseWord { .. }))
         })
         && !a.condition.action_once_each_turn()
         // CR 113.7a, 303.4: the source is the holder, never an Aura, so the

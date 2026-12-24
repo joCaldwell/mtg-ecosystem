@@ -191,6 +191,9 @@ fn event_trigger(
         if kir::check_cond(kir::CondSite::Trigger { pattern }, condition).is_err() {
             return cell("trigger", format!("{key}:intervening_if"));
         }
+        if !kir::words_linked(condition, d) {
+            return cell("trigger", "unchosen_word_condition");
+        }
         // CR 607.2i, 702.33e, 702.74a: a condition on this card's own entry
         // or cast reads a cost declared by its own face. A trigger on another
         // cast can read a different spell's declaration.

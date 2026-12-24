@@ -323,9 +323,9 @@ impl Checker<'_> {
             // printing.
             Cond::ChoseWord { of, .. } => require(
                 match self.site {
-                    CondSite::Static { .. } | CondSite::Rule { source: true } => {
-                        of.answer_link().is_some()
-                    }
+                    CondSite::Static { .. }
+                    | CondSite::Rule { source: true }
+                    | CondSite::Trigger { .. } => of.answer_link().is_some(),
                     CondSite::Resolution { .. } => of.answer_var().is_some(),
                     _ => false,
                 },

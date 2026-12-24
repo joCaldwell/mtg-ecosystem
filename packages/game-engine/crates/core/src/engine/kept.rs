@@ -160,13 +160,13 @@ fn copied(copy: Option<&CopiedValues>) -> bool {
 }
 
 impl Object {
-    /// Keeps the answer the choosing ability `link` got as this enters.
-    pub(in crate::engine) fn keep(&mut self, link: u32, turn: u64, picked: Picked) {
+    /// Keeps the answer `by` gave the choosing ability `link` as this enters.
+    pub(in crate::engine) fn keep(&mut self, link: u32, turn: u64, by: PlayerId, picked: Picked) {
         self.choices.push(KeptChoice {
             link,
             copied: copied(self.copy.as_ref()),
             turn,
-            answer: Asked::own(self.controller).answered(picked),
+            answer: Asked::own(by).answered(picked),
         });
     }
 }

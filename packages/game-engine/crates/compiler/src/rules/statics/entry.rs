@@ -119,6 +119,9 @@ pub(crate) fn kept_domains(abilities: &[ast::Ability]) -> Vec<kir::ChoiceDomain>
                     &PlayerExpr::static_controller(),
                 ));
             }
+            ast::StaticEffect::EntersWithCounterChoice(entry) => {
+                domains.extend(counter_words(entry).map(|(domain, _)| domain));
+            }
             ast::StaticEffect::Group(group) => {
                 (group.effects.iter()).for_each(|effect| read(effect, domains));
             }
@@ -130,10 +133,79 @@ pub(crate) fn kept_domains(abilities: &[ast::Ability]) -> Vec<kir::ChoiceDomain>
         match ability {
             ast::Ability::Static(ability) => read(&ability.effect, &mut domains),
             ast::Ability::Triggered(ability) => domains.extend(kept_by_trigger(ability)),
+            ast::Ability::Keywords(listed) => {
+                if (listed.keywords.iter()).any(|keyword| keyword.keyword == "tribute") {
+                    domains.extend(crate::compose::keywords::tribute_choices());
+                }
+            }
             _ => {}
         }
     }
     domains
+}
+
+type EntryOption = ast::StaticEffectEntersWithCounterChoiceOptionsItem;
+
+/// CR 614.1c: "your choice of [a deathtouch counter] or [a lifelink counter]",
+/// each way to choose `count` of them as one word, and what each word puts.
+fn counter_words(
+    x: &ast::StaticEffectEntersWithCounterChoice,
+) -> Result<(kir::ChoiceDomain, Vec<Vec<&EntryOption>>), Failure> {
+    if !x.options.iter().all(|option| one(&option.count)) {
+        return Err(gap("enters-with-counter-choice:count"));
+    }
+    let mut ways: Vec<Vec<&EntryOption>> = vec![];
+    for (at, first) in x.options.iter().enumerate() {
+        match x.count {
+            1 => ways.push(vec![first]),
+            2 => ways.extend(x.options[at + 1..].iter().map(|second| vec![first, second])),
+            _ => return Err(gap("enters-with-counter-choice:number")),
+        }
+    }
+    let words = (ways.iter())
+        .map(|way| {
+            let names: Vec<_> = way.iter().map(|option| &*option.counter.r#type).collect();
+            let noun = if way.len() == 1 {
+                "counter"
+            } else {
+                "counters"
+            };
+            format!("{} {noun}", names.join(" and "))
+        })
+        .collect();
+    Ok((kir::ChoiceDomain::Words { words }, ways))
+}
+
+/// CR 614.1c, 614.12a: "[this permanent] enters with your choice of ... on it".
+pub(super) fn counters_chosen(
+    x: &ast::StaticEffectEntersWithCounterChoice,
+) -> Result<Vec<StaticAbility>, Failure> {
+    if !crate::references::names_source(&x.what) || !matches!(&*x.who, ast::PlayerRef::You(_)) {
+        return Err(gap("enters-with-counter-choice:source"));
+    }
+    // "Escapes with": only an escaped one asks at all.
+    if x.condition.is_some() || x.condition_kind.is_some() {
+        return Err(gap("enters-with-counter-choice:condition"));
+    }
+    let (domain, ways) = counter_words(x)?;
+    let link = crate::operands::kept_link(&domain).ok_or_else(|| gap("entry-choice:link"))?;
+    let own = |effect| ability(FunctioningZone::Battlefield, effect);
+    let mut abilities = vec![];
+    for (word, way) in domain.words().unwrap_or_default().iter().zip(ways) {
+        for option in way {
+            abilities.push(own(StaticEffect::EntersWithCounters {
+                affects: Scope::Source,
+                kind: object_counter_kind(&option.counter.r#type)
+                    .map_err(|_| gap("enters-with-counters:kind"))?,
+                amount: Amount::fixed(1),
+                condition: crate::operands::kept_word(word),
+                otherwise: None,
+            }));
+        }
+    }
+    let choice = kir::EntryChoice::yours(link, domain);
+    abilities.insert(0, own(StaticEffect::ChooseOnEntry { choice }));
+    Ok(abilities)
 }
 
 /// CR 607.2d: what a triggered ability that only chooses chooses from. Its

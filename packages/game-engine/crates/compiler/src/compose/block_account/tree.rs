@@ -263,6 +263,7 @@ pub(super) fn enters_replacement(effect: &ast::StaticEffect) -> bool {
         ast::StaticEffect::AsEnters(_)
             | ast::StaticEffect::EntersPrepared(_)
             | ast::StaticEffect::EntersTapped(_)
+            | ast::StaticEffect::EntersWithCounterChoice(_)
             | ast::StaticEffect::EntersWithCounters(_)
             | ast::StaticEffect::EntryChoice(_)
             | ast::StaticEffect::EntryCopy(_)
