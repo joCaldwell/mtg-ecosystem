@@ -3,7 +3,8 @@
 use std::collections::BTreeSet;
 
 use crate::policy::{
-    Action, PaymentAction, Quantity, Strategy, TurnStep, Viewer, Zone, available_tap, mana_policy,
+    Action, Decision, PaymentAction, Quantity, Strategy, TurnStep, Viewer, Zone, available_tap,
+    mana_policy,
 };
 use mtg_contracts::{
     Definition, FunctioningZone, Instruction as I, fixed, kernel, kir, source_object,
@@ -24,8 +25,10 @@ impl Strategy<'_> {
         &mut self,
         v: &PermittedView,
         block: Option<u32>,
+        question: &Decision<Viewer>,
     ) -> bool {
-        let Some((d, _)) = self.top_program(v).filter(|_| self.wants_effect(v, block)) else {
+        let wanted = self.wants_effect(v, block, question);
+        let Some((d, _)) = self.top_program(v).filter(|_| wanted) else {
             return false;
         };
         let asked = (v.turn.number, v.viewer, d.oracle_id.clone(), block);
@@ -38,7 +41,12 @@ impl Strategy<'_> {
         again
     }
 
-    fn wants_effect(&self, v: &PermittedView, block: Option<u32>) -> bool {
+    fn wants_effect(
+        &self,
+        v: &PermittedView,
+        block: Option<u32>,
+        question: &Decision<Viewer>,
+    ) -> bool {
         let Some(s) = v.stack.last() else {
             return false;
         };
@@ -81,7 +89,7 @@ impl Strategy<'_> {
             return true;
         }
 
-        if self.free(v, s, p, block) {
+        if self.free(v, s, p, block, question) {
             return true;
         }
 

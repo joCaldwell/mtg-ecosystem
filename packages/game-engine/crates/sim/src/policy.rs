@@ -644,11 +644,12 @@ impl Strategy<'_> {
             {
                 flag(d, Flag::Decline)?
             }
-            // CR 107.1c, 104.3c: an "up to N" draw takes what the library has.
+            // CR 107.1c, 104.3c: an "up to N" draw leaves the library a card.
             (Reason::OptionalResolution { .. }, Shape::Number { min, max }) => Answer::Number {
                 value: match max {
-                    Some(max) if self.optional_effect(v, block) => {
-                        let library = Quantity::from(self.library_count(v) as i64);
+                    Some(max) if self.optional_effect(v, block, d) => {
+                        let library =
+                            Quantity::from(self.library_count(v).saturating_sub(1) as i64);
                         max.clone().min(library).max(min.clone())
                     }
                     _ => min.clone(),
@@ -656,7 +657,7 @@ impl Strategy<'_> {
             },
             (Reason::OptionalEffect | Reason::OptionalResolution { .. }, _) => flag(
                 d,
-                if self.optional_effect(v, block) {
+                if self.optional_effect(v, block, d) {
                     Flag::Accept
                 } else {
                     Flag::Decline

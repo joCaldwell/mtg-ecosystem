@@ -36,7 +36,7 @@ fn bots_take_what_is_free_and_split_piles_evenly() {
     let study = &[record!("53236dd7-845a-444c-96d5-f41ed7325d8f")][..];
     let cast = "0H Grizzly Bears; 0B Forest*2; 1B Rhystic Study";
     for (cards, board, steps, checks) in [
-        // Their own draw, but not from an empty library (CR 104.3c).
+        // Their own draw, but not the last card (CR 104.3c).
         (
             study,
             format!("any; {cast}; libs Island*3"),
@@ -45,17 +45,17 @@ fn bots_take_what_is_free_and_split_piles_evenly() {
         ),
         (
             study,
-            format!("any; empty; {cast}"),
+            format!("any; empty; {cast}; 1L Island"),
             "cast 0; pay 1,2",
             "chk hand 1=0",
         ),
-        // CR 107.1c: as many of the three as the library has.
+        // CR 107.1c: up to three, but not the last card.
         (
             &[record!("8ccb3bca-73da-450d-a9d0-61d3e2bd05a5")],
             "any; empty; 0H Indentured Djinn; 0B Island*3; 0L Island*3; 1L Island*4; 2L Island*2"
                 .into(),
             "cast 0; pay 1,2,3",
-            "chk hand 0=0; chk hand 1=3; chk hand 2=2; chk hand 3=0",
+            "chk hand 0=0; chk hand 1=3; chk hand 2=1; chk hand 3=0",
         ),
         // Each player's own lands (CR 101.4).
         (
@@ -74,6 +74,17 @@ fn bots_take_what_is_free_and_split_piles_evenly() {
             "any; 0B Smuggler's Copter; 0B Grizzly Bears; 0H Forest; libs Island*3".into(),
             "act 0; pickc 1; settle; atk 0->1",
             "chk hand 0=1; chk gy 0=0",
+        ),
+        // CR 614.12a: the land is free, but the life it then asks for isn't.
+        (
+            &[
+                record!("2ae71e86-4400-4a30-9077-4d57a43e7395"),
+                record!("f1750962-a87c-49f6-b731-02ae971ac6ea"),
+            ],
+            "any; empty; life 0=2; 0H Risen Reef; 0B Island; 0B Forest*2; 0L Hallowed Fountain; 0L Island*3"
+                .into(),
+            "cast 0; pay 1,2,3",
+            "chk zone 4=B; chk life 0=2",
         ),
         // CR 733.2a: one ability gets fifty yeses a turn, of these sixty.
         (

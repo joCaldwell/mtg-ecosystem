@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::policy::{Candidate, Decision, Strategy, Viewer, Zone, in_play};
+use crate::policy::{Candidate, Decision, Shape, Strategy, Viewer, Zone, in_play};
 use mtg_contracts::{
     Instruction as I, SpellProgram,
     kir::{
@@ -462,20 +462,30 @@ impl<'a> Reader<'a> {
 
 impl Strategy<'_> {
     /// Whether saying yes gives the seat something, costs it nothing and
-    /// leaves it a card for every draw (CR 104.3c).
+    /// leaves it a card to draw next turn (CR 104.3c).
     pub(super) fn free(
         &self,
         view: &PermittedView,
         entry: &VisibleStackEntry,
         program: &SpellProgram,
         block: Option<u32>,
+        question: &Decision<Viewer>,
     ) -> bool {
+        // CR 614.12a, 702.94a: what an entering or drawn card asks meanwhile
+        // has that card as its subject, or no instruction of this program.
+        let subject = matches!(&question.shape, Shape::Pick { slots, .. }
+            if slots.iter().any(|slot| slot.subject.is_some()));
+        if subject || block.is_none() {
+            return false;
+        }
         let reader = Reader::new(view, entry, program, block);
         reader.questions().is_some_and(|questions| {
             !questions.is_empty()
                 && questions.iter().all(|question| {
                     let reading = reader.read(question);
-                    reading.gives && !reading.costs && reading.draws <= self.library_count(view)
+                    reading.gives
+                        && !reading.costs
+                        && (reading.draws == 0 || reading.draws < self.library_count(view))
                 })
         })
     }
