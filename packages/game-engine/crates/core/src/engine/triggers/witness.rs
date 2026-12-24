@@ -418,7 +418,11 @@ fn collect_pass(
                         let Some(host) = identity(&Ref::AttachedTo) else {
                             continue;
                         };
-                        Some(observers.current(host)?.controller)
+                        // CR 603.2: a host this very event took away has none.
+                        let Ok(host) = observers.current(host) else {
+                            continue;
+                        };
+                        Some(host.controller)
                     } else {
                         None
                     },
