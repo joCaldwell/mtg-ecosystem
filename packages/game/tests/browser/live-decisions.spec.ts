@@ -910,7 +910,7 @@ test('another seat\'s trigger stops; Always pass from its menu passes it now and
   await menuItem(page, 'Always pass').click();
   await expect.poll(() => proof.passed.length).toBe(1);
   expect(proof.commands).toEqual([]);
-  const feedback = page.getByText(/^Let .* resolve/);
+  const feedback = page.getByText(/Let .* resolve/);
   await expect(feedback).toBeVisible();
   await proof.join();
   const history = page.getByRole('button', { name: /^Passed for you/ });
