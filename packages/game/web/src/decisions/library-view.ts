@@ -46,8 +46,9 @@ export type LibraryLayout = ({
 }) & { readonly label: string };
 
 /** A decision shown on the centred stage: its title ("Scry 3"), or null
- * for core's own prompt. */
-export interface LibraryStage { readonly title: string | null }
+ * for core's own prompt. `of`: whose library, when another player's ("Seat 2's"), with
+ * `heading` said after it in place of the prompt. */
+export interface LibraryStage { readonly title: string | null; readonly of?: string; readonly heading?: string }
 /** Inspected cards from this many on go to the Gallery, not the stage. */
 const STAGE_PICKS = 5;
 const CARDS: LibraryStage = { title: null };
@@ -107,8 +108,8 @@ export function castPool(request: Decision, context: Pick<DecisionContext, 'amon
  * card sits in a library, graveyard, exile or another player's revealed hand;
  * `hand`: every card shown in that revealed hand, `looked`: every card core
  * shows in that library; each none for a card elsewhere. `placed` words
- * core's library depth. */
-export function libraryLayout(request: Decision, shown: (handle: string) => boolean, inHand: (handle: string) => boolean, piled: (handle: string) => boolean, context?: DecisionContext | null, hand: (handle: string) => readonly string[] = () => [], looked: (handle?: string) => readonly string[] = () => [], placed?: (depth: number) => string): LibraryLayout | null {
+ * core's library depth; `whose` names another player whose library holds a card. */
+export function libraryLayout(request: Decision, shown: (handle: string) => boolean, inHand: (handle: string) => boolean, piled: (handle: string) => boolean, context?: DecisionContext | null, hand: (handle: string) => readonly string[] = () => [], looked: (handle?: string) => readonly string[] = () => [], placed?: (depth: number) => string, whose?: (handle: string) => string | null): LibraryLayout | null {
   const choice = pileChoice(request, shown, context);
   if (choice) return choice;
   if (emptyLook(request) && request.shape.shape === 'pick') {
@@ -121,6 +122,10 @@ export function libraryLayout(request: Decision, shown: (handle: string) => bool
   const ids = handles as string[];
   const index = (id: string) => ids.indexOf(id);
   const { reason } = request.reason, shape = request.shape;
+  // Another player's library is named: for theirs the best order is the worst.
+  const of = whose?.(ids[0]!) ?? undefined, library = `${of ?? 'your'} library`;
+  const titled = (title: string | null, heading?: string): LibraryStage => ({ title, ...(of && { of, ...(heading && { heading }) }) });
+  const theirs = (row: LibraryRow): LibraryRow => (of ? { ...row, label: row.id === 'top' ? `Top of ${library}` : `Bottom of ${library}`, ...(row.first === TOP.first && { first: `${of} next draw` }) } : row);
   if (reason === 'library_partition' && shape.shape === 'pick' && shape.slots.length === 1) {
     // Core's empty answer leaves every looked-at card on top, in looked order.
     const slot = shape.slots[0]!;
@@ -129,8 +134,8 @@ export function libraryLayout(request: Decision, shown: (handle: string) => bool
     const rest = ids.filter((id) => !allowed.includes(id));
     // Scry (CR 701.22) and surveil (CR 701.25) show on the centred stage.
     const verb = dest === BOTTOM ? 'scry' : 'surveil';
-    const stage = { title: `${verb[0]!.toUpperCase()}${verb.slice(1)} ${ids.length}` };
-    return { mode: 'arrange', label: `Top ${ids.length} of your library`, stage, rows: [TOP, { ...dest, max: slot.max, ...(slot.max >= ids.length && !rest.length && { all: `All to the ${dest.id}` }) }], start: { top: [...rest, ...allowed], [dest.id]: [] },
+    const stage = titled(`${verb[0]!.toUpperCase()}${verb.slice(1)} ${ids.length}`);
+    return { mode: 'arrange', label: `Top ${ids.length} of ${library}`, stage, rows: [theirs(TOP), { ...dest, max: slot.max, ...(slot.max >= ids.length && !rest.length && { all: `All to the ${dest.id}` }) }], start: { top: [...rest, ...allowed], [dest.id]: [] },
       draft: (p) => [(p[dest.id] ?? []).map(index).sort((a, b) => a - b)],
       progress: (p) => `${p.top?.length ?? 0} top · ${p[dest.id]?.length ?? 0} ${dest.short.toLowerCase()}`,
       staged: (p) => ({ top: [...p.top ?? []], bottom: dest.id === 'bottom' ? [...p.bottom ?? []] : [] }) };
@@ -148,14 +153,15 @@ export function libraryLayout(request: Decision, shown: (handle: string) => bool
     const items = shape.items.map((i) => ids[i]!);
     // Core's `depth` comes only with a top order that starts below the top.
     const place = context?.depth ? placed?.(context.depth) : undefined;
-    const row = reason !== 'order_library_top' ? BOTTOM : place ? deepRow(place) : TOP;
+    const row = reason !== 'order_library_top' ? theirs(BOTTOM) : place ? deepRow(place) : theirs(TOP);
+    const stage = titled(null, reason === 'order_library_top' ? 'Set the order' : 'Set the bottom order');
     const draft = (p: LibraryPlacement): TableDraft => [(p[row.id] ?? []).map(index)];
     // Every card goes there: one row in core's order. Fewer (Brainstorm's
     // two of a hand): the rest wait in a row of their own.
-    const label = `${place ? row.label : row.short} of your library`;
-    if (shape.min === items.length) return { mode: 'arrange', label, stage: CARDS, rows: [row], start: { [row.id]: items }, draft, progress: () => null, staged: () => null };
+    const label = `${place ? row.label : row.short} of ${library}`;
+    if (shape.min === items.length) return { mode: 'arrange', label, stage, rows: [row], start: { [row.id]: items }, draft, progress: () => null, staged: () => null };
     const from: LibraryRow = items.every(inHand) ? HAND : { ...HAND, label: 'Cards', short: 'Back' };
-    return { mode: 'arrange', label, stage: CARDS, rows: [{ ...row, max: shape.max }, from], start: { [row.id]: [], from: items }, draft,
+    return { mode: 'arrange', label, stage, rows: [{ ...row, max: shape.max }, from], start: { [row.id]: [], from: items }, draft,
       progress: (p) => tableProgress(request, draft(p)), staged: () => null };
   }
   // A few looked-at or found cards, or a few to pick among in piles (a mill's
@@ -172,7 +178,7 @@ export function libraryLayout(request: Decision, shown: (handle: string) => bool
     if (seen.length >= STAGE_PICKS && allowed.every((id) => seen.includes(id))) return null;
     const whole = seen.length > allowed.length ? seen : hand(allowed[0]!);
     const beside = allowed.every((id) => whole.includes(id)) ? { ids: whole, off: new Set(whole.filter((id) => !allowed.includes(id))) } : { ids: allowed };
-    return { mode: 'choose', label, stage: CARDS, ...beside, max: slot.max, draft, progress: (chosen) => tableProgress(request, draft(chosen)) };
+    return { mode: 'choose', label, stage: titled(null), ...beside, max: slot.max, draft, progress: (chosen) => tableProgress(request, draft(chosen)) };
   }
   return null;
 }
