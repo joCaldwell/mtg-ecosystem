@@ -1136,6 +1136,13 @@ test('a seat that watches another choice sees its announced pick and fate, and t
   await expect(page.getByRole('button', { name: /Sacrificed for you/ })).toHaveCount(1);
 });
 
+test('Space takes the only legal target, named on its button', async ({ page }) => {
+  const proof = await host(page, 'target');
+  await expect(page.getByRole('button', { name: /^Target / })).toBeEnabled();
+  await page.keyboard.press('Space');
+  await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[0]] }]);
+});
+
 test('Panorama borrows a mat for a hidden fifth seat until its target is answered', async ({ page }) => {
   const proof = await host(page, 'target', { late: true, handover: true });
   await page.keyboard.press('v');

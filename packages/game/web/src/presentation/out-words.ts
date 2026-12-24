@@ -1,10 +1,10 @@
 import type { View } from './live-printings.ts';
-import type { TrailStep } from '../session/read-state.ts';
+import type { LogStep } from './live-log.ts';
 import { lossWords } from './log-lines.ts';
 
 /** What put a player out, for a line after their name: the damage of the step that did it and who or what dealt it
  * ("combat damage from Seat 3", `n` of it), else core's reason as the log words it ("at 0 life"). */
-export function outWords(step: TrailStep | undefined, view: View, player: number, name: (player: number) => string, cardName: (oracle: string) => string | undefined): { readonly n?: number; readonly text: string } | null {
+export function outWords(step: LogStep | undefined, view: View, player: number, name: (player: number) => string, cardName: (oracle: string) => string | undefined): { readonly n?: number; readonly text: string } | null {
   const row = view.players.find((p) => p.player === player);
   if (!row) return null;
   const dealt = row.lost !== 'life' ? [] : (step?.events ?? []).flatMap((e) => e.kind === 'damage_dealt' && e.recipient.entity === 'player' && e.recipient.player === player ? [e] : []);
