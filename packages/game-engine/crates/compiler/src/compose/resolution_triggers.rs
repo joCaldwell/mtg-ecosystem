@@ -521,7 +521,7 @@ pub(crate) fn reflexive(
     scope.event = scope.event.with_players_of(cx.event);
     let creator = Rc::new(Creator::of(cx));
     let text = |effects: &[ast::Sentence], before: &[Instruction], onto: &SpellProgram| {
-        let (scope, creator) = (scope.clone(), Some(creator.clone()));
+        let creator = Some(creator.clone());
         created_body(effects, cx.source_block, scope, None, creator, before, onto)
     };
     let base = SpellProgram::instructions(SpellTiming::Instant);
