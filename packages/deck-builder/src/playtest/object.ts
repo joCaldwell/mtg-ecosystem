@@ -43,7 +43,7 @@ export interface TableCard extends CardFace {
 /** One table object. The fields an engine import would need (zone, owner,
  * controller, tapped, face, face-down, when it entered, counter kinds,
  * attachments, commander identity) are kept even where the manual table has
- * no behaviour for them yet (docs/play-table.md, phase 4). */
+ * no behaviour for them yet. */
 export interface TableObject {
   /** The physical copy's two sides. Its Oracle facts remain shared. */
   printing?: { image_normal: string; image_back: string | null; image_art_crop: string | null };
