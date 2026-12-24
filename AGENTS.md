@@ -18,6 +18,7 @@ Agents develop; Josh supplies product direction and decisions. Read the target p
 ## Shared constraints
 
 - **Language split (2026-11-27, fixed):** TS owns ingestion, parsing, apps and SDK consumers; Rust owns compilation, rules, sim/search and hosting. Do not reopen.
+- **Scope:** Commander only; Wasm rules deferred; rules never call an LLM. Parser acceptance, compilation, pod admission, hosting/search review and browser qualification are separate claims.
 - **Exact data and rules:** Use exact card data and pinned rules, never memory. Cite external formats in code. Compile complete semantics or reject explicitly.
 - **No users, no compatibility layer:** Only Josh uses the app. Change MCP tools, URLs, token formats, wire/SDK and stored data in place, updating every repo consumer together. Breaking changes are fine. Keep no shims, deprecation paths or version labels.
 - **Privacy and authority:** Privacy rules are current behaviour ([contract](docs/deck-builder-contract.md)). Product sign-in grants no Rust seat.
@@ -31,10 +32,26 @@ Agents develop; Josh supplies product direction and decisions. Read the target p
 
 ## Documentation and handoff
 
-Each file has one canonical owner in [README.md](README.md#documentation-map) and a kind line after its title: **Goal**, **Architecture**, **Agent rules**, **Runbook**, **Contract**, or **Active plan** (naming its deletion event); `check:docs` enforces the line. Plans and specs are deleted once used: the PR that delivers a plan's deletion event deletes the plan, moving any lasting rule to its owner first. Keep no history or support lists.
+The root [README.md](README.md) is for visitors: plain words, no agent rules, outside the kind line and ceilings below. Every other file has one canonical owner in the [documentation map](#documentation-map) and a kind line after its title: **Goal**, **Architecture**, **Agent rules**, **Runbook**, **Contract**, or **Active plan** (naming its deletion event); `check:docs` enforces the line. Plans and specs are deleted once used: the PR that delivers a plan's deletion event deletes the plan, moving any lasting rule to its owner first. Keep no history or support lists.
 
 **Keep test (one owner per fact):** Keep only contracts (**C**), decisions/invariants not visible in code (**D**), commands/procedures (**P**), cited targets (**A**), or map pointers (**M**). Drop code descriptions, inventories, rationale, history, type examples, transcripts, delivered scope and duplicates.
 
 Run `npm run check:docs` (`python3 scripts/check-docs.py`) before every PR. Ceilings: **23 files, 15,000 total words** (fences included). `npm run check:tests` (in `cheap-checks`) caps the repo at **2,000 tests**; like the docs ceilings it is not a target, and new tests replace old ones.
 
 Put raw check receipts in ignored storage; list locations and omissions in handoffs. Use `sh scripts/engine-env.sh` and local locks with `--workspaces=false --ignore-scripts`. Finish with `npm run finish` (area checks, commit, push, draft PR; `--gate` at final HEAD).
+
+## Documentation map
+
+- Foundation plan and work rules: [game-engine-rework.md](docs/game-engine-rework.md)
+- Engine pipeline, Kernel IR, invariants, catalogs: [game-engine-architecture.md](docs/game-engine-architecture.md)
+- Engine task entry, checks, deck tools, storage: [game-engine-development.md](docs/game-engine-development.md)
+- Local Rust host, protocol, recovery: [game-engine-server.md](docs/game-engine-server.md)
+- Game client, journal, native delivery: [game-client.md](docs/game-client.md)
+- Parser, AST archive, Card IR boundary: [oracle_parser.md](docs/oracle_parser.md)
+- Deck-builder contracts and privacy: [deck-builder-contract.md](docs/deck-builder-contract.md)
+- Production runbook: [OPERATIONS.md](packages/deck-builder/OPERATIONS.md)
+- Frontend boundaries, layers, game launch: [ARCHITECTURE.md](packages/multiverse/web/ARCHITECTURE.md)
+- Visual design system: [DESIGN.md](packages/multiverse/web/DESIGN.md)
+- Shared play table: [play-table.md](docs/play-table.md)
+- Self-hosted server: [self-hosted-server.md](docs/self-hosted-server.md)
+- Deck-building method skill: [SKILL.md](packages/deck-builder/skill/commander-deck-building/SKILL.md)
