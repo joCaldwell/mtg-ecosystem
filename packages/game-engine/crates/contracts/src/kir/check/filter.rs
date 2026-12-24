@@ -70,6 +70,7 @@ impl Knows for Reading<'_, '_, '_> {
     /// CR 101.4, 109.5, 608.2b,h: any player the step names.
     fn player(&self, player: &PlayerExpr) -> bool {
         match player {
+            one if one.target_or_controller_slot().is_some() => true,
             PlayerExpr::Where { .. } | PlayerExpr::Union { .. } => false,
             PlayerExpr::OpponentsOf { player } => Walk::evaluated_singleton(player),
             player => everyone(player) || Walk::evaluated_singleton(player),

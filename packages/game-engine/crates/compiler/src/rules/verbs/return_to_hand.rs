@@ -186,13 +186,6 @@ pub(super) fn lower(
         }));
     }
     let to = Destination::OwnerHand;
-    // CR 608.2n: the resolving spell itself.
-    if cx.context == Context::Spell && crate::references::names_source(what) {
-        return Ok(cx.act(Verb::Move {
-            what: SetExpr::source(),
-            to,
-        }));
-    }
     let what = moving::which(cx, what, TargetRequirement::Object)?;
     Ok(cx.act(Verb::Move { what, to }))
 }

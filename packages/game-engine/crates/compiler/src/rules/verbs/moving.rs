@@ -174,7 +174,11 @@ pub(super) fn which(
     what: &ast::ObjectRef,
     requirement: TargetRequirement,
 ) -> Result<SetExpr, Failure> {
-    if crate::references::names_source(what) && cx.context != Context::Spell {
+    if crate::references::names_source(what) {
+        // CR 608.2n: the resolving spell itself.
+        if cx.context == Context::Spell {
+            return Ok(SetExpr::source());
+        }
         return Ok(match referent::successor(cx, what)? {
             Some(object) => SetExpr::One { object },
             None => SetExpr::source(),

@@ -53,12 +53,7 @@ const CLOSED: &[Closed] = {
         (
             &[Spell],
             &[Stack],
-            &[&[P::ExileUntil, P::Graveyard, P::Battlefield]],
-        ),
-        (
-            &[Spell],
-            &[Stack],
-            &[&[P::Top, P::Bottom, P::Nth, P::BottomRandom]],
+            &[&[P::ExileUntil, P::Graveyard, P::Battlefield, P::BottomRandom]],
         ),
         (
             &[Source],
@@ -276,11 +271,15 @@ impl Walk<'_, '_> {
                 })
             }
             // CR 400.3, 608.2c, 700.1: "return A and B to their owners'
-            // hands", "exile A and B": each battlefield part admitted
-            // alone, moved in one event.
-            Place::Exile | Place::Hand => {
-                self.union_audit(parts, |part| self.accepts(to, &self.origin(part)?))
-            }
+            // hands", "exile all creatures and graveyards": each part
+            // admitted alone, moved in one event.
+            Place::Exile | Place::Hand => Self::union_audit(parts, |part| {
+                let from = self.origin(part)?;
+                if !matches!(from.at, At::Battlefield | At::Graveyard) {
+                    return unaudited("union part neither a permanent nor in a graveyard");
+                }
+                self.accepts(to, &from)
+            }),
             _ => unaudited("verb"),
         }
     }

@@ -262,6 +262,15 @@ fn explicit_recipient(who: &ast::PlayerRef, head: &[&str]) -> bool {
         ChosenPlayer(_) => &["the", "chosen", "player"],
         Controller(player) => return related_recipient(head, "controller", &player.of),
         Owner(player) => return related_recipient(head, "owner", &player.of),
+        // CR 115.4: the one target, named as a player and as a permanent.
+        ThatPlayerOrController(either) => {
+            let (["that", "player", "or", related @ ..] | [related @ .., "or", "that", "player"]) =
+                head
+            else {
+                return false;
+            };
+            return related_recipient(related, "controller", &either.of);
+        }
         // CR 608.2c, 609.3: this subject qualifies its printed group by
         // inability. The account separately proves the producing action.
         Filtered(filtered) if player_result_read(filtered) == Some(PlayerResultRead::Unable) => {
@@ -371,9 +380,11 @@ fn related_recipient(head: &[&str], role: &str, of: &ast::ObjectRef) -> bool {
             if *actual == role && object.plural.is_none() =>
         {
             match object.filter.types.as_deref() {
-                None => {
-                    *noun == "source's" && object.filter.cls == Some(ast::ObjectFilterCls::Source)
-                }
+                None => matches!(
+                    (*noun, &object.filter.cls),
+                    ("source's", Some(ast::ObjectFilterCls::Source))
+                        | ("permanent's", Some(ast::ObjectFilterCls::Permanent))
+                ),
                 Some([kind]) => noun.strip_suffix("'s") == Some(kind.as_str()),
                 _ => false,
             }

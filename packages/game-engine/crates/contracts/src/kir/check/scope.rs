@@ -448,6 +448,16 @@ impl<'a, 'e> Walk<'a, 'e> {
     }
 
     pub(super) fn player(&mut self, player: &PlayerExpr) -> Result<(), KirError> {
+        // CR 115.4, 608.2h: one target of either sort, read both ways.
+        if let Some(slot) = player.target_or_controller_slot() {
+            return self
+                .expect(
+                    &Ref::target(slot),
+                    &[RefKind::Entity],
+                    "player or permanent",
+                )
+                .map(drop);
+        }
         if matches!(player, PlayerExpr::Union { .. } | PlayerExpr::Where { .. }) {
             self.partial_operand(|part| part.player(player))?;
         }

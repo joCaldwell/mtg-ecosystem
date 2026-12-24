@@ -2,6 +2,26 @@
 use super::*;
 
 impl Walker<'_> {
+    /// The one "any target" accounted so far (CR 115.4).
+    fn any_target(&self) -> Option<i64> {
+        let mut slots = self.out.iter().filter_map(|entry| match entry {
+            RefEntry::Ref(row) => match row.r#ref.as_ref() {
+                ResolvedRef::Target(target)
+                    if matches!(
+                        entry_path(entry).strip_suffix("/to").and_then(|at| self.paths.effect(at)),
+                        Some(ast::Effect::Damage(damage))
+                            if matches!(*damage.to, ast::DamageTarget::AnyTarget(_))
+                    ) =>
+                {
+                    Some(target.slot)
+                }
+                _ => None,
+            },
+            _ => None,
+        });
+        slots.next().filter(|_| slots.next().is_none())
+    }
+
     /// Account a player reference at `path`. Returns `Ok(true)` when the
     /// caller should return early without walking the player node's children.
     pub(super) fn player_reference(&mut self, path: &str, printed: &str, you: You) -> Proof<bool> {
@@ -109,6 +129,15 @@ impl Walker<'_> {
                     .any(|at| path.ends_with(at)) =>
             {
                 self.evaluated(path.to_owned());
+            }
+            // CR 608.2h: one target read both ways; its own mention names it.
+            // CR 115.4: after "any target" that is the target itself.
+            P::ThatPlayerOrController(_) => {
+                self.evaluated(path.to_owned());
+                if let Some(slot) = self.any_target() {
+                    self.refer(format!("{path}/of"), target_ref(slot));
+                    return Ok(true);
+                }
             }
             P::EachOpponentOf(_) => {
                 self.evaluated(path.to_owned());
@@ -326,8 +355,7 @@ impl Walker<'_> {
             // "a player of choice" (S2); the enchanted player (S4); the
             // attacking player (S3); an event's player in a replacement
             // or prevention (S5); the monarch and the initiative
-            // (designations); "your team" (CR 102.3-102.4); "that player
-            // or that permanent's controller" (a union of sorts); the
+            // (designations); "your team" (CR 102.3-102.4); the
             // active player and a definite player (no accounted role).
             P::Filtered(_)
             | P::ThosePlayers(_)
@@ -341,7 +369,6 @@ impl Walker<'_> {
             | P::TheMonarch(_)
             | P::TheInitiativeHolder(_)
             | P::YourTeam(_)
-            | P::ThatPlayerOrController(_)
             | P::ActivePlayer(_)
             | P::InDirection(_) => return Err(Decline(format!("player:{printed}"))),
             // A definite player whose tie a player breaks by choice.

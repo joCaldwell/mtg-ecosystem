@@ -137,6 +137,7 @@ impl OperandClass {
             PlayerExpr::Where { players, .. } => Self::player(players),
             PlayerExpr::Union { members } => match members.as_slice() {
                 [player] => Self::player(player),
+                _ if !player.is_group() => Some(Self::TargetRelation),
                 _ => Some(Self::PlayerDomain),
             },
             PlayerExpr::EachPlayer | PlayerExpr::OpponentsOf { .. } => Some(Self::PlayerDomain),

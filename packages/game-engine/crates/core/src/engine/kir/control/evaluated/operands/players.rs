@@ -260,7 +260,9 @@ fn denoted_player_of(
             if let Ref::Target { slot, member } = object {
                 let at = TargetUse::of(slot, member);
                 // CR 601.2c: "up to" targets may leave a pick unchosen.
-                if txn.entry(frame.stack_id)?.targets.pick(at).is_none() {
+                // CR 108.4: a targeted player has no controller.
+                let targets = &txn.entry(frame.stack_id)?.targets;
+                if targets.pick(at).is_none() || targets.player(at).is_some() {
                     return Ok(Resolved::Absent(AbsentReason::NotChosen));
                 }
                 if !frame.legal(at) {

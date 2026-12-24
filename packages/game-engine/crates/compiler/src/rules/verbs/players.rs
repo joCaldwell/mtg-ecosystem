@@ -56,6 +56,13 @@ pub(super) fn pilot_player(
         ast::PlayerRef::Owner(relation) => Ok(PlayerExpr::OwnerOf {
             object: pilot_object(cx, &relation.of)?,
         }),
+        // CR 115.4, 608.2h: "that player or that planeswalker's controller".
+        ast::PlayerRef::ThatPlayerOrController(either) => {
+            match referent::resolve(cx, &either.of)? {
+                Ref::Target { slot, member: None } => Ok(PlayerExpr::target_or_controller(slot)),
+                _ => Err(operand("player", "CR 115.4:target")),
+            }
+        }
         ast::PlayerRef::EachPlayer(_) => Ok(PlayerExpr::EachPlayer),
         ast::PlayerRef::Filtered(filtered)
             if let Some(read) = card_result::player_result_read(filtered) =>

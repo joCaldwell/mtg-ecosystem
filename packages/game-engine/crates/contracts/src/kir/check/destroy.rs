@@ -134,7 +134,7 @@ impl Walk<'_, '_> {
             }
             // CR 608.2c, 700.1: "destroy A and B" destroys each battlefield
             // part this audit admits alone, in one event.
-            SetExpr::Union { parts } => self.union_audit(parts, |part| {
+            SetExpr::Union { parts } => Self::union_audit(parts, |part| {
                 self.audit_destroy(part, regeneration_forbidden)
             }),
             _ => unaudited("verb"),

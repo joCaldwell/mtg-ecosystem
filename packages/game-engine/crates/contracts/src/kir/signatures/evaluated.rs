@@ -324,8 +324,10 @@ impl Verb {
                     object: Ref::Source,
                 },
                 to,
-            } if matches!(to, Destination::Exile { .. } | Destination::OwnerHand)
-                || to.shuffles().is_some() =>
+            } if matches!(
+                to,
+                Destination::Exile { .. } | Destination::OwnerHand | Destination::Library { .. }
+            ) =>
             {
                 Some(to)
             }

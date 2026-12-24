@@ -47,7 +47,9 @@ impl Walker<'_> {
                 // the acting lowerer decides whether it can.
                 if self.left
                     && !in_trigger
-                    && acts_on(path)
+                    && (acts_on(path) || operand(path)
+                            && matches!(self.paths.object(path),
+                                Some(ObjectRef::This(this)) if this.noun == "card"))
                     && let Some(role) = self.source_event_role()
                 {
                     self.refer(path.to_owned(), event_object(role));

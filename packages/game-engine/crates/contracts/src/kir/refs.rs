@@ -421,10 +421,36 @@ impl PlayerExpr {
         }
     }
 
+    /// CR 115.4, 608.2h: "that player or that planeswalker's controller": the
+    /// target `slot` if it is a player, else its controller.
+    pub fn target_or_controller(slot: u32) -> Self {
+        let object = Ref::target(slot);
+        Self::Union {
+            members: vec![Self::Is { who: object }, Self::ControllerOf { object }],
+        }
+    }
+
+    /// The slot of a [`Self::target_or_controller`]: one player.
+    pub fn target_or_controller_slot(&self) -> Option<u32> {
+        let Self::Union { members } = self else {
+            return None;
+        };
+        match members.as_slice() {
+            [
+                Self::Is {
+                    who: who @ Ref::Target { slot, .. },
+                },
+                Self::ControllerOf { object },
+            ] if who == object && *who == Ref::target(*slot) => Some(*slot),
+            _ => None,
+        }
+    }
+
     /// Whether this expression can denote more than one player (CR 608.2h).
     pub fn is_group(&self) -> bool {
         match self {
             Self::EachPlayer | Self::OpponentsOf { .. } => true,
+            one if one.target_or_controller_slot().is_some() => false,
             Self::Union { members } => members.len() > 1 || members.iter().any(Self::is_group),
             Self::Where { players, .. } => players.is_group(),
             Self::Is {

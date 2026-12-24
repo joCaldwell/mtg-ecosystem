@@ -197,6 +197,7 @@ impl Walk<'_, '_> {
                     | Ref::Past { of: Past::Cost, .. }
             ),
             PlayerExpr::Where { players, .. } => Self::evaluated_singleton(players),
+            one if one.target_or_controller_slot().is_some() => true,
             PlayerExpr::Union { members } => {
                 matches!(members.as_slice(), [player] if Self::evaluated_singleton(player))
             }
@@ -206,6 +207,9 @@ impl Walk<'_, '_> {
 
     pub(super) fn audit_evaluated_player(&self, player: &PlayerExpr) -> Result<(), KirError> {
         match player {
+            // CR 608.2h: the frame records the controller of a permanent
+            // target, and a target of either sort is one or a player.
+            one if one.target_or_controller_slot().is_some() => Ok(()),
             PlayerExpr::OpponentsOf { player }
             | PlayerExpr::Where {
                 players: player, ..

@@ -270,7 +270,9 @@ impl Walk<'_, '_> {
             PlayerExpr::ControllerOf {
                 object: Ref::EventObject { .. },
             } => {}
-            player if player.is_group() => self.audit_evaluated_player(player)?,
+            player if player.is_group() || player.target_or_controller_slot().is_some() => {
+                self.audit_evaluated_player(player)?
+            }
             _ => return unaudited("token controller"),
         }
         if let TokenSpec::Copy { original, .. } = token {

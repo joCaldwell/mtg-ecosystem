@@ -267,26 +267,17 @@ pub(super) fn transfer(
         return divided_transfer(cx, e, count);
     }
     let amount = fixed_positive_amount(count)?;
-    let from = if cx.context != Context::Spell && crate::references::names_source(&e.from) {
-        Ref::Source
-    } else if matches!(&*e.from, ast::ObjectRef::Target(_)) {
-        Ref::Target {
-            slot: printed_target(cx, &e.from, TargetRequirement::Permanent)?,
-            member: None,
-        }
-    } else {
-        return Err(step("move-counters", "from"));
+    // CR 122.5, 608.2c: each side is one permanent, however it is named.
+    let mut one = |object: &ast::ObjectRef, side| match named::acts_on(
+        cx,
+        object,
+        TargetRequirement::Permanent,
+    )? {
+        SetExpr::One { object } => Ok(object),
+        _ => Err(step("move-counters", side)),
     };
-    // CR 608.2c: "that creature" names the one permanent the pronoun
-    // names, as a placement's recipient does.
-    let to = if matches!(&*e.to, ast::ObjectRef::It(_) | ast::ObjectRef::That(_)) {
-        referent::permanent(cx, &e.to)?
-    } else {
-        Ref::Target {
-            slot: printed_target(cx, &e.to, TargetRequirement::Permanent)?,
-            member: None,
-        }
-    };
+    let from = one(&e.from, "from")?;
+    let to = one(&e.to, "to")?;
     match &*e.counter {
         Kind::CounterSpec(spec) => Ok(cx.act(Verb::TransferCounters {
             from,

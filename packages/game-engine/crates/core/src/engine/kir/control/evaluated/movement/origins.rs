@@ -525,6 +525,26 @@ pub(super) fn surviving_move_members(
     what: &SetExpr,
     objects: &[ObjectId],
 ) -> Result<Vec<ObjectId>, String> {
+    let live = survivors(txn, task, what, objects)?;
+    debug_assert!(passed_over_only_gone(txn, objects, &live), "{what:?}");
+    Ok(live)
+}
+
+fn survivors(
+    txn: &RulesTxn,
+    task: &Task,
+    what: &SetExpr,
+    objects: &[ObjectId],
+) -> Result<Vec<ObjectId>, String> {
+    // CR 608.2c, 700.1: a union's members are each where their part was read.
+    if let SetExpr::Union { parts } = what {
+        let survivors = (parts.iter())
+            .map(|part| survivors(txn, task, part, objects))
+            .collect::<Result<Vec<_>, _>>()?;
+        return Ok((objects.iter().copied())
+            .filter(|o| survivors.iter().any(|part| part.contains(o)))
+            .collect());
+    }
     let origin = txn.move_origin(task, what)?;
     let spell = stack_spell_target(txn, txn.kernel_root()?, what)?.and_then(|spell| spell.source);
     let manifested = manifest_member(txn, task, what)?;
@@ -542,7 +562,7 @@ pub(super) fn surviving_move_members(
         SetExpr::LinkedExile { .. } => linked_members(txn)?,
         _ => vec![],
     };
-    let live: Vec<_> = objects
+    let live = objects
         .iter()
         .copied()
         .filter(|o| {
@@ -575,6 +595,5 @@ pub(super) fn surviving_move_members(
             }) && txn.is_live(txn.state.rules.cards[&o.card].owner)
         })
         .collect();
-    debug_assert!(passed_over_only_gone(txn, objects, &live), "{what:?}");
     Ok(live)
 }

@@ -26,10 +26,7 @@ impl VerbDesc for MoveZone {
                     object: Ref::Source,
                 },
                 to:
-                    Destination::Library {
-                        at: LibraryPlace::Shuffled { .. },
-                        ..
-                    }
+                    Destination::Library { .. }
                     | Destination::Exile {
                         face_down: false, ..
                     }

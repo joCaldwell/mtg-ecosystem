@@ -281,14 +281,17 @@ impl VerbDesc for Counters {
                 Ok(Tiers::EXECUTES)
             }
             (Verb::RemovePlayerCounters { .. }, _) => unaudited("player counter removal"),
-            // CR 122.5: the recipient is an announced permanent, or the
-            // permanent the trigger event names (CR 603.2, 608.2c).
+            // CR 122.5: the recipient is an announced permanent, the
+            // source, or the permanent the trigger event names (CR 603.2, 608.2c).
             (
                 Verb::TransferCounters {
                     from, to, counter, ..
                 },
                 None,
             ) if match to {
+                SetExpr::One {
+                    object: Ref::Source,
+                } => own(walk),
                 SetExpr::One {
                     object: Ref::Target { slot, .. },
                 } => walk.permanent_target(*slot)?,
@@ -309,10 +312,7 @@ impl VerbDesc for Counters {
                 }
                 _ => false,
             } && match from {
-                Ref::Source => {
-                    walk.env.context != Context::Spell
-                        && walk.env.source_zone == FunctioningZone::Battlefield
-                }
+                Ref::Source => own(walk),
                 Ref::Target { slot: other, .. } => walk.permanent_target(*other)?,
                 _ => false,
             } && match counter {
@@ -584,4 +584,9 @@ pub(crate) fn counter_capabilities(counter: &CounterKind, out: &mut BTreeSet<Cap
             out.insert(Capability::NamedCountersV1);
         }
     }
+}
+
+/// Whether the source is a permanent its own ability can name.
+fn own(walk: &Walk<'_, '_>) -> bool {
+    walk.env.context != Context::Spell && walk.env.source_zone == FunctioningZone::Battlefield
 }
