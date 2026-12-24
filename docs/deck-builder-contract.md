@@ -116,6 +116,8 @@ Stored agent prose writes card references as `[[Card Name]]`. Unresolved names f
 
 Paste-only interop, no live deck-site APIs.
 
+The import screen shows every name and commander it proposes; applying uses only what it sends back.
+
 ## 17. Accounts, modes and roles
 
 ### 17.1 Modes and users
