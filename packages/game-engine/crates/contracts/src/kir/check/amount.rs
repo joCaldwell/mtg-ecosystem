@@ -90,6 +90,8 @@ impl Walk<'_, '_> {
                 RefKind::Votes { words } if (*word as usize) < words => Ok(()),
                 _ => kind("a vote's tally names one of its words"),
             },
+            // [`Counting`] says which ability can ask it.
+            Amount::AbilityUses { .. } => Ok(()),
             // CR 608.2d: read only as a division's per-recipient counter
             // amount (`Counters::operands`).
             Amount::Share { .. } => scope("divided share outside its division's placement"),

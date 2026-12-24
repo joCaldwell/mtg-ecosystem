@@ -72,6 +72,11 @@ pub enum Amount {
         var: u32,
         word: u32,
     },
+    /// CR 602.2, 608.2, 707.10: how often this very ability was activated or
+    /// has resolved this turn, the use that asks included.
+    AbilityUses {
+        made: UseMade,
+    },
     /// CR 608.2d: the share the resolution division bound as `var` gave
     /// the counter recipient being placed on (or moved to). Read only as
     /// a per-recipient counter amount inside that division's body.
@@ -455,4 +460,15 @@ impl Amount {
             _ => (false, self),
         }
     }
+}
+
+/// CR 602.2, 608.2: what counts as one use of an ability. A copy resolves
+/// but wasn't activated (CR 707.10).
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum UseMade {
+    Activated,
+    Resolved,
 }

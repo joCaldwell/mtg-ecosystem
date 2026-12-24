@@ -187,6 +187,7 @@ mod payment_receipt;
 pub use history::History;
 pub mod recovery;
 pub use recovery::SnapshotVerifier;
+mod ability_uses;
 pub mod actions;
 mod activation_life;
 pub mod division;

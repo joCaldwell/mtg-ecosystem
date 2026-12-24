@@ -76,7 +76,7 @@ impl<'t> Reach<'t> {
                 // CR 605.1: its mana comes before the announcement, where the
                 // ceiling of a payment doesn't count it.
                 if ability.timing.is_some()
-                    && (txn.validate_permanent_mana_costs(player, object.id, slot)).is_ok()
+                    && (txn.validate_new_mana_costs(player, object.id, slot)).is_ok()
                 {
                     return Err("mana made only with priority".into());
                 }

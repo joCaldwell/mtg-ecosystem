@@ -129,6 +129,22 @@ fn quote_mana_counter_removal(
 
 impl RulesTxn {
     #[inline]
+    pub(in crate::engine) fn validate_new_mana_costs(
+        &self,
+        player: PlayerId,
+        source: ObjectId,
+        slot: ManaSlot,
+    ) -> Result<(), String> {
+        // CR 605.3c: not while this very activation is still being paid for.
+        if let Frame::ManaAbility { activation } = &self.state.rules.frame
+            && (activation.source, activation.slot) == (source, slot)
+        {
+            return Err("this mana ability is being activated".into());
+        }
+        self.validate_permanent_mana_costs(player, source, slot)
+    }
+
+    /// Whether the open activation, if it is this one, can still be paid for.
     pub(in crate::engine) fn validate_permanent_mana_costs(
         &self,
         player: PlayerId,
@@ -654,10 +670,7 @@ fn mixed_mana_choices(
         .map(|color| ManaAbilityIdentity::Intrinsic { color })
         .collect();
     for (slot, _) in txn.current_mana_abilities(source)? {
-        if txn
-            .validate_permanent_mana_costs(player, source, slot)
-            .is_ok()
-        {
+        if txn.validate_new_mana_costs(player, source, slot).is_ok() {
             choices.push(slot.identity());
         }
     }

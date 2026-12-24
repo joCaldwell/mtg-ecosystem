@@ -520,6 +520,7 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
     txn.validate_counter_placement_state()?;
     txn.validate_mana_uses()?;
     txn.validate_activation_uses()?;
+    txn.validate_ability_uses()?;
     txn.validate_activated_entries()?;
     txn.validate_turn_history()?;
     txn.validate_resolution_triggers()?;

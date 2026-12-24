@@ -554,6 +554,7 @@ fn project_sampled_world(
         ),
         (!rules.trigger_uses.is_empty(), "trigger_uses"),
         (!rules.action_uses.is_empty(), "action_uses"),
+        (!rules.ability_uses.is_empty(), "ability_uses"),
         (
             (rules.mana_ability_uses.iter()).any(|k| unlisted(k.source, txn.mana_limit(k))),
             "mana_ability_uses",

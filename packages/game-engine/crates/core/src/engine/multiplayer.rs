@@ -298,20 +298,25 @@ fn begin_resolution(txn: &mut RulesTxn) -> Result<(), String> {
     let stack = txn.top()?.clone();
     let condition_check = txn.check_resolution_condition(&stack)?;
     let legal_targets = txn.target_legality(&stack)?;
-    txn.rules_mut().frame = Frame::Resolve {
-        frame: Resolving {
-            procedure: None,
-            entrant_draw: None,
-            fight: None,
-            target_facts: txn.capture_target_facts(&stack, &legal_targets)?,
-            condition_check,
-            stack_id: stack.id,
-            cursor: 0,
-            legal_targets,
-            outcomes: vec![],
-            kept: kir::KeptSteps::default(),
-        },
+    let frame = Resolving {
+        procedure: None,
+        entrant_draw: None,
+        fight: None,
+        target_facts: txn.capture_target_facts(&stack, &legal_targets)?,
+        condition_check,
+        stack_id: stack.id,
+        cursor: 0,
+        legal_targets,
+        outcomes: vec![],
+        kept: kir::KeptSteps::default(),
     };
+    // CR 603.4, 608.2b: removed from the stack without resolving.
+    let resolves = !frame.all_targets_illegal()
+        && (frame.condition_check.as_ref()).is_none_or(|check| check.passed);
+    txn.rules_mut().frame = Frame::Resolve { frame };
+    if resolves {
+        txn.count_ability_use(stack.id, mtg_contracts::kir::UseMade::Resolved)?;
+    }
     Ok(())
 }
 

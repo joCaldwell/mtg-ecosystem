@@ -485,6 +485,7 @@ fn record_ability_activated(
             return Err("activation limit already used".into());
         }
     }
+    txn.count_ability_use(stack_id, mtg_contracts::kir::UseMade::Activated)?;
     // CR 602.2b: count completed activations, even if a cost moved the
     // card out of the graveyard. The announcement pins the original zone.
     let record = txn.history_record(

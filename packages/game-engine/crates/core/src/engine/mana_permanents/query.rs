@@ -945,7 +945,7 @@ fn validate_permanent_mana_activation(
     if txn.mana_ability_selection(source)? {
         return txn.mixed_mana_choices(player, source).map(|_| ());
     }
-    txn.validate_permanent_mana_costs(player, source, txn.only_mana_slot(source)?)
+    txn.validate_new_mana_costs(player, source, txn.only_mana_slot(source)?)
 }
 
 fn only_mana_slot(txn: &RulesTxn, source: ObjectId) -> Result<ManaSlot, String> {

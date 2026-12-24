@@ -352,6 +352,23 @@ fn lower_part(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Co
                 n,
             )
         }
+        // CR 608.2: "if this is the second time this ability has resolved".
+        C::AbilityResolutionOrdinal(time) => {
+            let [nth] = time.ordinals.as_slice() else {
+                return Err(reject("ability_resolution_ordinal"));
+            };
+            let made = kir::UseMade::Resolved;
+            fixed_compare(
+                kir::Amount::AbilityUses { made },
+                Cmp::Exactly,
+                (*nth).into(),
+            )
+        }
+        C::AbilityActivationCount(times) => {
+            let (cmp, n) = compared(site, &times.comparison)?;
+            let made = kir::UseMade::Activated;
+            fixed_compare(kir::Amount::AbilityUses { made }, cmp, n)
+        }
         // CR 700.8c: one of each of the four types.
         C::FullParty(party) => fixed_compare(
             kir::Amount::Party {

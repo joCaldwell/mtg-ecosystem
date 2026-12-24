@@ -689,10 +689,7 @@ fn chosen_funding_options(
         {
             return Ok(None);
         }
-        if txn
-            .validate_permanent_mana_costs(player, source, slot)
-            .is_err()
-        {
+        if txn.validate_new_mana_costs(player, source, slot).is_err() {
             continue;
         }
         if ability.cost().base().is_some() || !ability.cost().hybrid().is_empty() {

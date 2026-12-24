@@ -232,6 +232,17 @@ impl Counting<'_, '_, '_> {
             (Read::Copies, Held::Payments(_) | Held::Number(Ref::AnnouncedX)) => own_cast,
             (Read::Copies, _) => false,
             (_, Held::Payments(_)) => true,
+            // CR 113.7a: "this ability" is the one on the stack.
+            (Read::Question(_), Held::Uses(made)) => {
+                !walk.nested_trigger
+                    && match made {
+                        UseMade::Activated => walk.env.context == Context::Activated,
+                        UseMade::Resolved => {
+                            matches!(walk.env.context, Context::Activated | Context::Triggered)
+                        }
+                    }
+            }
+            (_, Held::Uses(_)) => false,
             // CR 701.38b.
             (read, Held::Votes) => matches!(read, Read::Step | Read::Question(_)),
             (Read::Step | Read::Question(_), Held::Number(_)) => true,

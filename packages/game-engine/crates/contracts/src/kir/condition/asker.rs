@@ -283,6 +283,7 @@ impl Knows for Asker<'_> {
                     }),
                     Held::Number(_)
                     | Held::Votes
+                    | Held::Uses(_)
                     | Held::Share
                     | Held::Targets
                     | Held::Payments(_) => false,

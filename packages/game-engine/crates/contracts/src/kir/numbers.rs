@@ -59,6 +59,7 @@ pub enum OfPlayer<'a> {
 pub enum Held<'a> {
     Number(&'a Ref),
     Votes,
+    Uses(UseMade),
     Share,
     /// CR 601.2f: the targets announced.
     Targets,
@@ -132,6 +133,7 @@ impl Amount {
             Self::History { query } => Row::Leaf(Ask::Past { query }),
             Self::Var { of } => Row::Leaf(Ask::Held(Held::Number(of))),
             Self::Votes { .. } => Row::Leaf(Ask::Held(Held::Votes)),
+            Self::AbilityUses { made } => Row::Leaf(Ask::Held(Held::Uses(*made))),
             Self::Share { .. } => Row::Leaf(Ask::Held(Held::Share)),
             Self::SpellTargets { .. } => Row::Leaf(Ask::Held(Held::Targets)),
             Self::CostPayments { options } => Row::Leaf(Ask::Held(Held::Payments(options))),
@@ -335,7 +337,9 @@ impl Knows for Announcing<'_> {
                 self.context != Context::Activated && counts_repeatable(self.own, options)
             }
             Ask::Held(Held::Number(Ref::EventAmount)) => triggered,
-            Ask::Held(Held::Number(_) | Held::Votes | Held::Share | Held::Targets) => false,
+            Ask::Held(
+                Held::Number(_) | Held::Votes | Held::Uses(_) | Held::Share | Held::Targets,
+            ) => false,
         };
         match known {
             true => Ok(()),

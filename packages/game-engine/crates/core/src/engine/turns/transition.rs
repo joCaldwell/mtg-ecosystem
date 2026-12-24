@@ -102,6 +102,9 @@ fn begin_turn(txn: &mut RulesTxn, ended: PlayerId, began: &[PlayerId]) {
     if !txn.state.rules.action_uses.is_empty() {
         txn.rules_mut().action_uses.clear();
     }
+    if !txn.state.rules.ability_uses.is_empty() {
+        txn.rules_mut().ability_uses.clear();
+    }
     txn.start_named_turn_watches();
     let gone: Vec<_> = (began.iter().copied())
         .filter(|&player| !txn.is_live(player))

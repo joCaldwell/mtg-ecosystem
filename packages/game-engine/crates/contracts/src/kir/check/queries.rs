@@ -44,6 +44,22 @@ pub fn uses_links(node: &Node) -> bool {
         })
 }
 
+/// Whether a program asks how often its own ability was used this turn.
+pub fn counts_its_uses(node: &Node) -> bool {
+    node.any_node(&mut |node| {
+        let condition = match node {
+            Node::If { condition, .. } => condition,
+            Node::Repeat { again, .. } => again,
+            _ => return false,
+        };
+        condition.any_cond(&mut |cond| {
+            let uses = |ask: Ask<'_>| matches!(ask, Ask::Held(Held::Uses(_)));
+            matches!(cond, Cond::Compare { left, right, .. }
+                if left.any_ask(uses) || right.any_ask(uses))
+        })
+    })
+}
+
 /// CR 607.2a: whether a body reads the cards its source's linked ability
 /// exiled: as a verb's or binding's set, in a condition or in a number.
 pub(crate) fn reads_linked_cards(node: &Node) -> bool {

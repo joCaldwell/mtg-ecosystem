@@ -137,6 +137,9 @@ impl<'a> Binder<'a> {
             Amount::Votes { var, word } => {
                 control::bound_votes(self.task.ok_or("votes outside their vote")?, *var, *word)?
             }
+            Amount::AbilityUses { made } => {
+                txn.ability_uses(self.entry.ok_or("uses outside an ability")?, *made)
+            }
             Amount::Share { var } => control::bound_share(
                 self.task.ok_or("a share outside its division")?,
                 *var,

@@ -483,6 +483,8 @@ state_layout! {
         trigger_uses: Shared<BTreeSet<triggers::TriggerUse>>,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         action_uses: Shared<BTreeSet<triggers::ActionUse>>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        ability_uses: Shared<Vec<ability_uses::AbilityUses>>,
         #[serde(default, skip_serializing_if = "shared_map::is_empty", with = "shared_map")]
         tokens: Arc<BTreeMap<CardId, tokens::TokenIdentity>>,
         /// CR 114: the emblems in the command zone, in creation order.

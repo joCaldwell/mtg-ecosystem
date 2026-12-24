@@ -635,7 +635,7 @@ pub(in crate::engine) fn life_ceiling(
                 && takes_any(txn, player, object.id, &ability.cost().terms, &holders)
                     .unwrap_or(true);
             if gained.is_empty() && !frees
-                || (txn.validate_permanent_mana_costs(player, object.id, slot)).is_err()
+                || (txn.validate_new_mana_costs(player, object.id, slot)).is_err()
             {
                 continue;
             }
