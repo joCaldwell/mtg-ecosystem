@@ -2152,8 +2152,8 @@ where
                                     mana.map(|mana| decision_context::mana_symbols(&mana))
                                         .unwrap_or_default(),
                                     match change {
-                                        SpellCostChange::Reduce { .. } => "less",
-                                        SpellCostChange::Increase { .. } => "more",
+                                        ManaChange::Reduce { .. } => "less",
+                                        ManaChange::Increase { .. } => "more",
                                     }
                                 )
                             }

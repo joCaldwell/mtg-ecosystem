@@ -368,9 +368,12 @@ impl Strategy<'_> {
                 matches!(
                     &a.effect,
                     StaticEffect::Rule {
-                        rule: kir::StaticRule::SpellCost {
-                            multiplier: Some(kir::Amount::CountPlayers { .. }),
-                            ..
+                        rule: kir::StaticRule::CostChange {
+                            of: kir::Priced::Spells { .. },
+                            change: kir::CostChange {
+                                for_each: Some(kir::Amount::CountPlayers { .. }),
+                                ..
+                            },
                         },
                         ..
                     }

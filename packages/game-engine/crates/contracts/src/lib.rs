@@ -40,8 +40,8 @@ mod targets;
 mod typed_land_search;
 
 pub use abilities::{
-    ActivatedAbility, ActivationCostChange, ActivationRestriction, Limit, ManaAbility,
-    TriggerCondition, TriggeredAbility, TurnWindow,
+    ActivatedAbility, ActivationRestriction, Limit, ManaAbility, TriggerCondition,
+    TriggeredAbility, TurnWindow,
 };
 pub use activated_artifact_draw::activated_artifact_draw_ability;
 pub use archives::*;

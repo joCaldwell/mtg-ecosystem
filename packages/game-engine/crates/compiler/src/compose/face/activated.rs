@@ -310,15 +310,15 @@ fn lower_priced(
     // CR 702.193b: "If it entered this turn, this ability costs [this
     // permanent's mana cost] less to activate."
     if *keyword == Some(ast::AbilityActivatedKeyword::PowerUp) {
-        cost_changes.push(ActivationCostChange {
-            change: kir::SpellCostChange::Reduce {
+        cost_changes.push(kir::CostChange {
+            by: kir::ManaChange::Reduce {
                 mana: ManaCost::default(),
                 floor: false,
                 colored_only: false,
             },
             own_mana_cost: true,
-            multiplier: None,
-            condition: Some(kir::Cond::Measured {
+            for_each: None,
+            when: Some(kir::Cond::Measured {
                 measure: kir::Measure::SourceEnteredThisTurn {},
                 cmp: kir::Cmp::AtLeast,
                 value: 1.into(),

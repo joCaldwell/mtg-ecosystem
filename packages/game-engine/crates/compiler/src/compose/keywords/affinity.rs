@@ -41,22 +41,25 @@ pub(super) fn split_second(_: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
 }
 
 fn reduce_generic_cast_cost(multiplier: kir::Amount) -> Piece {
-    use kir::{PlayerExpr, Scope, SpellCostChange, StaticRule};
+    use kir::{CostChange, ManaChange, PlayerExpr, Priced, Scope, StaticRule};
     Piece::Static(StaticAbility {
         functioning_zone: FunctioningZone::Stack,
         effect: kir::StaticEffect::Rule {
-            rule: StaticRule::SpellCost {
-                affects: Scope::Source,
-                caster: PlayerExpr::static_controller(),
-                change: SpellCostChange::Reduce {
-                    mana: ManaCost::new(1, vec![]),
-                    floor: false,
-                    colored_only: false,
+            rule: StaticRule::CostChange {
+                of: Priced::Spells {
+                    affects: Scope::Source,
+                    caster: PlayerExpr::static_controller(),
+                    cast_from: None,
+                    cast_if: None,
                 },
-                multiplier: Some(multiplier),
-                targets: None,
-                cast_from: None,
-                cast_if: None,
+                change: CostChange::of(
+                    ManaChange::Reduce {
+                        mana: ManaCost::new(1, vec![]),
+                        floor: false,
+                        colored_only: false,
+                    },
+                    Some(multiplier),
+                ),
             },
             condition: None,
         },

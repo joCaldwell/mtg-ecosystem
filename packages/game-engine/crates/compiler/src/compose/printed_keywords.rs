@@ -96,6 +96,23 @@ pub(super) fn proved(block: &ast::AbilityKeywords, line: &SourceLine) -> Result<
             named.is_some_and(|(name, _)| spells(name, std::slice::from_ref(&keyword.keyword)))
         );
     }
+    // "Equip [cost]. This ability costs [mana] less to activate ...": the
+    // account read the change's own sentence.
+    if let [keyword] = keywords.as_slice()
+        && keyword.keyword == "equip"
+        && keyword.cost_modifications.is_some()
+    {
+        let plain = ast::KeywordInstance {
+            cost_modifications: None,
+            ..keyword.clone()
+        };
+        let printed = phrase(&plain).map(|phrase| phrase.replacen("equip", "Equip", 1));
+        return Ok(text
+            .split_once(". This ability costs ")
+            .is_some_and(|(name, change)| {
+                Some(name) == printed.as_deref() && change.find('.') == Some(change.len() - 1)
+            }));
+    }
     let Some(phrases) = keywords.iter().map(phrase).collect::<Option<Vec<_>>>() else {
         return Ok(matches!(keywords.as_slice(), [keyword]
             if keywords::proves_complex_keyword(keyword, text, line)));

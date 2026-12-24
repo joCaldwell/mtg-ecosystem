@@ -55,10 +55,9 @@ impl VerbDesc for Modify {
                 InstallableRule::SpellRule(rule) => {
                     walk.player(&rule.caster)?;
                     match &rule.gives {
-                        SpellRuleGift::Cost {
-                            multiplier: Some(by),
-                            ..
-                        } => walk.amount(by),
+                        SpellRuleGift::Cost(CostChange {
+                            for_each: Some(by), ..
+                        }) => walk.amount(by),
                         _ => Ok(()),
                     }
                 }

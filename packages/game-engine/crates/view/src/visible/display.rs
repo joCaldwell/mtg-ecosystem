@@ -1128,13 +1128,13 @@ pub fn color_code(color: Color) -> &'static str {
     }
 }
 
-/// Display text for a `SpellCostChange` (`"−{2}"` or `"+{1}"`, matches `PaymentStrip.tsx`).
-pub fn spell_cost_change_label(change: &mtg_contracts::kir::SpellCostChange) -> String {
+/// Display text for a `ManaChange` (`"−{2}"` or `"+{1}"`, matches `PaymentStrip.tsx`).
+pub fn spell_cost_change_label(change: &mtg_contracts::kir::ManaChange) -> String {
     match change {
-        mtg_contracts::kir::SpellCostChange::Reduce { mana, .. } => {
+        mtg_contracts::kir::ManaChange::Reduce { mana, .. } => {
             format!("\u{2212}{}", mana_cost_text(mana))
         }
-        mtg_contracts::kir::SpellCostChange::Increase { mana } => {
+        mtg_contracts::kir::ManaChange::Increase { mana } => {
             format!("+{}", mana_cost_text(mana))
         }
     }

@@ -670,6 +670,16 @@ impl Carriers {
                     });
                 }
             }
+            if let ast::AbilityNode::StaticEffect(ast::StaticEffect::CostModification(x)) = node
+                && let ast::CostModificationScope::Activate(scope) = &*x.scope
+                && let Some(ast::ObjectRef::Each(each)) = scope.abilities.as_deref()
+                && each.filter.mana_ability == Some(false)
+            {
+                clauses.push((
+                    format!("{path}/scope/abilities/filter/manaAbility"),
+                    PrintedClause::Unless,
+                ));
+            }
             if let ast::AbilityNode::StaticEffect(ast::StaticEffect::Prohibit(x)) = node
                 && let ast::GameProhibition::Activate(x) = &*x.prohibition
                 && let ast::ObjectRef::Each(each) = &*x.abilities

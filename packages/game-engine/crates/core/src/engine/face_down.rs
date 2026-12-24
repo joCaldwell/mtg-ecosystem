@@ -3,7 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::query::face_down_definition;
-use mtg_contracts::kir::{Amount, Cost, CostX, ManaPrice};
+use mtg_contracts::kir::{Amount, Cost, CostX, ManaPrice, PricedAction};
 use std::sync::LazyLock;
 
 // CR 701.58a, 702.168b: the ward is copiable (CR 708.2).
@@ -473,7 +473,14 @@ fn special_action_cost(
                     if face_up.printed_abilities_lost(object)? {
                         return Err("its face-up permanent would have no turn-up ability".into());
                     }
-                    Ok(morph.cost.clone())
+                    let cost = morph.cost.clone();
+                    match morph.kind {
+                        // CR 702.37b: a megamorph cost is a morph cost.
+                        FaceDownKind::Morph | FaceDownKind::Megamorph => {
+                            changed_action(txn, player, PricedAction::Morph, cost)
+                        }
+                        _ => Ok(cost),
+                    }
                 }
                 // CR 701.40b, 701.58b, 107.3g: a manifested or cloaked creature card's mana cost,
                 // each X zero.
@@ -524,12 +531,39 @@ fn special_action_cost(
                     }
                 }
             }
-            Ok(Cost::mana(action.cost.clone()))
+            let cost = Cost::mana(action.cost.clone());
+            match action.timing {
+                HandExileTiming::OwnersMainPhase => {
+                    changed_action(txn, player, PricedAction::Plot, cost)
+                }
+                _ => Ok(cost),
+            }
         }
-        SpecialActionKind::Unlock { half } => Ok(mana_of(
-            &rooms::unlock_cost(txn, half, player, object)?.characteristics,
-        )),
+        SpecialActionKind::Unlock { half } => {
+            let half = rooms::unlock_cost(txn, half, player, object)?;
+            changed_action(
+                txn,
+                player,
+                PricedAction::Unlock,
+                mana_of(&half.characteristics),
+            )
+        }
     }
+}
+
+/// CR 601.2f by analogy: `cost` after the changes to what `action` costs.
+fn changed_action(
+    txn: &RulesTxn,
+    player: PlayerId,
+    action: PricedAction,
+    mut cost: Cost,
+) -> Result<Cost, String> {
+    let changes = txn.static_action_changes(player, action)?;
+    if let (Some(mana), false) = (&mut cost.mana, changes.is_empty()) {
+        let lock = costs::CostLock::activation(changes);
+        mana.base = costs::locked_activation_total(std::mem::take(&mut mana.base), Some(&lock))?;
+    }
+    Ok(cost)
 }
 fn validate_special_action(
     txn: &RulesTxn,

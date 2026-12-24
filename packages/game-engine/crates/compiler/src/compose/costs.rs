@@ -921,7 +921,9 @@ pub(super) fn spell_additional(
     let mut option = extra(costs, false)?;
     if let Some(changes) = cost_modifications {
         let less = match (changes.as_slice(), option.things()) {
-            ([change], Some(cost)) if optional.is_some() => paid_reduction(change, cost),
+            ([change], Some(cost)) if optional.is_some() => {
+                paid_once(change, option.keyword).or_else(|| paid_reduction(change, cost))
+            }
             _ => None,
         };
         option.less = Some(less.ok_or_else(|| unread_additional("cost-modifications"))?);
@@ -940,6 +942,89 @@ pub(super) fn forage() -> [Cost; 2] {
         kir::Things::new(kir::Act::Sacrifice, food, 1),
     ]
     .map(|things| Cost::of(None, vec![CostTerm::Things(things)]))
+}
+
+/// CR 601.2f: "This spell costs {N} less to cast if [its own `keyword` cost
+/// was paid]".
+fn paid_once(
+    change: &ast::CostModification,
+    keyword: Option<CastKeyword>,
+) -> Option<mtg_contracts::PaidReduction> {
+    let ast::CostModification {
+        change,
+        multiplier: None,
+        bindings: None,
+        minimum_total_mana: None,
+        maximum_reduction: None,
+        colored_only: None,
+        only_color: None,
+        condition: Some(paid),
+    } = change
+    else {
+        return None;
+    };
+    generic_less(change, paid, keyword?)
+}
+
+fn generic_less(
+    change: &ast::CostModificationChange,
+    paid: &ast::Condition,
+    keyword: CastKeyword,
+) -> Option<mtg_contracts::PaidReduction> {
+    let ast::Condition::KeywordChoice(choice) = paid else {
+        return None;
+    };
+    let named = match choice.keyword {
+        ast::LinkedChoiceKeyword::Bargain => CastKeyword::Bargain,
+        ast::LinkedChoiceKeyword::CollectEvidence => CastKeyword::CollectEvidence,
+        _ => return None,
+    };
+    let (ast::CostModificationChangeDirection::Reduce, [amount]) =
+        (change.direction, change.symbols.as_slice())
+    else {
+        return None;
+    };
+    (named == keyword).then_some(mtg_contracts::PaidReduction::Once(amount.parse().ok()?))
+}
+
+/// The same as a static ability of its own, after the keyword's line: what
+/// paying the option takes off the price.
+pub(super) fn static_paid_less(
+    effect: &ast::StaticEffect,
+    definition: &mut Definition,
+) -> Option<()> {
+    let ast::StaticEffect::Conditional(x) = effect else {
+        return None;
+    };
+    let ast::StaticEffect::CostModification(cost) = x.effect.as_ref() else {
+        return None;
+    };
+    let ast::StaticEffectCostModification {
+        scope,
+        change,
+        condition: None,
+        multiplier: None,
+        bindings: None,
+        minimum_total_mana: None,
+        maximum_reduction: None,
+        colored_only: None,
+        only_color: None,
+    } = cost.as_ref()
+    else {
+        return None;
+    };
+    let ast::CostModificationScope::Cast(cast) = scope.as_ref() else {
+        return None;
+    };
+    let own = matches!(cast.spells.as_ref(), ast::ObjectRef::This(this) if this.noun == "spell")
+        && cast.caster.is_none()
+        && cast.from.is_none()
+        && cast.not_from.is_none()
+        && cast.occurrence.is_none();
+    let option = (definition.cast_options.iter_mut())
+        .find(|option| option.keyword == Some(CastKeyword::Bargain) && option.less.is_none())?;
+    option.less = Some(generic_less(change, &x.condition, CastKeyword::Bargain).filter(|_| own)?);
+    Some(())
 }
 
 /// CR 601.2f: "This spell costs {N} less to cast for each [object] [paid]

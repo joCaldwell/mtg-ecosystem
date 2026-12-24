@@ -9,9 +9,9 @@ use costs::OpenCut;
 use effects::{Facts, ReadAt};
 use mtg_contracts::CostTerm;
 use mtg_contracts::kir::{
-    Amount, Atom, Change, Cond, DistinctCharacteristic, HistoryEvent, Lasting, Layer, Measure,
-    Node, Pred, Scope, SetExpr, SpellCostChange, Stat, StaticEffect, StaticRule, Until, Verb,
-    ZoneExpr,
+    Amount, Atom, Change, Cond, CostChange, DistinctCharacteristic, HistoryEvent, Lasting, Layer,
+    ManaChange, Measure, Node, Pred, Priced, Scope, SetExpr, Stat, StaticEffect, StaticRule, Until,
+    Verb, ZoneExpr,
 };
 
 /// This cut and `other` together.
@@ -411,7 +411,7 @@ impl<'t> Reach<'t> {
     fn change(
         &self,
         holder: &Object,
-        change: &SpellCostChange,
+        change: &ManaChange,
         multiplier: Option<&Amount>,
         (condition, holds): (Option<&Cond>, bool),
     ) -> Option<OpenCut> {
@@ -423,14 +423,14 @@ impl<'t> Reach<'t> {
         };
         let rise = || multiplier.map_or(Some(0), |amount| self.rise(amount));
         let times = match change {
-            SpellCostChange::Reduce { .. } if holds => rise().map(|n| Quantity::from(n as i64)),
-            SpellCostChange::Reduce { .. } if condition.is_some_and(|c| self.begins(c)) => rise()
+            ManaChange::Reduce { .. } if holds => rise().map(|n| Quantity::from(n as i64)),
+            ManaChange::Reduce { .. } if condition.is_some_and(|c| self.begins(c)) => rise()
                 .and_then(|n| {
                     let mut times = now()?;
                     times.add(&Quantity::from(n as i64));
                     Some(times)
                 }),
-            SpellCostChange::Increase { .. }
+            ManaChange::Increase { .. }
                 if holds
                     && (self.ripples
                         || self.leaving.contains(&holder.id)
@@ -483,13 +483,20 @@ impl<'t> Reach<'t> {
         for (holder, effect) in self.statics()?.into_iter().chain(own) {
             let StaticEffect::Rule {
                 rule:
-                    StaticRule::SpellCost {
-                        affects,
-                        caster,
-                        change,
-                        multiplier,
-                        cast_if,
-                        ..
+                    StaticRule::CostChange {
+                        of:
+                            Priced::Spells {
+                                affects,
+                                caster,
+                                cast_if,
+                                ..
+                            },
+                        change:
+                            CostChange {
+                                by: change,
+                                for_each: multiplier,
+                                ..
+                            },
                     },
                 condition,
             } = effect
@@ -513,7 +520,7 @@ impl<'t> Reach<'t> {
                 || self.acts
                     && sized
                     && matches!(affects, Scope::Matching { filter, .. } if filter.needs().stats);
-            let less = if varies && matches != matches!(change, SpellCostChange::Reduce { .. }) {
+            let less = if varies && matches != matches!(change, ManaChange::Reduce { .. }) {
                 match change.mana().colored.is_empty() {
                     true => OpenCut::Generic,
                     false => OpenCut::Any,
@@ -540,9 +547,9 @@ impl<'t> Reach<'t> {
         let source = self.txn.current(source).ok()?;
         let mut cut = OpenCut::None;
         for own in &ability.cost_changes {
-            let condition = own.condition.as_ref();
+            let condition = own.when.as_ref();
             if condition.is_none_or(|c| self.settled(c))
-                && own.multiplier.as_ref().is_none_or(|n| self.keeps(n))
+                && own.for_each.as_ref().is_none_or(|n| self.keeps(n))
             {
                 continue;
             }
@@ -555,17 +562,20 @@ impl<'t> Reach<'t> {
                     .condition_holds(source, condition, ReadAt::Now)
                     .ok()?,
             );
-            let change = self.change(source, &own.change, own.multiplier.as_ref(), when)?;
+            let change = self.change(source, &own.by, own.for_each.as_ref(), when)?;
             cut = both(cut, change);
         }
         for (holder, effect) in self.statics()? {
             if let StaticEffect::Rule {
                 rule:
-                    StaticRule::ActivationCost {
-                        abilities,
-                        activator,
+                    StaticRule::CostChange {
+                        of:
+                            Priced::Abilities {
+                                abilities,
+                                activator,
+                                ..
+                            },
                         change,
-                        ..
                     },
                 condition,
             } = effect
@@ -574,7 +584,10 @@ impl<'t> Reach<'t> {
             {
                 let holds = self.txn.rule_holds(holder, condition.as_ref()).ok()?;
                 let when = (condition.as_ref(), holds);
-                cut = both(cut, self.change(holder, change, None, when)?);
+                cut = both(
+                    cut,
+                    self.change(holder, &change.by, change.for_each.as_ref(), when)?,
+                );
             }
         }
         Some(cut)

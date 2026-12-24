@@ -244,6 +244,8 @@ pub enum CastTiming {
 pub enum PaidReduction {
     /// This much for each of them.
     Each(u32),
+    /// This much, however many pay ("if it's bargained").
+    Once(u32),
     /// CR 702.119a: the mana value of the one chosen.
     ManaValue,
     /// CR 702.180a: the power of the one chosen.

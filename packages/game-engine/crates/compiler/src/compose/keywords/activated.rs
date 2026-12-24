@@ -77,8 +77,12 @@ pub(super) fn equip(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
             },
         }),
     });
+    let changes = i.keyword.cost_modifications.iter().flatten();
     made(ActivatedAbility {
         restriction: i.restriction()?,
+        cost_changes: changes
+            .map(crate::rules::activation_cost_change)
+            .collect::<Result<_, _>>()?,
         ..activation(FunctioningZone::Battlefield, i.cost()?, program)
     })
 }

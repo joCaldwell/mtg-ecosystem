@@ -266,7 +266,12 @@ fn row(name: K) -> Option<Row> {
         K::Craft => permanent(&[&["cost", "materials"]], craft),
         K::Crew => permanent(NUMBER, crew),
         K::Equip => permanent(
-            &[&["cost"], &["cost", "filter"], &["cost", "restriction"]],
+            &[
+                &["cost"],
+                &["cost", "costModifications"],
+                &["cost", "filter"],
+                &["cost", "restriction"],
+            ],
             equip,
         ),
         K::LevelUp | K::Outlast => permanent(COST, counter_activation),

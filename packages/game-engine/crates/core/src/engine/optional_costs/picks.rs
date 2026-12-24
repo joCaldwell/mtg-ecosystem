@@ -130,7 +130,11 @@ fn picked_reduction(
     objects: &[ObjectId],
 ) -> Result<Quantity, String> {
     let mut total = Quantity::zero();
-    for &object in objects {
+    let counted = match option.less {
+        Some(PaidReduction::Once(_)) => objects.len().min(1),
+        _ => objects.len(),
+    };
+    for &object in &objects[..counted] {
         total.add(&object_reduction(txn, option, object)?);
     }
     Ok(total)
@@ -146,7 +150,9 @@ pub(in crate::engine) fn object_reduction(
     let values = || txn.derived_characteristics_with_sources(object, None);
     Ok(match option.less {
         None => Quantity::zero(),
-        Some(PaidReduction::Each(less)) => Quantity::from(i64::from(less)),
+        Some(PaidReduction::Each(less) | PaidReduction::Once(less)) => {
+            Quantity::from(i64::from(less))
+        }
         Some(PaidReduction::ManaValue) => txn.mana_value_of(object, &values()?),
         Some(PaidReduction::Power) => {
             let power = values()?.power.unwrap_or_default();
@@ -172,7 +178,11 @@ pub(in crate::engine) fn most_reduction(
         .collect::<Result<Vec<_>, _>>()?;
     each.sort_unstable_by(|a, b| b.cmp(a));
     let mut most = Quantity::zero();
-    for less in each.iter().take(most_count(cost)) {
+    let counted = match option.less {
+        Some(PaidReduction::Once(_)) => 1,
+        _ => most_count(cost),
+    };
+    for less in each.iter().take(counted) {
         most.add(less);
     }
     Ok(most)

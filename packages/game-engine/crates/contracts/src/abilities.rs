@@ -1,6 +1,6 @@
 use crate::{
     Color, FunctioningZone, Instruction, KeywordAbility, ManaProduction, ManaUnitRule, ModalSpell,
-    SpellProgram, is_false, kir, modal_programs,
+    SpellProgram, kir, modal_programs,
 };
 use kir::PlayerExpr;
 use schemars::JsonSchema;
@@ -127,7 +127,7 @@ pub struct ActivatedAbility {
     /// CR 601.2f, 602.2b: "This ability costs [mana] more/less to activate",
     /// in printed order, locked into the total as the activation begins.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub cost_changes: Vec<ActivationCostChange>,
+    pub cost_changes: Vec<kir::CostChange>,
     /// The keyword this ability comes with, for effects that name it
     /// ("equip abilities", "cycling abilities"); none for any other ability.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -137,31 +137,6 @@ pub struct ActivatedAbility {
     /// none otherwise. No rules code reads `name`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-}
-
-/// CR 601.2f, 602.2b (2026-11-06): one printed change to an ability's own
-/// activation cost. `multiplier` ("for each ...") and `condition` ("if ...")
-/// are read from the source as a static ability reads them, once, as the
-/// total cost is determined; increases apply before reductions, and generic
-/// mana is never reduced below zero (CR 118.7d).
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-#[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ActivationCostChange {
-    pub change: kir::SpellCostChange,
-    /// CR 702.193b: the mana is the source's own mana cost as the total is
-    /// determined, and `change` names none.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub own_mana_cost: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub multiplier: Option<kir::Amount>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub condition: Option<kir::Cond>,
-    /// CR 601.2c, 602.2b: the change applies only when some object target
-    /// the activation chose is in this scope.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub targets: Option<kir::Scope>,
 }
 
 impl ActivatedAbility {

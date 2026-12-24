@@ -189,7 +189,7 @@ impl Walker<'_> {
             })
         {
             let class = keyword_cost(&keyword.keyword);
-            if keyword.cost_modifications.is_some() {
+            if keyword.cost_modifications.is_some() && keyword.keyword != "equip" {
                 return Err(no("keyword:cost-modification"));
             }
             if class == KeywordCost::Static && keyword.cost.is_some() {
@@ -298,7 +298,9 @@ impl Walker<'_> {
         // Effects whose unprinted creator or recipient is the controller.
         // CR 118.8, 118.12b: each of several costs names its own payer.
         let chosen_from = matches!(cost, Some(ast::Cost::Choice(_)));
-        if tree.word(index, "cost").is_some() && !chosen_from {
+        // A price change names the cost it changes, and pays none.
+        let scope = tree.word(index, "action").is_some();
+        if tree.word(index, "cost").is_some() && !chosen_from && !scope {
             let payer = match &self.payer {
                 Some(payer) => payer.clone(),
                 None => Payer::Ref(controller(you)),

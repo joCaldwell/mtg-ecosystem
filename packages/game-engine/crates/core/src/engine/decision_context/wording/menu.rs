@@ -5,10 +5,10 @@ use super::{PROMPT_LIMIT, choices, colour, counter_name, nouns, offers, title};
 use crate::engine::{CreatureRestriction, Quantity, TargetSpec};
 use mtg_contracts::kir::{
     Amount, Atom, CardPick, Change, ChoiceDomain, ClearedStatus, ColorsValue, CombatAct,
-    CombatObstacle, CombatOther, CombatRule, CombatSays, DayNight, EventChange, Fixed,
+    CombatObstacle, CombatOther, CombatRule, CombatSays, CostChange, DayNight, EventChange, Fixed,
     InspectSource, InspectVisibility, InstallableRule, KeywordAction, Lasting,
-    LibraryPartitionDestination, Node, ObjectDesignation, PlayAction, PlayerCounterKind,
-    PlayerDesignation, PlayerExpr, PlayerResult, Ref, ReplacedEvent, SetExpr, SpellCostChange,
+    LibraryPartitionDestination, ManaChange, Node, ObjectDesignation, PlayAction,
+    PlayerCounterKind, PlayerDesignation, PlayerExpr, PlayerResult, Ref, ReplacedEvent, SetExpr,
     SpellRuleGift, SubtypeFamily, SubtypesValue, TokenPart, TokenSpec, TurnPart, ValueDomain, Verb,
     ZoneExpr,
 };
@@ -585,10 +585,10 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
             InstallableRule::SpellRule(rule) if rule.caster.is_you() => match &rule.gives {
                 SpellRuleGift::AsThoughFlash => "Cast as though with flash",
                 SpellRuleGift::CantBeCountered => "Next spell can't be countered",
-                SpellRuleGift::Cost {
-                    change: SpellCostChange::Reduce { .. },
+                SpellRuleGift::Cost(CostChange {
+                    by: ManaChange::Reduce { .. },
                     ..
-                } => "Reduce spell costs",
+                }) => "Reduce spell costs",
                 _ => return None,
             }
             .into(),

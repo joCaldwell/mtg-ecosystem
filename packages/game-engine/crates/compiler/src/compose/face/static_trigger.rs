@@ -56,7 +56,7 @@ pub(super) fn lower_static_block(
         }
     } else if let ast::StaticEffect::Reveal(reveal) = &**effect {
         definition.opening_hand_action = Some(opening_hand::reveal(reveal, label, definition)?);
-    } else {
+    } else if super::costs::static_paid_less(effect, definition).is_none() {
         let site = QuotedSite {
             card: &face.card,
             resolution: face.resolution,

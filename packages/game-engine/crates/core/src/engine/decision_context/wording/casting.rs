@@ -391,6 +391,7 @@ fn less_words(less: mtg_contracts::PaidReduction) -> String {
     use mtg_contracts::PaidReduction;
     match less {
         PaidReduction::Each(amount) => format!("{{{amount}}} less for each"),
+        PaidReduction::Once(amount) => format!("{{{amount}}} less"),
         PaidReduction::ManaValue => "less its mana value".into(),
         PaidReduction::Power => "less its power".into(),
     }

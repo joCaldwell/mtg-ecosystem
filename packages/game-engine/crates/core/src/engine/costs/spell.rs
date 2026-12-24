@@ -463,7 +463,7 @@ fn spell_lock_at(
     entry: &StackInstance,
     targets: u32,
 ) -> Result<(CostLock, ManaCost), String> {
-    let chosen: Vec<_> = entry.targets.objects().collect();
+    let chosen = entry.targets.priced(txn);
     let cast = entry.cast_facts()?;
     let source = entry.source_id()?;
     let lock = txn.cost_lock_inputs(

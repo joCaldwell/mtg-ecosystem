@@ -68,7 +68,7 @@ pub fn borrowed_activated_supported(a: &crate::ActivatedAbility) -> bool {
         .restriction
         .iter()
         .filter_map(|r| r.condition.as_ref())
-        .chain(a.cost_changes.iter().filter_map(|c| c.condition.as_ref()));
+        .chain(a.cost_changes.iter().filter_map(|c| c.when.as_ref()));
     a.functioning_zone == crate::FunctioningZone::Battlefield
         && !a
             .cost()

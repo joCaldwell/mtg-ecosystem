@@ -88,9 +88,10 @@ fn check_activation_costs(d: &Definition, a: &ActivatedAbility) -> Result<(), St
     }
     // CR 601.2f, 602.2b: an ability's own cost change applies to the mana
     // its mana window pays.
-    if a.cost_changes.iter().any(|change| {
-        kir::counts_all_counter_kinds(change.multiplier.as_ref(), change.condition.as_ref())
-    }) {
+    if a.cost_changes
+        .iter()
+        .any(|change| kir::counts_all_counter_kinds(change.for_each.as_ref(), change.when.as_ref()))
+    {
         return cell("activated", "all_kinds_counter_count");
     }
     if !a.cost_changes.is_empty()
@@ -98,7 +99,7 @@ fn check_activation_costs(d: &Definition, a: &ActivatedAbility) -> Result<(), St
             || !a
                 .cost_changes
                 .iter()
-                .all(kir::activation_cost_change_supported)
+                .all(kir::CostChange::own_supported)
             // CR 118.7e: a reduction by a hybrid symbol is a choice.
             || a.cost_changes.iter().any(|change| change.own_mana_cost)
                 && !d.characteristics.hybrid_mana.is_empty())

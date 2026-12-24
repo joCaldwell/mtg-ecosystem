@@ -70,7 +70,10 @@ fn optional_cost_terms(option: &CastOption) -> bool {
         _ => false,
     };
     objects
-        && matches!(option.less, None | Some(PaidReduction::Each(_)))
+        && matches!(
+            option.less,
+            None | Some(PaidReduction::Each(_) | PaidReduction::Once(_))
+        )
         && option.cost().base().is_none_or(some_mana)
 }
 

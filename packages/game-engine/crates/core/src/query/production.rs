@@ -5,9 +5,9 @@ use mtg_contracts::CostTerm;
 use mtg_contracts::KeywordList;
 use mtg_contracts::kir::{
     ActivationProhibition, Amount, Atom, Change, ChangeOp, Cmp, Cond, EventChange, EventPattern,
-    GrantedAbility, HistoryEvent, Lasting, Measure, Open, PlayerAction, PlayerExpr,
-    PlayerRestriction, Pred, Ref, ReplacedEvent, Scope, SetExpr, SpellAbilityGrant,
-    SpellCostChange, SpellRuleGift, StaticRule, SubtypeFamily, ZoneExpr,
+    GrantedAbility, HistoryEvent, Lasting, ManaChange, Measure, Open, PlayerAction, PlayerExpr,
+    PlayerRestriction, Pred, Priced, Ref, ReplacedEvent, Scope, SetExpr, SpellAbilityGrant,
+    SpellRuleGift, StaticRule, SubtypeFamily, ZoneExpr,
 };
 use mtg_contracts::{
     CardKind, Definition, FunctioningZone, KeywordAbility, ManaAbility, ManaColors, ManaProduction,
@@ -223,12 +223,15 @@ pub(crate) fn static_interference(
             // ability is locked at now, so this rule matters only when it
             // can start, stop or vary during the payment. One that names a
             // keyword never covers a mana ability.
-            StaticRule::ActivationCost {
-                affects,
-                abilities,
+            StaticRule::CostChange {
+                of:
+                    Priced::Abilities {
+                        affects,
+                        abilities,
+                        keyword,
+                        ..
+                    },
                 change,
-                keyword,
-                ..
             } => {
                 let changes_recipients = match affects {
                     Scope::Source => false,
@@ -239,14 +242,16 @@ pub(crate) fn static_interference(
                 };
                 keyword.is_none()
                     && abilities.covers(true)
+                    // A count of permanents or cards moves with them.
                     && (may_change(condition)
+                        || change.for_each.is_some()
                         || changes_recipients
                         || match holder {
                             Holder::Stays => false,
                             Holder::Source { leaves } => leaves,
                             // Losing a reduction only raises prices, which an
                             // upper bound may ignore.
-                            Holder::Bound => matches!(change, SpellCostChange::Increase { .. }),
+                            Holder::Bound => matches!(change.by, ManaChange::Increase { .. }),
                         })
             }
             StaticRule::CostContribution { .. }
@@ -255,7 +260,7 @@ pub(crate) fn static_interference(
             | StaticRule::CantTurnOver { .. }
             | StaticRule::CantBeCountered { .. }
             | StaticRule::RestrictStackActions
-            | StaticRule::SpellCost { .. }
+            | StaticRule::CostChange { .. }
             | StaticRule::MaximumHandSize { .. }
             | StaticRule::UnspentMana { .. }
             | StaticRule::SpendMana { .. }

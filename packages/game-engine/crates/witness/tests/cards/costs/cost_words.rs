@@ -177,3 +177,78 @@ fn x_in_any_cost() {
         ),
     ]);
 }
+
+/// CR 601.2f, 602.2b: what is chosen first decides the price.
+#[test]
+fn changed_prices() {
+    run_cases(&[
+        (
+            "the power of the creature it targets comes off the equip cost",
+            &[
+                record!("eb70939f-c4ce-4224-ab74-acc24771d7f0"),
+                record!("08c7db90-c0cf-4482-b7ee-bb033e5996d2"),
+            ],
+            "any; 0B Belt of Giant Strength; 0B Colossal Dreadmaw; 0B Grizzly Bears; 0B Forest*5; libs Forest*9",
+            "act 0; t 1; pay 3,4,5,6; settle_stack; chk pt 1=10/10; act 0; t 1; settle_stack",
+            "attach 0=1; tap 7=n",
+        ),
+        (
+            "a spell that targets a blue spell",
+            &[
+                record!("48390b8d-db41-48a5-9bac-316660ab7252"),
+                record!("837182db-1bf3-4a2c-bd01-1af9d9873561"),
+            ],
+            "any; 0H Mystical Dispute; 0H Unsummon; 0B Island*2; 0B Grizzly Bears; libs Forest*9",
+            "cast 1; t 4; pay 3; cast 0; t s0; pay 2; to_choice; opt n; settle_stack",
+            "zone 1=G0; zone 4=B",
+        ),
+        (
+            "an increase leaves mana abilities alone",
+            &[
+                record!("63439f19-01e5-4ae1-9841-90493d62d0c8"),
+                record!("29b3cb3e-aeb1-43eb-8095-9f7881aa34bd"),
+                record!("68954295-54e3-4303-a6bc-fc4547a4e3a3"),
+            ],
+            "any; 1B Suppression Field; 0B Prodigal Pyromancer; 0B Llanowar Elves; 0B Forest; libs Forest*9",
+            "act 1; t p1; pay 2,3; settle_stack",
+            "life 1=39; tap 2=y; tap 3=y",
+        ),
+        (
+            "a morph cost with X costs more",
+            &[
+                record!("7a4c2d47-3489-4e56-b38b-de2dddd942ad"),
+                record!("c99e4768-192c-49bf-8f51-c204a2248326"),
+            ],
+            "any; 1B Exiled Doomsayer; 0H Bane of the Living; 0B Swamp*8; libs Forest*9",
+            "cast_down 1; pay 2,3,4; settle_stack; face_up 1; x 1; pay 5,6,7,8,9; settle_stack",
+            "pt 1=3/2",
+        ),
+        (
+            "bargained, it costs less",
+            &[record!("c7b235e1-746e-4467-be54-4e11e2bf6362")],
+            "any; 0H Johann's Stopgap; 0B Sol Ring; 0B Island*2; 1B Grizzly Bears; libs Forest*9",
+            "cast 0; add_cost 0; pickc 1; t 4; pay 2,3; settle_stack",
+            "zone 4=H1; zone 1=G0; hand 0=1",
+        ),
+        (
+            "evidence of any size takes the amount off once",
+            &[
+                record!("ff387264-31da-4f6b-88c6-2843f56acbda"),
+                record!("08c7db90-c0cf-4482-b7ee-bb033e5996d2"),
+            ],
+            "any; 0H Bite Down on Crime; 0B Forest*2; 0G Colossal Dreadmaw; 0B Grizzly Bears; 1B Colossal Dreadmaw; libs Forest*9",
+            "cast 0; add_cost 0; pickc 3; t 4|5; pay 1,2; settle_stack",
+            "zone 3=E; dmg 5=4",
+        ),
+        (
+            "a spell that targets the creature costs more",
+            &[
+                record!("68a2e371-ccf0-4c2a-aeef-c66852811e1a"),
+                record!("837182db-1bf3-4a2c-bd01-1af9d9873561"),
+            ],
+            "any; 1B Boreal Elemental; 0H Unsummon; 0B Island*3; libs Forest*9",
+            "cast 1; t 0; pay 2,3,4; settle_stack",
+            "zone 0=H1; tap 4=y",
+        ),
+    ]);
+}

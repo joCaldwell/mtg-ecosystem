@@ -54,9 +54,9 @@ pub(super) use scopes::enchants_player;
 use scopes::{action_scope_valid, declaration_scope_valid, host_bound, scope_answered, scope_told};
 use spells::validate_spell_or_player_rule;
 pub use spells::{
-    ActivationBan, ActivationProhibition, Allowance, CastOrigin, HandSizeChange, LookAudience,
-    PlayerAction, PlayerRestriction, SpellAbilityGrant, SpellCostChange, SpellOptionGift,
-    SpellRule, SpellRuleGift, TapKeyword, activation_cost_change_supported,
+    ActivationBan, ActivationProhibition, Allowance, CastOrigin, CostChange, HandSizeChange,
+    LookAudience, ManaChange, PlayerAction, PlayerRestriction, Priced, PricedAction,
+    SpellAbilityGrant, SpellOptionGift, SpellRule, SpellRuleGift, TapKeyword,
     cast_spell_filter_admitted, cast_trigger_admitted, program_grants_ability,
 };
 pub(crate) use spells::{cost_amount, counts_all_counter_kinds};
@@ -213,25 +213,10 @@ pub enum StaticRule {
     Replacement {
         replacement: Replacement,
     },
-    SpellCost {
-        affects: Scope,
-        caster: PlayerExpr,
-        change: SpellCostChange,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        multiplier: Option<Amount>,
-        /// CR 601.2c, 601.2f: the change applies only when some object
-        /// target the spell announced is in this scope.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        targets: Option<Scope>,
-        /// CR 601.2a, 601.2f: the change applies only to a spell cast from
-        /// (or not from) this zone, read from where the cast began.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        cast_from: Option<CastOrigin>,
-        /// CR 601.2f: "the Nth [spell] you cast each turn": the caster's
-        /// earlier casts this turn the affects filter matches number N-1.
-        /// The cast being made is recorded only once it is paid for.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        cast_if: Option<Cond>,
+    /// CR 118.7, 601.2f, 602.2b: what `of` names costs more or less.
+    CostChange {
+        of: Priced,
+        change: CostChange,
     },
     MaximumHandSize {
         player: PlayerExpr,
@@ -315,25 +300,6 @@ pub enum StaticRule {
     /// CR 602.5, 101.2: activated abilities of the affected permanents
     /// can't be activated.
     ActivationProhibition(ActivationProhibition<Scope>),
-    /// CR 601.2f, 602.2b, 605.1a: activated abilities of the affected
-    /// permanents (`abilities` says whether mana abilities are in) cost
-    /// `change` less when `activator` activates them. The change joins the
-    /// ability's own changes in its cost lock. A `keyword` rule ("equip
-    /// abilities you activate") reaches only abilities of that keyword, and
-    /// its scope may name no permanent (`Anywhere`, empty filter), reaching
-    /// the ability wherever it functions. A `targets` rule ("that target
-    /// this creature") applies only when the activation targets an object
-    /// in that scope, read as its total locks after targets.
-    ActivationCost {
-        affects: Scope,
-        abilities: ActivationBan,
-        activator: PlayerExpr,
-        change: SpellCostChange,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        keyword: Option<KeywordAbility>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        targets: Option<Scope>,
-    },
     /// CR 101.2: the affected players can't take an action.
     PlayerRestriction(PlayerRestriction),
     /// CR 702.11c, 702.18a: the affected players have hexproof or shroud.
@@ -567,12 +533,9 @@ impl StaticRule {
             Self::UntapStep {
                 step: UntapStepRule::Limit { .. } | UntapStepRule::Optional,
             } => vec![],
-            Self::ActivationCost {
-                affects, targets, ..
+            Self::CostChange { of, change } => {
+                of.affects().into_iter().chain(&change.targets).collect()
             }
-            | Self::SpellCost {
-                affects, targets, ..
-            } => std::iter::once(affects).chain(targets).collect(),
             Self::AdditionalTriggers { affects, .. } => vec![affects],
             Self::NoTriggers { affects, .. } => affects.iter().collect(),
             Self::Replacement { replacement } => replacement.event.scopes(),
@@ -885,16 +848,20 @@ fn validate_rule(
 ) -> Result<(), String> {
     let invalid = |reason| Err(format!("cell:static:{reason}"));
     let multiplier = match rule {
-        StaticRule::SpellCost { multiplier, .. } => multiplier.as_ref(),
+        StaticRule::CostChange { change, .. } => change.for_each.as_ref(),
         _ => None,
     };
     if counts_all_counter_kinds(multiplier, condition) {
         return invalid("all-kinds-counter-count");
     }
-    if let StaticRule::SpellCost {
-        affects,
-        caster,
-        cast_if: Some(cast_if),
+    if let StaticRule::CostChange {
+        of:
+            Priced::Spells {
+                affects,
+                caster,
+                cast_if: Some(cast_if),
+                ..
+            },
         ..
     } = rule
         && !spells::ordinal_cast_if(cast_if, affects, caster)
@@ -939,7 +906,7 @@ fn validate_rule(
         )?,
         StaticRule::CantBeCountered { .. }
         | StaticRule::RestrictStackActions
-        | StaticRule::SpellCost { .. }
+        | StaticRule::CostChange { .. }
         | StaticRule::MaximumHandSize { .. }
         | StaticRule::UnspentMana { .. }
         | StaticRule::SpendMana { .. }
@@ -953,7 +920,6 @@ fn validate_rule(
         | StaticRule::PlayPermission { .. }
         | StaticRule::CastAsThoughFlash { .. }
         | StaticRule::ActivationProhibition(_)
-        | StaticRule::ActivationCost { .. }
         | StaticRule::PlayerRestriction(_)
         | StaticRule::PlayerKeywords { .. }
         | StaticRule::SpellAbility(_) => validate_spell_or_player_rule(
