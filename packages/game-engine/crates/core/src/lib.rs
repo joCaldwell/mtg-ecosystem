@@ -103,9 +103,9 @@ pub use engine::{
     GrantedAbilityKind, LibraryPartitionEnd, RestrictedSpend, TapPayKind, ViewCardFace,
     ViewFaceLayout, VisibleActivationBan, VisibleCharacteristics, VisibleCopyExceptions,
     VisibleCreatureRestriction, VisibleCreatureRestrictionKind, VisibleEffectKind,
-    VisibleEntrySelection, VisibleExileDesignation, VisibleObjectDesignation, VisiblePickFate,
-    VisiblePlayerRule, VisibleRestrictedMana, VisibleUnmet, card_type_name_label,
-    counter_kind_label, event_object_role_display, keyword_wire,
+    VisibleEntrySelection, VisibleExileDesignation, VisibleKeyword, VisibleObjectDesignation,
+    VisiblePickFate, VisiblePlayerRule, VisibleRestrictedMana, VisibleUnmet, card_type_name_label,
+    counter_kind_label, event_object_role_display,
 };
 pub use engine::{ChosenOption, Declaration, OptionRef, Proposal};
 pub use engine::{CombatForecast, CombatForecastResult, CommanderDamageForecast, ForecastLoss};

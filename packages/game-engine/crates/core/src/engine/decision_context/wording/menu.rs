@@ -1,7 +1,7 @@
 //! CR 602.1a: what an activated ability does, in a menu's few words. These
 //! are menu labels only; an optional question keeps its own words.
 
-use super::{PROMPT_LIMIT, choices, colour, counter_name, keyword_name, nouns, offers, title};
+use super::{PROMPT_LIMIT, choices, colour, counter_name, nouns, offers, title};
 use crate::engine::{CreatureRestriction, Quantity, TargetDomain, TargetSpec};
 use mtg_contracts::kir::{
     Amount, Atom, Change, ChoiceDomain, ClearedStatus, ColorsValue, CombatAct, CombatObstacle,
@@ -11,6 +11,7 @@ use mtg_contracts::kir::{
     Ref, ReplacedEvent, SearchSpec, SelectionZone, SetExpr, SpellCostChange, SpellRuleGift,
     SubtypeFamily, SubtypesValue, TokenPart, TokenSpec, TurnPart, ValueDomain, Verb, ZoneExpr,
 };
+use mtg_view::{keyword_name, keyword_text};
 
 /// CR 606.4: a loyalty cost as printed: "+1", "0", "-3".
 pub(super) fn loyalty(change: &Quantity) -> String {
@@ -71,12 +72,12 @@ fn size_change(power: &Amount, toughness: &Amount) -> Option<String> {
 fn given(change: &Change) -> Option<Vec<String>> {
     Some(match change {
         Change::PowerToughness { power, toughness } => vec![size_change(power, toughness)?],
-        Change::AddKeywords { keywords } => keywords.iter().map(keyword_name).collect(),
+        Change::AddKeywords { keywords } => keywords.iter().map(keyword_text).collect(),
         Change::ColorProtection {
             colors: ColorsValue::Listed { .. },
         } => change
             .possible_keywords()
-            .iter()
+            .into_iter()
             .map(keyword_name)
             .collect(),
         Change::ColorProtection { .. } | Change::QualityProtection { .. } => {

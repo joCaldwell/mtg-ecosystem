@@ -15,6 +15,7 @@ pub(crate) fn declaration_pred_valid(filter: &Pred) -> bool {
         | Atom::NotLegendary
         | Atom::Basic
         | Atom::NotBasic
+        | Atom::Snow
         | Atom::ManaCostX {}
         | Atom::Color { .. }
         | Atom::NotColor { .. }

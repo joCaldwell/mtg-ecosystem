@@ -337,7 +337,7 @@ fn permission_rider(
                     }
                 }
                 other => Change::AddKeywords {
-                    keywords: vec![keyword(other)?],
+                    keywords: vec![keyword(other)?.into()],
                 },
             };
             Ok(kir::PermissionRider::gains(change, until, site.block))

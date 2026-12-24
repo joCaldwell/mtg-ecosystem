@@ -16,11 +16,11 @@
 use super::{identified_candidate_object, object_candidate_text};
 use crate::engine::{
     Action, Answer, Candidate, CandidateLabel, CardKind, ChoiceGroup, Color, Decision,
-    DecisionContext, Frame, KeywordAbility, OrderDirection, PlayerId, Reason, Rules, RulesTxn,
-    Shape, Slot, SlotLabel, SlotRole, Viewer, Zone,
+    DecisionContext, Frame, OrderDirection, PlayerId, Reason, Rules, RulesTxn, Shape, Slot,
+    SlotLabel, SlotRole, Viewer, Zone,
 };
 use mtg_contracts::kir::{CounterKind, Declaration, Destination, Node};
-use mtg_view::ChooseValueKind;
+use mtg_view::{ChooseValueKind, keyword_name};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
@@ -124,28 +124,10 @@ fn both(first: Option<String>, then: Option<String>) -> Option<String> {
 fn counter_name(counter: &CounterKind) -> String {
     match counter {
         CounterKind::Named { name } => name.clone(),
-        CounterKind::Keyword { keyword } => keyword_name(keyword),
+        CounterKind::Keyword { keyword } => keyword_name(*keyword),
         CounterKind::PlusOnePlusOne => "+1/+1".into(),
         CounterKind::MinusOneMinusOne => "−1/−1".into(),
         _ => format!("{counter:?}").to_lowercase(),
-    }
-}
-
-/// CR 702: a keyword as printed in rules text ("first strike", "protection from red").
-pub(super) fn keyword_name(keyword: &KeywordAbility) -> String {
-    use KeywordAbility::*;
-    let protection = |color| format!("protection from {color}");
-    match keyword {
-        FirstStrike => "first strike".into(),
-        DoubleStrike => "double strike".into(),
-        ProtectionFromWhite => protection("white"),
-        ProtectionFromBlue => protection("blue"),
-        ProtectionFromBlack => protection("black"),
-        ProtectionFromRed => protection("red"),
-        ProtectionFromGreen => protection("green"),
-        ProtectionFromEverything => protection("everything"),
-        // Every other keyword is one word.
-        _ => format!("{keyword:?}").to_lowercase(),
     }
 }
 

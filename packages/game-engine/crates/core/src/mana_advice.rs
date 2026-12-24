@@ -1030,7 +1030,7 @@ pub fn available_tap(object: &VisibleObject) -> bool {
             .as_ref()
             .is_some_and(|c| c.has_type(CardKind::Creature))
             || object.attack_ready
-            || object.keywords.iter().any(|k| k == "haste"))
+            || object.has_keyword_ability(mtg_contracts::KeywordAbility::Haste))
 }
 
 fn usable_printed(ability: &ManaAbility, object: &VisibleObject, life: &Quantity) -> bool {
@@ -1042,7 +1042,7 @@ fn usable_printed(ability: &ManaAbility, object: &VisibleObject, life: &Quantity
             .costs
             .removed_counters()
             .is_none_or(|cost| cost.amount.fixed().is_some() && object.can_remove_counters(cost))
-        && !(ability.restriction.is_some() && object.mana_ability_used == Some(true))
+        && !(ability.limit.is_some() && object.mana_ability_used == Some(true))
 }
 
 /// CR 602.5: whether an "Activate only if" condition provably holds in the
@@ -2009,7 +2009,7 @@ fn plan_quote(
                 || !usable_printed(ability, o, &life)
                 // CR 602.5b: the view says only whether the source's own
                 // ability was used, not a borrowed one.
-                || (ability.restriction.is_some()
+                || (ability.limit.is_some()
                     && matches!(identity, ManaAbilityIdentity::Granted { .. }))
                 || !condition_holds(view, o, ability.condition.as_ref())
             {

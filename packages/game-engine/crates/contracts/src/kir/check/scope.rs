@@ -322,8 +322,16 @@ impl<'a, 'e> Walk<'a, 'e> {
             {
                 RefKind::Object
             }
+            // CR 400.7j: a cost's exile finds the card it exiled.
+            Ref::SourceSuccessor
+                if self.env.exiles_source
+                    && self.env.context == Context::Activated
+                    && self.env.source_zone == crate::FunctioningZone::Battlefield =>
+            {
+                RefKind::Object
+            }
             Ref::SourceSuccessor => {
-                return scope("source successor outside an Aura's host-departure trigger");
+                return scope("source successor outside a departure that names it");
             }
             Ref::EventObject { role } => {
                 if self.env.event.is_none() || self.env.context != Context::Triggered {

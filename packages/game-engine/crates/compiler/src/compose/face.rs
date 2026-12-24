@@ -257,8 +257,6 @@ pub(super) fn compose_face(
     }
     // Checked once every block lowered, so a block that fails keeps its own
     // first blocker.
-    let lines: Vec<String> = result.lines.iter().map(|l| l.text.clone()).collect();
-    keywords::triggered_instances_printed(&lines, &typed_blocks)?;
     assemble::stars_defined(&definition.static_abilities, &stars)?;
     opening_hand::entry_admitted(&definition)?;
     labels.clauses = match seed {
@@ -301,13 +299,6 @@ fn lower_block(
         };
         if let Some(effects) = effects {
             printed::bind_evaluated_choosers(effects, line, &segments);
-        }
-    }
-    // CR 702.21a: ward instances lower whole from the typed AST; every
-    // other keyword instance is admitted by name before a row reads it.
-    if let ast::Ability::Keywords(ability) = &mut ability {
-        for keyword in ability.keywords.iter_mut().filter(|k| k.keyword != "ward") {
-            keywords::admit(keyword)?;
         }
     }
     // Before the account table borrows the block.

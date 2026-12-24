@@ -38,7 +38,7 @@ mod targets;
 pub(crate) use continuous::change_op;
 pub(crate) use exile::exile_until_cast;
 pub(crate) use gain_abilities::keyword as gained_keyword;
-pub(crate) use install::{cast_keyword_name, cast_keyword_operands};
+pub(crate) use install::cast_keyword_operands;
 pub(crate) use move_zone::fixed_entry_counters;
 mod emblem;
 mod for_each;
@@ -239,7 +239,6 @@ fn required<'a>(
 fn unlowered(s: &ast::Effect) -> Failure {
     let reason = match s {
         ast::Effect::Variant52(action) => action.action.as_str(),
-        ast::Effect::Recruit(_) => "recruit",
         _ => "unlowered",
     };
     step(s.tag(), reason)

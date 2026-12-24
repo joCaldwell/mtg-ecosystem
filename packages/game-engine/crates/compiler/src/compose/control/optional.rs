@@ -152,7 +152,7 @@ fn conditional_step(node: &Node) -> bool {
 }
 
 /// CR 118.12: the fallback runs on either a decline or an impossible choice.
-pub(in super::super) fn optional_or(
+pub(crate) fn optional_or(
     id: u32,
     chooser: PlayerExpr,
     action: Node,

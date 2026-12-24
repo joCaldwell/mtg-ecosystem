@@ -95,12 +95,7 @@ pub(in crate::engine) fn apply(
 /// What starts afresh with each turn. It reads the turn that begins.
 fn begin_turn(txn: &mut RulesTxn) {
     let number = txn.state.rules.turn.number;
-    if !txn.state.rules.mana_ability_uses.is_empty() {
-        txn.rules_mut().mana_ability_uses.clear();
-    }
-    if !txn.state.rules.activation_uses.is_empty() {
-        txn.rules_mut().activation_uses.clear();
-    }
+    stack_costs::end_turn_uses(txn);
     if !txn.state.rules.trigger_uses.is_empty() {
         txn.rules_mut().trigger_uses.clear();
     }

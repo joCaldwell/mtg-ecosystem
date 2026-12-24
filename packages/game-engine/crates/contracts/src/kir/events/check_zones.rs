@@ -133,6 +133,7 @@ pub(super) fn check_card_atoms(pattern: &EventPattern, object: &Pred) -> Result<
                     | Atom::NotLegendary
                     | Atom::Basic
                     | Atom::NotBasic
+                    | Atom::Snow
                     | Atom::ManaCostX {}
                     | Atom::ManaValue { .. }
                     | Atom::AnyOf { .. }

@@ -23,6 +23,22 @@ pub struct ResolutionPayment {
     /// CR 107.3f: the X the payer chose; `None` until they choose.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     x: Option<Quantity>,
+    /// CR 702.24a: how many times the cost is paid, fixed as it was offered;
+    /// `None` for a cost paid once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    times: Option<Quantity>,
+}
+
+impl ResolutionPayment {
+    /// CR 702.24a: the hybrid symbols still to be chosen, one choice for each
+    /// time the cost is paid. Until the last one the price holds those chosen.
+    fn hybrid_left(
+        &self,
+        requirement: &mtg_contracts::kir::ManaRequirement,
+    ) -> Option<[HybridPayment; 2]> {
+        let times = (self.times.as_ref()).map_or(1, |n| n.to_usize().unwrap_or(0));
+        (requirement.hybrid_choices()).filter(|_| self.cost.colored.len() < times)
+    }
 }
 
 impl RulesTxn {
@@ -42,8 +58,9 @@ impl RulesTxn {
         task: kir::Task,
         payer: PlayerId,
         cost: ManaCost,
+        times: Option<Quantity>,
     ) -> Result<(), String> {
-        begin_kernel_payment(self, task, payer, cost)
+        begin_kernel_payment(self, task, payer, cost, times)
     }
 
     #[inline]
@@ -151,6 +168,7 @@ fn begin_kernel_payment(
     task: kir::Task,
     payer: PlayerId,
     cost: ManaCost,
+    times: Option<Quantity>,
 ) -> Result<(), String> {
     if cost.generic.is_negative() {
         return Err("negative kernel mana payment".into());
@@ -168,6 +186,7 @@ fn begin_kernel_payment(
             stage: ResolutionPaymentStage::Offer,
             receipts: vec![],
             x: None,
+            times,
         },
     };
     Ok(())
@@ -180,7 +199,7 @@ fn resolution_payment_request(
     match payment.stage {
         ResolutionPaymentStage::Offer => {
             let (_, _, requirement) = txn.kernel_mana_requirement(payment.resume)?;
-            let mut candidates = match requirement.hybrid_choices() {
+            let mut candidates = match payment.hybrid_left(&requirement) {
                 None => vec![Candidate::Flag { flag: Flag::Accept }],
                 Some(choices) => choices
                     .into_iter()
@@ -246,11 +265,9 @@ fn resolution_payment_step(
                     return txn.finish_kernel_payment(payment.resume, None, true);
                 }
                 Candidate::Flag { flag: Flag::Accept }
-                    if txn
-                        .kernel_mana_requirement(payment.resume)?
-                        .2
-                        .hybrid_mana
-                        .is_empty() => {}
+                    if payment
+                        .hybrid_left(&txn.kernel_mana_requirement(payment.resume)?.2)
+                        .is_none() => {}
                 Candidate::CostOutcome { cost, .. } => {
                     let [color] = cost.colored.as_slice() else {
                         return Err("invalid resolution payment choice".into());
@@ -260,7 +277,10 @@ fn resolution_payment_step(
                 }
                 _ => return Err("invalid resolution payment choice".into()),
             }
-            payment.stage = if payer_chooses_x(txn, payment.resume)? {
+            let requirement = txn.kernel_mana_requirement(payment.resume)?.2;
+            payment.stage = if payment.hybrid_left(&requirement).is_some() {
+                ResolutionPaymentStage::Offer
+            } else if payer_chooses_x(txn, payment.resume)? {
                 ResolutionPaymentStage::AnnounceX
             } else {
                 ResolutionPaymentStage::Mana
@@ -351,7 +371,16 @@ fn validate_resolution_payment(
         payment.receipts.is_empty()
             && payment.x.is_none()
             && (binds_x || payment.stage == ResolutionPaymentStage::Offer)
-            && txn.bind_resolution_mana(task, &requirement, None)? == payment.cost
+            && payment.times == txn.resolution_times(task)?
+            && match requirement.hybrid_choices() {
+                Some(choices) => {
+                    let chosen = &payment.cost.colored;
+                    payment.cost.generic == Quantity::zero()
+                        && (chosen.is_empty() || payment.hybrid_left(&requirement).is_some())
+                        && (chosen.iter()).all(|c| choices.contains(&HybridPayment::Mana(*c)))
+                }
+                None => txn.bind_resolution_mana(task, &requirement, None)? == payment.cost,
+            }
     } else if binds_x {
         // CR 107.3f: after it, the chosen X, which no board change moves
         // and whose maximum cannot fall while its payer pays.
@@ -367,17 +396,26 @@ fn validate_resolution_payment(
         false
     } else if let Some(choices) = requirement.hybrid_choices() {
         payment.cost.generic == Quantity::zero()
-            && matches!(payment.cost.colored.as_slice(), [color]
-                    if choices.contains(&HybridPayment::Mana(*color)))
+            && payment.hybrid_left(&requirement).is_none()
+            && payment.cost.colored.len()
+                == (payment.times.as_ref()).map_or(1, |n| n.to_usize().unwrap_or(0))
+            && (payment.cost.colored.iter())
+                .all(|color| choices.contains(&HybridPayment::Mana(*color)))
     } else {
         // CR 608.2h: once the mana window opens, a mana ability can
         // change the board the amount was read from. Verify the static
         // symbols and carry on with the locked generic amount.
-        payment.cost.colored == requirement.colored
-            && requirement
-                .generic
-                .as_fixed()
-                .is_none_or(|value| *value == payment.cost.generic)
+        let fixed = requirement.generic.as_fixed();
+        let once = ManaCost {
+            generic: fixed.cloned().unwrap_or_default(),
+            colored: requirement.colored.clone(),
+        };
+        let price = match &payment.times {
+            Some(times) => once.times(times)?,
+            None => once,
+        };
+        payment.cost.colored == price.colored
+            && fixed.is_none_or(|_| price.generic == payment.cost.generic)
     };
     if *frame != txn.kernel_root()?.suspended()
         || payment.cost.generic.is_negative()

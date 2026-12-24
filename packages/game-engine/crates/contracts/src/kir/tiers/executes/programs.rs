@@ -70,7 +70,7 @@ pub(super) fn validate_program(
     announced_x: bool,
     modal: bool,
     single_cost_object: bool,
-    exiles_graveyard_source: bool,
+    exiles_source: bool,
     chosen_counter_removal: bool,
     in_combat: bool,
     linked_type: bool,
@@ -168,7 +168,7 @@ pub(super) fn validate_program(
         announced_x,
         divided: p.division.is_some(),
         single_cost_object,
-        exiles_graveyard_source,
+        exiles_source,
         chosen_counter_removal,
     };
     // CR 608.2c, n: the resolving spell's own shuffle or exile completes

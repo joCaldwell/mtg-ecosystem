@@ -12,7 +12,12 @@ pub(crate) struct Protection {
 
 impl Protection {
     pub(crate) fn phrase(&self) -> String {
-        let mut text = "protection from ".to_owned();
+        format!("protection from {}", self.words())
+    }
+
+    /// The printed qualities, as they follow "from".
+    pub(super) fn words(&self) -> String {
+        let mut text = String::new();
         for (i, name) in self.names.iter().enumerate() {
             if i != 0 {
                 text.push_str(if self.names.len() == 2 {
