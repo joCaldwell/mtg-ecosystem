@@ -114,7 +114,9 @@ test('the Effects tab groups ongoing effects, lights what each touches and shows
   await shoot(page, info, 'effects-tab-hovered');
 
   // Clicking an effect whose card is on another board shows that board.
-  await page.locator('[data-effect-id="fx-pacify"]').click();
+  const pacify = page.locator('[data-effect-id="fx-pacify"]');
+  await pacify.locator('[data-card-reference]').first().click();
+  await expect(pacify.locator(':focus')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Show Seat 2\'s board' })).toHaveAttribute('aria-pressed', 'true');
 
   // Leaving the list clears the lighting.
@@ -126,7 +128,11 @@ test('the Effects tab groups ongoing effects, lights what each touches and shows
 });
 test('a card attached to a player marks and lights that player, from the card and from its Effects line', async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await host(page, false, (view) => { view.objects.find((o) => o.handle === 'v0-o1')!.attached_player = 2; });
+  await host(page, false, (view) => {
+    view.objects.find((o) => o.handle === 'v0-o1')!.attached_player = 2;
+    view.objects.find((o) => o.handle === 'v0-o8')!.attached_player = 0;
+  });
+  await expect(page.locator('[data-effect-id="attached:v0-o8"]')).toContainText('Seat 2');
   const plains = page.locator('[data-play-card][data-play-id="v0-o1"]'), lit = page.locator('[data-play-seat][data-lit]');
   await expect(page.locator('[data-play-slot]', { has: plains }).locator('[data-attached]')).toHaveText('3');
   await plains.hover();
