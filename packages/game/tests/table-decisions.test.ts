@@ -373,6 +373,9 @@ test('modes count repeats and exclude entwine; a required cost starts locked in 
   // A required alternative cost beside optional ones opens taken.
   const costs = { reason: { reason: 'additional_costs' }, player: 0, token: 'c', candidates: [], shape: { shape: 'pick', slots: [choice([0], 1, 1), choice([1, 2], 0, 2)], rules: [] } } as unknown as Decision;
   assert.deepEqual(openingTableDraft(costs), [[0], []]);
+  // Sanwell: the one card of a pool that may be cast opens chosen; one of two doesn't.
+  const pool = (...cards: string[]) => ({ ...costs, reason: { reason: 'optional_effect' }, candidates: [{ candidate: 'flag', flag: 'decline' }, ...cards.map((card) => ({ candidate: 'action', action: { action: 'cast', card } }))], shape: { shape: 'pick', slots: [choice([0, 1, 2], 1, 1)], rules: [] } }) as unknown as Decision;
+  assert.deepEqual([openingTableDraft(pool('a'), 6), openingTableDraft(pool('a', 'b'), 6)], [[[1]], [[]]]);
 });
 
 test('keeping one of each type opens with a forced type taken; a click never changes it, and one card can fill both', () => {

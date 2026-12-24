@@ -3,7 +3,7 @@ import { PlayArrowText, PlayManaSymbol, PlayManaText, PlayReplacedCost, TableCho
 import { seenFaceDown } from '@multiverse/game-ui/badges';
 import { xCost, type DecisionBinding, type DecisionCompletion, type DecisionContext, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
 import { anyManaText, costText, finishAnswer, poolText, priceText, type PayShape, type Pilot } from '../../decisions/payment.ts';
-import { admitsTablePick, askedPrompt, countTablePick, emptyTableDraft, hasLeft, keepsTargets, namedSlots, noneLabel, noneShort, numberTwins, choiceNote, offeredPass, openingTableDraft, ownTablePicks, pickProgress, promptTableOptions, shortCasts, stepProgress, tableDraftComplete, tableMost, tableSlotOrder, takenSlot, tiedTo, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import { admitsTablePick, askedPrompt, countTablePick, emptyTableDraft, hasLeft, keepsTargets, namedSlots, noneLabel, noneShort, numberTwins, choiceNote, listNote, offeredPass, openingTableDraft, ownTablePicks, pickProgress, promptTableOptions, shortCasts, stepProgress, tableDraftComplete, tableMost, tableSlotOrder, takenSlot, tiedTo, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { draftedPairs, pairTablePick, type PairEnd, type TablePairing } from '../../decisions/table-pairing.ts';
 import { ownCreatureTypes } from '../../presentation/creature-types.ts';
 import { voteProgress } from '../../presentation/live-log-panel.ts';
@@ -494,8 +494,9 @@ export function useDecisionRow({
     const anchors = pick.options.some(lineOf);
     const printedRows = !focused?.length && (anchors || asked.reason.reason === 'choose_modes'
       || (asked.reason.reason === 'additional_costs' && !pick.single));
+    const above = printedRows ? listNote(asked, explanation) : null;
     const choices = printedRows ? <>
-      {explanation.detail && <span className={styles.choiceNote}><PlayManaText text={explanation.detail} /></span>}
+      {above && <span className={styles.choiceNote}><PlayManaText text={above} /></span>}
       {pick.options.filter((option, i, all) => option.index !== pick.pass && all.findIndex((other) => other.index === option.index) === i).map((option) => {
         const slot = asked.shape.shape === 'pick' ? asked.shape.slots[option.slot] : undefined;
         const said = explanation.candidates?.[option.index];
@@ -536,7 +537,8 @@ export function useDecisionRow({
     const back = focused?.length, yours = explanation.fate === 'proliferated'
       ? ownTablePicks(asked, pick, state.picks, (handle) => view.objects.find((o) => o.handle === handle)?.controller === view.viewer) : null;
     // Looked-at cards offered to cast: the confirm says what it does, and is
-    // absent once none may be.
+    // absent once none may be. The one that may be is already chosen, so it is
+    // not on Space either: a cast core offers mid-resolution can't be cancelled.
     const plays = stage.pooled.length ? pick.options.flatMap((option) => { const c = asked.candidates[option.index]; return c?.candidate === 'action' ? [c.action.action] : []; }) : null;
     // CR 502.3: whether each of these untaps. A lone one is a yes or no, so both answers are buttons, neither on Space: one pressed to pass must not cost an untap.
     const staying = asked.reason.reason === 'stay_tapped', lone = staying && pick.single && pick.options.length === 1 ? pick.options[0]! : null;
@@ -555,7 +557,7 @@ export function useDecisionRow({
     ];
     if (barPass && !options.length && !stepNote && !refusal) return null;
     const progress = ballots ? <PlayArrowText text={ballots} /> : (back ? null : stepProgress(explanation.progress, pick.single || !most ? null : pickProgress(asked, state.picks, askedPrompt(asked, explanation))));
-    const primary = back ? null : passOption ? 'pass' : lone ? null : confirmLabel ? 'confirm' : !pick.options.length ? 'none' : null;
+    const primary = back ? null : passOption ? 'pass' : lone || plays?.length === 1 ? null : confirmLabel ? 'confirm' : !pick.options.length ? 'none' : null;
     return { ...words, progress,
       note: choiceNote(asked, explanation, !!stage.galleryShown || !!choices), ...(untargetable ? { alert: 'No legal target' } : unpayable ? { alert: "Can't pay any cost" } : {}),
       ...(choices ? { content: choices, trayed: true, trayLabel: asked.reason.reason === 'choose_modes' ? explanation.slots?.[0]?.name ?? 'Modes' : anchors ? 'Choices' : 'Costs' } : {}),

@@ -187,10 +187,10 @@ export function targetNote(request: Decision, { source, slots }: Pick<DecisionCo
  * where that settles it, which a look's only does by saying what becomes of the cards left; else the printed
  * line, without the question it opens with. Null for one that only sets an order or places looked-at cards
  * by name (scry), and for a line that says no more than the question. */
-function resolvingNote({ reason: { reason }, shape }: Decision, { prompt, detail, instruction }: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction'>, shown: boolean): string | null {
+function resolvingNote({ reason: { reason }, shape }: Decision, { prompt, detail, instruction }: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction'>): string | null {
   const line = instruction?.text, said = detailNote({ prompt, detail: detail ?? null });
   if (!line || shape?.shape === 'order' || reason === 'library_partition') return null;
-  if (said && (reason !== 'choose_inspected' || /\b(rest|other)\b/i.test(said))) return shown ? null : said;
+  if (said && (reason !== 'choose_inspected' || /\b(rest|other)\b/i.test(said))) return said;
   if (line.startsWith(`${prompt}. `)) return line.slice(prompt.length + 2);
   return !/[.;] /.test(line) && plain(line).endsWith(plain(prompt)) ? null : line;
 }
@@ -206,7 +206,12 @@ export function choiceNote(request: Decision, context: Pick<DecisionContext, 'pr
   const none = !over || plays ? null : over === 1 ? "It can't be played now" : 'None of the cards can be played now', detail = offer && !shown ? detailNote({ prompt: askedPrompt(request, context), detail: context.detail ?? null }) : null;
   if (offer) return none && detail ? `${none}. ${detail}` : none ?? detail;
   if (request.reason.reason === 'choose_value' && request.reason.kind === 'vote') return shown ? null : context.instruction?.text || context.source?.text || null;
-  return targetNote(request, context) || resolvingNote(request, context, shown);
+  return targetNote(request, context) || (shown ? null : resolvingNote(request, context));
+}
+
+/** What the Gallery or a list of choices says above what it offers, so the bar needn't: the choice's `resolvingNote`, else core's `detail`. */
+export function listNote(request: Decision, context: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction'>): string | null {
+  return resolvingNote(request, context) ?? context.detail ?? null;
 }
 
 /** Whether the prompt already says the name, whole: "Use Agent's Toolkit?". */
