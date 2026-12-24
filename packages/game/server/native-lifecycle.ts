@@ -227,7 +227,7 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
         privateDirectory(directory);
         const epoch = generation(directory);
         const decks = game.bots && [game.deck, ...game.bots];
-        const immutableBinding = JSON.stringify([decks ?? [game.deck.sha256, game.opponents], game.identity, options.humanOrigin]);
+        const immutableBinding = JSON.stringify([decks ?? [game.deck.sha256, game.opponents, game.board_looks], game.identity, options.humanOrigin]);
         cause = "state_unavailable";
         const previous = running.get(game.id);
         if (previous) { if (previous.binding !== immutableBinding || previous.stopping) throw unavailable(); await previous.ready; signal.throwIfAborted(); return; }
@@ -242,7 +242,12 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
         if (!start) {
           const native = seatDecks();
           if (!native && !board) throw unavailable();
-          start = native ? { decks: { decks: native } } : { board: { board: board!, opponents: game.opponents! } };
+          if (native && decks) {
+            const looks = decks.map(deck => "deck_looks" in deck ? deck.deck_looks ?? {} : {});
+            start = { decks: { decks: native, ...(looks.some(row => Object.keys(row).length) && { looks }) } };
+          } else {
+            start = { board: { board: board!, opponents: game.opponents!, ...(game.board_looks && { looks: game.board_looks }) } };
+          }
         }
         cause = "startup_failure";
         const bindingPayload = { version: 1, generation: epoch, id: game.id, ...game.identity, deck_sha256: game.deck.sha256, human_origin: options.humanOrigin, start };

@@ -224,7 +224,9 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
   function put(handle: string, owner: number, card: Pick<TableObject, "oracle_id" | "token" | "copied">, more: Partial<TableObject>): string {
     const id = idOf(handle), was = f.objects[id], commander = commanders.get(handle);
     // The table gives a card new to it the row its type has.
-    objects[id] = { id, ...card, role: commander ? "commander" : was?.role ?? "card", owner, controller: owner, tapped: false, face: 0, face_down: false, row: was?.row ?? "permanents",
+    objects[id] = { id, ...card,
+      ...(was?.printing && !card.token && was.oracle_id === card.oracle_id && { printing: was.printing }),
+      role: commander ? "commander" : was?.role ?? "card", owner, controller: owner, tapped: false, face: 0, face_down: false, row: was?.row ?? "permanents",
       counters: {}, power: null, toughness: null, attached_to: null, cast_count: commander ? amount(commander.casts, { card: handle }) : 0, attacking: null, control: [], ...more };
     return id;
   }
