@@ -343,15 +343,15 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
     }
     let counters_move = (sources.iter())
         .flat_map(|(_, abilities)| abilities)
-        .any(|(_, ability)| !moves_no_counter(&ability.costs));
+        .any(|(_, ability)| !moves_no_counter(&ability.cost().terms));
     let places = (sources.iter())
         .flat_map(|(_, abilities)| abilities)
         .any(|(_, ability)| mana_permanents::steps_place_counters(ability));
     let mut whole = board_interference(txn, player, false, counters_move || places).ok()??;
     whole.places_counters |= (sources.iter())
         .flat_map(|(_, abilities)| abilities)
-        .flat_map(|(_, ability)| &ability.costs.0)
-        .any(|term| matches!(term, CostTerm::PlaceCounters { .. }))
+        .flat_map(|(_, ability)| &ability.cost().terms)
+        .any(|term| matches!(term, CostTerm::Counters { put: true, .. }))
         || places;
     let mut holding = vec![];
     for &(id, _) in &sources {
@@ -459,7 +459,8 @@ fn source_ceiling_groups(
         {
             continue;
         }
-        if !whole.holding.is_empty() && takes_any(txn, player, id, &ability.costs, &whole.holding)?
+        if !whole.holding.is_empty()
+            && takes_any(txn, player, id, &ability.cost().terms, &whole.holding)?
         {
             return None;
         }
@@ -477,10 +478,16 @@ fn source_ceiling_groups(
         output.add(extra)?;
         if taps_source {
             // Its tap is used once.
-        } else if !ability.costs.has_source_object_cost(Sacrifice) {
+        } else if !ability.cost().terms.source_act(Sacrifice) {
             uses = uses_staying(txn, id, slot, &ability, whole.places_counters)
                 .into_iter()
-                .chain(uses_taking(txn, player, id, &ability.costs, whole.reads))
+                .chain(uses_taking(
+                    txn,
+                    player,
+                    id,
+                    &ability.cost().terms,
+                    whole.reads,
+                ))
                 .min()?;
             output = output.times(uses)?;
         }
@@ -493,7 +500,7 @@ fn source_ceiling_groups(
         };
         let group = if taps_source {
             &mut tap
-        } else if ability.costs.has_source_object_cost(Sacrifice) {
+        } else if ability.cost().terms.source_act(Sacrifice) {
             &mut sacrifice
         } else {
             stays.push(Alternatives::default());
@@ -504,7 +511,7 @@ fn source_ceiling_groups(
         if rule.is_some() && extra != Bound::default() {
             offers.push((extra, None));
         }
-        if ability.costs.mana().is_none() && ability.hybrid_mana.is_empty() {
+        if ability.cost().base().is_none() && ability.cost().hybrid().is_empty() {
             for (output, rule) in offers {
                 group.free.include(output, rule);
             }
@@ -513,8 +520,8 @@ fn source_ceiling_groups(
         // CR 107.4e-f, 601.2f: price each announcement before choosing
         // the best net output. Keep gross colours: the input can differ.
         let lock = txn.mana_ability_lock(player, id, &ability).ok()?;
-        for outcome in mtg_contracts::hybrid_outcomes(&ability.hybrid_mana).ok()? {
-            let mut price = ability.costs.fixed_mana();
+        for outcome in mtg_contracts::hybrid_outcomes(ability.cost().hybrid()).ok()? {
+            let mut price = ability.cost().base_mana();
             for payment in outcome.payments {
                 payment.add_to(&mut price);
             }
@@ -545,32 +552,25 @@ fn takes_any(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
-    costs: &ActivationCost,
+    costs: &Terms,
     holders: &[&Object],
 ) -> Option<bool> {
     for term in &costs.0 {
-        let CostTerm::Object { cost } = term else {
-            continue;
-        };
-        let taken = match cost {
-            ObjectCost::Source { .. } => vec![source],
-            ObjectCost::Chosen(cost)
-                if !matches!(
-                    cost.action,
-                    Sacrifice
-                        | ReturnToHand
-                        | Exile {
-                            from: CostCardZone::Battlefield
-                        }
-                ) =>
+        let taken = match term {
+            CostTerm::The { act, .. } if act.gives_up() => vec![source],
+            CostTerm::Things(cost)
+                if !cost.act.gives_up()
+                    || cost.only_from(CostCardZone::Hand)
+                    || cost.only_from(CostCardZone::Graveyard) =>
             {
                 continue;
             }
             // CR 611.3a: power may move, and with it what the cost takes.
-            ObjectCost::Chosen(cost) if cost.filter.needs().stats => return Some(true),
-            ObjectCost::Chosen(cost) => txn
-                .eligible_cost_objects(player, source, cost, costs.taps_source(), true)
+            CostTerm::Things(cost) if cost.filters().any(|f| f.needs().stats) => return Some(true),
+            CostTerm::Things(cost) => txn
+                .eligible_cost_objects(player, source, cost, costs.taps_source())
                 .ok()?,
+            _ => continue,
         };
         if holders.iter().any(|holder| taken.contains(&holder.id)) {
             return Some(true);
@@ -626,14 +626,15 @@ pub(in crate::engine) fn life_ceiling(
                 vec![]
             };
             let frees = banned
-                && takes_any(txn, player, object.id, &ability.costs, &holders).unwrap_or(true);
+                && takes_any(txn, player, object.id, &ability.cost().terms, &holders)
+                    .unwrap_or(true);
             if gained.is_empty() && !frees
                 || (txn.validate_permanent_mana_costs(player, object.id, slot)).is_err()
             {
                 continue;
             }
             banned &= !frees;
-            let once = ability.taps_source() || ability.costs.has_source_object_cost(Sacrifice);
+            let once = ability.taps_source() || ability.cost().terms.source_act(Sacrifice);
             let uses = if once {
                 Some(1)
             } else {
@@ -687,7 +688,7 @@ pub(in crate::engine) fn power_may_rise(
     for object in (rules.objects.values()).filter(|o| o.present_on_battlefield()) {
         let own = object.controller == player;
         let moved = |ability: &ManaAbility| {
-            !moves_no_counter(&ability.costs)
+            !moves_no_counter(&ability.cost().terms)
                 || mana_permanents::steps_place_counters(ability)
                 || mana_permanents::step_effects(ability.instructions()).0 == ManaSteps::Unknown
         };
@@ -735,12 +736,11 @@ pub(in crate::engine) fn uses_staying(
     places_counters: bool,
 ) -> Option<usize> {
     let limit = (txn.mana_uses_left(source, slot, ability)).map(|left| left as usize);
-    let paid = (ability.costs.removed_counters())
+    let paid = (ability.cost().terms.removed_counters())
         .filter(|_| !places_counters)
-        .and_then(|cost| {
-            let left = txn.current(source).ok()?.counter_count(&cost.kind);
-            left.to_usize()?
-                .checked_div(cost.amount.minimum().to_usize()?)
+        .and_then(|(kind, n)| {
+            let left = txn.current(source).ok()?.counter_count(kind);
+            left.to_usize()?.checked_div(n.least().to_usize()?)
         });
     match (limit, paid) {
         (Some(limit), Some(paid)) => Some(paid.min(limit)),
@@ -754,15 +754,15 @@ fn uses_taking(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
-    costs: &ActivationCost,
+    costs: &Terms,
     board: BoardReads,
 ) -> Option<usize> {
-    let cost = costs.chosen()?;
-    if !matches!(cost.action, Tap | Sacrifice) || !shrinks_only(&cost.filter, board) {
+    let cost = costs.things()?;
+    if !matches!(cost.act, Tap | Sacrifice) || !cost.filters().all(|f| shrinks_only(f, board)) {
         return None;
     }
-    let there = txn.eligible_cost_objects(player, source, cost, costs.taps_source(), true);
-    (there.ok()?.len()).checked_div(cost.fixed_count()? as usize)
+    let there = txn.eligible_cost_objects(player, source, cost, costs.taps_source());
+    (there.ok()?.len()).checked_div(cost.n.fixed()?.to_usize()?)
 }
 
 /// CR 605.1b, 106.12a: the most every mana trigger together could add to one

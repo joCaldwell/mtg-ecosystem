@@ -11,14 +11,14 @@ use crate::engine::display::capital;
 use crate::engine::{
     Action, Candidate, CardKind, Decision, DecisionContext, Flag, Frame, HybridPayment,
     ObjectHandle, ObjectId, PlayerId, Quantity, RulesTxn, Shape, TargetUse, Viewer, Zone,
-    battlefield_entry, kir, replacement::ReplacementChoice,
+    battlefield_entry, frame, kir, replacement::ReplacementChoice,
 };
 use mtg_contracts::{
-    CostTerm, Keyword,
+    Keyword,
     kir::{
         Amount, Atom, AttackEntry, ChoiceBy, ChoiceDomain, CombatAct, CombatOther, CombatRule,
-        CombatSays, CombatScope, Destination, EntryFace, FaceDownEntry, KeywordAction,
-        LibraryPlace, Node, PlayCost, PlayerExpr, Ref, SetExpr, TokenSpec, Verb, ZoneExpr,
+        CombatSays, CombatScope, CostN, Destination, EntryFace, FaceDownEntry, KeywordAction,
+        LibraryPlace, Node, Pay, PlayPrice, PlayerExpr, Ref, SetExpr, TokenSpec, Verb, ZoneExpr,
     },
 };
 
@@ -637,7 +637,12 @@ pub(in crate::engine) fn answer_words(
         (node, Some(x)) if node.payer_chooses_x() => return Some(format!("X = {x}")),
         _ => {}
     }
-    if let Some((_, yes, no)) = payment_offer(txn, task, node) {
+    let rules = &txn.state.rules;
+    if let Frame::Paying { payment } = frame::retained_effect_frame(&rules.frames, &rules.frame)
+        && payment.for_.resume().is_some()
+    {
+        let bought = txn.bought_at(task).ok()?;
+        let (_, yes, no) = payment_offer(txn, payment.cost(), node, bought);
         return Some(if accepted { yes } else { no });
     }
     let (words, no) = optional_words(txn, task, node);
@@ -935,7 +940,7 @@ fn question_subject(
 ) -> Option<ObjectHandle> {
     let player = match node {
         Node::Optional { chooser, .. } => chooser,
-        Node::UnlessPays { payer, .. } | Node::IfPays { payer, .. } => payer,
+        Node::Pay(pay) => &pay.who,
         _ => return None,
     };
     let id = task.decision_object(txn, player)?;
@@ -946,30 +951,27 @@ fn question_subject(
     txn.handle_for(viewer, id).ok()
 }
 
-fn payment_offer(txn: &RulesTxn, task: &kir::Task, node: &Node) -> Option<Offer> {
-    let payment = match node {
-        node if node.payer_chooses_x() => {
-            return Some(offer("Pay X?", "Choose X", "Don't pay"));
-        }
-        Node::IfPays { payment, .. } | Node::UnlessPays { payment, .. } => payment,
-        _ => return None,
-    };
-    let object = payment.chosen_object();
+/// What the payer of `cost` at `node` is asked, and what the step after it
+/// does about the answer ([`Node::bought`]).
+fn payment_offer(
+    txn: &RulesTxn,
+    cost: &mtg_contracts::kir::LockedCost,
+    node: &Node,
+    bought: Option<(&mtg_contracts::kir::Pay, bool, &Node)>,
+) -> Offer {
+    if node.payer_chooses_x() {
+        return offer("Pay X?", "Choose X", "Don't pay");
+    }
+    let object = (cost.terms.things()).filter(|_| cost.terms.len() == 1 && cost.mana.is_none());
     let (action, verb, skip) = if let Some(cost) = object {
-        let (verb, skip) = payment::object_action(cost.action);
+        let (verb, skip) = payment::object_action(cost.act);
         (Some(payment::object_cost_name(cost)), verb, skip)
-    } else if let Some(n) = task.scalar_payment() {
-        let action = match payment {
-            CostTerm::RemovePlayerCounters { counter, .. } => {
-                format!("Pay {n} {}", format!("{counter:?}").to_lowercase())
-            }
-            _ => format!("Pay {n} life"),
-        };
-        (Some(action), "Pay", "Pay nothing")
+    } else if !cost.terms.is_empty() {
+        (Some(payment::cost_words(cost)), "Pay", "Pay nothing")
     } else {
         (None, "Pay", "Don't pay")
     };
-    let alternative = if let Node::UnlessPays { payer, node, .. } = node {
+    let alternative = if let Some((pay, false, node)) = bought {
         // CR 702.21a, 118.12a: keep the consequence even when the full
         // payment only fits in the instruction detail.
         if matches!(first_step(node).verb(), Some(Verb::Counter { .. })) {
@@ -977,9 +979,9 @@ fn payment_offer(txn: &RulesTxn, task: &kir::Task, node: &Node) -> Option<Offer>
                 .map(|cost| format!("{cost} to avoid the counter?"))
                 .filter(|s| s.chars().count() <= 36)
                 .unwrap_or_else(|| format!("{verb} to avoid the counter?"));
-            return Some(offer(&prompt, verb, "Allow counter"));
+            return offer(&prompt, verb, "Allow counter");
         }
-        unless_decline(payer, node)
+        unless_decline(&pay.who, node)
     } else {
         None
     };
@@ -987,25 +989,25 @@ fn payment_offer(txn: &RulesTxn, task: &kir::Task, node: &Node) -> Option<Offer>
     let each = paid_per_counter(txn, node);
     let Some(cost) = action else {
         let prompt = each.unwrap_or_else(|| prompt.into());
-        return Some((prompt, verb.into(), decline));
+        return (prompt, verb.into(), decline);
     };
     let prompt = each.unwrap_or_else(|| format!("{cost}?"));
     let commit = if object.is_some() { verb.into() } else { cost };
-    Some((prompt, commit, decline))
+    (prompt, commit, decline)
 }
 
 /// CR 702.24a: "Pay for 3 age counters?" when the cost is paid once each.
 fn paid_per_counter(txn: &RulesTxn, node: &Node) -> Option<String> {
-    let Node::UnlessPays {
+    let Node::Pay(Pay {
         times:
-            Some(
+            Some(CostN::Is(
                 times @ Amount::CountersOn {
                     counter: Some(counter),
                     ..
                 },
-            ),
+            )),
         ..
-    } = node
+    }) = node
     else {
         return None;
     };
@@ -1106,18 +1108,18 @@ pub(super) fn optional(
     } else {
         match frame {
             Frame::RevealAsDrawn { .. } => offer("Reveal for miracle?", "Reveal", "Keep private"),
-            Frame::ResolutionPayment { payment, .. } => {
+            Frame::Paying { payment } => {
                 show_instruction = true;
-                mana = Some(payment.cost.clone());
-                if let Ok(Frame::Kernel { task }) = txn.saved_frame(payment.resume)
-                    && let Ok((node, _)) = txn.node_at(task)
-                    && let Some(offer) = payment_offer(txn, task, node)
+                if let Ok(task) = payment.task(txn)
+                    && let Some(node) = node
                 {
-                    if node.payer_chooses_x() {
-                        mana = None;
-                    }
+                    mana = (payment.cost().mana.is_some()
+                        && payment.cost().terms.is_empty()
+                        && !node.payer_chooses_x())
+                    .then(|| payment.due());
                     ctx.about = question_subject(txn, d.player, task, node);
-                    offer
+                    let bought = txn.bought_at(task).ok().flatten();
+                    payment_offer(txn, payment.cost(), node, bought)
                 } else {
                     offer("Pay this cost?", "Pay", "Don't pay")
                 }
@@ -1132,10 +1134,9 @@ pub(super) fn optional(
                     ..
                 }) = node.verb()
                 {
-                    if let PlayCost::Alternative { mana: cost } = cost {
-                        mana = Some(cost.clone());
-                    }
-                    if !matches!(cost, PlayCost::Printed) {
+                    let stated = cost.as_ref().and_then(PlayPrice::stated_mana);
+                    mana = stated.filter(|mana| !mana.is_zero()).cloned();
+                    if cost.is_some() {
                         say_x_is_zero(txn, d, ctx);
                     }
                     let (prompt, yes, no) =
@@ -1164,8 +1165,7 @@ pub(super) fn optional(
                         };
                         (prompt, yes, no.clone())
                     } else {
-                        let (prompt, yes, no) = payment_offer(txn, task, node)
-                            .unwrap_or_else(|| use_source(txn, d.player, ctx));
+                        let (prompt, yes, no) = use_source(txn, d.player, ctx);
                         (prompt, yes, decline.unwrap_or(no))
                     }
                 }
@@ -1177,7 +1177,7 @@ pub(super) fn optional(
                 Some(ReplacementChoice::EntryQuestion {
                     question: kir::EntryQuestion::Give { cost, .. },
                 }) => {
-                    let (verb, skip) = payment::object_action(cost.action);
+                    let (verb, skip) = payment::object_action(cost.act);
                     offer(&format!("{}?", payment::object_cost_name(cost)), verb, skip)
                 }
                 // CR 702.98a, 702.136a.

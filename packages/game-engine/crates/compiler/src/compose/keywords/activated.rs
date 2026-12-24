@@ -4,21 +4,17 @@ use super::*;
 /// An ability with this cost and program, with no other term of its own.
 fn activation(
     functioning_zone: FunctioningZone,
-    paid: costs::Paid,
+    cost: Cost,
     program: SpellProgram,
 ) -> ActivatedAbility {
     ActivatedAbility {
         keyword: None,
         name: None,
-        x_mana: paid.x,
-        spend_only: None,
-        tap_generic: false,
-        hybrid_mana: paid.hybrid,
         modal: None,
         cost_changes: vec![],
         functioning_zone,
         restriction: None,
-        cost: paid.cost,
+        price: cost.into(),
         program,
     }
 }
@@ -46,20 +42,8 @@ pub(super) fn crew(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
             }],
         })),
     });
-    let tapped = CostTerm::Object {
-        cost: ObjectCost::Chosen(ChosenObjectCost {
-            action: ChosenCostAction::Tap,
-            filter: Pred::creatures(),
-            count: CostQuantity::fixed(1),
-            random: false,
-            minimum_power: Some(i.n()?),
-            another: true,
-        }),
-    };
-    let paid = costs::Paid {
-        cost: ActivationCost(vec![tapped]),
-        ..Default::default()
-    };
+    let tapped = CostTerm::Things(kir::Things::crewed_by(i.n()?));
+    let paid = Cost::of(None, vec![tapped]);
     made(activation(FunctioningZone::Battlefield, paid, program))
 }
 
@@ -93,8 +77,12 @@ pub(super) fn equip(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
             },
         }),
     });
+    let changes = i.keyword.cost_modifications.iter().flatten();
     made(ActivatedAbility {
         restriction: i.restriction()?,
+        cost_changes: changes
+            .map(crate::rules::activation_cost_change)
+            .collect::<Result<_, _>>()?,
         ..activation(FunctioningZone::Battlefield, i.cost()?, program)
     })
 }
@@ -156,7 +144,7 @@ pub(in crate::compose) fn equip_quality(filter: &ast::ObjectFilter) -> Option<(S
 pub(super) fn counter_activation(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     let mut paid = i.cost()?;
     let counter = if i.keyword.keyword == "outlast" {
-        paid.cost.0.push(CostTerm::TapSource);
+        paid.terms.push(CostTerm::Tap);
         kir::CounterKind::PlusOnePlusOne
     } else {
         kir::CounterKind::Level
@@ -222,28 +210,19 @@ pub(super) fn ninjutsu(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
         i.block,
     ));
     let mut paid = i.cost()?;
-    paid.cost.0.extend([
-        CostTerm::Object {
-            cost: ObjectCost::Source {
-                action: ChosenCostAction::Reveal,
-            },
-        },
-        CostTerm::Object {
-            cost: ObjectCost::Chosen(mtg_contracts::ChosenObjectCost {
-                action: ChosenCostAction::ReturnToHand,
-                filter: Pred(vec![
-                    Atom::Type {
-                        kind: CardKind::Creature,
-                    },
-                    Atom::Attacking { defender: None },
-                    Atom::Unblocked,
-                ]),
-                count: CostQuantity::fixed(1),
-                random: false,
-                minimum_power: None,
-                another: false,
-            }),
-        },
+    paid.terms.extend([
+        costs::source(kir::Act::Reveal),
+        CostTerm::Things(kir::Things::new(
+            kir::Act::Return,
+            Pred(vec![
+                Atom::Type {
+                    kind: CardKind::Creature,
+                },
+                Atom::Attacking { defender: None },
+                Atom::Unblocked,
+            ]),
+            1,
+        )),
     ]);
     made(ActivatedAbility {
         name: Some("Ninjutsu".into()),
@@ -298,11 +277,7 @@ fn discard_this(
     program: SpellProgram,
 ) -> Result<Vec<Piece>, Failure> {
     let mut paid = i.cost()?;
-    paid.cost.0.push(CostTerm::Object {
-        cost: ObjectCost::Source {
-            action: ChosenCostAction::Discard,
-        },
-    });
+    paid.terms.push(costs::source(kir::Act::Discard));
     made(ActivatedAbility {
         name: Some(name.into()),
         ..activation(FunctioningZone::Hand, paid, program)
@@ -363,9 +338,13 @@ fn counters_on_target(timing: SpellTiming, amount: Amount, block: u32) -> SpellP
     program
 }
 
-/// CR 702.77a: "Reinforce N—[cost]" puts N counters at instant speed.
+/// CR 702.77a: "Reinforce N—[cost]" puts N counters at instant speed; "X" is
+/// the one its cost announces (CR 107.3a).
 pub(super) fn reinforce(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
-    let amount = Amount::fixed(i64::from(i.n()?));
+    let amount = match super::is_x(i.keyword) && i.cost()?.announces_x() {
+        true => Amount::announced_x(),
+        false => Amount::fixed(i64::from(i.n()?)),
+    };
     let program = counters_on_target(SpellTiming::Instant, amount, i.block);
     discard_this(i, "Reinforce", program)
 }
@@ -388,23 +367,14 @@ pub(super) fn scavenge(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
 /// 702.128a, 702.141a).
 fn exile_this(i: &Instance<'_>, program: SpellProgram) -> Result<ActivatedAbility, Failure> {
     let mut paid = i.cost()?;
-    paid.cost.0.push(CostTerm::Object {
-        cost: ObjectCost::Source {
-            action: ChosenCostAction::EXILE_FROM_GRAVEYARD,
-        },
-    });
+    paid.terms.push(costs::source(kir::Act::Exile));
     Ok(activation(FunctioningZone::Graveyard, paid, program))
 }
 
 /// CR 702.84a: "Unearth [cost]" is the graveyard ability
 /// [`ActivatedAbility::unearth`] paying its printed cost.
 pub(super) fn unearth(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
-    let paid = i.cost()?;
-    made(ActivatedAbility {
-        x_mana: paid.x,
-        hybrid_mana: paid.hybrid,
-        ..ActivatedAbility::unearth(i.block, paid.cost)
-    })
+    made(ActivatedAbility::unearth(i.block, i.cost()?.into()))
 }
 
 /// CR 702.141a, 611.2a: the attack obligation expires at cleanup. Haste has no duration.
@@ -494,22 +464,13 @@ pub(super) fn graveyard_copy(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
 pub(super) fn craft(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     let (_, filter, count) = materials(i.keyword).ok_or_else(|| i.refuse("materials"))?;
     let mut paid = i.cost()?;
-    paid.cost.0.extend([
-        CostTerm::Object {
-            cost: ObjectCost::Chosen(ChosenObjectCost {
-                action: ChosenCostAction::EXILE_FROM_EITHER,
-                filter,
-                count: CostQuantity::fixed(count),
-                random: false,
-                minimum_power: None,
-                another: true,
-            }),
-        },
-        CostTerm::Object {
-            cost: ObjectCost::Source {
-                action: ChosenCostAction::EXILE_FROM_BATTLEFIELD,
-            },
-        },
+    paid.terms.extend([
+        CostTerm::Things(
+            kir::Things::new(kir::Act::Exile, filter, count)
+                .from(kir::CostCardZone::BattlefieldOrGraveyard)
+                .another(true),
+        ),
+        costs::source(kir::Act::Exile),
     ]);
     let back = kir::Node::Do(kir::Verb::Move {
         what: SetExpr::One {

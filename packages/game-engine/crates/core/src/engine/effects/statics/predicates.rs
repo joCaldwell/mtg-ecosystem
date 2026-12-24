@@ -268,7 +268,7 @@ impl RulesTxn {
         attachment_matches(self, rest, source, facts)
     }
 
-    /// CR 115.1, 601.2c: some chosen object target is a permanent in `scope`.
+    /// CR 115.1, 601.2c: some chosen object target is in `scope`.
     #[inline]
     pub(in crate::engine) fn chosen_target_in(
         &self,
@@ -677,8 +677,8 @@ fn declaration_scope(
     }
 }
 
-/// A missing or off-battlefield target never matches ([`holder_matches`]);
-/// a matching one is read on its final values (CR 613.1, 708.2a).
+/// A target outside the scope's zone never matches; a matching one is read on
+/// its final values (CR 613.1, 708.2a).
 fn chosen_target_in(
     txn: &RulesTxn,
     scope: &Scope,
@@ -686,7 +686,27 @@ fn chosen_target_in(
     chosen: &[ObjectId],
 ) -> Result<bool, String> {
     for id in chosen {
-        if declaration_scope(txn, scope, source, *id)? {
+        let reached = match scope {
+            Scope::Matching { zone, filter, .. } if !zone.is_battlefield() => {
+                let Ok(object) = txn.current(*id) else {
+                    continue;
+                };
+                let there = match zone {
+                    mtg_contracts::kir::ZoneExpr::Graveyards => {
+                        matches!(object.zone, Zone::Graveyard { .. })
+                    }
+                    zone => crate::engine::layers::types::zone_reaches(zone, object),
+                };
+                there
+                    && txn.static_predicate(
+                        filter,
+                        Holder::of(source),
+                        &txn.facts_now(object, None)?,
+                    )?
+            }
+            _ => declaration_scope(txn, scope, source, *id)?,
+        };
+        if reached {
             return Ok(true);
         }
     }

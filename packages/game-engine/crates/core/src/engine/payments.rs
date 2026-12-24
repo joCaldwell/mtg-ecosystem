@@ -1,6 +1,6 @@
 use super::*;
-use activation_payment::{BoundPayment, PaymentBinding};
 use mtg_contracts::kir::PlayerAction;
+use payment::{BoundPayment, PaymentBinding};
 
 mod purpose;
 mod tap_keywords;
@@ -18,15 +18,7 @@ pub(super) fn payment_use(txn: &RulesTxn) -> Result<ManaUse, String> {
         Frame::ManaAbility { activation } => {
             txn.activation_mana_use(activation.player, activation.source)
         }
-        Frame::ResolutionPayment { payment, .. } => {
-            resolution_payment::resolution_use(txn, payment)
-        }
-        Frame::SpecialAction { payment } => {
-            face_down::special_action_use(txn, payment.player, payment.kind, payment.object)
-        }
-        Frame::DeclarationPayment { payment } => {
-            declaration_cost::declaration_use(txn, payment.player)
-        }
+        Frame::Paying { payment } => payment.mana_use(txn),
         _ => Err("missing mana payment frame".into()),
     }
 }
@@ -353,7 +345,7 @@ fn announcement_life_cost(txn: &RulesTxn, stack: &StackInstance) -> Result<Quant
     } else {
         txn.locked_activation_terms(stack)?.0
     };
-    for amount in terms.iter().filter_map(CostTerm::life) {
+    for amount in terms.iter().filter_map(|term| term.life()?.fixed()) {
         life.add(amount);
     }
     Ok(life)
@@ -364,7 +356,7 @@ fn life_x_limit(txn: &RulesTxn, stack: &StackInstance) -> Result<Option<Quantity
         || !txn
             .stack_definition(stack)?
             .required_terms()
-            .any(|term| matches!(term.life(), Some(CostQuantity::X)))
+            .any(|term| matches!(term.life(), Some(CostN::X)))
     {
         return Ok(None);
     }
@@ -536,12 +528,12 @@ fn tap_payment_candidates(
         return Ok(candidates);
     }
     // CR 118.3: the source an activation taps for {T} can't also tap for this.
-    if entry.kind.activated().is_some() && txn.entry_activated(entry)?.cost.taps_source() {
+    if entry.kind.activated().is_some() && txn.entry_activated(entry)?.cost().terms.taps_source() {
         candidates.retain(|(id, _)| Some(*id) != entry.source);
     }
     // CR 601.2h: a creature tapped for another cost can't also tap for this.
     let taps: Vec<ObjectId> = (chosen_cost::early_picks(txn, entry)?.into_iter())
-        .filter_map(|(action, id)| (action == ChosenCostAction::Tap).then_some(id))
+        .filter_map(|(action, id)| (action == Act::Tap).then_some(id))
         .collect();
     candidates.retain(|(id, _)| !taps.contains(id));
     Ok(candidates)

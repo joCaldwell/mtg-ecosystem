@@ -2,8 +2,8 @@
 //! It derives the capabilities and execution tiers of each checked node.
 use super::*;
 use crate::{
-    BeginningStep, ChosenCostAction, ChosenObjectCost, FunctioningZone, Instruction, ObjectCost,
-    SpellProgram, SpellResolution, SpellTiming, TriggerCondition, TriggeredAbility,
+    BeginningStep, FunctioningZone, Instruction, SpellProgram, SpellResolution, SpellTiming,
+    TriggerCondition, TriggeredAbility,
 };
 
 mod amount;
@@ -50,12 +50,11 @@ pub(crate) use mana::{
 pub use mana::{immediate_mana_payment_supported, immediate_mana_program, mana_ability_tiers};
 use queries::scan_env;
 pub use queries::{
-    amount_reads_past, bound_reads, member_amount, needs_target, node_capabilities, past_reads,
-    reads_past, references_moved_object, target_slots, target_uses, uses_links, visit_verbs,
+    amount_reads_past, bound_reads, member_amount, node_capabilities, past_reads, reads_past,
+    references_moved_object, requires_target, target_slots, target_uses, uses_links, visit_verbs,
 };
 pub(crate) use queries::{
-    announced_read, reads_linked_cards, reads_source, requires_target, source_free_condition,
-    target_free_condition,
+    announced_read, reads_linked_cards, reads_source, source_free_condition, target_free_condition,
 };
 pub use reads::{
     CostRead, EventReads, cost_reads, event_players, event_reads, reads_event_subject,
@@ -598,27 +597,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 body,
             } => self.inspect(*var, viewer, source, *visibility, body),
             Node::Choose { .. } => self.choose(node, in_control),
-            Node::UnlessPays {
-                payer,
-                payment,
-                times: None,
-                node,
-            } if !self.scan && self.counter_payment(payer, payment, node)? => {
-                self.player(payer)?;
-                self.node(node, false)
-            }
-            Node::UnlessPays {
-                payer,
-                payment,
-                node: body,
-                ..
-            }
-            | Node::IfPays {
-                payer,
-                payment,
-                node: body,
-                ..
-            } => self.payment(node, payer, payment, body, in_control),
+            Node::Pay(pay) => self.pay(pay),
             Node::Delayed {
                 ability,
                 waits,

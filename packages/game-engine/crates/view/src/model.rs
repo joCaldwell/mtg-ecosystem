@@ -352,6 +352,9 @@ pub enum CostChoiceAction<C = String> {
     ReturnToHand,
     Sacrifice,
     Tap,
+    Untap,
+    Exert,
+    Behold,
     PlaceCounters {
         counter: C,
         amount: Quantity,
@@ -373,6 +376,9 @@ impl<C> CostChoiceAction<C> {
             Self::ReturnToHand => CostChoiceAction::ReturnToHand,
             Self::Sacrifice => CostChoiceAction::Sacrifice,
             Self::Tap => CostChoiceAction::Tap,
+            Self::Untap => CostChoiceAction::Untap,
+            Self::Exert => CostChoiceAction::Exert,
+            Self::Behold => CostChoiceAction::Behold,
             Self::PlaceCounters { counter, amount } => CostChoiceAction::PlaceCounters {
                 counter: f(counter),
                 amount,
@@ -405,16 +411,20 @@ impl<S: Space> Action<S> {
     }
 }
 
-impl<C> From<mtg_contracts::ChosenCostAction> for CostChoiceAction<C> {
-    fn from(action: mtg_contracts::ChosenCostAction) -> Self {
-        use mtg_contracts::ChosenCostAction;
-        match action {
-            ChosenCostAction::Discard => Self::Discard,
-            ChosenCostAction::Exile { from } => Self::Exile { from: from.into() },
-            ChosenCostAction::Reveal => Self::Reveal,
-            ChosenCostAction::ReturnToHand => Self::ReturnToHand,
-            ChosenCostAction::Sacrifice => Self::Sacrifice,
-            ChosenCostAction::Tap => Self::Tap,
+impl<C> From<&mtg_contracts::Things> for CostChoiceAction<C> {
+    fn from(cost: &mtg_contracts::Things) -> Self {
+        use mtg_contracts::{Act, CostCardZone};
+        let from = (cost.any_of.first()).map_or(CostCardZone::Graveyard, |part| part.zone);
+        match cost.act {
+            Act::Discard => Self::Discard,
+            Act::Exile => Self::Exile { from: from.into() },
+            Act::Reveal => Self::Reveal,
+            Act::Return => Self::ReturnToHand,
+            Act::Sacrifice => Self::Sacrifice,
+            Act::Tap => Self::Tap,
+            Act::Untap => Self::Untap,
+            Act::Exert => Self::Exert,
+            Act::Behold => Self::Behold,
         }
     }
 }

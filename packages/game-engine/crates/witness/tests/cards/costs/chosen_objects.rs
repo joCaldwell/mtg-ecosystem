@@ -9,12 +9,6 @@ const EVANGEL: &str = record!("4a2fea39-99d6-4766-9f2c-0a63925349cb");
 const RAPACIOUS_DRAGON: &str = record!("0944ec2e-1dd9-459f-8f1d-667242cf52fe");
 const INFESTATION: &str = record!("bdce1af0-3643-4e77-88f9-320206a191d4");
 
-fn reason(action: ChosenCostAction) -> Reason<Rules> {
-    Reason::ChosenObjectCost {
-        action: action.into(),
-    }
-}
-
 #[test]
 fn chosen_discard_costs_stay_private_until_completion_and_reject_forged_order() {
     // Vampire Hounds: needs creature card; choice stays private until paid, rejects wrong seat, pumps to 4/4.
@@ -44,7 +38,12 @@ fn chosen_discard_costs_stay_private_until_completion_and_reject_forged_order() 
                 .any(|o| o.oracle_id == id)
         };
         exec(&mut g, "act 0");
-        let d = g.expect_decision(0, reason(ChosenCostAction::Discard));
+        let d = g.expect_decision(
+            0,
+            Reason::ChosenObjectCost {
+                action: CostChoiceAction::Discard,
+            },
+        );
         assert!(
             d.objects_offered() == [discard] && g.observe_seat(1).decision.is_none() && !shown(&g)
         );
@@ -69,7 +68,7 @@ fn chosen_discard_costs_stay_private_until_completion_and_reject_forged_order() 
         let source = serde_json::to_value(g.obj(0)).unwrap();
         exec(
             &mut g,
-            "act 0; req; chk reason=0:ChosenObjectCost; chk offer_objs=1,2,3; chk hand 0=3; chk private 0=0",
+            "act 0; req; chk reason=0:Things; chk offer_objs=1,2,3; chk hand 0=3; chk private 0=0",
         );
         let tamper = |s: &mut serde_json::Value| s["frame"]["counter_source"] = source;
         reject_forged(&g, tamper, "chosen-object cost progress");
@@ -97,7 +96,7 @@ fn chosen_tap_and_graveyard_exile_costs_and_outcome_validation() {
     );
     exec(
         &mut g,
-        "act 0; req; chk reason=Targets; t 4; req; chk reason=0:ChosenObjectCost; chk offer_objs=0,1,2,3; restore; pickc 2,1; req; chk reason=0:Priority; chk tap 1=y; chk tap 2=y",
+        "act 0; req; chk reason=Targets; t 4; req; chk reason=0:Things; chk offer_objs=0,1,2,3; restore; pickc 2,1; req; chk reason=0:Priority; chk tap 1=y; chk tap 2=y",
     );
     let untap = |s: &mut serde_json::Value| s["objects"]["1"]["tapped"] = false.into();
     reject_forged(&g, untap, "chosen-object cost outcome");
@@ -117,7 +116,7 @@ fn chosen_tap_and_graveyard_exile_costs_and_outcome_validation() {
             if mana_uses_elves {
                 "act 0; pay 2; req; chk reason=0:Priority; chk stack=0; chk tap 2=n; chk tap 0=n; chk mana 0=-; recover; chk tok 0=0"
             } else {
-                "act 0; pay 1; req; chk reason=0:ChosenObjectCost; chk offer_objs=2; chk tap 0=n; chk tap 1=y; pickc 2; req; chk reason=0:Priority; chk tap 2=y; chk tap 0=y; settle; recover; chk tok 0=1"
+                "act 0; pay 1; req; chk reason=0:Things; chk offer_objs=2; chk tap 0=n; chk tap 1=y; pickc 2; req; chk reason=0:Priority; chk tap 2=y; chk tap 0=y; settle; recover; chk tok 0=1"
             },
         );
     }
@@ -137,7 +136,7 @@ fn chosen_tap_and_graveyard_exile_costs_and_outcome_validation() {
     );
     exec(
         &mut g,
-        "act 0; pay 1..=4; req; chk reason=0:ChosenObjectCost; chk offer_objs=5,6,7; chk zone 5=G0; recover; pickc 5,6,7; req; chk reason=0:Priority; chk tap 0=y; chk zone 5=E; chk zone 6=E; chk zone 7=E; chk zone 8=G1; chk tok 0=0",
+        "act 0; pay 1..=4; req; chk reason=0:Things; chk offer_objs=5,6,7; chk zone 5=G0; recover; pickc 5,6,7; req; chk reason=0:Priority; chk tap 0=y; chk zone 5=E; chk zone 6=E; chk zone 7=E; chk zone 8=G1; chk tok 0=0",
     );
     let moved = serde_json::to_value(g.obj(5)).unwrap();
     let zone = serde_json::to_value(Zone::Graveyard { owner: PlayerId(0) }).unwrap();
@@ -156,8 +155,8 @@ fn chosen_tap_and_graveyard_exile_costs_and_outcome_validation() {
     );
     let view = g.observe_seat(1).view;
     let bound = view.stack[0].bound.as_ref().unwrap();
-    let exile = ChosenCostAction::EXILE_FROM_GRAVEYARD;
-    assert_eq!(bound.action, Some(exile.into()));
+    let from = mtg_core::CostZone::Graveyard;
+    assert_eq!(bound.action, Some(CostChoiceAction::Exile { from }));
     let bears = g.handle_for(PlayerId(1), g.obj(1)).unwrap();
     assert_eq!(bound.objects[0].current, Some(bears));
 
@@ -171,7 +170,7 @@ fn chosen_tap_and_graveyard_exile_costs_and_outcome_validation() {
             &[transmuter, RAPACIOUS_DRAGON],
             "0B Master Transmuter; 0H Rapacious Dragon; 0H Sol Ring; 0B Island; 0B Mountain*5; libs Island*6",
             &format!(
-                "play 1 pay=4,5,6,7,8 check; chk can_act 0={{U}}, {{T}}, return an artifact: Put into play=-; act 0; pay 3; req; chk reason=0:ChosenObjectCost; pickc {returned}; req; chk reason=0:Priority"
+                "play 1 pay=4,5,6,7,8 check; chk can_act 0={{U}}, {{T}}, return an artifact: Put into play=-; act 0; pay 3; req; chk reason=0:Things; pickc {returned}; req; chk reason=0:Priority"
             ),
             &format!("tok 0:Treasure Token={treasures}; zone {put}=H0"),
         );

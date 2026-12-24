@@ -33,7 +33,7 @@ fn entry_hybrid_symbols<'txn>(
             let base = entry_symbols(txn, entry)?;
             spell_symbols(txn, definition, base, entry.declaration.chosen())
         }
-        StackKind::Activated { .. } => (&*txn.entry_activated(entry)?.hybrid_mana).into(),
+        StackKind::Activated { .. } => txn.entry_activated(entry)?.cost().hybrid().into(),
         _ => std::borrow::Cow::Borrowed(&[]),
     })
 }
@@ -56,8 +56,8 @@ impl<'d> PriceSymbols<'d> {
 
     fn option(option: &'d CastOption) -> Self {
         Self {
-            x: option.x,
-            hybrid: &option.hybrid,
+            x: option.cost().xs(),
+            hybrid: option.cost().hybrid(),
         }
     }
 }
@@ -214,7 +214,7 @@ fn validate_cost_lock(txn: &RulesTxn, entry: &StackInstance) -> Result<(), Strin
         // CR 601.2b, 602.2b: an activation's X precedes its hybrid symbols.
         if !entry.declaration.hybrid.is_empty()
             && entry.declaration.x.is_none()
-            && txn.entry_activated(entry)?.announces_x()
+            && txn.entry_activated(entry)?.cost().announces_x()
         {
             return Err("activation announcement order invariant".into());
         }
@@ -235,7 +235,12 @@ fn validate_cost_lock(txn: &RulesTxn, entry: &StackInstance) -> Result<(), Strin
                     .as_ref()
                     .is_none_or(|life| *life >= Quantity::zero())
                     && lock.life.is_some()
-                        == txn.entry_activated(entry)?.cost.computed_life().is_some()
+                        == txn
+                            .entry_activated(entry)?
+                            .cost()
+                            .terms
+                            .computed_life()
+                            .is_some()
             }
             _ => true,
         };

@@ -525,11 +525,11 @@ impl Strategy<'_> {
                 let fund = |cost: &ManaCost| {
                     mana_policy::plan_with_reservations(self.catalog, v, cost, None, &[], reserved)
                 };
-                let mut cost = quote.mana;
+                let mut cost = quote.base;
                 let mut plan = fund(&cost)?;
                 let mut choices = Vec::new();
                 let mut life = Quantity::zero();
-                for symbol in quote.hybrid_mana {
+                for symbol in quote.hybrid {
                     let (choice, (due, paid)) =
                         mana_policy::first_announcement(v, &[symbol], |choice| {
                             let mut due = cost.clone();
@@ -777,10 +777,7 @@ impl Strategy<'_> {
             // CR 107.3f, 118.12: a resolution payment's X is the most the
             // viewer's mana can pay beyond the rest of its price.
             (Reason::AnnounceX, Shape::Number { min, max }) => {
-                let resolution = game
-                    .map(|game| game.quote_resolution_x(v.viewer))
-                    .transpose()?
-                    .flatten();
+                let resolution = game.and_then(|game| game.quote_resolution_x(v.viewer));
                 let planned = match resolution {
                     Some(base) => Quantity::from(
                         self.mana_upper(v)

@@ -325,7 +325,7 @@ pub(super) fn cost_modification(
         spells,
         from: None,
         next,
-        gives: SpellRuleGift::Cost { change, multiplier },
+        gives: SpellRuleGift::Cost(kir::CostChange::of(change, multiplier)),
     };
     if !rule.admitted() {
         return Err(step(S, "spells"));

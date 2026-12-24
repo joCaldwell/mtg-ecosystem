@@ -1,9 +1,10 @@
 //! Fixed chosen-object terms (CR 302.6, 400.3, 602.2b, 701.9, 701.13, 701.20, 701.21, 701.26).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use ChosenCostAction::{Discard, Exile, ReturnToHand, Reveal, Sacrifice, Tap};
+use kir::Act::{Discard, Exile, Return, Reveal, Sacrifice, Tap, Untap};
+use kir::{CostCardZone, Things};
 
-pub(crate) fn lower(cost: &ast::Cost) -> Result<ChosenObjectCost, Failure> {
+pub(crate) fn lower(cost: &ast::Cost) -> Result<Things, Failure> {
     use ast::ObjectFilterCls::Card;
     let gap = || match cost {
         ast::Cost::Sacrifice(_) => unsupported("cost", "unsupported complete sacrifice filter"),
@@ -12,7 +13,16 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<ChosenObjectCost, Failure> {
     if let Some(cost) = takes_all(cost)? {
         return Ok(cost);
     }
-    let (mut action, what) = match cost {
+    match cost {
+        ast::Cost::CollectEvidence(evidence) => {
+            let least = fixed_count(&evidence.amount).filter(|n| *n > 0);
+            return least.map(Things::evidence).ok_or_else(gap);
+        }
+        ast::Cost::Behold(behold) => return beheld(behold).ok_or_else(gap),
+        _ => {}
+    }
+    let mut from = CostCardZone::Graveyard;
+    let (act, what) = match cost {
         ast::Cost::Discard(discard) => match &*discard.what {
             ast::CostDiscardWhat::ObjectRef(what) => (Discard, &**what),
             _ => return Err(gap()),
@@ -24,18 +34,14 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<ChosenObjectCost, Failure> {
             }
             (Tap, &*tap.what)
         }
+        ast::Cost::UntapObjects(untap) => (Untap, &*untap.what),
         ast::Cost::Sacrifice(sacrifice) => (Sacrifice, &*sacrifice.what),
-        // The exiled card's zone is in its filter; the action names it.
-        ast::Cost::Exile(exile) if exile.from.is_none() => (
-            Exile {
-                from: CostCardZone::Graveyard,
-            },
-            &*exile.what,
-        ),
+        // The exiled card's zone is in its filter.
+        ast::Cost::Exile(exile) if exile.from.is_none() => (Exile, &*exile.what),
         ast::Cost::Return(ret)
             if ret.from.is_none() && matches!(ret.owner, ast::CostReturnOwner::Owner) =>
         {
-            (ReturnToHand, &*ret.what)
+            (Return, &*ret.what)
         }
         _ => return Err(gap()),
     };
@@ -44,23 +50,35 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<ChosenObjectCost, Failure> {
     let mut filter = quality.clone();
     let another = match filter.other.take() {
         None => false,
-        Some(true) if action != Discard => true,
+        Some(true) if act != Discard => true,
         _ => return Err(gap()),
     };
-    // "Another creature or an artifact" excludes the source only from
-    // the creature branch. R7 attaches `other` to the whole object union,
-    // while the cost's `another` would apply it to both branches.
+    // "Another creature or an artifact" excludes the source only from the
+    // creature branch; the parser keeps "another creature or artifact" apart,
+    // as one alternative inside `allOf`.
     // Throne of Eldraine Release Notes, Elite Headhunter:
     // https://magic.wizards.com/en/news/feature/throne-eldraine-release-notes-2019-09-20
-    if action == Sacrifice && another && filter.any_of.is_some() {
-        return Err(unsupported(
-            "cost",
-            "unresolved source exclusion across sacrifice alternatives",
-        ));
+    if act == Sacrifice
+        && another
+        && let Some(branches) = filter.any_of.take()
+    {
+        if !present_fields(&filter).is_empty() {
+            return Err(gap());
+        }
+        let mut any_of = vec![];
+        for (at, branch) in branches.iter().enumerate() {
+            any_of.push(kir::Part {
+                filter: crate::operands::lower_cost_permanent_filter(branch)?,
+                zone: CostCardZone::Battlefield,
+                another: at == 0,
+            });
+        }
+        let things = Things::new(act, Pred::default(), 1).number(count);
+        return Ok(Things { any_of, ..things });
     }
     // The action binds the candidate's zone, controller and tap state.
-    let battlefield = action.takes_permanents();
-    let filter = match action {
+    let battlefield = matches!(act, Return | Sacrifice | Tap | Untap);
+    let filter = match act {
         Tap if filter.control == Some(ast::ObjectFilterControl::You)
             && strings(&filter.status) == ["untapped"] =>
         {
@@ -68,7 +86,15 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<ChosenObjectCost, Failure> {
             filter.status = None;
             crate::operands::lower_cost_permanent_filter(&filter)?
         }
-        ReturnToHand if filter.control == Some(ast::ObjectFilterControl::You) => {
+        Untap
+            if filter.control == Some(ast::ObjectFilterControl::You)
+                && strings(&filter.status) == ["tapped"] =>
+        {
+            filter.control = None;
+            filter.status = None;
+            crate::operands::lower_cost_permanent_filter(&filter)?
+        }
+        Return if filter.control == Some(ast::ObjectFilterControl::You) => {
             filter.control = None;
             crate::operands::lower_cost_permanent_filter(&filter)?
         }
@@ -82,34 +108,53 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<ChosenObjectCost, Failure> {
         {
             crate::operands::lower_card_filter(&filter)?
         }
-        Exile { .. } if filter.cls == Some(Card) => {
-            let from = match filter.zone.take().as_deref() {
+        Exile if filter.cls.is_none() && filter.control == Some(ast::ObjectFilterControl::You) => {
+            filter.control = None;
+            from = CostCardZone::Battlefield;
+            crate::operands::lower_cost_permanent_filter(&filter)?
+        }
+        Exile if filter.cls == Some(Card) => {
+            from = match filter.zone.take().as_deref() {
                 Some(zone) if your_graveyard(zone) => CostCardZone::Graveyard,
                 Some(zone) if your_hand(zone) => CostCardZone::Hand,
                 _ => return Err(gap()),
             };
-            action = Exile { from };
             crate::operands::lower_card_filter(&filter)?
         }
         _ => return Err(gap()),
     };
-    if !kir::cost_characteristic_predicate(&filter, battlefield) {
+    if !kir::cost_characteristic_predicate(
+        &filter,
+        battlefield || from == CostCardZone::Battlefield,
+    ) {
         return Err(gap());
     }
-    Ok(ChosenObjectCost {
-        random,
-        minimum_power: None,
-        action,
-        filter,
+    let mut things = Things::new(act, filter, 1).number(count).another(another);
+    if act == Exile {
+        things = things.from(from);
+    }
+    Ok(Things { random, ..things })
+}
+
+/// CR 701.4a: "Behold N [quality]".
+fn beheld(behold: &ast::CostBehold) -> Option<Things> {
+    if behold.exile.is_some() {
+        return None;
+    }
+    let count = fixed_count(&behold.count).filter(|n| *n > 0)?;
+    let mut card = (*behold.quality).clone();
+    card.cls = Some(ast::ObjectFilterCls::Card);
+    Some(Things::beheld(
+        crate::operands::lower_card_filter(&card).ok()?,
+        crate::operands::lower_cost_permanent_filter(&behold.quality).ok()?,
         count,
-        another,
-    })
+    ))
 }
 
 /// CR 118.3, 601.2h, 701.9a, 701.21a: "Discard your hand" and "sacrifice all
 /// [quality] you control": every such card or permanent, chosen by nobody.
-fn takes_all(cost: &ast::Cost) -> Result<Option<ChosenObjectCost>, Failure> {
-    let (action, filter) = match cost {
+fn takes_all(cost: &ast::Cost) -> Result<Option<Things>, Failure> {
+    let (act, filter) = match cost {
         ast::Cost::Discard(discard)
             if discard.random.is_none() && matches!(*discard.what, ast::CostDiscardWhat::Hand) =>
         {
@@ -130,19 +175,12 @@ fn takes_all(cost: &ast::Cost) -> Result<Option<ChosenObjectCost>, Failure> {
         }
         _ => return Ok(None),
     };
-    Ok(Some(ChosenObjectCost {
-        random: false,
-        minimum_power: None,
-        action,
-        filter,
-        count: CostQuantity::All,
-        another: false,
-    }))
+    Ok(Some(Things::new(act, filter, 1).number(CostN::All)))
 }
 
 /// CR 602.2b, 701.26a: "Tap any number of other untapped creatures you
 /// control with total power N or greater". Any other wording keeps the gap.
-fn total_power(what: &ast::ObjectRef) -> Option<ChosenObjectCost> {
+fn total_power(what: &ast::ObjectRef) -> Option<Things> {
     let ast::ObjectRef::Filter(what) = what else {
         return None;
     };
@@ -176,12 +214,5 @@ fn total_power(what: &ast::ObjectRef) -> Option<ChosenObjectCost> {
     );
     let yours = candidates.control.take() == Some(ast::ObjectFilterControl::You);
     let filter = crate::operands::lower_cost_permanent_filter(&candidates).ok()?;
-    (others && yours && filter == Pred::creatures()).then(|| ChosenObjectCost {
-        random: false,
-        minimum_power: Some(minimum),
-        action: Tap,
-        filter,
-        count: CostQuantity::fixed(1),
-        another: true,
-    })
+    (others && yours && filter == Pred::creatures()).then(|| Things::crewed_by(minimum))
 }

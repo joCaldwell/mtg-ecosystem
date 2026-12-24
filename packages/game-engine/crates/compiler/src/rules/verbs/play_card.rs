@@ -16,7 +16,7 @@ use super::*;
 /// pays: nothing, or the card's own costs.
 pub(super) fn offered(
     effect: &ast::EffectPlayCard,
-) -> Result<(&ast::CardPlayInstruction, kir::PlayCost), Failure> {
+) -> Result<(&ast::CardPlayInstruction, Option<kir::PlayPrice>), Failure> {
     let ast::EffectPlayCard {
         optional,
         decided_by,
@@ -93,9 +93,11 @@ pub(super) fn offered(
     };
     // CR 118.9: no alternative but "without paying its mana cost".
     let cost = match alternative_cost.as_deref() {
-        Some(ast::CardPlayInstructionAlternativeCost::WithoutManaCost(_)) => kir::PlayCost::Free,
+        Some(ast::CardPlayInstructionAlternativeCost::WithoutManaCost(_)) => {
+            Some(kir::PlayPrice::free())
+        }
         Some(other) => return Err(operand("play_card_cost", variant(other))),
-        None => kir::PlayCost::Printed,
+        None => None,
     };
     Ok((instruction, cost))
 }

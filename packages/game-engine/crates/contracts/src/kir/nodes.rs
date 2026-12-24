@@ -3,7 +3,7 @@
 //! - `walk`: tree walking, child addressing, and continuation provenance for `Cond` and `Node`.
 //! - `helpers`: helper methods and pattern queries on control nodes and choice types.
 use super::*;
-use crate::{ColorHybridSymbol, CostTerm, ModalSpell, SpellProgram, TriggeredAbility};
+use crate::{ModalSpell, SpellProgram, TriggeredAbility};
 
 mod helpers;
 mod walk;
@@ -60,8 +60,7 @@ pub enum Cond {
         value: Quantity,
     },
     /// CR 118.12: "If [a player] does, doesn't or can't" after an earlier
-    /// named decision (an [`Node::Optional`], [`Node::IfPays`] or
-    /// [`Node::UnlessPays`]) reads the decision recorded there, regardless
+    /// named decision (an [`Node::Optional`] or [`Node::Pay`]) reads the decision recorded there, regardless
     /// of what events actually occurred.
     Past {
         of: Past,
@@ -150,25 +149,6 @@ impl Domain {
         Self::Players { players, from_you }
     }
 }
-
-/// CR 118.12 and 608.2h: the mana the resolving instruction asks for.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ManaRequirement {
-    pub generic: Amount,
-    pub colored: Vec<Color>,
-    /// CR 107.4h: its {S}.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub parts: Vec<crate::ManaPart>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub hybrid_mana: Vec<ColorHybridSymbol>,
-    /// CR 106.6, 107.3: the printed cost has an {X}, whoever chose it and
-    /// whatever it is; `generic` holds its amount.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub contains_x: bool,
-}
-
-pub type ResolutionCost = CostTerm<ManaRequirement, Amount>;
 
 /// Who settles a resolving [`Node::Choose`].
 #[mtg_de::via_value(crate)]
@@ -394,30 +374,6 @@ pub enum InspectVisibility {
     Unshown,
 }
 
-/// CR 107.3: the X of one resolution payment, bound as `var` in the payment
-/// and in the instruction it buys. `value` is read outside that binding.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct PaidX {
-    pub var: u32,
-    pub value: PaidXValue,
-}
-
-/// Where a payment's X gets its value.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum PaidXValue {
-    /// CR 107.3f: nothing else defines it, so the payer chooses it as they
-    /// start to pay, up to the printed `maximum`.
-    Chosen {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        maximum: Option<Amount>,
-    },
-    /// CR 107.3c, 608.2h: the text defines it, so nobody chooses it; it is
-    /// read once, as the payment is offered.
-    Defined { amount: Amount },
-}
-
 /// Control over verbs. A node is performed in written order (CR 608.2c).
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -500,33 +456,10 @@ pub enum Node {
         visibility: InspectVisibility,
         body: Box<Node>,
     },
-    /// CR 118.12a: perform `node` unless `payer` pays.
-    UnlessPays {
-        payer: PlayerExpr,
-        payment: ResolutionCost,
-        /// CR 702.24a: the payer pays `payment` this many times, all of them
-        /// or none, choosing for each. It is counted as the payment is
-        /// offered (CR 608.2h).
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        times: Option<Amount>,
-        node: Box<Node>,
-    },
-    /// CR 118.12, 608.2c: perform `node` if `payer` starts to pay the cost.
-    IfPays {
-        payer: PlayerExpr,
-        payment: ResolutionCost,
-        /// A player who can pay must start payment.
-        #[serde(default, skip_serializing_if = "is_false")]
-        required: bool,
-        /// CR 107.3: the X `payment` and `node` read.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        x: Option<PaidX>,
-        /// CR 107.3f: "may pay {G} up to three times": `payment` is paid
-        /// this many times, the X its payer chooses.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        times: Option<Amount>,
-        node: Box<Node>,
-    },
+    /// CR 118.12: one player is asked for a price. What they did is its
+    /// entry's decision, which "if you do", "unless" and "when you do" read
+    /// as the steps after it ([`Node::bought`]).
+    Pay(Pay),
     /// CR 603.7: create a triggered ability that waits for its event. It sits
     /// on no card, so it functions from the command zone.
     Delayed {
@@ -600,22 +533,16 @@ pub enum TakeFrom {
     Became,
 }
 
-#[mtg_de::via_value(crate)]
+/// CR 603.12, 603.12a: the step saved as `of` was performed: its result
+/// amount is positive ([`super::performed_producer`]), or its price was paid
+/// (CR 118.12). A move's destination is its own verb's. With a `filter`,
+/// "When you discard a nonland card this way": its one object was such a card.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "performed", rename_all = "snake_case", deny_unknown_fields)]
-pub enum ReflexiveWhen {
-    /// CR 118.12, 603.12: the enclosing `IfPays` payment was made. Its
-    /// decision is the event, so this is admitted only as that body.
-    Paid,
-    /// CR 603.12, 603.12a: the action saved as `of` was performed: its
-    /// result amount is positive ([`super::performed_producer`]). A move's
-    /// destination is its own verb's. With a `filter`, "When you discard a
-    /// nonland card this way": its one object was such a card.
-    Did {
-        of: Past,
-        #[serde(default, skip_serializing_if = "Pred::is_empty")]
-        filter: Pred,
-    },
+#[serde(deny_unknown_fields)]
+pub struct ReflexiveWhen {
+    pub of: Past,
+    #[serde(default, skip_serializing_if = "Pred::is_empty")]
+    pub filter: Pred,
 }
 
 /// The child edges of a [`Node`] a walk follows. Every walk enters each

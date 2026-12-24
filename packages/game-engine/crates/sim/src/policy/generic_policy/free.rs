@@ -244,8 +244,8 @@ impl<'a> Reader<'a> {
                 body,
                 up_to: false,
             }),
-            Node::IfPays { payer, .. } | Node::UnlessPays { payer, .. } => {
-                payment |= self.seat(payer) != Some(false);
+            Node::Pay(pay) => {
+                payment |= self.seat(&pay.who) != Some(false);
             }
             _ => {}
         });

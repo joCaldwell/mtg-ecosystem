@@ -49,6 +49,11 @@ pub enum Together {
         stat: kir::Stat,
         amount: kir::Amount,
     },
+    /// CR 702.122a: "with total power 4 or greater", of what a cost takes.
+    TotalAtLeast {
+        stat: kir::Stat,
+        amount: kir::Amount,
+    },
 }
 
 /// What two members of a group are compared by.

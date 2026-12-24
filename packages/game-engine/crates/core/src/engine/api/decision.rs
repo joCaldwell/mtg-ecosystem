@@ -153,8 +153,8 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
             let required = txn.required_option(entry)?;
             let needed = |key: &cast::OptionRef| required.is_some_and(|required| key.is(required));
             group(1, &|(key, _)| needed(key));
-            // CR 118.8: exactly one branch of a required choice.
-            group(1, &|(_, option)| option.branch());
+            // CR 118.8: exactly one cost of a required choice.
+            group(1, &|(key, _)| key.one_of());
             // CR 702.174a: one opponent.
             group(0, &|(key, _)| key.opponent().is_some() && !needed(key));
             // CR 118.9a: one alternative cost.
@@ -323,14 +323,7 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                 1,
             )
         }
-        Frame::ResolutionPayment { frame, payment } => {
-            txn.resolution_payment_request(frame.stack_id, payment)?
-        }
-        Frame::SpecialAction { payment } => txn.special_action_request(payment)?,
-        Frame::DeclarationPayment { payment } if txn.declaration_options_moot(payment) => {
-            return Ok(None);
-        }
-        Frame::DeclarationPayment { payment } => txn.declaration_payment_request(payment)?,
+        Frame::Paying { payment } => return payment::paying::request(txn, payment),
         Frame::ManaAbility { activation } => return txn.permanent_mana_request(activation),
         Frame::ManaTrigger { mana } => return txn.mana_child_request(mana),
         Frame::CommanderReturn {

@@ -58,7 +58,7 @@ pub enum EntryQuestion {
     Give {
         entrant: ObjectId,
         objects: Vec<ObjectId>,
-        cost: mtg_contracts::ChosenObjectCost,
+        cost: mtg_contracts::kir::Things,
         optional: bool,
     },
     /// CR 614.12a: whether an entrant takes these counters, or has the

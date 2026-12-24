@@ -93,8 +93,7 @@ impl Walk<'_, '_> {
     }
 
     /// Scope and type of every operand of a verb. Total over [`Verb`].
-    /// The body of a single-child control node (`If`, `Optional`, `IfPays`,
-    /// `UnlessPays`): it reads the entries its enclosing sequence saved
+    /// The body of a single-child control node (`If`, `Optional`): it reads the entries its enclosing sequence saved
     /// before it (CR 608.2c).
     pub(super) fn control_body(&mut self, node: &Node, in_control: bool) -> Result<(), KirError> {
         self.node(node, in_control)
@@ -440,7 +439,7 @@ impl Walk<'_, '_> {
         } else {
             self.control_player(chooser, !own_draw)?;
             if !own_draw && !own_copy {
-                self.decider(chooser, false)?;
+                self.decider(chooser)?;
             }
         }
         // CR 118.3, 608.2d: the continuation decides before asking
@@ -542,7 +541,9 @@ impl Walk<'_, '_> {
             (Domain::Players { .. }, _) => {
                 // CR 608.2d: one member needs no distribution. Only
                 // the proved actions have a durable address here.
-                distributable = self.at_most_one_member(over) || node.pays_any();
+                distributable = self.at_most_one_member(over)
+                    || node.pays_any()
+                    || signatures::asks_each_player(var, body);
                 let once = self
                     .chosen_opponent
                     .is_some_and(|(_, member)| member == var)

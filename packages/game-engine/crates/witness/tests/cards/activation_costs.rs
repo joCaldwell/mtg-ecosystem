@@ -1,5 +1,5 @@
 //! CR 118.7d, 601.2f, 602.2b, 605.1a: activated/spell cost changes, floors, target-dependent equip, and mana ability locks.
-use mtg_contracts::kir::SpellCostChange;
+use mtg_contracts::kir::ManaChange;
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, setup};
 
@@ -95,7 +95,7 @@ fn own_and_multiplied_cost_changes() {
         exec(&mut g, tail);
     }
     let mut stone = mtg_witness::lower(LORESEEKERS_STONE);
-    stone.activated[0].cost_changes[0].change = SpellCostChange::Increase {
+    stone.activated[0].cost_changes[0].by = ManaChange::Increase {
         mana: ManaCost::new(0, vec![Color::B]),
     };
     let mut g = mtg_witness::board_defs([stone])

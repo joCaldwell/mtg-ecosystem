@@ -71,18 +71,36 @@ fn that_many() -> ast::ModalCount {
     }))
 }
 
-/// CR 601.2b, 702.33d: "this spell was kicked" reads the caster's announced
-/// intention to pay this spell's own kicker.
-fn this_spell_kicked(condition: &ast::Condition) -> bool {
-    matches!(condition, ast::Condition::Kicked(kicked)
-        if matches!(kicked.what.as_ref(), ast::ObjectRef::This(source) if source.noun == "spell")
-            && turn_facts::kicked_cost(kicked).is_some())
+/// CR 601.2b, 702.33d, 702.194b: "this spell was kicked" reads the caster's
+/// announced intention to pay this spell's own kicker, and so with the other
+/// keywords this names, each with its printed words.
+fn this_spell_paid(condition: &ast::Condition) -> Option<(CastKeyword, &'static str)> {
+    use ast::LinkedChoiceKeyword as Linked;
+    let (what, keyword) = match condition {
+        ast::Condition::Kicked(kicked) if kicked.kicker_cost.is_none() => {
+            turn_facts::kicked_cost(kicked)?;
+            (kicked.what.as_ref(), CastKeyword::Kicker)
+        }
+        ast::Condition::KeywordChoice(choice) => match choice.keyword {
+            Linked::Bargain => (choice.what.as_deref()?, CastKeyword::Bargain),
+            Linked::Teamwork => (choice.what.as_deref()?, CastKeyword::Teamwork),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let words = match keyword {
+        CastKeyword::Bargain => "this spell was bargained",
+        CastKeyword::Teamwork => "this spell was cast using teamwork",
+        _ => "this spell was kicked",
+    };
+    let this = matches!(what, ast::ObjectRef::This(source) if source.noun == "spell");
+    this.then_some((keyword, words))
 }
 
 /// A paid cost changes the count with no printed permission ("choose both
 /// instead"). The header below certifies its exact words.
 pub(super) fn mandatory_alternate(condition: &ast::Condition) -> bool {
-    super::costs::this_spell_cost_paid(condition) || this_spell_kicked(condition)
+    super::costs::this_spell_cost_paid(condition) || this_spell_paid(condition).is_some()
 }
 
 /// CR 601.2b, 603.3c, 700.2a-b: "Choose one. If [condition], [count]
@@ -110,9 +128,12 @@ fn conditional(
                 chosen_options: cast_options::own_sentence(),
             }
         }
-        (Header::Spell, "this spell was kicked") if this_spell_kicked(clause) => {
+        (Header::Spell, printed)
+            if let Some((keyword, words)) = this_spell_paid(clause)
+                && words == printed =>
+        {
             ModalCountCondition::ChosenOption {
-                chosen_options: cast_options::own(CastKeyword::Kicker),
+                chosen_options: cast_options::own(keyword),
             }
         }
         // A trigger's modes are chosen as it is put on the stack, so its

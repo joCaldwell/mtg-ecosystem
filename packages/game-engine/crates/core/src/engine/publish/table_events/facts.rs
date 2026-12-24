@@ -90,9 +90,10 @@ fn prevented(facts: &OccurrenceResult) -> Vec<Beat> {
 
 /// CR 508.1h-j, 509.1d-f: what the declaration made from `before` cost.
 pub(super) fn declaration_cost(before: &RulesTxn) -> Option<VisibleDeclarationCost> {
-    let Frame::DeclarationPayment { payment } = &before.state.rules.frame else {
+    let Frame::Paying { payment } = &before.state.rules.frame else {
         return None;
     };
+    payment.declaration()?;
     let (mana, life) = (payment.due(), payment.life());
     (!mana.is_zero() || life > Quantity::zero()).then_some(VisibleDeclarationCost { mana, life })
 }

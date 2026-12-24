@@ -29,7 +29,7 @@ fn each_required_cost_and_each_branch_is_paid() {
             "the same choice discards a card, never the spell itself",
             &[BITTER_TRIUMPH],
             "any; 0H Bitter Triumph; 0H Forest*2; 0B Swamp*2; 1B Grizzly Bears",
-            "cast 0; add_cost 0; t 5; pay 3,4; chk reason=0:ChosenObjectCost; chk no_offer=0; recover; pickc 1; settle",
+            "cast 0; add_cost 0; t 5; pay 3,4; chk reason=0:Things; chk no_offer=0; recover; pickc 1; settle",
             "zone 5=G1; zone 1=G0; zone 2=H0; life 0=40",
         ),
         (
@@ -43,7 +43,7 @@ fn each_required_cost_and_each_branch_is_paid() {
             "two cards are discarded together",
             &[REUNION],
             "any; 0H Cathartic Reunion; 0H Forest*3; 0B Mountain*2; libs Forest*4",
-            "cast 0; pay 4,5; chk reason=0:ChosenObjectCost; chk offer_slot 0=2..2; pickc 1,2; settle",
+            "cast 0; pay 4,5; chk reason=0:Things; chk offer_slot 0=2..2; pickc 1,2; settle",
             "zone 1=G0; zone 2=G0; zone 3=H0; hand 0=4",
         ),
         (

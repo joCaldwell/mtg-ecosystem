@@ -129,6 +129,7 @@ pub(super) fn follow(txn: &mut RulesTxn) -> Result<bool, String> {
                 occurrences.push(ProposedEvent::ChangeFace {
                     object: permanent.id,
                     change: FaceChange::OtherPrintedFace,
+                    x: None,
                 });
             }
         }

@@ -67,12 +67,8 @@ impl Driver {
             keyword: None,
             name: None,
             functioning_zone: FunctioningZone::Battlefield,
-            x_mana: 0,
-            spend_only: None,
-            tap_generic: false,
-            hybrid_mana: vec![],
             restriction: None,
-            cost: ActivationCost(vec![CostTerm::TapSource]),
+            price: Cost::of(None, vec![CostTerm::Tap]).into(),
             program: SpellProgram {
                 timing: SpellTiming::Instant,
                 resolution: SpellResolution::Instructions,

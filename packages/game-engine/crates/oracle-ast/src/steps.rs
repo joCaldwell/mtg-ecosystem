@@ -115,6 +115,7 @@ pub enum PrintedSymbol<'a> {
     Mana(&'a [String]),
     OneMana(&'a str),
     Tap,
+    Untap,
     Energy(&'a Amount),
 }
 
@@ -4207,6 +4208,13 @@ impl Visit for CostTapSelf {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.printed.is_none() { return; }
         walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::Tap));
+    }
+}
+
+impl Visit for CostUntapSelf {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.printed.is_none() { return; }
+        walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::Untap));
     }
 }
 
@@ -14129,6 +14137,7 @@ impl Visit for Cost {
             Self::ManaAmount(member) => member.visit(path, walk),
             Self::ManaCostOf(member) => member.visit(path, walk),
             Self::TapSelf(member) => member.visit(path, walk),
+            Self::UntapSelf(member) => member.visit(path, walk),
             Self::Energy(member) => member.visit(path, walk),
             Self::PayLife(member) => member.visit(path, walk),
             Self::HaveGainLife(member) => member.visit(path, walk),

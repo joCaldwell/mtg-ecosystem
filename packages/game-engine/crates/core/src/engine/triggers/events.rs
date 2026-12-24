@@ -1,7 +1,7 @@
 //! Trigger event witnesses and the role/fact projections derived from them.
 use super::{
     ActivationOccurrence, BlockPair, CastOccurrence, CopyOccurrence, EventObjectEvidence,
-    PaidResolutionCost, WitnessMember, cast_zone_holds,
+    WitnessMember, cast_zone_holds,
 };
 use crate::engine::history_query::{self, HistoryId};
 use crate::engine::{
@@ -124,6 +124,9 @@ pub enum TriggerEventWitness {
         /// typecycling cost.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         cycled: bool,
+        /// CR 107.3a: the X announced for that cost.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        x: Option<Quantity>,
         /// CR 701.9a: who controls the spell or ability whose instruction,
         /// or cost to escape it, the discard was.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -291,15 +294,20 @@ pub enum TriggerEventWitness {
     BecameStatus {
         status: mtg_contracts::kir::ObjectStatus,
         object: Box<ObjectBefore>,
+        /// CR 107.3a: the X announced for turning it face up.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        x: Option<Quantity>,
     },
     PermanentLeftGame {
         object: ObjectId,
         owner: PlayerId,
     },
-    /// CR 118.12, 603.12: the resolution payment an `IfPays` decision made.
+    /// CR 118.12, 603.12: a resolving instruction's price was paid.
     ResolutionPaid {
         player: PlayerId,
-        payment: PaidResolutionCost,
+        /// The first permanent it sacrificed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gone: Option<ObjectId>,
         /// CR 107.3f: the X the payer chose.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         x: Option<Quantity>,
@@ -685,6 +693,7 @@ impl TriggerEventWitness {
                 Self::BecameStatus {
                     status: kir::ObjectStatus::FaceUp,
                     object,
+                    ..
                 },
                 Role::TurnedFaceUp,
             )
@@ -692,10 +701,11 @@ impl TriggerEventWitness {
                 Self::BecameStatus {
                     status: kir::ObjectStatus::Transformed,
                     object,
+                    ..
                 },
                 Role::Transformed,
             ) => object,
-            (Self::BecameStatus { status, object }, Role::Subject)
+            (Self::BecameStatus { status, object, .. }, Role::Subject)
                 if !matches!(
                     status,
                     kir::ObjectStatus::FaceUp | kir::ObjectStatus::Transformed
@@ -724,12 +734,7 @@ impl TriggerEventWitness {
             // CR 603.12, 608.2h: the permanent a reflexive payment sacrificed.
             (
                 Self::ResolutionPaid {
-                    payment:
-                        PaidResolutionCost::Object {
-                            action: mtg_contracts::ChosenCostAction::Sacrifice,
-                            object,
-                        },
-                    ..
+                    gone: Some(object), ..
                 },
                 Role::Sacrificed,
             ) => return Some(appearance(*object, Zone::Battlefield)),

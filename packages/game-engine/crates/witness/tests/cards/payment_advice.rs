@@ -165,7 +165,7 @@ fn activate(
 
 /// CR 601.2g-h, 602.2b, 605.3, 608.2d: payment advice plans and executes spell, ability, and unless-pays costs.
 #[test]
-fn payment_advice_plans_spells_abilities_and_resolution_payments() {
+fn payment_advice_plans_spells_abilities_and_resolving_costs() {
     let mut g = setup(
         &[BIOMASS_MUTATION],
         "any; empty; 0H Biomass Mutation; 0B Forest*2; 0B Island; 0B Gilded Lotus",
@@ -765,7 +765,7 @@ fn payment_advice_pays_what_it_names() {
             &chosen_tap[..],
             "any; 0B Selesnya Evangel; 0B Llanowar Elves; 0B Sol Ring",
             "act 0",
-            "chk reason=0:ChosenObjectCost; chk tap 1=n; pickc 1",
+            "chk reason=0:Things; chk tap 1=n; pickc 1",
         ),
         (
             // CR 601.2g-h: what makes the mana is then sacrificed with the rest.

@@ -110,7 +110,7 @@ pub(super) fn play_permission_admitted(
     };
     let gains = riders.iter().filter(|r| r.program().is_some()).count();
     if use_limit.is_some_and(|limit| limit.maximum == 0)
-        || !cost.as_ref().is_none_or(PermissionCost::valid)
+        || !cost.as_ref().is_none_or(PlayPrice::valid)
         || !riders.iter().all(|rider| rider.admitted(*action))
         || gains > 1
         // CR 116.2a: playing a land pays nothing.
@@ -140,7 +140,7 @@ pub(super) fn play_permission_admitted(
                 && (plain && *zone == PlayZone::OwnLibraryTop
                     || definition.layout == crate::FaceLayout::Single)
                 && cost.as_ref().is_none_or(|cost| {
-                    cost.alternative.is_none()
+                    !cost.replaces()
                         || (use_limit.is_none()
                             && *zone == PlayZone::OwnGraveyard
                             && cost.own_mana_flashback())

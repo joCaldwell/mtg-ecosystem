@@ -125,8 +125,8 @@ fn short(
 
 /// CR 118.3: the source, for an activation that taps it.
 fn tapped_source(txn: &RulesTxn, entry: &StackInstance) -> Option<Option<ObjectId>> {
-    let taps =
-        entry.kind.activated().is_some() && txn.entry_activated(entry).ok()?.cost.taps_source();
+    let taps = entry.kind.activated().is_some()
+        && txn.entry_activated(entry).ok()?.cost().terms.taps_source();
     Some(entry.source.filter(|_| taps))
 }
 
@@ -334,8 +334,8 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
             return options_short(txn, d);
         }
         (Reason::AnnounceX, Frame::AnnounceX { .. }) => return highest_x(txn, d),
-        (Reason::OptionalEffect, Frame::ResolutionPayment { payment, .. }) => {
-            return offer_short(txn, d, &payment.cost)?.then_some(ManaHint::Insufficient);
+        (Reason::OptionalEffect, Frame::Paying { payment }) => {
+            return offer_short(txn, d, &payment.due())?.then_some(ManaHint::Insufficient);
         }
         // CR 608.2g: a resolving instruction offers these casts.
         (Reason::OptionalEffect, Frame::Kernel { task }) if task.has_play_choice() => Some(task),
@@ -357,7 +357,7 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
                 let (cost, open) = txn.activation_bound(*object, player, activated).ok()??;
                 let open = drops::both(open, reach.activation_cut(*object, activated)?);
                 let cost = open.least(cost)?;
-                let marks = payments::CostMarks::of(&cost).with_x(activated.x_mana > 0);
+                let marks = payments::CostMarks::of(&cost).with_x(activated.cost().xs() > 0);
                 let use_on = payments::ManaUse::activation(
                     txn,
                     player,
@@ -369,7 +369,7 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
                 .ok()?;
                 let spend = use_on.spend();
                 let supply = ceiling.for_use(|| Ok(use_on));
-                let tapping = activated.cost.taps_source().then_some(*object);
+                let tapping = activated.cost().terms.taps_source().then_some(*object);
                 let ways = (false, payments::activation_tap_keywords(activated));
                 let purse = Purse::new(txn, player, ways, spend, tapping, &supply)?;
                 return purse.short(&cost)?.then_some(i as u32);
@@ -388,8 +388,10 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
             };
             if let Some((kind, object)) = special {
                 let cost = txn.special_action_cost(kind, player, object).ok()?;
-                let use_on = face_down::special_action_use(txn, player, kind, object).ok()?;
-                let due = use_on.due(&cost);
+                let mana = cost.mana?;
+                let marks = payments::CostMarks::of(&mana.base).with_x(mana.xs > 0);
+                let use_on = payments::ManaUse::special(txn, player, kind, object, marks).ok()?;
+                let due = use_on.due(&mana.base);
                 let supply = ceiling.for_use(|| Ok(use_on));
                 return short(txn, player, &due, supply.all, 0)?.then_some(i as u32);
             }
@@ -427,7 +429,7 @@ fn short_options(txn: &RulesTxn, entry: &StackInstance, purse: &Purse) -> Option
     let alternatives = txn.offers_alternative(entry).ok()?;
     let mut short = vec![];
     for (i, (key, option)) in (0..).zip(txn.offered_optional_costs(entry).ok()?) {
-        if !option.alternative() && alternatives || option.mana.is_none() {
+        if !option.alternative() && alternatives || option.cost().mana.is_none() {
             continue;
         }
         let mut declared = entry.declaration.clone();

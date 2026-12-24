@@ -2,7 +2,7 @@
 use std::collections::BTreeMap;
 
 use mtg_contracts::{
-    ChosenCostAction, KeywordAbility, TargetSpec,
+    Act, KeywordAbility, TargetSpec,
     kir::{CounterKind, StaticEffect},
 };
 
@@ -723,9 +723,9 @@ fn entry_question_decision(
             txn.pick_up_to(player, Reason::Sacrifice, objects)
         }
         EntryQuestion::Give { objects, cost, .. } => {
-            let count = cost.fixed_count().unwrap_or_default() as usize;
-            let reason = match cost.action {
-                ChosenCostAction::Discard => Reason::ResolveDiscard,
+            let count = cost.count().unwrap_or_default() as usize;
+            let reason = match cost.act {
+                Act::Discard => Reason::ResolveDiscard,
                 _ => Reason::Sacrifice,
             };
             txn.pick_objects(player, reason, objects, count)
@@ -840,7 +840,7 @@ fn entry_answer_offered(question: &EntryQuestion, answer: &EntryAnswer) -> bool 
             EntryAnswer::Give { objects: given },
         ) => {
             subset(objects, given)
-                && (given.len() == cost.fixed_count().unwrap_or_default() as usize
+                && (given.len() == cost.count().unwrap_or_default() as usize
                     || *optional && given.is_empty()
                     || cost.picked_count())
         }

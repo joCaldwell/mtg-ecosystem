@@ -139,19 +139,10 @@ pub enum Frame {
         cast: Casting,
         counter_source: Option<ObjectId>,
     },
-    ResolutionPayment {
-        frame: Resolving,
-        payment: ResolutionPayment,
+    /// CR 118.12: a player asked for a cost that has no announcement.
+    Paying {
+        payment: Box<Paying>,
     },
-    /// CR 116.2b, 702.37e: paying a morph cost to turn a permanent face up.
-    SpecialAction {
-        payment: face_down::SpecialPayment,
-    },
-    /// CR 508.1h–j, 509.1d–f: paying a declaration's locked-in cost.
-    DeclarationPayment {
-        payment: declaration_cost::DeclarationPayment,
-    },
-
     ManaAbility {
         activation: Box<ManaActivation>,
     },
@@ -233,7 +224,7 @@ pub enum Frame {
     Payment {
         cast: Casting,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        order: Option<activation_payment::PaymentOrder>,
+        order: Option<payment::PaymentOrder>,
     },
     Resolve {
         frame: Resolving,

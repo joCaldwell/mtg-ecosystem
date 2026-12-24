@@ -182,7 +182,7 @@ fn performed_movement<'a>(
     of: u32,
 ) -> Option<&'a MoveOutcome> {
     let Node::Reflexive {
-        when: kir::ReflexiveWhen::Did { of: performed, .. },
+        when: kir::ReflexiveWhen { of: performed, .. },
         ..
     } = trigger
     else {

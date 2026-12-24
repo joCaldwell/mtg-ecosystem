@@ -9,11 +9,39 @@ use super::*;
 
 pub(crate) mod chosen;
 
+/// CR 701.17a: "Mill N cards" from the payer's own library.
+pub(super) fn mill_term(mill: &ast::CostMill) -> Result<CostTerm, Failure> {
+    Ok(CostTerm::Top {
+        exile: false,
+        n: CostN::of(fixed_positive_amount(&mill.amount)?),
+    })
+}
+
+/// "Exile the top N cards of your library".
+pub(super) fn exile_top(cost: &ast::Cost) -> Option<Result<CostTerm, Failure>> {
+    let ast::Cost::Exile(exile) = cost else {
+        return None;
+    };
+    let ast::ObjectRef::LibraryCards(cards) = &*exile.what else {
+        return None;
+    };
+    let top = cards.position == ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition::Top;
+    (top && exile.from.is_none() && your_zone(&cards.of, ast::Zone::Library)).then(|| {
+        Ok(CostTerm::Top {
+            exile: true,
+            n: CostN::of(fixed_positive_amount(&cards.count)?),
+        })
+    })
+}
+
 /// CR 107.14. Energy always charges the payer, never the source.
-pub(super) fn energy<M, A>(pay: &ast::CostEnergy) -> Result<CostTerm<M, A>, Failure> {
-    Ok(CostTerm::RemovePlayerCounters {
-        counter: kir::PlayerCounterKind::Energy,
-        amount: fixed_positive_amount(&pay.amount)?,
+pub(super) fn energy(pay: &ast::CostEnergy) -> Result<CostTerm, Failure> {
+    Ok(CostTerm::Player {
+        kind: kir::PlayerCounterKind::Energy,
+        n: match &*pay.amount {
+            ast::Amount::X(_) => CostN::X,
+            fixed => CostN::of(fixed_positive_amount(fixed)?),
+        },
     })
 }
 
@@ -29,14 +57,14 @@ pub(super) fn chosen_objects(what: &ast::ObjectRef) -> Option<(&ast::ObjectFilte
 }
 
 /// CR 107.3a, 601.2b: "N [filter]" or "X [filter]", X being announced.
-pub(super) fn chosen_quantity(what: &ast::ObjectRef) -> Option<(&ast::ObjectFilter, CostQuantity)> {
+pub(super) fn chosen_quantity(what: &ast::ObjectRef) -> Option<(&ast::ObjectFilter, CostN)> {
     let (filter, count) = chosen_ref(what)?;
     match count {
-        ast::Amount::X(_) => Some((filter, CostQuantity::X)),
-        count if any_number(count) => Some((filter, CostQuantity::AnyNumber)),
+        ast::Amount::X(_) => Some((filter, CostN::X)),
+        count if any_number(count) => Some((filter, CostN::Any)),
         _ => Some((
             filter,
-            CostQuantity::fixed(fixed_count(count).filter(|n| *n > 0)?),
+            CostN::of(i64::from(fixed_count(count).filter(|n| *n > 0)?)),
         )),
     }
 }
@@ -46,9 +74,18 @@ fn any_number(count: &ast::Amount) -> bool {
     matches!(count, ast::Amount::Chosen(chosen) if chosen.minimum == 0 && chosen.maximum.is_none())
 }
 
-/// CR 107.3a: a chosen-object cost term whose count is the announced X.
-pub(crate) fn counts_x(cost: &ast::Cost) -> bool {
+/// CR 107.3a: the cost's number is an X its payer announces.
+pub(crate) fn prints_x(cost: &ast::Cost) -> bool {
     let what = match cost {
+        ast::Cost::Waterbend(bend) => return bend.symbols.iter().any(|symbol| symbol == "X"),
+        ast::Cost::Energy(pay) => return matches!(*pay.amount, ast::Amount::X(_)),
+        ast::Cost::PayLife(pay) => {
+            return pay.multiplier.is_none() && matches!(*pay.amount, ast::Amount::X(_));
+        }
+        ast::Cost::RemoveCounters(remove) => {
+            return matches!(&*remove.count, ast::CostRemoveCountersCount::Amount(count)
+                if matches!(**count, ast::Amount::X(_)));
+        }
         ast::Cost::Sacrifice(c) => &*c.what,
         ast::Cost::TapObjects(c) => &*c.what,
         ast::Cost::Exile(c) => &*c.what,
@@ -60,7 +97,7 @@ pub(crate) fn counts_x(cost: &ast::Cost) -> bool {
         },
         _ => return false,
     };
-    matches!(chosen_quantity(what), Some((_, CostQuantity::X)))
+    matches!(chosen_quantity(what), Some((_, CostN::X)))
 }
 
 fn chosen_ref(what: &ast::ObjectRef) -> Option<(&ast::ObjectFilter, &ast::Amount)> {
@@ -262,9 +299,12 @@ fn spelled(
         let term = line.text.get(start..term_end).ok_or_else(mismatch)?;
         // CR 602.1a: the second sacrifice can share the first verb.
         // Its recorded object must then occupy the entire second term.
-        let elided = joined
+        let elided = !term.starts_with("Sacrifice ")
             && matches!(cost, ast::Cost::Sacrifice(_))
-            && matches!(&costs[index - 1], ast::Cost::Sacrifice(_))
+            && matches!(
+                index.checked_sub(1).map(|prior| &costs[prior]),
+                Some(ast::Cost::Sacrifice(_))
+            )
             && line.span(index, "/what") == Some(start..term_end);
         if joined && !elided && !chosen && span != Some(start..term_end) {
             return Err(mismatch());
@@ -278,6 +318,9 @@ fn spelled(
             if !tail.is_empty() {
                 return Err(mismatch());
             }
+        } else if tail.starts_with(", and ") {
+            joined = true;
+            start = term_end + ", and ".len();
         } else if tail.starts_with(", ") {
             joined = false;
             start = term_end + 2;
@@ -301,6 +344,14 @@ fn printed_term(
 ) -> Result<bool, Failure> {
     Ok(match cost {
         ast::Cost::TapSelf(_) => term == "{T}",
+        ast::Cost::UntapSelf(_) => term == "{Q}",
+        ast::Cost::UntapObjects(_) => term.starts_with("Untap "),
+        ast::Cost::Mill(_) => term.starts_with("Mill "),
+        ast::Cost::Exert(_) => term.starts_with("Exert "),
+        ast::Cost::Behold(_) => term.starts_with("Behold "),
+        ast::Cost::CollectEvidence(evidence) => {
+            fixed_count(&evidence.amount).is_some_and(|n| term == format!("Collect evidence {n}"))
+        }
         ast::Cost::Mana(mana) => {
             term == unmultiplied(mana)?
                 .iter()
@@ -337,6 +388,7 @@ fn printed_term(
         }
         ast::Cost::Discard(_) if !chosen => term == "Discard this card",
         ast::Cost::Discard(_) | ast::Cost::TapObjects(_) => chosen,
+        ast::Cost::Reveal(_) => term.starts_with("Reveal "),
         other => return Err(unread(other)),
     })
 }
@@ -372,29 +424,21 @@ fn discards_source(cost: &ast::Cost) -> bool {
             if matches!(&**what, ast::ObjectRef::This(this) if this.noun == "card")))
 }
 
-type SourceZoneCost = (
-    ActivationCost<kir::Amount>,
-    FunctioningZone,
-    Vec<ColorHybridSymbol>,
-    u8,
-);
-
 /// CR 113.6j, 602.2, 700.7: a cost that moves the source out of a zone sets
 /// the zone the ability functions from: the explicit graveyard phrase, the
 /// battlefield, or the hand for "Discard this card" (Channel, Bloodrush).
 /// The battlefield noun proved by printed and source_nouns identifies the
 /// source even if its type changes before payment.
 ///
-/// The hybrid symbols and X that the other terms announce (CR 601.2b) are
-/// returned as [`announced_terms`] reads them; the checks refuse a zone that
-/// cannot announce them.
-pub(super) fn source_zone(costs: &[ast::Cost]) -> Result<Option<SourceZoneCost>, Failure> {
+/// The checks refuse a zone that cannot announce what the other terms do
+/// (CR 601.2b).
+pub(super) fn source_zone(costs: &[ast::Cost]) -> Result<Option<(Cost, FunctioningZone)>, Failure> {
     let Some((last, prefix)) = costs.split_last() else {
         return Ok(None);
     };
-    let (action, zone) = match last {
+    let (act, zone) = match last {
         ast::Cost::Discard(_) if discards_source(last) => match prefix {
-            [] | [ast::Cost::Mana(_)] => (ChosenCostAction::Discard, FunctioningZone::Hand),
+            [] | [ast::Cost::Mana(_)] => (kir::Act::Discard, FunctioningZone::Hand),
             _ => {
                 return Err(unsupported(
                     "compose.cost",
@@ -405,46 +449,39 @@ pub(super) fn source_zone(costs: &[ast::Cost]) -> Result<Option<SourceZoneCost>,
         ast::Cost::Exile(exile) if exiles_source(exile) => exile_zone(exile, prefix)?,
         _ => return Ok(None),
     };
-    let (mut cost, hybrid, x) = if prefix.is_empty() {
-        Default::default()
-    } else {
-        announced_terms(prefix)?
+    let mut cost = match prefix {
+        [] => Cost::default(),
+        prefix => activation(prefix)?,
     };
-    cost.0.push(CostTerm::Object {
-        cost: ObjectCost::Source { action },
-    });
-    Ok(Some((cost, zone, hybrid, x)))
+    cost.terms.push(source(act));
+    Ok(Some((cost, zone)))
 }
 
 fn exile_zone(
     exile: &ast::CostExile,
     prefix: &[ast::Cost],
-) -> Result<(ChosenCostAction, FunctioningZone), Failure> {
+) -> Result<(kir::Act, FunctioningZone), Failure> {
     Ok(match (exile.from.as_deref(), prefix) {
-        (Some(from), [ast::Cost::Mana(_)]) if your_graveyard(from) => (
-            ChosenCostAction::EXILE_FROM_GRAVEYARD,
-            FunctioningZone::Graveyard,
-        ),
+        (Some(from), [ast::Cost::Mana(_)]) if your_graveyard(from) => {
+            (kir::Act::Exile, FunctioningZone::Graveyard)
+        }
         (
             None,
             []
             | [ast::Cost::Mana(_)]
             | [ast::Cost::TapSelf(_)]
             | [ast::Cost::Mana(_), ast::Cost::TapSelf(_)],
-        ) => (
-            ChosenCostAction::EXILE_FROM_BATTLEFIELD,
-            FunctioningZone::Battlefield,
-        ),
+        ) => (kir::Act::Exile, FunctioningZone::Battlefield),
         _ => return Err(exile_gap()),
     })
 }
 
-/// A cost with what its payer announces (CR 107.3a, 107.4e-f).
-#[derive(Default)]
-pub(crate) struct Paid {
-    pub(crate) cost: ActivationCost<kir::Amount>,
-    pub(crate) hybrid: Vec<ColorHybridSymbol>,
-    pub(crate) x: u8,
+/// The ability's own source is what `act` takes.
+pub(super) fn source(act: kir::Act) -> CostTerm {
+    CostTerm::The {
+        act,
+        what: kir::Ref::Source,
+    }
 }
 
 /// The keyword's own printed line, behind any ability word, spells a cost
@@ -492,7 +529,7 @@ pub(super) fn keyword_spelled(k: &ast::KeywordInstance, line: &SourceLine) -> Re
 pub(super) fn keyword_paid(
     k: &ast::KeywordInstance,
     line: Option<&SourceLine>,
-) -> Result<Paid, Failure> {
+) -> Result<Cost, Failure> {
     let reject = || unsupported("keyword", format!("keyword:{}:cost", k.keyword));
     let costs = k.cost.as_deref().ok_or_else(reject)?;
     if let Some(line) = line
@@ -500,15 +537,11 @@ pub(super) fn keyword_paid(
     {
         keyword_spelled(k, line)?;
     }
-    let (cost, hybrid, x) = announced_terms(costs).map_err(|_| reject())?;
-    Ok(Paid { cost, hybrid, x })
+    activation(costs).map_err(|_| reject())
 }
 
-/// The fixed terms of a keyword's cost, as a cast pays them.
-pub(super) fn keyword(
-    k: &ast::KeywordInstance,
-    line: &SourceLine,
-) -> Result<Vec<CostTerm>, Failure> {
+/// A keyword's cost that announces nothing, as a cast pays it.
+pub(super) fn keyword(k: &ast::KeywordInstance, line: &SourceLine) -> Result<Cost, Failure> {
     let reject = || unsupported("keyword", format!("keyword:{}:cost", k.keyword));
     if keywords::parameters(k) != ["cost"] {
         return Err(reject());
@@ -516,18 +549,14 @@ pub(super) fn keyword(
     if let Some([ast::Cost::Mana(_)]) = k.cost.as_deref() {
         let mut name = k.keyword.clone();
         name.get_mut(..1).ok_or_else(reject)?.make_ascii_uppercase();
-        return Ok(vec![CostTerm::Mana {
-            cost: keywords::keyword_mana(k, &name, &line.text)?,
-        }]);
+        return Ok(Cost::mana(keywords::keyword_mana(k, &name, &line.text)?));
     }
     let paid = keyword_paid(k, Some(line))?;
-    let terms = printed_life(paid.cost)?.0;
-    let colorless =
-        |term: &CostTerm| matches!(term, CostTerm::Mana {cost} if cost.colored.contains(&Color::C));
-    if paid.x > 0 || !paid.hybrid.is_empty() || terms.iter().any(colorless) {
+    printed_life(&paid)?;
+    if paid.announces_mana() || paid.base_mana().colored.contains(&Color::C) {
         return Err(reject());
     }
-    Ok(terms)
+    Ok(paid)
 }
 
 /// CR 701.67a: the costs with the mana of a waterbend cost as plain mana, if
@@ -547,82 +576,74 @@ pub(super) fn waterbend(costs: &[ast::Cost]) -> Option<Vec<ast::Cost>> {
     })
 }
 
-/// CR 107.3a, 107.4e-f, 602.2b: the cost with its fixed mana, and the hybrid
-/// symbols and the count of leading X symbols its activation announces. Both routes read the
-/// same printed terms. The caller supplies its own CR 602/605 announcement
-/// site and checks which bindings it can supply.
-pub(crate) fn announced_terms(
-    costs: &[ast::Cost],
-) -> Result<(ActivationCost<kir::Amount>, Vec<ColorHybridSymbol>, u8), Failure> {
+/// CR 602.2b, 605.3a: a printed cost, with what paying it announces
+/// (CR 107.3a, 107.4e-f). The caller supplies its own CR 602/605
+/// announcement site and checks which bindings it can supply.
+pub(crate) fn activation(costs: &[ast::Cost]) -> Result<Cost, Failure> {
     if costs.is_empty() {
         return Err(unsupported("compose.cost", "missing activation cost"));
     }
-    let mut terms = Vec::with_capacity(costs.len());
-    let mut hybrid = Vec::new();
-    let mut x = 0;
+    let mut mana = None;
+    let mut terms = kir::Terms::default();
     for cost in costs {
         let term = match cost {
-            ast::Cost::TapSelf(_) => CostTerm::TapSource,
-            ast::Cost::Mana(mana) => {
+            ast::Cost::TapSelf(_) => CostTerm::Tap,
+            ast::Cost::UntapSelf(_) => source(kir::Act::Untap),
+            ast::Cost::Exert(exert) if crate::references::names_source(&exert.what) => {
+                source(kir::Act::Exert)
+            }
+            ast::Cost::Mill(mill) => mill_term(mill)?,
+            _ if let Some(top) = exile_top(cost) => top?,
+            ast::Cost::Mana(printed) => {
                 // A parser symbol is a complete symbol. Reject embedded
                 // braces instead of reinterpreting them as other terms.
-                let mana = activation_mana(unmultiplied(mana)?, "compose.cost")?;
-                hybrid = mana.hybrid;
-                x = mana.x;
-                CostTerm::Mana { cost: mana.base }
+                let price = activation_mana(unmultiplied(printed)?, "compose.cost")?;
+                if mana.replace(price).is_some() {
+                    return Err(duplicate());
+                }
+                continue;
             }
             ast::Cost::Sacrifice(sacrifice) if crate::references::names_source(&sacrifice.what) => {
-                CostTerm::Object {
-                    cost: ObjectCost::Source {
-                        action: ChosenCostAction::Sacrifice,
-                    },
-                }
+                source(kir::Act::Sacrifice)
             }
             ast::Cost::Return(ret)
                 if ret.from.is_none()
                     && matches!(ret.owner, ast::CostReturnOwner::Owner)
                     && crate::references::names_source(&ret.what) =>
             {
-                CostTerm::Object {
-                    cost: ObjectCost::Source {
-                        action: ChosenCostAction::ReturnToHand,
-                    },
-                }
+                source(kir::Act::Return)
             }
             ast::Cost::Sacrifice(_)
             | ast::Cost::Discard(_)
             | ast::Cost::TapObjects(_)
+            | ast::Cost::UntapObjects(_)
+            | ast::Cost::CollectEvidence(_)
+            | ast::Cost::Behold(_)
+            | ast::Cost::Reveal(_)
             | ast::Cost::Exile(_)
-            | ast::Cost::Return(_) => CostTerm::Object {
-                cost: ObjectCost::Chosen(chosen::lower(cost)?),
-            },
+            | ast::Cost::Return(_) => CostTerm::Things(chosen::lower(cost)?),
             ast::Cost::Energy(pay) => energy(pay)?,
             ast::Cost::PayLife(pay) => {
                 if pay.multiplier.is_some() {
                     return Err(multiplied());
                 }
-                CostTerm::PayLife {
-                    amount: activation_life(&pay.amount)?,
-                }
+                CostTerm::Life(CostN::Is(activation_life(&pay.amount)?))
             }
             ast::Cost::RemoveCounters(remove) => match chosen_counter_removal(cost, remove) {
                 Some(term) => term,
-                None => CostTerm::RemoveSourceCounters {
-                    cost: crate::rules::lower_remove_counter_cost(remove)?,
-                },
+                None => crate::rules::lower_remove_counter_cost(remove)?,
             },
             ast::Cost::PutCounters(put) => {
-                let subject = if crate::references::names_source(&put.on) {
-                    CounterPlacementSubject::Source
+                let on = if crate::references::names_source(&put.on) {
+                    kir::On::The(kir::Ref::Source)
                 } else {
-                    CounterPlacementSubject::Chosen {
-                        filter: counter_cost_filter(cost, &put.on)?,
-                    }
+                    kir::On::One(counter_cost_filter(cost, &put.on)?)
                 };
-                CostTerm::PlaceCounters {
-                    subject,
-                    counter: crate::operands::object_counter_kind(&put.counter.r#type)?,
-                    amount: fixed_positive_amount(&put.count)?,
+                CostTerm::Counters {
+                    put: true,
+                    on,
+                    kind: Some(crate::operands::object_counter_kind(&put.counter.r#type)?),
+                    n: CostN::of(fixed_positive_amount(&put.count)?),
                 }
             }
             ast::Cost::Blight(blight) => blight_term(fixed_positive_amount(&blight.amount)?),
@@ -635,32 +656,16 @@ pub(crate) fn announced_terms(
     }
     // CR 601.2h, 701.21a: the source pays its own sacrifice, so a chosen
     // sacrifice in the same cost takes only other permanents.
-    let sacrifices_source = terms.iter().any(|term| {
-        matches!(
-            term,
-            CostTerm::Object {
-                cost: ObjectCost::Source {
-                    action: ChosenCostAction::Sacrifice
-                }
-            }
-        )
-    });
-    for term in &mut terms {
-        if let CostTerm::Object {
-            cost: ObjectCost::Chosen(cost),
-        } = term
+    let sacrifices_source = terms.source_act(kir::Act::Sacrifice);
+    for term in terms.iter_mut() {
+        if let CostTerm::Things(things) = term
             && sacrifices_source
-            && cost.action == ChosenCostAction::Sacrifice
+            && things.act == kir::Act::Sacrifice
         {
-            cost.another = true;
+            *things = things.clone().another(true);
         }
     }
-    // CR 107.3a, 107.3i: one X names both the mana and the counters removed;
-    // the counter removal is chosen apart from the mana announcement.
-    if x > 0 && costs.iter().any(crate::rules::removes_x_counters) {
-        return Err(unsupported("compose.cost", "x-mana-and-counter-x"));
-    }
-    Ok((ActivationCost(terms), hybrid, x))
+    Ok(Cost::of(mana, terms))
 }
 
 /// CR 119.4, 601.2f, 602.2b: an activation's life amount: a positive
@@ -695,23 +700,24 @@ fn activation_life(amount: &ast::Amount) -> Result<kir::Amount, Failure> {
     }
 }
 
-/// CR 119.4: the cost with its printed life number; a computed life amount
-/// is refused where no stack ability locks it.
-pub(crate) fn printed_life(cost: ActivationCost<kir::Amount>) -> Result<ActivationCost, Failure> {
-    if cost.computed_life().is_some() {
+/// CR 119.4: a computed life amount is refused where no stack ability locks it.
+pub(crate) fn printed_life(cost: &Cost) -> Result<(), Failure> {
+    if cost.terms.computed_life().is_some() {
         return Err(unsupported(
             "compose.cost",
             "computed life cost outside a stack ability",
         ));
     }
-    let terms = cost.0.iter().map(|term| {
-        term.map_life(|amount| amount.as_fixed().cloned().unwrap_or_else(Quantity::zero))
-    });
-    Ok(ActivationCost(terms.collect()))
+    Ok(())
 }
 
 /// CR 601.2h: choose one matching permanent controlled by the payer.
 fn counter_cost_filter(cost: &ast::Cost, subject: &ast::ObjectRef) -> Result<kir::Pred, Failure> {
+    if crate::references::names_source(subject) {
+        return Ok(kir::Pred(vec![Atom::Is {
+            object: kir::Ref::Source,
+        }]));
+    }
     let Some((filter, 1)) = chosen_objects(subject) else {
         return Err(unread(cost));
     };
@@ -720,17 +726,26 @@ fn counter_cost_filter(cost: &ast::Cost, subject: &ast::ObjectRef) -> Result<kir
     }
     let mut filter = filter.clone();
     filter.control = None;
-    crate::operands::lower_cost_permanent_filter(&filter)
+    let another = filter.other.take() == Some(true);
+    let mut filter = crate::operands::lower_cost_permanent_filter(&filter)?;
+    if another {
+        filter.0.push(Atom::IsNot {
+            object: kir::Ref::Source,
+        });
+    }
+    Ok(filter)
 }
 
 /// CR 118.3, 601.2h, 602.2b: "Remove [N] [kind] counter(s) from a [quality]
 /// you control", or "a counter" of any kind. One permanent is chosen as the
 /// cost is paid; counters among several permanents are another cost.
-fn chosen_counter_removal<A>(
-    cost: &ast::Cost,
-    remove: &ast::CostRemoveCounters,
-) -> Option<CostTerm<ManaCost, A>> {
-    if remove.distributed.is_some() || crate::references::names_source(&remove.from) {
+fn chosen_counter_removal(cost: &ast::Cost, remove: &ast::CostRemoveCounters) -> Option<CostTerm> {
+    // Counters of one kind on the source are a cost of their own.
+    let any = matches!(
+        &*remove.counter,
+        ast::ObjectFilterCounterConstraintsItemCounter::Any
+    );
+    if remove.distributed.is_some() || crate::references::names_source(&remove.from) && !any {
         return None;
     }
     let filter = counter_cost_filter(cost, &remove.from).ok()?;
@@ -745,29 +760,39 @@ fn chosen_counter_removal<A>(
         ast::ObjectFilterCounterConstraintsItemCounter::Any if amount == Quantity::from(1) => None,
         _ => return None,
     };
-    Some(CostTerm::RemoveChosenCounters {
-        filter,
-        counter,
-        amount,
+    Some(CostTerm::Counters {
+        put: false,
+        on: kir::On::One(filter),
+        kind: counter,
+        n: CostN::of(amount),
     })
 }
 
 /// CR 701.68a: N -1/-1 counters on a creature you control.
-fn blight_term<M, A>(amount: Quantity) -> CostTerm<M, A> {
-    CostTerm::PlaceCounters {
-        subject: CounterPlacementSubject::Chosen {
-            filter: kir::Pred::creatures(),
-        },
-        counter: kir::CounterKind::MinusOneMinusOne,
-        amount,
+fn blight_term(amount: Quantity) -> CostTerm {
+    CostTerm::Counters {
+        put: true,
+        on: kir::On::One(kir::Pred::creatures()),
+        kind: Some(kir::CounterKind::MinusOneMinusOne),
+        n: CostN::of(amount),
     }
 }
 
-fn same_slot<A>(left: &CostTerm<ManaCost, A>, right: &CostTerm<ManaCost, A>) -> bool {
-    if let (CostTerm::Object { cost: left }, CostTerm::Object { cost: right }) = (left, right) {
-        return std::mem::discriminant(left) == std::mem::discriminant(right);
+fn same_slot(left: &CostTerm, right: &CostTerm) -> bool {
+    if let (
+        CostTerm::Counters { put, on, .. },
+        CostTerm::Counters {
+            put: other,
+            on: its,
+            ..
+        },
+    ) = (left, right)
+    {
+        return put == other && (*put || std::mem::discriminant(on) == std::mem::discriminant(its));
     }
-    std::mem::discriminant(left) == std::mem::discriminant(right)
+    // CR 118.10: "sacrifice a Swamp and a Forest" is two costs.
+    let discriminant = std::mem::discriminant(left);
+    left.things().is_none() && discriminant == std::mem::discriminant(right)
 }
 
 fn unread_additional(detail: &str) -> Failure {
@@ -777,22 +802,22 @@ fn unread_additional(detail: &str) -> Failure {
 /// CR 107.3a, 118.8, 601.2f-h: one cost beside the mana cost. "Pay N life"
 /// pays N, or the X the caster announced; "[act on] N [quality]" acts on
 /// objects the caster chooses.
-fn additional_term(cost: &ast::Cost, line: &str) -> Result<SpellCostTerm, Failure> {
+fn additional_term(cost: &ast::Cost, line: &str) -> Result<CostTerm, Failure> {
     if let ast::Cost::PayLife(pay) = cost {
-        let (amount, printed) = if crate::rules::pays_x_life(cost) {
-            (CostQuantity::X, "X".to_owned())
+        let (amount, printed) = if prints_x(cost) {
+            (CostN::X, "X".to_owned())
         } else if pay.multiplier.is_none() {
             let amount =
                 fixed_positive_amount(&pay.amount).map_err(|_| unread_additional("life"))?;
             let printed = amount.to_string();
-            (CostQuantity::Fixed(amount), printed)
+            (CostN::of(amount), printed)
         } else {
             return Err(unread_additional("life"));
         };
         if !line.contains(&format!("pay {printed} life")) {
             return Err(unread_additional("printed"));
         }
-        return Ok(CostTerm::PayLife { amount });
+        return Ok(CostTerm::Life(amount));
     }
     if let ast::Cost::Blight(blight) = cost {
         let amount = fixed_positive_amount(&blight.amount)?;
@@ -809,17 +834,17 @@ fn additional_term(cost: &ast::Cost, line: &str) -> Result<SpellCostTerm, Failur
             | ast::Cost::TapObjects(_)
             | ast::Cost::Exile(_)
             | ast::Cost::Return(_)
+            | ast::Cost::Behold(_)
+            | ast::Cost::CollectEvidence(_)
     ) {
         return Err(unread_additional(&variant(cost)));
     }
     let cost =
         chosen::lower(cost).map_err(|_| unread_additional(&format!("{}-filter", variant(cost))))?;
-    if cost.another {
+    if cost.excludes_source() {
         return Err(unread_additional("chosen_count"));
     }
-    Ok(CostTerm::Object {
-        cost: ObjectCost::Chosen(cost),
-    })
+    Ok(CostTerm::Things(cost))
 }
 
 /// CR 118.8, 601.2b: "As an additional cost to cast this spell, [costs]",
@@ -851,48 +876,57 @@ pub(super) fn spell_additional(
     if !line.starts_with(prefix) || definition.cast_options.iter().any(own) {
         return Err(unread_additional("printed"));
     }
-    let extra = |costs: &[ast::Cost], role| {
-        let mut option = CastOption::new(None, role);
+    let role = CastRole::Extra {
+        required: optional.is_none(),
+        repeat: false,
+    };
+    let extra = |costs: &[ast::Cost], between: bool| {
+        let keyword = optional.and_then(|_| cast_options::named(costs));
+        let mut option = CastOption::new(keyword, role);
+        let (mut price, mut terms) = (None, kir::Terms::default());
         for cost in costs {
             match cost {
-                ast::Cost::Mana(mana) if role == CastRole::Branch && option.mana.is_none() => {
-                    option.mana = Some(mana_cost(&keywords::printed_mana(unmultiplied(mana)?))?);
+                ast::Cost::Mana(mana) if between && price.is_none() => {
+                    price = Some(mana_cost(&keywords::printed_mana(unmultiplied(mana)?))?.into());
                 }
                 // CR 701.67a: "waterbend [cost]" pays that mana.
-                ast::Cost::Waterbend(bend) if option.mana.is_none() => {
+                ast::Cost::Waterbend(bend) if price.is_none() => {
                     let words = format!("waterbend {}", keywords::printed_mana(&bend.symbols));
                     if !line.contains(&words) {
                         return Err(unread_additional("printed"));
                     }
-                    let mana = activation_mana(&bend.symbols, "additional-cost")?;
                     option.label = "Waterbend".into();
-                    option.mana = Some(mana.base);
-                    option.hybrid = mana.hybrid;
-                    option.x = mana.x;
-                    option.tap_generic = true;
+                    price = Some(kir::ManaPrice {
+                        by_tapping: true,
+                        ..activation_mana(&bend.symbols, "additional-cost")?
+                    });
                 }
-                cost => option.terms.push(additional_term(cost, line)?),
+                cost => terms.push(additional_term(cost, line)?),
             }
         }
+        option.price = Cost::of(price, terms).into();
         Ok::<_, Failure>(option)
     };
     if let ([ast::Cost::Choice(choice)], None, None) =
         (costs.as_slice(), optional, cost_modifications)
     {
-        return choice
-            .options
-            .iter()
-            .map(|costs| extra(costs, CastRole::Branch))
-            .collect();
+        let mut option = CastOption::new(None, role);
+        let mut each = vec![];
+        for costs in &choice.options {
+            match costs.as_slice() {
+                [ast::Cost::Forage(_)] => each.extend(forage()),
+                costs => each.push(extra(costs, true)?.cost().clone()),
+            }
+        }
+        option.price = kir::Price(each);
+        return Ok(vec![option]);
     }
-    let role = CastRole::Extra {
-        required: optional.is_none(),
-        repeat: false,
-    };
-    let mut option = extra(costs, role)?;
+    let mut option = extra(costs, false)?;
     if let Some(changes) = cost_modifications {
-        let less = match (changes.as_slice(), option.chosen_object()) {
-            ([change], Some(cost)) if optional.is_some() => paid_reduction(change, cost),
+        let less = match (changes.as_slice(), option.things()) {
+            ([change], Some(cost)) if optional.is_some() => {
+                paid_once(change, option.keyword).or_else(|| paid_reduction(change, cost))
+            }
             _ => None,
         };
         option.less = Some(less.ok_or_else(|| unread_additional("cost-modifications"))?);
@@ -900,11 +934,107 @@ pub(super) fn spell_additional(
     Ok(vec![option])
 }
 
+/// CR 701.61a: "Exile three cards from your graveyard or sacrifice a Food."
+pub(super) fn forage() -> [Cost; 2] {
+    let food = Pred(vec![kir::Atom::Subtype {
+        subtype: "Food".into(),
+    }]);
+    let exiled = kir::Things::new(kir::Act::Exile, Pred::default(), 3);
+    [
+        exiled.from(kir::CostCardZone::Graveyard),
+        kir::Things::new(kir::Act::Sacrifice, food, 1),
+    ]
+    .map(|things| Cost::of(None, vec![CostTerm::Things(things)]))
+}
+
+/// CR 601.2f: "This spell costs {N} less to cast if [its own `keyword` cost
+/// was paid]".
+fn paid_once(
+    change: &ast::CostModification,
+    keyword: Option<CastKeyword>,
+) -> Option<mtg_contracts::PaidReduction> {
+    let ast::CostModification {
+        change,
+        multiplier: None,
+        bindings: None,
+        minimum_total_mana: None,
+        maximum_reduction: None,
+        colored_only: None,
+        only_color: None,
+        condition: Some(paid),
+    } = change
+    else {
+        return None;
+    };
+    generic_less(change, paid, keyword?)
+}
+
+fn generic_less(
+    change: &ast::CostModificationChange,
+    paid: &ast::Condition,
+    keyword: CastKeyword,
+) -> Option<mtg_contracts::PaidReduction> {
+    let ast::Condition::KeywordChoice(choice) = paid else {
+        return None;
+    };
+    let named = match choice.keyword {
+        ast::LinkedChoiceKeyword::Bargain => CastKeyword::Bargain,
+        ast::LinkedChoiceKeyword::CollectEvidence => CastKeyword::CollectEvidence,
+        _ => return None,
+    };
+    let (ast::CostModificationChangeDirection::Reduce, [amount]) =
+        (change.direction, change.symbols.as_slice())
+    else {
+        return None;
+    };
+    (named == keyword).then_some(mtg_contracts::PaidReduction::Once(amount.parse().ok()?))
+}
+
+/// The same as a static ability of its own, after the keyword's line: what
+/// paying the option takes off the price.
+pub(super) fn static_paid_less(
+    effect: &ast::StaticEffect,
+    definition: &mut Definition,
+) -> Option<()> {
+    let ast::StaticEffect::Conditional(x) = effect else {
+        return None;
+    };
+    let ast::StaticEffect::CostModification(cost) = x.effect.as_ref() else {
+        return None;
+    };
+    let ast::StaticEffectCostModification {
+        scope,
+        change,
+        condition: None,
+        multiplier: None,
+        bindings: None,
+        minimum_total_mana: None,
+        maximum_reduction: None,
+        colored_only: None,
+        only_color: None,
+    } = cost.as_ref()
+    else {
+        return None;
+    };
+    let ast::CostModificationScope::Cast(cast) = scope.as_ref() else {
+        return None;
+    };
+    let own = matches!(cast.spells.as_ref(), ast::ObjectRef::This(this) if this.noun == "spell")
+        && cast.caster.is_none()
+        && cast.from.is_none()
+        && cast.not_from.is_none()
+        && cast.occurrence.is_none();
+    let option = (definition.cast_options.iter_mut())
+        .find(|option| option.keyword == Some(CastKeyword::Bargain) && option.less.is_none())?;
+    option.less = Some(generic_less(change, &x.condition, CastKeyword::Bargain).filter(|_| own)?);
+    Some(())
+}
+
 /// CR 601.2f: "This spell costs {N} less to cast for each [object] [paid]
 /// this way."
 fn paid_reduction(
     change: &ast::CostModification,
-    cost: &ChosenObjectCost,
+    cost: &kir::Things,
 ) -> Option<mtg_contracts::PaidReduction> {
     use ast::ObjectRelationEventResultEvent as Event;
     let ast::CostModification {
@@ -929,16 +1059,19 @@ fn paid_reduction(
     let ast::ObjectRelation::EventResult(paid) = *of.relation.take()? else {
         return None;
     };
-    let event = match cost.action {
-        ChosenCostAction::Sacrifice => Event::Sacrifice,
-        ChosenCostAction::Exile { .. } => Event::Exile,
-        ChosenCostAction::Tap => Event::Tap,
+    let event = match cost.act {
+        kir::Act::Sacrifice => Event::Sacrifice,
+        kir::Act::Exile => Event::Exile,
+        kir::Act::Tap => Event::Tap,
         _ => return None,
     };
     // The counted noun names the chosen objects again.
     let noun = match present_fields(&of).as_slice() {
         ["cls"] => true,
-        ["types"] => crate::operands::lower_cost_permanent_filter(&of).ok()? == cost.filter,
+        ["types"] => {
+            let named = crate::operands::lower_cost_permanent_filter(&of).ok()?;
+            cost.filters().eq([&named])
+        }
         _ => false,
     };
     let whole = paid.event == event

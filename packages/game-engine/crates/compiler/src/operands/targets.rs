@@ -596,6 +596,7 @@ pub(crate) fn zoned_card_filter(filter: &ast::ObjectFilter) -> Result<Pred, Fail
     let mut printed = filter.clone();
     printed.zone = None;
     let permanent = printed.permanent.take();
+    let printed = crate::references::copied(filter, printed);
     let mut predicate = lower_card_filter(&printed)?;
     if permanent.is_some() {
         predicate.0.push(Atom::permanent_card());

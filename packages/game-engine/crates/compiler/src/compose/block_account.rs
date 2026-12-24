@@ -132,6 +132,7 @@ use crate::resolution::{
 };
 use crate::rules::{each_other_player, listed_player_group};
 
+mod action_payments;
 mod admission;
 mod antecedents;
 mod bindings;
@@ -170,7 +171,7 @@ use tree::{
     reference_entry, reroot, source, source_nouns, step_of, step_position, step_result, target_ref,
 };
 use trigger_players::trigger_player_mentions;
-use walker::{Payer, Walker, You, refs};
+use walker::{Payer, Walker, XCosts, You, refs};
 
 /// The account Rust proves for `card` with each face's typed abilities,
 /// decoded and split once (each face's lines become its split lines), or
@@ -223,6 +224,7 @@ fn face_account(
         return Ok(Err(no("face:abilities")));
     };
     copy_retarget::join_copy_retargets(&mut typed);
+    action_payments::read_actions_as_costs(&mut typed);
     if typed.len() != face.lines.len() {
         return Ok(Err(no("face:line-count")));
     }
@@ -234,13 +236,24 @@ fn face_account(
     let x_cost = source.mana_cost.contains("{X}")
         || typed.iter().any(|ability| {
             matches!(ability, ast::Ability::AdditionalCost(cost)
-            if cost.optional.is_none() && cost.costs.iter().any(|cost| {
-                crate::rules::pays_x_life(cost)
-                    || super::costs::counts_x(cost)
-                    || matches!(cost, ast::Cost::Waterbend(bend)
-                        if bend.symbols.iter().any(|symbol| symbol == "X"))
-            }))
+            if cost.optional.is_none() && cost.costs.iter().any(super::costs::prints_x))
         });
+    // CR 107.3a: X announced for a cost of the card's own keyword, which its
+    // trigger for paying it reads.
+    let keyword_x = |named: &[&str]| {
+        typed.iter().any(|ability| {
+            matches!(ability, ast::Ability::Keywords(block) if block.keywords.iter().any(|one| {
+                named.contains(&one.keyword.as_str())
+                    && one.cost.as_deref().is_some_and(|cost| matches!(cost,
+                        [ast::Cost::Mana(mana)] if mana.symbols.iter().any(|s| s == "X")))
+            }))
+        })
+    };
+    let x_cost = XCosts {
+        cast: x_cost,
+        cycled: keyword_x(&["cycling"]),
+        turned_up: keyword_x(&["morph", "megamorph", "disguise"]),
+    };
     let linked_reads: Vec<_> = (0..typed.len())
         .map(|block| linked_exile::read_operands(&typed, block))
         .collect();
@@ -390,6 +403,7 @@ pub(super) fn clauses(text: &str, separator: char) -> Vec<(usize, usize)> {
 /// | a mana symbol (`{2}`, `{G}`, `{C}`, `{S}`, `{X}`, hybrid `{W/B}`, `{2/U}`, Phyrexian `{U/P}`) | one entry of a `symbols` array, spelled as printed |
 /// | one plain mana symbol opening a spent-to-cast condition | that condition's color and minimum of one |
 /// | `{T}` | a `tap-self` cost |
+/// | `{Q}` | an `untap-self` cost |
 /// | `{E}` | one unit of a fixed energy award or payment |
 /// | "two" … "ten" before a symbol | that many of it ("Add six {G}") |
 ///
@@ -399,8 +413,7 @@ pub(super) fn clauses(text: &str, separator: char) -> Vec<(usize, usize)> {
 ///
 /// A clause's printed symbols, quoted abilities included, must equal the
 /// symbols its fields read, excluding fields another clause owns. A symbol
-/// with no reading (`{Q}`, whose cost is outside the vocabulary, a `{P}`
-/// mode cost, `{TK}`, an X count of `{E}`) or a
+/// with no reading (a `{P}` mode cost, `{TK}`, an X count of `{E}`) or a
 /// read symbol the clause does not print declines the block.
 fn printed_symbols(
     fields: &SpanFields<'_>,
@@ -532,6 +545,7 @@ fn printed_symbols(
                         *read.entry(format!("{{{symbol}}}")).or_default() += 1;
                     }
                     PrintedSymbol::Tap => *read.entry("{T}".to_owned()).or_default() += 1,
+                    PrintedSymbol::Untap => *read.entry("{Q}".to_owned()).or_default() += 1,
                     PrintedSymbol::Energy(ast::Amount::Fixed(n)) => {
                         let count =
                             u64::try_from(n.value).map_err(|_| no("symbols:energy-count"))?;
@@ -603,7 +617,7 @@ pub(super) fn energy_clause(term: &str, cost: &ast::CostEnergy) -> bool {
         return false;
     };
     let ast::Amount::Fixed(n) = cost.amount.as_ref() else {
-        return false;
+        return matches!(*cost.amount, ast::Amount::X(_)) && body == "X {E}";
     };
     let Some((word, rest)) = body.split_once("{E}") else {
         return false;

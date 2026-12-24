@@ -376,17 +376,6 @@ fn validate_ancestor_binding(
         node @ Node::Choose { .. } => {
             validate_choose_binding(txn, task, prefix, node, scope, vote_records)?;
         }
-        // CR 107.3c, 107.3f: a paid body reads the X its payer paid.
-        Node::IfPays {
-            x: Some(kir::PaidX { var, .. }),
-            ..
-        } => {
-            if !matches!(task.bindings.get(var), Some(Binding::Number(value)) if !value.is_negative())
-            {
-                return Err("invalid payment X binding".into());
-            }
-            scope.insert(*var, kir::RefKind::Number);
-        }
         Node::Perform {
             actor,
             participant: Ref::Controller { .. },

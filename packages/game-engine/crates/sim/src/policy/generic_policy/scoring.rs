@@ -284,14 +284,15 @@ impl Strategy<'_> {
     pub(super) fn sacrifice_objects<'a>(
         &self,
         v: &'a PermittedView,
-        f: &mtg_contracts::kir::Pred,
+        cost: &mtg_contracts::Things,
     ) -> Vec<&'a VisibleObject> {
         v.objects
             .iter()
             .filter(|o| {
                 let facts = query::in_view(v, o);
                 query::is_controlled_permanent(&facts, v.viewer)
-                    && query::matches_battlefield_pred(&facts, v.viewer, f).is_yes()
+                    && (cost.filters())
+                        .any(|f| query::matches_battlefield_pred(&facts, v.viewer, f).is_yes())
             })
             .collect()
     }

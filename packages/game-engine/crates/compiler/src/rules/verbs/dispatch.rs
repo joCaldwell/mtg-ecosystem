@@ -830,7 +830,7 @@ fn dispatch_control_and_misc(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Ins
             emblem::lower(cx, e)
         }
         E::AddPhases(phases) => add_phases::lower(cx, phases),
-        E::PayCost(pay) => pay_any::lower(cx, s, pay),
+        E::PayCost(pay) => pay::lower(cx, s, pay),
         E::AddTurns(turns) => add_turns::lower(cx, turns),
         // CR 106.4: "that player loses all unspent mana".
         E::LoseUnspentMana(lost) => {
@@ -889,6 +889,9 @@ pub(super) fn lower_action(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instr
         pilot_player(cx, chooser)?;
         let copy = crate::references::copied(s, copy);
         return lower_step(cx, &copy);
+    }
+    if crate::references::is_payment(s) {
+        return pay::object(cx, s);
     }
     // CR 608.2c, 608.2h: an operand that names the member of the
     // instruction's player group reads each member in turn.

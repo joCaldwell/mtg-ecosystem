@@ -320,6 +320,14 @@ pub(super) fn spans(
                 } else if let Some((i, j, k)) = kept_len
                     .checked_sub(1)
                     .filter(|_| sentence.starts_with("If "))
+                    .and_then(|i| delayed_sentence(effects, i, folded.len()))
+                {
+                    // CR 603.7: the next sentence of the delayed trigger
+                    // the sentence before it creates.
+                    folded.push((a, b, vec![format!("/effects/{i}/steps/{j}/effects/{k}")]));
+                } else if let Some((i, j, k)) = kept_len
+                    .checked_sub(1)
+                    .filter(|_| sentence.starts_with("If "))
                     .and_then(|i| {
                         let j = one_step(effects.get(i)?, |step| {
                             matches!(step, ast::Effect::FlipCoin(_))
@@ -354,7 +362,12 @@ pub(super) fn spans(
                 ast::Ability::Triggered(triggered) => [
                     (triggered.action_limit.is_some(), ACTION_LIMIT),
                     (
-                        super::super::control::capped_payment(triggered).is_some(),
+                        triggered.variable_constraints.is_some()
+                            && super::super::control::priced_x(
+                                &triggered.effects,
+                                triggered.variable_constraints.as_deref(),
+                            )
+                            .is_some(),
                         X_MAXIMUM,
                     ),
                 ]
@@ -633,6 +646,27 @@ fn optional_retarget(mut sentence: &ast::Sentence) -> bool {
         }))
     })
     .is_some()
+}
+
+/// The delayed trigger's own sentence `k` that is printed as the block's next
+/// sentence: one that reads the decision of the sentence before it.
+fn delayed_sentence(
+    effects: &[ast::Sentence],
+    i: usize,
+    folded: usize,
+) -> Option<(usize, usize, usize)> {
+    let sentence = effects.get(i)?;
+    let j = one_step(sentence, |step| {
+        matches!(step, ast::Effect::CreateDelayedTrigger(_))
+    })?;
+    let ast::Effect::CreateDelayedTrigger(delayed) = &sentence.steps[j] else {
+        return None;
+    };
+    let read = delayed.effects.get(1)?.condition.as_deref()?;
+    (folded == 0
+        && delayed.effects.len() == 2
+        && super::super::control::decision_read(read).is_some())
+    .then_some((i, j, 1))
 }
 
 fn one_step(sentence: &ast::Sentence, predicate: impl Fn(&ast::Effect) -> bool) -> Option<usize> {

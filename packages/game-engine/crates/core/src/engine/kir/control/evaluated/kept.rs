@@ -49,7 +49,7 @@ impl Did {
 
 /// The address below `named` of the step whose result its entry holds.
 fn result_below(named: &Node) -> Option<Vec<u32>> {
-    if named.projects_number() || named.projects_players() {
+    if matches!(named, Node::Pay(_)) || named.projects_number() || named.projects_players() {
         return Some(vec![]);
     }
     Some(kir::step_producer_verb(named)?.below)

@@ -494,7 +494,6 @@ fn own_entry_statics(
                         affects: Scope::Source,
                         ..
                     }
-                    | StaticEffect::EntersWithAnnouncedXCounters { .. }
                     | StaticEffect::ChooseOnEntry { .. }
             )
         })
@@ -542,7 +541,7 @@ fn own_entry_statics(
         false => &definition.static_abilities,
     };
     for (instance, ability) in printed.iter().chain(&given).enumerate() {
-        let mut instead = None;
+        let instead;
         let (kind, count) = match &ability.effect {
             StaticEffect::EntersWithCounters {
                 affects: Scope::Source,
@@ -579,6 +578,14 @@ fn own_entry_statics(
                 // incoming controller checked by entry_rules.
                 let count = match amount {
                     Amount::History { query } => history(query)?,
+                    // CR 107.3m: only the spell whose resolution causes this
+                    // entry supplies X. All other entries use zero.
+                    amount if *amount == Amount::announced_x() => modifiers
+                        .resolving_spell
+                        .map(|id| txn.entry(id))
+                        .transpose()?
+                        .and_then(|spell| spell.declaration.x.clone())
+                        .unwrap_or_default(),
                     Amount::Times { factor, of } if let Amount::History { query } = &**of => {
                         let mut count = history(query)?;
                         count.multiply(factor);
@@ -588,17 +595,6 @@ fn own_entry_statics(
                         .cost_amount(entrant, amount)?
                         .ok_or("unsupported entry counter amount")?,
                 };
-                (kind, count)
-            }
-            StaticEffect::EntersWithAnnouncedXCounters { kind } => {
-                // CR 107.3m: only the spell whose resolution causes this
-                // entry supplies X. All other entries use zero.
-                let count = modifiers
-                    .resolving_spell
-                    .map(|id| txn.entry(id))
-                    .transpose()?
-                    .and_then(|spell| spell.declaration.x.clone())
-                    .unwrap_or_default();
                 (kind, count)
             }
             _ => continue,

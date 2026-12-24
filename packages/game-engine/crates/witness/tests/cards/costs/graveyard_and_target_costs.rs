@@ -77,7 +77,7 @@ fn flashback_and_jump_start_graveyard_costs() {
         if has_discard {
             exec(
                 &mut g,
-                "cast 0; pay 3..=6; req; chk reason=0:ChosenObjectCost; chk offer_objs=2; chk private 0=0; pickc 2; req; chk reason=0:Priority; chk zone 2=G0; settle; recover; chk hand 0=2; chk zone 0=E",
+                "cast 0; pay 3..=6; req; chk reason=0:Things; chk offer_objs=2; chk private 0=0; pickc 2; req; chk reason=0:Priority; chk zone 2=G0; settle; recover; chk hand 0=2; chk zone 0=E",
             );
         }
     }

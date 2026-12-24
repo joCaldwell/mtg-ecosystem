@@ -413,7 +413,9 @@ fn attacks(
             let charged = !price.is_free();
             if charged {
                 charge += 1;
-                problem.prices.push(price.charge(row, charge));
+                problem
+                    .prices
+                    .push(declaration_cost::charge(price, row, charge));
             }
             if wants > 0 || charged {
                 problem.pairs.push(DeclarePair {
@@ -517,7 +519,7 @@ fn blocks(
         problem.prices.extend(
             price
                 .filter(|_| !allowed.is_empty())
-                .map(|price| price.charge(row, charge)),
+                .map(|price| declaration_cost::charge(price, row, charge)),
         );
         // CR 509.1a: additional allowances stack, and unlimited capacity
         // overrides the default and every additive allowance.

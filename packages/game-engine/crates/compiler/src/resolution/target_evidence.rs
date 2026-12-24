@@ -148,15 +148,20 @@ impl<'a> Paths<'a> {
         .then(|| format!("{step}/replacement/event/what"))
     }
 
-    /// CR 118.12a: a cost's payer, or its payer-owned zone, in an "unless
-    /// [a player] pays" condition repeats the condition's printed payer.
+    /// CR 118.12: a cost's payer, or its payer-owned zone, repeats the player
+    /// the "unless [a player] pays" condition or the paying step prints.
     pub(crate) fn condition_payer(&self, path: &str) -> Option<String> {
         let (cost, field) = path.rsplit_once('/')?;
-        let (condition, index) = cost.rsplit_once("/cost/")?;
-        (matches!(field, "payer" | "zone-owner")
-            && index.parse::<usize>().is_ok()
-            && matches!(self.condition(condition)?, ast::Condition::Pays(_)))
-        .then(|| format!("{condition}/who"))
+        if !matches!(field, "payer" | "zone-owner") {
+            return None;
+        }
+        if let Some((condition, _)) = cost.split_once("/cost/")
+            && matches!(self.condition(condition), Some(ast::Condition::Pays(_)))
+        {
+            return Some(format!("{condition}/who"));
+        }
+        let (step, _) = cost.split_once("/costs/")?;
+        matches!(self.effect(step)?, ast::Effect::PayCost(_)).then(|| format!("{step}/who"))
     }
 
     pub(crate) fn effect(&self, path: &str) -> Option<&'a ast::Effect> {

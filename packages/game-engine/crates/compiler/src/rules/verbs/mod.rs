@@ -54,7 +54,7 @@ mod mill;
 mod move_zone;
 mod moving;
 mod named;
-mod pay_any;
+mod pay;
 pub(crate) use named::supply as step_supply;
 mod phasing;
 mod piles;

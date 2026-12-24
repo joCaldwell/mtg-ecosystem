@@ -2,18 +2,26 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 //!
 //! Child modules:
+//! - `price`: what a price comes to for one payer, and whether they can pay it.
+//! - `paying`: one player asked for a cost that has no announcement of its own.
+//! - `purpose`: what such a payment is for, and what follows it.
 //! - `order`: binding nonmana cost terms into a payment batch and pruning equivalent payment orders.
 //! - `stack`: assembling, stepping, ordering, and completing stack activation and spell payments.
 use super::*;
-use activation_life::{ActivationLife, LifeQuote};
-use mtg_contracts::kir::CounterKind;
+use activation_life::{ActivationLife, LifeNumber, LifeQuote};
+use mtg_contracts::kir::{CounterKind, KeywordAction};
 use seat_sample::SeatSampleProgress;
 use std::borrow::Cow;
 
 mod order;
+pub(super) mod paying;
+pub(super) mod price;
+mod purpose;
 mod stack;
 
 pub(super) use order::{BoundCostTerm, BoundPayment, refresh_order, validate_order_representative};
+pub use paying::{PayStage, Paying};
+pub(crate) use purpose::PayFor;
 
 impl RulesTxn {
     /// CR 107.14, 118.3. Only the live payer's energy can fund this cost.
@@ -32,7 +40,7 @@ impl RulesTxn {
         &self,
         player: PlayerId,
         source: ObjectId,
-        terms: &ActivationCost<A>,
+        terms: &Terms<A>,
     ) -> Result<(), String> {
         check_activation_source_terms(self, player, source, terms)
     }
@@ -42,9 +50,9 @@ impl RulesTxn {
         &self,
         player: PlayerId,
         source: ObjectId,
-        cost: &RemoveCounterCost,
+        kind: &CounterKind,
     ) -> Result<Quantity, String> {
-        counter_removal_balance(self, player, source, cost)
+        counter_removal_balance(self, player, source, kind)
     }
 
     #[inline]
@@ -52,7 +60,7 @@ impl RulesTxn {
         &self,
         player: PlayerId,
         source: ObjectId,
-        term: &CostTerm<ManaCost, A>,
+        term: &CostTerm<A>,
     ) -> Result<(), String> {
         check_cost_term(self, player, source, term)
     }
@@ -65,7 +73,6 @@ fn can_pay_counters(
     amount: &Quantity,
 ) -> bool {
     counter == mtg_contracts::kir::PlayerCounterKind::Energy
-        && *amount > Quantity::zero()
         && txn.player_counter_total(player, Some(counter)) >= *amount
 }
 
@@ -88,17 +95,17 @@ pub(super) fn check_terms_beside_life<A: LifeQuote>(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
-    terms: &ActivationCost<A>,
+    terms: &Terms<A>,
 ) -> Result<(), String> {
     (terms.0.iter())
-        .filter(|term| !matches!(term, CostTerm::PayLife { .. }))
+        .filter(|term| !matches!(term, CostTerm::Life(_)))
         .try_for_each(|term| txn.check_cost_term(player, source, term))
 }
 fn check_activation_source_terms<A: LifeQuote>(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
-    terms: &ActivationCost<A>,
+    terms: &Terms<A>,
 ) -> Result<(), String> {
     for term in &terms.0 {
         txn.check_cost_term(player, source, term)?;
@@ -110,23 +117,23 @@ fn counter_removal_balance(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
-    cost: &RemoveCounterCost,
+    kind: &CounterKind,
 ) -> Result<Quantity, String> {
     let object = txn.current(source).map_err(|_| ILLEGAL_ORDER)?;
     if !object.present_on_battlefield() || object.controller != player {
         return Err(ILLEGAL_ORDER.into());
     }
-    Ok(object.counter_count(&cost.kind))
+    Ok(object.counter_count(kind))
 }
 
 pub(super) fn counter_removal_offer(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
-    cost: &RemoveCounterCost,
+    (kind, n): (&CounterKind, &CostN),
 ) -> Result<Decision<Rules>, String> {
-    let min = cost.amount.minimum().clone();
-    let max = txn.counter_removal_balance(player, source, cost)?;
+    let min = n.least();
+    let max = txn.counter_removal_balance(player, source, kind)?;
     if max < min {
         return Err("counter removal has no payable count".into());
     }
@@ -134,7 +141,7 @@ pub(super) fn counter_removal_offer(
         player,
         Reason::CounterRemovalCost {
             source,
-            counter: cost.kind.clone(),
+            counter: kind.clone(),
         },
         vec![],
         Shape::Number {
@@ -150,33 +157,29 @@ pub(super) fn bind_counter_removal_terms<'a>(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
-    terms: &'a ActivationCost,
+    terms: &'a Terms<Quantity>,
     count: Option<&Quantity>,
-) -> Result<Cow<'a, ActivationCost>, String> {
-    match (terms.chosen_counter_removal(), count) {
+) -> Result<Cow<'a, Terms<Quantity>>, String> {
+    match (terms.picked_removal(), count) {
         (None, None) => Ok(Cow::Borrowed(terms)),
-        (Some(cost), Some(count))
-            if count >= cost.amount.minimum()
-                && txn.counter_removal_balance(player, source, cost)? >= *count =>
+        (Some((kind, n)), Some(count))
+            if *count >= n.least()
+                && txn.counter_removal_balance(player, source, kind)? >= *count =>
         {
-            Ok(Cow::Owned(ActivationCost(
-                terms
-                    .0
-                    .iter()
-                    .filter_map(|term| match term {
-                        CostTerm::RemoveSourceCounters { .. } if *count == Quantity::zero() => None,
-                        CostTerm::RemoveSourceCounters { cost } => {
-                            Some(CostTerm::RemoveSourceCounters {
-                                cost: RemoveCounterCost {
-                                    kind: cost.kind.clone(),
-                                    amount: CounterCostAmount::Fixed(count.clone()),
-                                },
-                            })
-                        }
-                        term => Some(term.clone()),
-                    })
-                    .collect(),
-            )))
+            let mut bound = terms.clone();
+            bound.retain_mut(|term| match term {
+                CostTerm::Counters {
+                    put: false,
+                    on: On::The(_),
+                    n,
+                    ..
+                } => {
+                    *n = CostN::Is(count.clone());
+                    !count.is_zero()
+                }
+                _ => true,
+            });
+            Ok(Cow::Owned(bound))
         }
         _ => Err(ILLEGAL_ORDER.into()),
     }
@@ -186,68 +189,69 @@ fn check_cost_term<A: LifeQuote>(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
-    term: &CostTerm<ManaCost, A>,
+    term: &CostTerm<A>,
 ) -> Result<(), String> {
     match term {
-        CostTerm::TapSource if !txn.source_tap_payable(player, source)? => {
-            Err(ILLEGAL_ORDER.into())
-        }
-        CostTerm::RemovePlayerCounters { counter, amount }
-            if !txn.can_pay_counters(player, *counter, amount) =>
-        {
+        CostTerm::Tap if !txn.source_tap_payable(player, source)? => Err(ILLEGAL_ORDER.into()),
+        CostTerm::Player { kind, n } if !txn.can_pay_counters(player, *kind, &n.least()) => {
             Err(ILLEGAL_ORDER.into())
         }
         // CR 601.2h, 903.4f: a computed amount pays what it reads now.
-        CostTerm::PayLife { amount } => match amount.quote(txn, player)? {
+        CostTerm::Life(n) => match n.quote(txn, player)? {
             ActivationLife::Pay(life) if txn.can_pay_life(player, &life)? => Ok(()),
             _ => Err(ILLEGAL_ORDER.into()),
         },
-        CostTerm::RemoveSourceCounters { cost } => {
-            if txn.counter_removal_balance(player, source, cost)? < *cost.amount.minimum() {
+        CostTerm::Counters {
+            put: false,
+            on: On::The(_),
+            kind,
+            n,
+        } => {
+            let kind = kind.as_ref().ok_or(ILLEGAL_ORDER)?;
+            if txn.counter_removal_balance(player, source, kind)? < n.least() {
                 return Err(ILLEGAL_ORDER.into());
             }
             Ok(())
         }
-        CostTerm::RemoveChosenCounters { .. } => {
-            (!chosen_cost::counter_term_choices(txn, player, term).is_empty())
-                .then_some(())
-                .ok_or_else(|| ILLEGAL_ORDER.into())
-        }
-        CostTerm::PlaceCounters { subject, .. } => {
-            let payable = match subject {
-                CounterPlacementSubject::Source => txn.counter_cost_recipient(player, source, None),
-                CounterPlacementSubject::Chosen { filter } => {
-                    !txn.counter_cost_choices(player, filter).is_empty()
+        CostTerm::Counters { put, on, .. } => {
+            let payable = match on {
+                On::The(_) => txn.counter_cost_recipient(player, source, None, None),
+                On::One(filter) if *put => !txn.counter_cost_choices(player, filter).is_empty(),
+                On::One(_) => {
+                    !chosen_cost::counter_term_choices(txn, player, term, Some(source)).is_empty()
                 }
             };
             payable.then_some(()).ok_or_else(|| ILLEGAL_ORDER.into())
         }
-        CostTerm::Loyalty { change } => txn
-            .loyalty_after_cost(player, source, change)
+        // CR 606.6, 107.3a: before the announcement X may still be 0.
+        CostTerm::Loyalty { .. } => txn
+            .loyalty_after_cost(player, source, &term.loyalty().unwrap_or_default())
             .map(|_| ())
             .map_err(|_| ILLEGAL_ORDER.into()),
-        CostTerm::Object {
-            cost: ObjectCost::Source { action },
-        } => {
-            let allowed = match *action {
+        CostTerm::The { act, .. } => {
+            let allowed = match act {
                 // CR 602.2a, 702.49a: a hand card discards or reveals itself.
-                ChosenCostAction::Discard | ChosenCostAction::Reveal => {
-                    txn.hand_activation_source_payable(player, source)
-                }
-                ChosenCostAction::EXILE_FROM_GRAVEYARD => {
+                Act::Discard | Act::Reveal => txn.hand_activation_source_payable(player, source),
+                // CR 118.3: exiling a permanent doesn't need control of it.
+                Act::Exile => {
                     txn.graveyard_activation_source_payable(player, source)
+                        || txn.is_battlefield_object(source)
                 }
-                ChosenCostAction::EXILE_FROM_BATTLEFIELD
-                | ChosenCostAction::Sacrifice
-                | ChosenCostAction::ReturnToHand => txn
+                Act::Sacrifice | Act::Return | Act::Exert => txn
                     .current(source)
                     .is_ok_and(|o| o.present_on_battlefield() && o.controller == player),
-                ChosenCostAction::Exile { .. } | ChosenCostAction::Tap => false,
+                Act::Untap => txn.source_symbol_payable(player, source, true)?,
+                Act::Behold | Act::Tap => false,
             };
             if !allowed {
                 return Err(ILLEGAL_ORDER.into());
             }
             Ok(())
+        }
+        CostTerm::Top { n, .. }
+            if !(n.fixed()).is_some_and(|n| has_cards_on_top(txn, player, n)) =>
+        {
+            Err(ILLEGAL_ORDER.into())
         }
         _ => Ok(()),
     }
@@ -299,17 +303,17 @@ pub(in crate::engine) fn object_cost_event(
     txn: &RulesTxn,
     player: PlayerId,
     object: ObjectId,
-    action: ChosenCostAction,
+    action: Act,
     source: Option<ObjectId>,
 ) -> Result<ProposedEvent, String> {
     Ok(match action {
-        ChosenCostAction::Discard => ProposedEvent::DiscardCard { object, player },
-        ChosenCostAction::Exile { .. } => ProposedEvent::Move {
+        Act::Discard => ProposedEvent::DiscardCard { object, player },
+        Act::Exile => ProposedEvent::Move {
             object,
             destination: Zone::Exile,
         },
         // CR 400.3: a returned permanent goes to its owner's hand.
-        ChosenCostAction::ReturnToHand => ProposedEvent::Move {
+        Act::Return => ProposedEvent::Move {
             object,
             destination: Zone::Hand {
                 owner: txn
@@ -321,15 +325,40 @@ pub(in crate::engine) fn object_cost_event(
                     .owner,
             },
         },
-        ChosenCostAction::Sacrifice => ProposedEvent::Sacrifice { object, player },
-        ChosenCostAction::Tap => ProposedEvent::Tap { object },
+        Act::Sacrifice => ProposedEvent::Sacrifice { object, player },
+        Act::Tap => ProposedEvent::Tap { object },
+        Act::Untap => ProposedEvent::Untap { object },
+        Act::Exert => paid_action(txn, object, KeywordAction::Exert)?,
+        Act::Behold if txn.is_battlefield_object(object) => {
+            paid_action(txn, object, KeywordAction::Behold)?
+        }
         // CR 701.20a: shown to every player.
-        ChosenCostAction::Reveal => ProposedEvent::RevealFound {
+        Act::Reveal | Act::Behold => ProposedEvent::RevealFound {
             player,
             objects: vec![object],
             source,
         },
     })
+}
+
+fn paid_action(
+    txn: &RulesTxn,
+    object: ObjectId,
+    action: KeywordAction,
+) -> Result<ProposedEvent, String> {
+    Ok(ProposedEvent::CompleteAction {
+        completion: Box::new(CompletedAction::Paid {
+            object: txn.object_before(object)?,
+            action,
+            ability: None,
+        }),
+    })
+}
+
+/// CR 701.17b: a player can't pay by milling more cards than they have.
+pub(super) fn has_cards_on_top(txn: &RulesTxn, player: PlayerId, n: &Quantity) -> bool {
+    let library = txn.state.rules.libraries.get(&player);
+    Quantity::from(library.map_or(0, |cards| cards.len() as i64)) >= *n
 }
 
 pub(super) fn life_cost_event(player: PlayerId, amount: Quantity) -> ProposedEvent {
@@ -341,7 +370,7 @@ pub(super) fn life_cost_event(player: PlayerId, amount: Quantity) -> ProposedEve
 pub(super) fn paid_counter_removal<'a>(
     source: ObjectId,
     controller: PlayerId,
-    cost: &RemoveCounterCost,
+    kind: &CounterKind,
     count: &Quantity,
     occurrences: &'a [OccurrenceResult],
 ) -> Result<(&'a OccurrenceId, &'a ObjectBefore), String> {
@@ -357,7 +386,7 @@ pub(super) fn paid_counter_removal<'a>(
         else {
             continue;
         };
-        if *object != source || counters.counter != cost.kind || &counters.amount != count {
+        if *object != source || counters.counter != *kind || &counters.amount != count {
             continue;
         }
         let fact = occurrence
@@ -369,11 +398,11 @@ pub(super) fn paid_counter_removal<'a>(
         let [change] = occurrence.counter_changes.as_slice() else {
             return Err("missing exact paid counter change".into());
         };
-        let mut expected = fact.counter_balance(Some(&cost.kind));
+        let mut expected = fact.counter_balance(Some(kind));
         let previous = expected.clone();
         expected.subtract(count);
         if change.holder != holder
-            || change.counter != cost.kind
+            || change.counter != *kind
             || change.previous != previous
             || change.current != expected
         {

@@ -182,44 +182,37 @@ fn mana_option(
     };
     let ability = txn.mana_ability_at(source, slot)?;
     let mut effects = vec![];
-    let costs = &ability.costs;
-    if let Some(life) = costs.life() {
+    let costs = &ability.cost().terms;
+    if let Some(life) = costs.life().and_then(CostN::fixed) {
         effects.push(ManaEffect::Life {
             amount: Some(life.clone()),
         });
     }
-    let sacrificed = costs.has_source_object_cost(ChosenCostAction::Sacrifice);
+    let sacrificed = costs.source_act(Act::Sacrifice);
     if sacrificed {
         effects.push(ManaEffect::Sacrifice { source: true });
     }
-    let chosen = costs.chosen().map(|cost| cost.action);
+    let chosen = costs.things().map(|cost| cost.act);
     match chosen {
-        Some(ChosenCostAction::Tap) => effects.push(ManaEffect::TapOther),
-        Some(ChosenCostAction::Sacrifice) => effects.push(ManaEffect::Sacrifice { source: false }),
-        Some(ChosenCostAction::Exile { .. }) => effects.push(ManaEffect::Exile { source: false }),
-        Some(ChosenCostAction::ReturnToHand) => {
-            effects.push(ManaEffect::ReturnToHand { source: false });
+        Some(Act::Tap) => effects.push(ManaEffect::TapOther),
+        Some(Act::Sacrifice) => effects.push(ManaEffect::Sacrifice { source: false }),
+        Some(Act::Exile) => effects.push(ManaEffect::Exile { source: false }),
+        Some(Act::Return) => effects.push(ManaEffect::ReturnToHand { source: false }),
+        Some(Act::Discard) => effects.push(ManaEffect::Discard),
+        Some(Act::Reveal | Act::Untap | Act::Exert | Act::Behold) => {
+            effects.push(ManaEffect::Other);
         }
-        Some(ChosenCostAction::Discard) => effects.push(ManaEffect::Discard),
-        Some(ChosenCostAction::Reveal) => effects.push(ManaEffect::Other),
         None => {}
     }
-    for term in &costs.0 {
-        let CostTerm::Object {
-            cost: ObjectCost::Source { action },
-        } = term
-        else {
+    for term in costs.iter() {
+        let CostTerm::The { act, .. } = term else {
             continue;
         };
-        match action {
-            ChosenCostAction::Sacrifice => {}
-            ChosenCostAction::Exile { .. } => effects.push(ManaEffect::Exile { source: true }),
-            ChosenCostAction::ReturnToHand => {
-                effects.push(ManaEffect::ReturnToHand { source: true });
-            }
-            ChosenCostAction::Discard | ChosenCostAction::Reveal | ChosenCostAction::Tap => {
-                effects.push(ManaEffect::Other);
-            }
+        match act {
+            Act::Sacrifice => {}
+            Act::Exile => effects.push(ManaEffect::Exile { source: true }),
+            Act::Return => effects.push(ManaEffect::ReturnToHand { source: true }),
+            _ => effects.push(ManaEffect::Other),
         }
     }
     if matches!(ability.limit, Some(Limit::Once {})) {
@@ -229,7 +222,12 @@ fn mana_option(
     // number of the source's counters is a further choice or resource. Each
     // term `moves_no_counter` refuses is named or `Other`, which keeps
     // `tap_stable`'s counter arm sound for Auto.
-    let removes_fixed = |term: &CostTerm| matches!(term, CostTerm::RemoveSourceCounters { cost } if cost.amount.fixed().is_some());
+    let removes_fixed = |term: &CostTerm| {
+        matches!(
+            term,
+            CostTerm::Counters { put: false, on: On::The(_), n, .. } if n.fixed().is_some()
+        )
+    };
     if costs.0.iter().any(removes_fixed) {
         effects.push(ManaEffect::RemoveCounters);
     }
@@ -237,15 +235,14 @@ fn mana_option(
         effects.push(ManaEffect::Energy { amount });
     }
     if costs.0.iter().any(|term| match term {
-        CostTerm::RemoveSourceCounters { .. } => !removes_fixed(term),
-        CostTerm::RemovePlayerCounters { counter, .. } => *counter != PlayerCounterKind::Energy,
-        CostTerm::PlaceCounters { .. }
-        | CostTerm::RemoveChosenCounters { .. }
-        | CostTerm::Loyalty { .. } => true,
-        CostTerm::Mana { .. }
-        | CostTerm::TapSource
-        | CostTerm::PayLife { .. }
-        | CostTerm::Object { .. } => false,
+        CostTerm::Counters {
+            put: false,
+            on: On::The(_),
+            ..
+        } => !removes_fixed(term),
+        CostTerm::Player { kind, .. } => *kind != PlayerCounterKind::Energy,
+        CostTerm::Counters { .. } | CostTerm::Loyalty { .. } | CostTerm::Top { .. } => true,
+        CostTerm::Tap | CostTerm::Life(_) | CostTerm::Things(_) | CostTerm::The { .. } => false,
     }) {
         effects.push(ManaEffect::Other);
     }
@@ -284,13 +281,15 @@ fn mana_option(
             None => String::new(),
         },
         eligible,
-        cost: txn.mana_ability_quote(player, source, &ability)?,
-        hybrid: ability.hybrid_mana.clone(),
+        // Hybrid symbols beside {0} are the whole cost.
+        cost: (txn.mana_ability_quote(player, source, &ability)?)
+            .filter(|cost| !cost.is_zero() || ability.cost().hybrid().is_empty()),
+        hybrid: ability.cost().hybrid().to_vec(),
         // CR 734.1: what `keeps_payment` keeps whole.
         reversible: cost_reverses(&ability)
             && ability.then.is_none()
             && !tap.keeps
-            && chosen != Some(ChosenCostAction::Sacrifice)
+            && chosen != Some(Act::Sacrifice)
             && !(sacrificed && !txn.current(source)?.merged.is_empty()),
         taps: ability.taps_source(),
         left: if ability.taps_source() {
@@ -346,12 +345,19 @@ fn holds_once_paid(
         return None;
     }
     let mut left = txn.current(source).ok()?.counter_count(kind);
-    for term in &ability.costs.0 {
+    for term in ability.cost().terms.iter() {
         match term {
-            CostTerm::RemoveSourceCounters { cost } if cost.kind == *kind => {
-                left.subtract(cost.amount.fixed()?);
+            CostTerm::Counters {
+                put: false,
+                on: On::The(Ref::Source),
+                kind: removed,
+                n,
+            } => {
+                if removed.as_ref()? == kind {
+                    left.subtract(n.fixed()?);
+                }
             }
-            CostTerm::PlaceCounters { .. } | CostTerm::RemoveChosenCounters { .. } => return None,
+            CostTerm::Counters { .. } => return None,
             _ => {}
         }
     }

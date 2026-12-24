@@ -23,10 +23,7 @@ pub use movement::{
     AttackEntry, ClearedStatus, Destination, EntryFace, FaceDownEntry, FaceDownListing,
     LibraryOrder, LibraryPartitionDestination, LibraryPlace, SearchGroup, SearchSpec,
 };
-pub use play::{
-    PermissionCost, PermissionMana, PlayAction, PlayCost, PlayHolder, PlayZone, SpendAs,
-    TurnUseLimit,
-};
+pub use play::{PlayAction, PlayHolder, PlayPrice, PlayZone, SpendAs, TurnUseLimit};
 pub use rules::{
     EventChange, InstallableRule, MoveCause, NamedTurn, ReplacedEvent, ReplacedKind, Replacement,
     ReplacementUses, WaitTimes, Waits,
@@ -314,7 +311,7 @@ pub enum Verb {
         #[serde(default, skip_serializing_if = "PlayHolder::is_you")]
         holder: PlayHolder,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        cost: Option<PermissionCost>,
+        cost: Option<PlayPrice>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         spend: Option<SpendAs>,
         until: Until,
@@ -331,15 +328,15 @@ pub enum Verb {
     /// card of `what`, or with `any_number` each in turn, while this
     /// instruction resolves. A cast spell becomes the topmost object and no
     /// player receives priority. `cost` is what it pays in place of its
-    /// mana cost ([`PlayCost`]). `spell` is the quality of the spell cast,
+    /// mana cost; its mana cost if none. `spell` is the quality of the spell cast,
     /// tested on each spell the card could be cast as (CR 601.3e).
     Play {
         what: SetExpr,
         action: PlayAction,
         #[serde(default, skip_serializing_if = "Pred::is_empty")]
         spell: Pred,
-        #[serde(default, skip_serializing_if = "PlayCost::is_printed")]
-        cost: PlayCost,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cost: Option<PlayPrice>,
         #[serde(default, skip_serializing_if = "is_false")]
         any_number: bool,
         /// CR 614.1a: "if that spell would be put into a graveyard, exile it

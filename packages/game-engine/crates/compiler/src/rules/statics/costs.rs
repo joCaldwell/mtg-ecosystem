@@ -1,33 +1,139 @@
 //! Spell and activation cost modification statics (CR 601.2f, 602.2b).
 use super::*;
 
-pub(super) fn spell_cost(x: &ast::StaticEffectCostModification) -> Result<StaticAbility, Failure> {
-    let scope_data = match &*x.scope {
-        ast::CostModificationScope::Cast(scope_data) => scope_data,
-        ast::CostModificationScope::Activate(scope_data) => return activation_cost(x, scope_data),
-        _ => return Err(gap("cost-modification:activation")),
+/// CR 118.7: one rule for each part of the scope.
+pub(super) fn cost_modification(
+    x: &ast::StaticEffectCostModification,
+) -> Result<Vec<StaticAbility>, Failure> {
+    use ast::CostModificationScopeVariant2Cost as Cost;
+    let player = |who: Option<&ast::PlayerRef>| who.map_or(Ok(PlayerExpr::EachPlayer), player);
+    let action = |action, who| {
+        let of = Priced::Action {
+            action,
+            player: player(who)?,
+        };
+        Ok(vec![changes(x, FunctioningZone::Battlefield, of, None)?])
     };
-    if x.minimum_total_mana.is_some() || x.maximum_reduction.is_some() || x.only_color.is_some() {
+    match &*x.scope {
+        ast::CostModificationScope::Cast(scope) => spell_cost(x, scope),
+        ast::CostModificationScope::Activate(scope) => Ok(vec![activation_cost(x, scope)?]),
+        ast::CostModificationScope::Variant2(paid) => match paid.cost {
+            Cost::Morph => action(PricedAction::Morph, paid.payer.as_deref()),
+            Cost::Unlock => action(PricedAction::Unlock, paid.payer.as_deref()),
+            _ => Err(gap("cost-modification:pay-cost")),
+        },
+        // CR 702.170a: a card is plotted from its owner's hand only.
+        ast::CostModificationScope::Plot(plot) if plot.from.zone == ast::Zone::Hand => {
+            action(PricedAction::Plot, Some(&plot.payer))
+        }
+        ast::CostModificationScope::Plot(_) => Err(gap("cost-modification:from")),
+    }
+}
+
+/// The rule that `of` costs what `x` says, for something with a target in
+/// `targets`.
+fn changes(
+    x: &ast::StaticEffectCostModification,
+    zone: FunctioningZone,
+    of: Priced,
+    targets: Option<Scope>,
+) -> Result<StaticAbility, Failure> {
+    if x.maximum_reduction.is_some() || x.only_color.is_some() {
         return Err(gap("cost-modification:qualifier"));
     }
-    let affects = scope(&scope_data.spells, true)?;
-    let (mut change, multiplier) = match (x.bindings.as_deref(), x.multiplier.as_deref()) {
-        (None, Some(ast::Amount::TargetCount(count))) => (
-            cost_change(&x.change)?,
-            Some(spell_targets(count, &affects)?),
-        ),
-        (bindings, multiplier) => bound_cost_change(&x.change, bindings, multiplier)?,
-    };
-    // CR 118.7b-c, 601.2f: "This effect reduces only the amount of colored
-    // mana you pay."
-    if x.colored_only.is_some() {
-        match &mut change {
-            SpellCostChange::Reduce { colored_only, .. } => *colored_only = true,
-            SpellCostChange::Increase { .. } => {
-                return Err(gap("cost-modification:colored-only"));
-            }
+    let mut change = match (x.bindings.as_deref(), x.multiplier.as_deref(), &of) {
+        (None, Some(ast::Amount::TargetCount(count)), Priced::Spells { affects, .. }) => {
+            CostChange::of(
+                cost_change(&x.change)?,
+                Some(spell_targets(count, affects)?),
+            )
         }
+        (bindings, multiplier, _) => bound_cost_change(&x.change, bindings, multiplier)?,
+    };
+    change.targets = targets;
+    // CR 601.2f: "This effect can't reduce the mana in that cost to less
+    // than one mana."; CR 118.7b-c: "This effect reduces only the amount of
+    // colored mana you pay."
+    let least_one = match x.minimum_total_mana.as_deref() {
+        None => false,
+        Some(ast::Amount::Fixed(n)) if n.value == 1 => true,
+        Some(_) => return Err(gap("cost-modification:qualifier")),
+    };
+    if least_one || x.colored_only.is_some() {
+        let ManaChange::Reduce {
+            floor,
+            colored_only,
+            ..
+        } = &mut change.by
+        else {
+            return Err(gap("cost-modification:qualifier"));
+        };
+        (*floor, *colored_only) = (least_one, x.colored_only.is_some());
     }
+    Ok(rule(
+        zone,
+        StaticRule::CostChange { of, change },
+        x.condition.as_deref().map(condition).transpose()?,
+    ))
+}
+
+/// CR 115.1: `filter` without its "that target [an object]", and that object.
+fn targeting(filter: &ast::ObjectFilter) -> Result<(ast::ObjectFilter, Option<Scope>), Failure> {
+    // The account knows the printed node, not a copy of it.
+    let targets = match filter.targets.as_deref() {
+        None => None,
+        Some(ast::DamageHistoryPredicateSourceTo::ObjectRef(target)) => {
+            Some(match target.as_ref() {
+                ast::ObjectRef::Filter(one) => one_target(one)?,
+                other => match scope(other, false)? {
+                    Scope::Source => Scope::Source,
+                    _ => return Err(gap("cost-modification:targets")),
+                },
+            })
+        }
+        Some(_) => return Err(gap("cost-modification:targets")),
+    };
+    let mut filter = filter.clone();
+    filter.targets = None;
+    Ok((filter, targets))
+}
+
+/// "A [quality]" as a target: a permanent, a spell or a graveyard card.
+fn one_target(f: &ast::ObjectRefFilter) -> Result<Scope, Failure> {
+    let one = matches!(f.count.as_ref(), ast::Amount::Fixed(n) if n.value == 1);
+    if !one || f.up_to.is_some() || f.group_constraints.is_some() || f.random.is_some() {
+        return Err(gap("cost-modification:targets"));
+    }
+    let mut filter = (*f.filter).clone();
+    let zone = match filter.cls {
+        _ if on_battlefield(&filter) => {
+            return static_filter(&filter).map(Scope::matching);
+        }
+        Some(ast::ObjectFilterCls::Spell) => ZoneExpr::Stack,
+        // CR 109.2a: a card a spell targets with no zone named is in a
+        // graveyard.
+        Some(ast::ObjectFilterCls::Card) => ZoneExpr::Graveyards,
+        _ => return Err(gap("cost-modification:targets")),
+    };
+    filter.cls = None;
+    Ok(Scope::Matching {
+        filter: crate::operands::lower_card_filter(&filter)?,
+        member: None,
+        zone,
+    })
+}
+
+fn spell_cost(
+    x: &ast::StaticEffectCostModification,
+    scope_data: &ast::CostModificationScopeCast,
+) -> Result<Vec<StaticAbility>, Failure> {
+    let (affects, targets) = match scope_data.spells.as_ref() {
+        ast::ObjectRef::Each(each) => {
+            let (filter, targets) = targeting(&each.filter)?;
+            (matching(&filter, true)?, targets)
+        }
+        other => (scope(other, true)?, None),
+    };
     let zone = if affects == Scope::Source {
         FunctioningZone::Stack
     } else {
@@ -39,25 +145,41 @@ pub(super) fn spell_cost(x: &ast::StaticEffectCostModification) -> Result<Static
         .map(player)
         .transpose()?
         .unwrap_or(PlayerExpr::EachPlayer);
-    let cast_from = cast_origin(scope_data)?;
     let cast_if = scope_data
         .occurrence
         .as_deref()
         .map(|occurrence| cast_ordinal(occurrence, &affects, &caster))
         .transpose()?;
-    Ok(rule(
-        zone,
-        StaticRule::SpellCost {
-            affects,
-            caster,
-            change,
-            multiplier,
-            targets: None,
-            cast_from,
-            cast_if,
-        },
-        x.condition.as_deref().map(condition).transpose()?,
-    ))
+    let origins = cast_origins(scope_data)?.into_iter();
+    origins
+        .map(|cast_from| {
+            let of = Priced::Spells {
+                affects: affects.clone(),
+                caster: caster.clone(),
+                cast_from,
+                cast_if: cast_if.clone(),
+            };
+            changes(x, zone, of, targets.clone())
+        })
+        .collect()
+}
+
+/// "From your graveyard or from exile": one rule for each zone, since a
+/// spell is cast from one.
+fn cast_origins(
+    scope: &ast::CostModificationScopeCast,
+) -> Result<Vec<Option<kir::CastOrigin>>, Failure> {
+    if let (Some(ast::CostModificationScopeCastFrom::AnyOf(from)), None) =
+        (scope.from.as_deref(), &scope.not_from)
+    {
+        let zones = from.any_of.iter().map(|zone| {
+            crate::rules::triggers::cast_origin(zone)
+                .map(|zone| Some(kir::CastOrigin::From { zone }))
+                .ok_or_else(|| gap("cost-modification:from"))
+        });
+        return zones.collect();
+    }
+    cast_origin(scope).map(|from| vec![from])
 }
 
 /// CR 601.2a: "[spells] you cast from [zone]" and "from anywhere other
@@ -138,23 +260,14 @@ pub(super) fn own_targets(clause: &ast::Condition) -> Option<Result<Scope, Failu
     let ast::Condition::Targets(t) = clause else {
         return None;
     };
-    let reject = || gap("cost-modification:targets");
     Some(match (t.what.as_ref(), t.target.as_ref()) {
         (ast::ObjectRef::It(_), ast::AmountCounterCountOn::ObjectRef(target)) => {
             match target.as_ref() {
-                ast::ObjectRef::Filter(f)
-                    if matches!(f.count.as_ref(), ast::Amount::Fixed(n) if n.value == 1)
-                        && f.up_to.is_none()
-                        && f.group_constraints.is_none()
-                        && f.random.is_none()
-                        && on_battlefield(&f.filter) =>
-                {
-                    static_filter(&f.filter).map(Scope::matching)
-                }
-                _ => Err(reject()),
+                ast::ObjectRef::Filter(f) => one_target(f),
+                _ => Err(gap("cost-modification:targets")),
             }
         }
-        _ => Err(reject()),
+        _ => Err(gap("cost-modification:targets")),
     })
 }
 
@@ -173,14 +286,16 @@ fn on_battlefield(filter: &ast::ObjectFilter) -> bool {
         .all(on_battlefield)
 }
 
-/// CR 601.2f, 602.2b, 605.1a: "Activated abilities of [permanents] cost
-/// {N} less to activate", optionally "This effect can't reduce the mana in
-/// that cost to less than one mana." Any player's activation, mana
-/// abilities included; any other part of the scope rejects.
+/// CR 601.2f, 602.2b, 605.1a: "[Keyword] abilities [of permanents] [a player
+/// activates] [that target ...] cost {N} more or less to activate [unless
+/// they're mana abilities]". A scope that names no permanent reaches an
+/// ability wherever it functions, a typecycling ability as a cycling one
+/// (CR 702.29f).
 fn activation_cost(
     x: &ast::StaticEffectCostModification,
     scope_data: &ast::CostModificationScopeActivate,
 ) -> Result<StaticAbility, Failure> {
+    use ast::CostModificationScopeActivateKeyword as K;
     let reject = || gap("cost-modification:activation");
     let ast::CostModificationScopeActivate {
         source,
@@ -193,106 +308,56 @@ fn activation_cost(
     else {
         return Err(reject());
     };
-    if x.maximum_reduction.is_some()
-        || x.colored_only.is_some()
-        || x.only_color.is_some()
-        || x.bindings.is_some()
-        || x.multiplier.is_some()
-        || x.condition.is_some()
-    {
-        return Err(gap("cost-modification:qualifier"));
-    }
-    let floor = match x.minimum_total_mana.as_deref() {
-        None => false,
-        Some(ast::Amount::Fixed(n)) if n.value == 1 => true,
-        Some(_) => return Err(gap("cost-modification:qualifier")),
+    let affects = match source {
+        Some(source) => match scope(source, false)? {
+            Scope::Source => return Err(reject()),
+            affects => affects,
+        },
+        None => Scope::Matching {
+            filter: Pred(vec![]),
+            member: None,
+            zone: ZoneExpr::Anywhere,
+        },
     };
-    // Only a reduction may wait on chosen targets, so a quoted activation
-    // total never understates a target-dependent increase.
-    let SpellCostChange::Reduce { mana, .. } = cost_change(&x.change)? else {
-        return Err(gap("cost-modification:activation:increase"));
+    let keyword = match keyword {
+        None => None,
+        Some(K::Equip) => Some(KeywordAbility::Equip),
+        Some(K::Cycling) => Some(KeywordAbility::Cycling),
+        Some(K::Boast) => Some(KeywordAbility::Boast),
+        Some(K::Exhaust) => Some(KeywordAbility::Exhaust),
+        Some(K::PowerUp) => Some(KeywordAbility::PowerUp),
+        Some(K::Ninjutsu) => Some(KeywordAbility::Ninjutsu),
     };
-    if mana.total() != mana.generic {
-        return Err(gap("cost-modification:symbols"));
-    }
-    let rule_for = |affects, abilities, activator, keyword, targets| {
-        rule(
-            FunctioningZone::Battlefield,
-            StaticRule::ActivationCost {
-                affects,
-                abilities,
-                activator,
-                change: SpellCostChange::Reduce {
-                    mana,
-                    floor,
-                    colored_only: false,
-                },
-                keyword,
-                targets,
-            },
-            None,
-        )
+    let mut targets = None;
+    // Every keyword named here is on no mana ability.
+    let mut which = match keyword {
+        Some(_) => ActivationBan::NonMana,
+        None => ActivationBan::All,
     };
-    match (source, activator, abilities, keyword) {
-        // "Activated abilities of [permanents] cost {N} less to activate."
-        (Some(source), None, None, None) => {
-            let affects = scope(source, false)?;
-            if affects == Scope::Source {
-                return Err(reject());
-            }
-            Ok(rule_for(
-                affects,
-                ActivationBan::All,
-                PlayerExpr::EachPlayer,
-                None,
-                None,
-            ))
+    if let Some(abilities) = abilities {
+        let ast::ObjectRef::Each(each) = abilities.as_ref() else {
+            return Err(reject());
+        };
+        let (mut filter, wanted) = targeting(&each.filter)?;
+        // CR 605.1a: an ability that targets is no mana ability.
+        if filter.mana_ability.take().is_some_and(|mana| !mana) || wanted.is_some() {
+            which = ActivationBan::NonMana;
         }
-        // CR 702.6a, 702.29f: "[Equip|Cycling] abilities you activate cost
-        // {N} less to activate" names no permanent: the ability is reached
-        // wherever it functions, a typecycling ability as a cycling one.
-        // "...that target this creature" (CR 115.1) reads the targets the
-        // activation chose, so its total locks after them (CR 601.2c, 601.2f).
-        (None, Some(activator), Some(abilities), Some(keyword))
-            if matches!(activator.as_ref(), ast::PlayerRef::You(_))
-                && matches!(abilities.as_ref(), ast::ObjectRef::Each(each)
-                    if matches!(crate::operands::present_fields(&each.filter)[..], ["cls"] | ["cls", "targets"])
-                        && each.filter.cls == Some(ast::ObjectFilterCls::Ability)) =>
+        if filter.cls != Some(ast::ObjectFilterCls::Ability)
+            || crate::operands::present_fields(&filter) != ["cls"]
+            || each.filter.mana_ability == Some(true)
         {
-            let ast::ObjectRef::Each(each) = abilities.as_ref() else {
-                return Err(reject());
-            };
-            let targets = match each.filter.targets.as_deref() {
-                None => None,
-                Some(ast::DamageHistoryPredicateSourceTo::ObjectRef(target))
-                    if scope(target, false)? == Scope::Source =>
-                {
-                    Some(Scope::Source)
-                }
-                Some(_) => return Err(gap("cost-modification:activation:targets")),
-            };
-            let keyword = match keyword {
-                ast::CostModificationScopeActivateKeyword::Equip => KeywordAbility::Equip,
-                ast::CostModificationScopeActivateKeyword::Cycling => KeywordAbility::Cycling,
-                ast::CostModificationScopeActivateKeyword::Boast => KeywordAbility::Boast,
-                ast::CostModificationScopeActivateKeyword::Exhaust => KeywordAbility::Exhaust,
-                ast::CostModificationScopeActivateKeyword::PowerUp => KeywordAbility::PowerUp,
-                _ => return Err(gap("cost-modification:activation:keyword")),
-            };
-            Ok(rule_for(
-                Scope::Matching {
-                    filter: Pred(vec![]),
-                    member: None,
-                    zone: ZoneExpr::Anywhere,
-                },
-                ActivationBan::NonMana,
-                PlayerExpr::static_controller(),
-                Some(keyword),
-                targets,
-            ))
+            return Err(reject());
         }
-        _ => Err(reject()),
+        targets = wanted;
     }
+    let of = Priced::Abilities {
+        affects,
+        abilities: which,
+        activator: (activator.as_deref()).map_or(Ok(PlayerExpr::EachPlayer), player)?,
+        keyword,
+    };
+    changes(x, FunctioningZone::Battlefield, of, targets)
 }
 
 /// CR 601.2c, 601.2f, 115.3: "for each target [beyond the first]" of the
@@ -329,7 +394,7 @@ pub(super) fn spell_targets(
 /// its statics do; any other qualifier rejects the whole ability.
 pub(crate) fn activation_cost_change(
     adjustment: &ast::CostModification,
-) -> Result<mtg_contracts::ActivationCostChange, Failure> {
+) -> Result<CostChange, Failure> {
     let ast::CostModification {
         change,
         multiplier,
@@ -343,20 +408,55 @@ pub(crate) fn activation_cost_change(
     else {
         return Err(gap("cost-modification:activation-qualifier"));
     };
-    let (change, multiplier) =
-        bound_cost_change(change, bindings.as_deref(), multiplier.as_deref())?;
-    let (targets, clause) = match clause.as_deref().and_then(own_targets) {
-        Some(targets) if matches!(change, SpellCostChange::Reduce { .. }) => (Some(targets?), None),
-        Some(_) => return Err(gap("cost-modification:targets")),
-        None => (None, clause.as_deref().map(condition).transpose()?),
+    let mut made = bound_cost_change(change, bindings.as_deref(), multiplier.as_deref())?;
+    match clause.as_deref().and_then(own_targets) {
+        Some(targets) => made.targets = Some(targets?),
+        None => made.when = clause.as_deref().map(condition).transpose()?,
+    }
+    Ok(made)
+}
+
+/// CR 601.2c, 602.2b: the power, colors or counters "of the creature it
+/// targets". A static's checker refuses it.
+fn target_amount(amount: &ast::Amount) -> Option<Amount> {
+    let one = |object: &ast::ObjectRef| {
+        matches!(object, ast::ObjectRef::TargetedBy(by)
+            if matches!(by.source.as_ref(), ast::ObjectRefTargetedBySource::ObjectRef(source)
+                if matches!(source.as_ref(), ast::ObjectRef::This(this) if this.noun == "ability")))
     };
-    Ok(mtg_contracts::ActivationCostChange {
-        change,
-        own_mana_cost: false,
-        multiplier,
-        condition: clause,
-        targets,
-    })
+    let set = SetExpr::One {
+        object: Ref::Recipient,
+    };
+    match amount {
+        ast::Amount::Attribute(x) if one(&x.of) => Some(Amount::Total {
+            set,
+            stat: match x.attribute {
+                ast::PropertyConstraintProperty::Power => kir::Stat::Power,
+                ast::PropertyConstraintProperty::Toughness => kir::Stat::Toughness,
+                _ => return None,
+            },
+        }),
+        ast::Amount::DistinctCount(x)
+            if x.characteristic == ast::AmountDistinctCountCharacteristic::Color
+                && one(&x.among) =>
+        {
+            Some(Amount::Distinct {
+                set,
+                characteristic: kir::DistinctCharacteristic::Color,
+            })
+        }
+        ast::Amount::CounterCount(x) => match (x.counter.as_ref(), x.on.as_ref()) {
+            (
+                ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(counter),
+                ast::AmountCounterCountOn::ObjectRef(on),
+            ) if one(on) => Some(Amount::CountersOn {
+                object: Ref::Recipient,
+                counter: Some(crate::operands::object_counter_kind(&counter.r#type).ok()?),
+            }),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// CR 107.3, 601.2f: "costs {X} less, where X is [amount]" is {1} less for
@@ -365,15 +465,19 @@ fn bound_cost_change(
     change: &ast::CostModificationChange,
     bindings: Option<&[ast::CostModificationBindingsItem]>,
     multiplier: Option<&ast::Amount>,
-) -> Result<(SpellCostChange, Option<Amount>), Failure> {
+) -> Result<CostChange, Failure> {
+    let counted = |amount: &ast::Amount| match target_amount(amount) {
+        Some(amount) => Ok(amount),
+        None => cost_amount(amount),
+    };
     match (bindings, multiplier) {
-        (None, multiplier) => Ok((
+        (None, multiplier) => Ok(CostChange::of(
             cost_change(change)?,
-            multiplier.map(cost_amount).transpose()?,
+            multiplier.map(counted).transpose()?,
         )),
-        (Some([binding]), None) if change.symbols == ["X"] => Ok((
+        (Some([binding]), None) if change.symbols == ["X"] => Ok(CostChange::of(
             changed(change.direction, one_generic()),
-            Some(cost_amount(&binding.value)?),
+            Some(counted(&binding.value)?),
         )),
         _ => Err(gap("cost-modification:qualifier")),
     }
@@ -462,7 +566,7 @@ fn all_hands(filter: &ast::ObjectFilter) -> bool {
 
 pub(in crate::rules) fn cost_change(
     change: &ast::CostModificationChange,
-) -> Result<SpellCostChange, Failure> {
+) -> Result<ManaChange, Failure> {
     if change.symbols.is_empty() || change.symbols.iter().any(|s| s.contains(['{', '}'])) {
         return Err(gap("cost-modification:symbols"));
     }
@@ -478,10 +582,10 @@ pub(in crate::rules) fn cost_change(
 pub(in crate::rules) fn changed(
     direction: ast::CostModificationChangeDirection,
     mana: ManaCost,
-) -> SpellCostChange {
+) -> ManaChange {
     match direction {
-        ast::CostModificationChangeDirection::Increase => SpellCostChange::Increase { mana },
-        ast::CostModificationChangeDirection::Reduce => SpellCostChange::Reduce {
+        ast::CostModificationChangeDirection::Increase => ManaChange::Increase { mana },
+        ast::CostModificationChangeDirection::Reduce => ManaChange::Reduce {
             mana,
             floor: false,
             colored_only: false,

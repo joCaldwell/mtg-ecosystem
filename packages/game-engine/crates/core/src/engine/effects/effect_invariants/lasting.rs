@@ -95,14 +95,14 @@ pub(super) fn validate_spell_rule(
             }
             (SpellRuleGift::AsThoughFlash, SpellGift::AsThoughFlash) => true,
             (
-                SpellRuleGift::Cost { change, multiplier },
+                SpellRuleGift::Cost(change),
                 SpellGift::Cost {
                     change: saved,
                     times,
                 },
             ) => {
-                change == saved
-                    && multiplier.is_some() == times.is_some()
+                change.by == *saved
+                    && change.for_each.is_some() == times.is_some()
                     && times.as_ref().is_none_or(|n| !n.is_negative())
             }
             _ => false,

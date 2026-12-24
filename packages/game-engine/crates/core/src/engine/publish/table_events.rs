@@ -283,7 +283,10 @@ impl TableEvents {
             frame::retained_effect_frame(&before.state.rules.frames, &before.state.rules.frame)
         })
         .and_then(|frame| match frame {
-            Frame::ResolutionPayment { frame, .. } => Some(frame.stack_id),
+            Frame::Paying { payment } => match payment.for_ {
+                PayFor::Step { stack, .. } => Some(stack),
+                _ => None,
+            },
             _ => None,
         });
         let mover = |object| {
@@ -435,7 +438,7 @@ impl TableEvents {
             if let ProposedEvent::SetDayNight { to } = facts.proposed {
                 push(Beat::DayNight(to));
             }
-            if let ProposedEvent::ChangeFace { object, change } = facts.proposed {
+            if let ProposedEvent::ChangeFace { object, change, .. } = facts.proposed {
                 push(Beat::Face(
                     object,
                     match change {

@@ -93,6 +93,14 @@ impl Walker<'_> {
                     self.member_row(path);
                 }
             }
+            // CR 118.12: "any opponent may": each of them decides.
+            P::AnyOneOf(_)
+                if ["/who", "/chosenBy", "/decidedBy"]
+                    .iter()
+                    .any(|at| path.ends_with(at)) =>
+            {
+                self.evaluated(path.to_owned());
+            }
             P::EachOpponentOf(_) => {
                 self.evaluated(path.to_owned());
                 self.member_row(path);

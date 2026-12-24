@@ -153,7 +153,7 @@ fn alternative_cost_and_graveyard_scenarios() {
             "flame jab retrace discards only land and returns to graveyard",
             &[FLAME_JAB],
             "0G Flame Jab; 0B Mountain; 0H Lightning Bolt; 0H Forest",
-            "chk can_cast 0=y; cast 0; t p1; pay 1; chk reason=0:ChosenObjectCost; chk offer_objs=3; pickc 3; settle_order",
+            "chk can_cast 0=y; cast 0; t p1; pay 1; chk reason=0:Things; chk offer_objs=3; pickc 3; settle_order",
             "zone 0=G0; zone 2=H0; zone 3=G0; life 1=39",
         ),
         (

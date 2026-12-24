@@ -146,6 +146,18 @@ impl Picks {
         self.iter().filter_map(|pick| pick.target.object())
     }
 
+    /// CR 115.1, 601.2c: the objects among the targets, a spell as the card
+    /// it is, for a cost that reads them.
+    pub(super) fn priced(&self, txn: &RulesTxn) -> Vec<ObjectId> {
+        let spell = |pick: &Pick| {
+            let entry = txn.entry(pick.target.stack()?).ok()?;
+            entry.kind.is_spell().then_some(entry.source).flatten()
+        };
+        self.iter()
+            .filter_map(|pick| pick.target.object().or_else(|| spell(pick)))
+            .collect()
+    }
+
     /// The players and the objects outside the stack among the targets.
     pub(super) fn entities(&self) -> BTreeSet<TargetEntity> {
         self.iter()
@@ -615,6 +627,7 @@ fn together_rule(
     let (by, same) = match together {
         Together::Same { by, .. } => (by, true),
         Together::Different { by } => (by, false),
+        Together::TotalAtLeast { .. } => return Err("targets with a least total".into()),
         // A cap is a floor on what is left of it.
         Together::TotalAtMost { stat: of, amount } => {
             let most = match (amount.as_fixed(), by.x, by.entry) {

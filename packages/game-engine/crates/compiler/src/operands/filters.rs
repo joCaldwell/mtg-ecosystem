@@ -621,13 +621,15 @@ fn color_alternatives(all_of: &[ast::ObjectFilter]) -> Option<Atom> {
     Some(Atom::AnyOf { alternatives })
 }
 
-/// CR 107.3a, 608.2h: only a site with an announced X can read it
-/// as a comparison bound. Strict inequalities keep their signed offset.
+/// CR 107.3a, 608.2h: only a site with an announced X, or one whose account
+/// says so, can read it as a comparison bound. Strict inequalities keep their signed offset.
 pub(super) fn filter_property(
     property: &ast::PropertyConstraint,
     announced: bool,
 ) -> Result<Atom, Failure> {
-    if announced && matches!(&*property.comparison.value, ast::Amount::X(_)) {
+    let value = &property.comparison.value;
+    if matches!(**value, ast::Amount::X(_)) && (announced || crate::references::announced_x(value))
+    {
         measured_property(property, Amount::announced_x())
     } else {
         lower_fixed_property(property)
