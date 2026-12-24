@@ -84,7 +84,7 @@ fn paid_x(cx: &mut StepCx<'_>, sentence: &ast::Sentence) -> Result<Option<Amount
         Ok(lowered)
     };
     let value = match printed {
-        PaymentX::Chosen { maximum } => kir::PaidXValue::Chosen {
+        PaymentX::Chosen { maximum } | PaymentX::Times { maximum } => kir::PaidXValue::Chosen {
             maximum: maximum.map(|maximum| lower(&maximum)).transpose()?,
         },
         PaymentX::Defined { amount } => kir::PaidXValue::Defined {

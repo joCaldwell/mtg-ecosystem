@@ -242,12 +242,23 @@ fn delayed_body(
         spell_source: context == Context::Spell,
         ..crate::rules::trigger_scope(&TriggerCondition::on(event.clone()))
     };
-    created_body(&effect.effects, source_block, scope, watched, creator, &[])
+    let onto = SpellProgram::instructions(SpellTiming::Instant);
+    created_body(
+        &effect.effects,
+        source_block,
+        scope,
+        watched,
+        creator,
+        &[],
+        &onto,
+    )
 }
 
 /// A created trigger's own text, an ability with its own targets and names
 /// (CR 603.7, 603.12), and the entries it reads of `creator`. A name it
-/// gives is none that `before`, the modes before it, gave.
+/// gives is none that `before`, the modes before it, gave. It follows
+/// `onto`, the text of the modes chosen with it, whose targets and
+/// instructions its pronouns don't mean (CR 700.2d).
 fn created_body(
     effects: &[ast::Sentence],
     source_block: u32,
@@ -255,14 +266,23 @@ fn created_body(
     watched: Option<Source>,
     creator: Option<Rc<Creator>>,
     before: &[Instruction],
+    onto: &SpellProgram,
 ) -> Result<(SpellProgram, Vec<(u32, Source)>), Failure> {
+    let scope = Scope {
+        floor: crate::operands::Floor {
+            targets: onto.targets.len(),
+            instructions: onto.instructions.len(),
+        },
+        ..scope
+    };
     let mut known = Vec::from_iter(watched);
     // The text is lowered again once its entries are known, so that their
     // names come before its own.
     loop {
         let vars = VarIds::taking(Takes::new(creator.clone(), &known));
         vars.names.reserve(names::nodes(before));
-        let mut program = SpellProgram::instructions(SpellTiming::Instant);
+        vars.names.reserve(names::nodes(&onto.instructions));
+        let mut program = onto.clone();
         crate::references::own_program(|| {
             append_spell_effects(
                 &mut program,
@@ -425,6 +445,8 @@ pub(crate) fn performed_by_you(
     use ast::EffectCreateReflexiveTriggerEvent as Event;
     let (performed, who) = match trigger.event.as_ref() {
         Event::PrecedingAction(action) if action.performed => (Performed::Before, &*action.who),
+        // "When you pay this cost one or more times".
+        Event::RepeatedPayment(payment) => (Performed::Before, &*payment.who),
         Event::EventResult(result)
             if matches!(&*result.comparison, ast::Comparison { op: ast::ComparisonOp::Ge, value }
                 if matches!(&**value, ast::Amount::Fixed(one) if one.value == 1))
@@ -490,16 +512,16 @@ pub(crate) fn reflexive(
     }
     scope.event = scope.event.with_players_of(cx.event);
     let creator = Rc::new(Creator::of(cx));
-    let text = |effects: &[ast::Sentence], before: &[Instruction]| {
+    let text = |effects: &[ast::Sentence], before: &[Instruction], onto: &SpellProgram| {
         let (scope, creator) = (scope.clone(), Some(creator.clone()));
-        created_body(effects, cx.source_block, scope, None, creator, before)
+        created_body(effects, cx.source_block, scope, None, creator, before, onto)
     };
+    let base = SpellProgram::instructions(SpellTiming::Instant);
     let ((program, taken), modal) = if modal::declared(&trigger.effects) {
         let (modal, taken) = modal::reflexive(&trigger.effects, cx.source_block, cx.vars, text)?;
-        let base = SpellProgram::instructions(SpellTiming::Instant);
         ((base, taken), Some(Box::new(modal)))
     } else {
-        (text(&trigger.effects, &[])?, None)
+        (text(&trigger.effects, &[], &base)?, None)
     };
     let take = takes(cx, taken);
     Ok(Instruction::Kernel {

@@ -562,6 +562,17 @@ impl Node {
         )
     }
 
+    /// CR 107.3f: a payment that asks for its number alone, where zero is
+    /// not to pay.
+    pub fn asks_amount(&self) -> bool {
+        self.pays_any() || self.pays_times()
+    }
+
+    /// CR 107.3f: a payment made as many times as its payer chooses.
+    pub fn pays_times(&self) -> bool {
+        matches!(self.unnamed(), Self::IfPays { times: Some(_), .. })
+    }
+
     /// CR 608.2e-f: a single token batch can follow another action in
     /// a sequence. Each player's quantity reads the same settled results.
     pub fn distributes_tokens(&self) -> bool {

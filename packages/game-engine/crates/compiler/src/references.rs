@@ -181,6 +181,8 @@ struct Table {
 pub(crate) enum PaymentX<A> {
     /// CR 107.3f: the payer chooses it, up to any printed maximum.
     Chosen { maximum: Option<A> },
+    /// CR 107.3f: how many times the payer pays, up to any printed maximum.
+    Times { maximum: Option<A> },
     /// CR 107.3c: the payment's text defines it.
     Defined { amount: A },
 }

@@ -632,6 +632,12 @@ impl PaidResolutionCost {
     pub(in crate::engine) fn pays(&self, cost: &kir::ResolutionCost, x: Option<&Quantity>) -> bool {
         use mtg_contracts::{CostTerm, ObjectCost};
         match (self, cost) {
+            // A price that names no X was paid that many times.
+            (Self::Mana { cost: paid }, CostTerm::Mana { cost })
+                if let (Some(x), Some(once)) = (x, cost.fixed_cost()) =>
+            {
+                once.times(x).as_ref() == Ok(paid)
+            }
             (Self::Mana { cost: paid }, CostTerm::Mana { cost }) if let Some(x) = x => {
                 let mut generic = x.clone();
                 if let kir::Amount::Sum { terms } = &cost.generic

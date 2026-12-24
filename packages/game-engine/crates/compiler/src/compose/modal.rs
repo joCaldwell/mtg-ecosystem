@@ -42,6 +42,8 @@ struct Printed<'a> {
     block: u32,
     repeat: bool,
     conditional_count: Option<ConditionalModeCount>,
+    /// CR 107.3f: "choose up to that many", the times its cost was paid.
+    up_to_x: bool,
     /// CR 601.2c, 115.3: "Each mode must target a different player."
     distinct_players: bool,
 }
@@ -59,6 +61,14 @@ fn range(min: i64, max: i64) -> ast::ModalCount {
 
 fn at_least(at_least: i64) -> ast::ModalCount {
     ast::ModalCount::AtLeast(Box::new(ast::ModalCountAtLeast { at_least }))
+}
+
+/// "Choose up to that many": as many as the cost before was paid.
+fn that_many() -> ast::ModalCount {
+    ast::ModalCount::Variable(Box::new(ast::ModalCountVariable {
+        variable: ast::ModalCountVariableVariable::ThatMany,
+        up_to: Some(ast::True),
+    }))
 }
 
 /// CR 601.2b, 702.33d: "this spell was kicked" reads the caster's announced
@@ -229,9 +239,13 @@ fn printed<'a>(
             .split_once(": Choose ")
             .filter(|(cost, _)| !cost.is_empty())
             .map(|(_, rest)| rest),
-        Header::Reflexive => first
-            .rsplit_once("When you do, choose ")
-            .map(|(_, rest)| rest),
+        Header::Reflexive => [
+            "When you do, choose ",
+            "When you pay this cost one or more times, choose ",
+        ]
+        .into_iter()
+        .find_map(|event| first.rsplit_once(event))
+        .map(|(_, rest)| rest),
     };
     let phrase = match (header, phrase) {
         (Header::Spell, Some(p)) => p.strip_prefix("Choose "),
@@ -269,6 +283,9 @@ fn printed<'a>(
         Some("three. You may choose the same mode more than once.") if repeat => (exactly(3), 3, 3),
         Some("one or both —") if len == 2 => (range(1, 2), 1, 2),
         Some("one or more —") => (at_least(1), 1, len as u32),
+        Some("up to that many —") if matches!(header, Header::Reflexive) => {
+            (that_many(), 0, len as u32)
+        }
         _ => return Err(unsupported_modal("printed_count")),
     };
     if **count != expected {
@@ -344,6 +361,7 @@ fn printed<'a>(
         block: source_block(site.index)?,
         repeat,
         conditional_count: alternate,
+        up_to_x: phrase == Some("up to that many —"),
         distinct_players,
     })
 }
@@ -409,6 +427,7 @@ fn selections(
         repeat: declared.repeat,
         mode_cost,
         conditional_count: declared.conditional_count.clone(),
+        up_to_x: declared.up_to_x,
         selections: BTreeMap::new(),
     };
     for (mask, indexes) in modal.announced_choices() {
@@ -668,6 +687,7 @@ pub(crate) struct ReflexiveModes {
     min: u32,
     max: u32,
     labels: Vec<String>,
+    up_to_x: bool,
 }
 
 /// Certify the modes of the one reflexive trigger among `effects`, the block
@@ -695,21 +715,34 @@ pub(super) fn certify_reflexive(
     }
     let root = format!("{path}/effects/0");
     let Printed {
-        min, max, labels, ..
+        min,
+        max,
+        labels,
+        up_to_x,
+        ..
     } = printed(&trigger.effects, &root, line, Header::Reflexive, site)?;
-    let modes = ReflexiveModes { min, max, labels };
+    let modes = ReflexiveModes {
+        min,
+        max,
+        labels,
+        up_to_x,
+    };
     *site.vars.reflexive_modes.borrow_mut() = Some(modes);
     Ok(())
 }
 
 /// The text of a modal reflexive trigger in `block`: each mode lowers on its
 /// own through `lower_mode`, which gets the instructions of the modes before
-/// it, and all must take the same of their creator.
+/// it and the text it follows, and all must take the same of their creator.
 pub(super) fn reflexive<T: PartialEq>(
     effects: &[ast::Sentence],
     block: u32,
     vars: &VarIds,
-    mut lower_mode: impl FnMut(&[ast::Sentence], &[Instruction]) -> Result<(SpellProgram, T), Failure>,
+    lower_mode: impl Fn(
+        &[ast::Sentence],
+        &[Instruction],
+        &SpellProgram,
+    ) -> Result<(SpellProgram, T), Failure>,
 ) -> Result<(ModalSpell, T), Failure> {
     let printed = vars.reflexive_modes.borrow_mut().take();
     let (Some(printed), [sentence]) = (printed, effects) else {
@@ -720,12 +753,13 @@ pub(super) fn reflexive<T: PartialEq>(
     };
     let mut modes: Vec<SpellProgram> = vec![];
     let mut taken: Option<T> = None;
+    let base = SpellProgram::instructions(SpellTiming::Instant);
     for option in &step.options {
         direct_sentences(&option.effects)?;
         let before: Vec<_> = (modes.iter())
             .flat_map(|mode| mode.instructions.iter().cloned())
             .collect();
-        let (mode, takes) = lower_mode(&option.effects, &before)?;
+        let (mode, takes) = lower_mode(&option.effects, &before, &base)?;
         if taken.as_ref().is_some_and(|first| *first != takes) {
             return Err(unsupported_modal("mode_dependent_ability"));
         }
@@ -745,10 +779,19 @@ pub(super) fn reflexive<T: PartialEq>(
         block,
         repeat: false,
         conditional_count: None,
+        up_to_x: printed.up_to_x,
         distinct_players: false,
     };
-    let modal = selections(&modes, &declared, SpellTiming::Instant, None, |_| {
-        Err(unsupported_modal("multiple_targets_in_ability_selection"))
+    let modal = selections(&modes, &declared, SpellTiming::Instant, None, |indexes| {
+        let mut selection = base.clone();
+        for &index in indexes {
+            let takes;
+            (selection, takes) = lower_mode(&step.options[index].effects, &[], &selection)?;
+            if takes != taken {
+                return Err(unsupported_modal("mode_dependent_ability"));
+            }
+        }
+        Ok(selection)
     })?;
     Ok((modal, taken))
 }

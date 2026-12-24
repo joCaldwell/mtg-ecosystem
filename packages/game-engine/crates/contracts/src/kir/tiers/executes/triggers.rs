@@ -268,6 +268,9 @@ fn triggered_program(d: &Definition, a: &TriggeredAbility) -> Result<(), String>
         return cell("trigger", "mana-production:source-chosen-color");
     }
     if let Some(modal) = &a.modal {
+        if modal.up_to_x {
+            return cell("modal", "announced_count");
+        }
         modal_shape(&a.program, modal, Context::Triggered)?;
     }
     for p in a.programs() {

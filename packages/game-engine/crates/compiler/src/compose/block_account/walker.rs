@@ -72,6 +72,8 @@ pub(super) struct Walker<'a> {
     /// CR 107.3: the optional payment (a step path) whose X is the block's
     /// only X, which its "If you do" sentence reads.
     pub(super) payment_x: Option<String>,
+    /// Whether that X is how many times the cost is paid (CR 107.3f).
+    pub(super) payment_repeats: bool,
     /// A keyword cost's or a condition's payer other than a controller.
     pub(super) payer: Option<Payer>,
     /// The source moves to another zone outside its trigger.
@@ -228,7 +230,7 @@ pub(super) fn refs(
                 let payment = format!("/effects/{index}/steps/0");
                 let symbol = match x {
                     PaymentX::Chosen { .. } => Some(format!("{payment}/costs/0")),
-                    PaymentX::Defined { .. } => None,
+                    PaymentX::Times { .. } | PaymentX::Defined { .. } => None,
                 };
                 evidence
                     .x_symbols
@@ -287,6 +289,9 @@ pub(super) fn refs(
         x_announced,
         result_x,
         bound_x: None,
+        payment_repeats: payment_x.as_deref().is_some_and(
+            |at| matches!(paths.effect(at), Some(ast::Effect::PayCost(pay)) if pay.times.is_some()),
+        ),
         payment_x,
         payer: None,
         moved: object_evidence::moves_source(paths, true),

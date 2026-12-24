@@ -647,8 +647,10 @@ fn paid_sentence<'e>(
                         "decidedBy",
                         "costs",
                         "variableConstraints",
+                        "times",
                     ])
                     .is_none()
+                && (pay.times.is_none() || reflexive)
                 && ((bindings.is_none() && pay.variable_constraints.is_none())
                     || (outcome == Outcome::Performed
                         && !reflexive
@@ -745,7 +747,7 @@ pub(super) fn pays_x<'e>(
         (PaymentStep::Pay(pay), Outcome::Performed, _) => {
             payment_x(sentence, pay).ok()?.filter(|x| {
                 // CR 603.12: its own ability has no other X defined.
-                matches!(x, PaymentX::Chosen { .. })
+                matches!(x, PaymentX::Chosen { .. } | PaymentX::Times { .. })
                     || next.is_some_and(|next| reflexive_reader(next).is_none())
             })
         }

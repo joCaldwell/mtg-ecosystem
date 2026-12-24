@@ -64,8 +64,8 @@ impl Walk<'_, '_> {
 
     /// CR 107.3c, 107.3f, 608.2h: a payment X's definition or maximum, read
     /// outside the X's own scope. A maximum is read again while the payer
-    /// pays, so only one that cannot fall meanwhile is admitted: the
-    /// triggering event's amount, or the life the payer lost this turn.
+    /// pays, so only one that cannot fall meanwhile is admitted: a number,
+    /// the triggering event's amount, or the life the payer lost this turn.
     fn paid_x_value(&mut self, value: &PaidXValue) -> Result<(), KirError> {
         let amount = match value {
             PaidXValue::Chosen { maximum: None } => return Ok(()),
@@ -76,9 +76,10 @@ impl Walk<'_, '_> {
                     HistoryQuery::life(HistoryWindow::Turn, HistoryPlayer::Controller, false);
                 if !matches!(
                     maximum,
-                    Amount::Var {
-                        of: Ref::EventAmount
-                    }
+                    Amount::Fixed { .. }
+                        | Amount::Var {
+                            of: Ref::EventAmount
+                        }
                 ) && !matches!(maximum, Amount::History { query } if **query == lost)
                 {
                     return unaudited("resolution payment X maximum");
@@ -116,6 +117,22 @@ impl Walk<'_, '_> {
                 payment,
                 ResolutionCost::Mana { .. } | ResolutionCost::PayLife { .. }
             ) {
+                return unaudited("repeated resolution payment");
+            }
+        }
+        if let Node::IfPays {
+            times: Some(times),
+            x,
+            ..
+        } = node
+        {
+            let chosen = matches!((x, times),
+                (Some(PaidX { var, value: PaidXValue::Chosen { .. } }), Amount::Var { of: Ref::BoundVar { id } })
+                    if var == id);
+            if !chosen
+                || !matches!(payment, ResolutionCost::Mana { cost }
+                    if cost.hybrid_mana.is_empty() && cost.generic.as_fixed().is_some())
+            {
                 return unaudited("repeated resolution payment");
             }
         }
@@ -185,11 +202,15 @@ impl Walk<'_, '_> {
         // payment and its body read either.
         if let Node::IfPays {
             x: Some(PaidX { var, value }),
+            times,
             ..
         } = node
         {
             let reads_x = |amount: &Amount| matches!(amount, Amount::Var { of: Ref::BoundVar { id } } if id == var);
             let price = match (value, payment) {
+                (PaidXValue::Chosen { .. }, ResolutionCost::Mana { cost }) if times.is_some() => {
+                    Some(&cost.generic)
+                }
                 (PaidXValue::Chosen { .. }, ResolutionCost::Mana { cost })
                     if cost.hybrid_mana.is_empty() =>
                 {

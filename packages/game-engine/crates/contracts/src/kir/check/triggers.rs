@@ -322,6 +322,9 @@ impl Walk<'_, '_> {
             return unaudited("reflexive trigger outside its payment");
         };
         if let Some(modal) = modal {
+            if modal.up_to_x && !x {
+                return unaudited("mode count without its payment");
+            }
             crate::kir::tiers::modal_shape(program, modal, Context::Triggered)
                 .map_err(KirError::Unaudited)?;
         }

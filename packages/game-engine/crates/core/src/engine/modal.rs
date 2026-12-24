@@ -229,6 +229,24 @@ fn mode_condition(
         .transpose()
 }
 
+/// CR 107.3f, 700.2: whether `entry` paid for as many modes as `key` has,
+/// where its count is the X it paid.
+fn announced_count(
+    txn: &RulesTxn,
+    modal: &ModalSpell,
+    entry: Option<&StackInstance>,
+    key: u8,
+) -> Result<bool, String> {
+    if !modal.up_to_x {
+        return Ok(true);
+    }
+    let entry = entry.ok_or("a mode count without its payment")?;
+    let paid = txn
+        .announced_x(entry)?
+        .ok_or("a mode count without its X")?;
+    Ok(Quantity::from(i64::from(key.count_ones())) <= paid)
+}
+
 /// The selections with legal targets, and with a payable mode cost for
 /// `entry` when `payable`.
 fn legal_selections<'a>(
@@ -245,6 +263,11 @@ fn legal_selections<'a>(
     modal.selections.iter().filter_map(move |(&key, program)| {
         if !modal.allows_selection(key, condition_holds) {
             return None;
+        }
+        match announced_count(txn, modal, entry, key) {
+            Ok(true) => {}
+            Ok(false) => return None,
+            Err(reason) => return Some(Err(reason)),
         }
         let legal = txn
             .has_target_domain(program, player, source, source_object, entry)
@@ -683,7 +706,10 @@ fn validate_modes(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
     match (modal, entry.declaration.modes) {
         (None, None) if !announcing => {}
         (Some(_), None) if choosing || stopped => {}
-        (Some(modal), Some(mask)) if modal.selections.contains_key(&mask) && !announcing => {}
+        (Some(modal), Some(mask))
+            if modal.selections.contains_key(&mask)
+                && !announcing
+                && announced_count(txn, modal, Some(entry), mask)? => {}
         _ => return Err("modal announcement binding invariant".into()),
     }
     let conditional = modal

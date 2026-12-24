@@ -158,6 +158,9 @@ pub(crate) fn payment_binds_x(body: String, payment: String, x: PaymentX<&ast::A
         PaymentX::Chosen { maximum } => PaymentX::Chosen {
             maximum: maximum.map(held_amount),
         },
+        PaymentX::Times { maximum } => PaymentX::Times {
+            maximum: maximum.map(held_amount),
+        },
         PaymentX::Defined { amount } => PaymentX::Defined {
             amount: held_amount(amount),
         },

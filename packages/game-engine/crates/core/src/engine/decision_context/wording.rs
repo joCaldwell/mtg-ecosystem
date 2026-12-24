@@ -92,15 +92,15 @@ fn pending_node(txn: &RulesTxn) -> Option<&Node> {
     }
 }
 
-/// Whether the payment being announced is "any amount of mana" (CR 107.3f).
-fn pays_any(txn: &RulesTxn) -> bool {
+/// The payment a player is being asked for as an ability resolves.
+fn resolution_payment(txn: &RulesTxn) -> Option<&Node> {
     let Frame::ResolutionPayment { payment, .. } = &txn.state.rules.frame else {
-        return false;
+        return None;
     };
     let Ok(Frame::Kernel { task }) = txn.saved_frame(payment.resume) else {
-        return false;
+        return None;
     };
-    (txn.node_at(task)).is_ok_and(|(node, _)| node.pays_any())
+    Some(txn.node_at(task).ok()?.0)
 }
 
 fn counted(verb: &str, n: u32, noun: &str) -> String {

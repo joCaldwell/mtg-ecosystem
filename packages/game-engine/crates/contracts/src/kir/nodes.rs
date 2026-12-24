@@ -521,6 +521,10 @@ pub enum Node {
         /// CR 107.3: the X `payment` and `node` read.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         x: Option<PaidX>,
+        /// CR 107.3f: "may pay {G} up to three times": `payment` is paid
+        /// this many times, the X its payer chooses.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        times: Option<Amount>,
         node: Box<Node>,
     },
     /// CR 603.7: create a triggered ability that waits for its event. It sits

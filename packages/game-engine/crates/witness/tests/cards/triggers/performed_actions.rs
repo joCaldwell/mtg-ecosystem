@@ -40,5 +40,27 @@ fn an_action_of_the_resolving_ability_triggers() {
              pickp 1; restore; to_choice; pickp 1; to_choice; pickp 2; settle",
             "tok 0=2; life 1=38; hand 0=0",
         ),
+        (
+            "a cost paid twice allows two modes, each with its target",
+            &[record!("e87a4461-f3d1-443f-ad4c-dba91a993809")],
+            "any; 0H Tranquil Frillback; 0B Forest*7; 1B Sol Ring; 1G Grizzly Bears*2",
+            "play 0 prio; to_choice; num 2; pay 5,6; restore; to_choice; mode 0,1; restore; \
+             t 8,p1; restore; settle_stack",
+            "zone 8=E; zone 9=E; zone 10=E; life 0=40",
+        ),
+        (
+            "a cost paid no times triggers nothing",
+            &[record!("e87a4461-f3d1-443f-ad4c-dba91a993809")],
+            "any; 0H Tranquil Frillback; 0B Forest*7",
+            "play 0 prio; to_choice; num 0; settle_stack",
+            "zone 0=B; life 0=40",
+        ),
+        (
+            "that many is how often the cost was paid",
+            &[record!("b72fde5e-862a-45e8-9880-f2c16975a9ac")],
+            "any; 0H Intrepid Adversary; 0B Plains*7",
+            "play 0 prio; to_choice; num 2; pay 3,4,5,6; restore; settle_stack",
+            "pt 0=5/3",
+        ),
     ]);
 }

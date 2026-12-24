@@ -705,6 +705,17 @@ impl Carriers {
                 {
                     unbounded_choices.insert(format!("{path}/count"));
                 }
+                // CR 107.3f: a cost paid "any number of times" or "up to
+                // three times" as the step resolves.
+                ast::AbilityNode::Effect(ast::Effect::PayCost(pay)) => match pay.times.as_deref() {
+                    Some(ast::EffectPayCostTimes::AnyNumber) => {
+                        unbounded_choices.insert(format!("{path}/times"));
+                    }
+                    Some(ast::EffectPayCostTimes::UpTo(_)) => {
+                        clauses.push((format!("{path}/times"), PrintedClause::Limit));
+                    }
+                    None => {}
+                },
                 // CR 107.3f: "any amount of mana" paid as the step resolves.
                 ast::AbilityNode::Cost(ast::Cost::ManaAmount(mana))
                     if matches!(&*mana.amount, ast::Amount::Chosen(chosen)
