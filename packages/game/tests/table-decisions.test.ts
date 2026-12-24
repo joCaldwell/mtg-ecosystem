@@ -6,7 +6,7 @@ import { adviceAt, autoPayState, loadAdvice, paymentAnchor, paymentSources, pool
 import { lateSpace } from '../web/src/decisions/late-space.ts';
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, sawAim, stackAims, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, unmarkTitle } from '../web/src/presentation/your-move.ts';
-import { admitsTablePick, cardOffers, pickProgress, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, castCosts, costCuts, hasLeft, noneLabel, modeSlotNames, namedSlots, choiceNote, openingTableDraft, pilePrompt, noneOf, offeredPass, onTableHandles, ownTablePicks, playOffers, promptTableOptions, saysName, seatHandle, shortCasts, stepProgress, tableAnswer, tableDraftComplete, tiedTo, tablePick, tableProgress, triggerNames, type TableDraft } from '../web/src/decisions/table-choice.ts';
+import { admitsTablePick, anotherTarget, cardOffers, pickProgress, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, castCosts, costCuts, hasLeft, noneLabel, modeSlotNames, namedSlots, choiceNote, openingTableDraft, pilePrompt, noneOf, offeredPass, onTableHandles, ownTablePicks, playOffers, promptTableOptions, saysName, seatHandle, shortCasts, stepProgress, tableAnswer, tableDraftComplete, tiedTo, tablePick, tableProgress, triggerNames, type TableDraft, targetPrices } from '../web/src/decisions/table-choice.ts';
 import { handByName, pairChoose, undeclared, withFights, withFront, withPairs, withReasons } from '../web/src/features/live/live-table-model.ts';
 import { candidateSplit, groupCards } from '../../game-ui/src/play-groups.ts';
 import { placeAll, placementSteps } from '../../game-ui/src/stage-steps.ts';
@@ -508,11 +508,14 @@ test('an offer to cast shows the cards core says it is over, never a guess, and 
   assert.deepEqual([pool(['x1'], ['x1']), pool([], ['x1'])], [[], ['x1']]);
 });
 
-test('a card shows what casting it costs now only where core says so, once', () => {
+test('a card shows what casting it costs now only where core says so, once, and targets their prices only where those differ', () => {
   const cast = (card: string, action = 'cast') => ({ candidate: 'action', action: { action, card } }), mana = (generic: string, ...colored: string[]) => ({ mana: { generic, colored } });
   const asked = { reason: { reason: 'priority' }, candidates: [cast('cut'), cast('free'), cast('printed'), cast('two'), cast('two'), cast('cut', 'cast_back_face')] } as unknown as Decision;
   const context = { candidates: [mana('1', 'G'), mana('0'), {}, mana('1'), mana('2'), mana('5')] } as never;
   assert.deepEqual([...castCosts(asked, context)], [['cut', '{1}{G}'], ['free', '{0}']]);
+  const aimed = (...candidates: object[]) => [...targetPrices({ reason: { reason: 'targets' }, candidates } as never, { candidates } as never)];
+  assert.deepEqual([aimed(mana('1', 'B'), {}, mana('3', 'B')), aimed(mana('3', 'B'), {}, mana('3', 'B'))], [[[0, '{1}{B}'], [2, '{3}{B}']], []]);
+  assert.deepEqual(['Choose a creature', 'Choose targets', undefined].map(anotherTarget), ['Choose another creature', 'Choose another target', 'Choose another target']);
 });
 
 test('a lone pick that may stay empty has a button for none, named as its question; each creature says what it takes off', () => {

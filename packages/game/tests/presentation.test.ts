@@ -63,12 +63,13 @@ test('a trigger says what it does, and each target the sentence it belongs to, o
   assert.equal(sentenceTargets('Destroy up to two target creatures. Target player draws a card.', 2), undefined);
 });
 
-test('a permanent says when another seat owns it and when its basic land types changed', () => {
+test('a permanent says when another seat owns it, an ability of it is switched off, and its basic land types changed', () => {
   const changed = structuredClone(resume), objects = changed.state.status === 'available' ? changed.state.observation.view.objects : assert.fail();
   const land = objects.find(o => o.zone.zone === 'hand' && o.characteristics?.kind === 'land')!;
-  objects.push({ ...land, handle: 'stolen', zone: { zone: 'battlefield' }, owner: 1 }, { ...land, handle: 'mine', zone: { zone: 'battlefield' } });
+  objects.push({ ...land, handle: 'stolen', zone: { zone: 'battlefield' }, owner: 1, activation_ban: 'all' }, { ...land, handle: 'mine', zone: { zone: 'battlefield' } });
   const cards = livePlayModel(changed, metadata)!.battlefield.flat().flatMap(lane => lane.cards), card = (id: string) => cards.find(c => c.id === id)!;
-  assert.deepEqual([card('stolen').owner, card('stolen').facts, card('mine').owner], [{ seat: 'seat:1', tone: 1 }, ['Owned by Seat 2'], undefined]);
+  assert.deepEqual([card('stolen').owner, card('mine').owner, card('stolen').off, card('mine').off], [{ seat: 'seat:1', tone: 1 }, undefined, true, undefined]);
+  assert.ok(card('stolen').facts!.includes('Owned by Seat 2'));
   // CR 305.7: a land whose basic land types were set says so, in place of its lost abilities; an added type stands beside what it has or lost.
   const nonbasic = structuredClone(metadata);
   Object.assign(nonbasic.cards.find(c => c.oracle_id === land.oracle_id)!.faces[0]!, { type_line: 'Land' });
