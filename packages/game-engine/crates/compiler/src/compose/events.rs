@@ -473,7 +473,7 @@ pub(super) fn pattern(
     let you = || PlayerExpr::you(Context::Triggered);
     let none = || Ok(None);
     match trigger {
-        T::Cast(cast) => actions::cast(card, trigger, cast),
+        T::Cast(cast) => actions::cast(trigger, cast),
         T::Recipient(t) if card_crews(t) => actions::crews(card, trigger, t),
         T::TapsForMana(tapped) => actions::taps_for_mana(card, trigger, tapped),
         T::AddsManaFromAbility(added) => actions::adds_mana(trigger, added),

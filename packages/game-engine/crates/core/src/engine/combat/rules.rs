@@ -298,21 +298,12 @@ fn combat_rules_on<'r, 'a>(
             }
         };
         if values.is_none() {
-            values = Some((
-                txn.derived_characteristics_with_sources(object, sources)?,
-                txn.current_keywords_with_sources(object, sources)?,
-            ));
+            values = Some(txn.facts_now(target, sources)?);
         }
-        let Some((characteristics, keywords)) = &values else {
+        let Some(facts) = &values else {
             return Err("class values unread".into());
         };
-        if txn.declaration_predicate(
-            filter,
-            rules.holder.clone(),
-            target,
-            characteristics,
-            keywords,
-        )? {
+        if txn.static_predicate(filter, rules.holder.clone(), facts)? {
             on.push(rules);
         }
     }

@@ -80,7 +80,7 @@ test('a reload keeps the lines this tab read, and the log goes on', () => {
     assert.ok(lines(before).length);
     assert.deepEqual(lines(after), [...lines(before), 'You: Lost 2 life (38)']);
     // A target that was gone while the page was away keeps the name it had.
-    const aim = (current: string | null, ...on: VisibleObject[]) => view({ objects: [...on, card('s', 'bolt', stack)], stack: [spell('s', 0, { handle: 'k', targets: [{ announced: 'b', current }] })] });
+    const aim = (current: string | null, ...on: VisibleObject[]) => view({ objects: [...on, card('s', 'bolt', stack)], stack: [spell('s', 0, { handle: 'k', targets: [{ entity: 'object', object: { announced: 'b', current } }] })] });
     keepLog(read(aim('b', card('b', 'bear', field))));
     const [away, end] = steps(aim(null), view());
     assert.ok(lines(observeLog(takeLog('match'), 'match', [away!, { ...end!, events: [{ kind: 'resolving', handle: 'k', passed: [0, 1] }, ended('k', { outcome: { result: 'fizzled' } })] }])).some((line) => line.endsWith('its target, Bear, is gone')));
@@ -140,8 +140,6 @@ test('the opening replays from its tally: mulligans, keeps and the kept hand', (
   const panel = liveLogPanel(log, log.view!, metadata);
   assert.equal(panel.turns.length, 1);
   assert.equal(panel.turns[0]!.label, 'Opening');
-  assert.equal(panel.turns[0]!.summary, 'Kept 6, 2 mulligans');
-  assert.equal(panel.totals.label, 'Game');
 });
 
 test('core\'s reveals log under the revealer and this seat\'s looks under it, with zone, cards and source as sent and queue one table beat each, never on a reload', () => {
@@ -180,7 +178,6 @@ test('core\'s drawn events are the draws: yours name their cards, another player
   const drawn = panel.turns.flatMap(row => row.turns ?? [row]).flatMap(turn => turn.runs().flatMap(run => run.lines.flatMap(line => line.parts)))
     .find(part => typeof part !== 'string' && 'key' in part);
   assert.ok(drawn && typeof drawn !== 'string' && 'key' in drawn && drawn.image?.startsWith('/api/card-images/private/grid/') && drawn.preview?.()?.face.image === drawn.image);
-  assert.deepEqual(panel.totals.counts, { drawn: 2, lands: 0, spells: 0 });
 });
 test('a land drop, a cast and its resolution; another player casts from a hidden hand', () => {
   const a = view({ objects: [card('h1', 'land', hand()), card('h2', 'bear', hand())], players: [seat(0, { hand_count: 2 }), seat(1, { hand_count: 5 })] });
@@ -215,14 +212,10 @@ test('a land drop, a cast and its resolution; another player casts from a hidden
   // Another player's cast from their library (their hand held steady) reads as the owner's, with no card put into hand.
   const top = view({ objects: [card('s3', 'bear', stack, 1)], stack: [spell('s3', 1, { permission_oracle_id: 'alpha' })], players: [seat(0), seat(1, { library_count: 79 })] });
   assert.deepEqual(lines(read(view(), top)), ['Seat 2: Cast [Bear] from the library ([Alpha])']);
-  const turn = liveLogPanel(log, log.view!, metadata).turns[0]!;
-  assert.deepEqual(turn.counts, { drawn: 0, lands: 1, spells: 2 });
-  assert.deepEqual(turn.played.map((p) => [p.card.name, p.seat]), [['Plain Land', 0], ['Bear', 0], ['Relic', 1]]);
 });
 test('a land played from the graveyard or the library reads as a land play from there', () => {
   const log = read(view({ objects: [card('g1', 'land', yard())] }), view({ lands: 1, objects: [card('b1', 'land', field)] }));
   assert.deepEqual(lines(log), ['You: Played [Plain Land] from the graveyard']);
-  assert.equal(liveLogPanel(log, log.view!, metadata).turns[0]!.counts.lands, 1);
   const both = read(view({ objects: [card('g2', 'land', yard()), card('h2', 'land', hand())] }), view({ lands: 1, objects: [card('b2', 'land', field), card('b3', 'land', field)] }));
   assert.deepEqual(lines(both).sort(), ['You: Played [Plain Land]', 'You: Put [Plain Land] onto the battlefield from the graveyard']);
   // Core names a card played off the library's top, never seen there.
@@ -252,8 +245,8 @@ test('an extra turn and a skipped turn or draw are told, with the permanent that
   assert.deepEqual(log.entries.map((e) => e.turn), [3, 4, 4]);
 });
 test('a departure the host publishes reads its outcome in its controller\'s colour and lights what it leaves', () => {
-  const relic = spell('s2', 1, { handle: 'k2' }), zap = spell('s3', 0, { handle: 'k3', targets: [{ announced: 'b2', current: 'b2', legal: true }], stack_targets: [{ announced: 'k2', current: 'k2', legal: true }],
-    chosen_mode_labels: ['Counter target spell.', 'Tap target creature.', 'Draw a card.'], mode_targets: [[{ list: 'stack_targets', index: 0 }], [{ list: 'targets', index: 0 }], []] });
+  const relic = spell('s2', 1, { handle: 'k2' }), zap = spell('s3', 0, { handle: 'k3', targets: [{ entity: 'stack', announced: 'k2', current: 'k2', legal: true }, { entity: 'object', object: { announced: 'b2', current: 'b2', legal: true } }],
+    chosen_mode_labels: ['Counter target spell.', 'Tap target creature.', 'Draw a card.'], mode_targets: [[0], [1], []] });
   const a = view({ objects: [card('b2', 'bear', field), card('s2', 'relic', stack, 1), card('s3', 'bolt', stack)], stack: [relic, zap] });
   const b = view({ objects: [card('b2', 'bear', field), card('g2', 'relic', yard(1), 1), card('g3', 'bolt', yard())] });
   const [first, second] = steps(a, b);
@@ -551,7 +544,7 @@ test('a resolution opens to what it caused, its owner named, across a pause; one
   assert.match(lines(observeLog(null, 'match', [d!, { ...e!, events: [begun] }, { ...barred!, cursor: last.cursor, events: [by('resolution'), { kind: 'drawn', player: 0, count: '1' }, ...last.events] }]))[0]!, /Seat 2 can’t cast spells until .*, you drew/);
   // What it does to its target comes from them too.
   const shrink = { ...rule('shrink'), kind: 'continuous', players: [], player_rule: null, cards: ['e1'], text: '−4/−4', duration: { duration: 'end_of_turn', turn: view().turn.number } };
-  const [aimed, shrunk] = steps(view({ ...zap, objects: [...zap.objects, bears[2]!], stack: [spell('s', 0, { handle: 'k', targets: [{ announced: 'e1', current: 'e1', legal: true }] })] }),
+  const [aimed, shrunk] = steps(view({ ...zap, objects: [...zap.objects, bears[2]!], stack: [spell('s', 0, { handle: 'k', targets: [{ entity: 'object', object: { announced: 'e1', current: 'e1', legal: true } }] })] }),
     view({ objects: [...left, bears[2]!], effects: [shrink] as unknown as NonNullable<View['effects']> }));
   assert.equal(lines(observeLog(null, 'match', [aimed!, { ...shrunk!, events: [begun, by('resolution'), done] }]))[0], 'You: [Zap] resolved · Elf got −4/−4 this turn');
   // One phrase for all that the same creatures got, beside what else it did; two abilities of one source that resolved in one step share what they gave.
@@ -565,7 +558,7 @@ test('a resolution opens to what it caused, its owner named, across a pause; one
   const [paying, cast, entered] = steps(view({ ...zap, stack: [spell('s', 0, { handle: 'k', cast_complete: false })] }), view(zap), view({ objects: [card('g', 'bolt', field)] }));
   assert.deepEqual(lines(observeLog(null, 'match', [paying!, { ...cast!, events: [begun] }, { ...entered!, events: [ended('k', { destination: field, successor: 'g' })] }])),
     ['You: Cast [Zap]', 'You: [Zap] resolved']);
-  const [g, h] = steps(view({ ...zap, objects: [...zap.objects, ...bears], stack: [spell('s', 0, { handle: 'k', targets: [{ announced: 'e1', current: 'e1', legal: true }] })] }), view({ objects: [...left, bears[1]!] }));
+  const [g, h] = steps(view({ ...zap, objects: [...zap.objects, ...bears], stack: [spell('s', 0, { handle: 'k', targets: [{ entity: 'object', object: { announced: 'e1', current: 'e1', legal: true } }] })] }), view({ objects: [...left, bears[1]!] }));
   assert.deepEqual(lines(observeLog(null, 'match', [g!, { ...h!, events: [begun, by('resolution'), { ...died(bears[0]!), to: hand(1), successor: null, oracle_id: 'bear' }, { ...died(bears[2]!), to: hand(0), successor: null, oracle_id: 'elf' }, done] }])).slice(1),
     ['  Targeted your [Elf]', '  Returned [Elf] to hand', "  Returned Seat 2's [Bear] to hand"]);
 });
@@ -790,7 +783,7 @@ test('day and night read under the turn they came in, whoever it is, or under wh
 });
 
 test('a spell or ability with no target left names what it had, killed before or as it resolved (CR 608.2b); one never seen goes unnamed', () => {
-  const aim = (current: string | null) => ({ stack: [spell('s', 0, { handle: 'k', targets: [{ announced: 'b', current }] })] }), bear = card('b', 'bear', field, 1), zap = card('s', 'bolt', stack);
+  const aim = (current: string | null) => ({ stack: [spell('s', 0, { handle: 'k', targets: [{ entity: 'object', object: { announced: 'b', current } }] })] }), bear = card('b', 'bear', field, 1), zap = card('s', 'bolt', stack);
   const dead = [card('x', 'bear', yard(1), 1), zap], died = { kind: 'moved', from: field, to: yard(1), previous: 'b', successor: 'x' } as Event;
   const fizzled = [{ kind: 'resolving', handle: 'k', passed: [0, 1] } as Event, ended('k', { outcome: { result: 'fizzled' } })], after = view({ objects: [dead[0]!, card('g', 'bolt', yard())] });
   const last = (...of: [View, Event[]][]) => { const at = steps(...of.map(([v]) => v)); return lines(observeLog(null, 'match', at.map((s, i) => ({ ...s, events: of[i]![1] })))).find((line) => line.includes('fizzled')); };
@@ -808,7 +801,7 @@ test('a token made and gone between two views is counted and its end is said', (
   assert.deepEqual(named.slice(2), ['  Created Soldier Token', '  Lost Soldier Token to the graveyard']);
 });
 test('what core sends no event for is still said: a search that finds nothing, what an Equipment went on, and a card drawn and discarded at once', () => {
-  const held = { objects: [card('s', 'bolt', stack), card('r', 'relic', field), card('b', 'bear', field)], stack: [spell('s', 0, { handle: 'k', targets: [{ announced: 'b', current: 'b' }] })] }, after = [card('g', 'bolt', yard())];
+  const held = { objects: [card('s', 'bolt', stack), card('r', 'relic', field), card('b', 'bear', field)], stack: [spell('s', 0, { handle: 'k', targets: [{ entity: 'object', object: { announced: 'b', current: 'b' } }] })] }, after = [card('g', 'bolt', yard())];
   held.objects.push(card('gy', 'elf', yard()));
   const read = (offer: object, to: View, ...events: Event[]) => { const [p, q] = steps(view(held), to); return lines(observeLog(null, 'match', [{ ...p!, observation: { ...p!.observation, ...offer } }, { ...q!, events: [{ kind: 'resolving', handle: 'k', passed: [0, 1] }, by('resolution'), ...events, ended()] }])); };
   const shuffled = { kind: 'shuffled', player: 0 } as Event, kept = [...after, ...held.objects.slice(1)];
@@ -839,7 +832,7 @@ test('a mutating spell says what it merged with or that it entered alone, and a 
   const host = card('b', 'bear', field), cast = [card('s', 'alpha', stack)], pile = card('b', 'alpha', field, 0, { merged });
   const after = (from: View, to: View, ...events: unknown[]) => { const [p, q] = steps(from, to); return lines(observeLog(null, 'match', [p!, { ...q!, events: events as Event[] }])); };
   const lands = (successor: string) => [by('resolution', 's'), ended('s', { destination: field, successor })], went = (to: Zone) => ['alpha', 'bear'].map((oracle_id) => ({ kind: 'moved', from: field, to, previous: 'b', oracle_id }));
-  const aimed = [spell('s', 0, { handle: 's', targets: [aim] as never })];
+  const aimed = [spell('s', 0, { handle: 's', targets: [{ entity: 'object', object: aim }] as never })];
   assert.deepEqual(after(view({ objects: [host, ...cast], stack: aimed }), view({ objects: [pile] }), ...lands('b')), ['You: [Alpha] resolved · merged over your Bear', '  Targeted your [Bear]']);
   assert.deepEqual(after(view({ objects: [host, ...cast], stack: aimed }), view({ objects: [card('b', 'bear', field, 0, { merged: [...merged].reverse() })] }), ...lands('b')), ['You: [Alpha] resolved · merged under your Bear', '  Targeted your [Bear]']);
   assert.deepEqual(after(view({ objects: cast, stack: aimed }), view({ objects: [card('n', 'alpha', field)] }), ...lands('n')), ['You: [Alpha] resolved · entered as its own creature, its target was gone']);
@@ -994,7 +987,7 @@ test('rounds read as the views give them, after the first player leaves and in a
   const rolled = [{ kind: 'dice', id: 0, turn: 13, player: 1, source: { kind: 'effect' }, dice: [{ sides: 20, natural: 14 }] }] as unknown as View['random_outcomes'];
   const [first, after] = steps(at(12, 1, 6), at(14, 1, 7, { random_outcomes: rolled! })), { events: _missed, ...gap } = after!;
   const late = liveLogPanel(observeLog(null, 'match', [first!, gap]), after!.observation.view, metadata);
-  assert.equal(late.totals.label, 'Since round 6');
+  assert.equal(late.since, 'Since round 6');
   assert.deepEqual(late.turns.map((row) => row.label), ['Round 7'], 'a roll in a turn no view showed takes the next turn\'s round');
 });
 

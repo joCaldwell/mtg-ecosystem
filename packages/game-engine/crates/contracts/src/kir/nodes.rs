@@ -587,7 +587,11 @@ pub enum TakeFrom {
     /// The enclosing trigger's object in this role.
     Event { role: EventObjectRole },
     /// The creator's announced target in this slot.
-    Target { slot: u32 },
+    Target {
+        slot: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        member: Option<u32>,
+    },
     /// The card the enclosing trigger's Aura became ([`Ref::SourceSuccessor`]).
     #[serde(deserialize_with = "no_operands")]
     SourceSuccessor,
@@ -605,8 +609,13 @@ pub enum ReflexiveWhen {
     Paid,
     /// CR 603.12, 603.12a: the action saved as `of` was performed: its
     /// result amount is positive ([`super::performed_producer`]). A move's
-    /// destination is its own verb's.
-    Did { of: Past },
+    /// destination is its own verb's. With a `filter`, "When you discard a
+    /// nonland card this way": its one object was such a card.
+    Did {
+        of: Past,
+        #[serde(default, skip_serializing_if = "Pred::is_empty")]
+        filter: Pred,
+    },
 }
 
 /// The child edges of a [`Node`] a walk follows. Every walk enters each
@@ -629,31 +638,4 @@ pub struct Edges {
 #[serde(deny_unknown_fields)]
 pub struct Division {
     pub total: Amount,
-}
-
-/// CR 601.2b-c: the sole occurrence's cardinality at announcement. Its one
-/// slot's `optional` sets the minimum (CR 115.6): an optional slot announces
-/// at least none ("any number", "up to X"); a required `Any` slot at least
-/// one ("one or more"), a required `X` or `Computed` slot exactly that many.
-/// Read through `SpellProgram::target_count_bounds`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum VariableTargetCount {
-    Any,
-    X,
-    /// CR 601.2c: one optional pick per player of a set fixed at
-    /// announcement, in turn order from the controller; each pick's filter
-    /// reads its own player as [`Ref::PickPlayer`].
-    PerPlayer {
-        players: PlayerExpr,
-    },
-    /// CR 601.2c, 107.3: a number the text defines: "up to X", where X is
-    /// that number, for an optional slot; exactly that many for a required
-    /// one ("another target for each time this spell was kicked"). The count
-    /// is read once, as the targets are announced, and never again; it reads
-    /// only what exists then ([`Amount::announcement_readable`]), and an
-    /// exact one only the spell's payments ([`Amount::per_payment`]).
-    Computed {
-        count: Amount,
-    },
 }

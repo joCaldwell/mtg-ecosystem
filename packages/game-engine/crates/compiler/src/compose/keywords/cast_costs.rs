@@ -766,6 +766,7 @@ fn sacrifice_power(power: u32) -> CostTerm {
     filter.0.push(kir::Atom::Power {
         cmp: kir::Cmp::AtLeast,
         value: Amount::fixed(i64::from(power)),
+        base: false,
     });
     chosen_objects(ChosenCostAction::Sacrifice, filter, 1)
 }

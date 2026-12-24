@@ -551,9 +551,9 @@ pub(super) fn validate_combat_rule(
                 && on_battlefield
                 && condition.is_none()
                 && declaration_scope_valid(affects, definition, kind)
-                && affects.filter().is_none_or(|p| {
-                    !super::super::events::any_atom(&p, &|a| matches!(a, Atom::Designated { .. }))
-                })
+                && affects
+                    .filter()
+                    .is_none_or(|p| !p.has(&|a| matches!(a, Atom::Designated { .. })))
         }
         StaticRule::Combat { affects, rules } => {
             on_battlefield

@@ -146,12 +146,14 @@ pub(super) fn play_permission_matches(
         let base = txn.proposal_characteristics(&object, &definition.characteristics)?;
         let (spell, characteristics) =
             txn.spell_values(&object, player, definition, base.into_owned())?;
-        txn.declaration_predicate(
+        txn.static_predicate(
             filter,
             effects::Holder::permission(player, *source, selection.clone()),
-            &spell,
-            &characteristics,
-            &[],
+            &effects::Facts::draft(
+                &spell,
+                &characteristics,
+                mtg_contracts::kir::Layer::PowerToughnessModify,
+            ),
         )
     };
     Ok(match permission.scope {

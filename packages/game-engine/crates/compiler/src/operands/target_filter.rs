@@ -1,25 +1,44 @@
 use super::*;
 
-/// CR 601.2c, 608.2b: the permanent criteria of a target. `types` lists
-/// alternatives, whereas `ObjectFilter.types` requires every type.
-/// A printed conjunction keeps one type in the list and adds predicate
-/// atoms for the rest (CR 205.2b). Every other term becomes a
-/// predicate conjunct, rechecked with the rest at resolution (CR 608.2b).
+/// CR 601.2c, 608.2b: what a target permanent must be, every term of it
+/// rechecked at resolution.
 /// "Another" (CR 109.2, 201.5) excludes the targeting source; admission
 /// limits it to a permanent's ability with one target occurrence.
 pub(crate) fn lower_target_filter(
     filter: &ast::ObjectFilter,
     reads: &TargetReads<'_>,
-) -> Result<(TargetDomain, PermanentFilter), Failure> {
+) -> Result<Pred, Failure> {
+    // CR 115.4: an untyped "another target" is a damage recipient.
+    // CR 109.2, 903.3d: an untyped "commander" is a permanent.
+    if filter.types.iter().flatten().next().is_none()
+        && filter.commander.is_none()
+        && filter.cls.is_none()
+        && filter.subtypes.is_none()
+        && filter.all_of.is_none()
+        && filter.any_of.is_none()
+    {
+        return Err(operand("target_filter", "untyped"));
+    }
+    described(filter, reads)
+}
+
+/// Every term a target permanent's description, or one alternative of it,
+/// prints.
+pub(super) fn described(
+    filter: &ast::ObjectFilter,
+    reads: &TargetReads<'_>,
+) -> Result<Pred, Failure> {
     let &TargetReads {
         controller,
         context,
         announced,
         ..
     } = reads;
-    // Check a shared qualifier before projecting any field onto the permanent arm.
-    cross_zone_arms(filter)?;
-    const TERMS: [&str; 33] = [
+    const TERMS: [&str; 37] = [
+        "implicit_comparison",
+        "characteristic_relations",
+        "blocking",
+        "blocked_by",
         "attacking",
         "chosen_type",
         "commander",
@@ -67,58 +86,47 @@ pub(crate) fn lower_target_filter(
     {
         return Err(operand("target_filter", "zone"));
     }
-    let mut atoms = vec![];
-    let mut types = vec![];
-    // CR 205.2b: "artifact creature" requires both types. The alternative
-    // list keeps one of them (creature when printed) and the rest conjoin.
-    let mut conjoined = vec![];
-    if filter.types.is_some() {
-        let printed = listed(&filter.types, "types")?;
-        let mut kinds = printed
-            .iter()
-            .map(|kind| card_kind(kind, "target_filter"))
-            .collect::<Result<Vec<_>, _>>()?;
-        if let Some(first) = kinds.iter().position(|k| *k == CardKind::Creature) {
-            kinds.swap(0, first);
-        }
-        let mut kinds = kinds.into_iter();
-        types.extend(kinds.next());
-        conjoined.extend(kinds.map(|kind| Atom::Type { kind }));
-    }
-    if !conjoined.is_empty() && filter.all_of.is_some() {
-        return Err(operand("target_filter", "types:conjunction"));
-    }
-    atoms.append(&mut conjoined);
-    if let Some(all_of) = &filter.all_of {
-        target_alternative_groups(all_of, &mut types, &mut atoms, 0, announced)?;
-    }
-    if let Some(alternatives) = &filter.any_of {
-        lower_target_alternatives(alternatives, &mut types, &mut atoms, announced)?;
-    }
     let token = match &filter.cls {
-        None => false,
-        Some(ast::ObjectFilterCls::Permanent) => false,
+        None | Some(ast::ObjectFilterCls::Permanent) => false,
         Some(ast::ObjectFilterCls::Token) => true,
         Some(other) => return Err(operand("target_filter", format!("cls:{}", variant(other)))),
     };
-    let non_types = filter
-        .non_types
+    // CR 205.2b: "artifact creature" requires both types, creature first.
+    let mut kinds = listed(&filter.types, "types")?
         .iter()
-        .flatten()
         .map(|kind| card_kind(kind, "target_filter"))
-        .collect::<Result<_, _>>()?;
-    let non_colors = filter.non_colors.iter().flatten().map(color).collect();
+        .collect::<Result<Vec<_>, _>>()?;
+    if let Some(first) = kinds.iter().position(|k| *k == CardKind::Creature) {
+        kinds.swap(0, first);
+    }
+    let mut atoms: Vec<_> = kinds.into_iter().map(|kind| Atom::Type { kind }).collect();
+    let part = reads.part();
+    if let Some(groups) = &filter.all_of {
+        if groups.is_empty() {
+            return Err(operand("target_filter", "all_of:group"));
+        }
+        for group in groups {
+            atoms.extend(described(group, &part)?.0);
+        }
+    }
+    if let Some(alternatives) = &filter.any_of {
+        atoms.push(lower_target_alternatives(alternatives, &part)?);
+    }
+    for kind in listed(&filter.non_types, "non_types")? {
+        atoms.push(Atom::NotType {
+            kind: card_kind(kind, "target_filter")?,
+        });
+    }
+    atoms.extend((filter.non_colors.iter().flatten()).map(|c| Atom::NotColor { color: color(c) }));
     // CR 109.5, 601.2c, 608.2b: the invocation's controller supplies "you"
     // both when announcing a target and when rechecking it.
     // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-    let (domain, opponent, bound) = match (&filter.control, &filter.controlled_by) {
-        (None, None) => (TargetDomain::BattlefieldPermanent, false, None),
+    let controller = match (&filter.control, &filter.controlled_by) {
+        (None, None) => None,
         (Some(ast::ObjectFilterControl::Opponent | ast::ObjectFilterControl::NotYou), None) => {
-            (TargetDomain::BattlefieldPermanent, true, None)
+            Some(PlayerExpr::opponents(context))
         }
-        (Some(ast::ObjectFilterControl::You), None) => {
-            (TargetDomain::ControlledBattlefieldPermanent, false, None)
-        }
+        (Some(ast::ObjectFilterControl::You), None) => Some(PlayerExpr::you(context)),
         // CR 603.3d, 608.2b: a player the trigger's event bound is frozen
         // with the binding, so announcement and the resolution recheck
         // read the same player. Other bound players stay refused.
@@ -143,10 +151,7 @@ pub(crate) fn lower_target_filter(
             if !player.is_event_player() && !pick {
                 return Err(operand("target_filter", format!("controller:{kind}")));
             }
-            let bound = Atom::ControlledBy {
-                player: player.clone(),
-            };
-            (TargetDomain::BattlefieldPermanent, false, Some(bound))
+            Some(player.clone())
         }
         (Some(other), _) => {
             return Err(operand(
@@ -155,22 +160,20 @@ pub(crate) fn lower_target_filter(
             ));
         }
     };
-    let mut tapped = false;
     for status in listed(&filter.status, "status")? {
-        match status_atom(status)? {
-            Atom::Tapped => tapped = true,
-            atom => atoms.push(atom),
-        }
+        atoms.push(
+            crate::compose::condition::status_atom(status)
+                .ok_or_else(|| operand("target_filter", format!("status:{status}")))?,
+        );
     }
     if let Some(defenders) = &filter.attacking {
         atoms.push(Atom::Attacking {
             defender: Some(attacked_player(defenders, &PlayerExpr::you(context))?),
         });
     }
-    let mut properties = target_properties(filter, announced, &reads.measured)?;
-    // Stat bounds keep their place at the front of the predicate.
-    properties.append(&mut atoms);
-    let mut atoms = properties;
+    atoms.extend(target_properties(filter, announced, &reads.measured)?);
+    atoms.extend(implied_comparison(filter, reads.than.as_ref())?);
+    atoms.extend(shared_with_one(filter, &mut filter.clone())?);
     target_characteristic_atoms(filter, &mut atoms)?;
     atoms.extend(name_atoms(filter, "target_filter")?);
     lower_color_cardinality(filter, &mut atoms)?;
@@ -207,7 +210,8 @@ pub(crate) fn lower_target_filter(
             player: PlayerExpr::EachPlayer,
         });
     }
-    atoms.extend(bound);
+    atoms.extend(relations(filter, standing_object)?);
+    atoms.extend(controller.map(|player| Atom::ControlledBy { player }));
     let other = match filter.other_than.as_deref() {
         None => excluded_object(filter)?,
         Some(_) if excludes_this(filter) => Some(kir::Ref::Source),
@@ -220,104 +224,51 @@ pub(crate) fn lower_target_filter(
         Some(_) => return Err(operand("target_filter", "other_than")),
     };
     atoms.extend(other.map(|object| Atom::IsNot { object }));
-    // CR 115.4: an untyped "another target" is a damage recipient.
-    // CR 109.2, 903.3d: an untyped "commander" is a permanent.
-    if types.is_empty()
-        && filter.commander.is_none()
-        && filter.cls.is_none()
-        && filter.subtypes.is_none()
-        && filter.all_of.is_none()
-        && filter.any_of.is_none()
-    {
-        return Err(operand("target_filter", "untyped"));
+    if atoms.is_empty() && !matches!(filter.cls, Some(ast::ObjectFilterCls::Permanent)) {
+        return Err(operand("target_filter", "nothing_described"));
     }
-    Ok((
-        domain,
-        PermanentFilter {
-            power: None,
-            predicate: (!atoms.is_empty()).then_some(Pred(atoms)),
-            types,
-            non_types,
-            non_colors,
-            opponent,
-            tapped,
-        },
-    ))
+    Ok(Pred(atoms))
 }
 
-/// CR 205.2b, 608.2b: the `allOf` groups of a target filter. One group of
-/// single card types gives the type alternatives; every other group of
-/// alternatives is one `AnyOf` conjunct. Battle cards are not admitted
-/// (`Atom::permanent_card`), so beside an admitted type a battle
-/// alternative names no object (CR 115.1, 310); a damage recipient that
-/// names a battle rejects in `bind_printed_target` instead.
-fn target_alternative_groups(
-    groups: &[ast::ObjectFilter],
-    types: &mut Vec<CardKind>,
-    atoms: &mut Vec<Atom>,
-    depth: usize,
-    announced: bool,
-) -> Result<(), Failure> {
-    if groups.is_empty() || depth > 2 {
-        return Err(operand("target_filter", "all_of:group"));
-    }
-    for group in groups {
-        match (
-            only_field(group),
-            group.any_of.as_deref(),
-            group.all_of.as_deref(),
-        ) {
-            (Some("all_of"), _, Some(inner)) => {
-                target_alternative_groups(inner, types, atoms, depth + 1, announced)?
-            }
-            (Some("any_of"), Some(alternatives), _) => {
-                lower_target_alternatives(alternatives, types, atoms, announced)?
-            }
-            _ => return Err(operand("target_filter", "all_of:group")),
-        }
-    }
-    Ok(())
-}
-
+/// CR 205.2b, 608.2b: a target that is any one of `alternatives`. Battle
+/// cards are not admitted (`Atom::permanent_card`), so beside an admitted
+/// type a battle alternative names no object (CR 115.1, 310); a damage
+/// recipient that names a battle rejects in `bind_printed_target` instead.
 fn lower_target_alternatives(
     alternatives: &[ast::ObjectFilter],
-    types: &mut Vec<CardKind>,
-    atoms: &mut Vec<Atom>,
-    announced: bool,
-) -> Result<(), Failure> {
+    reads: &TargetReads<'_>,
+) -> Result<Atom, Failure> {
     if alternatives.len() < 2 {
         return Err(operand("target_filter", "any_of:arity"));
     }
-    fn single_type(a: &ast::ObjectFilter) -> Option<&str> {
-        match (only_field(a), a.types.as_deref()) {
-            (Some("types"), Some([kind])) => Some(kind.as_str()),
+    let battle = |a: &&ast::ObjectFilter| {
+        only_field(a) == Some("types")
+            && matches!(a.types.as_deref(), Some([kind]) if kind == "battle")
+    };
+    let admitted = (alternatives.iter())
+        .filter(|a| !battle(a))
+        .map(|a| described(a, reads))
+        .collect::<Result<Vec<_>, _>>()?;
+    if admitted.is_empty() {
+        return Err(operand("target_filter", "any_of:unadmitted_types"));
+    }
+    Ok(one_of(admitted))
+}
+
+/// What any one of `alternatives` is: "artifact or creature" is one term of
+/// types.
+pub(super) fn one_of(alternatives: Vec<Pred>) -> Atom {
+    let kinds = (alternatives.iter())
+        .map(|one| match one.0.as_slice() {
+            [Atom::Type { kind }] => Some(*kind),
             _ => None,
-        }
+        })
+        .collect::<Option<Vec<_>>>();
+    match kinds {
+        Some(kinds) if kinds.len() == 1 => Atom::Type { kind: kinds[0] },
+        Some(kinds) => Atom::AnyType { kinds },
+        None => Atom::AnyOf { alternatives },
     }
-    if alternatives.iter().all(|a| single_type(a).is_some()) {
-        if !types.is_empty() {
-            return Err(operand("target_filter", "all_of:mixed"));
-        }
-        let mut kinds = vec![];
-        for kind in alternatives.iter().filter_map(single_type) {
-            match kind {
-                "battle" => {}
-                kind => kinds.push(card_kind(kind, "target_filter")?),
-            }
-        }
-        if kinds.is_empty() {
-            return Err(operand("target_filter", "all_of:unadmitted_types"));
-        }
-        *types = kinds;
-    } else {
-        atoms.push(Atom::AnyOf {
-            alternatives: alternatives
-                .iter()
-                .map(|filter| target_alternative(filter, announced))
-                .collect::<Result<_, _>>()?,
-        });
-    }
-    Ok(())
 }
 
 /// CR 601.2c, 608.2b: the same comparison applies at choice and
@@ -340,51 +291,6 @@ pub(super) fn target_properties(
             })
         })
         .collect()
-}
-
-/// One alternative inside a target filter, with its own characteristic
-/// comparisons and status terms (CR 105, 205, 506.4, 509.1g).
-fn target_alternative(filter: &ast::ObjectFilter, announced: bool) -> Result<Pred, Failure> {
-    if let Some(field) = present_fields(filter).into_iter().find(|field| {
-        !matches!(
-            *field,
-            "types"
-                | "non_types"
-                | "status"
-                | "colors"
-                | "subtypes"
-                | "supertypes"
-                | "with_ability"
-                | "without_ability"
-                | "combat_history"
-                | "properties"
-        )
-    }) {
-        return Err(operand("target_filter", format!("any_of:{field}")));
-    }
-    let mut atoms = vec![];
-    for kind in listed(&filter.types, "types")? {
-        atoms.push(Atom::Type {
-            kind: card_kind(kind, "target_filter")?,
-        });
-    }
-    for kind in listed(&filter.non_types, "non_types")? {
-        atoms.push(Atom::NotType {
-            kind: card_kind(kind, "target_filter")?,
-        });
-    }
-    for status in listed(&filter.status, "status")? {
-        atoms.push(status_atom(status)?);
-    }
-    atoms.extend(target_properties(filter, announced, &[])?);
-    target_characteristic_atoms(filter, &mut atoms)?;
-    if let Some(history) = &filter.combat_history {
-        atoms.push(combat_history(history, "target_filter")?);
-    }
-    if atoms.is_empty() {
-        return Err(operand("target_filter", "any_of:alternative"));
-    }
-    Ok(Pred(atoms))
 }
 
 /// CR 400.7, 603.6a, 700.4: the candidate's own move this turn. An entry
@@ -543,52 +449,23 @@ pub(super) fn combat_history(
     Ok(declared(Some(lower_card_filter(filter)?)))
 }
 
-/// CR 110.5, 506.4, 509.1g: a permanent's current status term.
-fn status_atom(status: &str) -> Result<Atom, Failure> {
-    Ok(match status {
-        "tapped" => Atom::Tapped,
-        "untapped" => Atom::Untapped,
-        "face-up" => Atom::FaceUp,
-        "face-down" => Atom::FaceDown,
-        "attacking" => Atom::Attacking { defender: None },
-        "blocking" => Atom::Blocking,
-        "unblocked" => Atom::Unblocked,
-        "modified" => Atom::Modified,
-        "goaded" => Atom::Designated {
-            designation: kir::ObjectDesignation::Goaded,
-        },
-        "monstrous" => Atom::Designated {
-            designation: kir::ObjectDesignation::Monstrous,
-        },
-        other => return Err(operand("target_filter", format!("status:{other}"))),
-    })
-}
-
 /// Supertype, subtype, color, token and keyword terms, each one conjunct
 /// (CR 105, 111.1, 205.3-4, 702).
 fn target_characteristic_atoms(
     filter: &ast::ObjectFilter,
     atoms: &mut Vec<Atom>,
 ) -> Result<(), Failure> {
-    for (list, field, legendary, basic) in [
-        (
-            &filter.supertypes,
-            "supertypes",
-            Atom::Legendary,
-            Atom::Basic,
-        ),
-        (
-            &filter.non_supertypes,
-            "non_supertypes",
-            Atom::NotLegendary,
-            Atom::NotBasic,
-        ),
+    for (list, field, has) in [
+        (&filter.supertypes, "supertypes", true),
+        (&filter.non_supertypes, "non_supertypes", false),
     ] {
-        for supertype in listed(list, field)? {
-            atoms.push(match supertype.as_str() {
-                "legendary" => legendary.clone(),
-                "basic" => basic.clone(),
-                other => return Err(operand("target_filter", format!("{field}:{other}"))),
+        for name in listed(list, field)? {
+            let supertype = kir::Supertype::named(name)
+                .ok_or_else(|| operand("target_filter", format!("{field}:{name}")))?;
+            atoms.push(if has {
+                Atom::Supertype { supertype }
+            } else {
+                Atom::NotSupertype { supertype }
             });
         }
     }

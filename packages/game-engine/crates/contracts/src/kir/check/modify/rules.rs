@@ -71,7 +71,7 @@ impl Walk<'_, '_> {
     /// 303.4m); or the permanent the trigger's event names (CR 603.2).
     fn combat_object_readable(&self, object: &Ref) -> Result<bool, KirError> {
         Ok(match object {
-            Ref::Target { slot } => self.permanent_target(*slot)?,
+            Ref::Target { slot, .. } => self.permanent_target(*slot)?,
             Ref::Source | Ref::AttachedTo => true,
             Ref::EventObject { role } => self.audit_continuous_event_object(*role).is_ok(),
             _ => false,
@@ -109,10 +109,9 @@ impl Walk<'_, '_> {
             {
                 self.player_group.is_some() && *until == Until::EndOfTurn
             }
-            // CR 601.2c, 608.2b, 611.2c: every legal member of an announced
-            // group or a variable occurrence's sole slot, each affected
-            // alone as its one-target form.
-            SetExpr::Targets { slots } if slots.len() >= 2 || slots == &[0] => {
+            // CR 601.2c, 608.2b, 611.2c: every legal member of the announced
+            // groups, each affected alone as its one-target form.
+            SetExpr::Targets { slots } => {
                 for slot in slots {
                     let one = CombatScope::Target {
                         target: SetExpr::target(*slot),
@@ -152,7 +151,7 @@ impl Walk<'_, '_> {
         }
         match rule {
             InstallableRule::Activation(ActivationProhibition {
-                affects: Ref::Target { slot },
+                affects: Ref::Target { slot, .. },
                 abilities: ActivationBan::All,
             }) if self.permanent_target(*slot)? => Ok(()),
             InstallableRule::Activation(_) => unaudited("installed activation ban scope"),
@@ -215,7 +214,7 @@ impl Walk<'_, '_> {
             InstallableRule::UntapSkip {
                 affects:
                     SetExpr::One {
-                        object: Ref::Target { slot },
+                        object: Ref::Target { slot, .. },
                     },
                 ..
             } if self.permanent_target(*slot)? => Ok(()),

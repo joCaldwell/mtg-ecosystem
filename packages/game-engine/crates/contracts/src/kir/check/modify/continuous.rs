@@ -8,7 +8,7 @@ use crate::kir::{
     GrantedAbility, PlayerExpr, Ref, RefKind, SetExpr, Stat, SubtypeFamily, SubtypesValue, Until,
     ValueKind, ZoneExpr,
 };
-use crate::{Capability, TargetDomain};
+use crate::{Capability, TargetRoute, kir::StackPlace};
 
 use super::grant_capabilities;
 
@@ -212,7 +212,7 @@ impl Walk<'_, '_> {
         };
         let (creature, vehicle) = match what {
             SetExpr::One {
-                object: Ref::Target { slot },
+                object: Ref::Target { slot, .. },
             } => (self.creature_target(*slot)?, self.vehicle_target(*slot)?),
             SetExpr::Matching { filter, .. } => (false, vehicles(filter)),
             _ => (bound, false),
@@ -261,8 +261,8 @@ impl Walk<'_, '_> {
         until: &Until,
     ) -> Result<(), KirError> {
         if *controller != PlayerExpr::you(self.env.context)
-            && !matches!(controller, PlayerExpr::Is { who: Ref::Target { slot } }
-                if matches!(self.domain(*slot)?, TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer))
+            && !matches!(controller, PlayerExpr::Is { who: Ref::Target { slot, .. } }
+                if self.target(*slot)?.is_player())
             // CR 608.2c: the player an enclosing per-player step binds.
             && !matches!(controller, PlayerExpr::Is { who: Ref::BoundVar { id } }
                 if self.bound_player(*id))
@@ -332,18 +332,15 @@ impl Walk<'_, '_> {
     /// An announced spell, or a spell or permanent (CR 109.2-b).
     fn spell_target(&self, what: &SetExpr) -> Result<bool, KirError> {
         let SetExpr::One {
-            object: Ref::Target { slot },
+            object: Ref::Target { slot, .. },
         } = what
         else {
             return Ok(false);
         };
-        Ok(match self.domain(*slot)? {
-            TargetDomain::Stack {
-                classes,
-                target_count: None,
-                ..
-            } => classes.as_slice() == [crate::StackTargetClass::Spell],
-            domain => *domain == TargetDomain::StackOrBattlefield,
+        let target = self.target(*slot)?;
+        Ok(match target.stack() {
+            Some(holds) => holds == StackPlace::SPELLS,
+            None => target.route() == Some(TargetRoute::StackOrBattlefield),
         })
     }
 
@@ -369,14 +366,8 @@ impl Walk<'_, '_> {
                 object: Ref::Source,
             } => self.audit_continuous_source(what).map(|()| Tiers::EXECUTES),
             SetExpr::One {
-                object: Ref::Target { slot },
-            } if matches!(
-                self.domain(*slot)?,
-                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
-            ) =>
-            {
-                Ok(Tiers::EXECUTES)
-            }
+                object: Ref::Target { slot, .. },
+            } if self.permanent_target(*slot)? => Ok(Tiers::EXECUTES),
             // CR 301.5f, 303.4m: the source's host.
             SetExpr::One {
                 object: Ref::AttachedTo,
@@ -399,7 +390,7 @@ impl Walk<'_, '_> {
                 zone: ZoneExpr::Battlefield,
                 filter,
             } => {
-                self.resolving_board_filter(filter, false, &[])?;
+                self.reads(&ZoneExpr::Battlefield, filter)?;
                 Ok(Tiers::EXECUTES)
             }
             // CR 611.2c, 608.2c: "they" is the set an earlier step of this
@@ -436,21 +427,15 @@ impl Walk<'_, '_> {
                 Ok(())
             }
             SetExpr::One {
-                object: Ref::Target { slot },
-            } if matches!(
-                self.domain(*slot)?,
-                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
-            ) =>
-            {
-                Ok(())
-            }
+                object: Ref::Target { slot, .. },
+            } if self.permanent_target(*slot)? => Ok(()),
             // CR 608.2b: each announced permanent still legal as the effect
             // begins.
             SetExpr::Targets { slots } => self.battlefield_target_set(slots),
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
-            } => self.resolving_board_filter(filter, false, &self.bound),
+            } => self.reads(&ZoneExpr::Battlefield, filter),
             // CR 608.2c, 611.2c: what an earlier step acted on or put there.
             what if self.earlier_permanents(what) => Ok(()),
             _ => unaudited("continuous effect objects"),

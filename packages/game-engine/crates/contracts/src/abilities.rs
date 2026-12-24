@@ -250,7 +250,7 @@ impl ActivatedAbility {
         let fights = |condition: &kir::Cond| {
             matches!(condition, kir::Cond::Satisfies { object: kir::Ref::Source, filter }
             if filter.0.iter().any(|atom| {
-                matches!(atom, kir::Atom::Attacking { .. } | kir::Atom::Blocking)
+                matches!(atom, kir::Atom::Attacking { .. } | kir::Atom::Blocking { .. })
             }))
         };
         self.restriction.as_ref().is_some_and(|r| {

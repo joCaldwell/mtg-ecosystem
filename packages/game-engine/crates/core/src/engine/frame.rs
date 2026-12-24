@@ -78,10 +78,7 @@ macro_rules! frame_walk {
                 | Frame::AnnounceX { cast: _ } | Frame::AnnounceCounterRemoval { cast: _ }
                 | Frame::HybridCost { cast: _ }
                 | Frame::ChosenObjectCost { cast: _, counter_source: _ }
-                | Frame::EntityTargets { cast: _ }
                 | Frame::Divide { cast: _ }
-                | Frame::StackTargets { cast: _ }
-                | Frame::PlayerTargets { cast: _ }
                 | Frame::SpendMana { cast: _ }
                 | Frame::Targets { cast: _ }
                 | Frame::Mana { cast: _ }
@@ -209,10 +206,7 @@ macro_rules! frame_parent {
             | Self::AnnounceX { cast } | Self::AnnounceCounterRemoval { cast }
             | Self::HybridCost { cast }
             | Self::ChosenObjectCost { cast, .. }
-            | Self::EntityTargets { cast }
             | Self::Divide { cast }
-            | Self::StackTargets { cast }
-            | Self::PlayerTargets { cast }
             | Self::SpendMana { cast }
             | Self::Targets { cast }
             | Self::Mana { cast }
@@ -288,10 +282,7 @@ impl Frame {
             | Frame::AnnounceCounterRemoval { cast }
             | Frame::HybridCost { cast }
             | Frame::ChosenObjectCost { cast, .. }
-            | Frame::EntityTargets { cast }
             | Frame::Divide { cast }
-            | Frame::StackTargets { cast }
-            | Frame::PlayerTargets { cast }
             | Frame::SpendMana { cast }
             | Frame::Targets { cast }
             | Frame::Mana { cast }

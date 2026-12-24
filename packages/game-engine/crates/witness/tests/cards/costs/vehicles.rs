@@ -126,6 +126,7 @@ fn crew_checks_total_power_uses_stack_and_obeys_summoning_sickness() {
     let power4 = mtg_contracts::kir::Pred(vec![mtg_contracts::kir::Atom::Power {
         cmp: mtg_contracts::kir::Cmp::Exactly,
         value: mtg_contracts::kir::Amount::fixed(4),
+        base: false,
     }]);
     let view = g.observe_seat(0).view;
     let matched: Vec<_> = (0..3)

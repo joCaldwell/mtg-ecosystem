@@ -328,12 +328,14 @@ fn printed(text: &str, statics: bool) -> Counts {
         would: would + next_would,
         unless: words("unless"),
         limit: phrases(&["up", "to"]) + chosen_opponents,
-        unbounded_targets: phrases(&["any", "number", "of", "target"]),
+        unbounded_targets: phrases(&["any", "number", "of", "target"])
+            + phrases(&["any", "number", "of", "targets"]),
         // CR 509.1b: "can block any number of creatures" is a blocking
         // permission, not a choice.
         unbounded_choices: phrases(&["any", "number", "of"])
             + phrases(&["any", "amount", "of", "mana"])
             - phrases(&["any", "number", "of", "target"])
+            - phrases(&["any", "number", "of", "targets"])
             - phrases(&["block", "any", "number", "of"])
             - chosen_opponents,
         duration: if statics {
@@ -684,6 +686,7 @@ impl Carriers {
         }
         let mut unbounded = BTreeSet::new();
         let mut unbounded_choices = BTreeSet::new();
+        let mut announced = BTreeSet::new();
         for (path, node) in paths.nodes() {
             match node {
                 // CR 608.2d: likewise "any number of spells" chosen while
@@ -732,6 +735,24 @@ impl Carriers {
                             if chosen.minimum == 0 && chosen.maximum.is_none())) =>
                 {
                     unbounded_choices.insert(format!("{path}/count"));
+                }
+                // CR 115.3: "any number of target creatures each get +1/+1
+                // and gain flying" prints one use of "target"; the parser
+                // repeats it on each of the changes.
+                ast::AbilityNode::Object(ast::ObjectRef::Target(target))
+                    if target
+                        .selection_id
+                        .as_ref()
+                        .is_some_and(|id| !announced.insert(id)) =>
+                {
+                    clauses.retain(|(at, _)| !contains_path(path, at));
+                }
+                ast::AbilityNode::Object(ast::ObjectRef::AnyTarget(target)) => {
+                    if matches!(target.count.as_deref(), Some(ast::Amount::Chosen(count))
+                        if count.minimum == 0 && count.maximum.is_none())
+                    {
+                        unbounded.insert(format!("{path}/count"));
+                    }
                 }
                 ast::AbilityNode::Object(ast::ObjectRef::Target(target)) => {
                     // CR 601.2c: no maximum distinguishes "any number of

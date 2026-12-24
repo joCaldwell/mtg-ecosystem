@@ -131,6 +131,17 @@ fn static_cast_keyword_grants_filters_and_storm() {
         "cast 1; pay 2,3; choice; opt y; choice; pickp 1; settle; recover",
         "zone 1=B; tok 0:Grizzly Bears=1; tok 1:Grizzly Bears=1",
     );
+    // CR 707.10, 702.140a: a copy of a mutating spell is owned by the player who
+    // puts it on the stack, so only that player's creature is a legal target.
+    mtg_witness::run(
+        &[
+            r7!("ac230b68-f945-4a1a-bd89-33e6d62e3c36"),
+            r7!("de83b309-ac31-4a57-95e6-ccd3659e6c1f"),
+        ],
+        "0B Silverquill Lecturer; 0B Grizzly Bears; 0B Forest; 0B Island; 0H Parcelbeast; 1B Grizzly Bears",
+        "cast 4; add_cost mutate; t 1; pay 2,3; choice; opt y; choice; t -; choice; pickp 1; choice; t 5; choice; inst 0; choice; inst 0; choice; inst 0; settle; recover",
+        "pt 1=2/4; pt 5=2/4",
+    );
 }
 
 #[test]

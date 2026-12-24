@@ -235,14 +235,12 @@ pub(super) fn place(
 /// who shuffle even when it names no card.
 pub(super) fn shuffled(cx: &StepCx<'_>, what: &SetExpr) -> Option<Destination> {
     let owner = |object: Ref| match object {
-        // CR 400.3: a card of your graveyard is yours, chosen or not.
-        Ref::Target { slot }
-            if matches!(
-                cx.program.targets.get(slot as usize)?.domain,
-                TargetDomain::OwnGraveyardCard | TargetDomain::OwnGraveyardCreatureCard
-            ) =>
+        // CR 400.3: a card of a named player's graveyard is that player's,
+        // chosen or not.
+        Ref::Target { slot, .. }
+            if let Some(player) = cx.program.targets.get(slot as usize)?.owned_by() =>
         {
-            Some(PlayerExpr::you(cx.context))
+            Some(player)
         }
         object => Some(PlayerExpr::OwnerOf { object }),
     };
@@ -251,7 +249,7 @@ pub(super) fn shuffled(cx: &StepCx<'_>, what: &SetExpr) -> Option<Destination> {
         let found = match part {
             SetExpr::One { object } => vec![owner(*object)?],
             SetExpr::Targets { slots } => (slots.iter())
-                .map(|slot| owner(Ref::Target { slot: *slot }))
+                .map(|slot| owner(Ref::target(*slot)))
                 .collect::<Option<_>>()?,
             SetExpr::Matching {
                 zone: kir::ZoneExpr::Graveyard { of } | kir::ZoneExpr::Hand { of },

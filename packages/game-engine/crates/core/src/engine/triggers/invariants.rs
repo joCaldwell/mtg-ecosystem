@@ -243,15 +243,6 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn bind_trigger_entity_targets(
-        &mut self,
-        placement: TriggerPlacement,
-        stack_id: StackId,
-    ) -> Result<(), String> {
-        bind_trigger_entity_targets(self, placement, stack_id)
-    }
-
-    #[inline]
     pub(super) fn place_entity_trigger(
         &mut self,
         placement: TriggerPlacement,
@@ -268,15 +259,6 @@ impl RulesTxn {
         reason: TriggerPlacementFailure,
     ) -> Result<(), String> {
         reject_trigger_placement(self, placement, stack_id, reason)
-    }
-
-    #[inline]
-    pub(in crate::engine) fn bind_trigger_object_targets(
-        &mut self,
-        placement: TriggerPlacement,
-        stack_id: StackId,
-    ) -> Result<(), String> {
-        bind_trigger_object_targets(self, placement, stack_id)
     }
 
     #[inline]
@@ -1121,23 +1103,6 @@ fn validate_trigger_branch(
     Ok(())
 }
 
-fn bind_trigger_entity_targets(
-    txn: &mut RulesTxn,
-    placement: TriggerPlacement,
-    stack_id: StackId,
-) -> Result<(), String> {
-    spell_copy::store_entity_tuple(txn, stack_id)?;
-    // CR 603.3d, 601.2d: the division follows the targets.
-    if txn.begin_division(stack_id)? {
-        txn.rules_mut().frame = Frame::TriggerDivide {
-            placement,
-            stack_id,
-        };
-        return Ok(());
-    }
-    place_entity_trigger(txn, placement, stack_id)
-}
-
 /// CR 603.3d: the trigger with its targets and division is on the stack.
 fn place_entity_trigger(
     txn: &mut RulesTxn,
@@ -1197,49 +1162,6 @@ fn reject_trigger_placement(
     })?;
     txn.rules_mut().frame = Frame::TriggerOrder { placement };
     Ok(())
-}
-
-fn bind_trigger_object_targets(
-    txn: &mut RulesTxn,
-    placement: TriggerPlacement,
-    stack_id: StackId,
-) -> Result<(), String> {
-    let input = txn
-        .rules_mut()
-        .pending
-        .take()
-        .ok_or("missing creature-trigger targets")?;
-
-    let objects = input.objects()?;
-    let pick_players = input.pick_players()?;
-    let announced = (0..4)
-        .map(|v| {
-            objects
-                .iter()
-                .map(|o| txn.object_handle_id(PlayerId(v), *o).cloned())
-                .collect::<Result<Vec<_>, _>>()
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let top = txn
-        .rules_mut()
-        .stack
-        .last_mut()
-        .ok_or("missing targeted creature trigger")?;
-    if top.id != stack_id {
-        return Err("wrong targeted creature trigger".into());
-    }
-    top.targets = objects;
-    top.declaration.target_players = pick_players;
-    top.announced_targets = announced;
-    // CR 603.3d, 601.2d: the division follows the targets.
-    if txn.begin_division(stack_id)? {
-        txn.rules_mut().frame = Frame::TriggerDivide {
-            placement,
-            stack_id,
-        };
-        return Ok(());
-    }
-    place_entity_trigger(txn, placement, stack_id)
 }
 
 /// CR 113.7a: a trigger's ability, read from the values it triggered

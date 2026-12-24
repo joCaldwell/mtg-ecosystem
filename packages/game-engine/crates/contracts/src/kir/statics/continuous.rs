@@ -1,186 +1,38 @@
 use super::super::lasting::{Holder, Holders};
 use super::*;
 
-/// CR 613.6, 613.8: a static whose first layer is 4 may read card types and
-/// subtypes in its scope. The layer-4 resolver re-tests every static's recipients after
-/// each other effect applies and orders by dependency; the set fixed there
-/// is the one its later layers use.
-pub(super) fn layer4_scope(filter: &Pred) -> bool {
-    filter.0.iter().all(|atom| match atom {
-        Atom::Type { .. } | Atom::NotType { .. } | Atom::AnyType { .. } => true,
-        Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => !subtype.is_empty(),
-        Atom::AnyOf { alternatives } => {
-            !alternatives.is_empty() && alternatives.iter().all(layer4_scope)
-        }
-        _ => predicate_in_layer(&Pred(vec![atom.clone()]), Layer::Type),
-    })
-}
-
-// CR 613.8: only the Creature term can depend on a layer-4 change.
-// The interpreter settles that term against resolving animation first.
-fn only_stable_creature_filter(filter: &Pred) -> bool {
-    filter.0.iter().all(|atom| {
-        matches!(
-            atom,
-            Atom::Type {
-                kind: CardKind::Creature
-            }
-        ) || (predicate_in_layer(&Pred(vec![atom.clone()]), Layer::Type)
-            && !matches!(
-                atom,
-                Atom::Subtype { .. } | Atom::NotSubtype { .. } | Atom::AnyOf { .. }
-            ))
-    })
-}
-
-/// CR 613.8: conditions on a layer-4 change read nothing any layer changes.
-fn layer_free_condition(condition: &Cond) -> bool {
-    match condition {
-        Cond::Compare { left, right, .. } => [left, right].iter().all(|a| match a {
-            Amount::Fixed { .. } | Amount::Devotion { .. } => true,
-            // CR 122.1, 607.2i: the source's own counters and what was
-            // paid for it are no characteristics.
-            Amount::CountersOn { object, .. } => *object == Ref::Source,
-            Amount::History { query } => query.paid_options().is_some(),
-            _ => false,
-        }),
-        Cond::Among { player, players } => {
-            *player == PlayerExpr::active() && player_is_bound(players)
-        }
-        // CR 726.3: a player's designation is not a layered characteristic.
-        Cond::Designated { players, .. } => player_is_bound(players),
-        Cond::Not { condition } => layer_free_condition(condition),
-        Cond::All { conditions } => conditions.iter().all(layer_free_condition),
-        _ => false,
-    }
-}
-
-/// CR 613.1, 613.8a: a gate on a layer-4 effect that counts battlefield
-/// permanents ("as long as you control five or more enchantments"). The
-/// engine reads it against the in-progress layer-4 state, so an effect that
-/// changes what it counts is a dependency. Its counts may read only what is
-/// settled by layer 4: card types, subtypes, supertypes, token status and a
-/// bound controller (layer 2). `Ok(false)` is not a gate; a count reading a
-/// later layer (color, abilities, P/T) is rejected.
-fn layer4_gate(condition: &Cond) -> Result<bool, String> {
-    fn counted(atom: &Atom) -> bool {
-        match atom {
-            Atom::Type { .. }
-            | Atom::NotType { .. }
-            | Atom::AnyType { .. }
-            | Atom::Subtype { .. }
-            | Atom::NotSubtype { .. }
-            | Atom::Legendary
-            | Atom::NotLegendary
-            | Atom::Basic
-            | Atom::NotBasic
-            | Atom::Snow
-            | Atom::ManaCostX {}
-            // CR 613.1a: a name is settled in layer 1.
-            | Atom::Named { .. }
-            | Atom::NotNamed { .. }
-            | Atom::Token
-            | Atom::NotToken => true,
-            Atom::ControlledBy { player } => player_is_bound(player),
-            _ => false,
-        }
-    }
-    Ok(match condition {
-        Cond::Compare { left, right, .. } => {
-            let mut counts = false;
-            for amount in [left, right] {
-                match amount {
-                    Amount::Fixed { .. } => {}
-                    Amount::Count {
-                        set:
-                            SetExpr::Matching {
-                                zone: ZoneExpr::Battlefield,
-                                filter,
-                            },
-                    } => {
-                        if !filter.0.iter().all(counted) {
-                            return Err("cell:static:condition:higher_layer_read".into());
-                        }
-                        counts = true;
-                    }
-                    _ => return Ok(false),
-                }
-            }
-            counts
-        }
-        Cond::Not { condition } => layer4_gate(condition)?,
-        // At least one part counts; the others read nothing layered.
-        Cond::All { conditions } => {
-            let (mut all, mut counts) = (true, false);
-            for c in conditions {
-                let gate = layer4_gate(c)?;
-                counts |= gate;
-                all &= gate || layer_free_condition(c);
-            }
-            all && counts
-        }
-        _ => false,
-    })
-}
-
-/// Scopes for type replacement and ability removal. The interpreter orders
-/// layer-4 effects by dependency (CR 613.8), so a filter may read card types
-/// and the noun of an Aura or Equipment; a filtered scope reaching other
-/// permanents reads only what entering permanents show before any layer
-/// (CR 614.12): card types, supertypes, token status and control.
-fn replacement_scope_valid(scope: &Scope, d: &crate::Definition, changes: &[Change]) -> bool {
-    fn entry_stable(filter: &Pred) -> bool {
-        filter.0.iter().all(|atom| match atom {
-            Atom::Type { .. }
-            | Atom::NotType { .. }
-            | Atom::Legendary
-            | Atom::NotLegendary
-            | Atom::Basic
-            | Atom::NotBasic
-            | Atom::Snow
-            | Atom::ManaCostX {}
-            // CR 614.12: a name is a copiable value an entering
-            // permanent shows, like its card types.
-            | Atom::Named { .. }
-            | Atom::NotNamed { .. }
-            | Atom::Subtype { .. }
-            | Atom::NotSubtype { .. }
-            | Atom::Counters { .. }
-            | Atom::Token
-            | Atom::NotToken => true,
-            Atom::ControlledBy { player } => player_is_bound(player),
-            Atom::IsNot { object } => *object == Ref::Source,
-            _ => false,
-        })
-    }
+/// CR 613.8, 614.12: what an effect that takes types or abilities away
+/// reaches. It also reaches a permanent that is about to enter, so it asks
+/// only what such a permanent shows.
+fn removal_scope(scope: &Scope, d: &crate::Definition, changes: &[Change]) -> bool {
     if let Some(rest) = scope.attachment() {
         return host_bound(scope, d)
             && rest.len() <= 1
             && rest.iter().all(|a| matches!(a, Atom::Type { .. }));
     }
-    match scope {
-        Scope::Source => !changes.iter().any(|c| removes(c, Layer::Ability)),
-        // CR 305.7: Blood Moon's "nonbasic lands"; a removal reads layer 5.
-        // An entering permanent's controller is not yet bound (CR 614.12),
-        // so a scope that removes its abilities reads no control.
-        Scope::Matching { filter, .. } => {
-            entry_stable(filter)
-                && (!changes.iter().any(|c| {
-                    matches!(
-                        c,
-                        Change::RemoveAllAbilities
-                            | Change::Subtypes {
-                                op: ChangeOp::Set,
-                                family: SubtypeFamily::Land,
-                                ..
-                            }
-                    )
-                }) || !filter
-                    .0
-                    .iter()
-                    .any(|a| matches!(a, Atom::ControlledBy { .. })))
-        }
-    }
+    let Scope::Matching { filter, .. } = scope else {
+        return !changes.iter().any(|c| removes(c, Layer::Ability));
+    };
+    // CR 305.7: Blood Moon's "nonbasic lands"; a removal reads layer 5.
+    // An entering permanent's controller is not yet bound (CR 614.12),
+    // so a scope that removes its abilities reads no control.
+    let silences = changes.iter().any(|c| {
+        matches!(
+            c,
+            Change::RemoveAllAbilities
+                | Change::Subtypes {
+                    op: ChangeOp::Set,
+                    family: SubtypeFamily::Land,
+                    ..
+                }
+        )
+    });
+    let site = Site {
+        entering: true,
+        ..Site::permanents(Moment::InLayer4)
+    };
+    scope_answered(scope, d, site)
+        && !(silences && (filter.0.iter()).any(|a| matches!(a, Atom::ControlledBy { .. })))
 }
 
 /// CR 113.10, 205.1a: whether a change takes types or abilities away.
@@ -223,33 +75,10 @@ pub(super) fn validate_continuous(
     let replaces = changes.iter().any(|c| removes(c, Layer::Type));
     let removes = changes.iter().any(|c| removes(c, Layer::Ability));
     let scope_ok = if replaces || removes {
-        replacement_scope_valid(affects, definition, changes)
+        removal_scope(affects, definition, changes)
     } else {
-        scope_valid(
-            affects,
-            definition,
-            if changes.iter().any(|change| {
-                matches!(
-                    change,
-                    Change::Subtypes {
-                        op: ChangeOp::Add,
-                        family: SubtypeFamily::Creature,
-                        ..
-                    }
-                )
-            }) && affects
-                .filter()
-                .is_some_and(|f| only_stable_creature_filter(&f))
-            {
-                Layer::Color
-            } else {
-                first_layer
-            },
-        )
+        scope_told(affects, definition, Moment::of_effect(first_layer))
     };
-    // CR 613.8: a layer-4 condition may read only what no layer
-    // changes (devotion reads mana costs and control), or count
-    // permanents by what layer 4 itself settles (`layer4_gate`).
     if condition.is_some_and(|c| {
         c.any_cond(&mut |c| {
             matches!(c, Cond::Compare { left: Amount::History { query }, .. }
@@ -258,18 +87,10 @@ pub(super) fn validate_continuous(
     }) {
         return invalid("undeclared_cost_condition");
     }
-    let gate = match condition {
-        Some(c) if first_layer == Layer::Type && !removes => layer4_gate(c)?,
-        _ => false,
-    };
-    let condition_ok = |c: &Cond| {
-        condition_supported(c)
-            && if first_layer <= Layer::Type {
-                gate || !removes && *affects == Scope::Source && layer_free_condition(c)
-            } else {
-                !removes
-            }
-    };
+    // CR 613.6, 613.8: read as the first layer begins; in layer 4, again
+    // after each other effect, so what it counts makes the effect wait.
+    let condition_ok =
+        |c: &Cond| !removes && condition_supported(c, Moment::of_effect(first_layer));
     let from_graveyard = functioning_zone == crate::FunctioningZone::Graveyard
         && graveyard_grant(affects, condition);
     if !(on_battlefield || from_graveyard)
@@ -343,7 +164,7 @@ pub(super) fn validate_define_power_toughness(
     let defines = |amount: &Option<Amount>, printed: &Option<Quantity>| {
         amount
             .as_ref()
-            .is_none_or(|amount| printed.is_some() && cda_amount(amount))
+            .is_none_or(|amount| printed.is_some() && cda_amount(amount, Some(definition)))
     };
     // Each stat has at most one definition, possibly printed on
     // separate lines.

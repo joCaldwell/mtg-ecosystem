@@ -106,9 +106,9 @@ impl VerbDesc for MoveZone {
 
     fn nested_entry(&self, walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         if matches!(verb, Verb::Move {
-            what: SetExpr::One { object: Ref::Target { slot } },
+            what: SetExpr::One { object: Ref::Target { slot, .. } },
             to: Destination::OwnerHand,
-        } if walk.domain(*slot)? == &TargetDomain::StackOrBattlefield)
+        } if walk.target(*slot)?.route() == Some(TargetRoute::StackOrBattlefield))
         {
             return unaudited("cross-zone target in nested control");
         }
@@ -268,7 +268,7 @@ impl Walk<'_, '_> {
                 SetExpr::Matching {
                     zone: ZoneExpr::Graveyards,
                     filter,
-                } => Self::graveyard_card_filter(filter)?,
+                } => self.reads(&ZoneExpr::Graveyards, filter)?,
                 SetExpr::Past {
                     reached: Some(ZoneExpr::Exile),
                     ..

@@ -10,8 +10,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::kir::{
-    Amount, Atom, Cmp, CounterKind, CreatureType, HistoryQuery, HistoryZone, PlayerExpr, Pred, Ref,
-    SpendAs,
+    Amount, Atom, Cmp, Compared, CounterKind, CreatureType, FoundOn, HistoryQuery, HistoryZone,
+    Knows, PlayerExpr, Pred, Ref, SpendAs, described,
 };
 use std::collections::BTreeMap;
 
@@ -321,9 +321,9 @@ impl ManaUnitRule {
             && self.predicates().all(|pred| {
                 valid_predicate(
                     pred,
-                    PredicateUse {
+                    Payment {
                         linked,
-                        ..PredicateUse::default()
+                        source: false,
                     },
                 )
             })
@@ -432,9 +432,9 @@ impl ManaSpendEffect {
 
 /// CR 609.4b: whether a static ability can name these purchases.
 pub fn valid_static_purchases(purchases: &[ManaPurchase]) -> bool {
-    let site = PredicateUse {
+    let site = Payment {
+        linked: false,
         source: true,
-        ..PredicateUse::default()
     };
     purchases.windows(2).all(|pair| pair[0] < pair[1])
         && (purchases.iter().filter_map(ManaPurchase::filter))
@@ -484,51 +484,50 @@ fn normalize(pred: &mut Pred) {
     pred.0.dedup();
 }
 
-#[derive(Clone, Copy, Default)]
-struct PredicateUse {
+/// CR 106.6: the spell or ability the mana is spent on, as it is paid for.
+#[derive(Clone, Copy)]
+struct Payment {
     /// The producer's choice is still to be bound.
     linked: bool,
     /// A static ability asks, which has a source.
     source: bool,
 }
 
-fn valid_predicate(pred: &Pred, site: PredicateUse) -> bool {
-    let whose = |player: &PlayerExpr| {
+impl Knows for Payment {
+    fn here(&self) -> FoundOn {
+        FoundOn::SPELL
+    }
+    fn player(&self, player: &PlayerExpr) -> bool {
         player.is_you() || player.is_opponents_of_you() || player.is_each_other_than_you()
-    };
-    pred.0.windows(2).all(|pair| pair[0] < pair[1])
-        && pred.0.iter().all(|atom| match atom {
-            Atom::AnyOf { alternatives } => {
-                (!(site.linked || site.source) || !alternatives.is_empty())
-                    && alternatives.windows(2).all(|pair| pair[0] < pair[1])
-                    && alternatives.iter().all(|pred| valid_predicate(pred, site))
-            }
-            Atom::AnyType { kinds } => {
-                !kinds.is_empty() && kinds.windows(2).all(|pair| pair[0] < pair[1])
-            }
-            Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => !subtype.is_empty(),
-            Atom::Color { color } | Atom::NotColor { color } => *color != Color::C,
-            Atom::Type { .. }
-            | Atom::NotType { .. }
-            | Atom::Legendary
-            | Atom::NotLegendary
-            | Atom::Basic
-            | Atom::NotBasic
+    }
+    fn object(&self, object: &Ref, names: Compared) -> bool {
+        self.source && *object == Ref::Source && names == Compared::Same
+    }
+    fn choice(&self, atom: &Atom) -> bool {
+        self.linked && matches!(atom, Atom::SourceChosenCreatureType {})
+    }
+    fn unanswered(&self) -> bool {
+        !(self.linked || self.source)
+    }
+    fn closed(&self, atom: &Atom, _part: bool) -> bool {
+        match atom {
+            Atom::CommanderOf { player } => !player.is_you(),
+            Atom::Color { color } | Atom::NotColor { color } => *color == Color::C,
+            Atom::SourceChosenCreatureType {}
+            | Atom::OwnedBy { .. }
+            | Atom::ControlledBy { .. }
+            | Atom::Is { .. }
             | Atom::FaceDown
-            | Atom::Snow
-            | Atom::ManaCostX {} => true,
-            Atom::ManaValue {
-                value: Amount::Fixed { value },
-                ..
-            } => !value.is_negative(),
-            Atom::SourceChosenCreatureType {} => site.linked,
-            Atom::CommanderOf { player } => player.is_you(),
-            Atom::OwnedBy { player } | Atom::ControlledBy { player } => whose(player),
-            Atom::Is {
-                object: Ref::Source,
-            } => site.source,
-            _ => false,
-        })
+            | Atom::ManaValue { .. } => false,
+            atom => !atom.is_characteristic(),
+        }
+    }
+}
+
+fn valid_predicate(pred: &Pred, site: Payment) -> bool {
+    let mut normal = pred.clone();
+    normalize(&mut normal);
+    normal == *pred && described(&site, pred).is_ok()
 }
 
 fn reads_choice(pred: &Pred) -> bool {

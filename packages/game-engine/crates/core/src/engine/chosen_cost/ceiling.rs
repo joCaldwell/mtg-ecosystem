@@ -5,7 +5,7 @@
 use super::*;
 use crate::query::production::{
     BoardReads, Holder, admits_noncreature, damage_moves_counters, moves_no_counter, own_change,
-    pred_reads_pt, set_reads_pt, static_interference, tap_stable,
+    set_reads_pt, static_interference, tap_stable,
 };
 use crate::query::{CharacteristicsFacts, PlayerView, Tri, matches_atom, player_in};
 use mana::{BoardProduction, EffectEnd, board_interference, effect_end, leaving_frees_mana};
@@ -556,7 +556,7 @@ fn takes_any(
                 continue;
             }
             // CR 611.3a: power may move, and with it what the cost takes.
-            ObjectCost::Chosen(cost) if pred_reads_pt(&cost.filter) => return Some(true),
+            ObjectCost::Chosen(cost) if cost.filter.needs().stats => return Some(true),
             ObjectCost::Chosen(cost) => txn
                 .eligible_cost_objects(player, source, cost, costs.taps_source(), true)
                 .ok()?,
@@ -921,7 +921,7 @@ fn lowers_only(amount: &Amount, board: BoardReads) -> bool {
                 },
         } => {
             tap_stable(filter, board.counters_move)
-                && !pred_reads_pt(filter)
+                && !filter.needs().stats
                 && !(board.creatures_stop && admits_noncreature(filter))
         }
         Amount::CountersOn {

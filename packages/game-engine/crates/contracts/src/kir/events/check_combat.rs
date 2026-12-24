@@ -1,7 +1,7 @@
 //! Admission checks for combat events (attackers, defenders, blocking pairs).
 use crate::kir::{Atom, Cmp, KirError, Pred, Ref, excludes_source};
 
-use super::check::{ObjectReads, any_atom, event_players, event_pred, mentions};
+use super::check::{ObjectReads, event_players, mentions, told};
 use super::{AttackPlayerTest, BlockingSubject, EventPattern};
 
 pub(super) fn check_event(pattern: &EventPattern) -> Result<(), KirError> {
@@ -88,12 +88,10 @@ pub(super) fn check_event(pattern: &EventPattern) -> Result<(), KirError> {
 /// CR 509.3f: the creature on the other side of a block is read as it was
 /// declared; it is never the source or its host, and has no status here.
 fn check_counterpart(other: &Pred) -> Result<(), KirError> {
-    event_pred(other, 0, ObjectReads::default())?;
+    told(other, ObjectReads::default())?;
     if mentions(other, Ref::Source)
         || mentions(other, Ref::AttachedTo)
-        || any_atom(other, &|a| {
-            matches!(a, Atom::Designated { .. } | Atom::Tapped | Atom::Untapped)
-        })
+        || other.has(&|a| matches!(a, Atom::Designated { .. } | Atom::Tapped | Atom::Untapped))
     {
         return Err(KirError::Unaudited("blocking pair creature".into()));
     }

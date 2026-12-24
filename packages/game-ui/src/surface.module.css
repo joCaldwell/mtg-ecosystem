@@ -54,15 +54,13 @@
   --game-header-height: 3rem;
   --game-fast: 120ms;
   --game-faint: #a6a6a6;
-  /* Side panels (PlayPanel): fixed rows, one line rhythm a card chip fits
-     inside, and the open group on a tile, opaque under its stuck heading. */
   --game-panel-row: 2.5rem;
-  --game-panel-line: 1.5rem;
+  --game-panel-line: 1.5;
   --game-panel-chip: 1.25rem;
-  --game-panel-label: 3.75rem; /* "Round 12" whole, an open round's bolder one too */
-  --game-panel-meta: .78125rem;
   --game-panel-tile: rgb(255 255 255 / .06);
-  --game-panel-head: var(--game-dialog);
+  --game-panel-meta: .78125rem;
+  --game-action-width: 3.1875rem;
+  --game-divider: rgb(255 255 255 / .15);
   /* Seat colours: each player's seat, the creatures attacking it and the mat
      under their board; 0 is the viewer, in the product's ivory. The others
      share one lightness and a muted chroma, so no seat outshines another, with
@@ -83,6 +81,13 @@
 .surface { font: var(--game-text-body)/1.45 var(--game-sans); font-variant-numeric: tabular-nums; color: var(--game-text); color-scheme: dark; font-synthesis: none; text-rendering: optimizeLegibility; min-width: 0; }
 .surface, .surface * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--game-control-line) transparent; }
 :where(.surface) :where(button, input) { font: inherit; font-variant-numeric: tabular-nums; }
+.surface [data-card-reference] {
+  font-weight: 700;
+  text-decoration: underline dashed rgb(255 255 255 / .46) 1px;
+  text-underline-offset: 3px;
+  text-decoration-skip-ink: none;
+}
+.surface [data-card-reference]:is(:hover, :focus-visible) { text-decoration: underline solid currentColor 1px; }
 .control { color: var(--game-text); background: var(--game-control-bg); border: 1px solid transparent; border-radius: var(--game-radius); padding: 6px 10px; min-height: 30px; font-weight: 600; cursor: pointer; }
 .control:hover { background: var(--game-control-hover); }
 .control:disabled { color: var(--game-disabled); cursor: default; }

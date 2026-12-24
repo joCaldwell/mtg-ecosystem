@@ -14,19 +14,17 @@ use mtg_contracts::kir::{
     self, AbsentReason, Destination, EntryFace, Ref, Resolved, SetExpr, Verb, ZoneExpr,
 };
 
-use super::super::{Stage, Task, bound_values};
+use super::super::{Stage, Task};
 use super::{StepProgress, StepResult, departed_facts};
 use crate::engine::{
     ActualJournal, AttachmentHost, BatchCause, CommittedBatch, EventGroup, FaceDownExile,
-    InstructionOutcome, ObjectId, PlayerId, ProposedEvent, Quantity, RulesTxn, Zone, face_down,
-    kir::EntryTerms,
+    InstructionOutcome, ObjectId, PlayerId, ProposedEvent, Quantity, RulesTxn, TargetUse, Zone,
+    face_down, kir::EntryTerms,
 };
 
 mod library;
 mod origins;
 mod validate;
-
-pub(super) use origins::linked_matching;
 
 use library::{
     library_depth, library_orderer, library_placements, next_library_order, order_library_entrants,
@@ -164,7 +162,6 @@ fn move_members(
         return Ok(Resolved::Present(vec![spell.source_id()?]));
     }
     let origin = txn.move_origin(task, what)?;
-    let frame = txn.kernel_root()?;
     let objects = match what {
         // CR 608.2c-d: the objects an enclosing choice named; one that
         // changed zones since is a new object and is not moved (CR 400.7).
@@ -179,39 +176,27 @@ fn move_members(
             Resolved::Present(id) => vec![id],
             Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
         },
+        // CR 406.2, 800.4a: nothing is moved from the graveyard of a player
+        // who has left.
         SetExpr::Matching {
-            zone: zone @ (ZoneExpr::Battlefield | ZoneExpr::Hand { .. }),
-            filter,
-        } => match txn.evaluated_set(task, zone, filter)? {
+            zone: ZoneExpr::Graveyard { of },
+            ..
+        } if let Resolved::Present(owner) = txn.measured_player(task, of)?
+            && !txn.is_live(owner) =>
+        {
+            return Ok(Resolved::Absent(AbsentReason::DepartedPlayer));
+        }
+        SetExpr::Matching {
+            zone:
+                ZoneExpr::Battlefield
+                | ZoneExpr::Hand { .. }
+                | ZoneExpr::Graveyards
+                | ZoneExpr::Graveyard { .. },
+            ..
+        } => match txn.evaluated_set(task, what)? {
             Resolved::Present(ids) => ids,
             Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
         },
-        SetExpr::Matching {
-            zone: zone @ ZoneExpr::Graveyards,
-            filter,
-        } => txn.kernel_set(frame, zone, &bound_values(task, filter)?)?.0,
-        // CR 406.2, 608.2h: one named player's graveyard, read as the
-        // step does (a target's owner or controller from its facts).
-        SetExpr::Matching {
-            zone: ZoneExpr::Graveyard { of: player },
-            filter,
-        } => {
-            let owner = match txn.measured_player(task, player)? {
-                Resolved::Present(player) => player,
-                Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
-            };
-            if !txn.is_live(owner) {
-                return Ok(Resolved::Absent(AbsentReason::DepartedPlayer));
-            }
-            txn.kernel_set(frame, &ZoneExpr::Graveyards, &bound_values(task, filter)?)?
-                .0
-                .into_iter()
-                .filter(|id| {
-                    txn.current(*id)
-                        .is_ok_and(|o| o.zone == Zone::Graveyard { owner })
-                })
-                .collect()
-        }
         _ => return Err("move set has no audited evaluation".into()),
     };
     let live: Vec<_> = (objects.iter().copied())
@@ -247,9 +232,9 @@ fn begin_move(
         Resolved::Absent(_) => {
             let outcome = match what {
                 SetExpr::One {
-                    object: Ref::Target { slot },
-                } => match txn.bound_object_target(entry, *slot as usize) {
-                    Some(target) => InstructionOutcome::IllegalTarget { target: *target },
+                    object: Ref::Target { slot, member },
+                } => match entry.targets.object(TargetUse::of(slot, member)) {
+                    Some(target) => InstructionOutcome::IllegalTarget { target },
                     None => InstructionOutcome::Effect { actual: None },
                 },
                 _ => InstructionOutcome::Effect { actual: None },

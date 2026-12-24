@@ -23,7 +23,7 @@ use mtg_contracts::kir::{
     ChoiceBy, ChoiceDomain, ChosenValue, Cond, Domain, Past, Resolved, StepDecision, ValueDomain,
 };
 mod evaluated;
-pub(super) use evaluated::denoted_players_in_frame;
+pub(in crate::engine) use evaluated::{denoted_players_in_frame, measured_object};
 pub(in crate::engine) use queries::places_own_choice;
 mod procedure;
 use super::capacities::REPEAT_LIMIT;
@@ -182,7 +182,7 @@ pub(in crate::engine) enum Shown {
 /// CR 608.2c-d: `filter` with each value an enclosing choice bound read as
 /// the one type atom that value names ([`ChosenValue::atom`]), the same
 /// reading a source-linked choice gets.
-fn bound_values(task: &Task, filter: &Pred) -> Result<Pred, String> {
+pub(in crate::engine) fn bound_values(task: &Task, filter: &Pred) -> Result<Pred, String> {
     fn bind(pred: &mut Pred, task: &Task) -> Result<(), String> {
         for atom in &mut pred.0 {
             match atom {
@@ -250,48 +250,24 @@ pub(super) fn bound_votes(task: &Task, id: u32, word: u32) -> Result<Quantity, S
     ))
 }
 
-/// CR 608.2c: "the rest" of a set is the set without the objects an
-/// enclosing object choice picked, and a spell's "all other" set is the
-/// set without the objects an earlier step recorded ("Create X tokens. ...
-/// destroy all other creatures"). Removes each top-level `IsNot{BoundVar}`
-/// and `IsNot{Past}` from `filter` and returns the objects they
-/// exclude; an unperformed step excludes nothing.
-fn pool_exclusions(
+/// CR 608.2c: the objects `reference` names in what the steps around `task`
+/// chose or did: a choice's picks, or the objects an earlier step recorded
+/// with the ones they became. An unperformed step names none; `None` for any
+/// other reference.
+pub(in crate::engine) fn chosen_or_kept(
     txn: &RulesTxn,
     task: &Task,
-    filter: &mut Pred,
-) -> Result<Vec<ObjectId>, String> {
-    let mut excluded = Vec::new();
-    let mut pools = Vec::new();
-    filter.0.retain(|atom| match atom {
-        Atom::IsNot {
-            object:
-                pool @ (Ref::BoundVar { .. }
-                | Ref::Past {
-                    of: Past::Kept { .. },
-                    ..
-                }),
-        } => {
-            pools.push(*pool);
-            false
-        }
-        _ => true,
-    });
-    for pool in pools {
-        match pool {
-            Ref::BoundVar { id } => {
-                let Some(Binding::Objects(objects)) = task.bindings.get(&id) else {
-                    return Err("missing excluded pool binding".into());
-                };
-                excluded.extend(objects.iter().copied());
-            }
-            pool => {
-                let id = pool.kept_id().ok_or("invalid excluded pool")?;
-                excluded.extend(txn.kept_incarnations(task, id)?);
-            }
-        }
+    reference: &Ref,
+) -> Result<Option<Vec<ObjectId>>, String> {
+    if let Ref::BoundVar { id } = reference {
+        return match task.bindings.get(id) {
+            Some(Binding::Objects(objects)) => Ok(Some(objects.clone())),
+            _ => Err("missing object binding".into()),
+        };
     }
-    Ok(excluded)
+    (reference.kept_id())
+        .map(|id| txn.kept_incarnations(task, id))
+        .transpose()
 }
 
 #[mtg_de::via_value]
@@ -537,7 +513,7 @@ impl Task {
                 .event_binding()?
                 .measured_object(txn, *role)?
                 .ok_or("missing action participant")?,
-            Ref::Target { slot } => {
+            Ref::Target { slot, member } => {
                 let Resolved::Present(target) = txn.evaluated_object(self, object)? else {
                     return Ok(None);
                 };
@@ -547,7 +523,7 @@ impl Task {
                 {
                     txn.object_before(target)?
                 } else {
-                    txn.kernel_target_facts(frame, *slot)?
+                    txn.kernel_target_facts(frame, TargetUse::of(slot, member))?
                         .object()
                         .ok_or("missing last-known action participant")?
                         .clone()

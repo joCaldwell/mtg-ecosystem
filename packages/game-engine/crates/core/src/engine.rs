@@ -5,6 +5,9 @@ pub mod costs;
 mod counter;
 pub mod search;
 mod stack_operand;
+pub mod targets;
+pub(crate) use mtg_contracts::kir::TargetUse;
+pub use targets::{AnnouncedTarget, Pick, Picks};
 // Missing/malformed generated outputs remain runtime admission failures rather
 // than making the catalog diagnostic CLI impossible to compile.
 macro_rules! definition_digest {
@@ -59,7 +62,7 @@ mod timestamps;
 use timestamps::TimestampAllocator;
 
 pub use resolution_payment::{ResolutionPayment, ResolutionPaymentStage};
-pub mod staples;
+pub mod described;
 pub use counter_placement::*;
 mod counter_transfer;
 pub use counter_transfer::*;
@@ -134,10 +137,9 @@ mod condition;
 mod permission_riders;
 mod play_window;
 mod spell_gifts;
+pub use choices::*;
 use condition::{CondCtx, TriggerRead, TriggerStage};
 pub use condition::{ConditionEvidence, Observed};
-pub mod graveyard_targets;
-pub use choices::*;
 pub(crate) mod ability_layers;
 pub use ability_layers::granted_triggered;
 mod damage_rules;
@@ -150,9 +152,9 @@ pub use crate::build_id;
 pub const TEST_OPT_LEVEL: &str = env!("MTG_CORE_OPT_LEVEL");
 #[cfg(feature = "testkit")]
 pub const TEST_PROFILE: &str = env!("MTG_CORE_PROFILE");
+use described::{Binder, XBound};
 pub use effects::*;
-use graveyard_targets::XBound;
-use mtg_contracts::kir::{PlayCost, TargetRoute};
+use mtg_contracts::kir::PlayCost;
 use mtg_contracts::*;
 use serde::{Deserialize, Serialize};
 use std::{

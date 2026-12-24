@@ -75,13 +75,15 @@ pub(crate) mod controller_library {
             program,
             &mut BTreeMap::new(),
             selection,
-            TargetDomain::OpponentPlayer,
+            vec![kir::TargetKind::player(PlayerExpr::opponents(
+                Context::Spell,
+            ))],
         )?;
         Ok(Some(Instruction::act(
             Verb::damage(
                 Ref::Source,
                 kir::DamageTo::Ref {
-                    who: Ref::Target { slot },
+                    who: Ref::Target { slot, member: None },
                 },
                 kir::Amount::Fixed {
                     value: fixed_positive_amount(amount)?,

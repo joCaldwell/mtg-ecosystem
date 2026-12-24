@@ -72,10 +72,7 @@ impl Frame {
             | Frame::TriggerOrder { .. }
             | Frame::TriggerTargets { .. }
             | Frame::TriggerDivide { .. }
-            | Frame::EntityTargets { .. }
             | Frame::Divide { .. }
-            | Frame::StackTargets { .. }
-            | Frame::PlayerTargets { .. }
             | Frame::SpendMana { .. }
             | Frame::ResolutionChoice { .. }
             | Frame::CommanderReturn { .. }
@@ -139,10 +136,7 @@ impl Frame {
             | Frame::TriggerOrder { .. }
             | Frame::TriggerTargets { .. }
             | Frame::TriggerDivide { .. }
-            | Frame::EntityTargets { .. }
             | Frame::Divide { .. }
-            | Frame::StackTargets { .. }
-            | Frame::PlayerTargets { .. }
             | Frame::ResolutionChoice { .. }
             | Frame::CommanderReturn { .. }
             | Frame::Attackers

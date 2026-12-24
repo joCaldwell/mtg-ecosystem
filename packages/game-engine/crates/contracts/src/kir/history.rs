@@ -417,11 +417,9 @@ impl HistoryQuery {
             EventPattern::Cast {
                 caster,
                 spell,
-                targets_source: false,
-                target,
                 from,
                 not_from: None,
-            } if target.is_empty()
+            } if !spell.reads_targets()
                 && (player == HistoryPlayer::EventPlayer
                     || player == HistoryPlayer::Any && *caster == PlayerExpr::EachPlayer) =>
             {
@@ -1018,8 +1016,8 @@ fn first_uncaptured(pred: &Pred, source: bool, moved: bool) -> Option<&Atom> {
         | Atom::AnyType { .. }
         | Atom::Subtype { .. }
         | Atom::NotSubtype { .. }
-        | Atom::Legendary
-        | Atom::NotLegendary
+        | Atom::Supertype { .. }
+        | Atom::NotSupertype { .. }
         | Atom::ManaCostX {}
         | Atom::Color { .. }
         | Atom::NotColor { .. } => None,
