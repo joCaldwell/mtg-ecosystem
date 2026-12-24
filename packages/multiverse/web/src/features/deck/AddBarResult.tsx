@@ -33,7 +33,7 @@ export const AddBarResult = memo(function AddBarResult({ result, id, index, high
         {word && <span className={styles.status}>{word}</span>}
         {legal && unplayable && <Mark kind="unplayable" />}
       </span>
-      <span><ManaCost cost={card.mana_cost} /></span>
+      <span className={styles.cost}><ManaCost cost={card.mana_cost} /></span>
       <Price currency={card.currency} cents={card.cents} column />
     </div>
   );

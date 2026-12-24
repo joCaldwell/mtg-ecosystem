@@ -33,6 +33,8 @@
 
 .row[data-here] .name { color: var(--muted); }
 
+.cost { display: inline-flex; }
+
 .status {
   flex: none;
   color: var(--faint);
