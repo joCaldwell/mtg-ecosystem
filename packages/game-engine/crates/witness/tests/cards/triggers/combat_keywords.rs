@@ -27,7 +27,7 @@ fn combat_keyword_triggers_exalted_dethrone_afflict_melee_flanking_and_actuals()
     // CR 508.1, 508.2: every seat reads the declaration before its triggers.
     for (player, seat) in events.iter().enumerate() {
         let declared = seat.iter().position(|e| {
-            matches!(e, AttackersDeclared { attacks }
+            matches!(e, AttackersDeclared { attacks, .. }
                 if matches!(attacks[..], [VisibleAttack { defender: PlayerId(2), planeswalker: None, .. }]))
         });
         let pushed = seat.iter().position(|e| {

@@ -643,6 +643,9 @@ fn remember_revealed_hand(
             *rows.entry(oracle.clone()).or_default() += 1;
         }
     }
+    if let Some(events) = &mut txn.table_events {
+        events.name_moved(cards);
+    }
     Ok(())
 }
 fn remember_looked_hand_cards(

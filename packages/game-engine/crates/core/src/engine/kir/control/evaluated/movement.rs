@@ -647,6 +647,26 @@ fn record_move_outcomes(
     rules_txn.complete_evaluated(task, Some(result), [outcome])
 }
 
+/// CR 401.4, 701.20e: who puts each card where it goes, where the instruction
+/// proves it: the player it names to order them, or the only one to look.
+fn movers(
+    txn: &RulesTxn,
+    task: &Task,
+    to: &Destination,
+    objects: &[ObjectId],
+) -> Result<Vec<(ObjectId, PlayerId)>, String> {
+    let mut movers = vec![];
+    for &object in objects {
+        let owner = txn.state.rules.cards[&object.card].owner;
+        let orderer = match to.orderer() {
+            Some(_) => library_orderer(txn, task, to, owner)?,
+            None => None,
+        };
+        movers.extend((orderer.or_else(|| task.sole_looker(object))).map(|seat| (object, seat)));
+    }
+    Ok(movers)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn commit_moves(
     rules_txn: &mut RulesTxn,
@@ -753,6 +773,12 @@ fn commit_moves(
             .collect(),
         _ => BTreeMap::new(),
     };
+    if rules_txn.table_events.is_some() {
+        let movers = movers(rules_txn, task, &to, objects)?;
+        if let Some(events) = &mut rules_txn.table_events {
+            events.movers = movers;
+        }
+    }
     let (batch, journal) = rules_txn.with_actual_journal(|txn| {
         if matches!(to, Destination::Battlefield { .. }) {
             commit_battlefield_moves(
@@ -779,6 +805,9 @@ fn commit_moves(
             )
         }
     })?;
+    if let Some(events) = &mut rules_txn.table_events {
+        events.movers.clear();
+    }
     // CR 401.4, 701.20e: the player who put them there knows where they are.
     // Their owner is told only that it happened.
     if to.orderer().is_some() {

@@ -350,14 +350,22 @@ fn public_candidate_order(
                 pair.candidate = m(&pair.candidate);
             }
             problem.pairs.sort_by_key(|p| (p.row, p.candidate));
+            for price in &mut problem.prices {
+                price.row = places[price.row as usize];
+            }
             // A charge number shows only which pairs are bought together.
             for row in problem.pairs.chunk_by_mut(|a, b| a.row == b.row) {
                 let mut charges = BTreeMap::from([(0, 0)]);
+                let at = row[0].row;
                 for pair in row {
                     let next = charges.len() as u32;
                     pair.charge = *charges.entry(pair.charge).or_insert(next);
                 }
+                for price in problem.prices.iter_mut().filter(|price| price.row == at) {
+                    price.charge = charges[&price.charge];
+                }
             }
+            (problem.prices).sort_by_key(|price| (price.row, price.charge));
             for end in &mut problem.ends {
                 end.candidate = m(&end.candidate);
             }

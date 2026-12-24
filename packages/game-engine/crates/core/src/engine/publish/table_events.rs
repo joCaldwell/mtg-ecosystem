@@ -15,6 +15,9 @@ pub struct TableEvents {
     pub(in crate::engine) controls: Vec<(ObjectId, PlayerId, PlayerId)>,
     /// CR 723.3c: creator, exile copy and prepared permanent, pending settlement.
     pub(in crate::engine) prepare_copies: Vec<(PlayerId, ObjectId, ObjectId)>,
+    /// CR 401.4, 701.20e: who puts each of these cards somewhere, while the
+    /// move that does is committed. Never saved.
+    pub(in crate::engine) movers: Vec<(ObjectId, PlayerId)>,
     /// Batches being applied; never saved.
     open: u32,
 }
@@ -60,7 +63,7 @@ pub(in crate::engine) enum Beat {
     ),
     Depart(StackId, Exit, Option<Zone>, Option<ObjectId>),
     /// The seats shown the card as it moved and that card, whether it was
-    /// sacrificed, and the library place it went to when proven.
+    /// sacrificed, the library place it went to when proven and who moved it.
     Move(
         Zone,
         Zone,
@@ -69,11 +72,24 @@ pub(in crate::engine) enum Beat {
         Option<ZoneRedirect>,
         ([bool; 4], ObjectId),
         bool,
-        Option<library::Place>,
+        (Option<library::Place>, Option<PlayerId>),
     ),
-    /// CR 401.4: owner, end, count, each seat's already shown names, and
-    /// whether the owner's are in the order they chose.
-    Placed(PlayerId, LibraryEnd, u32, Box<[Vec<String>; 4]>, bool),
+    /// CR 701.6a: a stack object that can't be countered, and what tried.
+    CounterFailed(StackId, StackId),
+    /// CR 701.3a: a permanent and what it became attached to.
+    Attached(ObjectId, AttachmentHost),
+    /// CR 104.2b: the winner, and the winning effect's source with its zone.
+    Won(PlayerId, Option<(ObjectId, Zone)>),
+    /// CR 401.4: owner, end, count, each seat's already shown names, whether
+    /// the owner's are in the order they chose, and who put them there.
+    Placed(
+        PlayerId,
+        LibraryEnd,
+        u32,
+        Box<[Vec<String>; 4]>,
+        bool,
+        Option<PlayerId>,
+    ),
     Shuffled(PlayerId),
     /// CR 701.26: one occurrence's permanents and their new status.
     Tap(Vec<ObjectId>, bool),
@@ -118,8 +134,12 @@ pub(in crate::engine) enum Beat {
     ),
     PilesSeparated(PlayerId, kir::Shown, Vec<VisiblePile>),
     PileChosen(PlayerId, u8),
-    Attacks(Vec<(ObjectId, PlayerId, Option<ObjectId>)>),
-    Blocks(Vec<(ObjectId, ObjectId)>),
+    /// The declaration, and the mana and life it cost.
+    Attacks(
+        Vec<(ObjectId, PlayerId, Option<ObjectId>)>,
+        Option<VisibleDeclarationCost>,
+    ),
+    Blocks(Vec<(ObjectId, ObjectId)>, Option<VisibleDeclarationCost>),
     /// CR 800.4a: a player's owned objects outside the stack leave the game
     /// together, with the count of those that were on the battlefield.
     Left(PlayerId, Vec<(ObjectId, Zone)>, u32),
@@ -266,6 +286,7 @@ impl TableEvents {
             Frame::ResolutionPayment { frame, .. } => Some(frame.stack_id),
             _ => None,
         });
+        let mover = |object| self.movers.iter().find(|row| row.0 == object).map(|row| row.1);
         let batch = Arc::new(Settled {
             cause: cause.clone(),
             paid_for,
@@ -282,8 +303,11 @@ impl TableEvents {
                 target, countering, ..
             } = occurrence.proposed
                 && occurrence.actual.stack.is_some()
-                && !occurrence.actual.prevented
             {
+                if occurrence.actual.prevented {
+                    push(Beat::CounterFailed(target, countering));
+                    continue;
+                }
                 let movement = occurrence.actual.movement.as_ref();
                 push(Beat::Depart(
                     target,
@@ -298,11 +322,12 @@ impl TableEvents {
         // CR 508.1, 509.1: a declaration is its own event, before any
         // trigger it causes. Blocking by effect is not a declaration.
         for occurrence in occurrences {
+            let paid = || facts::declaration_cost(before);
             if !occurrence.actual.attacks.is_empty() {
-                push(Beat::Attacks(occurrence.actual.attacks.clone()));
+                push(Beat::Attacks(occurrence.actual.attacks.clone(), paid()));
             }
             if !occurrence.declared_blocks().is_empty() {
-                push(Beat::Blocks(occurrence.declared_blocks().to_vec()));
+                push(Beat::Blocks(occurrence.declared_blocks().to_vec(), paid()));
             }
         }
         let spell = |object| {
@@ -416,7 +441,7 @@ impl TableEvents {
             }
             for beat in facts::beats(facts)
                 .into_iter()
-                .chain(library::beats(before, cause, facts, occurrence))
+                .chain(library::beats(before, cause, facts, occurrence, mover))
                 .chain(facts::scry(facts))
             {
                 push(beat);
@@ -498,7 +523,11 @@ impl TableEvents {
                                     m.redirect.clone().filter(|_| whole),
                                     ([true; 4], part.previous),
                                     sacrificed,
-                                    library::place(before, &facts.proposed, m).filter(|_| whole),
+                                    (
+                                        library::place(before, &facts.proposed, m)
+                                            .filter(|_| whole),
+                                        mover(m.previous),
+                                    ),
                                 ));
                             }
                             continue;
@@ -515,9 +544,14 @@ impl TableEvents {
                                 m.redirect.clone(),
                                 (shown(m), m.previous),
                                 sacrificed,
-                                library::place(before, &facts.proposed, m),
+                                (library::place(before, &facts.proposed, m), mover(m.previous)),
                             )
                         }
+                        Facet::Entered {
+                            object,
+                            attached_to: Some(host),
+                            ..
+                        } => Beat::Attached(*object, *host),
                         Facet::Created { creator, .. } => {
                             let Some(id) = actual.entrant() else { continue };
                             Beat::Token(*creator, id)
@@ -600,6 +634,23 @@ impl TableEvents {
         self.settle_batch_controls(&batch, cause);
     }
 
+    /// CR 701.20a, 701.23: every seat was shown these cards by the search that
+    /// has just put them where they are.
+    pub(in crate::engine) fn name_moved(&mut self, cards: &[ObjectId]) {
+        fn queued(rows: &mut [Queued], cards: &[ObjectId]) {
+            for row in rows {
+                match &mut row.beat {
+                    Beat::PrivateOrder(group) => queued(group, cards),
+                    Beat::Move(_, _, _, next, _, (shown, _), ..) if cards.contains(next) => {
+                        *shown = [true; 4];
+                    }
+                    _ => {}
+                }
+            }
+        }
+        queued(&mut self.pending, cards);
+    }
+
     // CR 401.4, 402.3. A random bottom order is an ordered batch with one
     // settlement per card. Hide the order across those settlements as well
     // as within simultaneous groups. Separate instructions keep their order.
@@ -650,6 +701,21 @@ impl TableEvents {
                             ..
                         }) => after.object_handle_id(viewer, *id).ok(),
                         _ => None,
+                    });
+                    // Cards this seat has no handle for but was shown come first,
+                    // by name.
+                    rows.sort_by_cached_key(|row| match row.beat {
+                        Beat::Move(_, _, previous, next, _, (shown, card), ..)
+                            if shown[seat]
+                                && after.object_handle_id(viewer, next).is_err()
+                                && before.object_handle_id(viewer, previous).is_err() =>
+                        {
+                            after.visible_ability_oracle_id(card).ok().map_or_else(
+                                String::new,
+                                str::to_owned,
+                            )
+                        }
+                        _ => "~".into(),
                     });
                     // CR 701.17a, 701.24a: keyword actions and shuffles go last,
                     // after every move. The sort is stable.
@@ -874,7 +940,39 @@ impl Beat {
                     .filter(|_| !destination.is_some_and(hidden))
                     .and_then(new),
             },
-            Self::Move(from, to, prev, next, ref redirect, (shown, card), sacrificed, place) => {
+            Self::CounterFailed(id, by) => Event::CounterFailed {
+                handle: stack(id)?,
+                by: stack(by)?,
+            },
+            Self::Attached(id, host) => Event::Attached {
+                object: new(id).or_else(|| old(id))?,
+                to: match host {
+                    AttachmentHost::Player { player } => PlayerTargetEntity::Player { player },
+                    AttachmentHost::Object(object) => PlayerTargetEntity::Object {
+                        object: new(object).or_else(|| old(object))?,
+                    },
+                },
+            },
+            Self::Won(player, source) => {
+                let named = source
+                    .and_then(|(id, zone)| facts::source_names(before, after, seat, id, zone));
+                let (source, oracle_id) = named.unzip();
+                Event::GameWon {
+                    player,
+                    source,
+                    oracle_id: oracle_id.flatten(),
+                }
+            }
+            Self::Move(
+                from,
+                to,
+                prev,
+                next,
+                ref redirect,
+                (shown, card),
+                sacrificed,
+                (place, actor),
+            ) => {
                 let previous = old(prev).filter(|_| !hidden(from));
                 let successor = new(next).filter(|_| !hidden(to));
                 // The card that moved, read where it has left, so a face-down
@@ -909,14 +1007,20 @@ impl Beat {
                     }),
                     position,
                     depth,
+                    actor: actor.filter(|&actor| {
+                        [from, to].into_iter().any(
+                            |zone| matches!(zone, Zone::Library { owner } if owner != actor),
+                        )
+                    }),
                 }
             }
-            Self::Placed(owner, end, count, ref names, ordered) => Event::LibraryPlaced {
+            Self::Placed(owner, end, count, ref names, ordered, actor) => Event::LibraryPlaced {
                 owner,
                 end,
                 count,
                 cards: names[seat.0 as usize].clone(),
                 ordered: ordered && seat == owner,
+                actor: actor.filter(|&actor| actor != owner),
             },
             Self::Shuffled(player) => Event::Shuffled { player },
             Self::Tap(ref ids, tapped) => Event::TapChanged {
@@ -1034,7 +1138,7 @@ impl Beat {
             }
             // A row missing any handle is dropped whole; an empty event is not
             // sent. The planeswalker follows view.combat's filter.
-            Self::Attacks(ref rows) => {
+            Self::Attacks(ref rows, ref paid) => {
                 let removed = |attacker| {
                     after
                         .state
@@ -1062,9 +1166,12 @@ impl Beat {
                 if attacks.is_empty() {
                     return None;
                 }
-                Event::AttackersDeclared { attacks }
+                Event::AttackersDeclared {
+                    attacks,
+                    paid: paid.clone(),
+                }
             }
-            Self::Blocks(ref rows) => {
+            Self::Blocks(ref rows, ref paid) => {
                 let blocks: Vec<_> = rows
                     .iter()
                     .filter_map(|&(blocker, attacker)| {
@@ -1077,7 +1184,10 @@ impl Beat {
                 if blocks.is_empty() {
                     return None;
                 }
-                Event::BlockersDeclared { blocks }
+                Event::BlockersDeclared {
+                    blocks,
+                    paid: paid.clone(),
+                }
             }
             Self::PilesSeparated(player, audience, ref piles) => {
                 let shown = audience == kir::Shown::All || audience == kir::Shown::Only(seat);

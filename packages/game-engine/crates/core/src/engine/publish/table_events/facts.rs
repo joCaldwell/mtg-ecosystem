@@ -4,7 +4,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
-/// One occurrence's prevention and kept-permanent beats.
+/// One occurrence's prevention, kept-permanent and attachment beats.
 pub(super) fn beats(facts: &OccurrenceResult) -> Vec<Beat> {
     let mut beats = prevented(facts);
     // CR 701.19a-b, 122.1c, 702.12b, 702.89a: the kind is set only with
@@ -17,6 +17,16 @@ pub(super) fn beats(facts: &OccurrenceResult) -> Vec<Beat> {
     } = &facts.actual
     {
         beats.push(Beat::Kept(*object, *by));
+    }
+    if let ProposedEvent::Attach { object, .. } = facts.proposed
+        && let Some(AttachmentChange {
+            previous,
+            target: Some(host),
+            ..
+        }) = facts.actual.attachment
+        && previous != Some(host)
+    {
+        beats.push(Beat::Attached(object, host));
     }
     beats
 }
@@ -76,6 +86,15 @@ fn prevented(facts: &OccurrenceResult) -> Vec<Beat> {
         }
     }
     beats
+}
+
+/// CR 508.1h-j, 509.1d-f: what the declaration made from `before` cost.
+pub(super) fn declaration_cost(before: &RulesTxn) -> Option<VisibleDeclarationCost> {
+    let Frame::DeclarationPayment { payment } = &before.state.rules.frame else {
+        return None;
+    };
+    let (mana, life) = (payment.due(), payment.life());
+    (!mana.is_zero() || life > Quantity::zero()).then_some(VisibleDeclarationCost { mana, life })
 }
 
 /// CR 605.1b, 608.2: the mana a triggered mana ability or a resolving spell

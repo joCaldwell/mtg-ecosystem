@@ -62,6 +62,16 @@ impl DeclarationQuote {
         Ok(())
     }
 
+    /// The price of `row`'s `charge` in the declaration question.
+    pub(super) fn charge(self, row: u32, charge: u32) -> mtg_view::DeclarePrice {
+        mtg_view::DeclarePrice {
+            row,
+            charge,
+            mana: self.mana,
+            hybrid: self.hybrid_mana,
+        }
+    }
+
     pub fn is_free(&self) -> bool {
         self.mana.is_zero() && self.hybrid_mana.is_empty()
     }
@@ -85,7 +95,7 @@ pub struct DeclarationPayment {
 }
 
 impl DeclarationPayment {
-    fn due(&self) -> ManaCost {
+    pub(super) fn due(&self) -> ManaCost {
         let mut due = self.cost.mana.clone();
         for choice in &self.hybrid {
             choice.add_to(&mut due);
@@ -93,7 +103,7 @@ impl DeclarationPayment {
         due
     }
 
-    fn life(&self) -> Quantity {
+    pub(super) fn life(&self) -> Quantity {
         payments::phyrexian_life(&self.hybrid)
     }
 
@@ -141,15 +151,15 @@ pub(super) fn declaration_use(
 }
 
 impl RulesTxn {
-    /// CR 508.1d, 509.1c: whether declaring `creature` alone at each
-    /// destination costs mana, so that no requirement can oblige it.
+    /// CR 508.1d, 509.1c: what declaring `creature` alone at each
+    /// destination costs. No requirement can oblige one with a price.
     #[inline]
-    pub(super) fn charged(
+    pub(super) fn declaration_prices(
         &self,
         creature: ObjectId,
         destinations: &[Destination],
-    ) -> Result<Vec<bool>, String> {
-        charged(self, creature, destinations)
+    ) -> Result<Vec<DeclarationQuote>, String> {
+        declaration_prices(self, creature, destinations)
     }
 
     /// Quote the declaring seat's proposed choices without mutating the game.
@@ -326,22 +336,22 @@ fn price(
     Ok(total.unwrap_or_else(DeclarationQuote::free))
 }
 
-fn charged(
+fn declaration_prices(
     txn: &RulesTxn,
     creature: ObjectId,
     destinations: &[Destination],
-) -> Result<Vec<bool>, String> {
+) -> Result<Vec<DeclarationQuote>, String> {
     let taps = match destinations {
         [Some(_), ..] => declaration_taps(txn, [creature])?,
         _ => vec![],
     };
-    let charged = read_tapped(txn, Asked::Price, &taps, |state, live| {
+    let prices = read_tapped(txn, Asked::Price, &taps, |state, live| {
         destinations
             .iter()
-            .map(|to| Ok(!creature_cost(state, live, creature, *to)?.is_free()))
+            .map(|to| creature_cost(state, live, creature, *to))
             .collect()
     })?;
-    Ok(charged.unwrap_or_else(|| vec![false; destinations.len()]))
+    Ok(prices.unwrap_or_else(|| vec![DeclarationQuote::free(); destinations.len()]))
 }
 
 fn creature_cost(

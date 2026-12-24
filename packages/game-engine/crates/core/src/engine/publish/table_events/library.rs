@@ -53,7 +53,7 @@ pub(super) fn unproven_after_shuffle(batch: &mut [Queued]) {
         })
         .collect();
     for queued in batch {
-        if let Beat::Move(_, Zone::Library { owner }, .., place) = &mut queued.beat
+        if let Beat::Move(_, Zone::Library { owner }, .., (place, _)) = &mut queued.beat
             && shuffled.contains(owner)
         {
             *place = None;
@@ -67,8 +67,9 @@ pub(super) fn beats(
     cause: &BatchCause,
     facts: &OccurrenceResult,
     members: &[Actual],
+    mover: impl Fn(ObjectId) -> Option<PlayerId>,
 ) -> Vec<Beat> {
-    let mut beats: Vec<_> = placement(before, facts).into_iter().collect();
+    let mut beats: Vec<_> = placement(before, facts, mover).into_iter().collect();
     if let Some(LibraryChange {
         shuffles: Some(_), ..
     }) = &facts.actual.library
@@ -99,7 +100,11 @@ pub(super) fn beats(
 /// or a scry's bottom (701.22a). Each seat gets the oracle ids of only the
 /// cards it was already shown, sorted. The owner, who arranges them, gets the
 /// order they went in when it was not random and hides no card from them.
-fn placement(before: &RulesTxn, facts: &OccurrenceResult) -> Option<Beat> {
+fn placement(
+    before: &RulesTxn,
+    facts: &OccurrenceResult,
+    mover: impl Fn(ObjectId) -> Option<PlayerId>,
+) -> Option<Beat> {
     let change = facts.actual.library.as_ref()?;
     let (owner, end, cards, random) = match (&facts.proposed, &change.placed) {
         (ProposedEvent::PlaceInLibrary { owner, .. }, Some(placed)) => {
@@ -126,7 +131,8 @@ fn placement(before: &RulesTxn, facts: &OccurrenceResult) -> Option<Beat> {
         names
     });
     let count = u32::try_from(cards.len()).unwrap_or(u32::MAX);
-    Some(Beat::Placed(owner, end, count, Box::new(names), ordered))
+    let actor = cards.first().copied().and_then(mover);
+    Some(Beat::Placed(owner, end, count, Box::new(names), ordered, actor))
 }
 
 /// CR 701.20a, 701.20e: a library card this seat sees now (an inspection,

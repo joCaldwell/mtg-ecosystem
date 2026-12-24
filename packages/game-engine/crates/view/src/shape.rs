@@ -189,6 +189,9 @@ pub struct Declare {
     pub rows: Vec<DeclareRow>,
     /// The pairs with a requirement or a price.
     pub pairs: Vec<DeclarePair>,
+    /// What each charge named in `pairs` costs (CR 508.1h, 509.1d).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prices: Vec<DeclarePrice>,
     /// The candidates with a requirement or a number of creatures of their own.
     pub ends: Vec<DeclareEnd>,
     /// For any two that name candidates, one holds the other or they are apart.
@@ -220,6 +223,18 @@ pub struct DeclarePair {
     pub wants: u32,
     /// 0 when free. One payment covers a row's pairs that share a charge.
     pub charge: u32,
+}
+
+/// The price of a row's `charge` were its creature declared alone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeclarePrice {
+    pub row: u32,
+    pub charge: u32,
+    pub mana: ManaCost,
+    /// Symbols paid with either color, or with life (CR 107.4e-f).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hybrid: Vec<mtg_contracts::ColorHybridSymbol>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

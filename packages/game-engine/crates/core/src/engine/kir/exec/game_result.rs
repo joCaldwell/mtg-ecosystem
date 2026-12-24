@@ -48,6 +48,11 @@ fn kernel_game_result(
     match (result, players.as_slice()) {
         (_, []) => {}
         (PlayerResult::Wins, [winner]) => {
+            let source = txn.entry(frame.stack_id)?.source;
+            let source = source.and_then(|id| Some((id, txn.zone(id)?)));
+            if let Some(events) = &mut txn.table_events {
+                events.push(publish::table_events::Beat::Won(*winner, source));
+            }
             txn.finish_game(*winner)?;
             return Ok(());
         }

@@ -258,6 +258,7 @@ fn an_order_and_a_look_reach_only_the_seat_that_may_know_them() {
             count: 4,
             cards,
             ordered,
+            actor: None,
         }]
     };
     let mut cards = ids(&["Plains", "Swamp", "Island", "Forest"]);

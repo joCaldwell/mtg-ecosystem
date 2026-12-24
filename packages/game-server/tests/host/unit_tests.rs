@@ -1408,6 +1408,7 @@ mod policy {
             act: mtg_contracts::kir::Declaration::Attack,
             rows: vec![row(0, 0), row(1, 1)],
             pairs: vec![],
+            prices: vec![],
             ends: vec![],
             limits: vec![],
             default: None,
