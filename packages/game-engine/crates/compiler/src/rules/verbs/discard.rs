@@ -68,7 +68,7 @@ pub(super) fn lower(
                     Some(filter) => {
                         Some(pilot_each_filter(cx, filter, &cards.count, Some(&player))?)
                     }
-                    None => Some(pilot_amount(cx, &cards.count)?),
+                    None => Some(cx.number(&cards.count)?),
                 }
             }
             ast::ObjectRef::All(cards) => {

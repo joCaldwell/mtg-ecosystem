@@ -114,7 +114,7 @@ pub(super) fn measured_properties(
             {
                 return Err(operand("filter", "candidate_attribute"));
             }
-            let value = pilot_amount_relative(cx, &property.comparison.value, relative_player)?;
+            let value = cx.number_of(&property.comparison.value, relative_player)?;
             crate::operands::measured_property(property, value)
         })
         .collect()
@@ -260,7 +260,7 @@ pub(super) fn pilot_filter_relative(
     let measured = match greatest {
         Some(greatest) => {
             let property = greatest.property;
-            let value = pilot_amount_relative(cx, &property.comparison.value, relative_player)?;
+            let value = cx.number_of(&property.comparison.value, relative_player)?;
             vec![crate::operands::measured_property(property, value)?]
         }
         None => measured_properties(cx, printed, &mut filter, relative_player)?,

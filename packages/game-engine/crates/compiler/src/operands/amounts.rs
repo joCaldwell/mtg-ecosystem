@@ -26,10 +26,7 @@ pub(crate) fn signed_fixed(value: &ast::SignedAmount) -> Result<Quantity, Failur
     }))
 }
 
-pub(crate) fn lower_other_casts_mana_value(
-    sum: &ast::AmountCastManaValueSum,
-    _context: Context,
-) -> Result<Amount, Failure> {
+fn other_casts_mana_value(sum: &ast::AmountCastManaValueSum) -> Result<Amount, Failure> {
     match (&*sum.who, &*sum.excluding) {
         (ast::PlayerRef::You(_), ast::ObjectRef::This(this)) if this.noun == "spell" => {
             Ok(kir::HistoryQuery {
@@ -75,14 +72,8 @@ pub(crate) fn fixed_product(factors: Vec<Amount>) -> Result<Amount, Failure> {
 }
 
 /// CR 400.2, 402.3, 608.2h: count objects matching a public filter, or the
-/// size of your hand. The engine never counts filtered hidden cards.
+/// size of a hand. The engine never counts filtered hidden cards.
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-pub(crate) fn lower_count(count: &ast::AmountCount, context: Context) -> Result<Amount, Failure> {
-    lower_count_with(&count.of, context, None, |filter| {
-        lower_filter(filter, context)
-    })
-}
-
 pub(crate) fn lower_count_with(
     of: &ast::ObjectFilter,
     context: Context,
@@ -217,103 +208,267 @@ pub(crate) fn lower_each_filter(
     })
 }
 
-/// CR 107.3, 608.2h: the sentence binding "where X is [a number]" as the
-/// amount each step that reads X evaluates when it is performed: a count
-/// of a public set, the greatest power, toughness or mana value among
-/// permanents, or your devotion (CR 700.5). A count announced at casting,
-/// another player's referent or any other quantity rejects by name.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-pub(crate) fn lower_x_binding(
+/// CR 107.3: the number a sentence says X is, if it says so.
+pub(crate) fn printed_x(
     bindings: &[ast::SentenceBindingsItem],
-    context: Context,
-    vars: &crate::compose::vars::VarIds,
-) -> Result<Option<kir::Amount>, Failure> {
-    let [binding] = bindings else {
-        return if bindings.is_empty() {
-            Ok(None)
-        } else {
-            Err(operand("bindings", "several"))
-        };
-    };
-    // The archive binds only X (`LitX`); decoding has already proved it.
-    let ast::LitX::X = binding.variable;
-    if binding.as_of.is_some() {
-        return Err(operand("bindings", "as_of"));
+) -> Result<Option<&ast::Amount>, Failure> {
+    match bindings {
+        [] => Ok(None),
+        // The archive binds only X (`LitX`); decoding has already proved it.
+        [binding] if binding.as_of.is_none() => Ok(Some(&binding.value)),
+        [_] => Err(operand("bindings", "as_of")),
+        _ => Err(operand("bindings", "several")),
     }
-    lower_number(&binding.value, context, vars).map(Some)
 }
 
-/// A number the game supplies as a step is performed ([`lower_x_binding`]).
-pub(crate) fn lower_number(
-    amount: &ast::Amount,
-    context: Context,
-    vars: &crate::compose::vars::VarIds,
-) -> Result<kir::Amount, Failure> {
-    match amount {
-        ast::Amount::Count(count) => lower_count(count, context),
-        amount @ ast::Amount::CounterCount(_) => {
-            source_counter_amount(amount, &PlayerExpr::you(context))
-        }
-        ast::Amount::AttributeExtremum(extremum) => {
-            lower_greatest(extremum, context, vars.bind().id(), "bindings", |filter| {
-                // CR 109.1, 201.5: an activated ability's "other" is besides
-                // its source.
-                match context {
-                    Context::Activated => super::filters::board_filter(filter, context, false),
-                    _ => lower_filter(filter, context),
+/// What the place a number is printed at names: the things, players and sets
+/// in it, and the numbers only that place has.
+pub(crate) trait Place {
+    /// CR 109.5: "you".
+    fn you(&self) -> PlayerExpr;
+    /// A name for the member of a set.
+    fn member(&self) -> u32;
+    fn object(&mut self, what: &ast::ObjectRef) -> Result<Ref, Failure>;
+    fn player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure>;
+    /// "The number of [filter]".
+    fn count(&mut self, of: &ast::ObjectFilter) -> Result<Amount, Failure>;
+    /// A number no other place has, or reads its own way.
+    fn own(&mut self, _amount: &ast::Amount) -> Result<Option<Amount>, Failure> {
+        Ok(None)
+    }
+    /// The set "among [objects]" names.
+    fn among(&mut self, among: &ast::ObjectRef) -> Result<SetExpr, Failure> {
+        let filter = match among {
+            ast::ObjectRef::Each(each) => &each.filter,
+            ast::ObjectRef::All(all) => &all.filter,
+            other => {
+                return Ok(SetExpr::One {
+                    object: self.object(other)?,
+                });
+            }
+        };
+        counted(self.count(filter)?)
+    }
+}
+
+/// The set a count is of.
+pub(crate) fn counted(count: Amount) -> Result<SetExpr, Failure> {
+    match count {
+        Amount::Count { set } => Ok(set),
+        _ => Err(operand("amount", "among")),
+    }
+}
+
+/// CR 107.1, 107.3, 608.2h: the one lowering of a printed number. What a
+/// place can then read of it is the contracts' to say.
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+pub(crate) fn lower_number(at: &mut dyn Place, amount: &ast::Amount) -> Result<Amount, Failure> {
+    use ast::Amount as A;
+    if let Some(own) = at.own(amount)? {
+        return Ok(own);
+    }
+    let half = |at: &mut dyn Place, of: &ast::Amount, divisor, round| {
+        let round_up = match round {
+            ast::AmountHalfRound::Up => true,
+            ast::AmountHalfRound::Down => false,
+            ast::AmountHalfRound::Exact => return Err(operand("amount", "fraction:exact")),
+        };
+        // CR 107.1a: rounded as printed.
+        Ok(Amount::Fraction {
+            of: Box::new(lower_number(at, of)?),
+            divisor,
+            round_up,
+        })
+    };
+    Ok(match amount {
+        A::Fixed(n) if n.value >= 0 => Amount::fixed(n.value),
+        A::Plus(sum) => {
+            let mut terms = Vec::new();
+            for term in [&sum.a, &sum.b] {
+                match lower_number(at, term)? {
+                    Amount::Sum { terms: inner } => terms.extend(inner),
+                    other => terms.push(other),
                 }
-            })
+            }
+            Amount::Sum { terms }
         }
-        // CR 208.1: "the total power of attacking creatures".
-        ast::Amount::AttributeSum(sum)
-            if sum.attribute == ast::ObjectFilterImplicitComparisonAttribute::Power
-                && let ast::ObjectRef::Each(each) = &*sum.among =>
-        {
-            match lower_count_with(&each.filter, context, None, |filter| {
-                lower_filter(filter, context)
-            })? {
-                Amount::Count {
-                    set:
-                        set @ SetExpr::Matching {
-                            zone: kir::ZoneExpr::Battlefield,
-                            ..
-                        },
-                } => Ok(Amount::Total {
-                    set,
-                    stat: kir::Stat::Power,
-                }),
-                _ => Err(operand("bindings", "attribute_sum:zone")),
+        A::Minus(difference) => Amount::Difference {
+            minuend: Box::new(lower_number(at, &difference.a)?),
+            subtrahend: Box::new(lower_number(at, &difference.b)?),
+        },
+        A::Twice(twice) => Amount::Times {
+            factor: 2.into(),
+            of: Box::new(lower_number(at, &twice.of)?),
+        },
+        A::Product(product) => fixed_product(
+            (product.factors.iter())
+                .map(|factor| lower_number(at, factor))
+                .collect::<Result<_, _>>()?,
+        )?,
+        A::Half(of) => half(at, &of.of, 2, of.round)?,
+        A::Third(of) => half(at, &of.of, 3, of.round)?,
+        A::Count(count) => at.count(&count.of)?,
+        A::CounterCount(count) => {
+            use ast::AmountCounterCountOn as On;
+            lower_counter_amount(count, |on| {
+                Ok(match on {
+                    On::ObjectRef(on) => CounterHolder::Object(at.object(on)?),
+                    On::PlayerRef(who) => CounterHolder::Player(at.player(who)?),
+                })
+            })?
+        }
+        // CR 208.1, 202.3: "the total power of attacking creatures".
+        A::AttributeSum(sum) => Amount::Total {
+            set: at.among(&sum.among)?,
+            stat: attribute_stat(sum.attribute),
+        },
+        A::AttributeExtremum(extremum) => {
+            if extremum.extremum != ast::AmountAttributeExtremumExtremum::Maximum {
+                return Err(operand("amount", "attribute_extremum:minimum"));
+            }
+            let set = counted(at.count(&extremum.among)?)?;
+            Amount::greatest_stat_of(at.member(), set, attribute_stat(extremum.attribute))
+        }
+        // CR 105.2, 205.2a, 608.2h: a thing is a set of one.
+        A::DistinctCount(distinct) => {
+            use ast::AmountDistinctCountCharacteristic as C;
+            Amount::Distinct {
+                characteristic: match distinct.characteristic {
+                    C::Color => kir::DistinctCharacteristic::Color,
+                    C::CardType => kir::DistinctCharacteristic::CardType,
+                    C::BasicLandType => kir::DistinctCharacteristic::BasicLandType,
+                    C::Power => kir::DistinctCharacteristic::Power,
+                    other => {
+                        let what = format!("distinct_count:{}", variant(&other));
+                        return Err(operand("amount", what));
+                    }
+                },
+                set: at.among(&distinct.among)?,
             }
         }
-        ast::Amount::Devotion(devotion) => lower_devotion(devotion, context),
-        // CR 102.3: "the number of opponents you have".
-        ast::Amount::OpponentCount(count) if matches!(*count.who, ast::PlayerRef::You(_)) => {
-            Ok(Amount::CountPlayers {
-                players: PlayerExpr::opponents(context),
-            })
+        A::Devotion(devotion) => Amount::Devotion {
+            player: at.player(&devotion.who)?,
+            colors: match &*devotion.colors {
+                ast::AmountDevotionColors::Array((a,)) => vec![color(a)],
+                ast::AmountDevotionColors::Array2((a, b)) => vec![color(a), color(b)],
+                ast::AmountDevotionColors::Choice(_) => {
+                    return Err(operand("amount", "devotion:chosen"));
+                }
+            },
+        },
+        // CR 700.5: the mana symbols of one color among the mana costs of
+        // the permanents you control are your devotion to that color.
+        A::ManaSymbols(symbols)
+            if present_fields(&symbols.r#in) == ["cls", "control"]
+                && symbols.r#in.cls == Some(ast::ObjectFilterCls::Permanent)
+                && symbols.r#in.control == Some(ast::ObjectFilterControl::You) =>
+        {
+            Amount::Devotion {
+                player: at.you(),
+                colors: vec![color(&symbols.color)],
+            }
         }
-        ast::Amount::PlayerCount(count) => lower_player_count(count, context, vars),
-        // CR 208.3, 202.3: the source's own power, toughness or mana value
-        // as the reading step is performed; or CR 607.2a: the exiled card's.
-        amount @ ast::Amount::Attribute(_) => source_stat(amount)
-            .or_else(|| crate::compose::linked_exile::measured(amount))
-            .ok_or_else(|| operand("bindings", "attribute")),
-        amount @ (ast::Amount::CastCount(_)
-        | ast::Amount::LifeChange(_)
-        | ast::Amount::ManaSpent(_)
-        | ast::Amount::PlayerActionCount(_)
-        | ast::Amount::AttackedPlayerCount(_)
-        | ast::Amount::CombatHistoryCount(_)) => lower_history_amount(amount, "bindings"),
+        // CR 607.2a, 208.3, 202.3: the exiled card's, or that of the thing
+        // named.
+        A::Attribute(attribute) => match crate::compose::linked_exile::measured(amount) {
+            Some(exiled) => exiled,
+            None => {
+                let (_, stat) = measured_attribute(amount)
+                    .ok_or_else(|| operand("amount", "unsupported object measure"))?;
+                Amount::StatOf {
+                    object: at.object(&attribute.of)?,
+                    stat,
+                }
+            }
+        },
+        A::KickerCount(count) if at.object(&count.of)? == Ref::Source => Amount::CostPayments {
+            options: crate::compose::cast_options::own(mtg_contracts::CastKeyword::Kicker),
+        },
+        A::KickerCount(_) => return Err(operand("amount", "unlinked-kicker-count")),
+        // CR 702.140d: the ability's own permanent, merged once per mutation.
+        A::MutationCount(count) if at.object(&count.of)? == Ref::Source => Amount::Mutations {},
+        // CR 102.2-102.3: "the number of opponents you have".
+        A::OpponentCount(count) => match at.player(&count.who)? {
+            you if you.is_you() => Amount::CountPlayers {
+                players: PlayerExpr::opponents_of(you),
+            },
+            _ => return Err(operand("amount", "opponent_count:not_you")),
+        },
+        A::PlayerCount(count) => Amount::CountPlayers {
+            players: at.player(&count.of)?,
+        },
+        A::LifeTotal(total) => Amount::LifeOf {
+            player: at.player(&total.of)?,
+        },
+        // CR 102.2-102.3, 608.2h: one player's total, the highest in a group.
+        A::LifeTotalExtremum(highest)
+            if highest.extremum == ast::AmountAttributeExtremumExtremum::Maximum =>
+        {
+            let over = kir::Domain::players(at.player(&highest.among)?);
+            let var = at.member();
+            Amount::Greatest {
+                var,
+                over,
+                of: Box::new(Amount::LifeOf {
+                    player: PlayerExpr::Is {
+                        who: Ref::BoundVar { id: var },
+                    },
+                }),
+            }
+        }
+        A::CastManaValueSum(sum) => other_casts_mana_value(sum)?,
         // CR 701.22a: only a scry's own trigger has the number, which the
         // instruction's check asks of its event.
-        ast::Amount::Variant(event)
-            if matches!(event.as_ref(), ast::AmountVariant::ScryLookedAt(_)) =>
-        {
-            Ok(Amount::Var {
-                of: kir::Ref::EventAmount,
-            })
+        A::Variant(event) if matches!(event.as_ref(), ast::AmountVariant::ScryLookedAt(_)) => {
+            Amount::Var {
+                of: Ref::EventAmount,
+            }
         }
-        other => Err(operand("bindings", variant(other))),
+        // CR 119.3, 601.2h, 608.2i, 903.8: what the committed record says.
+        other => match crate::compose::history_amount(other) {
+            Ok(Some(query)) => query.amount(),
+            Ok(None) => return Err(operand("amount", variant(other))),
+            Err(reason) => return Err(operand("amount", reason)),
+        },
+    })
+}
+
+/// A place that knows its ability and what the game shows, and nothing an
+/// earlier instruction did.
+pub(crate) struct Printed<'a> {
+    pub(crate) context: Context,
+    pub(crate) vars: &'a crate::compose::vars::VarIds,
+}
+
+impl Place for Printed<'_> {
+    fn you(&self) -> PlayerExpr {
+        PlayerExpr::you(self.context)
+    }
+    fn member(&self) -> u32 {
+        self.vars.bind().id()
+    }
+    fn object(&mut self, what: &ast::ObjectRef) -> Result<Ref, Failure> {
+        match what {
+            ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_) => Ok(Ref::Source),
+            _ if crate::references::names_source(what) => Ok(Ref::Source),
+            _ => Err(operand("object", variant(what))),
+        }
+    }
+    fn player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
+        match who {
+            ast::PlayerRef::You(_) => Ok(self.you()),
+            who => counted_players(who, self.context, self.vars),
+        }
+    }
+    fn count(&mut self, of: &ast::ObjectFilter) -> Result<Amount, Failure> {
+        let context = self.context;
+        // CR 109.1, 201.5: an activated ability's "other" is besides its
+        // source.
+        let board = context == Context::Activated && of.zone.as_deref().is_none_or(battlefield);
+        lower_count_with(of, context, None, |filter| match board {
+            true => super::filters::board_filter(filter, context, false),
+            false => lower_filter(filter, context),
+        })
     }
 }
 
@@ -344,42 +499,6 @@ pub(crate) fn measured_attribute(amount: &ast::Amount) -> Option<(&ast::ObjectRe
     Some((&attribute.of, stat))
 }
 
-/// CR 119.3, 601.2h, 903.8: a number read from committed history
-/// ([`crate::compose::history_amount`]), or its refusal under `kind`.
-pub(crate) fn lower_history_amount(amount: &ast::Amount, kind: &str) -> Result<Amount, Failure> {
-    match crate::compose::history_amount(amount) {
-        Ok(Some(query)) => Ok(query.amount()),
-        Ok(None) => Err(operand(kind, variant(amount))),
-        Err(reason) => Err(operand(kind, reason)),
-    }
-}
-
-/// CR 208.1, 202.3, 608.2h: the greatest current stat in a public set.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-pub(crate) fn lower_greatest(
-    extremum: &ast::AmountAttributeExtremum,
-    context: Context,
-    var: u32,
-    operand_kind: &str,
-    lower: impl FnOnce(&ast::ObjectFilter) -> Result<Pred, Failure>,
-) -> Result<Amount, Failure> {
-    if extremum.extremum != ast::AmountAttributeExtremumExtremum::Maximum {
-        return Err(operand(operand_kind, "attribute_extremum:minimum"));
-    }
-    let Amount::Count {
-        set:
-            set @ SetExpr::Matching {
-                zone: kir::ZoneExpr::Battlefield,
-                ..
-            },
-    } = lower_count_with(&extremum.among, context, None, lower)?
-    else {
-        return Err(operand(operand_kind, "attribute_extremum:zone"));
-    };
-    let stat = attribute_stat(extremum.attribute);
-    Ok(Amount::greatest_stat_of(var, set, stat))
-}
-
 /// CR 202.3, 208.1: the number a printed attribute names.
 pub(crate) fn attribute_stat(attribute: ast::ObjectFilterImplicitComparisonAttribute) -> kir::Stat {
     use ast::ObjectFilterImplicitComparisonAttribute as Attribute;
@@ -388,69 +507,6 @@ pub(crate) fn attribute_stat(attribute: ast::ObjectFilterImplicitComparisonAttri
         Attribute::Toughness => kir::Stat::Toughness,
         Attribute::ManaValue => kir::Stat::ManaValue,
     }
-}
-
-pub(crate) fn lower_devotion(
-    devotion: &ast::AmountDevotion,
-    context: Context,
-) -> Result<Amount, Failure> {
-    if !matches!(*devotion.who, ast::PlayerRef::You(_)) {
-        return Err(operand("bindings", "devotion:player"));
-    }
-    let colors = match &*devotion.colors {
-        ast::AmountDevotionColors::Array((a,)) => vec![color(a)],
-        ast::AmountDevotionColors::Array2((a, b)) => vec![color(a), color(b)],
-        ast::AmountDevotionColors::Choice(_) => {
-            return Err(operand("bindings", "devotion:chosen"));
-        }
-    };
-    Ok(Amount::Devotion {
-        player: PlayerExpr::you(context),
-        colors,
-    })
-}
-
-/// CR 122.1, 608.2h: "[N for each | the number of] [kind] counter(s) on
-/// this [permanent]", or that `you` or your opponents have, read as the verb
-/// is performed. Other recipients reject.
-pub(crate) fn source_counter_amount(
-    amount: &ast::Amount,
-    you: &PlayerExpr,
-) -> Result<kir::Amount, Failure> {
-    let (factor, count) = match amount {
-        ast::Amount::CounterCount(count) => (1, &**count),
-        ast::Amount::Product(product) => match product.factors.as_slice() {
-            [ast::Amount::Fixed(n), ast::Amount::CounterCount(count)]
-                if n.value > 0 && u32::try_from(n.value).is_ok() =>
-            {
-                (n.value, &**count)
-            }
-            _ => return Err(operand("amount", "product")),
-        },
-        other => return Err(operand("amount", variant(other))),
-    };
-    use ast::AmountCounterCountOn as On;
-    let of = lower_counter_amount(count, |on| match on {
-        On::ObjectRef(on) if crate::references::names_source(on) => {
-            Ok(CounterHolder::Object(Ref::Source))
-        }
-        On::ObjectRef(_) => Err(operand("amount", "counter_count:recipient")),
-        On::PlayerRef(who) => match &**who {
-            ast::PlayerRef::You(_) => Ok(CounterHolder::Player(you.clone())),
-            ast::PlayerRef::EachOpponent(_) => {
-                Ok(CounterHolder::Player(PlayerExpr::opponents_of(you.clone())))
-            }
-            _ => Err(operand("amount", "counter_count:player")),
-        },
-    })?;
-    Ok(if factor == 1 {
-        of
-    } else {
-        kir::Amount::Times {
-            factor: Quantity::from(factor),
-            of: Box::new(of),
-        }
-    })
 }
 
 /// CR 122.1: what the counters of a printed count are on.

@@ -40,16 +40,15 @@ pub(crate) fn selector(who: &ast::PlayerRef) -> Option<bool> {
 }
 
 /// CR 102.2–3, 608.2h: a count reads the same set as an instruction.
-pub(crate) fn lower_player_count(
-    count: &ast::AmountPlayerCount,
+pub(crate) fn counted_players(
+    of: &ast::PlayerRef,
     context: Context,
     vars: &crate::compose::vars::VarIds,
-) -> Result<Amount, Failure> {
-    let players = match count.of.as_ref() {
-        ast::PlayerRef::Filtered(filtered) => filtered_players(filtered, context, vars, None)?,
-        base => player_group(base, context)?,
-    };
-    Ok(Amount::CountPlayers { players })
+) -> Result<PlayerExpr, Failure> {
+    match of {
+        ast::PlayerRef::Filtered(filtered) => filtered_players(filtered, context, vars, None),
+        base => player_group(base, context),
+    }
 }
 
 /// CR 102.3: the base population before testing any member.
@@ -201,7 +200,9 @@ fn player_test_value(amount: &ast::Amount, context: Context) -> Result<Amount, F
     match amount {
         ast::Amount::Fixed(number) if number.value >= 0 => Ok(Amount::fixed(number.value)),
         ast::Amount::Count(count) => {
-            let counted = lower_count(count, context)?;
+            let counted = lower_count_with(&count.of, context, None, |filter| {
+                lower_filter(filter, context)
+            })?;
             let Amount::Count {
                 set: SetExpr::Matching { zone, filter },
             } = &counted

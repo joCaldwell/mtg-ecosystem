@@ -34,7 +34,7 @@ pub(super) fn announce<'a>(
         // CR 601.2b-c: a count the payments fix is read as the targets are
         // announced.
         ObjectRef(object) if let Some(count) = target_group::paid_count(object) => {
-            let count = pilot_amount(cx, count)?;
+            let count = cx.number(count)?;
             if count.per_payment().is_none_or(|count| count.base == 0) {
                 return Err(reject());
             }

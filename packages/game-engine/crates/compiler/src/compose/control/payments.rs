@@ -34,7 +34,11 @@ impl Site<'_> {
         let Some(ast::Amount::Count(count)) = multiplier else {
             return reject("payment_shape");
         };
-        let count = crate::operands::lower_count(count, self.context)?;
+        let count = crate::operands::Printed {
+            context: self.context,
+            vars: self.vars,
+        }
+        .count(&count.of)?;
         if x.is_some()
             || !matches!(
                 &count,

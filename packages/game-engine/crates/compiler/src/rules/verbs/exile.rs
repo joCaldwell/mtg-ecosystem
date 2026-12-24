@@ -239,7 +239,7 @@ pub(super) fn exile_object(
                 },
             )?,
         };
-        let amount = pilot_amount(cx, count)?;
+        let amount = cx.number(count)?;
         return Ok(cx.act(Verb::ExileLibraryTop {
             player,
             amount,
@@ -587,7 +587,7 @@ pub(super) fn discover(
     if !matches!(&**who, ast::PlayerRef::You(_)) {
         return Err(step("discover", "player"));
     }
-    let value = pilot_amount(cx, amount)?;
+    let value = cx.number(amount)?;
     let found = kir::Pred(vec![
         kir::Atom::NotType {
             kind: CardKind::Land,

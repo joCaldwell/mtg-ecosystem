@@ -23,10 +23,9 @@ mod tokens;
 
 use amounts::source_stat;
 pub(crate) use amounts::{
-    CounterHolder, attribute_stat, fixed_positive_amount, fixed_product, lower_count,
-    lower_count_with, lower_counter_amount, lower_devotion, lower_for_each, lower_greatest,
-    lower_history_amount, lower_number, lower_other_casts_mana_value, lower_x_binding,
-    measured_attribute, object_counter_kind, signed_fixed, source_counter_amount,
+    CounterHolder, Place, Printed, counted, fixed_positive_amount, fixed_product, lower_count_with,
+    lower_counter_amount, lower_for_each, lower_number, measured_attribute, object_counter_kind,
+    printed_x, signed_fixed,
 };
 pub(crate) use extremum::{GreatestAmong, greatest_among};
 pub(crate) use filters::{
@@ -40,7 +39,7 @@ use filters::{
     lower_counter_constraints, name_atoms, only_field,
 };
 pub(crate) use players::{
-    filtered_players, lower_player_count, lower_player_ref, named_player_counter,
+    counted_players, filtered_players, lower_player_ref, named_player_counter,
     player_filter_fields, selector,
 };
 use printed::{excludes_this, lower_stack_spell_filter};

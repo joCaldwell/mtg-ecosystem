@@ -711,7 +711,7 @@ fn base_stats(
 ) -> Result<Change, Failure> {
     let mut stat = |amount: &ast::Amount| match amount {
         ast::Amount::Fixed(_) => fixed_stat(amount).map(Amount::fixed),
-        read => pilot_amount(cx, read),
+        read => cx.number(read),
     };
     let shared = power == toughness;
     let power = power.map(&mut stat).transpose()?;
