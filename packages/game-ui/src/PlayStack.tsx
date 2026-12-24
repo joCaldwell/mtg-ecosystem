@@ -107,6 +107,8 @@ function RowSub({ card }: { card: PlayCard }) {
   const kind = card.onStack?.kind, modes = card.onStack?.modes, does = modes ? undefined : card.onStack?.does, several = modes && modes.length > 1 || undefined;
   const led = does ? <PlayManaText text={does} /> : kind === 'trigger' ? 'Trigger' : kind === 'ability' ? 'Ability' : null;
   const { paid, rest, arrow } = stackParts(card);
+  // Its targets go first, so a cut line still says them.
+  if (does && arrow && !paid) return <span className={styles.rowSub}><PlayArrowText text={targetText(card.onStack!.targets) ?? ''} /> · <PlayManaText text={[does, ...card.onStack!.lines ?? []].join(' · ')} /></span>;
   if (!paid) return <span className={styles.rowSub} data-modes={several}>{stackLine(card, led) ?? (does ? led : card.face.typeLine)}</span>;
   return <span className={styles.rowSub} data-paid="" data-modes={several}>
     <span className={styles.rowPaid}>{led && <>{led} · </>}{paid}</span>

@@ -176,6 +176,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   const layout = usePanorama(model, mats, boardFocus.setFocus);
   const { show: setFocus } = layout;
   const focus = layout.active ? null : boardFocus.focus;
+  const goHome = useMemo(() => focus ? () => setFocus(null) : null, [focus, setFocus]);
   const since = layout.active ? undefined : boardFocus.since;
   // A spell's object handle finds the stack card that shows it.
   const aliases = useMemo(() => stackAliases(view), [view]);
@@ -460,7 +461,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   const adapter = useLiveAdapter({
     own, model, view, asked, draft, binding, current, identity, handIds, setHandOrder,
     pick, pairing, declaring, attacking, ordering, state, draftStep, take, takes, offered,
-    move, browse, setBrowse, autopilot, payment, stage, form, piles, goHome: focus ? () => setFocus(null) : null, stackMenu: bar.stackMenuAdapter, printed, cardAt, rules, onRulesChange,
+    move, browse, setBrowse, autopilot, payment, stage, form, piles, goHome, stackMenu: bar.stackMenuAdapter, printed, cardAt, rules, onRulesChange,
   });
 
   const { band, deciding } = useLiveDecisionBand({

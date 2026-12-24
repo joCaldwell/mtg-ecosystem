@@ -84,7 +84,8 @@ export function buildStack({ view, cursor, byHandle, printed, images, tones, nam
     const spell = entry.spell ? byHandle.get(entry.spell) : undefined;
     const modes = modesOf(entry, spell ? faceOf(spell, printed, images).text : entry.ability?.text ?? entry.triggered?.text);
     const ability = entry.triggered?.ability, source = sourceFace(entry, byHandle, printed, images);
-    const does = triggerDoes(ability?.origin === 'emblem' ? ability.label : withReminder(entry.triggered?.text, source?.text), source?.name);
+    // Core's text lists every mode; the chosen ones have their own lines.
+    const does = entry.chosen_mode_labels?.length ? undefined : triggerDoes(ability?.origin === 'emblem' ? ability.label : withReminder(entry.triggered?.text, source?.text), source?.name);
     return {
       ability: !entry.spell, tone: entry.controller === view.viewer ? 0 : tones.get(entry.controller) ?? 1, controller: name(entry.controller),
       targets: targetsOf(entry), casting: announcing(entry), copy: Boolean(entry.copy),
