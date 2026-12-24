@@ -509,7 +509,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
     move, browse, setBrowse, autopilot, payment, stage, form, piles, goHome, stackMenu: bar.stackMenuAdapter, printed, cardAt, rules, onRulesChange,
   });
 
-  const { band, deciding } = useLiveDecisionBand({
+  const { band, deciding, passIdle } = useLiveDecisionBand({
     scope, own, model, ordered, view, request, asked, draft, binding, explanation, labels,
     current, catching, identity, requestKey, command, status, limit: limit?.(autopilot.flushStops), over, inFlight, answeredFor, pressed,
     cardAt, chipNames, opponentCards, seatName, printed, departed, reachable, pick, pairing, declaring,
@@ -552,7 +552,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
     <LiveBar turn={barView.turn.number} round={barView.setup || barView.players.length < 2 ? null : barView.turn.round} dayNight={barView.turn.day_night} step={barView.turn.step} own={barView.turn_owner === barView.viewer} setup={!!barView.setup}
       layout={layout.available ? { active: layout.active, toggle: layout.toggle, limit: layout.limit, mats, onMatsChange: n => { layout.changed(); onMatsChange(n); } } : undefined}
       owner={bar.ownerLabel} next={bar.next}
-      firstStrike={bar.firstStrike} combatNumber={bar.combatNumber} toCome={bar.toCome} without={barView.turn.without} stops={stops} onStopsChange={onStopsChange} primary={bar.primary} back={back}
+      firstStrike={bar.firstStrike} combatNumber={bar.combatNumber} toCome={bar.toCome} without={barView.turn.without} stops={stops} onStopsChange={onStopsChange} primary={bar.primary} passIdle={passIdle} back={back}
       rules={{ ...rules, onChange: (next) => onRulesChange?.(next), image: (oracle) => printed.get(oracle)?.image ?? null }}
       passed={bar.passed} notice={bar.notice} warning={bar.warning} stack={bar.stack} full={autopilot.full || autopilot.fullTurn === view.turn.number}
       onCancelFull={autopilot.fullTurn === view.turn.number ? () => autopilot.setFullTurn(null) : null}

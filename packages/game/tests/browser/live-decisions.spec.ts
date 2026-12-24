@@ -779,10 +779,13 @@ test('at priority a graveyard cast puts up no bar, payable or not, and is cast f
   const proof = await host(page, 'priority', { yard: true });
   await expect(page.getByRole('button', { name: 'Pass', exact: true })).toBeVisible();
   await expect(page.getByText('Act or pass priority')).toHaveCount(0);
+  const pass = page.getByRole('button', { name: 'Pass', exact: true });
+  await expect(pass).toHaveAttribute('aria-keyshortcuts', 'Space');
   // A card's choices put the bar up, and Space leaves that step alone.
   await page.locator('[data-play-hand] [data-play-card][data-candidate]').click();
   const choice = page.getByRole('button', { name: 'play_land', exact: true });
   await expect(choice).toBeVisible();
+  await expect(pass).not.toHaveAttribute('aria-keyshortcuts', 'Space');
   await page.locator('[data-play-table]').focus();
   await page.keyboard.press('Space');
   await page.waitForTimeout(200);
@@ -791,6 +794,8 @@ test('at priority a graveyard cast puts up no bar, payable or not, and is cast f
   await expect(choice).toHaveCount(0);
   const pile = page.getByRole('button', { name: /^Graveyard, 2 cards.*1 to choose\. Open$/ });
   await pile.press('Enter');
+  // The open pile's Close holds Space, so Pass shows no key.
+  await expect(pass).not.toHaveAttribute('aria-keyshortcuts', 'Space');
   // The pile's top is the card short on mana.
   await page.getByLabel('Graveyard', { exact: true }).locator('[data-play-card][data-candidate]').press('Enter');
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[1]] }]);

@@ -187,7 +187,7 @@ export function LiveStartingBar({ stops, status, busy = true, starting = false, 
  * others', and Combat ▾ with combat's steps; the
  * primary command with its stack context; then the stack, Log, Effects, Settings.
  * Combat opens into its steps while it lasts. */
-export function LiveBar({ turn, round = null, dayNight, owner, next, step, own, setup, firstStrike, combatNumber, toCome, without, stops, onStopsChange, rules, primary, passed, notice, warning, stack, full, onCancelFull,
+export function LiveBar({ turn, round = null, dayNight, owner, next, step, own, setup, firstStrike, combatNumber, toCome, without, stops, onStopsChange, rules, primary, passIdle, passed, notice, warning, stack, full, onCancelFull,
   back, layout, stackSlot, log, effects, manaWarning, onManaWarningChange, effectMarks, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, onKeys, effectsAuto, onEffectsAutoChange, moveSound, onMoveSoundChange, speed, onSpeedChange, menu, menuAt, readOnly = false }: {
   readonly turn: number;
   /** The turn's round around the table; it replaces the turn number when set. */
@@ -219,6 +219,8 @@ export function LiveBar({ turn, round = null, dayNight, owner, next, step, own, 
   /** The trigger rules, listed and edited in the stops dialog. */
   readonly rules: StopsRules;
   readonly primary: LivePrimary;
+  /** Space doesn't press Pass now. */
+  readonly passIdle?: boolean | undefined;
   readonly passed?: LivePassed | null | undefined;
   readonly stack: { readonly name: string; readonly kind: string } | null;
   readonly warning: { readonly text: string } | null;
@@ -370,7 +372,7 @@ export function LiveBar({ turn, round = null, dayNight, owner, next, step, own, 
       trail={<>
         <TableBarRule />
         <div className={styles.act}>
-          <span className={styles.primary}><Primary primary={primary} full={!!full} playtest={back?.playtest} replayBack={back?.replayBack} description={description} /></span>
+          <span className={styles.primary}><Primary primary={primary} keyIdle={passIdle} full={!!full} playtest={back?.playtest} replayBack={back?.replayBack} description={description} /></span>
           {(warning || stack) && <span className={styles.context} title={description}>
             {warning && <span className={styles.warning} role="status">
               <strong>{warning.text}</strong>
@@ -529,13 +531,13 @@ export function LiveBackControl({ back }: { readonly back: LiveBack }) {
   return back.href !== undefined ? <TableBarBack label={back.label} href={back.href} /> : <TableBarBack label={back.label} onClick={back.go} />;
 }
 
-function Primary({ primary, full, playtest, replayBack, description }: { description: string; primary: LivePrimary; full: boolean; playtest: LiveBack['playtest']; replayBack?: LiveBack['replayBack'] }) {
+function Primary({ primary, keyIdle, full, playtest, replayBack, description }: { description: string; primary: LivePrimary; keyIdle?: boolean | undefined; full: boolean; playtest: LiveBack['playtest']; replayBack?: LiveBack['replayBack'] }) {
   if (primary.kind === 'status') return <Status key={primary.move ?? 'wait'} primary={primary} playtest={playtest} replayBack={replayBack} />;
   if (primary.kind === 'yield') return <TableBarStatus tone="good"
     action={<button type="button" onClick={primary.onCancel} aria-label={`Cancel: ${yieldLabel(primary.held)}`}>Cancel</button>}>
     {yieldLabel(primary.held)}
   </TableBarStatus>;
-  return <PassPrimary key={primary.id} primary={primary} full={full} description={description} />;
+  return <PassPrimary key={primary.id} primary={primary} keyIdle={keyIdle} full={full} description={description} />;
 }
 
 /** True for a moment after mount: a move that just became the viewer's. */
@@ -560,7 +562,7 @@ function Status({ primary, playtest, replayBack }: { primary: Extract<LivePrimar
 /** Pass and its menu. Its own component, so the menu's open state ends
  * whenever Pass gives way to a status or a yield, and each decision cues
  * once. Y opens the menu from anywhere on the page but a text field. */
-function PassPrimary({ primary, full, description }: { description: string; primary: Extract<LivePrimary, { kind: 'pass' }>; full: boolean }) {
+function PassPrimary({ primary, keyIdle, full, description }: { description: string; primary: Extract<LivePrimary, { kind: 'pass' }>; keyIdle?: boolean | undefined; full: boolean }) {
   const offers = useTableMenu();
   const { open, setOpen, menu } = offers;
   const cue = useCue(true);
@@ -591,7 +593,7 @@ function PassPrimary({ primary, full, description }: { description: string; prim
     ...(control.length ? [{ kind: 'separator', id: 'full-line' } as const, ...control] : []),
   ];
   return <>
-    <TableBarPrimary keys={['Space']} aria-keyshortcuts="Space" disabled={primary.disabled} onClick={primary.onPass} cue={cue}
+    <TableBarPrimary keys={['Space']} keysIdle={keyIdle} aria-keyshortcuts={keyIdle ? undefined : 'Space'} disabled={primary.disabled} onClick={primary.onPass} cue={cue}
       title="Pass priority" aria-label="Pass" aria-description={description || undefined} tone={full ? 'warn' : undefined}>
       Pass
     </TableBarPrimary>
