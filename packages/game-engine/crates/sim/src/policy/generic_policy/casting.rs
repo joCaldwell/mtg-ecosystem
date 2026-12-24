@@ -7,7 +7,7 @@ use crate::policy::{
 };
 use mtg_contracts::{
     CardFace, CastOption, CastRole, CastZone, Definition, FaceLayout, SpellProgram, SpellTiming,
-    StaticEffect, TargetDomain, kernel, kir,
+    SpendOnly, StaticEffect, TargetDomain, kernel, kir,
 };
 use mtg_core::{Declaration, OptionRef, PermittedView, Proposal, VisibleObject};
 
@@ -188,10 +188,8 @@ impl Strategy<'_> {
                     .ok()?,
                 None => {
                     let mut cost = d.characteristics.mana_cost.clone();
-                    cost.generic.add(&mtg_contracts::x_part(
-                        d.characteristics.mana_cost_x,
-                        Some(&x),
-                    ));
+                    let part = mtg_contracts::x_part(d.characteristics.mana_cost_x, Some(&x));
+                    SpendOnly::add_x(d.spend_only.as_ref(), &mut cost, part);
                     cost
                 }
             };
@@ -381,8 +379,8 @@ impl Strategy<'_> {
             None => {
                 let mut cost = route_mana.unwrap_or_else(|| d.characteristics.mana_cost.clone());
                 let printed = base.map_or(d.characteristics.mana_cost_x, |option| option.x);
-                cost.generic
-                    .add(&mtg_contracts::x_part(printed, x.as_ref()));
+                let part = mtg_contracts::x_part(printed, x.as_ref());
+                SpendOnly::add_x(d.spend_only.as_ref(), &mut cost, part);
                 if o.zone == (Zone::Command { owner: v.viewer })
                     && let Some(c) = v
                         .commanders

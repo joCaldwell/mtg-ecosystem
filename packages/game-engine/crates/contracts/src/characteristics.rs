@@ -277,6 +277,24 @@ impl SpendOnly {
         }
     }
 
+    /// Takes an announced X back off the total it was added to; what of it
+    /// reductions had taken off already.
+    pub fn take_x(only: Option<&Self>, cost: &mut ManaCost, mut x: Quantity) -> Quantity {
+        let paid = match only {
+            Some(only) => (cost.parts.iter_mut())
+                .find(|part| part.reducible && part.by == only.mana)
+                .map(|part| &mut part.amount),
+            None => Some(&mut cost.generic),
+        };
+        if let Some(paid) = paid {
+            let taken = paid.clone().min(x.clone());
+            paid.subtract(&taken);
+            x.subtract(&taken);
+        }
+        cost.parts.retain(|part| !part.amount.is_zero());
+        x
+    }
+
     /// CR 601.2f: the locked total, as only some mana pays it.
     pub fn total(only: Option<&Self>, cost: ManaCost) -> ManaCost {
         match only.filter(|only| !only.on_x) {
