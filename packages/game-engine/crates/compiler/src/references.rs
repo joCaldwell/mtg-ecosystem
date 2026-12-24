@@ -63,6 +63,14 @@ impl Resolved {
             if matches!(&*row.r#ref, ResolvedRef::BoundVar(bound) if bound.id == path))
     }
 
+    /// Whether this mention denotes what the instruction's phrase at `path`
+    /// selected.
+    pub(crate) fn names_selection(&self, path: &str) -> bool {
+        matches!(&self.entry, RefEntry::Ref(row)
+            if matches!(&*row.r#ref, ResolvedRef::StepResult(result)
+                if result.step == path && result.role == crate::resolution::StepResultRole::Selection))
+    }
+
     pub(crate) fn event_object_role(&self) -> Option<mtg_contracts::kir::EventObjectRole> {
         let RefEntry::Ref(entry) = &self.entry else {
             return None;

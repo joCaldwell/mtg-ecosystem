@@ -432,13 +432,16 @@ pub enum EventPattern {
     /// discarded card in the zone it was put into (CR 603.10); with `cycled`
     /// only a card discarded to pay its own cycling or typecycling cost
     /// matches (CR 702.29a, 702.29f). "Cycles or discards" is one discard
-    /// event (CR 702.29d).
+    /// event (CR 702.29d). `cause` is who controls the spell or ability
+    /// that made the player discard.
     Discards {
         player: PlayerExpr,
         #[serde(default, skip_serializing_if = "Pred::is_empty")]
         card: Pred,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         cycled: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cause: Option<PlayerExpr>,
     },
     /// CR 701.17a, 603.2c: a player mills one or more cards; each player's
     /// mill action is one occurrence, and one that moved no card is none.
@@ -468,7 +471,10 @@ pub enum EventPattern {
     /// into a graveyard "from anywhere" is matched there after the move
     /// (CR 400.7e), even when it came from the battlefield.
     /// (D) Match printed characteristics, card identity and ownership
-    /// (CR 108.2, 400.3). A graveyard is the origin or destination.
+    /// (CR 108.2, 400.3). A graveyard is the origin or destination, or
+    /// exile the destination: a card put into exile, face down too, shows
+    /// nothing a text could ask (CR 406.3). A hand or library is only an
+    /// origin.
     /// [`Self::Dies`] and [`Self::LeavesBattlefield`] own explicit
     /// battlefield origins.
     /// Without an origin, `not_from` may exclude the battlefield. With
@@ -811,15 +817,16 @@ impl EventPattern {
                 land: object,
                 ..
             }
-            | Discards {
-                player,
-                card: object,
-                ..
-            }
             | Mills {
                 player,
                 card: object,
             } => named(player) || filter(object),
+            Discards {
+                player,
+                card,
+                cause,
+                ..
+            } => named(player) || cause.as_ref().is_some_and(named) || filter(card),
             BecomesTarget {
                 player,
                 object,
@@ -923,13 +930,15 @@ impl EventPattern {
         })
     }
 
-    /// CR 702.29c: "when you discard (or cycle) this card", which triggers
-    /// from the graveyard the card was put into.
-    pub fn discards_source(&self) -> bool {
+    /// CR 113.6k, 702.29c: "when you discard (or cycle) this card" and "when
+    /// this is put into a graveyard from anywhere", which trigger from the
+    /// graveyard the card was put into.
+    pub fn puts_source_card(&self) -> bool {
         match self {
-            Self::AnyOf { first, second } => first.discards_source() && second.discards_source(),
-            event => matches!(event, Self::Discards { player, card, .. }
-                if *card == Pred::source() && player.is_you()),
+            Self::AnyOf { first, second } => first.puts_source_card() && second.puts_source_card(),
+            Self::Discards { player, card, .. } => *card == Pred::source() && player.is_you(),
+            Self::Moves { object, to, .. } => *object == Pred::source() && to.is_some(),
+            _ => false,
         }
     }
 

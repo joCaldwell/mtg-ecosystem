@@ -154,7 +154,16 @@ pub(super) fn departure(trigger: &Trigger) -> bool {
         Trigger::Dies(trigger) => &trigger.what,
         Trigger::Leaves(trigger) => &trigger.what,
         Trigger::LeavesZone(trigger) => &trigger.what,
-        Trigger::PutIntoGraveyard(trigger) => &trigger.what,
+        // CR 113.6k: put there from anywhere, the source is the card in the
+        // graveyard.
+        Trigger::PutIntoGraveyard(trigger)
+            if matches!(
+                *trigger.from,
+                ast::TriggerPutIntoGraveyardFrom::Zone(ast::Zone::Battlefield)
+            ) =>
+        {
+            &trigger.what
+        }
         Trigger::PutIntoZone(trigger) => &trigger.what,
         _ => return false,
     };

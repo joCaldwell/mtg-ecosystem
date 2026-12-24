@@ -385,18 +385,19 @@ impl EventPattern {
                 player,
                 card,
                 cycled,
+                cause,
             } => Facts {
                 object: Some(card),
                 successor: true,
                 // CR 701.9a: one player's discards.
-                groups: if player.is_you() && !cycled {
+                groups: if player.is_you() && !cycled && cause.is_none() {
                     BY_EVENT
                 } else {
                     NOT_GROUPED
                 },
                 // CR 702.29c: "when you discard this card" triggers from the
                 // graveyard it was put into.
-                zone: Some(if player.is_you() && *card == Pred::source() {
+                zone: Some(if self.puts_source_card() {
                     FunctioningZone::Graveyard
                 } else {
                     FunctioningZone::Battlefield
@@ -431,17 +432,19 @@ impl EventPattern {
                     successor: to.is_some_and(HistoryZone::is_graveyard),
                     // CR 603.2c, 603.10a: one card filter and one observer
                     // view.
-                    groups: if from.is_some() != to.is_some()
-                        && not_from.is_none()
-                        && object.0.contains(&Atom::NotToken)
-                    {
+                    groups: if not_from.is_none() && object.0.contains(&Atom::NotToken) {
                         BY_EVENT
                     } else {
                         NOT_GROUPED
                     },
+                    zone: Some(if self.puts_source_card() {
+                        FunctioningZone::Graveyard
+                    } else {
+                        FunctioningZone::Battlefield
+                    }),
                     ..Facts::new("moves")
                 };
-                if from.is_some_and(HistoryZone::is_graveyard) {
+                if from.is_some_and(HistoryZone::is_graveyard) && *to != Some(HistoryZone::Exile) {
                     facts.back()
                 } else {
                     facts
@@ -523,8 +526,12 @@ impl EventPattern {
                     ..Facts::of("deals_damage", Role::DealtDamage, source)
                 };
                 // CR 120.2, 510.1a: a dealer can also be a spell, unless the
-                // damage is combat damage or the source's host deals it.
-                let permanent = combat || source.is_ref(Ref::AttachedTo);
+                // damage is combat damage, the source's host deals it or the
+                // text says "a creature" (CR 109.2).
+                let creature = Pred::creatures().0;
+                let permanent = combat
+                    || source.is_ref(Ref::AttachedTo)
+                    || creature.iter().all(|atom| source.0.contains(atom));
                 if let Some(dealer) = &mut facts.objects[0] {
                     dealer.battlefield = permanent;
                 }
@@ -546,6 +553,10 @@ impl EventPattern {
                     BY_ANY
                 } else if (self.alternatives())
                     .all(|leaf| matches!(leaf, Self::Enters { from: None, .. }))
+                    || (self.alternatives()).all(|leaf| {
+                        matches!(leaf, Self::Moves { to: Some(_), .. })
+                            && leaf.groups_by(EventGroupBy::Event)
+                    })
                 {
                     BY_EVENT
                 } else {

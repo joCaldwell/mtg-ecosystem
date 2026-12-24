@@ -124,6 +124,10 @@ pub enum TriggerEventWitness {
         /// typecycling cost.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         cycled: bool,
+        /// CR 701.9a: who controls the spell or ability whose instruction,
+        /// or cost to escape it, the discard was.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cause: Option<PlayerId>,
         /// CR 603.10: the discarded card where it was put, retained only
         /// when the pattern read its characteristics.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1005,6 +1009,11 @@ impl TriggerEventWitness {
             || self
                 .arrival()
                 .is_some_and(|arrival| matches!(arrival.destination, Zone::Graveyard { .. }))
+    }
+    /// CR 406.1: a card put into exile, from whatever zone.
+    pub(in crate::engine) fn reaches_exile(&self) -> bool {
+        self.arrival()
+            .is_some_and(|arrival| arrival.destination == Zone::Exile)
     }
     /// CR 400.7, 731.3: the one object this move put into a zone; none for a
     /// merged permanent, each of whose objects has its own witness.

@@ -123,8 +123,12 @@ fn collect_trigger_witness(
     let outcome = (|| -> Result<(), String> {
         // CR 603.6c, 603.10a: "from anywhere" never looks back, even
         // when a permanent dies. The same move can also have look-back
-        // observers, as can a card leaving a graveyard and entering play.
-        let passes: &[Option<bool>] = if witness.leaves_graveyard() || witness.dies() {
+        // observers, as can a card leaving a graveyard and entering play,
+        // and a permanent put into exile.
+        let passes: &[Option<bool>] = if witness.leaves_graveyard()
+            || witness.dies()
+            || (witness.leaves() && witness.reaches_exile() && collect::watches_exile(txn)?)
+        {
             &[Some(false), Some(true)]
         } else {
             &[None]

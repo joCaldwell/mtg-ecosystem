@@ -43,7 +43,8 @@ pub(super) fn collect_movements_and_unlocks(
     for whole in members.iter().filter_map(RulesTxn::actual_witness) {
         let parts = whole.parts();
         witnesses.push(whole);
-        witnesses.extend(parts.into_iter().filter(|w| w.involves_graveyard()));
+        witnesses
+            .extend((parts.into_iter()).filter(|w| w.involves_graveyard() || w.reaches_exile()));
     }
     // CR 709.5h: a Room entering with a door unlocked unlocks it then;
     // phasing in is no move and unlocks nothing.
@@ -90,6 +91,10 @@ pub(super) fn collect_zone_actions_and_land_plays(
                         .clone(),
                     controller_at_match: *player,
                     cycled: *cycled,
+                    cause: match &member.cause {
+                        BatchCause::Instruction { player, .. } => Some(*player),
+                        _ => None,
+                    },
                     card: None,
                     member: member.id.clone(),
                 });

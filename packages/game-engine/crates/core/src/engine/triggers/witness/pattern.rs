@@ -293,6 +293,7 @@ pub(super) fn pattern_holds(
         EventPattern::Grouped { pattern, by }
             if (enters
                 || witness.involves_graveyard()
+                || witness.reaches_exile()
                 || matches!(
                     witness,
                     TriggerEventWitness::DamageDealt { .. } | TriggerEventWitness::Discarded { .. }
@@ -323,13 +324,14 @@ pub(super) fn pattern_holds(
             player,
             card,
             cycled,
-            ..
+            cause,
         } => {
             matches!(&witness, TriggerEventWitness::Discarded {
-                player: discarding, movement, cycled: was_cycled, ..
+                player: discarding, movement, cycled: was_cycled, cause: causing, ..
             }
             if player_in(player, Some(*discarding), players)
                 && (!*cycled || *was_cycled)
+                && cause.as_ref().is_none_or(|who| player_in(who, *causing, players))
                 && if card.reads_characteristics() {
                     observers.current(movement.successor).is_ok_and(|c| {
                         holds(card, Some(&observers.object_facts(c)), players,

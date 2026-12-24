@@ -359,6 +359,7 @@ fn check_event_branches(
         | EventPattern::Cast { .. }
         | EventPattern::LandPlayed { .. }
         | EventPattern::Moves { .. }
+        | EventPattern::Discards { .. }
         | EventPattern::LeavesBattlefield { .. } => check_zones::check_shape(pattern)?,
         EventPattern::DealsDamage { .. }
         | EventPattern::DamagePrevented { .. }
@@ -387,7 +388,6 @@ fn check_event_branches(
         | EventPattern::LosesLife { .. }
         | EventPattern::Expends { .. }
         | EventPattern::Sacrifices { .. }
-        | EventPattern::Discards { .. }
         | EventPattern::Mills { .. }
         | EventPattern::CoinFlip { .. }
         | EventPattern::Blocks { .. }
@@ -509,7 +509,7 @@ fn check_primary_object(
                     pattern,
                     EventPattern::Dies { .. }
                         | EventPattern::Moves {
-                            to: Some(HistoryZone::Graveyard),
+                            to: Some(HistoryZone::Graveyard | HistoryZone::Exile),
                             ..
                         }
                 ),

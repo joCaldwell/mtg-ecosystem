@@ -77,7 +77,9 @@ pub(super) fn put_into_graveyard(
     trigger: &ast::Trigger,
     put: &ast::TriggerPutIntoGraveyard,
 ) -> Result<EventPattern, Failure> {
-    if put.not_from.is_some() || matches!(*put.from, ast::TriggerPutIntoGraveyardFrom::Anywhere) {
+    use ast::TriggerPutIntoGraveyardFrom as From;
+    let library = matches!(&*put.from, From::ZoneRef(zone) if zone.zone == ast::Zone::Library);
+    if put.not_from.is_some() || library || matches!(*put.from, From::Anywhere) {
         return tiers(trigger, None, Err(unbound()), || {
             let not_from = match put.not_from.as_deref() {
                 None => None,
@@ -89,11 +91,39 @@ pub(super) fn put_into_graveyard(
                 }) => Some(kir::HistoryZone::Battlefield),
                 _ => return moves_reject("notFrom"),
             };
-            if !matches!(*put.from, ast::TriggerPutIntoGraveyardFrom::Anywhere) {
-                return moves_reject("from");
-            }
+            // CR 400.3: a card's library and its graveyard have one owner.
+            let from = match &*put.from {
+                From::Anywhere => None,
+                From::ZoneRef(from) => {
+                    let ordered = from.position.is_some() || from.depth.is_some();
+                    match moved_from(from.zone, ordered, from.owner.as_deref()) {
+                        Some(from) => Some(from),
+                        None => return moves_reject("from"),
+                    }
+                }
+                From::Zone(_) => return moves_reject("from"),
+            };
             let unread = trigger.first_unread_field(&["what", "from", "to", "notFrom", "grouping"]);
-            let mut object = moved_card(&put.what, unread)?;
+            let own = crate::references::names_source(&put.what)
+                || matches!(*put.what, ast::ObjectRef::SelfObject(_));
+            let mut object = if own && unread.is_none() && put.grouping.is_none() {
+                Pred::source()
+            } else {
+                moved_card(&put.what, unread)?
+            };
+            let (from, owner) = from.unzip();
+            // The card's own trigger is its owner's already (CR 603.3a), and
+            // whose library it was is whose graveyard it reached.
+            let named = put.to.owner.as_deref().and_then(graveyard_owner);
+            if let Some(owner) = owner.flatten()
+                && object != Pred::source()
+                && named.as_ref() != Some(&owner)
+            {
+                if put.to.owner.is_some() {
+                    return moves_reject("from");
+                }
+                object.0.push(owner);
+            }
             // "Your graveyard" is a zone the move itself names.
             let mut destination = put.to.as_ref().clone();
             if matches!(
@@ -117,7 +147,7 @@ pub(super) fn put_into_graveyard(
             Ok(Some(group_if_needed(
                 EventPattern::Moves {
                     object,
-                    from: None,
+                    from,
                     not_from,
                     to: Some(to),
                 },
@@ -126,6 +156,87 @@ pub(super) fn put_into_graveyard(
         });
     }
     tiers(trigger, None, Err(unbound()), || single(card, trigger))
+}
+
+/// The zone a card was put somewhere from, with whose library it was: that
+/// is the card's owner (CR 400.3).
+type Origin = (kir::HistoryZone, Option<Atom>);
+
+fn moved_from(zone: ast::Zone, ordered: bool, owner: Option<&GraveyardOwner>) -> Option<Origin> {
+    if ordered {
+        return None;
+    }
+    match (zone, owner) {
+        (ast::Zone::Library, None | Some(GraveyardOwner::Any)) => {
+            Some((kir::HistoryZone::Library, None))
+        }
+        (ast::Zone::Library, Some(owner)) => {
+            Some((kir::HistoryZone::Library, Some(graveyard_owner(owner)?)))
+        }
+        (ast::Zone::Battlefield, None) => Some((kir::HistoryZone::Battlefield, None)),
+        _ => rules::cast_origin(&ast::ZoneRef {
+            zone,
+            position: None,
+            depth: None,
+            owner: owner.cloned().map(Box::new),
+        })
+        .map(|zone| (zone, None)),
+    }
+}
+
+/// CR 406.1, 603.2c: "one or more cards are put into exile [from there]",
+/// which is no departure: it doesn't look back (CR 603.10a).
+pub(in super::super) fn put_into_exile(
+    put: &ast::TriggerPutIntoZone,
+) -> Option<Vec<Option<Origin>>> {
+    use ast::ObjectFilterZoneChangeHistoryFrom as From;
+    if one(&put.what).and_then(|filter| filter.cls) != Some(ast::ObjectFilterCls::Card)
+        || rules::cast_origin(&put.to) != Some(kir::HistoryZone::Exile)
+    {
+        return None;
+    }
+    match (put.from.as_deref(), put.from_any_of.as_deref()) {
+        (None | Some(From::Anywhere), None) => Some(vec![None]),
+        (Some(From::ZoneRef(from)), None) => Some(vec![Some(moved_from(
+            from.zone,
+            from.position.is_some() || from.depth.is_some(),
+            from.owner.as_deref(),
+        )?)]),
+        (None, Some(zones)) => (zones.iter())
+            .map(|from| {
+                let ordered = from.position.is_some() || from.depth.is_some();
+                Some(Some(moved_from(from.zone, ordered, from.owner.as_deref())?))
+            })
+            .collect(),
+        _ => None,
+    }
+}
+
+pub(super) fn put_into_zone(
+    card: &Card<'_>,
+    trigger: &ast::Trigger,
+    put: &ast::TriggerPutIntoZone,
+) -> Result<EventPattern, Failure> {
+    let Some(origins) = put_into_exile(put) else {
+        return tiers(trigger, None, Err(unbound()), || single(card, trigger));
+    };
+    let unread = trigger.first_unread_field(&["what", "from", "fromAnyOf", "to", "grouping"]);
+    let object = moved_card(&put.what, unread)?;
+    let event = (origins.into_iter())
+        .map(|origin| {
+            let mut object = object.clone();
+            let (from, owner) = origin.unzip();
+            object.0.extend(owner.flatten());
+            EventPattern::Moves {
+                object,
+                from,
+                not_from: None,
+                to: Some(kir::HistoryZone::Exile),
+            }
+        })
+        .reduce(super::event_alternative)
+        .ok_or_else(unbound)?;
+    Ok(group_if_needed(event, put.grouping.is_some()))
 }
 
 /// CR 603.10a: "a card leaves your graveyard".
@@ -220,9 +331,21 @@ pub(super) fn discards(
             false,
             &discard.who,
             discard.what.as_deref(),
-            trigger.first_unread_field(&["who", "what", "grouping"]),
+            trigger.first_unread_field(&["who", "what", "grouping", "causedBy"]),
         )?;
-        Ok(event.map(|event| group_if_needed(event, discard.grouping.is_some())))
+        let Some(mut event) = event else {
+            return Ok(None);
+        };
+        if let Some(by) = &discard.caused_by {
+            let Some((by, kir::TargetingKind::SpellOrAbility, _)) = super::actions::targeting(by)?
+            else {
+                return Err(unsupported("compose.block", "trigger:discard:causedBy"));
+            };
+            if let EventPattern::Discards { cause, .. } = &mut event {
+                *cause = Some(by);
+            }
+        }
+        Ok(Some(group_if_needed(event, discard.grouping.is_some())))
     })
 }
 
@@ -402,19 +525,23 @@ fn discard_event(
         player,
         card,
         cycled,
+        cause: None,
     }))
 }
 
 /// CR 603.6c, 109.2: "[a permanent] is put into exile [from the
-/// battlefield]": the destination of a leaves-the-battlefield event, exile
-/// only. Without "from", the subject must be a permanent: no "card" class
+/// battlefield]" or "is returned to [a] hand": the destination of a
+/// leaves-the-battlefield event. Without "from", the subject must be a permanent: no "card" class
 /// and no zone in its filter.
 pub(in super::super) fn leave_destination(
     put: &ast::TriggerPutIntoZone,
 ) -> Option<kir::HistoryZone> {
     use ast::ObjectFilterZoneChangeHistoryFrom as From;
     let permanent = match put.what.as_ref() {
-        ast::ObjectRef::Filter(f) => f.filter.cls.is_none() && f.filter.zone.is_none(),
+        ast::ObjectRef::Filter(f) => {
+            matches!(f.filter.cls, None | Some(ast::ObjectFilterCls::Permanent))
+                && f.filter.zone.is_none()
+        }
         _ => true,
     };
     let from_battlefield = match put.from.as_deref() {
@@ -426,6 +553,14 @@ pub(in super::super) fn leave_destination(
     };
     if !from_battlefield || put.from_any_of.is_some() {
         return None;
+    }
+    // CR 400.3: whoever's hand it is, its owner's.
+    if put.to.zone == ast::Zone::Hand {
+        return match put.to.owner.as_deref() {
+            Some(GraveyardOwner::Your) => Some(kir::HistoryZone::OwnHand),
+            Some(GraveyardOwner::AnOpponent) => None,
+            _ => Some(kir::HistoryZone::Hand),
+        };
     }
     crate::rules::cast_origin(&put.to).filter(|zone| *zone == kir::HistoryZone::Exile)
 }

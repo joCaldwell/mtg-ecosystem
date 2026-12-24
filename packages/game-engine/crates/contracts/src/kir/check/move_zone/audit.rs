@@ -221,8 +221,10 @@ impl Walk<'_, '_> {
                     object: Ref::Source,
                 },
                 Destination::OwnerLibraryShuffled | Destination::Exile { .. },
-            ) if self.env.source_zone == FunctioningZone::Battlefield
-                && self.env.context != Context::Spell =>
+            ) if self.env.context != Context::Spell
+                && (self.env.source_zone == FunctioningZone::Battlefield
+                    // CR 113.6k: the card in the graveyard it was put into.
+                    || self.env.event.is_some_and(EventPattern::puts_source_card)) =>
             {
                 Ok(Tiers::EXECUTES)
             }

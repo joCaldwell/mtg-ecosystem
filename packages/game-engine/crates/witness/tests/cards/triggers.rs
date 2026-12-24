@@ -32,6 +32,7 @@ mod source_counter_reads;
 mod turn_history;
 mod upkeep_keywords;
 mod vocabulary;
+mod zone_events;
 
 const UTVARA_HELLKITE: &str = record!("05a6a571-643e-429e-8e5c-1c3f8b0dc746");
 const UNDEAD_AUGUR: &str = record!("c26887e1-27f4-4550-921b-53460e43c079");

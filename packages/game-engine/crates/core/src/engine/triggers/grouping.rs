@@ -392,6 +392,7 @@ fn grouped_primitive(
             player,
             card: pred,
             cycled: false,
+            cause: None,
         } => {
             let Some(Facet::ZoneAction(ZoneAction::Discard {
                 player: discarding,
@@ -421,6 +422,7 @@ fn grouped_primitive(
                 movement: movement.clone(),
                 controller_at_match: players.you,
                 cycled: *cycled,
+                cause: None,
                 card,
                 member: member.id.clone(),
             }))

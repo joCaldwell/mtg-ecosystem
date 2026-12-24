@@ -138,6 +138,8 @@ pub enum HistoryZone {
     OwnGraveyard,
     Exile,
     Command,
+    /// CR 401.1: any library, only as a zone cards left.
+    Library,
 }
 
 impl HistoryZone {
@@ -331,7 +333,10 @@ impl HistoryQuery {
                 HistoryEvent::Life { gain: false }
             }
             EventPattern::Discards {
-                cycled: true, card, ..
+                cycled: true,
+                card,
+                cause: None,
+                ..
             } if player == HistoryPlayer::EventPlayer
                 && !card.reads_characteristics()
                 && !card.is_ref(Ref::Source) =>

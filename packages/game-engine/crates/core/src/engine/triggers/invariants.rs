@@ -478,9 +478,10 @@ fn validate_trigger_source(
         || fact.controller.0 >= 4
         || fact.default_controller.0 >= 4
         || intrinsic.is_some_and(|definition| {
-            // CR 113.6k: a discard of this card triggers where it went, under
-            // its owner's control (CR 108.4a, 603.3a).
-            let discarded = super::discards_source(&definition);
+            // CR 113.6k: a discard of this card, or its move from anywhere,
+            // triggers where it went, under its owner's control (CR 108.4a,
+            // 603.3a).
+            let discarded = super::puts_source_card(&definition);
             // CR 113.6m: an effect moving this card out of its graveyard
             // triggers from there, likewise.
             let graveyard = definition.moves_own_graveyard_card();
@@ -874,6 +875,7 @@ fn validate_trigger_branch(
             controller_at_match,
             cycled,
             card,
+            cause,
             ..
         } => zones::validate_discarded(
             txn,
@@ -884,7 +886,7 @@ fn validate_trigger_branch(
             *player,
             movement,
             *controller_at_match,
-            *cycled,
+            (*cycled, *cause),
             card.as_deref(),
         )?,
         TriggerEventWitness::Milled {

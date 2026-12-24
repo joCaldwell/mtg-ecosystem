@@ -177,7 +177,7 @@ pub fn emblem_triggered_supported(a: &crate::TriggeredAbility) -> bool {
                         ..
                     }
                 )
-                || event.discards_source()
+                || event.puts_source_card()
                 || event.taps_for_mana()
                 || matches!(
                     event,

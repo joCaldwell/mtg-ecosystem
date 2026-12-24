@@ -170,6 +170,23 @@ pub(super) fn observed(
     Ok(false)
 }
 
+/// Whether anything watches cards that are put into exile.
+pub(super) fn watches_exile(txn: &RulesTxn) -> Result<bool, String> {
+    fn to_exile(event: &EventPattern) -> bool {
+        match event {
+            EventPattern::Grouped { pattern, .. } => pattern.alternatives().any(to_exile),
+            event => matches!(
+                event,
+                EventPattern::Moves {
+                    to: Some(mtg_contracts::kir::HistoryZone::Exile),
+                    ..
+                }
+            ),
+        }
+    }
+    observed(txn, to_exile)
+}
+
 /// CR 603.7, 114.4: [`observed`] by an ability no object has.
 fn observed_off_objects(
     txn: &RulesTxn,
@@ -386,6 +403,7 @@ fn collect_triggers(
                 )
                 || witness.leaves()
                 || witness.involves_graveyard()
+                || (witness.reaches_exile() && watches_exile(txn)?)
             {
                 txn.collect_trigger_witness(
                     Some(ActualTriggerContext {

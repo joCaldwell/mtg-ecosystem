@@ -613,6 +613,7 @@ fn cast_zone(from: Option<HistoryZone>, caster: PlayerId, viewer: PlayerId) -> S
         Some(HistoryZone::Exile) => " from exile".into(),
         Some(HistoryZone::Battlefield) => " from the battlefield".into(),
         Some(HistoryZone::Command) => " from the command zone".into(),
+        Some(HistoryZone::Library) => " from a library".into(),
     }
 }
 

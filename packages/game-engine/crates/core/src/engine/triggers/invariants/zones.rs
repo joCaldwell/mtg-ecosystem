@@ -82,7 +82,7 @@ pub(super) fn validate_discarded(
     player: PlayerId,
     movement: &MoveOutcome,
     controller_at_match: PlayerId,
-    cycled: bool,
+    (cycled, cause): (bool, Option<PlayerId>),
     card: Option<&ObjectBefore>,
 ) -> Result<bool, String> {
     let controller = players.you;
@@ -93,9 +93,10 @@ pub(super) fn validate_discarded(
         && txn.state.rules.original_seating.contains(&player)
         && movement.from == (Zone::Hand { owner: player })
         // CR 614.6, 701.9a: discarded wherever a replacement sent it.
-        && matches!(pattern, EventPattern::Discards { player: expected, card: pred, cycled: cycle, .. }
+        && matches!(pattern, EventPattern::Discards { player: expected, card: pred, cycled: cycle, cause: causing }
         if player_in(expected, Some(player), players)
             && (!*cycle || cycled)
+            && causing.as_ref().is_none_or(|who| player_in(who, cause, players))
             // Accepted-input replay proves the cost that
             // discarded it and the frozen card facts.
             && match card {
@@ -355,7 +356,7 @@ pub(super) fn validate_zone_change(
                 } else {
                     arrival.successor
                 };
-                witness.involves_graveyard()
+                (witness.involves_graveyard() || witness.reaches_exile())
                     && cast_zone_holds(*from, *not_from, m.from, controller)
                     && to.is_none_or(|to| {
                         let reached = Some(arrival.destination);

@@ -604,6 +604,7 @@ pub(in crate::engine) fn zone_matches(
         | (HistoryZone::Hand, Some(Zone::Hand { .. }))
         | (HistoryZone::Graveyard, Some(Zone::Graveyard { .. }))
         | (HistoryZone::Exile, Some(Zone::Exile))
+        | (HistoryZone::Library, Some(Zone::Library { .. }))
         | (HistoryZone::Command, Some(Zone::Command { .. })) => true,
         (HistoryZone::OwnHand, Some(Zone::Hand { owner }))
         | (HistoryZone::OwnGraveyard, Some(Zone::Graveyard { owner })) => owner == actor,

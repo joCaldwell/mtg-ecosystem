@@ -422,7 +422,7 @@ pub(super) fn transforms(
 
 /// CR 115.1: what targets something: whose spell or ability, which of the
 /// two, and what the text asks of a spell.
-fn targeting(
+pub(super) fn targeting(
     of: &ast::ObjectFilter,
 ) -> Result<Option<(PlayerExpr, kir::TargetingKind, Pred)>, Failure> {
     use ast::ObjectFilterCls::{Ability, Spell};

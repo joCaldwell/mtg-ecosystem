@@ -53,7 +53,7 @@ use mtg_contracts::kir::{self, EventAmountRole, EventObjectRole, EventPattern, P
 /// replacement sent the card to (CR 603.2f); any other from its own zone.
 fn functions_in(ability: &TriggeredAbility, zone: &Zone) -> bool {
     match zone {
-        Zone::Battlefield | Zone::Exile | Zone::Graveyard { .. } if discards_source(ability) => {
+        Zone::Battlefield | Zone::Exile | Zone::Graveyard { .. } if puts_source_card(ability) => {
             true
         }
         Zone::Battlefield => ability.functioning_zone == FunctioningZone::Battlefield,
@@ -65,11 +65,11 @@ fn functions_in(ability: &TriggeredAbility, zone: &Zone) -> bool {
     }
 }
 
-fn discards_source(ability: &TriggeredAbility) -> bool {
+fn puts_source_card(ability: &TriggeredAbility) -> bool {
     ability
         .condition
         .event()
-        .is_some_and(EventPattern::discards_source)
+        .is_some_and(EventPattern::puts_source_card)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

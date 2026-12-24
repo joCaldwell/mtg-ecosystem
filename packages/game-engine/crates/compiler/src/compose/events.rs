@@ -61,7 +61,7 @@ pub(super) use combat::attack_player;
 pub(super) use damage_life::damage_to_opponent;
 pub(super) use intervening::intervening;
 use intervening::{gate_reject, gated};
-pub(super) use zones::leave_destination;
+pub(super) use zones::{leave_destination, put_into_exile};
 
 /// CR 603.2: the trigger forms the typed rows read, and the fields each
 /// reads. A trigger outside them, or printing a field its form does not
@@ -513,7 +513,7 @@ pub(super) fn pattern(
         }
         T::Variant37(phase) => actions::phase_begins(card, trigger, phase),
         T::PutIntoGraveyard(put) => zones::put_into_graveyard(card, trigger, put),
-        T::PutIntoZone(_) => tiers(trigger, None, Err(unbound()), || single(card, trigger)),
+        T::PutIntoZone(put) => zones::put_into_zone(card, trigger, put),
         T::LeavesZone(leaves) => zones::leaves_zone(trigger, leaves),
         T::Enters(enters) => zones::enters(card, trigger, enters),
         T::CreatesToken(created) => zones::creates_token(card, trigger, created),

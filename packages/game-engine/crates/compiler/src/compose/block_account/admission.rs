@@ -443,7 +443,10 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
         T::Exerts(t) => matches!(&*t.who, ast::PlayerRef::You(_)),
         // CR 603.8: a state trigger reads only its condition.
         T::State(_) => trigger.first_unread_field(&["condition"]).is_none(),
-        T::PutIntoZone(put) => super::super::events::leave_destination(put).is_some(),
+        T::PutIntoZone(put) => {
+            super::super::events::leave_destination(put).is_some()
+                || super::super::events::put_into_exile(put).is_some()
+        }
         T::Variant33(_) | T::Transforms(_) => true,
         _ if super::super::events::acting_player(trigger).is_some() => true,
         _ => matches!(
