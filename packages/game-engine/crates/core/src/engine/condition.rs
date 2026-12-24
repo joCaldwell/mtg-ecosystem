@@ -327,6 +327,7 @@ impl Walk<'_, '_, '_> {
                 object: Ref::EventObject { role },
                 counter,
             } = amount
+            && triggers::frozen_role(*role)
         {
             // CR 122.2, 603.10a: the binding keeps the pre-move balance;
             // the resulting incarnation cannot answer for it.
@@ -447,20 +448,18 @@ impl Walk<'_, '_, '_> {
                 ))
             }
             Bound::History(query) => at_most(self.asked.history(txn, query)?),
+            // CR 402.2: of one player, or of several together.
             Bound::OwnedCards(of) => {
-                let [owner] = self.players(of)?[..] else {
-                    return Err("condition reads one player".into());
-                };
-                let owned = txn
-                    .state
-                    .rules
-                    .cards
-                    .iter()
-                    .filter(|(id, card)| {
-                        card.owner == owner && !txn.state.rules.tokens.contains_key(id)
+                let rules = &txn.state.rules;
+                let limit = txn.prepared.config.owned_limit();
+                let owned: usize = (self.players(of)?.into_iter())
+                    .map(|owner| {
+                        let cards = rules.cards.iter().filter(|(id, card)| {
+                            card.owner == owner && !rules.tokens.contains_key(id)
+                        });
+                        cards.count().min(limit)
                     })
-                    .count()
-                    .min(txn.prepared.config.owned_limit());
+                    .sum();
                 at_most(Quantity::from(owned as i64))
             }
             Bound::CardTypes => at_most(Quantity::from(Kind::CARD_TYPES.len() as i64)),

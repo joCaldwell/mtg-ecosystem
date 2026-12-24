@@ -235,6 +235,13 @@ impl<'a> Binder<'a> {
 
     /// CR 301.5, 303.4: what the source is attached to.
     pub(super) fn host(&self, txn: &RulesTxn) -> Result<Option<ObjectId>, String> {
+        // CR 603.4, 608.2h: a trigger's source may have left before its
+        // condition is checked again.
+        if let Some(read) = &self.trigger {
+            return Ok(condition::trigger_source_facts(txn, read)
+                .and_then(|source| source.attached_to)
+                .and_then(AttachmentHost::object));
+        }
         Ok(match (self.entry, self.source) {
             (Some(entry), _) => txn.source_host(entry)?,
             (None, Some(source)) => {

@@ -131,6 +131,14 @@ fn one_question_at_each_of_its_moments() {
         record!("6d42dff5-97ec-4768-b112-84a3584d0b87"), // Vision Skeins
     ][..];
     let phantasm = &[record!(witness_only "ab56df8f-0ba3-4d66-bde2-4c9b4acf07e5")][..];
+    let narcolepsy = &[
+        record!(witness_only "3da1412e-a72c-4da1-8848-37145ca6614a"),
+        record!("a7e97fa9-4b72-4548-b854-5be5f18a6f1a"), // Disenchant
+    ][..];
+    let golem = &[
+        record!(witness_only "2feca0cd-6bd3-4e19-8cfd-81d7bd1118ee"),
+        record!(witness_only "3088ee75-3b51-4cbc-8987-76cb93f416b1"), // Bladed Ambassador
+    ][..];
     let grave = "any; 0B Gunner Conscript; 0H Rancor; 0H Murder; 0B Forest; 0B Swamp*3";
     let attack =
         "any; 0B Reaper of Night; 0H Vision Skeins; 0B Island*2; 1H Forest*2; libs Forest*9";
@@ -176,6 +184,21 @@ fn one_question_at_each_of_its_moments() {
             "any; 0B Jace's Phantasm; 1G Forest; 2G Forest*10",
             "",
             "pt 0=5/5",
+        ),
+        (
+            "the Aura left while its trigger waited",
+            narcolepsy,
+            "any; 0H Narcolepsy; 1B Grizzly Bears; 1H Disenchant; 0B Island*2; 1B Plains*2; libs Forest*9",
+            "play 0 t=1 pay=3,4 check; to Upkeep; play 2 t=0 pay=5,6 prio; pass 4; req; restore; chk zone 0=G0; \
+             chk tap 1=n; settle_stack",
+            "tap 1=y",
+        ),
+        (
+            "entered with one",
+            golem,
+            "any; 0B Ichorplate Golem; 0H Bladed Ambassador; 0B Plains*2",
+            "play 1 pay=2,3 check; settle",
+            "ctr 1:oil=2; pt 1=4/2",
         ),
     ]);
 }
