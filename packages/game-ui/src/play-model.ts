@@ -71,6 +71,8 @@ export interface PlayBadge {
   /** Part of the decision being answered, such as a target's number, or a
    * block that stands: it comes before the counters, so it folds last. */
   readonly choice?: boolean;
+  /** The effect it tells of (PlayEffect.id), whose own mark takes its place while effect marks show. */
+  readonly effect?: string;
 }
 
 /** An ability a permanent can use only so often, as its host states it: one
