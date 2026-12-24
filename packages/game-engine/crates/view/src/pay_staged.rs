@@ -1594,13 +1594,12 @@ impl<'a> Staging<'a> {
         if reads.is_empty() {
             return vec![];
         }
-        let total = self.cost.total().to_u32().unwrap_or(u32::MAX);
         let mut offers = Offers {
             mana: (Lot::reserve(self.pool).iter())
                 .filter(|lot| lot.spendable)
                 .map(|lot| Offered {
                     kinds: vec![(lot.color, lot.from)],
-                    amount: lot.amount.to_u32().unwrap_or(u32::MAX).min(total),
+                    amount: lot.amount.to_u32().unwrap_or(u32::MAX),
                     costs: false,
                 })
                 .collect(),
@@ -1632,7 +1631,7 @@ impl<'a> Staging<'a> {
                     // Its choices are too many to list.
                     let colors = COLORS.into_iter().chain([Color::C]);
                     source.kinds.extend(colors.map(|color| (color, from)));
-                    source.amount = total;
+                    source.amount = u32::MAX;
                 }
                 for (output, mana) in (0u32..).zip(&option.outputs) {
                     let (made, asked) = self.made(offer, at, Some(output), mana);
@@ -1641,7 +1640,9 @@ impl<'a> Staging<'a> {
                     let asked = asked.iter().flat_map(|asked| &asked.colors);
                     let kinds = asked.map(|color| (*color, SourceMarks::NONE));
                     source.kinds.extend(made.into_iter().chain(kinds));
-                    source.amount = source.amount.max(if option.taps { amount } else { total });
+                    source.amount = source
+                        .amount
+                        .max(if option.taps { amount } else { u32::MAX });
                 }
             }
             // All that it makes, where it leaves no choice, comes together.
