@@ -4,7 +4,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import styles from "./GameLaunch.module.css";
 
 import { opened, openGame } from "../../../shared/open-game.ts";
-import { admissionMessage, refusalMessage } from "./admission.ts";
+import { admissionNotice, refusalMessage } from "./admission.ts";
 
 const ADMISSION_DEBOUNCE_MS = 250;
 const CHECK_FAILED = "Couldn't check these decks. Check your connection and try again.";
@@ -115,6 +115,7 @@ export function GameLaunch({ seats, server, title, onCreated, options, host, onL
 
   const retryCheck = () => setCheckRetry(prev => ({ key: selectionKey, n: (prev?.key === selectionKey ? prev.n : 0) + 1 }));
   const checking = !checkError && admission.state === "checking";
+  const { message, cards } = admissionNotice(admission);
   const ready = !checkError && admission.state === "supported" && admission.launch_ready && !game;
 
   return <section className={styles.launch} aria-label="Game launch" aria-busy={checking || launchBusy}>
@@ -123,12 +124,12 @@ export function GameLaunch({ seats, server, title, onCreated, options, host, onL
           {game.state === "active" ? game.limit_stop === "stopped" ? "Your game has stopped at a limit." : game.limit_stop ? "Your game is paused at a limit." : "Your game is ready." : game.state === "completed" ? "Your game is complete." : "Your game is saved. Its session is currently paused."}
         </p>
         : checkError ? <ErrorLine id="game-admission" action={{ label: "Try again", onAction: retryCheck }}>{checkError}</ErrorLine>
-        : <p id="game-admission" className={styles.status} aria-live="polite">{admissionMessage(admission)}</p>}
+        : <p id="game-admission" className={styles.status} aria-live="polite">{message}</p>}
       {options}
       <Button variant="primary" disabled={launchBusy || !ready} aria-describedby="game-admission" onClick={() => void start()}>Start game</Button>
     </div>
-    {admission.state === "unsupported" && !!admission.unplayable?.length && <ul className={styles.unplayable} aria-label="Cards not playable yet">
-      {admission.unplayable.map(card => <li key={card.oracle_id}>{card.name ?? card.oracle_id} <span>{card.reasons.join(", ")}</span></li>)}
+    {cards.length > 0 && <ul className={styles.unplayable} aria-label="Deck issues">
+      {cards.map(card => <li key={card.id}>{card.name} <span>{card.reason}</span></li>)}
     </ul>}
   </section>;
 }
