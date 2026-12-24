@@ -154,7 +154,8 @@ export function xCost(source: DecisionSource | null | undefined, printed: string
 /** What a pending trigger saw, from the event objects core permits its
  * chooser (CR 603.3b): "saw Forest enter". One that has left goes by its last
  * name and size (CR 608.2h); one the table cannot name is "a card"; players are
- * `toldApart`'s, amounts stand apart, and `own`, its source, goes unsaid. */
+ * `toldApart`'s, amounts stand apart, and `own`, its source, goes unsaid, as does
+ * the spell itself of its own cast trigger. */
 export function triggerSaw(label: CandidateLabel | undefined, nameOf: (handle: string) => string | null, own?: string | null): string | null {
   const reads = (label?.event_reads ?? []).filter((read) => read.kind !== 'object' || read.object !== own);
   const named = (read: Extract<(typeof reads)[number], { kind: 'object' }>) => {
@@ -169,7 +170,7 @@ export function triggerSaw(label: CandidateLabel | undefined, nameOf: (handle: s
       if ((!name || became) && reads.some((other) => other.kind === 'object' && other.saw === read.saw && became !== (other.role === 'zone_change_successor') && named(other))) return [];
       return [read.saw ? read.saw.replace('{}', name ?? 'a card') : `saw ${name ?? 'a card'}`];
     }
-    if (read.kind === 'stack') { const name = nameOf(read.stack); return name ? [`saw ${name}`] : []; }
+    if (read.kind === 'stack') { const name = nameOf(read.stack); return name && !(own && name === nameOf(own)) ? [`saw ${name}`] : []; }
     return [];
   });
   return said.length ? [...new Set(said)].join(', ') : null;

@@ -5,7 +5,7 @@ import { xCost, type DecisionBinding, type DecisionCompletion, type DecisionCont
 import { costText } from '../../presentation/live-mana.ts';
 import { anyManaText, finishAnswer, poolText, priceText, type PayShape, type Pilot } from '../../decisions/payment.ts';
 import { admitsTablePick, askedPrompt, countTablePick, emptyTableDraft, hasLeft, keepsTargets, namedSlots, noneLabel, noneShort, numberTwins, choiceNote, listNote, noneOf, offeredPass, openingTableDraft, ownTablePicks, pickProgress, promptTableOptions, shortCasts, stepProgress, tableDraftComplete, tableMost, tableSlotOrder, takenSlot, tiedTo, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
-import { draftedPairs, pairTablePick, type PairEnd, type TablePairing } from '../../decisions/table-pairing.ts';
+import { chargedNote, draftedPairs, pairTablePick, type PairEnd, type TablePairing } from '../../decisions/table-pairing.ts';
 import { ownCreatureTypes } from '../../presentation/creature-types.ts';
 import { voteProgress } from '../../presentation/live-log-panel.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
@@ -272,7 +272,8 @@ export function useDecisionRow({
         title: declaration.pending && !empty ? 'Checking declaration…' : undefined,
         onSelect: () => { if (declaration.retry) declaration.retry(); else if (!declare) send(state.picks); } }] : []),
     ];
-    return { ...words, ...(short ? { prompt: short, about: short } : {}), progress: `${pairs.length} ${pairs.length === 1 ? gesture.one : gesture.many}`,
+    const charged = chargedNote(asked, pairing);
+    return { ...words, ...(short ? { prompt: short, about: short } : charged ? { prompt: charged, about: charged } : {}), progress: `${pairs.length} ${pairs.length === 1 ? gesture.one : gesture.many}`,
       alert: declaration.retry ? 'Could not check this declaration' : null, options, commits, primary: most ? 'confirm' : 'none', busy: !current,
       // A creature picked up waits for its partner, and a cast without its targets is only ever a click.
       ...(most && explanation.empty ? { space: empty && !none && !armed && pairing.role !== 'pair' ? 'none' : null } : {}),

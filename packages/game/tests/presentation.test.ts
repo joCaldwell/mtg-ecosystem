@@ -7,12 +7,12 @@ import type { PresentationArtifact } from '../generated/presentation.d.ts';
 import opening from '../fixtures/foundations-opening/opening-seat0.json' with { type: 'json' };
 import presentation from '../fixtures/foundations-opening/presentation.json' with { type: 'json' };
 import { decisionSurface, xCost } from '../web/src/decisions/controls.ts';
-import { combatForecast, type CombatForecast } from '../web/src/presentation/combat-forecast.ts';
+import { combatForecast, walkerForecast, type CombatForecast } from '../web/src/presentation/combat-forecast.ts';
 import { faceOf, facesOf } from '../web/src/presentation/live-faces.ts';
 import { goingOnWords, limitWords } from '../web/src/presentation/limit-stop.ts';
 import { livePlayModel } from '../web/src/presentation/live-play.ts';
 import { decisionImage, departedSource, ownOriginImages, printedCards, printedSources, type NamedSource, type VisibleKeyword } from '../web/src/presentation/live-printings.ts';
-import { askedBy, stackAliases } from '../web/src/presentation/live-stack.ts';
+import { askedBy, sentenceTargets, stackAliases, triggerDoes } from '../web/src/presentation/live-stack.ts';
 
 const kw = (name: string) => ({ name, text: name }) as VisibleKeyword;
 
@@ -43,6 +43,25 @@ test('a combat forecast says each outcome in core\'s own numbers, before and aft
     ['Lethal / 11 if unblocked', 'Lethal / 11 damage'], ['Lethal / Poison 10 if unblocked', 'Lethal / Poison 10'],
     ['Lethal / Emmara 22 if unblocked', 'Lethal / Emmara 22'], ['Lethal / 8 if unblocked', 'Lethal / 8 damage'],
   ]);
+});
+
+test('an attacked planeswalker says its loyalty before and after the damage', () => {
+  const card = { id: 'w', face: { name: 'Garruk' }, counters: [{ key: 'loyalty', short: '', label: 'Loyalty', value: '3' }] };
+  const row = (blocks: boolean): CombatForecast => ({ player: 1, permanent: 'w', blocks, result: { damage: '12', life: '0', poison_added: '0', poison: '0' } });
+  assert.deepEqual([false, true].map((blocks) => walkerForecast(card, [row(blocks)]).marks!.map(({ short, named, label }) => [short, named, label])),
+    [[['3 → 0', 'if unblocked', '12 combat damage if unblocked: loyalty 0']], [['3 → 0', undefined, '12 combat damage: loyalty 0']]]);
+  assert.equal(walkerForecast({ ...card, id: 'x' }, [row(false)]).marks, undefined);
+});
+
+test('a trigger says what it does, and each target the sentence it belongs to, only where the text is plain', () => {
+  assert.deepEqual([
+    ['Whenever you draw a card, Niv-Mizzet deals 1 damage to any target.'], ['When Niv-Mizzet, Parun dies, draw a card.', 'Niv-Mizzet, Parun'],
+    ['Storm (When you cast this spell, copy it for each spell cast before it this turn.)'], ['Whenever you cast an artifact, instant, or sorcery spell, draw a card.'],
+  ].map(([text, name]) => triggerDoes(text, name)), ['Niv-Mizzet deals 1 damage to any target', 'Draw a card', 'Storm: copy it for each spell cast before it this turn', undefined]);
+  const lists = { targets: 0, player_targets: 0, stack_targets: 0, entity_targets: 2 };
+  assert.deepEqual(sentenceTargets('Explosion deals X damage to any target. Target player draws X cards.', lists),
+    [{ text: 'Explosion deals X damage to any target', targets: [0] }, { text: 'Target player draws X cards', targets: [1] }]);
+  assert.equal(sentenceTargets('Destroy up to two target creatures. Target player draws a card.', { ...lists, targets: 2, entity_targets: 0 }), undefined);
 });
 
 test('a permanent says when another seat owns it and when its basic land types changed', () => {
