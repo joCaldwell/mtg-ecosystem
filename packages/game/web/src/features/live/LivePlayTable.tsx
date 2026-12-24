@@ -219,6 +219,13 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
     const held = piled.map((h) => view.objects.find((o) => o.handle === h)), owner = held[0]?.owner;
     const theirs = owner !== undefined && owner !== view.viewer && held.every((o) => o?.owner === owner && o.zone.zone !== 'battlefield') ? chipNames.get(seatHandle(owner)) ?? null : null;
     const context = said && { ...said, ...(asked ? { prompt: pilePrompt(asked, said, theirs) } : {}), name: askedBy(said.name, said.source, view, model.stack?.cards ?? NO_CARDS) };
+    // Effects on the same damage go by their cards, where each name stands for one line.
+    const lines = new Map<string, Set<string>>(), byCard = (effect: string) => { const at = view.effects?.find((e) => e.handle === effect); return at && printed.get(at.origin.oracle_id ?? '')?.name; };
+    for (const { hit } of context?.candidates ?? []) { const by = hit?.label && byCard(hit.effect); if (by) lines.set(by, (lines.get(by) ?? new Set()).add(hit.label!)); }
+    if (context && lines.size) return { ...context, candidates: context.candidates!.map((c) => {
+      const by = c.hit?.label ? byCard(c.hit.effect) : undefined;
+      return by && lines.get(by)!.size === 1 ? { ...c, text: c.text.replace(c.hit!.label!, by) } : c;
+    }) };
     if (!context?.slots?.some(({ original }) => original)) return context;
     // Whose the old target is tells it from its twins; its number stays only between one player's own.
     const whose = ({ name, object, stack }: NonNullable<NonNullable<typeof context.slots>[number]['original']>) => {

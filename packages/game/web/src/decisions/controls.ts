@@ -230,7 +230,9 @@ export function candidateOption(
   };
   const lender = lenderOf(index);
   // Core numbers options it words the same; one whose lender or player tells it apart needs no number.
-  const twin = () => !lender || context?.candidates?.some((other, i) => i !== index && other.text === label?.text && lenderOf(i) === lender);
+  // So does its price: "Pay · 1 {G}" would read as {1}{G}.
+  const costs = (l: typeof label) => l && [priceText(l), l.terms, l.less];
+  const twin = () => context?.candidates?.some((other, i) => i !== index && other.text === label?.text && lenderOf(i) === lender && String(costs(other)) === String(costs(label)));
   const ordinal = label?.ordinal && !promised && twin() ? ` · ${label.ordinal}` : '';
   const bearer = label?.trigger_source ? nameOf(label.trigger_source.object) : null;
   // Its own source is named already, unless what it saw tells it from another trigger of that source.
