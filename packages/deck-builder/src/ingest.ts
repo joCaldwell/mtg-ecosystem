@@ -1,5 +1,6 @@
 import type { Database } from "./sqlite.ts";
 import { readJsonArray } from "./json-array.ts";
+import { searchName } from "./card-names.ts";
 import { normalizeName, withTransaction } from "./db.ts";
 
 // Non-cards that pollute search results. Everything else stays; illegal
@@ -101,6 +102,7 @@ export interface CardRow {
   faces_json: string | null;
   search_text: string;
   full_search_text: string;
+  search_name: string;
   face_names: string[];
   image_small: string | null;
   image_normal: string | null;
@@ -195,6 +197,7 @@ export function toRow(card: ScryfallCard): CardRow | null {
       : null,
     search_text: searchText,
     full_search_text: fullSearch,
+    search_name: searchName(card.name),
     face_names: [card.name, ...faces.map((f) => f.name)],
   };
 }
@@ -204,12 +207,12 @@ INSERT INTO cards (
   oracle_id, name, mana_cost, cmc, type_line, oracle_text,
   power, toughness, loyalty, power_num, toughness_num, loyalty_num,
   colors, color_identity, colors_mask, ci_mask, colors_count, ci_count,
-  commander_legality, is_commander, game_changer, layout, faces_json, search_text, full_search_text, image_small, image_normal, image_art_crop, artist, retired
+  commander_legality, is_commander, game_changer, layout, faces_json, search_text, full_search_text, search_name, image_small, image_normal, image_art_crop, artist, retired
 ) VALUES (
   :oracle_id, :name, :mana_cost, :cmc, :type_line, :oracle_text,
   :power, :toughness, :loyalty, :power_num, :toughness_num, :loyalty_num,
   :colors, :color_identity, :colors_mask, :ci_mask, :colors_count, :ci_count,
-  :commander_legality, :is_commander, :game_changer, :layout, :faces_json, :search_text, :full_search_text, :image_small, :image_normal, :image_art_crop, :artist, :retired
+  :commander_legality, :is_commander, :game_changer, :layout, :faces_json, :search_text, :full_search_text, :search_name, :image_small, :image_normal, :image_art_crop, :artist, :retired
 )
 ON CONFLICT(oracle_id) DO UPDATE SET
   name = excluded.name, mana_cost = excluded.mana_cost, cmc = excluded.cmc,
@@ -224,7 +227,8 @@ ON CONFLICT(oracle_id) DO UPDATE SET
   image_small = excluded.image_small, image_normal = excluded.image_normal,
   image_art_crop = excluded.image_art_crop, artist = excluded.artist, retired = 0,
   layout = excluded.layout, faces_json = excluded.faces_json,
-  search_text = excluded.search_text, full_search_text = excluded.full_search_text
+  search_text = excluded.search_text, full_search_text = excluded.full_search_text,
+  search_name = excluded.search_name
 `;
 
 // Stage and validate before changing live facts: a truncated/malformed file must

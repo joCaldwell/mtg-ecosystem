@@ -1,3 +1,4 @@
+import { nameIncludes } from "@mtg-ecosystem/deck-builder/card-names";
 import type { DeckCard } from "../api/client.ts";
 import { quantityOf } from "./cards.ts";
 import type { DeckLayout } from "./grouping.ts";
@@ -32,7 +33,7 @@ export function matchDeckList(
   /** A further filter by oracle_id (domain/liveFilter.ts). */
   keep?: (oracleId: string) => boolean,
 ): DeckFilterMatches {
-  const query = searchTerm.trim().toLowerCase();
+  const query = searchTerm.trim();
   const result: DeckFilterMatches = {
     active: !!query || tags.ids.length > 0 || !!keep,
     cardIds: new Set(),
@@ -40,7 +41,7 @@ export function matchDeckList(
   if (!result.active) return result;
 
   const liveMatch = (id: string) => !keep || keep(id);
-  const matches = (card: DeckCard) => card.name.toLowerCase().includes(query) && matchesTags(card.tag_ids, tags) && liveMatch(card.oracle_id);
+  const matches = (card: DeckCard) => (!query || nameIncludes(card.name, query)) && matchesTags(card.tag_ids, tags) && liveMatch(card.oracle_id);
   const visitCards = (list: DeckCard[]) => {
     for (const card of list) if (matches(card)) result.cardIds.add(card.oracle_id);
   };
@@ -53,7 +54,7 @@ export function matchDeckList(
     const tagsByCard = new Map([...layout.commanders, ...layout.groups.flatMap(group => group.cards),
       ...layout.companions, ...layout.maybe].map(card => [card.oracle_id, card.tag_ids]));
     result.proposedIds = new Set(additions.filter(item =>
-      item.card_name.toLowerCase().includes(query) && matchesTags(tagsByCard.get(item.oracle_id) ?? [], tags) && liveMatch(item.oracle_id),
+      (!query || nameIncludes(item.card_name, query)) && matchesTags(tagsByCard.get(item.oracle_id) ?? [], tags) && liveMatch(item.oracle_id),
     ).map(item => item.oracle_id));
   }
   return result;
