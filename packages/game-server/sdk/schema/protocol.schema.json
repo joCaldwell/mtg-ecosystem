@@ -602,6 +602,23 @@
           "additionalProperties": false,
           "properties": {
             "answer": {
+              "const": "name",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "answer",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "answer": {
               "const": "pay",
               "type": "string"
             },
@@ -730,6 +747,23 @@
           "required": [
             "answer",
             "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "answer": {
+              "const": "name",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "answer",
+            "name"
           ],
           "type": "object"
         },
@@ -4310,6 +4344,23 @@
         },
         {
           "additionalProperties": false,
+          "properties": {
+            "chosen": {
+              "const": "card_name",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "chosen",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "CR 614.12c: a printed word.",
           "properties": {
             "chosen": {
@@ -4375,6 +4426,7 @@
         "number",
         "parity",
         "colors",
+        "card_name",
         "instruction",
         "vote"
       ],
@@ -7702,6 +7754,26 @@
         "pays",
         "funds",
         "click"
+      ],
+      "type": "object"
+    },
+    "NameSuggestion": {
+      "additionalProperties": false,
+      "description": "One name of the card `candidate`.",
+      "properties": {
+        "candidate": {
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "candidate",
+        "name"
       ],
       "type": "object"
     },
@@ -11372,6 +11444,37 @@
             "shape",
             "min",
             "max"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 201.4: the name of any card that fits `filter`, in this match or\nnot. The host's card name search finds them.",
+          "properties": {
+            "fallback": {
+              "description": "A name that fits, for a player who gives none.",
+              "type": "string"
+            },
+            "filter": {
+              "$ref": "#/$defs/CardNameFilter"
+            },
+            "shape": {
+              "const": "name",
+              "type": "string"
+            },
+            "suggestions": {
+              "description": "The fitting names of cards everyone can see, opponents' first.",
+              "items": {
+                "$ref": "#/$defs/NameSuggestion"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "shape",
+            "filter",
+            "suggestions",
+            "fallback"
           ],
           "type": "object"
         },

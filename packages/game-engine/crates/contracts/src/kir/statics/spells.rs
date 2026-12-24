@@ -42,8 +42,9 @@ pub enum PlayerAction {
     /// "can't activate abilities that aren't mana abilities"). `Some`
     /// describes the source by type with no zone, so it means a permanent
     /// on the battlefield (CR 109.2) whose current characteristics
-    /// [`Pred::matches_characteristics`] admits (Grand Abolisher: "abilities of
-    /// artifacts, creatures, or enchantments"). Triggered abilities and
+    /// [`Pred::matches_card`] admits (Grand Abolisher: "abilities of
+    /// artifacts, creatures, or enchantments"); "sources with the chosen
+    /// name" are in any zone. Triggered abilities and
     /// special actions are not activated (CR 603.2, 116.1).
     Activate {
         abilities: ActivationBan,
@@ -78,8 +79,13 @@ impl PlayerAction {
     /// CR 607.2d: the action with the answers the source keeps read in.
     pub fn with_kept(&self, kept: &impl Fn(u32) -> Option<PickedValue>) -> Self {
         let mut told = self.clone();
-        if let Self::Cast { spells, .. } = &mut told {
-            *spells = spells.with_kept(kept);
+        if let Self::Cast { spells: read, .. }
+        | Self::Activate {
+            sources: Some(read),
+            ..
+        } = &mut told
+        {
+            *read = read.with_kept(kept);
         }
         told
     }
@@ -87,7 +93,16 @@ impl PlayerAction {
     /// Whether a permanent whose card is `d` may say this.
     pub(super) fn static_admitted(&self, d: &crate::Definition) -> bool {
         match self {
-            Self::Cast { spells, .. } => answers_linked(spells, d) && spells.told_characteristics(),
+            // The history of casts keeps no names.
+            Self::Cast { spells, after } => {
+                answers_linked(spells, d)
+                    && spells.told_card()
+                    && (*after == 0 || !spells.reads_name())
+            }
+            Self::Activate {
+                sources: Some(sources),
+                ..
+            } => answers_linked(sources, d) && sources.told_card(),
             _ => self.admitted(),
         }
     }

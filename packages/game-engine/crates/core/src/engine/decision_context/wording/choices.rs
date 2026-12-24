@@ -839,6 +839,10 @@ pub(super) fn describe(
                     "Choose a number"
                 }
                 ChooseValueKind::Parity => "Choose odd or even",
+                ChooseValueKind::CardName => {
+                    commit = Some("Name it");
+                    "Name a card"
+                }
                 ChooseValueKind::CardType => "Choose a card type",
                 ChooseValueKind::Colors if n > 1 => {
                     commit = Some("Set colours");

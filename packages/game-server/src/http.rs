@@ -19,13 +19,8 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use mtg_contracts::card_names::CardNames;
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::BTreeMap,
-    sync::{Arc, OnceLock},
-    time::Duration,
-};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use tokio::sync::{Semaphore, watch};
 
 const REQUEST_LIMIT: usize = 64;
@@ -69,8 +64,6 @@ struct App {
     requests: Arc<Semaphore>,
     advice_requests: Arc<Semaphore>,
     delivery: Delivery,
-    /// Read once, when a player first names a card.
-    names: Arc<OnceLock<Option<CardNames>>>,
 }
 #[derive(Clone)]
 pub struct Host(Arc<App>);
@@ -97,7 +90,6 @@ impl Host {
             decoder: CommandDecoder::new()?,
             requests: Arc::new(Semaphore::new(REQUEST_LIMIT)),
             advice_requests: Arc::new(Semaphore::new(ADVICE_REQUEST_LIMIT)),
-            names: Arc::default(),
         })))
     }
     pub fn router(self) -> Router {
@@ -654,19 +646,10 @@ async fn card_names(
         Ok(_) => return failure(StatusCode::BAD_REQUEST),
         Err(status) => return failure(status),
     };
-    let names = Arc::clone(&host.0.names);
-    let found = tokio::task::spawn_blocking(move || {
-        let names = names.get_or_init(|| match crate::bulk::card_names() {
-            Ok(names) => Some(names),
-            Err(error) => {
-                eprintln!("card names: {error}");
-                None
-            }
-        });
-        names.as_ref().map(|names| request.find(names))
-    });
+    let find = move || crate::bulk::card_names().map(|names| request.find(names));
+    let found = tokio::task::spawn_blocking(find);
     match found.await {
-        Ok(Some(found)) => json(&found),
+        Ok(Ok(found)) => json(&found),
         _ => failure(StatusCode::SERVICE_UNAVAILABLE),
     }
 }

@@ -199,6 +199,7 @@ fn validate_pending(txn: &RulesTxn, pending: &PendingInput) -> Result<(), String
         return Err("pending decision chooser changed".into());
     }
     pending.decision.check(&pending.answer)?;
+    txn.check_name(&pending.decision.shape, &pending.answer)?;
     let original = &pending.decision;
     let unchanged = current.shape == original.shape && current.candidates == original.candidates;
     // CR 508.1d: the shape includes the exact requirements and prices.

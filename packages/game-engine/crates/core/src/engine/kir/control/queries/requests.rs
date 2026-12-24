@@ -147,10 +147,13 @@ pub(in crate::engine::kir::control) fn value_choice_request(
             1,
             1,
         ),
-        domain if let Some(shape) = kept::number_shape(domain) => {
-            let kind = ValueKind::Number.into();
+        domain if let Some((candidates, shape)) = kept::unlisted_shape(txn, player, domain)? => {
+            let kind = match &shape {
+                Shape::Name { .. } => ValueKind::CardName.into(),
+                _ => ValueKind::Number.into(),
+            };
             let reason = Reason::ChooseValue { kind };
-            return Ok(Some(txn.decision(player, reason, vec![], shape)));
+            return Ok(Some(txn.decision(player, reason, candidates, shape)));
         }
         domain => {
             let candidates = kept::candidates(domain)?.ok_or("missing value choice node")?;

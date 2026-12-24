@@ -79,6 +79,8 @@ export type LocalControl = Base &
         /** What the number is for: the decision's source, where the viewer is permitted it. */
         readonly subject?: Option;
       }
+    /** The name picked is `LocalDraft.selected`'s one entry. */
+    | { readonly kind: 'name' }
     | {
         readonly kind: 'counts';
         readonly slots: readonly {
@@ -320,6 +322,8 @@ export function decisionSurface(
         : null;
       return supported({ ...base, kind: 'quantity', maxDigits: 65536, ...(subject ? { subject } : {}) });
     }
+    case 'name':
+      return supported({ ...base, kind: 'name' });
     case 'distribute':
       return supported({
         ...base,
@@ -390,7 +394,7 @@ export function reconcileDraft(draft: LocalDraft, control: LocalControl): LocalD
   const selected =
     control.kind === 'quantity'
       ? []
-      : draft.selected.filter((id) => control.options.some((option) => option.id === id));
+      : draft.selected.filter((id) => control.kind === 'name' || control.options.some((option) => option.id === id));
   return { selected: [...new Set(selected)], quantity: draft.quantity };
 }
 function fieldError(control: LocalControl, draft: LocalDraft): string | null {
@@ -456,6 +460,7 @@ function fieldError(control: LocalControl, draft: LocalDraft): string | null {
     }
     return null;
   }
+  if (control.kind === 'name') return draft.selected.length === 1 ? null : 'Name a card.';
   if (new Set(control.options.map((option) => option.id)).size !== control.options.length)
     return 'Candidate identity is ambiguous.';
   if (
@@ -475,6 +480,7 @@ export function toggleDraft(control: LocalControl, draft: LocalDraft, id: string
   if (
     control.kind === 'counts' ||
     control.kind === 'quantity' ||
+    control.kind === 'name' ||
     control.kind === 'mapping' ||
     control.kind === 'quantities' ||
     !control.options.some((option) => option.id === id)
@@ -531,6 +537,8 @@ function answerFor(control: LocalControl, draft: LocalDraft): Answer | null {
       };
     case 'number':
       return { answer: 'number', value: draft.quantity };
+    case 'name':
+      return draft.selected.length === 1 ? { answer: 'name', name: draft.selected[0]! } : null;
     case 'order':
       return { answer: 'order', order: draft.selected.map(Number) };
     case 'distribute':

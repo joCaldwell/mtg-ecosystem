@@ -101,6 +101,9 @@ pub enum VisibleAnswer {
     Player {
         player: PlayerId,
     },
+    CardName {
+        name: String,
+    },
     /// CR 614.12c: a printed word.
     Word {
         word: String,

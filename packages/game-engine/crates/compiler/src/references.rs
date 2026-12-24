@@ -46,7 +46,7 @@ pub(crate) use tracking::{
     instruction_enclosing, instruction_of, is_prefix, library_cards, looked_by, looker, lowered,
     lowered_again, lowered_steps, name_event_spell, objects_step, own_program, payment_binds_x,
     payment_reads_x, payment_x, performed_producer, performed_reflexive, picked_from_prefix,
-    prefix_count, prefix_picks, printed_payment_x, remainder, selected, selection_of,
+    prefix_count, prefix_picks, printed_payment_x, remainder, selected, selection_of, shown_hand,
     slot_of_selection, step_path,
 };
 

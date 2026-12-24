@@ -69,7 +69,7 @@ impl MatchStart {
     /// Admits the start with exactly its own cards. A refused board's reasons
     /// name its cards, so they stay out of the error.
     pub fn prepare(&self, catalog: Catalog) -> Result<Prepared, String> {
-        match self {
+        let prepared = match self {
             Self::Decks { config, .. } => Prepared::admit_pod(catalog, config.clone())
                 .map_err(|e| format!("match admission: {e:?}")),
             Self::Board { board, seed, .. } => {
@@ -79,7 +79,8 @@ impl MatchStart {
                 Prepared::admit_board(catalog, (**board).clone(), *seed)
                     .map_err(|_| "board is not admitted".into())
             }
-        }
+        };
+        prepared.map(|prepared| prepared.with_card_names(crate::bulk::card_names))
     }
     /// Whether every look is short and belongs to a card of this start.
     pub fn check_looks(&self) -> Result<(), String> {

@@ -634,6 +634,7 @@ pub(super) fn compound_words(node: &Node, targets: &[TargetSpec], limit: usize) 
                 ValueDomain::LandType { .. } => "Choose a land type".into(),
                 ValueDomain::Number { .. } => "Choose a number".into(),
                 ValueDomain::Parity => "Choose odd or even".into(),
+                ValueDomain::CardName { .. } => "Name a card".into(),
                 _ => inner(body, limit)?,
             },
             ChoiceDomain::Instructions { options, .. } if options.len() == 2 => {

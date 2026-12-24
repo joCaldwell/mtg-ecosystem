@@ -18,6 +18,7 @@ use std::{
     io::Read,
     os::unix::fs::FileExt,
     path::{Path, PathBuf},
+    sync::OnceLock,
 };
 
 /// `MULTIVERSE_CATALOG_DIR`, else `catalog/` in the install root, the parent
@@ -45,9 +46,17 @@ pub fn load(directory: &Path, pin: Option<&str>) -> Result<BulkArtifact, String>
     BulkArtifact::load(directory, pin, crate::ENGINE_BUILD.id)
 }
 
-/// Every card name a player may choose, from the shipped catalog.
-pub fn card_names() -> Result<CardNames, String> {
-    read_card_names(&directory()?, crate::ENGINE_BUILD.id).map(CardNames::new)
+/// Every card name a player may choose, from the shipped catalog, read once.
+pub fn card_names() -> Result<&'static CardNames, String> {
+    static NAMES: OnceLock<Result<CardNames, String>> = OnceLock::new();
+    NAMES
+        .get_or_init(|| {
+            read_card_names(&directory()?, crate::ENGINE_BUILD.id)
+                .map(CardNames::new)
+                .inspect_err(|error| eprintln!("card names: {error}"))
+        })
+        .as_ref()
+        .map_err(Clone::clone)
 }
 
 /// Each deck passes the dynamic inspection: every card executes, and the deck

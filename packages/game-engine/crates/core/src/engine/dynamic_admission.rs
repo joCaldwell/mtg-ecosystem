@@ -832,6 +832,7 @@ impl<'a> DynamicPodTemplate<'a> {
             catalog: self.projection.shared_catalog(),
             catalog_digest: identity.catalog_digest.clone(),
             profile_digest: identity.admission_digest.clone(),
+            names: None,
             #[cfg(feature = "testkit")]
             stack_limit: None,
         };

@@ -714,6 +714,10 @@ impl Strategy<'_> {
                 | Reason::Replacement { .. },
                 Shape::Number { min, .. },
             ) => Answer::Number { value: min.clone() },
+            // CR 201.4: a card already on the table, before any other.
+            (_, Shape::Name { fallback, .. }) => Answer::Name {
+                name: fallback.clone(),
+            },
             (Reason::AttackDestination, _) => {
                 let defender = d
                     .candidates

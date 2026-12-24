@@ -421,6 +421,12 @@ fn run_choice_cmd(g: &mut Game, cmd: &str, rest: &str) -> bool {
             };
             g.reply(&d, ans);
         }
+        // CR 201.4: answer "name a card".
+        "name" => {
+            let d = next_checked(g);
+            let name = rest.trim().to_owned();
+            g.reply(&d, Answer::Name { name });
+        }
         // CR 205.3m: answer a creature-type choice by name ("ctype Bear").
         "ctype" => {
             let d = next_checked(g);

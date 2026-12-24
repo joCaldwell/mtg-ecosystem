@@ -111,7 +111,7 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
   const rowButton = (action: RowAction, main: boolean) => {
     const disabled = action.id === 'cancel' ? action.disabled : row!.busy || action.disabled;
     const busy = main && answering;
-    return <TableAction key={action.id} tone={main ? 'go' : 'quiet'} keys={action.id === spaceId ? ['Space'] : action.id === row!.yes ? ['A'] : undefined} keysIdle={row!.spaceIdle} badge={action.badge} disabled={disabled} busy={busy} card={action.card} lights={action.lights}
+    return <TableAction key={action.id} tone={main ? 'go' : 'quiet'} keys={action.keys ?? (action.id === spaceId ? ['Space'] : action.id === row!.yes ? ['A'] : undefined)} keysIdle={row!.spaceIdle} badge={action.badge} disabled={disabled} busy={busy} card={action.card} lights={action.lights}
       className={[action.owner !== undefined && styles.owned, action.short && styles.short].filter(Boolean).join(' ') || undefined}
       style={action.owner !== undefined ? { '--game-seat': `var(--game-seat-${action.owner})` } as CSSProperties : undefined}
       title={action.title && spokenMana(action.title)} aria-pressed={action.pressed} aria-current={action.current || undefined} onClick={press(action, main)}>{action.media}{action.room ? <Held text={action.label} room={action.room} /> : <PlayManaText text={action.label} />}{action.was && <PlayReplacedCost cost={action.was} />}</TableAction>;

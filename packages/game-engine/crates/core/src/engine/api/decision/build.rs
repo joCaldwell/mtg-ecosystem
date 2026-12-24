@@ -474,6 +474,20 @@ fn public_candidate_order(
                 },
             }
         }
+        Shape::Name {
+            filter,
+            mut suggestions,
+            fallback,
+        } => {
+            for suggestion in &mut suggestions {
+                suggestion.candidate = m(&suggestion.candidate);
+            }
+            Shape::Name {
+                filter,
+                suggestions,
+                fallback,
+            }
+        }
         shape @ (Shape::Number { .. } | Shape::Pay { .. }) => shape,
     };
     (reordered, shape)

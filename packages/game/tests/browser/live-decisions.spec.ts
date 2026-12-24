@@ -12,7 +12,7 @@ const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
 /** Mana as core lists it: one entry per color. */
 const mana = (amounts: Record<string, string>) => Object.entries(amounts).map(([key, amount]) => ({ key, color: key as 'G', amount }));
-async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'target' | 'replace' | 'players' | 'triggers' | 'sacrifice' | 'stay', options: { forecast?: object[]; drafted?: Record<string, object[]>; unmet?: boolean; was?: boolean; looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; spends?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; anyColor?: boolean; doubled?: boolean; watching?: boolean; umbras?: boolean; hit?: boolean; piles?: boolean; leaves?: boolean; declared?: boolean; asks?: boolean; tappers?: 'G' | 'GW'; short?: boolean | 'unplanned'; creatures?: boolean; full?: boolean; modes?: string[]; many?: number; nothing?: boolean; optional?: boolean; pairs?: boolean; reserve?: Record<string, string>; stop?: SeatResume['stop'] } = {}) {
+async function host(page: Page, mode: 'name' | 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'target' | 'replace' | 'players' | 'triggers' | 'sacrifice' | 'stay', options: { forecast?: object[]; drafted?: Record<string, object[]>; unmet?: boolean; was?: boolean; looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; spends?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; anyColor?: boolean; doubled?: boolean; watching?: boolean; umbras?: boolean; hit?: boolean; piles?: boolean; leaves?: boolean; declared?: boolean; asks?: boolean; tappers?: 'G' | 'GW'; short?: boolean | 'unplanned'; creatures?: boolean; full?: boolean; modes?: string[]; many?: number; nothing?: boolean; optional?: boolean; pairs?: boolean; reserve?: Record<string, string>; stop?: SeatResume['stop'] } = {}) {
   let read = { ...structuredClone(opening.resume), ...options.stop && { lifecycle: { status: 'resource_paused' }, stop: options.stop } } as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
@@ -40,6 +40,9 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     : mode === 'glow' ? {...base,reason:{reason:'priority'},shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1,2,3,4]}]},candidates:[{candidate:'action',action:{action:'pass'}},
       {candidate:'action',action:{action:'activate_mana',object:hand[0]!.handle}},{candidate:'action',action:{action:'activate_mana',object:hand[1]!.handle}},
       {candidate:'action',action:{action:'activate_ability',object:hand[1]!.handle,ability:{ability:'printed',index:0}}},{candidate:'action',action:{action:'cast',card:hand[2]!.handle}}]}
+    // Phyrexian Revoker: a nonland card's name, first of a permanent another seat controls.
+    : mode === 'name' ? {...base,reason:{reason:'choose_value',kind:'card_name'},candidates:[{candidate:'object',object:hand[1]!.handle}],
+      shape:{shape:'name',filter:{without:['land']},suggestions:[{candidate:0,name:'Seen Card'}],fallback:'Seen Card'}}
     // Declarations over hand objects: one row per creature, as core sends them.
     : mode === 'attack' ? {...base,reason:{reason:'attackers'},candidates:[{candidate:'object',object:hand[0]!.handle},{candidate:'object',object:hand[1]!.handle},{candidate:'player',player:1},{candidate:'player',player:2}],
       shape:{shape:'declare',act:'attack',rows:[{subject:0,allowed:[2,3],most:1,wants:0,others:0},{subject:1,allowed:[3],most:1,wants:0,others:0}],pairs:[],ends:[],limits:[]}}
@@ -87,7 +90,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   if (mode === 'search' || mode === 'scry' || mode === 'inspected') for (const object of hand.slice(1, mode !== 'inspected' ? undefined : options.piles ? 6 : 4)) object.zone = { zone: 'library', owner: 0 } as never;
   // Past the opening, so stops and yields read a turn step.
   // Priority waits in Main 1, a Standard stop on the viewer's own turn.
-  if (mode === 'priority' || mode === 'land' || mode === 'trigger' || mode === 'glow' || mode === 'attack' || mode === 'block' || mode === 'board' || mode === 'scry' || mode === 'search' || mode === 'put-back' || mode === 'inspected' || mode === 'divide' || mode === 'split' || mode === 'keep' || mode === 'aim' || mode === 'target' || mode === 'replace' || mode === 'players' || mode === 'triggers' || mode === 'sacrifice' || mode === 'stay') {
+  if (mode === 'name' || mode === 'priority' || mode === 'land' || mode === 'trigger' || mode === 'glow' || mode === 'attack' || mode === 'block' || mode === 'board' || mode === 'scry' || mode === 'search' || mode === 'put-back' || mode === 'inspected' || mode === 'divide' || mode === 'split' || mode === 'keep' || mode === 'aim' || mode === 'target' || mode === 'replace' || mode === 'players' || mode === 'triggers' || mode === 'sacrifice' || mode === 'stay') {
     read.state.observation.view.setup = null;
     read.state.observation.view.turn.step = (options.step ?? (mode === 'attack' ? 'declare_attackers' : mode === 'block' ? 'declare_blockers' : 'precombat_main')) as never;
   }
@@ -96,6 +99,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   if (mode === 'attack' || mode === 'split') hand[0]!.zone = { zone: 'battlefield' } as never;
   if (mode === 'divide') for (const object of hand.slice(0, 2)) object.zone = { zone: 'battlefield' } as never;
   if (mode === 'sacrifice' || mode === 'stay') for (const object of hand.slice(1)) object.zone = { zone: 'battlefield' } as never;
+  if (mode === 'name') Object.assign(hand[1]!, { zone: { zone: 'battlefield' }, controller: 1 });
   if (mode === 'keep' || mode === 'replace') for (const object of hand.slice(1, 3)) Object.assign(object, { zone: { zone: 'battlefield' }, controller: 1 });
   if (mode === 'keep') read.state.observation.view.choosing = { chooser: 0, member: 1, picks: [[1, hand[1]!.handle]], fate: 'kept', answers: [[1, true]] };
   if (mode === 'number') read.state.observation.view.choosing = { chooser: 0, member: 0, picks: [], answers: [[1, true]] };
@@ -386,6 +390,26 @@ test('every decision bar shows every control whole and apart', async ({ page }) 
       }), { message: `${mode} at ${width}` }).toEqual([]);
     }
   }
+});
+
+// CR 201.4: the host finds any card's name as it is typed; Space types a space and Enter names the card.
+test('any card can be named', async ({ page }) => {
+  const { commands } = await host(page, 'name');
+  const found = (text: string) => text === 'tower' ? { names: [], total: 0, misfit: 'Command Tower is a land' } : { names: [{ name: 'Oblivion Stone', image_url: null }], total: 1 };
+  await page.route('**/card-names', async (route) => { const { text } = route.request().postDataJSON() as { text: string };
+    await route.fulfill({ json: { protocol_version: 2, found: found(text) } }); });
+  const bar = page.getByRole('region', { name: 'Test', exact: true }), field = page.getByRole('searchbox', { name: 'Type a card name' });
+  await expect(page.getByRole('button', { name: 'View table' })).toHaveCount(1);
+  await expect(page.getByLabel('Name Seen Card')).toBeVisible();
+  await expect(bar.getByRole('button', { name: /^Pay/ })).toBeDisabled();
+  await field.fill('tower');
+  await expect(page.getByText('Command Tower is a land')).toBeVisible();
+  await field.fill('oblivion');
+  await field.press('Space');
+  await page.getByLabel('Name Oblivion Stone').click();
+  expect(commands).toHaveLength(0);
+  await page.keyboard.press('Enter');
+  await expect.poll(() => JSON.stringify(commands)).toContain('"answer":"name","name":"Oblivion Stone"');
 });
 
 // Its label changes as the amount leaves none; the stepper stays under the pointer.

@@ -597,6 +597,46 @@ impl Pred {
         Ok(Resolved::Present(Pred(atoms)))
     }
 
+    /// [`Self::matches_characteristics`], of a card or spell whose names are
+    /// `names`, so that a name is read too (CR 201.2).
+    pub fn matches_card(&self, names: &[&str], c: &crate::Characteristics) -> Option<bool> {
+        self.0.iter().try_fold(true, |all, atom| {
+            Some(
+                match atom {
+                    Atom::Named { name } => names.contains(&name.as_str()),
+                    Atom::NotNamed { name } => !names.contains(&name.as_str()),
+                    Atom::AnyOf { alternatives } if !alternatives.is_empty() => {
+                        alternatives.iter().try_fold(false, |any, alternative| {
+                            Some(alternative.matches_card(names, c)? || any)
+                        })?
+                    }
+                    atom => atom.matches_characteristics(c)?,
+                } && all,
+            )
+        })
+    }
+
+    /// Whether it names a card by the source's choice or outright.
+    pub fn reads_name(&self) -> bool {
+        self.has(&|atom| {
+            let what = ValueKind::CardName;
+            matches!(atom, Atom::Named { .. } | Atom::NotNamed { .. })
+                || matches!(atom, Atom::Chosen { what: read, .. } if *read == what)
+        })
+    }
+
+    /// Whether [`Self::matches_card`] reads it once what it says of a chosen
+    /// value is told.
+    pub fn told_card(&self) -> bool {
+        (self.0.iter()).all(|atom| match atom {
+            Atom::Chosen { .. } | Atom::Named { .. } | Atom::NotNamed { .. } => true,
+            Atom::AnyOf { alternatives } => {
+                !alternatives.is_empty() && alternatives.iter().all(Self::told_card)
+            }
+            atom => atom.is_characteristic(),
+        })
+    }
+
     /// Whether [`Self::matches_characteristics`] reads every atom.
     pub fn characteristics_only(&self) -> bool {
         self.0.iter().all(Atom::is_characteristic)
@@ -605,13 +645,7 @@ impl Pred {
     /// Whether it reads characteristics alone once what it says of a chosen
     /// value is told: each such value names one.
     pub fn told_characteristics(&self) -> bool {
-        (self.0.iter()).all(|atom| match atom {
-            Atom::Chosen { .. } => true,
-            Atom::AnyOf { alternatives } => {
-                !alternatives.is_empty() && alternatives.iter().all(Self::told_characteristics)
-            }
-            atom => atom.is_characteristic(),
-        })
+        self.told_card() && !self.reads_name()
     }
 
     /// CR 109.1: the description without "other": whoever reads the rest

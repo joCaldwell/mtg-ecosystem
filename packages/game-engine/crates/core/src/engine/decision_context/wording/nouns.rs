@@ -470,6 +470,10 @@ impl Parts {
                 return Some(());
             }
             Atom::Chosen { what, negated, .. } => {
+                if let ValueKind::CardName = what {
+                    self.with.push("with the chosen name".into());
+                    return Some(());
+                }
                 let that = if *negated { "that isn't " } else { "" };
                 let quality = match what {
                     ValueKind::Colors => "color",

@@ -17,7 +17,9 @@
 //! lowers with an empty body too, and takes the following siblings that
 //! read the cards it chose ("that player discards that card") the same
 //! way (CR 608.2d). So does a choice of a player ("choose an opponent"),
-//! through the last sibling that reads that player. A choice between
+//! through the last sibling that reads that player, and a chosen value only
+//! the conditions of later steps read ("if that card has the chosen name").
+//! A choice between
 //! instructions is never folded.
 //!
 //! A sibling whose reads the kernel scan cannot inspect rejects under
@@ -37,9 +39,8 @@ fn empty(body: &Node) -> bool {
     matches!(body, Node::Seq(members) if members.is_empty())
 }
 
-/// The node that binds cards or a player for the siblings that read them: an
-/// inspection or a choice among objects or players, before its body is
-/// folded. It may be optional ("you may look at"), or show what chance picked.
+/// The node that binds cards, a player or a value for the siblings that read
+/// them: an inspection or a choice, before its body is folded. It may be optional ("you may look at"), or show what chance picked.
 fn binder(node: &Node) -> Option<&Node> {
     let open = match node.unnamed() {
         Node::Optional { node, .. } if matches!(node.unnamed(), Node::Inspect { .. }) => {
@@ -52,8 +53,12 @@ fn binder(node: &Node) -> Option<&Node> {
         } if matches!(&**body, Node::Inspect { .. }) => return binder(body),
         Node::Inspect { body, .. }
         | Node::Choose {
-            domain: kir::ChoiceDomain::Objects { .. } | kir::ChoiceDomain::Players { .. },
+            domain:
+                kir::ChoiceDomain::Objects { .. }
+                | kir::ChoiceDomain::Players { .. }
+                | kir::ChoiceDomain::Value { .. },
             body,
+            keep: None,
             ..
         } => empty(body),
         _ => false,

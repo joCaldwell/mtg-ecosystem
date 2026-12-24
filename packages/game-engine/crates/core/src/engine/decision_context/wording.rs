@@ -300,6 +300,7 @@ fn needs_commit(shape: &Shape, pairing: bool, library: bool) -> bool {
         Shape::Declare(problem) => !problem.rows.is_empty(),
         Shape::Pay { .. } => false,
         Shape::Number { .. }
+        | Shape::Name { .. }
         | Shape::Order { .. }
         | Shape::Distribute { .. }
         | Shape::CombatDistribute { .. } => true,

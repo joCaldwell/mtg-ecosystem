@@ -179,6 +179,7 @@ pub mod history;
 pub mod history_query;
 mod kept;
 mod last_known;
+mod naming;
 pub(crate) use kept::Kept;
 use kept::KeptChoice;
 mod payment_receipt;

@@ -117,6 +117,7 @@ impl ValueDomain {
             Self::Parity => Some(ValueKind::Parity),
             Self::CardType { .. } => Some(ValueKind::CardType),
             Self::Colors { .. } => Some(ValueKind::Colors),
+            Self::CardName { .. } => Some(ValueKind::CardName),
             Self::Coin { .. } | Self::Die { .. } => None,
         }
     }
@@ -161,7 +162,7 @@ impl ValueDomain {
                     && *maximum as usize + except.len() <= 5
                     && colors_within(except, 0, 4)
             }
-            Self::CounterKind | Self::Parity => true,
+            Self::CounterKind | Self::Parity | Self::CardName { .. } => true,
             Self::Coin { .. } | Self::Die { .. } => false,
         }
     }
@@ -245,6 +246,8 @@ impl PickedValue {
                 false => Atom::Color { color: colors[0] },
                 true => Atom::NotColor { color: colors[0] },
             },
+            (Self::CardName { name }, false) => Atom::Named { name: name.clone() },
+            (Self::CardName { name }, true) => Atom::NotNamed { name: name.clone() },
             (Self::CardType { kind }, _) => match (kind.card_kind(), negated) {
                 (Some(kind), false) => Atom::Type { kind },
                 (Some(kind), true) => Atom::NotType { kind },
@@ -278,6 +281,7 @@ impl PickedValue {
             Self::Parity { .. } => ValueKind::Parity,
             Self::CardType { .. } => ValueKind::CardType,
             Self::Colors { .. } => ValueKind::Colors,
+            Self::CardName { .. } => ValueKind::CardName,
             Self::Word { .. } => return RefKind::Word,
         })
     }
@@ -303,6 +307,8 @@ impl PickedValue {
                 (among.is_empty() || among.contains(kind)) && !except.contains(kind)
             }
             (Self::Parity { .. }, ValueDomain::Parity) => true,
+            // The game holds the names (`RulesTxn::may_name`).
+            (Self::CardName { name }, ValueDomain::CardName { .. }) => !name.is_empty(),
             (Self::LandType { kind }, ValueDomain::LandType { among }) => among.contains(kind),
             (Self::Number { number }, ValueDomain::Number { minimum, maximum }) => {
                 *number >= Quantity::from(i64::from(*minimum))

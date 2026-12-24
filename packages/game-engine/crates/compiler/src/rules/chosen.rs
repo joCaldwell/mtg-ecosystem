@@ -78,6 +78,12 @@ pub(crate) fn chosen_domain<'a>(
             (&choice.who, read, domain)
         }
         ast::Effect::Parity(choice) => (&choice.who, &["category", "who"], ValueDomain::Parity),
+        // CR 201.4a: "a nonland card name", "other than a basic land card name".
+        ast::Effect::CardName(choice) => {
+            let filter = card_name_filter(choice).ok_or_else(refused)?;
+            let read = &["category", "who", "filter", "excluding"];
+            (&choice.who, read, ValueDomain::CardName { filter })
+        }
         ast::Effect::ChooseObject(choice) => {
             let ast::AmountCounterCountOn::PlayerRef(player) = choice.what.as_ref() else {
                 return Ok(None);
@@ -100,6 +106,56 @@ pub(crate) fn chosen_domain<'a>(
 /// "Secretly choose": only the player who chose knows the answer.
 pub(crate) fn chosen_in_secret(effect: &ast::Effect) -> bool {
     matches!(effect, ast::Effect::ChooseObject(choice) if choice.secret.is_some())
+}
+
+fn card_name_filter(
+    choice: &ast::EffectCardName,
+) -> Option<mtg_contracts::card_names::CardNameFilter> {
+    let mut filter = mtg_contracts::card_names::CardNameFilter::default();
+    if let Some(printed) = choice.filter.as_deref() {
+        for field in crate::operands::present_fields(printed) {
+            match field {
+                "cls" if printed.cls == Some(ast::ObjectFilterCls::Card) => {}
+                "types" => {
+                    let [kind] = printed.types.as_deref()? else {
+                        return None;
+                    };
+                    filter.card_type = Some(crate::operands::spelled(kind)?);
+                }
+                "non_types" => {
+                    let kinds = printed.non_types.iter().flatten();
+                    filter.without = kinds
+                        .map(|kind| crate::operands::spelled(kind))
+                        .collect::<Option<_>>()?;
+                }
+                "non_supertypes" => filter.not_basic_land = basic(&printed.non_supertypes),
+                _ => return None,
+            }
+        }
+        // "A nonbasic land card name" says both.
+        if filter.not_basic_land && filter.card_type != Some(CardTypeName::Land)
+            || printed.non_supertypes.is_some() && !filter.not_basic_land
+        {
+            return None;
+        }
+    }
+    if let Some(except) = choice.excluding.as_deref() {
+        let fields = crate::operands::present_fields(except);
+        if fields != ["types", "cls", "supertypes"]
+            || !basic(&except.supertypes)
+            || !matches!(except.types.as_deref(), Some([kind])
+                if crate::operands::spelled::<CardTypeName>(kind) == Some(CardTypeName::Land))
+        {
+            return None;
+        }
+        filter.not_basic_land = true;
+    }
+    Some(filter)
+}
+
+fn basic(supertypes: &Option<Vec<String>>) -> bool {
+    matches!(supertypes.as_deref(), Some([only])
+        if crate::operands::spelled::<kir::Supertype>(only) == Some(kir::Supertype::Basic))
 }
 
 fn card_type_name(name: &str) -> Option<CardTypeName> {

@@ -209,6 +209,7 @@ pub fn encode(
             Shape::Number { .. } => 3,
             Shape::Pay { .. } => 4,
             Shape::Declare(_) => 5,
+            Shape::Name { .. } => 6,
         },
         i32::from(d.reason.code()),
         micro as i32,

@@ -104,6 +104,13 @@ fn has_other_core_static(txn: &RulesTxn, object: &Object) -> bool {
                         !matches!(ban.affects, mtg_contracts::kir::Scope::Source)
                     }
                     mtg_contracts::kir::StaticRule::SpellAbility(_) => true,
+                    // CR 602.5: shown on each permanent it covers.
+                    mtg_contracts::kir::StaticRule::PlayerRestriction(ban) => {
+                        matches!(
+                            ban.action,
+                            mtg_contracts::kir::PlayerAction::Activate { .. }
+                        )
+                    }
                     _ => false,
                 },
                 _ => false,

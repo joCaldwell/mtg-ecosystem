@@ -354,6 +354,7 @@ fn entry_choice(choice: &EntryChoice) -> &'static str {
             ValueDomain::LandType { .. } => "Choose a land type",
             ValueDomain::Number { .. } => "Choose a number",
             ValueDomain::Parity => "Choose odd or even",
+            ValueDomain::CardName { .. } => "Name a card",
             _ => "Choose one",
         },
         ChoiceDomain::Players { players, .. } if players.is_opponents_of_you() => {

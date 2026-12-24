@@ -449,6 +449,7 @@ fn prepare(
         catalog,
         catalog_digest,
         profile_digest,
+        names: None,
         #[cfg(feature = "testkit")]
         stack_limit: None,
     })

@@ -47,6 +47,16 @@ impl<'a> Siblings<'a> {
     }
 }
 
+/// What a test of a card says of it, "has the chosen name" included.
+fn card_filter(filter: &ast::ObjectFilter) -> Option<ast::ObjectFilter> {
+    let card = Some(ast::ObjectFilterCls::Card);
+    let named = filter.cls.is_none() && filter.chosen_name.is_some();
+    (named || filter.cls == card).then(|| ast::ObjectFilter {
+        cls: card,
+        ..filter.clone()
+    })
+}
+
 impl Site<'_> {
     /// CR 608.2c: a resolving "if", lowered by the one condition lowerer
     /// ([`crate::compose::condition::lower`]) at this block's resolution site and
@@ -582,16 +592,16 @@ impl Site<'_> {
             C::IsFilter(is)
                 if path == top
                     && is.time.is_none()
-                    && is.filter.cls == Some(ast::ObjectFilterCls::Card)
-                    && let Some((var, _)) = crate::references::inspection(&is.what) =>
+                    && let Some((var, _)) = crate::references::inspection(&is.what)
+                    && let Some(filter) = card_filter(&is.filter) =>
             {
                 Cond::Exists {
                     set: SetExpr::Revealed {
                         var,
                         filter: if self.context == Context::Triggered {
-                            crate::operands::lower_linked_card_filter(&is.filter)?
+                            crate::operands::lower_linked_card_filter(&filter)?
                         } else {
-                            crate::operands::lower_card_filter(&is.filter)?
+                            crate::operands::lower_card_filter(&filter)?
                         },
                         except: None,
                     },

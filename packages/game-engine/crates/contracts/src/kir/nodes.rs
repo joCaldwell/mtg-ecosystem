@@ -344,6 +344,11 @@ pub enum ValueDomain {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         except: Vec<Color>,
     },
+    /// CR 201.4: the name of any card that fits, in this match or not.
+    CardName {
+        #[serde(default)]
+        filter: crate::card_names::CardNameFilter,
+    },
 }
 
 /// The kind of a chosen value, without its domain.
@@ -360,6 +365,8 @@ pub enum ValueKind {
     Parity,
     /// CR 105.4: one or more of the five colors.
     Colors,
+    /// CR 201.4.
+    CardName,
     /// CR 608.2d: one instruction of a [`ChoiceDomain::Instructions`].
     Instruction,
     /// CR 701.38a-b: one voter's ballot over a [`ChoiceDomain::Words`].
@@ -412,6 +419,9 @@ pub enum PickedValue {
     },
     Parity {
         odd: bool,
+    },
+    CardName {
+        name: String,
     },
     /// CR 614.12c: a printed word.
     Word {

@@ -27,6 +27,7 @@ fn match_resolution_choice(
             ast::PlayerRef::EachPlayer(_) | ast::PlayerRef::EachOpponent(_) => {
                 kir::ChoiceBy::each(cx.vars.bind().hold(), pilot_player(cx, who)?)
             }
+            ast::PlayerRef::TargetPlayer(_) => kir::ChoiceBy::decision(pilot_player(cx, who)?),
             _ => return Err(step("choose-value", "unlowered")),
         };
         return Ok(Some(ResolutionChoice {
@@ -285,6 +286,24 @@ pub(super) fn try_lower_resolution_choice<'a>(
         (sentence.steps.iter()).any(|step| matches!(step, ast::Effect::ChooseObject(_)))
     };
     let nearest = nearest && !sentences.peek().is_some_and(picks);
+    // Only conditions read a name: `compose::inspection` folds the steps
+    // they govern into this choice.
+    let name = domain.answer() == Some(kir::RefKind::Value(kir::ValueKind::CardName));
+    if name && !own && !names_value(&steps) && !sentences.clone().any(names_value) {
+        drop(scope);
+        bound.hold();
+        (cx.program.instructions).push(Instruction::Kernel {
+            node: kir::Node::Choose {
+                var,
+                chooser,
+                domain,
+                body: Box::new(kir::Node::Seq(vec![])),
+                keep: None,
+            },
+            source_block: cx.source_block,
+        });
+        return Ok(1);
+    }
     let encloses = value && !own && !nearest;
     let read = |cx: &mut StepCx<'_>, body: &mut Vec<kir::Node>, next: &ast::Effect| {
         if choosers_place

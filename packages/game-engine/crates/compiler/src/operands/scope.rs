@@ -274,6 +274,24 @@ pub(crate) fn open_choice(var: u32, named: Named, each: bool) -> ChoiceScope {
     ChoiceScope::open([(kir::Answered::Var { id: var }, named)], each)
 }
 
+/// Offers the value `node` binds to the conditions of the steps after it,
+/// which are lowered after them all.
+pub(crate) fn open_value(node: &kir::Node) -> Option<ChoiceScope> {
+    let kir::Node::Choose {
+        var,
+        chooser,
+        domain,
+        body,
+        keep: None,
+    } = node
+    else {
+        return None;
+    };
+    let named = Named::answer_of(domain).filter(|named| matches!(named, Named::Value(_)))?;
+    let each = matches!(chooser, kir::ChoiceBy::Each { .. });
+    (**body == kir::Node::Seq(vec![])).then(|| open_choice(*var, named, each))
+}
+
 /// CR 607.2d: offers the answers a card's permanent keeps, one for each of
 /// `domains`, to the card's own abilities. Its place there is its link.
 pub(crate) fn open_kept(domains: &[kir::ChoiceDomain]) -> ChoiceScope {
@@ -383,12 +401,13 @@ fn read_value(
 }
 
 /// The terms of a filter that read a chosen value.
-pub(crate) const CHOSEN_TERMS: [&str; 5] = [
+pub(crate) const CHOSEN_TERMS: [&str; 6] = [
     "chosen_type",
     "not_chosen_type",
     "chosen_color",
     "value_of_choice",
     "parity",
+    "chosen_name",
 ];
 
 /// CR 205.3, 607.2d, 608.2c-d: what `filter` says of a chosen value ("of the
@@ -429,6 +448,10 @@ pub(crate) fn chosen_terms(
     }
     if filter.chosen_color.is_some() {
         atoms.push(read("chosen_color", false, &color)?);
+    }
+    if filter.chosen_name.is_some() {
+        let name = |value| value == kir::ValueKind::CardName;
+        atoms.push(read("chosen_name", false, &name)?);
     }
     if let Some(choice) = &filter.value_of_choice {
         atoms.push(match choice.category {

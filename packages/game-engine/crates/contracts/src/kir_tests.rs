@@ -612,7 +612,7 @@ reflexive trigger actor|{"do":{"verb":"mill","player":$OT,"amount":{"amount":"fi
             set: SetExpr::battlefield(f.clone()),
         };
         assert!(pt_modifier_amount(&c, None) && cda_amount(&c, None));
-        assert!(!damage_source_pred_valid(&f) && !cost_characteristic_predicate(&f, true));
+        assert!(damage_source_pred_valid(&f) && !cost_characteristic_predicate(&f, true));
         assert!(
             check_cond(
                 site("act"),

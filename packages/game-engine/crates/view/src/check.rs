@@ -62,6 +62,8 @@ impl<S: Space> Shape<S> {
             {
                 Ok(())
             }
+            // Whether it is a card's name, the match says.
+            (Self::Name { .. }, Answer::Name { name }) if !name.is_empty() => Ok(()),
             (
                 _,
                 Answer::Pay {

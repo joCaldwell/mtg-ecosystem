@@ -455,6 +455,10 @@ fn printed_quantity(action: &Action<'_>, tail: &[&str]) -> (Quantity<'static>, u
         if hand {
             return (Quantity::Hand, lead + 2);
         }
+        // "All cards with that name": the filter's own spans prove which.
+        if let ["all", "cards", "with", ..] = tail {
+            return (Quantity::Hand, 2);
+        }
     }
     if let ["twice", "x", noun, ..] = tail
         && *noun == verb.noun(false)
@@ -660,6 +664,7 @@ fn imperative_prefix(words: &[&str]) -> bool {
         words.strip_prefix(&["you"]).unwrap_or(words),
         [
             "add"
+                | "choose"
                 | "create"
                 | "deal"
                 | "destroy"

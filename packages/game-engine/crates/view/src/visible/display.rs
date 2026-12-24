@@ -204,6 +204,7 @@ pub enum ChooseValueKind {
     Number,
     Parity,
     Colors,
+    CardName,
     Instruction,
     Vote,
 }
@@ -218,6 +219,7 @@ impl From<mtg_contracts::kir::ValueKind> for ChooseValueKind {
             mtg_contracts::kir::ValueKind::Parity => Self::Parity,
             mtg_contracts::kir::ValueKind::CardType => Self::CardType,
             mtg_contracts::kir::ValueKind::Colors => Self::Colors,
+            mtg_contracts::kir::ValueKind::CardName => Self::CardName,
             mtg_contracts::kir::ValueKind::Instruction => Self::Instruction,
             mtg_contracts::kir::ValueKind::Vote => Self::Vote,
         }

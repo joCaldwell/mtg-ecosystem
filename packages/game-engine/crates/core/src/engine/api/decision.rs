@@ -389,6 +389,7 @@ fn check_response(
         .decision_for(player)?
         .ok_or("stale or unauthorized decision")?;
     decision.check(&answer)?;
+    txn.check_name(&decision.shape, &answer)?;
     Ok(ValidatedResponse {
         executor: txn.executor,
         revision: decision_id,

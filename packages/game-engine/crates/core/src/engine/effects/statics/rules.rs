@@ -128,9 +128,10 @@ impl RulesTxn {
     pub(in crate::engine) fn cast_prohibited(
         &self,
         player: PlayerId,
+        names: &[&str],
         spell: &Characteristics,
     ) -> Result<bool, String> {
-        cast_prohibited(self, player, spell)
+        cast_prohibited(self, player, names, spell)
     }
 }
 
@@ -286,9 +287,9 @@ fn activation_ban(
 }
 
 /// CR 602.5, 109.2: the widest ban `player`'s player rules put on
-/// activating `object`'s abilities. A rule with no source description
-/// covers every zone; one with a description covers a battlefield
-/// permanent whose current characteristics it matches.
+/// activating `object`'s abilities. A rule with no source description, or
+/// one by name, covers every zone; any other description covers a
+/// battlefield permanent whose current characteristics it matches.
 fn player_activation_ban(
     txn: &RulesTxn,
     player: PlayerId,
@@ -307,9 +308,11 @@ fn player_activation_ban(
         let applies = match &described {
             None => true,
             Some(filter) => {
-                txn.current(object)?.present_on_battlefield()
+                let source = txn.current(object)?;
+                let facts = txn.color_layer_with_sources(object, sources)?;
+                (source.present_on_battlefield() || filter.reads_name())
                     && filter
-                        .matches_characteristics(&*txn.color_layer_with_sources(object, sources)?)
+                        .matches_card(&txn.object_names(source)?, &facts)
                         .ok_or("unread activation prohibition filter")?
             }
         };
@@ -480,6 +483,7 @@ fn player_restricted(
 fn cast_prohibited(
     txn: &RulesTxn,
     player: PlayerId,
+    names: &[&str],
     spell: &Characteristics,
 ) -> Result<bool, String> {
     if spell.legendary
@@ -491,7 +495,7 @@ fn cast_prohibited(
     for action in player_restrictions(txn, player, None)? {
         if let PlayerAction::Cast { spells, after } = action
             && spells
-                .matches_characteristics(spell)
+                .matches_card(names, spell)
                 .ok_or("unread cast prohibition filter")?
             && (after == 0 || casts_this_turn(txn, player, spells)? >= i64::from(after).into())
         {

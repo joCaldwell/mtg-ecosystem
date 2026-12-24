@@ -37,6 +37,17 @@ impl Walk<'_, '_> {
         {
             return unaudited("a kept choice");
         }
+        if let Node::Choose {
+            keep: None,
+            domain: ChoiceDomain::Value { .. },
+            body,
+            ..
+        } = node
+            && !self.scan
+            && **body == Node::Seq(vec![])
+        {
+            return unaudited("a value nothing reads");
+        }
         // An answer nobody else may see is kept until a cost reveals it, or
         // given beside the others' and revealed with them.
         if let Node::Choose {

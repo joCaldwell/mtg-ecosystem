@@ -59,7 +59,7 @@ pub(super) fn live_giver_keys(
 /// number to name.
 pub(super) fn answerable(txn: &RulesTxn, request: &OrderRequest) -> Result<bool, String> {
     if let ReplacementChoice::Entry { asked } = &request.choice
-        && kept::number_shape(&asked.domain).is_some()
+        && kept::unlisted(&asked.domain)
     {
         return Ok(true);
     }
@@ -269,7 +269,9 @@ pub(super) fn replacement_order_request(
     }
     let mut candidates = txn.replacement_candidates(request)?;
     let counted = match &request.choice {
-        ReplacementChoice::Entry { asked } => kept::number_shape(&asked.domain),
+        ReplacementChoice::Entry { asked } => {
+            kept::unlisted_shape(txn, request.chooser, &asked.domain)?
+        }
         _ => None,
     };
     let affected = match request.holder {
@@ -281,7 +283,7 @@ pub(super) fn replacement_order_request(
         let reason = Reason::Replacement { affected };
         return Ok(Some(txn.order(request.chooser, reason, candidates, count)));
     }
-    if let Some(shape) = counted {
+    if let Some((candidates, shape)) = counted {
         let reason = Reason::Replacement { affected };
         return Ok(Some(txn.decision(
             request.chooser,

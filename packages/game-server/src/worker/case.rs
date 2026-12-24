@@ -247,6 +247,7 @@ fn in_words(at: &ReplayCursor, seat: PlayerId, answer: &Answer) -> Result<String
         Answer::Order { order } => vec![list(order)],
         Answer::Distribute { amounts } => amounts.iter().map(ToString::to_string).collect(),
         Answer::Number { value } => vec![value.to_string()],
+        Answer::Name { name } => vec![name.clone()],
         Answer::Pay { pay } => match pay {
             PayAnswer::Activate { source, .. } => vec![name(source) + " " + &plain(pay)],
             PayAnswer::Tap { picks } => (picks.iter())

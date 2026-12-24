@@ -110,6 +110,7 @@ impl<'a> Kept<'a> {
                     VisibleAnswer::Number { .. } => "Chosen number",
                     VisibleAnswer::Parity { .. } => "Chosen quality",
                     VisibleAnswer::Player { .. } => "Chosen player",
+                    VisibleAnswer::CardName { .. } => "Chosen name",
                     VisibleAnswer::Word { .. } => "Chosen",
                 }
                 .into(),
@@ -168,6 +169,7 @@ pub(in crate::engine) fn answer_shown(picked: &Picked) -> Option<VisibleAnswer> 
                 number: number.clone(),
             },
             &PickedValue::Parity { odd } => VisibleAnswer::Parity { odd },
+            PickedValue::CardName { name } => VisibleAnswer::CardName { name: name.clone() },
             PickedValue::Word { word } => VisibleAnswer::Word { word: word.clone() },
             value => VisibleAnswer::Color {
                 color: value.color()?,
@@ -379,6 +381,7 @@ pub(in crate::engine) fn listed(domain: &ChoiceDomain) -> Option<Vec<PickedValue
                 .collect(),
             ValueDomain::CounterKind
             | ValueDomain::Number { .. }
+            | ValueDomain::CardName { .. }
             | ValueDomain::Coin { .. }
             | ValueDomain::Die { .. } => return None,
         },
@@ -406,7 +409,9 @@ pub(in crate::engine) fn candidates(
             PickedValue::CreatureType { kind } => Candidate::CreatureType { kind },
             PickedValue::LandType { kind } => Candidate::LandType { kind },
             PickedValue::Parity { odd } => Candidate::Parity { odd },
-            PickedValue::Number { .. } => return Err("a number is not listed".into()),
+            PickedValue::Number { .. } | PickedValue::CardName { .. } => {
+                return Err("a number or a name is not listed".into());
+            }
             PickedValue::CardType { kind } => Candidate::CardType { kind },
             PickedValue::CounterKind { counter } => Candidate::CounterKind { counter },
             PickedValue::Word { .. } => Candidate::Instruction {
@@ -419,18 +424,42 @@ pub(in crate::engine) fn candidates(
         .map(Some)
 }
 
-/// The question of a choice whose answers are counted, not listed.
-pub(in crate::engine) fn number_shape(domain: &ChoiceDomain) -> Option<Shape<Rules>> {
-    let ChoiceDomain::Value {
-        kind: ValueDomain::Number { minimum, maximum },
-    } = domain
-    else {
-        return None;
+/// Whether the answers are too many to list: a number, or a card's name.
+pub(in crate::engine) fn unlisted(domain: &ChoiceDomain) -> bool {
+    matches!(
+        domain,
+        ChoiceDomain::Value {
+            kind: ValueDomain::Number { .. } | ValueDomain::CardName { .. },
+        }
+    )
+}
+
+/// The question of a choice whose answers are [`unlisted`], and the cards it
+/// shows.
+pub(in crate::engine) fn unlisted_shape(
+    txn: &RulesTxn,
+    chooser: PlayerId,
+    domain: &ChoiceDomain,
+) -> Result<Option<(Vec<Candidate<Rules>>, Shape<Rules>)>, String> {
+    let ChoiceDomain::Value { kind } = domain else {
+        return Ok(None);
     };
     let number = |bound: u32| Quantity::from(i64::from(bound));
-    Some(Shape::Number {
-        min: number(*minimum),
-        max: maximum.map(number),
+    Ok(match kind {
+        ValueDomain::Number { minimum, maximum } => Some((
+            vec![],
+            Shape::Number {
+                min: number(*minimum),
+                max: maximum.map(number),
+            },
+        )),
+        ValueDomain::CardName { filter } => {
+            let rows = (txn.name_suggestions(chooser, filter)?.into_iter())
+                .map(|(object, _)| Candidate::Object { object })
+                .collect();
+            Some((rows, txn.name_shape(chooser, filter)?))
+        }
+        _ => None,
     })
 }
 
@@ -440,6 +469,9 @@ pub(in crate::engine) fn picked_value(input: &PendingInput) -> Result<PickedValu
         return Ok(PickedValue::Number {
             number: value.clone(),
         });
+    }
+    if let Answer::Name { name } = &input.answer {
+        return Ok(PickedValue::CardName { name: name.clone() });
     }
     if let Some(Candidate::Color { .. }) = input.rows()?.first() {
         return Ok(PickedValue::Colors {
@@ -504,7 +536,7 @@ pub(in crate::engine) fn entry_candidates(
             .map(|player| Candidate::Player { player })
             .collect());
     }
-    if number_shape(domain).is_some() {
+    if unlisted(domain) {
         return Ok(vec![]);
     }
     candidates(domain)?.ok_or_else(|| "an entry choice has no listed answers".into())
@@ -520,7 +552,7 @@ pub(in crate::engine) fn entry_picked(
     domain: &ChoiceDomain,
     input: &PendingInput,
 ) -> Result<Picked, String> {
-    if number_shape(domain).is_some() {
+    if unlisted(domain) {
         return picked_value(input).map(Picked::Value);
     }
     Ok(match (domain, input.one()?) {

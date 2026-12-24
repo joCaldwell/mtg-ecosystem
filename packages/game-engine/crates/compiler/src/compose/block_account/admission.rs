@@ -208,6 +208,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::Color(_)
                 | E::Number(_)
                 | E::Parity(_)
+                | E::CardName(_)
                 | E::Type(_)
                 | E::Variant20(_)
                 | E::CombatRule(_)

@@ -951,7 +951,7 @@ pub(super) fn still_castable(txn: &RulesTxn, entry: &StackInstance) -> Result<bo
     Ok(txn.validate_cast_permission(entry.controller).is_ok()
         // CR 601.2e: a permission still held, until the total cost is locked.
         && (entry.permission().is_none() || txn.valid_stack_play_permission(entry)?)
-        && !txn.cast_prohibited(entry.controller, &values)?
+        && !txn.cast_prohibited(entry.controller, &txn.object_names(live)?, &values)?
         && play_window::allows_cast(txn, entry.controller, &values, txn.stack_definition(entry)?)?
         && gifts_stand(txn, entry)?)
 }

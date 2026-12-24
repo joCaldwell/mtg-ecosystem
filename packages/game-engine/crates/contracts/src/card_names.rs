@@ -83,15 +83,20 @@ pub struct CardNameFilter {
 
 impl CardNameFilter {
     /// Why a card with these characteristics doesn't fit, such as "is a land".
-    fn misfit(&self, row: &CardNameRow) -> Option<String> {
-        if let Some(kind) = self.without.iter().find(|kind| row.types.contains(kind)) {
+    fn misfit(&self, types: &[CardTypeName], basic_land: bool) -> Option<String> {
+        if let Some(kind) = self.without.iter().find(|kind| types.contains(kind)) {
             return Some(format!("is {}", with_article(*kind)));
         }
-        if self.not_basic_land && row.basic_land {
+        if self.not_basic_land && basic_land {
             return Some("is a basic land".into());
         }
         let kind = self.card_type?;
-        (!row.types.contains(&kind)).then(|| format!("isn’t {}", with_article(kind)))
+        (!types.contains(&kind)).then(|| format!("isn’t {}", with_article(kind)))
+    }
+
+    /// CR 201.4a: whether a card with these characteristics fits.
+    pub fn fits(&self, types: &[CardTypeName], basic_land: bool) -> bool {
+        self.misfit(types, basic_land).is_none()
     }
 }
 
@@ -142,6 +147,22 @@ impl CardNames {
         Self(rows)
     }
 
+    /// CR 201.4, 201.4a: whether `name` is the whole name of a card that fits.
+    pub fn may_name(&self, name: &str, filter: &CardNameFilter) -> bool {
+        let key = folded(name);
+        let from = self.0.partition_point(|(other, _)| *other < key);
+        (self.0[from..].iter())
+            .take_while(|(other, _)| *other == key)
+            .any(|(_, row)| row.name == name && filter.fits(&row.types, row.basic_land))
+    }
+
+    /// A name that fits, for a player who gives none.
+    pub fn first(&self, filter: &CardNameFilter) -> Option<&str> {
+        (self.0.iter())
+            .find(|(_, row)| filter.fits(&row.types, row.basic_land))
+            .map(|(_, row)| row.name.as_str())
+    }
+
     /// The names that hold `text`, whatever its case, accents and punctuation.
     pub fn search(&self, text: &str, filter: &CardNameFilter, most: usize) -> CardNameMatches {
         let text = folded(text);
@@ -152,7 +173,7 @@ impl CardNames {
         let mut misfits: [Option<String>; 2] = [None, None];
         for (key, row) in &self.0 {
             let Some(at) = key.find(&text) else { continue };
-            if let Some(why) = filter.misfit(row) {
+            if let Some(why) = filter.misfit(&row.types, row.basic_land) {
                 misfits[usize::from(at > 0)].get_or_insert_with(|| format!("{} {why}", row.name));
                 continue;
             }
