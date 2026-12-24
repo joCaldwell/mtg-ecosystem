@@ -146,10 +146,11 @@ function userFrom(cookie = ""): number | null {
 const sha256 = "0".repeat(64);
 const gameReads = new Map<string, unknown>([
   ["/api/games", { games: [] }],
+  ["/api/games/history", { games: [] }],
   ["/api/games/servers", { site_host: true, servers: [] }],
   ["/api/games/precons", { precons: [] }],
   ["/api/games/playable", { sha256, oracle_ids: [] }],
-  ["/api/games/playable/decks", { sha256, deck_ids: [] }],
+  ["/api/games/playable/decks", { sha256, deck_ids: [], blocked: [] }],
 ]);
 
 const app = createApp(db, {

@@ -1,6 +1,6 @@
 import { guestMode } from "./guest-mode.ts";
 import { guestMethods } from "./guest-client.ts";
-import type { BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameHistoryItem, GameReplaySummary, GameRound, GameRecap, GameAdmission, GameBoard, NoBoard, GameLaunchResult, GameRecord, GameServersView, GameServerView, GameServerStatus, HostedHumanSeat, Opponents, PreconSummary, SeatChoice, StoredReplay } from "@multiverse/game/contracts";
+import type { BlockedDeck, BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameHistoryItem, GameReplaySummary, GameRound, GameRecap, GameAdmission, GameBoard, NoBoard, GameLaunchResult, GameRecord, GameServersView, GameServerView, GameServerStatus, HostedHumanSeat, Opponents, PreconSummary, SeatChoice, StoredReplay } from "@multiverse/game/contracts";
 import type {
   CommandMeta,
   Focus as ServerFocus, FocusReport,
@@ -42,7 +42,7 @@ export type { PlaytestView, PlaytestAction, PlaytestUiPatch, RulesChoices, Playt
 
 
 export type { BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameBoard, NoBoard, Opponents };
-export type { GameHistoryItem, GameReplaySummary, GameRound, GameRecap, GameAdmission, GameRecord, GameLaunchResult, GameServersView, GameServerView, GameServerStatus, PreconSummary, SeatChoice, StoredReplay };
+export type { BlockedDeck, GameHistoryItem, GameReplaySummary, GameRound, GameRecap, GameAdmission, GameRecord, GameLaunchResult, GameServersView, GameServerView, GameServerStatus, PreconSummary, SeatChoice, StoredReplay };
 export type { GameServerRecord, PairingDetails };
 export type { Currency, Store, PriceSource, CardRow };
 
@@ -198,7 +198,7 @@ const accountApi = {
   playableCards: () => request<{ sha256: string; oracle_ids: string[] }>("GET", "/api/games/playable"),
   /** The owner's decks live games admit now, by that list. */
   deckBrackets: () => request<{ id: number; revision: number; bracket: number }[]>("GET", "/api/decks/brackets"),
-  playableDecks: () => request<{ sha256: string; deck_ids: number[] }>("GET", "/api/games/playable/decks"),
+  playableDecks: () => request<{ sha256: string; deck_ids: number[]; blocked: BlockedDeck[] }>("GET", "/api/games/playable/decks"),
   gameHistory: () => request<{ games: GameHistoryItem[] }>("GET", "/api/games/history"),
   recap: (id: string) => request<GameRecap>("GET", `/api/games/${id}/recap`),
   renameGame: (id: string, title: string) => request<{ title: string | null }>("POST", `/api/games/${id}/title`, { title }),

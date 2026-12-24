@@ -64,7 +64,6 @@ try {
     const select = page.getByRole('button', { name: /^Your deck:/ });
     await select.click();
     await page.getByRole('dialog').getByText(deck.name, { exact: true }).first().click();
-    await page.getByRole('button', { name: 'Use this deck' }).click();
     await page.getByRole('link', { name: 'Edit deck', exact: true }).waitFor();
     const seats = page.getByRole('group', { name: 'Game seats' }).locator('button[aria-haspopup="dialog"]');
     assert.equal(await seats.count(), 4);
@@ -112,7 +111,6 @@ try {
     await bot.click();
     await page.getByRole('searchbox', { name: 'Search decks' }).fill(second.name);
     await page.getByRole('dialog').getByText(second.name, { exact: true }).first().click();
-    await page.getByRole('button', { name: 'Use this deck' }).click();
     await page.getByRole('button', { name: 'Unlock Bot 1' }).waitFor();
     await page.getByRole('button', { name: 'Shuffle opponents' }).click();
     assert.ok((await bot.getAttribute('aria-label')).includes(second.name));

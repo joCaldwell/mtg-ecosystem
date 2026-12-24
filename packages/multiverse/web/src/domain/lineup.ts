@@ -4,6 +4,7 @@ export type MatchDeck = DeckSummary | PreconSummary;
 export type BotSeat = { key: string; locked: boolean };
 export type Strength = "relaxed" | "balanced" | "challenging";
 export const deckKey = (deck: MatchDeck) => ("revision" in deck ? "deck:" : "precon:") + deck.id;
+export const commanderNames = (deck: MatchDeck) => deck.commanders.join(" + ") || "No commander";
 
 export function randomDeck<T>(choices: readonly T[]) {
   return choices[Math.floor(Math.random() * choices.length)];
