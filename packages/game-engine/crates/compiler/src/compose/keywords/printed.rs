@@ -12,10 +12,13 @@ pub(in crate::compose) fn printed(
     back: Option<&Definition>,
 ) -> Result<(), Failure> {
     let faces = || std::iter::once(front).chain(back);
+    let snow = Atom::Supertype {
+        supertype: kir::Supertype::Snow,
+    };
     let mut lowered: Vec<KeywordAbility> = faces()
         .flat_map(|face| &face.keywords)
         // It doesn't list snow landwalk.
-        .filter(|k| !(k.quality.iter()).any(|quality| quality.0.contains(&Atom::Snow)))
+        .filter(|k| !(k.quality.iter()).any(|quality| quality.0.contains(&snow)))
         .map(|k| k.name)
         .collect();
     // CR 711.2: Scryfall also lists keywords printed under a level symbol.

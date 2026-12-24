@@ -35,16 +35,14 @@ use events::AttackDefenderKey;
 pub use events::{AttackDestination, DeclaredAttacker, GroupMember, TriggerEventWitness};
 use history_query::HistoryFact;
 pub use matching::CreatureTypeSet;
-#[cfg(feature = "testkit")]
-pub use matching::damage_matches;
 pub(in crate::engine) use matching::{
-    Frozen, SharedValues, cast_facts_hold, cast_spell_holds, cast_zone_holds, frozen_role, holds,
-    predicate_holds, step_begins, step_pattern_holds,
+    Frozen, SharedValues, all_hold, cast_facts_hold, cast_spell_holds, cast_zone_holds,
+    frozen_role, holds, names, step_begins, step_pattern_holds,
 };
 use matching::{
     attack_count, attack_declaration_holds, combatant_holds, copy_spell_holds,
-    counter_pattern_holds, identity_holds, in_turn_window, mana_producer_holds,
-    produced_type_holds, spent_on, tap_payment_holds, type_comparison_sets,
+    counter_pattern_holds, identity_holds, in_turn_window, produced_type_holds, spent_on,
+    tap_payment_holds, type_comparison_sets,
 };
 use mtg_contracts::kir::{self, EventAmountRole, EventObjectRole, EventPattern, Pred, Ref};
 
@@ -407,11 +405,11 @@ testkit_fields! {
         /// of the original spell, and even removal of the target.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub(super) announcement: Option<spell_copy::SpellAnnouncement>,
-        /// CR 601.2c: the permanents the spell targets as it becomes cast.
+        /// CR 115.9c, 601.2c: the different things chosen as its targets.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        pub targets: Vec<ObjectId>,
-        /// Those permanents' facts as the spell became cast, recorded only
-        /// for an observer whose pattern reads them.
+        pub targets: Vec<Candidate<Rules>>,
+        /// The facts of the permanents among them as the spell became cast,
+        /// recorded only for an observer whose pattern reads them.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub(crate) target_facts: Vec<ObjectBefore>,
         /// CR 903.3: the caster's commanders' creature types as the spell

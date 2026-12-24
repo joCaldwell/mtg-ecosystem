@@ -204,9 +204,9 @@ fn modal_trigger_modes_target_different_players() {
         .iter()
         .map(|refs| {
             refs.iter()
-                .map(|r| {
-                    assert_eq!(r.list, StackTargetList::PlayerTargets);
-                    entry.player_targets[r.index as usize]
+                .map(|&at| match entry.targets[at as usize] {
+                    VisibleStackTarget::Player { player } => player,
+                    _ => panic!("a target that is not a player"),
                 })
                 .collect()
         })

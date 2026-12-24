@@ -2,7 +2,7 @@
 use std::collections::BTreeMap;
 
 use mtg_contracts::{
-    ChosenCostAction, KeywordAbility, TargetDomain,
+    ChosenCostAction, KeywordAbility, TargetSpec,
     kir::{CounterKind, StaticEffect},
 };
 
@@ -244,12 +244,8 @@ fn departed_host_admissible(txn: &RulesTxn, aura: ObjectId) -> Result<bool, Stri
         .spell
         .as_ref()
         .and_then(|spell| spell.targets.first())
-        .is_some_and(|spec| {
-            matches!(
-                spec.domain,
-                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
-            )
-        }))
+        .and_then(TargetSpec::permanent)
+        .is_some())
 }
 
 fn search_entrants(

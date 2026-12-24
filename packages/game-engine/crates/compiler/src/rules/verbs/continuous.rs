@@ -165,16 +165,16 @@ fn objects(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failur
     }
     // A plain creature mention of an already announced occurrence uses
     // that slot's filter, including any printed qualifiers on its declaration.
-    if let Ok((filter, selection, _)) = target_occurrence(what)
+    if let Ok((filter, selection)) = target_occurrence(what)
         && present_fields(filter) == ["types"]
         && matches!(filter.types.as_deref(), Some([kind]) if kind == "creature")
         && let Some(&slot) = cx.slots.get(selection)
     {
-        return Ok(SetExpr::target(slot));
+        return Ok(super::targets::announced_set(cx, slot));
     }
     // CR 611.2c, 109.2b, 400.7a: a resolved change can reach a spell; the checker
     // admits which changes may.
-    printed_set(cx, what, TargetRequirement::SpellOrPermanent)
+    printed_set(cx, what, TargetRequirement::Object)
 }
 
 pub(super) fn control(
@@ -257,7 +257,7 @@ fn gain_controller(
                 cx.program,
                 cx.slots,
                 id,
-                TargetDomain::OpponentPlayer,
+                vec![kir::TargetKind::player(PlayerExpr::opponents(cx.context))],
             )?),
             _ => return Err(step("gain-control", "qualified_player")),
         },

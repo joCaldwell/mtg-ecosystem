@@ -63,13 +63,10 @@ impl Walk<'_, '_> {
             } => Ok(()),
             player if self.supplies_event_player(player) => Ok(()),
             PlayerExpr::Is {
-                who: Ref::Target { slot },
-            } if self.env.targets[..=*slot as usize].iter().all(|target| {
-                matches!(
-                    target.domain,
-                    TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer
-                )
-            }) =>
+                who: Ref::Target { slot, .. },
+            } if self.env.targets[..=*slot as usize]
+                .iter()
+                .all(|target| target.is_player()) =>
             {
                 Ok(())
             }
@@ -288,7 +285,7 @@ impl Walk<'_, '_> {
                 filter,
             } = set
             {
-                Self::graveyard_card_filter(filter)?;
+                self.reads(&ZoneExpr::Graveyards, filter)?;
             } else if !linked {
                 self.audit_verb_count(set)?;
             }

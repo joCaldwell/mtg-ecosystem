@@ -74,18 +74,23 @@ pub(super) fn equip(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
         }
     };
     let mut program = SpellProgram::instructions(SpellTiming::MainPhase);
-    program.targets.push(target(
-        TargetDomain::ControlledBattlefieldPermanent,
-        Some(PermanentFilter {
-            predicate: quality.map(|atom| kir::Pred(vec![atom])),
-            ..PermanentFilter::any().with_types([CardKind::Creature])
-        }),
-    ));
+    // CR 702.6a: "target creature you control".
+    let mut creature = Pred::creatures();
+    creature.0.extend(quality);
+    creature.0.push(kir::Atom::ControlledBy {
+        player: kir::PlayerExpr::you(Context::Activated),
+    });
+    program
+        .targets
+        .push(TargetSpec::enchant(kir::TargetKind::permanent(creature)));
     program.instructions.push(Instruction::Kernel {
         source_block: i.block,
         node: kir::Node::Do(kir::Verb::Attach {
             what: kir::Ref::Source,
-            to: kir::Ref::Target { slot: 0 },
+            to: kir::Ref::Target {
+                slot: 0,
+                member: None,
+            },
         }),
     });
     made(ActivatedAbility {
@@ -120,7 +125,12 @@ pub(in crate::compose) fn equip_quality(filter: &ast::ObjectFilter) -> Option<(S
             if strings(&filter.supertypes) == ["legendary"]
                 && strings(&filter.types) == ["creature"] =>
         {
-            named("legendary creature", kir::Atom::Legendary)
+            named(
+                "legendary creature",
+                kir::Atom::Supertype {
+                    supertype: kir::Supertype::Legendary,
+                },
+            )
         }
         ["cls", "types"] | ["types", "cls"]
             if filter.cls == Some(ast::ObjectFilterCls::Token)
@@ -258,7 +268,7 @@ pub(super) fn typecycling(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                 Atom::Type {
                     kind: CardKind::Land,
                 },
-                Atom::Basic,
+                Atom::BASIC,
             ],
         )
     } else {
@@ -339,17 +349,17 @@ fn counters_on_target(timing: SpellTiming, amount: Amount, block: u32) -> SpellP
     let mut program = SpellProgram::instructions(timing).with_instructions([Instruction::act(
         Verb::put_counters(
             SetExpr::One {
-                object: Ref::Target { slot: 0 },
+                object: Ref::Target {
+                    slot: 0,
+                    member: None,
+                },
             },
             kir::CounterKind::PlusOnePlusOne,
             amount,
         ),
         block,
     )]);
-    program.targets.push(target(
-        TargetDomain::BattlefieldPermanent,
-        Some(PermanentFilter::any().with_types([CardKind::Creature])),
-    ));
+    program.targets.push(TargetSpec::enchant_creature());
     program
 }
 

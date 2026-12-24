@@ -77,23 +77,17 @@ impl Driver {
                 timing: SpellTiming::Instant,
                 resolution: SpellResolution::Instructions,
                 functioning_zone: FunctioningZone::Stack,
-                variable_target_count: None,
                 division: None,
-                targets: vec![TargetSpec {
-                    slot: 0,
-                    selection_id: "line:0:1".into(),
-                    chooser: Chooser::Controller,
-                    stage: EvaluationStage::Announcement,
-                    domain: TargetDomain::AnyDamageTarget,
-                    announcement: Default::default(),
-                    filter: None,
-                    mode: None,
-                }],
+                targets: vec![TargetSpec::new(
+                    0,
+                    "line:0:1",
+                    mtg_contracts::kir::TargetKind::any_target(),
+                )],
                 instructions: vec![Instruction::act(
                     mtg_contracts::kir::Verb::damage(
                         mtg_contracts::kir::Ref::Source,
                         mtg_contracts::kir::DamageTo::Ref {
-                            who: mtg_contracts::kir::Ref::Target { slot: 0 },
+                            who: mtg_contracts::kir::Ref::target(0),
                         },
                         Amount::Fixed { value: amount },
                     ),

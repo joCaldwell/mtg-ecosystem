@@ -78,21 +78,9 @@ impl RulesTxn {
         source: &Object,
         amount: &Amount,
         recipient: Option<(u32, ObjectId)>,
+        layer: Layer,
     ) -> Result<Quantity, String> {
-        characteristic_amount(self, source, amount, recipient)
-    }
-
-    /// The objects a characteristic-defining count reads, with their
-    /// layer 1-5 characteristics. Tokens cease to exist in graveyards
-    /// (CR 111.7); phased-out permanents are treated as though they don't
-    /// exist (CR 702.26b).
-    #[inline]
-    pub(in crate::engine) fn characteristic_set(
-        &self,
-        source: &Object,
-        set: &SetExpr,
-    ) -> Result<Vec<(ObjectId, Characteristics)>, String> {
-        characteristic_set(self, source, set)
+        characteristic_amount(self, source, amount, recipient, layer)
     }
 
     #[cfg(feature = "testkit")]
@@ -111,6 +99,27 @@ impl RulesTxn {
         sources: Option<&[CardId]>,
     ) -> Result<Characteristics, String> {
         derived_characteristics_with_sources(self, object, sources)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn base_characteristics(
+        &self,
+        object: ObjectId,
+        sources: Option<&[CardId]>,
+    ) -> Result<Characteristics, String> {
+        base_characteristics(self, object, sources)
+    }
+
+    /// Its characteristics, with its base power and toughness (CR 208.4b).
+    pub(in crate::engine) fn characteristics_and_base(
+        &self,
+        object: ObjectId,
+        sources: Option<&[CardId]>,
+    ) -> Result<(Characteristics, BaseStats), String> {
+        let mut c = self.base_characteristics(object, sources)?;
+        let base = BaseStats::of(&c);
+        modify_power_toughness(self, object, sources, &mut c)?;
+        Ok((c, base))
     }
 
     /// A resolved effect row and whether it is pending (CR 611.2b).
@@ -329,7 +338,7 @@ fn proposal_characteristics<'a>(
             .zone()
             .is_some_and(|zone| crate::engine::layers::types::zone_reaches(zone, &spell))
             || !changes.iter().any(|c| c.layer() == Layer::Color)
-            || !txn.static_matches(affects, source, &spell, &facts, spell.controller)?
+            || !txn.static_matches(affects, source, &Facts::draft(&spell, &facts, Layer::Type))?
             || !txn.static_exists(source, key, Some(Layer::Color), &[], setters)?
         {
             continue;
@@ -435,7 +444,8 @@ fn defined_power_toughness(
         }
         for (amount, stat) in [(power, &mut c.power), (toughness, &mut c.toughness)] {
             if let (Some(amount), Some(stat)) = (amount, stat.as_mut()) {
-                *stat = txn.characteristic_amount(source, amount, None)?;
+                *stat =
+                    txn.characteristic_amount(source, amount, None, Layer::PowerToughnessSet)?;
             }
         }
     }
@@ -447,7 +457,10 @@ fn characteristic_amount(
     source: &Object,
     amount: &Amount,
     recipient: Option<(u32, ObjectId)>,
+    layer: Layer,
 ) -> Result<Quantity, String> {
+    // CR 604.3, 613.4: read as the layer that uses the amount begins.
+    let at = ReadAt::Below(layer);
     let member = |id| {
         let (_, object) = recipient
             .filter(|(bound, _)| *bound == id)
@@ -485,18 +498,18 @@ fn characteristic_amount(
             history_query::HistoryContext::for_controller(source.controller),
         )?,
         Amount::Count { set } => {
-            let count = txn.characteristic_set(source, set)?.len();
+            let count = txn.static_members(source, set, at, &[])?.len();
             Quantity::from(i64::try_from(count).map_err(|_| "CDA count exceeds object limit")?)
         }
         Amount::Times { factor, of } => {
-            let mut value = txn.characteristic_amount(source, of, recipient)?;
+            let mut value = txn.characteristic_amount(source, of, recipient, layer)?;
             value.multiply(factor);
             value
         }
         Amount::Sum { terms } => {
             let mut sum = Quantity::zero();
             for term in terms {
-                sum.add(&txn.characteristic_amount(source, term, recipient)?);
+                sum.add(&txn.characteristic_amount(source, term, recipient, layer)?);
             }
             sum
         }
@@ -504,10 +517,12 @@ fn characteristic_amount(
         greatest @ Amount::Greatest { .. }
             if let Some((set, mtg_contracts::kir::Stat::ManaValue)) = greatest.greatest_stat() =>
         {
-            txn.characteristic_set(source, set)?
-                .into_iter()
-                .map(|(_, c)| c.printed_mana_value())
-                .fold(Quantity::zero(), Quantity::max)
+            let mut greatest = Quantity::zero();
+            for member in txn.static_members(source, set, at, &[])? {
+                let c = txn.structural_characteristics(member.id)?;
+                greatest = greatest.max(c.printed_mana_value());
+            }
+            greatest
         }
         // CR 607.2a, 611.3a, 613.4c: the cards the source's linked ability
         // exiled, read each time. A card's own stats come from its defining
@@ -534,9 +549,10 @@ fn characteristic_amount(
         Amount::Distinct {
             set,
             characteristic,
-        } => distinct_values(
+        } => txn.distinct_among(
+            &txn.static_members(source, set, at, &[])?,
             *characteristic,
-            txn.characteristic_set(source, set)?.iter().map(|(_, c)| c),
+            at,
         )?,
         // CR 903.4f: read only as an activation's locked life cost.
         Amount::CommanderIdentityColors { .. } => {
@@ -593,51 +609,23 @@ pub(crate) fn distinct_values<'a>(
     Ok(Quantity::from((seen.len() + card_types) as i64))
 }
 
-fn characteristic_set(
-    txn: &RulesTxn,
-    source: &Object,
-    set: &SetExpr,
-) -> Result<Vec<(ObjectId, Characteristics)>, String> {
-    let SetExpr::Matching { zone, filter } = set else {
-        return Err("characteristic-defining set has no evaluation".into());
-    };
-    let mut members = Vec::new();
-    for target in txn.objects_for_static_counts() {
-        let present = match (zone, target.zone) {
-            (ZoneExpr::Battlefield, _) => target.present_on_battlefield(),
-            (ZoneExpr::Graveyards, Zone::Graveyard { .. }) => true,
-            (ZoneExpr::Graveyard { of }, Zone::Graveyard { owner })
-            | (ZoneExpr::Hand { of }, Zone::Hand { owner }) => {
-                txn.static_player(of, source.controller, owner)
-            }
-            _ => false,
-        };
-        if !present
-            || (target.zone != Zone::Battlefield
-                && txn.state.rules.tokens.contains_key(&target.id.card))
-        {
-            continue;
-        }
-        let characteristics = txn.color_layer(target.id)?;
-        if txn.static_predicate(
-            filter,
-            Holder::of(source),
-            target,
-            &characteristics,
-            target.controller,
-        )? {
-            members.push((target.id, characteristics.into_owned()));
-        }
-    }
-    Ok(members)
-}
-
 #[cfg(feature = "testkit")]
 fn derived_characteristics(txn: &RulesTxn, object: ObjectId) -> Result<Characteristics, String> {
     txn.derived_characteristics_with_sources(object, None)
 }
 
 fn derived_characteristics_with_sources(
+    txn: &RulesTxn,
+    object: ObjectId,
+    sources: Option<&[CardId]>,
+) -> Result<Characteristics, String> {
+    let mut c = txn.base_characteristics(object, sources)?;
+    modify_power_toughness(txn, object, sources, &mut c)?;
+    Ok(c)
+}
+
+/// CR 208.4b: its characteristics, power and toughness as set.
+fn base_characteristics(
     txn: &RulesTxn,
     object: ObjectId,
     sources: Option<&[CardId]>,
@@ -673,6 +661,7 @@ fn derived_characteristics_with_sources(
                         txn.current(source.object()?)?,
                         amount,
                         member.map(|member| (member, object)),
+                        Layer::PowerToughnessSet,
                     )?,
                 };
                 setters.push(((*time, Some(txn.source_rank(*source))), value));
@@ -695,6 +684,19 @@ fn derived_characteristics_with_sources(
             c.toughness = Some(toughness);
         }
     }
+    Ok(c)
+}
+
+/// CR 613.4c-d: what changes its power and toughness without setting them.
+fn modify_power_toughness(
+    txn: &RulesTxn,
+    object: ObjectId,
+    sources: Option<&[CardId]>,
+    c: &mut Characteristics,
+) -> Result<(), String> {
+    let summary = txn.static_summary();
+    let has_effects = !txn.state.rules.effects.is_empty();
+    let is_creature = c.has_type(CardKind::Creature);
     // CR 122.1a / 613.4c: counters and additive effects share layer 7c.
     if let Some(o) = txn.current_opt(object) {
         let has_plus = !o.plus_one_counters.is_zero();
@@ -746,6 +748,7 @@ fn derived_characteristics_with_sources(
                     txn.current(source.object()?)?,
                     amount,
                     member.map(|member| (member, object)),
+                    Layer::PowerToughnessModify,
                 ),
             };
             c.power.as_mut().ok_or("static power")?.add(&delta(power)?);
@@ -791,7 +794,7 @@ fn derived_characteristics_with_sources(
     if switched {
         std::mem::swap(&mut c.power, &mut c.toughness);
     }
-    Ok(c)
+    Ok(())
 }
 
 fn effect_row(txn: &RulesTxn, id: EffectId) -> Option<(&ResolvedEffect, bool)> {

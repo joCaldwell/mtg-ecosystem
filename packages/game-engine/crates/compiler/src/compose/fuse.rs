@@ -110,9 +110,6 @@ pub(super) fn admitted(left: &Definition, right: &Definition) -> Result<(), Fail
     if halves.iter().any(|h| h.cost_announces_x()) {
         return refuse("x");
     }
-    if programs.iter().all(|p| p.variable_target_count.is_some()) {
-        return refuse("variable-target-count");
-    }
     if programs.iter().all(|p| p.division.is_some()) {
         return refuse("division");
     }

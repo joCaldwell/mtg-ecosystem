@@ -1,7 +1,6 @@
 //! CR 107.3i/m, 202.3e, 400.7, 608.3f, 707.10: entry-trigger X carrier, copied/reanimated X, {X}{X} costs and ravenous.
 use history_query::HistoryFact;
-use mtg_contracts::TargetDomain;
-use mtg_contracts::kir::{Tiers, definition_tiers};
+use mtg_contracts::kir::{Pred, StackPlace, TargetKind, Tiers, definition_tiers};
 use mtg_core::testkit::*;
 use mtg_witness::{exec, record, reject_forged, setup};
 
@@ -19,7 +18,8 @@ pub(crate) fn permanent_spell_copier() -> Definition {
         "c6b478b9-c6e0-4cbc-a21a-0dc774570448".into(),
         "Synthetic Permanent Spell Copier".into(),
     );
-    copier.spell.as_mut().unwrap().targets[0].domain = TargetDomain::stack_spells();
+    copier.spell.as_mut().unwrap().targets[0].things =
+        vec![TargetKind::stack(StackPlace::SPELLS, Pred::default())];
     assert_eq!(definition_tiers(&copier).unwrap(), Tiers::EXECUTES);
     copier
 }

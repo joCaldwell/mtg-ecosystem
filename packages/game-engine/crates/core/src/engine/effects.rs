@@ -118,9 +118,9 @@ pub struct VisiblePtDelta {
 use mtg_contracts::kir::{
     Amount, Change, ChangeOp, CombatScope, DamageEvent, EventChange, Fixed, Lasting, Layer, Node,
     PlayAction, PlayHolder, PlayZone, PlayerExpr, Pred, Ref, ReplacedEvent, SetExpr,
-    SpellCostChange, StaticRule, Until, Verb, ZoneExpr,
+    SpellCostChange, StaticRule, Until, Verb,
 };
-pub(in crate::engine) use statics::{Holder, UntapStepSet, live_battlefield_rules};
+pub(in crate::engine) use statics::{Facts, Holder, ReadAt, UntapStepSet, live_battlefield_rules};
 
 macro_rules! effect_id {
     ($name:ident,$ty:ty) => {

@@ -1,12 +1,14 @@
 //! Spell and activation static rules: cost changes, uncounterable, split-second, and flash permissions.
 use mtg_contracts::KeywordAbility;
-use mtg_contracts::kir::{Amount, CastOrigin, StaticEffect, StaticRule, ZoneExpr};
+use mtg_contracts::kir::{Amount, CastOrigin, Layer, StaticEffect, StaticRule, ZoneExpr};
 use mtg_contracts::{CardFace, Characteristics, Definition, FunctioningZone, Quantity};
 
 use crate::engine::{
     FaceDown, Object, ObjectId, PlayerId, RulesTxn, SpellGift, StackInstance, Zone, costs,
     spell_gifts, triggers,
 };
+
+use super::{Facts, ReadAt};
 
 impl RulesTxn {
     /// CR 601.2a, 601.2f, 208.2a: `object` as the spell `caster` casts or
@@ -185,11 +187,12 @@ fn has_uncounterable_static(
         txn.color_layer(target)?.into_owned(),
     )?;
     let x = txn.spell_x_on_stack(target);
+    let spell = Facts::draft(&object, &characteristics, Layer::PowerToughnessModify);
     for (source, rule) in txn.spell_static_rules(&object, definition, |r| {
         matches!(r, StaticRule::CantBeCountered { .. })
     })? {
         if let StaticRule::CantBeCountered { affects } = rule
-            && txn.action_scope_matches(affects, source, &object, &characteristics, &[], x)?
+            && txn.action_scope_matches(affects, source, &spell, x)?
         {
             return Ok(true);
         }
@@ -228,6 +231,7 @@ fn static_cost_changes(
         txn.proposal_characteristics(&object, &definition.characteristics)?
             .into_owned(),
     )?;
+    let spell = Facts::draft(&object, &characteristics, Layer::PowerToughnessModify);
     let mut changes = Vec::new();
     let mut open = costs::OpenCut::None;
     for (source, rule) in txn.spell_static_rules(&object, definition, |r| {
@@ -246,7 +250,7 @@ fn static_cost_changes(
             continue;
         };
         if txn.static_player(who, source.controller, caster)
-            && txn.action_scope_matches(affects, source, &object, &characteristics, &[], x)?
+            && txn.action_scope_matches(affects, source, &spell, x)?
             // CR 601.2a: the zone the cast began in, "your" zones the
             // static controller's.
             && cast_from.is_none_or(|origin| {
@@ -258,7 +262,7 @@ fn static_cost_changes(
             })
             // CR 601.2f: the Nth such spell this turn; this cast is not
             // yet in the turn's history.
-            && txn.condition_holds(source, cast_if.as_ref())?
+            && txn.condition_holds(source, cast_if.as_ref(), ReadAt::Now)?
         {
             // CR 601.2c, 601.2f: "if it targets [a permanent]" reads the
             // targets announced; before them the quote is a bound.
@@ -355,12 +359,11 @@ fn static_activation_changes(
     }
     // CR 601.2f, 602.2b: read as the cost is determined, on the source's
     // values then, in whatever zone the ability functions.
-    let facts = txn.derived_characteristics_with_sources(target.id, None)?;
-    let keywords = txn.current_keywords(target.id)?;
+    let facts = txn.facts_now(target, None)?;
     let mut changes = Vec::new();
     let mut open = costs::OpenCut::None;
     for (static_source, affects, change, chosen) in rules {
-        if !txn.action_scope_matches(affects, static_source, target, &facts, &keywords, None)? {
+        if !txn.action_scope_matches(affects, static_source, &facts, None)? {
             continue;
         }
         if let Some(chosen) = chosen {
@@ -404,6 +407,7 @@ fn has_flash_permission(
         txn.proposal_characteristics(&object, &definition.characteristics)?
             .into_owned(),
     )?;
+    let spell = Facts::draft(&object, &characteristics, Layer::PowerToughnessModify);
     for (source, rule) in txn.spell_static_rules(&object, definition, |r| {
         matches!(r, StaticRule::CastAsThoughFlash { .. })
     })? {
@@ -412,7 +416,7 @@ fn has_flash_permission(
             caster: who,
         } = rule
             && txn.static_player(who, source.controller, caster)
-            && txn.action_scope_matches(affects, source, &object, &characteristics, &[], None)?
+            && txn.action_scope_matches(affects, source, &spell, None)?
         {
             return Ok(true);
         }

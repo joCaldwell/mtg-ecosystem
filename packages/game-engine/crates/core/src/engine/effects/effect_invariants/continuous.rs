@@ -1,6 +1,6 @@
 //! Invariants for continuous, copy, exchange, and entry resolved effects.
+use super::names_several;
 use super::replacement::valid_move_incarnation;
-use super::variable_occurrence;
 use crate::engine::effects::characteristics;
 use crate::engine::kir::NamedStep;
 use crate::engine::{
@@ -611,7 +611,7 @@ pub(super) fn valid_continuous_capture(
                         .all(|(i, t)| !targets[..i].contains(t))
             }
             SetExpr::Targets { slots } => {
-                (targets.len() <= slots.len() || variable_occurrence(txn, effect, slots))
+                (targets.len() <= slots.len() || names_several(txn, effect, slots))
                     && targets
                         .iter()
                         .enumerate()

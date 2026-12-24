@@ -291,6 +291,13 @@ pub enum JointRule {
         weights: Vec<Quantity>,
         min: Quantity,
     },
+    /// CR 601.2c: the picks of `slots` all have one key, or each a key of its
+    /// own. One key per candidate in table order.
+    Keys {
+        slots: Vec<u32>,
+        keys: Vec<u32>,
+        same: bool,
+    },
     /// The number of nonempty slots among `slots` lies in `[min, max]`; a
     /// slot listed n times counts n times. It counts subjects, not picks.
     Filled {

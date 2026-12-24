@@ -832,11 +832,10 @@ fn changes_itself(catalog: &Catalog, object: &VisibleObject) -> bool {
 
 /// The objects a spell or ability being put on the stack targets.
 fn own_targets(entry: &VisibleStackEntry) -> impl Iterator<Item = &ObjectHandle> {
-    let entities = (entry.entity_targets.iter()).filter_map(|target| match target {
-        mtg_view::VisibleEntityTarget::Object { object } => Some(object),
-        mtg_view::VisibleEntityTarget::Player { .. } => None,
-    });
-    (entry.targets.iter().chain(entities)).filter_map(|target| target.current.as_ref())
+    entry.targets.iter().filter_map(|target| match target {
+        mtg_view::VisibleStackTarget::Object { object } => object.current.as_ref(),
+        _ => None,
+    })
 }
 
 /// What one pass counts that the first doesn't.
