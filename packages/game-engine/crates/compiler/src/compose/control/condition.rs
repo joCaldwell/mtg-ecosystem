@@ -88,14 +88,16 @@ impl Site<'_> {
                 }
             },
         };
-        let resolved = |at: &str| {
-            self.resolution
-                .control_player(self.index, self.typed, at, self.context)
+        let resolved = |at: &str| self.named_player(at);
+        // CR 608.2h: the thing the account says is named, as it is or, once
+        // gone, as it last was. A step that may have put it back, or a card
+        // read of a permanent that went to a public zone, would mean its new
+        // object (CR 400.7j).
+        let settled = |moved: bool, read: Read| {
+            !moved
+                || read != Read::CardNow
+                    && siblings.is_some_and(|earlier| !earlier.nodes.iter().any(may_return))
         };
-        // CR 608.2h: the thing the account says is named: as it is while
-        // nothing earlier may have moved it, and as it last was where the
-        // text looks back ("was") or an earlier step put it in a hidden
-        // zone, where nothing can find the new object (CR 400.7j).
         let object = |at: &str, what: &ast::ObjectRef, read: Read| -> Result<Ref, Failure> {
             let previous = read == Read::Was;
             if crate::references::names_cost(what) {
@@ -105,15 +107,14 @@ impl Site<'_> {
                     side: Some(kir::Side::Was),
                 });
             }
-            if let Some(slot) = self.resolution.target_slot_at(self.index, at)? {
+            if let Some(slot) = self.target_slot(at)? {
                 let hidden = siblings.is_some_and(|s| moved_to_hidden(s.nodes, slot));
-                return match previous || !moved || hidden {
+                return match previous || hidden || settled(moved, read) {
                     true => Ok(Ref::Target { slot, member: None }),
                     false => reject("condition:object_moved"),
                 };
             }
-            // CR 113.7a, 608.2h: this ability's source, now or as it last
-            // was. A move by this effect could change what is meant (CR 400.7).
+            // CR 113.7a, 608.2h: this ability's source, now or as it last was.
             let own = match self.trigger {
                 Some(trigger) => {
                     trigger.zone == mtg_contracts::FunctioningZone::Battlefield
@@ -122,12 +123,12 @@ impl Site<'_> {
                 None => self.context == Context::Activated && crate::references::names_source(what),
             };
             if own && !previous {
-                return match source_moved {
-                    true => reject("condition:source_moved"),
-                    false => Ok(Ref::Source),
+                return match settled(source_moved, read) {
+                    true => Ok(Ref::Source),
+                    false => reject("condition:source_moved"),
                 };
             }
-            match self.mention_now(at, moved)? {
+            match self.mention_now(at, !settled(moved, read))? {
                 // CR 400.7e, 708.2a: the card, not the permanent it was.
                 Some(Ref::EventObject { role })
                     if read == Read::CardNow
@@ -209,7 +210,7 @@ impl Site<'_> {
             return Ok(None);
         }
         let at = format!("{path}/what");
-        let slot = self.resolution.target_slot_at(self.index, &at)?;
+        let slot = self.target_slot(&at)?;
         // A mention bound to a step's result must name an exile step's, and
         // that step must be the last printed one before this instruction, so
         // the last moving node below is that step's: the result of a reveal,
@@ -402,8 +403,7 @@ impl Site<'_> {
         // and leaves the second announced target intact, including on copies.
         // https://media.wizards.com/2021/downloads/TSR_Release_Notes/EN_MTGTSR_FAQ_20210118.pdf#page=70
         if self.context == Context::Spell
-            && let Some(check) =
-                crate::compose::turn_facts::spell_cast(condition, kir::HistoryWindow::CommittedCast)
+            && let Some(check) = turn_facts::spell_mana(condition)
         {
             return Ok(Some(check.query.compare(check.cmp, check.value)));
         }
@@ -427,7 +427,7 @@ impl Site<'_> {
                 Some(None)
             }
             _ => {
-                let slot = self.resolution.target_slot_at(self.index, at).ok()??;
+                let slot = self.target_slot(at).ok()??;
                 Some(Some(Ref::target(slot)))
             }
         };
@@ -541,33 +541,12 @@ impl Site<'_> {
             // reads false both ways. Only the whole condition: a printed
             // "not" over it would read true for a copy.
             C::WasCast(cast)
-                if path == top
+                if (path == top || cast.when.is_some())
                     && self.context == Context::Spell
-                    && matches!(cast.what.as_ref(), ast::ObjectRef::This(source) if source.noun == "spell")
-                    && cast.by.is_none()
-                    && cast.when.is_none()
-                    && let Some((zone, negated)) =
-                        match (cast.from.as_deref(), cast.not_from.as_deref()) {
-                            (Some(zone), None) => rules::cast_origin(zone).map(|z| (z, false)),
-                            (None, Some(zone)) => rules::cast_origin(zone).map(|z| (z, true)),
-                            _ => None,
-                        } =>
+                    && turn_facts::names_this_spell(&cast.what)
+                    && let Some(was) = turn_facts::was_cast(cast, None) =>
             {
-                let read =
-                    |query: kir::HistoryQuery| query.compare(Cmp::AtLeast, Quantity::from(1));
-                let from = read(kir::HistoryQuery::own_cast_from(zone));
-                if negated {
-                    Cond::All {
-                        conditions: vec![
-                            read(kir::HistoryQuery::own_cast()),
-                            Cond::Not {
-                                condition: Box::new(from),
-                            },
-                        ],
-                    }
-                } else {
-                    from
-                }
+                was
             }
             C::Variant28(_)
                 if self.context == Context::Spell
@@ -634,7 +613,7 @@ impl Site<'_> {
                         },
                     ) => {
                         let named = format!("{path}/subject/what");
-                        self.resolution.target_slot_at(self.index, &named)? == Some(slot)
+                        self.target_slot(&named)? == Some(slot)
                     }
                     _ => false,
                 };
@@ -814,6 +793,26 @@ fn moved_to_hidden(nodes: &[Node], slot: u32) -> bool {
                 SetExpr::Targets { slots } => slots == &[slot],
                 _ => false,
             }
+        )
+    })
+}
+
+/// CR 400.7, 702.26b: whether `node` may put a thing onto the battlefield, or
+/// leave one there that a later read treats as missing.
+fn may_return(node: &Node) -> bool {
+    use kir::Verb as V;
+    node.any_along(kir::Edges::RESOLUTION, &mut |node| {
+        matches!(
+            node,
+            Node::Do(
+                V::Move {
+                    to: kir::Destination::Battlefield { .. },
+                    ..
+                } | V::ReturnFromLinkedExile
+                    | V::PhaseOut { .. }
+                    | V::EndTurn {}
+                    | V::GameResult { .. }
+            )
         )
     })
 }

@@ -565,7 +565,7 @@ impl HistoryLedger {
     }
 
     /// The committed cast identified by this exact battlefield entry.
-    pub(super) fn completed_cast(&self, member: &EventId, change: &MoveOutcome) -> Option<StackId> {
+    pub(super) fn completed_cast(&self, change: &MoveOutcome) -> Option<StackId> {
         if change.from != Zone::Stack || change.destination != Zone::Battlefield {
             return None;
         }
@@ -580,8 +580,7 @@ impl HistoryLedger {
             else {
                 return None;
             };
-            (matches!(&row.id, HistoryId::Actual(id) if id == member)
-                && appearance.object == Some(change.successor)
+            (appearance.object == Some(change.successor)
                 && self.cast(*stack_id)?.spell.object == Some(change.previous))
             .then_some(*stack_id)
         })

@@ -152,7 +152,8 @@ impl Walk<'_, '_> {
             // CR 700.3: only a prefix of a fixed size is split into piles.
             self.public_prefix = fixed_count(count).map(|count| (var, count));
         }
-        let result = self.nested(body, true);
+        // One look performs its body once.
+        let result = self.nested_with(body, true, false);
         self.public_prefix = previous;
         if looked {
             self.looked.pop();
@@ -269,7 +270,8 @@ impl Walk<'_, '_> {
         self.single_player(player)?;
         self.bind(var, RefKind::Inspected)?;
         self.manifested.push((*member, controller.clone()));
-        let result = self.nested(body, true);
+        // One look performs its body once.
+        let result = self.nested_with(body, true, false);
         self.manifested.pop();
         self.bound.pop();
         result

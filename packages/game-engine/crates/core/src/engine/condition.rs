@@ -486,9 +486,19 @@ pub(super) fn witnessed_cast(
 ) -> Option<StackId> {
     match witness {
         TriggerEventWitness::SpellCast { cast } => Some(cast.stack_id),
-        TriggerEventWitness::ZoneChange { member, change, .. } if change.successor == source => {
-            txn.state.rules.history.completed_cast(member, change)
+        TriggerEventWitness::ZoneChange { change, .. } if change.successor == source => {
+            entrant_cast(txn, witness)
         }
         _ => None,
     }
+}
+
+/// CR 400.7d: the cast that became the permanent this event saw enter.
+pub(super) fn entrant_cast(txn: &RulesTxn, witness: &TriggerEventWitness) -> Option<StackId> {
+    let change = match witness {
+        TriggerEventWitness::ZoneChange { change, .. } => change,
+        TriggerEventWitness::Entered { movement, .. } => movement.as_ref()?,
+        _ => return None,
+    };
+    txn.state.rules.history.completed_cast(change)
 }

@@ -81,6 +81,14 @@ impl Binder<'_> {
         if things.is_empty() {
             return Ok(None);
         }
+        // CR 202.3e: a spell's mana value counts its X.
+        let spell = match (object, self.frame, self.entry) {
+            (Ref::Target { slot, member }, Some(frame), Some(entry)) => {
+                let at = TargetUse::of(slot, member);
+                (entry.targets.stack(at)).and_then(|_| frame.facts(at))
+            }
+            _ => None,
+        };
         let Some(meaning) = present(self.bind(txn, is)?) else {
             return Ok(None);
         };
@@ -93,7 +101,9 @@ impl Binder<'_> {
                 }
                 Found::Last(facts) => {
                     let facts = facts.as_ref();
-                    meaning.holds(txn, &txn.frozen_event_fact(facts), facts.into())?
+                    let mut frozen = txn.frozen_event_fact(facts);
+                    frozen.mana_value = spell.map(|spell| spell.mana_value());
+                    meaning.holds(txn, &frozen, facts.into())?
                 }
             };
             if held {
@@ -194,6 +204,9 @@ impl Binder<'_> {
                     return Err("a target outside its spell or ability".into());
                 };
                 let at = TargetUse::of(slot, member);
+                if entry.targets.stack(at).is_some() {
+                    return Ok(last(self.measured(txn, object)?));
+                }
                 match frame.legal_object(entry, at).map(|id| txn.current(id)) {
                     Some(Ok(row)) => now(row),
                     Some(Err(_)) => last(self.measured(txn, object)?),

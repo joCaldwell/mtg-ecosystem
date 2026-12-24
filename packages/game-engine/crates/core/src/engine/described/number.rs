@@ -570,7 +570,10 @@ impl<'a> Binder<'a> {
                 {
                     return condition::entry_paid_cost(txn, &read, options);
                 }
-                condition::witnessed_cast(txn, read.source, read.witness)
+                match query.named_cast() {
+                    Some(_) => condition::entrant_cast(txn, read.witness),
+                    None => condition::witnessed_cast(txn, read.source, read.witness),
+                }
             }
             _ => None,
         };

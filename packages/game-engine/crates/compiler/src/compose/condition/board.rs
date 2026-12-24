@@ -208,6 +208,81 @@ pub(super) fn is_filter(
     about(site, path, what, read, is)
 }
 
+/// CR 201.2a, 205.2a, 205.3m, 105.2: "if it shares a creature type with this
+/// creature", "if it doesn't have the same name as another creature you
+/// control": what the thing has in common with the others, all read now.
+pub(super) fn characteristic_relation(
+    site: &Site<'_>,
+    path: &str,
+    relation: &ast::ConditionCharacteristicRelation,
+) -> Result<Cond, Failure> {
+    use ast::CharacteristicRelation as Relation;
+    let reject = || (site.reject)("characteristic_relation");
+    let ast::ConditionCharacteristicRelation { what, test } = relation;
+    let (at, shared, denied) = match test.as_ref() {
+        Relation::SharedValue(shared) => (format!("{path}/test"), shared, false),
+        Relation::Not(inner) if let Relation::SharedValue(shared) = inner.of.as_ref() => {
+            (format!("{path}/test/of"), shared, true)
+        }
+        _ => return Err(reject()),
+    };
+    require(site, shared.among.is_none(), "characteristic_relation")?;
+    let characteristic =
+        crate::operands::characteristic(shared.characteristic).ok_or_else(reject)?;
+    let inspected = crate::references::inspection(what);
+    let object = match inspected {
+        Some(_) => None,
+        None => Some(named(site, &format!("{path}/what"), what, Read::Now)?),
+    };
+    let set = |filter: &ast::ObjectFilter| (site.set)(filter, None);
+    let sets = match shared.with.as_ref() {
+        ast::CharacteristicOperand::Object(_) => {
+            let with = crate::operands::compared_object(&shared.with)?;
+            let object = named(site, &format!("{at}/with/what"), with, Read::Now)?;
+            vec![kir::SetExpr::One { object }]
+        }
+        ast::CharacteristicOperand::MatchingSet(with)
+            if with.quantifier == ast::CharacteristicOperandMatchingSetQuantifier::Any =>
+        {
+            match (present_fields(&with.filter).as_slice(), &with.filter.any_of) {
+                (["any_of"], Some(either)) => either.iter().map(set).collect::<Result<_, _>>()?,
+                _ => vec![set(&with.filter)?],
+            }
+        }
+        _ => return Err(reject()),
+    };
+    let mut shares = (sets.into_iter())
+        .map(|set| {
+            kir::Pred(vec![Atom::SharesValue {
+                characteristic,
+                set,
+            }])
+        })
+        .collect::<Vec<_>>();
+    let filter = match shares.len() {
+        1 => shares.remove(0),
+        _ => kir::Pred(vec![Atom::AnyOf {
+            alternatives: shares,
+        }]),
+    };
+    let does = match (inspected, object) {
+        // CR 701.20e: with no card looked at, nothing is shared.
+        (Some((var, _)), _) => Cond::Exists {
+            set: kir::SetExpr::Revealed {
+                var,
+                filter,
+                except: None,
+            },
+        },
+        (None, Some(object)) => Cond::Satisfies { object, filter },
+        (None, None) => return Err(reject()),
+    };
+    Ok(match denied {
+        true => not(does),
+        false => does,
+    })
+}
+
 /// CR 110.5, 506.4, 608.2h: a thing's tap, face or combat status.
 pub(super) fn status_clause(
     site: &Site<'_>,
@@ -558,6 +633,9 @@ pub(crate) fn status_atom(status: &str) -> Option<Atom> {
         },
         "goaded" => Atom::Designated {
             designation: kir::ObjectDesignation::Goaded,
+        },
+        "prepared" => Atom::Designated {
+            designation: kir::ObjectDesignation::Prepared,
         },
         "attacking" => Atom::Attacking { defender: None },
         "blocking" => Atom::Blocking { attacker: None },

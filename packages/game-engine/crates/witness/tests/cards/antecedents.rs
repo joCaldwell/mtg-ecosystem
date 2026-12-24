@@ -314,3 +314,81 @@ fn a_later_paragraph_names_an_earlier_target_or_the_latest_object() {
         "hand 0=2; has_kw 2=Indestructible; has_kw 3=Indestructible; no_kw 4=Indestructible",
     );
 }
+
+#[test]
+fn conditions_about_a_thing_named_before() {
+    const SADDLE: &str = record!(witness_only "d6780d29-0dd7-4f04-95b8-4ca6a55308f2");
+    const PRIZE: &str = record!(witness_only "a37387f0-9d57-49ff-aa38-2c6b359e8916");
+    const PATROL: &str = record!(witness_only "41618227-a1c9-41e2-b567-7dfb493974c4");
+    run_cases(&[
+        (
+            "\"instead\" does the other thing alone",
+            &[SADDLE, UNIVERSAL_AUTOMATON],
+            "any; 0H Throw from the Saddle; 0B Forest*2; 0B Universal Automaton; 1B Grizzly Bears; libs Forest*8",
+            "cast 0; t 3 | 4; pay 1,2; settle",
+            "pt 3=2/2; ctr 3:+1=1; zone 4=G1",
+        ),
+        (
+            "and what it replaces when it isn't one",
+            &[SADDLE],
+            "any; 0H Throw from the Saddle; 0B Forest*2; 0B Grizzly Bears; 1B Grizzly Bears; libs Forest*8",
+            "cast 0; t 3 | 4; pay 1,2; settle",
+            "pt 3=3/3; ctr 3:+1=0; zone 4=G1",
+        ),
+        (
+            "CR 608.2b: neither, once the one asked about is an illegal target",
+            &[SADDLE],
+            "any; 0H Throw from the Saddle; 0B Forest*2; 0B Grizzly Bears; 1B Grizzly Bears; 0H Unsummon; 0B Island; libs Forest*8",
+            "cast 0; t 3 | 4; pay 1,2; play 5 t=3 pay=6; settle",
+            "zone 3=H0; dmg 4=0; zone 4=B",
+        ),
+        (
+            "a discarded card is asked about where it went",
+            &[PRIZE],
+            "any; 0H Grab the Prize*2; 0H Forest; 0H Grizzly Bears; 0B Mountain*4; libs Forest*8",
+            "cast 0; pay 4,5; pickc 2; settle; chk life 1=40; cast 1; pay 6,7; pickc 3; settle; chk life 0=40",
+            "life 1=38; life 2=38",
+        ),
+        (
+            "CR 701.20e: a kinship look asks whatever the card is",
+            &[PATROL],
+            "0B Winnower Patrol; libs Forest*8",
+            "to_main 3; to_choice; opt y; to_choice; opt y; settle",
+            "ctr 0:+1=0",
+        ),
+        (
+            "and a creature of a shared type is revealed for the counter",
+            &[PATROL, UNIVERSAL_AUTOMATON],
+            "any; 0B Winnower Patrol; libs Universal Automaton*8",
+            "to_main 3; to_choice; opt y; to_choice; opt y; settle",
+            "ctr 0:+1=1",
+        ),
+        (
+            "CR 400.7d: a creature that was cast, and one that was put there",
+            &[
+                record!(witness_only "098a43e3-341d-4b27-8c17-ef5990e21b0a"),
+                record!("a044474a-cd72-4e9d-bd8d-a08f2de9cdc0"),
+            ],
+            "any; 0B Rapid Augmenter; 0H Reanimate; 0B Swamp; 0H Grizzly Bears; 0B Forest*2; 1G Grizzly Bears; libs Forest*8",
+            "play 3 pay=4,5; settle; chk ctr 0:+1=0; play 1 t=6 pay=2; settle",
+            "ctr 0:+1=1",
+        ),
+        (
+            "CR 700.2c: each mode asks about its own target",
+            &[
+                record!(witness_only "ecc435e2-deb1-420a-a79f-01dd08747314"),
+                record!("4c5a2443-a038-44d3-83a4-5e9a6db7b1a7"),
+            ],
+            "any; 0B Frost Titan; 1B Grizzly Bears; 0H Pyroblast*3; 0H Unsummon; 0B Island; 0B Mountain*3; libs Forest*8",
+            "cast 2; t 0; pay 7; settle; cast 3; t 1; pay 8; settle; cast 5; t 1; pay 6; cast 4; mode 0; t s0; pay 9; settle",
+            "zone 0=G0; zone 1=B; zone 5=G0",
+        ),
+        (
+            "a trigger's mode has its own \"if\"",
+            &[record!(witness_only "3759f1de-eda1-4f09-b12b-ea5f5fc731d7")],
+            "any; 0H Federation Field Medic*3; 0B Plains*12; libs Forest*8",
+            "cast 0; pay 3..=6; pass 4; mode 1; settle; chk hand 0=2; cast 1; pay 7..=10; pass 4; mode 0; t 1; settle; cast 2; pay 11..=14; pass 4; mode 1; settle",
+            "hand 0=1",
+        ),
+    ]);
+}

@@ -305,21 +305,19 @@ fn lower_part(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Co
         C::CurrentPhase(now) => players::current_phase(site, path, now)?,
         C::Not(negated) => not(lower_part(site, &format!("{path}/of"), &negated.of)?),
         C::Conditions(group) => conditions_group(site, path, group)?,
-        // CR 601.2: "if you cast it", this permanent's own committed cast.
-        C::WasCast(cast) => match cast.as_ref() {
-            ast::ConditionWasCast {
-                what,
-                by: Some(by),
-                from: None,
-                not_from: None,
-                when: None,
-            } if matches!(**by, ast::PlayerRef::You(_))
-                && board::named(site, &format!("{path}/what"), what, Read::Now)? == Ref::Source =>
-            {
-                kir::HistoryQuery::own_cast().compare(Cmp::AtLeast, 1.into())
-            }
-            _ => return Err(reject("was_cast")),
-        },
+        // CR 601.2: "if you cast it", of the source or the thing that
+        // entered.
+        C::WasCast(cast) => {
+            let of = match board::named(site, &format!("{path}/what"), &cast.what, Read::Now)? {
+                Ref::Source => Some(None),
+                entered @ Ref::EventObject {
+                    role: kir::EventObjectRole::Entered,
+                } => Some(Some(entered)),
+                _ => None,
+            };
+            of.and_then(|of| super::turn_facts::was_cast(cast, of))
+                .ok_or_else(|| reject("was_cast"))?
+        }
         C::Control(control) => {
             let ast::ConditionControl {
                 who,
@@ -409,6 +407,7 @@ fn lower_part(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Co
             }
         }
         C::IsFilter(is) => board::is_filter(site, path, is)?,
+        C::CharacteristicRelation(shares) => board::characteristic_relation(site, path, shares)?,
         C::StrictAttributeExtremum(strict) if let Some(object) = site.object => {
             board::strict_extremum(
                 site,

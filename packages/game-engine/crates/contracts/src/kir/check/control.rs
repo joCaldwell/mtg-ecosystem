@@ -155,6 +155,7 @@ impl Walk<'_, '_> {
         if self.iterated
             || (reads_random && self.random_value)
             || (self.repeated && !verb.fixed_token_recipe())
+            || self.reads_inspected(verb)
         {
             return unaudited("durable result inside an iteration or choice body");
         }
@@ -169,6 +170,14 @@ impl Walk<'_, '_> {
             return unaudited("durable result inside a value choice that does not read it");
         }
         Ok(())
+    }
+
+    /// Whether what `verb` leaves behind would read cards looked at, which
+    /// nothing keeps after the look.
+    fn reads_inspected(&self, verb: &Verb) -> bool {
+        let inspected = |id: &u32| self.bound_kind(*id) == Some(RefKind::Inspected);
+        self.bound.iter().any(|(id, _)| inspected(id))
+            && bound_reads(&Node::Do(verb.clone())).is_none_or(|reads| reads.iter().any(inspected))
     }
 
     /// CR 104.4b, 608.2c: an uncapped repeat must end. It continues only
@@ -401,7 +410,7 @@ impl Walk<'_, '_> {
         self.control_body(then, !delay)?;
         if let Some(otherwise) = otherwise {
             if !self.scan {
-                self.otherwise(condition)?;
+                self.otherwise(condition, otherwise)?;
             }
             self.control_body(otherwise, true)?;
         }

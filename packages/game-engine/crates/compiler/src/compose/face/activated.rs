@@ -32,6 +32,7 @@ pub(super) fn lower_spell_block(
         optional_sentence,
         vars: block.vars,
         trigger: None,
+        targets: &[],
     };
     if modal::declared(effects) {
         if definition.modal_spell.is_some() || paid.is_some() {
@@ -189,6 +190,7 @@ pub(super) fn lower_loyalty_block(
         optional_sentence: false,
         vars: block.vars,
         trigger: None,
+        targets: &[],
     };
     let instructions = (&mut program.instructions, &program.targets[..]);
     control::apply(&peeled, &site, instructions, 0, |prefix| {
@@ -329,6 +331,42 @@ fn lower_priced(
                 .control_player(idx, &face.typed_blocks[idx], path, Context::Activated)
         })?;
     let keyword = keyword.and_then(|k| KeywordAbility::named(k.as_str()));
+    // The whole ability as one that uses the stack.
+    let whole = |peeled: &control::Peeled<'_>| -> Result<ActivatedAbility, Failure> {
+        let lower = |sentences: &[ast::Sentence]| {
+            activation(costs, sentences, timing, idx, printed_costs, block.vars)
+        };
+        let mut ability = lower(&peeled.sentences)?;
+        let site = control::Site {
+            resolution: face.resolution,
+            index: idx,
+            typed: &face.typed_blocks[idx],
+            context: Context::Activated,
+            optional_sentence: false,
+            vars: block.vars,
+            trigger: None,
+            targets: &[],
+        };
+        control::apply(
+            peeled,
+            &site,
+            (&mut ability.program.instructions, &ability.program.targets),
+            0,
+            |prefix| Ok(lower(prefix)?.program.instructions),
+        )?;
+        control::admitted(
+            peeled,
+            &ability.program.instructions,
+            0,
+            &control_env(
+                Context::Activated,
+                ability.functioning_zone,
+                &ability.program.targets,
+                None,
+            ),
+        )?;
+        Ok(ability)
+    };
     // CR 602.2b, 700.2: the stack routes choose modes as
     // the ability is activated.
     if modal::declared(effects) {
@@ -344,16 +382,14 @@ fn lower_priced(
             optional_sentence: false,
             vars: block.vars,
             trigger: None,
+            targets: &[],
         };
         let (mut ability, modal) = modal::lower_ability(
             effects,
             line,
             modal::Header::Activated,
             &site,
-            |sentences| {
-                direct_sentences(sentences)?;
-                activation(costs, sentences, timing, idx, printed_costs, block.vars)
-            },
+            whole,
             None,
             |a: &mut ActivatedAbility| &mut a.program,
         )?;
@@ -394,40 +430,8 @@ fn lower_priced(
         definition.mana_abilities.push(mana);
         return Ok(true);
     }
-    // The whole ability as one that uses the stack.
     let lower_all = |effects: &[ast::Sentence]| {
-        let peeled = control::peel(effects)?;
-        let lower = |sentences: &[ast::Sentence]| {
-            activation(costs, sentences, timing, idx, printed_costs, block.vars)
-        };
-        let mut ability = lower(&peeled.sentences)?;
-        let site = control::Site {
-            resolution: face.resolution,
-            index: idx,
-            typed: &face.typed_blocks[idx],
-            context: Context::Activated,
-            optional_sentence: false,
-            vars: block.vars,
-            trigger: None,
-        };
-        control::apply(
-            &peeled,
-            &site,
-            (&mut ability.program.instructions, &ability.program.targets),
-            0,
-            |prefix| Ok(lower(prefix)?.program.instructions),
-        )?;
-        control::admitted(
-            &peeled,
-            &ability.program.instructions,
-            0,
-            &control_env(
-                Context::Activated,
-                ability.functioning_zone,
-                &ability.program.targets,
-                None,
-            ),
-        )?;
+        let mut ability = whole(&control::peel(effects)?)?;
         if block.producer {
             linked_exile::mark_producer(&mut ability.program.instructions)?;
         }

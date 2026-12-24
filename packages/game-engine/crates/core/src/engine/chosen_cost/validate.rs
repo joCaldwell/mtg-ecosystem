@@ -199,6 +199,7 @@ fn validate_paid_objects(
         }
         let payer = payer.unwrap_or_else(|| paid_by(object));
         let facts = triggers::Frozen {
+            mana_value: None,
             game: txn,
             facts: &object.before,
             token: txn.is_token_card(object.before.components()),

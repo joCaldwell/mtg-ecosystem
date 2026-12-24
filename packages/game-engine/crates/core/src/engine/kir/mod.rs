@@ -469,10 +469,13 @@ pub(super) fn frame_history(
     };
     // CR 608.2h, 707.10: the spell this one names; a copy was never cast.
     if let Some(object) = query.named_cast() {
-        let Ref::Target { slot, member } = object else {
-            return Err("a named cast is an announced spell's".into());
+        cast = match (object, &entry.kind) {
+            (Ref::Target { slot, member }, _) => entry.targets.stack(TargetUse { slot, member }),
+            (_, StackKind::Triggered { witness, .. }) => {
+                super::condition::entrant_cast(txn, witness)
+            }
+            _ => return Err("a named cast is an announced spell's".into()),
         };
-        cast = entry.targets.stack(TargetUse { slot, member });
     }
     txn.read_history(
         query,

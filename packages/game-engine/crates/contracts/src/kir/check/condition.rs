@@ -132,12 +132,16 @@ impl Walk<'_, '_> {
             }
             // CR 608.2h: an announced spell, on the stack or gone from it.
             HistoryWindow::CommittedCast if let Some(object) = query.named_cast() => {
-                let Ref::Target { slot, .. } = object else {
-                    return scope("a named cast is an announced spell's");
+                let spell = match object {
+                    Ref::Target { slot, .. } => {
+                        (self.target(slot)?.stack()).is_some_and(|sorts| !sorts.abilities())
+                    }
+                    // CR 400.7d: what the thing that entered was cast as.
+                    _ => query.entry_cast() && self.env.event.is_some_and(EventPattern::enters),
                 };
-                match self.target(slot)?.stack() {
-                    Some(sorts) if !sorts.abilities() => Ok(()),
-                    _ => scope("a named cast is an announced spell's"),
+                match spell {
+                    true => Ok(()),
+                    false => scope("a named cast is an announced spell's"),
                 }
             }
             // CR 400.7d, 601.2h: the cast of a trigger's event, or the one
@@ -192,7 +196,8 @@ impl Walk<'_, '_> {
                 .iter()
                 .try_for_each(|c| self.condition_operands(c)),
             Cond::Satisfies { object, filter } => {
-                self.expect(object, &[RefKind::Object], "condition object")?;
+                let named = [RefKind::Object, RefKind::StackObject];
+                self.expect(object, &named, "condition object")?;
                 if self.scan {
                     return self.pred(filter);
                 }
@@ -216,8 +221,14 @@ impl Walk<'_, '_> {
         asked(&Counting { walk: self, read }, condition)
     }
 
-    /// CR 608.2c: "otherwise" is a "not": its half needs a sure answer.
-    pub(super) fn otherwise(&self, condition: &Cond) -> Result<(), KirError> {
+    /// CR 608.2c: "otherwise" is a "not": its half needs a sure answer,
+    /// unless it does nothing without the thing asked about.
+    pub(super) fn otherwise(&self, condition: &Cond, half: &Node) -> Result<(), KirError> {
+        if let Cond::Satisfies { object, .. } = condition
+            && acts_only_on(half, object)
+        {
+            return Ok(());
+        }
         let read = Read::Question(Members::NONE);
         denied(&Counting { walk: self, read }, condition)
     }
@@ -256,8 +267,12 @@ impl Walk<'_, '_> {
                 .unwrap_or(FoundOn::CARD),
             // CR 301.5, 303.4, 608.2h: the source permanent's host as it is.
             Ref::AttachedTo if battlefield => FoundOn::PERMANENT,
+            // A player who may be a target instead is no thing to ask about.
             Ref::Target { slot, .. }
-                if self.target(*slot)?.route() == Some(TargetRoute::Object) =>
+                if !matches!(
+                    self.target(*slot)?.route(),
+                    None | Some(TargetRoute::Entity | TargetRoute::Player)
+                ) =>
             {
                 match self.permanent_target(*slot)? {
                     true => FoundOn::PERMANENT,
@@ -367,4 +382,11 @@ impl Walk<'_, '_> {
             && !self.nested_trigger
             && (self.env.event).is_some_and(EventPattern::is_whole_declaration)
     }
+}
+
+/// Whether `half` puts counters on `object` and does nothing else.
+fn acts_only_on(half: &Node, object: &Ref) -> bool {
+    let only = SetExpr::One { object: *object };
+    matches!(half.verb(), Some(Verb::PutCounters { parts })
+        if parts.iter().all(|part| part.on == only && part.amount.as_fixed().is_some()))
 }

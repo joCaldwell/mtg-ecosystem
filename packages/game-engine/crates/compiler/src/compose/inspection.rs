@@ -275,11 +275,17 @@ fn decides(node: &Node) -> bool {
 /// nothing for a card that does not match (`Optional` over `If`). That
 /// rewrite is made only where no later instruction reads the recorded
 /// decision (CR 118.12); one may read whether the card moved, which every
-/// player saw (CR 400.2). Any other decision
+/// player saw (CR 400.2). "If you do" right after it is what accepting does,
+/// so it joins the question. Any other decision
 /// under a condition on the looked-at cards rejects as
 /// `compose.inspection:private_match_decision`.
 fn ask_unconditionally(var: u32, viewer: &kir::PlayerExpr, body: &mut Node) -> Result<(), Failure> {
     if let Node::Seq(members) = body {
+        let mut at = 0;
+        while at + 1 < members.len() {
+            join_accepted(members, at);
+            at += 1;
+        }
         for at in 0..members.len() {
             let (read, later) = members[at..].split_first_mut().expect("a member");
             if (read.kept()).is_none_or(|id| !later.iter().any(|node| reads_decision(node, id))) {
@@ -288,6 +294,60 @@ fn ask_unconditionally(var: u32, viewer: &kir::PlayerExpr, body: &mut Node) -> R
         }
     }
     hidden_match_decides(var, body)
+}
+
+/// CR 608.2c: "If [match], you may [action]. If you do, [more]": the sentence
+/// at `at + 1` moves into the question at `at`, whose only reader it is.
+fn join_accepted(members: &mut Vec<Node>, at: usize) {
+    let Some(id) = members[at].kept() else {
+        return;
+    };
+    let accepted = kir::Cond::Past {
+        of: kir::Past::Kept { id },
+        is: kir::StepDecision::Accepted,
+    };
+    let unread = |node: &Node| {
+        kir::past_reads(node).is_some_and(|reads| !reads.contains(&kir::Past::Kept { id }))
+    };
+    let joins = matches!(
+        &members[at + 1],
+        Node::If { condition, then, otherwise: None } if *condition == accepted && unread(then)
+    ) && members[at + 2..].iter().all(unread);
+    if !joins {
+        return;
+    }
+    let mut later = members.split_off(at + 1);
+    let action = match &mut members[at] {
+        Node::Keep { node, .. } => match node.as_mut() {
+            Node::If {
+                then,
+                otherwise: None,
+                ..
+            } => match then.as_mut() {
+                Node::Optional {
+                    up_to: false, node, ..
+                } => Some(node),
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    };
+    let Some(action) = action else {
+        members.append(&mut later);
+        return;
+    };
+    let mut done = vec![std::mem::replace(action.as_mut(), Node::Seq(vec![]))];
+    let Node::If { then: more, .. } = later.remove(0) else {
+        return;
+    };
+    match *more {
+        Node::Seq(more) => done.extend(more),
+        more => done.push(more),
+    }
+    **action = Node::Seq(done);
+    members.truncate(at + 1);
+    members.append(&mut later);
 }
 
 /// Turn a question under a condition on the cards of `var` into that

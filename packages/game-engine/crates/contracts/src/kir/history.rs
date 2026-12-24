@@ -134,8 +134,8 @@ pub struct HistoryCast {
     pub paid_cost: Option<PaidOptions>,
     #[serde(default, skip_serializing_if = "super::is_false")]
     pub exclude_invocation: bool,
-    /// CR 608.2h: whose [`HistoryWindow::CommittedCast`] is read: an
-    /// announced spell's. The reader's own, or its event's, when absent.
+    /// CR 400.7d, 608.2h: whose [`HistoryWindow::CommittedCast`] is read: an
+    /// announced spell's, or the entering event object's. The reader's own, or its event's, when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub of: Option<super::Ref>,
 }
@@ -576,6 +576,24 @@ impl HistoryQuery {
                 if *filter == HistoryCast { of: filter.of, ..HistoryCast::default() })
     }
 
+    /// CR 400.7d: whether, by whom, whence and when the thing that entered was
+    /// cast.
+    pub fn entry_cast(&self) -> bool {
+        self.window == HistoryWindow::CommittedCast
+            && matches!(self.player, HistoryPlayer::Any | HistoryPlayer::Controller)
+            && self.aggregate == (HistoryAggregate::Count {})
+            && matches!(&self.event, HistoryEvent::Cast { filter }
+            if *filter == HistoryCast {
+                from: filter.from,
+                phase: filter.phase,
+                own_turn: filter.own_turn,
+                of: Some(super::Ref::EventObject {
+                    role: super::EventObjectRole::Entered,
+                }),
+                ..HistoryCast::default()
+            })
+    }
+
     pub fn paid_cost(paid: PaidOptions) -> Self {
         Self::casts(
             HistoryWindow::CommittedCast,
@@ -731,15 +749,16 @@ impl HistoryQuery {
             // or that made the source; of one that has been there since, what
             // it paid.
             Window::CommittedCast => {
-                self.named_cast().is_none()
-                    && (who.event.is_some_and(|event| {
-                        matches!(event, EventPattern::Cast { .. })
-                            || *event == EventPattern::self_enters()
-                            || own()
-                                && (event.reads_own_payment()
-                                    || matches!(event, EventPattern::StepBegins { .. }))
-                    }) || who.paid && own()
-                        || who.entering && self.cast_number())
+                self.entry_cast() && who.event.is_some_and(EventPattern::enters)
+                    || self.named_cast().is_none()
+                        && (who.event.is_some_and(|event| {
+                            matches!(event, EventPattern::Cast { .. })
+                                || *event == EventPattern::self_enters()
+                                || own()
+                                    && (event.reads_own_payment()
+                                        || matches!(event, EventPattern::StepBegins { .. }))
+                        }) || who.paid && own()
+                            || who.entering && self.cast_number())
             }
             Window::CastInProgress => false,
         };
@@ -842,7 +861,7 @@ impl HistoryQuery {
                 if matches!(&filter.paid_cost, Some(PaidOptions::Own(keys)) if keys.is_empty())
                     || self.window == CastInProgress && filter.paid_cost.is_some()
                     || filter.exclude_invocation && !matches!(self.window, Turn | EventPrefix)
-                    || filter.of.is_some() && !self.cast_number()
+                    || filter.of.is_some() && !self.cast_number() && !self.entry_cast()
                 {
                     return Err(error("cast selector is unavailable in this window"));
                 }

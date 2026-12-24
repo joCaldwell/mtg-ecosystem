@@ -210,9 +210,17 @@ pub(in crate::engine) struct Frozen<'a> {
     pub(in crate::engine) token: bool,
     pub(in crate::engine) live: bool,
     pub(in crate::engine) commander: Option<PlayerId>,
+    /// CR 202.3e: a spell's, counting its X.
+    pub(in crate::engine) mana_value: Option<&'a Quantity>,
 }
 
 impl ObjectFacts for Frozen<'_> {
+    fn mana_value(&self) -> Option<Quantity> {
+        Some(match self.mana_value {
+            Some(value) => value.clone(),
+            None => self.facts.characteristics.printed_mana_value(),
+        })
+    }
     fn zone(&self) -> Zone {
         self.facts.zone
     }
@@ -548,6 +556,7 @@ pub(super) fn cast_facts<'a>(
     live: bool,
 ) -> Frozen<'a> {
     Frozen {
+        mana_value: None,
         game: txn,
         facts,
         token: copy,

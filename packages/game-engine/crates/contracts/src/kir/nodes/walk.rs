@@ -314,7 +314,9 @@ impl Node {
                 | Self::BindObjects { .. }
                 | Self::If { .. }
                 | Self::Optional { .. }
-                | Self::Attempt { .. } => true,
+                | Self::Attempt { .. }
+                // CR 701.20: one look performs its body once.
+                | Self::Inspect { .. } => true,
                 // CR 705.1, 706.1: one flip or roll performs its body once;
                 // CR 608.2d: so does one decided value; `index` names the one
                 // option chosen between instructions.

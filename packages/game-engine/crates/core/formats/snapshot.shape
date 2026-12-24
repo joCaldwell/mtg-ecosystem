@@ -998,11 +998,12 @@ $.state.frame.frame.procedure: number
 $.state.frame.frame.stack_id: number
 $.state.frame.frame.target_facts[][] {controller,mana_value,object,plus_one_counters,power}
 $.state.frame.frame.target_facts[][] {controller,mana_value,object,power,toughness}
-$.state.frame.frame.target_facts[][] {controller,mana_value,power}
+$.state.frame.frame.target_facts[][] {controller,mana_value,object,power}
 $.state.frame.frame.target_facts[][].controller: number
 $.state.frame.frame.target_facts[][].mana_value: string
 $.state.frame.frame.target_facts[][].object {attack_ready,characteristics,control_upkeeps,controller,default_controller,keyword_timestamp,keywords,marked_damage,object,owner,plus_one_counters,tapped,zone}
 $.state.frame.frame.target_facts[][].object {attack_ready,characteristics,control_upkeeps,controller,default_controller,keyword_timestamp,marked_damage,object,owner,tapped,zone}
+$.state.frame.frame.target_facts[][].object {attack_ready,characteristics,controller,default_controller,marked_damage,object,owner,tapped,zone}
 $.state.frame.frame.target_facts[][].object.attack_ready: bool
 $.state.frame.frame.target_facts[][].object.characteristics {basic,color_identity,colors,kind,legendary,mana_cost,power,subtypes,toughness}
 $.state.frame.frame.target_facts[][].object.characteristics.basic: bool

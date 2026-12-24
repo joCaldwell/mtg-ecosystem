@@ -1057,6 +1057,10 @@ impl EventPattern {
             active: PlayerExpr::you(Context::Triggered),
         }
     }
+    pub fn enters(&self) -> bool {
+        matches!(self, Self::Enters { .. })
+    }
+
     /// "When this permanent enters" (CR 603.6a, 201.5).
     pub fn self_enters() -> Self {
         Self::Enters {

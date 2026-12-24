@@ -10,7 +10,6 @@ impl Site<'_> {
         body: Node,
         siblings: &Siblings<'_>,
         (moved_before, source_moved): (bool, bool),
-        targets: &[TargetSpec],
     ) -> Result<Node, Failure> {
         if let Kind::Instead {
             path,
@@ -55,7 +54,8 @@ impl Site<'_> {
             if names_result_of(refs, &whole, |at| !at.starts_with(&whole)) {
                 return reject("self_replacement_read");
             }
-            let condition = self.condition(path, condition, None, (true, moved_before))?;
+            let moved = (source_moved, moved_before);
+            let condition = self.condition(path, condition, Some(siblings), moved)?;
             if !*choice {
                 return Ok(Node::If {
                     condition,
@@ -175,7 +175,7 @@ impl Site<'_> {
                         body: Box::new(Node::Seq(Node::paying(id, pay, paid, node).into())),
                     });
                 }
-                let payer = self.payer(path, &condition.who, &node, targets)?;
+                let payer = self.payer(path)?;
                 if *unless && let Some(action) = self.condition_action(condition, &payer) {
                     let mut steps = vec![optional(payer, Box::new(action))?];
                     let asked = Siblings::new(&steps, self.vars);
