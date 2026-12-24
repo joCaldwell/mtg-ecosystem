@@ -73,6 +73,19 @@ fn game_result(
     match (result, players.as_slice()) {
         (_, []) => {}
         (PlayerResult::Wins, [winner]) => {
+            if let (Some(_), &BatchCause::Instruction { stack_id, .. }) =
+                (&txn.table_events, &cause)
+            {
+                // CR 113.7a: the card the stack showed it as, though it has left.
+                let entry = txn.entry(stack_id)?;
+                let oracle_id = (entry.source)
+                    .map(|id| txn.kept_ability_oracle_id(id, entry.source_facts.as_ref()))
+                    .transpose()?
+                    .filter(|oracle| !oracle.is_empty());
+                let source = entry.source.and_then(|id| Some((id, txn.zone(id)?)));
+                let beat = publish::table_events::Beat::Won(*winner, source, oracle_id);
+                txn.table_events.get_or_insert_default().push(beat);
+            }
             txn.finish_game(*winner)?;
             return Ok(true);
         }

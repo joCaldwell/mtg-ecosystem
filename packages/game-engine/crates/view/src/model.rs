@@ -87,12 +87,14 @@ pub enum ManaHint {
         none_short: bool,
     },
     /// A cost announcement's outcomes by candidate index: `short` provably
-    /// can't be paid; `only`, the one outcome left, pays no life and may be
-    /// announced by the host, after which `Answer::Back` is offered.
+    /// can't be paid. `announce` pays no life and may be announced by the
+    /// host, after which `Answer::Back` is offered: it is the one outcome
+    /// left, or the open ones differ only in color and no text reads which
+    /// colors are spent.
     CostOutcomes {
         short: Vec<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        only: Option<u32>,
+        announce: Option<u32>,
     },
     /// The greatest X this player could pay for.
     HighestX {

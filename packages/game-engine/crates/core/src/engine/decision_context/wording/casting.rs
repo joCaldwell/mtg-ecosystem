@@ -180,6 +180,8 @@ pub(in crate::engine) fn declared_options(
 pub(in crate::engine::decision_context) struct ZoneCastOffer {
     pub(in crate::engine::decision_context) keyword: Option<String>,
     pub(in crate::engine::decision_context) price: Option<proposals::OpenPrice>,
+    /// The cost isn't the printed one, or has none, and isn't known yet.
+    pub(in crate::engine::decision_context) price_open: bool,
     pub(in crate::engine::decision_context) terms: Vec<String>,
     pub(in crate::engine::decision_context) permission_oracle_id: Option<String>,
 }
@@ -204,7 +206,15 @@ pub(in crate::engine::decision_context) fn zone_cast_offer(
         let way = proposals::ways_of(txn, (cast.clone(), vec![None]));
         proposals::open_price(txn, way.ok()?.first()?).ok()?
     };
-    let price = quote().filter(|price| {
+    let waits = txn.open_target_cut(cast.source(), viewer, cast.cast_from) != Ok(OpenCut::None);
+    let quoted = quote();
+    let price_open = prices.first() == Some(&None)
+        && (waits
+            || quoted.is_none()
+                && (!printed_route
+                    || cast.face_down
+                    || proposals::price_changes(txn, &cast).unwrap_or_default()));
+    let price = quoted.filter(|price| {
         // CR 702.37c, 708.4: no printed cost says what a face-down cast takes.
         let shown = if cast.face_down {
             true
@@ -222,12 +232,13 @@ pub(in crate::engine::decision_context) fn zone_cast_offer(
                 || price.mana != zero_mana_cost()
                 || payment::term_words(&offer.terms).is_some()
         };
-        shown && txn.open_target_cut(cast.source(), viewer, cast.cast_from) == Ok(OpenCut::None)
+        shown && !waits
     });
     if printed_route || cast.face_down {
-        return Some(ZoneCastOffer {
+        return (price.is_some() || price_open).then_some(ZoneCastOffer {
             keyword: None,
-            price: Some(price?),
+            price,
+            price_open,
             terms: vec![],
             permission_oracle_id: None,
         });
@@ -236,6 +247,7 @@ pub(in crate::engine::decision_context) fn zone_cast_offer(
         keyword: cast_route(&offer)
             .map(|word| keyword_text(txn, viewer, word, card, face == CardFace::Back)),
         price,
+        price_open,
         terms: offered_terms(&offer),
         permission_oracle_id: engine_casting::permission_oracle_id(
             txn,
@@ -245,8 +257,7 @@ pub(in crate::engine::decision_context) fn zone_cast_offer(
     })
 }
 
-/// CR 305.1: the card whose permission this land play uses up or takes
-/// something from.
+/// CR 305.1: the card whose permission this land play is made under.
 pub(in crate::engine::decision_context) fn land_permission_oracle_id(
     txn: &RulesTxn,
     viewer: PlayerId,
@@ -258,8 +269,7 @@ pub(in crate::engine::decision_context) fn land_permission_oracle_id(
         _ => return None,
     };
     let object = txn.current(txn.resolve_handle(viewer, object).ok()?).ok()?;
-    let place = engine_casting::land_permission(txn, viewer, object, face).ok()??;
-    txn.key_oracle_id(place.key).ok()?
+    engine_casting::land_permission_source(txn, viewer, object, face).ok()?
 }
 
 /// CR 108.3, 608.2g: name another player's card only for a chooser

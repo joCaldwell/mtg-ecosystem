@@ -6,7 +6,8 @@ use mtg_contracts::kir::{
 use mtg_contracts::{CardFace, Characteristics, Definition, FunctioningZone, Quantity};
 
 use crate::engine::{
-    FaceDown, Object, ObjectId, PlayerId, RulesTxn, SpellGift, Zone, costs, spell_gifts, triggers,
+    FaceDown, Object, ObjectId, PlayerId, RulesTxn, SpellGift, StackInstance, Zone, costs,
+    spell_gifts, triggers,
 };
 
 use super::{Facts, ReadAt};
@@ -47,7 +48,13 @@ impl RulesTxn {
     /// stack, even when a triggered ability is above it.
     #[inline]
     pub(in crate::engine) fn stack_restricts_actions(&self) -> Result<bool, String> {
-        stack_restricts_actions(self)
+        Ok(stack_restrictor(self)?.is_some())
+    }
+
+    /// The spell that makes [`Self::stack_restricts_actions`] true.
+    #[inline]
+    pub(in crate::engine) fn stack_restrictor(&self) -> Result<Option<&StackInstance>, String> {
+        stack_restrictor(self)
     }
 
     #[inline]
@@ -152,7 +159,7 @@ fn spell_static_rules<'a>(
         .into_iter())
 }
 
-fn stack_restricts_actions(txn: &RulesTxn) -> Result<bool, String> {
+fn stack_restrictor(txn: &RulesTxn) -> Result<Option<&StackInstance>, String> {
     for entry in &txn.state.rules.stack {
         let Some(source) = entry.source.and_then(|source| txn.current(source).ok()) else {
             continue;
@@ -171,10 +178,10 @@ fn stack_restricts_actions(txn: &RulesTxn) -> Result<bool, String> {
                     )
                 })
         {
-            return Ok(true);
+            return Ok(Some(entry));
         }
     }
-    Ok(false)
+    Ok(None)
 }
 
 fn has_uncounterable_static(

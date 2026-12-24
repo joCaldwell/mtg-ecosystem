@@ -532,6 +532,10 @@ pub struct VisibleStackEntry<H = StackHandle, O = ObjectHandle, E = EffectHandle
     pub terms: Option<Vec<mtg_contracts::LockedTerm>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub x: Option<Quantity>,
+    /// CR 707.10: how many copies an ability that counts them makes, as the
+    /// count stands now (storm, CR 702.40a).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copies: Option<Quantity>,
     /// CR 601.2d: the announced share of each target, in target order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub divided: Vec<Quantity>,
@@ -599,6 +603,7 @@ impl<H, O, E> VisibleStackEntry<H, O, E> {
             declared: self.declared,
             terms: self.terms,
             x: self.x,
+            copies: self.copies,
             divided: self.divided,
             hybrid_colors: self.hybrid_colors,
             mana_value: self.mana_value,

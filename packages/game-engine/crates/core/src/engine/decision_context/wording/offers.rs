@@ -1,21 +1,24 @@
 //! Resolution selection prompts and optional/yes-no/payment offer wording.
 
 use super::{
-    PROMPT_LIMIT, casting, choices, counter_name, decline, nouns, payment, replacement,
+    PROMPT_LIMIT, casting, choices, counter_name, decline, menu, nouns, payment, replacement,
     source_name, targets,
 };
-use crate::engine::decision_context::{identified_candidate_object, object_candidate_text};
+use crate::engine::decision_context::{
+    identified_candidate_object, object_candidate_text, reminders,
+};
+use crate::engine::display::capital;
 use crate::engine::{
-    Candidate, CardKind, Decision, DecisionContext, Flag, Frame, HybridPayment, ObjectHandle,
-    ObjectId, PlayerId, Quantity, RulesTxn, Shape, TargetUse, Viewer, Zone, battlefield_entry,
-    frame, kir, replacement::ReplacementChoice,
+    Action, Candidate, CardKind, Decision, DecisionContext, Flag, Frame, HybridPayment,
+    ObjectHandle, ObjectId, PlayerId, Quantity, RulesTxn, Shape, TargetUse, Viewer, Zone,
+    battlefield_entry, frame, kir, replacement::ReplacementChoice,
 };
 use mtg_contracts::{
     Keyword,
     kir::{
-        Atom, AttackEntry, ChoiceBy, ChoiceDomain, Destination, EntryFace, FaceDownEntry,
-        KeywordAction, LibraryPlace, Node, PlayPrice, PlayerExpr, Ref, SetExpr, TokenSpec, Verb,
-        ZoneExpr,
+        Amount, Atom, AttackEntry, ChoiceBy, ChoiceDomain, CombatAct, CombatOther, CombatRule,
+        CombatSays, CombatScope, CostN, Destination, EntryFace, FaceDownEntry, KeywordAction,
+        LibraryPlace, Node, Pay, PlayPrice, PlayerExpr, Ref, SetExpr, TokenSpec, Verb, ZoneExpr,
     },
 };
 
@@ -360,6 +363,7 @@ fn named_step(verb: &Verb) -> Option<String> {
 pub(super) fn action_words(step: &Node) -> Option<(String, &'static str, &'static str)> {
     let (prompt, yes, no) = plain_words(step)?;
     let named = step.verb().and_then(named_step);
+    let named = named.or_else(|| Some(choices::counters_on_chosen(step)? + "?"));
     Some((named.unwrap_or_else(|| prompt.into()), yes, no))
 }
 
@@ -411,6 +415,21 @@ fn plain_words(step: &Node) -> Option<Selection> {
         }) => ("Sacrifice it?", "Sacrifice", "Skip sacrifice"),
         Some(Sacrifice { .. }) => ("Sacrifice a permanent?", "Sacrifice", "Skip sacrifice"),
         Some(Untap { .. }) => ("Untap?", "Untap", "Leave tapped"),
+        // CR 509.1c, 702.39a: the target must block the source if able.
+        Some(SetCombatRules { rules, .. })
+            if matches!(
+                rules.as_slice(),
+                [CombatRule::Declare {
+                    act: CombatAct::Block,
+                    other: CombatOther::Creature {
+                        object: Ref::Source
+                    },
+                    says: CombatSays::Must { .. },
+                }]
+            ) =>
+        {
+            ("Make it block?", "Force block", "Skip block")
+        }
         Some(Tap { .. }) => ("Tap?", "Tap", "Skip tapping"),
         Some(GainLife { .. }) => ("Gain life?", "Gain life", "Skip life gain"),
         Some(LoseLife { .. }) => ("Have them lose life?", "Lose life", "Skip life loss"),
@@ -442,6 +461,9 @@ fn plain_words(step: &Node) -> Option<Selection> {
         Some(CopyCard { .. } | CopyStackObject { .. }) => ("Make a copy?", "Copy", "Don't copy"),
         Some(ChangeFace { .. }) => ("Transform it?", "Transform", "Keep this face"),
         _ if step.proliferate_choice() => ("Proliferate?", "Proliferate", "Skip proliferate"),
+        _ if choices::counters_on_chosen(step).is_some() => {
+            ("Put counters on it?", "Put counters", "Skip counters")
+        }
         _ if matches!(
             step,
             Node::Choose {
@@ -478,8 +500,18 @@ fn unless_decline(payer: &PlayerExpr, body: &Node) -> Option<(&'static str, Stri
     if let Node::Optional { node, .. } = step {
         return matches!(first_step(node).verb(), Some(Verb::Draw { .. })).then(draw);
     }
+    if let Some(words) = choices::counters_on_chosen(step).filter(|_| payer.is_you()) {
+        return Some(("Pay this cost?", words));
+    }
     let words = match step.verb()? {
         Verb::Draw { .. } => return Some(draw()),
+        Verb::Sacrifice {
+            player,
+            what: SetExpr::One {
+                object: Ref::Source,
+            },
+            ..
+        } if player == payer => "Sacrifice it".into(),
         Verb::Discard {
             player,
             amount,
@@ -610,7 +642,7 @@ pub(in crate::engine) fn answer_words(
         && payment.for_.resume().is_some()
     {
         let bought = txn.bought_at(task).ok()?;
-        let (_, yes, no) = payment_offer(payment.cost(), node, bought);
+        let (_, yes, no) = payment_offer(txn, payment.cost(), node, bought);
         return Some(if accepted { yes } else { no });
     }
     let (words, no) = optional_words(txn, task, node);
@@ -682,7 +714,8 @@ fn step_words(node: &Node) -> Option<StepWords> {
             if !steps.iter().all(own) {
                 return alone("Skip both", true);
             }
-            // Where the one card ends up is on the button.
+            // Where the one card ends up is on the button, and declining
+            // leaves it where it is.
             if single
                 && steps
                     .iter()
@@ -690,7 +723,7 @@ fn step_words(node: &Node) -> Option<StepWords> {
             {
                 return Some(StepWords {
                     yes: joined(yes, and),
-                    ..alone("Skip both", true)?
+                    ..alone(no, true)?
                 });
             }
             Some(StepWords {
@@ -733,7 +766,10 @@ fn optional_words(
             no: "Skip draw",
             several: false,
         }),
-        _ => step_words(node),
+        _ => step_words(node).map(|words| StepWords {
+            prompt: drawn_now(txn, task, node, &words.prompt).unwrap_or(words.prompt),
+            ..words
+        }),
     };
     let decline = task.on_decline(txn);
     let several = words.as_ref().is_some_and(|words| words.several);
@@ -751,6 +787,23 @@ fn optional_words(
     }
     .or_else(|| words.as_ref().map(|words| words.no.to_owned()));
     (words.map(|words| (words.prompt, words.yes)), no)
+}
+
+/// CR 608.2h: the draw `prompt` asks for with the number its text works out.
+fn drawn_now(txn: &RulesTxn, task: &kir::Task, node: &Node, prompt: &str) -> Option<String> {
+    let Some(Verb::Draw { amount, .. }) = optional_step(node)?.verb() else {
+        return None;
+    };
+    let mtg_contracts::kir::Resolved::Present(count) = txn.evaluated_amount(task, amount).ok()?
+    else {
+        return None;
+    };
+    (prompt == "Draw cards?").then(|| {
+        format!(
+            "Draw {}?",
+            nouns::Noun::plain("card").counted(count.to_u32(), false)
+        )
+    })
 }
 
 fn optional_step(node: &Node) -> Option<&Node> {
@@ -776,9 +829,10 @@ fn named_prompt(
 ) -> Option<String> {
     let step = optional_step(node)?;
     // Two joined steps may each mean another object.
-    let verb = step
-        .verb()
-        .filter(|_| action_words(step).is_some_and(|words| words.0 == prompt))?;
+    let verb = step.verb().filter(|verb| {
+        matches!(verb, Verb::SetCombatRules { .. })
+            || action_words(step).is_some_and(|words| words.0 == prompt)
+    })?;
     if let Verb::Move { what, to } = verb {
         // Two joined moves can share these words.
         if matches!(node, Node::Optional { node, .. } if !moves_one(node)) {
@@ -804,7 +858,10 @@ fn named_prompt(
     }
     // CR 115.1, 400.7: the pronoun names the verb's own announced
     // operand, never a host or another target of the same instruction.
-    let stem = prompt.strip_suffix(" it?")?;
+    let (stem, rest) = prompt.split_once(" it")?;
+    if !rest.starts_with([' ', '?']) {
+        return None;
+    }
     let target_slot = |set: &SetExpr| match set {
         SetExpr::One {
             object: Ref::Target { slot, member },
@@ -817,6 +874,10 @@ fn named_prompt(
     };
     let at = match verb {
         Verb::Destroy { what, .. } => target_slot(what)?,
+        Verb::SetCombatRules {
+            affects: CombatScope::Target { target },
+            ..
+        } => target_slot(target)?,
         Verb::PutCounters { .. } => target_slot(&verb.sole_counter_part()?.on)?,
         Verb::Attach {
             what: Ref::Target { slot, member },
@@ -836,7 +897,16 @@ fn named_prompt(
         return None;
     }
     let handle = txn.handle_for(viewer, id).ok()?;
-    prompt_with_name(stem, object_candidate_text(txn, viewer, &handle, false))
+    let name = object_candidate_text(txn, viewer, &handle, false);
+    let named = format!("{stem} {name}{rest}");
+    // What else the step does stays on the button when the name leaves no room.
+    let short = rest
+        .split_once(" and ")
+        .map(|(first, _)| format!("{stem} {name}{first}?"));
+    [Some(named), short]
+        .into_iter()
+        .flatten()
+        .find(|words| words.chars().count() <= PROMPT_LIMIT)
 }
 
 /// Whether every move in `node` is of one card: a later move may only take
@@ -884,6 +954,7 @@ fn question_subject(
 /// What the payer of `cost` at `node` is asked, and what the step after it
 /// does about the answer ([`Node::bought`]).
 fn payment_offer(
+    txn: &RulesTxn,
     cost: &mtg_contracts::kir::LockedCost,
     node: &Node,
     bought: Option<(&mtg_contracts::kir::Pay, bool, &Node)>,
@@ -915,12 +986,95 @@ fn payment_offer(
         None
     };
     let (prompt, decline) = alternative.unwrap_or_else(|| ("Pay this cost?", skip.into()));
+    let each = paid_per_counter(txn, node);
     let Some(cost) = action else {
-        return (prompt.into(), verb.into(), decline);
+        let prompt = each.unwrap_or_else(|| prompt.into());
+        return (prompt, verb.into(), decline);
     };
-    let prompt = format!("{cost}?");
+    let prompt = each.unwrap_or_else(|| format!("{cost}?"));
     let commit = if object.is_some() { verb.into() } else { cost };
     (prompt, commit, decline)
+}
+
+/// CR 702.24a: "Pay for 3 age counters?" when the cost is paid once each.
+fn paid_per_counter(txn: &RulesTxn, node: &Node) -> Option<String> {
+    let Node::Pay(Pay {
+        times:
+            Some(CostN::Is(
+                times @ Amount::CountersOn {
+                    counter: Some(counter),
+                    ..
+                },
+            )),
+        ..
+    }) = node
+    else {
+        return None;
+    };
+    let count = txn.kernel_amount(txn.kernel_root().ok()?, times).ok()?;
+    let noun = format!("{} counter", counter_name(counter));
+    let words = nouns::Noun::plain(&noun).counted(count.to_u32(), false);
+    Some(format!("Pay for {words}?")).filter(|words| words.chars().count() <= PROMPT_LIMIT)
+}
+
+/// Whether this resolution has performed a step before `task`'s.
+fn follows_a_step(txn: &RulesTxn, task: &kir::Task) -> bool {
+    txn.kernel_root().is_ok_and(|root| root.cursor > 0) || task.path().iter().any(|&at| at > 0)
+}
+
+/// CR 608.2c-d: the printed line from its first later "may" sentence on, when
+/// no sentence before that one offers anything.
+fn from_may(line: &str) -> Option<String> {
+    let start = line.match_indices(". ").find_map(|(at, stop)| {
+        let rest = &line[at + stop.len()..];
+        let sentence = rest.split(". ").next()?.to_lowercase();
+        (sentence.starts_with("you may ") || sentence.starts_with("then you may "))
+            .then_some(at + stop.len())
+    })?;
+    if line[..start].to_lowercase().contains("may ") {
+        return None;
+    }
+    let rest = &line[start..];
+    Some(capital(rest.strip_prefix("Then ").unwrap_or(rest)))
+}
+
+/// CR 107.3b: a card cast without paying its mana cost has X 0.
+fn say_x_is_zero(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionContext) {
+    for (candidate, label) in d.candidates.iter().zip(&mut ctx.candidates) {
+        if let Candidate::Action {
+            action: Action::Cast { card },
+        } = candidate
+            && let Ok(id) = txn.resolve_handle(d.player, card)
+            && identified_candidate_object(txn, d.player, id).is_some()
+            && txn
+                .proposal_definition(id, false)
+                .is_ok_and(|definition| definition.announces_x())
+        {
+            label.text.push_str(" with X = 0");
+        }
+    }
+}
+
+/// CR 702.98a, 702.136a: the keyword that offers the counter, and which of
+/// several this one is. Only riot and unleash offer one.
+fn entry_keyword(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    entrant: ObjectId,
+    otherwise: &[Keyword],
+    instance: u32,
+) -> String {
+    let keyword = if otherwise.is_empty() {
+        "Unleash"
+    } else {
+        "Riot"
+    };
+    let line = reminders::with_reminder(keyword.into());
+    let asks = battlefield_entry::entry_counter_asks(txn, entrant, viewer).unwrap_or_default();
+    match asks.iter().position(|&asked| asked == instance) {
+        Some(at) if asks.len() > 1 => format!("{} of {} · {line}", at + 1, asks.len()),
+        _ => line.into_owned(),
+    }
 }
 
 pub(super) fn optional(
@@ -965,7 +1119,7 @@ pub(super) fn optional(
                     .then(|| payment.due());
                     ctx.about = question_subject(txn, d.player, task, node);
                     let bought = txn.bought_at(task).ok().flatten();
-                    payment_offer(payment.cost(), node, bought)
+                    payment_offer(txn, payment.cost(), node, bought)
                 } else {
                     offer("Pay this cost?", "Pay", "Don't pay")
                 }
@@ -982,7 +1136,25 @@ pub(super) fn optional(
                 {
                     let stated = cost.as_ref().and_then(PlayPrice::stated_mana);
                     mana = stated.filter(|mana| !mana.is_zero()).cloned();
-                    casting::play_offer(txn, task, d, ctx, *action, *any_number)
+                    if cost.is_some() {
+                        say_x_is_zero(txn, d, ctx);
+                    }
+                    let (prompt, yes, no) =
+                        casting::play_offer(txn, task, d, ctx, *action, *any_number);
+                    // What happens to the card it would have cast (CR 701.57a).
+                    let no = match next_step(txn, task).and_then(Node::verb) {
+                        Some(Verb::Move {
+                            what: kept @ SetExpr::Past { .. },
+                            to: Destination::OwnerHand,
+                        }) if node.verb().is_some_and(
+                            |verb| matches!(verb, Verb::Play { what, .. } if what == kept),
+                        ) =>
+                        {
+                            "Put into hand".into()
+                        }
+                        _ => no,
+                    };
+                    (prompt, yes, no)
                 } else {
                     let (words, decline) = optional_words(txn, task, node);
                     if let (Some((prompt, yes)), Some(no)) = (words, &decline) {
@@ -1012,12 +1184,14 @@ pub(super) fn optional(
                 Some(ReplacementChoice::EntryQuestion {
                     question:
                         kir::EntryQuestion::Counters {
+                            entrant,
                             counter,
                             count,
                             otherwise,
-                            ..
+                            instance,
                         },
                 }) => {
+                    ctx.detail = Some(entry_keyword(txn, d.player, *entrant, otherwise, *instance));
                     let counters = match count.to_u32() {
                         Some(1) => format!("a {} counter", counter_name(counter)),
                         _ => format!("{count} {} counters", counter_name(counter)),
@@ -1025,7 +1199,7 @@ pub(super) fn optional(
                     let words: Vec<_> = otherwise.iter().filter_map(Keyword::words).collect();
                     let no = match words.is_empty() {
                         true => "No counter".into(),
-                        false => crate::engine::display::capital(&words.join(", ")),
+                        false => capital(&words.join(", ")),
                     };
                     offer(
                         &format!("Enter with {counters}?"),
@@ -1037,6 +1211,25 @@ pub(super) fn optional(
             },
         }
     };
+    let mut prompt = prompt;
+    if let Frame::Kernel { task } = frame
+        && let Some(node @ Node::Optional {
+            chooser, node: step, ..
+        }) = node
+        // Another player's "may" is not the line's "you may".
+        && chooser.is_you()
+        && follows_a_step(txn, task)
+        && let Some(open) = (ctx.instruction.as_ref()).and_then(|line| from_may(&line.text))
+    {
+        ctx.detail = Some(open);
+        // The source's name says less than what is left to do.
+        if prompt == use_source(txn, d.player, ctx).0
+            && optional_step(node).is_some()
+            && let Some(words) = menu::action_words(first_step(step), &[], PROMPT_LIMIT - 1)
+        {
+            prompt = words + "?";
+        }
+    }
     let prompt = if prompt == "Pay this cost?"
         && let Some(handle) = &ctx.about
     {

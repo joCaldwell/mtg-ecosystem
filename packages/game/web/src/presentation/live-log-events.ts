@@ -1,5 +1,6 @@
 import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
 import { DESIGNATED, rollLine } from '@multiverse/game-ui/badges';
+import { costText, costTotal } from '../mana/cost.ts';
 import { COLOR_WORDS } from './live-faces.ts';
 import { causer, END_WORDS, eventAt, ZONE_WORDS, type Draft, type Lines, type Offer } from './live-log-drafts.ts';
 import { seatHandle, type View } from './live-printings.ts';
@@ -349,6 +350,12 @@ export function combat(lines: Lines, before: View, view: View, was: ReadonlyMap<
     }
     for (const { player, head, objects } of groups.values()) lines.add(player, [...head, ' with ', ...list(objects)], {}, lines.latest());
   };
+  // CR 508.1h-j, 509.1d-f: what core says its player paid for a declaration.
+  const paid = (cost: Extract<VisibleTableEvent, { kind: 'attackers_declared' }>['paid'], by: string | undefined, to: string) => {
+    const payer = by ? object(by)?.controller : undefined;
+    const said = cost ? [...costTotal(cost.mana) ? [costText(cost.mana)] : [], ...cost.life ? [`${cost.life} life`] : []].join(' and ') : '';
+    if (said && payer !== undefined) lines.add(payer, [`Paid ${said} ${to}`], {}, lines.latest());
+  };
   if (!events.length) {
     const prior = new Map(before.combat.map((attack) => [attack.attacker, attack]));
     declare(view.combat.filter((a) => !prior.has(a.attacker)),
@@ -357,8 +364,8 @@ export function combat(lines: Lines, before: View, view: View, was: ReadonlyMap<
   }
   for (const [i, e] of events.entries()) {
     lines.at = i;
-    if (e.kind === 'attackers_declared') declare(e.attacks, []);
-    if (e.kind === 'blockers_declared') declare([], e.blocks);
+    if (e.kind === 'attackers_declared') { declare(e.attacks, []); paid(e.paid, e.attacks[0]?.attacker, 'to attack'); }
+    if (e.kind === 'blockers_declared') { declare([], e.blocks); paid(e.paid, e.blocks[0]?.blocker, 'to block'); }
   }
   lines.at = undefined;
 }
@@ -457,16 +464,18 @@ export function handed(lines: Lines, view: View, was: ReadonlyMap<string, Visibl
 
 /** Cards already in a library put on one end (CR 401.4), each named only when
  * core says this seat was shown it, the rest a count. The owner who chose their order reads them top first. */
-export function placed(lines: Lines, events: readonly VisibleTableEvent[]): void {
+export function placed(lines: Lines, view: View, events: readonly VisibleTableEvent[]): void {
   for (const [i, e] of events.entries()) {
     if (e.kind !== 'library_placed') continue;
     const cards = e.cards.map((oracle_id) => ({ oracle_id })), rest = e.count - cards.length;
     // One card has no order; equal cards apart in an order are each said.
     const ordered = e.ordered && cards.length > 1;
     const what: LogPart[] = ordered ? cards.flatMap((card, k): LogPart[] => [...(k ? [', '] : []), cardPart(card)]) : cards.length ? list(cards, rest) : [plural(e.count, 'card')];
-    const where = `${END_WORDS[e.end]}${ordered ? ', in this order' : ''}`;
+    // Another player may have chosen (core's `actor`): their line, then whose library it is.
+    const by = e.actor ?? e.owner, end = by === e.owner ? END_WORDS[e.end] : END_WORDS[e.end].replace('the library', `${seatOwns(view, e.owner)} library`);
+    const where = `${end}${ordered ? ', in this order' : ''}`;
     lines.at = i;
-    lines.add(e.owner, ['Put ', ...what, where], { did: { what: 'keyword', cards, n: e.count, phrase: ['put ', ...what, where] } });
+    lines.add(by, ['Put ', ...what, where], { did: { what: 'keyword', cards, n: e.count, phrase: ['put ', ...what, where] } });
   }
 }
 
@@ -501,20 +510,36 @@ export function searched(lines: Lines, view: View, events: readonly VisibleTable
   lines.add(own, [said], { did: { what: 'keyword', cards: [], phrase: [phrase] } });
 }
 
-/** A permanent attached to another (CR 701.3a), as the views show it: core sends no event for it. It reads
- * under the one resolution of the step that has either as its source or a target; one that entered attached says so already. */
-export function attached(lines: Lines, before: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
-  for (const o of now.values()) {
-    const host = now.get(o.attached_to ?? ''), prior = was.get(o.handle);
-    if (!host || o.phased_out || prior?.zone.zone !== 'battlefield' || prior.attached_to === o.attached_to) continue;
-    const from = (row: View['stack'][number]) => row.ability?.source.announced ?? row.triggered?.source?.announced ?? row.spell;
-    const by = events.flatMap((e, at) => {
-      const row = e.kind === 'departed' && e.outcome.result === 'resolved' ? before.stack.find((r) => r.handle === e.handle) : undefined;
-      return row && (from(row) === o.handle || row.targets.some((t) => t.entity === 'object' && [o.handle, host.handle].includes(t.object.announced))) ? [{ at, own: from(row) === o.handle }] : [];
-    });
-    const only = by.length === 1 ? by[0]! : null;
-    lines.at = only?.at;
-    lines.add(o.controller, ['Attached ', { object: o }, ' to ', { object: host }], { did: { what: 'keyword', cards: [o], phrase: ['attached ', ...(only?.own ? [] : [{ object: o }, ' ']), 'to ', { object: host }] } });
+/** A permanent that became attached (CR 701.3a), at core's event for it. One that resolved as a spell onto
+ * what it now enchants says so already: its cast named the target. */
+export function attached(lines: Lines, before: View, view: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+  const object = (h: string) => now.get(h) ?? was.get(h);
+  for (const [i, e] of events.entries()) {
+    if (e.kind !== 'attached' || events.some((d) => d.kind === 'departed' && d.successor === e.object)) continue;
+    const o = object(e.object), host = e.to.entity === 'object' ? object(e.to.object) : undefined;
+    if (!o || (e.to.entity === 'object' && !host)) continue;
+    const on: LogPart = e.to.entity === 'player' ? seatWords(view, e.to.player) : { object: host! };
+    // Its own ability's digest names it already.
+    const row = before.stack.find((r) => lines.causes[i] === `r:${r.handle}`), own = (row?.ability?.source.announced ?? row?.triggered?.source?.announced) === o.handle;
+    lines.at = i;
+    lines.add(o.controller, ['Attached ', { object: o }, ' to ', on], { did: { what: 'keyword', cards: [o], phrase: ['attached ', ...(own ? [] : [{ object: o }, ' ']), 'to ', on] } });
+  }
+  lines.at = undefined;
+}
+
+/** A counter that did nothing, its target one that can't be countered (CR 101.2, 701.6a). */
+export function uncountered(lines: Lines, before: View, view: View, events: readonly VisibleTableEvent[], name: (row: View['stack'][number], at: View) => LogPart | null | undefined): void {
+  const said = (handle: string) => {
+    const now = view.stack.find((r) => r.handle === handle), row = before.stack.find((r) => r.handle === handle) ?? now;
+    return row && { player: row.controller, name: name(row, now === row ? view : before) };
+  };
+  for (const [i, e] of events.entries()) {
+    if (e.kind !== 'counter_failed') continue;
+    const target = said(e.handle), by = said(e.by);
+    if (!target?.name) continue;
+    lines.at = i;
+    const what: LogPart[] = ["couldn't counter ", target.name];
+    lines.add((by ?? target).player, by?.name ? [by.name, ' ', ...what] : [target.name, " couldn't be countered"], { did: { what: 'keyword', cards: [], phrase: what } });
   }
   lines.at = undefined;
 }

@@ -84,6 +84,28 @@ export function paidRows(progress: PaymentProgress, owed: ManaCost): PaidRow[] {
     ...progress.generic.map((paid) => ({ ...paid, pays: 'generic' as const })),
     ...progress.funded.flatMap(({ source, paid }) => paid.map((mana) => ({ ...mana, pays: { source } })))];
 }
+/** The planned sources core still waits to have paid, newest last: `planned` in order, less those `funded` once for each use. */
+export function waitingSources(planned: readonly string[], costs: (source: string) => boolean, { funded }: Pick<PaymentProgress, 'funded'>): string[] {
+  const paid = funded.map(({ source }) => source);
+  return planned.filter((id) => { const at = paid.indexOf(id); if (at >= 0) paid.splice(at, 1); return at < 0 && costs(id); });
+}
+/** The sources whose mana paid `id`'s own cost by core's count, and theirs in turn; `only`: those whose mana all went there. */
+export function funders(id: string, rows: readonly PaidRow[], only = false): string[] {
+  const of = (row: PaidRow) => row.from.from === 'step' ? row.from.source : null, into = (row: PaidRow) => !paysPart(row.pays) && row.pays.source === id;
+  const own = [...new Set(rows.flatMap((row) => into(row) ? of(row) ?? [] : []))].filter((source) => source !== id && (!only || rows.every((row) => of(row) !== source || into(row))));
+  return own.flatMap((source) => [source, ...funders(source, rows, only)]);
+}
+/** Display only, and gone once core sends what a waiting source is still owed: core tells `step`'s whole `cost`, less the
+ * reserve mana picked for it, until all of it is paid. This is that less what each of the `picks` for it adds and no other
+ * source took by core's `rows`, or all of it where a pick or the cost isn't plain. */
+export function stillOwed(cost: ManaCost, step: string, picks: readonly Production[], rows: readonly PaidRow[]): ManaCost {
+  if (cost.parts?.length || picks.some(({ mana }) => !mana.length)) return cost;
+  const colored = [...cost.colored], elsewhere = rows.flatMap(({ from, color, amount, pays }) =>
+    from.from === 'step' && !paysPart(pays) && pays.source !== step ? Array<string>(Number(amount)).fill(`${from.source} ${color}`) : []);
+  const takes = (list: string[], one: string) => { const at = list.indexOf(one); if (at >= 0) list.splice(at, 1); return at >= 0; };
+  const rest = picks.flatMap(({ plan, mana }) => mana.filter((color) => !takes(elsewhere, `${plan.source} ${color}`))).filter((color) => !takes(colored, color));
+  return { ...cost, colored, generic: String(Math.max(0, Number(cost.generic) - rest.length)) };
+}
 /** The reserve mana core spent by itself, as the player's own picks, or the mana `made` by a source used since. Mana
  * with a rule never pays a source's own cost by hand. */
 export function heldMana(rows: readonly PaidRow[], pool: ManaPool, made?: Production): HeldMana[] {
@@ -191,7 +213,7 @@ export function hybridPick(decision: Decision, halves: readonly HybridPayment[])
   return index === undefined ? null : { answer: 'pick', picks: [[index]] };
 }
 /** A mana option's own cost, hybrid symbols included; empty when it has none. */
-export function optionCostText(option: ManaOption): string {
+export function optionCostText(option: Pick<ManaOption, 'cost' | 'hybrid'>): string {
   const hybrid = (option.hybrid ?? []).map(h => `{${hybridToken(h)}}`).join('');
   const mana = option.cost && (costTotal(option.cost) || !hybrid) ? costText(option.cost) : '';
   return mana + hybrid;
@@ -327,6 +349,10 @@ function effectText(e: ManaEffect, name: string): string {
     case 'damage': return e.amount ? `${e.amount} damage` : 'damage';
     case 'life': return e.amount ? `${e.amount} life` : 'life';
     case 'sacrifice': return e.source ? `sacrifice ${name}` : 'sacrifice';
+    case 'exile': return e.source ? `exile ${name}` : 'exile';
+    case 'return_to_hand': return `return ${e.source ? name : 'another'} to hand`;
+    case 'discard': return 'discard';
+    case 'last_use': return `the only use of ${name}`;
     case 'tap_other': return 'tap another';
     case 'remove_counters': return 'remove counters';
     case 'energy': return `${e.amount} energy`;
@@ -357,9 +383,9 @@ export const canPayWith = (productions: readonly Production[]) =>
 export function planEffects(plan: readonly Production[]): string[] {
   const totals = new Map<string, bigint>(), gone = new Map<string, number>();
   const said = plan.flatMap((p) => p.ability.effects?.length ? p.ability.effects.flatMap((e) => {
-    if (e.effect === 'sacrifice') {
+    if (e.effect === 'sacrifice' || e.effect === 'exile' || e.effect === 'return_to_hand') {
       // A source that goes counts under its name, anything else it takes as one count.
-      const key = e.source ? p.name : '', n = gone.get(key) ?? 0;
+      const key = `${e.effect}:${e.source ? p.name : ''}`, n = gone.get(key) ?? 0;
       gone.set(key, n + 1);
       return n ? [] : [() => `${effectText(e, p.name)}${gone.get(key)! > 1 ? ` ×${gone.get(key)}` : ''}`];
     }

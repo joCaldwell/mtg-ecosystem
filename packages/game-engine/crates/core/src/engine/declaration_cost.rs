@@ -110,15 +110,15 @@ impl Declaration {
 }
 
 impl RulesTxn {
-    /// CR 508.1d, 509.1c: whether declaring `creature` alone at each
-    /// destination costs mana, so that no requirement can oblige it.
+    /// CR 508.1d, 509.1c: what declaring `creature` alone at each
+    /// destination costs. No requirement can oblige one with a price.
     #[inline]
-    pub(super) fn charged(
+    pub(super) fn declaration_prices(
         &self,
         creature: ObjectId,
         destinations: &[Destination],
-    ) -> Result<Vec<bool>, String> {
-        charged(self, creature, destinations)
+    ) -> Result<Vec<ManaPrice>, String> {
+        declaration_prices(self, creature, destinations)
     }
 
     /// Quote the declaring seat's proposed choices without mutating the game.
@@ -163,6 +163,16 @@ impl RulesTxn {
     #[inline]
     pub(super) fn undo_declaration_taps(&mut self) -> Result<(), String> {
         undo_declaration_taps(self)
+    }
+}
+
+/// The price of `row`'s `charge` in the declaration question.
+pub(super) fn charge(price: ManaPrice, row: u32, charge: u32) -> mtg_view::DeclarePrice {
+    mtg_view::DeclarePrice {
+        row,
+        charge,
+        mana: price.base,
+        hybrid: price.hybrid,
     }
 }
 
@@ -240,22 +250,22 @@ fn price(
     Ok(total.unwrap_or_else(ManaPrice::default))
 }
 
-fn charged(
+fn declaration_prices(
     txn: &RulesTxn,
     creature: ObjectId,
     destinations: &[Destination],
-) -> Result<Vec<bool>, String> {
+) -> Result<Vec<ManaPrice>, String> {
     let taps = match destinations {
         [Some(_), ..] => declaration_taps(txn, [creature])?,
         _ => vec![],
     };
-    let charged = read_tapped(txn, Asked::Price, &taps, |state, live| {
+    let prices = read_tapped(txn, Asked::Price, &taps, |state, live| {
         destinations
             .iter()
-            .map(|to| Ok(!creature_cost(state, live, creature, *to)?.is_free()))
+            .map(|to| creature_cost(state, live, creature, *to))
             .collect()
     })?;
-    Ok(charged.unwrap_or_else(|| vec![false; destinations.len()]))
+    Ok(prices.unwrap_or_else(|| vec![ManaPrice::default(); destinations.len()]))
 }
 
 fn creature_cost(

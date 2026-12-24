@@ -1,3 +1,4 @@
+import { validateUploadedReplay } from "../server/replay.ts";
 import { gameApplication } from "../server/index.ts";
 import { playableList } from "../server/playable.ts";
 import { createHash } from "node:crypto";
@@ -484,6 +485,10 @@ test("archived replay: owner/UI boundary, late completion, untrusted rejection, 
     // Host completes -> saveReplay reconciles late completion without trusting upload.
     f.setStatus({ outcome: { kind: "win", winner: 0 } });
     assert.deepEqual(await f.coordinator.saveReplay(OWNER, id, gz(packed), true), { saved: true, kept: false });
+    const boardGame = { ...await f.coordinator.get(OWNER, id), bots: null };
+    const boardReplay = { ...packed, read: { ...packed.read, profile: "commander-board" } };
+    assert.doesNotThrow(() => validateUploadedReplay(gz(boardReplay), true, boardGame));
+    assert.throws(() => validateUploadedReplay(gz(packed), true, boardGame), { status: 400 });
     // Owner recap gets lightweight summary; foreign and agent calls are refused.
     assert.deepEqual((await f.coordinator.recap(OWNER, id)).replay, { rounds: [0, 1, 2], partial: false });
     await assert.rejects(f.coordinator.getReplay(foreign, id), { status: 404 });

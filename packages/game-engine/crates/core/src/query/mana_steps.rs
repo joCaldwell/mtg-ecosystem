@@ -1,7 +1,7 @@
 //! CR 605.1a, 605.3b: what the steps of a mana ability after its mana do, as a
 //! payment offer tells them and as the rest of the payment must expect them.
 use crate::engine::decision_context::verb_words;
-use mtg_contracts::kir::{DamageTo, InstallableRule, SetExpr};
+use mtg_contracts::kir::{Cond, DamageTo, InstallableRule, SetExpr};
 use mtg_contracts::kir::{Node, Ref, Verb};
 use mtg_contracts::{Instruction, ManaAbility, Quantity};
 use mtg_view::{ManaEffect, ManaSteps};
@@ -72,24 +72,47 @@ pub(crate) fn life_gained(ability: &ManaAbility) -> Vec<Option<Quantity>> {
 /// What the steps of a mana ability mean to the player who activates it, and
 /// each step, its damage as printed.
 pub(crate) fn step_effects(steps: &[Instruction]) -> (ManaSteps, Vec<ManaEffect>) {
+    step_effects_if(steps, &|_| None)
+}
+
+/// [`step_effects`] without the steps `holds` knows won't happen. `None`:
+/// the condition may go either way.
+pub(crate) fn step_effects_if(
+    steps: &[Instruction],
+    holds: &dyn Fn(&Cond) -> Option<bool>,
+) -> (ManaSteps, Vec<ManaEffect>) {
     let mut effects = vec![];
-    let class =
-        (steps.iter()).map(|Instruction::Kernel { node, .. }| step(node, false, &mut effects));
+    let class = (steps.iter())
+        .map(|Instruction::Kernel { node, .. }| step(node, false, holds, &mut effects));
     (class.max().unwrap_or_default(), effects)
 }
 
 /// `guarded`: the step may not happen, as its condition says.
-fn step(node: &Node, guarded: bool, effects: &mut Vec<ManaEffect>) -> ManaSteps {
+fn step(
+    node: &Node,
+    guarded: bool,
+    holds: &dyn Fn(&Cond) -> Option<bool>,
+    effects: &mut Vec<ManaEffect>,
+) -> ManaSteps {
     let verb = match node {
         Node::Seq(steps) => {
-            let class = steps.iter().map(|node| step(node, guarded, effects));
+            let class = steps.iter().map(|node| step(node, guarded, holds, effects));
             return class.max().unwrap_or_default();
         }
         Node::If {
-            then, otherwise, ..
+            condition,
+            then,
+            otherwise,
+            ..
         } => {
-            let class = [Some(then), otherwise.as_ref()].into_iter().flatten();
-            let class = class.map(|node| step(node, true, effects));
+            let holds_now = holds(condition);
+            let branches = [
+                (holds_now != Some(false)).then_some(then),
+                otherwise.as_ref().filter(|_| holds_now != Some(true)),
+            ];
+            let guarded = guarded || holds_now.is_none();
+            let class =
+                (branches.into_iter().flatten()).map(|node| step(node, guarded, holds, effects));
             return class.max().unwrap_or_default();
         }
         // CR 603.7: it waits until the payment is over.

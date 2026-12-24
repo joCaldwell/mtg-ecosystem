@@ -4,10 +4,10 @@
 use super::{PROMPT_LIMIT, choices, colour, counter_name, nouns, offers, title};
 use crate::engine::{CreatureRestriction, Quantity, TargetSpec};
 use mtg_contracts::kir::{
-    Amount, Atom, CardPick, Change, ChoiceDomain, ClearedStatus, ColorsValue, CombatAct,
-    CombatObstacle, CombatOther, CombatRule, CombatSays, CostChange, DayNight, EventChange, Fixed,
-    InspectSource, InspectVisibility, InstallableRule, KeywordAction, Lasting,
-    LibraryPartitionDestination, ManaChange, Node, ObjectDesignation, PlayAction,
+    Amount, Atom, CardPick, Change, ChoiceDomain, ClearedStatus, Cmp, ColorsValue, CombatAct,
+    CombatObstacle, CombatOther, CombatRule, CombatSays, Cond, CostChange, CounterKind, DayNight,
+    Domain, EventChange, Fixed, InspectSource, InspectVisibility, InstallableRule, KeywordAction,
+    Lasting, LibraryPartitionDestination, ManaChange, Node, ObjectDesignation, PlayAction,
     PlayerCounterKind, PlayerDesignation, PlayerExpr, PlayerResult, Ref, ReplacedEvent, SetExpr,
     SpellRuleGift, SubtypeFamily, SubtypesValue, TokenPart, TokenSpec, TurnPart, ValueDomain, Verb,
     ZoneExpr,
@@ -646,6 +646,46 @@ pub(super) fn compound_words(node: &Node, targets: &[TargetSpec], limit: usize) 
         {
             "Change day or night".into()
         }
+        // CR 701.46a: adapt, "if this permanent has no +1/+1 counters".
+        Node::If {
+            condition:
+                Cond::Compare {
+                    left:
+                        Amount::CountersOn {
+                            object: Ref::Source,
+                            counter: Some(CounterKind::PlusOnePlusOne),
+                        },
+                    cmp: Cmp::AtMost,
+                    right,
+                },
+            then,
+            otherwise: None,
+        } if right.as_fixed() == Some(&Quantity::from(0i64))
+            && let Some(Verb::PutCounters { parts }) = then.verb()
+            && let [part] = parts.as_slice()
+            && part.counter == CounterKind::PlusOnePlusOne =>
+        {
+            format!("Adapt {}", part.amount.as_fixed()?)
+        }
+        // CR 707.2: one token copy of each of them.
+        Node::ForEach {
+            var,
+            over:
+                Domain::Objects {
+                    set:
+                        SetExpr::Matching {
+                            zone: ZoneExpr::Battlefield,
+                            filter,
+                        },
+                },
+            body,
+        } if matches!(body.verb(), Some(Verb::CreateTokens { parts, .. })
+            if matches!(parts.as_slice(), [part] if part.count.as_fixed() == Some(&Quantity::from(1i64))
+                && matches!(&part.token, TokenSpec::Copy { original: Ref::BoundVar { id }, .. } if id == var))) =>
+        {
+            let noun = nouns::object_noun(filter, "permanent")?.label();
+            format!("Copy each {}", offers::uncapitalized(&noun))
+        }
         Node::Choose { domain, body, .. } => match domain {
             ChoiceDomain::Value { kind } => match kind {
                 ValueDomain::Coin { .. } => "Flip a coin".into(),
@@ -738,7 +778,7 @@ fn token_words(part: &TokenPart, tapped: bool) -> Option<String> {
 
 /// What an instruction makes, gives or takes, with its number; `None` when
 /// the number or a part of it has no words.
-fn counted_words(verb: &Verb, targets: &[TargetSpec]) -> Option<String> {
+pub(super) fn counted_words(verb: &Verb, targets: &[TargetSpec]) -> Option<String> {
     let number = |amount: &Amount| amount.as_fixed()?.to_u32();
     let counted = |noun: &str, n: u32| nouns::Noun::plain(noun).counted(Some(n), false);
     let counters = |kind: &str, n: u32| counted(&format!("{kind} counter"), n);

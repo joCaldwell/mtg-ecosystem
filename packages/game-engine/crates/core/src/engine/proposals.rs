@@ -430,6 +430,21 @@ pub(super) struct OpenPrice {
     pub less: Option<Quantity>,
 }
 
+/// CR 601.2f, 903.8: whether anything changes what `cast` costs.
+pub(super) fn price_changes(txn: &RulesTxn, cast: &SpellAnnouncement) -> Result<bool, String> {
+    let zero = Quantity::zero();
+    let lock = txn.cost_lock_inputs(
+        cast.source(),
+        cast.player,
+        cast.cast_from,
+        0,
+        &[],
+        Some(&zero),
+    )?;
+    let (tax, changes) = lock.reasons();
+    Ok(!tax.is_zero() || !changes.is_empty())
+}
+
 /// CR 107.3a, 601.2f: what `way` costs with its {X} left open. None for a
 /// price with hybrid symbols, or one whose changes read the X (its mana value).
 pub(super) fn open_price(txn: &RulesTxn, way: &Proposal) -> Result<Option<OpenPrice>, String> {

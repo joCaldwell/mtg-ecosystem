@@ -169,6 +169,15 @@ pub struct VisibleAddedMana {
     pub amount: Quantity,
 }
 
+/// CR 508.1h-j, 509.1d-f: what a declaration cost and its player paid.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleDeclarationCost {
+    pub mana: ManaCost,
+    #[serde(default, skip_serializing_if = "is_zero_quantity")]
+    pub life: Quantity,
+}
+
 /// CR 401.4: an end of a library.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -287,8 +296,14 @@ pub enum VisibleTableEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         successor: Option<ObjectHandle>,
     },
+    /// CR 101.2, 701.6a: the spell or ability `by` would have countered
+    /// `handle`, which can't be countered and stays.
+    CounterFailed {
+        handle: StackHandle,
+        by: StackHandle,
+    },
     /// `oracle_id` names the card only when it was shown to this viewer as it
-    /// moved (CR 701.20a, 701.20e, 708.9). Into a library it names only a
+    /// moved, or by the search that found it (CR 701.20a, 701.20e, 708.9). Into a library it names only a
     /// permanent that was face down, to every seat (CR 708.9), and several at
     /// once come in no library order (CR 401.4). The move may then have
     /// neither handle. `position` is the end a card put into a library went
@@ -296,6 +311,7 @@ pub enum VisibleTableEvent {
     /// neither end (CR 401.7); cards that went in together share it, in no
     /// order. Both are absent unless proven: never after a shuffle of that
     /// library in the same batch, nor when a replacement sent it there.
+    /// `actor` is as in `library_placed`.
     Moved {
         from: Zone,
         to: Zone,
@@ -315,11 +331,14 @@ pub enum VisibleTableEvent {
         position: Option<LibraryEnd>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         depth: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        actor: Option<PlayerId>,
     },
     /// CR 401.4: `count` cards already in `owner`'s library were put on its
     /// `end`. `cards` names, by oracle id, only those this seat was already
     /// shown: sorted, or with `ordered` in the order they went in, top first.
-    /// Only the owner who chose that order gets it.
+    /// Only the owner who chose that order gets it. `actor` is another player
+    /// who put them there; absent when it was the owner or isn't known.
     LibraryPlaced {
         owner: PlayerId,
         end: LibraryEnd,
@@ -327,6 +346,8 @@ pub enum VisibleTableEvent {
         cards: Vec<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         ordered: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        actor: Option<PlayerId>,
     },
     /// CR 701.24a: `player` shuffled their library during play.
     Shuffled {
@@ -358,6 +379,13 @@ pub enum VisibleTableEvent {
         creator: PlayerId,
         object: ObjectHandle,
         source: ObjectHandle,
+    },
+    /// CR 701.3a, 303.4f: `object` became attached to `to`, also as it entered
+    /// the battlefield (after its `moved` or `departed`). Handles only.
+    /// One that stops being attached sends none.
+    Attached {
+        object: ObjectHandle,
+        to: PlayerTargetEntity,
     },
     /// CR 709.5e, 701.15a, 701.37a: the player who gave the designation
     /// can differ from the permanent's controller.
@@ -475,12 +503,18 @@ pub enum VisibleTableEvent {
     /// the authority; this event only places and attributes log lines.
     AttackersDeclared {
         attacks: Vec<VisibleAttack>,
+        /// Absent when it cost nothing.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        paid: Option<VisibleDeclarationCost>,
     },
     /// CR 509.1: one block declaration, one row per blocker and attacker it
     /// blocks. Blocks by effect are not declared (CR 509.4) and appear in
     /// none. `combat` in the view stays the authority.
     BlockersDeclared {
         blocks: Vec<VisibleBlock>,
+        /// Absent when it cost nothing.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        paid: Option<VisibleDeclarationCost>,
     },
     /// CR 701.20a, 701.20c, 701.20e, 708.9: `player`'s cards shown from
     /// `from`, named only by oracle id, once per reveal action, again on a
@@ -526,6 +560,15 @@ pub enum VisibleTableEvent {
     PileChosen {
         player: PlayerId,
         pile: u8,
+    },
+    /// CR 104.2b: an effect made `player` win. Its source is named as in
+    /// `damage_dealt`. Winning as the last player left sends none.
+    GameWon {
+        player: PlayerId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<ObjectHandle>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        oracle_id: Option<String>,
     },
     /// CR 800.4a, 104.5: `player` left the game, and the objects they owned
     /// outside the stack left with it. One per departing player, after the

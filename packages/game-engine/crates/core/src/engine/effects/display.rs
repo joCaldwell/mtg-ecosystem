@@ -585,6 +585,11 @@ fn purchase_text(purchase: &ManaPurchase, viewer: PlayerId, owner: PlayerId) -> 
     }
 }
 
+/// What a rule on mana that `viewer` could add says.
+pub(in crate::engine) fn mana_rule_label(rule: &ManaUnitRule, viewer: PlayerId) -> String {
+    format_mana_rule(rule, viewer, viewer).label
+}
+
 /// What a rule on mana says, for a chip of the pool and for a spend control.
 fn format_mana_rule(rule: &ManaUnitRule, viewer: PlayerId, owner: PlayerId) -> VisibleManaRule {
     let list = |purchases: &[ManaPurchase]| {

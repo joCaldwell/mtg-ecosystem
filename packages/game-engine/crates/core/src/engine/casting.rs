@@ -15,12 +15,12 @@ use mtg_contracts::kir::{
 
 pub(super) use announcement::{
     OUT_OF_TIME, allows_cast_origin, begin_cast_values, cast_offer_route, cast_with_flashback,
-    exiles_instead, in_time, opened_graveyard, opens_graveyard, proposal_values,
-    respend_next_spell_rules,
+    exiles_instead, in_time, opened_graveyard, opens_graveyard, proposal_definition,
+    proposal_values, respend_next_spell_rules,
 };
 pub(super) use permissions::{
     cast_permissions, casts_face_down, designates, grant_routes, land_permission,
-    permission_mana_payable, permission_oracle_id, route_life_payable,
+    land_permission_source, permission_mana_payable, permission_oracle_id, route_life_payable,
 };
 
 /// CR 716.3d, 702.143a, 702.170d, 702.185a: a rule's permission to play an exiled card, stored

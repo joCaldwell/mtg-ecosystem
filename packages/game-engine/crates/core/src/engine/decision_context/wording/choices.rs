@@ -4,10 +4,12 @@ use super::{
     PROMPT_LIMIT, PickRoute, Prompt, both, counted, kind_name, menu, nouns, offers, replacement,
     title,
 };
-use crate::engine::decision_context::player_name;
+use crate::engine::decision_context::{
+    identified_candidate_object, object_candidate_text, player_name,
+};
 use crate::engine::{
-    Candidate, Decision, DecisionContext, ObjectId, OrderDirection, PlayerId, Reason, RulesTxn,
-    Shape, Slot, Space, Viewer, VisiblePickFate, Zone,
+    Candidate, Decision, DecisionContext, ObjectId, OrderDirection, PlayerId, Quantity, Reason,
+    RulesTxn, Shape, Slot, Space, Viewer, VisiblePickFate, Zone,
 };
 use mtg_contracts::kir::{
     Atom, ChoiceBy, ChoiceDomain, Destination, Domain, LibraryPlace, Node, PlayerExpr, Pred, Ref,
@@ -189,6 +191,34 @@ fn sole_action(mut node: &Node) -> Option<&Verb> {
     node.verb()
 }
 
+/// "Attach Rancor to": a choice whose one action attaches a card this viewer
+/// may name to what is chosen, in place or as it enters (CR 301.5e, 303.4i).
+fn attached(txn: &RulesTxn, viewer: PlayerId, node: &Node) -> Option<String> {
+    let Node::Choose { var, body, .. } = node else {
+        return None;
+    };
+    let what = match sole_action(body)? {
+        Verb::Move {
+            what: SetExpr::One { object },
+            to:
+                Destination::Battlefield {
+                    attached: Some(host),
+                    ..
+                },
+        } if moves_chosen(host, *var) => object,
+        Verb::Attach {
+            what,
+            to: Ref::BoundVar { id },
+        } if id == var => what,
+        _ => return None,
+    };
+    let id = txn.active_kernel_task()?.named_object(txn, what)?;
+    identified_candidate_object(txn, viewer, id)?;
+    let handle = txn.handle_for(viewer, id).ok()?;
+    let name = object_candidate_text(txn, viewer, &handle, false);
+    Some(format!("Attach {name} to")).filter(|words| words.chars().count() <= PROMPT_LIMIT)
+}
+
 /// CR 608.2c-d: what a choice's own action does to exactly the chosen
 /// objects or players. Anything less certain gives none.
 fn fate(node: &Node) -> Option<VisiblePickFate> {
@@ -267,10 +297,54 @@ fn rest(node: &Node) -> Option<String> {
     })
 }
 
+/// CR 701.68a: "Put 2 −1/−1 counters on a creature": a choice whose one
+/// action puts counters on the object it chooses.
+pub(super) fn counters_on_chosen(node: &Node) -> Option<String> {
+    let Node::Choose {
+        var,
+        chooser: ChoiceBy::Decision { player },
+        domain:
+            ChoiceDomain::Objects {
+                set:
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        filter,
+                    },
+                maximum,
+                ..
+            },
+        body,
+    } = node
+    else {
+        return None;
+    };
+    let verb @ Verb::PutCounters { parts } = sole_action(body)? else {
+        return None;
+    };
+    if !player.is_you()
+        || maximum.as_fixed().and_then(Quantity::to_u32) != Some(1)
+        || !parts.iter().all(|part| moves_chosen(&part.on, *var))
+    {
+        return None;
+    }
+    // "You control" goes without saying for the one who pays with their own.
+    let kinds = filter
+        .0
+        .iter()
+        .filter(|atom| !matches!(atom, Atom::ControlledBy { player } if player.is_you()));
+    let noun = nouns::object_noun(&Pred(kinds.cloned().collect()), "permanent")?;
+    let words = menu::counted_words(verb, &[])?;
+    Some(format!("{words} on {}", noun.one(false)))
+        .filter(|words| words.chars().count() < PROMPT_LIMIT)
+}
+
 /// CR 608.2c-d: "Untap up to 3 lands": how many of what your choice's own
 /// action takes, when the filter has words and the whole question fits. The
 /// words say "you" for the controller, so another player's choice has none.
 fn counted_action(node: &Node, min: u32, max: u32) -> Option<String> {
+    if let Some(words) = counters_on_chosen(node) {
+        return Some(words);
+    }
     let Node::Choose {
         var,
         chooser: ChoiceBy::Decision { player },
@@ -437,11 +511,22 @@ fn chosen_kinds(node: Option<&Node>, min: u32, max: u32, fits: impl Fn(&str) -> 
             Atom::Type { kind } => Some(kind_name(kind)),
             _ => None,
         });
+    // "A creature or planeswalker": one permanent of either type.
+    let either = (filter.into_iter())
+        .flat_map(|filter| &filter.0)
+        .find_map(|atom| match atom {
+            Atom::AnyType { kinds } if kinds.len() == 2 && max <= 1 => Some(format!(
+                "{} or {}",
+                kind_name(&kinds[0]),
+                kind_name(&kinds[1])
+            )),
+            _ => None,
+        });
     let bare = noun;
     let noun = match (kinds.next(), kinds.next()) {
         (Some(kind), None) if noun == "card" => format!("{kind} card"),
         (Some(kind), None) => kind.into(),
-        _ => noun.into(),
+        _ => either.unwrap_or_else(|| noun.into()),
     };
     if max <= 1 {
         return format!("{} {noun}", nouns::article(&noun));
@@ -457,6 +542,7 @@ fn chosen_kinds(node: Option<&Node>, min: u32, max: u32, fits: impl Fn(&str) -> 
 /// What ties the cards of a search that asks for them one at a time.
 fn found_so_far(
     txn: &RulesTxn,
+    player: PlayerId,
     group: Option<&SearchGroup>,
     so_far: Option<(&[ObjectId], u32)>,
 ) -> Option<String> {
@@ -473,7 +559,20 @@ fn found_so_far(
             })
         }
         SearchGroup::SharedLandType => Some("Sharing a land type".into()),
-        SearchGroup::Separate { .. } => None,
+        SearchGroup::Separate { slots } => {
+            let found = so_far?.0;
+            let open = (0..slots.len()).filter(|&open| {
+                // Every card found has a slot of its own without this one.
+                let mut others = slots.clone();
+                others.remove(open);
+                let others = SearchGroup::Separate { slots: others };
+                (txn.search_group_matches(player, &others, found)).unwrap_or_default()
+            });
+            let words = open
+                .map(|open| Some(nouns::object_noun(&slots[open], "card")?.one(false)))
+                .collect::<Option<Vec<_>>>()?;
+            (!words.is_empty()).then(|| format!("Still to find: {}", words.join(", ")))
+        }
     }
 }
 
@@ -604,7 +703,7 @@ fn describe_library(
                 let detail = types
                     .filter(|_| n != 1 && !typed)
                     .or(long.map(|(_, label)| label));
-                let tied = found_so_far(txn, search.group.as_ref(), so_far);
+                let tied = found_so_far(txn, d.player, search.group.as_ref(), so_far);
                 ctx.detail = match printed {
                     Some(printed) => both(tied, Some(printed)),
                     None => both(both(detail, tied), caption.map(Into::into)),
@@ -671,9 +770,17 @@ fn describe_selection(
             } else {
                 player_name(*member)
             };
-            // Everyone chooses their own; only a keep says for whom.
+            // Everyone chooses their own; only a keep for another says for whom.
+            let own = verb == "Choose"
+                || matches!(
+                    node,
+                    Some(Node::Choose {
+                        chooser: ChoiceBy::Each { .. },
+                        ..
+                    })
+                );
             let question = |what: &str| {
-                if *member == d.player && verb == "Choose" {
+                if *member == d.player && own {
                     format!("{verb} {what}")
                 } else {
                     format!("{verb} {what} for {who}")
@@ -712,8 +819,12 @@ fn describe_selection(
         }
         ResolveObjectChoice | ResolveEntityChoice | ResolveCardChoice | ChooseInspected
         | SeparatePiles => {
-            let (prompt, action, none) =
+            let (mut prompt, mut action, mut none) =
                 offers::selection(node, matches!(d.reason, ChooseInspected | SeparatePiles), n);
+            let attach = node.and_then(|node| attached(txn, viewer, node));
+            if let Some(asked) = &attach {
+                (prompt, action, none) = (asked, "Attach to", "Skip attachment");
+            }
             if let Some(to) = caption {
                 ctx.detail = Some(to.into());
             }

@@ -63,7 +63,7 @@ export const QUIET_FROM = 6;
 export const SLIDE = 'play-slide';
 /** What the copy leaves behind: identity, focus, and the table's rings (it wears the lift's). */
 const COPY_DROPS = ['id', 'tabindex', 'role', 'aria-label', 'aria-describedby', 'data-play-card', 'data-play-id', 'data-drag',
-  'data-eligible', 'data-target', 'data-selected', 'data-current', 'data-candidate', 'data-quiet', 'data-suggested', 'data-lit', 'data-counting',
+  'data-eligible', 'data-target', 'data-selected', 'data-current', 'data-candidate', 'data-quiet', 'data-suggested', 'data-asking', 'data-lit', 'data-counting',
   'data-drag-source', 'data-drag-landing'];
 /** The custom properties a card's own layout reads, frozen on the fly. */
 const SIZES = ['--game-w', '--game-h', '--game-card-radius', '--game-text-w'];

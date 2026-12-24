@@ -192,8 +192,8 @@ pub struct StagedPayment {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SureMana {
     pub symbols: Vec<Color>,
-    /// CR 605.4a: the mana it makes besides, one for each trigger that asks
-    /// the seat for its color.
+    /// CR 605.4a: the mana it makes besides, whose color a trigger asks the
+    /// seat for: one entry for each mana.
     pub asked: Vec<AskedMana>,
 }
 
@@ -394,7 +394,7 @@ impl Production<'_> {
     /// Whether it may give up a permanent other than its source, and with it
     /// a multiplier or tap trigger.
     fn gives_up_another(&self) -> bool {
-        (self.option.effects).contains(&ManaEffect::Sacrifice { source: false })
+        self.option.effects.iter().any(ManaEffect::takes_another)
     }
 
     /// What this payment asks of a mana's source that its source is.
@@ -415,12 +415,12 @@ impl Production<'_> {
     }
 
     /// What the step costs beyond the tap, the dearest first: a counter, a
-    /// sacrifice, other harm, nothing. The planner compares plans the same way.
+    /// permanent or card given up, other harm, nothing. The planner compares plans the same way.
     fn harm(&self) -> usize {
         let any = |test: fn(&ManaEffect) -> bool| self.option.effects.iter().any(test);
         if any(|effect| matches!(effect, ManaEffect::RemoveCounters)) {
             0
-        } else if any(|effect| matches!(effect, ManaEffect::Sacrifice { .. })) {
+        } else if any(|effect| effect.takes_source() || effect.takes_another()) {
             1
         } else {
             2 + usize::from(!self.harmful())
@@ -1989,12 +1989,8 @@ impl<'a> Staging<'a> {
     fn spends(&self, step: &PlannedMana, ability: &ManaOption) -> bool {
         self.production(step).is_none_or(|made| {
             made.option.taps && ability.taps
-                || (made.option.effects.iter()).any(|effect| {
-                    matches!(
-                        effect,
-                        ManaEffect::Sacrifice { source: true } | ManaEffect::Other
-                    )
-                })
+                || (made.option.effects.iter())
+                    .any(|effect| effect.takes_source() || *effect == ManaEffect::Other)
         })
     }
 

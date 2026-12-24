@@ -113,7 +113,7 @@ impl Paying {
     }
 
     /// CR 119.4: the life its Phyrexian symbols pay.
-    fn life(&self) -> Quantity {
+    pub(in crate::engine) fn life(&self) -> Quantity {
         payments::phyrexian_life(&self.hybrid)
     }
 

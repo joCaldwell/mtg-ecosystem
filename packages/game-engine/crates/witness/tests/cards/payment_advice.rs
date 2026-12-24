@@ -1013,6 +1013,18 @@ fn payment_advice_pays_what_it_names() {
         record!("c97361b5-af16-4a7b-af85-a429dbaf4ad2"),
         asked[3],
     ];
+    // Dawn's Reflection: "an additional two mana in any combination of colors".
+    let reflected = [flare, record!("362b7838-3b70-4a00-8c26-1c8b8a3b6acf")];
+    let filtered = [
+        brass,
+        record!("514179c0-a50b-4565-8e71-9dad256edd85"),
+        record!("b473e293-59e3-4e04-acf2-622604aeb25f"),
+        record!("861fa80d-99e0-4332-a2b8-5aa959fd41a4"),
+        record!("42bf259d-4bb9-49c3-b4ec-223dca62f4d6"),
+        record!("1861e642-21d5-4232-89f3-b5557f2946c1"),
+        record!("f413a83d-a40d-434c-b20a-4c707c0527fa"),
+        record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
+    ];
     let adamant = [record!("d4c13349-2faa-46ec-bd8e-80a4e59ef407"), stone[1]];
     let nethroi = [record!("16da72a3-d980-4dd8-99f2-8191cce00978"), stone[0]];
     let strider = [
@@ -1029,12 +1041,55 @@ fn payment_advice_pays_what_it_names() {
     let truths = &[record!("58a2d15f-1b4b-4303-b524-8cc0d1b3e7d2")][..];
     let dead = &[record!("03259490-a789-4f96-8c5b-b410425bdd02")][..];
     for (cards, board, steps, tapped) in [
+        // CR 106.1a: a split names each of its mana, for generic and colored.
+        (
+            &reflected[..],
+            "0H Dawn's Reflection; 0H Mana Flare; 0B Forest*5",
+            "cast 0; t 2; pay 3..=6; settle; cast 1",
+            Some((&[2][..], false)),
+        ),
+        // CR 106.6: Path of Ancestry's mana, though it carries a rider, takes the
+        // color that the others leave, so City of Brass deals no damage.
+        (
+            &filtered[..],
+            "0C! Zedruu the Greathearted; 0B Path of Ancestry; 0B Mountain; 0B Swamp; 0B City of Brass; \
+             0B Fetid Heath",
+            "cast 0",
+            Some((&[1, 2, 3, 5], false)),
+        ),
+        // CR 107.4h: a filter land makes the black that X takes, so no Petal goes.
+        (
+            &filtered[..],
+            "0H Consume Spirit; 0B Fetid Heath; 0B Phyrexian Tower; 0B Swamp*2; 0B Temple Garden; 0B Lotus Petal",
+            "cast 0; x 3; t p1",
+            Some((&[1, 2, 3, 4, 5], false)),
+        ),
+        // The Swamp must pay for the filter land, not for X itself.
+        (
+            &filtered[..],
+            "0H Consume Spirit; 0B Fetid Heath; 0B Phyrexian Tower; 0B Swamp; 0B Lotus Petal",
+            "cast 0; x 1; t p1",
+            Some((&[1, 2, 3], false)),
+        ),
+        (
+            &filtered[..],
+            "0H Consume Spirit; 0B Fetid Heath; 0B Phyrexian Tower; 0B Swamp",
+            "cast 0; x 1; t p1",
+            Some((&[1, 2, 3], false)),
+        ),
+        // CR 611.3a: what a source always does to itself is no change.
+        (
+            &[record!("782c47c5-b108-415c-9b70-a033ac52956f")],
+            "0H Grizzly Bears; 0B Stonework Packbeast; 0B Forest*2",
+            "cast 0",
+            Some((&[2, 3], false)),
+        ),
         // Any color pays the generic mana that the Mountain leaves.
         (
             &enchanted[..],
             "0H Mana Flare; 0B Forest*2; 0B Mountain",
             grow,
-            Some((&[2, 4][..], false)),
+            Some((&[2, 4], false)),
         ),
         // Only red pays.
         (
@@ -1554,6 +1609,9 @@ fn mana_hints_match_the_payment_that_follows() {
         record!("043f869d-b11c-4c0d-9591-2bf0df7bde55"),
         record!("7e64b1dc-a238-4bff-98ff-2bea44340568"),
         record!("4245ee98-2d4c-49d1-8d07-80760cae2bf9"),
+        record!("8d02b297-97c4-4379-9862-0a462400f66f"),
+        record!("de6fd93e-16d8-4855-a655-1cc0755c5d15"),
+        record!("de75e5dd-8a52-406c-b55c-96d686885500"),
         GLORIOUS_ANTHEM,
         COUNTED_SIZES[0],
         COUNTED_SIZES[1],
@@ -1702,6 +1760,21 @@ fn mana_hints_match_the_payment_that_follows() {
             false,
         ),
         (&format!("{own_ban}; 0B Swamp*2"), "", "cast 0", true),
+        // CR 118.3: the Altar takes each creature once.
+        (
+            "0H Sweltering Suns; 0B Phyrexian Altar; 0B Grizzly Bears; 0B Mountain",
+            "",
+            "cast 0",
+            true,
+        ),
+        // CR 106.6: what only artifacts take may pay for the Castle's mana, which
+        // only creatures take.
+        (
+            "0H Endless Ranks of the Dead; 0B Battery Bearer; 0B Castle Garenbrig; 0B Swamp*2",
+            "",
+            "cast 0",
+            true,
+        ),
         (
             &format!("{their_ban}; 0B Phyrexian Tower"),
             "",
@@ -1805,6 +1878,48 @@ fn mana_hints_match_the_payment_that_follows() {
     }
 }
 
+/// CR 602.2h, 603.4: an offer names what its use costs as the board stands: a
+/// condition that holds for a trigger on the tap, or for the source's own sacrifice.
+#[test]
+fn an_offer_names_what_its_use_costs_now() {
+    use serde_json::json;
+    let cards = [
+        record!("b1ee0503-be92-4a06-89cd-5dfa937930d3"),
+        record!("bd7accec-ca8a-49c7-9ae4-fe97d99b4a34"),
+        record!("0c828f10-4775-492f-9224-1e2814ad2cad"),
+    ];
+    let hurt = "0H Llanowar Elves; 0B Forest; 0B Overabundance; 0B Barbflare Gremlin";
+    let mine = "0H Llanowar Elves; 0H Gemstone Mine";
+    let damage = |amount| json!({"effect": "damage", "amount": amount});
+    let counters = json!({"effect": "remove_counters"});
+    let sacrifice = json!({"effect": "sacrifice", "source": true});
+    let used = "mana 1; col B; req; to_main 0";
+    for (board, steps, effects) in [
+        (hurt, "", json!([damage("1")])),
+        (hurt, "atk 3->1; to PostcombatMain", json!([damage("2")])),
+        (mine, "land 1; req", json!([counters])),
+        (
+            mine,
+            &format!("land 1; req; {used}; {used}"),
+            json!([counters, sacrifice]),
+        ),
+    ] {
+        let mut g = setup(&cards, &format!("any; {board}"));
+        exec(&mut g, steps);
+        exec(&mut g, "cast 0");
+        let view = read(&mut g, 0);
+        let Shape::Pay {
+            step: PayStep::Produce { sources, .. },
+            ..
+        } = &view.decision.as_ref().unwrap().shape
+        else {
+            panic!("expected a payment")
+        };
+        let named = serde_json::to_value(&sources[0].options[0].effects).unwrap();
+        assert_eq!(named, effects, "{board}: {steps}");
+    }
+}
+
 /// CR 107.4e, 608.2g: the one hybrid outcome a player can pay is named alike
 /// for a cast with priority and for one a resolving ability offers.
 #[test]
@@ -1823,10 +1938,10 @@ fn the_only_payable_hybrid_outcome_is_named_for_either_cast() {
         let mut g = setup(&cards, &format!("any; {zone} Memory Plunder; {board}"));
         exec(&mut g, steps);
         let d = read(&mut g, 0).decision.unwrap();
-        let Some(ManaHint::CostOutcomes { short, only }) = &d.mana_hint else {
+        let Some(ManaHint::CostOutcomes { short, announce }) = &d.mana_hint else {
             panic!("{zone}: {:?}", d.mana_hint)
         };
-        let only = only.expect("one outcome left");
+        let only = announce.expect("one outcome left");
         assert_eq!((short.len(), short.contains(&only)), (4, false), "{zone}");
         assert_recoverable((&g).into());
         exec(&mut g, "hyb B,B,B,B; t 5; pay 1..=4");
@@ -1847,8 +1962,8 @@ fn life_a_mana_ability_opens_is_not_marked_short() {
     );
     exec(&mut g, "cast 0");
     let hint = read(&mut g, 0).decision.unwrap().mana_hint;
-    let (short, only) = (vec![], None);
-    assert!(hint.is_none_or(|hint| hint == ManaHint::CostOutcomes { short, only }));
+    let (short, announce) = (vec![], None);
+    assert!(hint.is_none_or(|hint| hint == ManaHint::CostOutcomes { short, announce }));
     exec(
         &mut g,
         "hyb life; mana 2.1; pickc 1; pay -; settle; chk zone 0=B; chk life 0=38",

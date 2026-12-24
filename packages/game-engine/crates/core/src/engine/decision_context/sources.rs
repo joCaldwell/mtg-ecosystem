@@ -1,6 +1,9 @@
 //! `DecisionSource`, instruction lines, and frame/effect provenance.
 
-use super::{block_line, identified_candidate_object, triggers};
+use super::{
+    block_line, identified_candidate_object, object_candidate_text, player_name, reminders,
+    triggers,
+};
 use crate::engine::{
     AbilityKey, ActivatedAbilityIdentity, DecisionContext, DecisionInstruction, DecisionSource,
     DecisionSourceKind, Definition, EffectKey, EffectiveTriggerAbility, Frame,
@@ -106,6 +109,10 @@ pub(super) fn described_face_source(
             .blocks
             .get(*blocks.get(ability? as usize)? as usize)?
             .clone(),
+    };
+    let text = match kind {
+        DecisionSourceKind::Triggered => reminders::with_reminder(text.into()).into_owned(),
+        _ => text,
     };
     Some(DecisionSource {
         kind,
@@ -512,6 +519,31 @@ pub(super) fn entry_context(
     }
 }
 
+/// The line of `entry` that asks, a trigger's as its source shows it.
+fn instruction_line(entry: &StackInstance, source_block: u32, text: &str) -> DecisionInstruction {
+    let text = match entry.kind {
+        StackKind::Triggered { .. } => reminders::with_reminder(text.into()).into_owned(),
+        _ => text.to_owned(),
+    };
+    DecisionInstruction { source_block, text }
+}
+
+/// CR 109.5: "you" on a card is its controller, who another player asked to
+/// act on the line is not.
+fn says_who_you_is(
+    mut line: DecisionInstruction,
+    controller: PlayerId,
+    viewer: PlayerId,
+) -> DecisionInstruction {
+    let says_you = (line.text.split(|c: char| !c.is_alphabetic()))
+        .any(|word| word.eq_ignore_ascii_case("you") || word.eq_ignore_ascii_case("your"));
+    if controller != viewer && says_you {
+        let name = player_name(controller);
+        line.text.push_str(&format!(" (“You” is {name}.)"));
+    }
+    line
+}
+
 fn kernel_provenance(
     txn: &RulesTxn,
     viewer: PlayerId,
@@ -532,19 +564,18 @@ fn kernel_provenance(
     }
     let instruction = if let (Reason::ChooseValue { .. }, Some(object)) = (reason, candidate) {
         let handle = txn.handle_for(viewer, object).ok()?;
+        let name = object_candidate_text(txn, viewer, &handle, false);
         Some(DecisionInstruction {
             source_block,
-            text: format!("Choose an option for {}.", handle.0),
+            text: format!("Choose an option for {name}."),
         })
     } else {
         labels
             .and_then(|labels| {
                 block_line(labels, entry_clause_at(entry, source_block), source_block)
             })
-            .map(|text| DecisionInstruction {
-                source_block,
-                text: text.to_owned(),
-            })
+            .map(|text| instruction_line(entry, source_block, text))
+            .map(|line| says_who_you_is(line, entry.controller, viewer))
     };
     Some(DecisionContext {
         instruction,
@@ -676,6 +707,10 @@ pub(super) fn provenance(
     // Otherwise a different player's pending source could leak through context.
     let entry = match (&txn.state.rules.frame, reason) {
         (Frame::ResolutionChoice { frame, .. }, _) => txn.entry(frame.stack_id).ok()?,
+        // CR 903.9b: the resolving spell or ability moves the commander.
+        (Frame::ReplacementOrder { .. }, Reason::CommanderReturn { .. }) => {
+            txn.entry(txn.kernel_root().ok()?.stack_id).ok()?
+        }
         // CR 601.2h, 602.2b: a choice made while paying a chosen-object cost
         // belongs to the spell or ability being cast or activated.
         (Frame::ChosenObjectCost { cast, .. }, _) => txn.entry(cast.stack_id).ok()?,
@@ -712,12 +747,8 @@ pub(super) fn provenance(
         _ => None,
     };
     context.instruction = block.and_then(|source_block| {
-        block_line(labels, entry_clause_at(entry, source_block), source_block).map(|text| {
-            DecisionInstruction {
-                source_block,
-                text: text.to_owned(),
-            }
-        })
+        block_line(labels, entry_clause_at(entry, source_block), source_block)
+            .map(|text| instruction_line(entry, source_block, text))
     });
     Some(context)
 }

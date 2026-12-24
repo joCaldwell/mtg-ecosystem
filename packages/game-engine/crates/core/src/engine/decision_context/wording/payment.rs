@@ -11,12 +11,12 @@ use crate::engine::{
     Act, Action, Candidate, CostChoiceAction, CostN, Decision, DecisionContext,
     DeclarationProduction, Frame, JointRule, KeywordAbility, ManaAbilityIdentity, ManaEffect,
     ManaHint, OrderDirection, PayStep, PlayerId, Quantity, Reason, Rules, RulesTxn, Shape, Things,
-    Viewer, face_down, payment, payments,
+    Viewer, battlefield_entry, face_down, payment, payments,
 };
 use mtg_contracts::kir::Stat;
 use mtg_contracts::{
     CostCardZone, LockedTerm,
-    kir::{CounterKind, Node, Pred, SetExpr, Verb},
+    kir::{CounterKind, Node, Pred, SetExpr, StaticEffect, Verb},
 };
 use mtg_contracts::{CostTerm, On};
 use std::borrow::Cow;
@@ -60,6 +60,24 @@ fn payment_title(txn: &RulesTxn, viewer: PlayerId, frame: &Frame) -> Option<Stri
     };
     let offer = Candidate::Action { action };
     Some(txn.candidate_label(viewer, &offer, None).text)
+}
+
+/// CR 702.82a: what each object given to an entrant is worth to it.
+fn each_given(txn: &RulesTxn, frame: &Frame) -> Option<String> {
+    replacement::entry_gift(frame)?;
+    let entrant = txn.current(replacement::holder(frame)?).ok()?;
+    let definition = battlefield_entry::entry_definition(txn, entrant, None).ok()?;
+    let each = (definition.static_abilities.iter()).find_map(|ability| match &ability.effect {
+        StaticEffect::GiveToEnter {
+            each: Some(each), ..
+        } => Some(each),
+        _ => None,
+    })?;
+    let noun = format!("{} counter", counter_name(&each.counter));
+    let counters = Noun::plain(&noun).counted(each.amount.as_fixed()?.to_u32(), false);
+    Some(format!(
+        "It enters with {counters} for each one you sacrifice"
+    ))
 }
 
 fn describe_sacrifice(
@@ -140,6 +158,7 @@ pub(super) fn describe(
     let viewer = d.player;
     let frame = &txn.state.rules.frame;
     if matches!(d.reason, Sacrifice | ForcedSacrifice | SacrificeCost) {
+        ctx.detail = each_given(txn, frame).or(ctx.detail.take());
         return describe_sacrifice(txn, viewer, frame, node, n, name);
     }
     let mut commit = None;
@@ -200,7 +219,27 @@ pub(super) fn describe(
                 commit = Some("Add mana");
                 ("Mana", format!("Split {total} mana"))
             }
-            _ => ("Mana", "Choose mana to add".into()),
+            _ => {
+                // CR 106.1b: several mana of the one colour chosen here.
+                let several = match &d.reason {
+                    ManaColor {
+                        amount: Some(amount),
+                        ..
+                    } => amount.to_u32().filter(|&amount| amount > 1),
+                    _ => None,
+                }
+                .filter(|_| (d.candidates.iter()).all(|c| matches!(c, Candidate::Color { .. })));
+                let prompt = match several {
+                    Some(amount) => {
+                        // What it may pay for is in the instruction.
+                        let line = ctx.instruction.as_ref().map(|i| i.text.clone());
+                        ctx.detail = ctx.detail.take().or(line);
+                        format!("Add {amount} mana of one colour")
+                    }
+                    None => "Choose mana to add".into(),
+                };
+                ("Mana", prompt)
+            }
         },
         Mana { .. } => {
             if let Shape::Pay {
@@ -371,8 +410,14 @@ fn chosen<C: PartialEq>(
         Exert => ("Exert a permanent", "Exert"),
         Behold => ("Behold", "Behold"),
         PlaceCounters { counter, amount } => {
+            // CR 701.68a: the asked term also says what may take them.
+            let words = (txn.asked_term().ok())
+                .filter(|term| matches!(term, CostTerm::Counters { put: true, .. }))
+                .and_then(|term| cost_term_words(&term));
             return (
-                format!("Place {amount} {} counters", format_counter(counter)),
+                words.unwrap_or_else(|| {
+                    format!("Place {amount} {} counters", format_counter(counter))
+                }),
                 "Place counters",
                 Some("Place none"),
             );
@@ -758,7 +803,12 @@ fn mana_abilities(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionContex
         for effect in option.effects {
             if matches!(
                 effect,
-                ManaEffect::RemoveCounters | ManaEffect::Energy { .. } | ManaEffect::Other
+                ManaEffect::RemoveCounters
+                    | ManaEffect::Energy { .. }
+                    | ManaEffect::Exile { .. }
+                    | ManaEffect::ReturnToHand { .. }
+                    | ManaEffect::Discard
+                    | ManaEffect::Other
             ) {
                 // Every other cost, said once.
                 parts.extend(extras.take().into_iter().flatten());
@@ -773,13 +823,17 @@ fn mana_abilities(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut DecisionContex
                 ManaEffect::Sacrifice { .. } => "Sacrifice another".into(),
                 ManaEffect::TapOther => "Tap another".into(),
                 ManaEffect::Step { text } => text,
-                ManaEffect::RemoveCounters | ManaEffect::Energy { .. } | ManaEffect::Other => {
-                    unreachable!("said above")
-                }
+                ManaEffect::LastUse => "Can be used only once".into(),
+                ManaEffect::RemoveCounters
+                | ManaEffect::Energy { .. }
+                | ManaEffect::Exile { .. }
+                | ManaEffect::ReturnToHand { .. }
+                | ManaEffect::Discard
+                | ManaEffect::Other => unreachable!("said above"),
             });
         }
         if option.restricted {
-            parts.push("Restricted".into())
+            parts.push(option.rule)
         }
         if matches!(
             candidate,

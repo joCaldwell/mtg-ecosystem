@@ -86,7 +86,7 @@ export function PlayRevealNotice({ frame, reveal, announce, onDone, onRoom }: {
           return <button key={`${card.key}-${i}`} type="button" className={styles.card} aria-label={card.name} title={card.name}
             data-play-id={preview?.id} onPointerEnter={(e) => { if (e.pointerType !== 'touch') show(e.currentTarget); }}
             onClick={(e) => show(e.currentTarget)} onFocus={(e) => show(e.currentTarget)}>
-            <PlayImg src={card.image} alt="" decoding="async" fallback={<span>{card.name}</span>} />
+            <PlayImg src={card.image} alt="" decoding="async" fallback={<span data-card-reference={preview ? '' : undefined}>{card.name}</span>} />
           </button>;
         })}
       </div>

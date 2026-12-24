@@ -11,7 +11,7 @@ import { PlayCastsView, type PlayCasts } from './PlayCasts.tsx';
 import { TableVoid } from './TableVoid.tsx';
 import { PlaySeatView } from './PlaySeat.tsx';
 import { PlayHorizon } from './PlayHorizon.tsx';
-import { PlayBlockLines } from './PlayBlockLines.tsx';
+import { PlayBlockLines, PlayFundLines } from './PlayBlockLines.tsx';
 import { PlayStackArrows, type PlayStackDot, type PlayStackOrder } from './PlayStack.tsx';
 import { FIT } from './play-fit.ts';
 import { PlayAnswer } from './PlayAnswer.tsx';
@@ -159,9 +159,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const { light, lighting, effectLit, marks, tip, showTip, tipEffects, tipRef, tipBox } = useTableEffects({ root, model, settings, highlight });
   const stackZone = model.stack?.id ?? null;
   const context = useMemo<PlayContextValue>(() => ({
-    adapter, settings, selected, select, hover, yields, inspect, openMenu, openPileMenu, stackZone, dragging, draggingStack, beginDrag, registerDrop, over, openCounters,
+    cards, adapter, settings, selected, select, hover, yields, inspect, openMenu, openPileMenu, stackZone, dragging, draggingStack, beginDrag, registerDrop, over, openCounters,
     counting: counters?.id ?? null, renderText, actable, mine, lit: effectLit, light, marks, tip: showTip,
-  }), [adapter, settings, selected, select, hover, yields, inspect, openMenu, openPileMenu, stackZone, dragging, draggingStack, beginDrag, registerDrop, over, openCounters, counters, renderText, actable, mine, effectLit, light, marks, showTip]);
+  }), [cards, adapter, settings, selected, select, hover, yields, inspect, openMenu, openPileMenu, stackZone, dragging, draggingStack, beginDrag, registerDrop, over, openCounters, counters, renderText, actable, mine, effectLit, light, marks, showTip]);
 
   const opening = model.handReveal === 'full';
   const revealShown = Boolean(revealNotice && !rollNotice && !overlay && !opening);
@@ -172,7 +172,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     model, view, adapter, settings, access, cards, selected, focusId, visibleSeats: panorama?.seats, opening, lighting, rollNotice, band, box, tableWidth, promptRow, revealShown, revealRoom, noticeRow, setNoticeRoom,
   });
   const [stageBox, setStageBox] = useState<CSSProperties | null>(null);
-  usePreviewDock({ root, layout, stageRef, shown, setShown, setDock, model, box, cards, alternate, frameHeight, stageBox, givenStage: given_stage });
+  usePreviewDock({ root, layout, stageRef, shown, setShown, setDock, model, adapter, box, cards, alternate, frameHeight, stageBox, givenStage: given_stage });
   const { overlayBox, overlayBelow } = useOverlayBox({ layout, overlayRef, promptRef, overlay, overlayAnchor, overlayPlacement, dockHeight, box, model });
   const { stage, staged, origin, stageBarRef, stageOpenNow } = useTableStage({ root, layout, stageRef, listedRef, givenStage: given_stage });
 
@@ -279,6 +279,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         counters={counters} counterCard={counterCard} setCounters={setCounters} adapter={adapter} model={model}
         alternate={alternate} hold={hold} setFrameHeight={setFrameHeight} />
       {!opening && <PlayBlockLines table={root} blocks={model.blocks ?? NO_BLOCKS} />}
+      {!opening && model.funds && <PlayFundLines table={root} funds={model.funds} />}
       {answer && <PlayAnswer key={answer.id} table={root} layout={layout} zone={stack!} card={answer} lines={!peek}
         onClose={() => setAway([...away, answer.id])} onOpen={() => setListOpen(true)} />}
       {peek && stack && <PlayStackArrows table={root} source={peek.source} cards={[...stack.cards, ...stackOrder?.cards ?? []]} shown={[peek.shown]} />}

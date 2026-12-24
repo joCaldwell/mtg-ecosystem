@@ -5147,6 +5147,7 @@ $.state.visibility[].last_view.stack[] {ability,cast_complete,controller,handle,
 $.state.visibility[].last_view.stack[] {base_cost,cast_complete,controller,declared,handle,spell,targets,terms}
 $.state.visibility[].last_view.stack[] {cast_complete,chosen_mode_labels,chosen_modes,controller,copy,handle,mode_mask,mode_targets,spell,targets}
 $.state.visibility[].last_view.stack[] {cast_complete,chosen_mode_labels,chosen_modes,controller,handle,mode_mask,mode_targets,spell,targets}
+$.state.visibility[].last_view.stack[] {cast_complete,controller,copies,event_reads,handle,spell,targets,triggered}
 $.state.visibility[].last_view.stack[] {cast_complete,controller,declared,handle,spell,targets,terms}
 $.state.visibility[].last_view.stack[] {cast_complete,controller,event_reads,handle,spell,targets,triggered}
 $.state.visibility[].last_view.stack[] {cast_complete,controller,flashback,handle,spell,targets,terms}
@@ -5176,6 +5177,7 @@ $.state.visibility[].last_view.stack[].cast_complete: bool
 $.state.visibility[].last_view.stack[].chosen_mode_labels[]: string
 $.state.visibility[].last_view.stack[].chosen_modes[]: number
 $.state.visibility[].last_view.stack[].controller: number
+$.state.visibility[].last_view.stack[].copies: string
 $.state.visibility[].last_view.stack[].copy: bool
 $.state.visibility[].last_view.stack[].declared[] {becomes,instead,label,mana,times}
 $.state.visibility[].last_view.stack[].declared[] {label,mana,times}

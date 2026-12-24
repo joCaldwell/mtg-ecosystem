@@ -7,7 +7,7 @@ import { castPool, libraryCards, libraryLayout } from '../../decisions/library-v
 import { unasked } from '../../mana/cost.ts';
 import { poolText, type Advise, type Pilot, type PilotNamed } from '../../decisions/payment.ts';
 import type { HeldPasses, PriorityStops } from '../../decisions/priority-stops.ts';
-import { chooseTablePick, keepsTargets, onTableHandles, modeSlotNames, openingTableDraft, pilePrompt, seatHandle, tableAnswer, tableDraftComplete, tablePick, namedSlots, type TableDraft, type TableOption } from '../../decisions/table-choice.ts';
+import { chooseTablePick, keepsTargets, onTableHandles, modeSlotNames, openingTableDraft, pilePrompt, promptTableOptions, seatHandle, tableAnswer, tableDraftComplete, tablePick, namedSlots, type TableDraft, type TableOption } from '../../decisions/table-choice.ts';
 import { dropTablePairs, tablePairing } from '../../decisions/table-pairing.ts';
 import type { QueuedCoin } from '../../presentation/coin-feed.ts';
 import type { CombatForecast } from '../../presentation/combat-forecast.ts';
@@ -490,19 +490,26 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   const muteName = (key: { readonly oracle: string }, handle: string | null) => printed.get(key.oracle)?.name ?? sourceName(handle ? cardAt(handle)?.face.name : undefined) ?? 'Ability';
   const mutable = current && onRulesChange && asked?.reason.reason === 'priority' && autopilot.verdict?.verdict === 'stop' ? muteOffers(pick?.options ?? [], autopilot.pilotStatus?.abilities ?? [], rules.mutes,
     muteName, (key, handle) => liveThumb(cardAt, printed, handle, key.oracle), (mutes) => onRulesChange({ ...rules, mutes })) : NO_OFFERS;
+  // A card on the table or in a pile is played there. What is left, such as a
+  // library card below its top, has only Pass ▾.
+  const piled = new Set([...model.piles, ...(model.opponents ?? []).flatMap((seat) => seat.piles ?? [])].flatMap((pile) => pile.ids ?? []));
+  const unplaced = current && asked?.reason.reason === 'priority' && pick
+    ? promptTableOptions(pick, (id) => reachable.has(id) || piled.has(id)).filter((option) => option.index !== pick.pass)
+      .map((option): PassOffer => ({ id: `act:${option.index}`, group: 'act', label: option.label, media: liveThumb(cardAt, printed, option.object, option.oracle), onSelect: () => take([option], true) }))
+    : NO_OFFERS;
   const bar = useLiveBar({
     model, view: barView, request, asked, draft, binding, current, catching, over, requestKey,
     stops, onStopsChange, rules, onRulesChange, printed, passedSource, cardAt, chipNames, seatName,
-    beats, beat, move, declaring: !!declaring, paymentRunning: !!payment.running, autopilot, mutable, onHold: hold,
+    beats, beat, move, declaring: !!declaring, paymentRunning: !!payment.running, autopilot, mutable, unplaced, onHold: hold,
   });
 
   const adapter = useLiveAdapter({
-    own, model, view, asked, draft, binding, current, identity, handIds, setHandOrder,
+    own, model, view, asked, explanation, draft, binding, current, identity, handIds, setHandOrder,
     pick, pairing, declaring, attacking, ordering, state, draftStep, take, takes, offered,
     move, browse, setBrowse, autopilot, payment, stage, form, piles, goHome, stackMenu: bar.stackMenuAdapter, printed, cardAt, rules, onRulesChange,
   });
 
-  const { band, deciding } = useLiveDecisionBand({
+  const { band, deciding, passIdle } = useLiveDecisionBand({
     scope, own, model, ordered, view, request, asked, draft, binding, explanation, labels,
     current, catching, identity, requestKey, command, status, limit: limit?.(autopilot.flushStops), over, inFlight, answeredFor, pressed,
     cardAt, chipNames, opponentCards, seatName, printed, departed, reachable, pick, pairing, declaring,
@@ -545,7 +552,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
     <LiveBar turn={barView.turn.number} round={barView.setup || barView.players.length < 2 ? null : barView.turn.round} dayNight={barView.turn.day_night} step={barView.turn.step} own={barView.turn_owner === barView.viewer} setup={!!barView.setup}
       layout={layout.available ? { active: layout.active, toggle: layout.toggle, limit: layout.limit, mats, onMatsChange: n => { layout.changed(); onMatsChange(n); } } : undefined}
       owner={bar.ownerLabel} next={bar.next}
-      firstStrike={bar.firstStrike} combatNumber={bar.combatNumber} toCome={bar.toCome} without={barView.turn.without} stops={stops} onStopsChange={onStopsChange} primary={bar.primary} back={back}
+      firstStrike={bar.firstStrike} combatNumber={bar.combatNumber} toCome={bar.toCome} without={barView.turn.without} stops={stops} onStopsChange={onStopsChange} primary={bar.primary} passIdle={passIdle} back={back}
       rules={{ ...rules, onChange: (next) => onRulesChange?.(next), image: (oracle) => printed.get(oracle)?.image ?? null }}
       passed={bar.passed} notice={bar.notice} warning={bar.warning} stack={bar.stack} full={autopilot.full || autopilot.fullTurn === view.turn.number}
       onCancelFull={autopilot.fullTurn === view.turn.number ? () => autopilot.setFullTurn(null) : null}

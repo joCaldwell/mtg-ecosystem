@@ -174,10 +174,14 @@ pub struct CandidateLabel {
     pub verb: Option<String>,
     /// The mana this option costs now. A cast from hand or the command zone
     /// carries it only when it differs from the face's printed cost (CR 601.2f,
-    /// 903.8), or is face down. None can also mean the cost is not known yet: a hybrid symbol,
-    /// or a change that counts targets or reads X.
+    /// 903.8), or is face down. Not sent while `price_open`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mana: Option<ManaCost>,
+    /// CR 601.2b-c, 601.2f: this cast's cost isn't the printed one, or has no
+    /// printed one, and is known only once hybrid symbols, targets or X are
+    /// announced.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub price_open: bool,
     /// CR 107.3a: how many {X} that cost has besides `mana`.
     #[serde(default, skip_serializing_if = "is_zero_u8")]
     pub x: u8,
@@ -185,6 +189,10 @@ pub struct CandidateLabel {
     /// spell's cost, or how much reductions still take off the {X} of `x`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub less: Option<Quantity>,
+    /// On a mana source or mana ability: it adds no mana now, any that a
+    /// trigger would add aside.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub adds_nothing: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ordinal: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -302,9 +310,35 @@ pub struct DecisionContext {
     /// card this seat may not identify is left out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub among: Vec<ObjectHandle>,
+    /// At priority: what forbids casting the cards this seat holds, a row for
+    /// each rule. Empty also when they only cost too much or aren't in time.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stopped: Vec<StoppedCasts>,
+    /// CR 603.3b: on a triggered ability's question, how many more triggers of
+    /// the same ability under the same controller still follow it.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub waiting: u32,
     /// Progress through an unconditional repeat (CR 608.2c).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<DecisionProgress>,
+}
+
+/// CR 101.2, 205.4e, 601.3, 702.61a: one rule that forbids casting.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StoppedCasts {
+    /// The cards in this seat's hand and command zone it forbids every way to
+    /// cast. A card several rules forbid is in each row.
+    pub cards: Vec<ObjectHandle>,
+    /// It also stops every ability that isn't a mana ability. A permanent it
+    /// stops only in part says so itself (`activation_ban`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub abilities: bool,
+    /// The spell or permanent whose rule it is, or the source of the effect;
+    /// absent when a rule of the game forbids it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<DecisionSource>,
+    pub text: String,
 }
 
 /// Passes completed before this decision, out of the fixed total.

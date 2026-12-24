@@ -3,12 +3,12 @@ import { groupEffects, markGroups, type PlayEffect } from './play-effect-model.t
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayArrow } from './PlayArrow.tsx';
 import { PlayManaText } from './PlayMana.tsx';
-import { PlayImg, PlayPanel, PlayPanelCard, PlayPanelCount, PlayPanelCounts, PlayPanelFeed, PlayPanelGroup, PlayPanelWords, panelNames, seatTone } from './PlayPanel.tsx';
+import { usePlay } from './play-context.ts';
+import { PlayImg, PlayPanel, PlayReference, PlayPanelFeed, PlayPanelGroup, PlayPanelWords, panelNames, seatTone } from './PlayPanel.tsx';
 import styles from './PlayEffects.module.css';
 
 /** A source's full print, including its credit. Without an image, or once
- * the image is refused, it is empty, never stand-in art; effect chips and
- * lines then draw no frame. */
+ * the image is refused, it is empty, never stand-in art. */
 export function PlayEffectArt({ image, name, className, style, onError }: { style?: CSSProperties | undefined; image?: string | null | undefined; className?: string | undefined; onError?: (() => void) | undefined;
   /** The text face under the image: its initial shows until the image loads, or when there is none. */
   name?: string | undefined }) {
@@ -43,31 +43,46 @@ export function PlayEffects({ effects, active, seats, onHover, onShow, onRemove 
   onShow?: ((effect: PlayEffect) => void) | undefined;
   onRemove?: ((effect: PlayEffect) => void) | undefined;
 }) {
+  const { cards } = usePlay();
   const [folded, setFolded] = useState<Record<string, boolean>>({});
   const tones = (seats ?? []).map((seat) => `${seat.name}\u0000${seat.tone ?? 1}`).join('\n');
   const names = useMemo(() => panelNames((seats ?? []).map((seat) => [seat.name, seat.tone ?? 1] as const)), [tones]);
   // With none the open panel says so; a bare box reads as broken.
   if (effects.length === 0) return <p className={styles.empty}>No ongoing effects</p>;
-  return <PlayPanel fit>
+  return <PlayPanel>
     <PlayPanelFeed label="Effects" onPointerLeave={() => onHover?.(null)}>
       {groupEffects(effects).map((group) => {
-        const open = !folded[group.label], n = group.effects.length;
+        const open = !folded[group.label];
         return <PlayPanelGroup key={group.label} aria-label={group.label} label={group.label} open={open}
-          onToggle={() => setFolded((f) => ({ ...f, [group.label]: open }))}
-          summary={<PlayPanelCounts><PlayPanelCount count={n} word={n === 1 ? 'effect' : 'effects'} /></PlayPanelCounts>}>
-          <ol>{alike(group.effects, panelLine).map(({ key, effect, count, all }) => <li key={key} className={onRemove ? styles.removable : undefined}>
-            <button type="button" className={styles.effect} data-active={all.some((one) => one.id === active) || undefined} data-effect-id={effect.id}
-              onPointerEnter={() => onHover?.(joined(all))} onFocus={() => onHover?.(joined(all))} onBlur={() => onHover?.(null)}
-              onClick={() => onShow?.(joined(all))}>
-              {effect.by && <><span className={styles.by} style={seatTone(names?.seats.get(effect.by) ?? 0)}>{effect.by}</span>{' '}</>}
-              <PlayManaText text={effect.text} />{count > 1 && ` ×${count}`}{effect.pending && <span className={styles.pending}>Pending</span>}{' '}
-              <PlayPanelCard name={effect.source.name} art={<PlayEffectArt image={effect.source.image} className={styles.chipArt} />} />
-              {effect.affects && <>{' '}<span className={styles.affects}><PlayArrow />{' '}<PlayPanelWords text={effect.affects} names={names} /></span></>}
-              {effect.unmet && <span className={styles.unmet}>{effect.unmet}</span>}
-            </button>
-            {onRemove && <button type="button" className={styles.remove} aria-label={`End ${effect.text}`} title="End"
-              onClick={() => { onHover?.(null); onRemove(effect); }}><PlayIcon name="close" /></button>}
-          </li>)}</ol>
+          onToggle={() => setFolded((f) => ({ ...f, [group.label]: open }))}>
+          <ol className={styles.list}>{alike(group.effects, panelLine).map(({ key, effect, count, all }) => {
+            const source = effect.source;
+            const current = source.id ? cards.get(source.id) : undefined;
+            const preview = current?.face.name === source.name ? current : source.image
+              ? { id: `effect:${effect.id}`, face: { name: source.name, image: source.image } } : null;
+            const target = effect.cards?.length === 1 ? cards.get(effect.cards[0]!) : undefined;
+            const by = effect.by ?? 'You';
+            return <li key={key} className={onRemove ? styles.removable : undefined}>
+              <button type="button" className={styles.effect} data-active={all.some((one) => one.id === active) || undefined} data-effect-id={effect.id}
+                onPointerEnter={() => onHover?.(joined(all))} onFocus={() => onHover?.(joined(all))} onBlur={() => onHover?.(null)}
+                onClick={() => onShow?.(joined(all))}>
+                <span className={styles.source}>
+                  {source.name === by && !preview ? <PlayPanelWords text={source.name} names={names} />
+                    : <PlayReference card={preview}>{source.name}</PlayReference>}
+                  {source.name !== by && <span className={styles.by} style={seatTone(names?.seats.get(by) ?? 0)}>{by}</span>}
+                </span>{' '}
+                <span className={styles.description}>
+                  <PlayManaText text={effect.text} />{count > 1 && ` ×${count}`}{effect.pending && <span className={styles.pending}>Pending</span>}
+                  {effect.affects && <>{' '}<span className={styles.affects}><PlayArrow />{' '}{target && target.face.name === effect.affects
+                    ? <PlayReference card={target}>{effect.affects}</PlayReference>
+                    : <PlayPanelWords text={effect.affects} names={names} />}</span></>}
+                </span>
+                {effect.unmet && <span className={styles.unmet}>{effect.unmet}</span>}
+              </button>
+              {onRemove && <button type="button" className={styles.remove} aria-label={`End ${effect.text}`} title="End"
+                onClick={() => { onHover?.(null); onRemove(effect); }}><PlayIcon name="close" /></button>}
+            </li>;
+          })}</ol>
         </PlayPanelGroup>;
       })}
     </PlayPanelFeed>

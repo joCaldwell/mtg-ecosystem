@@ -4,6 +4,8 @@ export type { BoardExport, BoardRefusal, BoardStart, DropKind, NotNow };
 export type GameCards = ReadonlyArray<{ oracle_id: string; role: "card" | "commander" | "companion"; quantity: number }>;
 /** One of the owner's decks at a revision. */
 export interface GameDeck {
+  /** Private launch data by Oracle ID and copy, excluded from browser game records. */
+  deck_looks?: Record<string, (string | null)[]>;
   deck_id: number;
   revision: number;
   cards: GameCards;
@@ -76,6 +78,8 @@ export interface ReplayDecisionLocator {
   readonly decision_token: string;
 }
 export interface GameRecord {
+  /** Private launch data by handle for a game started from a playtest. */
+  board_looks?: Record<string, string>;
   /** Editable display name supplied by the site on owner reads. */
   title?: string | null;
   id: string;

@@ -4,7 +4,7 @@ import { seenFaceDown } from '@multiverse/game-ui/badges';
 import { xCost, type DecisionBinding, type DecisionCompletion, type DecisionContext, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
 import { costText } from '../../mana/cost.ts';
 import { anyManaText, finishAnswer, poolText, priceText, type PayShape, type Pilot } from '../../decisions/payment.ts';
-import { admitsTablePick, askedPrompt, countTablePick, emptyTableDraft, hasLeft, keepsTargets, namedSlots, noneLabel, noneShort, numberTwins, choiceNote, listNote, noneOf, offeredPass, openingTableDraft, ownTablePicks, pickProgress, promptTableOptions, shortCasts, stepProgress, tableDraftComplete, tableMost, tableSlotOrder, takenSlot, tiedTo, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import { admitsTablePick, askedPrompt, countTablePick, emptyTableDraft, hasLeft, keepsTargets, namedSlots, noneLabel, noneShort, choiceNote, listNote, noneOf, offeredPass, openingTableDraft, ownTablePicks, pickProgress, promptTableOptions, shortCasts, stepProgress, tableDraftComplete, tableMost, tableSlotOrder, takenSlot, tiedTo, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { commanderNote } from '../../presentation/live-effects.ts';
 import { chargedNote, draftedPairs, pairTablePick, type PairEnd, type TablePairing } from '../../decisions/table-pairing.ts';
 import { ownCreatureTypes } from '../../presentation/creature-types.ts';
@@ -337,7 +337,7 @@ export function useDecisionRow({
         ...(main === 'auto' && { space: 'auto' }),
         // The longer label is measured anew.
         layout: says ? 'pay' : '',
-        name: staged?.effect || words.name, about: payLine(shape),
+        name: payment.symbols.step ? `Pay for ${payment.symbols.step.name}` : staged?.effect || words.name, about: payLine(shape),
         content: <><PaymentCost shape={shape} payment={payment} pool={undefined} />
           {payment.insufficient && <span role="status">Insufficient mana</span>}</> };
     }
@@ -429,6 +429,7 @@ export function useDecisionRow({
     const unpayable = short.length > 0 && pick.options.every((option) => option.index === pick.pass || short.includes(option.index));
     // A chosen X can leave a target nothing to point at: only Cancel cast is left.
     const untargetable = asked.shape.shape === 'pick' && asked.shape.slots.some((slot) => slot.role.role === 'target' && slot.min > 0 && !slot.allowed.length);
+    const paysLife = ({ index }: TableOption) => { const c = asked.candidates[index]; return c?.candidate === 'cost_outcome' && (c.life ?? '0') !== '0'; };
     const button = (option: TableOption): RowAction => {
       const at = pick.ordered ? state.picks[0]?.indexOf(option.index) ?? -1 : -1;
       const owner = option.handle ? pileOwner.get(option.handle) : undefined;
@@ -436,7 +437,7 @@ export function useDecisionRow({
       const name = explanation.candidates?.[option.index]?.text;
       const gone = left ? departed?.(option.handle!, option.oracle, name) : undefined;
       return { id: String(option.index), label: option.label, title: option.detail || option.label, disabled: !current || short.includes(option.index) || !takes([option]), media: left ? livePicture(gone?.face.image) : media(option),
-        ...(quiet.includes(option.index) || short.includes(option.index) ? { short: true, title: `${option.detail || option.label}: not enough mana` } : {}),
+        ...(quiet.includes(option.index) || short.includes(option.index) ? { short: true, title: `${option.detail || option.label}: not enough ${paysLife(option) ? 'mana or life' : 'mana'}` } : {}),
         ...(owner !== undefined ? { owner } : {}), ...(gone ? { card: gone } : {}), was: replaced(option),
         ...(option.object && view.objects.some((o) => o.handle === option.object && o.zone.zone === 'battlefield') ? { lights: option.object } : {}),
         ...(pick.single ? {} : { pressed: picked(option) }), ...(pick.ordered && at >= 0 ? { badge: at + 1 } : {}), onSelect: () => take([option], true) };
@@ -444,7 +445,9 @@ export function useDecisionRow({
     const complete = tableDraftComplete(asked, state.picks);
     const most = tableMost(asked);
     const barPass = pick.pass !== null && pick.pass === offeredPass(asked);
-    const listed = promptTableOptions(pick, (handle) => reachable.has(handle))
+    // At priority the bar lists nothing (Josh, 2026-12-24): a card is played where
+    // it lies, its pile included, and Pass ▾ holds what lies nowhere.
+    const listed = asked.reason.reason === 'priority' ? [] : promptTableOptions(pick, (handle) => reachable.has(handle))
       .filter((option) => option.index !== pick.pass && !(stage.galleryOn && option.handle && stage.galleryIds.includes(option.handle)) && !(stackDecision.view && option.hit) && !(stackDecision.stage?.open && !option.handle));
     const slots = pick.single || pick.ordered ? null : namedSlots(asked, explanation);
     const active = slots ? state.armed ?? tableSlotOrder(asked, state.picks)[0] ?? null : null;
@@ -487,12 +490,7 @@ export function useDecisionRow({
       const label = said.startsWith('Cast ') ? `Cast ${card} ${said.slice(5)}` : said.includes(': ') ? `${said} · ${card}` : `${said} ${card}`;
       return { ...option, label: label + option.label.slice(said.length) };
     };
-    // Core numbers a choice's twins, but not two permanents' alike actions at priority.
-    const apart = (list: readonly TableOption[]) => {
-      const labels = pick.single ? numberTwins(list.map((option) => option.label)) : null;
-      return labels ? list.map((option, i) => ({ ...option, label: labels[i]! })) : list;
-    };
-    const asButtons = (list: readonly TableOption[]): RowOption[] => apart(list.map(named)).map<RowOption>((option) => {
+    const asButtons = (list: readonly TableOption[]): RowOption[] => list.map(named).map<RowOption>((option) => {
       const set = group(option);
       if (set) return { id: `group:${set.first}`, label: `${explanation.candidates![set.first]!.text} ×${set.count}`,
         media: media(option), members: groups.get(set.first)!.map(button) };
@@ -601,8 +599,6 @@ export function useDecisionRow({
       note: asked.reason.reason === 'commander_return' ? commanderNote(asked.reason, view.effects ?? [], (effect) => model.effects?.find((e) => e.id === effect)?.source.name)
         : foundNote ?? choiceNote(asked, explanation, !!stage.galleryShown || !!choices), ...(untargetable ? { alert: 'No legal target' } : unpayable ? { alert: "Can't pay any cost" } : {}),
       ...(choices ? { content: choices, trayed: true, trayLabel: asked.reason.reason === 'choose_modes' ? explanation.slots?.[0]?.name ?? 'Modes' : anchors ? 'Choices' : 'Costs' } : {}),
-      // At priority the list only repeats what the piles mark, and it would lie over the viewer's lands.
-      ...(asked.reason.reason === 'priority' && !focused?.length ? { shut: true } : {}),
       ...(findable && !choices ? { find: { text: needle ? found.text : '', count: matching.length, start: typed, onChange: (text: string) => setFound({ key: requestKey, text }) } } : {}),
       ...(stackDecision.stage?.open ? { prompt: null } : {}), options: stackDecision.view ? [stackDecision.view, ...options] : options, commits, primary,
       ...(accept >= 0 && !quiet.includes(accept) ? { yes: String(accept) } : {}),
@@ -620,8 +616,11 @@ export function useDecisionRow({
   const shownRow = ownRow && mode && !stage.browsed
     ? { ...ownRow, note: mode, steadyNote: manyModes } : ownRow;
   // A "draw up to N" chooser reads the earlier answers beside its maximum.
-  const row: Row | null = shownRow ? answers && (!shownRow.progress || asked?.shape.shape === 'number') && !stage.browsed
-    ? { ...shownRow, progress: shownRow.progress ? <>{answers} · {shownRow.progress}</> : answers } : shownRow
+  // CR 603.3b: equal triggers still wait for their own question after this one.
+  const more = request && explanation?.waiting && !stage.browsed ? `${explanation.waiting} more after this` : null;
+  const asking = shownRow && more ? { ...shownRow, progress: shownRow.progress ? <>{shownRow.progress} · {more}</> : more } : shownRow;
+  const row: Row | null = asking ? answers && (!asking.progress || asked?.shape.shape === 'number') && !stage.browsed
+    ? { ...asking, progress: asking.progress ? <>{answers} · {asking.progress}</> : answers } : asking
     : answers && !request && over === null ? { name: sourceName(autopilot.topCard?.face.name) ?? 'Choosing', progress: answers, prompt: waitingTitle(view, chipNames), options: [], commits: [], busy: false } : null;
 
   return { row, refusal, stepNote };

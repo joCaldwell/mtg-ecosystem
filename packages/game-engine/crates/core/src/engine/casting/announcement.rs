@@ -613,7 +613,7 @@ fn set_spell_rules_spent_by(txn: &mut RulesTxn, rules: &[EffectId], value: Optio
         }
     }
 }
-pub(super) fn proposal_definition(
+pub(in crate::engine) fn proposal_definition(
     txn: &RulesTxn,
     object: ObjectId,
     face_down: bool,

@@ -220,6 +220,7 @@ export function candidateOption(
   const terms = label?.terms?.length ? ` · ${label.terms.join(', ')}` : '';
   // CR 601.2b: what picking this object takes off the price.
   const less = label?.less != null && !label.x ? ` · {${label.less}} less` : '';
+  const open = `${label?.price_open ? ' · price may change' : ''}${label?.adds_nothing ? ' · adds no mana now' : ''}`;
   const oracle = label?.departed_oracle_id ?? label?.departed_creator_oracle_id ?? (label?.hit ? null : source?.oracle_id);
   // A borrowed ability names the card it is printed on (CR 607.2a); a cast permission, the card that gives it.
   const lenderOf = (i: number) => {
@@ -244,7 +245,7 @@ export function candidateOption(
   const detail = [promised ? label?.text : null, toldApart(label, context?.candidates ?? [], nameOf), ...amounts, line].filter(Boolean).join(' · ');
   const named = name + ordinal + (lender ? ` (${lender})` : '');
   return {
-    id: String(index), label: named + mana + terms + less, detail, ...(c?.candidate === 'cast_option' ? { bare: named + terms } : {}),
+    id: String(index), label: named + mana + terms + less + open, detail, ...(c?.candidate === 'cast_option' ? { bare: named + terms } : {}),
     ...(object ? { object } : {}), ...(oracle ? { oracle } : {}),
     ...(c?.candidate === 'color' ? { color: c.color } : c?.candidate === 'basic_land_type' ? { color: LAND_MANA[c.kind] } : {}),
   };
