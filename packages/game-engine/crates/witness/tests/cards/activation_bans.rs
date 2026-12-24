@@ -65,6 +65,7 @@ fn static_activation_bans_cover_priority_advice_planner_loyalty_and_aura_hosts()
             &g,
             &format!("can_mana 1={}; can_mana 2=y", if rod { "n" } else { "y" }),
         );
+        check(&g, &format!("stopped 0={}", if rod { "-/1" } else { "-" }));
         let o = g.observe_seat(0);
         assert_eq!(
             (

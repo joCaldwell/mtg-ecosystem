@@ -228,6 +228,8 @@ impl Autopilot {
                 attack == other
             }
             (PilotWhy::Declare { .. }, _) | (_, PilotWhy::Declare { .. }) => false,
+            // A trigger passed, then not paid for, is no second refusal.
+            (PilotWhy::Unpaid, why) | (why, PilotWhy::Unpaid) if *why != PilotWhy::Unpaid => false,
             _ => a.object == b.object && (a.object.is_some() || a.step == b.step),
         };
         self.passed.retain(|p| p.turn == pass.turn);

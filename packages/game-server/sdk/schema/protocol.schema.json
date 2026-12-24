@@ -12032,7 +12032,7 @@
       "description": "CR 101.2, 205.4e, 601.3, 602.5, 702.61a: one rule that forbids casting or\nactivating.",
       "properties": {
         "abilities": {
-          "description": "This seat's permanents, and its cards in hand and graveyard, whose\nactivated abilities it forbids, except mana abilities.",
+          "description": "This seat's permanents, and its cards in hand and graveyard, whose\nactivated abilities it forbids. Those with only mana abilities are\nlisted where `permanents` holds and it forbids these too.",
           "items": {
             "type": "string"
           },
@@ -12055,6 +12055,10 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "permanents": {
+          "description": "CR 602.5: the rule is about the permanents, not about this seat.",
+          "type": "boolean"
         },
         "text": {
           "type": "string"

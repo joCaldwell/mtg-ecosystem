@@ -83,8 +83,10 @@ export function useLiveAdapter({
     && (place.zone === 'battlefield' ? offered(ids[0]!) : place.zone === 'stack' ? playOffers(asked, offered(ids[0]!), 'cast') : []).length > 0;
   const handKey = handIds.join(' ');
   // What forbids casting this card or using its abilities, in core's words; it says only at priority.
-  const stopped = (id: string) => playing ? stoppedCast(explanation, id,
+  const stopped = (id: string, context: Pick<DecisionContext, 'stopped'> | null = explanation) => playing ? stoppedCast(context, id,
     (by) => sourceName(cardAt(by.object ?? '')?.face.name) ?? printed.get(by.oracle_id)?.name) : [];
+  // Rules about the permanents themselves darken none; a permanent's own facts name whatever stops its abilities.
+  const personal = { stopped: explanation?.stopped?.filter(({ permanents }) => !permanents) ?? [] };
   const banned = new Set(view.objects.filter(({ zone, activation_ban }) => zone.zone === 'battlefield' && activation_ban).map(({ handle }) => handle));
   // Core's offer to unlock this door of a Room (CR 709.5e): its locked half
   // takes the click, the bar keeps the same option for the keyboard.
@@ -217,10 +219,9 @@ export function useLiveAdapter({
       }
       if (payment.follow === id) return { label: 'Choose mana', grouped: true };
       if (!current || !pick || ordering) return null;
-      // A permanent's own facts name what stops its abilities.
-      const here = offered(id), forbidden = banned.has(id) ? [] : stopped(id), said = forbidden.map((label) => ({ label, quiet: true }));
+      const here = offered(id), forbidden = stopped(id, personal), said = banned.has(id) ? [] : forbidden.map((label) => ({ label, quiet: true }));
       // A card core forbids casting is dark and says why; another use of it keeps it lit, saying both.
-      if (!here.length) return said.length ? { label: forbidden.join('. '), dark: true, offers: said } : null;
+      if (!here.length) return forbidden.length ? { label: forbidden.join('. '), dark: true, ...(said.length ? { offers: said } : {}) } : null;
       const picked = here.some((option) => state.picks[option.slot]?.includes(option.index));
       // One pick from a Gallery tile's copies: the picked copy alone answers, so the tile gives it back.
       if (pick.single && !picked && (stage.tileCopies.current.get(id) ?? []).some((copy) => copy !== id && offered(copy).some((o) => state.picks[o.slot]?.includes(o.index)))) return null;
