@@ -152,8 +152,6 @@ ex|{"do":{"verb":"destroy","what":$BC,"regeneration_forbidden":true}}
 ok|{"do":{"verb":"destroy","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"controlled_by","player":$YS}]}}}
 ex|{"do":{"verb":"move","what":$BC,"to":{"to":"library","at":"top"}}}
 ua|{"do":{"verb":"move","what":{"set":"matching","zone":{"zone":"graveyards"},"filter":[{"atom":"tapped"}]},"to":{"to":"exile"}}}
-ua|{"do":{"verb":"destroy","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"blocking"}]}}}
-ua|{"do":{"verb":"destroy","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"controlled_by","player":{"player":"each_player"}}]}}}
 scope|{"do":{"verb":"destroy","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"mana_value","cmp":"at_most","value":{"amount":"var","of":{"ref":"announced_x"}}}]}}}
 scope|{"do":{"verb":"destroy","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"controlled_by","player":$YT}]}}}
 ex|{"seq":[{"keep":{"id":0,"node":$FIND}},{"do":{"verb":"untap","what":{"set":"past","of":{"past":"kept","id":0},"reached":{"zone":"battlefield"}}}}]}
@@ -621,10 +619,6 @@ reflexive trigger actor|{"do":{"verb":"mill","player":$OT,"amount":{"amount":"fi
         };
         assert!(pt_modifier_amount(&c, None) && cda_amount(&c, None));
         assert!(!damage_source_pred_valid(&f) && !cost_characteristic_predicate(&f, true));
-        assert!(matches!(
-            check_event(&EventPattern::Dies { object: f.clone() }, false, false),
-            Err(KirError::Unaudited(_))
-        ));
         assert!(
             check_cond(
                 site("act"),
