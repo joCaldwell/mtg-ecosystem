@@ -59,6 +59,9 @@ export interface PlayCandidate {
   /** Each action choosing it can take, as the host words it; the hover
    * preview lists them, `quiet` ones last and dimmer. */
   readonly offers?: readonly { readonly label: string; readonly quiet?: boolean }[];
+  /** Its `PlayCard.limited` abilities choosing it can use now, by id: that list
+   * says so, `offers` leaves them out. */
+  readonly uses?: readonly string[];
   /** Lit, but its stack does not split for it, such as a mana source while
    * a cost is paid: a click takes any offered copy. */
   readonly grouped?: boolean;

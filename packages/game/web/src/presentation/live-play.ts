@@ -3,7 +3,7 @@ import { attachedKind, attackedShort, blockedBadge, blockingBadge, citysBlessing
 import type { PlayBadge, PlayCard, PlayCovered, PlayEffect, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { byOther, liveEffects, protectionText, type EffectNames } from './live-effects.ts';
-import { COLOR_WORDS, cardTypes, counters, faceOf, facesOf, grantLines, landTypeMark, LOST_ABILITIES, lostKeywordMark, objectState, roomDoors } from './live-faces.ts';
+import { COLOR_WORDS, cardTypes, counters, faceOf, facesOf, grantLines, landTypeMark, limitedAbilities, LOST_ABILITIES, lostKeywordMark, objectState, roomDoors } from './live-faces.ts';
 import { livePool } from './live-mana.ts';
 import { emblemMaker, namedApart, NO_TOKENS, printedCards, seatHandle, seatTones, sourceOracle, textOnlyImages, tokenPrinting, type CardImages, type Printings, type TokenPrintings, type View, type VisibleObject, type ZoneName } from './live-printings.ts';
 import { buildStack, stackAliases } from './live-stack.ts';
@@ -326,8 +326,6 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
       object.phased_out ? 'Phased out' : null,
       ...objectState(object, name),
       object.loyalty_used_this_turn ? 'Loyalty ability used this turn' : null,
-      ...(object.limited_abilities ?? []).filter(({ used }) => used).map(({ once, text }) =>
-        `${once ? 'Already used' : 'Used this turn'}: ${text ?? 'an activated ability'}`),
       object.permission_used_this_turn ? 'Permission to play a card used this turn' : null,
       object.entered_this_turn ? ENTERED : null,
     ].filter((fact): fact is string => fact !== null);
@@ -374,6 +372,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
         ...(blocking.has(object.handle) ? [blockingBadge(blocking.get(object.handle)!.map((h) => faceOf(byHandle.get(h), printed, images).name))] : []),
         ...(tax ? [tax] : []),
       ],
+      ...(object.limited_abilities?.length ? { limited: limitedAbilities(object.limited_abilities, shown.face.text) } : {}),
       ...(stats && object.zone.zone === 'battlefield' ? { liveStats: stats } : {}),
       ...(facts.length ? { facts } : {}), ...(rules.length || object.granted_abilities?.length ? { rules } : {}),
       ...(now && shown.face.image && object.copy_exceptions ? { imageFact: now } : {}),

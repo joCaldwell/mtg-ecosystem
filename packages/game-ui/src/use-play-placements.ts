@@ -64,7 +64,7 @@ export function usePreviewDock({ root, layout, stageRef, shown, setShown, setDoc
     // ongoing effects, attachments, merged cards, a face-down card's face the viewer may see or, with
     // Shift, its other face. A reference, or a stack banner, row or order row
     // (its art or a thumb, never the card), shows no card, so always gets one.
-    const adds = Boolean(shown.reference || slot?.dataset.size === 'banner' || slot?.dataset.size === 'row' || shown.element.closest('[data-order-id]') || cut || live.counters?.length || live.marks?.length || live.facts?.length
+    const adds = Boolean(shown.reference || slot?.dataset.size === 'banner' || slot?.dataset.size === 'row' || shown.element.closest('[data-order-id]') || cut || live.counters?.length || live.marks?.length || live.limited?.length || live.facts?.length
       || model.effects?.some((effect) => effect.cards?.includes(live.id)) || attachmentTree(live).length || live.covered?.length
       || (live.faceDown && live.hiddenFace) || (alternate && live.otherFace));
     const within = (box: { left: number; right: number; top: number; bottom: number }) => ({ left: box.left - outer.left, right: box.right - outer.left, top: box.top - outer.top, bottom: box.bottom - outer.top });

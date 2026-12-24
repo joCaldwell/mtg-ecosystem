@@ -210,14 +210,20 @@ export function useLiveAdapter({
       // Each distinct candidate on this handle is one choice; a slot repeat is not.
       const count = new Set(here.map((option) => option.index)).size;
       // A mana-only source stays clickable but unlit; the preview lists each action.
-      const { quiet, offers } = cardOffers(asked!, here);
+      // An ability its own list has (PlayCard.limited) is offered there, unless it can't be paid for.
+      const limited = cardAt(id)?.limited, short = shortCasts(asked!), uses = new Map(limited ? here.flatMap(({ index }) => {
+        const c = asked!.candidates[index], use = c?.candidate === 'action' && c.action.action === 'activate_ability' && !short.includes(index) ? c.action.ability : null;
+        const key = use?.ability === 'printed' ? `activated:${use.index}` : use?.ability === 'gained' ? `gained:${use.index}` : null;
+        return key && limited.some((ability) => ability.id === key) ? [[index, key] as const] : [];
+      }) : []);
+      const { quiet } = cardOffers(asked!, here), { offers } = cardOffers(asked!, here.filter(({ index }) => !uses.has(index)));
       const verb = verbs.length === 1 ? verbs[0]! : `${here.length} choices`;
       // A seat's chip says core's action, not the target slot's name.
       const actions = [...new Set(here.map((option) => option.action))];
       const action = verbs.length === 1 && actions.length === 1 ? actions[0] : undefined;
       return { label: places.length ? `${verb} ${places.join(', ')}` : verb, picked, ...(action ? { short: action } : {}),
         ...(count > 1 ? { count } : {}), ...(payment.payment && pick.single ? { grouped: true } : {}), ...(quiet || !picked && piles.idle?.has(id) ? { quiet: true } : {}),
-        ...(offers.length ? { offers } : {}) };
+        ...(offers.length ? { offers } : {}), ...(uses.size ? { uses: [...uses.values()] } : {}) };
     },
     door: (id, half) => doorOption(id, half)?.label ?? null,
     openDoor: (id, half) => { const option = doorOption(id, half); if (option) take([option]); },
