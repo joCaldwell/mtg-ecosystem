@@ -451,7 +451,7 @@ fn battlefield_capture(
     {
         return false;
     }
-    if let Verb::CreateTokens { parts, .. } = producer {
+    if let Verb::CreateTokens { .. } = producer {
         return resolution_triggers::created_members_match(
             txn,
             &tokens::TokenOrigin {
@@ -460,9 +460,6 @@ fn battlefield_capture(
                 instruction: cursor,
                 path,
             },
-            origin.source,
-            origin.controller,
-            parts,
             targets,
         );
     }
