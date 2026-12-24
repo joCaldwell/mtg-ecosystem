@@ -344,6 +344,14 @@ export function productions(source: PaymentSource, name: string): Production[] {
   });
 }
 
+/** An activation listed with no mana at all (X at 0, no counters); no list means too many to name. */
+export const addsNothing = ({ outputs }: Pick<ManaOption, 'outputs'>) => outputs.length === 1 && !outputs[0]!.length;
+
+/** Whether any of a source's mana can pay here: not spend-restricted away from this cost (CR 106.6),
+ * and more than nothing. */
+export const canPayWith = (productions: readonly Production[]) =>
+  productions.some(({ ability }) => (!ability.restricted || ability.eligible) && !addsNothing(ability));
+
 /** What a whole plan does besides its mana: one total each of the damage,
  * life and energy its sources name, one count of like sacrifices, every other effect source by source. */
 export function planEffects(plan: readonly Production[]): string[] {

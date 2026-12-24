@@ -207,7 +207,9 @@ export function useDecisionRow({
   if (declaring && state.picks.every((slot) => !slot.length) && !declaration.pending && declaration.result
     && (noneOk?.identity !== identity || noneOk.ok !== declaration.result.admissible)) setNoneOk({ identity, ok: declaration.result.admissible });
   const [found, setFound] = useState({ key: '', text: '' });
-  const words = explanation && { name: explanation.name, prompt: asked && !stage.galleryOpen ? askedPrompt(asked, explanation) : explanation.prompt,
+  // Mana a triggered ability adds names the card that adds it (CR 605.1b), not only "Mana".
+  const maker = asked?.reason.reason === 'mana_color' && asked.reason.source ? cardAt(asked.reason.source)?.face.name : undefined;
+  const words = explanation && { name: maker ?? explanation.name, prompt: asked && !stage.galleryOpen ? askedPrompt(asked, explanation) : explanation.prompt,
     about: explanation.detail ?? explanation.instruction?.text ?? explanation.source?.text ?? null };
   const said = answersSoFar(view, chipNames), answers = said && <PlayArrowText text={said} />;
 
