@@ -88,14 +88,6 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
     res.writeHead(reply.status, { "Content-Type": "application/json", "Cache-Control": "no-store", Vary: "Accept-Encoding", ...(packed ? { "Content-Encoding": "gzip", "Content-Length": packed.length } : {}) });
     res.end(packed ?? reply.body); return;
   }
-  const sendJson = (status: number, payload: unknown) => {
-    // Only the seat observation can disclose a look. A record can also
-    // contain the assignments for other seats and cards still in libraries.
-    const encoded = JSON.stringify(payload, (key, value) => key === "deck_looks" || key === "board_looks" ? undefined : value);
-    const packed = gzipped(req.headers["accept-encoding"], encoded);
-    res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store", Vary: "Accept-Encoding", ...(packed ? { "Content-Encoding": "gzip", "Content-Length": packed.length } : {}) });
-    res.end(packed ?? encoded);
-  };
   const replayPath = url.pathname.match(/^\/api\/games\/([a-f0-9]{32})\/replay$/);
   if (replayPath) {
     if (req.method === "GET") {
@@ -112,17 +104,17 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
       if (encoding && encoding !== "gzip" && encoding !== "identity") return json(415, { error: "Unsupported replay encoding" });
       if (contentType !== "application/json") return json(415, { error: "Content-Type must be application/json" });
       const raw = await readRequestBody(req);
-      return sendJson(200, await games.saveReplay(actor, replayPath[1], raw, compressed));
+      return json(200, await games.saveReplay(actor, replayPath[1], raw, compressed));
     }
     return json(405, { error: "Replay operation unavailable" });
   }
   const body = req.method === "POST" ? await readJson(req) : {};
   const match = url.pathname.match(/^\/api\/games\/([a-f0-9]{32})(\/(resume|seat|end|report|recap|title|rounds|branch|board|board\/ready))?$/);
-  if (req.method === "GET" && url.pathname === "/api/games/history") return sendJson(200, { games: await games.history(actor) });
-  if (match && req.method === "GET" && match[3] === "recap") return sendJson(200, await games.recap(actor, match[1]));
+  if (req.method === "GET" && url.pathname === "/api/games/history") return json(200, { games: await games.history(actor) });
+  if (match && req.method === "GET" && match[3] === "recap") return json(200, await games.recap(actor, match[1]));
   if (match && req.method === "POST" && match[3] === "title") return json(200, await games.renameGame(actor, match[1], body.title));
   if (match && req.method === "POST" && match[3] === "rounds") return json(200, await games.recordRounds(actor, match[1], body.rounds));
-  if (match && req.method === "POST" && match[3] === "branch") return sendJson(200, await games.branch(actor, match[1], body.cursor, body.decision_token, body.request_id));
+  if (match && req.method === "POST" && match[3] === "branch") return json(200, await games.branch(actor, match[1], body.cursor, body.decision_token, body.request_id));
   const checksBoard = url.pathname === "/api/games/board/check";
   if (req.method === "POST" && (checksBoard || url.pathname === "/api/games/admission")) {
     const gone = new AbortController();
@@ -134,8 +126,8 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
     return;
   }
   if (req.method === "POST" && url.pathname === "/api/games" && body.board !== undefined)
-    return sendJson(200, await games.launchBoard(actor, board(body.board), opponents(body.opponents), num(body.deck_id, "deck_id", 1), body.request_id, server(body.server_id), boardPrintings(body.printings)));
-  if (req.method === "POST" && url.pathname === "/api/games") return sendJson(200, await games.launch(actor, seats(body.seats), body.request_id, server(body.server_id), body.title));
+    return json(200, await games.launchBoard(actor, board(body.board), opponents(body.opponents), num(body.deck_id, "deck_id", 1), body.request_id, server(body.server_id), boardPrintings(body.printings)));
+  if (req.method === "POST" && url.pathname === "/api/games") return json(200, await games.launch(actor, seats(body.seats), body.request_id, server(body.server_id), body.title));
   if (req.method === "GET" && url.pathname === "/api/games/precons") return json(200, { precons: await games.precons((await playable.list())?.ids) });
   // The deck builder's "playable now" marks: the list (revalidated by its
   // SHA-256 ETag, so a new release shows at once) and the owner's decks it admits or holds back.
@@ -152,21 +144,21 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
     res.writeHead(200, { ...cache, "Content-Type": "application/json", "Content-Length": body.length, ...(zipped ? { "Content-Encoding": "gzip" } : {}) });
     res.end(body); return;
   }
-  if (req.method === "GET" && url.pathname === "/api/games") return sendJson(200, { games: await games.list(actor) });
+  if (req.method === "GET" && url.pathname === "/api/games") return json(200, { games: await games.list(actor) });
   // The owner's self-hosted servers: status and games; pause and restart.
-  if (req.method === "GET" && url.pathname === "/api/games/servers") return sendJson(200, await games.servers(actor));
+  if (req.method === "GET" && url.pathname === "/api/games/servers") return json(200, await games.servers(actor));
   const serverAction = url.pathname.match(/^\/api\/games\/servers\/([a-f0-9]{32})\/(pause|restart)$/);
   if (serverAction && req.method === "POST") return json(200, serverAction[2] === "pause" ? await games.pauseServer(actor, serverAction[1]) : await games.restartServer(actor, serverAction[1]));
-  if (match && req.method === "GET" && !match[2]) return sendJson(200, { game: await games.get(actor, match[1]) });
-  if (match && req.method === "POST" && match[3] === "resume") return sendJson(200, await games.resume(actor, match[1]));
-  if (match && req.method === "POST" && match[3] === "seat") return sendJson(200, await games.humanSeat(actor, match[1]));
+  if (match && req.method === "GET" && !match[2]) return json(200, { game: await games.get(actor, match[1]) });
+  if (match && req.method === "POST" && match[3] === "resume") return json(200, await games.resume(actor, match[1]));
+  if (match && req.method === "POST" && match[3] === "seat") return json(200, await games.humanSeat(actor, match[1]));
   // The owner ends a game (no result), then removes it once ended.
-  if (match && req.method === "POST" && match[3] === "end") return sendJson(200, { game: await games.endGame(actor, match[1]) });
+  if (match && req.method === "POST" && match[3] === "end") return json(200, { game: await games.endGame(actor, match[1]) });
   if (match && req.method === "POST" && match[3] === "report") return json(200, await games.report(actor, match[1], body.request_id, body.note));
   // The board shows every hand, so asking only whether it can be had leaves it out.
   if (match && req.method === "GET" && match[3]?.startsWith("board")) {
     const answer = await games.board(actor, match[1]);
-    return sendJson(200, match[3] === "board" ? { board: answer } : { not_now: answer.state === "not_now" ? answer.reason : null });
+    return json(200, match[3] === "board" ? { board: answer } : { not_now: answer.state === "not_now" ? answer.reason : null });
   }
   if (match && req.method === "DELETE" && !match[2]) return json(200, await games.removeGame(actor, match[1]));
   return json(404, { error: "Game operation not found" });

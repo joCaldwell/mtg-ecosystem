@@ -34,7 +34,7 @@ type CountPromptProps = {
 
 /** A Float panel: its title and ×, quick numbers that confirm immediately
  * (All too, for a group of more than seven), then − n + and the go button,
- * which Enter presses. */
+ * which Enter and Space in the number press. */
 export function CountPrompt(props: CountPromptProps) {
   const { title, verb, max = 1000, onSubmit, onClose, stepper } = props;
   const { min = 1, start = max, all = true } = stepper ? {} : props;
@@ -84,7 +84,8 @@ export function CountPrompt(props: CountPromptProps) {
         <button type="button" aria-label="One fewer" title="One fewer" disabled={!ok || n <= min} onClick={() => step(-1)}><PlayIcon name="minus" /></button>
         <input ref={input} type="number" min={min} max={max} inputMode="numeric"
           aria-label={stepper ? props.field ?? `Number of cards to ${verb.toLowerCase()}` : `${title}: how many`}
-          value={value} onChange={(e) => onChange(e.target.value)} onFocus={(e) => e.currentTarget.select()} />
+          value={value} onChange={(e) => onChange(e.target.value)} onFocus={(e) => e.currentTarget.select()}
+          onKeyDown={(e) => { if (e.key === ' ') { e.preventDefault(); if (!e.repeat) e.currentTarget.form!.requestSubmit(); } }} />
         <button type="button" aria-label="One more" title="One more" disabled={ok && n >= max} onClick={() => step(1)}><PlayIcon name="plus" /></button>
       </span>
       <button type="submit" className={float.go} disabled={disabled || !ok}>{ok ? `${verb} ${n}` : verb}</button>

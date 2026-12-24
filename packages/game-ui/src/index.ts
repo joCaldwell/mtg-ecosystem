@@ -43,7 +43,7 @@ export type { PlayReveal } from './PlayRevealNotice.tsx';
 export type { PlayCast, PlayCasts } from './PlayCasts.tsx';
 export { TableBar, TableBarBack, TableBarButton, TableBarChip, TableBarDayNight, TableBarIcon, TableBarLabel, TableBarPrimary, TableBarPrimaryMinor, TableBarPrimaryMore, TableBarRule, TableBarStack, TableBarStatus, TableKeys, TableSteps } from './TableBar.tsx';
 export type { TableBarArt, TableBarIconName, TableStep, TableStepMenu } from './TableBar.tsx';
-export { TableAction, TableActionFind, TableActionGroup, TableActionHeading, TableActionNote, TableActions, TableActionStepper, TableChoiceRow, TableDecisionBar, useClickKeepsNoFocus, useSpaceAction } from './TableActions.tsx';
+export { TableAction, TableActionFind, TableActionGroup, TableActionHeading, TableActionNote, TableActions, TableActionStepper, TableChoiceRow, TableDecisionBar, useClickKeepsNoFocus, useSpaceAction, useStageTakesSpace } from './TableActions.tsx';
 export { useTableVoid } from './TableVoid.tsx';
 export { CountPrompt } from './CountPrompt.tsx';
 export { HotkeySheet } from './HotkeySheet.tsx';

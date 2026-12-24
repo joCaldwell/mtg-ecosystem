@@ -72,7 +72,7 @@ function StepCost({ step: { name, cost, makes }, root }: { step: PayStep; root: 
 /** The cost as the player pays it: only the symbols still owed, the one paid
  * next ringed, and each a button that makes it the next. The reserve follows.
  * A source that waits for its own cost asks for that here instead. */
-export function PaymentCost({ shape, payment, pool, spell, base, printed, tax = 0n, changes = [] }: CostProps & {
+function PaymentCost({ shape, payment, pool, spell, base, printed, tax = 0n, changes = [] }: CostProps & {
   spell?: View['stack'][number] | undefined;
   base?: View['objects'][number]['characteristics'] | undefined;
   printed?: string | null | undefined;
@@ -139,7 +139,7 @@ export function PaymentCost({ shape, payment, pool, spell, base, printed, tax = 
 /** The strip's two zones: the spell on the left, and on the right the same
  * buttons from the first frame on, each disabled until it applies (Undo is
  * an icon, so the name keeps its room). It hugs them as the bar does. */
-export function PaymentStrip({ name, prompt, cancelLabel, label, clearable, pay, auto, undo, cancel, busy, alert, insufficient, waterbend, alternative, proceed, retry, ...cost }: StackCostProps & {
+export function PaymentStrip({ name, prompt, cancelLabel, label, clearable, pay, auto, undo, cancel, busy, alert, insufficient, waterbend, alternative, proceed, redeclare, retry, ...cost }: StackCostProps & {
   insufficient: boolean;
   /** CR 701.67b: how much of a waterbend cost taps can still pay. */
   waterbend: number | null;
@@ -152,6 +152,8 @@ export function PaymentStrip({ name, prompt, cancelLabel, label, clearable, pay,
   alternative: string | null;
   /** Sends the staged sources first: Continue, or the alternative. */
   proceed: { label: string; onSelect: () => void; disabled?: boolean } | null;
+  /** An attack or block core counts no mana for yet: goes back to choosing it. */
+  redeclare: { label: string; onSelect: () => void } | null;
   /** Reads core's judgement again after a failed read. */
   retry: (() => void) | null;
 }) {
@@ -178,6 +180,7 @@ export function PaymentStrip({ name, prompt, cancelLabel, label, clearable, pay,
       <TableAction className={styles.icon} disabled={busy || !undo} onClick={undo ?? undefined} aria-label="Undo" title="Undo · Esc" aria-keyshortcuts="Escape Control+Z Meta+Z">
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg>
       </TableAction>
+      {redeclare && <TableAction disabled={busy} onClick={redeclare.onSelect}>{redeclare.label}</TableAction>}
       <TableAction disabled={busy || !cancelLabel && !clearable} onClick={cancel}>{cancelLabel ?? 'Clear'}</TableAction>
     </div>
   </TableActions>;

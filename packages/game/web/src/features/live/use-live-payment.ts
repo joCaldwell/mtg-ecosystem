@@ -30,7 +30,7 @@ function standing(picks: readonly HandPick[]): readonly HandPick[] {
   });
   return kept.length === picks.length ? kept : standing(kept);
 }
-/** The note a question leaves when it ends a run mid-payment. */
+/** The note when the host hands back a cost its plan covered, without a question. */
 const PAUSED = 'Payment paused';
 /** One kind of the reserve's mana; `group` is its place in the payment's pool, if this payment may spend it. */
 type ManaKind = Omit<PoolMana, 'until'> & { readonly key: string; readonly group?: number | undefined };
@@ -51,8 +51,8 @@ export interface PayStep {
 /** What the player has done to one decision's payment. */
 interface PaymentEdit {
   readonly key: string;
-  /** Null is the untouched, dotted suggestion. The first pick or chosen symbol replaces it, and from
-   * then on core spends only the reserve mana picked. Even an empty edit inhibits automatic payment. */
+  /** Null is the untouched, dotted suggestion. The first pick or chosen symbol replaces it, and until the
+   * last is taken back core spends only the reserve mana picked. Even an edit without picks inhibits automatic payment. */
   readonly picks: readonly HandPick[] | null;
   readonly chooser: string | null;
   readonly next?: NextSymbol | undefined;
@@ -138,14 +138,16 @@ export function useLivePayment({
   // A Pay stands until its payment asks the player something again, or is over.
   if (autopilot.saidPay && !running && current && asked && asked.token !== autopilot.saidPay.token && !autopilot.spending) autopilot.sayPay(null);
   useEffect(() => {
-    if (run && runState === 'stopped' && !autopilot.spending) stopRun(run, PAUSED);
+    // The first part of a cost paid by hand, or a question the cost asks, leaves nothing to say; the empty note
+    // keeps the rest from paying by itself.
+    if (run && runState === 'stopped' && !autopilot.spending) stopRun(run, run.whole && request?.reason.reason === 'mana' ? PAUSED : '');
     else if (run && runState !== 'running') { late.payDone(performance.now()); setRun(null); setResume(null); }
   });
   const shape = asked?.shape.shape === 'pay' ? asked.shape : null;
   const produce = shape?.step.step === 'produce' ? shape.step : null;
   // An answer in flight holds the table until core's next decision arrives.
   const ready = current && !running && !inFlight;
-  const nameOf = (id: string) => cardAt(id)?.face.name ?? 'source';
+  const nameOf = (id: string) => cardAt(id)?.face.name.replace(/ Token$/, '') ?? 'source';
   const available = useMemo(() => new Map(sources?.map(s => [s.handle, productions(s, nameOf(s.handle))] as const)), [sources]);
   const offeredAs = (steps: readonly PlannedMana[]) => steps.flatMap(step => available.get(step.source)?.filter(p =>
     p.plan.option === step.option && (p.plan.output ?? null) === (step.output ?? null))
@@ -185,12 +187,16 @@ export function useLivePayment({
   const handed = !!payKey && !!pilot;
   const reserve = handed && edited?.picks && !edited.pool ? reservePicks(picks.filter(isReserve), shape?.pool ?? []) : undefined;
   // What was picked for a source goes with it.
-  const stage = (next: readonly HandPick[] | null) => setEdit({ key: identity, chooser: null, picks: next && standing(next) });
+  const stage = (next: readonly HandPick[] | null) => {
+    const kept = next && standing(next);
+    // With the last pick gone the payment stands as it opened: core's suggestion, which Pay pays.
+    setEdit({ key: identity, chooser: null, picks: kept?.length ? kept : null });
+  };
   const resetEdit = () => setEdit(null);
   /** Opens a source's outputs on the card, or closes them, keeping everything picked so far. */
   const openChooser = (id: string | null, half?: Production) =>
     setEdit((e) => ({ picks: null, ...(e?.key === identity && e), key: identity, chooser: id, half }));
-  // An attack or block tax waits for Auto-pay: the player sees it only once declaring.
+  // An attack or block tax waits for Pay: the player sees it only once declaring.
   const equivalent = !!produce?.equivalent && !!payKey && !production && !!pilot && !edited && note?.key !== payKey;
   const [adviceRead, setAdviceRead] = useState<AdviceRead | null>(null);
   const [retries, setRetries] = useState(0);
@@ -297,10 +303,8 @@ export function useLivePayment({
     // In a step that only mana already used can pay: core's plan from the waiting sources on.
     : answered && probe?.projected?.covered ? () => setEdit({ key: identity, picks: [...picks.filter(p => 'tap' in p), ...keptReserve,
       ...waits, ...offeredAs(probe.fill), ...heldPicks(probe.fill_reserve, shape?.pool ?? [])], chooser: null, before: edited?.picks ?? null }) : null;
-  // Such a creature the player has neither chosen nor been shown by Auto.
-  const unseen = !laid && creatures.some(id => !manual.some(p => p.plan.source === id) && !tapReserved.has(id));
   const payer = produce?.tap_payers[0];
-  const alternative = payer ? explanation?.candidates?.[payer.candidate]?.verb : explanation?.submit;
+  const alternative = production ? undefined : payer ? explanation?.candidates?.[payer.candidate]?.verb : explanation?.submit;
   // A payer under more than one keyword names the one core assigned it; any
   // other payer uses the spell's verb.
   const tapVerb = (id: string) => {
@@ -387,7 +391,7 @@ export function useLivePayment({
     if (equivalent && !run && ready && !waiting && asked && attempted.current !== identity) {
       attempted.current = identity;
       late.payBegan(payKey!);
-      runPlan({ anchor: payAnchor!, resolving: payResolving, token: asked.token, plan: [], taps: [] }, false);
+      runPlan({ anchor: payAnchor!, resolving: payResolving, token: asked.token, plan: [], taps: [], whole: true }, false);
     }
   });
   // ---- Paying by hand: which part each click pays, always from core's `uses`. ----
@@ -462,7 +466,10 @@ export function useLivePayment({
       if (next || told?.covered) return;
     }
     const best = answered ? offeredAs(staging!.recommended.filter(r => r.source === id))[0] : undefined;
-    if (best) commitHalves(forStep(best));
+    // A source's own cost that asks for no color takes one mana of any: where they differ in nothing else, none is asked.
+    const all = available.get(id) ?? [], funds = funding && !funding.cost.colored.length && !funding.cost.parts?.length ? mine.filter(u => u.funds) : [];
+    const any = funds.length === all.length && all.every(p => p.mana.length === 1 && !p.effect && !p.ability.restricted && !optionCostText(p.ability)) ? all[0] : undefined;
+    if (best ?? any) commitHalves(forStep((best ?? any)!));
     else openChooser(id);
   };
   useEffect(() => {
@@ -543,7 +550,7 @@ export function useLivePayment({
       const proposal = useFill && answered ? staging : null;
       setResume(edited?.picks && carryKey ? { key: carryKey, from: identity, picks: handPicks(), rows, pool: shape?.pool ?? [] } : null);
       runPlan({ anchor: payAnchor, resolving: payResolving, token: asked.token,
-        plan: [...stagedPlan, ...(proposal?.fill ?? [])], taps: proposal?.taps ?? [], reserve }, true);
+        plan: [...stagedPlan, ...(proposal?.fill ?? [])], taps: proposal?.taps ?? [], reserve, whole: !!paid?.covered }, true);
     } else {
       // Standalone mana abilities have no autopilot anchor. Confirm the atomic activation for the offered source.
       const first = plan[0]?.plan;
@@ -551,6 +558,8 @@ export function useLivePayment({
       else respond(finishAnswer(true));
     }
   };
+  // Pay, Auto and Space wait for core's answer on the staged plan.
+  const payable = answered && !!paid?.covered && !chooser;
   // Keep the secondary route to an output prompt separate from paying a
   // fully funded plan. An alternative cost (convoke, improvise, waterbend, delve) holds
   // the same slot from open, never swallowed by a suggested plan: it finishes
@@ -559,12 +568,10 @@ export function useLivePayment({
   const manualRoute = !payKey || !pilot || !advise || readNow === 'failed' || !asked?.cancel;
   const continuing = (!payer || !!plan.length) && !insufficient && !paid?.covered && !paid?.funding && !chooser &&
     (plan.length ? (answered || !advise) && (manualRoute || offeredAdvice?.advice.kind === 'none' || !!adviceRead?.uncounted || plan.some(p => !p.mana.length))
-      : manualRoute);
+      : manualRoute && !production?.exit);
   const finishing = !!alternative && !!explanation?.submit && !manual.length && !chooser;
   const proceed = finishing || continuing || !!alternative;
-  // Pay, Auto and Space wait for core's answer on the staged plan.
-  const payable = answered && !!paid?.covered && !chooser;
-  const paySpace = ready && produce && !production && payable ? pay : null;
+  const paySpace = ready && produce && payable ? pay : null;
   const staged = running ? plan : manual;
   // A source core's count leaves idle was not used, and must not look so.
   const used = staged.filter(p => !unpaid(p.plan.source) && !paid?.idle.includes(p.plan.source)).map(p => p.plan.source);
@@ -663,7 +670,7 @@ export function useLivePayment({
     .map(({ by, read }) => `${cardAt(by)?.face.name ?? 'This'} may ${read.saves ? by === spell ? 'be sacrificed' : 'counter this' : 'get less from this mana'}`).join(' · ') : '';
   // What is picked or paid already covers the cost: nothing is paused, and Pay is ready.
   const resumed = note?.text === PAUSED && !!(told ?? staging?.paid)?.covered;
-  const attention = refused ? "That mana can't pay for this" : note && !resumed && note.key === payKey && note.resolving === payResolving ? note.text : null;
+  const attention = refused ? "That mana can't pay for this" : note && !resumed && note.key === payKey && note.resolving === payResolving ? note.text || null : null;
   // Core has no plan of its own, which doesn't say the player has none.
   const unplanned = handed && !!produce && !run && !insufficient && !attention && !picks.length && !produce.tapped.length
     && !!readNow && readNow !== 'failed' && readNow.advice.kind === 'none' && !paid?.covered;
@@ -671,9 +678,9 @@ export function useLivePayment({
 
   return {
     payKey, sources, production, payStack, payResolving, payment, running, shape, produce, ready, nameOf, available,
-    edited, manual, chooser, stage, openChooser, resetEdit, equivalent, readNow, staging, answered, advised, suggested, fill, plan, payLabel, auto, laid, unseen, creatures,
+    edited, manual, chooser, stage, openChooser, resetEdit, equivalent, readNow, staging, answered, advised, suggested, fill, plan, payLabel, auto,
     paid, symbols, links, lines, step, probing, probe, movable, awaiting, leftOut, markOf, paysFor, reserveMana, takeReserve, poolLeft, dark, handed, tapPayers, tapReserved, tapSuggest, tapVerb, tappable, tapFor, tapsOnClick, alternative,
-    waterbend: produce?.waterbend ?? null, insufficient, undo, cancel, runPlan, chooseSource, choices, manaAmount, follow, orderAt, activate, halvesPick,
+    waterbend: produce?.waterbend ?? null, insufficient, undo, cancel, runPlan, chooseSource, choices, manaAmount, follow, orderAt, halvesPick,
     pay, finishing, continuing, proceed, payable, paySpace, staged, used, tapKey, attention, unplanned, retryAdvice,
     stays: stays?.key === requestKey && stays.text || null,
   };

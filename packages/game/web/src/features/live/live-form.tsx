@@ -171,7 +171,7 @@ export function liveForm({ request, labels, context, control, draft, onDraft, on
           {slot.options.map((option) => {
             const id = `${s}/${option.id}`;
             return <TableActionStepper key={id} label={option.label} media={mark(option)} value={draftValue(draft, id) || '0'} min="0"
-              max={String(slot.repeat ? slot.maximum : 1)} up={total < BigInt(slot.maximum)} disabled={disabled}
+              max={String(slot.repeat ? slot.maximum : 1)} up={total < BigInt(slot.maximum)} disabled={disabled} sends
               onChange={(next) => onDraft(setDraftValue(draft, id, next))}><PlayManaText text={option.label} /></TableActionStepper>;
           })}
         </Fragment>;
