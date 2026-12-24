@@ -310,7 +310,9 @@ fn printed(text: &str, statics: bool) -> Counts {
     // the condition "if no one does" (an "unless") or "if a player does".
     let offered = (clauses.iter())
         .filter(|words| {
-            words.windows(2).any(|w| w == ["may", "have"])
+            words
+                .windows(4)
+                .any(|w| matches!(w, ["any", _, "may", "have"]))
                 && words.ends_with(&["damage", "to", "them"])
         })
         .count();
