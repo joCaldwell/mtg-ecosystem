@@ -148,9 +148,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const { light, lighting, effectLit, marks, tip, showTip, tipEffects, tipRef, tipBox } = useTableEffects({ root, model, settings, highlight });
   const stackZone = model.stack?.id ?? null;
   const context = useMemo<PlayContextValue>(() => ({
-    adapter, settings, selected, select, hover, yields, inspect, openMenu, openPileMenu, stackZone, dragging, draggingStack, beginDrag, registerDrop, over, openCounters,
+    cards, adapter, settings, selected, select, hover, yields, inspect, openMenu, openPileMenu, stackZone, dragging, draggingStack, beginDrag, registerDrop, over, openCounters,
     counting: counters?.id ?? null, renderText, actable, lit: effectLit, light, marks, tip: showTip,
-  }), [adapter, settings, selected, select, hover, yields, inspect, openMenu, openPileMenu, stackZone, dragging, draggingStack, beginDrag, registerDrop, over, openCounters, counters, renderText, actable, effectLit, light, marks, showTip]);
+  }), [cards, adapter, settings, selected, select, hover, yields, inspect, openMenu, openPileMenu, stackZone, dragging, draggingStack, beginDrag, registerDrop, over, openCounters, counters, renderText, actable, effectLit, light, marks, showTip]);
 
   const opening = model.handReveal === 'full';
   const revealShown = Boolean(revealNotice && !rollNotice && !overlay && !opening);

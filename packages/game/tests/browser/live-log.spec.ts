@@ -155,7 +155,6 @@ test('the Log tab reads the game from its committed views, by turn and seat', as
   await expect(await turnIn(3, 'You')).toHaveAttribute('aria-expanded', 'true');
   await expect(panel).toContainText('Drew Plains');
   await expect(panel).toContainText('Played Plains');
-  await expect(panel.getByRole('button', { name: /^Opening/ })).toContainText('Kept 7');
   const shoot = async (name: string) => { if (shots && info.project.name === 'chromium') { await page.waitForTimeout(400); await page.screenshot({ path: `${shots}/${name}.png` }); } };
   // Every turn open, as a busy game reads.
   for (const label of ['Opening', 'Round 1', 'Round 2']) await button(label).click();
@@ -163,7 +162,7 @@ test('the Log tab reads the game from its committed views, by turn and seat', as
   await expect(await turnIn(2, 'Seat 3')).toHaveAttribute('aria-expanded', 'true');
   for (const n of [1, 2]) await (await turnIn(n, 'You')).click();
   await expect(panel).toContainText('Cast Isamaru, Hound of Konda from the command zone');
-  await expect(panel).toContainText('Resolved Isamaru, Hound of Konda');
+  await expect(panel).toContainText(/from the command zone\s*Resolved/);
   await expect(panel).toContainText('Mulliganed');
   // A seat's own turn reads its lines under its label, unnamed, its draws a count;
   // its run in another's turn is named once on its colour.
@@ -175,7 +174,7 @@ test('the Log tab reads the game from its committed views, by turn and seat', as
   await expect(panel).toContainText('Attacked Seat 2 with Isamaru, Hound of Konda');
   await expect(panel).toContainText('Rolled a d20: 14');
   await shoot('live-log-open');
-  // A folded turn keeps its row: label and what it played.
+  // A folded turn keeps its row: only the heading remains.
   for (const label of ['Opening', 'Round 1', 'Round 3']) await button(label).click();
   const third = button('Round 2');
   await third.click();
@@ -322,11 +321,11 @@ test('a replaced price is said after the one that counts; casts from the graveya
   await expect(geyser).toBeVisible();
 });
 
-test('the totals of a log begun mid-game show their whole label', async ({ page }) => {
+test('a log begun mid-game marks where its history starts', async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await host(page, true);
   await page.getByRole('button', { name: 'Log', exact: true }).click();
-  const label = page.getByRole('group', { name: 'Game totals since round 10' }).getByText('Since round 10');
+  const label = page.getByText('Since round 10');
   await expect(label).toBeVisible();
   expect(await label.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 });

@@ -1,6 +1,7 @@
 /* The stack section, pinned at the top of the side drawer (PlayTable). Its
    rows scroll; the header and the top object never do. */
 .stack {
+  font-synthesis: weight;
   flex: none;
   display: flex;
   flex-direction: column;
@@ -10,11 +11,11 @@
   padding: .625rem .5rem .5rem;
   border-block-end: 1px solid transparent;
 }
-.stack[data-shares] { max-block-size: 70%; } /* SECTION_SHARE */
+.stack[data-shares] { max-block-size: 70%; border-block-end-color: var(--game-control-line); } /* SECTION_SHARE */
 .head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; min-block-size: 1.75rem; padding-inline: .5rem; }
-.title { margin: 0; font-size: var(--game-text-md); font-weight: 600; }
+.title { margin: 0; font-size: var(--game-text-lg); font-weight: 700; }
 .empty { margin: 0; padding: 0 .5rem .375rem; color: var(--game-muted); font-size: var(--game-text-body); }
-.count { margin-inline-start: .375rem; font-variant-numeric: tabular-nums; }
+.count { color: var(--game-muted); font-size: var(--game-text-body); font-weight: 500; font-variant-numeric: tabular-nums; }
 
 /* Live pass dots, in priority order: a ring per seat that fills when it
    passes; the holder breathes. */
@@ -29,11 +30,11 @@
 .pass[data-hosted][data-passed] { animation: hosted 700ms ease-out; }
 @keyframes hosted { from { box-shadow: inset 0 0 0 1.5px var(--game-seat), 0 0 0 5px rgb(255 255 255 / .55); } }
 
-/* The top object, its controller's colour the edge along it: a banner of
-   its art with its facts below, else its card with its facts beside it. */
-.top { position: relative; display: flex; align-items: flex-start; gap: .75rem; padding: .375rem .375rem .375rem .6875rem; border-radius: .5rem; background: rgb(255 255 255 / .045); }
-.top[data-banner] { flex-direction: column; align-items: stretch; gap: .375rem; }
-.top > .edge { inset-block: 0; border-radius: 2px; }
+/* One controller column for the banner, the text fallback and every row. */
+.top { position: relative; display: flex; align-items: flex-start; gap: .75rem; padding: .125rem .5rem .375rem; }
+.top[data-banner] { flex-direction: column; align-items: stretch; gap: .5625rem; }
+.identity { display: flex; align-items: baseline; justify-content: space-between; gap: .375rem; min-inline-size: 0; }
+.controller { flex: none; max-inline-size: 42%; color: var(--game-seat); font-size: var(--game-text-small); font-weight: 600; overflow-wrap: anywhere; }
 .topCard { position: relative; flex: none; }
 
 /* The banner: the art crop under a frosted band with its kind and name. */
@@ -44,8 +45,8 @@
   inset-inline: 0;
   inset-block-end: 0;
   display: grid;
-  padding: .4375rem .625rem .5rem;
-  background: rgb(14 14 14 / .4);
+  padding: .4375rem .625rem .6875rem;
+  background: rgb(6 12 17 / .6);
   backdrop-filter: blur(10px) saturate(1.15);
   text-align: start;
 }
@@ -75,7 +76,7 @@
 .tag[data-outcome='countered'] { color: var(--game-bad); }
 .tag[data-outcome='fizzled'] { color: var(--game-soft); box-shadow: 0 .25rem .75rem rgb(0 0 0 / .6); outline: 2px dashed currentColor; }
 @keyframes stamp { from { opacity: 0; transform: rotate(-8deg) scale(1.4); } }
-.facts { display: grid; gap: .1875rem; min-inline-size: 0; padding-block-start: .25rem; font-size: var(--game-text-body); line-height: 1.35; }
+.facts { display: grid; flex: auto; gap: .5rem; min-inline-size: 0; padding-block-start: .25rem; font-size: var(--game-text-body); line-height: 1.35; }
 .top[data-banner] .facts { padding-block-start: 0; }
 .top[data-banner] .facts:empty { display: none; }
 /* Rules text, clamped; the preview has it whole. */
@@ -97,24 +98,22 @@
 .line { color: var(--game-muted); overflow-wrap: anywhere; }
 .hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-/* Rows, newest first: a seat-colour edge, art, name and a sub-line, which
+/* Rows, newest first: art, name and a sub-line, which
    wraps to two lines while there is room for that in every row. Past the
    section's share they shrink to names only. */
 .rows {
-  --game-row-h: 2.375rem;
+  --game-row-h: 2.75rem;
   display: flex;
   flex-direction: column;
-  gap: .25rem;
+  border-block-start: 1px solid var(--game-divider);
   min-block-size: 0;
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
 }
 .rows[data-compact] { --game-row-h: 1.75rem; }
-/* Each object on its own tile, so one never reads into the next. */
-.rows .row { background: rgb(255 255 255 / .045); }
-.row { position: absolute; inset: 0; display: flex; align-items: center; gap: .5rem; padding-inline: .625rem .5rem; border-radius: inherit; text-align: start; }
-.edge { position: absolute; inset-block: .25rem; inset-inline-start: 0; inline-size: 3px; border-radius: 0 2px 2px 0; background: var(--game-seat); }
+.rows [data-play-slot] + [data-play-slot] { border-block-start: 1px solid var(--game-line); }
+.row { position: absolute; inset: 0; display: flex; align-items: center; gap: .625rem; padding-inline: .5rem; text-align: start; }
 .thumb { flex: none; inline-size: 2.5rem; block-size: 1.75rem; aspect-ratio: auto; border-radius: .25rem; }
 .thumb.round { inline-size: 1.75rem; margin-inline: .375rem; border-radius: 999px; }
 .thumb.crop img { object-fit: cover; }
@@ -122,16 +121,16 @@
    its source's spell. */
 .rows[data-compact] .thumb:not(.round) { display: none; }
 .rows[data-compact] .thumb.round { inline-size: 1.25rem; block-size: 1.25rem; margin-inline: .25rem; }
-.rowText { display: grid; min-inline-size: 0; line-height: 1.2; }
+.rowText { display: grid; flex: 1; gap: 2px; min-inline-size: 0; line-height: 1.2; }
 .rowName, .rowSub { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.rowName { font-size: var(--game-text-body); font-weight: 600; }
-.rowSub { color: var(--game-muted); font-size: var(--game-text-small); }
+.rowName { font-size: var(--game-text-body); padding-block-end: 3px; margin-block-end: -3px; }
+.rowSub { color: var(--game-muted); font-size: var(--game-text-small); line-height: 1.45; }
 /* A cost's mana symbols sit inside the line's own height. */
 .rowSub, .facts { --game-mana-size: 1em; }
 .rows[data-compact] .rowSub { display: none; }
 .rows[data-wraps] :is([data-play-slot], [data-play-card]) { block-size: auto; }
 .rows[data-wraps] :is([data-play-card], .row) { position: relative; }
-.rows[data-wraps] .row { min-block-size: 2.375rem; padding-block: .1875rem; }
+.rows[data-wraps] .row { min-block-size: 2.75rem; padding-block: .625rem; }
 /* X and the extra costs paid are never cut, at any row density: they wrap as
    far as they must, the row growing, and the targets give way. */
 .rows :is([data-play-slot], [data-play-card]):has([data-paid]) { block-size: auto; }

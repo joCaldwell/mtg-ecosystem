@@ -164,7 +164,7 @@ function CastList({ ref, groups, layout, onDismiss }: { ref: RefObject<HTMLEleme
         return <button key={cast.ids[0]} type="button" className={styles.name} data-cast-ids={cast.ids.join(' ')} data-play-id={card.id} aria-label={[cast.name, ...all].join(', ')} style={{ '--game-cast-name': `${size}px` } as CSSProperties} aria-description="Hides this list"
           onPointerEnter={(e) => { if (e.pointerType !== 'touch') show(card, e.currentTarget); }} onPointerLeave={() => play.hover(null, null)}
           onFocus={(e) => show(card, e.currentTarget)} onBlur={() => play.hover(null, null)} onClick={() => { play.hover(null, null); onDismiss?.(); }}>
-          <PlayImg src={art} alt="" data-whole={!card.face.art || undefined} /><b>{name}</b>
+          <PlayImg src={art} alt="" data-whole={!card.face.art || undefined} /><b data-card-reference="">{name}</b>
           {all.map((tag) => <small key={tag} data-bad={/^(Countered|Fizzled)$/.test(tag) || undefined}>{tag}</small>)}
         </button>;
       })}

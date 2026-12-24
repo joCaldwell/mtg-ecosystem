@@ -291,7 +291,7 @@ test("the library opens its panel, its search the Gallery, where a drag reorders
   play.adapter.move(["a"], { zone: "library", before: null, ordered: true });
   assert.deepEqual(sent.at(-1), { type: "move", ids: ["a"], zone: "library" });
 });
-test("the log reads by turn with each turn's counts and hides undone steps", () => {
+test("the log reads by turn and hides undone steps", () => {
   const view = table([], {});
   const s = view.session;
   s.frame.turn = 2;
@@ -307,11 +307,11 @@ test("the log reads by turn with each turn's counts and hides undone steps", () 
     // As another player sees a draw: no names.
     { step: 4, turn: 2, seat: 1, kind: "draw", count: 2, from: "library", to: "hand", private: true },
   ];
-  assert.deepEqual(logTurns(s).map((t) => [t.label, t.counts, t.lines.map((l) => l.text)]), [
-    ["Opening hand", { drawn: 0, lands: 0, spells: 0 }, ["Mulliganed", "Kept 6, bottomed a card"]],
-    ["Turn 1", { drawn: 0, lands: 1, spells: 0 }, ["Played Test Creature"]],
+  assert.deepEqual(logTurns(s).map((t) => [t.label, t.lines.map((l) => l.text)]), [
+    ["Opening hand", ["Mulliganed", "Kept 6, bottomed a card"]],
+    ["Turn 1", ["Played Test Creature"]],
     // A private draw reads as a count, even to its owner.
-    ["Turn 2", { drawn: 3, lands: 0, spells: 1 }, ["Drew a card", "Cast Test Walker", "Opponent 1 drew 2 cards"]],
+    ["Turn 2", ["Drew a card", "Cast Test Walker", "Opponent 1 drew 2 cards"]],
   ]);
 });
 test("the log is worded from its public view: face-down permanents are never named", () => {

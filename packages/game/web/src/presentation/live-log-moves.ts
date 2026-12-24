@@ -205,7 +205,7 @@ export function accountHidden(lines: Lines, before: View, view: View, moves: rea
       const put = new Map(toHand.map((o) => [o, eventAt(events, (e) => e.kind === 'moved' && e.successor === o.handle)]));
       toHand.sort((a, b) => Number(put.get(a) !== undefined) - Number(put.get(b) !== undefined)).forEach((o, i) => {
         // Core never says which of your cards came with which of several draws, so draws in two turns name none.
-        if (i < drawing) { if (!crosses) lines.group(viewer, 'Drew', o, { drawn: true, turn: lines.latest(), what: 'drew', flat: apart }); return; }
+        if (i < drawing) { if (!crosses) lines.group(viewer, 'Drew', o, { turn: lines.latest(), what: 'drew', flat: apart }); return; }
         lines.at = put.get(o) ?? drawnAt;
         lines.group(viewer, 'Put', o, { after: [FROM_LIBRARY], turn: lines.latest(), what: 'hand' });
       });
@@ -352,11 +352,14 @@ export function emitMoves(lines: Lines, before: View, view: View, was: ReadonlyM
         break;
       }
       case 'battlefield':
-        if (source === 'stack') lines.add(to.controller, ['Resolved ', ...entering(to)]);
+        if (source === 'stack') {
+          const entry = from && spellEntry(before, from.handle);
+          lines.add(to.controller, ['Resolved ', ...entering(to)], { resolved: entry?.handle ?? from?.handle });
+        }
         else if (to.token && !from) tokens.push(to);
         // CR 305.1: a land played from hand, or from another zone a permission names (CR 305.2a).
         else if (source && landDrop(to) && (source === 'hand' || elsewhere-- > 0)) {
-          lines.add(to.controller, ['Played ', ...entering(to), ...(source !== 'hand' && words ? [words] : [])], { counts: { lands: 1 }, played: to });
+          lines.add(to.controller, ['Played ', ...entering(to), ...(source !== 'hand' && words ? [words] : [])]);
         }
         else {
           const exiled = through.has(to);

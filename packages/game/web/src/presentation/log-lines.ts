@@ -1,5 +1,4 @@
 import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
-import type { PlayLogCounts } from '@multiverse/game-ui';
 import { keywordText } from './live-faces.ts';
 import type { View } from './live-printings.ts';
 
@@ -50,9 +49,9 @@ export interface LogEntry {
   readonly turn: number;
   readonly player: number;
   readonly parts: readonly LogPart[];
-  readonly counts?: Partial<PlayLogCounts>;
-  /** The land or spell it put on the table. */
-  readonly played?: VisibleObject;
+  /** The stack entry or spell handle links a cast to its own resolution across views. */
+  readonly cast?: string;
+  readonly resolved?: string | undefined;
   /** Cards another player drew, unnamed. */
   readonly hidden?: number;
   readonly mulligan?: true;

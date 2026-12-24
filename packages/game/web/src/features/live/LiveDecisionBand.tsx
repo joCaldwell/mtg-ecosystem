@@ -87,7 +87,7 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
     return <TableAction key={action.id} tone={main ? 'go' : 'quiet'} keys={action.id === spaceId ? ['Space'] : undefined} badge={action.badge} disabled={disabled} busy={busy} card={action.card} lights={action.lights}
       className={[action.owner !== undefined && styles.owned, action.short && styles.short].filter(Boolean).join(' ') || undefined}
       style={action.owner !== undefined ? { '--game-seat': `var(--game-seat-${action.owner})` } as CSSProperties : undefined}
-      title={action.title && spokenMana(action.title)} aria-pressed={action.pressed} aria-current={action.current || undefined} onClick={press(action, main)}>{action.media}<PlayManaText text={action.label} />{action.was && <PlayReplacedCost cost={action.was} />}</TableAction>;
+      title={action.title && spokenMana(action.title)} aria-pressed={action.pressed} aria-current={action.current || undefined} onClick={press(action, main)}>{action.media}<span data-card-reference={action.card && !disabled ? '' : undefined}><PlayManaText text={action.label} /></span>{action.was && <PlayReplacedCost cost={action.was} />}</TableAction>;
   };
   const rowOptions = row && (row.content || row.options.length) ? <>
     {row.content}

@@ -6,8 +6,8 @@ import type { PlayCard, PlayStackInfo, PlayStackTarget, PlayZone } from './play-
 import { PlayCardView } from './PlayCard.tsx';
 import { ART_RETRY_MS, PlayFaceView } from './PlayCardFace.tsx';
 import { PlayEffectArt } from './PlayEffects.tsx';
-import { PlayImg } from './PlayPanel.tsx';
-import { PlayArrow, PlayArrowText } from './PlayArrow.tsx';
+import { PlayImg, PlayReference } from './PlayPanel.tsx';
+import { PlayArrow } from './PlayArrow.tsx';
 import { PlayManaText } from './PlayMana.tsx';
 import { fromUnder, grow, LANE, riseAt, RING, toBox, toSeat, toStackObject, type Box, type Route } from './play-arrows.ts';
 import styles from './PlayStack.module.css';
@@ -19,7 +19,7 @@ const SECTION_SHARE = .7;
 /** The preview's rounded corner: an arrow starting lower leaves by its bottom edge. */
 const CORNER = 14;
 /** A row's height, that of one whose line wraps to two, and the gap between rows. */
-const ROW_PX = 38, WRAPPED_PX = 57, ROW_GAP = 4;
+const ROW_PX = 44, WRAPPED_PX = 76;
 
 /** Objects about to go on the stack together, such as the viewer's
  * simultaneous triggers (CR 603.3b), in the order they will sit: the first
@@ -62,8 +62,10 @@ export function seatStyle(tone: number | undefined): CSSProperties {
   return { '--game-seat': `var(--game-seat-${tone ?? 0})` } as CSSProperties;
 }
 
-function targetText(targets: readonly PlayStackTarget[] | undefined): string | null {
-  return targets?.length ? `→ ${targets.map((t) => t.share ? `${t.label} (${t.share})` : t.label).join(', ')}` : null;
+function TargetName({ target }: { target: PlayStackTarget }) {
+  const { cards } = usePlay();
+  const id = target.stack ?? target.card;
+  return <PlayReference card={id && !target.gone ? cards.get(id) : null}>{target.label}</PlayReference>;
 }
 
 /** An entry's targets by the chosen mode they belong to, or as one group with no mode. */
@@ -84,7 +86,13 @@ function stackParts(card: PlayCard): { paid: ReactNode; rest: ReactNode; arrow: 
   const copy = (groups.length > 0 || first.length > 0) && others[0] === 'Copy', lines = copy ? others.slice(1) : others;
   const paid = first.length ? <>{copy && 'Copy · '}<PlayManaText text={first.join(' · ')} /></> : null;
   const bare = copy && !paid ? (info?.modes ? 'Copy · ' : 'Copy ') : null;
-  const rest = groups.length || lines.length ? <>{bare}{groups.map(({ mode, targets }, i) => <Fragment key={i}>{i > 0 && ' · '}{mode && <><PlayManaText text={mode} />{' '}</>}<PlayArrowText text={targetText(targets) ?? ''} /></Fragment>)}
+  const rest = groups.length || lines.length ? <>{bare}
+    {groups.map(({ mode, targets }, i) => <Fragment key={i}>
+      {i > 0 && ' · '}{mode && <><PlayManaText text={mode} />{' '}</>}
+      {targets.map((target, j) => <Fragment key={j}>
+        {j ? ', ' : <><PlayArrow />{' '}</>}<TargetName target={target} />{target.share && ` (${target.share})`}
+      </Fragment>)}
+    </Fragment>)}
     {groups.length && lines.length ? ' · ' : ''}<PlayManaText text={lines.join(' · ')} /></> : null;
   return { paid, rest, arrow: !bare && groups.length > 0 && !info?.modes };
 }
@@ -162,7 +170,7 @@ export function PlayStack({ zone, order, action, dots, onPoint, id, shares }: {
     observer?.observe(drawer);
     return () => observer?.disconnect();
   }, [top?.id, Boolean(order), art, shares]);
-  const fits = (height: number) => rows.length * (height + ROW_GAP) - ROW_GAP <= room;
+  const fits = (height: number) => rows.length * height <= room;
   const all = [...(order?.cards ?? []), ...cards];
   useFlip(section, all.map((card) => card.id).join(' '), (id) => all.find((card) => card.id === id)?.onStack?.source ?? null, top?.id);
   function keyDown(e: KeyboardEvent<HTMLElement>) {
@@ -190,7 +198,6 @@ export function PlayStack({ zone, order, action, dots, onPoint, id, shares }: {
     {count === 0 && <p className={styles.empty}>Nothing on the stack</p>}
     {order && order.cards.length > 0 && <OrderList order={order} />}
     {top && <div className={styles.top} style={seatStyle(top.onStack?.tone)} data-banner={art ? '' : undefined}>
-      <span className={styles.edge} aria-hidden="true" />
       <span className={styles.topCard}>
         <PlayCardView card={top} zone={zone.id} size={art ? 'banner' : 'stack'}
           body={art ? <Banner key={art} card={top} art={art} onError={() => setBroken((set) => new Set(set).add(art))} />
@@ -223,16 +230,18 @@ export const stackName = (card: PlayCard) => card.onStack?.name ?? card.face.nam
 
 /** The top object's facts: its text under a banner (a card face shows its
  * own), targets (a gone one struck through, an illegal one marked ⊘) under
- * the mode each belongs to, then other modes, X and costs. The banner or face names it, the seat edge is its
- * controller and the preview has the full card. */
+ * the mode each belongs to, then other modes, X and costs. The banner or face names it, the preview has the full card. */
 function TopFacts({ card, banner }: { card: PlayCard; banner: boolean }) {
   const info = card.onStack;
   return <div className={styles.facts}>
+    {!banner && <span className={styles.identity}>
+      <PlayReference card={card}>{stackName(card)}</PlayReference><span className={styles.controller}>{info?.controller}</span>
+    </span>}
     {banner && card.face.text && <span className={styles.text}><PlayManaText text={card.face.text} /></span>}
     {targetGroups(info).map(({ mode, targets }, group) => <Fragment key={group}>
       {mode && <span className={styles.line}><PlayManaText text={mode} /></span>}
       {targets.map((target, i) => <span key={i} className={styles.target} data-gone={target.gone || undefined} data-illegal={target.legal === false || undefined}>
-        {target.gone || target.legal === false ? <span aria-hidden="true">⊘ </span> : <><PlayArrow />{' '}</>}<span className={styles.targetName}>{target.label}</span>
+        {target.gone || target.legal === false ? <span aria-hidden="true">⊘ </span> : <><PlayArrow />{' '}</>}<span className={styles.targetName}><TargetName target={target} /></span>
         {target.share && <b className={styles.share} title={`${target.share} to ${target.label}`}>{target.share}</b>}
         {target.gone && <span className={styles.hidden}> (gone)</span>}
       </span>)}
@@ -263,7 +272,10 @@ function Banner({ card, art, onError }: { card: PlayCard; art: string; onError: 
     <PlayImg key={retry.attempt} className={styles.bannerArt} src={art} alt="" decoding="async" draggable={false} onError={retry.error} />
     <span className={styles.band}>
       {card.face.typeLine && <span className={styles.bandKind}>{card.face.typeLine}</span>}
-      <b className={styles.bandName}>{stackName(card)}</b>
+      <span className={styles.identity}>
+        <b className={styles.bandName} data-card-reference="">{stackName(card)}</b>
+        <span className={styles.controller}>{card.onStack?.controller}</span>
+      </span>
     </span>
   </span>;
 }
@@ -277,11 +289,13 @@ function RowBody({ card, count }: { card: PlayCard; count: number }) {
   const art = failed || play.settings.textCards ? null : card.face.art;
   const name = count > 1 ? `${stackName(card)} · ${card.onStack?.copy ? 'copy ' : ''}×${count}` : stackName(card);
   return <span className={styles.row} style={seatStyle(card.onStack?.tone)}>
-    <span className={styles.edge} aria-hidden="true" />
     <PlayEffectArt key={art ? retry.attempt : 'face'} image={art ?? card.face.image} name={card.face.name} onError={art ? retry.error : undefined}
       className={`${styles.thumb}${ability ? ` ${styles.round}` : ''}${art ? ` ${styles.crop}` : ''}`} />
     <span className={styles.rowText}>
-      <span className={styles.rowName}>{name}</span>
+      <span className={styles.identity}>
+        <span className={styles.rowName} data-card-reference="">{name}</span>
+        <span className={styles.controller}>{card.onStack?.controller}</span>
+      </span>
       <RowSub card={card} />
     </span>
   </span>;

@@ -113,7 +113,7 @@ export function departures(lines: Lines, view: View, prior: PreviousStack, event
     const rule = entry.triggered?.ability, emblem = rule?.origin === 'emblem' ? emblemOf(rule.label, view) : null;
     const kind = emblem ? `${emblem[1]} trigger${entry.copy ? ' copy' : ''}` : name && typeof name !== 'string' ? `${entry.ability ? ' ability' : entry.triggered ? ' trigger' : ''}${entry.copy ? ' copy' : ''}` : '';
     const what = e.outcome.result === 'countered' ? { did: { what: 'countered' as const, cards: name && typeof name !== 'string' && 'object' in name ? [name.object] : [] } } : {};
-    lines.add(entry.controller, [emblem?.[0] ?? name ?? 'An ability', `${kind} `, word, ...by, ...to, ...reads(entry, view)], { ...(lights.length ? { lights } : {}), ...what }).departs = e.handle;
+    lines.add(entry.controller, [emblem?.[0] ?? name ?? 'An ability', `${kind} `, word, ...by, ...to, ...reads(entry, view)], { ...(lights.length ? { lights } : {}), ...what, resolved: entry.spell && e.outcome.result === 'resolved' ? e.handle : undefined }).departs = e.handle;
   }
   lines.at = undefined;
   return named;
@@ -122,7 +122,7 @@ export function departures(lines: Lines, view: View, prior: PreviousStack, event
 export function cast(lines: Lines, entry: StackIdentity, object: VisibleObject, source: ZoneName | null): void {
   const permission = 'permission_oracle_id' in entry ? entry.permission_oracle_id : null;
   const via = permission ? [' (', { oracle_id: permission }, ')'] : [];
-  lines.add(entry.controller, ['Cast ', ...(object.copied_oracle_id ? ['a copy of '] : []), { object }, ...(source && source !== 'hand' ? [` from ${ZONE_WORDS[source]}`] : []), ...via, ...paidX(entry), ...chosenCosts(lines, entry)], { counts: { spells: 1 }, played: object }, lines.latest()).pushes = entry.handle ?? undefined;
+  lines.add(entry.controller, ['Cast ', ...(object.copied_oracle_id ? ['a copy of '] : []), { object }, ...(source && source !== 'hand' ? [` from ${ZONE_WORDS[source]}`] : []), ...via, ...paidX(entry), ...chosenCosts(lines, entry)], { cast: entry.handle ?? object.handle }, lines.latest()).pushes = entry.handle ?? undefined;
 }
 
 /** CR 107.3a: the X a spell or ability was put on the stack with, as its stack row shows it; only on the Cast or Activated line. */

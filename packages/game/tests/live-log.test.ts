@@ -123,8 +123,6 @@ test('the opening replays from its tally: mulligans, keeps and the kept hand', (
   const panel = liveLogPanel(log, log.view!, metadata);
   assert.equal(panel.turns.length, 1);
   assert.equal(panel.turns[0]!.label, 'Opening');
-  assert.equal(panel.turns[0]!.summary, 'Kept 6, 2 mulligans');
-  assert.equal(panel.totals.label, 'Game');
 });
 
 test('core\'s reveals log under the revealer and this seat\'s looks under it, with zone, cards and source as sent and queue one table beat each, never on a reload', () => {
@@ -163,7 +161,6 @@ test('core\'s drawn events are the draws: yours name their cards, another player
   const drawn = panel.turns.flatMap(row => row.turns ?? [row]).flatMap(turn => turn.runs().flatMap(run => run.lines.flatMap(line => line.parts)))
     .find(part => typeof part !== 'string' && 'key' in part);
   assert.ok(drawn && typeof drawn !== 'string' && 'key' in drawn && drawn.image?.startsWith('/api/card-images/private/grid/') && drawn.preview?.()?.face.image === drawn.image);
-  assert.deepEqual(panel.totals.counts, { drawn: 2, lands: 0, spells: 0 });
 });
 test('a land drop, a cast and its resolution; another player casts from a hidden hand', () => {
   const a = view({ objects: [card('h1', 'land', hand()), card('h2', 'bear', hand())], players: [seat(0, { hand_count: 2 }), seat(1, { hand_count: 5 })] });
@@ -198,14 +195,10 @@ test('a land drop, a cast and its resolution; another player casts from a hidden
   // Another player's cast from their library (their hand held steady) reads as the owner's, with no card put into hand.
   const top = view({ objects: [card('s3', 'bear', stack, 1)], stack: [spell('s3', 1, { permission_oracle_id: 'alpha' })], players: [seat(0), seat(1, { library_count: 79 })] });
   assert.deepEqual(lines(read(view(), top)), ['Seat 2: Cast [Bear] from the library ([Alpha])']);
-  const turn = liveLogPanel(log, log.view!, metadata).turns[0]!;
-  assert.deepEqual(turn.counts, { drawn: 0, lands: 1, spells: 2 });
-  assert.deepEqual(turn.played.map((p) => [p.card.name, p.seat]), [['Plain Land', 0], ['Bear', 0], ['Relic', 1]]);
 });
 test('a land played from the graveyard or the library reads as a land play from there', () => {
   const log = read(view({ objects: [card('g1', 'land', yard())] }), view({ lands: 1, objects: [card('b1', 'land', field)] }));
   assert.deepEqual(lines(log), ['You: Played [Plain Land] from the graveyard']);
-  assert.equal(liveLogPanel(log, log.view!, metadata).turns[0]!.counts.lands, 1);
   const both = read(view({ objects: [card('g2', 'land', yard()), card('h2', 'land', hand())] }), view({ lands: 1, objects: [card('b2', 'land', field), card('b3', 'land', field)] }));
   assert.deepEqual(lines(both).sort(), ['You: Played [Plain Land]', 'You: Put [Plain Land] onto the battlefield from the graveyard']);
   // Core names a card played off the library's top, never seen there.
@@ -937,7 +930,7 @@ test('rounds read as the views give them, after the first player leaves and in a
   const rolled = [{ kind: 'dice', id: 0, turn: 13, player: 1, source: { kind: 'effect' }, dice: [{ sides: 20, natural: 14 }] }] as unknown as View['random_outcomes'];
   const [first, after] = steps(at(12, 1, 6), at(14, 1, 7, { random_outcomes: rolled! })), { events: _missed, ...gap } = after!;
   const late = liveLogPanel(observeLog(null, 'match', [first!, gap]), after!.observation.view, metadata);
-  assert.equal(late.totals.label, 'Since round 6');
+  assert.equal(late.since, 'Since round 6');
   assert.deepEqual(late.turns.map((row) => row.label), ['Round 7'], 'a roll in a turn no view showed takes the next turn\'s round');
 });
 
