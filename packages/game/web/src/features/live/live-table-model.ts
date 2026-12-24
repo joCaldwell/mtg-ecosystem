@@ -199,7 +199,7 @@ export function withFights(model: PlayTableModel, view: View, blocking: boolean)
   const fighting = new Set([...view.combat.flatMap((attack) => [attack.attacker, ...attack.blockers]), ...(model.blocks ?? []).map((pair) => pair.blocker)]);
   if (!fighting.size) return model;
   const has = new Map(view.objects.flatMap(({ handle, keywords }) => {
-    const names = fighting.has(handle) && keywords ? [...FIGHTS, ...(blocking ? ['flying', 'reach'] : [])].filter((k) => keywords.includes(k)).map(words) : [];
+    const names = fighting.has(handle) && keywords ? [...FIGHTS, ...(blocking ? ['flying', 'reach'] : [])].flatMap((name) => keywords.filter((k) => k.name === name).map((k) => words(k.text))) : [];
     return names.length ? [[handle, names] as const] : [];
   }));
   return !has.size ? model : mapCards(model, (card) => {
