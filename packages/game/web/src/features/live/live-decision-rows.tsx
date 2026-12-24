@@ -429,6 +429,7 @@ export function useDecisionRow({
     const unpayable = short.length > 0 && pick.options.every((option) => option.index === pick.pass || short.includes(option.index));
     // A chosen X can leave a target nothing to point at: only Cancel cast is left.
     const untargetable = asked.shape.shape === 'pick' && asked.shape.slots.some((slot) => slot.role.role === 'target' && slot.min > 0 && !slot.allowed.length);
+    const paysLife = ({ index }: TableOption) => { const c = asked.candidates[index]; return c?.candidate === 'cost_outcome' && (c.life ?? '0') !== '0'; };
     const button = (option: TableOption): RowAction => {
       const at = pick.ordered ? state.picks[0]?.indexOf(option.index) ?? -1 : -1;
       const owner = option.handle ? pileOwner.get(option.handle) : undefined;
@@ -436,7 +437,7 @@ export function useDecisionRow({
       const name = explanation.candidates?.[option.index]?.text;
       const gone = left ? departed?.(option.handle!, option.oracle, name) : undefined;
       return { id: String(option.index), label: option.label, title: option.detail || option.label, disabled: !current || short.includes(option.index) || !takes([option]), media: left ? livePicture(gone?.face.image) : media(option),
-        ...(quiet.includes(option.index) || short.includes(option.index) ? { short: true, title: `${option.detail || option.label}: not enough mana` } : {}),
+        ...(quiet.includes(option.index) || short.includes(option.index) ? { short: true, title: `${option.detail || option.label}: not enough ${paysLife(option) ? 'mana or life' : 'mana'}` } : {}),
         ...(owner !== undefined ? { owner } : {}), ...(gone ? { card: gone } : {}), was: replaced(option),
         ...(option.object && view.objects.some((o) => o.handle === option.object && o.zone.zone === 'battlefield') ? { lights: option.object } : {}),
         ...(pick.single ? {} : { pressed: picked(option) }), ...(pick.ordered && at >= 0 ? { badge: at + 1 } : {}), onSelect: () => take([option], true) };
