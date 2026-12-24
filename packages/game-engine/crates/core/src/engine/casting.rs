@@ -15,7 +15,8 @@ use mtg_contracts::kir::{
 
 pub(super) use announcement::{
     OUT_OF_TIME, allows_cast_origin, begin_cast_values, cast_offer_route, cast_with_flashback,
-    exiles_instead, in_time, opened_graveyard, opens_graveyard, proposal_values,
+    exiles_instead, in_time, opened_graveyard, opens_graveyard, proposal_definition,
+    proposal_values,
     respend_next_spell_rules,
 };
 pub(super) use permissions::{

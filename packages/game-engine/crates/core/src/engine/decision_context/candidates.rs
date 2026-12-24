@@ -452,6 +452,32 @@ fn instruction_candidate_label(
     (text, source, objects)
 }
 
+/// Whether the mana ability or source offered adds no mana now.
+fn adds_no_mana(
+    txn: &RulesTxn,
+    player: PlayerId,
+    candidate: &Candidate<Rules>,
+) -> Result<bool, String> {
+    match candidate {
+        Candidate::Action {
+            action: Action::ActivateMana { object },
+        } => {
+            let abilities = txn.mana_option_identities(player, *object)?;
+            for ability in &abilities {
+                if !txn.adds_no_mana(player, *object, ability)? {
+                    return Ok(false);
+                }
+            }
+            Ok(!abilities.is_empty())
+        }
+        Candidate::ManaAbility { ability } => match txn.state.rules.frame {
+            Frame::ManaSourceChoice { source, .. } => txn.adds_no_mana(player, source, ability),
+            _ => Ok(false),
+        },
+        _ => Ok(false),
+    }
+}
+
 fn mana_ability_candidate_label(
     txn: &RulesTxn,
     viewer: PlayerId,
@@ -648,6 +674,8 @@ pub(super) fn candidate_label(
         less: less.or_else(|| wording::picked_less(txn, viewer, candidate)),
         terms,
         permission_oracle_id,
+        adds_nothing: rules_candidate
+            .is_some_and(|candidate| adds_no_mana(txn, viewer, candidate).unwrap_or_default()),
         ..CandidateLabel::default()
     }
 }

@@ -4,6 +4,7 @@
 //! Child modules:
 //! - `candidates`: candidate label dispatch and per-candidate-kind formatters.
 //! - `sources`: `DecisionSource`, instruction lines, and frame/effect provenance.
+//! - `stopped`: which held cards a rule forbids to cast, and which rule.
 //! - `triggers`: trigger source labels, trigger ordering labels, and trigger candidates.
 //! - `wording`: decision prompts, buttons, slots, and per-domain wording.
 
@@ -18,6 +19,7 @@ use mtg_contracts::ClauseAt;
 
 mod candidates;
 mod sources;
+mod stopped;
 mod triggers;
 mod wording;
 
@@ -198,6 +200,9 @@ fn permitted_decision_context(
         .collect();
     wording::describe(txn, decision, rules.as_ref(), &mut context);
     context.among = play_pool(txn, viewer);
+    if matches!(decision.reason, Reason::Priority) {
+        context.stopped = stopped::rows(txn, viewer, decision).unwrap_or_default();
+    }
     context.progress = match &txn.state.rules.frame {
         Frame::Kernel { task } => task.repeat_progress(txn),
         _ => None,

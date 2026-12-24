@@ -185,6 +185,10 @@ pub struct CandidateLabel {
     /// spell's cost, or how much reductions still take off the {X} of `x`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub less: Option<Quantity>,
+    /// On a mana source or mana ability: it adds no mana now, any that a
+    /// trigger would add aside.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub adds_nothing: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ordinal: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -302,9 +306,31 @@ pub struct DecisionContext {
     /// card this seat may not identify is left out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub among: Vec<ObjectHandle>,
+    /// At priority: what forbids casting the cards this seat holds, a row for
+    /// each rule. Empty also when they only cost too much or aren't in time.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stopped: Vec<StoppedCasts>,
     /// Progress through an unconditional repeat (CR 608.2c).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<DecisionProgress>,
+}
+
+/// CR 101.2, 205.4e, 601.3, 702.61a: one rule that forbids casting.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StoppedCasts {
+    /// The cards in this seat's hand and command zone it forbids every way to
+    /// cast. A card several rules forbid is in each row.
+    pub cards: Vec<ObjectHandle>,
+    /// It also stops every ability that isn't a mana ability. A permanent it
+    /// stops only in part says so itself (`activation_ban`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub abilities: bool,
+    /// The spell or permanent whose rule it is, or the source of the effect;
+    /// absent when a rule of the game forbids it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<DecisionSource>,
+    pub text: String,
 }
 
 /// Passes completed before this decision, out of the fixed total.

@@ -292,7 +292,7 @@ mod autopilot {
         decision.reason = Reason::ManaCostChoices;
         decision.mana_hint = Some(ManaHint::CostOutcomes {
             short: vec![0],
-            only: Some(1),
+            announce: Some(1),
         });
         let stops: PassStops = serde_json::from_value(moments["stops"].clone()).unwrap();
         let mut pilot = Autopilot {
@@ -306,7 +306,7 @@ mod autopilot {
                 picks: vec![vec![1]]
             }
         );
-        assert_eq!(logged.unwrap().why, PilotWhy::Announce);
+        assert_eq!(logged.unwrap().why, PilotWhy::Announce { only: true });
         // After the seat's Back, the seat announces again itself.
         pilot.backed = true;
         assert_eq!(pilot.answer(&observation), None);

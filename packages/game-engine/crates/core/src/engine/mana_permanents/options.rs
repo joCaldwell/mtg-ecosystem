@@ -64,6 +64,17 @@ impl RulesTxn {
         mana_option(self, player, source, identity, paying)
     }
 
+    /// Whether the mana ability `identity` of `source` adds no mana now.
+    #[inline]
+    pub(in crate::engine) fn adds_no_mana(
+        &self,
+        player: PlayerId,
+        source: ObjectId,
+        identity: &ManaAbilityIdentity<ObjectId, crate::EffectKey>,
+    ) -> Result<bool, String> {
+        adds_no_mana(self, player, source, identity)
+    }
+
     /// The mana each choice adds, in the order its question lists them; none
     /// when they are too many or too large to list.
     #[inline]
@@ -264,6 +275,22 @@ fn mana_option(
         effects,
     })
 }
+fn adds_no_mana(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    identity: &ManaAbilityIdentity<ObjectId, crate::EffectKey>,
+) -> Result<bool, String> {
+    let slot = match *identity {
+        ManaAbilityIdentity::Intrinsic { .. } => return Ok(false),
+        ManaAbilityIdentity::Printed { index } => ManaSlot::Printed(index),
+        ManaAbilityIdentity::Granted { grant } => ManaSlot::Granted(grant),
+    };
+    let ability = txn.mana_ability_at(source, slot)?;
+    let outputs = txn.mana_outputs(player, source, &ability)?;
+    Ok(matches!(outputs.as_slice(), [only] if only.is_empty()))
+}
+
 fn mana_outputs(
     txn: &RulesTxn,
     player: PlayerId,
