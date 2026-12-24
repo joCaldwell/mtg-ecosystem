@@ -98,7 +98,7 @@
   background: linear-gradient(#040505, var(--game-horizon-band) 88%);
 }
 /* A reveal over the board's cards takes room at its top (--game-notice-room, PlayTable). */
-.layout[data-seats] .field { padding-block-start: calc(.25rem + var(--game-notice-room, 0px)); }
+.layout[data-seats] .field { padding-block-start: calc(.25rem + var(--game-notice-room, 0px) + var(--game-price-room, 0px)); }
 
 .field {
   grid-area: field;
@@ -107,12 +107,15 @@
   flex-direction: column;
   gap: .5rem;
   min-block-size: 0;
-  padding-block-start: calc(1rem + var(--game-notice-room, 0px));
+  margin-block-start: calc(var(--game-price-room, 0px) * -1);
+  padding-block-start: calc(1rem + var(--game-notice-room, 0px) + var(--game-price-room, 0px));
   overflow: hidden auto;
   border-radius: .75rem;
   outline: 1px dashed transparent;
   outline-offset: -1px;
 }
+/* The prices over the first row's cards show whole: the board's clip moves up, and no card does. */
+.field:has([data-play-price]) { --game-price-room: .75rem; }
 /* Rows start at the top of the board, so a solo table has no empty band
    (an opponent area joins above only when there are opponents). Lanes centre
    their cards, as the hand is, and carry no visible title: the cards show which lane is which. */
@@ -804,7 +807,7 @@
   block-size: 100%;
   --game-peek: max(1.5rem, calc(var(--game-card-w) * 1.396 * .13));
 }
-.layout .matArea .field { block-size: 100%; padding: 0; overflow: auto; scrollbar-width: thin; }
+.layout .matArea .field { block-size: calc(100% + var(--game-price-room, 0px)); padding: var(--game-price-room, 0px) 0 0; overflow: auto; scrollbar-width: thin; }
 .mat:not([data-home]) .field { flex-direction: column-reverse; }
 /* Keep a very crowded row together and scroll it after its last overlap. */
 .mat .row { justify-content: safe center; }

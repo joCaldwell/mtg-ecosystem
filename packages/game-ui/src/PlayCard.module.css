@@ -105,6 +105,32 @@
 .plan { position: absolute; inset-block-start: -.5rem; inset-inline: 0; z-index: 5; display: flex; justify-content: center; gap: .125rem; pointer-events: none; }
 .plan > * { border-radius: 50%; box-shadow: 0 0 0 2px rgb(10 10 10 / .92); }
 .slot[data-tapped] > .plan { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 - .5rem); }
+/* The price choosing it makes (PlayCandidate.price), on the top edge: centred on what the next card leaves in view. */
+.slot > .price {
+  --game-mana-size: clamp(.875rem, calc(var(--game-w) * .16), 1.25rem);
+  --game-price-h: calc(var(--game-mana-size) + .375rem);
+  position: absolute;
+  z-index: 5;
+  inset-block-start: calc(var(--game-price-h) * -.58);
+  inset-inline-start: calc((var(--game-w) + var(--game-amount-shift, 0px)) / 2);
+  translate: -50% 0;
+  display: flex;
+  gap: .1875rem;
+  padding: .1875rem .3125rem;
+  border-radius: 999px;
+  background: #0b0a0c;
+  pointer-events: none;
+}
+.slot[data-tapped] > .price { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 - var(--game-price-h) * .58); inset-inline-start: calc((var(--game-h) + var(--game-amount-shift, 0px)) / 2); }
+/* Attached cards show their names above it: its price stands over them all, one's own at the end of its strip. */
+.slot[data-size='field']:has(> [data-size='tucked']) > .price { inset-block-start: calc(var(--game-tucked, 0) * var(--game-peek, 1.5rem) * -1 - var(--game-price-h) * .58); }
+.slot[data-size='tucked'] > .price { z-index: 1; inset-block-start: .0625rem; inset-inline: auto .125rem; translate: none; }
+.slot[data-size='row'] > .price { inset-block: auto .125rem; inset-inline: auto .25rem; translate: none; }
+.slot[data-size='banner'] > .price { inset-block-start: .375rem; inset-inline-start: 50%; }
+.slot[data-size='grid'] > .price { inset-inline-start: 50%; }
+/* Too dear (PlayCandidate.dear): dark, its price dimmer, and a click still chooses it. */
+.card[data-dear] > :not(.badges) { filter: brightness(.42); }
+.slot:has(> .card[data-dear]) > :is(.price, .stats, .badges:has(> .stats)) { filter: brightness(.72); }
 /* It can't pay the part of the cost the player chose (PlayCandidate.dark). */
 .card[data-dark]::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: rgb(16 20 17 / .72); pointer-events: none; }
 /* Tapped for a cost still being paid (PlayCard.committed): in place, dimmed. */
@@ -643,6 +669,35 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 [data-compact-mat] .slot[data-tapped]:has(> .stats) > .badges { --game-badge-lift: 1rem; }
 /* A small attacker's mark pads less, so its seat's name still shows. */
 [data-compact-mat] .badges .attack { --game-mark-frame: .8em; padding-inline: .1875rem; }
+/* An ability of it is switched off (PlayCard.off): a disc in the free corner under
+   standing art's text, above power/toughness that take that corner; among the badges, one of them. */
+.off {
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: 1.8em;
+  block-size: 1.8em;
+  border-radius: 50%;
+  background: #0b0a0c;
+  box-shadow: 0 0 0 1px #d8d3cb;
+  color: #e9e4dc;
+  pointer-events: none;
+}
+.off > svg { inline-size: 66%; block-size: 66%; }
+.slot > .off {
+  --game-off: clamp(1rem, calc(var(--game-w) * .22), 2rem);
+  position: absolute;
+  z-index: 3;
+  inset-block-end: calc(var(--game-h) * .045);
+  inset-inline-start: calc(var(--game-w) * .045);
+  inline-size: var(--game-off);
+  block-size: var(--game-off);
+  box-shadow: 0 0 0 1.5px #d8d3cb;
+}
+[data-opponent-mat] [data-overlap] .slot:has(> .stats) > .off,
+[data-compact-mat] [data-overlap] > .slot:has(> .stats) > .off { inset-block-end: calc(var(--game-h) * .039 + 1.125rem + .1875rem); }
+/* The count of a stack all used stands at the foot too, beside it. */
+.slot[data-stacked]:has(> .used:not([data-free])):has(> .off) > .badges { inset-inline-start: calc(var(--game-w) * .09 + clamp(1rem, var(--game-w) * .22, 2rem)); }
 /* The seat this card attacks, top-left in the seat's colour; the card's
    edge takes the colour too. */
 .slot[data-tone='0'] { --game-seat: var(--game-seat-0); }

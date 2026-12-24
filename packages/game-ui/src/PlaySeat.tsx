@@ -8,7 +8,7 @@ import { amountIsZero, commanderShort, type PlayBadge, type PlaySeat } from './p
 import { PlayArrowText } from './PlayArrow.tsx';
 import { PlayAttachedMark, PlayAttachedRows } from './PlayAttached.tsx';
 import { float } from './FloatPanel.tsx';
-import { PlayBadgeView } from './PlayCardBadges.tsx';
+import { candidateWords, PlayBadgeView, PlayPrice } from './PlayCardBadges.tsx';
 import { PlayCounterPanel } from './PlayCounters.tsx';
 import { FIT, seatForm } from './play-fit.ts';
 import { PlayEffectMarks } from './PlayEffects.tsx';
@@ -41,6 +41,7 @@ export function usePlainSeats(band: RefObject<HTMLElement | null>, layoutKey: st
       const width = (text: string) => {
         const probe = button.cloneNode() as HTMLElement;
         probe.textContent = text;
+        probe.append(...Array.from(button.querySelectorAll('[data-play-price]'), (price) => price.cloneNode(true)));
         line.append(probe);
         const taken = probe.getBoundingClientRect().width;
         probe.remove();
@@ -326,8 +327,8 @@ export function PlaySeatView({ seat, onDragSeat, visible = false, width, cells, 
           onClick={onShow}>{named}</button>
           : <span ref={nameRef} className={styles.name} data-play-name="" title={whole}>{named}</span>}
         {attackers > 0 && <span className={styles.hidden}>{attackers} attacking</span>}
-        {candidate && <button type="button" className={styles.choose} data-play-word={seatWord(candidate)} title={candidate.label} aria-pressed={candidate.picked ?? false}
-          aria-label={`${candidate.label}: ${seat.name}`} onClick={() => host.choose?.(seat.id)}>{plain ? PLAIN : seatWord(candidate)}</button>}
+        {candidate && <button type="button" className={styles.choose} data-play-word={seatWord(candidate)} title={candidateWords(candidate)} aria-pressed={candidate.picked ?? false}
+          data-dear={candidate.dear || undefined} aria-label={`${candidateWords(candidate)}: ${seat.name}`} onClick={() => host.choose?.(seat.id)}>{plain ? PLAIN : seatWord(candidate)}{candidate.price && <PlayPrice price={candidate.price} />}</button>}
         {!below && count}
         {add && <button type="button" className={styles.add} aria-label={`Create a token for ${seat.name}`}
           title="Create a token" aria-haspopup="dialog" aria-expanded={adapter.addingTo === seat.id} data-play-add="" onClick={add}><PlayIcon name="token" /></button>}

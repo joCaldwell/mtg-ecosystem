@@ -383,6 +383,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
       ],
       ...(object.limited_abilities?.length ? { limited: limitedAbilities(object.limited_abilities, shown.face.text) } : {}),
       ...(stats && object.zone.zone === 'battlefield' ? { liveStats: stats } : {}),
+      ...(object.activation_bans?.length ? { off: true } : {}),
       ...(facts.length ? { facts } : {}), ...(rules.length || object.granted_abilities?.length ? { rules } : {}),
       ...(now && shown.face.image && object.copy_exceptions ? { imageFact: now } : {}),
       seat: seatHandle(object.controller),

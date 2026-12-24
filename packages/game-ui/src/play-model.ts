@@ -119,6 +119,8 @@ export interface PlayCard {
   readonly marks?: readonly PlayBadge[];
   /** Its marks say what is used, its preview lists each. */
   readonly limited?: readonly PlayLimited[];
+  /** An activated ability of it can't be used now: a small mark says so, a fact why. */
+  readonly off?: boolean;
   /** A host-set power/toughness shown over the card. */
   readonly manualStats?: string | null;
   /** Current power/toughness when counters or a set value change the printed one. */

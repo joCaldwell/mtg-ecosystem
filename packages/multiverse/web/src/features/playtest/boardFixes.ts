@@ -145,6 +145,11 @@ function asked(answer: Chosen): { reason: string; ask: string } {
   switch (answer.chosen) {
     case "color": return { reason: "Which color was chosen?", ask: "Choose a color" };
     case "creature_type": return { reason: "Which creature type was chosen?", ask: "Choose a type" };
+    case "card_type": return { reason: "Which card type was chosen?", ask: "Choose a type" };
+    case "land_type": return { reason: "Which land type was chosen?", ask: "Choose a type" };
+    case "number": return { reason: "Which number was chosen?", ask: "Choose a number" };
+    case "parity": return { reason: "Was odd or even chosen?", ask: "Choose one" };
+    case "card_name": return { reason: "Which card was named?", ask: "Choose a card" };
     case "word": return { reason: "Which was chosen?", ask: "Choose one" };
   }
 }
@@ -152,6 +157,11 @@ function answerWords(answer: Chosen): { label: string; what: string } {
   switch (answer.chosen) {
     case "color": return { label: MANA_NAMES[answer.color], what: `Chosen color: ${MANA_NAMES[answer.color]}` };
     case "creature_type": return { label: answer.kind, what: `Chosen creature type: ${answer.kind}` };
+    case "card_type": { const kind = answer.kind[0]!.toUpperCase() + answer.kind.slice(1); return { label: kind, what: `Chosen card type: ${kind}` }; }
+    case "land_type": return { label: answer.kind, what: `Chosen land type: ${answer.kind}` };
+    case "number": return { label: answer.number, what: `Chosen number: ${answer.number}` };
+    case "parity": { const said = answer.odd ? "Odd" : "Even"; return { label: said, what: `Chosen: ${said}` }; }
+    case "card_name": return { label: answer.name, what: `Named card: ${answer.name}` };
     case "word": return { label: answer.word, what: `Chosen: ${answer.word}` };
   }
 }

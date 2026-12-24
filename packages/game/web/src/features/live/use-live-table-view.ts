@@ -108,7 +108,7 @@ export function useLiveTableView({
     const marked = withSlotMarks(withReasons(withFights(base, view, !!current && pairing?.role === 'block'), choosing ? view : null, done.filter((id) => id !== about)), { view, chipNames, tones, request, current, pick, asked, explanation, picks, aliases });
     const pooled = payment.poolLeft && marked.player.pool ? { ...marked, player: { ...marked.player, pool: payment.poolLeft } } : marked;
     const paying = payment.lines.length ? { ...pooled, funds: payment.lines } : pooled;
-    return withTapped(withMove(paying, move), new Set([...payment.used, ...costTaps, ...payment.tapReserved.keys()]), payment.payment?.tapped ?? null);
+    return withTapped(withMove(paying, move), new Set([...payment.used, ...costTaps, ...payment.tapHeld]), payment.payment?.tapped ?? null);
   }, [current, fronted, pairing, declared, exerted, asked, picks, bottoming, pick, payment.tapKey, JSON.stringify([payment.poolLeft, payment.lines]), move, payment.payment, aliases, explanation, chipNames, view.choosing, tones, request, choosing, answered]);
 
   // The table waits on another seat: its chip says so.

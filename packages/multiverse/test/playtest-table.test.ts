@@ -928,7 +928,7 @@ test("a game's board goes back into the playtest: one just begun there and back 
   f.day_night = "night";
   f.objects.hidden!.face_down_kind = "morph";
   f.objects.copy!.exiled_with = { cards: ["trip"], shown: shownBy(f, "copy") };
-  f.objects.heron!.remembered = { answer: [{ chosen: "color", color: "R" }], shown: shownBy(f, "heron") };
+  f.objects.heron!.remembered = { answer: [{ chosen: "card_name", name: "Sol Ring" }], shown: shownBy(f, "heron") };
   const before = structuredClone(view);
   const start = (session: typeof view.session) => JSON.parse(JSON.stringify(boardStart(session, { treasure } as never, choices), (key, value) => key === "unexplained" ? [] : value));
   let n = 0;
@@ -962,7 +962,7 @@ test("a game's board goes back into the playtest: one just begun there and back 
   assert.deepEqual(keep(played, [], 8, { ...view.session, cards: { ...view.session.cards, ...Object.fromEntries(made.map((card) => [card.oracle_id, card])) }, frame: { ...f, ...frame } as never }).action, { type: "board", frame, made: [] }, "keeping it again changes nothing");
   token.colors = ["R"];
   assert.notEqual(keep(played).action.frame.objects.gold!.oracle_id, "treasure", "a token that became another of its name isn't the old card");
-  assert.deepEqual(at("heron").remembered, [{ chosen: "color", color: "R" }]);
+  assert.deepEqual(at("heron").remembered, [{ chosen: "card_name", name: "Sol Ring" }]);
   // Cards that are copies: of a card's back with a choice, of the catalog's token, and one under another.
   const copyOf = (handle: string, of: object) => { at(handle).kind = { copy: { of, card: at(handle).kind.card.oracle_id } }; };
   copyOf("heron", { card: { oracle_id: "twoFaced" } });
@@ -1046,8 +1046,8 @@ test("a remembered choice is picked from the engine's own answers, one card at a
   const view = table([object("a", "land"), object("b", "land")], { battlefield: ["a", "b"] }), at = { card: "a" };
   const row = (asks: object[][], choices = NO_CHOICES) => fixRow(view, choices, { at, code: { remembers_choice: { asks } } } as never);
   const labels = (asks: object[][]) => row(asks).fixes.map((x) => x.label), none = "Nothing was chosen", leave = "Leave it out of this game";
-  const words = ["Khans", "Dragons"].map((word) => ({ chosen: "word", word })), types = [{ chosen: "creature_type", kind: "Goblin" }], colors = ["U", "R"].map((color) => ({ chosen: "color", color }));
-  assert.deepEqual([labels([words]), labels([types]), labels([])], [["Khans", "Dragons", none, leave], ["Goblin", none, leave], [none, leave]]);
+  const words = ["Khans", "Dragons"].map((word) => ({ chosen: "word", word })), types = [{ chosen: "card_type", kind: "creature" }], colors = ["U", "R"].map((color) => ({ chosen: "color", color }));
+  assert.deepEqual([labels([words]), labels([types]), labels([])], [["Khans", "Dragons", none, leave], ["Creature", none, leave], [none, leave]]);
   const color = row([colors]), choices = color.fixes.find((x) => x.label === "Red")!.choose!(NO_CHOICES);
   const sent = (picked = choices) => boardStart(view.session, {}, picked).battlefield.map((x) => x.nothing_chosen ? none : x.remembered);
   assert.deepEqual([sent(), settled(view, choices).map((x) => x.id), sent(settled(view, choices)[0]!.undo(choices))], [[[colors[1]], []], ["a"], [[], []]]);
