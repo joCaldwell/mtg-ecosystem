@@ -1454,6 +1454,8 @@ fn mana_hints_match_the_payment_that_follows() {
         record!("69d4ecac-4735-4667-bfc1-c8800b436d08"),
         record!("f1266a1b-bae6-4ded-b4d5-7586a5b6c5d0"),
         record!("1861e642-21d5-4232-89f3-b5557f2946c1"),
+        record!("5f2628e3-e29a-4d77-bc27-6e1ce240d192"),
+        record!("ee6099b0-fb1f-42f1-b862-7708c6e36d05"),
         record!("eaabd151-2160-4bff-82c0-3fa88659be98"),
         record!("68954295-54e3-4303-a6bc-fc4547a4e3a3"),
         record!("faa0055b-c1d2-4ce7-875f-41b4be8030bd"),
@@ -1620,6 +1622,28 @@ fn mana_hints_match_the_payment_that_follows() {
             "0H Grizzly Bears; 0H Llanowar Elves; 0B Forest; 0B Anger; 0B Mountain; 0B Phyrexian Tower",
             "cast 1; pay 2; settle_stack",
             "cast 0; mana 5.1; pickc 3; mana 1; pay -; settle_stack; chk zone 0=B",
+            false,
+        ),
+        // CR 601.2f, 605.3a: a creature the Tower takes first lowers the cost
+        // that counts creature cards in the graveyard, by that one.
+        (
+            "0H Ghoultree; 0B Grizzly Bears; 0B Phyrexian Tower; 0B Forest*5",
+            "",
+            "mana 2; pick 1; pickc 1; cast 0; pay 3..=7; settle_stack; chk zone 0=B",
+            false,
+        ),
+        (
+            "0H Ghoultree; 0B Grizzly Bears; 0B Phyrexian Tower; 0B Forest*4",
+            "",
+            "cast 0",
+            true,
+        ),
+        // CR 602.5, 605.1a: "Activate only as an instant" gives its mana before
+        // the cast.
+        (
+            "0G Think Twice; 0B Lion's Eye Diamond",
+            "",
+            "mana 1; col U; cast 0",
             false,
         ),
         // CR 611.3a, 700.5, 702.176a: a permanent that only stops being a
