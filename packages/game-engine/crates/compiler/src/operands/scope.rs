@@ -645,8 +645,10 @@ fn pile(what: &ast::ObjectRef) -> bool {
     match what {
         ast::ObjectRef::Variant(_) => true,
         ast::ObjectRef::All(all) => {
-            matches!(all.filter.from_among.as_deref(), Some(ast::ObjectRef::Variant(_)))
-                && present_fields(&all.filter).len() == 2
+            matches!(
+                all.filter.from_among.as_deref(),
+                Some(ast::ObjectRef::Variant(_))
+            ) && present_fields(&all.filter).len() == 2
         }
         _ => false,
     }

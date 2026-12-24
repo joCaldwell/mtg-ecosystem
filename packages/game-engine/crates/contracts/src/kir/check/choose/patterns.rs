@@ -1,8 +1,7 @@
 //! Choice-shape queries on [`Node`] (one chosen player and pile partitions).
 use crate::TokenRecipe;
 use crate::kir::{
-    Amount, ChoiceBy, ChoiceDomain, Node, PlayerExpr, Ref, SetExpr, TokenPart,
-    TokenSpec, Verb,
+    Amount, ChoiceBy, ChoiceDomain, Node, PlayerExpr, Ref, SetExpr, TokenPart, TokenSpec, Verb,
 };
 
 impl Node {

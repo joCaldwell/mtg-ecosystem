@@ -436,7 +436,12 @@ fn instruction_candidate_label(
             let names = cards
                 .iter()
                 .map(|&id| match identified_candidate_object(txn, viewer, id) {
-                    Some(object) => txn.card_definition(object.id.card).ok()?.name.as_str().into(),
+                    Some(object) => txn
+                        .card_definition(object.id.card)
+                        .ok()?
+                        .name
+                        .as_str()
+                        .into(),
                     None => Some("a face-down card"),
                 })
                 .collect::<Option<Vec<_>>>()?;

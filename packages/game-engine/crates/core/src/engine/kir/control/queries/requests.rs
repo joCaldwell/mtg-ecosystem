@@ -141,7 +141,9 @@ pub(in crate::engine::kir::control) fn value_choice_request(
         }
         ChoiceDomain::Pile { .. } => (
             ValueKind::Instruction.into(),
-            (0..2).map(|index| Candidate::Instruction { index }).collect(),
+            (0..2)
+                .map(|index| Candidate::Instruction { index })
+                .collect(),
             1,
             1,
         ),

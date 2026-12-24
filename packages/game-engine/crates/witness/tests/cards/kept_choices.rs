@@ -27,6 +27,12 @@ const TEMPORAL_CLEANSING: &str = record!(witness_only "5f67698a-28db-43cd-aaf1-5
 const FANATIC_OF_XENAGOS: &str = record!(witness_only "f1072af9-9e6f-45ce-8c4b-8e678e7da8ce");
 const DALEK_EMPEROR: &str = record!(witness_only "07799012-7051-400e-adde-b54b41b80c70");
 const SYCORAX_COMMANDER: &str = record!(witness_only "78ed3e01-6d22-429a-a9db-baff38d7bc03");
+const RAISE_THE_ALARM: &str = record!("5b2364d7-a811-4595-a1b4-224c70555ffa");
+const TARIEL: &str = record!(witness_only "9c00b503-ae5e-4ce3-ad6a-92b541b2e3cd");
+const PORPHYRY_NODES: &str = record!(witness_only "7cfeb732-8a35-4a1f-a417-11db4c1499fd");
+const DO_OR_DIE: &str = record!(witness_only "f25af42d-f1bf-4bd3-aded-ecadafdbf6e6");
+const BRUDICLAD: &str = record!(witness_only "a7ac5d98-805e-4212-be94-333a0c0c44a7");
+const DEADBRIDGE_CHANT: &str = record!(witness_only "506667b1-7922-4959-a5b3-0f8abe8c3615");
 
 #[test]
 fn an_answer_kept_by_a_permanent() {
@@ -134,6 +140,47 @@ fn an_answer_read_later_in_the_same_effect() {
             "any; 0H By Invitation Only; 0B Plains*5; 0B Grizzly Bears; 1B Grizzly Bears*2; libs Island*8",
             "cast 0; pay 1..=5; choice; num 1; pickc 7; settle",
             "zone 6=G0; zone 7=G1; zone 8=B",
+        ),
+    ]);
+}
+
+#[test]
+fn a_chosen_thing_is_acted_on() {
+    run_cases(&[
+        (
+            "a random creature card of an opponent's graveyard",
+            &[TARIEL],
+            "any; 0B Tariel, Reckoner of Souls; 0G Grizzly Bears; 1G Grizzly Bears; 1G Island; libs Island*8",
+            "act 0; t p1; settle",
+            "zone 1=G0; zone 2=B; ctrl 2=0; zone 3=G1",
+        ),
+        (
+            "of the tied creatures, you choose one",
+            &[PORPHYRY_NODES, TARIEL],
+            "any; 0B Porphyry Nodes; 1B Grizzly Bears; 2B Grizzly Bears; 3B Tariel, Reckoner of Souls; libs Island*12",
+            "to_choice; chk asks=0; pickc 2; settle",
+            "zone 1=B; zone 2=G2; zone 3=B",
+        ),
+        (
+            "a pile may be empty, and may be the one chosen",
+            &[DO_OR_DIE],
+            "any; 0H Do or Die; 0B Swamp*2; 1B Grizzly Bears*2; libs Island*8",
+            "cast 0; t p1; pay 1,2; choice; pick -; chk asks=1; pick 0; settle",
+            "zone 3=B; zone 4=B",
+        ),
+        (
+            "each other token becomes a copy of the one chosen",
+            &[BRUDICLAD, RAISE_THE_ALARM],
+            "any; 0B Brudiclad, Telchor Engineer; 0H Raise the Alarm; 0B Plains*2; libs Island*8",
+            "cast 1; pay 2,3; settle; chk tok 0:Soldier Token=2; to_choice; pick 2; settle",
+            "tok 0:Soldier Token=0; tok 0:Phyrexian Myr Token=3; pt T0=2/1",
+        ),
+        (
+            "a card chosen at random that isn't a creature goes to hand",
+            &[DEADBRIDGE_CHANT],
+            "any; 0B Deadbridge Chant; 0G Swamp; libs Island*12",
+            "to_turn 0; to_main 0",
+            "zone 1=H0",
         ),
     ]);
 }

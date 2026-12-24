@@ -135,11 +135,11 @@ pub(super) fn lower(cx: &mut StepCx<'_>, members: &[ast::Effect]) -> Result<Inst
     let piles = crate::rules::acted_operand(&members[0]).is_some_and(crate::operands::is_pile);
     if piles
         || nodes.iter().all(|n| {
-        matches!(
-            n,
-            kir::Node::Do(Verb::InstallRule { .. } | Verb::GrantPlay { .. })
-        )
-    })
+            matches!(
+                n,
+                kir::Node::Do(Verb::InstallRule { .. } | Verb::GrantPlay { .. })
+            )
+        })
     {
         return Ok(Instruction::Kernel {
             node: kir::Node::Seq(nodes),

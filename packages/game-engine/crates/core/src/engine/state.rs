@@ -233,7 +233,8 @@ impl RulesState {
             .get_or_init(|| {
                 let mut latest = std::collections::BTreeMap::new();
                 for effect in &self.tables.effects {
-                    if let crate::engine::ResolvedEffectKind::Copy { targets, values } = &effect.kind
+                    if let crate::engine::ResolvedEffectKind::Copy { targets, values } =
+                        &effect.kind
                     {
                         for target in targets {
                             latest

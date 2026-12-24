@@ -212,8 +212,7 @@ fn evaluated_amount(
             if let Some((
                 extremum,
                 set @ SetExpr::Matching {
-                    zone:
-                        ZoneExpr::Battlefield | ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. },
+                    zone: ZoneExpr::Battlefield | ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. },
                     ..
                 },
                 stat,

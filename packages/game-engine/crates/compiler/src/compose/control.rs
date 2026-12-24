@@ -124,7 +124,9 @@ use payments::{payment_x, reads_x};
 use peel::Repeat;
 use peel::pays_x;
 pub(crate) use peel::{announced_decider, may_decider, reflexive_sacrifice};
-pub(super) use peel::{exile_payment, pays_defined_x, peel, peel_at, peel_branch, peel_triggered, tests_chosen};
+pub(super) use peel::{
+    exile_payment, pays_defined_x, peel, peel_at, peel_branch, peel_triggered, tests_chosen,
+};
 
 fn reject<T>(detail: &str) -> Result<T, Failure> {
     Err(unsupported("compose.control", detail))

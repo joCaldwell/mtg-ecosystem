@@ -119,7 +119,10 @@ impl ObjectChoice<'_> {
         let one = |who: &ast::PlayerRef| {
             matches!(
                 who,
-                P::TargetOpponent(_) | P::TargetPlayer(_) | P::DefendingPlayer(_) | P::ThatPlayer(_)
+                P::TargetOpponent(_)
+                    | P::TargetPlayer(_)
+                    | P::DefendingPlayer(_)
+                    | P::ThatPlayer(_)
             )
         };
         self.members.is_none_or(one)
@@ -253,7 +256,10 @@ pub(super) fn keep(
         (ast::ObjectRef::Filter(selection), None)
             if selection.group_constraints.is_none() && selection.random.is_none() =>
         {
-            Some((selection.count.as_ref(), may || selection.up_to == Some(true)))
+            Some((
+                selection.count.as_ref(),
+                may || selection.up_to == Some(true),
+            ))
         }
         _ => return Err(reject("selection")),
     };
@@ -263,11 +269,7 @@ pub(super) fn keep(
             return Err(reject("pool"));
         }
         let set = public_pool(cx, filter)?.ok_or_else(|| reject("pool"))?;
-        let domain = selected(
-            set.clone(),
-            count,
-            choice.per_permanent_type.as_deref(),
-        )?;
+        let domain = selected(set.clone(), count, choice.per_permanent_type.as_deref())?;
         return Ok(Some((
             kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
             domain,
@@ -336,11 +338,15 @@ pub(super) fn public_pool(
         Some(ast::Zone::Battlefield) => {
             let mut there = filter.clone();
             there.zone = None;
-            return Ok(Some(SetExpr::battlefield(pilot_filter_relative(cx, &there, None)?)));
+            return Ok(Some(SetExpr::battlefield(pilot_filter_relative(
+                cx, &there, None,
+            )?)));
         }
         Some(_) => return graveyard_filter(cx, filter, None),
     }
-    Ok(Some(SetExpr::battlefield(pilot_filter_relative(cx, filter, None)?)))
+    Ok(Some(SetExpr::battlefield(pilot_filter_relative(
+        cx, filter, None,
+    )?)))
 }
 
 /// CR 608.2c: one member's own objects matching `filter`: the permanents

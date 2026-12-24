@@ -467,7 +467,9 @@ pub(super) fn enclosed<'a>(
     }
     rest(cx.program, cx.slots, &copy)?;
     let enclosed = cx.program.instructions.drain(from..);
-    let nodes = enclosed.map(|Instruction::Kernel { node, .. }| node).collect();
+    let nodes = enclosed
+        .map(|Instruction::Kernel { node, .. }| node)
+        .collect();
     crate::references::enclosed(from);
     Ok(nodes)
 }
