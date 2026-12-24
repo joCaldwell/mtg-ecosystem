@@ -512,8 +512,14 @@ export function useLivePayment({
       return { ...kind, word: manaWord(kind), note: manaNote(kind, true), pays: pays ?? null };
     });
   })();
-  /** The viewer's pool while they pay by hand or a run pays: the reserve's own count, so the table never shows two. */
-  const poolLeft: PlayManaPool | null = told && reserveMana.length ? manaPool([...reserveMana].sort((a, b) => Number(!a.pays) - Number(!b.pays))) : null;
+  /** The viewer's pool in a payment, what this payment tells apart first: as it is while untouched, then the reserve's
+   * own count, so the table never shows two. */
+  const poolLeft: PlayManaPool | null = !reserveMana.length || !player ? null
+    : told ? manaPool([...reserveMana].sort((a, b) => Number(!a.pays) - Number(!b.pays) || Number(!a.word) - Number(!b.word)))
+      : manaPool(player.mana.map(unasked).sort((a, b) => Number(!toldApart(a)) - Number(!toldApart(b))));
+  function toldApart({ color, rule, marks }: Pick<ManaKind, 'color' | 'rule' | 'marks'>) {
+    return pool.some(mana => mana.color === color && (mana.rule ? mana.rule.key === rule?.key : !rule && mana.marks?.some(mark => marks?.includes(mark))));
+  }
   function poolUse({ group }: { readonly group?: number | undefined }) {
     return group === undefined ? undefined : uses.find(({ mana }) => mana.from === 'pool' && mana.group === group);
   }
