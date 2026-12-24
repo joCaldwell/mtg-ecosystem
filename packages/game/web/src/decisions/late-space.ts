@@ -12,13 +12,13 @@ export function lateSpace() {
     payDone(now: number) { if (paid?.until === Infinity) paid = { ...paid, until: now + LATE_MS }; },
     /** The rest is the player's to pay. */
     payStopped() { paid = null; },
-    /** The player answered; `leaving` is the turn whose main phase their pass leaves, so that its attack is of their asking. */
-    acted(leaving: number | null) { paid = null; left = leaving; },
-    /** The attack question shows, with a creature that can attack. */
-    attackShown(key: string, turn: number, now: number) {
-      if (attack?.key === key) return;
-      attack = { key, until: left === turn ? -Infinity : now + LATE_MS };
-      left = null;
+    /** The player answered; `leaving` is the turn whose main phase their pass leaves, so that its attack is of their
+     * asking, null for anything else done in one, and absent where that stands. */
+    acted(leaving?: number | null) { paid = null; if (leaving !== undefined) left = leaving; },
+    /** The attack question shows, with a creature that can attack; `touched` once the player has drafted there. */
+    attackShown(key: string, turn: number, now: number, touched: boolean) {
+      if (attack?.key !== key) { attack = { key, until: left === turn ? -Infinity : now + LATE_MS }; left = null; }
+      if (touched) attack = { key, until: -Infinity };
     },
     /** Whether a Space now is a payment's; another payment open (`open`) takes its own. */
     awaitsPay(open: string | null, now: number) { return !!paid && now <= paid.until && (open === null || open === paid.key); },

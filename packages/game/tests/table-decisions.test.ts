@@ -718,9 +718,9 @@ test('a Space late for what the table did by itself does nothing: one for a paym
   late.payBegan('stack:a'); late.payDone(0); late.acted(null);
   assert.equal(late.takes(null, null, 300), false, 'the player has moved on');
 
-  late.attackShown('0:t1', 5, 0);
+  late.attackShown('0:t1', 5, 0, false);
   assert.deepEqual([late.takes(null, '0:t1', 300), late.takes(null, '0:t1', 600), late.takes(null, null, 600), late.takes(null, '0:t1', 1500)],
     [true, true, false, false], 'only what gives the attack up, and only at first');
-  late.acted(6); late.attackShown('0:t2', 6, 0);
+  late.acted(6); late.acted(); late.attackShown('0:t2', 6, 0, false);
   assert.equal(late.takes(null, '0:t2', 300), false, 'the player passed to get here');
 });
