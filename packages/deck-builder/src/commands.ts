@@ -78,7 +78,9 @@ function runCommand<T>(db: Database, actor: Actor, options: CommandOptions, exec
       throw new ServiceError("A revision guard needs a deck target");
     }
     const resources = commandResources(options.operation);
-    const before = deckId === undefined ? undefined : (db.prepare("SELECT COALESCE(SUM(quantity),0) n FROM deck_cards WHERE deck_id=? AND maybe=0 AND role<>'companion'").get(deckId) as { n: number }).n;
+    // SQLite TOTAL keeps old oversized counts readable even when SUM would
+    // overflow SQLite or return an integer too large for Node to read.
+    const before = deckId === undefined ? undefined : (db.prepare("SELECT TOTAL(quantity) n FROM deck_cards WHERE deck_id=? AND maybe=0 AND role<>'companion'").get(deckId) as { n: number }).n;
     const batch = batchActivity(db, actor, options.operation, execute, (value, affected) => {
       const deckIds = [...new Set([...(deckId === undefined ? [] : [deckId]), ...affected])];
       const stateId = (value as any)?.state?.deck?.id;

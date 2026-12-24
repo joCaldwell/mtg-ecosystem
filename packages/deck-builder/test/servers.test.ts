@@ -36,7 +36,7 @@ test("a server key pairs once through the owner's UI session and only resolves t
     assert.deepEqual(verifyServerKey(db, key), { server_id: server.id, user_id: 1 });
     assert.equal(verifyServerKey(db, newKey()), null);
     assert.equal(verifyServerKey(db, "Bearer " + key), null);
-    assert.deepEqual(pairingState(db, key, now), { state: "connected", server: { id: server.id, name: "Den PC" }, owner: { display_name: (db.prepare("SELECT display_name FROM users WHERE id=1").get() as { display_name: string }).display_name } });
+    assert.deepEqual(pairingState(db, key, now), { state: "connected", server: { id: server.id, name: "Den PC" }, owner: { display_name: accountInfo(db, OWNER).handle } });
     assert.throws(() => createPairing(db, offer(key), IP, now), { status: 409 });
     // Other accounts and agents never see or use the owner's server.
     assert.throws(() => requireOwnedServer(db, SECOND, server.id), { status: 404 });

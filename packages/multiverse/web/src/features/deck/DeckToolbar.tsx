@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { Icon, IconButton, Select, TextField } from "../../ui/index.ts";
+import { Icon, IconButton, Segmented, Select, TextField } from "../../ui/index.ts";
 import type { SortBy } from "../../domain/cards.ts";
 import type { GroupBy } from "../../domain/grouping.ts";
 import { LIVE_FILTER_LABEL, type LiveFilter } from "../../domain/liveFilter.ts";
@@ -11,8 +11,8 @@ import { useDeckUi } from "./DeckUi.tsx";
 import styles from "./DeckToolbar.module.css";
 
 const GROUP_OPTIONS: Array<{ value: GroupBy; label: string }> = [
+  { value: "type", label: "Type" },
   { value: "slot", label: "Slots" },
-  { value: "type", label: "Card type" },
 ];
 
 const SORT_OPTIONS: Array<{ value: SortBy; label: string; title: string }> = [
@@ -72,9 +72,7 @@ export function DeckToolbar() {
           <DeckTagFilter />
         </div>
         <div className={styles.layout}>
-          <label className={styles.choice}>Group
-            <Select fitLabel aria-label="Group the list" options={GROUP_OPTIONS} value={ui.groupBy} onChange={value => ui.setGroupBy(value as GroupBy)} />
-          </label>
+          <Segmented label="Group the list" options={GROUP_OPTIONS} value={ui.groupBy} onChange={ui.setGroupBy} />
           <label className={styles.choice}>Sort
             <Select fitLabel aria-label="Sort cards in each group" options={SORT_OPTIONS} value={ui.sortBy} onChange={value => ui.setSortBy(value as SortBy)} />
           </label>
