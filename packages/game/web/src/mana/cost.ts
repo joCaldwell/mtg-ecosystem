@@ -17,10 +17,13 @@ export const partSymbol = (part: SymbolPart, amount: string): string =>
 /** One string per part, for keys and comparison. */
 export const partKey = (part: SymbolPart): string =>
   part === 'generic' ? part : 'color' in part ? part.color : `only ${(part.only.colors ?? []).join('')} ${part.only.from ?? ''}`;
-/** The symbols of a cost in order, each with what it asks for and its place among its likes: "{4}{S}{G}{U}". */
+/** Up to how many equal symbols are drawn one by one: a paid X can be any size. */
+const DRAWN = 20;
+/** The symbols of a cost in order, each with what it asks for and its place among its likes: "{4}{S}{G}{U}". More
+ * than `DRAWN` alike are one symbol, their number. */
 export function costSymbols(cost: ManaCost): { part: SymbolPart; at: number; symbol: string }[] {
   const parts = (cost.parts ?? []).filter(({ amount }) => amount !== '0');
-  const only = parts.flatMap(({ amount, by }) => onlySymbol(by) ? Array.from({ length: Number(amount) }, (_, at) => ({ part: { only: by }, at, symbol: onlySymbol(by)! }))
+  const only = parts.flatMap(({ amount, by }) => onlySymbol(by) && BigInt(amount) <= DRAWN ? Array.from({ length: Number(amount) }, (_, at) => ({ part: { only: by }, at, symbol: onlySymbol(by)! }))
     : [{ part: { only: by }, at: 0, symbol: amount }]);
   return [...cost.generic !== '0' || !cost.colored.length && !only.length ? [{ part: 'generic' as const, at: 0, symbol: cost.generic }] : [], ...only,
     ...cost.colored.map((color, i) => ({ part: { color }, at: cost.colored.slice(0, i).filter((c) => c === color).length, symbol: color }))];
