@@ -31,19 +31,22 @@ function hostOptions(view: GameServersView | null): SelectOption[] {
   ];
 }
 
-export function PlayPage({ deckId: requested, precon, server }: PlaySelection) {
+export function PlayPage({ deckId: requested, precon: requestedPrecon, server }: PlaySelection) {
   const { decks } = useFolders();
   const servers = useGameServers();
   const games = gameBrowserHost.useSavedGames();
   // Keep setup accessible while an open game blocks launching another.
   const open = games.data ? openGame(games.data.games) : undefined;
   const [launching, setLaunching] = useState<string | null>(null);
-  const { fallback, setFallback } = usePlaySetup();
+  const { player, setPlayer, fallback, setFallback } = usePlaySetup();
   const listed = hostOptions(servers.data);
   // Without `?server=`, the first host that can run a game becomes the stable
   // default; later polls never move it to another host.
   const usable = listed.find(option => !option.disabled)?.value;
-  useEffect(() => { if (server === undefined && fallback === undefined && usable) setFallback(usable); }, [server, fallback, usable, setFallback]);
+  useEffect(() => {
+    if (server) setFallback(server);
+    else if (!fallback && usable) setFallback(usable);
+  }, [server, fallback, usable, setFallback]);
   // A launch in flight stays on its host whatever the poll says next.
   const picked = launching ?? server ?? fallback ?? usable ?? listed[0]?.value;
   // A picked host that is gone stays picked and says so; nothing switches hosts unseen.
@@ -57,17 +60,23 @@ export function PlayPage({ deckId: requested, precon, server }: PlaySelection) {
   const [importing, setImporting] = useState(false);
   const listedDecks = useQuery(api.playableDecks, [], "decks");
   const playable = useMemo(() => listedDecks.data && new Set(listedDecks.data.deck_ids), [listedDecks.data]);
-  const [suggested, setSuggested] = useState<number>();
-  const deckId = precon === undefined ? requested ?? suggested : undefined;
-  const playerKey = precon !== undefined ? `precon:${precon}` : deckId !== undefined ? `deck:${deckId}` : undefined;
+  const precons = useQuery(api.listPrecons, [], { resources: [] });
+  const explicit = requestedPrecon ? `precon:${requestedPrecon}` : requested ? `deck:${requested}` : undefined;
+  const playerKey = explicit ?? player;
+  const deckId = playerKey.startsWith("deck:") ? Number(playerKey.slice(5)) : undefined;
+  const precon = playerKey.startsWith("precon:") ? Number(playerKey.slice(7)) : undefined;
   const history = useQuery(() => games.data ? api.gameHistory() : Promise.resolve({ games: [] }), [games.data], { resources: [] });
   const records = useMemo(() => deckRecords(history.data?.games ?? []), [history.data]);
-  // Keep the suggestion stable across library updates. A specific URL always wins.
+  // An explicit link wins. Never discard a saved choice while its catalog is pending.
   useEffect(() => {
-    if (playerKey || listedDecks.loading || !decks.data?.length) return;
+    if (explicit) { setPlayer(explicit); return; }
+    if (listedDecks.loading || !decks.data) return;
+    if (precon && (!precons.data || precons.data.precons.some(p => p.id === precon && p.commanders_playable !== false))) return;
+    if (deckId && decks.data.some(d => d.id === deckId) && (!playable || playable.has(deckId))) return;
     const recent = decks.data.filter(d => d.category !== "archived").sort((a, b) => (b.edited_at ?? "").localeCompare(a.edited_at ?? ""));
-    setSuggested((recent.find(d => playable?.has(d.id)) ?? recent.find(d => d.card_count === 100) ?? recent[0] ?? decks.data[0])?.id);
-  }, [playerKey, listedDecks.loading, decks.data, playable]);
+    const suggested = recent.find(d => playable?.has(d.id)) ?? recent.find(d => d.card_count === 100) ?? recent[0] ?? decks.data[0];
+    setPlayer(suggested ? `deck:${suggested.id}` : "");
+  }, [explicit, deckId, precon, listedDecks.loading, decks.data, playable, precons.data, setPlayer]);
   const selectDeck = (selection: { deckId: number } | { precon: number }) => navigate({ page: "play", ...selection, server });
   const pickedDeck = !open && deckId !== undefined ? decks.data?.find(deck => deck.id === deckId) : undefined;
   const owned = open && "deck_id" in open.deck ? open.deck : undefined;
@@ -123,7 +132,7 @@ export function PlayPage({ deckId: requested, precon, server }: PlaySelection) {
         </div>
       </div>
       {decks.error && !decks.data ? <ErrorLine action={{ label: "Try again", onAction: decks.reload }}>Couldn't load your decks.</ErrorLine> : decks.loading ? <Loading /> : decks.data &&
-        <Lobby playerKey={playerKey} decks={decks.data} playable={listedDecks.loading ? undefined : playable} blocked={listedDecks.data?.blocked} records={records} host={games.loading ? null : runOn}
+        <Lobby playerKey={playerKey} precons={precons} decks={decks.data} playable={listedDecks.loading ? undefined : playable} blocked={listedDecks.data?.blocked} records={records} host={games.loading ? null : runOn}
           gameOpen={!!open} onConflict={games.reload}
           onLaunching={on => {
             if (on) void preloadLiveGameModule();

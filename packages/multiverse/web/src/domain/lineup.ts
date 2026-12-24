@@ -21,7 +21,9 @@ export function dealBots(player: MatchDeck, seats: BotSeat[], library: Map<strin
     used.add(key);
     library.get(key)?.commanders.forEach(name => commanders.add(name));
   };
-  for (const seat of seats) if (seat.locked) remember(seat.key);
+  // Reserve every kept seat before filling an earlier empty one.
+  const keep = (seat: BotSeat) => seat.locked || (!shuffle && !!seat.key);
+  for (const seat of seats) if (keep(seat)) remember(seat.key);
   const rating = "revision" in player ? ratings.get(player.id) ?? 2 : 2;
   const target = Math.max(1, Math.min(5, rating + (strength === "relaxed" ? -1 : strength === "challenging" ? 1 : 0)));
   const pool = [...library.values()].flatMap(deck => {
@@ -31,12 +33,7 @@ export function dealBots(player: MatchDeck, seats: BotSeat[], library: Map<strin
     return [{ key: deckKey(deck), deck, distance: Math.abs(target - (owned ? ratings.get(deck.id)! : 2)) }];
   });
   return seats.map(seat => {
-    if (seat.locked || (!shuffle && seat.key === "self")) return seat;
-    const current = library.get(seat.key);
-    if (!shuffle && current && !used.has(seat.key) && !current.commanders.some(c => commanders.has(c))) {
-      remember(seat.key);
-      return seat;
-    }
+    if (keep(seat)) return seat;
     let best = Infinity;
     const candidates: string[] = [];
     for (const { key, deck, distance } of pool) {
