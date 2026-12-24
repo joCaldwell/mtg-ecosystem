@@ -398,21 +398,15 @@ fn payable_mana(txn: &RulesTxn, player: PlayerId, use_on: &ManaUse) -> ManaUnits
     (txn.state.rules.players[player.0 as usize].mana)
         .only(|kind| kind.rule.as_ref().is_none_or(|rule| use_on.permits(rule)))
 }
-/// CR 106.3, 601.2h: which marks of a mana's source can matter to a payment
-/// with `mana`. The payer is not asked about any other.
-fn asked_marks(txn: &RulesTxn, player: PlayerId, mana: &ManaUnits) -> Result<SourceMarks, String> {
-    let differ = mana.iter().any(|unit| {
-        (mana.iter()).any(|other| {
-            unit.kind.from != other.kind.from
-                && payment_group(&unit.kind, SourceMarks::NONE)
-                    == payment_group(&other.kind, SourceMarks::NONE)
-        })
-    });
-    if differ {
-        txn.source_marks_asked(player)
-    } else {
-        Ok(SourceMarks::NONE)
-    }
+/// CR 106.3, 601.2h: the marks of a mana's source that a payment for `use_on`
+/// tells apart: those its cost asks for, or a card the payer may look at.
+/// What a source will add is named by the same marks as what the pool holds.
+pub(super) fn asked_marks(
+    txn: &RulesTxn,
+    player: PlayerId,
+    use_on: &ManaUse,
+) -> Result<SourceMarks, String> {
+    Ok(txn.source_marks_asked(player)?.union(use_on.asks()))
 }
 /// What a payment can tell apart of `kind`. How long mana lasts is left out:
 /// the mana lost soonest is always spent first.
@@ -429,9 +423,8 @@ fn payment_groups(
     player: PlayerId,
     use_on: &ManaUse,
 ) -> Result<(SourceMarks, ManaUnits), String> {
-    let mana = payable_mana(txn, player, use_on);
-    let asked = asked_marks(txn, player, &mana)?.union(use_on.asks());
-    let groups = (mana.iter())
+    let asked = asked_marks(txn, player, use_on)?;
+    let groups = (payable_mana(txn, player, use_on).iter())
         .map(|unit| (payment_group(&unit.kind, asked), unit.amount.clone()))
         .collect();
     Ok((asked, groups))

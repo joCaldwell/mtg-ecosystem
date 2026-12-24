@@ -7247,7 +7247,7 @@
           ]
         },
         "marks": {
-          "description": "CR 106.3: what this payment asks of a mana's source that its source is.",
+          "description": "CR 106.3: what this payment's cost, or a card the payer may look at,\nasks of a mana's source that this source is.",
           "items": {
             "$ref": "#/$defs/SourceMark"
           },

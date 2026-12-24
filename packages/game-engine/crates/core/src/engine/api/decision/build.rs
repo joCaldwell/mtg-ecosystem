@@ -893,6 +893,7 @@ fn payment_decision(
     let (reason, step, candidates) = if produce {
         let mut candidates = txn.beginning_candidates(player, false)?;
         let mut plain = true;
+        let asked = payments::asked_marks(txn, player, &use_on)?;
         let mut sources = Vec::with_capacity(candidates.len());
         for (candidate, row) in (0..candidates.len() as u32).zip(&candidates) {
             let (creature, options) = match row {
@@ -902,7 +903,7 @@ fn payment_decision(
                     plain &= plain_mana_source(txn, *object)?;
                     (
                         creature_payer(txn, *object)?,
-                        txn.mana_options(player, *object, Some(&use_on)),
+                        txn.mana_options(player, *object, Some((&use_on, asked))),
                     )
                 }
                 _ => (None, vec![]),

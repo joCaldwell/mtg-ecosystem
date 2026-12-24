@@ -82,10 +82,14 @@ export function commanderDevelopmentPolicy(
     }
     case 'spend_mana': {
       if(shape.shape!=='pay' || shape.step.step!=='spend') return fail();
-      const required=whiteCost(shape.cost);
-      const group=shape.pool.findIndex(mana=>mana.color==='W' && !mana.rule && quantity(mana.amount)>=required);
-      if(required!==0n && group<0) return fail();
-      return {answer:'pay',pay:{step:'spend',units:required===0n?[]:[{group,amount:String(required)}]}};
+      let required=whiteCost(shape.cost);
+      const units=shape.pool.flatMap((mana,group)=>{
+        const held=quantity(mana.amount), amount=mana.color!=='W' || mana.rule ? 0n : held<required ? held : required;
+        required-=amount;
+        return amount>0n ? [{group,amount:String(amount)}] : [];
+      });
+      if(required!==0n) return fail();
+      return {answer:'pay',pay:{step:'spend',units}};
     }
     case 'attackers': {
       if(shape.shape!=='declare') return fail();

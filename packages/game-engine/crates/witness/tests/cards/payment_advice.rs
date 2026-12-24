@@ -1782,6 +1782,75 @@ fn both_payment_steps_say_which_mana_may_pay() {
     }
 }
 
+/// Pays by hand with `plan`, each source, option, output and the part it was
+/// picked for: the first offer, what the preview said and the pool's keys.
+fn pay_by_hand(
+    g: &mut Game,
+    plan: &[(u32, u32, u32, Option<CostPart>)],
+) -> (Decision<Viewer>, mtg_core::PaymentProgress, Vec<String>) {
+    let mut view = read(g, 0);
+    let made = surely_made(&g.prepared.catalog, &view);
+    let first = view.decision.clone().unwrap();
+    let plan: Vec<_> = (plan.iter())
+        .map(|&(n, option, output, pays)| PlannedMana {
+            source: g.handle_for(PlayerId(0), g.obj(n)).unwrap(),
+            option,
+            output: Some(output),
+            hybrid: vec![],
+            pays,
+        })
+        .collect();
+    let staging = mtg_core::Staging::new(&first, &plan, &[], Some(&[]), &made).unwrap();
+    let paid = staging.judge(&[], &[]).unwrap().paid;
+    assert!(paid.covered);
+    let mut run = mtg_core::ManaRun::new(&staging);
+    for step in &plan {
+        (view, _) = activate(g, &view, step, &mut run);
+    }
+    let undo_on_failure = true;
+    let pay = Finish { undo_on_failure };
+    answer(g, &view, Answer::Pay { pay });
+    view = read(g, 0);
+    let Shape::Pay { cost, pool, .. } = &view.decision.as_ref().unwrap().shape else {
+        panic!("mana to spend")
+    };
+    run.reached(None);
+    let pay = run.spend(None, cost, pool).unwrap();
+    let kinds = pool.0.iter().map(|mana| mana.key.clone()).collect();
+    answer(g, &view, Answer::Pay { pay });
+    (first, paid, kinds)
+}
+
+/// CR 107.4h, 601.2h: which of the lands pays matters to Berg Strider, so the
+/// offer isn't all one payment, and each land pays the part it was picked for.
+#[test]
+fn a_source_a_card_asks_about_is_picked_and_pays() {
+    let cards = [
+        record!("9bdd68e7-7787-4579-a128-09e78fdbf0e2"),
+        record!("5b2460a5-6ae5-4cad-ba94-1a9e98e6e4c0"),
+    ];
+    let mut g = setup(
+        &cards,
+        "any; 0H Berg Strider; 0B Snow-Covered Island; 0B Island*5; 1B Grizzly Bears",
+    );
+    exec(&mut g, "cast 0");
+    let (blue, any) = (CostPart::Color(Color::U), CostPart::Generic);
+    let plan = [(1, any), (2, blue), (3, any), (4, any), (5, any)]
+        .map(|(land, part)| (land, 0, 0, Some(part)));
+    let (first, _, kinds) = pay_by_hand(&mut g, &plan);
+    assert!(matches!(
+        first.shape,
+        Shape::Pay {
+            step: PayStep::Produce {
+                equivalent: false,
+                ..
+            },
+            ..
+        }
+    ));
+    assert_eq!(kinds.len(), 2);
+}
+
 /// CR 106.6, 601.2h: of two kinds of restricted mana, a part is paid by the
 /// one the seat picked for it, though the other was made first.
 #[test]
@@ -1794,44 +1863,18 @@ fn the_picked_restricted_mana_pays() {
     let lands = "0B Haven of the Spirit Dragon; 0B Ancient Ziggurat; 0B Forest";
     let mut g = setup(&cards, &format!("any; 0H Woodland Changeling; {lands}"));
     exec(&mut g, "cast 0");
-    let mut view = read(&mut g, 0);
-    let made = surely_made(&g.prepared.catalog, &view);
-    let first = view.decision.clone().unwrap();
     let green = CostPart::Color(Color::G);
     let plan = [
         (2, 0, 4, None),
         (3, 0, 0, Some(CostPart::Generic)),
         (1, 1, 4, Some(green)),
-    ]
-    .map(|(n, option, output, pays)| PlannedMana {
-        source: g.handle_for(PlayerId(0), g.obj(n)).unwrap(),
-        option,
-        output: Some(output),
-        hybrid: vec![],
-        pays,
-    });
-    let staging = mtg_core::Staging::new(&first, &plan, &[], Some(&[]), &made).unwrap();
-    let paid = staging.judge(&[], &[]).unwrap().paid;
+    ];
+    let (first, paid, kinds) = pay_by_hand(&mut g, &plan);
+    let source = g.handle_for(PlayerId(0), g.obj(2)).unwrap();
     let ziggurat = mtg_core::ManaFrom::Step {
-        source: plan[0].source.clone(),
+        source: source.clone(),
     };
-    assert!(paid.covered);
     assert!(matches!(&paid.left[..], [left] if left.from == ziggurat));
-    let mut run = mtg_core::ManaRun::new(&staging);
-    for step in &plan {
-        (view, _) = activate(&mut g, &view, step, &mut run);
-    }
-    let undo_on_failure = true;
-    let pay = Finish { undo_on_failure };
-    answer(&mut g, &view, Answer::Pay { pay });
-    view = read(&mut g, 0);
-    let Shape::Pay { cost, pool, .. } = &view.decision.as_ref().unwrap().shape else {
-        panic!("mana to spend")
-    };
-    run.reached(None);
-    let pay = run.spend(None, cost, pool).unwrap();
-    let kinds: Vec<_> = pool.0.iter().map(|mana| mana.key.clone()).collect();
-    answer(&mut g, &view, Answer::Pay { pay });
     // Each option says the key its mana then has in the pool.
     let Shape::Pay {
         step: PayStep::Produce { sources, .. },
@@ -1840,7 +1883,7 @@ fn the_picked_restricted_mana_pays() {
     else {
         panic!("sources to activate")
     };
-    let offer = source_index(&first, &plan[0].source);
+    let offer = source_index(&first, &source);
     let offer = sources.iter().find(|s| Some(s.candidate) == offer).unwrap();
     assert!(kinds.contains(&offer.options[0].kinds[&Color::G]));
 }

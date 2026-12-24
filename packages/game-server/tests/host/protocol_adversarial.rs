@@ -44,9 +44,9 @@ fn recursive_duplicates_and_unknown_unit_or_nested_response_fields_reject() {
             "\"answer\":\"pick\"",
             "\"answer\":\"order\",\"answer\":\"pick\"",
         ),
-        envelope(json!({"answer":"pay","pay":{"step":"spend","unrestricted":{"W":"1"}}}))
+        envelope(json!({"answer":"pay","pay":{"step":"spend","units":[{"group":0,"amount":"1"}]}}))
             .to_string()
-            .replace("\"W\":\"1\"", "\"W\":\"1\",\"W\":\"1\""),
+            .replace("\"group\":0", "\"group\":0,\"group\":0"),
     ];
     for value in duplicates {
         assert!(decoder.decode(&value).is_err(), "{value}");

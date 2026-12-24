@@ -41,15 +41,16 @@ impl RulesTxn {
     }
 
     /// Each option `PayAnswer::Activate.option` may name on `source`; empty
-    /// when the abilities can't be read. `use_on` is the purchase paid.
+    /// when the abilities can't be read. `paying` is the purchase paid and the
+    /// marks it tells apart (`payments::asked_marks`).
     #[inline]
     pub(in crate::engine) fn mana_options(
         &self,
         player: PlayerId,
         source: ObjectId,
-        use_on: Option<&ManaUse>,
+        paying: Option<(&ManaUse, SourceMarks)>,
     ) -> Vec<ManaOption> {
-        mana_options(self, player, source, use_on)
+        mana_options(self, player, source, paying)
     }
 
     #[inline]
@@ -58,9 +59,9 @@ impl RulesTxn {
         player: PlayerId,
         source: ObjectId,
         identity: ManaAbilityIdentity<ObjectId, crate::EffectKey>,
-        use_on: Option<&ManaUse>,
+        paying: Option<(&ManaUse, SourceMarks)>,
     ) -> Result<ManaOption, String> {
-        mana_option(self, player, source, identity, use_on)
+        mana_option(self, player, source, identity, paying)
     }
 
     /// The mana each choice adds, in the order its question lists them; none
@@ -116,14 +117,14 @@ fn mana_options(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
-    use_on: Option<&ManaUse>,
+    paying: Option<(&ManaUse, SourceMarks)>,
 ) -> Vec<ManaOption> {
     let Ok(identities) = txn.mana_option_identities(player, source) else {
         return vec![];
     };
     identities
         .into_iter()
-        .map(|identity| txn.mana_option(player, source, identity, use_on))
+        .map(|identity| txn.mana_option(player, source, identity, paying))
         .collect::<Result<_, _>>()
         .unwrap_or_default()
 }
@@ -132,11 +133,14 @@ fn mana_option(
     player: PlayerId,
     source: ObjectId,
     identity: ManaAbilityIdentity<ObjectId, crate::EffectKey>,
-    use_on: Option<&ManaUse>,
+    paying: Option<(&ManaUse, SourceMarks)>,
 ) -> Result<ManaOption, String> {
-    let from = match use_on.map(ManaUse::asks) {
-        Some(asks) if !asks.is_empty() => txn.source_marks(source)?.among(asks),
-        _ => SourceMarks::NONE,
+    let (use_on, asked) = paying.map_or((None, SourceMarks::NONE), |(use_on, asked)| {
+        (Some(use_on), asked)
+    });
+    let from = match asked.is_empty() {
+        true => SourceMarks::NONE,
+        false => txn.source_marks(source)?.among(asked),
     };
     let slot = match identity {
         ManaAbilityIdentity::Intrinsic { color } => {

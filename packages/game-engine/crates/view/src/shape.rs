@@ -550,7 +550,8 @@ pub struct ManaOption {
     /// where that isn't just its color.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub kinds: BTreeMap<Color, String>,
-    /// CR 106.3: what this payment asks of a mana's source that its source is.
+    /// CR 106.3: what this payment's cost, or a card the payer may look at,
+    /// asks of a mana's source that this source is.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub marks: Vec<SourceMark>,
     /// The mana the ability's own cost needs, paid in a nested payment.

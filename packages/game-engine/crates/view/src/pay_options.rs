@@ -1,8 +1,11 @@
 //! Whether every way to pay a mana cost from the offered sources is the
 //! same payment: no color trade-off, no side effect, no restricted mana.
 use crate::{ManaPool, ManaSource};
-use mtg_contracts::{Color, ManaCost};
+use mtg_contracts::{Color, ManaCost, SourceMarks};
 use std::collections::{BTreeMap, BTreeSet};
+
+/// What tells one source from another.
+type Signature = (BTreeSet<Color>, SourceMarks);
 
 /// Most count vectors searched before giving up (answering false).
 const MAX_VECTORS: usize = 4096;
@@ -13,7 +16,8 @@ const MAX_MANA: usize = 64;
 /// (`alternatives`: convoke, improvise or delve), every option is
 /// reversible, costless (no hybrid symbol either), unrestricted, without
 /// effects and adds exactly one mana, and exactly one multiset of source
-/// signatures (the colors a source can add) pays the cost.
+/// signatures (the colors a source can add, and what it is where that is
+/// asked) pays the cost.
 pub fn equivalent_payments(
     cost: &ManaCost,
     pool: &ManaPool,
@@ -23,12 +27,13 @@ pub fn equivalent_payments(
     if alternatives || !pool.0.is_empty() || !cost.parts.is_empty() {
         return false;
     }
-    let mut classes = BTreeMap::<BTreeSet<Color>, usize>::new();
+    let mut classes = BTreeMap::<Signature, usize>::new();
     for source in sources {
         if source.options.is_empty() {
             return false;
         }
-        let mut signature = BTreeSet::new();
+        let mut colors = BTreeSet::new();
+        let mut marks = SourceMarks::NONE;
         for option in &source.options {
             if !option.reversible
                 || option.restricted
@@ -40,9 +45,10 @@ pub fn equivalent_payments(
             {
                 return false;
             }
-            signature.extend(option.outputs.iter().flatten().copied());
+            colors.extend(option.outputs.iter().flatten().copied());
+            marks = marks.union(option.marks.iter().copied().collect());
         }
-        *classes.entry(signature).or_default() += 1;
+        *classes.entry((colors, marks)).or_default() += 1;
     }
     let Some(generic) = cost.generic.to_usize() else {
         return false;
@@ -51,7 +57,7 @@ pub fn equivalent_payments(
     if total > MAX_MANA {
         return false;
     }
-    let classes: Vec<(BTreeSet<Color>, usize)> = classes.into_iter().collect();
+    let classes: Vec<(Signature, usize)> = classes.into_iter().collect();
     let mut used = vec![0; classes.len()];
     let mut paying = 0;
     let mut searched = 0;
@@ -70,7 +76,7 @@ pub fn equivalent_payments(
 /// Counts, up to two, the vectors `used` of sources per class summing to
 /// `left` that cover `colored`, stopping once `searched` passes the cap.
 fn search(
-    classes: &[(BTreeSet<Color>, usize)],
+    classes: &[(Signature, usize)],
     colored: &[Color],
     left: usize,
     class: usize,
@@ -105,11 +111,11 @@ fn search(
 
 /// CR 601.2h: each colored symbol takes a distinct used source that can add
 /// its color (bipartite matching by augmenting paths).
-fn covers(classes: &[(BTreeSet<Color>, usize)], used: &[usize], colored: &[Color]) -> bool {
+fn covers(classes: &[(Signature, usize)], used: &[usize], colored: &[Color]) -> bool {
     let slots: Vec<&BTreeSet<Color>> = classes
         .iter()
         .zip(used)
-        .flat_map(|((signature, _), n)| std::iter::repeat_n(signature, *n))
+        .flat_map(|(((colors, _), _), n)| std::iter::repeat_n(colors, *n))
         .collect();
     let mut owner: Vec<Option<usize>> = vec![None; slots.len()];
     fn augment(
