@@ -267,6 +267,9 @@ test('a cancelled cast leaves no line of what it sacrificed for mana and got bac
   assert.deepEqual(back([view({ objects: held }), []], [view({ priority: null, objects: [held[0]!, alone] }), [gone]], [view({ objects: held }), []]), []);
   const twice = [view({ ...paying, objects: [zap, relic] }), view({ ...paying, objects: [zap, alone] })] as const;
   assert.deepEqual(back([view({ objects: held }), []], [twice[0], events[1]!], [twice[1], [gone]], [twice[0], []], [twice[1], [gone]]), ['You: Sacrificed [Relic]']);
+  // One cancelled after a cast in the same resolution takes back no more than itself, and says nothing twice.
+  const whole = view({ priority: null, stack: [spell('s', 0, { handle: 'k' })], objects: [zap, relic] }), added = { kind: 'mana_added', player: 0, controller: 0, source: 'r', oracle_id: 'relic', mana: [{ color: 'G', amount: '1' }] } as unknown as Event;
+  assert.deepEqual(back([view({ objects: held }), []], [twice[0], events[1]!], [twice[0], [added]], [whole, []], [{ ...whole, objects: [zap, alone] }, [gone]], [whole, []]), ['You: [Relic] added {G}', 'You: Cast [Zap]']);
 });
 
 test('an activation completing between views is named once unless withdrawn', () => {
