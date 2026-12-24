@@ -504,7 +504,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   });
 
   const adapter = useLiveAdapter({
-    own, model, view, asked, draft, binding, current, identity, handIds, setHandOrder,
+    own, model, view, asked, explanation, draft, binding, current, identity, handIds, setHandOrder,
     pick, pairing, declaring, attacking, ordering, state, draftStep, take, takes, offered,
     move, browse, setBrowse, autopilot, payment, stage, form, piles, goHome, stackMenu: bar.stackMenuAdapter, printed, cardAt, rules, onRulesChange,
   });
