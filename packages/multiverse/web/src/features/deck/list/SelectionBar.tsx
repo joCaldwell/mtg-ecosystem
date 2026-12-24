@@ -8,6 +8,7 @@ import { api, type Envelope } from "../../../api/client.ts";
 import { Button, Icon, ConfirmDialog, Menu, Text, useToast, type MenuItem } from "../../../ui/index.ts";
 import { useDeck, useDeckState } from "../DeckStore.tsx";
 import { useDeckUi } from "../DeckUi.tsx";
+import { PrintingButton } from "../printing/OwnerPrinting.tsx";
 import styles from "./SelectionBar.module.css";
 
 type Patch = Parameters<typeof api.updateCard>[2];
@@ -119,6 +120,8 @@ export function SelectionBar() {
       <Text role="status" weight="bold" size="sm">
         {ui.selected.length} selected
       </Text>
+      {ui.selected.length === 1 && cards[0] && !cards[0].maybe &&
+        <PrintingButton key={cards[0].oracle_id} card={cards[0]} disabled={busy} />}
       <Menu size="sm" label="Primary slot" items={slotItems} />
       {secondaryItems.length > 0 && <Menu size="sm" label="Secondary slots" items={secondaryItems} />}
       <Menu size="sm" label="Tag" items={tagItems} />
