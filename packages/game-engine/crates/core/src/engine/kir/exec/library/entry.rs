@@ -10,9 +10,9 @@ use super::{EntryAnswer, EntryQuestion, EntryReveals, subset};
 use crate::engine::battlefield_entry::EntryChoice;
 use crate::engine::faces::EnteringFace;
 use crate::engine::{
-    AttachmentHost, BatchCause, Candidate, CommittedBatch, Decision, EntryAttack, EventGroup, Flag,
-    ObjectId, PendingInput, PlayerId, ProposedEvent, Quantity, Reason, Rules, RulesTxn, Shape,
-    Slot, SlotRole, Zone, events, faces, kir, publish,
+    AttachmentHost, BatchCause, Candidate, CardKind, CommittedBatch, Decision, EntryAttack,
+    EventGroup, Flag, ObjectId, PendingInput, PlayerId, ProposedEvent, Quantity, Reason, Rules,
+    RulesTxn, Shape, Slot, SlotRole, Zone, events, faces, kir, publish,
 };
 
 impl RulesTxn {
@@ -189,8 +189,12 @@ fn entry_hosts(
         true => std::borrow::Cow::Borrowed(&txn.proposal_definition(aura, false)?.characteristics),
         false => txn.structural_characteristics(aura)?,
     };
-    if !characteristics.has_supported_aura_subtypes() {
+    if !characteristics.is_aura() {
         return Ok(None);
+    }
+    // CR 303.4d: one that's also a creature can't enchant anything.
+    if characteristics.has_type(CardKind::Creature) {
+        return Ok(Some(vec![]));
     }
     let definition = match other {
         true => txn.proposal_definition(aura, false)?,
@@ -419,7 +423,7 @@ fn valid_entry_answers(
     let auras: Vec<_> = hosts.iter().map(|(aura, _)| *aura).collect();
     for (aura, host) in hosts {
         let printed = &txn.card_definition(aura.card)?.characteristics;
-        if !printed.has_supported_aura_subtypes() {
+        if !printed.is_aura() {
             return Ok(false);
         }
         // CR 303.4f: the chosen host is still the exact permanent the
