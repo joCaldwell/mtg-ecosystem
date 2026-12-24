@@ -7322,19 +7322,6 @@
             "kind"
           ],
           "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "kind": {
-              "const": "delve",
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind"
-          ],
-          "type": "object"
         }
       ]
     },
@@ -8210,16 +8197,6 @@
           "additionalProperties": false,
           "description": "`equivalent`: every legal way to pay leaves the same board (design\nE): an empty pool, no tap payment, undo or delve, and sources whose\noptions are one mana each, free of costs, side effects and spend\nrestrictions, of which exactly one multiset pays.",
           "properties": {
-            "delve": {
-              "description": "CR 601.2h, 702.66a: how many cards in the payer's graveyard could\npay this spell's generic mana, from the first question on. They\nare chosen after `PayAnswer::Finish`, which asks for them once the\nmana made can pay the rest.",
-              "format": "uint32",
-              "maximum": 9007199254740991,
-              "minimum": 0,
-              "type": [
-                "integer",
-                "null"
-              ]
-            },
             "equivalent": {
               "type": "boolean"
             },
@@ -8241,7 +8218,7 @@
               "type": "array"
             },
             "tapped": {
-              "description": "Reservations in answer order with assigned symbols. No tap occurs until payment.",
+              "description": "Reservations in answer order with assigned symbols. Nothing is tapped\nor exiled until payment.",
               "items": {
                 "$ref": "#/$defs/TapPickOutbound"
               },
@@ -12181,7 +12158,7 @@
     },
     "TapPay": {
       "additionalProperties": false,
-      "description": "One way a tap pays: the keyword it pays under (CR 702.51a convoke: a\ncreature, for generic or one of its colours; CR 702.126a improvise: an\nartifact, for generic; CR 701.67a waterbend: either, for the generic of the\nwaterbend cost) and the symbol it pays. Only a convoke tap convokes the\nspell (CR 702.51c).",
+      "description": "One way a tap pays: the keyword it pays under (CR 702.51a convoke: a\ncreature, for generic or one of its colours; CR 702.126a improvise: an\nartifact, for generic; CR 701.67a waterbend: either, for the generic of the\nwaterbend cost; CR 702.66a delve: a graveyard card, exiled for generic)\nand the symbol it pays. Only a convoke tap convokes the\nspell (CR 702.51c).",
       "properties": {
         "symbol": {
           "$ref": "#/$defs/CostPart"
@@ -12197,17 +12174,18 @@
       "type": "object"
     },
     "TapPayKind": {
-      "description": "CR 701.67a, 702.51a, 702.126a: keyword under which a tapped permanent pays a cost.",
+      "description": "CR 701.67a, 702.51a, 702.66a, 702.126a: the keyword under which a tapped\npermanent, or for delve a card exiled from the graveyard, pays a cost.",
       "enum": [
         "convoke",
         "improvise",
-        "waterbend"
+        "waterbend",
+        "delve"
       ],
       "type": "string"
     },
     "TapPayer": {
       "additionalProperties": false,
-      "description": "A permanent that may tap to pay one of the listed ways (CR 701.67a,\n702.51a, 702.126a).",
+      "description": "A permanent that may tap to pay one of the listed ways (CR 701.67a,\n702.51a, 702.126a), or a card in the payer's graveyard that delve may exile\nfor generic mana (CR 702.66a).",
       "properties": {
         "candidate": {
           "description": "Index of an object candidate, independent of its mana abilities.",

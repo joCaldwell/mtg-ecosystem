@@ -81,7 +81,7 @@ export function useLiveAdapter({
     playing && ids.length === 1 && handIds.includes(ids[0]!) && !place.seat && !place.card
     && (place.zone === 'battlefield' ? offered(ids[0]!) : place.zone === 'stack' ? playOffers(asked, offered(ids[0]!), 'cast') : []).length > 0;
   const handKey = handIds.join(' ');
-  // What forbids casting this card, in core's words; it says only at priority.
+  // What forbids casting this card or using its abilities, in core's words; it says only at priority.
   const stopped = (id: string) => playing ? stoppedCast(explanation, id,
     (by) => sourceName(cardAt(by.object ?? '')?.face.name) ?? printed.get(by.oracle_id)?.name) : [];
   // Core's offer to unlock this door of a Room (CR 709.5e): its locked half

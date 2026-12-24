@@ -174,7 +174,8 @@ pub struct CandidateLabel {
     pub verb: Option<String>,
     /// The mana this option costs now. A cast from hand or the command zone
     /// carries it only when it differs from the face's printed cost (CR 601.2f,
-    /// 903.8), or is face down. Not sent while `price_open`.
+    /// 903.8), or is face down. Where the price waits on one target, each
+    /// target carries the whole total it makes. Not sent while `price_open`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mana: Option<ManaCost>,
     /// CR 601.2b-c, 601.2f: this cast's cost isn't the printed one, or has no
@@ -310,8 +311,8 @@ pub struct DecisionContext {
     /// card this seat may not identify is left out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub among: Vec<ObjectHandle>,
-    /// At priority: what forbids casting the cards this seat holds, a row for
-    /// each rule. Empty also when they only cost too much or aren't in time.
+    /// At priority: what forbids casting cards and activating abilities, a row
+    /// for each rule. Empty also when they only cost too much or aren't in time.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stopped: Vec<StoppedCasts>,
     /// CR 603.3b: on a triggered ability's question, how many more triggers of
@@ -323,17 +324,19 @@ pub struct DecisionContext {
     pub progress: Option<DecisionProgress>,
 }
 
-/// CR 101.2, 205.4e, 601.3, 702.61a: one rule that forbids casting.
+/// CR 101.2, 205.4e, 601.3, 602.5, 702.61a: one rule that forbids casting or
+/// activating.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StoppedCasts {
-    /// The cards in this seat's hand and command zone it forbids every way to
-    /// cast. A card several rules forbid is in each row.
+    /// The cards in this seat's hand and command zone, or that it could cast
+    /// from a graveyard or exile, it forbids every way to cast. A card several
+    /// rules forbid is in each row.
     pub cards: Vec<ObjectHandle>,
-    /// It also stops every ability that isn't a mana ability. A permanent it
-    /// stops only in part says so itself (`activation_ban`).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub abilities: bool,
+    /// This seat's permanents, and its cards in hand and graveyard, whose
+    /// activated abilities it forbids, except mana abilities.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub abilities: Vec<ObjectHandle>,
     /// The spell or permanent whose rule it is, or the source of the effect;
     /// absent when a rule of the game forbids it.
     #[serde(default, skip_serializing_if = "Option::is_none")]

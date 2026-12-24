@@ -337,6 +337,7 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
         (Reason::AdditionalCosts, Frame::AdditionalCosts { .. }) => {
             return options_short(txn, d);
         }
+        (Reason::Targets { .. }, Frame::Targets { .. }) => return targets_short(txn, d),
         (Reason::AnnounceX, Frame::AnnounceX { .. }) => return highest_x(txn, d),
         (Reason::OptionalEffect, Frame::ResolutionPayment { payment, .. }) => {
             return offer_short(txn, d, &payment.cost)?.then_some(ManaHint::Insufficient);
@@ -404,6 +405,23 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
             };
             cast_short(txn, player, (&ceiling, &reach), ways.ok()?)?.then_some(i as u32)
         })
+        .collect();
+    (!candidates.is_empty()).then_some(ManaHint::ShortCasts {
+        candidates,
+        none_short: false,
+    })
+}
+
+/// CR 601.2c, 601.2f: the targets whose total provably can't be paid.
+fn targets_short(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint> {
+    let prices = txn.target_prices(d).ok()?;
+    if prices.is_empty() {
+        return None;
+    }
+    let purse = Purse::announced(txn, txn.top().ok()?)?;
+    let candidates: Vec<_> = (0..)
+        .zip(prices)
+        .filter_map(|(i, (total, open))| purse.short(&open.least(total)?)?.then_some(i))
         .collect();
     (!candidates.is_empty()).then_some(ManaHint::ShortCasts {
         candidates,

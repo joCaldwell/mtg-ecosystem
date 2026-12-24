@@ -723,15 +723,11 @@ $.state.frame.batch.occurrences[].object {card,incarnation}
 $.state.frame.batch.occurrences[].object.card: number
 $.state.frame.batch.occurrences[].object.incarnation: number
 $.state.frame.batch.occurrences[].proposal: string
-$.state.frame.cast {delve,mana_activations,original_object,pile_slot,prior_passes,stack_id,undo_mana}
 $.state.frame.cast {look_tops,mana_activations,original_object,pile_slot,prior_passes,stack_id,undo_mana}
 $.state.frame.cast {mana_activations,origin,original_object,pile_slot,prior_passes,spending,stack_id,undo_mana}
 $.state.frame.cast {mana_activations,origin,original_object,pile_slot,prior_passes,stack_id,undo_mana}
 $.state.frame.cast {mana_activations,original_object,pile_slot,prior_passes,stack_id,tap_payment,undo_mana}
 $.state.frame.cast {mana_activations,original_object,pile_slot,prior_passes,stack_id,undo_mana}
-$.state.frame.cast.delve[] {card,incarnation}
-$.state.frame.cast.delve[].card: number
-$.state.frame.cast.delve[].incarnation: number
 $.state.frame.cast.look_tops[][] {card,incarnation}
 $.state.frame.cast.look_tops[][].card: number
 $.state.frame.cast.look_tops[][].incarnation: number
@@ -2989,6 +2985,7 @@ $.state.pending.decision.shape.step.equivalent: bool
 $.state.pending.decision.shape.step.sources: []
 $.state.pending.decision.shape.step.step: string
 $.state.pending.decision.shape.step.tap_payers[] {candidate,creature,pays}
+$.state.pending.decision.shape.step.tap_payers[] {candidate,pays}
 $.state.pending.decision.shape.step.tap_payers[].candidate: number
 $.state.pending.decision.shape.step.tap_payers[].creature: string
 $.state.pending.decision.shape.step.tap_payers[].pays[] {symbol,via}

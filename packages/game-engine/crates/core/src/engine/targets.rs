@@ -86,6 +86,25 @@ pub struct Pick {
 pub struct Picks(pub Vec<Vec<Pick>>);
 
 impl Picks {
+    /// `target` as the only pick, for a quote: it names no handles.
+    pub(super) fn quoted(target: &Candidate<Rules>) -> Result<Self, String> {
+        let handles = vec![];
+        let target = match *target {
+            Candidate::Object { object } => AnnouncedTarget::Object { object, handles },
+            Candidate::Player { player } => AnnouncedTarget::Player { player },
+            Candidate::Stack { stack } => AnnouncedTarget::Stack {
+                stack,
+                handles: vec![],
+            },
+            _ => return Err("not a target".into()),
+        };
+        Ok(Self(vec![vec![Pick {
+            target,
+            player: None,
+            share: None,
+        }]]))
+    }
+
     pub fn unannounced(&self) -> bool {
         self.0.is_empty()
     }

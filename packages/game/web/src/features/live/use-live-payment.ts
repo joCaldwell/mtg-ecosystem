@@ -76,8 +76,8 @@ export interface LivePaymentInput {
   readonly onTake: (options: readonly TableOption[]) => void;
 }
 
-/** The button's word for each keyword a permanent taps under. */
-const TAP_VERB = { convoke: 'Convoke', improvise: 'Improvise', waterbend: 'Waterbend' } as const;
+/** The button's word for each keyword a card pays under: a permanent taps, and delve exiles from the graveyard. */
+const TAP_VERB = { convoke: 'Convoke', improvise: 'Improvise', waterbend: 'Waterbend', delve: 'Delve' } as const;
 
 /** Payment staging, advice reads, auto-pay execution, tap-payer reservations,
  * hybrid-half announcements and source mana choosers. */
@@ -654,7 +654,7 @@ export function useLivePayment({
     payKey, sources, production, payStack, payResolving, payment, running, shape, produce, ready, nameOf, available,
     edited, manual, chooser, stage, openChooser, resetEdit, equivalent, readNow, staging, answered, advised, suggested, fill, plan, payLabel, auto, laid, unseen, creatures,
     paid, symbols, links, lines, step, probing, probe, movable, awaiting, leftOut, markOf, paysFor, reserveMana, takeReserve, poolLeft, dark, handed, tapPayers, tapReserved, tapSuggest, tapVerb, tappable, tapFor, tapsOnClick, alternative,
-    waterbend: produce?.waterbend ?? null, delve: produce?.delve ?? null, insufficient, undo, cancel, runPlan, chooseSource, choices, manaAmount, follow, orderAt, activate, halvesPick,
+    waterbend: produce?.waterbend ?? null, insufficient, undo, cancel, runPlan, chooseSource, choices, manaAmount, follow, orderAt, activate, halvesPick,
     pay, finishing, continuing, proceed, payable, paySpace, staged, used, tapKey, attention, unplanned, retryAdvice,
     stays: stays?.key === requestKey && stays.text || null,
   };
