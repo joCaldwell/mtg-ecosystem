@@ -40,6 +40,27 @@ pub(crate) fn steps_move_source(ability: &ManaAbility) -> bool {
     moves
 }
 
+/// Whether the ability's own steps may create a permanent or move another
+/// object than its source; when unsure, they may.
+pub(crate) fn steps_bring_objects(ability: &ManaAbility) -> bool {
+    let mut brings = false;
+    for node in ability.steps() {
+        mtg_contracts::kir::visit_verbs(node, &mut |verb| {
+            brings |= match verb {
+                Verb::Sacrifice { what, .. } => !names_source(what),
+                Verb::Damage { .. }
+                | Verb::GainLife { .. }
+                | Verb::LoseLife { .. }
+                | Verb::PutCounters { .. }
+                | Verb::AddExistingCounters { .. }
+                | Verb::InstallRule { .. } => false,
+                _ => true,
+            };
+        });
+    }
+    brings
+}
+
 pub(crate) fn steps_place_counters(ability: &ManaAbility) -> bool {
     let mut places = false;
     for node in ability.steps() {

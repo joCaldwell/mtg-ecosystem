@@ -21,6 +21,7 @@ mod choose;
 pub(super) mod contribution;
 mod mana;
 mod payable;
+mod reach;
 mod record;
 mod validate;
 
@@ -31,6 +32,7 @@ pub(super) use ceiling::{
 pub(super) use choose::{coverable, pay_chosen_costs, pick_reason, reverse_unpayable_choice};
 pub(super) use mana::{ChosenFunding, FundingVerdict};
 pub(super) use payable::SpellPayer;
+pub(super) use reach::count_in_reach;
 pub(super) use record::payment_reads;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

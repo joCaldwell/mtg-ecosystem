@@ -300,7 +300,10 @@ fn can_pay_mode(txn: &RulesTxn, entry: &StackInstance, mask: u8) -> Result<bool,
         return Ok(true);
     };
     if eligible.len() < cost.least_count() {
-        return Ok(false);
+        return Ok(
+            chosen_cost::SpellPayer::of(txn, entry)?.asks_mana(txn, None)?
+                && chosen_cost::count_in_reach(txn, entry.controller, &cost, eligible, None)?,
+        );
     }
     let definition = txn.stack_definition(entry)?;
     // These announcements can still change the mana due. Their own payment

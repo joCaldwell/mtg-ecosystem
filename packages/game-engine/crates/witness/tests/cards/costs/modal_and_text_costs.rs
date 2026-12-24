@@ -14,6 +14,8 @@ const HEMORRHAGE: &str = record!("21465dcd-c93a-4a2c-ae10-e22ebd5cae2f");
 const HERALD: &str = record!("e1890cbc-b15b-44bc-b1c0-ca3d9fd6028a");
 const SENTINELS_EYES: &str = record!("0a7d6489-b239-4ce8-aea3-7b5d0e436f70");
 const STRIDER: &str = record!("3adbd963-e85d-4569-963a-4472594f06f9");
+const LAVAMANCER: &str = record!("37445e06-88a1-4e2e-a432-383736c9b977");
+const PETAL: &str = record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5");
 
 #[test]
 fn entwine_escalate_overload_and_escape_scenarios() {
@@ -80,6 +82,20 @@ fn entwine_escalate_overload_and_escape_scenarios() {
             "any; 0G Sentinel's Eyes; 0B Grizzly Bears; 0G Forest; 0G Island; 1G Forest; 0B Plains*2; libs Forest*4",
             "cast 0; t 1; pay 5; chk reason=0:ChosenObjectCost; chk offer_count=2; chk no_offer=4; recover; pickc 2,3; settle",
             "zone 0=B; zone 2=E; zone 3=E; zone 4=G1",
+        ),
+        (
+            "an escape one card short is offered once an artifact sacrificed for mana can be that card",
+            &[SENTINELS_EYES, PETAL],
+            "any; 0G Sentinel's Eyes; 0B Grizzly Bears; 0H Lotus Petal; 0G Forest; 0B Plains; libs Forest*4",
+            "chk can_cast 0=n; play 2; chk can_cast 0=y; cast 0; t 1; mana 2; col W; finish; req; pickc 2,3; settle",
+            "zone 0=B; zone 2=E; zone 3=E",
+        ),
+        (
+            "so is an ability one card short",
+            &[LAVAMANCER, PETAL],
+            "any; 0B Grim Lavamancer; 1B Grizzly Bears; 0H Lotus Petal; 0G Forest; 0B Mountain; libs Forest*4",
+            "chk can_act 0=n; play 2; chk can_act 0=y; act 0; t 1; mana 2; col R; finish; req; pickc 2,3; settle",
+            "zone 1=G1; zone 2=E; zone 3=E",
         ),
         (
             "escaped creature enters with its escape counters",
