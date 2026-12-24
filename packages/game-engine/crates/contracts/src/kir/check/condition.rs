@@ -239,6 +239,12 @@ impl Walk<'_, '_> {
         asked(&Counting { walk: self, read }, condition)
     }
 
+    /// CR 608.2c: "otherwise" is a "not": its half needs a sure answer.
+    pub(super) fn otherwise(&self, condition: &Cond) -> Result<(), KirError> {
+        let read = Read::Question(Members::NONE);
+        denied(&Counting { walk: self, read }, condition)
+    }
+
     /// CR 608.2h, 608.2k: whether the source's last known facts are kept for
     /// this step: those of a permanent whose own ability resolves. A delayed
     /// or reflexive ability's are not.
@@ -278,13 +284,28 @@ impl Walk<'_, '_> {
             {
                 match self.permanent_target(*slot)? {
                     true => FoundOn::PERMANENT,
+                    false if self.target(*slot)?.stack().is_some() => FoundOn::SPELL,
                     false => FoundOn::CARD,
                 }
             }
+            // CR 608.2h: a cost or an earlier step may have acted on either.
+            Ref::Past {
+                role: StepRole::Objects,
+                ..
+            } => FoundOn::PERMANENT.or(FoundOn::CARD),
             _ => return unaudited("resolving condition object"),
         };
         described(&Reading::of(self, here), is)?;
-        Ok(Answer::sure(*object != Ref::AttachedTo))
+        // CR 608.2b: what depends on an illegal target doesn't happen. No
+        // rule says so of a missing host, or of a step that did nothing.
+        Ok(Answer::sure(!matches!(
+            object,
+            Ref::AttachedTo
+                | Ref::Past {
+                    of: Past::Kept { .. },
+                    ..
+                }
+        )))
     }
 
     /// CR 102.1: whether a player is one of these. A player who may be

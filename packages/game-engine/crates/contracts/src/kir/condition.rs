@@ -94,6 +94,11 @@ pub(crate) fn asked(site: &impl Knows, cond: &Cond) -> Result<(), KirError> {
     parts(site, cond, false)
 }
 
+/// Whether `site` can say that `cond` does not hold.
+pub(crate) fn denied(site: &impl Knows, cond: &Cond) -> Result<(), KirError> {
+    parts(site, cond, true)
+}
+
 /// `cond` below an odd number of "not"s when `negated`.
 fn parts(site: &impl Knows, cond: &Cond, negated: bool) -> Result<(), KirError> {
     let leaf = |answer: Answer| match answer {

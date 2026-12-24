@@ -400,6 +400,9 @@ impl Walk<'_, '_> {
         self.condition(condition)?;
         self.control_body(then, !delay)?;
         if let Some(otherwise) = otherwise {
+            if !self.scan {
+                self.otherwise(condition)?;
+            }
             self.control_body(otherwise, true)?;
         }
         Ok(())

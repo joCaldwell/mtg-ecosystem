@@ -71,6 +71,43 @@ pub(crate) fn fixed_product(factors: Vec<Amount>) -> Result<Amount, Failure> {
     })
 }
 
+/// CR 400.1, 401.3, 402.3, 404.2: where the things counted are. `owner` is
+/// whose zone it is where the text names a player the place knows.
+pub(crate) fn counted_zone(
+    printed: Option<&ast::ZoneRef>,
+    you: &PlayerExpr,
+    owner: Option<PlayerExpr>,
+) -> Result<kir::ZoneExpr, Failure> {
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    use kir::ZoneExpr as Z;
+    let Some(printed) = printed else {
+        return Ok(Z::Battlefield);
+    };
+    if printed.depth.is_some() || printed.position.is_some() {
+        return Err(operand("amount", "count:zone"));
+    }
+    let of = match printed.owner.as_deref() {
+        None => match printed.zone {
+            ast::Zone::Battlefield => return Ok(Z::Battlefield),
+            ast::Zone::Exile => return Ok(Z::Exile),
+            ast::Zone::Graveyard => PlayerExpr::EachPlayer,
+            _ => return Err(operand("amount", "count:zone-owner")),
+        },
+        Some(Owner::Your) => you.clone(),
+        Some(Owner::PlayerRef(who)) if matches!(**who, ast::PlayerRef::You(_)) => you.clone(),
+        Some(Owner::AllOpponents | Owner::EachOpponent) => PlayerExpr::opponents_of(you.clone()),
+        Some(Owner::AllPlayers | Owner::EachPlayer | Owner::Any) => PlayerExpr::EachPlayer,
+        Some(_) => owner.ok_or_else(|| operand("amount", "count:zone-owner"))?,
+    };
+    Ok(match printed.zone {
+        ast::Zone::Graveyard if of == PlayerExpr::EachPlayer => Z::Graveyards,
+        ast::Zone::Graveyard => Z::Graveyard { of },
+        ast::Zone::Hand => Z::Hand { of },
+        ast::Zone::Library => Z::Library { of },
+        other => return Err(operand("amount", format!("count:{}", variant(&other)))),
+    })
+}
+
 /// CR 400.2, 402.3, 608.2h: count objects matching a public filter, or the
 /// size of a hand. The engine never counts filtered hidden cards.
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
@@ -80,53 +117,21 @@ pub(crate) fn lower_count_with(
     resolved_owner: Option<PlayerExpr>,
     lower: impl FnOnce(&ast::ObjectFilter) -> Result<Pred, Failure>,
 ) -> Result<Amount, Failure> {
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
     if let Some(moves) = crate::compose::moves_this_turn(of)? {
         return Ok(moves);
     }
     let mut filter = of.clone();
-    let zone = match filter.zone.take().as_deref() {
-        None
-        | Some(ast::ZoneRef {
-            zone: ast::Zone::Battlefield,
-            owner: None,
-            depth: None,
-            position: None,
-        }) => kir::ZoneExpr::Battlefield,
-        Some(ast::ZoneRef {
-            zone: ast::Zone::Graveyard,
-            owner,
-            depth: None,
-            position: None,
-        }) => match owner.as_deref() {
-            Some(Owner::Your) => kir::ZoneExpr::Graveyard {
-                of: PlayerExpr::you(context),
-            },
-            Some(Owner::Any | Owner::EachPlayer | Owner::AllPlayers) => kir::ZoneExpr::Graveyards,
-            _ => kir::ZoneExpr::Graveyard {
-                of: resolved_owner.ok_or_else(|| operand("amount", "count:graveyard_owner"))?,
-            },
-        },
-        Some(ast::ZoneRef {
-            zone: ast::Zone::Hand,
-            owner,
-            depth: None,
-            position: None,
-        }) => kir::ZoneExpr::Hand {
-            of: if owner.as_deref() == Some(&Owner::Your) {
-                PlayerExpr::you(context)
-            } else {
-                resolved_owner.ok_or_else(|| operand("amount", "count:hand_owner"))?
-            },
-        },
-        Some(other) => return Err(operand("amount", format!("count:{}", variant(&other.zone)))),
-    };
+    let zone = counted_zone(
+        filter.zone.take().as_deref(),
+        &PlayerExpr::you(context),
+        resolved_owner,
+    )?;
     if zone != kir::ZoneExpr::Battlefield {
         if filter.cls == Some(ast::ObjectFilterCls::Card) {
             filter.cls = None;
         }
-        if matches!(zone, kir::ZoneExpr::Hand { .. }) && !present_fields(&filter).is_empty() {
-            return Err(operand("amount", "count:filtered_hand"));
+        if zone.hidden() && !present_fields(&filter).is_empty() {
+            return Err(operand("amount", "count:hidden-cards"));
         }
     }
     // The account answers for the printed filter's nodes (CR 608.2c).

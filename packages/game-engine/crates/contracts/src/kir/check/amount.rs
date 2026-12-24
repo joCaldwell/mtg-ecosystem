@@ -208,87 +208,9 @@ impl Walk<'_, '_> {
             // CR 102.2-102.3, 608.2h: the live players of a relative set as
             // the verb reads it.
             Amount::CountPlayers { players } => self.player(players),
-            // CR 105.2, 608.2h: an effect reads the colours of one public
-            // event object, or of the permanents a battlefield set matches,
-            // as it is applied; every object it reads is public (CR 400.2).
-            // CR 404.2: card types are read only across all graveyards or
-            // in your graveyard.
-            Amount::Distinct { set, .. } if amount.counts_graveyard_types() => self.set(set),
-            // CR 205.2a, 608.2h: the colours or card types among an earlier
-            // step's objects, each read as a count's filter reads it.
-            Amount::Distinct {
-                set:
-                    set @ SetExpr::Past {
-                        of: Past::Kept { .. },
-                        ..
-                    },
-                characteristic: DistinctCharacteristic::Color | DistinctCharacteristic::CardType,
-            } => self.measured_set(set),
-            Amount::Distinct {
-                set,
-                characteristic,
-            } => {
-                if *characteristic != DistinctCharacteristic::Color {
-                    return kind("distinct card or land types outside a static or condition");
-                }
-                match set {
-                    SetExpr::One {
-                        object: Ref::EventObject { role },
-                    } if public_event_object(*role) => self.set(set),
-                    SetExpr::One { .. } => {
-                        scope("distinct colours of an object not every seat sees")
-                    }
-                    SetExpr::Matching {
-                        zone: ZoneExpr::Battlefield,
-                        ..
-                    } => self.set(set),
-                    SetExpr::Matching { zone, .. }
-                        if zone.hidden() || *zone == ZoneExpr::Anywhere =>
-                    {
-                        scope("distinct colours among cards no other seat sees")
-                    }
-                    SetExpr::Matching { .. } => {
-                        kind("distinct colours of a set outside the battlefield")
-                    }
-                    _ => scope("distinct colours of a set that can hold a hidden card"),
-                }
-            }
-            // CR 208.1, 208.3, 608.2h: the total power or toughness of the
-            // permanents a battlefield set matches, read once as it is
-            // applied; a member with none (a noncreature) adds 0. Every
-            // object it reads is public (CR 400.2).
-            Amount::Total {
-                set:
-                    set @ SetExpr::Matching {
-                        zone: ZoneExpr::Battlefield,
-                        ..
-                    },
-                stat: Stat::Power | Stat::Toughness,
-            } => self.set(set),
-            // CR 607.2a, 607.3, 202.3: the total over the cards this object's
-            // linked ability exiled. No printed card reads one it exiled face
-            // down, which has no characteristics (CR 406.3a).
-            Amount::Total {
-                set: set @ SetExpr::LinkedExile { filter },
-                ..
-            } if filter.is_empty() => self.set(set),
-            // CR 608.2h: the total over an earlier step's objects, each as it
-            // last was, or as the public card it became.
-            Amount::Total {
-                set:
-                    set @ SetExpr::Past {
-                        of: Past::Kept { .. },
-                        ..
-                    },
-                ..
-            } => self.measured_set(set),
-            // CR 608.2h, 701.20a: the total over cards an earlier step showed
-            // where they are.
-            Amount::Total {
-                set: set @ SetExpr::Revealed { .. },
-                ..
-            } => self.set(set),
-            Amount::Total { .. } => kind("total outside the battlefield or of another stat"),
+            // CR 105.2, 205.2a, 208.1, 608.2h: which sets show these is
+            // [`Counting`]'s to say.
+            Amount::Distinct { set, .. } | Amount::Total { set, .. } => self.measured_set(set),
             Amount::UpkeepsInControl { .. } => kind("control history outside a trigger predicate"),
         }
     }

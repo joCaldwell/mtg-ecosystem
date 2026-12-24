@@ -115,3 +115,67 @@ fn life_above_starting_condition() {
         "life 0=44; pt 0=2/4",
     );
 }
+
+/// CR 603.4, 603.10a, 608.2h: a dead creature's trigger asks whether it was
+/// enchanted as it last was; an "if" is asked again on resolving, where an
+/// answer that has turned false does nothing; and "an opponent has ten or
+/// more" is said of one opponent, not of all together.
+#[test]
+fn one_question_at_each_of_its_moments() {
+    let gunner = &[
+        record!(witness_only "f3d3ed94-f32c-4a67-8e2a-765e454a80df"),
+        record!("9d2d6479-531c-4ce1-b52b-00e36fa63b64"), // Rancor
+    ][..];
+    let reaper = &[
+        record!(witness_only "d40e5a76-6c9a-47eb-b412-d3056cf36b3f"),
+        record!("6d42dff5-97ec-4768-b112-84a3584d0b87"), // Vision Skeins
+    ][..];
+    let phantasm = &[record!(witness_only "ab56df8f-0ba3-4d66-bde2-4c9b4acf07e5")][..];
+    let grave = "any; 0B Gunner Conscript; 0H Rancor; 0H Murder; 0B Forest; 0B Swamp*3";
+    let attack =
+        "any; 0B Reaper of Night; 0H Vision Skeins; 0B Island*2; 1H Forest*2; libs Forest*9";
+    mtg_witness::run_cases(&[
+        (
+            "enchanted",
+            gunner,
+            grave,
+            "play 1 t=0 pay=3 check; play 2 t=0 pay=4,5,6 prio; settle_order; settle",
+            "tok 0=1",
+        ),
+        (
+            "bare",
+            gunner,
+            grave,
+            "play 2 t=0 pay=4,5,6 check; settle",
+            "tok 0=0",
+        ),
+        (
+            "still two cards",
+            reaper,
+            attack,
+            "atk 0->1; settle_stack",
+            "has_kw 0=flying",
+        ),
+        (
+            "four by then",
+            reaper,
+            attack,
+            "atk 0->1; play 1 pay=2,3 check; settle_stack",
+            "hand 1=4; no_kw 0=flying",
+        ),
+        (
+            "fifteen between two",
+            phantasm,
+            "any; 0B Jace's Phantasm; 1G Forest*6; 2G Forest*9",
+            "",
+            "pt 0=1/1",
+        ),
+        (
+            "one has ten",
+            phantasm,
+            "any; 0B Jace's Phantasm; 1G Forest; 2G Forest*10",
+            "",
+            "pt 0=5/5",
+        ),
+    ]);
+}

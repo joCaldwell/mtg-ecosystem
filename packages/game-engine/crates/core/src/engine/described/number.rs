@@ -392,6 +392,13 @@ impl<'a> Binder<'a> {
 
     /// CR 122.1, 608.2h: the counters on one thing, now or as it last was.
     fn counters(&self, txn: &RulesTxn, object: &Ref, counter: Option<&CounterKind>) -> Number {
+        // CR 611.2b: "for as long as it has a counter on it" ends with it.
+        if self.lasting && matches!(object, Ref::Source | Ref::Recipient) {
+            return Ok(match self.things(txn, object)?.first() {
+                Some(Found::Now(row)) => Resolved::Present(row.counters_of(counter)),
+                _ => Resolved::Absent(missing(object)),
+            });
+        }
         if let (Ref::Target { slot, member }, Some(frame)) = (object, self.frame) {
             let at = TargetUse::of(slot, member);
             if !frame.legal(at) {

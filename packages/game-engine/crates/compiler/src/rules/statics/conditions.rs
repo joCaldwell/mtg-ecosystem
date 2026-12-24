@@ -24,11 +24,11 @@ pub(super) fn lowered(
         resolved: None,
         event_pattern: None,
         set: &counted_set,
-        amount: &|_, value| number(value),
+        amount: Some(&|_, value| number(value).map(Some)),
         reject: &|what| gap(&format!("{kind}:{what}")),
         object: Some(&|_, what, read| standing(what, read)),
         asker,
-        leaf: Some(&source_filter),
+        leaf: None,
         vars: &crate::compose::vars::VarIds::default(),
     };
     crate::compose::condition::lower(&site, "", value)
@@ -95,63 +95,4 @@ pub(super) fn take_graveyard_guard<'a>(
             false
         }
     }
-}
-
-/// CR 122.1, 301.5a, 611.3a: read the source's current counters
-/// or attachment host whenever the static effect applies.
-fn source_filter(_: &str, clause: &ast::Condition) -> Result<Option<Cond>, Failure> {
-    // A quoted static's "this" would name the holder, a host no reader binds.
-    if let ast::Condition::Status(status) = clause
-        && crate::references::in_quoted()
-        && crate::compose::attachment_status(&status.status).is_some()
-    {
-        return Err(gap("conditional:status"));
-    }
-    let ast::Condition::IsFilter(is) = clause else {
-        return Ok(None);
-    };
-    if !names_source_subject(&is.what) {
-        return Ok(None);
-    }
-    // A quoted static's "this" would name the holder, a host no reader binds.
-    if crate::references::in_quoted() {
-        return Err(gap("conditional:is_filter:source"));
-    }
-    if is.time.is_some() {
-        return Err(gap("conditional:is_filter:time"));
-    }
-    // CR 301.5a: the source has a host matching the printed quality.
-    if present_fields(&is.filter) == ["attached_to"]
-        && let Some(ast::DamageHistoryPredicateSourceTo::ObjectRef(node)) =
-            is.filter.attached_to.as_deref()
-        && let Some(host) = crate::operands::one_filter(node)
-    {
-        let mut pred = static_filter(host)?;
-        pred.0.push(Atom::Is {
-            object: kir::Ref::AttachedTo,
-        });
-        return Ok(Some(Cond::Exists {
-            set: SetExpr::battlefield(pred),
-        }));
-    }
-    let Some(constraint) = crate::compose::condition::counter_comparison(is) else {
-        let fields = crate::operands::present_fields(&is.filter).join("+");
-        return Err(gap(&format!("conditional:is_filter:source:{fields}")));
-    };
-    let (counter, cmp, value) = crate::operands::lower_counter_comparison(constraint, "condition")?;
-    // CR 122.1: "a counter on it" sums every kind, which no reader admits.
-    let Some(kind) = counter else {
-        return Err(gap("conditional:is_filter:source:all_kinds"));
-    };
-    if !kind.admitted() || kind == kir::CounterKind::Loyalty {
-        return Err(gap("conditional:is_filter:source:counter_kind"));
-    }
-    Ok(Some(Cond::Compare {
-        left: kir::Amount::CountersOn {
-            object: kir::Ref::Source,
-            counter: Some(kind),
-        },
-        cmp,
-        right: kir::Amount::fixed(value),
-    }))
 }

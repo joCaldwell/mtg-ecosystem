@@ -201,7 +201,7 @@ pub(super) fn announced(
         resolved: None,
         event_pattern: None,
         set: &set,
-        amount: &|_, _| Err(refuse("amount")),
+        amount: None,
         reject: &refuse,
         object: None,
         asker: Some(kir::Asker::ANNOUNCED),

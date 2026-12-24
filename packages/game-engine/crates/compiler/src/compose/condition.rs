@@ -43,20 +43,16 @@ pub(super) fn public_set(
     }
     let printed = filter;
     let mut filter = printed.clone();
-    match filter.zone.take() {
-        None => {}
-        Some(zone) if is_zone(&zone, ast::Zone::Battlefield, false) => {}
-        Some(zone)
-            if is_zone(&zone, ast::Zone::Graveyard, true)
-                && controller.is_none()
-                && filter.cls == Some(ast::ObjectFilterCls::Card) =>
-        {
-            return Ok(kir::SetExpr::Matching {
-                zone: kir::ZoneExpr::Graveyard { of: you.clone() },
-                filter: lower_card_filter(&filter)?,
-            });
+    let zone =
+        crate::operands::counted_zone(filter.zone.take().as_deref(), you, controller.clone())?;
+    if zone != kir::ZoneExpr::Battlefield {
+        if zone.hidden() && present_fields(&filter) != ["cls"] {
+            return Err(reject());
         }
-        Some(_) => return Err(reject()),
+        return Ok(kir::SetExpr::Matching {
+            zone,
+            filter: lower_card_filter(&filter)?,
+        });
     }
     if controller.is_some() && filter.control.is_some() {
         return Err(reject());
@@ -85,6 +81,10 @@ pub(crate) enum Read {
 }
 
 impl Read {
+    pub(crate) fn at(previous: bool) -> Self {
+        if previous { Self::Was } else { Self::Now }
+    }
+
     pub(crate) fn of(is: &ast::ConditionIsFilter) -> Self {
         match is.filter.cls {
             _ if is.time.is_some() => Self::Was,
@@ -98,6 +98,10 @@ impl Read {
 /// shared forms; `None` when the clause is not one of them.
 pub(crate) type LeafAt<'a> = dyn Fn(&str, &ast::Condition) -> Result<Option<Cond>, Failure> + 'a;
 
+/// A printed number, at a path, that only this site reads its own way.
+pub(crate) type AmountAt<'a> =
+    dyn Fn(&str, &ast::Amount) -> Result<Option<kir::Amount>, Failure> + 'a;
+
 /// Where a printed condition is read.
 pub(crate) struct Site<'a> {
     /// CR 109.5: "you".
@@ -108,8 +112,8 @@ pub(crate) struct Site<'a> {
     /// CR 603.2: the event that must supply any accounted event role.
     pub(crate) event_pattern: Option<&'a kir::EventPattern>,
     pub(crate) set: &'a SetAt<'a>,
-    /// Any other printed amount the site reads, printed at the given path.
-    pub(crate) amount: &'a dyn Fn(&str, &ast::Amount) -> Result<kir::Amount, Failure>,
+    /// A number the site has, or reads its own way, printed at the path.
+    pub(crate) amount: Option<&'a AmountAt<'a>>,
     /// A rejection naming the unread form.
     pub(crate) reject: &'a dyn Fn(&str) -> Failure,
     /// The objects the site binds to printed mentions.
@@ -273,7 +277,7 @@ fn lower_part(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Co
         }),
         C::TurnOf(turn) => Cond::Among {
             player: PlayerExpr::active(),
-            players: players::turn_player(site, &format!("{path}/who"), &turn.who)?,
+            players: players::player(site, &format!("{path}/who"), &turn.who)?,
         },
         C::DayNight(now) => Cond::DayNight {
             is: match now.state {
@@ -293,8 +297,8 @@ fn lower_part(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Co
                 from: None,
                 not_from: None,
                 when: None,
-            } if matches!(**what, ast::ObjectRef::It(_))
-                && matches!(**by, ast::PlayerRef::You(_)) =>
+            } if matches!(**by, ast::PlayerRef::You(_))
+                && board::named(site, &format!("{path}/what"), what, Read::Now)? == Ref::Source =>
             {
                 kir::HistoryQuery::own_cast().compare(Cmp::AtLeast, 1.into())
             }
@@ -304,13 +308,13 @@ fn lower_part(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Co
             let ast::ConditionControl {
                 who,
                 what,
-                time: None,
+                time,
                 as_of: None,
             } = control.as_ref()
             else {
                 return Err(reject("control"));
             };
-            board::control_one(site, path, who, what)?
+            board::control_one(site, path, who, what, Read::at(time.is_some()))?
         }
         C::ControlCount(count) => {
             let ast::ConditionControlCount {
@@ -336,6 +340,16 @@ fn lower_part(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Co
         // CR 400.1: the cards in a zone or the permanents matching a filter.
         C::Count(count) => {
             let ast::ConditionCount { of, comparison } = count.as_ref();
+            // CR 102.2-102.3: "an opponent has N or more cards in their
+            // graveyard" is said of one of them.
+            if let Some(owner) = zone_owner(of)
+                && let Some(some) = players::some_player(site, owner, comparison, |player| {
+                    let set = (site.set)(of, Some(player))?;
+                    Ok(kir::Amount::Count { set })
+                })?
+            {
+                return Ok(some);
+            }
             let (cmp, n) = compared(site, comparison)?;
             fixed_compare(
                 kir::Amount::Count {
@@ -391,6 +405,12 @@ fn lower_part(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Co
         }
         C::Designation(held) => players::designation(site, path, held)?,
         C::Status(status) => board::status_clause(site, path, status)?,
+        C::HasKeyword(has) => {
+            let keyword = crate::operands::held_keyword(&has.keyword)
+                .ok_or_else(|| reject(&format!("has_keyword:{}", has.keyword)))?;
+            let is = kir::Pred(vec![Atom::Keyword { keyword }]);
+            board::about(site, path, &has.what, Read::Now, is)?
+        }
         other => return Err(reject(&variant(other))),
     })
 }
@@ -415,6 +435,15 @@ pub(crate) fn is_zone(zone: &ast::ZoneRef, expected: ast::Zone, yours: bool) -> 
             }
             Some(_) => false,
         }
+}
+
+/// The player whose zone `filter` counts in.
+fn zone_owner(filter: &ast::ObjectFilter) -> Option<&ast::PlayerRef> {
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    match filter.zone.as_deref()?.owner.as_deref()? {
+        Owner::PlayerRef(who) => Some(who),
+        _ => None,
+    }
 }
 
 fn source(filter: kir::Pred) -> Cond {

@@ -102,15 +102,6 @@ impl Card<'_> {
     }
 }
 
-/// CR 301.5a, 303.4b: the attachment a printed status names, read through
-/// the archive's own spelling of the two attachment words.
-pub(crate) fn attachment_status(status: &str) -> Option<ast::ObjectRefVariant29Ref> {
-    use ast::ObjectRefVariant29Ref as K;
-    [K::Equipped, K::Enchanted]
-        .into_iter()
-        .find(|kind| kind.as_str() == status)
-}
-
 /// CR 301.5, 303.4: the subtype of a permanent attached as "equipped"
 /// (an Equipment) or "enchanted" (an Aura).
 pub(crate) fn attachment_subtype(kind: ast::ObjectRefVariant29Ref) -> &'static str {
@@ -306,7 +297,7 @@ fn control_env<'a>(
         announced_x: true,
         // Definition admission decides it, as for X.
         divided: true,
-        single_cost_object: false,
+        single_cost_object: context != Context::Triggered,
         exiles_source: false,
         chosen_counter_removal: false,
         granted: false,

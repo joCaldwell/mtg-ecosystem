@@ -145,7 +145,7 @@ hid|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":{"se
 ex|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":{"set":"matching","zone":{"zone":"hand","of":$YS},"filter":[]}}}}
 ex|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":$BC}}}
 ex|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":{"set":"matching","zone":{"zone":"graveyards"},"filter":$C}}}}
-ua|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":{"set":"matching","zone":{"zone":"library","of":$YS},"filter":[]}}}}
+ok|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":{"set":"matching","zone":{"zone":"library","of":$YS},"filter":[]}}}}
 ua|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":{"set":"matching","zone":{"zone":"exile"},"filter":$C}}}}
 ok|{"do":{"verb":"move","what":$BC,"to":{"to":"exile"}}}
 ex|{"do":{"verb":"destroy","what":$BC,"regeneration_forbidden":true}}

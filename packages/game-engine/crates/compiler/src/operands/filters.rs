@@ -178,6 +178,15 @@ pub(crate) fn lower_filter(filter: &ast::ObjectFilter, context: Context) -> Resu
     lower_filter_for(filter, &FilterSite::new(PlayerExpr::you(context)))
 }
 
+/// CR 702: a keyword a thing is said to have.
+pub(crate) fn held_keyword(name: &str) -> Option<KeywordAbility> {
+    spelled(match name {
+        "first-strike" => "first strike",
+        "double-strike" => "double strike",
+        other => other,
+    })
+}
+
 /// CR 608.2h: a board filter one bound object is tested against, as it is
 /// now or as it last existed; "you" is the reading site's controller.
 pub(crate) fn lower_object_filter(
@@ -353,12 +362,7 @@ pub(crate) fn lower_filter_for(
         (&filter.without_ability, "without_ability", false),
     ] {
         for ability in listed(list, field)? {
-            let name = match ability.as_str() {
-                "first-strike" => "first strike",
-                "double-strike" => "double strike",
-                other => other,
-            };
-            let keyword = spelled::<KeywordAbility>(name)
+            let keyword = held_keyword(ability)
                 .ok_or_else(|| operand("filter", format!("{field}:{ability}")))?;
             atoms.push(if has {
                 Atom::Keyword { keyword }

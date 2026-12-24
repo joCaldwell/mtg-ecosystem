@@ -123,7 +123,7 @@ pub(super) fn as_long_as(
         resolved: None,
         event_pattern: None,
         set: &|_, _| Err(reject()),
-        amount: &|_, _| Err(reject()),
+        amount: None,
         reject: &|_| reject(),
         object: recipient.is_some().then_some(&object),
         asker: None,

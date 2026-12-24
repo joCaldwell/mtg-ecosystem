@@ -2,7 +2,8 @@
 use super::{TriggerRead, TriggerStage, flag, present};
 use crate::engine::described::Found;
 use crate::engine::effects::Holder;
-use crate::engine::history_query::{self};
+use crate::engine::history_query;
+use crate::engine::kir::control;
 use crate::engine::{
     Binder, CastOptionKey, Object, ObjectBefore, Quantity, RulesTxn, TargetUse,
     TriggerEventWitness, Zone,
@@ -108,7 +109,11 @@ impl Binder<'_> {
 
     /// What `object` names: as it is while it is there, else as it last was
     /// (CR 608.2h); nothing when that isn't known either.
-    fn things<'t>(&self, txn: &'t RulesTxn, object: &Ref) -> Result<Vec<Found<'t>>, String>
+    pub(in crate::engine) fn things<'t>(
+        &self,
+        txn: &'t RulesTxn,
+        object: &Ref,
+    ) -> Result<Vec<Found<'t>>, String>
     where
         Self: 't,
     {
@@ -199,6 +204,20 @@ impl Binder<'_> {
                     None => vec![],
                 }
             }
+            // CR 608.2c, 608.2h: what an earlier step acted on, as it was on
+            // that side of it.
+            Ref::Past {
+                of: Past::Kept { id },
+                side,
+                ..
+            } => {
+                let task = self.task.ok_or("a step's object outside its steps")?;
+                (control::kept_members(txn, task, *id, *side)?.into_iter())
+                    .map(|facts| Found::Last(Cow::Owned(facts)))
+                    .collect()
+            }
+            // CR 601.2h, 602.2b: what a cost acted on.
+            Ref::Past { .. } => last(self.measured(txn, object)?),
             _ => return Err("a condition about an object nothing names".into()),
         })
     }

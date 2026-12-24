@@ -23,16 +23,16 @@ mod tokens;
 
 use amounts::source_stat;
 pub(crate) use amounts::{
-    CounterHolder, Place, Printed, counted, fixed_positive_amount, fixed_product, lower_count_with,
-    lower_counter_amount, lower_for_each, lower_number, measured_attribute, object_counter_kind,
-    printed_x, signed_fixed,
+    CounterHolder, Place, Printed, counted, counted_zone, fixed_positive_amount, fixed_product,
+    lower_count_with, lower_counter_amount, lower_for_each, lower_number, measured_attribute,
+    object_counter_kind, printed_x, signed_fixed,
 };
 pub(crate) use extremum::{GreatestAmong, greatest_among};
 pub(crate) use filters::{
-    FilterSite, attacked_planeswalker, attacked_player, board_filter, lower_board_set,
-    lower_counter_comparison, lower_filter, lower_filter_for, lower_fixed_property,
-    lower_object_filter, measured_property, one_filter, present_fields, relations, standing_object,
-    take_relations, type_alternatives,
+    FilterSite, attacked_planeswalker, attacked_player, board_filter, held_keyword,
+    lower_board_set, lower_counter_comparison, lower_filter, lower_filter_for,
+    lower_fixed_property, lower_object_filter, measured_property, one_filter, present_fields,
+    relations, standing_object, take_relations, type_alternatives,
 };
 use filters::{
     excluded_object, filter_property, lower_color_cardinality, lower_control,

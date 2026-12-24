@@ -55,35 +55,7 @@ impl Site<'_> {
             if names_result_of(refs, &whole, |at| !at.starts_with(&whole)) {
                 return reject("self_replacement_read");
             }
-            let own = OwnRead {
-                moved_before,
-                read: std::cell::Cell::new(None),
-            };
-            let condition = self.condition(
-                path,
-                condition,
-                None,
-                Some(&own),
-                (true, !moved_before, false),
-            )?;
-            if let Some(slot) = own.read.get() {
-                // CR 608.2b: an illegal target "fails to determine any such
-                // information", which the read reports as false. Under a
-                // negation that false would choose a branch, so no negation
-                // may hold the read; and whichever branch then runs acts
-                // only on that illegal target, so it does nothing.
-                // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-                if negates_target(&condition, slot, false) {
-                    return reject("condition:negated_target_read");
-                }
-                let only = |node: &Node| match node {
-                    Node::Seq(nodes) => nodes.iter().all(|node| acts_only_on(node, slot)),
-                    node => acts_only_on(node, slot),
-                };
-                if !only(&original) || !only(&replacement) {
-                    return reject("condition:target_branch_scope");
-                }
-            }
+            let condition = self.condition(path, condition, None, (true, moved_before))?;
             if !*choice {
                 return Ok(Node::If {
                     condition,
@@ -234,30 +206,8 @@ impl Site<'_> {
                 unless,
                 otherwise,
             } => {
-                // CR 608.2b-c: "if it's ... attach ... to it" reads
-                // the same announced permanent the action would affect.
-                let action = match &*node {
-                    Node::Optional { node, .. } => &**node,
-                    action => action,
-                };
-                let own = action.attachment_operands().map(|_| OwnRead {
-                    moved_before: moved_before || source_moved,
-                    read: std::cell::Cell::new(None),
-                });
-                let condition = self.condition(
-                    path,
-                    condition,
-                    Some(siblings),
-                    own.as_ref(),
-                    (source_moved, !moved_before, *unless),
-                )?;
-                if let Some(slot) = own.and_then(|own| own.read.get())
-                    && (*unless
-                        || negates_target(&condition, slot, false)
-                        || !matches!(action.attachment_operands(), Some((_, Ref::Target { slot: host, .. })) if host == slot))
-                {
-                    return reject("condition:target_branch_scope");
-                }
+                let moved = (source_moved, moved_before);
+                let condition = self.condition(path, condition, Some(siblings), moved)?;
                 let (then, otherwise) = if let Some(on) = otherwise {
                     let (first, fallback) = self.branches(path, *on, *node)?;
                     (Box::new(first), Some(Box::new(fallback)))
@@ -281,8 +231,8 @@ impl Site<'_> {
 
     /// CR 608.2b-c: keep the two printed ranges distinct. The condition
     /// precedes both, and neither supplies a result to the other or to a
-    /// later sentence. An illegal target supplies no information, so its
-    /// absence must never select the fallback.
+    /// later sentence. An illegal target supplies no information, and
+    /// then neither runs.
     fn branches(
         &self,
         path: &str,
@@ -291,16 +241,6 @@ impl Site<'_> {
     ) -> Result<(Node, Node), Failure> {
         let base = path.strip_suffix("/condition").expect("sentence condition");
         let refs = self.resolution.block_refs(self.index)?;
-        let test = format!("{path}/");
-        if refs.iter().any(|entry| {
-            resolution::entry_path(entry).starts_with(&test)
-                && matches!(
-                    referent(entry),
-                    Some(ResolvedRef::Target(_) | ResolvedRef::SpellTarget(_))
-                )
-        }) {
-            return reject("condition:target_branch_scope");
-        }
         for branch in ["steps", "otherwise/steps"] {
             let prefix = format!("{base}/{branch}/");
             if names_result_of(refs, &prefix, |at| !at.starts_with(&prefix))

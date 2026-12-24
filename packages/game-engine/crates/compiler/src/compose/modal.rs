@@ -149,7 +149,7 @@ fn conditional(
                     resolved: None,
                     event_pattern: None,
                     set: &|_, _| Err(reject("set")),
-                    amount: &|_, _| Err(reject("amount")),
+                    amount: None,
                     reject: &reject,
                     object: None,
                     asker: None,

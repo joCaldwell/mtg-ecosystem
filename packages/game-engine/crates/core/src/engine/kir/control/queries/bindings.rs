@@ -112,6 +112,17 @@ impl RulesTxn {
         task: &Task,
         cond: &Cond,
     ) -> Result<bool, String> {
+        Ok(condition(self, task, cond)? == Some(true))
+    }
+
+    /// CR 608.2b: as [`Self::condition`], or nothing when what it asks about
+    /// is missing.
+    #[inline]
+    pub(in crate::engine::kir::control) fn answered(
+        &self,
+        task: &Task,
+        cond: &Cond,
+    ) -> Result<Option<bool>, String> {
         condition(self, task, cond)
     }
 
@@ -475,8 +486,8 @@ fn chooser(
     }
 }
 
-fn condition(txn: &RulesTxn, task: &Task, cond: &Cond) -> Result<bool, String> {
-    txn.evaluate_condition(
+fn condition(txn: &RulesTxn, task: &Task, cond: &Cond) -> Result<Option<bool>, String> {
+    txn.condition_answer(
         &Binder::resolving(txn, txn.kernel_root()?, Some(task))?,
         cond,
     )

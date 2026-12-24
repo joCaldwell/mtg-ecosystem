@@ -1,14 +1,6 @@
 use super::*;
 use crate::compose::condition::Read;
 
-/// A condition reading the announced target its branch acts on, now.
-pub(super) struct OwnRead {
-    /// Whether an earlier instruction or step may have moved an object.
-    pub(super) moved_before: bool,
-    /// The target slot the condition reads now, if any.
-    pub(super) read: std::cell::Cell<Option<u32>>,
-}
-
 /// The instructions before a reader in its sequence, and the names it takes
 /// for those whose results it reads (CR 608.2c).
 pub(super) struct Siblings<'a> {
@@ -51,41 +43,31 @@ impl Site<'_> {
     /// CR 608.2c: a resolving "if", lowered by the one condition lowerer
     /// ([`crate::compose::condition::lower`]) at this block's resolution site.
     /// `siblings` are the earlier instructions, where a printed count may
-    /// read a card result. `own` is an
-    /// "instead" condition's, which may read its announced target now.
-    /// `unmoved`: no earlier unit may have moved anything; `unless`: the
-    /// site applies its body when the condition is false.
+    /// read a card result. `source_moved` and `moved`: whether an earlier
+    /// unit may have moved the source, or anything.
     pub(super) fn condition(
         &self,
         path: &str,
         printed: &ast::Condition,
         siblings: Option<&Siblings<'_>>,
-        own: Option<&OwnRead>,
-        (source_moved, unmoved, unless): (bool, bool, bool),
+        (source_moved, moved): (bool, bool),
     ) -> Result<Cond, Failure> {
-        let now_read = std::cell::Cell::new(None::<u32>);
-        let leaf = |at: &str, clause: &ast::Condition| {
-            if let Some(read) =
-                self.source_comparison(clause, source_moved || siblings.is_none())?
-            {
-                return Ok(Some(read));
-            }
-            self.leaf(at, path, clause, siblings)
-        };
+        let leaf = |at: &str, clause: &ast::Condition| self.leaf(at, path, clause, siblings);
         let set = |filter: &ast::ObjectFilter, controller: Option<PlayerExpr>| match controller {
-            Some(player) => self.controlled(player, filter),
-            None if matches!(
-                filter.zone.as_deref(),
-                Some(ast::ZoneRef {
-                    zone: ast::Zone::Graveyard,
-                    ..
-                })
-            ) =>
+            Some(player) if filter.zone.is_none() => self.controlled(player, filter),
+            owner
+                if matches!(
+                    filter.zone.as_deref(),
+                    Some(ast::ZoneRef {
+                        zone: ast::Zone::Graveyard | ast::Zone::Hand | ast::Zone::Library,
+                        ..
+                    })
+                ) =>
             {
                 let kir::Amount::Count { set } = crate::operands::lower_count_with(
                     filter,
                     self.context,
-                    None,
+                    owner,
                     crate::operands::lower_card_filter,
                 )?
                 else {
@@ -94,7 +76,7 @@ impl Site<'_> {
                 Ok(set)
             }
             // CR 607.2a: the cards exiled with the source.
-            None => match crate::compose::linked_exile::counted(filter)? {
+            _ => match crate::compose::linked_exile::counted(filter)? {
                 Some(exiled) => Ok(exiled),
                 None => {
                     match crate::operands::lower_count_with(filter, self.context, None, |filter| {
@@ -110,65 +92,57 @@ impl Site<'_> {
             self.resolution
                 .control_player(self.index, self.typed, at, self.context)
         };
-        // CR 608.2h: "it" is the announced object an earlier instruction may
-        // have moved; "was" reads it as it last existed. A present-tense read
-        // is taken only once an earlier step moved it to a hidden zone, where
-        // nothing can find the new object (CR 400.7j); after a move to a
-        // public zone it may name that object, which is E1 PR 2's.
-        //
-        // CR 608.2c: an "instead" condition is read before either branch,
-        // so "that [object]" there is the announced target as it is now,
-        // provided nothing earlier in this resolution may have moved it
-        // (CR 400.7). `node` checks what the read may decide (CR 608.2b).
+        // CR 608.2h: the thing the account says is named: as it is while
+        // nothing earlier may have moved it, and as it last was where the
+        // text looks back ("was") or an earlier step put it in a hidden
+        // zone, where nothing can find the new object (CR 400.7j).
         let object = |at: &str, what: &ast::ObjectRef, read: Read| -> Result<Ref, Failure> {
             let previous = read == Read::Was;
-            if let Some(mut found) =
-                self.mention_now(at, own, source_moved, unmoved && !previous)?
-                && (!previous || matches!(found, Ref::EventObject { .. }))
-            {
-                match &mut found {
-                    Ref::Target { slot, .. } => now_read.set(Some(*slot)),
-                    // CR 400.7e, 708.2a: the card, not the permanent it was.
-                    Ref::EventObject { role }
-                        if read == Read::CardNow
-                            && role.departed()
-                            && self.trigger.is_some_and(|trigger| {
-                                (trigger.roles)
-                                    .supplies_object(kir::EventObjectRole::ZoneChangeSuccessor)
-                            }) =>
-                    {
-                        *role = kir::EventObjectRole::ZoneChangeSuccessor;
-                    }
-                    _ => {}
-                }
-                return Ok(found);
+            if crate::references::names_cost(what) {
+                return Ok(Ref::Past {
+                    of: kir::Past::Cost,
+                    role: kir::StepRole::Objects,
+                    side: Some(kir::Side::Was),
+                });
             }
-            let named = match what {
-                ast::ObjectRef::It(_) => true,
-                ast::ObjectRef::That(_) => own.is_some(),
-                _ => false,
+            if let Some(slot) = self.resolution.target_slot_at(self.index, at)? {
+                let hidden = siblings.is_some_and(|s| moved_to_hidden(s.nodes, slot));
+                return match previous || !moved || hidden {
+                    true => Ok(Ref::Target { slot, member: None }),
+                    false => reject("condition:object_moved"),
+                };
+            }
+            // CR 113.7a, 608.2h: this ability's source, now or as it last
+            // was. A move by this effect could change what is meant (CR 400.7).
+            let own = match self.trigger {
+                Some(trigger) => {
+                    trigger.zone == mtg_contracts::FunctioningZone::Battlefield
+                        && crate::compose::condition::names_own_source(what, trigger.roles)
+                }
+                None => self.context == Context::Activated && crate::references::names_source(what),
             };
-            if !named {
-                return reject("condition:is_filter");
+            if own && !previous {
+                return match source_moved {
+                    true => reject("condition:source_moved"),
+                    false => Ok(Ref::Source),
+                };
             }
-            let slot = self
-                .resolution
-                .target_slot_at(self.index, at)?
-                .ok_or_else(|| unsupported("compose.control", "unbound_previous_card"))?;
-            if previous || siblings.is_some_and(|siblings| moved_to_hidden(siblings.nodes, slot)) {
-                return Ok(Ref::Target { slot, member: None });
-            }
-            match own {
-                None => reject("condition:object_now"),
-                Some(own) if own.moved_before => reject("condition:object_moved"),
-                // Each branch acts on one announced target only.
-                Some(own) if own.read.get().is_some_and(|read| read != slot) => {
-                    reject("condition:target_branch_scope")
+            match self.mention_now(at, moved)? {
+                // CR 400.7e, 708.2a: the card, not the permanent it was.
+                Some(Ref::EventObject { role })
+                    if read == Read::CardNow
+                        && role.departed()
+                        && self.trigger.is_some_and(|trigger| {
+                            (trigger.roles)
+                                .supplies_object(kir::EventObjectRole::ZoneChangeSuccessor)
+                        }) =>
+                {
+                    Ok(Ref::EventObject {
+                        role: kir::EventObjectRole::ZoneChangeSuccessor,
+                    })
                 }
-                Some(own) => {
-                    own.read.set(Some(slot));
-                    Ok(Ref::Target { slot, member: None })
-                }
+                Some(found) if !previous || matches!(found, Ref::EventObject { .. }) => Ok(found),
+                _ => reject("condition:is_filter"),
             }
         };
         let site = crate::compose::condition::Site {
@@ -178,55 +152,33 @@ impl Site<'_> {
             set: &set,
             // CR 107.3a, 608.2c: "if X is N or more" reads the announced X
             // the block account bound at the compared value.
-            amount: &|at, value| match value {
+            amount: Some(&|at, value| match value {
                 ast::Amount::X(_) => {
                     match crate::compose::turn_facts::reference(
                         self.resolution.block_refs(self.index)?,
                         at,
                     ) {
-                        Some(ResolvedRef::AnnouncedX(_)) => Ok(kir::Amount::announced_x()),
+                        Some(ResolvedRef::AnnouncedX(_)) => Ok(Some(kir::Amount::announced_x())),
                         _ => reject("condition:compare_x_binding"),
                     }
                 }
-                _ => reject("condition:compare"),
-            },
+                _ => Ok(None),
+            }),
             reject: &|what| unsupported("compose.control", format!("condition:{what}")),
             object: Some(&object),
             asker: None,
             leaf: Some(&leaf),
             vars: self.vars,
         };
-        let condition = crate::compose::condition::lower(&site, path, printed)?;
-        // CR 608.2b: an illegal target reads false; under a negation,
-        // printed or an "unless", that false would choose the branch.
-        if let Some(slot) = now_read.get()
-            && negates_target(&condition, slot, unless)
-        {
-            return reject("condition:negated_target_read");
-        }
-        Ok(condition)
+        crate::compose::condition::lower(&site, path, printed)
     }
 
     /// CR 608.2h: the object a resolving condition's mention names, read as
-    /// it is now. An announced target only while no
-    /// earlier instruction may have moved anything (CR 400.7); the source's
-    /// host and a trigger's event object through their 608.2h readers; the
-    /// source only while it has not moved. `None` leaves the mention to the
-    /// existing reads.
-    fn mention_now(
-        &self,
-        at: &str,
-        own: Option<&OwnRead>,
-        source_moved: bool,
-        unmoved: bool,
-    ) -> Result<Option<Ref>, Failure> {
+    /// it is now: the source's host and a trigger's event object.
+    fn mention_now(&self, at: &str, moved: bool) -> Result<Option<Ref>, Failure> {
         let refs = self.resolution.block_refs(self.index)?;
         Ok(match crate::compose::turn_facts::reference(refs, at) {
-            Some(ResolvedRef::Target(_)) if own.is_none() && unmoved => self
-                .resolution
-                .target_slot_at(self.index, at)?
-                .map(|slot| Ref::Target { slot, member: None }),
-            Some(ResolvedRef::AttachedTo(_)) if self.context != Context::Spell && unmoved => {
+            Some(ResolvedRef::AttachedTo(_)) if self.context != Context::Spell && !moved => {
                 Some(Ref::AttachedTo)
             }
             Some(ResolvedRef::EventObject(row)) => self.trigger.and_then(|trigger| {
@@ -234,104 +186,8 @@ impl Site<'_> {
                     .filter(|&role| trigger.roles.supplies_object(role))
                     .map(|role| Ref::EventObject { role })
             }),
-            Some(ResolvedRef::Source(_))
-                if !source_moved
-                    && self
-                        .trigger
-                        .is_some_and(|t| t.zone == mtg_contracts::FunctioningZone::Battlefield) =>
-            {
-                Some(Ref::Source)
-            }
             _ => None,
         })
-    }
-
-    /// CR 113.7a, 122.1, 608.2c/h: read this ability's source's power or
-    /// counters now, using retained facts after departure or phasing. A
-    /// move by this effect could change the referent (CR 400.7).
-    fn source_comparison(
-        &self,
-        clause: &ast::Condition,
-        source_moved: bool,
-    ) -> Result<Option<Cond>, Failure> {
-        let own = |what: &ast::ObjectRef| match (self.context, self.trigger) {
-            (Context::Triggered, Some(trigger)) => {
-                crate::compose::condition::names_own_source(what, trigger.roles)
-            }
-            // An activated ability reads its source's counters alone.
-            (Context::Activated, _) => {
-                matches!(clause, ast::Condition::IsFilter(is)
-                    if crate::compose::condition::counter_comparison(is).is_some())
-                    && crate::references::names_source(what)
-            }
-            _ => false,
-        };
-        let power = |comparison: &ast::Comparison| -> Result<_, Failure> {
-            let (cmp, n) = compare_fixed(comparison)?;
-            // CR 107.1b: StatOf clamps negative values to zero, which
-            // preserves comparison against a positive lower bound.
-            if cmp != Cmp::AtLeast || n <= Quantity::zero() {
-                return reject("condition:source_power");
-            }
-            Ok((
-                kir::Amount::StatOf {
-                    object: Ref::Source,
-                    stat: kir::Stat::Power,
-                },
-                cmp,
-                n,
-            ))
-        };
-        let (left, cmp, value) = match clause {
-            ast::Condition::IsFilter(is) if is.time.is_none() && own(&is.what) => {
-                if let Some(constraint) = crate::compose::condition::counter_comparison(is) {
-                    let (counter, cmp, value) =
-                        crate::operands::lower_counter_comparison(constraint, "condition")
-                            .map_err(|_| {
-                                unsupported("compose.control", "condition:counter_comparison")
-                            })?;
-                    let Some(kind) = counter.filter(kir::CounterKind::admitted) else {
-                        return reject("condition:counter_kind");
-                    };
-                    (
-                        kir::Amount::CountersOn {
-                            object: Ref::Source,
-                            counter: Some(kind),
-                        },
-                        cmp,
-                        value,
-                    )
-                } else if let Some([property]) = is.filter.properties.as_deref()
-                    && property.property == ast::PropertyConstraintProperty::Power
-                    && crate::operands::present_fields(&is.filter) == ["properties"]
-                {
-                    power(&property.comparison)?
-                } else {
-                    return Ok(None);
-                }
-            }
-            ast::Condition::Compare(test)
-                if let ast::Amount::Attribute(attribute) = test.value.as_ref()
-                    && attribute.attribute == ast::PropertyConstraintProperty::Power
-                    && own(&attribute.of) =>
-            {
-                power(&test.comparison)?
-            }
-            _ => return Ok(None),
-        };
-        if (self.trigger)
-            .is_some_and(|trigger| trigger.zone != mtg_contracts::FunctioningZone::Battlefield)
-        {
-            return reject("condition:source_zone");
-        }
-        if source_moved {
-            return reject("condition:source_moved");
-        }
-        Ok(Some(Cond::Compare {
-            left,
-            cmp,
-            right: kir::Amount::fixed(value),
-        }))
     }
 
     /// CR 400.7, 608.2h: the step of `nodes` whose result the present-tense
@@ -815,16 +671,6 @@ impl Site<'_> {
         player: PlayerExpr,
         filter: &ast::ObjectFilter,
     ) -> Result<SetExpr, Failure> {
-        if !player.is_you()
-            && !matches!(
-                player,
-                PlayerExpr::Is {
-                    who: Ref::BoundVar { .. }
-                }
-            )
-        {
-            return reject("controller");
-        }
         if filter.control.is_some() || filter.zone.is_some() {
             return reject("control_filter");
         }
@@ -948,52 +794,6 @@ pub(in super::super) fn compare_fixed(
         ast::ComparisonOp::Lt => return reject("comparison_op"),
     };
     Ok((cmp, Quantity::from(n)))
-}
-
-/// Whether `condition` reads announced target `slot` under a negation.
-pub(super) fn negates_target(condition: &Cond, slot: u32, negated: bool) -> bool {
-    match condition {
-        Cond::Satisfies {
-            object: Ref::Target { slot: read, .. },
-            ..
-        } => negated && *read == slot,
-        Cond::Not { condition } => negates_target(condition, slot, !negated),
-        Cond::AnyPlayer { condition, .. } => negates_target(condition, slot, negated),
-        Cond::All { conditions } => conditions
-            .iter()
-            .any(|condition| negates_target(condition, slot, negated)),
-        Cond::Satisfies { .. }
-        | Cond::Compare { .. }
-        | Cond::Among { .. }
-        | Cond::Exists { .. }
-        | Cond::Designated { .. }
-        | Cond::Measured { .. }
-        | Cond::Past { .. }
-        | Cond::DeclaredAttackers { .. }
-        | Cond::CurrentPhase { .. }
-        | Cond::DayNight { .. } => false,
-    }
-}
-
-/// Whether `node` is one verb acting on announced target `slot` alone, so
-/// an illegal target leaves it nothing to do (CR 608.2b).
-pub(super) fn acts_only_on(node: &Node, slot: u32) -> bool {
-    let only = |what: &SetExpr| match what {
-        SetExpr::One {
-            object: Ref::Target { slot: s, .. },
-        } => *s == slot,
-        SetExpr::Targets { slots } => slots == &[slot],
-        _ => false,
-    };
-    match node.unnamed() {
-        Node::Do(
-            kir::Verb::Move { what, .. }
-            | kir::Verb::Destroy { what, .. }
-            | kir::Verb::Tap { what }
-            | kir::Verb::Untap { what },
-        ) => only(what),
-        _ => false,
-    }
 }
 
 /// CR 400.7j: an earlier step moved announced target `slot` to its owner's

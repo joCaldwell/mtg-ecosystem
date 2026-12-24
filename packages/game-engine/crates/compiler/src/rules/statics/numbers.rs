@@ -1,7 +1,6 @@
 //! CR 604.1, 611.3a: the numbers and sets a static ability reads. What each
 //! place can read of them is the table's (`kir::Amount::row`).
 use super::*;
-use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
 
 /// CR 400.2, 401.3, 402.3, 404.2: the permanents or cards a static ability
 /// counts. How many cards a hand or library has is public, which ones is not.
@@ -15,37 +14,12 @@ pub(super) fn counted_set(
     let related = relations(filter, standing_object).map_err(|_| gap("count:relation"))?;
     let mut terms = filter.clone();
     take_relations(&mut terms);
-    let zone = match terms.zone.take().as_deref() {
-        None
-        | Some(ast::ZoneRef {
-            zone: ast::Zone::Battlefield,
-            depth: None,
-            position: None,
-            owner: None,
-        }) => ZoneExpr::Battlefield,
-        Some(ast::ZoneRef {
-            zone: zone @ (ast::Zone::Graveyard | ast::Zone::Hand | ast::Zone::Library),
-            depth: None,
-            position: None,
-            owner,
-        }) => {
-            let you = PlayerExpr::static_controller();
-            let of = match owner.as_deref() {
-                Some(Owner::Your) => you,
-                Some(Owner::AllOpponents | Owner::EachOpponent) => PlayerExpr::opponents_of(you),
-                Some(Owner::AllPlayers | Owner::EachPlayer | Owner::Any) => PlayerExpr::EachPlayer,
-                None if *zone == ast::Zone::Graveyard => PlayerExpr::EachPlayer,
-                _ => return Err(gap("count:zone-owner")),
-            };
-            match zone {
-                ast::Zone::Hand => ZoneExpr::Hand { of },
-                ast::Zone::Library => ZoneExpr::Library { of },
-                _ if of == PlayerExpr::EachPlayer => ZoneExpr::Graveyards,
-                _ => ZoneExpr::Graveyard { of },
-            }
-        }
-        Some(_) => return Err(gap("count:zone")),
-    };
+    let you = PlayerExpr::static_controller();
+    let zone = terms.zone.take();
+    let owner = zone.as_deref().and(controller.clone());
+    let zone =
+        crate::operands::counted_zone(zone.as_deref(), &you, owner).map_err(|e| gap(&e.reason))?;
+    let controller = controller.filter(|_| zone == ZoneExpr::Battlefield);
     // CR 110.4a: off the battlefield "permanent" is a card's type.
     let mut permanent = None;
     if zone != ZoneExpr::Battlefield {
@@ -53,9 +27,6 @@ pub(super) fn counted_set(
             terms.cls = None;
         }
         permanent = terms.permanent.take().map(|_| Atom::permanent_card());
-        if controller.is_some() {
-            return Err(gap("count:control-zone"));
-        }
         // A quoted static's source is its holder, which no count binds.
         if !related.is_empty() {
             return Err(gap("count:relation"));

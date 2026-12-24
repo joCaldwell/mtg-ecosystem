@@ -146,7 +146,7 @@ pub(super) fn pilot_count(
     // resolves a possessive independently of this instruction's subject.
     let owner = match of.zone.as_deref() {
         Some(ast::ZoneRef {
-            zone: ast::Zone::Graveyard | ast::Zone::Hand,
+            zone: ast::Zone::Graveyard | ast::Zone::Hand | ast::Zone::Library,
             owner: Some(owner),
             depth: None,
             position: None,

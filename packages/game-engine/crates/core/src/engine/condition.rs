@@ -109,7 +109,18 @@ impl RulesTxn {
         asked: &Binder<'_>,
         cond: &Cond,
     ) -> Result<bool, String> {
-        evaluate_condition(self, asked, cond)
+        Ok(self.condition_answer(asked, cond)? == Some(true))
+    }
+
+    /// CR 608.2b: whether `cond` holds, or nothing when what it asks about
+    /// is missing.
+    #[inline]
+    pub(super) fn condition_answer(
+        &self,
+        asked: &Binder<'_>,
+        cond: &Cond,
+    ) -> Result<Option<bool>, String> {
+        walk(self, asked, Mode::Live(None)).holds(cond)
     }
 
     /// Read `cond` at `asked` and record what it read.
@@ -135,9 +146,6 @@ impl RulesTxn {
     }
 }
 
-fn evaluate_condition(txn: &RulesTxn, asked: &Binder<'_>, cond: &Cond) -> Result<bool, String> {
-    Ok(walk(txn, asked, Mode::Live(None)).holds(cond)? == Some(true))
-}
 fn condition_evidence(
     txn: &RulesTxn,
     asked: &Binder<'_>,

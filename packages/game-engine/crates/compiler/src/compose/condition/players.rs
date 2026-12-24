@@ -34,7 +34,7 @@ pub(super) fn current_phase(
                 phase,
                 Cond::Among {
                     player: PlayerExpr::active(),
-                    players: turn_player(site, &format!("{path}/whose"), who)?,
+                    players: player(site, &format!("{path}/whose"), who)?,
                 },
             ],
         },
@@ -69,6 +69,9 @@ pub(super) fn cards_in_hand(
         return measured(site, path, who, comparison.op, |player| {
             Ok(hand_size(player))
         });
+    }
+    if let Some(some) = some_player(site, who, comparison, |player| Ok(hand_size(player)))? {
+        return Ok(some);
     }
     let (cmp, n) = compared(site, comparison)?;
     Ok(fixed_compare(
@@ -151,8 +154,8 @@ pub(super) fn life_total(
             Ok(kir::Amount::LifeOf { player })
         });
     }
-    if let Some(some) = some_player(site, who, comparison, |player| kir::Amount::LifeOf {
-        player,
+    if let Some(some) = some_player(site, who, comparison, |player| {
+        Ok(kir::Amount::LifeOf { player })
     })? {
         return Ok(some);
     }
@@ -200,7 +203,7 @@ pub(super) fn player_counters(
             .ok_or_else(|| reject("player_counters:kind"))?,
     );
     let held = |player| kir::Amount::PlayerCounters { player, counter };
-    if let Some(some) = some_player(site, who, comparison, held)? {
+    if let Some(some) = some_player(site, who, comparison, |who| Ok(held(who)))? {
         return Ok(some);
     }
     require(
@@ -211,7 +214,7 @@ pub(super) fn player_counters(
         ),
         "player_counters:each",
     )?;
-    let who = turn_player(site, &format!("{path}/who"), who)?;
+    let who = player(site, &format!("{path}/who"), who)?;
     let (cmp, n) = compared(site, comparison)?;
     Ok(fixed_compare(held(who), cmp, n))
 }
@@ -248,8 +251,13 @@ pub(super) fn player(
         ast::PlayerRef::You(_) => site.you.clone(),
         ast::PlayerRef::EachOpponent(_) => PlayerExpr::opponents_of(site.you.clone()),
         ast::PlayerRef::EachPlayer(_) => PlayerExpr::EachPlayer,
-        ast::PlayerRef::ThatPlayer(_) => event_participant(site, who)?,
-        _ => return Err((site.reject)("player")),
+        // CR 603.2, 608.2h: the player the account or the event names.
+        _ => {
+            return match site.resolved {
+                Some(resolved) => resolved(path)?.ok_or_else(|| (site.reject)("player")),
+                None => event_participant(site, who),
+            };
+        }
     };
     if let Some(resolved) = site.resolved {
         require(site, resolved(path)? == Some(lowered.clone()), "player")?;
@@ -282,24 +290,6 @@ fn event_participant(site: &Site<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr
         .ok_or_else(|| (site.reject)("player"))
 }
 
-/// CR 102.1, 505.1, 603.4: the turn can be compared with the player
-/// named by the account, including the recorded caster of a spell.
-pub(super) fn turn_player(
-    site: &Site<'_>,
-    path: &str,
-    who: &ast::PlayerRef,
-) -> Result<PlayerExpr, Failure> {
-    if let Some(resolved) = site.resolved {
-        return resolved(path)?.ok_or_else(|| (site.reject)("player"));
-    }
-    if matches!(who, ast::PlayerRef::They(_) | ast::PlayerRef::ThatPlayer(_))
-        && site.event_pattern.is_some()
-    {
-        return event_participant(site, who);
-    }
-    player(site, path, who)
-}
-
 /// CR 726.3: the players a designation read tests. "an opponent" and "a
 /// player" ask whether some member holds it, which is membership in the
 /// domain; that reading is local to this leaf. "each ..." rejects: for a
@@ -316,18 +306,17 @@ fn designation_players(
         ast::PlayerRef::EachOpponent(_) | ast::PlayerRef::EachPlayer(_) => {
             Err((site.reject)("designation:each"))
         }
-        ast::PlayerRef::You(_) | ast::PlayerRef::ThatPlayer(_) => player(site, path, who),
-        _ => Err((site.reject)("player")),
+        _ => player(site, path, who),
     }
 }
 
 /// CR 102.2-102.3: "a player" or "an opponent" whose public measure passes
 /// the comparison: some member of the domain. `None` for any other player.
-fn some_player(
+pub(super) fn some_player(
     site: &Site<'_>,
     who: &ast::PlayerRef,
     comparison: &ast::Comparison,
-    read: impl Fn(PlayerExpr) -> kir::Amount,
+    read: impl Fn(PlayerExpr) -> Result<kir::Amount, Failure>,
 ) -> Result<Option<Cond>, Failure> {
     let players = match who {
         ast::PlayerRef::APlayer(_) => PlayerExpr::EachPlayer,
@@ -338,7 +327,7 @@ fn some_player(
     let member = site.vars.bind();
     let measure = read(PlayerExpr::Is {
         who: kir::Ref::BoundVar { id: member.id() },
-    });
+    })?;
     Ok(Some(Cond::AnyPlayer {
         var: member.id(),
         players,

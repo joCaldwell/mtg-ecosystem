@@ -223,8 +223,7 @@ fn repeat(
                 .any(|Instruction::Kernel { node, .. }| may_move(node))
                 || members.iter().any(may_move);
             let siblings = Siblings::new(&members, site.vars);
-            let read = (moved, !moved, *unless);
-            let condition = site.condition(path, printed, Some(&siblings), None, read)?;
+            let condition = site.condition(path, printed, Some(&siblings), (moved, moved))?;
             let named = siblings.named();
             give(&mut members, named);
             if *unless {
