@@ -90,21 +90,21 @@ export function useLineMarks<M>(table: RefObject<HTMLElement | null>, key: strin
 
 /** The lines as drawn over the table. They take no press and no reader: the
  * cards' own labels say what they show. `clear`: places they pass behind. */
-export function PlayLines({ marks, blocks = false, clear = [], children }: { marks: readonly LineMark[]; blocks?: boolean; clear?: readonly Box[]; children?: ReactNode }) {
-  return <div className={`${styles.arrows} ${blocks ? styles.blocks : ''}`} aria-hidden="true" data-play-arrows="">
+export function PlayLines({ marks, look, clear = [], children }: { marks: readonly LineMark[]; look?: 'blocks' | 'funds'; clear?: readonly Box[]; children?: ReactNode }) {
+  return <div className={`${styles.arrows} ${look ? styles[look] : ''}`} aria-hidden="true" data-play-arrows="">
     <svg>
-      {clear.length > 0 && <mask id="play-lines-clear" maskUnits="userSpaceOnUse" x="0" y="0" width="100%" height="100%">
+      {clear.length > 0 && <mask id={`play-lines-${look}`} maskUnits="userSpaceOnUse" x="0" y="0" width="100%" height="100%">
         <rect className={styles.seen} width="100%" height="100%" />
         {clear.map((box, i) => <rect key={i} className={styles.unseen} {...box} rx={Math.min(box.height / 2, 9)} />)}
       </mask>}
-      <g mask={clear.length ? 'url(#play-lines-clear)' : undefined}>
+      <g mask={clear.length ? `url(#play-lines-${look})` : undefined}>
         {marks.map((mark) => <g key={mark.key} style={{ '--game-line': mark.color } as CSSProperties} data-gone={mark.gone || undefined} data-illegal={mark.illegal || undefined} data-back={mark.back || undefined}>
           {mark.ring && <rect className={`${styles.halo} ${styles.settle}`} {...mark.ring} rx={8} />}
           {mark.ring && <rect className={`${styles.ring} ${styles.settle}`} {...mark.ring} rx={8} />}
           {/* A solid line draws in along its length (pathLength 1); a dashed one keeps its dash in pixels. */}
           <path className={`${styles.halo} ${styles.draw}`} d={mark.path} pathLength={mark.gone || mark.illegal ? undefined : 1} />
           <path className={`${styles.line} ${styles.draw}`} d={mark.path} pathLength={mark.gone || mark.illegal ? undefined : 1} />
-          {mark.dot && <circle className={`${styles.dot} ${styles.settle}`} cx={mark.dot.x} cy={mark.dot.y} r={4.5} />}
+          {mark.dot && <circle className={`${styles.dot} ${styles.settle}`} cx={mark.dot.x} cy={mark.dot.y} r={look === 'funds' ? 3 : 4.5} />}
           <path className={`${styles.head} ${styles.settle}`} d={mark.head} />
         </g>)}
       </g>

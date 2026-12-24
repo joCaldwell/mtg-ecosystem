@@ -53,7 +53,7 @@ export interface LiveAdapterInput {
   readonly onRulesChange?: ((rules: TableRules) => void) | undefined;
 }
 
-const paysWords = (symbol: string) => /^\d+$/.test(symbol) ? 'generic' : spokenMana(`{${symbol}}`);
+const paysWords = (symbols: readonly string[]) => symbols.map((symbol) => /^\d+$/.test(symbol) ? 'generic' : spokenMana(`{${symbol}}`)).join(', ');
 
 /** Shared-table affordance adapter for live games: legal card/seat menus,
  * drag-and-drop combat and hand plays, in-place split steppers, candidates
@@ -185,17 +185,21 @@ export function useLiveAdapter({
       if (form.splitOn) return form.splitOn.at.has(id) ? { label: form.splitOn.control.title } : null;
       if (current && pairing && asked) return pairCandidate(pairing, asked, state, id);
       if (payment.sources) {
-        // The one symbol on a used card says which part of the cost it pays.
-        const pays = payment.markOf(id), says = pays ? `, pays ${paysWords(pays)}` : '';
-        if (payment.dark(id)) return { label: `Can't pay ${partWords(payment.symbols.next!.part)}`, grouped: true, dark: true };
+        // A used card shows the mana it makes; a creature tapped for the cost, the part it pays.
+        const pays = payment.markOf(id), step = payment.symbols.step, paysFor = payment.paysFor(id), tapped = payment.tapReserved.has(id);
+        const says = pays ? `, ${tapped ? 'pays' : 'adds'} ${paysWords(pays)}${paysFor ? ` for ${paysFor}` : ''}` : '';
+        if (payment.awaiting.includes(id)) return { label: `Undo ${payment.nameOf(id)}`, grouped: true, quiet: true, asking: id === payment.step ? 'now' : 'later' };
+        if (payment.dark(id)) return { label: `Can't pay ${step ? `for ${step.name}` : partWords(payment.symbols.next!.part)}`, grouped: true, dark: true, ...(payment.used.includes(id) && { pays }) };
         if (!payment.insufficient && payment.tapsOnClick(id)) return payment.tapReserved.has(id)
           ? { label: `Undo ${payment.tapVerb(id)}${says}`, grouped: true, quiet: true, pays }
           : payment.tappable(id) ? { label: payment.tapVerb(id), grouped: true, ...(payment.tapSuggest.has(id) && { suggest: payment.tapSuggest.get(id)! }) } : null;
         if (payment.insufficient || !payment.available.has(id)) return null;
         const committed = payment.staged.find(p => p.plan.source === id);
+        if (committed && step && payment.movable(id)) return { label: `Move ${payment.nameOf(id)} to ${step.name}${says}`, grouped: true, pays, locked: !!committed.effect };
         if (committed) return { label: `Undo ${payment.nameOf(id)}${says}`, grouped: true, quiet: true, pays, locked: !!committed.effect };
         const suggested = payment.fill.find(p => p.plan.source === id);
-        const suggest = [...suggested ? pays ? [pays] : suggested.mana : [], ...payment.tapSuggest.get(id) ?? []];
+        // While a source asks for its own cost, all that can pay it is lit alike.
+        const suggest = step ? [] : [...suggested ? pays ?? [] : [], ...payment.tapSuggest.get(id) ?? []];
         return { label: 'Activate mana ability', grouped: true, ...(suggest.length > 0 && { suggest }), ...(suggested && { locked: !!suggested.effect }) };
       }
       if (payment.follow === id) return { label: 'Choose mana', grouped: true };
@@ -264,5 +268,5 @@ export function useLiveAdapter({
       }
       take(here);
     },
-  }), [own, current, pick, pairing, declaring, asked, state, draft, binding, payment.sources, payment.running, payment.ready, payment.staging, payment.readNow, payment.advised, payment.payment, payment.edited, payment.follow, view, autopilot.canYield, rules, onRulesChange, autopilot.verdict, autopilot.pilotStatus, printed, handKey, pileCards, browse, model.piles, piles.key, form.formDraft, goHome]);
+  }), [own, current, pick, pairing, declaring, asked, state, draft, binding, payment.sources, payment.running, payment.ready, payment.staging, payment.readNow, payment.probe, payment.advised, payment.payment, payment.edited, payment.follow, view, autopilot.canYield, rules, onRulesChange, autopilot.verdict, autopilot.pilotStatus, printed, handKey, pileCards, browse, model.piles, piles.key, form.formDraft, goHome]);
 }

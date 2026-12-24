@@ -84,6 +84,24 @@ export function paidRows(progress: PaymentProgress, owed: ManaCost): PaidRow[] {
     ...progress.generic.map((paid) => ({ ...paid, pays: 'generic' as const })),
     ...progress.funded.flatMap(({ source, paid }) => paid.map((mana) => ({ ...mana, pays: { source } })))];
 }
+/** The planned sources core still waits to have paid, newest last: `planned` in order, less those `funded` once for each use. */
+export function waitingSources(planned: readonly string[], costs: (source: string) => boolean, { funded }: Pick<PaymentProgress, 'funded'>): string[] {
+  const paid = funded.map(({ source }) => source);
+  return planned.filter((id) => { const at = paid.indexOf(id); if (at >= 0) paid.splice(at, 1); return at < 0 && costs(id); });
+}
+/** The sources whose mana paid `id`'s own cost by core's count, and theirs in turn; `only`: those whose mana all went there. */
+export function funders(id: string, rows: readonly PaidRow[], only = false): string[] {
+  const of = (row: PaidRow) => row.from.from === 'step' ? row.from.source : null, into = (row: PaidRow) => !paysPart(row.pays) && row.pays.source === id;
+  const own = [...new Set(rows.flatMap((row) => into(row) ? of(row) ?? [] : []))].filter((source) => source !== id && (!only || rows.every((row) => of(row) !== source || into(row))));
+  return own.flatMap((source) => [source, ...funders(source, rows, only)]);
+}
+/** Display only, and gone once core sends what a waiting source is still owed: core tells its whole `cost` until all of it
+ * is paid. This is that less what each of the `picks` for it adds, or all of it where a pick or the cost isn't plain. */
+export function stillOwed(cost: ManaCost, picks: readonly (readonly ManaColor[])[]): ManaCost {
+  if (cost.parts?.length || picks.some((mana) => !mana.length)) return cost;
+  const colored = [...cost.colored], rest = picks.flat().filter((color) => { const at = colored.indexOf(color); if (at >= 0) colored.splice(at, 1); return at < 0; });
+  return { ...cost, colored, generic: String(Math.max(0, Number(cost.generic) - rest.length)) };
+}
 /** The reserve mana core spent by itself, as the player's own picks, or the mana `made` by a source used since. Mana
  * with a rule never pays a source's own cost by hand. */
 export function heldMana(rows: readonly PaidRow[], pool: ManaPool, made?: Production): HeldMana[] {

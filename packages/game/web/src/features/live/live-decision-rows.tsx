@@ -337,7 +337,7 @@ export function useDecisionRow({
         ...(main === 'auto' && { space: 'auto' }),
         // The longer label is measured anew.
         layout: says ? 'pay' : '',
-        name: staged?.effect || words.name, about: payLine(shape),
+        name: payment.symbols.step ? `Pay for ${payment.symbols.step.name}` : staged?.effect || words.name, about: payLine(shape),
         content: <><PaymentCost shape={shape} payment={payment} pool={undefined} />
           {payment.insufficient && <span role="status">Insufficient mana</span>}</> };
     }
