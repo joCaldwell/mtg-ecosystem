@@ -213,7 +213,7 @@ export function hybridPick(decision: Decision, halves: readonly HybridPayment[])
   return index === undefined ? null : { answer: 'pick', picks: [[index]] };
 }
 /** A mana option's own cost, hybrid symbols included; empty when it has none. */
-export function optionCostText(option: ManaOption): string {
+export function optionCostText(option: Pick<ManaOption, 'cost' | 'hybrid'>): string {
   const hybrid = (option.hybrid ?? []).map(h => `{${hybridToken(h)}}`).join('');
   const mana = option.cost && (costTotal(option.cost) || !hybrid) ? costText(option.cost) : '';
   return mana + hybrid;

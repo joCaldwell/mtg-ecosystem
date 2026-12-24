@@ -1,5 +1,6 @@
 import type { Decision } from '@multiverse/game-server-sdk';
 import { candidateOption, declareSlots, type DecisionContext, type Label } from './controls.ts';
+import { optionCostText } from './payment.ts';
 import { admitsTablePick, candidateHandle, emptyTableDraft, type TableDraft } from './table-choice.ts';
 
 /** A decision that pairs each subject with candidates: a pick whose every slot
@@ -35,8 +36,19 @@ export function tablePairing(request: Decision, labels: readonly Label[], contex
     requirement: context?.slots?.[i]?.requirement ?? null })) };
 }
 
+/** What declaring `slot`'s creature at candidate `index` costs, as symbols, where core prices it (CR 508.1h,
+ * 509.1d): the price were it declared alone, so nothing here adds two up. */
+export const pairCharge = (request: Decision, slot: number, index: number) => request.shape.shape === 'declare'
+  ? request.shape.pairs.find((pair) => pair.row === slot && pair.candidate === index)?.charge : undefined;
+export function pairPrice(request: Decision, slot: number, index: number): string | null {
+  if (request.shape.shape !== 'declare') return null;
+  const charge = pairCharge(request, slot, index);
+  const price = charge ? request.shape.prices?.find((p) => p.row === slot && p.charge === charge) : undefined;
+  return price ? optionCostText({ cost: price.mana, hybrid: price.hybrid ?? [] }) || null : null;
+}
+
 /** What core says has a cost to declare (CR 508.1g, 509.1d), before it is declared: the players and planeswalkers
- * every creature pays to attack, else the creatures that pay. Core doesn't say how much until it asks. */
+ * every creature pays to attack, else the creatures that pay, each with its price where all of them pay one. */
 export function chargedNote(request: Decision, pairing: TablePairing): string | null {
   if (request.shape.shape !== 'declare') return null;
   const paid = new Set(request.shape.pairs.flatMap(({ row, candidate, charge }) => charge ? [`${row}:${candidate}`] : []));
@@ -46,8 +58,21 @@ export function chargedNote(request: Decision, pairing: TablePairing): string | 
     .filter((end) => pairing.role === 'attack' && able.every((slot) => !slot.allowed.some(({ index }) => index === end.index) || costs(slot, end)));
   const rest = able.filter((slot) => slot.allowed.some((end) => costs(slot, end) && !ends.some(({ index }) => index === end.index)));
   const names = (of: readonly PairEnd[]) => new Intl.ListFormat('en').format([...new Set(of.map(({ label }) => label.split(' · ')[0]!))]);
+  // One price for all of `of`, or none: "each" where several creatures pay it.
+  const priced = (of: readonly (readonly [PairSlot, PairEnd])[]) => {
+    const [price, ...more] = new Set(of.map(([slot, end]) => pairPrice(request, slot.slot, end.index)));
+    return price && !more.length ? `${price}${new Set(of.map(([slot]) => slot.slot)).size > 1 ? ' each' : ''}` : null;
+  };
   const doing = pairing.role === 'attack' ? 'Attacking' : 'Blocking';
-  return [...ends.length ? [`${doing} ${names(ends)} has a cost`] : [], ...rest.length ? [`${doing} with ${names(rest.map(({ subject }) => subject))} ${ends.length ? 'can have' : 'has'} a cost`] : []].join('. ');
+  // Ends of one price read together.
+  const alike = new Map<string | null, PairEnd[]>();
+  for (const end of ends) {
+    const price = priced(able.flatMap((slot) => slot.allowed.some(({ index }) => index === end.index) ? [[slot, end] as const] : []));
+    alike.set(price, [...alike.get(price) ?? [], end]);
+  }
+  const price = priced(rest.flatMap((slot) => slot.allowed.filter((end) => costs(slot, end) && !ends.some(({ index }) => index === end.index)).map((end) => [slot, end] as const)));
+  return [...[...alike].map(([cost, of]) => `${doing} ${names(of)} ${cost ? `costs ${cost}` : 'has a cost'}`),
+    ...rest.length ? [`${doing} with ${names(rest.map(({ subject }) => subject))} ${price ? `${ends.length ? 'can cost' : 'costs'} ${price}` : `${ends.length ? 'can have' : 'has'} a cost`}`] : []].join('. ');
 }
 
 /** The draft with room for `slot`: when core allows one creature in all to
