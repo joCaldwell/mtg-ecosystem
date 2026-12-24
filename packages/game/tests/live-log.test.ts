@@ -111,6 +111,23 @@ test('a card revealed, then on top of the library its search shuffled, is said t
   assert.doesNotMatch(log('bear', { kind: 'moved', from: { zone: 'library', owner: 0 }, to: hand() }), /on top/);
 });
 
+test('a look, an order and a card put from a hand into a library name only what the host sent that seat', () => {
+  const cast = (viewer: number, objects: VisibleObject[] = []) => view({ viewer, players: [seat(0), seat(1), seat(2)], stack: [spell('s', 1, { handle: 'k' })], objects: [card('s', 'bolt', stack, 1), ...objects] });
+  const said = (viewer: number, events: object[], held: VisibleObject[] = []) => {
+    const [a, b] = steps(cast(viewer, held), view({ viewer, players: [seat(0), seat(1), seat(2)] }));
+    return lines(observeLog(null, 'match', [a!, { ...b!, events: [{ kind: 'resolving', handle: 'k', passed: [0, 1, 2] }, by('resolution'), ...events as Event[], ended()] }])).filter((line) => line.startsWith('  '));
+  };
+  // Seat 2 looks at your library: the others learn who and where, the looker reads the cards once.
+  const looked = { kind: 'looked_at', viewer: 1, player: 0, from: { zone: 'library', owner: 0 } };
+  assert.deepEqual([said(0, [looked]), said(2, [looked])], [['  Looked at your library'], ["  Looked at Seat 1's library"]]);
+  assert.deepEqual(said(1, [{ kind: 'revealed', player: 0, from: { zone: 'library', owner: 0 }, cards: ['bear'], source: null, looked: true }, looked]), ["  Looked at Seat 1's library: [Bear]"]);
+  // Only the owner who set an order is sent its cards.
+  const placed = (cards: string[]) => ({ kind: 'library_placed', owner: 0, end: 'top', count: 2, cards, ordered: !!cards.length });
+  assert.deepEqual([said(0, [placed(['bear', 'elf'])]), said(2, [placed([])])], [['  You put [Bear], [Elf] on top of the library, in this order'], ['  Seat 1 put 2 cards on top of the library']]);
+  const put = { kind: 'moved', from: hand(1), to: { zone: 'library', owner: 1 }, previous: 'x', depth: 3 };
+  assert.deepEqual([said(0, [put], [card('x', 'bear', hand(1), 1)]), said(2, [put])], [['  Put [Bear] third from the top of the library'], ['  Put a card third from the top of the library']]);
+});
+
 test('the opening replays from its tally: mulligans, keeps and the kept hand', () => {
   const setup = (players: [number, boolean, number][], phase: 'declare' | 'bottom' = 'declare') =>
     view({ setup: { round: 0, phase, players: players.map(([player, kept, mulligans_taken]) => ({ player, kept, mulligans_taken })) } as NonNullable<View['setup']> });
@@ -792,6 +809,7 @@ test('a token made and gone between two views is counted and its end is said', (
 });
 test('what core sends no event for is still said: a search that finds nothing, what an Equipment went on, and a card drawn and discarded at once', () => {
   const held = { objects: [card('s', 'bolt', stack), card('r', 'relic', field), card('b', 'bear', field)], stack: [spell('s', 0, { handle: 'k', targets: [{ announced: 'b', current: 'b' }] })] }, after = [card('g', 'bolt', yard())];
+  held.objects.push(card('gy', 'elf', yard()));
   const read = (offer: object, to: View, ...events: Event[]) => { const [p, q] = steps(view(held), to); return lines(observeLog(null, 'match', [{ ...p!, observation: { ...p!.observation, ...offer } }, { ...q!, events: [{ kind: 'resolving', handle: 'k', passed: [0, 1] }, by('resolution'), ...events, ended()] }])); };
   const shuffled = { kind: 'shuffled', player: 0 } as Event, kept = [...after, ...held.objects.slice(1)];
   const search = (min: number, ...candidates: object[]) => ({ decision: { player: 0, reason: { reason: 'search_library' }, candidates, shape: { shape: 'pick', slots: [{ min }] } }, decision_context: { candidates: [] } });
@@ -799,6 +817,9 @@ test('what core sends no event for is still said: a search that finds nothing, w
   const asked = (offer: object, ...events: Event[]) => read(offer, view({ objects: kept }), ...events, shuffled).filter((line) => /^  .*(Found no|find nothing)/.test(line));
   // A search that must find one can put it back unseen, as Vampiric Tutor does.
   assert.deepEqual([asked(search(0)), asked(open(0)), asked(open(0), found), asked(open(1))], [['  Found no matching cards'], ['  Chose to find nothing'], [], []]);
+  // Searched with the graveyard too, a card taken from there is something found.
+  const both = search(0, { candidate: 'object', object: 'q' }, { candidate: 'object', object: 'gy' });
+  assert.deepEqual([asked(both), asked(both, { kind: 'moved', from: yard(), to: hand(), previous: 'gy', successor: 'gy2' } as Event)], [['  Chose to find nothing'], []]);
   assert.ok(read({}, view({ objects: [...after, card('r', 'relic', field, 0, { attached_to: 'b' }), card('b', 'bear', field)] })).includes('  Attached [Relic] to [Bear]'));
   const cycled = read({}, view({ objects: [...kept, card('e2', 'elf', yard())] }), { kind: 'drawn', player: 0, count: '1' }, { kind: 'moved', from: hand(), to: yard(), previous: 'e1', successor: 'e2', discarded: true } as Event);
   assert.ok(cycled.includes('  Drew [Elf]'), cycled.join('\n'));
