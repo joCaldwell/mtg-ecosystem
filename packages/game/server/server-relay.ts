@@ -89,7 +89,7 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
   const heartbeat = setInterval(() => void (async () => {
     for (const connection of [...connections]) {
       if (now() - connection.heard > limits.silence_ms) { connection.peer.close(1001, "silent"); continue; }
-      // Removing a server revokes its key; an open connection learns it here.
+      // A ban or server removal revokes even an already connected host.
       const hello = connection.hello;
       if (hello) {
         const update = await ports.sql(() => !ports.servers.exists(connection.server) ? false :
