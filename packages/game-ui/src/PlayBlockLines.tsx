@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { grow, RING, toBlocked, type Box } from './play-arrows.ts';
-import { decodeHandles } from './play-groups.ts';
 import type { PlayBlock } from './play-model.ts';
 import { boardCard, PlayLines, useLineMarks, type LineMark } from './PlayLines.tsx';
 

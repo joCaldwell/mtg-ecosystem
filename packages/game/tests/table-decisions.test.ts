@@ -295,6 +295,9 @@ test('trigger order, additional costs as bar options, and attack/block combat pa
   // The number chosen on a stack goes to the player clicked, or as many as may; the same click again takes them back.
   const packed = (asked: Decision, picks: TableDraft) => pairChoose(atkPair, asked, { picks, armed: 0, pack: ['h-a', 'h-b'] }, 'seat:1')?.picks;
   assert.deepEqual([packed(atk, [[], []]), packed(oneAttacks, [[], []]), packed(atk, [[2], [2]])], [[[2], [2]], [[2], []], [[], []]]);
+  // From one player to another in one click, where the pack may attack both.
+  const both = combat('attack', [{ subject: 0, allowed: [2, 3], most: 1 }, { subject: 1, allowed: [2, 3], most: 1 }]);
+  assert.deepEqual(pairChoose(tablePairing(both, labels, null)!, both, { picks: [[2], [2]], armed: 0, pack: ['h-a'] }, 'b-c')?.picks, [[3], [2]]);
   // Another already declared there gives way, as to a single creature.
   assert.deepEqual(dropped(lim, limPair, limDraft, limPair.slots.map((slot) => slot.subject.handle!), 'h-a'), [limPair.slots[1]!.subject.handle]);
   assert.deepEqual(dropTablePairs(blk, blkPair, [[0]], ['b-c'], 'h-b'), [[1]]);

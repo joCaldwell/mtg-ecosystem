@@ -123,7 +123,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const [draggedSeat, setDraggedSeat] = useState<string | null>(null);
   const [peek, setPeek] = useState<StackPeek | null>(null);
   const view = useMemo(() => viewerModel(host, given), [host, given]);
-  const model = view.model, actable = view.actable;
+  const model = view.model, actable = view.actable, side = model.player.id, viewer = model.viewer;
+  const mine = useCallback((seat: string | undefined) => seat === undefined || side === undefined || seat === side || seat === viewer, [side, viewer]);
   const adapter = useMemo(() => guardAdapter(host, actable), [host, actable]);
   const { focusId, setFocus, dragging, draggingStack, setDragging, over, setOver, pointed, setPointed, menu, setMenu, counters, setCounters, pendingCounters, shown, setShown, dock, setDock, frameHeight, setFrameHeight, timer, showing, shownRef, access, cards, hoverChange, select } = useTableControls({
     model, view, actable, selected, onSelectionChange, onHoverChange, focus, onFocusChange,
@@ -152,8 +153,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const stackZone = model.stack?.id ?? null;
   const context = useMemo<PlayContextValue>(() => ({
     adapter, settings, selected, select, hover, yields, inspect, openMenu, openPileMenu, stackZone, dragging, draggingStack, beginDrag, registerDrop, over, openCounters,
-    counting: counters?.id ?? null, renderText, actable, lit: effectLit, light, marks, tip: showTip,
-  }), [adapter, settings, selected, select, hover, yields, inspect, openMenu, openPileMenu, stackZone, dragging, draggingStack, beginDrag, registerDrop, over, openCounters, counters, renderText, actable, effectLit, light, marks, showTip]);
+    counting: counters?.id ?? null, renderText, actable, mine, lit: effectLit, light, marks, tip: showTip,
+  }), [adapter, settings, selected, select, hover, yields, inspect, openMenu, openPileMenu, stackZone, dragging, draggingStack, beginDrag, registerDrop, over, openCounters, counters, renderText, actable, mine, effectLit, light, marks, showTip]);
 
   const opening = model.handReveal === 'full';
   const revealShown = Boolean(revealNotice && !rollNotice && !overlay && !opening);

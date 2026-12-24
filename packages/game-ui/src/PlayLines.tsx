@@ -70,13 +70,14 @@ export function useLineMarks<M>(table: RefObject<HTMLElement | null>, key: strin
     update();
     follow();
     // The board changes under them (another seat shown, cards refit, a prompt
-    // band). The lines' own changes are ignored.
+    // band). The lines' own changes are ignored, and a canvas's: a bar's glow
+    // pulses for as long as it is open.
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(follow) : null;
     observer?.observe(root);
     const layout = root.querySelector('[data-play-layout]');
     if (layout) observer?.observe(layout);
     const mutations = typeof MutationObserver === 'function' ? new MutationObserver((changes) => {
-      if (!changes.every((change) => (change.target as Element).closest?.('[data-play-arrows]'))) follow();
+      if (!changes.every((change) => (change.target as Element).closest?.('[data-play-arrows], canvas'))) follow();
     }) : null;
     mutations?.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'data-play-ids', 'data-size', 'data-tapped'] });
     const from = source?.current;

@@ -88,6 +88,15 @@ function directPair(pairing: TablePairing, asked: DecisionRequest, state: LocalS
   return picks && { slot, picks, picked: held.includes(end.index) };
 }
 
+/** The draft with the armed pack sent to `id`, as many as core lets go there
+ * together, wherever they went before, or taken back when they go there already. */
+function sendPack(pairing: TablePairing, asked: DecisionRequest, state: LocalState, id: string): TableDraft | null {
+  const armed = state.armed !== null ? pairing.slots[state.armed] : undefined, end = armed?.allowed.find((e) => e.handle === id);
+  if (!armed || !end || !state.pack) return null;
+  return state.picks[armed.slot]?.includes(end.index) ? dropTablePairs(asked, pairing, state.picks, state.pack, null)
+    : dropTablePairs(asked, pairing, state.picks, dropped(asked, pairing, state.picks, state.pack, id), id);
+}
+
 /** What a card or seat offers while pairing: with a creature armed, what it
  * may pair with; otherwise the creatures. */
 export function pairCandidate(pairing: TablePairing, asked: DecisionRequest, state: LocalState, id: string) {
@@ -96,7 +105,7 @@ export function pairCandidate(pairing: TablePairing, asked: DecisionRequest, sta
   if (armed) {
     const ends = armed.allowed.filter((end) => end.handle === id);
     const picked = ends.some((end) => state.picks[armed.slot]?.includes(end.index));
-    if (ends.some((end) => pairTablePick(asked, state.picks, armed.slot, end.index)))
+    if (state.pack ? sendPack(pairing, asked, state, id) : ends.some((end) => pairTablePick(asked, state.picks, armed.slot, end.index)))
       return { label: `${words.partner} ${words.with} ${(state.pack?.length ?? 0) > 1 ? `${state.pack!.length} × ${armed.subject.label.split(' · ')[0]}` : armed.subject.label}`, short: words.partner, picked };
   }
   const slots = subjectSlots(pairing, id);
@@ -114,13 +123,10 @@ export function pairCandidate(pairing: TablePairing, asked: DecisionRequest, sta
 export function pairChoose(pairing: TablePairing, asked: DecisionRequest, state: LocalState, id: string): LocalState | null {
   const armed = state.armed !== null ? pairing.slots[state.armed] : undefined;
   if (armed) {
-    const end = armed.allowed.find((e) => e.handle === id && state.picks[armed.slot]?.includes(e.index))
+    const sent = sendPack(pairing, asked, state, id);
+    if (sent) return { picks: sent, armed: null };
+    const end = state.pack ? undefined : armed.allowed.find((e) => e.handle === id && state.picks[armed.slot]?.includes(e.index))
       ?? armed.allowed.find((e) => e.handle === id && pairTablePick(asked, state.picks, armed.slot, e.index));
-    if (end && end.handle && state.pack && state.pack.length > 1) {
-      const there = state.picks[armed.slot]?.includes(end.index);
-      const picks = dropTablePairs(asked, pairing, state.picks, there ? state.pack : dropped(asked, pairing, state.picks, state.pack, end.handle), there ? null : end.handle);
-      return picks && { picks, armed: null };
-    }
     if (end) {
       const picks = pairTablePick(asked, state.picks, armed.slot, end.index);
       if (!picks) return null;

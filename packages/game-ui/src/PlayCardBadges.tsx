@@ -57,11 +57,11 @@ export function PlayBadgeView({ badge, onAdjust, focusable = false, hover = fals
 export const coveredName = ({ face, faceDown, hiddenFace }: PlayCovered) => faceDown && hiddenFace ? `${hiddenFace.name} (face down)` : face.name;
 
 export function cardLabel(card: PlayCard, selected: boolean, count = 1, attacks: readonly PlayAttackCount[] = [], candidate: PlayCandidate | null = null,
-  spent = 0, suggest: readonly string[] = [], chosen?: string): string {
+  spent = 0, suggest: readonly string[] = [], chosen?: string, downName?: string): string {
   return [
     candidate ? candidate.dark ? candidate.label : `${candidate.picked ? 'Chosen' : 'Choosable'}: ${candidate.label}` : null,
     selected ? 'Selected' : null,
-    count > 1 ? `${count} × ${card.face.name}` : card.faceDown && card.hiddenFace ? `${card.hiddenFace.name}, face down` : card.face.name,
+    count > 1 ? `${count} × ${card.face.name}` : downName ? `${downName}, face down` : card.face.name,
     chosen ?? null,
     card.onStack ? `controlled by ${card.onStack.controller}` : null,
     spent ? (count > 1 ? `${count - spent} of ${count} untapped` : 'tapped for the cost') : null,

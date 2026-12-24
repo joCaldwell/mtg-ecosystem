@@ -302,8 +302,8 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     const manual = obj.power != null || obj.toughness != null ? `${obj.power ?? "—"}/${obj.toughness ?? "—"}` : null;
     // A copy's picture prints its own size, so what it copies is said.
     const { power, toughness } = playedFace(s.cards, obj), copiedStats = copy && power != null && toughness != null ? `${power}/${toughness}` : null;
-    // A face-down permanent reads as a 2/2 with no name; its real face is the
-    // owner's, shown only in the preview.
+    // A face-down permanent reads as a 2/2 with no name; its real face shows
+    // in the preview, its name on the back only for the side you play.
     const stats = down ? liveStats(FACE_DOWN_STATS, obj) ?? "2/2" : onField ? liveStats(playedFace(s.cards, obj), obj) ?? copiedStats : null;
     // The planeswalker it attacks, named on its mark.
     const at = obj.attacking_permanent?.id ? f.objects[obj.attacking_permanent.id] : undefined;

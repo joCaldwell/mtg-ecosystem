@@ -1,7 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from 'react';
 import { usePlay } from './play-context.ts';
 import { useDrop } from './play-drag.tsx';
-import { decodeHandles } from './play-groups.ts';
 import type { PlayCard, PlayStackInfo, PlayStackTarget, PlayZone } from './play-model.ts';
 import { PlayCardView } from './PlayCard.tsx';
 import { ART_RETRY_MS, PlayFaceView } from './PlayCardFace.tsx';

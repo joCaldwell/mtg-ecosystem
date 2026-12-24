@@ -43,6 +43,8 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
 }) {
   const play = usePlay();
   const peek = seenFaceDown(card);
+  // The back names a card for its own player only, whatever else the preview may show.
+  const downName = card.faceDown && (peek || play.mine(card.seat)) ? card.hiddenFace?.name : undefined;
   const ids = group && group.length > 1 ? group : [card.id];
   const selected = ids.some((id) => play.selected.has(id));
   const lit = play.lit ? ids.map(play.lit).find(Boolean) : undefined;
@@ -174,7 +176,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       data-quiet={candidate?.quiet || undefined} data-candidate={candidate?.picked || copyPicked ? 'picked' : candidate && !candidate.quiet && !candidate.dark ? '' : undefined} data-dark={candidate?.dark || undefined} aria-disabled={candidate?.dark || undefined} data-suggested={suggest.length ? '' : undefined}
       data-counting={counting || undefined} data-lit={lit} data-current={card.current || undefined} ref={(el) => { cardRef.current = el; drop.ref.current = el; }}
       {...drop.state}
-      role="button" tabIndex={0} aria-label={cardLabel(card, selected, ids.length, attacks, candidate, spent, suggest, amount?.pile?.said)}
+      role="button" tabIndex={0} aria-label={cardLabel(card, selected, ids.length, attacks, candidate, spent, suggest, amount?.pile?.said, downName)}
       aria-describedby={offerList ? offersId : undefined}
       data-drag={draggable || undefined}
       onClick={click} onDoubleClick={doubleClick} onKeyDown={keyDown}
@@ -231,7 +233,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       {offers.some(o => o?.locked && o.suggest) && <PlayIcon name="lock" />}
       {suggest.map((color, i) => <PlayManaSymbol key={i} symbol={color} />)}
     </span>}
-    {size === 'field' && !edge && card.faceDown && !peek && card.hiddenFace && <PlayHiddenName name={card.hiddenFace.name} />}
+    {size === 'field' && !edge && downName && !peek && <PlayHiddenName name={downName} />}
     {size === 'field' && !edge && !showText && !!card.fights?.length && <PlayFights names={card.fights} />}
     {size !== 'hand' && size !== 'row' && overlays}
     {amount && size !== 'tucked' && <PlayAmount id={card.id} group={ids} step={amount} />}
