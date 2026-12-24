@@ -200,7 +200,7 @@ export function withPairs(model: PlayTableModel, pairing: TablePairing, asked: D
 }
 
 /** What decides a fight, as the attackers and blockers show it. */
-const FIGHTS = ['menace', 'deathtouch', 'first strike', 'double strike', 'trample', 'indestructible'];
+const FIGHTS = ['menace', 'first strike', 'double strike', 'deathtouch', 'trample', 'indestructible'];
 
 /** The table with each attacker's and blocker's keywords that decide a fight,
  * as core says it has them now, and those that decide who can block while the
@@ -209,7 +209,7 @@ export function withFights(model: PlayTableModel, view: View, blocking: boolean)
   const fighting = new Set([...view.combat.flatMap((attack) => [attack.attacker, ...attack.blockers]), ...(model.blocks ?? []).map((pair) => pair.blocker)]);
   if (!fighting.size) return model;
   const has = new Map(view.objects.flatMap(({ handle, keywords }) => {
-    const names = fighting.has(handle) && keywords ? [...FIGHTS, ...(blocking ? ['flying', 'reach'] : [])].flatMap((name) => keywords.filter((k) => k.name === name).map((k) => words(k.text))) : [];
+    const names = fighting.has(handle) && keywords ? (blocking ? ['flying', ...FIGHTS, 'reach'] : FIGHTS).flatMap((name) => keywords.filter((k) => k.name === name).map((k) => words(k.text))) : [];
     return names.length ? [[handle, names] as const] : [];
   }));
   return !has.size ? model : mapCards(model, (card) => {

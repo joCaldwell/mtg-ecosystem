@@ -112,33 +112,36 @@ export function FaceDownMark() {
 }
 
 /** The keywords that decide the fight a card is in, along its top: those that
- * fit in its width, then how many more, whose names the title holds. */
+ * fit in its width, then how many more, whose names the title holds. Where not
+ * even the first fits beside that number, the first that fits alone shows under it. */
 export function PlayFights({ names }: { names: readonly string[] }) {
   const row = useRef<HTMLSpanElement>(null);
-  const [shown, setShown] = useState(names.length);
+  const [{ from, to, alone }, setShown] = useState({ from: 0, to: names.length, alone: false });
   const all = names.join();
   useLayoutEffect(() => {
     const el = row.current!;
     function fit() {
       const marks = [...el.querySelectorAll<HTMLElement>('[data-fight]')], gap = parseFloat(getComputedStyle(el).columnGap) || 0;
-      const more = el.querySelector<HTMLElement>('[data-more]')!.offsetWidth + gap;
+      const more = el.querySelector<HTMLElement>('[data-more]')!.offsetWidth + gap, room = el.clientWidth + .5;
       let used = -gap, n = 0;
       for (const mark of marks) {
         used += mark.offsetWidth + gap;
-        if (used + (n + 1 < marks.length ? more : 0) > el.clientWidth + .5) break;
+        if (used + (n + 1 < marks.length ? more : 0) > room) break;
         n++;
       }
-      setShown(n);
+      const one = n ? -1 : marks.findIndex((mark) => mark.offsetWidth - parseFloat(getComputedStyle(mark).fontSize) * .4 <= room);
+      const next = one < 0 ? { from: 0, to: n, alone: false } : { from: one, to: one + 1, alone: true };
+      setShown((was) => was.from === next.from && was.to === next.to && was.alone === next.alone ? was : next);
     }
     fit();
     const resize = new ResizeObserver(fit);
     resize.observe(el);
     return () => resize.disconnect();
   }, [all]);
-  const rest = names.slice(shown);
+  const rest = names.filter((_, i) => i < from || i >= to);
   return <span className={styles.fights} ref={row} data-play-fights="" aria-hidden="true">
-    {names.map((name, i) => <span key={name} data-fight="" data-over={i >= shown || undefined}>{name}</span>)}
-    <span data-more="" data-over={!rest.length || undefined} title={rest.join(', ')}>+{rest.length || 1}</span>
+    {names.map((name, i) => <span key={name} data-fight="" data-alone={alone && i === from || undefined} data-over={i < from || i >= to || undefined}>{name}</span>)}
+    <span data-more="" data-over={!rest.length || undefined} data-above={alone || undefined} title={rest.join(', ')}>+{rest.length || 1}</span>
   </span>;
 }
 

@@ -311,7 +311,7 @@ test("only what fights shows the keywords that decide it, as core has them now",
   const view = { combat: [{ attacker: 'h-a', blockers: ['b-c'] }], objects: [
     { handle: 'h-a', keywords: has('flying', 'trample', 'first strike', 'haste') }, { handle: 'h-b', keywords: has('menace') }, { handle: 'b-c', keywords: has('trample', 'deathtouch') }] } as unknown as Parameters<typeof withFights>[1];
   const shown = (blocking: boolean) => withFights(model, view, blocking).battlefield[0]![0]!.cards.map((card) => card.fights);
-  assert.deepEqual([shown(false), shown(true)], [[['First strike', 'Trample'], undefined, ['Deathtouch']], [['First strike', 'Trample', 'Flying'], undefined, ['Deathtouch']]]);
+  assert.deepEqual([shown(false), shown(true)], [[['First strike', 'Trample'], undefined, ['Deathtouch']], [['Flying', 'First strike', 'Trample'], undefined, ['Deathtouch']]]);
 });
 
 test('a cost core words at length is asked in those words', () => {
