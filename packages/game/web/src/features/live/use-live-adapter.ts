@@ -1,7 +1,7 @@
 import { useMemo, type Dispatch, type SetStateAction } from 'react';
 import { spokenMana, type PlayAdapter, type PlayCard, type PlayMenuItem, type PlayMenuTarget, type PlayPlace } from '@multiverse/game-ui';
 import type { DecisionBinding, DecisionRequest } from '../../decisions/controls.ts';
-import { cardOffers, playOffers, shortCasts, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import { cardOffers, namedSlots, playOffers, shortCasts, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { dropped, dropTablePairs, subjectSlots, type TablePairing } from '../../decisions/table-pairing.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import type { PrintedSource, View } from '../../presentation/live-printings.ts';
@@ -216,8 +216,10 @@ export function useLiveAdapter({
       const verb = verbs.length === 1 ? verbs[0]! : `${here.length} choices`;
       // A seat's chip says core's action, not the target slot's name.
       const actions = [...new Set(here.map((option) => option.action))];
-      const action = verbs.length === 1 && actions.length === 1 ? actions[0] : undefined;
-      return { label: places.length ? `${verb} ${places.join(', ')}` : verb, picked, ...(action ? { short: action } : {}),
+      // Offered to several of the bar's numbered targets, it says which it is chosen for.
+      const mine = picked && !pick.single ? (namedSlots(asked!, draft?.explanation) ?? []).flatMap(({ slot, name }, i) => here.some((option) => option.slot === slot && state.picks[slot]?.includes(option.index)) ? [{ at: i + 1, name }] : []) : [];
+      const action = actions.length === 1 && actions[0] ? [actions[0], mine.map(({ at }) => at).join(', ')].filter(Boolean).join(' ') : undefined;
+      return { label: places.length ? `${verb} ${places.join(', ')}` : verbs.length > 1 && mine.length ? mine.map(({ at, name }) => `${at}. ${name}`).join(' ') : verb, picked, ...(action ? { short: action } : {}),
         ...(count > 1 ? { count } : {}), ...(payment.payment && pick.single ? { grouped: true } : {}), ...(quiet || !picked && piles.idle?.has(id) ? { quiet: true } : {}),
         ...(offers.length ? { offers } : {}) };
     },

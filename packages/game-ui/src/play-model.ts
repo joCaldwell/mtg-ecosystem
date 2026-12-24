@@ -193,8 +193,11 @@ export interface PlayStackInfo {
   readonly name?: string;
   /** What it targets, in the host's order. */
   readonly targets?: readonly PlayStackTarget[];
-  /** Its chosen modes that have targets, each with its own (CR 700.2c), as
-   * positions in `targets`; when given, every target belongs to one. */
+  /** What a trigger does, in a few words; its row says it in place of "Trigger". */
+  readonly does?: string;
+  /** Its chosen modes that have targets, each with its own (CR 700.2c), or
+   * the sentences of its text that do, as positions in `targets`; when given,
+   * every target belongs to one. */
   readonly modes?: readonly { readonly text: string; readonly targets: readonly number[] }[];
   /** Other modes, X and costs: beside the top object and in a row's sub-line.
    * A copy's first line is "Copy". */
