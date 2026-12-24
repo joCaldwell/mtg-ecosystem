@@ -230,6 +230,11 @@ impl GivenOption {
         }
     }
 
+    /// CR 702.78a, 702.153a: the trigger that comes with the option.
+    pub(super) fn trigger<'t>(&self, txn: &'t RulesTxn) -> Option<&'t TriggeredAbility> {
+        self.printed(txn)?.trigger.as_ref()
+    }
+
     /// CR 107.3a, 702.56a: whether each payment repeats the spell's own mana
     /// cost, with its X and hybrid symbols.
     pub(super) fn own_mana(&self, txn: &RulesTxn) -> bool {

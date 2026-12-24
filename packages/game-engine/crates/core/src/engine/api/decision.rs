@@ -125,6 +125,7 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
             }
             let all = txn.optional_cost_declarations(entry)?;
             let declarations = txn.offered_optional_costs(entry)?;
+            let definition = txn.stack_definition(entry)?;
             let candidates: Vec<_> = declarations
                 .iter()
                 .map(|(key, option)| Candidate::CastOption {
@@ -132,7 +133,7 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                         .zip(&all)
                         .find_map(|(id, (own, _))| (own == key).then_some(id))
                         .unwrap_or_default(),
-                    label: decision_context::option_offer(option)
+                    label: decision_context::option_offer(txn, definition, key, option)
                         .unwrap_or_else(|| "Cast cost".into()),
                     mana: decision_context::plain_mana(option),
                     instead: option.alternative(),
