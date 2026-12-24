@@ -13,25 +13,6 @@ const GREED: &str = record!("1ff62220-be95-4901-b8d8-812b9a1a1b0a");
 const LIQUIMETAL_COATING: &str = record!("f4bdc551-c2eb-4a34-a3e3-b4a017c925af");
 const DREGSCAPE_ZOMBIE: &str = record!("be9d1346-4416-4ade-ae84-7a4121e0bd12");
 
-fn published(g: &Game, viewer: u8, name: &str, ctrl: u8) -> Vec<Option<VisibleActivationBan>> {
-    let mut out: Vec<_> = g
-        .observe_seat(viewer)
-        .view
-        .objects
-        .iter()
-        .filter(|o| {
-            o.zone == Zone::Battlefield
-                && o.controller == PlayerId(ctrl)
-                && o.names
-                    .as_ref()
-                    .is_some_and(|ns| ns.iter().any(|n| n == name))
-        })
-        .map(|o| o.activation_ban)
-        .collect();
-    out.sort();
-    out
-}
-
 fn restrictions(g: &Game) -> Vec<Vec<PlayerAction>> {
     (0..4).map(|s| g.player_restrictions(PlayerId(s))).collect()
 }
@@ -128,23 +109,11 @@ fn grand_abolisher_and_abeyance_activation_bans() {
         &g,
         "can_mana 7=n; can_mana 8=n; can_mana 11=n; can_act 9=n; can_act 10=n; can_mana 12=y; can_mana 13=y; can_act 14=y",
     );
-    for v in [0, 1] {
-        assert_eq!(
-            published(&g, v, "Sol Ring", 1),
-            [Some(VisibleActivationBan::All)]
-        );
-        assert_eq!(
-            (
-                published(&g, v, "Sol Ring", 0),
-                published(&g, v, "Grand Abolisher", 0)
-            ),
-            (vec![None], vec![None])
-        );
-        assert_eq!(
-            published(&g, v, "Forest", 1),
-            [None, Some(VisibleActivationBan::All)]
-        );
-    }
+    let abolisher = "Grand Abolisher/All";
+    check(
+        &g,
+        &format!("bans 7={abolisher}; bans 11={abolisher}; bans 12=-; bans 1=-; bans 0=-"),
+    );
     assert_eq!(
         (planned(&g, 1, 2), planned(&g, 1, 3)),
         (Some(vec!["Forest".into(), "Swamp".into()]), None)
@@ -158,9 +127,8 @@ fn grand_abolisher_and_abeyance_activation_bans() {
         &mut g,
         "restore; pay 12,13; settle; play 3 t=0 pay=4,5,6 check",
     );
-    assert!(
-        restrictions(&g).iter().all(Vec::is_empty) && published(&g, 1, "Sol Ring", 1) == [None]
-    );
+    assert!(restrictions(&g).iter().all(Vec::is_empty));
+    check(&g, "bans 7=-");
     exec(&mut g, "pass");
     check(
         &g,
@@ -210,13 +178,11 @@ fn grand_abolisher_and_abeyance_activation_bans() {
                 && rs[2].is_empty()
                 && rs[3].is_empty()
         );
-        for name in ["Kamahl, Pit Fighter", "Sol Ring", "Forest"] {
-            assert_eq!(
-                published(&g, 2, name, 1),
-                [abey.then_some(VisibleActivationBan::NonMana)]
-            );
-        }
-        assert_eq!(published(&g, 2, "Kamahl, Pit Fighter", 2), [None]);
+        let ban = if abey { "Abeyance/NonMana" } else { "-" };
+        check(
+            &g,
+            &format!("bans 6={ban}; bans 3={ban}; bans 7=-; bans 10=-; bans 11=-"),
+        );
         let y = if abey { "n" } else { "y" };
         check(
             &g,
@@ -236,11 +202,8 @@ fn grand_abolisher_and_abeyance_activation_bans() {
             exec(&mut g, "pass");
             check(&g, "can_act 11=y");
             at(&mut g, 1, 2, TurnStep::Upkeep);
-            assert!(
-                restrictions(&g).iter().all(Vec::is_empty)
-                    && published(&g, 1, "Sol Ring", 1) == [None]
-            );
-            check(&g, "can_act 6=y; can_act 4=y");
+            assert!(restrictions(&g).iter().all(Vec::is_empty));
+            check(&g, "bans 6=-; can_act 6=y; can_act 4=y");
         }
     }
 }

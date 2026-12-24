@@ -2,11 +2,11 @@ import { useMemo, type Dispatch, type SetStateAction } from 'react';
 import { spokenMana, type PlayAdapter, type PlayCard, type PlayMenuItem, type PlayMenuTarget, type PlayPlace } from '@multiverse/game-ui';
 import type { DecisionBinding, DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
 import { cardOffers, namedSlots, playOffers, shortCasts, targetPrices, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
-import { stoppedCast } from '../../presentation/live-faces.ts';
+import { bannedAbilities, stoppedCast } from '../../presentation/live-faces.ts';
 import { dropped, dropTablePairs, subjectSlots, type TablePairing } from '../../decisions/table-pairing.ts';
 import { partWords } from '../../presentation/live-mana.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
-import type { PrintedSource, View } from '../../presentation/live-printings.ts';
+import type { PrintedSource, View, VisibleObject } from '../../presentation/live-printings.ts';
 import type { LiveDecisionDraft } from '../../session/live-decision.ts';
 import { muteItems } from './ability-mutes.ts';
 import { moveBefore, pairCandidate, pairChoose, sourceName, type BrowseState, type DraftState, type DraftStep, type Move, type TableRules } from './live-table-model.ts';
@@ -83,11 +83,10 @@ export function useLiveAdapter({
     && (place.zone === 'battlefield' ? offered(ids[0]!) : place.zone === 'stack' ? playOffers(asked, offered(ids[0]!), 'cast') : []).length > 0;
   const handKey = handIds.join(' ');
   // What forbids casting this card or using its abilities, in core's words; it says only at priority.
-  const stopped = (id: string, context: Pick<DecisionContext, 'stopped'> | null = explanation) => playing ? stoppedCast(context, id,
-    (by) => sourceName(cardAt(by.object ?? '')?.face.name) ?? printed.get(by.oracle_id)?.name) : [];
-  // Rules about the permanents themselves darken none; a permanent's own facts name whatever stops its abilities.
-  const personal = { stopped: explanation?.stopped?.filter(({ permanents }) => !permanents) ?? [] };
-  const banned = new Set(view.objects.filter(({ zone, activation_ban }) => zone.zone === 'battlefield' && activation_ban).map(({ handle }) => handle));
+  const stopped = (id: string, told?: VisibleObject['activation_bans']) => playing ? stoppedCast(explanation, id,
+    (by) => sourceName(cardAt(by.object ?? '')?.face.name) ?? printed.get(by.oracle_id)?.name, told) : [];
+  // A permanent's own facts name each rule that switches off its abilities.
+  const banned = new Map(view.objects.flatMap((object) => object.activation_bans?.length ? [[object.handle, object] as const] : []));
   const prices = useMemo(() => asked ? targetPrices(asked, explanation) : new Map<number, string>(), [asked, explanation]);
   // Core's offer to unlock this door of a Room (CR 709.5e): its locked half
   // takes the click, the bar keeps the same option for the keyboard.
@@ -123,7 +122,7 @@ export function useLiveAdapter({
           if (picked && !takes(same, false)) return [];
           return [{ id: `offer:${option.index}`, label: option.label, ...(picked ? { detail: 'Chosen' } : shortCasts(asked).includes(option.index) ? { detail: 'Not enough mana' } : {}),
             ...(option.detail ? { title: option.detail } : {}), disabled: !takes(same), onSelect: () => take(same) }];
-        }), ...stopped(id).map((label, i): PlayMenuItem => ({ id: `stopped:${i}`, label, disabled: true })), ...autopilot.verdict && onRulesChange ? muteItems(here, autopilot.pilotStatus?.abilities ?? [], rules.mutes,
+        }), ...[...playing && banned.has(id) ? bannedAbilities(banned.get(id)!) : [], ...stopped(id, banned.get(id)?.activation_bans)].map((label, i): PlayMenuItem => ({ id: `stopped:${i}`, label, disabled: true })), ...autopilot.verdict && onRulesChange ? muteItems(here, autopilot.pilotStatus?.abilities ?? [], rules.mutes,
           (key) => printed.get(key.oracle)?.name ?? sourceName(cardAt(id)?.face.name) ?? 'Ability', (mutes) => onRulesChange({ ...rules, mutes })) : []];
       }
       // On a stack of attackers it moves the number standing on it, or with none the whole stack.
@@ -220,7 +219,7 @@ export function useLiveAdapter({
       }
       if (payment.follow === id) return { label: 'Choose mana', grouped: true };
       if (!current || !pick || ordering) return null;
-      const here = offered(id), forbidden = stopped(id, personal), said = banned.has(id) ? [] : forbidden.map((label) => ({ label, quiet: true }));
+      const here = offered(id), forbidden = stopped(id), said = stopped(id, banned.get(id)?.activation_bans).map((label) => ({ label, quiet: true }));
       // A card core forbids casting is dark and says why; another use of it keeps it lit, saying both.
       if (!here.length) return forbidden.length ? { label: forbidden.join('. '), dark: true, ...(said.length ? { offers: said } : {}) } : null;
       const picked = here.some((option) => state.picks[option.slot]?.includes(option.index));

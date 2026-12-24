@@ -151,6 +151,7 @@ async function host(page: Page, mode: 'name' | 'opening' | 'discard' | 'payment'
     })),
   };
   if (options.short === true) request.mana_hint = { kind: 'insufficient' };
+  if (options.dear && mode === 'produce') Object.assign(request, { back: 'targets' });
   if (options.stopped) {
     read.state.observation.decision_context!.stopped = [{ cards: [hand[1]!.handle, hand[2]!.handle], text: 'Only one spell each turn.' }];
     hand[2]!.zone = { zone: 'graveyard', owner: 0 } as never;
@@ -1342,6 +1343,8 @@ test('each target says its price, and one too dear can still be chosen', async (
   await page.getByRole('button', { name: /^Choosable: .*, costs 3 generic, black, not enough mana, / }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[1]] }]);
 });
+test('targets that cost too much go back to their question on Space', async ({ page }) => {
+  const proof = await host(page, 'produce', { dear: true, short: true });
   await expect(page.getByText("You can't pay this")).toBeVisible();
   await expect(page.getByRole('button', { name: 'Choose another target' })).toBeEnabled();
   await page.keyboard.press('Space');

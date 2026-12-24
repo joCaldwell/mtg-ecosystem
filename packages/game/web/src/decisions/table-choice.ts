@@ -347,7 +347,7 @@ export function targetPrices(request: Decision, context: Pick<DecisionContext, '
 }
 
 /** Whether the payment asked now can go back to the choice of its targets, as core says. */
-export const reopensTargets = (request: Pick<Decision, 'back'> | null | undefined): boolean => (request?.back as unknown) === 'targets';
+export const reopensTargets = (request: Pick<Decision, 'back'> | null | undefined): boolean => request?.back === 'targets';
 
 /** The way back to that choice, in the words it was asked with: "Choose a creature" is "Choose another creature".
  * Several targets, a long description and one core no longer words are "target". */

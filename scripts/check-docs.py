@@ -13,6 +13,9 @@ ROOT = Path(__file__).resolve().parents[1]
 # Consolidate within canonical owners before considering a deliberate policy change.
 MAX_FILES = 23
 MAX_WORDS = 15_000
+# The root README is for visitors: its links are checked, but it has no kind line
+# and doesn't count toward the ceilings on agent docs.
+VISITOR_README = "README.md"
 CACHE_PATH = re.compile(r"(?<![\w./-])(?:\.{1,2}/)*generated/[\w.-]+")
 
 
@@ -57,9 +60,10 @@ def list_docs(root):
 def inspect_docs(root):
     docs = list_docs(root)
     errors = []
-    if len(docs) > MAX_FILES:
-        errors.append(f"{len(docs)} Markdown files exceed the {MAX_FILES}-file budget; consolidate existing owners")
-    words = {p: len((root / p).read_text().split()) for p in docs}
+    counted = [p for p in docs if p != VISITOR_README]
+    if len(counted) > MAX_FILES:
+        errors.append(f"{len(counted)} Markdown files exceed the {MAX_FILES}-file budget; consolidate existing owners")
+    words = {p: len((root / p).read_text().split()) for p in counted}
     total_words = sum(words.values())
     if total_words > MAX_WORDS:
         errors.append(f"{total_words:,} Markdown words exceed the {MAX_WORDS:,}-word budget; remove duplication/history")
@@ -98,7 +102,7 @@ def inspect_docs(root):
                 errors.append(f"{name}: missing target {link[1]}")
             elif target.fragment and destination in fragments and unquote(target.fragment) not in fragments[destination]:
                 errors.append(f"{name}: missing anchor {link[1]}")
-    return errors, len(docs), total_words, checked, evidence
+    return errors, len(counted), total_words, checked, evidence
 
 
 KINDS = ("Goal", "Architecture", "Agent rules", "Runbook", "Contract", "Active plan")
@@ -112,6 +116,8 @@ def inspect_kinds(root, docs):
     """
     errors = []
     for name in docs:
+        if name == VISITOR_README:
+            continue
         lines = (root / name).read_text().splitlines()
         if lines and lines[0].strip() == "---":
             continue

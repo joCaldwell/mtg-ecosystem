@@ -256,13 +256,14 @@ fn run_payment_cmd(g: &mut Game, cmd: &str, rest: &str) -> bool {
             let pay = PayAnswer::Tap { picks };
             g.reply(&d, Answer::Pay { pay });
         }
-        "finish" | "finish_undo" | "cancel" => {
+        "finish" | "finish_undo" | "cancel" | "back" => {
             let d = next_checked(g);
             let pay = PayAnswer::Finish {
                 undo_on_failure: cmd == "finish_undo",
             };
             let ans = match cmd {
                 "cancel" => Answer::Cancel,
+                "back" => Answer::Back,
                 _ => Answer::Pay { pay },
             };
             g.reply(&d, ans);

@@ -509,7 +509,7 @@ test("a card that leaves the battlefield comes back as a new object: untapped, w
   t.act({ type: "move", ids: [hawk], zone: "graveyard" });
   assert.deepEqual(state(), fresh);
 });
-// Dummy opponents (docs/play-table.md; CR 2026-11-06).
+// Dummy opponents (CR 2026-11-06).
 /** Puts cards from the library straight onto the battlefield. */
 const field = (t: ReturnType<typeof table>, ...cards: string[]) => cards.map((card) => {
   const id = [...ids(t).hand, ...ids(t).library].find((x) => oracle(t, x) === card)!;
