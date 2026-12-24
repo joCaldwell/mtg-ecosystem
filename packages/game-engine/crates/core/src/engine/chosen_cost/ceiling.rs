@@ -113,8 +113,9 @@ pub(in crate::engine) struct ManaCeiling {
     pool: Bound,
     restricted_pool: Vec<(usize, Bound)>,
     /// One row per tap, sacrifice or ability that needs neither; true when
-    /// it is the tap.
-    groups: Vec<(ObjectId, bool, Outputs)>,
+    /// it is the tap. What it adds is first less what the abilities cost,
+    /// then with that paid by mana this payment can't spend.
+    groups: Vec<(ObjectId, bool, [Outputs; 2])>,
     rules: Vec<ManaUnitRule>,
     /// Whether mana under each rule could pay for another mana ability.
     funds_mana: Vec<bool>,
@@ -144,16 +145,6 @@ impl ManaCeiling {
         }
         let use_on = purchase().ok()?;
         let permitted: Vec<bool> = self.rules.iter().map(|rule| use_on.permits(rule)).collect();
-        // CR 605.3a: mana this purchase can't spend might still fund a
-        // filter whose output it can. That net output then understates the
-        // gain, so keep the wide bound.
-        if permitted
-            .iter()
-            .zip(&self.funds_mana)
-            .any(|(permitted, funds)| *funds && !permitted)
-        {
-            return None;
-        }
         if let Some(sum) = self.sums.borrow().get(&permitted) {
             return Some(sum.clone());
         }
@@ -163,6 +154,9 @@ impl ManaCeiling {
     }
 
     fn sum(&self, permitted: &[bool]) -> Option<Supply> {
+        // CR 605.3a: mana this purchase can't spend might still fund a
+        // filter whose output it can.
+        let funded = (permitted.iter().zip(&self.funds_mana)).any(|(may, funds)| *funds && !may);
         let mut supply = Supply {
             all: self.pool,
             ..Supply::default()
@@ -173,6 +167,7 @@ impl ManaCeiling {
             }
         }
         for (id, taps, outputs) in &self.groups {
+            let outputs = &outputs[usize::from(funded)];
             supply.include(*id, *taps, outputs.best(|rule| permitted[rule]))?;
         }
         Some(supply)
@@ -283,19 +278,21 @@ impl Outputs {
 #[derive(Default)]
 struct Alternatives {
     free: Outputs,
-    priced: Vec<(ManaCost, Bound, Option<usize>)>,
+    /// Each price with what it buys, less how much mana, and the rule on it.
+    priced: Vec<(ManaCost, (Bound, usize), Option<usize>)>,
 }
 
 impl Alternatives {
-    fn best(&self, available: Option<Bound>) -> Option<Outputs> {
+    /// `funded`: other mana than what counts pays the prices.
+    fn best(&self, available: Option<Bound>, funded: bool) -> Option<Outputs> {
         let mut best = self.free.clone();
-        for (price, output, rule) in &self.priced {
+        for (price, (output, spent), rule) in &self.priced {
             if let Some(mana) = available
                 && bound_short(price, mana, 0)?
             {
                 continue;
             }
-            best.include(*output, *rule);
+            best.include(output.net_of(if funded { 0 } else { *spent }), *rule);
         }
         Some(best)
     }
@@ -396,7 +393,9 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
         // CR 605.3a,c: exclude every alternative using this same tap or
         // sacrifice. Other priced sources may fund it, even cyclically here:
         // the ceiling deliberately makes no assumptions about activation order.
-        outputs.push((id, taps, group.best(Some(optimistic.without(best)))?));
+        let others = Some(optimistic.without(best));
+        let made = [group.best(others, false)?, group.best(others, true)?];
+        outputs.push((id, taps, made));
     }
     let mut ceiling = ManaCeiling {
         pool,
@@ -470,7 +469,10 @@ fn source_ceiling_groups(
         if taps_source {
             // Its tap is used once.
         } else if !ability.costs.has_source_object_cost(Sacrifice) {
-            uses = uses_staying(txn, id, slot, &ability, whole.places_counters)?;
+            uses = uses_staying(txn, id, slot, &ability, whole.places_counters)
+                .into_iter()
+                .chain(uses_taking(txn, player, id, &ability.costs, whole.reads))
+                .min()?;
             output = output.times(uses)?;
         }
         let rule = match &ability.spend_restriction {
@@ -510,7 +512,7 @@ fn source_ceiling_groups(
             let price = costs::locked_activation_total(price, lock.as_ref()).ok()?;
             let spent = price.total().to_usize()?.checked_mul(uses)?;
             for &(output, rule) in &offers {
-                (group.priced).push((price.clone(), output.net_of(spent), rule));
+                (group.priced).push((price.clone(), (output, spent), rule));
             }
         }
     }
@@ -519,7 +521,7 @@ fn source_ceiling_groups(
         .into_iter()
         .chain(stays.into_iter().map(|group| (false, group)))
     {
-        let best = group.best(None)?.best(|_| true);
+        let best = group.best(None, false)?.best(|_| true);
         if best != Bound::default() {
             optimistic.add(best)?;
             groups.push((id, taps, group, best));
@@ -737,6 +739,23 @@ pub(in crate::engine) fn uses_staying(
     }
 }
 
+/// CR 118.3: how often a payment could tap or sacrifice what `costs` take
+/// besides their source. `None` when that isn't bounded or may still grow.
+fn uses_taking(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    costs: &ActivationCost,
+    board: BoardReads,
+) -> Option<usize> {
+    let cost = costs.chosen()?;
+    if !matches!(cost.action, Tap | Sacrifice) || !shrinks_only(&cost.filter, board) {
+        return None;
+    }
+    let there = txn.eligible_cost_objects(player, source, cost, costs.taps_source(), true);
+    (there.ok()?.len()).checked_div(cost.fixed_count()? as usize)
+}
+
 /// CR 605.1b, 106.12a: the most every mana trigger together could add to one
 /// activation of `source` that makes `output`, a tap of it if `taps`. A trigger is left out only when no
 /// payment could make it match.
@@ -919,11 +938,7 @@ fn lowers_only(amount: &Amount, board: BoardReads) -> bool {
                     zone: ZoneExpr::Battlefield,
                     filter,
                 },
-        } => {
-            tap_stable(filter, board.counters_move)
-                && !filter.needs().stats
-                && !(board.creatures_stop && admits_noncreature(filter))
-        }
+        } => shrinks_only(filter, board),
         Amount::CountersOn {
             object: Ref::Source,
             ..
@@ -934,6 +949,14 @@ fn lowers_only(amount: &Amount, board: BoardReads) -> bool {
         Amount::Devotion { .. } => true,
         _ => false,
     }
+}
+
+/// Whether tapping or sacrificing can only take permanents from what `filter`
+/// matches.
+fn shrinks_only(filter: &Pred, board: BoardReads) -> bool {
+    tap_stable(filter, board.counters_move)
+        && !filter.needs().stats
+        && !(board.creatures_stop && admits_noncreature(filter))
 }
 
 const WUBRG: [Color; 5] = [Color::W, Color::U, Color::B, Color::R, Color::G];
