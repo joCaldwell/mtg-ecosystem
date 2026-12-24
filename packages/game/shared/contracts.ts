@@ -9,21 +9,23 @@ export interface GameDeck {
   cards: GameCards;
   sha256: string;
 }
-/** A Pool B precon (`game-engine/rl/data/poolb-decks.json` id) as a bot
- * plays it: the host replaced the cards it cannot play with basic lands. */
+/** A Pool B precon (`game-engine/rl/data/poolb-decks.json` id) as played:
+ * the host replaced the cards it cannot play with basic lands. */
 export interface PreconDeck {
   precon: number;
+  name: string;
   cards: GameCards;
   sha256: string;
 }
 export type SeatDeck = GameDeck | PreconDeck;
-/** A seat's deck choice; seat 0, the human's, is always one of the owner's decks.
+/** A seat's deck choice; seat 0 is the human player.
  * `controller` must explicitly be `"bot"` for seats 1–3 to enable speculative
  * pre-creation; missing or non-bot opponent seats fail closed. */
 export type SeatChoice = ({ deck_id: number; revision: number } | { precon: number }) & { controller?: "human" | "bot" };
-/** A precon a bot can play, as the launch page lists it. */
+/** A precon, as the launch page lists it. */
 export interface PreconSummary {
   commanders_playable: boolean | null;
+  replacements: number | null;
   id: number;
   name: string;
   commanders: string[];
@@ -33,7 +35,7 @@ export interface PreconSummary {
 /** Why live games do not admit a deck, and how many commanders, copies
  * of one commander, companions, cards or unplayable cards that counts. */
 export interface BlockedDeck { deck_id: number; reason: "commanders" | "copies" | "companion" | "size" | "cards"; count: number }
-/** A seat's deck for admission; `fill`: a bot's precon, whose unplayable cards
+/** A seat's deck for admission; `fill`: a precon, whose unplayable cards
  * the host replaces with basic lands (game-server `bulk::fill`). */
 export interface AdmissionDeck { cards: GameCards; fill: boolean }
 /** An adapter's answer: supported carries each seat's deck as admitted. */
@@ -78,7 +80,7 @@ export interface GameRecord {
   title?: string | null;
   id: string;
   /** The human's deck, seat 0; for a board, the deck whose playtest it came from. */
-  deck: GameDeck;
+  deck: SeatDeck;
   /** Seats 1-3. Null: the game began from a board, which no record carries. */
   bots: [SeatDeck, SeatDeck, SeatDeck] | null;
   /** How a board game's seats 1-3 play; a deck game's are bots. */
@@ -134,10 +136,9 @@ export interface HumanSeatResult {
   bootstrap_file: string;
   opening?: GameOpeningReads;
 }
-/** The product supplies the owner's deck alongside the seat so a reload
- * can use its appearance before the separate status read returns. */
+/** A library deck's ID lets a reload use its appearance before the status read returns. */
 export interface HostedHumanSeat extends HumanSeatResult {
-  deck_id: number;
+  deck_id?: number;
 }
 export interface GameLaunchResult<Admission = GameAdmission> {
   admission: Admission;
@@ -337,7 +338,8 @@ export interface GameHistoryItem {
   outcome: GameOutcome | null;
   ended: number;
   round: number | null;
-  deckId: number;
+  deckId?: number;
+  preconName?: string;
   seats: { deckId?: number; commanders: string[]; art: PreconSummary["commander_art"] }[];
 }
 export interface GameRecap {

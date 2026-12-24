@@ -1,3 +1,4 @@
+import { typedNames } from "../card-names.ts";
 import { type Node, type Op, SearchError } from "./parse.ts";
 
 export interface Compiled {
@@ -249,8 +250,11 @@ export function compile(node: Node, ctx: CompileContext = {}): Compiled {
       const inner = compile(node.child, ctx);
       return { sql: `NOT ${inner.sql}`, params: inner.params };
     }
-    case "name":
-      return likeContains("name", node.value);
+    case "name": {
+      const typed = typedNames(node.value);
+      if (!typed.length) return likeContains("name", node.value);
+      return { sql: `(${typed.map(() => "search_name LIKE ?").join(" OR ")})`, params: typed.map((text) => `%${text}%`) };
+    }
     case "exact":
       return {
         sql: "oracle_id IN (SELECT oracle_id FROM card_names WHERE name_norm = ?)",

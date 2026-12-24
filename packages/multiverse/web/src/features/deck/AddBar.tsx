@@ -65,7 +65,7 @@ export function AddBar() {
   // Each keystroke supersedes the last search; a changed query or colour
   // scope invalidates the previous options at render time, so Enter cannot
   // pick a stale card.
-  const { results, total, error, loading, previous, answers, stalled, retry } = useCardSearch(query, {
+  const { results, total, closest, error, loading, previous, answers, stalled, retry } = useCardSearch(query, {
     deckId, filterIdentity: !everyColour, sort, limit, minLength: MIN_QUERY, debounceMs: DEBOUNCE_MS, scope: identityScope ?? "",
   });
   // Each search starts at its first result; a longer list keeps the place.
@@ -365,11 +365,11 @@ export function AddBar() {
                 <ErrorLine>Couldn't load more cards.</ErrorLine>
                 <Button size="sm" onClick={() => { input.current?.focus({ preventScroll: true }); retry(); }}>Try again</Button>
               </> : (loading || ready) && <span role="status">
-                {loading ? "Searching…" : results!.length >= MOST && total > MOST
+                {loading ? "Searching…" : closest ? "No such name. Closest matches" : results!.length >= MOST && total > MOST
                   ? `First ${MOST} of ${total.toLocaleString("en-US")} cards`
                   : `${total.toLocaleString("en-US")} ${total === 1 ? "card" : "cards"}`}
               </span>}
-              {rows.length > 0 && !error && <Select fitLabel aria-label="Sort results" options={SORT_OPTIONS} value={sort}
+              {rows.length > 0 && !error && !closest && <Select fitLabel aria-label="Sort results" options={SORT_OPTIONS} value={sort}
                 onChange={(value) => { interaction.current++; setSort(value as SearchSort); setLimit(PAGE); }} />}
               {/* The empty state's button does the same; one offer at a time. */}
               {!hasCommander ? "No commander yet, so every colour"
