@@ -204,8 +204,8 @@ fn delve_cards(
             return None;
         };
         let card = view.objects.iter().find(|row| row.handle == *object)?;
-        let useful = (catalog.definition_by_oracle_id(&card.oracle_id))
-            .is_none_or(|definition| of_use_in_graveyard(definition));
+        let useful =
+            (catalog.definition_by_oracle_id(&card.oracle_id)).is_none_or(of_use_in_graveyard);
         let pick = TapPick {
             candidate: payer.candidate,
             pay: Some(*pay),

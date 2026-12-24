@@ -780,13 +780,13 @@ fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
             }
             let stage = txn.underlying_mana_frame(&s.rules.frame)?;
             if cast.tap_payment.is_some() {
-                let valid_stage = match stage {
+                let valid_stage = matches!(
+                    stage,
                     Frame::Mana { .. }
-                    | Frame::SpendMana { .. }
-                    | Frame::ChosenObjectCost { .. }
-                    | Frame::Payment { order: Some(_), .. } => true,
-                    _ => false,
-                };
+                        | Frame::SpendMana { .. }
+                        | Frame::ChosenObjectCost { .. }
+                        | Frame::Payment { order: Some(_), .. }
+                );
                 if !valid_stage || cast.tap_payment.as_ref().is_some_and(Vec::is_empty) {
                     return Err("snapshot spell payment stage invariant".into());
                 }
