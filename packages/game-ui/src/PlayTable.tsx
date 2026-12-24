@@ -172,7 +172,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     model, view, adapter, settings, access, cards, selected, focusId, visibleSeats: panorama?.seats, opening, lighting, rollNotice, band, box, tableWidth, promptRow, revealShown, revealRoom, noticeRow, setNoticeRoom,
   });
   const [stageBox, setStageBox] = useState<CSSProperties | null>(null);
-  usePreviewDock({ root, layout, stageRef, shown, setShown, setDock, model, box, cards, alternate, frameHeight, stageBox, givenStage: given_stage });
+  usePreviewDock({ root, layout, stageRef, shown, setShown, setDock, model, adapter, box, cards, alternate, frameHeight, stageBox, givenStage: given_stage });
   const { overlayBox, overlayBelow } = useOverlayBox({ layout, overlayRef, promptRef, overlay, overlayAnchor, overlayPlacement, dockHeight, box, model });
   const { stage, staged, origin, stageBarRef, stageOpenNow } = useTableStage({ root, layout, stageRef, listedRef, givenStage: given_stage });
 

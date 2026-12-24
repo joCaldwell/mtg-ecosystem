@@ -49,7 +49,7 @@ export interface LiveBack {
  * control this turn, each with its letter, or an ability not to stop for. */
 export interface PassOffer {
   readonly id: string;
-  readonly group: 'yield' | 'rule' | 'mute' | 'full';
+  readonly group: 'act' | 'yield' | 'rule' | 'mute' | 'full';
   readonly label: string;
   readonly key?: string;
   readonly media?: ReactNode;
@@ -583,8 +583,9 @@ function PassPrimary({ primary, full, description }: { description: string; prim
   const group = (name: PassOffer['group']) => primary.offers.filter((o) => o.group === name).map((o): TableMenuItem => ({
     kind: 'action', id: o.id, label: o.label, ...(o.key ? { keys: [o.key] } : {}), media: o.media, onSelect: o.onSelect,
   }));
-  const yields = group('yield'), rule = [...group('rule'), ...group('mute')], control = group('full');
+  const acts = group('act'), yields = group('yield'), rule = [...group('rule'), ...group('mute')], control = group('full');
   const items: TableMenuItem[] = [
+    ...(acts.length ? [...acts, { kind: 'separator', id: 'act-line' } as const] : []),
     ...(yields.length ? [{ kind: 'heading', id: 'until', label: 'Pass until' } as const, ...yields] : []),
     ...(rule.length ? [{ kind: 'separator', id: 'rule-line' } as const, ...rule] : []),
     ...(control.length ? [{ kind: 'separator', id: 'full-line' } as const, ...control] : []),

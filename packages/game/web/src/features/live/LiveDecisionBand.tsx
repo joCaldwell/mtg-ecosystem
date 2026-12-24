@@ -54,10 +54,12 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
   const spaceId = row?.space === undefined ? row?.primary : row.space;
   const rowPrimary = spaceId && !row!.spaceIdle ? [...row!.commits, ...row!.options].find((action): action is RowAction => action.id === spaceId && !('members' in action) && !action.disabled) : undefined;
   const press = (action: RowAction, main: boolean) => () => { pressed.current = main ? requestKey : ''; action.onSelect(); };
-  // A card with several choices open in the row leaves Space to pass, as
-  // its choices take a click. Space with Ctrl held counts too, so holding
-  // Ctrl steps through stops.
-  const spacePass = bar.primary.kind === 'pass' && !bar.primary.disabled ? bar.primary.onPass : null;
+  // Space passes past a row only where that resolves the stack: with it empty, a
+  // pass leaves the step while the row stands for something else, such as a
+  // card's choices (Josh, 2026-12-24). Space with Ctrl held counts too, so
+  // holding Ctrl steps through stops.
+  const holds = !view.stack.length && !!row && row.options.length + row.commits.length > 0;
+  const spacePass = !holds && bar.primary.kind === 'pass' && !bar.primary.disabled ? bar.primary.onPass : null;
   // Browsing, Space presses the bar's Close and nothing else: never a payment or a pass.
   const space = limit ? null : payment.choices.length || autopilot.warn ? null : stage.browsed ? rowPrimary ? press(rowPrimary, true) : null
     : state.focus !== null ? spacePass : payment.paySpace ?? (row && !row.busy && rowPrimary ? press(rowPrimary, rowPrimary.id === row.primary) : row?.spaceIdle ? null : spacePass);

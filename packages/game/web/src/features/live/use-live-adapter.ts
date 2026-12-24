@@ -69,6 +69,8 @@ export function useLiveAdapter({
   const dropPairs = (ids: readonly string[], handle: string | null) => declaring && asked ? dropTablePairs(asked, declaring, state.picks, ids, handle) : null;
   const going = (ids: readonly string[], handle: string | null) => handle && declaring && asked ? dropped(asked, declaring, state.picks, ids, handle) : ids;
   const setPairs = (picks: TableDraft | null) => { if (picks) draftStep({ picks, armed: null }); };
+  const attackersOn = (target: string) => attacking?.slots.filter((slot) => (state.picks[slot.slot] ?? []).some((i) => slot.allowed.find((end) => end.index === i)?.handle === target))
+    .map((slot) => slot.subject.handle!) ?? [];
   // A hand card dropped on your board plays it when core offers exactly one
   // way to; otherwise its menu opens there with every offer. Dropped on the
   // stack it is cast, where core offers that.
@@ -132,8 +134,7 @@ export function useLiveAdapter({
     },
     ...(attacking ? { seatMenu: (seat: string): PlayMenuItem[] => {
       const all = attacking.slots.filter((slot) => slot.subject.handle).map((slot) => slot.subject.handle!);
-      const on = attacking.slots.filter((slot) => (state.picks[slot.slot] ?? []).some((i) => slot.allowed.find((end) => end.index === i)?.handle === seat))
-        .map((slot) => slot.subject.handle!);
+      const on = attackersOn(seat);
       const picks = dropPairs(all, seat);
       return [
         { id: 'attack-all', label: 'Attack with every creature that can', disabled: !picks, onSelect: () => setPairs(picks) },
@@ -142,13 +143,16 @@ export function useLiveAdapter({
     } } : {}),
     stackMenu,
     canDrag: (id, zone) => (zone === 'hand' && handIds.includes(id)) || (!!declaring && zone === 'battlefield' && subjectSlots(declaring, id).length > 0),
-    // Attackers take blockers dropped on them.
-    ...(declaring?.role === 'block' ? { cardDrops: true } : {}),
+    // Attackers take blockers dropped on them; planeswalkers and battles take
+    // attackers, a whole stack of them.
+    ...(declaring ? { cardDrops: attacking ? 'stack' as const : true } : {}),
     canDrop: (ids, place) => {
       if (place.zone === 'hand') return ids.length > 0 && ids.every((id) => handIds.includes(id));
       if (handDrop(ids, place)) return true;
       const handle = dropOn(place);
-      return handle !== undefined && dropPairs(going(ids, handle), handle) !== null;
+      // A permanent already attacked keeps a drop that changes nothing, or the
+      // mat under it would send the attacker at its player.
+      return handle !== undefined && (dropPairs(going(ids, handle), handle) !== null || !!place.card && attackersOn(place.card).some((id) => ids.includes(id)));
     },
     move: (ids, place): PlayMenuTarget | void => {
       if (handDrop(ids, place)) {
@@ -259,14 +263,14 @@ export function useLiveAdapter({
       const here = offered(id);
       // Several candidates on one card (two costs of one spell, two
       // triggers of one object) each stay selectable by index from the bar.
-      // In an open panel of the viewer's own zone they open in the card's
-      // menu, at the card, and the panel's bar stays.
+      // In an open pile, any seat's, they open in the card's menu, at the
+      // card, and the panel's bar stays.
       if (new Set(here.map((option) => option.index)).size > 1) {
-        if (browse && model.piles.some((pile) => pile.id === browse.pile) && pileCards.get(browse.pile)?.some((card) => card.id === id)) return 'menu';
+        if (browse && pileCards.get(browse.pile)?.some((card) => card.id === id)) return 'menu';
         draftStep({ focus: id });
         return;
       }
       take(here);
     },
-  }), [own, current, pick, pairing, declaring, asked, state, draft, binding, payment.sources, payment.running, payment.ready, payment.staging, payment.readNow, payment.probe, payment.probing, payment.advised, payment.payment, payment.edited, payment.follow, view, autopilot.canYield, rules, onRulesChange, autopilot.verdict, autopilot.pilotStatus, printed, handKey, pileCards, browse, model.piles, piles.key, form.formDraft, goHome]);
+  }), [own, current, pick, pairing, declaring, asked, state, draft, binding, payment.sources, payment.running, payment.ready, payment.staging, payment.readNow, payment.probe, payment.probing, payment.advised, payment.payment, payment.edited, payment.follow, view, autopilot.canYield, rules, onRulesChange, autopilot.verdict, autopilot.pilotStatus, printed, handKey, pileCards, browse, piles.key, form.formDraft, goHome]);
 }
