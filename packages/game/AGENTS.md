@@ -9,7 +9,7 @@ Read [game-client.md](../../docs/game-client.md) before editing.
 
 ## Setup and checks
 
-Install locked dependencies with `--workspaces=false --ignore-scripts`, then run:
+Install locked deps with `--workspaces=false --ignore-scripts`, then run:
 
 ```sh
 sh scripts/engine-env.sh npm --prefix packages/game run check --workspaces=false

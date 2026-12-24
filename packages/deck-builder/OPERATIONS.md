@@ -5,28 +5,28 @@ Kind: Runbook.
 Run from `packages/deck-builder` unless marked repo root, using pinned Node (`sh scripts/engine-env.sh`).
 
 **Standing rules:**
-- Test refresh, migrations and restores only on disposable copies, never live data.
+- Test refresh, migrations and restores on disposable copies only, never live data.
 - Never copy a bare live `deck-builder.db` (WAL holds committed data); use `npm run backup` or `scripts/online-copy.mjs`.
 - Never print `.env`, tokens, OAuth responses, provider/bucket credentials or `railway variable list`.
 
 ## Card refresh and backups
 
-- `npm run refresh [-- --force]` refreshes oracle cards and prices. Stale `meta['job:lock']` reclaims after 2 h; wait for expiry after a kill and never delete a live lock.
-- `npm run backup` runs an online SQLite backup (keeps 14 local copies). Off-volume upload requires all four `BACKUP_S3_*` variables (`backups/<name>`, keeps 14 daily + 6 monthly; never touches `archive/`).
-- `npm run reports` lists every sent "Report a problem", read-only: time, match folder, `--before` number and the two build IDs for [`mtg-server case`](../../docs/game-engine-server.md#exact-recovery-and-history-costs), note. The `mtg-server` to run is the one whose `native-info` prints both IDs; each GitHub release's notes name them. Close the match first. Notes are private: never commit or quote them.
+- `npm run refresh [-- --force]`: refreshes oracle cards/prices. Stale `meta['job:lock']` reclaims after 2 h; wait for expiry after a kill, never delete a live lock.
+- `npm run backup`: online SQLite backup (14 local). Off-volume upload requires all four `BACKUP_S3_*` vars (`backups/<name>`, 14 daily + 6 monthly; jobs never touch `archive/`).
+- `npm run reports`: read-only list of sent "Report a problem" rows (time, match folder, `--before`, both build IDs for [`mtg-server case`](../../docs/game-engine-server.md#exact-recovery-and-history-costs), note). Run the `mtg-server` whose `native-info` matches both IDs (in release notes); close match first. Notes are private: never commit or quote them.
 
 ### Card images
 
-Production only. The daily refresh syncs Scryfall `grid` and `art` WebPs to `card-images-production` (ams). This is a rebuildable cache with **no backups**. Never share its bucket or credentials with backups. The 15 GB decimal cap includes stale keys and the compressed game face index. Pruning follows successful uploads only. On `image_cap_refused`, run the dry run and compare stored and planned bytes. If stale versions block replacement, stop writers and obtain owner approval to clear the image cache before reseeding. Never raise the cap for recovery.
+Production only. Daily refresh syncs Scryfall `grid`/`art` WebPs to `card-images-production` (ams): rebuildable cache, **no backups**; never share bucket/credentials with backups. 15 GB decimal cap includes stale keys and compressed game face index; prune after successful uploads only. On `image_cap_refused`, dry-run and compare stored vs planned bytes; if stale keys block replacement, stop writers and get owner approval to clear before reseeding. Never raise the cap for recovery.
 
-Seed from a workstation with the locked Oracle input and Railway CLI linked to the deck-builder project in this directory. Reseed a changed game Oracle pin only once the new game server ships and old sessions end. Run outside scheduled refresh. After a crash, confirm both writers are stopped before removing only `catalog/sync.lock` from the image bucket. The seed stops before exceeding 10 GB. Repeat to resume.
+Workstation seed requires locked Oracle input and Railway CLI linked here; reseed a changed game pin only after the new server ships and old sessions end, outside scheduled refresh. After a crash, confirm both writers stopped before removing only `catalog/sync.lock`. Stops before 10 GB; repeat to resume:
 
 ```sh
 npm run images:seed -- --dry-run
 npm run images:seed -- --upload
 ```
 
-Run `node scripts/vendor-symbols.mjs` to refetch Scryfall mana SVGs. Review and commit the drawings, asset prefix and native pool pins together.
+Refetch Scryfall mana SVGs via `node scripts/vendor-symbols.mjs`; review and commit drawings, asset prefix and native pool pins together.
 
 ### Database restore
 
@@ -36,9 +36,9 @@ node src/cli.ts restore /private/path/post-claim-backup.db
 npm start && curl --fail http://127.0.0.1:8787/api/health
 ```
 
-This build opens schemas 21–28 and refuses others untouched. A post-claim snapshot below 21: check out `04aac89ca` (admits 2–22) in a separate worktree, restore it there with `DECKBUILDER_DB=/tmp/old-restore.db`, open it once, then restore that upgraded copy here.
+Opens schemas 21–36; refuses others untouched. Post-claim snapshot <21: check out `04aac89ca` (admits 2–22) in a separate worktree, restore with `DECKBUILDER_DB=/tmp/old-restore.db`, open once, then restore that copy here.
 
-Nondestructive drill and read-only online copy (from repo root for `online-copy.mjs`):
+Nondestructive drill and read-only online copy (repo root for `online-copy.mjs`):
 
 ```sh
 DECKBUILDER_DB=/tmp/deck-builder-restore.db node src/cli.ts restore /private/path/post-claim-backup.db
@@ -48,29 +48,29 @@ node packages/deck-builder/scripts/online-copy.mjs SOURCE.db packages/deck-build
 
 ## Tokens, variables and auth schema
 
-Store once-shown tokens in `0600` files. Stdio lookup order: `--token-file`, `DECKBUILDER_TOKEN_FILE`, `DATA_DIR/stdio-token` (`--token` argv rejects).
+Store once-shown tokens in `0600` files. Stdio lookup: `--token-file`, `DECKBUILDER_TOKEN_FILE`, `DATA_DIR/stdio-token` (local only); `--token` argv rejects.
 
 | Variable | Secret | Hosted setting |
 | --- | --- | --- |
 | `DECKBUILDER_MODE` | No | `hosted` |
-| `DECKBUILDER_PUBLIC_ORIGIN` | No | Exact `https://<railway-domain>`, no slash |
+| `DECKBUILDER_PUBLIC_ORIGIN` | No | `https://<railway-domain>`, no slash |
 | `DECKBUILDER_PORT` | No | `8787` (match Railway `PORT`) |
 | `DECKBUILDER_DATA` / `DECKBUILDER_DB` | No | `/data` / `/data/deck-builder.db` |
-| `DECKBUILDER_TRUST_PROXY` | No | `1` only behind one overwriting ingress |
+| `DECKBUILDER_TRUST_PROXY` | No | `1` behind one overwriting ingress |
 | `DECKBUILDER_INVITES_REQUIRED` | No | `1` invite-only; `0` open |
 | `BETTER_AUTH_SECRET` | Yes | Stable random ≥32 chars |
 | `DECKBUILDER_CLAIM_CODE` | Yes | Random ≥32 chars; delete after owner claim |
-| `DECKBUILDER_OPERATOR_NAME`, `DECKBUILDER_CONTACT_EMAIL` | No | Legal page identity (never commit) |
-| `DISCORD_CLIENT_ID` / `DISCORD_CLIENT_SECRET` | No / Yes | Discord OAuth app |
-| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | No / Yes | Optional Google OAuth pair |
-| `CARD_IMAGES_S3_ENDPOINT`, `CARD_IMAGES_S3_BUCKET` | No | Image bucket references `ENDPOINT`, `BUCKET` |
-| `CARD_IMAGES_S3_ACCESS_KEY`, `CARD_IMAGES_S3_SECRET_KEY` | Yes | Image bucket references `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY` |
+| `DECKBUILDER_OPERATOR_NAME`, `DECKBUILDER_CONTACT_EMAIL` | No | Legal identity (never commit) |
+| `DISCORD_CLIENT_ID` / `DISCORD_CLIENT_SECRET` | No / Yes | Discord OAuth |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | No / Yes | Optional Google OAuth |
+| `CARD_IMAGES_S3_ENDPOINT`, `CARD_IMAGES_S3_BUCKET` | No | Image bucket `ENDPOINT`, `BUCKET` |
+| `CARD_IMAGES_S3_ACCESS_KEY`, `CARD_IMAGES_S3_SECRET_KEY` | Yes | Image bucket `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY` |
 | `BACKUP_S3_ENDPOINT`, `BACKUP_S3_BUCKET` | No | Optional backup bucket |
 | `BACKUP_S3_ACCESS_KEY`, `BACKUP_S3_SECRET_KEY` | Yes | Required with backup bucket |
 
-- Register exact OAuth redirects: `https://<railway-domain>/api/auth/callback/discord` (and `/google` if enabled); connector callbacks for Claude (`https://claude.ai/api/mcp/auth_callback`) and ChatGPT (`https://chatgpt.com/connector_platform_oauth_redirect`).
-- Keep `BETTER_AUTH_SECRET` stable: changing it invalidates sessions and encrypted provider tokens. Verify `X-Real-IP` / rightmost `X-Forwarded-For` on ingress changes.
-- Regenerate auth SQL against an in-memory DB only (never touch `auth_id` by hand or run `auth migrate`):
+- OAuth redirects: `https://<railway-domain>/api/auth/callback/discord` (`/google`); connectors: Claude (`https://claude.ai/api/mcp/auth_callback`), ChatGPT (`https://chatgpt.com/connector_platform_oauth_redirect`).
+- Keep `BETTER_AUTH_SECRET` stable (changing invalidates sessions and encrypted provider tokens). Check `X-Real-IP` / rightmost `X-Forwarded-For` on ingress changes.
+- Regenerate auth SQL against in-memory DB only (never hand-edit `auth_id` or run `auth migrate`):
 
 ```sh
 npx auth@1.7.13 generate --config scripts/auth-schema.ts --output <temporary.sql> --yes
@@ -85,16 +85,14 @@ Project `2c9c40a2-4b69-4d5e-a2c4-188a6f5894b8`, service `94e7ffb1-12ce-4fd0-a8cc
 | production | `release` | `https://deck-builder-production-00d7.up.railway.app` | `production-data` at `/data`; `backups-production` |
 | staging | `main` | `https://deck-builder-staging.up.railway.app` | `staging-data` at `/data`; `backups-staging` |
 
-- Run **one replica per environment** (no sleep/serverless).
-- Entrypoint and SSH DB commands drop privileges via `setpriv --reuid=node --regid=node --init-groups` (UID/GID 1000).
-- Never run `railway config pull --include-variables`.
-- Inspect JSON logs: `railway logs --environment production --service deck-builder --lines 200 --json`.
-- External monitor (UptimeRobot): 5 m HTTP check on `https://deck-builder-production-00d7.up.railway.app/api/health`.
-- Workspace soft alert is $25: `railway usage limit set --workspace 51a41279-bc88-41a9-b0d5-4ef13a0f1a9d --target workspace --soft 25 --json`.
+- **One replica per environment** (no sleep/serverless). Entrypoint and SSH DB commands drop to UID/GID 1000 via `setpriv --reuid=node --regid=node --init-groups`. Never run `railway config pull --include-variables`.
+- Logs: `railway logs --environment production --service deck-builder --lines 200 --json`.
+- UptimeRobot: 5 m check on `https://deck-builder-production-00d7.up.railway.app/api/health`.
+- $25 alert: `railway usage limit set --workspace 51a41279-bc88-41a9-b0d5-4ef13a0f1a9d --target workspace --soft 25 --json`.
 
 ## Rollback, secrets and claim lifecycle
 
-- **Stop before old-image rollback:** any production deployment before `b7c4ec34-dc77-47e5-acc4-ab8bbc34d235` restores old variables. Prefer a fix-forward SHA or `railway redeploy --environment production --service deck-builder --yes`.
+- **Stop before old-image rollback:** deployments before `b7c4ec34-dc77-47e5-acc4-ab8bbc34d235` restore old variables. Prefer fix-forward SHA or `railway redeploy --environment production --service deck-builder --yes`.
 - **Never restore pre-claim snapshots** (`backups/deck-builder-2026-10-25.db` / `archive/pre-claim-deck-builder-2026-10-25.db` reset user 1 `auth_id` to `NULL`).
 - Feed secrets via `--stdin` from `0600` files:
 
@@ -102,12 +100,12 @@ Project `2c9c40a2-4b69-4d5e-a2c4-188a6f5894b8`, service `94e7ffb1-12ce-4fd0-a8cc
 railway variable set DECKBUILDER_CLAIM_CODE --stdin --environment production --service deck-builder < ~/.config/deck-builder/claim-code
 ```
 
-- After claim confirms user 1 has non-null `auth_id`, delete `DECKBUILDER_CLAIM_CODE` and redeploy. Never reset `auth_id` or reuse production codes in staging; provider tokens are not portable across secrets, so never copy staging credentials back.
-- **Rotation:** personal tokens: create new, update client, verify `start_session`, revoke old. Discord: set the sealed secret in **both** environments and redeploy both. `BETTER_AUTH_SECRET`: avoid; if required, back up first and pipe an in-memory value to `railway variable set ... --stdin`. Bucket: reset that environment's keys, set sealed, redeploy, verify a backup object.
+- Once user 1 has non-null `auth_id`, delete `DECKBUILDER_CLAIM_CODE` and redeploy. Never reset `auth_id`, reuse prod codes in staging, or copy staging creds back (provider tokens are non-portable across secrets).
+- **Rotation:** personal tokens: create new, update client, verify `start_session`, revoke old. Discord: set sealed secret in **both** envs, redeploy both. `BETTER_AUTH_SECRET`: avoid; if needed, back up first and pipe in-memory value via `--stdin`. Bucket: reset env keys, set sealed, redeploy, verify a backup object.
 
 ## Move instance, stale locks and smoke tests
 
-Give the destination its own volume, origin and secrets (no copied tokens or `.env`) and back it up first. Then enter maintenance mode (example destination `staging`) to hold the volume without opening SQLite:
+Give destination its own volume, origin and secrets (no copied tokens/`.env`); back it up first. Enter maintenance mode (example: `staging`) without opening SQLite:
 
 ```sh
 railway environment edit --project 2c9c40a2-4b69-4d5e-a2c4-188a6f5894b8 --environment staging --json <<'JSON'
@@ -115,7 +113,7 @@ railway environment edit --project 2c9c40a2-4b69-4d5e-a2c4-188a6f5894b8 --enviro
 JSON
 ```
 
-Deploy, wait for that exact deployment's `SUCCESS` and confirm `/api/health` returns `maintenance` (never an old-image rollback). Pull from the production **bucket**, never the live file:
+Deploy, wait for that exact deployment's `SUCCESS`, confirm `/api/health` returns `maintenance` (never old-image rollback). Pull from production **bucket**, never live file (`--key backups/...` for a specific snapshot):
 
 ```sh
 railway ssh --project 2c9c40a2-4b69-4d5e-a2c4-188a6f5894b8 --environment production --service deck-builder -- 'setpriv --reuid=node --regid=node --init-groups node src/cli.ts backup'
@@ -124,7 +122,7 @@ railway volume --environment staging --service deck-builder files --volume stagi
 railway ssh --project 2c9c40a2-4b69-4d5e-a2c4-188a6f5894b8 --environment staging --service deck-builder -- 'setpriv --reuid=node --regid=node --init-groups node src/cli.ts restore /data/restore-production.db'
 ```
 
-Pass `--key backups/...` for a specific snapshot. Verify counts, owner IDs, schema and `PRAGMA foreign_key_check` read-only. Restore the normal start command with the same `railway environment edit` call:
+Verify counts, owner IDs, schema and `PRAGMA foreign_key_check` read-only, then restore start command:
 
 ```sh
 railway environment edit --project 2c9c40a2-4b69-4d5e-a2c4-188a6f5894b8 --environment staging --json <<'JSON'
@@ -132,17 +130,17 @@ railway environment edit --project 2c9c40a2-4b69-4d5e-a2c4-188a6f5894b8 --enviro
 JSON
 ```
 
-Deploy, verify health + UID 1000 in `/proc/1/status`. Restore as node so the database and sidecars stay service-writable; if Node ever ran as root, repair ownership first. Delete the uploaded restore file; a different origin needs provider redirects and OAuth reconnects.
+Deploy, verify health + UID 1000 in `/proc/1/status`. Restore as `node` so DB/sidecars stay writable (repair ownership first if Node ever ran as root). Delete `/data/restore-production.db`; a new origin needs provider redirects and OAuth reconnects.
 
-- **Stale server lock:** in maintenance container confirm no live process, back up if possible, remove `/data/deck-builder.db.server-lock`, redeploy. `meta['job:lock']` uses its 2 h expiry.
-- **Smoke tests:** use owner browser for session/SSE or a temporary `0600` token file for MCP (`start_session`), then revoke and delete; never forge cookies or impersonate.
-- **Monthly offline copy (repo root):** `node packages/deck-builder/scripts/fetch-bucket-backup.mjs` writes `~/.local/share/deck-builder-offline/<YYYY-MM>/` (`0700`/`0600`).
+- **Stale server lock:** in maintenance container confirm no live process, back up if possible, remove `/data/deck-builder.db.server-lock`, redeploy.
+- **Smoke tests:** owner browser for session/SSE, or temporary `0600` token for MCP (`start_session`), then revoke/delete; never forge cookies or impersonate.
+- **Monthly offline copy (repo root):** `node packages/deck-builder/scripts/fetch-bucket-backup.mjs` → `~/.local/share/deck-builder-offline/<YYYY-MM>/` (`0700`/`0600`).
 
 ## Owner release promotion
 
 Release-then-verify on explicit owner go only:
 
-1. Immediately before promotion, run the pre-promotion online snapshot from repo root (UID 1000, uploads to `archive/pre-promotion/`; never promote if it fails):
+1. Immediately before promotion, run pre-promotion online snapshot from repo root (UID 1000, uploads to `archive/pre-promotion/`; abort on failure):
 
 ```sh
 railway ssh --project 2c9c40a2-4b69-4d5e-a2c4-188a6f5894b8 --environment production --service deck-builder -- "setpriv --reuid=node --regid=node --init-groups node --input-type=module <<'JS'
@@ -150,9 +148,9 @@ $(cat packages/deck-builder/scripts/pre-promotion-snapshot.mjs)
 JS"
 ```
 
-2. Push the exact reviewed SHA to `release`.
-3. Wait for that exact deployment's `SUCCESS` and verify `https://deck-builder-production-00d7.up.railway.app/api/health` and live owner checks.
+2. Push exact reviewed SHA to `release`.
+3. Wait for that exact deployment's `SUCCESS`; verify `https://deck-builder-production-00d7.up.railway.app/api/health` and live owner checks.
 
 ## Archive retirement
 
-Automatic jobs never touch `archive/`. Retain pre-change snapshots ≥30 days. Documentation maintenance never authorizes deleting archives, snapshots, live DBs, credentials or backups.
+Retain `archive/` snapshots ≥30 days. Docs maintenance never authorizes deleting archives, snapshots, live DBs, credentials or backups.
