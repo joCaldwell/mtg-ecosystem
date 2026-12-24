@@ -10,8 +10,8 @@ use crate::engine::{
     Space, Viewer, VisiblePickFate, Zone,
 };
 use mtg_contracts::kir::{
-    Atom, ChoiceBy, ChoiceDomain, Destination, Domain, Node, PlayerExpr, Pred, Ref, SetExpr, Verb,
-    ZoneExpr,
+    Atom, ChoiceBy, ChoiceDomain, Destination, Domain, Node, PlayerExpr, Pred, Ref, SearchGroup,
+    SetExpr, Verb, ZoneExpr,
 };
 use mtg_view::{ChooseValueKind, LibraryPartitionEnd};
 use std::borrow::Cow;
@@ -440,6 +440,29 @@ fn chosen_kinds(node: Option<&Node>, min: u32, max: u32, fits: impl Fn(&str) -> 
     }
 }
 
+/// What ties the cards of a search that asks for them one at a time.
+fn found_so_far(
+    txn: &RulesTxn,
+    group: Option<&SearchGroup>,
+    so_far: Option<(&[ObjectId], u32)>,
+) -> Option<String> {
+    match group? {
+        SearchGroup::DifferentNames => {
+            let names: Vec<_> = (so_far?.0.iter())
+                .filter_map(|&card| txn.object_names(txn.current(card).ok()?).ok())
+                .flatten()
+                .collect();
+            Some(if names.is_empty() {
+                "With different names".into()
+            } else {
+                format!("With a name other than {}", names.join(" or "))
+            })
+        }
+        SearchGroup::SharedLandType => Some("Sharing a land type".into()),
+        SearchGroup::Separate { .. } => None,
+    }
+}
+
 fn describe_library(
     txn: &RulesTxn,
     d: &Decision<Viewer>,
@@ -498,6 +521,14 @@ fn describe_library(
             commit = Some("Find");
             empty = Some("Find nothing");
             let mut full = None;
+            let so_far = txn.grouped_search_progress();
+            let find = |noun: &nouns::Noun| match so_far {
+                Some((found, most)) => {
+                    let one = noun.one(!found.is_empty());
+                    format!("Find {one} ({} of {most})", found.len() + 1)
+                }
+                None => format!("Find {}", noun.between(min, n)),
+            };
             let noun = if let Some(Verb::Search { search, .. }) = node.and_then(Node::verb) {
                 // CR 107.3a, 701.23a: the limit the search itself uses.
                 let measured = (txn.active_kernel_task())
@@ -512,7 +543,7 @@ fn describe_library(
                 full = compound
                     .then(|| nouns::object_noun(filter, "card"))
                     .flatten()
-                    .map(|noun| (format!("Find {}", noun.between(min, n)), noun.label()));
+                    .map(|noun| (find(&noun), noun.label()));
                 // A condition without words leaves the printed instruction.
                 let printed = (ctx.instruction.as_ref())
                     .filter(|_| compound && full.is_none())
@@ -521,6 +552,7 @@ fn describe_library(
                 let detail = types
                     .filter(|_| n != 1 && !typed)
                     .or(long.map(|(_, label)| label));
+                let detail = both(detail, found_so_far(txn, search.group.as_ref(), so_far));
                 ctx.detail = printed.or_else(|| both(detail, caption.map(Into::into)));
                 noun(filter, "card", n == 1)
             } else {
@@ -529,6 +561,7 @@ fn describe_library(
             let prompt = match full {
                 _ if n == 0 => "No matching cards".into(),
                 Some((asked, _)) => asked,
+                None if so_far.is_some() => find(&nouns::Noun::plain(&noun)),
                 None => counted(if min == n { "Find" } else { "Find up to" }, n, &noun),
             };
             ("Library", prompt)

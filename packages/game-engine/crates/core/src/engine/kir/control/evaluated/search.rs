@@ -118,6 +118,20 @@ impl RulesTxn {
         search_operands(self, task)
     }
 
+    /// The cards found so far and the most there may be, of a grouped
+    /// search asking for its next card (CR 701.23a).
+    pub(in crate::engine) fn grouped_search_progress(&self) -> Option<(&[ObjectId], u32)> {
+        let task = self.active_kernel_task()?;
+        let Stage::Step(StepProgress::Search { search }) = &task.stage else {
+            return None;
+        };
+        let SearchPhase::Pick { found } = &search.phase else {
+            return None;
+        };
+        self.search_operands(task).ok()?.1.group.as_ref()?;
+        Some((found, search.maximum))
+    }
+
     #[inline]
     fn suspend_search(
         &mut self,
