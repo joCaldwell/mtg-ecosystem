@@ -188,3 +188,10 @@ export function stagedOrder(request: Decision, staged: StagedLibrary | null): An
   if (shape.min !== items.length || group.length !== handles.length || !handles.every((h) => h !== null && group.includes(h))) return null;
   return tableAnswer(request, [group.map((h) => request.candidates.findIndex((c) => c.candidate === 'object' && c.object === h))]);
 }
+
+/** Found cards that are the same card, of which one enters and the other goes to hand: nothing to choose, so the first enters. */
+export function evenSplit(request: Decision, cardOf: (handle: string) => string | null | undefined): Answer | null {
+  const slot = request.reason.reason === 'search_split_battlefield' && request.shape.shape === 'pick' && request.shape.slots.length === 1 ? request.shape.slots[0]! : null;
+  const cards = slot?.min === 1 && slot.max === 1 ? slot.allowed.map((i) => cardOf(candidateObject(request.candidates[i]) ?? '')) : [];
+  return cards.length > 1 && cards[0] && cards.every((card) => card === cards[0]) ? tableAnswer(request, [[slot!.allowed[0]!]]) : null;
+}
