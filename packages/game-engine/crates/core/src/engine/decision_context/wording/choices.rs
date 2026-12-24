@@ -78,7 +78,10 @@ pub(super) fn destination(to: &Destination) -> &'static str {
         OneTappedRestOwnerHand => "Put one into play tapped and the rest into hand",
         Battlefield { tapped: true, .. } => "Put into play tapped",
         Battlefield { .. } | BattlefieldWithEffects { .. } => "Put into play",
-        ExileLinkedToSource { face_down: true } => "Exile face down",
+        ExileLinkedToSource { face_down: true }
+        | Exile {
+            face_down: true, ..
+        } => "Exile face down",
         Exile { .. } | ExileUntilSourceLeaves | ExileLinkedToSource { .. } => "Exile",
     }
 }
@@ -216,26 +219,38 @@ fn fate(node: &Node) -> Option<VisiblePickFate> {
     moves_chosen(what, *var).then_some(fate)
 }
 
-/// CR 608.2c: where the next step puts the looked-at cards a pick leaves.
+/// CR 608.2c: where the looked-at cards a pick leaves go: in a later step of
+/// the pick itself, or in the step after it.
 fn left(txn: &RulesTxn, node: &Node) -> Option<String> {
     let Node::Choose {
+        var: picked,
         domain:
             ChoiceDomain::Objects {
                 set: SetExpr::Revealed { var: shown, .. },
                 ..
             },
+        body,
         ..
     } = node
     else {
         return None;
     };
-    match offers::next_step(txn, txn.active_kernel_task()?)?.verb()? {
+    let unpicked = |step: &Node, beside| match step.verb()? {
         Verb::Move {
-            what: SetExpr::Revealed { var, filter, .. },
+            what:
+                SetExpr::Revealed {
+                    var,
+                    filter,
+                    except,
+                },
             to,
-        } if var == shown && filter.is_empty() => Some(format!("The rest: {}", destination(to))),
+        } if var == shown && filter.is_empty() && *except == beside => Some(destination(to)),
         _ => None,
-    }
+    };
+    let to = (offers::steps(body).into_iter())
+        .find_map(|step| unpicked(step, Some(*picked)))
+        .or_else(|| unpicked(offers::next_step(txn, txn.active_kernel_task()?)?, None))?;
+    Some(format!("The rest: {to}"))
 }
 
 /// CR 608.2c: what a keeping choice's instruction does to what is not chosen.
