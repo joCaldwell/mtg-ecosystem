@@ -296,7 +296,7 @@ pub(super) fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool 
                 depth == 0 && matches!(subject, Subject::DurationBoard { .. })
             }
             atom if atom.relation().is_some() => false,
-            Atom::Equipped | Atom::Enchanted | Atom::Transformed => {
+            Atom::Equipped | Atom::Enchanted | Atom::BackFaceUp => {
                 matches!(subject, Subject::Board | Subject::Source)
             }
             Atom::Designated { .. }

@@ -183,7 +183,7 @@ pub(crate) fn try_matches_atom<F: TryObjectFacts>(
         Atom::Modified => object.try_modified()?,
         Atom::Equipped => object.try_bears("Equipment")?,
         Atom::Enchanted => object.try_bears("Aura")?,
-        Atom::Transformed => base.transformed(),
+        Atom::BackFaceUp => base.transformed(),
         Atom::Is { object: reference } => base.matches_identity(reference),
         Atom::IsNot { object: reference } => base.matches_identity(reference).negate(),
         Atom::AttachedTo { .. }

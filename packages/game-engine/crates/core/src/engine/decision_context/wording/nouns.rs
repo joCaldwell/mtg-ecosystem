@@ -408,7 +408,7 @@ impl Parts {
             Atom::Blocking { attacker: None } => before("blocking".into()),
             Atom::Blocked { by: None } => before("blocked".into()),
             Atom::Enchanted => before("enchanted".into()),
-            Atom::Transformed => before("transformed".into()),
+            Atom::BackFaceUp => before("transformed".into()),
             Atom::Unblocked => before("unblocked".into()),
             Atom::Modified => before("modified".into()),
             Atom::Equipped => before("equipped".into()),

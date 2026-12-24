@@ -237,7 +237,7 @@ impl Atom {
             | Self::Blocking { .. } | Self::Blocked { .. }
             | Self::Unblocked
             | Self::Modified
-            | Self::Equipped | Self::Enchanted | Self::Transformed
+            | Self::Equipped | Self::Enchanted | Self::BackFaceUp
             | Self::AttachedTo { .. } => FoundOn::PERMANENT,
             // CR 708.4: a spell may be cast face down.
             Self::FaceUp | Self::FaceDown => FoundOn {

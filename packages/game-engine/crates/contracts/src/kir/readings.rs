@@ -124,7 +124,7 @@ impl Atom {
             | Self::Untapped
             | Self::Token
             | Self::NotToken
-            | Self::Transformed
+            | Self::BackFaceUp
             | Self::Counters { .. } => Needs::default(),
             Self::OwnedBy { player } | Self::CommanderOf { player } => Needs {
                 board: names_other_players(player),
@@ -342,7 +342,7 @@ impl Knows for Site<'_> {
             | Atom::Untapped
             | Atom::FaceUp
             | Atom::FaceDown
-            | Atom::Transformed => self.entering,
+            | Atom::BackFaceUp => self.entering,
             _ => false,
         }
     }

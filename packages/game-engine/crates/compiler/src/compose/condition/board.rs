@@ -632,7 +632,7 @@ pub(crate) fn status_atom(status: &str) -> Option<Atom> {
         "modified" => Atom::Modified,
         "equipped" => Atom::Equipped,
         "enchanted" => Atom::Enchanted,
-        "transformed" => Atom::Transformed,
+        "transformed" => Atom::BackFaceUp,
         _ => return None,
     })
 }

@@ -144,11 +144,9 @@ impl Knows for ObjectReads<'_> {
             Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => {
                 !crate::cast_subtype::subtype_spelling(subtype)
             }
-            Atom::FaceUp
-            | Atom::FaceDown
-            | Atom::Equipped
-            | Atom::Enchanted
-            | Atom::Transformed => !self.permanent,
+            Atom::FaceUp | Atom::FaceDown | Atom::Equipped | Atom::Enchanted | Atom::BackFaceUp => {
+                !self.permanent
+            }
             // Matched against facts that hold no combat.
             Atom::Attacking { .. }
             | Atom::Unblocked

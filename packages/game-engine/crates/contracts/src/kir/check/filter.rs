@@ -247,7 +247,7 @@ impl Walk<'_, '_> {
                 | Atom::Counters { .. }
                 | Atom::Equipped
                 | Atom::Enchanted
-                | Atom::Transformed
+                | Atom::BackFaceUp
                 | Atom::Modified => {}
                 Atom::History { query, .. } => self.history_reads(query),
                 Atom::AnyType { kinds } => {

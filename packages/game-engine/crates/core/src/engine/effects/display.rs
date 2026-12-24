@@ -368,7 +368,7 @@ pub(in crate::engine) fn noun_phrase(
             Atom::Blocked { by: None } => before.push("blocked".into()),
             Atom::Equipped => before.push("equipped".into()),
             Atom::Enchanted => before.push("enchanted".into()),
-            Atom::Transformed => before.push("transformed".into()),
+            Atom::BackFaceUp => before.push("transformed".into()),
             Atom::Modified => before.push("modified".into()),
             Atom::Color { color } => before.push(color.word().into()),
             Atom::NotColor { color } => {

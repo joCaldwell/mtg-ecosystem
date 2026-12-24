@@ -27,7 +27,7 @@ pub(crate) fn declaration_pred_valid(filter: &Pred) -> bool {
         | Atom::Unblocked
         | Atom::Equipped
         | Atom::Enchanted
-        | Atom::Transformed
+        | Atom::BackFaceUp
         | Atom::Modified
         | Atom::Blocking { .. }
         | Atom::Blocked { .. }

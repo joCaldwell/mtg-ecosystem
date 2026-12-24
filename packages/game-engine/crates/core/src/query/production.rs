@@ -527,7 +527,7 @@ fn atom_stable(atom: &Atom, counters_move: bool) -> bool {
         | Atom::NotToken
         | Atom::Supertype { .. }
         | Atom::NotSupertype { .. }
-        | Atom::Transformed
+        | Atom::BackFaceUp
         | Atom::FaceUp
         | Atom::FaceDown
         | Atom::ManaCostX {}

@@ -193,9 +193,9 @@ pub enum Atom {
     /// CR 303.4b: an Aura is attached, whoever controls it.
     #[serde(deserialize_with = "no_operands")]
     Enchanted,
-    /// CR 701.27h: a double-faced permanent with its back face up.
+    /// CR 701.27h: "transformed": a double-faced permanent with its back face up.
     #[serde(deserialize_with = "no_operands")]
-    Transformed,
+    BackFaceUp,
     /// CR 201.5, 400.7: the referenced object itself. For a move event,
     /// a step's Objects projection denotes any one of those incarnations.
     Is {
