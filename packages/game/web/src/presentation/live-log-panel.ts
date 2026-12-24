@@ -5,7 +5,7 @@ import { facesOf } from './live-faces.ts';
 import { lit } from './live-log-details.ts';
 import { turnOf } from './live-log-drafts.ts';
 import type { LiveLog, ShownTurns } from './live-log.ts';
-import { faceSaying, isRoom, printedCards, printedFaces, seatHandle, seatTones, textOnlyImages, type CardImages, type TokenPrintings, type View } from './live-printings.ts';
+import { faceSaying, isRoom, printedCards, printedFaces, seatHandle, seatTones, textOnlyImages, type CardImages, type Printings, type TokenPrintings, type View } from './live-printings.ts';
 import { cardKey, type LogEntry, type LogPart, type Shows, type VisibleObject } from './log-lines.ts';
 
 export const lineText = (parts: readonly PlayLogPart[]): string => parts.map((part) => (typeof part === 'string' ? part : 'word' in part ? part.word : 'more' in part ? lineText(part.more) : part.name)).join('');
@@ -48,8 +48,8 @@ export function oracleCard(printed: ReturnType<typeof printedCards>, images: Car
 }
 
 /** `winner`: the player core's published outcome names, whose line ends the log. */
-export function liveLogPanel(log: LiveLog | null, view: View, metadata: PresentationArtifact | null, images: CardImages = textOnlyImages, tokens?: TokenPrintings, winner?: number): LiveLogPanel {
-  const printed = printedCards(metadata, tokens);
+export function liveLogPanel(log: LiveLog | null, view: View, metadata: PresentationArtifact | null, images: CardImages = textOnlyImages, tokens?: TokenPrintings, winner?: number, looks?: Printings['looks']): LiveLogPanel {
+  const printed = printedCards(metadata, tokens, looks);
   const tones = seatTones(view);
   const seat = (player: number) => (player === view.viewer ? 0 : tones.get(player) ?? 0);
   const card = (object: VisibleObject, first = new Map<string, string>(), half?: 'left' | 'right'): PlayLogCard => {

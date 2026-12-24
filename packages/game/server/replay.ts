@@ -100,14 +100,16 @@ function checkMetadata(value: unknown, expectedCatalog: string): StoredReplayMet
 function checkIdentity(read: Record<string, unknown>, game: GameRecord): StoredReplayRead {
   checkKeys(read, READ_KEYS);
   const expectedCatalog = game.catalog_sha256 ?? game.identity.catalog_sha256;
-  if (read.match_id !== game.id || read.viewer !== 0 || read.profile !== game.identity.profile
+  // Start::profile() reports BOARD_PROFILE for a board, even on a dynamic host.
+  const profile = game.bots === null ? "commander-board" : game.identity.profile;
+  if (read.match_id !== game.id || read.viewer !== 0 || read.profile !== profile
     || read.catalog_sha256 !== expectedCatalog || read.engine_build_id !== game.identity.engine_build_id
     || read.server_build_id !== game.identity.server_build_id) invalid("Replay identity does not match this game.");
   const next = typeof read.next === "string" && CURSOR.test(read.next) ? read.next : invalid();
   return {
     match_id: game.id,
     viewer: 0,
-    profile: game.identity.profile,
+    profile,
     catalog_sha256: expectedCatalog,
     protocol_version: int(read.protocol_version, 1, 0xffff_ffff),
     engine_build_id: game.identity.engine_build_id,

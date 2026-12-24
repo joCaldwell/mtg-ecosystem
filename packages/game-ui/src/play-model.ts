@@ -93,6 +93,8 @@ export interface PlayFace {
   readonly name: string;
   /** A permitted image of this face. Absent or failed images show the text face. */
   readonly image?: string | null;
+  /** The ordinary printing of this face, while selected art is unavailable. */
+  readonly fallbackImage?: string | null;
   /** A permitted crop of this face's art alone: the stack's top object shows
    * it as a banner. Absent, the stack shows the face as a card. */
   readonly art?: string | null;
