@@ -45,13 +45,13 @@ export interface LiveBack {
   readonly report?: LiveReport | undefined;
 }
 
-/** One row of Pass ▾: a yield, Always pass for the top trigger, or Full
- * control this turn, each with its letter. */
+/** One row of Pass ▾: a yield, Always pass for the top trigger or Full
+ * control this turn, each with its letter, or an ability not to stop for. */
 export interface PassOffer {
   readonly id: string;
-  readonly group: 'yield' | 'rule' | 'full';
+  readonly group: 'yield' | 'rule' | 'mute' | 'full';
   readonly label: string;
-  readonly key: string;
+  readonly key?: string;
   readonly media?: ReactNode;
   readonly onSelect: () => void;
 }
@@ -581,9 +581,9 @@ function PassPrimary({ primary, full, description }: { description: string; prim
     return () => window.removeEventListener('keydown', onKey);
   }, [offered, menu.enter, setOpen]);
   const group = (name: PassOffer['group']) => primary.offers.filter((o) => o.group === name).map((o): TableMenuItem => ({
-    kind: 'action', id: o.id, label: o.label, keys: [o.key], media: o.media, onSelect: o.onSelect,
+    kind: 'action', id: o.id, label: o.label, ...(o.key ? { keys: [o.key] } : {}), media: o.media, onSelect: o.onSelect,
   }));
-  const yields = group('yield'), rule = group('rule'), control = group('full');
+  const yields = group('yield'), rule = [...group('rule'), ...group('mute')], control = group('full');
   const items: TableMenuItem[] = [
     ...(yields.length ? [{ kind: 'heading', id: 'until', label: 'Pass until' } as const, ...yields] : []),
     ...(rule.length ? [{ kind: 'separator', id: 'rule-line' } as const, ...rule] : []),

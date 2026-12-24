@@ -16,8 +16,9 @@ export type FeltAt = {
 
 /** A board picked by a chip, a digit key or a decision, and when. `since`:
  * the draft's steps before it opened, for one a decision opened or put back;
- * Esc takes back the steps after them before it closes the board. */
-export type FeltPick = { readonly key: string; readonly seat: string | null; since?: number | undefined };
+ * Esc takes back the steps after them before it closes the board. `aimed`: the
+ * viewer opened it to choose a target there. */
+export type FeltPick = { readonly key: string; readonly seat: string | null; since?: number | undefined; readonly aimed?: boolean | undefined };
 
 const feltKey = (at: FeltAt) => `${at.turn}:${at.ended}`;
 
@@ -41,7 +42,10 @@ export function useBoardFocus(at: FeltAt) {
   // The pick as it stands, for several changes before the next render.
   const held = useRef(pick);
   const put = useCallback((next: FeltPick | null) => { held.current = next; setPick(next); }, []);
-  const setFocus = useCallback((seat: string | null) => put({ key: feltKey(now.current), seat }), [put]);
+  // The boards the pick asked for now has its choices on.
+  const aims = useRef<ReadonlySet<string | null> | null>(null);
+  const setFocus = useCallback((seat: string | null) => put({ key: feltKey(now.current), seat, aimed: seat !== null && !!aims.current?.has(seat) }), [put]);
+  const doneAiming = useCallback(() => { if (held.current?.aimed) put(null); }, [put]);
   // What each borrow will put back; a release of that board forgets it.
   const loans = useRef(new Set<{ back: FeltPick | null }>());
   const release = useCallback((seat: string) => {
@@ -52,13 +56,13 @@ export function useBoardFocus(at: FeltAt) {
   // it replaced, open since `was`, unless another was picked or the turn moved on.
   const borrow = useCallback((seat: string | null = null, since?: number, was?: number) => {
     if (shownBoard(held.current, now.current) === seat) return () => {};
-    const mine = { key: feltKey(now.current), seat, since }, loan = { back: held.current };
+    const mine = { key: feltKey(now.current), seat, since }, loan = { back: held.current?.aimed && seat === null ? null : held.current };
     if (loan.back && was !== undefined) loan.back.since = was;
     loans.current.add(loan);
     put(mine);
     return () => { if (loans.current.delete(loan) && held.current === mine) put(loan.back); };
   }, [put]);
-  return { focus: shownBoard(pick, at), since: pick?.key === feltKey(at) ? pick.since : undefined, setFocus, release, borrow };
+  return { focus: shownBoard(pick, at), since: pick?.key === feltKey(at) ? pick.since : undefined, setFocus, release, borrow, aims, doneAiming };
 }
 
 type BoardFocus = ReturnType<typeof useBoardFocus>;
@@ -72,8 +76,11 @@ type BoardFocus = ReturnType<typeof useBoardFocus>;
  * viewed before comes back once nothing is `held` (an answer in flight).
  * An opponent chosen to pair with something on their own board (`partner`)
  * shows it from that step of the draft on: taking the step back, or the
- * decision moving on, puts back the board before it (open since `shownSince`). */
-export function useDecisionBoard(identity: string, split: string | null | undefined, pick: string | null | undefined, partner: string | null, steps: number, shownSince: number, own: boolean, held: boolean, settled: boolean, { setFocus, release, borrow }: BoardFocus) {
+ * decision moving on, puts back the board before it (open since `shownSince`).
+ * A board the viewer opened to choose a target closes once the cast is done
+ * (`idle`: priority again, or another seat decides), and choosing attackers
+ * (`attack`) starts on the viewer's own. */
+export function useDecisionBoard(identity: string, split: string | null | undefined, pick: string | null | undefined, partner: string | null, steps: number, shownSince: number, own: boolean, held: boolean, settled: boolean, idle: boolean, attack: boolean, { setFocus, release, borrow, doneAiming }: BoardFocus) {
   const paired = useRef<{ identity: string; partner: string | null; steps: number; opened: { at: number; back: () => void }[] }>({ identity: '', partner: null, steps: 0, opened: [] });
   useEffect(() => {
     const was = paired.current, same = was.identity === identity && !settled, { opened } = was;
@@ -107,4 +114,12 @@ export function useDecisionBoard(identity: string, split: string | null | undefi
       release(opened.board);
     }
   }, [identity, pick, split, settled, setFocus, release]);
+  useEffect(() => { if (idle) doneAiming(); }, [idle, doneAiming]);
+  // Last, over any board the effects above put back.
+  const attackShown = useRef('');
+  useEffect(() => {
+    if (!attack || attackShown.current === identity) return;
+    attackShown.current = identity;
+    setFocus(null);
+  }, [attack, identity, setFocus]);
 }

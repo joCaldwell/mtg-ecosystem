@@ -7,7 +7,7 @@ import { lateSpace } from '../web/src/decisions/late-space.ts';
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, sawAim, stackAims, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, unmarkTitle } from '../web/src/presentation/your-move.ts';
 import { admitsTablePick, cardOffers, pickProgress, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, castCosts, costCuts, hasLeft, noneLabel, modeSlotNames, namedSlots, choiceNote, openingTableDraft, pilePrompt, noneOf, offeredPass, onTableHandles, ownTablePicks, playOffers, promptTableOptions, saysName, seatHandle, shortCasts, stepProgress, tableAnswer, tableDraftComplete, tiedTo, tablePick, tableProgress, triggerNames, type TableDraft } from '../web/src/decisions/table-choice.ts';
-import { handByName, pairChoose, undeclared, withFights, withPairs, withReasons } from '../web/src/features/live/live-table-model.ts';
+import { handByName, pairChoose, undeclared, withFights, withFront, withPairs, withReasons } from '../web/src/features/live/live-table-model.ts';
 import { candidateSplit, groupCards } from '../../game-ui/src/play-groups.ts';
 import { placeAll, placementSteps } from '../../game-ui/src/stage-steps.ts';
 import { ownCreatureTypes } from '../web/src/presentation/creature-types.ts';
@@ -319,6 +319,18 @@ test('the next blocker clicked onto a pile of attackers takes one no one blocks,
   const one = block(emptyTableDraft(asked), 'b-1', 0), counts = (picks: TableDraft) => piles(picks).map((pile) => [pile.ids.length, pile.card.marks?.[0]?.short]);
   assert.deepEqual([counts(one), counts(block(one, 'b-2', 0)), counts(block(one, 'b-2', 1))],
     [[[2, undefined], [1, 'Blocked ×1']], [[1, undefined], [1, 'Blocked ×1'], [1, 'Blocked ×1']], [[2, undefined], [1, 'Blocked ×2']]]);
+});
+
+test("what blocks the viewer's attackers stands above them in the attackers' order, which holds as one leaves, unless its board shows", () => {
+  const card = (id: string, seat: number) => ({ id, seat: tableSeat(seat), face: { name: id } }), mine = ['a-1', 'a-2', 'a-3'].map((id) => card(id, 0));
+  const cards = new Map([...mine, ...['b-1', 'b-2', 'b-3'].map((id) => card(id, 1))].map((c) => [c.id, c])) as unknown as Parameters<typeof withFront>[2];
+  const model = { battlefield: [[{ id: 'creatures', label: '', cards: mine }]], hand: { cards: [] } } as unknown as Parameters<typeof withFront>[0];
+  const places = new Map<string, number>(), blocks = [['a-3', 'b-1'], ['a-2', 'b-3'], ['a-1', 'b-2', 'b-3']];
+  const front = (fights: string[][], seats?: string[]) => withFront(model, { viewer: 0, turn_owner: 0, turn: { step: 'declare_blockers' },
+    combat: fights.map(([attacker, ...blockers]) => ({ attacker, blockers, defender: 1 })) } as unknown as Parameters<typeof withFront>[1], cards, seats, places).battlefield.map((row) => row[0]!.cards.map(({ id }) => id));
+  const own = mine.map(({ id }) => id);
+  assert.deepEqual([front(blocks), front(blocks.slice(0, 2)), front(blocks, [tableSeat(1)]), front([['a-1']])],
+    [[['b-2', 'b-3', 'b-1'], own], [['b-3', 'b-1'], own], [own], [own]]);
 });
 
 test("only what fights shows the keywords that decide it, as core has them now", () => {
@@ -706,20 +718,14 @@ test('Pay totals the damage and the life its sources name, apart', () => {
   assert.deepEqual(planEffects([gone, gone, gone]), ['sacrifice Treasure ×3']);
 });
 
-test('a Space late for what the table did by itself does nothing: one for a payment, any on the attack it opened', () => {
+test('one Space late for a payment that ran by itself does nothing', () => {
   const late = lateSpace();
   for (const [at, taken] of [[300, true], [1500, false]] as const) {
     late.payBegan('stack:a'); late.payDone(0);
-    assert.deepEqual([late.takes(null, null, at), late.takes(null, null, at + 100)], [taken, false], `${at} ms`);
+    assert.deepEqual([late.takes(null, at), late.takes(null, at + 100)], [taken, false], `${at} ms`);
   }
   late.payBegan('stack:a'); late.payDone(0);
-  assert.equal(late.takes('stack:b', null, 300), false, 'another payment open keeps its own Space');
-  late.payBegan('stack:a'); late.payDone(0); late.acted(null);
-  assert.equal(late.takes(null, null, 300), false, 'the player has moved on');
-
-  late.attackShown('0:t1', 5, 0, false);
-  assert.deepEqual([late.takes(null, '0:t1', 300), late.takes(null, '0:t1', 600), late.takes(null, null, 600), late.takes(null, '0:t1', 1500)],
-    [true, true, false, false], 'only what gives the attack up, and only at first');
-  late.acted(6); late.acted(); late.attackShown('0:t2', 6, 0, false);
-  assert.equal(late.takes(null, '0:t2', 300), false, 'the player passed to get here');
+  assert.equal(late.takes('stack:b', 300), false, 'another payment open keeps its own Space');
+  late.payBegan('stack:a'); late.payDone(0); late.acted();
+  assert.equal(late.takes(null, 300), false, 'the player has moved on');
 });
