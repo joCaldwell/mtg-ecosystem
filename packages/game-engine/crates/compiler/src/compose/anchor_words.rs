@@ -297,7 +297,7 @@ pub(super) fn condition(
         .and_then(|words| words.get(word))
         .ok_or_else(|| invalid("anchor-words", "option out of range"))?;
     Ok(kir::Cond::ChoseWord {
-        link: choice.link,
+        of: Ref::linked(choice.link),
         word: word.clone(),
     })
 }

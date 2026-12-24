@@ -279,15 +279,7 @@ pub(super) fn try_lower_resolution_choice<'a>(
         let later: Vec<_> = sentences.by_ref().collect();
         let mut copy = vec![];
         if !steps.is_empty() {
-            copy.push(ast::Sentence {
-                condition: None,
-                condition_kind: None,
-                condition_position: None,
-                steps: steps.to_vec(),
-                otherwise: None,
-                bindings: None,
-                after_conditional: None,
-            });
+            copy.push(crate::compose::core_sentence(steps.to_vec(), None));
         }
         let first = copy.len();
         copy.extend(later.iter().copied().cloned());
@@ -425,8 +417,105 @@ pub(super) fn choose_one<'c, T>(
             // node can read this id and its guard is released at once.
             var: cx.vars.bind().id(),
             chooser: kir::ChoiceBy::decision(chooser),
-            domain: kir::ChoiceDomain::Instructions { options },
+            domain: kir::ChoiceDomain::Instructions {
+                options,
+                may_be_impossible: false,
+            },
             body: Box::new(kir::Node::Seq(vec![])),
+            keep: None,
+        },
+    })
+}
+
+/// CR 701.55a, 701.55d: a player faces a villainous choice, or each member of
+/// a group in turn. Each option's steps are a program of their own.
+pub(super) fn faced(
+    cx: &mut StepCx<'_>,
+    e: &ast::EffectVillainousChoice,
+    mut branch: impl FnMut(
+        &mut SpellProgram,
+        &mut BTreeMap<String, u32>,
+        &[ast::Sentence],
+    ) -> Result<(), Failure>,
+) -> Result<Instruction, Failure> {
+    let players = pilot_player(cx, &e.who)?;
+    let mut choose = |cx: &mut StepCx<'_>, player| {
+        let mut options = vec![];
+        for steps in [&e.options.0, &e.options.1] {
+            let mut copy = crate::references::Copied::new([crate::compose::core_sentence(
+                steps.clone(),
+                None,
+            )]);
+            for (index, step) in steps.iter().enumerate() {
+                copy.register(step, |copy| &copy[0].steps[index]);
+            }
+            options.push(coin::outcome(cx, &mut branch, &*copy, |detail| {
+                step("villainous-choice", detail)
+            })?);
+        }
+        Ok(Instruction::Kernel {
+            source_block: cx.source_block,
+            node: kir::Node::Choose {
+                var: cx.vars.bind().id(),
+                chooser: kir::ChoiceBy::decision(player),
+                domain: kir::ChoiceDomain::Instructions {
+                    options,
+                    may_be_impossible: true,
+                },
+                body: Box::new(kir::Node::Seq(vec![])),
+                keep: None,
+            },
+        })
+    };
+    if !players.is_group() {
+        return choose(cx, players);
+    }
+    let path = crate::references::player_path(&e.who)
+        .ok_or_else(|| step("villainous-choice", "member_unplaced"))?;
+    for_each::member_loop(cx, &path, players, |cx, var| {
+        let who = Ref::BoundVar { id: var };
+        choose(cx, PlayerExpr::Is { who })
+    })
+}
+
+/// CR 608.2d: "For each player, choose friend or foe", and `rest`, the
+/// block's later sentences, which act by what each player was given.
+pub(super) fn friend_or_foe(
+    cx: &mut StepCx<'_>,
+    e: &ast::EffectChooseFriendOrFoe,
+    rest: &[ast::Sentence],
+    mut branch: impl FnMut(
+        &mut SpellProgram,
+        &mut BTreeMap<String, u32>,
+        &[ast::Sentence],
+    ) -> Result<(), Failure>,
+) -> Result<Instruction, Failure> {
+    use ast::PlayerFilterFriendOrFoe::{Foe, Friend};
+    let decider = pilot_player(cx, &e.who)?;
+    let players = pilot_player(cx, &e.players)?;
+    let (answers, member) = (cx.vars.bind(), cx.vars.bind());
+    let scope = crate::operands::open_choice(answers.id(), Named::Word, true);
+    let body = coin::outcome(cx, &mut branch, rest, |detail| {
+        step("choose-friend-or-foe", detail)
+    })?;
+    if !scope.read() {
+        return Err(step("choose-friend-or-foe", "unread"));
+    }
+    Ok(Instruction::Kernel {
+        source_block: cx.source_block,
+        node: kir::Node::Choose {
+            var: answers.id(),
+            chooser: kir::ChoiceBy::Each {
+                member: member.id(),
+                players,
+                decider: Some(decider),
+                start: None,
+                vote: false,
+            },
+            domain: kir::ChoiceDomain::Words {
+                words: [Friend, Foe].map(|word| word.as_str().to_owned()).into(),
+            },
+            body: Box::new(body),
             keep: None,
         },
     })

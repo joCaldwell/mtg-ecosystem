@@ -422,7 +422,7 @@ pub(in crate::engine::kir::control) fn offered_without_private_read(node: &Node)
         } => true,
         Node::Seq(steps)
         | Node::Choose {
-            domain: ChoiceDomain::Instructions { options: steps },
+            domain: ChoiceDomain::Instructions { options: steps, .. },
             ..
         } => steps.iter().any(offered_without_private_read),
         Node::Inspect {
@@ -555,9 +555,9 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
             ..
         } => txn.division_possible(task, node)?,
         Node::Choose {
-            domain: ChoiceDomain::Instructions { options },
+            domain: domain @ ChoiceDomain::Instructions { .. },
             ..
-        } => !txn.possible_options(task, options)?.is_empty(),
+        } => !txn.possible_options(task, domain)?.is_empty(),
         // CR 609.3: if accepted, do as much as possible on a match.
         node if offered_without_private_read(node) => true,
         // The checker admits optional bodies of the verbs above only

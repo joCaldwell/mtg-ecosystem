@@ -82,7 +82,7 @@ macro_rules! node_children {
             }
             Node::Choose { domain, body, .. } => {
                 if $edges.options
-                    && let ChoiceDomain::Instructions { options } = domain
+                    && let ChoiceDomain::Instructions { options, .. } = domain
                 {
                     for option in options.$iter() {
                         visit(option)?;
@@ -226,7 +226,7 @@ impl Node {
                 _ => None,
             },
             Self::Choose {
-                domain: ChoiceDomain::Instructions { options },
+                domain: ChoiceDomain::Instructions { options, .. },
                 ..
             } if index > 0 => options.get(index as usize - 1),
             Self::BindObjects { body, .. }
@@ -288,8 +288,8 @@ impl Node {
         self.performed_at(path, false)
     }
 
-    /// CR 608.2c, 111.1: [`Self::performed_once_at`], also through a
-    /// repeat's passes, when the node there creates tokens from a fixed
+    /// CR 608.2c, 111.1: [`Self::performed_once_at`], also through the
+    /// passes of a repeat or of a player's turn at a choice, when the node there creates tokens from a fixed
     /// recipe ([`Verb::fixed_token_recipe`]): every pass makes the same
     /// tokens, so the address names their recipe.
     pub fn repeated_recipe_at(&self, path: &[u32]) -> Option<&Self> {
@@ -337,7 +337,8 @@ impl Node {
                     over: Domain::Players { .. },
                     body,
                 } => {
-                    depth == 0 && distributes_player_actions(*var, body)
+                    through_repeat
+                        || depth == 0 && distributes_player_actions(*var, body)
                         || depth == 1
                             && (matches!(root, Self::Seq(_)) || root.distributes_selection())
                             && node.distributes_tokens()

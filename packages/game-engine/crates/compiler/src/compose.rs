@@ -202,11 +202,12 @@ fn direct_sentence(sentence: &ast::Sentence) -> Result<(), Failure> {
     ))
 }
 
-fn core_sentence(
+/// A sentence of `steps` alone.
+pub(crate) fn core_sentence(
     steps: Vec<ast::Effect>,
     bindings: Option<Vec<ast::SentenceBindingsItem>>,
-) -> Result<ast::Sentence, Failure> {
-    Ok(ast::Sentence {
+) -> ast::Sentence {
+    ast::Sentence {
         condition: None,
         condition_kind: None,
         condition_position: None,
@@ -214,7 +215,7 @@ fn core_sentence(
         otherwise: None,
         bindings,
         after_conditional: None,
-    })
+    }
 }
 
 /// Sentence conditions have no block table row; the shared step lowerer

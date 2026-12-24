@@ -126,7 +126,7 @@ impl Node {
     /// complement to the graveyard second (CR 608.2c,f).
     pub fn pile_pair(&self) -> Option<(u32, u32)> {
         let Node::Choose {
-            domain: ChoiceDomain::Instructions { options },
+            domain: ChoiceDomain::Instructions { options, .. },
             ..
         } = self
         else {

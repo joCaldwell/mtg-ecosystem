@@ -114,6 +114,21 @@ impl Walk<'_, '_> {
                 body,
                 ..
             } => self.choose_each_value(*var, players, value, body),
+            // CR 608.2d: one of the named words for each player.
+            Node::Choose {
+                var,
+                chooser:
+                    ChoiceBy::Each {
+                        players,
+                        decider,
+                        start: None,
+                        vote: false,
+                        ..
+                    },
+                domain: ChoiceDomain::Words { words },
+                body,
+                ..
+            } => self.choose_each_word(*var, players, decider.as_ref(), words, body),
             // CR 101.4, 101.4b: one public choice of objects for each
             // player, in APNAP order, bound together for a body performed
             // once. A member's choice reads that member as `member`; the
@@ -144,7 +159,7 @@ impl Walk<'_, '_> {
             | Node::Choose {
                 domain: ChoiceDomain::Words { .. },
                 ..
-            } => kind("only a vote casts ballots over named words"),
+            } => kind("named words are chosen for each player"),
             Node::Choose {
                 domain:
                     ChoiceDomain::Value {
@@ -161,10 +176,14 @@ impl Walk<'_, '_> {
             } => self.choose_value(*var, chooser, value, body),
             Node::Choose {
                 chooser: ChoiceBy::Decision { player: chooser },
-                domain: ChoiceDomain::Instructions { options },
+                domain:
+                    ChoiceDomain::Instructions {
+                        options,
+                        may_be_impossible,
+                    },
                 body,
                 ..
-            } => self.choose_instructions(node, chooser, options, body),
+            } => self.choose_instructions(node, chooser, options, *may_be_impossible, body),
             Node::Choose {
                 var,
                 chooser: ChoiceBy::Decision { player: chooser },

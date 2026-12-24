@@ -207,6 +207,13 @@ impl ChoiceDomain {
     }
 }
 
+/// Whether `words` can be told apart as the options of one choice.
+pub fn distinct_words(words: &[String]) -> bool {
+    words.len() >= 2
+        && (words.iter().enumerate())
+            .all(|(at, word)| !word.trim().is_empty() && !words[..at].contains(word))
+}
+
 impl Atom {
     /// The answer this term reads, and the kind it names.
     pub fn answer_read(&self) -> Option<(Ref, ValueKind)> {

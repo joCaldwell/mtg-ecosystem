@@ -53,8 +53,31 @@ impl Walk<'_, '_> {
         let Some(named) = value.kind() else {
             return kind("no player names a coin or a die");
         };
-        self.bind(var, RefKind::Value(named))?;
-        // The body is performed once and reads each answer by its player.
+        self.each_answer(var, RefKind::Value(named), body)
+    }
+
+    /// CR 608.2d: "for each player, choose friend or foe".
+    pub(super) fn choose_each_word(
+        &mut self,
+        var: u32,
+        players: &PlayerExpr,
+        decider: Option<&PlayerExpr>,
+        words: &[String],
+        body: &Node,
+    ) -> Result<(), KirError> {
+        self.control_player(players, false)?;
+        if let Some(decider) = decider {
+            self.control_player(decider, true)?;
+        }
+        if !crate::kir::distinct_words(words) {
+            return kind("a choice is between distinct named words");
+        }
+        self.each_answer(var, RefKind::Word, body)
+    }
+
+    /// The body is performed once and reads each answer by its player.
+    fn each_answer(&mut self, var: u32, answer: RefKind, body: &Node) -> Result<(), KirError> {
+        self.bind(var, answer)?;
         self.each_values.push(var);
         let result = self.nested_with(body, true, false);
         self.each_values.pop();

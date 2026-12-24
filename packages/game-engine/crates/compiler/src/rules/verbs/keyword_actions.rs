@@ -231,6 +231,7 @@ pub(super) fn time_travel(cx: &mut StepCx<'_>) -> kir::Node {
                 var: cx.vars.bind().id(),
                 chooser,
                 domain: ChoiceDomain::Instructions {
+                    may_be_impossible: false,
                     options: vec![
                         Node::Do(Verb::put_counters(
                             SetExpr::One { object },

@@ -124,9 +124,12 @@ fn instruction_position(tree: &Tree<'_>, path: &str) -> Proof<()> {
                     }))
         }
         "original" | "instead" => instruction(parent),
-        "options" => tree
-            .nodes(parent)
-            .any(|node| matches!(node, N::Effect(ast::Effect::Choice(_)))),
+        "options" => tree.nodes(parent).any(|node| {
+            matches!(
+                node,
+                N::Effect(ast::Effect::Choice(_) | ast::Effect::VillainousChoice(_))
+            )
+        }),
         _ => false,
     };
     if proved {
@@ -293,6 +296,8 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::LoseUnspentMana(_)
                 | E::SkipTime(_)
                 | E::Variant4(_)
+                | E::VillainousChoice(_)
+                | E::ChooseFriendOrFoe(_)
                 | E::Vote(_)
                 | E::Variant105(_)
                 | E::Variant111(_)

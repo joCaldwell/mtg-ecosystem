@@ -19,6 +19,9 @@ const VOICE_OF_ALL: &str = record!(witness_only "b1631e9c-a993-4d44-b009-b2624d7
 const SEWER_NEMESIS: &str = record!(witness_only "c7f1a49a-cc22-432f-bf3e-50ba61982b87");
 const BY_INVITATION_ONLY: &str = record!(witness_only "d64e96bf-6815-462c-93b4-c9c22dc43eda");
 const FROSTCLIFF_SIEGE: &str = record!(witness_only "e7af31ff-fa1b-4225-b3bc-fde80ac72d0a");
+const PIRS_WHIM: &str = record!(witness_only "01c2b66a-66d1-4282-a078-b1fa737c57f4");
+const DALEK_EMPEROR: &str = record!(witness_only "07799012-7051-400e-adde-b54b41b80c70");
+const SYCORAX_COMMANDER: &str = record!(witness_only "78ed3e01-6d22-429a-a9db-baff38d7bc03");
 
 #[test]
 fn an_answer_kept_by_a_permanent() {
@@ -126,6 +129,33 @@ fn an_answer_read_later_in_the_same_effect() {
             "any; 0H By Invitation Only; 0B Plains*5; 0B Grizzly Bears; 1B Grizzly Bears*2; libs Island*8",
             "cast 0; pay 1..=5; choice; num 1; pickc 7; settle",
             "zone 6=G0; zone 7=G1; zone 8=B",
+        ),
+    ]);
+}
+
+#[test]
+fn a_player_picks_what_happens() {
+    run_cases(&[
+        (
+            "each opponent faces the villainous choice in turn, and may pick what they can't do",
+            &[DALEK_EMPEROR],
+            "any; 0B The Dalek Emperor; 2B Grizzly Bears; 3B Grizzly Bears; libs Island*12",
+            "to_choice; inst 0; inst 1; inst 0; settle",
+            "live 1=y; zone 1=B; zone 2=G3; tok 0=1",
+        ),
+        (
+            "the second step of an option reads the first",
+            &[SYCORAX_COMMANDER],
+            "any; life 2=20; 0H Sycorax Commander; 0B Swamp*2; 0B Mountain*2; 1H Grizzly Bears*3; 2H Grizzly Bears*2; libs Island*12",
+            "cast 0; pay 1..=4; choice; inst 0; inst 1; inst 0; settle",
+            "hand 1=2; life 2=18; hand 2=2; hand 3=0",
+        ),
+        (
+            "friends and foes",
+            &[PIRS_WHIM],
+            "any; 0H Pir's Whim; 0B Forest*4; 1B Sol Ring; 3B Sol Ring; libs Island*8",
+            "cast 0; pay 1..=4; choice; inst 0; inst 1; inst 0; inst 1; pickc 7; pickc 23; settle",
+            "zone 5=G1; zone 6=G3; zone 7=B; zone 23=B",
         ),
     ]);
 }

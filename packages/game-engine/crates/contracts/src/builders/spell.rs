@@ -80,6 +80,24 @@ impl SpellProgram {
                     && otherwise.as_deref().is_none_or(survives)
             }
             kir::Node::Optional { node, .. } => survives(node),
+            // CR 608.2d: an option is chosen only when it is possible.
+            kir::Node::Choose {
+                chooser,
+                domain:
+                    kir::ChoiceDomain::Instructions {
+                        options,
+                        may_be_impossible: false,
+                    },
+                ..
+            } => {
+                let needs = |option| kir::needs_target(option, target);
+                let you = chooser.decider().is_some_and(kir::PlayerExpr::is_you);
+                options.iter().all(needs)
+                    || you
+                        && options
+                            .iter()
+                            .all(|option| needs(option) || survives(option))
+            }
             // CR 118.12: the same payment is offered, unless it reads the
             // target.
             kir::Node::IfPays { node: then, .. } => {

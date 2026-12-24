@@ -168,12 +168,16 @@ impl Walk<'_, '_, '_> {
             (_, Cond::DeclaredAttackers { .. }) => {
                 return Err("declared attackers are read with their witness".into());
             }
-            (CondCtx::Static { source, .. }, Cond::ChoseWord { link, word }) => {
-                Some(txn.kept(source).has_word(*link, word))
+            (CondCtx::Static { source, .. }, Cond::ChoseWord { of, word }) => {
+                Some(txn.kept(source).has_word(of, word))
             }
-            (CondCtx::Rule { source, .. }, Cond::ChoseWord { link, word }) => Some(
+            (CondCtx::Rule { source, .. }, Cond::ChoseWord { of, word }) => Some(
                 (source.and_then(|id| txn.current(id).ok()))
-                    .is_some_and(|source| txn.kept(source).has_word(*link, word)),
+                    .is_some_and(|source| txn.kept(source).has_word(of, word)),
+            ),
+            // CR 608.2d: a player who left before answering has no word.
+            (CondCtx::Resolution { task }, Cond::ChoseWord { of, word }) => Some(
+                matches!(task.answer(of), Some(mtg_contracts::kir::PickedValue::Word { word: chosen }) if chosen == word),
             ),
             (_, Cond::ChoseWord { .. }) => return Err("a chosen word has no reader here".into()),
             (_, Cond::DayNight { is }) => Some(txn.state.rules.day_night == Some(*is)),

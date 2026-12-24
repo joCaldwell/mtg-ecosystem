@@ -219,7 +219,9 @@ impl Walk<'_, '_> {
                 Ok(())
             }
             Cond::CurrentPhase { .. } | Cond::DayNight { .. } => Ok(()),
-            Cond::ChoseWord { .. } => kind("a word outside a static's condition"),
+            Cond::ChoseWord { of, .. } => {
+                self.expect(of, &[RefKind::Word], "chosen word").map(|_| ())
+            }
             // Your life total is always readable.
             Cond::Measured {
                 measure: crate::kir::Measure::LifeAboveStarting {},

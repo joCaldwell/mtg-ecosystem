@@ -319,13 +319,16 @@ impl Checker<'_> {
                     ),
                 "current_phase",
             ),
-            // The game always answers it; an entry and a duration read it
-            // from no printing.
-            Cond::ChoseWord { .. } => require(
-                matches!(
-                    self.site,
-                    CondSite::Static { .. } | CondSite::Rule { source: true }
-                ),
+            // The game always answers it; a duration reads it from no
+            // printing.
+            Cond::ChoseWord { of, .. } => require(
+                match self.site {
+                    CondSite::Static { .. } | CondSite::Rule { source: true } => {
+                        of.answer_link().is_some()
+                    }
+                    CondSite::Resolution { .. } => of.answer_var().is_some(),
+                    _ => false,
+                },
                 "chosen_word",
             ),
             Cond::DayNight { .. } => require(

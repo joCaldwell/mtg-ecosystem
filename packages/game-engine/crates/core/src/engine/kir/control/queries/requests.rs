@@ -124,8 +124,8 @@ pub(in crate::engine::kir::control) fn value_choice_request(
         ),
         // CR 608.2d, 800.4a: a concession can remove the last
         // possible option while the chooser is deciding.
-        ChoiceDomain::Instructions { options } => {
-            let possible = txn.possible_options(task, options)?;
+        ChoiceDomain::Instructions { .. } => {
+            let possible = txn.possible_options(task, domain)?;
             if possible.is_empty() {
                 return Ok(None);
             }

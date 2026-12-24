@@ -390,7 +390,7 @@ fn peel_capped<'e>(
                     .map(|(j, step)| (core_index, j, step)),
             );
             printed_sentences.push(sentence);
-            let mut core = core_sentence(steps, bindings.clone())?;
+            let mut core = core_sentence(steps, bindings.clone());
             core.condition = condition.clone();
             core.condition_kind = *condition_kind;
             sentences.push(core);
@@ -467,7 +467,7 @@ fn peel_capped<'e>(
                 .map(|(j, step)| (core_index, j, step)),
         );
         printed_sentences.push(sentence);
-        sentences.push(core_sentence(steps, bindings.clone())?);
+        sentences.push(core_sentence(steps, bindings.clone()));
     }
     let mut sentences = crate::references::Copied::new(sentences);
     for (core, j, step) in printed_steps {

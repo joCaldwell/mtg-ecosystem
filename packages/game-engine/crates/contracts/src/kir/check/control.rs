@@ -116,9 +116,9 @@ impl Walk<'_, '_> {
     /// vote is performed once: tokens and effects there save what they read of
     /// it as they begin (CR 608.2h, 611.2c-d).
     pub(super) fn nested_durable(&self, verb: &Verb) -> Result<(), KirError> {
-        // CR 608.2c: every pass of a repeat makes a fixed recipe's same
-        // tokens (`Node::repeated_recipe_at`), each pass its own creation.
-        if self.iterated || (self.repeated && !verb.fixed_token_recipe()) {
+        // CR 608.2c: every pass makes a fixed recipe's same tokens
+        // (`Node::repeated_recipe_at`), each pass its own creation.
+        if (self.iterated || self.repeated) && !verb.fixed_token_recipe() {
             return unaudited("durable result inside an iteration body");
         }
         Ok(())
@@ -495,7 +495,19 @@ impl Walk<'_, '_> {
             (Domain::Players { .. }, _) => {
                 // CR 608.2d: one member needs no distribution. Only
                 // the proved actions have a durable address here.
-                distributable = over.event_controller() || node.pays_any();
+                // CR 701.55d: villainous choices are faced one at a time.
+                distributable = over.event_controller()
+                    || node.pays_any()
+                    || matches!(
+                        body,
+                        Node::Choose {
+                            domain: ChoiceDomain::Instructions {
+                                may_be_impossible: true,
+                                ..
+                            },
+                            ..
+                        }
+                    );
                 self.nested_with(body, true, !node.creates_after_controller_declines())
             }
             // CR 120.3, 608.2f, 608.2h: every member deals its damage,

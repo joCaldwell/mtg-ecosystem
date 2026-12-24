@@ -270,6 +270,9 @@ fn explicit_recipient(who: &ast::PlayerRef, head: &[&str]) -> bool {
                 .is_some_and(|group| explicit_recipient(&filtered.base, group));
         }
         _ if each_other_player(who) => &["each", "other", "player"],
+        Filtered(each) if let Some(word) = each.filter.friend_or_foe => {
+            return head == ["each", word.as_str()];
+        }
         Filtered(group)
             if group.random.is_none()
                 && crate::operands::player_filter_fields(&group.filter) == ["attackingPlayer"] =>
@@ -705,6 +708,15 @@ fn leading_subject(who: &ast::PlayerRef, prior: &[&str]) -> bool {
     (1..prior.len().min(4)).any(governs) || target.is_some_and(governs)
 }
 
+/// CR 701.55a: where the last option of a villainous choice begins in `head`:
+/// after "faces a villainous choice —" or the "or" between its options.
+fn villainous_option(head: &[&str]) -> Option<usize> {
+    let faced = |at: usize| head[..=at].ends_with(&["a", "villainous", "choice"]);
+    let start = (0..head.len()).rfind(|at| faced(*at));
+    let between = (1..head.len()).rfind(|at| head[at - 1..=*at] == [",", "or"]);
+    start.max(between)
+}
+
 fn proves_recipient(
     action: &Action<'_>,
     head: &[&str],
@@ -716,7 +728,7 @@ fn proves_recipient(
         _ => head,
     };
     // One clause may certify several sentences: the last names the subject.
-    let stop = head.iter().rposition(|word| *word == ".");
+    let stop = (head.iter().rposition(|word| *word == ".")).max(villainous_option(head));
     let head = stop.map_or(head, |at| {
         let sentence = &head[at + 1..];
         &sentence[instruction_start(sentence)..]

@@ -254,6 +254,12 @@ impl Walker<'_> {
                     && path.starts_with("/effects/")
                     && (path
                         .strip_suffix("/who")
+                        .or_else(|| {
+                            // "Each friend" acts, chooses and shuffles.
+                            (group.filter.friend_or_foe)?;
+                            (path.strip_suffix("/chosenBy"))
+                                .or_else(|| path.strip_suffix("/library/owner"))
+                        })
                         .is_some_and(|p| self.paths.effect(p).is_some())
                         || path.strip_suffix("/to/ref").is_some_and(|p| {
                             matches!(self.paths.effect(p), Some(ast::Effect::Damage(_)))
@@ -267,7 +273,10 @@ impl Walker<'_> {
                     return Err(no("player:filtered:base"));
                 }
                 match fields.as_slice() {
-                    ["controls" | "handSize" | "counterConstraints" | "otherThan"] => {}
+                    [
+                        "controls" | "friendOrFoe" | "handSize" | "counterConstraints"
+                        | "otherThan",
+                    ] => {}
                     ["other"]
                         if matches!(group.base.as_ref(), P::EachOpponent(_))
                             && matches!(self.trigger, Some(ast::Trigger::DealsDamage(d)) if super::super::events::damage_to_opponent(d)) =>

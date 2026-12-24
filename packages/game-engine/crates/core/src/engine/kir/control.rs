@@ -946,7 +946,7 @@ impl Task {
         if let (
             Stage::Ask(AskKind::Choosing { .. }),
             Node::Choose {
-                domain: ChoiceDomain::Instructions { options },
+                domain: ChoiceDomain::Instructions { options, .. },
                 ..
             },
         ) = (&self.stage, node)
@@ -1016,8 +1016,8 @@ impl RulesTxn {
     /// perform; each option is a checked verb, judged by
     /// the same feasibility as an optional instruction.
     #[inline]
-    fn possible_options(&self, task: &Task, options: &[Node]) -> Result<Vec<u8>, String> {
-        possible_options(self, task, options)
+    fn possible_options(&self, task: &Task, domain: &ChoiceDomain) -> Result<Vec<u8>, String> {
+        possible_options(self, task, domain)
     }
 
     /// CR 700.3d: the cards this option puts in hand, even for an empty pile.
@@ -1034,10 +1034,17 @@ impl RulesTxn {
     }
 }
 
-fn possible_options(txn: &RulesTxn, task: &Task, options: &[Node]) -> Result<Vec<u8>, String> {
+fn possible_options(txn: &RulesTxn, task: &Task, domain: &ChoiceDomain) -> Result<Vec<u8>, String> {
+    let ChoiceDomain::Instructions {
+        options,
+        may_be_impossible,
+    } = domain
+    else {
+        return Err("the choice is not between instructions".into());
+    };
     let mut possible = Vec::new();
     for (index, option) in options.iter().enumerate() {
-        if txn.performable(task, option)? {
+        if *may_be_impossible || txn.performable(task, option)? {
             possible.push(u8::try_from(index).map_err(|_| "too many options")?);
         }
     }
@@ -1050,7 +1057,7 @@ fn instruction_option_objects(txn: &RulesTxn, index: u8) -> Option<Vec<ObjectId>
     let (node, _) = txn.node_at(task).ok()?;
     node.pile_pair()?;
     let Node::Choose {
-        domain: ChoiceDomain::Instructions { options },
+        domain: ChoiceDomain::Instructions { options, .. },
         ..
     } = node
     else {
@@ -1073,7 +1080,7 @@ fn instruction_option_label(txn: &RulesTxn, index: u8) -> Option<String> {
         return None;
     };
     let options = match domain {
-        ChoiceDomain::Instructions { options } => options,
+        ChoiceDomain::Instructions { options, .. } => options,
         // CR 701.38b: a vote's option is its printed word.
         ChoiceDomain::Words { words } => return words.get(usize::from(index)).cloned(),
         _ => return None,

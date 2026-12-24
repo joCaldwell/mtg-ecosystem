@@ -794,14 +794,18 @@ pub(super) fn lose_abilities(
                 .collect::<Result<_, _>>()?,
         },
         // CR 608.2d: "loses your choice of [keyword] or [keyword]".
-        ast::AbilityRemoval::Choice(choice)
-            if matches!(&*choice.count, ast::Amount::Fixed(one) if one.value == 1) =>
+        ast::AbilityRemoval::Choice(choice) if matches!(&*choice.count, ast::Amount::Fixed(one) if one.value == 1) =>
         {
             let announced = cx.program.targets.len();
             let chooser = pilot_player(cx, &choice.who)?;
             return choices::choose_one(cx, chooser, announced, &choice.options, |cx, keyword| {
                 let keywords = vec![bare_keyword_ability(keyword)?];
-                setter(cx, what, vec![Change::RemoveKeywords { keywords }], duration)
+                setter(
+                    cx,
+                    what,
+                    vec![Change::RemoveKeywords { keywords }],
+                    duration,
+                )
             });
         }
         _ => return Err(step("lose-abilities", &variant(removal))),

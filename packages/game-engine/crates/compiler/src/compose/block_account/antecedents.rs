@@ -577,7 +577,11 @@ impl Walker<'_> {
             Some((at, _)) => (at, true),
             None => ("", self.kind == "triggered" && self.trigger.is_some()),
         };
-        if triggered && step_of(&path[body.len()..]).is_some_and(first_instruction) {
+        let later_in_option = matches!(self.paths.faced_option(path), Some((_, 1..)));
+        if triggered
+            && !later_in_option
+            && step_of(&path[body.len()..]).is_some_and(first_instruction)
+        {
             return Ok(format!("{body}/trigger"));
         }
         let Some((prior, effect)) = self.paths.prior_quantity_step(path).map_err(no)? else {

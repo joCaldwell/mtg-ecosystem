@@ -199,7 +199,7 @@ impl StaticEffect {
             condition => condition,
         };
         match first {
-            Cond::ChoseWord { link, word } => Some((*link, word)),
+            Cond::ChoseWord { of, word } => Some((of.answer_link()?, word)),
             _ => None,
         }
     }

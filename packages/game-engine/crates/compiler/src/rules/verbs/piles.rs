@@ -125,6 +125,7 @@ pub(super) fn lower(
                         var: cx.vars.bind().id(),
                         chooser: ChoiceBy::decision(player),
                         domain: ChoiceDomain::Instructions {
+                            may_be_impossible: false,
                             options: vec![option(a.clone(), b.clone()), option(b, a)],
                         },
                         body: Box::new(Node::Seq(vec![])),

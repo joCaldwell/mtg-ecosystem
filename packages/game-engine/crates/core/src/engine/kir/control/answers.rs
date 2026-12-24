@@ -187,7 +187,7 @@ impl Task {
     }
 
     /// The value `of` names, when an enclosing choice gave it.
-    pub(super) fn answer(&self, of: &Ref) -> Option<&PickedValue> {
+    pub(in crate::engine) fn answer(&self, of: &Ref) -> Option<&PickedValue> {
         let Ref::Answer {
             of: Answered::Var { id },
             by,

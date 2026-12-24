@@ -169,6 +169,8 @@ pub(crate) enum Named {
     Objects(ChosenObjects),
     /// CR 607.2d: one player.
     Player,
+    /// CR 608.2d: one of the named words, read by "each friend".
+    Word,
 }
 
 impl Named {
@@ -466,6 +468,13 @@ pub(crate) fn the_chosen_player(lasting: bool) -> Option<PlayerExpr> {
         *named == Named::Player && !(lasting && matches!(of, kir::Answered::Var { .. }))
     })?;
     Some(PlayerExpr::Is { who: of })
+}
+
+/// CR 608.2d: that the player bound to `member` was given `word`.
+pub(crate) fn given_word(member: u32, word: &str) -> Option<kir::Cond> {
+    let (of, _) = as_member(member, || read_choice(|_, named| *named == Named::Word))?;
+    let word = word.to_owned();
+    Some(kir::Cond::ChoseWord { of, word })
 }
 
 /// Whether a resolution choice around these words names a type or a color.

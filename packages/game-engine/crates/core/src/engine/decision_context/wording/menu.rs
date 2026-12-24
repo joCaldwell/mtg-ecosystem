@@ -636,7 +636,7 @@ pub(super) fn compound_words(node: &Node, targets: &[TargetSpec], limit: usize) 
                 ValueDomain::Parity => "Choose odd or even".into(),
                 _ => inner(body, limit)?,
             },
-            ChoiceDomain::Instructions { options } if options.len() == 2 => {
+            ChoiceDomain::Instructions { options, .. } if options.len() == 2 => {
                 let [one, other] = [0, 1].map(|index| option_words(options, targets, index));
                 format!("{} or {}", one?, offers::uncapitalized(&other?))
             }

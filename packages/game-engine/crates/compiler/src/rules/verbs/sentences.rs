@@ -372,6 +372,38 @@ fn lower_sentence_steps<'a>(
             at += 1;
             continue;
         }
+        if let ast::Effect::VillainousChoice(faced) = s {
+            reads_only(s, &["who", "options"])?;
+            if reads(at..at + 1) {
+                return Err(unsupported("bindings", "unconsumed count binding"));
+            }
+            let _names = vars.names.scope();
+            let instruction = choices::faced(&mut cx, faced, |branch, slots, effects| {
+                append_spell_effects(branch, effects, block, slots, scope, context, vars)
+            })?;
+            program.instructions.push(instruction);
+            crate::references::lowered(s, program.instructions.len() - 1);
+            at += 1;
+            continue;
+        }
+        // CR 608.2d: the later sentences of the block read each word.
+        if let ast::Effect::ChooseFriendOrFoe(choice) = s {
+            reads_only(s, &["who", "players"])?;
+            if at + 1 != sentence.steps.len() || reads(at..at + 1) {
+                return Err(step("choose-friend-or-foe", "following_steps"));
+            }
+            let rest = &effects[effects.len() - sentences.len()..];
+            sentences.by_ref().for_each(drop);
+            let _names = vars.names.scope();
+            let instruction =
+                choices::friend_or_foe(&mut cx, choice, rest, |branch, slots, effects| {
+                    append_spell_effects(branch, effects, block, slots, scope, context, vars)
+                })?;
+            program.instructions.push(instruction);
+            crate::references::lowered(s, program.instructions.len() - 1);
+            at += 1;
+            continue;
+        }
         // CR 701.38a: a vote encloses every later sentence of its
         // block, the readers of its tally.
         if matches!(s, ast::Effect::Vote(_)) {

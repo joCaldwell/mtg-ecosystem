@@ -207,6 +207,27 @@ fn validate_choose_binding(
         // of its words.
         Node::Choose {
             var,
+            chooser: kir::ChoiceBy::Each { vote: false, .. },
+            domain: domain @ ChoiceDomain::Words { .. },
+            ..
+        } => {
+            let Some(Binding::Answers {
+                answers,
+                vote: None,
+            }) = task.bindings.get(var)
+            else {
+                return Err("invalid chosen word binding".into());
+            };
+            if !answers
+                .iter()
+                .all(|answer| crate::engine::kir::control::choosing::fits(answer, domain))
+            {
+                return Err("invalid chosen word binding".into());
+            }
+            scope.insert(*var, kir::RefKind::Word);
+        }
+        Node::Choose {
+            var,
             domain: ChoiceDomain::Words { words },
             ..
         } => {

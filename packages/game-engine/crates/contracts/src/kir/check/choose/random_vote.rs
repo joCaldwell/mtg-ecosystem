@@ -1,5 +1,4 @@
 //! Random outcomes (coin flips, die rolls, random picks) and voting choices.
-use std::collections::BTreeSet;
 
 use crate::Quantity;
 use crate::kir::check::{CardPool, KirError, RefKind, Walk, kind, unaudited};
@@ -112,11 +111,7 @@ impl Walk<'_, '_> {
             if !starting.is_you() {
                 return unaudited("a vote starts with its controller");
             }
-            let distinct: BTreeSet<_> = words.iter().collect();
-            if words.len() < 2
-                || distinct.len() != words.len()
-                || words.iter().any(String::is_empty)
-            {
+            if !crate::kir::distinct_words(words) {
                 return kind("a vote is between distinct named words");
             }
         }

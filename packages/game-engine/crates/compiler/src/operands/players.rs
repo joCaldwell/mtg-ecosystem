@@ -80,7 +80,12 @@ pub(crate) fn filtered_players(
     let who = PlayerExpr::Is {
         who: Ref::BoundVar { id: var },
     };
-    let condition = if crate::compose::reads_player_history(filter) {
+    let condition = if let (Some(word), ["friendOrFoe"]) =
+        (filter.friend_or_foe, &player_filter_fields(filter)[..])
+    {
+        crate::operands::scope::given_word(var, word.as_str())
+            .ok_or_else(|| operand("player", "friendOrFoe"))?
+    } else if crate::compose::reads_player_history(filter) {
         crate::compose::player_history(
             filter,
             kir::HistoryPlayer::BoundVar { id: var },

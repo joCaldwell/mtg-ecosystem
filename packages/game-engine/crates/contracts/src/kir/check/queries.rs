@@ -348,7 +348,7 @@ fn visit_verbs_in<'a>(node: &'a Node, enter_triggers: bool, visit: &mut impl FnM
         | Node::UnlessPays { node, .. }
         | Node::IfPays { node, .. } => visit_verbs_in(node, enter_triggers, visit),
         Node::Choose {
-            domain: ChoiceDomain::Instructions { options },
+            domain: ChoiceDomain::Instructions { options, .. },
             body,
             ..
         } => {

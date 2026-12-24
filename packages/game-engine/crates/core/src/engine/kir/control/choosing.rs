@@ -102,8 +102,8 @@ fn offer(txn: &RulesTxn, task: &Task, choice: &Choice<'_>, asked: Asked) -> Resu
             kind: ValueDomain::CounterKind,
         } => ask(!task.movable_kinds(txn)?.is_empty()),
         ChoiceDomain::Value { .. } | ChoiceDomain::Words { .. } => Offer::Ask,
-        ChoiceDomain::Instructions { options } => {
-            ask(!txn.possible_options(task, options)?.is_empty())
+        ChoiceDomain::Instructions { .. } => {
+            ask(!txn.possible_options(task, choice.domain)?.is_empty())
         }
         // CR 608.2d: a member who can't act is not offered the action.
         ChoiceDomain::Players { .. } if choice.yes_or_no() => {
@@ -598,16 +598,21 @@ fn picked(
         ChoiceDomain::Value { kind } => picked_value(txn, task, kind, &input).map(Picked::Value),
         ChoiceDomain::Words { words } => match input.one()? {
             Candidate::Instruction { index } if usize::from(*index) < words.len() => {
-                Ok(Picked::Option(u32::from(*index)))
+                Ok(if choice.vote() {
+                    Picked::Option(u32::from(*index))
+                } else {
+                    let word = words[usize::from(*index)].clone();
+                    Picked::Value(PickedValue::Word { word })
+                })
             }
             _ => Err("expected one of the named words".into()),
         },
-        ChoiceDomain::Instructions { options } => {
+        ChoiceDomain::Instructions { .. } => {
             let Candidate::Instruction { index } = *input.one()? else {
                 return Err("expected an instruction option".into());
             };
             // CR 608.2d: the answer is one of the options offered.
-            if !txn.possible_options(task, options)?.contains(&index) {
+            if !txn.possible_options(task, choice.domain)?.contains(&index) {
                 return Err("instruction option not possible".into());
             }
             if node.pile_pair().is_some()
@@ -863,6 +868,9 @@ pub(super) fn fits(answer: &ChoiceAnswer, domain: &ChoiceDomain) -> bool {
     answer.picked.is_canonical()
         && match (&answer.picked, domain) {
             (Picked::Value(value), ChoiceDomain::Value { kind }) => value.within(kind),
+            (Picked::Value(PickedValue::Word { word }), ChoiceDomain::Words { words }) => {
+                words.contains(word)
+            }
             (Picked::Option(index), ChoiceDomain::Words { words }) => {
                 (*index as usize) < words.len()
             }

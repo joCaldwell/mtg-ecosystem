@@ -87,11 +87,10 @@ pub enum Cond {
     DayNight {
         is: DayNight,
     },
-    /// CR 614.12c, 607.2m: whether `word` is the source's last answer to its
-    /// choosing ability `link`: whether the abilities that anchor word marks
-    /// exist.
+    /// CR 607.2m, 608.2d, 614.12c: whether `word` is the answer `of` names:
+    /// "each friend", or whether the abilities an anchor word marks exist.
     ChoseWord {
-        link: u32,
+        of: Ref,
         word: String,
     },
     Not {
@@ -239,10 +238,16 @@ pub enum ChoiceDomain {
     /// One public value of a kind (CR 608.2d), not an object.
     Value { kind: ValueDomain },
     /// CR 608.2d: one of `options`, each an instruction, chosen while
-    /// resolving. Only an option that is possible now can be chosen; when
-    /// none is, the choice does nothing. The chosen option is performed;
-    /// nothing is bound, so the enclosing `Choose`'s body is empty.
-    Instructions { options: Vec<Node> },
+    /// resolving. Only an option that is possible now can be chosen, and when
+    /// none is, the choice does nothing, unless it `may_be_impossible`
+    /// (CR 701.55b: as much of the chosen one is done as is possible). The
+    /// chosen option is performed; nothing is bound, so the enclosing
+    /// `Choose`'s body is empty.
+    Instructions {
+        options: Vec<Node>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        may_be_impossible: bool,
+    },
     /// One member of `set` with each of `types`, picked in that order
     /// (CR 101.4c); a type no member has is skipped, and a member already
     /// picked may be picked again for a later type (Tragic Arrogance and
@@ -262,9 +267,10 @@ pub enum ChoiceDomain {
         #[serde(default, skip_serializing_if = "is_false")]
         up_to: bool,
     },
-    /// CR 701.38b: one of two named words, cast as a ballot by each voter
-    /// of a choice whose [`ChoiceBy::Each`] is a vote. The tally is bound as `var` and read only
-    /// through [`super::Amount::Votes`].
+    /// CR 608.2d, 701.38b: one of the named words. Each voter of a choice
+    /// whose [`ChoiceBy::Each`] is a vote casts one as a ballot, and the tally
+    /// is read only through [`super::Amount::Votes`]; any other answer is read
+    /// by [`Cond::ChoseWord`].
     Words { words: Vec<String> },
 }
 

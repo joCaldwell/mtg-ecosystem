@@ -158,9 +158,13 @@ pub fn optional_feasible(node: &Node) -> bool {
         // CR 608.2d: an instruction choice is possible when one of its
         // options is, so each option's possibility must be readable.
         Node::Choose {
-            domain: ChoiceDomain::Instructions { options },
+            domain:
+                ChoiceDomain::Instructions {
+                    options,
+                    may_be_impossible,
+                },
             ..
-        } => options.iter().all(optional_feasible),
+        } => *may_be_impossible || options.iter().all(optional_feasible),
         Node::Do(verb) => optional_feasible_evaluated(verb),
         _ => false,
     }

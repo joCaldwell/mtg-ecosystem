@@ -113,8 +113,9 @@ impl<'a> Kept<'a> {
     }
 
     /// CR 614.12c: whether `word` is a kept answer.
-    pub(in crate::engine) fn has_word(self, link: u32, word: &str) -> bool {
-        matches!(self.value(link), Some(PickedValue::Word { word: kept }) if kept == word)
+    pub(in crate::engine) fn has_word(self, of: &mtg_contracts::kir::Ref, word: &str) -> bool {
+        let value = of.answer_link().and_then(|link| self.value(link));
+        matches!(value, Some(PickedValue::Word { word: kept }) if kept == word)
     }
 }
 
