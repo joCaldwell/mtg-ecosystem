@@ -34,7 +34,8 @@ export const costText = (cost: ManaCost): string => costSymbols(cost).map(({ sym
 export const costTotal = (cost: ManaCost): bigint =>
   (cost.parts ?? []).reduce((sum, { amount }) => sum + BigInt(amount), BigInt(cost.generic) + BigInt(cost.colored.length));
 
-type PoolMana = Pick<View['players'][number]['mana'][number], 'color' | 'amount' | 'rule' | 'marks' | 'until'>;
+type HeldMana = View['players'][number]['mana'][number];
+export type PoolMana = Pick<HeldMana, 'color' | 'amount' | 'until'> & { readonly rule?: HeldMana['rule'] | undefined; readonly marks?: HeldMana['marks'] | undefined };
 /** What a source was, in a sentence and as a word beside its mana; and the wider mark each one says already. */
 const SOURCES: Record<NonNullable<PoolMana['marks']>[number], { readonly from: string; readonly word: string; readonly within?: 'artifact' | 'land' }> = {
   snow: { from: 'a snow source', word: 'Snow' }, artifact: { from: 'an artifact', word: 'Artifact' }, creature: { from: 'a creature', word: 'Creature' },

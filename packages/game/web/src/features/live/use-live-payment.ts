@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { PLAY_MANA, type PlayCard, type PlayManaChoice, type PlayManaColor, type PlayManaPool, type PlayReserveMana } from '@multiverse/game-ui';
+import { PLAY_MANA, type PlayCard, type PlayManaChoice, type PlayManaPool, type PlayReserveMana } from '@multiverse/game-ui';
 import type { DecisionCompletion, DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
 import { adviceAt, announce, autoPayState, costParts, finishAnswer, hybridPick, hybridToken, loadAdvice, optionCostText, paidRows, paysPart, paymentAnchor, anchorKey, paymentSources, planEffects, productions, reservePicks, heldMana, heldPicks, samePart, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type CostPart, type PaidRow, type Pilot, type PlannedMana, type Production, type HeldMana } from '../../decisions/payment.ts';
 import type { LateSpace } from '../../decisions/late-space.ts';
-import { costSymbols, costText, manaNote, manaPool, manaWord, partKey, partSymbol, unasked } from '../../mana/cost.ts';
+import { costSymbols, costText, manaNote, manaPool, manaWord, partKey, partSymbol, unasked, type PoolMana } from '../../mana/cost.ts';
 import { partWords } from '../../presentation/live-mana.ts';
 import type { TableOption, TablePick } from '../../decisions/table-choice.ts';
 import type { LiveDecisionDraft } from '../../session/live-decision.ts';
@@ -21,7 +21,7 @@ const isFor = (pick: HandPick, id: string) => isProduction(pick) ? pick.plan.sou
 /** The note a question leaves when it ends a run mid-payment. */
 const PAUSED = 'Payment paused';
 /** One kind of the reserve's mana; `group` is its place in the payment's pool, if this payment may spend it. */
-type ManaKind = Pick<View['players'][number]['mana'][number], 'key' | 'color' | 'amount' | 'rule' | 'marks'> & { readonly group?: number | undefined };
+type ManaKind = Omit<PoolMana, 'until'> & { readonly key: string; readonly group?: number | undefined };
 /** The rule on mana this payment makes, which core tells only that it has one. */
 const MADE = { key: 'made', label: 'Spend only on some costs', short_label: 'for some costs' };
 /** The cost symbol the player chose to pay next: its part, and which of that color's symbols. */
