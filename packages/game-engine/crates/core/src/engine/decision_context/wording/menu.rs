@@ -4,12 +4,12 @@
 use super::{PROMPT_LIMIT, choices, colour, counter_name, nouns, offers, title};
 use crate::engine::{CreatureRestriction, Quantity, TargetDomain, TargetSpec};
 use mtg_contracts::kir::{
-    Amount, Atom, Change, ChoiceDomain, ClearedStatus, ColorsValue, CombatAct, CombatObstacle,
-    CombatOther, CombatRule, CombatSays, DayNight, EventChange, Fixed, InspectSource,
-    InspectVisibility, InstallableRule, KeywordAction, Lasting, LibraryPartitionDestination, Node,
-    ObjectDesignation, PlayAction, PlayerCounterKind, PlayerDesignation, PlayerExpr, PlayerResult,
-    Ref, ReplacedEvent, SearchSpec, SelectionZone, SetExpr, SpellCostChange, SpellRuleGift,
-    TokenPart, TokenSpec, TurnPart, ValueDomain, Verb, ZoneExpr,
+    Amount, Atom, CardPick, Change, ChoiceDomain, ClearedStatus, ColorsValue, CombatAct,
+    CombatObstacle, CombatOther, CombatRule, CombatSays, DayNight, EventChange, Fixed,
+    InspectSource, InspectVisibility, InstallableRule, KeywordAction, Lasting,
+    LibraryPartitionDestination, Node, ObjectDesignation, PlayAction, PlayerCounterKind,
+    PlayerDesignation, PlayerExpr, PlayerResult, Ref, ReplacedEvent, SetExpr, SpellCostChange,
+    SpellRuleGift, TokenPart, TokenSpec, TurnPart, ValueDomain, Verb, ZoneExpr,
 };
 use mtg_view::{keyword_name, keyword_text};
 
@@ -181,32 +181,45 @@ fn player_action(
 
 /// CR 608.2c-d: "Put a land card from your hand into play": the cards you
 /// choose from your own hand or graveyard, then without "card" after a type.
-pub(super) fn chosen_cards(
-    player: &PlayerExpr,
-    search: &SearchSpec,
-    to: &str,
-) -> Option<[Option<String>; 2]> {
+pub(super) fn chosen_cards(pick: &CardPick<'_>, to: &str) -> Option<[Option<String>; 2]> {
     let to = to.strip_prefix("Put ")?;
-    let from = match search.from {
-        SelectionZone::Hand => "hand",
-        SelectionZone::Graveyard => "graveyard",
-        SelectionZone::Library => return None,
-    };
-    let max = search.maximum.as_fixed()?.to_u32()?;
-    if !player.is_you() || search.group.is_some() {
+    let from = if pick.hidden() { "hand" } else { "graveyard" };
+    let max = pick.maximum.as_fixed()?.to_u32()?;
+    if !pick.player.is_you() || !pick.of.is_you() {
         return None;
     }
-    let min = if search.optional && max > 1 { 0 } else { max };
+    let min = if max > 1 {
+        pick.minimum.as_fixed()?.to_u32()?
+    } else {
+        max
+    };
     let words = |base| {
-        let noun = nouns::object_noun(&search.filter, base)?;
+        let noun = nouns::object_noun(pick.filter, base)?;
         Some(format!(
             "Put {} from your {from} {to}",
             noun.between(min, max)
         ))
     };
-    let typed = (search.filter.0.iter())
-        .any(|atom| matches!(atom, Atom::Type { .. } | Atom::AnyType { .. }));
+    let typed =
+        (pick.filter.0.iter()).any(|atom| matches!(atom, Atom::Type { .. } | Atom::AnyType { .. }));
     Some([words("card"), typed.then(|| words("permanent")).flatten()])
+}
+
+/// The menu words for a step that is one action: an instruction, or a pick of
+/// cards that then move.
+pub(super) fn action_words(step: &Node, targets: &[TargetSpec], limit: usize) -> Option<String> {
+    if let Some(verb) = step.verb() {
+        return verb_words(verb, targets, limit);
+    }
+    let pick = step.card_pick()?;
+    let to = choices::destination(pick.to?);
+    let words = chosen_cards(&pick, to).into_iter().flatten().flatten();
+    Some(
+        words
+            .into_iter()
+            .find(|words| words.chars().count() <= limit)
+            .unwrap_or_else(|| to.into()),
+    )
 }
 
 /// The menu words for one instruction, or `None` when no short words are
@@ -368,16 +381,7 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         Verb::Sacrifice { player, .. } => player_action(player, targets, "Sacrifice", "sacrifices")
             .unwrap_or_else(|| "Make a player sacrifice".into()),
         Verb::AddMana { .. } => "Add mana".into(),
-        Verb::Search { search, .. } if search.from.is_library() => "Search library".into(),
-        Verb::Search { player, search } => {
-            let to = choices::destination(&search.to);
-            chosen_cards(player, search, to)
-                .into_iter()
-                .flatten()
-                .flatten()
-                .find(fits)
-                .unwrap_or_else(|| to.into())
-        }
+        Verb::Search { .. } => "Search library".into(),
         Verb::Counter { what } => match what {
             Ref::Target { slot } => target("Counter", *slot),
             _ => None,
@@ -578,10 +582,10 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
 pub(super) fn compound_words(node: &Node, targets: &[TargetSpec], limit: usize) -> Option<String> {
     let inner = |node: &Node, limit| {
         let step = offers::first_step(node);
-        match step.verb() {
-            Some(verb) => verb_words(verb, targets, limit),
+        action_words(step, targets, limit).or_else(|| match step.verb() {
+            Some(_) => None,
             None => compound_words(step, targets, limit),
-        }
+        })
     };
     Some(match node {
         // CR 732.1: whichever it is, it becomes the other.
@@ -786,9 +790,8 @@ pub(in crate::engine) fn option_words(
     index: usize,
 ) -> Option<String> {
     let words = |option: &Node, limit| {
-        let verb = option.verb()?;
-        counted_words(verb, targets)
-            .or_else(|| verb_words(verb, targets, limit))
+        (option.verb().and_then(|verb| counted_words(verb, targets)))
+            .or_else(|| action_words(option, targets, limit))
             .or_else(|| offers::action_words(option).map(|words| words.1.into()))
     };
     let short = words(options.get(index)?, 0)?;

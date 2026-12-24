@@ -32,15 +32,16 @@ fn reveal_until_battlefield_tapped_hand_and_full_library_miss() {
                 owner,
                 cards,
                 end,
-                random,
+                order,
             } => {
-                placed.push((*owner, cards.clone(), *end, *random));
+                placed.push((*owner, cards.clone(), *end, *order));
             }
             ProposedEvent::Move { object, .. } => assert!(!rest.contains(object)),
             _ => {}
         }
     }
-    let [(PlayerId(0), cards, LibraryEnd::Bottom, true)] = placed.as_slice() else {
+    let [(PlayerId(0), cards, LibraryEnd::Bottom, LibraryOrdering::Random)] = placed.as_slice()
+    else {
         panic!("expected one random bottom placement: {placed:?}");
     };
     let mut cards = cards.clone();

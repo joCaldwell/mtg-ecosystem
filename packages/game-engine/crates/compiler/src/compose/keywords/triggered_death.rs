@@ -125,6 +125,8 @@ pub(super) fn death_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                             amount: kir::Amount::fixed(1),
                         }],
                         attacking: None,
+                        attached: None,
+                        changes: vec![],
                     },
                 }),
                 block,

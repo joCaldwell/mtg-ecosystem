@@ -2,8 +2,7 @@
 use crate::Quantity;
 use crate::kir::{
     Amount, Change, ChangeOp, ChoiceDomain, CombatScope, Edges, Fixed, InspectSource,
-    InspectVisibility, Lasting, Node, SelectionZone, SetExpr, SubtypeFamily, Verb, ZoneExpr,
-    bound_reads,
+    InspectVisibility, Lasting, Node, SetExpr, SubtypeFamily, Verb, ZoneExpr, bound_reads,
 };
 
 use super::{Evaluated, EvaluatedVerb, kept_step};
@@ -35,8 +34,9 @@ use super::{Evaluated, EvaluatedVerb, kept_step};
 ///   not offered when it would create none.
 /// * Proliferate: always possible, since choosing none is legal (CR
 ///   701.34a).
-/// * A hidden-zone search is its own selection, not a separate yes/no
-///   question that would reveal whether a hidden card matched (CR 402.3).
+/// * A pick from a hand or graveyard is its own question, where choosing none
+///   declines; a separate yes/no would tell whether a hidden card matched
+///   (CR 402.3).
 /// * A later step that moves an earlier step's result is decided once that
 ///   step is.
 pub fn optional_feasible(node: &Node) -> bool {
@@ -50,27 +50,11 @@ pub fn optional_feasible(node: &Node) -> bool {
         // CR 700.3, 701.20a: an optional split or the reveal and
         // split together depends only on a nonempty public prefix.
         node if node.pile_source().is_some() => true,
+        // CR 701.20a, 701.20e: a look or a reveal needs only a card to show,
+        // whatever it is.
         Node::Inspect {
-            var,
-            source: InspectSource::LibraryTop { until: None, .. },
-            visibility: InspectVisibility::Public,
-            body,
-            ..
-        } if matches!(body.as_ref(), Node::Seq(steps)
-            if matches!(steps.as_slice(), [split] if split.pile_source() == Some(*var))) =>
-        {
-            true
-        }
-        // CR 701.20a: a reveal "until" needs only a card to reveal, whatever
-        // it finds.
-        Node::Inspect {
-            source:
-                InspectSource::LibraryTop {
-                    player,
-                    until: Some(_),
-                    ..
-                },
-            visibility: InspectVisibility::Public,
+            source: InspectSource::LibraryTop { player, .. } | InspectSource::Hand { player },
+            visibility: InspectVisibility::Public | InspectVisibility::Private,
             ..
         } => !player.is_group(),
         // CR 701.20a: revealing cards already looked at is possible
@@ -188,7 +172,6 @@ fn optional_feasible_evaluated(verb: &Verb) -> bool {
         match (signature.verb, operands) {
             // CR 608.2d: taking none is already part of that choice.
             _ if operands.up_to() => false,
-            (V::Search, Evaluated::Search { search, .. }) => search.from == SelectionZone::Library,
             // CR 111.2: one player creates them.
             (V::CreateTokens, Evaluated::Tokens { controller, .. }) => !controller.is_group(),
             (
@@ -222,6 +205,7 @@ fn optional_feasible_evaluated(verb: &Verb) -> bool {
                 | V::ExchangeControl
                 | V::ClearStatus
                 | V::Destroy
+                | V::Search
                 | V::Shuffle
                 | V::Counter
                 | V::PartitionLibrary,
@@ -261,7 +245,6 @@ pub fn records_decision(node: &Node) -> bool {
         // "Draw up to N" records a count, not a decision (CR 107.1c).
         Node::Optional { chooser, up_to, .. } => !chooser.is_group() && !*up_to,
         Node::Choose { .. } => node.decided_choice().is_some(),
-        Node::Do(_) => node.decided_search().is_some(),
         Node::Attempt { .. } | Node::IfPays { .. } | Node::UnlessPays { .. } => true,
         _ => false,
     }

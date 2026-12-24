@@ -942,6 +942,9 @@ impl Task {
             ),
             _ => return None,
         };
+        // CR 101.4a: a card picked from a hand stays hidden until every
+        // player has picked; the turn order says who has.
+        let picks = if node.picks_from_hand() { &[] } else { picks };
         let member = *remaining.first()?;
         Some(PublicChoice {
             chooser: decider.unwrap_or(member),
@@ -1134,14 +1137,19 @@ fn instruction_option_label(txn: &RulesTxn, index: u8) -> Option<String> {
             return Some(text);
         }
     }
-    if let Some(Verb::Move { to, .. }) = option {
-        match to {
-            mtg_contracts::kir::Destination::OwnerLibraryTop => return Some("Top".into()),
-            mtg_contracts::kir::Destination::OwnerLibraryBottom => return Some("Bottom".into()),
-            mtg_contracts::kir::Destination::OwnerLibraryNth { depth } => {
+    if let Some(Verb::Move {
+        to: mtg_contracts::kir::Destination::Library { at, .. },
+        ..
+    }) = option
+    {
+        use mtg_contracts::kir::LibraryPlace;
+        match at {
+            LibraryPlace::Top => return Some("Top".into()),
+            LibraryPlace::Bottom => return Some("Bottom".into()),
+            LibraryPlace::Nth { depth } => {
                 return Some(crate::engine::effects::display::from_top(*depth));
             }
-            _ => {}
+            LibraryPlace::Shuffled { .. } => {}
         }
     }
     let targets = &txn

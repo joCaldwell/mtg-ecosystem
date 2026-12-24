@@ -514,8 +514,7 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
             .is_empty(),
         Node::Inspect {
             viewer,
-            source: source @ InspectSource::LibraryTop { .. },
-            visibility: InspectVisibility::Public,
+            source: source @ (InspectSource::LibraryTop { .. } | InspectSource::Hand { .. }),
             ..
         } if mtg_contracts::kir::optional_feasible(node) => txn
             .inspected_cards(task, viewer, source)?

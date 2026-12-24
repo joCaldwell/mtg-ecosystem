@@ -43,11 +43,11 @@ pub(crate) use queries::{
 pub(crate) use tracking::{
     PrefixPick, bind_payment_x, bound_payment_x, defer_x_to_payment, each_player_performs,
     enclosed, hand_inspection, inspected, inspected_owner, inspected_prefix, inspection,
-    instruction_enclosing, instruction_of, is_prefix, library_cards, lowered, lowered_again,
-    lowered_steps, name_event_spell, objects_step, own_program, payment_binds_x, payment_reads_x,
-    payment_x, performed_producer, performed_reflexive, picked_from_prefix, prefix_count,
-    prefix_picks, printed_payment_x, remainder, selected, selection_of, slot_of_selection,
-    step_path,
+    instruction_enclosing, instruction_of, is_prefix, library_cards, looked_by, looker, lowered,
+    lowered_again, lowered_steps, name_event_spell, objects_step, own_program, payment_binds_x,
+    payment_reads_x, payment_x, performed_producer, performed_reflexive, picked_from_prefix,
+    prefix_count, prefix_picks, printed_payment_x, remainder, selected, selection_of,
+    slot_of_selection, step_path,
 };
 
 /// The account's entry for one node.
@@ -138,6 +138,9 @@ struct Table {
     /// player whose cards they are, and whether they are a whole hand: a
     /// later "it" or "that card" reads them.
     inspected: HashMap<String, (u32, mtg_contracts::kir::PlayerExpr, bool)>,
+    /// CR 701.20e: the one player who sees the cards of each inspection or
+    /// choice that is not a reveal, by bound variable.
+    lookers: Vec<(u32, mtg_contracts::kir::PlayerExpr)>,
     /// The inspections of a library's top cards (CR 401.2, 701.20a,
     /// 701.20e), by bound variable, with a fixed number of cards inspected.
     prefixes: Vec<(u32, Option<u32>)>,

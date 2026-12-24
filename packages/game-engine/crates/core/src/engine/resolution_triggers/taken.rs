@@ -139,6 +139,11 @@ pub(super) fn take_entries(
                 let of = of.kept_id().ok_or("a trigger takes no cost's entry")?;
                 step_entry(txn, frame, id, of)?
             }
+            TakeFrom::SourceSuccessor => {
+                let entry = txn.entry(frame.stack_id)?;
+                let owner = |id: ObjectId| txn.state.rules.cards[&id.card].owner;
+                (txn.source_successor(entry)?).map(|card| Taken::objects(id, [(card, owner(card))]))
+            }
             TakeFrom::Became => return Err("only a resolving spell becomes an object".into()),
         };
         found |= taken.is_some();
@@ -313,6 +318,16 @@ pub(super) fn validate_taken(
                             && (next.face.is_front() || reached == Zone::Battlefield)
                     })
                     && members.next().is_none()
+            }
+            // CR 400.7f: the Aura's next object, while it was still there.
+            TakeFrom::SourceSuccessor => {
+                let source = row.card_source()?;
+                taken.reached().is_none()
+                    && (taken.members().next().is_some() || may_be_empty(row, trigger))
+                    && taken.members().all(|next| {
+                        next.card == source.card
+                            && source.incarnation.checked_add(1) == Some(next.incarnation)
+                    })
             }
             // CR 603.7c: the bound target while the creator is on the stack.
             TakeFrom::Target { slot } => {

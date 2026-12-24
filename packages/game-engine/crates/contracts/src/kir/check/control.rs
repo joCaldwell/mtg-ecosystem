@@ -181,16 +181,7 @@ impl Walk<'_, '_> {
     /// leaves one library a card smaller.
     /// Any other uncapped repeat rejects as `repeat:unbounded`.
     fn repeat_terminates(nodes: &[Node], again: &Cond) -> Result<(), KirError> {
-        let library = |to: &Destination| {
-            matches!(
-                to,
-                Destination::OwnerLibraryTop
-                    | Destination::OwnerLibraryBottom
-                    | Destination::OwnerLibraryNth { .. }
-                    | Destination::OwnerLibraryBottomRandom
-                    | Destination::OwnerLibraryShuffled
-            )
-        };
+        let library = |to: &Destination| matches!(to, Destination::Library { .. });
         let takes_top = matches!(
             nodes.first().and_then(Node::verb),
             Some(Verb::ExileLibraryTop { until: None, .. } | Verb::Mill { .. })
@@ -323,11 +314,18 @@ impl Walk<'_, '_> {
             self.counted_pool = Some(var);
         }
         if graveyard {
-            self.graveyard_pools.push(var);
+            self.card_pools.push(CardPool {
+                var,
+                hand: false,
+                command: false,
+                taker: None,
+                owner: None,
+                creature: false,
+            });
         }
         let result = self.nested_with(body, true, false);
         if graveyard {
-            self.graveyard_pools.pop();
+            self.card_pools.pop();
         }
         self.counted_pool = None;
         self.linked_pool = None;

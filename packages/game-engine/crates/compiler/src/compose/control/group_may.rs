@@ -18,6 +18,29 @@ pub(super) fn chooser(site: &Site<'_>, path: &str) -> Option<PlayerExpr> {
 /// `body`, whose steps each act as `group`, performed by the members who
 /// accept.
 pub(super) fn lower(vars: &VarIds, group: PlayerExpr, body: Node) -> Result<Node, Failure> {
+    let mut body = body;
+    // CR 101.4a, 608.2d: each player's own pick of one is the whole question:
+    // picking none declines, and a yes/no would tell what a hand holds.
+    if let Node::Choose {
+        chooser:
+            kir::ChoiceBy::Each {
+                players,
+                decider: None,
+                ..
+            },
+        domain: kir::ChoiceDomain::Objects {
+            minimum, maximum, ..
+        },
+        ..
+    } = &mut body
+        && *players == group
+    {
+        if *maximum != kir::Amount::fixed(1) {
+            return reject("optional_group_pick");
+        }
+        *minimum = kir::Amount::fixed(0);
+        return Ok(body);
+    }
     let (member, accepted, filter) = (vars.bind(), vars.bind(), vars.bind());
     let bound = |id| PlayerExpr::Is {
         who: Ref::BoundVar { id },
@@ -30,7 +53,6 @@ pub(super) fn lower(vars: &VarIds, group: PlayerExpr, body: Node) -> Result<Node
             players: bound(accepted.id()),
         }),
     };
-    let mut body = body;
     let steps = match &mut body {
         Node::Seq(steps) => steps.as_mut_slice(),
         step => std::slice::from_mut(step),
@@ -109,8 +131,6 @@ fn act(verb: &mut Verb, group: &PlayerExpr, acting: &PlayerExpr) -> bool {
                 to,
                 group: None,
                 reveal: _,
-                from: _,
-                optional: _,
             } = search
             else {
                 return false;
@@ -125,6 +145,8 @@ fn act(verb: &mut Verb, group: &PlayerExpr, acting: &PlayerExpr) -> bool {
                     counters,
                     attacking: None,
                     face: kir::EntryFace::Front,
+                    attached: None,
+                    changes: _,
                 } if counters.is_empty() && controller == group => *controller = acting.clone(),
                 kir::Destination::OwnerHand | kir::Destination::OwnerGraveyard => {}
                 _ => return false,
