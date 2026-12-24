@@ -208,6 +208,9 @@ struct Planner<'a> {
     /// Whether what makes only {C} pays generic mana before what makes a
     /// color: nothing else the seat holds asks for {C}.
     colorless_first: bool,
+    /// The most symbols of each color that one other card in the seat's own
+    /// hand asks for.
+    hand: BTreeMap<Color, usize>,
 }
 pub fn repeated_amount(
     operand: &Amount,
@@ -775,6 +778,17 @@ impl Planner<'_> {
                     && self.has_output(source, deficit)
             };
             let short = self.short_of(cost, nested);
+            // How far the open sources of a color that the hand asks for fall
+            // short of it.
+            let mut asked = BTreeMap::new();
+            for (color, need) in &self.hand {
+                work.charge(self.sources.len())?;
+                let able: BTreeSet<_> = (self.sources.iter())
+                    .filter(|source| self.open(source) && source.colors.contains(color))
+                    .map(|source| source.object_index)
+                    .collect();
+                asked.insert(*color, *need as i64 - able.len() as i64);
+            }
             let sources = || self.sources.iter().enumerate();
             let chosen = sources()
                 .filter(|(index, source)| usable(*index, source, deficit))
@@ -787,13 +801,18 @@ impl Planner<'_> {
                     // What it pays of the whole cost, beside its own. The
                     // simulator's policies don't look at it.
                     let mut pays = Quantity::zero();
-                    if self.careful {
-                        pays.add(&output);
-                        pays.multiply(&Quantity::from(symbols.len() as i64));
+                    let mut wasted = Quantity::zero();
+                    if self.careful || self.keeps {
+                        let mut net = output.clone();
+                        net.multiply(&Quantity::from(symbols.len() as i64));
                         if let Some(own) = &source.cost {
-                            pays.subtract(&own.total());
+                            net.subtract(&own.total());
                         }
-                        pays = pays.min(short.clone());
+                        if self.careful {
+                            pays = net.clone().min(short.clone());
+                        }
+                        net.subtract(&short);
+                        wasted = net.max(Quantity::zero());
                     }
                     let pays = std::cmp::Reverse(pays);
                     for symbol in symbols {
@@ -822,6 +841,7 @@ impl Planner<'_> {
                                 .map(|creature| creature == CreaturePayer::Other),
                         ),
                         (
+                            wasted,
                             std::cmp::Reverse(useful),
                             deficit.is_none().then(|| pays.clone()),
                         ),
@@ -832,6 +852,9 @@ impl Planner<'_> {
                                 && deficit.is_none()
                                 && source.creature.is_none()
                                 && source.colors == [Color::C]),
+                            (source.colors.iter())
+                                .filter_map(|color| asked.get(color))
+                                .max(),
                             source.flex,
                         ),
                         (source.land != self.careful, pays),
@@ -2387,6 +2410,7 @@ fn plan_quote(
         by_class: false,
         targets: BTreeSet::new(),
         colorless_first: false,
+        hand: BTreeMap::new(),
     };
     planner
         .plan_cost(cost, &mut Work::default())?

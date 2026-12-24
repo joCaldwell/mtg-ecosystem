@@ -874,6 +874,23 @@ fn payment_advice_pays_what_it_names() {
             "cast 0",
             "",
         ),
+        (
+            // The Forest leaves nothing over.
+            &[record!("7c427c3d-ecd8-45ef-bebd-8f10f4a311db")][..],
+            "any; 0H Llanowar Elves; 0B Gaea's Cradle; 0B Grizzly Bears*4; 0B Forest*2",
+            "cast 0",
+            "chk tap 1=n",
+        ),
+        (
+            // The other card in hand needs both Swamps.
+            &[
+                record!("c97361b5-af16-4a7b-af85-a429dbaf4ad2"),
+                record!("c6207f6a-a624-4754-88f5-dbe700c841ff"),
+            ][..],
+            "any; 0H Mind Stone; 0H Sign in Blood; 0B Swamp*2; 0B Mountain*3",
+            "cast 0",
+            "chk tap 2=n; chk tap 3=n",
+        ),
     ] {
         let mut g = setup(cards, board);
         exec(&mut g, steps);

@@ -900,7 +900,20 @@ fn plan(
                     && (object.characteristics.as_ref())
                         .is_some_and(|card| card.mana_cost.colored.contains(&Color::C))
             }),
+        hand: BTreeMap::new(),
     };
+    for object in &view.objects {
+        if object.zone == (Zone::Hand { owner: view.viewer })
+            && let Some(card) = &object.characteristics
+        {
+            work.charge(1 + card.mana_cost.colored.len())?;
+            for color in &card.mana_cost.colored {
+                let count = card.mana_cost.colored.iter().filter(|c| *c == color);
+                let most = planner.hand.entry(*color).or_default();
+                *most = count.count().max(*most);
+            }
+        }
+    }
     let start = planner.save();
     let first = match attempt(&mut planner, payment, &offered, work)? {
         Some(first) => life_covers(payment, &offered, &first.plan)?.then_some(first),
