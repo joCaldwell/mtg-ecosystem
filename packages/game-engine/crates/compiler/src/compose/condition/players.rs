@@ -2,7 +2,7 @@
 
 use mtg_contracts::kir::{self, Cmp, Cond, PlayerExpr};
 
-use super::{ReadAt, Site, bound, compared, fixed, fixed_compare, is_zone, not, require};
+use super::{Site, bound, compared, fixed, fixed_compare, is_zone, not, require};
 use crate::ast;
 use crate::compose::{Failure, present_fields};
 
@@ -58,8 +58,7 @@ pub(super) fn cards_in_hand(
         let of = &count.of;
         require(
             site,
-            site.at == ReadAt::Resolution
-                && present_fields(of) == ["cls", "zone"]
+            present_fields(of) == ["cls", "zone"]
                 && of.cls == Some(ast::ObjectFilterCls::Card)
                 && of
                     .zone
@@ -88,8 +87,7 @@ pub(super) fn life_total(
     // CR 119.1, 603.4: "if that opponent has more life than another of
     // your opponents": some opponent has less. That player, who never
     // has less life than themself, needs no exclusion.
-    if site.at == ReadAt::Source
-        && let ast::Amount::LifeTotal(total) = life.comparison.value.as_ref()
+    if let ast::Amount::LifeTotal(total) = life.comparison.value.as_ref()
         && let Some(than) = another_opponent(&total.of)
     {
         let ast::ConditionLifeTotal { who, comparison } = life;
@@ -116,7 +114,7 @@ pub(super) fn life_total(
     }
     // CR 119.1, 603.4: "if [no] opponent has more life than that player":
     // some opponent of yours has more than the event's player.
-    if site.at == ReadAt::Source
+    if site.event_pattern.is_some()
         && matches!(*life.who, ast::PlayerRef::AnOpponent(_))
         && let ast::Amount::LifeTotal(total) = life.comparison.value.as_ref()
         && matches!(*total.of, ast::PlayerRef::ThatPlayer(_))
@@ -146,7 +144,7 @@ pub(super) fn life_total(
     if let ast::Amount::LifeTotal(total) = comparison.value.as_ref() {
         require(
             site,
-            site.at == ReadAt::Resolution && matches!(*total.of, ast::PlayerRef::You(_)),
+            matches!(*total.of, ast::PlayerRef::You(_)),
             "comparison",
         )?;
         return measured(site, path, who, comparison.op, |player| {
@@ -361,7 +359,7 @@ pub(super) fn measured(
     use crate::resolution::{RefEntry, ResolvedRef};
     use ast::ComparisonOp::*;
     let domain = match who {
-        ast::PlayerRef::APlayer(_) if site.at == ReadAt::Resolution => Some(PlayerExpr::EachPlayer),
+        ast::PlayerRef::APlayer(_) => Some(PlayerExpr::EachPlayer),
         ast::PlayerRef::AnOpponent(_) => Some(PlayerExpr::opponents_of(site.you.clone())),
         _ => None,
     };
@@ -370,8 +368,7 @@ pub(super) fn measured(
         PlayerExpr::Is {
             who: kir::Ref::BoundVar { id: var.id() },
         }
-    } else if site.at == ReadAt::Resolution
-        && matches!(who, ast::PlayerRef::ThatPlayer(_))
+    } else if matches!(who, ast::PlayerRef::ThatPlayer(_))
         && let Some(crate::references::Resolved {
             entry: RefEntry::Ref(row),
         }) = crate::references::player(who)
@@ -386,35 +383,23 @@ pub(super) fn measured(
     };
     let mut left = read(subject)?;
     let mut right = read(site.you.clone())?;
-    let test = if site.at == ReadAt::Resolution {
-        // CR 107.1b: use the next integer for a strict bound. Keep both
-        // reads positive in the condition tree so absence stays unknown.
-        let cmp = match op {
-            Ge => Cmp::AtLeast,
-            Le => Cmp::AtMost,
-            Eq => Cmp::Exactly,
-            Gt | Lt => {
-                if op == Lt {
-                    std::mem::swap(&mut left, &mut right);
-                }
-                right = kir::Amount::Sum {
-                    terms: vec![right, kir::Amount::fixed(1)],
-                };
-                Cmp::AtLeast
+    // CR 107.1b: use the next integer for a strict bound. Keep both reads
+    // positive in the condition tree so absence stays unknown.
+    let cmp = match op {
+        Ge => Cmp::AtLeast,
+        Le => Cmp::AtMost,
+        Eq => Cmp::Exactly,
+        Gt | Lt => {
+            if op == Lt {
+                std::mem::swap(&mut left, &mut right);
             }
-        };
-        Cond::Compare { left, cmp, right }
-    } else {
-        // CR 603.4, 611.3a: outside resolution only control_count calls
-        // this helper. Both battlefield counts are always present and
-        // these sites read counts directly, without arithmetic.
-        require(site, op == Gt, "comparison")?;
-        not(Cond::Compare {
-            left,
-            cmp: Cmp::AtMost,
-            right,
-        })
+            right = kir::Amount::Sum {
+                terms: vec![right, kir::Amount::fixed(1)],
+            };
+            Cmp::AtLeast
+        }
     };
+    let test = Cond::Compare { left, cmp, right };
     Ok(match member {
         Some((players, var)) => Cond::AnyPlayer {
             var: var.id(),

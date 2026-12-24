@@ -3,6 +3,7 @@
 //! is settled ([`Atom::needs`]); each place that asks says what it knows
 //! ([`Knows`]). A card compiles when each term it uses meets its place, and
 //! the engine reads by the same rows.
+use super::history::Recall;
 use super::*;
 
 /// How a term uses the object it names.
@@ -14,6 +15,30 @@ pub(crate) enum Compared {
     Other,
     /// "attached to it", "blocking it"
     Related,
+}
+
+/// CR 102.1: the players "a player who" names around a question, one at a
+/// time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Members([Option<u32>; 4]);
+
+impl Members {
+    pub const NONE: Self = Self([None; 4]);
+
+    /// With one more; `None` for a name in use, or too deep.
+    pub fn with(mut self, var: u32) -> Option<Self> {
+        if self.has(var) {
+            return None;
+        }
+        *self.0.iter_mut().find(|place| place.is_none())? = Some(var);
+        Some(self)
+    }
+    pub fn has(&self, var: u32) -> bool {
+        self.0.contains(&Some(var))
+    }
+    pub fn names(&self, player: &PlayerExpr) -> bool {
+        matches!(player, PlayerExpr::Is { who: Ref::BoundVar { id } } if self.has(*id))
+    }
 }
 
 /// What a place that asks a description knows besides the thing it asks about.
@@ -55,6 +80,25 @@ pub(crate) trait Knows {
     /// CR 107.1: how numbers are put together.
     fn works_out(&self, _math: Math<'_>) -> Result<(), KirError> {
         Ok(())
+    }
+    /// The same place inside "a player who", with that player bound as `var`.
+    fn binding(&self, _var: u32) -> Option<Self>
+    where
+        Self: Sized,
+    {
+        None
+    }
+    /// Whether something the number asks about may be missing.
+    fn may_lack(&self, _ask: Ask<'_>) -> bool {
+        false
+    }
+    /// CR 603.4, 608.2c: what a condition asks besides a number.
+    fn states(&self, _fact: Fact<'_>) -> Result<Answer, KirError> {
+        Err(KirError::Unaudited("condition:condition".into()))
+    }
+    /// CR 717.2a: whether the thing's level is told here.
+    fn level(&self) -> bool {
+        false
     }
     /// CR 607.2d, 608.2c-d: a value chosen earlier.
     fn choice(&self, _atom: &Atom) -> bool {
@@ -136,7 +180,11 @@ fn terms(site: &impl Knows, is: &Pred, part: bool) -> Result<(), KirError> {
                 return site.history(query);
             }
             Atom::Targets { things, .. } if !things.is_empty() => return site.targets(things),
-            // Told of a condition's source, or of an ability on the stack.
+            Atom::ClassLevel {
+                cmp: Cmp::Exactly | Cmp::AtLeast,
+                level: 1..,
+            } => site.level(),
+            // Told of an ability on the stack.
             Atom::ClassLevel { .. }
             | Atom::From { .. }
             | Atom::Targets { .. }
@@ -149,6 +197,62 @@ fn terms(site: &impl Knows, is: &Pred, part: bool) -> Result<(), KirError> {
             unread("comparison nothing supplies")
         }
     })
+}
+
+/// CR 400.7, 608.2i: what the thing described did.
+pub(crate) fn candidate_history(query: &HistoryQuery) -> Result<(), KirError> {
+    match query.event.binds_candidate() {
+        true => query.read_by(&Recall {
+            candidate: true,
+            ..Recall::default()
+        }),
+        false => unread("history"),
+    }
+}
+
+impl Pred {
+    /// Whether `test` holds of an object this names, besides the one it is
+    /// asked of.
+    pub(crate) fn any_object(&self, test: &impl Fn(&Ref) -> bool) -> bool {
+        self.0.iter().any(|atom| match atom {
+            Atom::Is { object } | Atom::IsNot { object } => test(object),
+            Atom::SharesValue {
+                set: SetExpr::One { object },
+                ..
+            } => test(object),
+            Atom::SharesValue {
+                set: SetExpr::Matching { filter, .. } | SetExpr::LinkedExile { filter },
+                ..
+            } => filter.any_object(test),
+            Atom::Power { value, .. }
+            | Atom::Toughness { value, .. }
+            | Atom::ManaValue { value, .. } => value.any_ask(|ask| ask.names_missing(test)),
+            Atom::AnyOf { alternatives } => alternatives.iter().any(|is| is.any_object(test)),
+            atom => atom.relation().is_some_and(|(_, other)| test(other)),
+        })
+    }
+}
+
+impl Ask<'_> {
+    /// Whether `test` holds of an object this names.
+    pub(crate) fn names_missing(self, test: &impl Fn(&Ref) -> bool) -> bool {
+        match self {
+            Self::Things { set, .. } => match set {
+                SetExpr::One { object } => test(object),
+                SetExpr::Matching { filter, .. } | SetExpr::LinkedExile { filter } => {
+                    filter.any_object(test)
+                }
+                _ => false,
+            },
+            // CR 702.30a: its controller may no longer be that player.
+            Self::Thing {
+                fact: OfThing::Upkeeps(_),
+                ..
+            } => true,
+            Self::Thing { object, .. } => test(object),
+            Self::Player { .. } | Self::Past { .. } | Self::Held(_) => false,
+        }
+    }
 }
 
 /// A place that knows the thing's own facts, and at most who the players are.

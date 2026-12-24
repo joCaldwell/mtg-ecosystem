@@ -1235,11 +1235,12 @@ fn condition_holds(
     source: &VisibleObject,
     condition: Option<&mtg_contracts::kir::Cond>,
 ) -> bool {
-    use mtg_contracts::kir::{CondSite, check_cond};
     let Some(condition) = condition else {
         return true;
     };
-    check_cond(CondSite::Activation { source: true }, condition).is_ok()
+    mtg_contracts::kir::Asker::PERMANENT
+        .check(condition)
+        .is_ok()
         && view_condition(view, view.viewer, Some(source), condition, true) == Some(true)
 }
 

@@ -329,13 +329,10 @@ impl Change {
                         ..*to
                     };
                     at(&[H::Attached, H::Set, H::Captured])
-                        && check_cond(
-                            CondSite::Static {
-                                moment: Moment::Below(Layer::Ability),
-                            },
+                        && super::statics::condition_supported(
                             condition,
+                            Moment::Below(Layer::Ability),
                         )
-                        .is_ok()
                         && own.admitted(std::slice::from_ref(&own), &holder)
                 }
                 GrantedAbility::Static(a) => {

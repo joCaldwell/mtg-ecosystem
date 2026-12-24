@@ -4,7 +4,7 @@
 //! spell without paying its mana cost" pays nothing in place of the mana
 //! cost; "[If condition,] you may [costs] rather than pay this spell's mana
 //! cost" pays the printed cost terms instead. The printed condition is read once, as the caster
-//! announces the cost ([`kir::CondSite::SpellAnnouncement`]). Any other
+//! announces the cost ([`kir::Asker::ANNOUNCED`]). Any other
 //! form, or a second alternative cost on the card (CR 118.9a), rejects by
 //! name.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
@@ -204,9 +204,9 @@ pub(super) fn announced(
         amount: &|_, _| Err(refuse("amount")),
         reject: &refuse,
         object: None,
-        at: condition::ReadAt::SpellAnnouncement,
+        asker: Some(kir::Asker::ANNOUNCED),
         leaf: None,
         vars: &vars::VarIds::default(),
     };
-    condition::lower_checked(&site, path, clause, kir::CondSite::SpellAnnouncement)
+    condition::lower(&site, path, clause)
 }

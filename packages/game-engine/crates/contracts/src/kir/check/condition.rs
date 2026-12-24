@@ -1,5 +1,8 @@
 //! Resolving condition and game-history auditing for KIR nodes.
+use super::filter::Reading;
+use super::numbers::{Counting, Read};
 use super::*;
+use crate::kir::condition::event_object;
 
 impl Walk<'_, '_> {
     /// CR 608.2h: when scanning, the references a history query reads
@@ -157,15 +160,14 @@ impl Walk<'_, '_> {
     }
 
     /// CR 608.2c: a resolving "if". This pass walks the operands for their
-    /// references, scope and result steps; [`crate::kir::check_cond`] at
-    /// [`CondSite::Resolution`] decides admission through this walk's
-    /// [`ResolutionScope`].
+    /// references, scope and result steps; [`asked`] decides whether the step
+    /// can answer it.
     pub(super) fn condition(&mut self, condition: &Cond) -> Result<(), KirError> {
         self.condition_operands(condition)?;
         if self.scan {
             return Ok(());
         }
-        crate::kir::check_cond(CondSite::Resolution { scope: &*self }, condition)
+        self.asks(condition)
     }
 
     fn condition_operands(&mut self, condition: &Cond) -> Result<(), KirError> {
@@ -175,11 +177,9 @@ impl Walk<'_, '_> {
                 self.amount(right)
             }
             Cond::Exists { set } => self.tested_set(set),
-            // CR 726.3: "you" or a domain; [`crate::kir::check_cond`] admits the
-            // players, and the holder is read from the game state.
+            // CR 726.3: "you" or a domain; the holder is read from the game state.
             Cond::Designated { players, .. } if self.scan => self.player(players),
             Cond::Designated { .. } => Ok(()),
-            // CR 118.12: [`crate::kir::check_cond`] asks the scope for the entry.
             Cond::Past { of, .. } => {
                 if self.scan {
                     self.past_reads.insert(*of);
@@ -213,7 +213,6 @@ impl Walk<'_, '_> {
                 self.bound.pop();
                 checked
             }
-            // CR 508.3d: [`crate::kir::check_cond`] asks the scope.
             Cond::DeclaredAttackers { .. } => {
                 self.reads_declaration = true;
                 Ok(())
@@ -235,50 +234,66 @@ impl Walk<'_, '_> {
         }
     }
 
-    /// CR 122.1, 608.2c, 608.2h: a resolving "if" reads its own ability's
-    /// source's counters of one admitted kind. The executor reads the live
-    /// source, or the facts kept when it left or phased out from the
-    /// battlefield (`retain_source_lki`), so the read is never absent.
-    /// Only a top-level ability functioning from the battlefield
-    /// keeps those facts; a delayed or reflexive program's are optional.
-    /// Unlike the trigger site ([`crate::kir::CondSite::Trigger`]), "any counter"
-    /// is refused: no admitted sum over kinds exists. This arm is the
-    /// resolving site's alone; choice bounds and costs still refuse it.
-    fn source_counters(&self, object: &Ref, counter: Option<&CounterKind>) -> Result<(), KirError> {
-        if !counter.is_some_and(CounterKind::admitted) {
-            return unaudited("condition:counter_kind");
-        }
-        if *object != Ref::Source {
-            return unaudited("condition:counter_object");
-        }
-        if !matches!(self.env.context, Context::Triggered | Context::Activated)
-            || self.env.source_zone != FunctioningZone::Battlefield
-            || self.nested_trigger
-        {
-            return unaudited("condition:source_zone");
-        }
-        Ok(())
+    fn asks(&self, condition: &Cond) -> Result<(), KirError> {
+        let read = Read::Question(Members::NONE);
+        asked(&Counting { walk: self, read }, condition)
     }
-}
 
-/// CR 608.2c, 608.2h: the resolving frame's operand audits for
-/// [`crate::kir::check_cond`].
-impl ResolutionScope for Walk<'_, '_> {
-    fn amount(&self, amount: &Amount, members: &[u32]) -> Result<(), KirError> {
-        match amount {
-            Amount::CountersOn { object, counter } => {
-                self.source_counters(object, counter.as_ref())
+    /// CR 608.2h, 608.2k: whether the source's last known facts are kept for
+    /// this step: those of a permanent whose own ability resolves. A delayed
+    /// or reflexive ability's are not.
+    fn keeps_source(&self) -> bool {
+        matches!(self.env.context, Context::Triggered | Context::Activated)
+            && self.env.source_zone == FunctioningZone::Battlefield
+            && !self.nested_trigger
+    }
+
+    /// CR 608.2h: whether `object` is what `is` describes, as it is now or
+    /// as it last was. An illegal target answers nothing, and what depends
+    /// on it doesn't happen (CR 608.2b).
+    pub(super) fn is_thing(&self, object: &Ref, is: &Pred) -> Result<Answer, KirError> {
+        let battlefield = self.env.source_zone == FunctioningZone::Battlefield;
+        let here = match object {
+            Ref::Source if self.keeps_source() => FoundOn::PERMANENT,
+            // CR 108.4, 701.54e: you control it, and it is what an effect
+            // made it, only while it is there; so no last facts are asked.
+            Ref::Source
+                if battlefield
+                    && is.0.iter().all(|atom| match atom {
+                        Atom::Designated { .. } => true,
+                        Atom::ControlledBy { player } => player.is_you(),
+                        _ => false,
+                    }) =>
+            {
+                FoundOn::PERMANENT
             }
-            _ => self.counts(Read::Question(members), amount),
-        }
+            // CR 603.12, 406.3a: nothing is known of a hidden one.
+            Ref::EventObject { role } => (self.env.event)
+                .and_then(|event| event_object(event, *role))
+                .unwrap_or(FoundOn::CARD),
+            // CR 301.5, 303.4, 608.2h: the source permanent's host as it is.
+            Ref::AttachedTo if battlefield => FoundOn::PERMANENT,
+            Ref::Target { slot, .. }
+                if self.target(*slot)?.route() == Some(TargetRoute::Object) =>
+            {
+                match self.permanent_target(*slot)? {
+                    true => FoundOn::PERMANENT,
+                    false => FoundOn::CARD,
+                }
+            }
+            _ => return unaudited("resolving condition object"),
+        };
+        described(&Reading::of(self, here), is)?;
+        Ok(Answer::sure(*object != Ref::AttachedTo))
     }
 
-    fn membership(
+    /// CR 102.1: whether a player is one of these. A player who may be
+    /// missing makes the answer missing.
+    pub(super) fn membership(
         &self,
         player: &PlayerExpr,
         players: &PlayerExpr,
-        negated: bool,
-    ) -> Result<(), KirError> {
+    ) -> Result<Answer, KirError> {
         fn always_present(walk: &Walk<'_, '_>, player: &PlayerExpr) -> bool {
             match player {
                 PlayerExpr::Is {
@@ -330,85 +345,18 @@ impl ResolutionScope for Walk<'_, '_> {
                 } => self.supplies_event_player(players),
                 _ => false,
             };
-        if negated
-            && !known_exclusion
-            && ((!active && !always_present(self, player)) || !always_present(self, players))
-        {
-            return unaudited("condition:negated_absent");
-        }
+        let sure = known_exclusion
+            || (active || always_present(self, player)) && always_present(self, players);
         if !active {
             self.names(player)?;
         }
-        self.names(players)
-    }
-
-    fn set(&self, set: &SetExpr) -> Result<(), KirError> {
-        match set {
-            // Audited with its producing step by the operand pass.
-            SetExpr::Past { .. } => Ok(()),
-            // CR 608.2c: a condition is read once, not per member, so no
-            // member binds the candidate a move in its history names.
-            SetExpr::Matching { filter, .. }
-                if filter.has(&|atom| {
-                    matches!(atom, Atom::History { query, .. }
-                        if matches!(query.event, HistoryEvent::Move { candidate: true, .. }))
-                }) =>
-            {
-                scope("condition set reads no candidate history")
-            }
-            _ => self.audit_control_set(set),
-        }
-    }
-
-    /// CR 400.7, 608.2h, 712.6a: an announced object, read as it is now or,
-    /// once an earlier instruction moved it, as it last existed; the core
-    /// reader reads exactly this (`engine::condition`).
-    fn object(&self, object: &Ref, filter: &Pred) -> Result<(), KirError> {
-        match object {
-            // CR 108.4, 701.54e: the core reads the source permanent's
-            // current facts, exact only for atoms that hold solely while it
-            // remains on the battlefield (a designation, your control), in
-            // any order. Anything else needs last-known facts (CR 608.2h).
-            Ref::Source
-                if self.env.source_zone == FunctioningZone::Battlefield
-                    && !filter.0.is_empty()
-                    && filter.0.iter().all(|atom| match atom {
-                        Atom::Designated { .. } => true,
-                        Atom::ControlledBy { player } => player.is_you(),
-                        _ => false,
-                    }) =>
-            {
-                Ok(())
-            }
-            // CR 603.12, 608.2h: condition_operands has proved the event
-            // binds this object, read as it is now or as it last existed;
-            // the core gives no answer for hidden facts (CR 406.3a).
-            Ref::EventObject { role }
-                if public_event_object(*role)
-                    && crate::kir::condition::object_facts_pred(filter) =>
-            {
-                Ok(())
-            }
-            // CR 301.5, 303.4, 608.2h: the source permanent's host as it is now.
-            Ref::AttachedTo
-                if self.env.source_zone == FunctioningZone::Battlefield
-                    && crate::kir::condition::object_facts_pred(filter) =>
-            {
-                Ok(())
-            }
-            Ref::Target { slot, .. }
-                if self.target(*slot)?.route() == Some(TargetRoute::Object)
-                    && crate::kir::condition::object_facts_pred(filter) =>
-            {
-                Ok(())
-            }
-            _ => unaudited("resolving condition object"),
-        }
+        self.names(players)?;
+        Ok(Answer::sure(sure))
     }
 
     /// CR 118.12: an earlier step that records its decision (`core`
     /// `kir::control`, `decide`).
-    fn decision(&self, of: Past) -> Result<bool, KirError> {
+    pub(super) fn decision(&self, of: Past) -> Result<bool, KirError> {
         match of {
             Past::Kept { id } => self.kept_decision(id),
             Past::Cost => scope("a paid cost records no decision"),
@@ -416,7 +364,7 @@ impl ResolutionScope for Walk<'_, '_> {
     }
 
     /// CR 603.4, 603.7: a delayed or reflexive ability has its own event.
-    fn whole_declaration(&self) -> bool {
+    pub(super) fn whole_declaration(&self) -> bool {
         self.env.context == Context::Triggered
             && !self.nested_trigger
             && (self.env.event).is_some_and(EventPattern::is_whole_declaration)

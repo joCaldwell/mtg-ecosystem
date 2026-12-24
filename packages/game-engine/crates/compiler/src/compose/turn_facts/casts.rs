@@ -109,6 +109,10 @@ pub(super) fn cast(clause: &ast::ConditionCastCount) -> Option<Check> {
                 ..HistoryCast::default()
             }
         }
+        zone if super::any_graveyard(zone) && filter == Filter::class(Spell) => HistoryCast {
+            from: Some(HistoryZone::Graveyard),
+            ..HistoryCast::default()
+        },
         None if filter == Filter::class(Spell) => HistoryCast::default(),
         None if filter
             == (Filter {

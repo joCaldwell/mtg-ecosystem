@@ -243,10 +243,12 @@ pub(in crate::kir) struct Site<'a> {
     /// CR 607.2d: the card whose own entry choice a description may name.
     pub chooser: Option<&'a crate::Definition>,
     /// The players bound around it, one at a time.
-    pub players: &'a [u32],
+    pub members: Members,
     /// CR 614.12: also asked of a permanent that is about to enter, which
     /// has no status, marker or part in combat yet.
     pub entering: bool,
+    /// CR 717.2a: the thing described is the ability's own source.
+    pub own: bool,
 }
 
 impl<'a> Site<'a> {
@@ -255,8 +257,9 @@ impl<'a> Site<'a> {
             moment,
             place: FoundOn::PERMANENT,
             chooser: None,
-            players: &[],
+            members: Members::NONE,
             entering: false,
+            own: false,
         }
     }
 
@@ -270,10 +273,6 @@ impl<'a> Site<'a> {
     /// Whether every term of `pred` has an answer here.
     pub fn answers(&self, pred: &Pred) -> bool {
         described(self, pred).is_ok()
-    }
-
-    fn binds(&self, player: &PlayerExpr) -> bool {
-        matches!(player, PlayerExpr::Is { who: Ref::BoundVar { id } } if self.players.contains(id))
     }
 
     /// CR 400.2, 402.3, 404.2: whether the public set `set` can be counted
@@ -308,7 +307,7 @@ impl Knows for Site<'_> {
         self.moment
     }
     fn player(&self, player: &PlayerExpr) -> bool {
-        self.owner(player) || self.binds(player)
+        self.owner(player) || self.members.names(player)
     }
     fn owner(&self, player: &PlayerExpr) -> bool {
         super::statics::player_is_bound(player)
@@ -319,6 +318,9 @@ impl Knows for Site<'_> {
             Compared::Other => *object == Ref::Source,
             Compared::Related => matches!(object, Ref::Source | Ref::AttachedTo),
         }
+    }
+    fn level(&self) -> bool {
+        self.own
     }
     fn choice(&self, atom: &Atom) -> bool {
         match atom {
@@ -335,7 +337,7 @@ impl Knows for Site<'_> {
         match atom {
             // A player bound around the description is told from the rest of
             // it, so only a term of its own names one.
-            Atom::ControlledBy { player } => part && self.binds(player),
+            Atom::ControlledBy { player } => part && self.members.names(player),
             // CR 613.8: another permanent's controller isn't asked in layers.
             Atom::Attacking {
                 defender: Some(test),

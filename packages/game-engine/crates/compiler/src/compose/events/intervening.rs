@@ -190,14 +190,9 @@ pub(in super::super) fn intervening(
         amount: &|_, _| Err(reject("amount")),
         reject: &reject,
         object: Some(&object),
-        at: condition::ReadAt::Source,
+        asker: Some(kir::Asker::trigger(pattern)),
         leaf: Some(&trigger_leaf),
         vars: &VarIds::default(),
     };
-    condition::lower_checked(
-        &site,
-        "/condition",
-        clause,
-        kir::CondSite::Trigger { pattern },
-    )
+    condition::lower(&site, "/condition", clause)
 }

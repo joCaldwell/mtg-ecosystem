@@ -40,8 +40,18 @@ pub(super) fn attachment_count(set: &SetExpr) -> Option<SetExpr> {
     })
 }
 
-pub(super) fn condition_supported(condition: &Cond, moment: Moment) -> bool {
-    check_cond(CondSite::Static { moment }, condition).is_ok()
+pub(in crate::kir) fn condition_supported(condition: &Cond, moment: Moment) -> bool {
+    Counting::condition(Site::permanents(moment)).asks(condition)
+}
+
+/// CR 614.12: whether an entry can ask it, before any color-changing effect
+/// applies to the entrant.
+pub(super) fn entry_condition(condition: &Cond) -> bool {
+    Counting::condition(Site {
+        entering: true,
+        ..Site::permanents(Moment::Below(Layer::Color))
+    })
+    .asks(condition)
 }
 
 /// CR 400.7, 614.12: an entrant counted from a graveyard is still its
@@ -81,6 +91,18 @@ pub(in crate::kir) struct Counting<'a> {
 }
 
 impl<'a> Counting<'a> {
+    /// CR 611.3a, 614.12: an "as long as", or an entry's "if".
+    fn condition(site: Site<'a>) -> Self {
+        Self {
+            site,
+            read: Read::Condition,
+        }
+    }
+
+    fn asks(&self, condition: &Cond) -> bool {
+        asked(self, condition).is_ok()
+    }
+
     pub fn cost() -> Self {
         Self {
             site: Site::permanents(Moment::Now),
@@ -113,9 +135,11 @@ impl<'a> Counting<'a> {
 
     /// CR 400.2: how many things a public set has.
     fn size(&self, set: &SetExpr) -> bool {
+        let counted = || {
+            attachment_count(set)
+                .map_or_else(|| self.site.counts(set), |set| self.site.counts(&set))
+        };
         match self.read {
-            Read::Condition => self.site.counts(set),
-            Read::Cost => self.site.counts(set) || all_hands(set),
             // CR 400.7: a card entering from the graveyard isn't the entrant,
             // so "other" there can't leave it out.
             Read::Entry(_) => {
@@ -123,8 +147,11 @@ impl<'a> Counting<'a> {
                     && (self.site.counts(set) || all_hands(set))
                     && !graveyard_other(set)
             }
-            Read::Define | Read::Modify(_) => attachment_count(set)
-                .map_or_else(|| self.site.counts(set), |set| self.site.counts(&set)),
+            Read::Cost => counted() || all_hands(set),
+            Read::Condition if self.site.entering => {
+                (self.site.counts(set) || all_hands(set)) && !graveyard_other(set)
+            }
+            Read::Condition | Read::Define | Read::Modify(_) => counted(),
         }
     }
 
@@ -176,6 +203,7 @@ impl<'a> Counting<'a> {
             OfThing::Counters(kind) => {
                 (member
                     || *object == Ref::Source
+                        && !self.site.entering
                         && matches!(self.read, Read::Condition | Read::Cost | Read::Modify(_)))
                     && kind.is_some_and(|kind| *kind != CounterKind::Loyalty)
             }
@@ -186,35 +214,48 @@ impl<'a> Counting<'a> {
     }
 
     fn of_player(&self, who: &PlayerExpr, fact: OfPlayer<'_>) -> bool {
-        let you = *who == PlayerExpr::static_controller();
+        let member = self.site.members.names(who);
+        let you = *who == PlayerExpr::static_controller() || member;
         let entry = matches!(self.read, Read::Entry(_));
         match fact {
             // CR 119.1: your life total is public.
             OfPlayer::Life => you && matches!(self.read, Read::Condition | Read::Define),
-            OfPlayer::Counters => !entry && counted_players(who),
+            OfPlayer::Counters => !entry && (member || counted_players(who)),
             // CR 700.5.
             OfPlayer::Devotion(colors) => {
                 you && !entry && !colors.is_empty() && colors.iter().all(|c| *c != Color::C)
             }
             OfPlayer::CommanderColors => false,
             OfPlayer::Number => {
-                who.is_opponents_of_you() && matches!(self.read, Read::Cost | Read::Modify(_))
+                who.is_opponents_of_you()
+                    && matches!(self.read, Read::Condition | Read::Cost | Read::Modify(_))
             }
         }
     }
 
+    /// CR 608.2i, 611.3a: what the game keeps of the past, read as often as
+    /// the ability is.
     fn past(&self, query: &HistoryQuery) -> bool {
-        let once = query.command_zone_casts() || query.read_once();
-        match self.read {
-            Read::Condition => query.static_read(),
-            Read::Cost => once,
-            // CR 105.1, 400.7d, 903.8: what was spent on the entrant's cast.
-            Read::Entry(_) => {
-                query.cast_number() && query.named_cast().is_none() || query.entry_damage() || once
-            }
-            Read::Define => false,
-            Read::Modify(_) => query.static_read() && !query.counts_arrivals(),
-        }
+        let entry = matches!(self.read, Read::Entry(_));
+        query
+            .read_by(&Recall {
+                source: true,
+                paid: matches!(self.read, Read::Condition) && !self.site.entering,
+                // CR 105.1, 400.7d: what was spent on the entrant's cast.
+                entering: entry,
+                sampled: true,
+                members: self.site.members,
+                ..Recall::default()
+            })
+            .is_ok()
+    }
+
+    /// CR 604.1, 611.3a: the source itself, or what it is attached to (CR
+    /// 301.5, 303.4), is what is described.
+    fn is(&self, object: &Ref, is: &Pred) -> bool {
+        let own = *object == Ref::Source;
+        let site = Site { own, ..self.site };
+        !site.entering && (own || *object == Ref::AttachedTo) && site.answers(is)
     }
 }
 
@@ -245,8 +286,34 @@ impl Knows for Counting<'_> {
             Ask::Held(Held::Number(_) | Held::Votes | Held::Share | Held::Targets) => false,
         })
     }
+    fn binding(&self, var: u32) -> Option<Self> {
+        let members = self.site.members.with(var)?;
+        let site = Site {
+            members,
+            ..self.site
+        };
+        Some(Self { site, ..*self })
+    }
+    fn may_lack(&self, ask: Ask<'_>) -> bool {
+        ask.names_missing(&|object| *object == Ref::AttachedTo)
+    }
+    fn states(&self, fact: Fact<'_>) -> Result<Answer, KirError> {
+        let bound = |players| player_is_bound(players) || self.site.members.names(players);
+        read(match fact {
+            Fact::Is { object, is } => self.is(object, is),
+            Fact::Among { player, players } => *player == PlayerExpr::active() && bound(players),
+            Fact::Designated { players } => bound(players),
+            Fact::DayNight => true,
+            Fact::Measure { measure } => matches!(measure, Measure::LifeAboveStarting {}),
+            Fact::Decision { .. } | Fact::Attackers { .. } | Fact::Phase { .. } => false,
+        })?;
+        Ok(Answer::sure(
+            !matches!(fact, Fact::Is { object, .. } if *object == Ref::AttachedTo),
+        ))
+    }
     fn works_out(&self, math: Math<'_>) -> Result<(), KirError> {
         read(match (self.read, math) {
+            (_, Math::Among(players)) => player_is_bound(players),
             // CR 613.4c: "-1/-1 for each" is a change of its own.
             (Read::Modify(_), Math::Times(factor)) => !factor.is_zero(),
             (Read::Define | Read::Entry(_), Math::Times(factor)) => factor.is_positive(),

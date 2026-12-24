@@ -15,7 +15,8 @@ mod replacement;
 mod scopes;
 mod spells;
 
-use amounts::condition_supported;
+pub(in crate::kir) use amounts::condition_supported;
+use amounts::entry_condition;
 pub use amounts::size_reads;
 pub(super) use amounts::{Counting, Read, member_mana_value};
 use combat::validate_combat_rule;
@@ -864,10 +865,11 @@ fn validate_rule(
     }
     // CR 604.1, 611.3a: read as the rule applies, over the
     // current game; a battlefield static reads its permanent.
-    let site = CondSite::Rule {
-        source: functioning_zone == crate::FunctioningZone::Battlefield,
+    let asker = match functioning_zone {
+        crate::FunctioningZone::Battlefield => Asker::PERMANENT,
+        _ => Asker::GAME,
     };
-    if condition.is_some_and(|c| check_cond(site, c).is_err()) {
+    if condition.is_some_and(|c| asker.check(c).is_err()) {
         return invalid("rule-condition");
     }
     // A member is bound only by a continuous effect's `affects`.

@@ -1,6 +1,6 @@
 use super::*;
 use history_query::{HistoryFact, HistoryId};
-use mtg_contracts::kir::{Amount, Cond as KirCond, CondSite, CostN, check_cond};
+use mtg_contracts::kir::{Amount, Asker, Cond as KirCond, CostN};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -264,7 +264,9 @@ fn activation_condition_check(
     source: ObjectId,
     condition: &KirCond,
 ) -> Result<ConditionEvidence, String> {
-    check_cond(CondSite::Activation { source: true }, condition).map_err(|e| e.to_string())?;
+    Asker::PERMANENT
+        .check(condition)
+        .map_err(|e| e.to_string())?;
     let ctx = Binder::sourced(player, Some(source));
     let evidence = txn.condition_evidence(&ctx, condition)?;
     if !evidence.passed {
@@ -285,7 +287,7 @@ fn validate_activation_condition_check(
         (Some(condition), Some(check)) => (condition, check),
         _ => return Err(invalid()),
     };
-    check_cond(CondSite::Activation { source: true }, condition).map_err(|_| invalid())?;
+    Asker::PERMANENT.check(condition).map_err(|_| invalid())?;
     let ctx = Binder::sourced(player, Some(source));
     if !check.passed
         || txn

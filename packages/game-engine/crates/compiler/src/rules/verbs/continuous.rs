@@ -80,8 +80,7 @@ pub(super) fn late_until(
 }
 
 /// CR 611.2b: a printed "for as long as" bound, lowered by the one
-/// condition lowering ([`crate::compose::condition::lower`]). The checker
-/// admits it at [`kir::CondSite::Duration`]. "This permanent remains on the
+/// condition lowering ([`crate::compose::condition::lower`]). "This permanent remains on the
 /// battlefield" is its source incarnation there (CR 400.7). A spell's
 /// source is never on the battlefield, so its bound can't read it. A
 /// mention of what the effect captures ([`names_recipient`]) is read as
@@ -127,7 +126,7 @@ pub(super) fn as_long_as(
         amount: &|_, _| Err(reject()),
         reject: &|_| reject(),
         object: recipient.is_some().then_some(&object),
-        at: crate::compose::condition::ReadAt::Duration,
+        asker: None,
         leaf: None,
         vars: &crate::compose::vars::VarIds::default(),
     };

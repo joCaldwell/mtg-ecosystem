@@ -53,7 +53,7 @@ pub enum Cond {
         players: PlayerExpr,
     },
     /// CR 602.5: a measurement only an activation condition reads, compared
-    /// with a fixed number ([`super::check_cond`]).
+    /// with a fixed number ([`super::Asker`]).
     Measured {
         measure: super::Measure,
         cmp: Cmp,

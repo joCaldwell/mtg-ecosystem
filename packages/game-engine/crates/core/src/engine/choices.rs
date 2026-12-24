@@ -2,7 +2,7 @@
 //! CR 601.2b-c, 603.3d/603.4/603.10a and 608.2a-b, pinned official rules:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use mtg_contracts::kir::{Cond, CondSite, HistoryQuery, check_cond, check_trigger_gate};
+use mtg_contracts::kir::{Asker, Cond, HistoryQuery, check_trigger_gate};
 
 /// CR 603.4: the audited intervening clause of a triggered ability, as the
 /// condition it reads.
@@ -14,7 +14,8 @@ pub(super) fn intervening(definition: &TriggeredAbility) -> Result<Option<Cond>,
     ) else {
         return Ok(None);
     };
-    check_cond(CondSite::Trigger { pattern }, condition)
+    Asker::trigger(pattern)
+        .check(condition)
         .map(|()| Some(condition.clone()))
         .map_err(|e| format!("unaudited intervening condition: {e}"))
 }

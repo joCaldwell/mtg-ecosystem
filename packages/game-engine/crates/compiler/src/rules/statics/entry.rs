@@ -432,19 +432,7 @@ fn entry_reveal_filter(cost: &ast::CostReveal) -> Result<Pred, Failure> {
 /// permanent would enter ([`crate::compose::condition::lower`]); the entry
 /// site admits it.
 fn entry_condition(value: &ast::Condition) -> Result<Cond, Failure> {
-    let site = crate::compose::condition::Site {
-        you: PlayerExpr::static_controller(),
-        resolved: None,
-        event_pattern: None,
-        set: &counted_set,
-        amount: &|_, value| number(value),
-        reject: &|what| gap(&format!("enters-tapped:{what}")),
-        object: None,
-        at: crate::compose::condition::ReadAt::Source,
-        leaf: None,
-        vars: &crate::compose::vars::VarIds::default(),
-    };
     Ok(Cond::Not {
-        condition: Box::new(crate::compose::condition::lower(&site, "", value)?),
+        condition: Box::new(super::conditions::lowered(value, "enters-tapped", None)?),
     })
 }

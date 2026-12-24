@@ -187,13 +187,11 @@ pub(super) fn condition(
                 .then_some(kir::Ref::Source)
                 .ok_or_else(reject)
         }),
-        at: condition::ReadAt::Source,
+        asker: Some(kir::Asker::PERMANENT),
         leaf: None,
         vars: &crate::compose::vars::VarIds::default(),
     };
-    let cond = condition::lower(&site, path, clause)?;
-    kir::check_cond(kir::CondSite::Activation { source: true }, &cond).map_err(|_| reject())?;
-    Ok(cond)
+    condition::lower(&site, path, clause)
 }
 
 fn require(ok: bool) -> Result<(), Failure> {

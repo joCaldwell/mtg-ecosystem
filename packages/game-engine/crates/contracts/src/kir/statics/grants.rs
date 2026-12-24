@@ -281,8 +281,7 @@ pub(in crate::kir) fn held_trigger_supported(
         && (zone != crate::FunctioningZone::Command
             || (a.condition.intervening_if().is_none() && !a.condition.once_each_turn()))
         && (a.condition.intervening_if()).is_none_or(|condition| {
-            super::super::check_cond(super::super::CondSite::Trigger { pattern: event }, condition)
-                .is_ok()
+            Asker::trigger(event).check(condition).is_ok()
         })
         && !a.condition.action_once_each_turn()
         // CR 113.7a, 303.4: the source is the holder, never an Aura, so the

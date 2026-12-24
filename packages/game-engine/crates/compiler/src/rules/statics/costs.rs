@@ -246,9 +246,6 @@ fn cast_ordinal(
             ..kir::HistoryCast::default()
         },
     );
-    if !query.static_read() {
-        return Err(gap("cost-modification:occurrence:filter"));
-    }
     Ok(query.compare(kir::Cmp::Exactly, earlier.into()))
 }
 

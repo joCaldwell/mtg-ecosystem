@@ -152,7 +152,7 @@ fn conditional(
                     amount: &|_, _| Err(reject("amount")),
                     reject: &reject,
                     object: None,
-                    at: condition::ReadAt::SpellAnnouncement,
+                    asker: None,
                     leaf: None,
                     vars: site.vars,
                 },

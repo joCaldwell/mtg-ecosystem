@@ -3,9 +3,7 @@
 //! and 611.3a static conditions, CR 614.1d entry replacements; rules of
 //! 2026-11-06). The site supplies only who "you" is, how a printed player
 //! and a printed counted set bind there, and the code a rejection carries.
-//! Each call site admits the result with [`kir::check_cond`] against its
-//! own [`kir::CondSite`]. A trigger checks each part as it lowers so a later
-//! unread clause can't hide the first one.
+//! What the site can answer is the contracts' to say ([`kir::Asker`]).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 //!
 //! - `board`: permanent control, status, object filters, extremum, and amount comparisons.
@@ -100,22 +98,6 @@ impl Read {
 /// shared forms; `None` when the clause is not one of them.
 pub(crate) type LeafAt<'a> = dyn Fn(&str, &ast::Condition) -> Result<Option<Cond>, Failure> + 'a;
 
-/// The timing of the printed condition determines which history it reads.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ReadAt {
-    /// Trigger, activation, static and entry conditions share the source
-    /// and turn queries. CR 601.2: "if you cast it" names the source's own
-    /// cast, admitted by the checker only on the source's own entry.
-    Source,
-    /// CR 608.2c: a resolving condition reads the block's operands,
-    /// life gained this turn, and the supported origin of casts and activations.
-    Resolution,
-    /// CR 601.2b: a spell's mode count is chosen before its targets or payment.
-    SpellAnnouncement,
-    /// CR 611.2b: a duration condition reads the live game state.
-    Duration,
-}
-
 /// Where a printed condition is read.
 pub(crate) struct Site<'a> {
     /// CR 109.5: "you".
@@ -132,7 +114,9 @@ pub(crate) struct Site<'a> {
     pub(crate) reject: &'a dyn Fn(&str) -> Failure,
     /// The objects the site binds to printed mentions.
     pub(crate) object: Option<&'a ObjectAt<'a>>,
-    pub(crate) at: ReadAt,
+    /// Who asks, where the lowered condition is checked at once: another
+    /// condition is checked with the rule that holds it.
+    pub(crate) asker: Option<kir::Asker<'a>>,
     pub(crate) leaf: Option<&'a LeafAt<'a>>,
     /// The ability's bound-variable ids.
     pub(crate) vars: &'a VarIds,
@@ -141,81 +125,40 @@ pub(crate) struct Site<'a> {
 /// Lower `clause`, printed at `path`. Every field of each form is read; any
 /// other form rejects through the site.
 pub(crate) fn lower(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Cond, Failure> {
-    lower_part(site, path, clause, None)
-}
-
-pub(super) fn lower_checked(
-    site: &Site<'_>,
-    path: &str,
-    clause: &ast::Condition,
-    checker: kir::CondSite<'_>,
-) -> Result<Cond, Failure> {
-    lower_part(site, path, clause, Some((checker, false)))
-}
-
-fn lower_part(
-    site: &Site<'_>,
-    path: &str,
-    clause: &ast::Condition,
-    audit: Option<(kir::CondSite<'_>, bool)>,
-) -> Result<Cond, Failure> {
-    let cond = lower_clause(site, path, clause, audit)?;
-    if let Some((checker, negated)) = audit {
-        let checked = if negated {
-            kir::check_cond(checker, &not(cond.clone()))
-        } else {
-            kir::check_cond(checker, &cond)
-        };
-        checked.map_err(|error| (site.reject)(&format!("{}:{error}", variant(clause))))?;
+    let cond = lower_part(site, path, clause)?;
+    if let Some(asker) = &site.asker {
+        (asker.check(&cond))
+            .map_err(|error| (site.reject)(&format!("{}:{error}", variant(clause))))?;
     }
     Ok(cond)
 }
 
+/// CR 608.2i: a printed look back at what happened, as a query over the
+/// committed record.
 fn lower_history(
     site: &Site<'_>,
     path: &str,
     clause: &ast::Condition,
 ) -> Result<Option<Cond>, Failure> {
     use ast::Condition as C;
-    let history = match site.at {
-        ReadAt::Source | ReadAt::SpellAnnouncement => turn_facts::lower(clause, site.reject)?,
-        ReadAt::Resolution => turn_facts::resolving(clause, || {
-            site.resolved
-                .map(|resolved| resolved(&format!("{path}/who")))
-                .transpose()?
-                .flatten()
-                .map(|player| player.is_you())
-                .ok_or_else(|| unsupported("compose.control", "unbound_player"))
-        })?,
-        ReadAt::Duration => None,
-    };
-    let Some(turn_facts::Check { query, cmp, value }) = history else {
+    let Some(turn_facts::Check { query, cmp, value }) = turn_facts::lower(clause, site.reject)?
+    else {
         return Ok(None);
     };
-    if site.at == ReadAt::Source
+    // The account binds "you". An existential names a domain of recorded
+    // actors, with no scalar player to bind.
+    if query.player == kir::HistoryPlayer::Controller
         && let Some(resolved) = site.resolved
-    {
-        let reading = match clause {
-            C::Attacked(_) | C::CastCount(_) => Some(("who", true)),
-            C::LifeChange(_) | C::PlayerActionHistory(_) => {
-                Some(("who", query.player == kir::HistoryPlayer::Controller))
+        && let Some(field) = match clause {
+            C::Attacked(_) | C::CastCount(_) | C::LifeChange(_) | C::PlayerActionHistory(_) => {
+                Some("who")
             }
-            C::ZoneChangeHistory(move_) if move_.controller_at_move.is_some() => Some((
-                "controllerAtMove",
-                query.player == kir::HistoryPlayer::Controller,
-            )),
+            C::ZoneChangeHistory(_) => Some("controllerAtMove"),
             _ => None,
-        };
-        if let Some((field, controller)) = reading {
-            // The account binds "you". An existential names a domain
-            // of recorded actors, with no scalar player to bind.
-            let expected = controller.then(|| site.you.clone());
-            require(
-                site,
-                resolved(&format!("{path}/{field}"))? == expected,
-                field,
-            )?;
         }
+    {
+        let you = resolved(&format!("{path}/{field}"))? == Some(site.you.clone());
+        require(site, you, field)?;
     }
     Ok(Some(query.compare(cmp, value)))
 }
@@ -224,7 +167,6 @@ fn conditions_group(
     site: &Site<'_>,
     path: &str,
     group: &ast::ConditionConditions,
-    audit: Option<(kir::CondSite<'_>, bool)>,
 ) -> Result<Cond, Failure> {
     use ast::Condition as C;
     let ast::ConditionConditions {
@@ -256,13 +198,8 @@ fn conditions_group(
         .iter()
         .enumerate()
         .map(|(i, part)| {
-            lower_part(
-                site,
-                &format!("{path}/conditions/{i}"),
-                part,
-                audit.map(|(checker, negated)| (checker, negated || any)),
-            )
-            .map(|cond| if any { not(cond) } else { cond })
+            lower_part(site, &format!("{path}/conditions/{i}"), part)
+                .map(|cond| if any { not(cond) } else { cond })
         })
         .collect::<Result<Vec<_>, _>>()?;
     // "A or B": at least one holds.
@@ -303,12 +240,7 @@ fn source_entered_this_turn(
     })
 }
 
-fn lower_clause(
-    site: &Site<'_>,
-    path: &str,
-    clause: &ast::Condition,
-    audit: Option<(kir::CondSite<'_>, bool)>,
-) -> Result<Cond, Failure> {
+fn lower_part(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Cond, Failure> {
     use ast::Condition as C;
     let reject = |what: &str| (site.reject)(what);
     if let Some(leaf) = site.leaf
@@ -351,13 +283,8 @@ fn lower_clause(
             },
         },
         C::CurrentPhase(now) => players::current_phase(site, path, now)?,
-        C::Not(negated) => not(lower_part(
-            site,
-            &format!("{path}/of"),
-            &negated.of,
-            audit.map(|(checker, _)| (checker, true)),
-        )?),
-        C::Conditions(group) => conditions_group(site, path, group, audit)?,
+        C::Not(negated) => not(lower_part(site, &format!("{path}/of"), &negated.of)?),
+        C::Conditions(group) => conditions_group(site, path, group)?,
         // CR 601.2: "if you cast it", this permanent's own committed cast.
         C::WasCast(cast) => match cast.as_ref() {
             ast::ConditionWasCast {
@@ -366,8 +293,7 @@ fn lower_clause(
                 from: None,
                 not_from: None,
                 when: None,
-            } if site.at == ReadAt::Source
-                && matches!(**what, ast::ObjectRef::It(_))
+            } if matches!(**what, ast::ObjectRef::It(_))
                 && matches!(**by, ast::PlayerRef::You(_)) =>
             {
                 kir::HistoryQuery::own_cast().compare(Cmp::AtLeast, 1.into())
@@ -456,10 +382,7 @@ fn lower_clause(
             }
         }
         C::IsFilter(is) => board::is_filter(site, path, is)?,
-        C::StrictAttributeExtremum(strict)
-            if site.at == ReadAt::Resolution
-                && let Some(object) = site.object =>
-        {
+        C::StrictAttributeExtremum(strict) if let Some(object) = site.object => {
             board::strict_extremum(
                 site,
                 object(&format!("{path}/what"), &strict.what, Read::Now)?,

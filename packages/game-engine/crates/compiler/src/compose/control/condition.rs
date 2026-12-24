@@ -49,8 +49,7 @@ impl<'a> Siblings<'a> {
 
 impl Site<'_> {
     /// CR 608.2c: a resolving "if", lowered by the one condition lowerer
-    /// ([`crate::compose::condition::lower`]) at this block's resolution site and
-    /// admitted by the kernel checker's [`kir::CondSite::Resolution`].
+    /// ([`crate::compose::condition::lower`]) at this block's resolution site.
     /// `siblings` are the earlier instructions, where a printed count may
     /// read a card result. `own` is an
     /// "instead" condition's, which may read its announced target now.
@@ -193,7 +192,7 @@ impl Site<'_> {
             },
             reject: &|what| unsupported("compose.control", format!("condition:{what}")),
             object: Some(&object),
-            at: crate::compose::condition::ReadAt::Resolution,
+            asker: None,
             leaf: Some(&leaf),
             vars: self.vars,
         };

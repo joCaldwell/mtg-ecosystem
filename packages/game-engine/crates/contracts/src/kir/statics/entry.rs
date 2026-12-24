@@ -270,7 +270,7 @@ pub(super) fn validate_entry(
         StaticEffect::EntersTapped { affects, condition } => match affects {
             Scope::Source if on_battlefield => match condition {
                 None => Ok(()),
-                Some(condition) if check_cond(CondSite::Entry, condition).is_ok() => Ok(()),
+                Some(condition) if entry_condition(condition) => Ok(()),
                 Some(_) => invalid("conditional-entry-tapped"),
             },
             Scope::Matching {

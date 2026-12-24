@@ -661,7 +661,7 @@ pub(super) fn ordinal_cast_if(cast_if: &Cond, affects: &Scope, caster: &PlayerEx
                     ..HistoryCast::default()
                 },
             )
-        && query.static_read()
+        && query.check().is_ok()
 }
 
 /// CR 402.3: the public number of cards in all players' hands together.

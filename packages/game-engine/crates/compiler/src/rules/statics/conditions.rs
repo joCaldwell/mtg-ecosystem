@@ -4,28 +4,54 @@ use super::*;
 /// CR 604.1, 611.3a: a static ability's condition
 /// ([`crate::compose::condition::lower`]); the static site admits it.
 pub(super) fn condition(value: &ast::Condition) -> Result<Cond, Failure> {
+    lowered(value, "conditional", None)
+}
+
+/// CR 603.8: a state trigger's condition, read as a battlefield static
+/// rule's is ([`condition`]).
+pub(crate) fn state_trigger_condition(value: &ast::Condition) -> Result<Cond, Failure> {
+    lowered(value, "state_trigger", Some(kir::Asker::PERMANENT))
+}
+
+/// A condition of the source as it stands, refused under `kind`.
+pub(super) fn lowered(
+    value: &ast::Condition,
+    kind: &str,
+    asker: Option<kir::Asker<'_>>,
+) -> Result<Cond, Failure> {
     let site = crate::compose::condition::Site {
         you: PlayerExpr::static_controller(),
         resolved: None,
         event_pattern: None,
         set: &counted_set,
         amount: &|_, value| number(value),
-        reject: &|what| gap(&format!("conditional:{what}")),
-        object: None,
-        at: crate::compose::condition::ReadAt::Source,
-        leaf: Some(&static_leaf),
+        reject: &|what| gap(&format!("{kind}:{what}")),
+        object: Some(&|_, what, read| standing(what, read)),
+        asker,
+        leaf: Some(&source_filter),
         vars: &crate::compose::vars::VarIds::default(),
     };
     crate::compose::condition::lower(&site, "", value)
 }
 
-/// CR 603.8: a state trigger's condition, read as a battlefield static
-/// rule's is ([`condition`]) and admitted at that rule site.
-pub(crate) fn state_trigger_condition(value: &ast::Condition) -> Result<Cond, Failure> {
-    let cond = condition(value)?;
-    kir::check_cond(kir::CondSite::Rule { source: true }, &cond)
-        .map_err(|error| gap(&format!("state_trigger:{error}")))?;
-    Ok(cond)
+/// CR 201.5, 301.5, 303.4: what a mention names while the source stands:
+/// the source, or what it is attached to. A quoted static's "this" would
+/// name the holder, which no reader binds.
+fn standing(
+    what: &ast::ObjectRef,
+    read: crate::compose::condition::Read,
+) -> Result<kir::Ref, Failure> {
+    use crate::compose::condition::Read;
+    if crate::references::in_quoted() || read == Read::Was {
+        return Err(gap("conditional:object"));
+    }
+    if names_source_subject(what) {
+        Ok(kir::Ref::Source)
+    } else if crate::references::names_attached_host(what) {
+        Ok(kir::Ref::AttachedTo)
+    } else {
+        Err(gap("conditional:object"))
+    }
 }
 
 /// "This creature", "this enchantment" or a node the account resolved to
@@ -71,41 +97,16 @@ pub(super) fn take_graveyard_guard<'a>(
     }
 }
 
-pub(super) fn static_leaf(path: &str, clause: &ast::Condition) -> Result<Option<Cond>, Failure> {
-    match attached_to_source(path, clause)? {
-        Some(cond) => Ok(Some(cond)),
-        None => match host_status(clause) {
-            Some(cond) => Ok(Some(cond)),
-            None => source_filter(clause),
-        },
-    }
-}
-
-/// CR 301.5, 303.4, 611.3a: "as long as enchanted creature is untapped".
-fn host_status(clause: &ast::Condition) -> Option<Cond> {
-    let ast::Condition::Status(status) = clause else {
-        return None;
-    };
-    let ast::ConditionStatus {
-        what,
-        status,
-        time: None,
-    } = status.as_ref()
-    else {
-        return None;
-    };
-    if crate::references::in_quoted() || !crate::references::names_attached_host(what) {
-        return None;
-    }
-    Some(Cond::Satisfies {
-        object: kir::Ref::AttachedTo,
-        filter: Pred(vec![crate::compose::condition::status_atom(status)?]),
-    })
-}
-
 /// CR 122.1, 301.5a, 611.3a: read the source's current counters
 /// or attachment host whenever the static effect applies.
-fn source_filter(clause: &ast::Condition) -> Result<Option<Cond>, Failure> {
+fn source_filter(_: &str, clause: &ast::Condition) -> Result<Option<Cond>, Failure> {
+    // A quoted static's "this" would name the holder, a host no reader binds.
+    if let ast::Condition::Status(status) = clause
+        && crate::references::in_quoted()
+        && crate::compose::attachment_status(&status.status).is_some()
+    {
+        return Err(gap("conditional:status"));
+    }
     let ast::Condition::IsFilter(is) = clause else {
         return Ok(None);
     };
@@ -152,33 +153,5 @@ fn source_filter(clause: &ast::Condition) -> Result<Option<Cond>, Failure> {
         },
         cmp,
         right: kir::Amount::fixed(value),
-    }))
-}
-
-/// CR 301.5a, 303.4b, 604.1: "as long as this creature is equipped" (or
-/// "enchanted"): some Equipment (or Aura) is attached to the source now.
-/// The creature requirement of "equipped" is CR 301.5c and 704.5n's, which
-/// unattach an Equipment from anything else; the read is the attachment.
-fn attached_to_source(_: &str, clause: &ast::Condition) -> Result<Option<Cond>, Failure> {
-    let ast::Condition::Status(status) = clause else {
-        return Ok(None);
-    };
-    let ast::ConditionStatus { what, status, time } = status.as_ref();
-    let Some(kind) = crate::compose::attachment_status(status) else {
-        return Ok(None);
-    };
-    // A quoted static's "this" would name the holder, a host no reader binds.
-    if time.is_some() || crate::references::in_quoted() || !crate::references::names_source(what) {
-        return Err(gap("conditional:status"));
-    }
-    Ok(Some(Cond::Exists {
-        set: kir::SetExpr::battlefield(Pred(vec![
-            kir::Atom::Subtype {
-                subtype: crate::compose::attachment_subtype(kind).into(),
-            },
-            kir::Atom::AttachedTo {
-                host: kir::Ref::Source,
-            },
-        ])),
     }))
 }

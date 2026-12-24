@@ -312,7 +312,8 @@ fn placed_on_creature(g: &mtg_core::testkit::Game, seat: u8) -> bool {
         },
         aggregate: HistoryAggregate::Exists {},
     };
-    query.check_at(kir::HistoryReader::Trigger).unwrap();
+    let asked = query.clone().compare(kir::Cmp::AtLeast, 1.into());
+    (kir::Asker::trigger(&kir::EventPattern::your_upkeep()).check(&asked)).unwrap();
     let read = g
         .read_controller_history(&query, mtg_core::testkit::PlayerId(seat))
         .unwrap();

@@ -3,7 +3,7 @@ use super::*;
 
 /// Who reads the number, as a spell or ability resolves.
 #[derive(Clone, Copy)]
-pub(super) enum Read<'m> {
+pub(super) enum Read {
     /// An instruction of a program, with what its other steps left.
     Step,
     /// An instruction that is read apart from any other.
@@ -13,27 +13,26 @@ pub(super) enum Read<'m> {
     /// CR 107.1b, 613.4b: a base power or toughness, sign kept.
     Base,
     /// CR 608.2c: an "if", with the players bound around it.
-    Question(&'m [u32]),
+    Question(Members),
     /// CR 707.10: how many times a spell is copied.
     Copies,
     /// CR 118.3: a generic price for a player who isn't bound.
     Price,
 }
 
-struct Counting<'w, 'a, 'e, 'm> {
-    walk: &'w Walk<'a, 'e>,
-    read: Read<'m>,
+#[derive(Clone, Copy)]
+pub(super) struct Counting<'w, 'a, 'e> {
+    pub walk: &'w Walk<'a, 'e>,
+    pub read: Read,
 }
 
-impl Counting<'_, '_, '_, '_> {
+impl Counting<'_, '_, '_> {
     /// CR 402.3, 119.1, 608.2h: a player bound by a choice or a quantifier.
     fn member(&self, player: &PlayerExpr) -> bool {
-        let members = match self.read {
-            Read::Question(members) => members,
-            _ => &[],
-        };
-        matches!(player, PlayerExpr::Is { who: Ref::BoundVar { id } }
-            if self.walk.bound_player(*id) || members.contains(id))
+        let named = matches!(self.read, Read::Question(members) if members.names(player));
+        named
+            || matches!(player, PlayerExpr::Is { who: Ref::BoundVar { id } }
+            if self.walk.bound_player(*id))
     }
 
     fn one(&self, player: &PlayerExpr) -> Result<(), KirError> {
@@ -270,7 +269,7 @@ impl Counting<'_, '_, '_, '_> {
     }
 }
 
-impl Knows for Counting<'_, '_, '_, '_> {
+impl Knows for Counting<'_, '_, '_> {
     fn here(&self) -> FoundOn {
         FoundOn::PERMANENT
     }
@@ -296,10 +295,45 @@ impl Knows for Counting<'_, '_, '_, '_> {
             Ask::Held(held) => self.held(held),
         }
     }
+    fn binding(&self, var: u32) -> Option<Self> {
+        let Read::Question(members) = self.read else {
+            return None;
+        };
+        let read = Read::Question(members.with(var)?);
+        Some(Self { read, ..*self })
+    }
+    fn may_lack(&self, ask: Ask<'_>) -> bool {
+        ask.names_missing(&|object| *object == Ref::AttachedTo)
+    }
+    fn states(&self, fact: Fact<'_>) -> Result<Answer, KirError> {
+        let walk = self.walk;
+        let known = match fact {
+            Fact::Is { object, is } => return walk.is_thing(object, is),
+            Fact::Among { player, players } => return walk.membership(player, players),
+            Fact::Designated { players } => return walk.names(players).map(|()| Answer::Always),
+            Fact::Decision { of } => {
+                return Ok(match walk.decision(of)? {
+                    true => Answer::Guarded,
+                    false => Answer::Always,
+                });
+            }
+            Fact::Attackers { defender } => walk.whole_declaration() && defender.filter_readable(),
+            // Only an added phase is named as a beginning phase.
+            Fact::Phase { phase } => phase != PhaseKind::Beginning,
+            Fact::DayNight => true,
+            Fact::Measure { measure } => {
+                matches!(measure, crate::kir::Measure::LifeAboveStarting {})
+            }
+        };
+        match known {
+            true => Ok(Answer::Always),
+            false => unaudited("condition:fact of another moment"),
+        }
+    }
     fn works_out(&self, math: Math<'_>) -> Result<(), KirError> {
         let one = Quantity::from(1);
         match (self.read, math) {
-            (Read::Step, Math::Among(players)) => self.walk.names(players),
+            (Read::Step | Read::Question(_), Math::Among(players)) => self.walk.names(players),
             (Read::Step | Read::Question(_), Math::Times(factor)) => self.open(*factor >= one),
             (Read::Price, Math::Times(factor)) => self.open(!factor.is_negative()),
             (Read::Flat | Read::Size | Read::Base, Math::Times(factor)) => self.open(*factor > one),
@@ -316,7 +350,7 @@ impl Knows for Counting<'_, '_, '_, '_> {
 
 impl Walk<'_, '_> {
     /// Whether `read` can work out `amount`, after the operand's own check.
-    pub(super) fn counts(&self, read: Read<'_>, amount: &Amount) -> Result<(), KirError> {
+    pub(super) fn counts(&self, read: Read, amount: &Amount) -> Result<(), KirError> {
         numbered(&Counting { walk: self, read }, amount)
     }
 

@@ -334,7 +334,7 @@ impl Walk<'_, '_> {
         if self.scan {
             return Ok(());
         }
-        self.counts(Read::Question(&[]), amount)
+        self.counts(Read::Question(Members::NONE), amount)
     }
 
     pub(super) fn nonnegative_question_amount(&mut self, amount: &Amount) -> Result<(), KirError> {

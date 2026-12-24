@@ -359,7 +359,8 @@ pub(in crate::kir) fn modal_shape(
         }
         match &range.condition {
             ModalCountCondition::Board(condition) => {
-                kir::check_cond(kir::CondSite::SpellAnnouncement, condition)
+                kir::Asker::ANNOUNCED
+                    .check(condition)
                     .map_err(|error| format!("cell:modal:conditional-count-condition:{error}"))?;
             }
             // CR 607.2i: only a spell declares the option (`modal_costs`).

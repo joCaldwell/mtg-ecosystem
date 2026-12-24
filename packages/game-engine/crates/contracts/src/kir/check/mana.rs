@@ -470,7 +470,7 @@ pub(crate) fn check_printed_mana(d: &Definition, a: &ManaAbility) -> Result<(), 
     // A mana cost would pay nested mana after the condition was read; no
     // admitted conditioned mana ability needs that order.
     if a.condition.as_ref().is_some_and(|c| {
-        check_cond(CondSite::Activation { source: true }, c).is_err()
+        Asker::PERMANENT.check(c).is_err()
             || a.cost().base().is_some()
             || !a.cost().hybrid().is_empty()
     }) {
@@ -507,7 +507,7 @@ pub fn mana_ability_tiers(a: &ManaAbility) -> Result<Tiers, KirError> {
         }
     }
     for condition in a.production.conditions() {
-        check_cond(CondSite::Activation { source: true }, condition)?;
+        Asker::PERMANENT.check(condition)?;
     }
     let one = Amount::fixed(1);
     let reviewed = matches!(a.production.options.as_slice(), [option] if matches!(option.as_slice(),
@@ -545,7 +545,7 @@ fn could_produce_lands(lands: &SetExpr) -> Result<(), KirError> {
             zone: ZoneExpr::Battlefield,
             filter,
         } if filter.0.contains(&land) && !filter.has(&on_payment) => {
-            activation_reads(&Amount::Count { set: lands.clone() })
+            Asker::PERMANENT.reads(&Amount::Count { set: lands.clone() })
         }
         _ => unaudited("mana a set of nonlands could produce"),
     }
@@ -563,7 +563,7 @@ fn colors_among(a: &ManaAbility, set: &SetExpr) -> Result<(), KirError> {
     match zone {
         ZoneExpr::Battlefield => activation_amount(a, &Amount::Count { set: set.clone() }),
         ZoneExpr::Graveyard { of } if of.is_you() => {
-            activation_reads(&Amount::Count { set: set.clone() })
+            Asker::PERMANENT.reads(&Amount::Count { set: set.clone() })
         }
         _ => unaudited("mana colors outside a public zone"),
     }
@@ -631,7 +631,7 @@ fn activation_amount(a: &ManaAbility, amount: &Amount) -> Result<(), KirError> {
                     filter,
                 },
             characteristic: DistinctCharacteristic::Power,
-        } if filter.only_creatures() => activation_reads(&Amount::Count {
+        } if filter.only_creatures() => Asker::PERMANENT.reads(&Amount::Count {
             set: SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter: filter.clone(),
@@ -650,7 +650,7 @@ fn activation_amount(a: &ManaAbility, amount: &Amount) -> Result<(), KirError> {
             rest.0
                 .retain(|atom| *atom != Atom::SourceChosenCreatureType {});
             described(&Plain::within(zone), &rest).or_else(|_| {
-                activation_reads(&Amount::Count {
+                Asker::PERMANENT.reads(&Amount::Count {
                     set: SetExpr::Matching {
                         zone: zone.clone(),
                         filter: rest,
@@ -670,8 +670,8 @@ fn activation_amount(a: &ManaAbility, amount: &Amount) -> Result<(), KirError> {
         {
             // "Other" leaves the source out.
             described(&Plain::within(zone), &filter.others())
-                .or_else(|_| activation_reads(greatest))
+                .or_else(|_| Asker::PERMANENT.reads(greatest))
         }
-        amount => activation_reads(amount),
+        amount => Asker::PERMANENT.reads(amount),
     }
 }

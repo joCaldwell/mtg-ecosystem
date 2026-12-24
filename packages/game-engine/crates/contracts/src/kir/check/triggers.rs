@@ -54,7 +54,7 @@ fn created_condition<'a>(
     }
     crate::kir::events::check_created_event(pattern, taken)?;
     if let Some(condition) = intervening_if {
-        crate::kir::check_cond(crate::kir::CondSite::Trigger { pattern }, condition)?;
+        Asker::trigger(pattern).check(condition)?;
         if !source_free_condition(condition) {
             return unaudited("created trigger condition source");
         }

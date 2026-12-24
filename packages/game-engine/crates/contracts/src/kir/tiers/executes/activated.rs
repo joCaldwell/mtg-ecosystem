@@ -203,9 +203,13 @@ fn restriction_supported(a: &ActivatedAbility, source: bool) -> bool {
             && !(r.window.is_some() && a.program.timing == SpellTiming::MainPhase)
             && r.window.as_ref().is_none_or(crate::PlayWindow::admitted)
             && (source || r.limit.is_none())
-            && r.condition
-                .as_ref()
-                .is_none_or(|c| kir::check_cond(kir::CondSite::Activation { source }, c).is_ok())
+            && r.condition.as_ref().is_none_or(|c| {
+                let asker = match source {
+                    true => kir::Asker::PERMANENT,
+                    false => kir::Asker::GAME,
+                };
+                asker.check(c).is_ok()
+            })
     })
 }
 

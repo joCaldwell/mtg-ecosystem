@@ -67,7 +67,7 @@ pub enum Until {
     /// left first, it never starts (CR 800.4m).
     DuringNextTurn,
     /// CR 611.2b: for as long as `cond` holds, read by
-    /// [`super::check_cond`] at [`super::CondSite::Duration`]. It ends the
+    /// [`super::Asker::lasting`]. It ends the
     /// first time `cond` is false and never starts again; if `cond` is false
     /// as the effect is created, it starts only if `cond` becomes true
     /// before its spell or ability finishes resolving.

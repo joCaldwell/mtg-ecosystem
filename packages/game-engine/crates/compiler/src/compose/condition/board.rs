@@ -5,7 +5,7 @@ use mtg_contracts::kir::{self, Atom, Cmp, Cond, PlayerExpr, Ref};
 
 use super::players::{measured, player};
 use super::{
-    Read, ReadAt, Site, compared, fixed, fixed_compare, is_zone, not, public_set, require, source,
+    Read, Site, compared, fixed, fixed_compare, is_zone, not, public_set, require, source,
 };
 use crate::ast;
 use crate::compose::{Failure, present_fields};
@@ -29,7 +29,6 @@ pub(super) fn compare(
             // CR 608.2h: a mentioned object's power or toughness,
             // read through the object the resolution binds.
             if !crate::references::names_source(of)
-                && site.at == ReadAt::Resolution
                 && let Some(object) = site.object
             {
                 return Ok(Cond::Satisfies {
@@ -78,7 +77,6 @@ fn between(site: &Site<'_>, path: &str, compare: &ast::ConditionCompare) -> Resu
     use ast::ComparisonOp::{Eq, Ge, Gt, Le, Lt};
     let reject = |what: &str| (site.reject)(what);
     let ast::ConditionCompare { value, comparison } = compare;
-    require(site, site.at == ReadAt::Resolution, "comparison")?;
     let side = |path: String, value: &ast::Amount| match (value, site.object) {
         (ast::Amount::Attribute(attribute), Some(object)) => {
             let ast::AmountAttribute { of, attribute } = attribute.as_ref();
@@ -148,11 +146,6 @@ pub(super) fn controls_subset(
         [ast::GroupConstraint::PairwiseDifferent(distinct)]
             if distinct.property == ast::GroupConstraintPairwiseDifferentProperty::Power =>
         {
-            require(
-                site,
-                site.at != ReadAt::Resolution,
-                "distinct_power:resolution_site",
-            )?;
             Ok(Cond::Compare {
                 left: kir::Amount::Distinct {
                     set: kir::SetExpr::battlefield(board_pred(site, of, Some(who))?),
@@ -175,8 +168,7 @@ pub(super) fn is_filter(
     is: &ast::ConditionIsFilter,
 ) -> Result<Cond, Failure> {
     let reject = |what: &str| (site.reject)(what);
-    if site.at == ReadAt::Resolution
-        && is.time.is_none()
+    if is.time.is_none()
         && matches!(
             is.what.as_ref(),
             ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_)
@@ -191,12 +183,6 @@ pub(super) fn is_filter(
     let ast::ConditionIsFilter { what, filter, .. } = is;
     let object = site.object.ok_or_else(|| reject("is_filter"))?;
     let object = object(&format!("{path}/what"), what, Read::of(is))?;
-    // CR 611.2c: a duration reads a fact only of its [`Ref::Recipient`]
-    // (the checker admits which); an announced target binds it only as
-    // an attachment host ([`attached`]).
-    if site.at == ReadAt::Duration && object != Ref::Recipient {
-        return Err(reject("is_filter"));
-    }
     Ok(Cond::Satisfies {
         object,
         filter: match filter.cls {
@@ -212,15 +198,10 @@ pub(super) fn status_clause(
     status: &ast::ConditionStatus,
 ) -> Result<Cond, Failure> {
     let reject = |what: &str| (site.reject)(what);
-    // CR 301.5a, 303.4b, 611.2b: "for as long as that creature is
-    // enchanted": an Aura is attached to the object the duration binds.
-    if site.at == ReadAt::Duration && crate::compose::attachment_status(&status.status).is_some() {
-        return attached(site, path, status);
-    }
     // CR 110.5, 608.2h: a mentioned object's tap or combat status.
-    if site.at == ReadAt::Resolution
-        && status.time.is_none()
+    if status.time.is_none()
         && !crate::references::names_source(&status.what)
+        && !matches!(*status.what, ast::ObjectRef::Filter(_))
         && let Some(object) = site.object
     {
         return Ok(Cond::Satisfies {
@@ -279,9 +260,6 @@ pub(super) fn control_one(
                 return Err(reject());
             }
             if filter.commander.is_some() {
-                if site.at != ReadAt::SpellAnnouncement {
-                    return Err((site.reject)("commander_at_announcement"));
-                }
                 // CR 903.3, 903.3d: the permanent's controller and its
                 // designation as a commander are independent.
                 let designation = crate::operands::lower_event_filter(filter)?;
@@ -564,33 +542,6 @@ fn amount(site: &Site<'_>, path: &str, value: &ast::Amount) -> Result<kir::Amoun
             }
         }
         other => (site.amount)(path, other)?,
-    })
-}
-
-/// CR 301.5a, 303.4b, 611.2c: some Aura ("enchanted") or Equipment
-/// ("equipped") is attached to the object the duration binds the printed
-/// mention to.
-fn attached(site: &Site<'_>, path: &str, status: &ast::ConditionStatus) -> Result<Cond, Failure> {
-    let ast::ConditionStatus {
-        what,
-        status,
-        time: None,
-    } = status
-    else {
-        return Err((site.reject)("status:attached"));
-    };
-    let (Some(kind), Some(object)) = (crate::compose::attachment_status(status), site.object)
-    else {
-        return Err((site.reject)("status:attached"));
-    };
-    let host = object(&format!("{path}/what"), what, Read::Now)?;
-    Ok(Cond::Exists {
-        set: kir::SetExpr::battlefield(kir::Pred(vec![
-            Atom::Subtype {
-                subtype: crate::compose::attachment_subtype(kind).into(),
-            },
-            Atom::AttachedTo { host },
-        ])),
     })
 }
 

@@ -341,6 +341,11 @@ pub(crate) fn numbered(site: &impl Knows, amount: &Amount) -> Result<(), KirErro
         Row::Leaf(ask) => site.measures(ask),
         Row::Math(math) => {
             site.works_out(math)?;
+            let member = match amount {
+                Amount::Greatest { var, .. } | Amount::Least { var, .. } => site.binding(*var),
+                _ => None,
+            };
+            let site = member.as_ref().unwrap_or(site);
             amount.parts().try_for_each(|part| numbered(site, part))
         }
     }

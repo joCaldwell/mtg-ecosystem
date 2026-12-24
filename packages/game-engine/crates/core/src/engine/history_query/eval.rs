@@ -12,8 +12,8 @@ use crate::engine::{
 };
 use mtg_contracts::ManaUnits;
 use mtg_contracts::kir::{
-    Atom, CandidateRoute, HistoryAggregate, HistoryCast, HistoryCombatRole, HistoryEvent,
-    HistoryField, HistoryPhase, HistoryQuery, HistoryWindow, HistoryZone, Pred, Ref,
+    Atom, HistoryAggregate, HistoryCast, HistoryCombatRole, HistoryEvent, HistoryField,
+    HistoryPhase, HistoryQuery, HistoryWindow, HistoryZone, Pred, Ref,
 };
 use std::collections::BTreeSet;
 
@@ -166,11 +166,16 @@ pub(super) fn read_history(
         return Err("candidate history requires an object candidate".into());
     }
     // The checker admits a candidate move only as existence this turn.
-    if let Some(route) = query.event.candidate_route() {
+    if let HistoryEvent::Move {
+        to,
+        candidate: true,
+        ..
+    } = &query.event
+    {
         let candidate = context.candidate.ok_or("no candidate")?;
-        let moved = match route {
-            CandidateRoute::Entry => txn.entered_this_turn(candidate)?,
-            CandidateRoute::Departure => txn.left_battlefield_this_turn(candidate)?,
+        let moved = match to {
+            HistoryZone::Battlefield => txn.entered_this_turn(candidate)?,
+            _ => txn.left_battlefield_this_turn(candidate)?,
         };
         return Ok(Quantity::from(i64::from(moved)));
     }

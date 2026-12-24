@@ -132,7 +132,8 @@ fn state_trigger(d: &Definition, a: &TriggeredAbility, state: &kir::Cond) -> Res
     {
         return cell("trigger", "state:source");
     }
-    kir::check_cond(kir::CondSite::Rule { source: true }, state)
+    kir::Asker::PERMANENT
+        .check(state)
         .map_err(|e| format!("cell:trigger:state:{e}"))
 }
 
@@ -192,7 +193,7 @@ fn event_trigger(
         action_allowance(a).map_err(|what| format!("cell:trigger:action_once_each_turn:{what}"))?;
     }
     if let Some(condition) = a.condition.intervening_if() {
-        if kir::check_cond(kir::CondSite::Trigger { pattern }, condition).is_err() {
+        if kir::Asker::trigger(pattern).check(condition).is_err() {
             return cell("trigger", format!("{key}:intervening_if"));
         }
         // CR 607.2i, 702.33e, 702.74a: a condition on this card's own entry
