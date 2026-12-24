@@ -449,8 +449,7 @@ fn validate_permanent_mana_costs(
         || txn
             .check_activation_source_terms(player, source, &a.costs)
             .is_err()
-        || (a.restriction.is_some()
-            && (slot.printed().is_none() || txn.mana_slot_used(source, slot)))
+        || (a.limit.is_some() && (slot.printed().is_none() || txn.mana_slot_used(source, slot)))
         || a.condition
             .as_ref()
             .is_some_and(|c| txn.activation_condition_check(player, source, c).is_err())
@@ -1172,7 +1171,7 @@ fn settle_mana_ability(
         source: rules_txn.object_before(a.source)?,
         ability_use: a
             .ability
-            .restriction
+            .limit
             .and(a.printed_index())
             .map(|_| rules_txn.mana_use_key(a.source, a.slot))
             .transpose()?,

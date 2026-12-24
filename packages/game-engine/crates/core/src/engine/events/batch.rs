@@ -1625,7 +1625,7 @@ fn apply_leaf(
                 .copiable_definition(*source)?
                 .activated
                 .get(index as usize)
-                .is_some_and(hand_discard_activation),
+                .is_some_and(|ability| ability.counts_as(KeywordAbility::Cycling)),
             // Grants and copy exceptions reach only battlefield
             // permanents, so such an ability never discards its source
             // from hand.

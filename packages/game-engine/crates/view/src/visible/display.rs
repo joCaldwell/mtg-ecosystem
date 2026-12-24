@@ -159,6 +159,7 @@ impl From<mtg_contracts::PickFate> for VisiblePickFate {
 #[serde(rename_all = "snake_case")]
 pub enum CostZone {
     Battlefield,
+    BattlefieldOrGraveyard,
     Graveyard,
     Hand,
 }
@@ -167,6 +168,7 @@ impl From<mtg_contracts::CostCardZone> for CostZone {
     fn from(zone: mtg_contracts::CostCardZone) -> Self {
         match zone {
             mtg_contracts::CostCardZone::Battlefield => Self::Battlefield,
+            mtg_contracts::CostCardZone::BattlefieldOrGraveyard => Self::BattlefieldOrGraveyard,
             mtg_contracts::CostCardZone::Graveyard => Self::Graveyard,
             mtg_contracts::CostCardZone::Hand => Self::Hand,
         }
@@ -417,7 +419,7 @@ impl VisibleCopyExceptions {
                 }
                 E::Keywords { keywords } => {
                     for kw in keywords {
-                        out.added_keywords.push(keyword_wire(*kw));
+                        out.added_keywords.push(keyword_text(kw));
                     }
                     any = true;
                 }
@@ -907,9 +909,34 @@ fn serde_tag_string<T: Serialize>(value: &T) -> String {
     value.serialize(TagSer).unwrap_or_default()
 }
 
-/// Wire string for a `KeywordAbility` (matches its former serde snake_case tag).
-pub fn keyword_wire(kw: KeywordAbility) -> String {
-    serde_tag_string(&kw)
+/// CR 702: a keyword's name as rules text prints it ("protection from red").
+pub fn keyword_name(name: KeywordAbility) -> String {
+    name.name().replace('_', " ")
+}
+
+/// CR 702: a keyword as rules text prints it, its number included.
+pub fn keyword_text(keyword: &Keyword) -> String {
+    (keyword.words()).unwrap_or_else(|| keyword_name(keyword.name))
+}
+
+/// One keyword an object has, and the words to show for it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleKeyword {
+    pub name: KeywordAbility,
+    pub text: String,
+}
+
+impl VisibleKeyword {
+    /// The keyword, unless its name says nothing of a permanent: how a card
+    /// is cast or a deck is built.
+    pub fn shown(keyword: &Keyword) -> Option<Self> {
+        let facts = keyword.name.facts();
+        (facts.whole || facts.given).then(|| Self {
+            name: keyword.name,
+            text: keyword_text(keyword),
+        })
+    }
 }
 
 /// Display name for a `CounterKind` (matches `counter-name.ts` exactly).
@@ -918,7 +945,7 @@ pub fn counter_kind_label(counter: &mtg_contracts::kir::CounterKind) -> String {
     match counter {
         C::PlusOnePlusOne => "+1/+1".into(),
         C::MinusOneMinusOne => "-1/-1".into(),
-        C::Keyword { keyword } => keyword_wire(*keyword).replace('_', " "),
+        C::Keyword { keyword } => keyword_name(*keyword),
         C::Named { name } => name.clone(),
         other => serde_tag_string(other),
     }

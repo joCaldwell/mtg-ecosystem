@@ -270,8 +270,10 @@ fn abilities_modifier(
     let mut qualities = vec![];
     let (mut keywords, mut quoted, mut protection) = (Vec::new(), Vec::new(), Vec::new());
     for grant in &m.abilities {
-        if let Some(ability) = (site.keyword)(grant, affects)? {
-            quoted.push(ability);
+        if let Some(recipe) = (site.keyword)(grant, affects)? {
+            let (names, abilities) = recipe.given()?;
+            keywords.extend(names);
+            quoted.extend(abilities);
             continue;
         }
         match grant {
@@ -280,8 +282,9 @@ fn abilities_modifier(
                     QuotedAbility::Mana(ability) => GrantedAbility::Mana(ability),
                     QuotedAbility::Activated(ability) => GrantedAbility::Activated(ability),
                     QuotedAbility::Triggered(ability) => GrantedAbility::Triggered(ability),
-                    QuotedAbility::Static(statics) => held_keywords(&statics)
-                        .ok_or_else(|| gap("modifier:grant:quoted:static"))?,
+                    QuotedAbility::Static(statics) => {
+                        held_keywords(statics).ok_or_else(|| gap("modifier:grant:quoted:static"))?
+                    }
                 });
             }
             // CR 113.10, 607.2a: every activated ability of the linked cards.
@@ -291,10 +294,9 @@ fn abilities_modifier(
                 changes.push(Change::AbilitiesOf { of });
             }
             other => {
-                if let Some(grants) = granted_keywords(other, what)? {
+                if let Some(grants) = granted_protection(other, what)? {
                     for grant in grants {
                         match grant {
-                            Change::AddKeywords { keywords: granted } => keywords.extend(granted),
                             Change::ColorProtection {
                                 colors: kir::ColorsValue::Listed { colors },
                             } => protection.extend(colors),
@@ -585,55 +587,16 @@ pub(super) fn modify(
     Ok(rules)
 }
 
-/// CR 113.10–11: only the named keyword, without any quality or other parameter.
+/// CR 113.10-11: only the named keyword, without any number or cost.
 pub(in crate::rules) fn bare_keyword_ability(
     k: &ast::KeywordInstance,
 ) -> Result<KeywordAbility, Failure> {
-    if !bare_keyword(k, &k.keyword) {
-        return Err(gap("modifier:parameterized-keyword"));
-    }
-    KeywordAbility::deserialize(
-        serde::de::value::StrDeserializer::<serde::de::value::Error>::new(&k.keyword),
-    )
-    .map_err(|_| gap(&format!("keyword:{}", k.keyword)))
+    crate::compose::keywords::alone(k).ok_or_else(|| gap(&format!("keyword:{}", k.keyword)))
 }
 
 /// The keyword alone, with no cost, amount, filter or other parameter.
 pub(in crate::rules) fn bare_keyword(k: &ast::KeywordInstance, name: &str) -> bool {
-    let ast::KeywordInstance {
-        keyword,
-        cost,
-        cost_modifications,
-        restriction,
-        amount,
-        bindings,
-        variable_constraints,
-        from,
-        filter,
-        materials,
-        companion,
-        paired_with,
-        enchant_player,
-        prototype,
-        additional_costs,
-        gift,
-    } = k;
-    keyword == name
-        && cost.is_none()
-        && cost_modifications.is_none()
-        && restriction.is_none()
-        && amount.is_none()
-        && bindings.is_none()
-        && variable_constraints.is_none()
-        && from.is_none()
-        && filter.is_none()
-        && materials.is_none()
-        && companion.is_none()
-        && paired_with.is_none()
-        && enchant_player.is_none()
-        && prototype.is_none()
-        && additional_costs.is_none()
-        && gift.is_none()
+    k.keyword == name && crate::compose::keywords::parameters(k).is_empty()
 }
 
 /// The colors a static names (CR 105.4).

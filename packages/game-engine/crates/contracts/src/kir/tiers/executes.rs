@@ -110,7 +110,6 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
 /// CR 602.2, 603.1, 605.3: the decision and resolution surfaces of a face's
 /// own mana, activated and triggered abilities.
 pub(super) fn ability_surfaces(d: &Definition) -> Result<(), String> {
-    keywords::paired_keywords(d)?;
     mana::check_printed_mana(d)?;
     u32::try_from(d.activated.len()).map_err(|_| "activated ability index limit")?;
     for a in &d.activated {

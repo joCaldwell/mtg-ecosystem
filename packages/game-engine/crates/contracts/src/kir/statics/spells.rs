@@ -568,6 +568,21 @@ pub(crate) fn cost_amount(amount: &Amount) -> bool {
 /// repeats every symbol it names.
 pub fn activation_cost_change_supported(change: &crate::ActivationCostChange) -> bool {
     let mana = change.change.mana();
+    if change.own_mana_cost {
+        let entered = Cond::Measured {
+            measure: Measure::SourceEnteredThisTurn {},
+            cmp: Cmp::AtLeast,
+            value: 1.into(),
+        };
+        return matches!(change.change, SpellCostChange::Reduce { .. })
+            && !change.change.floored()
+            && !change.change.colored_only()
+            && mana.colored.is_empty()
+            && mana.generic == Quantity::zero()
+            && change.multiplier.is_none()
+            && change.targets.is_none()
+            && (change.condition.as_ref()).is_none_or(|c| *c == entered || condition_supported(c));
+    }
     !change.change.floored()
         && !change.change.colored_only()
         && !mana.generic.is_negative()

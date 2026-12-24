@@ -74,6 +74,7 @@ fn layer4_gate(condition: &Cond) -> Result<bool, String> {
             | Atom::NotLegendary
             | Atom::Basic
             | Atom::NotBasic
+            | Atom::Snow
             | Atom::ManaCostX {}
             // CR 613.1a: a name is settled in layer 1.
             | Atom::Named { .. }
@@ -136,6 +137,7 @@ fn replacement_scope_valid(scope: &Scope, d: &crate::Definition, changes: &[Chan
             | Atom::NotLegendary
             | Atom::Basic
             | Atom::NotBasic
+            | Atom::Snow
             | Atom::ManaCostX {}
             // CR 614.12: a name is a copiable value an entering
             // permanent shows, like its card types.

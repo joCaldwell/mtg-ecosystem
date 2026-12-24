@@ -133,7 +133,9 @@ fn fixed_resolved_change(
         },
         Change::ColorProtection { colors } => match colors.listed() {
             Some(_) => ResolvedChange::AddKeywords {
-                keywords: change.possible_keywords(),
+                keywords: (change.possible_keywords().into_iter())
+                    .map(Keyword::from)
+                    .collect(),
             },
             None => return Ok(None),
         },

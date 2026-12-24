@@ -17,6 +17,10 @@ impl Walk<'_, '_> {
         if !until.admits(&Lasts::Combat(affects.hold())) {
             return unaudited("combat prohibition duration");
         }
+        // CR 511.2: as for a change, it is made only inside a combat phase.
+        if *until == Until::EndOfCombat && !self.env.in_combat {
+            return unaudited("end of combat outside a combat phase");
+        }
         // Each permanent a rule names is saved in an effect of its own.
         if let Until::AsLongAs { cond } = until {
             self.audit_as_long_as(cond, true)?;

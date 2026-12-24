@@ -74,7 +74,13 @@ impl RulesTxn {
         mana_use_key(self, source, slot)
     }
 
-    /// Whether the source's first printed mana ability was used this turn.
+    /// The limit of the ability `used` counts (CR 602.5b).
+    pub(in crate::engine) fn mana_limit(&self, used: &ManaAbilityUse) -> Option<Limit> {
+        let face = self.face_definition(used.key).ok()?;
+        face.mana_abilities.get(used.index as usize)?.limit
+    }
+
+    /// Whether the source's first printed mana ability is used up.
     #[inline]
     pub(crate) fn mana_ability_used(&self, source: ObjectId) -> bool {
         mana_ability_used(self, source)
@@ -383,7 +389,6 @@ fn mana_use_key(
         key,
         kind: ManaAbilityKind::Mana,
         index,
-        turn: txn.state.rules.turn.number,
     })
 }
 
@@ -741,18 +746,8 @@ fn validate_mana_receipt_conditions(
 }
 
 fn validate_mana_uses(txn: &RulesTxn) -> Result<(), String> {
-    if txn.state.rules.mana_ability_uses.len() > txn.state.rules.objects.len() {
-        return Err("mana use capacity invariant".into());
-    }
     for k in &txn.state.rules.mana_ability_uses {
-        if k.turn != txn.state.rules.turn.number
-            || txn.current(k.source)?.zone != Zone::Battlefield
-            || txn
-                .face_definition(k.key)?
-                .mana_abilities
-                .get(k.index as usize)
-                .is_none_or(|a| a.restriction.is_none())
-        {
+        if txn.current(k.source)?.zone != Zone::Battlefield || txn.mana_limit(k).is_none() {
             return Err("mana ability use invariant".into());
         }
     }
