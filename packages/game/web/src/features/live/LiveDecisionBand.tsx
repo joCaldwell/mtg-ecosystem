@@ -52,7 +52,7 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
   const { row, refusal, stepNote } = useDecisionRow(input);
 
   const spaceId = row?.space === undefined ? row?.primary : row.space;
-  const rowPrimary = spaceId && !row!.spaceIdle ? row!.commits.find((action) => action.id === spaceId && !action.disabled) : undefined;
+  const rowPrimary = spaceId && !row!.spaceIdle ? [...row!.commits, ...row!.options].find((action): action is RowAction => action.id === spaceId && !('members' in action) && !action.disabled) : undefined;
   const press = (action: RowAction, main: boolean) => () => { pressed.current = main ? requestKey : ''; action.onSelect(); };
   // A card with several choices open in the row leaves Space to pass, as
   // its choices take a click. Space with Ctrl held counts too, so holding

@@ -17,7 +17,7 @@ import type { LiveAutopilot } from './use-live-autopilot.ts';
 const ORDINAL = new Intl.PluralRules('en', { type: 'ordinal' });
 const ENDINGS: Partial<Record<Intl.LDMLPluralRule, string>> = { one: 'st', two: 'nd', few: 'rd' };
 /** 2 as "2nd". */
-const nth = (n: number) => `${n}${ENDINGS[ORDINAL.select(n)] ?? 'th'}`;
+export const nth = (n: number) => `${n}${ENDINGS[ORDINAL.select(n)] ?? 'th'}`;
 const NO_TRAIL: readonly TrailStep[] = [];
 /** A stop's chip in fewer words, where its step's name is too long for the bar. */
 const SHORT_STOPS: Partial<Record<TurnStep, string>> = {

@@ -196,7 +196,7 @@ export function useLiveStage({
     : stackStage ?? (galleryShown ? { open: galleryOpen, onToggle: toggleGallery, origin: galleryShown.origin, content: <>{decisionGallery}</> } : null);
 
   return {
-    shelved, setShelf, shelfDraft, carried, libraryDone, stageAs, onStage, stageSource, lone, toggleStage, allMove, arrange, unarrange,
+    shelved, setShelf, shelfDraft, carried, even, libraryDone, stageAs, onStage, stageSource, lone, toggleStage, allMove, arrange, unarrange,
     pileTitle, browsed, pooled, galleryIds, galleryShown, galleryOn, galleryOpen, toggleGallery, tileCopies, buildStage,
   };
 }
