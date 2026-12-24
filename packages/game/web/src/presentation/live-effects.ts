@@ -77,6 +77,19 @@ export function effectWords({ text }: Pick<VisibleEffect, 'text'>): string {
     return true;
   }).join(', ');
 }
+/** CR 903.9: what the commander question can't say from its own words: what waits on the card (a
+ * delayed trigger core names it in, CR 603.7) and whether that brings it back, else a move core
+ * asks about before it happens. Core names no source for the move itself. */
+export function commanderNote({ object, destination }: { readonly object: string | null; readonly destination: { readonly zone: string } },
+  effects: readonly VisibleEffect[], source: (effect: string) => string | undefined): string | null {
+  const waits = object ? effects.find((e) => e.kind === 'delayed_trigger' && e.cards?.includes(object)) : undefined;
+  if (waits) {
+    const at = /^At the beginning of (the next [a-z ]+), return (?:that card|that creature|it) to the battlefield\b/.exec(waits.text)?.[1];
+    return [source(waits.handle), at ? `returns at ${at}` : waits.text].filter(Boolean).join(' · ');
+  }
+  return destination.zone === 'hand' || destination.zone === 'library' ? `On its way to your ${destination.zone}` : null;
+}
+
 /** A regeneration shield (CR 701.19a), which core lists as an effect of its own. */
 export const isRegeneration = (effect: VisibleEffect) => effect.kind === 'other' && effect.text === 'Regeneration shield';
 
