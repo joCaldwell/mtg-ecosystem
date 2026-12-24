@@ -208,7 +208,13 @@ export function useLivePayment({
   const spared = (id: string) => (sources?.find(s => s.handle === id)?.creature ?? tapPayers.get(id)?.creature) === 'other';
   const advisedTaps = useFill ? (staging?.taps ?? []).flatMap(p => objectAt(p.candidate) ?? []) : [];
   const creatures = [...new Set([...plan.map(p => p.plan.source), ...tapReserved.keys(), ...advisedTaps])].filter(spared);
-  const payLabel = ['Pay', [...planEffects(plan), creatures.length > 0 && `taps ${creatures.length === 1 ? 'a creature' : `${creatures.length} creatures`}`]
+  // An ability good for once only (exhaust), where it is the source's one way to make mana here.
+  const onceOnly = plan.flatMap(({ plan: { source }, name }) => {
+    const limited = view.objects.find((o) => o.handle === source)?.limited_abilities?.filter((a) => a.ability.kind === 'mana' && a.once && !a.used);
+    return limited?.length === 1 && sources?.find((s) => s.handle === source)?.options.length === 1
+      ? [`uses ${name.split(',')[0]}'s ${/^(\p{Lu}[\p{L}-]*) — /u.exec(limited[0]!.text ?? '')?.[1]?.toLowerCase() ?? 'one-time ability'}`] : [];
+  });
+  const payLabel = ['Pay', [...planEffects(plan), ...onceOnly, creatures.length > 0 && `taps ${creatures.length === 1 ? 'a creature' : `${creatures.length} creatures`}`]
     .filter(Boolean).join(', ')].filter(Boolean).join(' · ');
   // Auto is offered only when it would settle the whole cost.
   const finishes = !!(staging?.projected ?? staging?.paid)?.covered || !!adviceRead?.uncounted;
@@ -545,7 +551,7 @@ export function useLivePayment({
     sources, production, payStack, payResolving, payment, running, shape, produce, ready, nameOf, available,
     edited, manual, chooser, stage, openChooser, resetEdit, equivalent, readNow, staging, answered, advised, suggested, fill, plan, payLabel, auto, laid, unseen, creatures,
     paid, symbols, links, markOf, reserveMana, takeReserve, poolLeft, dark, handed, tapPayers, tapReserved, tapSuggest, tapVerb, tappable, tapFor, tapsOnClick, alternative,
-    waterbend: produce?.waterbend ?? null, insufficient, undo, cancel, runPlan, chooseSource, choices, manaAmount, follow, orderAt, activate, halvesPick,
+    waterbend: produce?.waterbend ?? null, delve: produce?.delve ?? null, insufficient, undo, cancel, runPlan, chooseSource, choices, manaAmount, follow, orderAt, activate, halvesPick,
     pay, finishing, continuing, proceed, payable, paySpace, staged, used, tapKey, attention, unplanned, retryAdvice,
   };
 }
