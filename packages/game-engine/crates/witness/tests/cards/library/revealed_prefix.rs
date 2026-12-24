@@ -154,6 +154,28 @@ fn revealed_prefix_table_scenarios() {
 const FACT_OR_FICTION: &str = record!("437b2dab-15e0-4b9a-a204-58622d37a3b3");
 const STEAM_AUGURY: &str = record!("0aa556a6-66aa-42f1-ba41-0001e10c20a4");
 
+/// CR 800.4g: when the opponent who separates or chooses the piles leaves, the
+/// controller chooses another opponent, who is asked instead.
+#[test]
+fn another_opponent_makes_a_departed_opponents_pile_choice() {
+    run_cases(&[
+        (
+            "the separator leaves, then the next one, and the last opponent is asked without a choice",
+            &[FACT_OR_FICTION],
+            "empty; 0H Fact or Fiction; 0B Island*4; 0L Grizzly Bears; 0L Island; 0L Lightning Bolt; 0L Forest; 0L Sol Ring; 1L Plains",
+            "cast 0; pay 1..=4; choice; pickp 1; choice; leaves; concede 1; choice; chk reason=0:ResolveEntityChoice; recover; pickp 3; choice; chk reason=3:SeparatePiles; concede 3; choice; chk reason=2:SeparatePiles; recover; pickc 5,9; choice; chk reason=0:ChooseValue; pick 1; settle",
+            "zone 5=G0; zone 6=H0; zone 7=H0; zone 8=H0; zone 9=G0",
+        ),
+        (
+            "the pile chooser leaves, and the piles stay as they were separated",
+            &[STEAM_AUGURY],
+            "empty; 0H Steam Augury; 0B Island*3; 0B Mountain; 0L Grizzly Bears; 0L Island; 0L Lightning Bolt; 0L Forest; 0L Sol Ring; 1L Plains",
+            "cast 0; pay 1..=4; choice; pickc 5,6; choice; pickp 1; choice; leaves; concede 1; choice; chk reason=0:ResolveEntityChoice; pickp 2; choice; chk reason=2:ChooseValue; recover; pick 0; settle",
+            "zone 5=H0; zone 6=H0; zone 7=G0; zone 8=G0; zone 9=G0",
+        ),
+    ]);
+}
+
 /// CR 701.20a, 701.20e: a card shown as it moves into a hand is named for the
 /// seats that saw it. A pile may be empty, so the other holds every card.
 #[test]
