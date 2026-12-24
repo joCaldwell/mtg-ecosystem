@@ -446,15 +446,14 @@ impl<'a> Reader<'a> {
                 domain: ChoiceDomain::Objects { .. },
                 body,
             } = node
+                && self.seat(player) != Some(false)
             {
-                if self.seat(player) != Some(false) {
-                    let mut favours = vec![];
-                    visit_verbs(body, &mut |verb| {
-                        untaps |= matches!(verb, Verb::Untap { .. });
-                        favours.push(self.favours(verb, *var));
-                    });
-                    answers.push(!favours.is_empty() && favours.iter().all(|good| *good));
-                }
+                let mut favours = vec![];
+                visit_verbs(body, &mut |verb| {
+                    untaps |= matches!(verb, Verb::Untap { .. });
+                    favours.push(self.favours(verb, *var));
+                });
+                answers.push(!favours.is_empty() && favours.iter().all(|good| *good));
             }
         });
         (!answers.is_empty() && answers.iter().all(|good| *good)).then_some(untaps)
