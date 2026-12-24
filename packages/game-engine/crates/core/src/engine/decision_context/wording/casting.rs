@@ -7,14 +7,15 @@ use crate::engine::decision_context::{
 use crate::engine::{
     Act, Action, Candidate, CandidateLabel, CardFace, Decision, DecisionContext, DecisionSource,
     DecisionSourceKind, DeclaredOption, Frame, Instruction, ManaCost, ObjectHandle, ObjectId,
-    PlayerId, Quantity, Reason, RulesTxn, Slot, SpellProgram, StackInstance, Viewer, Zone,
+    PlayerId, Quantity, Reason, RulesTxn, Slot, SpellProgram, StackDeparture, StackInstance,
+    Viewer, Zone,
     cast::{ChosenOption, OptionRef},
     casting as engine_casting,
     costs::OpenCut,
     kir, optional_costs, proposals, zero_mana_cost,
 };
 use mtg_contracts::{
-    CastDeparture, CastKeyword, CastOption, Definition, PaidOptions,
+    CastDeparture, CastKeyword, CastOption, PaidOptions,
     kir::{Amount, EventPattern, HistoryQuery, Node, PlayAction, PlayerExpr, Ref, SetExpr, Verb},
 };
 use mtg_contracts::{CostN, CostTerm};
@@ -382,13 +383,13 @@ pub(in crate::engine) fn plain_mana(option: &CastOption) -> Option<ManaCost> {
 /// and what else paying it does.
 pub(in crate::engine) fn option_offer(
     txn: &RulesTxn,
-    definition: &Definition,
+    entry: &StackInstance,
     key: &OptionRef,
     option: &CastOption,
 ) -> Option<String> {
     let name = cost_name(option)?;
     let gains: Vec<_> = (option.less.map(less_words).into_iter())
-        .chain(option_gain(txn, definition, key, option))
+        .chain(option_gain(txn, entry, key, option))
         .collect();
     Some(if gains.is_empty() {
         name
@@ -401,17 +402,24 @@ pub(in crate::engine) fn option_offer(
 /// what the trigger that asks only for it does with the spell or permanent.
 fn option_gain(
     txn: &RulesTxn,
-    definition: &Definition,
+    entry: &StackInstance,
     key: &OptionRef,
     option: &CastOption,
 ) -> Option<String> {
     if option.then == Some(CastDeparture::OwnerHand) {
-        return Some("return it to your hand".into());
+        // CR 702.34a: exiled whenever it would leave the stack, it never returns.
+        if entry.departure == StackDeparture::ExileOnLeaveStack {
+            return None;
+        }
+        let own = txn.card_owner(entry.source_id().ok()?.card)? == entry.controller;
+        let whose = if own { "your" } else { "its owner's" };
+        return Some(format!("return it to {whose} hand"));
     }
     let trigger = match key.given() {
         Some(given) => given.trigger(txn)?,
         None => {
             let key = key.key()?;
+            let definition = txn.stack_definition(entry).ok()?;
             definition.triggered.iter().find(|trigger| {
                 let asked = (trigger.condition.intervening_if())
                     .and_then(HistoryQuery::compared)

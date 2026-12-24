@@ -384,6 +384,12 @@ fn payment_advice_pays_what_it_names() {
             "chk life 0=39; pickc 2",
         ),
         (
+            &[record!("1e414a4f-6e76-4cbe-9c69-d52852cd5bc0"), brass][..],
+            "any; 0B Heartfire Immolator; 0B City of Brass; 1B Grizzly Bears",
+            "act 0; t 2",
+            "chk zone 0=G0",
+        ),
+        (
             // CR 605.3a: two lands stay, where six lands would strand both Signets.
             &[signet, record!("77637eff-2963-4402-88f3-ca346f762fc8")][..],
             "any; 0H Capsize; 0B Izzet Signet*2; 0B Island*6; 1B Forest",

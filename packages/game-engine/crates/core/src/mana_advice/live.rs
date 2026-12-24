@@ -2140,6 +2140,7 @@ fn cost_limit<'t, A: 't>(
             } => chosen(filter),
             CostTerm::The { act, .. } => match act {
                 Act::Discard | Act::Reveal => Limit::Free,
+                Act::Sacrifice => Limit::Permanents,
                 // A source that is tapped for mana can then pay its {Q}.
                 _ => Limit::Plain,
             },
