@@ -168,13 +168,31 @@ pub(super) fn try_lower_resolution_choice<'a>(
     // CR 608.2d: "you may choose ...": choosing none declines, and "if you
     // do" is a choice that chose something.
     let may = matches!(s, ast::Effect::ChooseObject(choice) if choice.optional.is_some());
-    let if_done = |next: &ast::Sentence| {
-        may && matches!(next.condition.as_deref(), Some(ast::Condition::YouDo(_)))
-            && next.condition_kind == Some(ast::SentenceConditionKind::If)
-            && next.otherwise.is_none()
+    let you = PlayerExpr::you(cx.context);
+    // CR 608.2c: "if it's a [filter]" tests the thing chosen.
+    let tested = |next: &ast::Sentence, var: u32| -> Result<Option<kir::Cond>, Failure> {
+        let of = Ref::BoundVar { id: var };
+        Ok(match next.condition.as_deref() {
+            Some(ast::Condition::YouDo(_)) if may => Some(kir::Cond::Compare {
+                left: Amount::Count {
+                    set: SetExpr::Pool { pool: of },
+                },
+                cmp: kir::Cmp::AtLeast,
+                right: Amount::fixed(1),
+            }),
+            Some(ast::Condition::IsFilter(is)) if !may => Some(kir::Cond::Satisfies {
+                object: of,
+                filter: match is.filter.cls {
+                    Some(ast::ObjectFilterCls::Card) => {
+                        crate::operands::lower_card_filter(&is.filter)?
+                    }
+                    _ => crate::operands::lower_object_filter(&is.filter, you.clone())?,
+                },
+            }),
+            _ => None,
+        })
     };
     // CR 607.2d: a choice that is the whole of a triggered ability is kept.
-    let you = PlayerExpr::you(cx.context);
     if first
         && cx.context == Context::Triggered
         && sentence.steps.len() == 1
@@ -301,7 +319,8 @@ pub(super) fn try_lower_resolution_choice<'a>(
     if at + taken == sentence.steps.len() {
         let mut first = taken == 1 && !placed && !own && !encloses;
         while let Some(next) = sentences.peek().copied().filter(|next| {
-            (next.condition.is_none() && next.condition_kind.is_none() || first && if_done(next))
+            (next.condition.is_none() && next.condition_kind.is_none()
+                || first && objects && next.condition.is_some())
                 && next.bindings.as_ref().is_none_or(Vec::is_empty)
                 && !next.steps.is_empty()
                 && (first || next.steps.iter().all(&names))
@@ -310,20 +329,18 @@ pub(super) fn try_lower_resolution_choice<'a>(
             for step in &next.steps {
                 read(cx, &mut body, step)?;
             }
-            if if_done(next) {
-                let done = kir::Node::Seq(body.drain(from..).collect());
+            if next.condition.is_some() {
+                let condition = tested(next, var)?.ok_or_else(|| step(verb, "condition"))?;
+                let then = kir::Node::Seq(body.drain(from..).collect());
+                for step in next.otherwise.iter().flat_map(|other| &other.steps) {
+                    read(cx, &mut body, step)?;
+                }
+                let otherwise = (next.otherwise.is_some())
+                    .then(|| Box::new(kir::Node::Seq(body.drain(from..).collect())));
                 body.push(kir::Node::If {
-                    condition: kir::Cond::Compare {
-                        left: Amount::Count {
-                            set: SetExpr::Pool {
-                                pool: Ref::BoundVar { id: var },
-                            },
-                        },
-                        cmp: kir::Cmp::AtLeast,
-                        right: Amount::fixed(1),
-                    },
-                    then: Box::new(done),
-                    otherwise: None,
+                    condition,
+                    then: Box::new(then),
+                    otherwise,
                 });
             }
             sentences.next();
@@ -364,6 +381,61 @@ pub(super) fn try_lower_resolution_choice<'a>(
     let source_block = cx.source_block;
     (cx.program.instructions).push(Instruction::Kernel { node, source_block });
     Ok(taken)
+}
+
+/// The extreme object `step` acts on, whose tie a player breaks.
+pub(crate) fn tied_operand(step: &ast::Effect) -> Option<&ast::ObjectRefExtremum> {
+    let what = match step {
+        ast::Effect::Damage(damage) => match damage.to.as_ref() {
+            ast::DamageTarget::Object(to) => &*to.r#ref,
+            _ => return None,
+        },
+        _ => acted_operand(step)?,
+    };
+    match what {
+        ast::ObjectRef::Extremum(one) if one.tie_chooser.is_some() => Some(one),
+        _ => None,
+    }
+}
+
+/// CR 608.2d: "[act on] the creature with the least power. If two or more
+/// are tied, you choose one of them": one choice among the tied objects,
+/// whose body is the action.
+pub(super) fn tied(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Option<Instruction>, Failure> {
+    let Some(one) = tied_operand(s) else {
+        return Ok(None);
+    };
+    let step = |detail| step("choose-object", detail);
+    let set = choose_object::public_pool(cx, &one.filter)?.ok_or_else(|| step("pool"))?;
+    let mut action = s.clone();
+    let operand = target_group::field(&mut action).ok_or_else(|| step("tied"))?;
+    *operand = ast::ObjectRef::It(Box::new(ast::ObjectRefIt {}));
+    let action = crate::references::copied(s, action);
+    let bound = cx.vars.bind();
+    let var = bound.id();
+    let chosen = Named::Objects(crate::operands::ChosenObjects {
+        rest: Some(set.clone()),
+        single: true,
+        step: crate::references::step_path(s),
+        ..Default::default()
+    });
+    let scope = crate::operands::open_choice(var, chosen, false);
+    let Instruction::Kernel { node, source_block } = lower_step(cx, &action)?;
+    drop(scope);
+    Ok(Some(Instruction::Kernel {
+        node: kir::Node::Choose {
+            var,
+            chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
+            domain: kir::ChoiceDomain::Objects {
+                set,
+                minimum: Amount::fixed(1),
+                maximum: Amount::fixed(1),
+            },
+            body: Box::new(node),
+            keep: None,
+        },
+        source_block,
+    }))
 }
 
 /// The nodes of the rest of a block, `steps` and every sentence after them,

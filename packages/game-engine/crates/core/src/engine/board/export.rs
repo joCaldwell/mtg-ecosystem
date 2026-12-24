@@ -738,7 +738,7 @@ impl Export<'_> {
     ) -> Result<Option<Option<String>>, String> {
         let rules = &self.txn.state.rules;
         let ending = rules.effects.iter().find(|effect| {
-            matches!(effect.kind, ResolvedEffectKind::Copy { target, .. } if target == object.id)
+            matches!(&effect.kind, ResolvedEffectKind::Copy { targets, .. } if targets.contains(&object.id))
                 && effect.duration.until != Until::Indefinite
         });
         if let Some(effect) = ending {

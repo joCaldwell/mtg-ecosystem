@@ -374,8 +374,10 @@ impl TableEvents {
             // No facet records a created effect; this one changes what the
             // object is (CR 707.2).
             if let ProposedEvent::CreateEffect { effect } = &facts.proposed {
-                if let ResolvedEffectKind::Copy { target, values } = &effect.kind {
-                    push(Beat::BecameCopy(*target, values.clone()));
+                if let ResolvedEffectKind::Copy { targets, values } = &effect.kind {
+                    for target in targets {
+                        push(Beat::BecameCopy(*target, values.clone()));
+                    }
                 } else if matches!(cause, BatchCause::Instruction { .. }) {
                     push(Beat::EffectStarted);
                 }

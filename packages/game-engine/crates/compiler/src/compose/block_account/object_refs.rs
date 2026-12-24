@@ -397,8 +397,16 @@ impl Walker<'_> {
                 })?;
                 self.refer(path.to_owned(), step_result(&copy, StepResultRole::Objects));
             }
-            // "If two or more are tied, <player> chooses one": no
-            // compiled choice picks one of the tied objects.
+            // CR 608.2d: "if two or more are tied, you choose one of them":
+            // the instruction's own choice names the one it acts on
+            // (`rules::verbs::choices::tied`).
+            Reference::Object(ObjectRef::Extremum(one))
+                if matches!(one.tie_chooser.as_deref(), Some(ast::PlayerRef::You(_)))
+                    && step_of(path).is_some() =>
+            {
+                let step = step_of(path).unwrap_or(path);
+                self.refer(path.to_owned(), step_result(step, StepResultRole::Selection));
+            }
             Reference::Object(ObjectRef::Extremum(_)) => return Err(no("extremum:tie-choice")),
             // CR 615.5: a prevention's follow-up names the object that would
             // have dealt the prevented damage, or been dealt it.

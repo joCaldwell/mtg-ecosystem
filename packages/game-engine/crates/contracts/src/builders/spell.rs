@@ -98,6 +98,12 @@ impl SpellProgram {
                             .iter()
                             .all(|option| needs(option) || survives(option))
             }
+            // CR 608.2d: the same choice is made, unless it reads the target.
+            kir::Node::Choose {
+                domain: kir::ChoiceDomain::Objects { .. },
+                body,
+                ..
+            } => !kir::target_uses(&node.bare()).contains(&target) && survives(body),
             // CR 118.12: the same payment is offered, unless it reads the
             // target.
             kir::Node::IfPays { node: then, .. } => {

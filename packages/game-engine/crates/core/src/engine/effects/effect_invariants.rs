@@ -313,9 +313,9 @@ fn validate_effect_node_match(
                 hold: Fixed { what, until },
                 changes,
             })),
-            ResolvedEffectKind::Copy { target, values },
+            ResolvedEffectKind::Copy { targets, values },
         ) => continuous::validate_copy_effect(
-            txn, e, program, once, what, until, changes, *target, values,
+            txn, e, program, once, what, until, changes, targets, values,
         ),
         (
             Node::Do(Verb::InstallRule {

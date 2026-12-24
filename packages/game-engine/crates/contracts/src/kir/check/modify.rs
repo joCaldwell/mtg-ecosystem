@@ -124,13 +124,15 @@ impl VerbDesc for Modify {
                 if changes.is_empty() {
                     return kind("empty continuous effect");
                 }
-                // CR 707.2, 613.2a: a copy effect makes one object a copy of
+                // CR 707.2, 613.2a: a copy effect makes permanents copies of
                 // one permanent, and no other change shares its effect.
                 if changes.iter().any(|c| matches!(c, Change::Copy { .. })) {
-                    let (SetExpr::One { object }, [_]) = (what, changes.as_slice()) else {
+                    if changes.len() != 1 {
                         return kind("copy effect shape");
-                    };
-                    walk.expect(object, &[RefKind::Object], "copy recipient")?;
+                    }
+                    if let SetExpr::One { object } = what {
+                        walk.expect(object, &[RefKind::Object], "copy recipient")?;
+                    }
                 }
                 // CR 608.2b: a missing input to one characteristic
                 // cannot suppress other changes to a different recipient.

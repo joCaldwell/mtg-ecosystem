@@ -66,7 +66,7 @@ impl Walk<'_, '_> {
             var,
             chooser,
             from,
-            (minimum, maximum),
+            maximum,
             cards,
             attachment.is_some(),
             body,
@@ -86,8 +86,8 @@ impl Walk<'_, '_> {
         self.control_player(chooser, true)?;
         self.reference(&Ref::BoundVar { id: first })?;
         self.set(set)?;
-        let any = (&Amount::fixed(0), &Amount::Count { set: set.clone() });
-        self.picked_from(var, chooser, set, any, None, false, body)
+        let any = Amount::Count { set: set.clone() };
+        self.picked_from(var, chooser, set, &any, None, false, body)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -97,7 +97,7 @@ impl Walk<'_, '_> {
         var: u32,
         chooser: &PlayerExpr,
         from: &SetExpr,
-        (minimum, maximum): (&Amount, &Amount),
+        maximum: &Amount,
         cards: Option<CardPick<'_>>,
         binding_attachment: bool,
         body: &Node,
@@ -122,7 +122,8 @@ impl Walk<'_, '_> {
             }
         );
         if permanents {
-            let single = minimum == maximum && minimum.as_fixed() == Some(&Quantity::from(1));
+            // A choice of none copies nothing.
+            let single = self.single_vars.contains(&var);
             self.permanent_choices.push((var, from.clone(), single));
         }
         // `audit_control_set` admits targeted graveyard cards alone.

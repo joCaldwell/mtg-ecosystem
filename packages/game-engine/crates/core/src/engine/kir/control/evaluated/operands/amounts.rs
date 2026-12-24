@@ -206,13 +206,14 @@ fn evaluated_amount(
             set: set @ SetExpr::Matching { .. },
         } => return Binder::resolving(txn, frame, Some(task))?.size(txn, set),
         // CR 608.2h, 701.39a: the greatest or least current stat among the
-        // matching permanents, signed (CR 107.1b); zero when none match,
+        // matching permanents or cards, signed (CR 107.1b); zero when none match,
         // which a choice over the same set never acts on.
         extreme @ (Amount::Greatest { .. } | Amount::Least { .. })
             if let Some((
                 extremum,
                 set @ SetExpr::Matching {
-                    zone: ZoneExpr::Battlefield,
+                    zone:
+                        ZoneExpr::Battlefield | ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. },
                     ..
                 },
                 stat,

@@ -673,6 +673,9 @@ fn set_aside_original(cx: &mut StepCx<'_>, step: &ast::Effect) -> Option<Instruc
 /// CR 608.2c-d: scope each resolution choice to its own action. If
 /// the action lowered its own "may", choose only after accepting it.
 pub(super) fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failure> {
+    if let Some(instruction) = super::choices::tied(cx, s)? {
+        return Ok(instruction);
+    }
     let scope = cx.vars.scope();
     let outer = cx.choice.take();
     let instruction = lower_action(cx, s);

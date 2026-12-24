@@ -440,6 +440,13 @@ impl Walk<'_, '_> {
             } => self.reads(&ZoneExpr::Battlefield, filter),
             // CR 608.2c, 611.2c: what an earlier step acted on or put there.
             what if self.earlier_permanents(what) => Ok(()),
+            what if self.chosen_permanents(what) => Ok(()),
+            // One permanent an enclosing choice or loop took.
+            SetExpr::One {
+                object: Ref::BoundVar { id },
+            } if (self.permanent_choices.iter()).any(|(var, _, single)| var == id && *single) => {
+                Ok(())
+            }
             _ => unaudited("continuous effect objects"),
         }
     }

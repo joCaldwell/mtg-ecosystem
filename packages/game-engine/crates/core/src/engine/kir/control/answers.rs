@@ -120,7 +120,7 @@ impl Task {
 
     /// The objects bound to `var`: a loop's member, a counted pool, or all
     /// that a choice picked, each once.
-    pub(super) fn objects(&self, var: u32) -> Option<Cow<'_, [ObjectId]>> {
+    pub(in crate::engine) fn objects(&self, var: u32) -> Option<Cow<'_, [ObjectId]>> {
         if let Binding::Objects(objects) = self.bindings.get(&var)? {
             return Some(Cow::Borrowed(objects));
         }

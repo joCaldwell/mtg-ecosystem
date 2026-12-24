@@ -341,13 +341,13 @@ fn validate_captured_result(
                 && effect.origin.path == task.path
         });
     let matches = match capture.map(|effect| &effect.kind) {
-        Some(ResolvedEffectKind::Continuous { targets, .. }) => targets
+        Some(
+            ResolvedEffectKind::Continuous { targets, .. }
+            | ResolvedEffectKind::Copy { targets, .. },
+        ) => targets
             .iter()
             .copied()
             .eq(result.objects.iter().map(|o| o.prior)),
-        Some(ResolvedEffectKind::Copy { target, .. }) => {
-            matches!(result.objects.as_slice(), [one] if one.prior == *target)
-        }
         // A bound can already have ended during the same resolution.
         None => matches!(until, Until::AsLongAs { .. }),
         _ => false,

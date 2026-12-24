@@ -354,6 +354,16 @@ pub(super) fn spans(
                         b,
                         vec![format!("/effects/{i}/steps/{j}/outcomes/{k}/effects/0")],
                     ));
+                } else if let Some(i) = kept_len.checked_sub(1).filter(|i| {
+                    sentence.starts_with("If two or more ")
+                        && (effects.get(*i)).is_some_and(|before| {
+                            (before.steps.iter())
+                                .any(|step| crate::rules::tied_operand(step).is_some())
+                        })
+                }) {
+                    // CR 608.2d: "If two or more are tied, you choose one"
+                    // says who breaks the tie of the sentence before it.
+                    folded.push((a, b, vec![format!("/effects/{i}")]));
                 } else {
                     kept.push((a, b));
                 }

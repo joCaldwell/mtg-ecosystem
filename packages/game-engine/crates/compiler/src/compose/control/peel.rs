@@ -250,6 +250,24 @@ fn peel_capped<'e>(
             };
         let mut steps = Vec::with_capacity(sentence_steps.len());
         let peeled_wraps = wraps.len();
+        // CR 608.2c-d: a test of the thing the sentence before it chose lowers
+        // inside that choice (`rules::verbs::choices`), as printed.
+        if payment.is_none()
+            && !voted
+            && governed.is_none()
+            && index > 0
+            && tests_chosen(&effects[index - 1], sentence)
+        {
+            let other = sentence.otherwise.as_deref();
+            let printed_of = other.map_or(&[][..], |other| &other.steps);
+            printed_steps.extend(
+                (sentence.steps.iter().chain(printed_of).enumerate())
+                    .map(|(j, step)| (core_index, j, step)),
+            );
+            printed_sentences.push(sentence);
+            sentences.push(sentence.clone());
+            continue;
+        }
         // CR 118.12: a later sentence reads whether this one's required
         // action was taken.
         if required_action(sentence).is_some()
@@ -481,7 +499,14 @@ fn peel_capped<'e>(
     }
     let mut sentences = crate::references::Copied::new(sentences);
     for (core, j, step) in printed_steps {
-        sentences.register(step, |sentences| &sentences[core].steps[j]);
+        sentences.register(step, |sentences| {
+            let sentence = &sentences[core];
+            let own = sentence.steps.len();
+            match &sentence.otherwise {
+                Some(other) if j >= own => &other.steps[j - own],
+                _ => &sentence.steps[j],
+            }
+        });
     }
     for (core, sentence) in printed_sentences.into_iter().enumerate() {
         sentences.register_where(
@@ -536,6 +561,50 @@ fn governs(
     } else {
         reject("afterConditional")
     }
+}
+
+/// "Choose [one thing]. If you do, ..." or "If it's a [filter], ...
+/// Otherwise, ...", whose steps hold no choice or condition of their own.
+pub(in super::super) fn tests_chosen(chooses: &ast::Sentence, sentence: &ast::Sentence) -> bool {
+    let (chosen, may) = match chooses.steps.as_slice() {
+        [ast::Effect::ChooseObject(choice)] => (true, choice.optional.is_some()),
+        [ast::Effect::ChooseRandom(_)] => (true, false),
+        _ => (false, false),
+    };
+    let tests = match sentence.condition.as_deref() {
+        Some(ast::Condition::YouDo(_)) => may && sentence.otherwise.is_none(),
+        Some(ast::Condition::IsFilter(is)) => {
+            !may && is.time.is_none()
+                && matches!(
+                    is.what.as_ref(),
+                    ast::ObjectRef::It(_) | ast::ObjectRef::That(_)
+                )
+        }
+        _ => false,
+    };
+    let other = sentence.otherwise.as_deref();
+    chosen
+        && tests
+        && chooses.condition.is_none()
+        && sentence.condition_kind == Some(ast::SentenceConditionKind::If)
+        && sentence.condition_position.is_none()
+        && sentence.after_conditional.is_none()
+        && sentence.bindings.as_ref().is_none_or(Vec::is_empty)
+        && !sentence.steps.is_empty()
+        && other.is_none_or(|other| {
+            other.on == ast::SentenceOtherwiseOn::ConditionFalse && !other.steps.is_empty()
+        })
+        && (sentence.steps.iter())
+            .chain(other.map_or(&[][..], |other| &other.steps))
+            .all(|step| {
+                !step.modifiers().optional
+                    && !matches!(
+                        step,
+                        ast::Effect::OptionalGroup(_)
+                            | ast::Effect::SelfReplacement(_)
+                            | ast::Effect::CreateReflexiveTrigger(_)
+                    )
+            })
 }
 
 /// A sentence that is only "you may choose a <value>", with no condition.

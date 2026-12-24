@@ -427,8 +427,8 @@ fn nested_continuous(
     // CR 608.2c, 611.2c: the step's objects are the set the effect
     // captured ("them"), all on the battlefield as it begins.
     let targets = match &kind {
-        ResolvedEffectKind::Continuous { targets, .. } => targets.as_slice(),
-        ResolvedEffectKind::Copy { target, .. } => std::slice::from_ref(target),
+        ResolvedEffectKind::Continuous { targets, .. }
+        | ResolvedEffectKind::Copy { targets, .. } => targets.as_slice(),
         _ => return Err("unexpected nested continuous effect".into()),
     };
     let result = battlefield_result(txn, targets)?;

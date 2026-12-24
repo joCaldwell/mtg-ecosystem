@@ -297,6 +297,23 @@ impl Walk<'_, '_, '_> {
                 TargetUse::of(slot, member),
                 filter,
             )?,
+            // CR 608.2c: the one object the choice around the test took, as
+            // it is now; a choice that took none satisfies nothing.
+            (
+                CondCtx::Resolution { task },
+                Cond::Satisfies {
+                    object: Ref::BoundVar { id },
+                    filter,
+                },
+            ) => {
+                let you = self.ctx.you(txn)?;
+                let taken = task.objects(*id).ok_or("unbound tested object")?;
+                Some(taken.iter().any(|&id| {
+                    txn.current(id).is_ok_and(|o| {
+                        query::matches_pred(&txn.object_facts(o), you, filter) == Tri::Yes
+                    })
+                }))
+            }
             _ => return Err("condition leaf has no reader at this site".into()),
         })
     }

@@ -233,16 +233,18 @@ impl RulesState {
             .get_or_init(|| {
                 let mut latest = std::collections::BTreeMap::new();
                 for effect in &self.tables.effects {
-                    if let crate::engine::ResolvedEffectKind::Copy { target, values } = &effect.kind
+                    if let crate::engine::ResolvedEffectKind::Copy { targets, values } = &effect.kind
                     {
-                        latest
-                            .entry(*target)
-                            .and_modify(|(at, kept)| {
-                                if effect.timestamp >= *at {
-                                    (*at, *kept) = (effect.timestamp, values);
-                                }
-                            })
-                            .or_insert((effect.timestamp, values));
+                        for target in targets {
+                            latest
+                                .entry(*target)
+                                .and_modify(|(at, kept)| {
+                                    if effect.timestamp >= *at {
+                                        (*at, *kept) = (effect.timestamp, values);
+                                    }
+                                })
+                                .or_insert((effect.timestamp, values));
+                        }
                     }
                 }
                 Arc::new(

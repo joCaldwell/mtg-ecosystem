@@ -131,19 +131,20 @@ pub(super) fn validate_copy_effect(
     what: &SetExpr,
     until: &Until,
     changes: &[Change],
-    target: ObjectId,
+    targets: &[ObjectId],
     values: &crate::engine::CopiedValues,
 ) -> bool {
-    // CR 707.2, 613.2a, 400.7: a copy effect on the one
-    // incarnation it captured, dropped as that one leaves;
+    // CR 707.2, 613.2a, 400.7: a copy effect on the
+    // incarnations it captured, dropped as the last leaves;
     // its saved values name a printed face (CR 707.2b).
     once && *until == e.duration.until
         && until.admits(&Lasts::Changes { what, changes })
         && matches!(changes, [Change::Copy { .. }])
-        && txn.valid_continuous_capture(e, program, what, std::slice::from_ref(&target))
-        && txn
-            .current(target)
-            .is_ok_and(|o| o.zone == Zone::Battlefield)
+        && txn.valid_continuous_capture(e, program, what, targets)
+        && targets.iter().any(|&target| {
+            txn.current(target)
+                .is_ok_and(|o| o.zone == Zone::Battlefield)
+        })
         && values.valid(txn)
 }
 

@@ -241,13 +241,19 @@ impl Amount {
     }
     /// CR 608.2h: the greatest `stat` among the objects of `set`.
     pub fn greatest_stat_of(var: u32, set: SetExpr, stat: Stat) -> Self {
-        Self::Greatest {
-            var,
-            over: Domain::Objects { set },
-            of: Box::new(Self::StatOf {
-                object: Ref::BoundVar { id: var },
-                stat,
-            }),
+        Self::extremum_stat_of(Extremum::Greatest, var, set, stat)
+    }
+
+    /// CR 608.2h: the greatest or least `stat` among the objects of `set`.
+    pub fn extremum_stat_of(end: Extremum, var: u32, set: SetExpr, stat: Stat) -> Self {
+        let over = Domain::Objects { set };
+        let of = Box::new(Self::StatOf {
+            object: Ref::BoundVar { id: var },
+            stat,
+        });
+        match end {
+            Extremum::Greatest => Self::Greatest { var, over, of },
+            Extremum::Least => Self::Least { var, over, of },
         }
     }
 

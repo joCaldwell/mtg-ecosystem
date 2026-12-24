@@ -840,7 +840,10 @@ impl Node {
     /// This offer or iteration around nothing.
     pub(crate) fn bare(&self) -> Self {
         let mut bare = self.unnamed().clone();
-        if let Self::IfPays { node, .. } | Self::ForEach { body: node, .. } = &mut bare {
+        if let Self::IfPays { node, .. }
+        | Self::ForEach { body: node, .. }
+        | Self::Choose { body: node, .. } = &mut bare
+        {
             **node = Self::Seq(vec![]);
         }
         bare

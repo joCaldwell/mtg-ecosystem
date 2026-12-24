@@ -13,7 +13,7 @@ pub(super) struct Reading<'w, 'a, 'e> {
 
 impl Reading<'_, '_, '_> {
     /// CR 107.3, 608.2h: fixed, X, a count, the source's counters, a stat of
-    /// an object, or the greatest or least among permanents, combined by sums
+    /// an object, or the greatest or least among permanents or graveyard cards, combined by sums
     /// and differences.
     fn measures(&self, value: &Amount) -> bool {
         match value {
@@ -41,8 +41,10 @@ impl Reading<'_, '_, '_> {
             } => self.measures(minuend) && self.measures(subtrahend),
             // CR 608.2h, 701.39a: measured once before this set is read.
             value => value.extremum_stat().is_some_and(|(_, set, _)| {
-                matches!(set, SetExpr::Matching { zone: zone @ ZoneExpr::Battlefield, filter }
-                    if self.walk.reads(zone, filter).is_ok())
+                matches!(set, SetExpr::Matching {
+                    zone: zone @ (ZoneExpr::Battlefield | ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. }),
+                    filter,
+                } if self.walk.reads(zone, filter).is_ok())
             }),
         }
     }

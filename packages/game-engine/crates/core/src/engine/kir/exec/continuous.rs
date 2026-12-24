@@ -366,9 +366,6 @@ fn copy_effect(
     exceptions: &[CopyException],
     entry: &StackInstance,
 ) -> Result<Option<ResolvedEffectKind>, String> {
-    let [target] = targets else {
-        return Err("copy effect names one recipient".into());
-    };
     let Some(original) = original else {
         return Ok(None);
     };
@@ -401,7 +398,7 @@ fn copy_effect(
         }
     }
     Ok(Some(ResolvedEffectKind::Copy {
-        target: *target,
+        targets: targets.to_vec(),
         values,
     }))
 }

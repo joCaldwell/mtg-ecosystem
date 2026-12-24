@@ -405,6 +405,13 @@ impl ResolutionScope for Walk<'_, '_> {
             {
                 Ok(())
             }
+            // CR 608.2c: the one object an enclosing choice took.
+            Ref::BoundVar { id }
+                if self.single_vars.contains(id)
+                    && crate::kir::condition::object_facts_pred(filter) =>
+            {
+                Ok(())
+            }
             _ => unaudited("resolving condition object"),
         }
     }

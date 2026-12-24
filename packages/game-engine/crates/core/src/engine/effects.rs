@@ -379,6 +379,7 @@ impl ResolvedEffectKind {
     pub(super) fn bound_objects(&self) -> std::borrow::Cow<'_, [ObjectId]> {
         match self {
             Self::Continuous { targets, .. }
+            | Self::Copy { targets, .. }
             | Self::PlayPermission {
                 objects: targets, ..
             } => targets.into(),
@@ -387,7 +388,6 @@ impl ResolvedEffectKind {
             }
             Self::ActivationProhibition { target, .. }
             | Self::UntapSkip { target, .. }
-            | Self::Copy { target, .. }
             | Self::Combat {
                 affects: CombatScope::Target { target },
                 ..
@@ -411,7 +411,7 @@ impl ResolvedEffectKind {
     /// matters (CR 609.7a, 608.2h).
     pub(super) fn only_objects(&self) -> Option<std::borrow::Cow<'_, [ObjectId]>> {
         match self {
-            Self::Continuous { targets, .. } => Some(targets.into()),
+            Self::Continuous { targets, .. } | Self::Copy { targets, .. } => Some(targets.into()),
             Self::PlayPermission { objects, .. } => (!objects.is_empty()).then(|| objects.into()),
             Self::Replacement {
                 replacement, bound, ..
@@ -419,7 +419,6 @@ impl ResolvedEffectKind {
             Self::CantBeReplaced { event, bound } => happens_to(event, bound).map(Into::into),
             Self::ActivationProhibition { target, .. }
             | Self::UntapSkip { target, .. }
-            | Self::Copy { target, .. }
             | Self::Combat {
                 affects: CombatScope::Target { target },
                 ..
@@ -441,14 +440,13 @@ impl ResolvedEffectKind {
     /// permissions, move replacements and damage prevention.
     pub(super) fn footprint_objects(&self) -> std::borrow::Cow<'_, [ObjectId]> {
         match self {
-            Self::Continuous { targets, .. } => targets.into(),
+            Self::Continuous { targets, .. } | Self::Copy { targets, .. } => targets.into(),
             Self::Replacement { .. } => match self.shields() {
                 Some(target) => vec![target].into(),
                 None => std::borrow::Cow::default(),
             },
             Self::ActivationProhibition { target, .. }
             | Self::UntapSkip { target, .. }
-            | Self::Copy { target, .. }
             | Self::Combat {
                 affects: CombatScope::Target { target },
                 ..
@@ -483,7 +481,11 @@ impl ResolvedEffectKind {
     pub(super) fn ends_with_incarnation(&self) -> Option<ObjectId> {
         match self {
             Self::Replacement { .. } => self.shields(),
-            Self::UntapSkip { target, .. } | Self::Copy { target, .. } => Some(*target),
+            Self::UntapSkip { target, .. } => Some(*target),
+            Self::Copy { targets, .. } => match targets.as_slice() {
+                [only] => Some(*only),
+                _ => None,
+            },
             Self::CantBeReplaced { bound, .. } => match bound.objects().as_slice() {
                 [only] => Some(*only),
                 _ => None,
@@ -570,11 +572,11 @@ pub enum ResolvedEffectKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         announced_x: Option<Quantity>,
     },
-    /// CR 707.2, 613.2a: a layer-1 copy effect. This captured incarnation's
+    /// CR 707.2, 613.2a: a layer-1 copy effect. These captured incarnations'
     /// copiable values are `values`, read once from the original as the
     /// effect began (CR 707.2b, 611.2c); a later one wins (CR 613.7b).
     Copy {
-        target: ObjectId,
+        targets: Vec<ObjectId>,
         values: CopiedValues,
     },
     /// CR 508.1c-d, 509.1b, 611.2c: combat rules in force on one captured

@@ -685,6 +685,12 @@ impl Carriers {
                     });
                 }
             }
+            // CR 608.2d: "If two or more are tied, you choose one of them."
+            if let ast::AbilityNode::Effect(effect) = node
+                && crate::rules::tied_operand(effect).is_some()
+            {
+                clauses.push((path.to_string(), PrintedClause::Condition));
+            }
             if let ast::AbilityNode::StaticEffect(ast::StaticEffect::Prohibit(x)) = node
                 && let ast::GameProhibition::Activate(x) = &*x.prohibition
                 && let ast::ObjectRef::Each(each) = &*x.abilities
