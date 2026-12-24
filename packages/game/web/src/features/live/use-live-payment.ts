@@ -308,7 +308,7 @@ export function useLivePayment({
     : asked?.back ? () => respond({ answer: 'back' }) : null;
   const cancel = () => {
     setClicked(null);
-    if (asked?.cancel) { setCancelled(payment?.stack ?? null); respond({ answer: 'cancel' }); }
+    if (asked?.cancel) { setCancelled(payment && !payment.resolving ? payment.stack : null); respond({ answer: 'cancel' }); }
     else if (produce?.tapped.length) reserveTaps([], []);
     else stage([]);
   };

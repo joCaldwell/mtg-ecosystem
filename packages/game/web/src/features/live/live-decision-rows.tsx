@@ -207,15 +207,15 @@ export function useDecisionRow({
   if (declaring && state.picks.every((slot) => !slot.length) && !declaration.pending && declaration.result
     && (noneOk?.identity !== identity || noneOk.ok !== declaration.result.admissible)) setNoneOk({ identity, ok: declaration.result.admissible });
   const [found, setFound] = useState({ key: '', text: '' });
-  // A search asked one card at a time (CR 701.23): what the earlier answers took, by the source that asks.
+  // A search asked one card at a time (CR 701.23): what the earlier answers took, by the spell or ability searching.
   const [taken, setTaken] = useState<{ readonly source: string; readonly key: string; readonly picked: readonly string[]; readonly before: readonly string[] } | null>(null);
-  const searching = asked?.reason.reason === 'search_library' ? explanation?.source?.object ?? null : null;
+  const searching = asked?.reason.reason === 'search_library' ? view.stack.at(-1)?.handle ?? null : null;
   const picked = searching ? state.picks.flat().flatMap((i) => explanation?.candidates?.[i]?.text ?? []) : [];
   const same = taken && taken.source === searching ? taken : null;
-  if (searching && (!same || same.key !== requestKey || same.picked.join() !== picked.join()))
+  if (searching && requestKey && (!same || same.key !== requestKey || same.picked.join() !== picked.join()))
     setTaken({ source: searching, key: requestKey, picked, before: !same ? [] : same.key === requestKey ? same.before : [...same.before, ...same.picked] });
   else if (taken && asked && !searching) setTaken(null);
-  const foundNote = searching && same?.key === requestKey && same.before.length ? `Found: ${same.before.join(', ')}` : null;
+  const foundNote = searching && (same?.key === requestKey || !requestKey) && same?.before.length ? `Found: ${same.before.join(', ')}` : null;
   // Mana a triggered ability adds names the card that adds it (CR 605.1b), not only "Mana".
   const maker = asked?.reason.reason === 'mana_color' && asked.reason.source ? cardAt(asked.reason.source)?.face.name : undefined;
   // A stand-in question while an ability resolves names its one target (CR 608.2c), as the Aura it attaches.
@@ -589,7 +589,7 @@ export function useDecisionRow({
       ...announced,
       ...(most >= 3 ? [{ id: 'clear', label: 'Clear', disabled: !current || untouched, onSelect: () => draftStep({ picks: opening }) }] : []),
       ...(yours ? [{ id: 'all', label: 'Choose all yours', disabled: !current || state.picks[0]?.length === yours[0]!.length, onSelect: () => draftStep({ picks: yours, focus: null, armed: null }) }] : []),
-      ...(none ? [{ id: 'none', label: none, ...(noneShort(asked) ? { short: true, title: `${none}: not enough mana` } : {}), disabled: !current || !tableDraftComplete(asked, opening), onSelect: () => send(opening) }] : []),
+      ...(none ? [{ id: 'none', label: none, ...(noneShort(asked) ? { short: true, title: `${none}: not enough mana` } : {}), disabled: !current || !tableDraftComplete(asked, opening), onSelect: () => { if (searching) setTaken(null); send(opening); } }] : []),
       ...(passOption ? [{ id: 'pass', label: passOption.label, disabled: !current, onSelect: () => take([passOption]) }] : []),
       ...(target ? [{ id: 'target', label: `Target ${target.label}`, disabled: !current, onSelect: () => take([target], true) }] : []),
       ...(confirmLabel ? [{ id: 'confirm', label: confirmLabel, disabled: !current || (!lone && (!complete || (!!none && empty))), onSelect: () => lone ? take([lone]) : send(state.picks) }] : []),
