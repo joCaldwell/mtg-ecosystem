@@ -1701,11 +1701,16 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     let (kcs, kco) = (snap(&kc), kc.obj(0));
     let kcases = json!([
         [{"stage": "optional_draws", "remaining": [1], "choices": [[0, "1"]]}, {}],
-        [{"stage": "value", "chooser": 0}, {}],
+        [{"stage": "choosing", "asked": [{"by": 0, "for": 0}], "remaining": [{"by": 0, "for": 0}]}, {}],
         [{"stage": "run"}, {"0": {"objects": [kco]}, "1": {"die": {"natural": 14, "value": 15}}}],
-        [{"stage": "run"}, {"0": {"value": {"value": "creature_type", "kind": "Bear"}}}],
-        [{"stage": "run"}, {"0": {"value": {"value": "card_type", "kind": "artifact"}}}],
-        [{"stage": "run"}, {"0": {"value": {"value": "colors", "colors": ["U"]}}}],
+        [{"stage": "run"}, {"0": {"answers": {"answers": [
+            {"by": 0, "for": 0, "picked": {"value": {"value": "creature_type", "kind": "Bear"}}},
+            {"for": 1, "picked": {"value": {"value": "card_type", "kind": "artifact"}}},
+            {"by": 2, "for": 2, "picked": {"value": {"value": "colors", "colors": ["U"]}}},
+            {"by": 3, "for": 3, "picked": {"things": [kco]}},
+            {"by": 3, "for": 3, "picked": {"players": [1]}},
+            {"by": 3, "for": 3, "picked": "nothing"},
+        ]}}}],
         [{"stage": "run"}, {"0": {"inspected": {"cards": [kco], "shown_to": "all"}}}],
         [{"stage": "run"}, {"0": {"inspected": {"cards": [kco], "shown_to": {"only": 0}}}}]
     ]);
