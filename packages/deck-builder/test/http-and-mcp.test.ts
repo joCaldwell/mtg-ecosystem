@@ -97,6 +97,12 @@ test("UI/MCP command idempotency replay, stale version conflicts, and revoked re
   assert.notEqual(listDecks(db, OWNER).find(d => d.id === deck)!.edited_at, "2000-01-01 00:00:00");
   assert.equal((await fetch(`${base}/api/decks/${first.state.deck.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Stale", expected_edit_version: 999 }) })).status, 409);
 
+  const saveBrief = (thesis: string) => fetch(`${base}/api/decks/${first.state.deck.id}/brief`, {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ thesis, expected: { thesis: "" } }),
+  });
+  assert.equal((await saveBrief("First tab")).status, 200);
+  assert.equal((await saveBrief("Second tab")).status, 409);
+
   const cred = createToken(db, OWNER, "write retry");
   const client = await connect(cred.token, false);
   try {

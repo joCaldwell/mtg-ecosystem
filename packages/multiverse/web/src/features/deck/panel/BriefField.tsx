@@ -12,7 +12,7 @@ interface BriefFieldProps {
   value: string;
   /** What the field is for, shown when empty and in the editor. */
   purpose: string;
-  onSave: (next: string) => Promise<Envelope>;
+  onSave: (next: string, original: string) => Promise<Envelope>;
   children?: ReactNode;
   /** false removes the editing action altogether on shared/phone pages. */
   editable?: boolean;

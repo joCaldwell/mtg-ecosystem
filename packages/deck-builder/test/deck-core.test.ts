@@ -7,7 +7,7 @@ import { applyChanges, undo } from "../src/deck/membership.ts";
 import { acceptItems, applyReview, createProposal, undoReview, getProposal, listProposals, pendingItemIds, rejectItems } from "../src/deck/proposals.ts";
 import { ingestCards, toRow } from "../src/ingest.ts";
 import { commanderPair } from "../src/deck/roles.ts";
-import { createSlot, createTag, deleteSlot, getDeck, organizeCard, setDeckCategory } from "../src/deck/service.ts";
+import { createSlot, createTag, deleteSlot, getDeck, organizeCard, setDeckCategory, shortlistCard } from "../src/deck/service.ts";
 import { OWNER } from "./actors.ts";
 import { knownTokens, tokenPrintings } from "../src/deck/tokens.ts";
 import { ServiceError } from "../src/errors.ts";
@@ -80,6 +80,9 @@ test("membership batches, rollback, Theorycrafted/Paper gates, undo, history and
   assert.throws(() => undo(db, OWNER, undone.log_id), /cannot itself be undone/);
   const parked = cut(db, u, "id-solring", { park: true })!;
   assert.equal(getDeck(db, OWNER, u).cards[0].maybe, 1);
+  shortlistCard(db, OWNER, u, "id-solring", "Keep for ramp");
+  undo(db, OWNER, add(db, u, "id-solring")!);
+  assert.equal(getDeck(db, OWNER, u).cards[0].maybe_note, "Keep for ramp");
   undo(db, OWNER, parked);
   assert.equal(getDeck(db, OWNER, u).cards[0].maybe, 0);
   undo(db, OWNER, addId);

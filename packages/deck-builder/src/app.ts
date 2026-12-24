@@ -529,7 +529,8 @@ export function createApp(db: Database, opts: AppOptions = {}) {
 
   // ---------- documents (contract §6) ----------
   route("PUT", /^\/api\/decks\/(\d+)\/brief$/, (actor, [id], body) => {
-    updateBrief(db, actor, num(id), { thesis: body.thesis, constraints_md: body.constraints_md });
+    updateBrief(db, actor, num(id), { thesis: body.thesis, constraints_md: body.constraints_md },
+      { thesis: body.expected?.thesis, constraints_md: body.expected?.constraints_md });
     return { state: state(actor, num(id)) };
   });
   route("POST", /^\/api\/decks\/(\d+)\/engines$/, (actor, [id], body) => {

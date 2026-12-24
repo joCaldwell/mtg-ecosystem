@@ -380,8 +380,8 @@ const accountApi = {
     request<StateResponse & { inbox: Inbox; skipped: string[] }>("POST", `/api/decks/${deckId}/log/${logId}/undo`),
 
   // ---------- documents (contract §6) ----------
-  updateBrief: (deckId: number, patch: Partial<{ thesis: string; constraints_md: string }>) =>
-    request<StateResponse>("PUT", `/api/decks/${deckId}/brief`, patch),
+  updateBrief: (deckId: number, field: "thesis" | "constraints_md", value: string, original: string) =>
+    request<StateResponse>("PUT", `/api/decks/${deckId}/brief`, { [field]: value, expected: { [field]: original } }),
   setEngine: (deckId: number, name: string, description: string, pieces: Array<{ oracle_id: string }>) =>
     request<StateResponse>("POST", `/api/decks/${deckId}/engines`, { name, description, pieces }),
   removeEngine: (deckId: number, engineId: number) =>
