@@ -1,0 +1,95 @@
+import { useLayoutEffect, useRef, type RefObject } from 'react';
+import { freeLane, type Lane } from './free-lane.ts';
+import { FIT } from './play-fit.ts';
+import { boardCard } from './PlayLines.tsx';
+import type { PlayCard, PlayZone } from './play-model.ts';
+import { PlayIcon } from './PlayIcon.tsx';
+import { PlayStackArrows, StackTop, stackName, useTopArt } from './PlayStack.tsx';
+import styles from './PlayAnswer.module.css';
+
+/** Room kept around it, in px, and how long the board's cards take to settle after a change. */
+const GAP = 10, SETTLE_MS = 420;
+/** What it never covers, besides its targets: cards and seats to choose, the hand, the bar, and what lies beside them. */
+const CLEAR = '[data-play-field] [data-candidate], [data-play-hand] [data-play-slot], [data-play-prompt] [data-play-keep], [data-play-pool], [data-play-seats], [data-play-rail], [data-cast-list]';
+
+/** The stack's top object while the viewer may answer it: the stack section's
+ * top, standing open by itself at the field's top right with a line to what it
+ * targets. It takes no focus and no key. With no free room for it whole its
+ * words are cut short, and with none for that it stays away. */
+export function PlayAnswer({ table, layout, zone, card, lines, onClose, onOpen }: {
+  table: RefObject<HTMLElement | null>;
+  layout: RefObject<HTMLElement | null>;
+  zone: PlayZone;
+  /** The stack's top object. */
+  card: PlayCard;
+  /** Draw its target lines; not while the stack button's preview draws its own. */
+  lines: boolean;
+  /** The viewer puts it away. */
+  onClose: () => void;
+  /** Opens the whole stack. */
+  onOpen: () => void;
+}) {
+  const root = useRef<HTMLDivElement>(null);
+  const { art, onBroken } = useTopArt(card);
+  const targets = card.onStack?.targets ?? [];
+  const place = useRef(() => {});
+  place.current = () => {
+    const element = root.current, frame = layout.current;
+    if (element && frame) stand(element, frame, targets.flatMap((target) => target.card && !target.gone ? [target.card] : []));
+  };
+  // After every render, as the board may have changed under it, and once the cards have glided to rest.
+  useLayoutEffect(() => {
+    place.current();
+    const timer = setTimeout(() => place.current(), SETTLE_MS);
+    return () => clearTimeout(timer);
+  });
+  useLayoutEffect(() => {
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => place.current()) : null;
+    for (const element of [root.current, layout.current, ...layout.current?.querySelectorAll('[data-play-field], [data-play-hand], [data-play-prompt]') ?? []]) if (element) observer?.observe(element);
+    return () => observer?.disconnect();
+  }, [layout]);
+  // The row of what others cast may still show this very card: it moves here.
+  useLayoutEffect(() => { if (root.current && layout.current) arrive(root.current, layout.current, card.id); }, [card.id, layout]);
+  const under = zone.cards.length - 1;
+  return <>
+    <div ref={root} className={styles.answer} role="group" aria-label={`Top of the stack: ${stackName(card)}`} data-play-answer="">
+      <StackTop card={card} zone={zone.id} art={art} onBroken={onBroken} />
+      <button type="button" className={styles.close} aria-label={`Close ${stackName(card)}`} title="Close" onMouseDown={(e) => e.preventDefault()} onClick={onClose}><PlayIcon name="close" /></button>
+      {under > 0 && <button type="button" className={styles.under} title="Open the stack" onMouseDown={(e) => e.preventDefault()} onClick={onOpen}>{under} more under it</button>}
+    </div>
+    {lines && <PlayStackArrows table={table} source={root} cards={zone.cards} shown={[card.id]} />}
+  </>;
+}
+
+/** Puts it at the free place nearest the field's top right, whole or else cut short; it stays where it is while that is free. */
+function stand(element: HTMLElement, frame: HTMLElement, targets: readonly string[]) {
+  const outer = frame.getBoundingClientRect(), base = element.offsetParent?.getBoundingClientRect() ?? outer;
+  const rail = frame.querySelector('[data-play-rail]')?.getBoundingClientRect(), seats = frame.querySelector('[data-play-seats]')?.getBoundingClientRect();
+  const right = (rail?.width ? rail.left : outer.right) - GAP, top = (seats?.height ? seats.bottom : outer.top) + GAP;
+  const area: Lane = { x: outer.left + FIT.pad, y: top, w: right - outer.left - FIT.pad, h: outer.bottom - top };
+  const blocks = [...[...frame.querySelectorAll(CLEAR)].map((el) => el.getBoundingClientRect()), ...targets.flatMap((id) => boardCard(frame, id)?.box ?? [])]
+    .filter((box) => box.width > 0).map((box): Lane => ({ x: box.left - GAP, y: box.top - GAP, w: box.width + 2 * GAP, h: box.height + 2 * GAP }));
+  for (const tight of [false, true]) {
+    element.toggleAttribute('data-tight', tight);
+    element.removeAttribute('data-away');
+    const w = element.offsetWidth, h = element.offsetHeight, x = parseFloat(element.style.left) + base.left, y = parseFloat(element.style.top) + base.top;
+    const inArea = x >= area.x && y >= area.y && x + w <= right && y + h <= area.y + area.h;
+    if (inArea && !blocks.some((b) => b.x < x + w && b.x + b.w > x && b.y < y + h && b.y + b.h > y)) return;
+    const lane = freeLane(area, blocks, { w, h }, (at) => 1 / (1 + right - at.x - at.w + at.y - top));
+    if (!lane) continue;
+    element.style.left = `${lane.x + lane.w - w - base.left}px`;
+    element.style.top = `${lane.y - base.top}px`;
+    return;
+  }
+  element.setAttribute('data-away', '');
+}
+
+/** It comes from the card's place in the row over the felt when that still shows it, else it fades in where it stands. */
+function arrive(element: HTMLElement, frame: HTMLElement, id: string) {
+  if (element.hasAttribute('data-away') || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const shown = frame.querySelector<HTMLElement>(`[data-cast-row] [data-cast="${CSS.escape(id)}"]`), from = shown?.getBoundingClientRect(), to = element.getBoundingClientRect();
+  if (!shown || !from?.width) { element.animate([{ opacity: 0, transform: 'translateY(-.5rem)' }, { opacity: 1, transform: 'none' }], { duration: 160, easing: 'ease-out' }); return; }
+  shown.style.visibility = 'hidden';
+  element.animate([{ transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width})`, transformOrigin: 'top left' }, { transform: 'none', transformOrigin: 'top left' }],
+    { duration: 260, easing: 'cubic-bezier(.2, .7, .3, 1)' });
+}

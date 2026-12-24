@@ -13,6 +13,7 @@ import { PlaySeatView } from './PlaySeat.tsx';
 import { PlayHorizon } from './PlayHorizon.tsx';
 import { PlayBlockLines } from './PlayBlockLines.tsx';
 import { PlayStackArrows, type PlayStackDot, type PlayStackOrder } from './PlayStack.tsx';
+import { PlayAnswer } from './PlayAnswer.tsx';
 import { PlayStackButton, type StackPeek } from './PlayStackButton.tsx';
 import { PlayManaPoolView } from './PlayMana.tsx';
 import mana from './PlayMana.module.css';
@@ -52,6 +53,9 @@ export interface PlayTableProps {
   stackAction?: ReactNode;
   /** The live table's pass dots in the stack header, in priority order. */
   stackDots?: readonly PlayStackDot[] | null | undefined;
+  /** The viewer may answer the stack now: its top object stands open by
+   * itself, until this ends or they put that object away. */
+  answering?: boolean | undefined;
   /** The current turn, any value that changes when it does: the dice tray
    * keys its roll to it. */
   turn?: unknown;
@@ -118,7 +122,7 @@ export interface PlayStage {
  * panel, hover preview, card menu and side drawer. The host supplies the
  * model and decides what every gesture means. */
 export function PlayTable({ model: given, adapter: host, settings, selected, onSelectionChange, onHoverChange, alternate = false, renderText,
-  label = 'Table', stackSlot, stackOrder, stackAction, stackDots, turn, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, panorama, focus, onFocusChange, keepFocus = false, highlight, rollNotice, revealNotice, casts, onCastsDismiss, onTableMenu, stage: given_stage = null }: PlayTableProps) {
+  label = 'Table', stackSlot, stackOrder, stackAction, stackDots, answering = false, turn, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, panorama, focus, onFocusChange, keepFocus = false, highlight, rollNotice, revealNotice, casts, onCastsDismiss, onTableMenu, stage: given_stage = null }: PlayTableProps) {
   const root = useRef<HTMLDivElement>(null), stageRef = useRef<HTMLDivElement>(null), listedRef = useRef<PlayZone | null>(null);
   const [draggedSeat, setDraggedSeat] = useState<string | null>(null);
   const [peek, setPeek] = useState<StackPeek | null>(null);
@@ -187,6 +191,10 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   // Only the player opens and closes the stack: emptying leaves it as it is.
   const listed = stack && listOpen ? stack : null;
   const { stackButton, asideRef, listId, closeList, focusList } = useStackDrawer({ listed, listedRef, setListOpen });
+  // Put away by hand, an object stays away, also when it is on top again.
+  const [away, setAway] = useState<readonly string[]>([]);
+  const top = stack?.cards.at(-1);
+  const answer = answering && top && !listed && !opening && !staged && !away.includes(top.id) ? top : null;
   const opened = drawer?.open ? drawer : null, aside = Boolean(opened || listed), leaving = staged && !given_stage;
   useStageBox({ layout, stageBarRef, promptRef, staged, leaving, origin, box, model, setStageBox });
   const covered = Boolean(opened) || Boolean(overlay);
@@ -265,6 +273,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         counters={counters} counterCard={counterCard} setCounters={setCounters} adapter={adapter} model={model}
         alternate={alternate} hold={hold} setFrameHeight={setFrameHeight} />
       {!opening && <PlayBlockLines table={root} blocks={model.blocks ?? NO_BLOCKS} />}
+      {answer && <PlayAnswer key={answer.id} table={root} layout={layout} zone={stack!} card={answer} lines={!peek}
+        onClose={() => setAway([...away, answer.id])} onOpen={() => setListOpen(true)} />}
       {peek && stack && <PlayStackArrows table={root} source={peek.source} cards={[...stack.cards, ...stackOrder?.cards ?? []]} shown={[peek.shown]} />}
     </div>
     {stack && stackSlot?.(<PlayStackButton zone={stack} order={stackOrder} open={Boolean(listed)} list={listId} button={stackButton} action={stackAction}

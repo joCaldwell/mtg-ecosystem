@@ -515,6 +515,11 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   useMoveTitle(yourMove);
   useMoveTone(yourMove, moveSound);
 
+  // The table stopped for the viewer to answer the stack, by the host's word where it has one, and shows it as it is.
+  // An answer on its way keeps it until core's next word, so a land tapped for mana never makes it blink.
+  const answering = yourMove && request.reason.reason === 'priority' && view.stack.length > 0 && !beat.stack && !over && !replay && !casts?.row
+    && move?.to !== 'pass' && (!pilot || autopilot.verdict?.verdict === 'stop' || autopilot.askState === 'player');
+
   // A right-click on empty table space opens Settings there.
   const menuAt = useRef<((x: number, y: number) => void) | null>(null);
   const settings = useMemo(() => ({ ...SETTINGS, textCards, rows, cardMarks, ...(effectMarks ? { effectMarks } : {}) }), [textCards, cardMarks, effectMarks, rows]);
@@ -544,7 +549,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
         : ended && beat.resultReady && back?.practice && back.replayBack ?
           <TableDecisionBar label="Practice result" layoutKey="result" name="Practice" prompt={<strong>{over}</strong>}
             commits={<TableAction tone="go" onClick={back.replayBack}>Back to replay</TableAction>} />
-        : band)} stackSlot={drawers.stackSlot} stackOrder={stackDecision.order} stackDots={over === null ? beat.dots : null} turn={view.turn.number} casts={replay || over === null || limit ? casts : null} onCastsDismiss={onCastsSeen}
+        : band)} stackSlot={drawers.stackSlot} stackOrder={stackDecision.order} stackDots={over === null ? beat.dots : null} answering={answering} turn={view.turn.number} casts={replay || over === null || limit ? casts : null} onCastsDismiss={onCastsSeen}
         selected={NONE} onSelectionChange={() => {}} drawer={drawers.drawer} highlight={drawers.highlight}
         panorama={panorama} focus={focus} onFocusChange={setFocus} keepFocus={pickedHere} rollNotice={rollNotice} revealNotice={revealNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={drawers.alternate}
         stage={stage.buildStage(stackDecision.stage)}
