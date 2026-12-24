@@ -118,7 +118,7 @@ impl Walk<'_, '_, '_> {
                 Some(
                     denoted
                         .into_iter()
-                        .any(|player| txn.static_player(players, source.controller, player)),
+                        .any(|player| txn.static_player(players, txn.seats(source), player)),
                 )
             }
             (CondCtx::Resolution { task }, Cond::Among { player, players }) => {
@@ -144,7 +144,7 @@ impl Walk<'_, '_, '_> {
                 },
             ) => Some(txn.live_players().into_iter().any(|holder| {
                 txn.holds_designation(holder, *designation)
-                    && txn.static_player(players, source.controller, holder)
+                    && txn.static_player(players, txn.seats(source), holder)
             })),
             (
                 CondCtx::Trigger(_) | CondCtx::Resolution { .. } | CondCtx::Rule { .. },

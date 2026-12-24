@@ -408,6 +408,7 @@ fn enqueue_trigger(
     PlayerView {
         you: controller,
         enchanted_player,
+        ..
     }: PlayerView,
     source_facts: Option<ObjectBefore>,
     granted_by: Option<ability_layers::GrantedBy>,

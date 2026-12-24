@@ -45,6 +45,7 @@ fn admitted_node(tree: &Tree<'_>, path: &str, node: &ast::AbilityNode<'_>) -> Pr
                 && !hand_choice(tree, path, effect)
                 && !object_choice::read_choice(tree, path)
                 && !opponent_choice(effect)
+                && !entry_choice(path, effect)
             {
                 return Err(match effect {
                     // A secret choice is hidden until revealed; the public
@@ -208,6 +209,10 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::CardType(_)
                 | E::Choice(_)
                 | E::Color(_)
+                | E::Number(_)
+                | E::Parity(_)
+                | E::Type(_)
+                | E::Variant20(_)
                 | E::CombatRule(_)
                 | E::PlayerCombatRule(_)
                 | E::CopyStackObject(_)
@@ -339,6 +344,14 @@ pub(super) fn opponent_choice(effect: &ast::Effect) -> bool {
             && choice.secret.is_none()
             && choice.optional.is_none()
             && choice.per_permanent_type.is_none())
+}
+
+/// CR 614.1c: "as this enters, choose a player"
+/// (`rules::statics::entry::as_enters`).
+fn entry_choice(path: &str, effect: &ast::Effect) -> bool {
+    path.starts_with("/effect/")
+        && matches!(effect, ast::Effect::ChooseObject(choice)
+            if matches!(choice.what.as_ref(), ast::AmountCounterCountOn::PlayerRef(_)))
 }
 
 /// CR 700.3a: the paired moves read the preceding split, possibly via
@@ -599,6 +612,7 @@ fn admitted_amount(amount: &ast::Amount) -> bool {
             | A::CastCount(_)
             | A::CombatHistoryCount(_)
             | A::Chosen(_)
+            | A::ChosenNumber(_)
             | A::CommanderColorIdentityCount(_)
             | A::Count(_)
             | A::CounterCount(_)

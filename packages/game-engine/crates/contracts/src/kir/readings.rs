@@ -61,7 +61,8 @@ fn names_other_players(player: &PlayerExpr) -> bool {
                 Ref::AttachedPlayer
                 | Ref::Controller {
                     role: ControllerRole::StaticController,
-                },
+                }
+                | Ref::Answer { .. },
         }
         | PlayerExpr::ControllerOf {
             object: Ref::Source,
@@ -87,6 +88,13 @@ impl Atom {
                 stats: value.as_fixed().is_none(),
                 board: value.as_fixed().is_none(),
                 ..Needs::settled(Layer::Copy)
+            },
+            Self::Parity { stat, .. } => match stat {
+                Stat::ManaValue => Needs::settled(Layer::Copy),
+                Stat::Power | Stat::Toughness => Needs {
+                    stats: true,
+                    ..Needs::settled(LAST)
+                },
             },
             Self::ControlledBy { player } => Needs {
                 board: names_other_players(player),
@@ -290,7 +298,10 @@ impl Knows for Site<'_> {
         self.owner(player) || self.binds(player)
     }
     fn owner(&self, player: &PlayerExpr) -> bool {
-        super::statics::player_is_bound(player)
+        match player.answer_link() {
+            Some(_) => self.links.names(player),
+            None => super::statics::player_is_bound(player),
+        }
     }
     fn object(&self, object: &Ref, names: Compared) -> bool {
         match names {

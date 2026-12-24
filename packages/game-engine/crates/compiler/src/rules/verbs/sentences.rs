@@ -527,7 +527,17 @@ fn lower_sentence_steps<'a>(
             continue;
         }
         let taken =
-            try_lower_resolution_choice(&mut cx, s, sentence, at, sentences, reads(at..at + 2))?;
+            try_lower_resolution_choice(
+                &mut cx,
+                s,
+                sentence,
+                at,
+                sentences,
+                reads(at..at + 2),
+                |branch, slots, effects| {
+                    append_spell_effects(branch, effects, block, slots, scope, context, vars)
+                },
+            )?;
         if taken > 0 {
             at += taken;
             continue;

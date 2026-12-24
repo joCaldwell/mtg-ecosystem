@@ -464,10 +464,7 @@ pub(super) fn modify(
             M::Types(m) => {
                 plain!(m);
                 let gap = |reason: &str| gap(&format!("modifier:{reason}"));
-                match type_changes::of_chosen_type(&m.change) {
-                    Some(change) => changes.push(change),
-                    None => changes.extend(type_changes::lower(&m.change, &gap, &mut |_| None)?),
-                }
+                changes.extend(type_changes::lower(&m.change, &gap, true, &mut |_| None)?);
                 continue;
             }
             M::LoseAbilities(m) => {

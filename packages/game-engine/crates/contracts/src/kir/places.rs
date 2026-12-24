@@ -219,6 +219,7 @@ impl Atom {
             | Self::Power { .. }
             | Self::Toughness { .. }
             | Self::ManaValue { .. }
+            | Self::Parity { .. }
             // CR 108.3, 903.3: about the card itself.
             | Self::OwnedBy { .. }
             | Self::CommanderOf { .. } => FoundOn::CHARACTERISTIC,

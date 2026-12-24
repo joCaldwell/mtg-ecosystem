@@ -4,7 +4,7 @@ use crate::engine::{
     AttachmentHost, Color, CondCtx, FunctioningZone, Instruction, ManaEffect, Object, ObjectId,
     PlayerId, Quantity, RulesTxn, StackKind, mana_permanents,
 };
-use crate::query::{PlayerView, player_in};
+use crate::query::player_in;
 use mtg_contracts::kir::{self, EventObjectRole, EventPattern, Ref};
 
 /// Whom the damage of a `tap_hit` is dealt to.
@@ -115,10 +115,7 @@ pub(in crate::engine) fn tap_effects(
     facts.tapped = true;
     for &holder in holders.iter() {
         let object = txn.current(holder)?;
-        let players = PlayerView {
-            you: object.controller,
-            enchanted_player: object.attached_to.and_then(AttachmentHost::player),
-        };
+        let players = txn.seats(object);
         let identity = |r: &Ref| match r {
             Ref::Source => Some(holder),
             Ref::AttachedTo => object.attached_to.and_then(AttachmentHost::object),

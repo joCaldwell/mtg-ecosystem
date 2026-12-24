@@ -1,5 +1,5 @@
 //! Restore and structural invariants for suspended replacement-order frames.
-use super::order::{arranges, live_giver_keys, live_order_keys};
+use super::order::{answerable, arranges, live_giver_keys, live_order_keys};
 use super::{OrderAnswer, OrderRequest, QuantityOrder, ReplacementAnswer, ReplacementChoice};
 use crate::engine::{
     DamageRecipient, Frame, Quantity, RulesTxn, TargetEntity, destruction, kept, kir,
@@ -31,7 +31,7 @@ pub(super) fn validate_replacement_order(txn: &RulesTxn) -> Result<(), String> {
         requests.push(request);
     }
     if let Some(request) = &order.request {
-        if !txn.is_live(request.chooser) || txn.replacement_candidates(request)?.is_empty() {
+        if !txn.is_live(request.chooser) || !answerable(txn, request)? {
             return Err("invalid replacement chooser or offer".into());
         }
         if let ReplacementChoice::Move { offer } = &request.choice

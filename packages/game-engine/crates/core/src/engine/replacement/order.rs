@@ -55,6 +55,17 @@ pub(super) fn live_giver_keys(
     Ok(keys)
 }
 
+/// Whether the request leaves its chooser an answer: a row it offers, or a
+/// number to name.
+pub(super) fn answerable(txn: &RulesTxn, request: &OrderRequest) -> Result<bool, String> {
+    if let ReplacementChoice::Entry { asked } = &request.choice
+        && kept::number_shape(&asked.domain).is_some()
+    {
+        return Ok(true);
+    }
+    Ok(!txn.replacement_candidates(request)?.is_empty())
+}
+
 pub(super) fn replacement_answer(
     txn: &RulesTxn,
     request: OrderRequest,
@@ -68,7 +79,7 @@ pub(super) fn replacement_answer(
     {
         return Ok(answer.chosen.clone());
     }
-    if !txn.is_live(request.chooser) || txn.replacement_candidates(&request)?.is_empty() {
+    if !txn.is_live(request.chooser) || !answerable(txn, &request)? {
         return Err("unanswerable replacement order".into());
     }
     Err(RuleError::ReplacementOrder(Box::new(request)))
@@ -257,6 +268,10 @@ pub(super) fn replacement_order_request(
         )));
     }
     let mut candidates = txn.replacement_candidates(request)?;
+    let counted = match &request.choice {
+        ReplacementChoice::Entry { asked } => kept::number_shape(&asked.domain),
+        _ => None,
+    };
     let affected = match request.holder {
         TargetEntity::Player { .. } => Some(request.holder),
         TargetEntity::Object { .. } => request.shown.map(|object| TargetEntity::Object { object }),
@@ -265,6 +280,10 @@ pub(super) fn replacement_order_request(
         let count = candidates.len() as u32;
         let reason = Reason::Replacement { affected };
         return Ok(Some(txn.order(request.chooser, reason, candidates, count)));
+    }
+    if let Some(shape) = counted {
+        let reason = Reason::Replacement { affected };
+        return Ok(Some(txn.decision(request.chooser, reason, candidates, shape)));
     }
     let allowed = (0..candidates.len() as u32).collect();
     // CR 707.5: "you may" lets the chooser pick no original.

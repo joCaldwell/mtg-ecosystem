@@ -7,21 +7,20 @@ use kir::{Change, ChangeOp, SubtypeFamily, SubtypesValue, Supertype, ValueDomain
 
 /// The changes `change` prints, in the order one effect applies them: card
 /// types, their subtypes, then supertypes. `choose` binds a type its player
-/// names as the effect is applied (CR 608.2d); a static has none.
+/// names as the effect is applied (CR 608.2d); a static has none. `lasting`:
+/// "the chosen type" is read once the resolution has ended.
 pub(super) fn lower(
     change: &ast::TypeChange,
     gap: &dyn Fn(&str) -> Failure,
+    lasting: bool,
     choose: &mut dyn FnMut(ValueDomain) -> Option<u32>,
 ) -> Result<Vec<Change>, Failure> {
     let ast::TypeChange {
         card_types,
         subtypes,
-        chosen_subtype: None,
+        chosen_subtype,
         supertypes,
-    } = change
-    else {
-        return Err(gap("chosen_subtype"));
-    };
+    } = change;
     let mut out = vec![];
     if let Some(cards) = card_types {
         let mut kinds = (cards.types.iter())
@@ -79,8 +78,8 @@ pub(super) fn lower(
             Types::Choice(choice) if matches!(*choice.who, ast::PlayerRef::You(_)) => {
                 use ast::TypeChangeSubtypesItemTypesChoiceCategory as Category;
                 let domain = match choice.category {
-                    Category::CreatureType => ValueDomain::CreatureType,
-                    Category::BasicLandType => ValueDomain::BasicLandType,
+                    Category::CreatureType => ValueDomain::any_creature_type(),
+                    Category::BasicLandType => ValueDomain::basic_land_type(),
                 };
                 let var = choose(domain).ok_or_else(|| gap("subtype_choice"))?;
                 SubtypesValue::Chosen {
@@ -94,6 +93,9 @@ pub(super) fn lower(
             family,
             subtypes,
         });
+    }
+    if let Some(chosen) = chosen_subtype {
+        out.push(of_chosen_type(chosen, lasting).ok_or_else(|| gap("chosen_subtype"))?);
     }
     if let Some(supertypes) = supertypes {
         use ast::TypeChangeSupertypesOperation as Operation;
@@ -111,25 +113,21 @@ pub(super) fn lower(
     Ok(out)
 }
 
-/// CR 607.2d: "is the chosen type", with or without its other types: the
-/// creature type a static's source chose as it entered, alone in `change`.
-pub(super) fn of_chosen_type(change: &ast::TypeChange) -> Option<Change> {
-    use ast::ObjectFilterChosenTypeKind::Creature;
-    match change {
-        ast::TypeChange {
-            card_types: None,
-            subtypes: None,
-            chosen_subtype: Some(chosen),
-            supertypes: None,
-        } if matches!(chosen.choice.kind, None | Some(Creature)) => {
-            crate::operands::kept_creature_type().map(|of| Change::Subtypes {
-                op: super::verbs::change_op(chosen.operation),
-                family: SubtypeFamily::Creature,
-                subtypes: SubtypesValue::Chosen { of },
-            })
-        }
-        _ => None,
-    }
+/// CR 607.2d, 608.2c-d: "is the chosen type", with or without its other
+/// types, whichever of creature and land type was chosen.
+fn of_chosen_type(chosen: &ast::TypeChangeChosenSubtype, lasting: bool) -> Option<Change> {
+    use ast::ObjectFilterChosenTypeKind::{Creature, Land};
+    let (of, kind) = crate::operands::chosen_subtype(lasting)?;
+    let family = match (kind, chosen.choice.kind) {
+        (kir::ValueKind::CreatureType, None | Some(Creature)) => SubtypeFamily::Creature,
+        (kir::ValueKind::LandType, None | Some(Land)) => SubtypeFamily::Land,
+        _ => return None,
+    };
+    Some(Change::Subtypes {
+        op: super::verbs::change_op(chosen.operation),
+        family,
+        subtypes: SubtypesValue::Chosen { of },
+    })
 }
 
 /// CR 205.1a-b: what "becomes a [types]" changes. "In addition" keeps every

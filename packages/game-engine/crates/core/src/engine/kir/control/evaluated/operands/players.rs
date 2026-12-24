@@ -74,6 +74,22 @@ fn denoted_players(
     denoted_players_in_frame(txn, txn.kernel_root()?, Some(task), player)
 }
 
+impl RulesTxn {
+    /// CR 113.7a, 607.2d, 608.2c-h: the value an enclosing choice named, or
+    /// the source did, read from it as it is now, or last was.
+    pub(in crate::engine::kir::control) fn named_value(
+        &self,
+        task: &Task,
+        of: &Ref,
+    ) -> Result<Option<kir::PickedValue>, String> {
+        let Some(link) = of.answer_link() else {
+            return Ok(task.answer(of).cloned());
+        };
+        let entry = self.entry(self.kernel_root()?.stack_id)?;
+        Ok(self.source_facts(entry)?.kept().value(link).cloned())
+    }
+}
+
 fn denoted_player_is(
     txn: &RulesTxn,
     frame: &Resolving,
@@ -88,6 +104,14 @@ fn denoted_player_is(
             .ok_or("missing kernel player binding")?
             .into_owned(),
         Ref::ActivePlayer => txn.state.rules.active.into_iter().collect(),
+        // CR 113.7a, 607.2d, 608.2h: the player the source chose last, read
+        // from it as it is now, or last was.
+        who if let Some(link) = who.answer_link() => {
+            let Some(player) = txn.source_facts(entry)?.kept().player(link) else {
+                return Ok(Resolved::Absent(AbsentReason::NotChosen));
+            };
+            vec![player]
+        }
         Ref::EventPlayer { role } => {
             // CR 603.2, 508.5: the attack on an enchanted player records
             // the attacking player in the occurrence's binding.

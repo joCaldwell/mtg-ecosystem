@@ -66,7 +66,10 @@ impl Reader<'_> {
         if let (Self::Installed { bound, .. }, PlayerExpr::Is { who }) = (self, who) {
             return bound.player(who) == Some(player);
         }
-        txn.static_player(who, self.you(), player)
+        match self {
+            Self::Static(holder) => txn.static_player(who, txn.seats(holder), player),
+            Self::Installed { you, .. } => txn.static_player(who, you, player),
+        }
     }
 
     /// Whether the permanent `object`, as it is now, is in `scope`.

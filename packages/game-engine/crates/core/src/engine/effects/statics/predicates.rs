@@ -608,6 +608,7 @@ fn static_predicate(
     let view = crate::query::PlayerView {
         you: holder.you,
         enchanted_player: holder.enchanted_player,
+        chosen: holder.kept.players(),
     };
     crate::query::try_matches_pred(&asked, view, filter).map(crate::query::Tri::is_yes)
 }

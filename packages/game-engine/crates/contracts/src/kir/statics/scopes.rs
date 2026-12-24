@@ -38,7 +38,9 @@ pub(crate) fn declaration_pred_valid(filter: &Pred) -> bool {
         | Atom::Named { .. }
         | Atom::NotNamed { .. } => true,
         // CR 607.2d: read from the source, which [`answers_linked`] proves.
-        Atom::Chosen { of, .. } => of.answer_link().is_some(),
+        atom if atom.answer_read().is_some() => atom.reads_kept(),
+        Atom::Chosen { .. } => false,
+        Atom::Parity { .. } => true,
         Atom::AnyType { kinds } => !kinds.is_empty(),
         Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => !subtype.is_empty(),
         // CR 903.3: commander designation belongs to the card.

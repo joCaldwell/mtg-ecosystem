@@ -34,13 +34,12 @@ pub(super) fn described(
         announced,
         ..
     } = reads;
-    const TERMS: [&str; 37] = [
+    const TERMS: [&str; 36] = [
         "implicit_comparison",
         "characteristic_relations",
         "blocking",
         "blocked_by",
         "attacking",
-        "chosen_type",
         "commander",
         "other_than",
         "own",
@@ -187,10 +186,8 @@ pub(super) fn described(
     if token {
         atoms.push(Atom::Token);
     }
-    if let Some(chosen) = &filter.chosen_type {
-        let linked = !crate::references::in_quoted();
-        atoms.push(chosen_type(chosen.kind.is_some(), false, linked)?);
-    }
+    let linked = !crate::references::in_quoted();
+    atoms.extend(chosen_terms(filter, linked, "target_filter")?);
     // CR 108.3, 903.3d: ownership and the commander designation are each
     // independent of control. "Target commander" is any player's.
     match filter.own {
@@ -283,7 +280,7 @@ pub(super) fn target_properties(
         .iter()
         .enumerate()
         .map(|(index, property)| {
-            filter_property(property, announced).or_else(|_| {
+            filter_property(property, announced, !crate::references::in_quoted()).or_else(|_| {
                 source_stat(&property.comparison.value)
                     .or_else(|| measured.get(index).cloned().flatten())
                     .ok_or_else(|| operand("target_filter", "properties"))

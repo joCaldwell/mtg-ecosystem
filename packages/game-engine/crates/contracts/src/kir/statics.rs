@@ -819,8 +819,11 @@ fn controlled_creatures() -> Pred {
     ])
 }
 
+/// CR 109.5, 607.2d: a player a static ability can name. An answer the source
+/// doesn't keep names nobody.
 pub(super) fn player_is_bound(player: &PlayerExpr) -> bool {
-    *player == PlayerExpr::static_controller()
+    player.answer_link().is_some()
+        || *player == PlayerExpr::static_controller()
         || *player == PlayerExpr::opponents_of(PlayerExpr::static_controller())
         || matches!(player, PlayerExpr::EachPlayer)
 }

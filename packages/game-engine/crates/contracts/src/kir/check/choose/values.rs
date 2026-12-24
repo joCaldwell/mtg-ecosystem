@@ -3,7 +3,7 @@ use crate::Quantity;
 use crate::kir::check::{KirError, RefKind, Walk, kind, unaudited};
 use crate::kir::{
     Amount, CounterSelection, Node, PlayerExpr, Ref, SetExpr, ValueDomain, Verb, ZoneExpr,
-    colors_within, optional_feasible,
+    optional_feasible,
 };
 
 impl Walk<'_, '_> {
@@ -20,27 +20,8 @@ impl Walk<'_, '_> {
         if !chooser.is_you() {
             return unaudited("value choice needs its controller");
         }
-        if let ValueDomain::CardType { among } = value
-            && (among.is_empty()
-                || among
-                    .iter()
-                    .collect::<std::collections::BTreeSet<_>>()
-                    .len()
-                    != among.len())
-        {
-            return kind("card type choice needs distinct types");
-        }
-        // CR 105.4: one to five distinct colors.
-        if let ValueDomain::Colors {
-            minimum,
-            maximum,
-            except,
-        } = value
-            && (!(1..=*maximum).contains(minimum)
-                || *maximum as usize + except.len() > 5
-                || !colors_within(except, 0, 4))
-        {
-            return kind("color choice needs one to five colors");
+        if !value.offers() {
+            return kind("a value choice offers distinct values");
         }
         if matches!(value, ValueDomain::CounterKind)
             && !matches!(body.unnamed(), Node::Do(Verb::TransferCounters {counter:CounterSelection::Chosen{of},..}) if of.answer_var()==Some(var))

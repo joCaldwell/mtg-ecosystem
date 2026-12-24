@@ -6,7 +6,9 @@ use std::convert::Infallible;
 use super::facts::{InfallibleFacts, ObjectFacts, TryObjectFacts, known, present};
 use super::{PlayerView, Tri, attacking_matches};
 use crate::{PlayerId, Zone};
-use mtg_contracts::kir::{Amount, Atom, Cmp, Place, PlayerExpr, Pred, Ref, TargetKind, ZoneExpr};
+use mtg_contracts::kir::{
+    Amount, Atom, Cmp, Place, PlayerExpr, Pred, Ref, Stat, TargetKind, ZoneExpr,
+};
 use mtg_contracts::{CardKind, Characteristics, Quantity};
 
 /// CR 102.2–102.3, 108.3, 109.5, 303.4m, 800.4a: whether `candidate` satisfies
@@ -42,7 +44,7 @@ fn matches_player(
             Tri::from(candidate != you).and(live())
         }
         PlayerExpr::EachPlayer => live(),
-        _ => Tri::Unknown,
+        expr => (view.chosen(expr)).map_or(Tri::Unknown, |chosen| (chosen == Some(candidate)).into()),
     }
 }
 
@@ -72,7 +74,6 @@ pub(crate) fn try_matches_atom<F: TryObjectFacts>(
     atom: &Atom,
 ) -> Result<Tri, F::Error> {
     let base = object.facts();
-    let you = view.you;
     let stat = |select: fn(&Characteristics) -> Option<&Quantity>,
                 cmp: Cmp,
                 value: &Amount,
@@ -97,6 +98,16 @@ pub(crate) fn try_matches_atom<F: TryObjectFacts>(
                 .into(),
         )
     };
+    // CR 607.2d, 608.2c-d: a choice with no answer names no quality.
+    if let Some((of, _)) = atom.answer_read() {
+        return match base.answer(&of) {
+            None => Ok(Tri::Unknown),
+            Some(value) => match value.and_then(|value| atom.told(&value)) {
+                Some(told) => try_matches_atom(object, view, &told),
+                None => Ok(Tri::No),
+            },
+        };
+    }
     Ok(match atom {
         Atom::Type { .. }
         | Atom::NotType { .. }
@@ -122,14 +133,7 @@ pub(crate) fn try_matches_atom<F: TryObjectFacts>(
         Atom::NotNamed { name } => object.try_names()?.map_or(Tri::Unknown, |names| {
             (!names.contains(&name.as_str())).into()
         }),
-        // CR 607.2d, 608.2c-d: a choice with no answer names no quality.
-        Atom::Chosen { of, negated, .. } => match base.answer(of) {
-            None => Tri::Unknown,
-            Some(value) => match value.and_then(|value| value.atom(*negated)) {
-                Some(chosen) => try_matches_atom(object, view, &chosen)?,
-                None => Tri::No,
-            },
-        },
+        Atom::Chosen { .. } => Tri::Unknown,
         Atom::ControlledBy { player } => {
             matches_player(base, view, player, base.controller(), true)
         }
@@ -150,7 +154,7 @@ pub(crate) fn try_matches_atom<F: TryObjectFacts>(
         Atom::FaceUp => base.face_down().negate(),
         Atom::Tapped => base.tapped(),
         Atom::Untapped => base.tapped().negate(),
-        Atom::Attacking { defender } => attacking_matches(base.attacked(), defender.as_ref(), you),
+        Atom::Attacking { defender } => attacking_matches(base.attacked(), defender.as_ref(), view),
         Atom::Unblocked => base.unblocked(),
         Atom::Blocking { attacker: None } => base.blocking(),
         Atom::Blocked { by: None } => base.blocked(),
@@ -160,6 +164,28 @@ pub(crate) fn try_matches_atom<F: TryObjectFacts>(
         Atom::NotKeyword { keyword } => base.has_keyword(*keyword).negate(),
         Atom::Power { cmp, value, base } => stat(|c| c.power.as_ref(), *cmp, value, *base)?,
         Atom::Toughness { cmp, value, base } => stat(|c| c.toughness.as_ref(), *cmp, value, *base)?,
+        Atom::Parity { stat, is } => {
+            let odd = |value: Option<&Quantity>| value.and_then(|value| is.holds(value));
+            match stat {
+                Stat::ManaValue => match object.try_mana_value()? {
+                    None => Tri::Unknown,
+                    Some(value) => (odd(Some(&value)) == Some(true)).into(),
+                },
+                // CR 208.3: as for a comparison of the stat.
+                Stat::Power | Stat::Toughness => match base.derived() {
+                    None => Tri::Unknown,
+                    Some(c) => {
+                        let value = match stat {
+                            Stat::Power => c.power.as_ref(),
+                            _ => c.toughness.as_ref(),
+                        };
+                        let has =
+                            base.zone() != Zone::Battlefield || c.has_type(CardKind::Creature);
+                        (has && odd(value) == Some(true)).into()
+                    }
+                },
+            }
+        }
         Atom::ManaValue { cmp, value } => object
             .try_mana_value()?
             .map_or(Tri::Unknown, |v| compare(Some(&v), *cmp, value).into()),
@@ -283,7 +309,7 @@ pub fn matches_zone_pred(
     zone: &ZoneExpr,
     pred: &Pred,
 ) -> Tri {
-    matches_zone_pred_with(object, you, zone, pred, &|_| Ok::<_, Infallible>(None))
+    matches_zone_pred_with(object, you.into(), zone, pred, &|_| Ok::<_, Infallible>(None))
         .unwrap_or_else(|never| match never {})
 }
 
@@ -291,7 +317,7 @@ pub fn matches_zone_pred(
 /// the object: its source, the event or the game's history.
 pub(crate) fn matches_zone_pred_with<E>(
     object: &impl ObjectFacts,
-    you: PlayerId,
+    view: PlayerView,
     zone: &ZoneExpr,
     pred: &Pred,
     bound: &impl Fn(&Atom) -> Result<Option<Tri>, E>,
@@ -304,17 +330,17 @@ pub(crate) fn matches_zone_pred_with<E>(
                 if object.phased_out() {
                     Tri::No
                 } else {
-                    matches_atom(object, you.into(), atom)
+                    matches_atom(object, view, atom)
                 }
             }
             _ => Tri::Unknown,
         });
     }
-    let there = in_zone(object, you, zone);
+    let there = in_zone(object, view.you, zone);
     if there != Tri::Yes {
         return Ok(there);
     }
-    matches_pred_with(object, you.into(), pred, bound)
+    matches_pred_with(object, view, pred, bound)
 }
 
 /// [`matches_pred`], where `bound` answers an atom that reads more than the

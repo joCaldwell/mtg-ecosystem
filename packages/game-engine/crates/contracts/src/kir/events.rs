@@ -121,10 +121,17 @@ impl AttackDefenderTest {
     /// with "you", your opponents or any player using the combat record.
     pub fn filter_readable(&self) -> bool {
         let readable = |who: &PlayerExpr| {
-            *who == PlayerExpr::EachPlayer || who.is_you() || who.is_opponents_of_you()
+            super::described::everyone(who) || who.answer_link().is_some()
         };
         matches!(&self.player, Some(AttackPlayerTest::Player { who }) if readable(who))
             && self.planeswalker_controller.as_ref().is_none_or(readable)
+    }
+
+    /// CR 607.2d: whether it compares a destination with a chosen player.
+    pub(in crate::kir) fn reads_chosen(&self) -> bool {
+        let chosen = |who: &PlayerExpr| who.answer_link().is_some();
+        matches!(&self.player, Some(AttackPlayerTest::Player { who }) if chosen(who))
+            || self.planeswalker_controller.as_ref().is_some_and(chosen)
     }
 
     /// CR 506.4, 613.1b: a planeswalker destination depends on another
@@ -754,8 +761,12 @@ impl EventPattern {
     }
 
     fn names_player(&self, who: &PlayerExpr) -> bool {
+        self.players_any(&|player| player == who)
+    }
+
+    /// Whether `named` holds for a player this event names.
+    pub(in crate::kir) fn players_any(&self, named: &impl Fn(&PlayerExpr) -> bool) -> bool {
         use EventPattern::*;
-        let named = |p: &PlayerExpr| p == who;
         let filter = |p: &Pred| {
             p.has(&|a| {
                 matches!(a, Atom::ControlledBy { player }
@@ -768,8 +779,8 @@ impl EventPattern {
                 || d.planeswalker_controller.as_ref().is_some_and(named)
         };
         match self {
-            AnyOf { first, second } => first.names_player(who) || second.names_player(who),
-            Grouped { pattern, .. } => pattern.names_player(who),
+            AnyOf { first, second } => first.players_any(named) || second.players_any(named),
+            Grouped { pattern, .. } => pattern.players_any(named),
             CountersPlaced { object, placer, .. } => {
                 filter(object) || placer.as_ref().is_some_and(named)
             }

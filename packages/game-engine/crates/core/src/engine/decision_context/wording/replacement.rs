@@ -344,7 +344,11 @@ fn entry_choice(choice: &EntryChoice) -> &'static str {
     match &choice.domain {
         ChoiceDomain::Value { kind } => match kind {
             ValueDomain::Colors { .. } => "Choose a colour",
-            ValueDomain::CreatureType => "Choose a creature type",
+            ValueDomain::CreatureType { .. } => "Choose a creature type",
+            ValueDomain::CardType { .. } => "Choose a card type",
+            ValueDomain::LandType { .. } => "Choose a land type",
+            ValueDomain::Number { .. } => "Choose a number",
+            ValueDomain::Parity => "Choose odd or even",
             _ => "Choose one",
         },
         ChoiceDomain::Players { players, .. } if players.is_opponents_of_you() => {

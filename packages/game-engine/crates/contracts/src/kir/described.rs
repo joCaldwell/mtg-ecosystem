@@ -108,7 +108,15 @@ fn terms(site: &impl Knows, is: &Pred, part: bool) -> Result<(), KirError> {
             Atom::OwnedBy { player } | Atom::CommanderOf { player } => site.owner(player),
             Atom::Power { value, .. }
             | Atom::Toughness { value, .. }
-            | Atom::ManaValue { value, .. } => value.as_fixed().is_some() || site.number(value),
+            | Atom::ManaValue { value, .. } => {
+                value.as_fixed().is_some()
+                    || site.number(value)
+                    || (atom.answer_read()).is_some_and(|(of, what)| site.answer(what, &of))
+            }
+            Atom::Parity {
+                is: Parity::Chosen { of },
+                ..
+            } => site.answer(ValueKind::Parity, of),
             Atom::Counters { counter, value, .. } => counter_test_valid(counter.as_ref(), value),
             Atom::Is { object } => site.object(object, Compared::Same),
             Atom::IsNot { object } => site.object(object, Compared::Other),

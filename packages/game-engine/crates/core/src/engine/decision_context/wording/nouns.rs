@@ -455,6 +455,20 @@ impl Parts {
                 self.with.push(compared("mana value", *cmp, value)?);
                 return Some(());
             }
+            Atom::Parity { stat, is } => {
+                let is = match is {
+                    mtg_contracts::kir::Parity::Odd => "odd",
+                    mtg_contracts::kir::Parity::Even => "even",
+                    mtg_contracts::kir::Parity::Chosen { .. } => "chosen",
+                };
+                let stat = match stat {
+                    mtg_contracts::kir::Stat::Power => "power",
+                    mtg_contracts::kir::Stat::Toughness => "toughness",
+                    mtg_contracts::kir::Stat::ManaValue => "mana value",
+                };
+                self.with.push(format!("with {is} {stat}"));
+                return Some(());
+            }
             Atom::Chosen { what, negated, .. } => {
                 let that = if *negated { "that isn't " } else { "" };
                 let quality = match what {

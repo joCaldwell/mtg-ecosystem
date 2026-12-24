@@ -127,7 +127,9 @@ impl Walk<'_, '_> {
             Amount::SignedStatOf { .. } => scope("a signed stat outside a P/T change's own delta"),
             Amount::Var { of } => {
                 self.sided(of, false)?;
-                self.expect(of, &[RefKind::Number], "amount").map(drop)
+                let chosen = RefKind::Value(ValueKind::Number);
+                self.expect(of, &[RefKind::Number, chosen], "amount")
+                    .map(drop)
             }
             // CR 701.38b: the tally of one of the vote's words.
             Amount::Votes { var, word } => match self.reference(&Ref::BoundVar { id: *var })? {

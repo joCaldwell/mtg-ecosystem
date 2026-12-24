@@ -690,20 +690,30 @@ impl Strategy<'_> {
                     .ok_or("no color offered")?;
                 d.pick_one(d.candidate(pick)?)?
             }
-            // A card type, land type, instruction option (CR 608.2d) or vote (CR
+            // A card type, land type, odd or even, instruction option (CR 608.2d) or vote (CR
             // 701.38a) the policy cannot yet weigh against the effect: the
             // first offered, so play stays deterministic.
             (
                 Reason::ChooseValue {
                     kind:
                         mtg_core::ChooseValueKind::CounterKind
-                        | mtg_core::ChooseValueKind::BasicLandType
+                        | mtg_core::ChooseValueKind::LandType
+                        | mtg_core::ChooseValueKind::Parity
                         | mtg_core::ChooseValueKind::CardType
                         | mtg_core::ChooseValueKind::Instruction
                         | mtg_core::ChooseValueKind::Vote,
                 },
                 Shape::Pick { .. },
             ) => d.pick_one(d.candidates.first().ok_or("no value offered")?)?,
+            // CR 107.1: the least number, for the same reason; also as a
+            // permanent enters.
+            (
+                Reason::ChooseValue {
+                    kind: mtg_core::ChooseValueKind::Number,
+                }
+                | Reason::Replacement { .. },
+                Shape::Number { min, .. },
+            ) => Answer::Number { value: min.clone() },
             (Reason::AttackDestination, _) => {
                 let defender = d
                     .candidates

@@ -555,7 +555,7 @@ fn spent_wishes(
             (ability.condition.event()).is_some_and(|event| {
                 (event.alternatives()).any(|event| {
                     matches!(event, EventPattern::Cast { caster, spell, .. }
-                        if query::player_in(caster, Some(view.viewer), you.into())
+                        if query::player_in(caster, Some(view.viewer), PlayerView::shown(holder))
                             && query::matches_pred(&facts, you, spell) != Tri::No)
                 })
             })
@@ -2642,10 +2642,7 @@ impl TapTrigger<'_> {
         work: &mut Work,
     ) -> Option<Tri> {
         let holder = self.holder;
-        let players = PlayerView {
-            you: holder.controller,
-            enchanted_player: holder.attached_player,
-        };
+        let players = PlayerView::shown(holder);
         let facts = query::in_view(view, object).after_tap();
         let mut patterns: Vec<_> = self.ability.condition.event().into_iter().collect();
         while let Some(pattern) = patterns.pop() {

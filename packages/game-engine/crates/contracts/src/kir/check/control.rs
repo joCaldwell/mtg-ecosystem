@@ -2,46 +2,6 @@
 //! bindings and loops.
 use super::*;
 
-/// Whether `verb` is a continuous effect one of whose changes sets the
-/// colors bound to `var`.
-fn saves_choice(verb: &Verb, var: u32) -> bool {
-    matches!(verb, Verb::Continuous(Lasting { changes, .. }) if changes.iter().any(|change| matches!(
-        change,
-        Change::Colors { colors: ColorsValue::Chosen { of }, .. }
-        | Change::ColorProtection { colors: ColorsValue::Chosen { of } }
-        | Change::Subtypes { subtypes: SubtypesValue::Chosen { of }, .. } if of.answer_var() == Some(var)
-    )))
-}
-
-/// CR 611.2c: whether `verb` is a continuous effect that locks its affected
-/// set as it begins (core `nested_continuous_kind`) and whose every change
-/// is fixed, so nothing it reads later depends on an enclosing choice.
-fn locks_its_reads(verb: &Verb) -> bool {
-    let fixed = |amount: &Amount| amount.as_fixed().is_some();
-    matches!(verb, Verb::Continuous(Lasting { hold: Fixed { what: SetExpr::Matching { .. } | SetExpr::Targets { .. } | SetExpr::Pool { .. }, .. }, changes })
-    if changes.iter().all(|change| match change {
-        Change::PowerToughness { power, toughness } => fixed(power) && fixed(toughness),
-        Change::SetPowerToughness { power, toughness } => {
-            power.iter().chain(toughness).all(fixed)
-        }
-        Change::Colors { colors, .. } | Change::ColorProtection { colors } => {
-            matches!(colors, ColorsValue::Listed { .. })
-        }
-        Change::AddKeywords { .. }
-        | Change::QualityProtection { .. }
-        | Change::RemoveKeywords { .. }
-        | Change::ForbidKeywords { .. }
-        | Change::RemoveAllAbilities
-        | Change::AddSupertype { .. } | Change::RemoveSupertype { .. } | Change::AddTypes { .. }
-        | Change::Subtypes { subtypes: SubtypesValue::Listed { .. }, .. }
-        | Change::SetCardTypes { .. }
-        | Change::RemoveCardTypes { .. }
-        | Change::AllCreatureTypes
-        | Change::SwitchPowerToughness => true,
-        _ => false,
-    }))
-}
-
 impl Walk<'_, '_> {
     pub(super) fn control_player(
         &mut self,
@@ -144,29 +104,21 @@ impl Walk<'_, '_> {
 
     /// CR 111.1, 611.2: a durable result records the node address that
     /// performed it (core `TokenOrigin`, `EffectOrigin`). That names one
-    /// performance only outside iteration and choice bodies
-    /// (`Node::performed_once_at`); inside one, its member or choice would
-    /// be part of the provenance. A flip's or roll's body is performed once
-    /// and a token recipe reads no binding, so its tokens are admitted there
-    /// (`reads_random` false); an effect may read the number.
-    pub(super) fn nested_durable(&self, verb: &Verb, reads_random: bool) -> Result<(), KirError> {
+    /// performance only outside a body performed once for each member
+    /// (`Node::performed_once_at`). The body of one choice, flip, roll or
+    /// vote is performed once: tokens and continuous effects there save what
+    /// they read of it as they begin (CR 608.2h, 611.2c-d); a rule or a
+    /// replacement would read it later.
+    pub(super) fn nested_durable(&self, verb: &Verb) -> Result<(), KirError> {
         // CR 608.2c: every pass of a repeat makes a fixed recipe's same
         // tokens (`Node::repeated_recipe_at`), each pass its own creation.
-        if self.iterated
-            || (reads_random && self.random_value)
-            || (self.repeated && !verb.fixed_token_recipe())
-        {
-            return unaudited("durable result inside an iteration or choice body");
+        if self.iterated || (self.repeated && !verb.fixed_token_recipe()) {
+            return unaudited("durable result inside an iteration body");
         }
-        // CR 608.2d, 608.2h, 611.2c: a decided value's body is performed
-        // once; a durable result there is admitted only when everything it
-        // reads of the choice is saved as it begins (the chosen colors or type, or
-        // the affected set it locks), so its origin needs no binding.
-        if self
-            .value_choice
-            .is_some_and(|(var, _)| !saves_choice(verb, var) && !locks_its_reads(verb))
+        if !matches!(verb, Verb::Continuous(_) | Verb::CreateTokens { .. })
+            && super::bound_reads(&Node::Do(verb.clone())).is_none_or(|reads| !reads.is_empty())
         {
-            return unaudited("durable result inside a value choice that does not read it");
+            return unaudited("lasting rule reads the choice it is made in");
         }
         Ok(())
     }

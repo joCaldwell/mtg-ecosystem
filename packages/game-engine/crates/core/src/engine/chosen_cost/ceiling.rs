@@ -7,7 +7,7 @@ use crate::query::production::{
     BoardReads, Holder, admits_noncreature, damage_moves_counters, moves_no_counter, own_change,
     set_reads_pt, static_interference, tap_stable,
 };
-use crate::query::{CharacteristicsFacts, PlayerView, Tri, matches_atom, player_in};
+use crate::query::{CharacteristicsFacts, Tri, matches_atom, player_in};
 use mana::{BoardProduction, EffectEnd, board_interference, effect_end, leaving_frees_mana};
 use mana_permanents::ManaReader;
 use mtg_contracts::kir::{
@@ -597,7 +597,7 @@ pub(in crate::engine) fn life_ceiling(
                 && matches!(rule, StaticRule::PlayerRestriction(PlayerRestriction {
                     player: who,
                     action: PlayerAction::LoseLife,
-                }) if txn.static_player(who, player, player))
+                }) if txn.static_player(who, txn.seats(source), player))
         })
         .map(|(source, _)| source)
         .collect();
@@ -769,10 +769,7 @@ fn triggered_bound(
         else {
             return None;
         };
-        let view = PlayerView {
-            you: holder.controller,
-            enchanted_player: holder.attached_to.and_then(AttachmentHost::player),
-        };
+        let view = txn.seats(holder);
         let named = match produced {
             None => true,
             Some(ProducedType::Is { color }) => output.makes(*color),

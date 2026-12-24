@@ -188,6 +188,8 @@ impl Walker<'_> {
             }
             // CR 508.3: these complete player filters are read by the
             // defender matcher, independently of a body player's scope.
+            // CR 607.2d: the lowerers name it by the choice that is open.
+            P::ChosenPlayer(_) => self.evaluated(path.to_owned()),
             P::EnchantedPlayer(_)
                 if in_trigger
                     || (self.kind == "static" && path.ends_with("/filter/controlledBy")) =>
@@ -291,7 +293,7 @@ impl Walker<'_> {
             }
             // Located boundaries, each with its owner: other filtered
             // groups, "those players" and "a player" groups
-            // (CAP-5 PRs 3 and 5); the chosen player, "any one of" and
+            // (CAP-5 PRs 3 and 5); "any one of" and
             // "a player of choice" (S2); the enchanted player (S4); the
             // attacking player (S3); an event's player in a replacement
             // or prevention (S5); the monarch and the initiative
@@ -301,7 +303,6 @@ impl Walker<'_> {
             P::Filtered(_)
             | P::ThosePlayers(_)
             | P::Group(_)
-            | P::ChosenPlayer(_)
             | P::AnyOneOf(_)
             | P::PlayerOfChoice(_)
             | P::EnchantedPlayer(_)

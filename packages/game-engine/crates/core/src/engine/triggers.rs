@@ -183,6 +183,9 @@ impl TriggerInstance<'_> {
             PlayerView {
                 you: self.controller,
                 enchanted_player,
+                chosen: (self.source_facts)
+                    .map(|facts| facts.kept().players())
+                    .unwrap_or_default(),
             },
         )
     }

@@ -26,6 +26,8 @@ pub(super) fn event_players(player: &PlayerExpr) -> bool {
                 who: Ref::AttachedPlayer
             } | PlayerExpr::EachPlayer
         )
+        // CR 607.2d: [`check_event_players`] proves the card asks for one.
+        || player.answer_link().is_some()
 }
 
 /// CR 115.9b, 601.2c: a player, or a permanent as the spell becomes cast.
@@ -118,7 +120,6 @@ impl Knows for ObjectReads<'_> {
     }
     fn answer(&self, what: ValueKind, of: &Ref) -> bool {
         self.links.answers(of, what)
-            && (what == ValueKind::CreatureType || what == ValueKind::Colors && self.cast)
     }
     fn targets(&self, things: &[TargetKind]) -> Result<(), KirError> {
         if !self.cast {
@@ -399,18 +400,29 @@ fn check_event_branches(
         | EventPattern::StepBegins { .. }
         | EventPattern::DayNightChanged { .. } => {}
     }
-    check_event_players(pattern, source.attachment)?;
+    check_event_players(pattern, source.attachment, source.links)?;
     check_combat::check_event(pattern)?;
     check_damage::check_permanent_recipient(pattern, source)?;
     check_primary_object(pattern, source)
 }
 
-fn check_event_players(pattern: &EventPattern, attachment: bool) -> Result<(), KirError> {
-    if (!attachment
-        || matches!(
-            pattern,
-            EventPattern::BecomesTarget { .. } | EventPattern::ManaSpent { .. }
-        ))
+fn check_event_players(
+    pattern: &EventPattern,
+    attachment: bool,
+    links: Links,
+) -> Result<(), KirError> {
+    // CR 601.2c, 603.2e: what a spell targets is matched as it is announced,
+    // by readers that know no answers.
+    let answerless = matches!(
+        pattern,
+        EventPattern::BecomesTarget { .. } | EventPattern::ManaSpent { .. }
+    );
+    if pattern.players_any(&|player| {
+        player.answer_link().is_some() && (answerless || !links.names(player))
+    }) {
+        return Err(KirError::Scope("a player the card has nobody choose".into()));
+    }
+    if (!attachment || answerless)
         && pattern.names_enchanted_player()
     {
         return Err(KirError::Scope(

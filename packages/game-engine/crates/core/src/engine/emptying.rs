@@ -53,7 +53,7 @@ impl Unspent {
                 else {
                     return None;
                 };
-                txn.static_player(who, source.controller, player)
+                txn.static_player(who, txn.seats(source), player)
                     .then_some((
                         (source.keyword_timestamp, source.keyword_rank),
                         (*mana, *becomes),

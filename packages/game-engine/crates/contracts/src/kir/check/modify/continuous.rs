@@ -50,7 +50,7 @@ impl Walk<'_, '_> {
             } => {
                 let kind = match family {
                     SubtypeFamily::Creature => ValueKind::CreatureType,
-                    SubtypeFamily::Land => ValueKind::BasicLandType,
+                    SubtypeFamily::Land => ValueKind::LandType,
                     SubtypeFamily::Artifact => return scope("chosen artifact type"),
                 };
                 self.expect(of, &[RefKind::Value(kind)], "chosen subtype")

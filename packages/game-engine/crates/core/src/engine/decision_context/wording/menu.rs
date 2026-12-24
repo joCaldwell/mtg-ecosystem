@@ -628,8 +628,10 @@ pub(super) fn compound_words(node: &Node, targets: &[TargetSpec], limit: usize) 
             ChoiceDomain::Value { kind } => match kind {
                 ValueDomain::Coin { .. } => "Flip a coin".into(),
                 ValueDomain::Die { .. } => "Roll a die".into(),
-                ValueDomain::CreatureType => "Choose a creature type".into(),
-                ValueDomain::BasicLandType => "Choose a basic land type".into(),
+                ValueDomain::CreatureType { .. } => "Choose a creature type".into(),
+                ValueDomain::LandType { .. } => "Choose a land type".into(),
+                ValueDomain::Number { .. } => "Choose a number".into(),
+                ValueDomain::Parity => "Choose odd or even".into(),
                 _ => inner(body, limit)?,
             },
             ChoiceDomain::Instructions { options } if options.len() == 2 => {

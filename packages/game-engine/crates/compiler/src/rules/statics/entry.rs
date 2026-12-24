@@ -62,7 +62,7 @@ pub(super) fn as_enters(x: &ast::StaticEffectAsEnters) -> Result<StaticAbility, 
             StaticEffect::DayOnEntry {},
         ));
     }
-    let domain = chosen_on_entry(effects).ok_or_else(|| gap("entry-choice:as-enters"))?;
+    let domain = chosen_on_entry(effects)?;
     let link = crate::operands::kept_link(&domain).ok_or_else(|| gap("entry-choice:link"))?;
     let choice = kir::EntryChoice::yours(link, domain);
     Ok(ability(
@@ -302,8 +302,8 @@ fn spent_on_entrant(clause: &ast::Condition) -> Option<Result<Cond, &'static str
 }
 
 /// CR 614.1c: what one "as [this permanent] enters, choose ..." chooses from.
-fn chosen_on_entry(effects: &[ast::Sentence]) -> Option<kir::ChoiceDomain> {
-    use kir::ChoiceDomain as Domain;
+fn chosen_on_entry(effects: &[ast::Sentence]) -> Result<kir::ChoiceDomain, Failure> {
+    let refused = || gap("entry-choice:as-enters");
     let [
         ast::Sentence {
             condition: None,
@@ -316,90 +316,15 @@ fn chosen_on_entry(effects: &[ast::Sentence]) -> Option<kir::ChoiceDomain> {
         },
     ] = effects
     else {
-        return None;
+        return Err(refused());
     };
     let [effect] = steps.as_slice() else {
-        return None;
+        return Err(refused());
     };
-    let (who, choice) = match effect {
-        ast::Effect::CreatureType(value) => {
-            let ast::EffectCreatureType {
-                effect: ast::LitChooseValue::ChooseValue,
-                who,
-                optional: None,
-                decided_by: None,
-                starting_with: None,
-                for_each: None,
-                for_each_beyond: None,
-                for_each_vote: None,
-                duration: None,
-                excluding: None,
-            } = value.as_ref()
-            else {
-                return None;
-            };
-            (who, Domain::value(kir::ValueDomain::CreatureType))
-        }
-        ast::Effect::Color(value) => {
-            let ast::EffectColor {
-                effect: ast::LitChooseValue::ChooseValue,
-                who,
-                optional: None,
-                decided_by: None,
-                starting_with: None,
-                for_each: None,
-                for_each_beyond: None,
-                for_each_vote: None,
-                duration: None,
-                count: None,
-                excluding,
-                options: None,
-                among: None,
-            } = value.as_ref()
-            else {
-                return None;
-            };
-            // CR 105.1: "a color other than green" excludes named colors.
-            let excluding: Vec<_> = excluding
-                .iter()
-                .flatten()
-                .map(crate::operands::color)
-                .collect();
-            (who, Domain::color(excluding))
-        }
-        ast::Effect::ChooseObject(value) => {
-            let ast::EffectChooseObject {
-                who,
-                what,
-                optional: None,
-                decided_by: None,
-                starting_with: None,
-                for_each: None,
-                for_each_beyond: None,
-                for_each_vote: None,
-                duration: None,
-                per_permanent_type: None,
-                secret: None,
-                r#for: None,
-            } = value.as_ref()
-            else {
-                return None;
-            };
-            let ast::AmountCounterCountOn::PlayerRef(player) = what.as_ref() else {
-                return None;
-            };
-            let players = match player.as_ref() {
-                ast::PlayerRef::APlayer(_) => PlayerExpr::EachPlayer,
-                ast::PlayerRef::AnOpponent(_) => {
-                    PlayerExpr::opponents_of(PlayerExpr::static_controller())
-                }
-                _ => return None,
-            };
-            (who, Domain::player(players))
-        }
-        _ => return None,
-    };
-    matches!(who.as_ref(), ast::PlayerRef::You(_)).then_some(choice)
+    match crate::rules::chosen_domain(effect, &PlayerExpr::static_controller())? {
+        Some((ast::PlayerRef::You(_), domain)) => Ok(domain),
+        _ => Err(refused()),
+    }
 }
 
 /// CR 614.12: the entrant's own rule or an existing permanent's filter.

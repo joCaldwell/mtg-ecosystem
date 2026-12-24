@@ -1,17 +1,17 @@
 //! CR 607.2d, 614.12a: the choices a permanent's own abilities asked for and
 //! it keeps, and what a player may answer as a permanent enters.
 use mtg_contracts::kir::{ChoiceDomain, CreatureType, PickedValue, ValueDomain};
-use mtg_contracts::{BasicLandType, Color, Definition};
-use mtg_view::{VisibleAnswer, VisibleChoice};
+use mtg_contracts::{Color, Definition, Quantity};
+use mtg_view::{Answer, Shape, VisibleAnswer, VisibleChoice};
 use serde::{Deserialize, Serialize};
 
 use super::PendingInput;
 use super::kir::{Asked, ChoiceAnswer, Picked};
 use super::{
-    Candidate, CardId, CopiedValues, Object, ObjectBefore, PlayerId, Rules, RulesTxn, Zone,
+    AttachmentHost, Candidate, CardId, CopiedValues, Object, ObjectBefore, PlayerId, Rules, RulesTxn, Zone,
 };
 
-use crate::query::{PlayerView, player_in};
+use crate::query::{ChosenPlayers, PlayerView, player_in};
 
 /// One answer a permanent keeps, for as long as it is that object (CR 400.7).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -65,6 +65,23 @@ impl<'a> Kept<'a> {
         }
     }
 
+    pub(in crate::engine) fn player(self, link: u32) -> Option<PlayerId> {
+        self.players().get(link as usize).copied().flatten()
+    }
+
+    /// By link, the player each choosing ability chose last.
+    pub(crate) fn players(self) -> ChosenPlayers {
+        let mut chosen = ChosenPlayers::default();
+        for row in self.counting() {
+            if let (Picked::Players(players), Some(kept)) =
+                (&row.answer.picked, chosen.get_mut(row.link as usize))
+            {
+                *kept = players.first().copied();
+            }
+        }
+        chosen
+    }
+
     /// The last answer the choosing ability `link` got, as it is shown.
     pub(in crate::engine) fn shown(self, link: u32) -> Option<VisibleAnswer> {
         answer_shown(self.answer(link)?)
@@ -78,6 +95,10 @@ impl<'a> Kept<'a> {
                 label: match value {
                     VisibleAnswer::Color { .. } => "Chosen color",
                     VisibleAnswer::CreatureType { .. } => "Chosen creature type",
+                    VisibleAnswer::CardType { .. } => "Chosen card type",
+                    VisibleAnswer::LandType { .. } => "Chosen land type",
+                    VisibleAnswer::Number { .. } => "Chosen number",
+                    VisibleAnswer::Parity { .. } => "Chosen quality",
                     VisibleAnswer::Player { .. } => "Chosen player",
                     VisibleAnswer::Word { .. } => "Chosen",
                 }
@@ -107,6 +128,16 @@ pub(in crate::engine) fn answer_shown(picked: &Picked) -> Option<VisibleAnswer> 
             PickedValue::CreatureType { kind } => VisibleAnswer::CreatureType {
                 kind: kind.name().to_owned(),
             },
+            PickedValue::CardType { kind } => VisibleAnswer::CardType {
+                kind: kind.name().to_owned(),
+            },
+            PickedValue::LandType { kind } => VisibleAnswer::LandType {
+                kind: kind.name().to_owned(),
+            },
+            PickedValue::Number { number } => VisibleAnswer::Number {
+                number: number.clone(),
+            },
+            &PickedValue::Parity { odd } => VisibleAnswer::Parity { odd },
             PickedValue::Word { word } => VisibleAnswer::Word { word: word.clone() },
             value => VisibleAnswer::Color {
                 color: value.color()?,
@@ -158,6 +189,16 @@ impl RulesTxn {
         }
     }
 
+    /// Whom the words of `source` mean by "you", "enchanted player" and "the
+    /// chosen player".
+    pub(in crate::engine) fn seats(&self, source: &Object) -> PlayerView {
+        PlayerView {
+            you: source.controller,
+            enchanted_player: source.attached_to.and_then(AttachmentHost::player),
+            chosen: self.kept(source).players(),
+        }
+    }
+
     /// CR 607.2d: a permanent whose copied values are replaced loses the
     /// abilities it had only through them, and what they asked with them.
     pub(in crate::engine) fn forget_copied_choices(&mut self, card: CardId) {
@@ -187,18 +228,26 @@ pub(in crate::engine) fn listed(domain: &ChoiceDomain) -> Option<Vec<PickedValue
                     })
                     .collect()
             }
-            ValueDomain::CreatureType => CreatureType::all()
+            ValueDomain::CreatureType { among, .. } if !among.is_empty() => (among.iter())
+                .map(|&kind| PickedValue::CreatureType { kind })
+                .collect(),
+            ValueDomain::CreatureType { except, .. } => CreatureType::all()
+                .filter(|kind| !except.contains(kind))
                 .map(|kind| PickedValue::CreatureType { kind })
                 .collect(),
-            ValueDomain::BasicLandType => BasicLandType::ALL
-                .map(|kind| PickedValue::BasicLandType { kind })
+            ValueDomain::LandType { among } => (among.iter())
+                .map(|&kind| PickedValue::LandType { kind })
+                .collect(),
+            ValueDomain::Parity => [true, false]
+                .map(|odd| PickedValue::Parity { odd })
                 .into(),
             ValueDomain::CardType { among } => (among.iter())
                 .map(|&kind| PickedValue::CardType { kind })
                 .collect(),
-            ValueDomain::CounterKind | ValueDomain::Coin { .. } | ValueDomain::Die { .. } => {
-                return None;
-            }
+            ValueDomain::CounterKind
+            | ValueDomain::Number { .. }
+            | ValueDomain::Coin { .. }
+            | ValueDomain::Die { .. } => return None,
         },
         // CR 614.12c, 701.38a: the printed words, in print order.
         ChoiceDomain::Words { words } => (words.iter())
@@ -222,7 +271,9 @@ pub(in crate::engine) fn candidates(
                 color: *colors.first().ok_or("no color offered")?,
             },
             PickedValue::CreatureType { kind } => Candidate::CreatureType { kind },
-            PickedValue::BasicLandType { kind } => Candidate::BasicLandType { kind },
+            PickedValue::LandType { kind } => Candidate::LandType { kind },
+            PickedValue::Parity { odd } => Candidate::Parity { odd },
+            PickedValue::Number { .. } => return Err("a number is not listed".into()),
             PickedValue::CardType { kind } => Candidate::CardType { kind },
             PickedValue::CounterKind { counter } => Candidate::CounterKind { counter },
             PickedValue::Word { .. } => Candidate::Instruction {
@@ -235,8 +286,28 @@ pub(in crate::engine) fn candidates(
         .map(Some)
 }
 
+/// The question of a choice whose answers are counted, not listed.
+pub(in crate::engine) fn number_shape(domain: &ChoiceDomain) -> Option<Shape<Rules>> {
+    let ChoiceDomain::Value {
+        kind: ValueDomain::Number { minimum, maximum },
+    } = domain
+    else {
+        return None;
+    };
+    let number = |bound: u32| Quantity::from(i64::from(bound));
+    Some(Shape::Number {
+        min: number(*minimum),
+        max: maximum.map(number),
+    })
+}
+
 /// The value a player's answer names, if the game needs to list nothing.
 pub(in crate::engine) fn picked_value(input: &PendingInput) -> Result<PickedValue, String> {
+    if let Answer::Number { value } = &input.answer {
+        return Ok(PickedValue::Number {
+            number: value.clone(),
+        });
+    }
     if let Some(Candidate::Color { .. }) = input.rows()?.first() {
         return Ok(PickedValue::Colors {
             colors: input.colors()?,
@@ -244,7 +315,8 @@ pub(in crate::engine) fn picked_value(input: &PendingInput) -> Result<PickedValu
     }
     Ok(match input.one()? {
         Candidate::CreatureType { kind } => PickedValue::CreatureType { kind: *kind },
-        Candidate::BasicLandType { kind } => PickedValue::BasicLandType { kind: *kind },
+        Candidate::LandType { kind } => PickedValue::LandType { kind: *kind },
+        Candidate::Parity { odd } => PickedValue::Parity { odd: *odd },
         Candidate::CardType { kind } => PickedValue::CardType { kind: *kind },
         Candidate::CounterKind { counter } => PickedValue::CounterKind {
             counter: counter.clone(),
@@ -299,15 +371,15 @@ pub(in crate::engine) fn entry_candidates(
             .map(|player| Candidate::Player { player })
             .collect());
     }
+    if number_shape(domain).is_some() {
+        return Ok(vec![]);
+    }
     candidates(domain)?.ok_or_else(|| "an entry choice has no listed answers".into())
 }
 
 fn offers_player(domain: &ChoiceDomain, chooser: PlayerId, player: PlayerId) -> bool {
-    let view = PlayerView {
-        you: chooser,
-        enchanted_player: None,
-    };
-    matches!(domain, ChoiceDomain::Players { players, .. } if player_in(players, Some(player), view))
+    matches!(domain, ChoiceDomain::Players { players, .. }
+        if player_in(players, Some(player), chooser.into()))
 }
 
 /// What the answer to an entry choice names.
@@ -315,6 +387,9 @@ pub(in crate::engine) fn entry_picked(
     domain: &ChoiceDomain,
     input: &PendingInput,
 ) -> Result<Picked, String> {
+    if number_shape(domain).is_some() {
+        return picked_value(input).map(Picked::Value);
+    }
     Ok(match (domain, input.one()?) {
         (ChoiceDomain::Players { .. }, Candidate::Player { player }) => {
             Picked::Players(vec![*player])

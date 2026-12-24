@@ -171,22 +171,11 @@ fn entry_choice_valid(
         return Err("entry-choice:chooser");
     }
     match &choice.domain {
-        // CR 105.1: an exclusion names distinct colors and leaves one.
-        ChoiceDomain::Value {
-            kind:
-                ValueDomain::Colors {
-                    minimum: 1,
-                    maximum: 1,
-                    except,
-                },
-        } => {
-            if !except.is_empty() && !colors_within(except, 1, 4) {
-                return Err("entry-choice:excluding");
-            }
-        }
-        ChoiceDomain::Value {
-            kind: ValueDomain::CreatureType,
-        } => {}
+        // One value the game can list or count.
+        ChoiceDomain::Value { kind }
+            if kind.offers()
+                && !matches!(kind, ValueDomain::CounterKind)
+                && !matches!(kind, ValueDomain::Colors { maximum, .. } if *maximum != 1) => {}
         domain @ ChoiceDomain::Players { players, .. }
             if domain.answer() == Some(RefKind::Player)
                 && everyone(players)

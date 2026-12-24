@@ -487,6 +487,7 @@ fn collect_pass(
                     } else {
                         None
                     },
+                    chosen: kept.map(|kept| kept.players()).unwrap_or_default(),
                 };
                 let (matches, matched_member) = pattern_holds(
                     &seen,

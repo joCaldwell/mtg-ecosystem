@@ -682,7 +682,7 @@ fn player_match(who: &ast::PlayerRef) -> Option<PlayerExpr> {
         // CR 102.2–3: each other player is an opponent in this game's
         // free-for-all seating.
         who if another_player(who) => Some(PlayerExpr::opponents(Context::Triggered)),
-        _ => None,
+        other => crate::operands::chosen_player(other, true),
     }
 }
 

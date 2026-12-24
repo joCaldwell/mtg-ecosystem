@@ -335,11 +335,11 @@ pub(super) fn valid_resolved_changes(
                 ) => {
                     (op, family) == (saved, saved_family)
                         && matches!(subtypes.as_slice(), [subtype] if match domain(of) {
-                            Some(ValueDomain::CreatureType) => {
+                            Some(ValueDomain::CreatureType { .. }) => {
                                 mtg_contracts::kir::is_creature_subtype(subtype)
                             }
-                            Some(ValueDomain::BasicLandType) => {
-                                mtg_contracts::kir::is_basic_land_type(subtype)
+                            Some(ValueDomain::LandType { among }) => {
+                                among.iter().any(|kind| kind.name() == subtype)
                             }
                             _ => false,
                         })

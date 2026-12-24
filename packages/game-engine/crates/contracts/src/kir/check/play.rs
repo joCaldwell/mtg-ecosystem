@@ -228,7 +228,7 @@ impl VerbDesc for Play {
 
     fn nested(&self, walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
-            Verb::AdditionalLandPlays { .. } => walk.nested_durable(verb, true),
+            Verb::AdditionalLandPlays { .. } => walk.nested_durable(verb),
             _ => nested_default(verb),
         }
     }

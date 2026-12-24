@@ -536,6 +536,7 @@ fn signed_control_amount(txn: &RulesTxn, task: &Task, amount: &Amount) -> Result
         | Amount::Var {
             of:
                 Ref::EventAmount
+                | Ref::Answer { .. }
                 | Ref::Past {
                     role: mtg_contracts::kir::StepRole::Amount,
                     ..

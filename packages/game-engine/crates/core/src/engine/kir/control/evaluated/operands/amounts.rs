@@ -180,6 +180,13 @@ fn evaluated_amount(
         Amount::Var {
             of: Ref::BoundVar { id },
         } => bound_number(task, *id)?,
+        // CR 607.2d, 608.2c-d: "the chosen number".
+        Amount::Var {
+            of: of @ Ref::Answer { .. },
+        } => match txn.named_value(task, of)? {
+            Some(kir::PickedValue::Number { number }) => number,
+            _ => return Ok(Resolved::Absent(AbsentReason::NotChosen)),
+        },
         // CR 701.38a: the votes a finished vote's word received.
         Amount::Votes { var, word } => bound_votes(task, *var, *word)?,
         // CR 608.2d: read only per recipient (`recipient_amount`).

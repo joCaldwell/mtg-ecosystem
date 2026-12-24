@@ -6,6 +6,7 @@
 //! - `rules`: untap step set, activation bans, player restrictions/keywords, hand size, land plays, and skips.
 //! - `spells`: spell and activation static rules (cost changes, uncounterable, split-second, flash).
 use super::*;
+use crate::query::PlayerView;
 
 mod changes;
 mod counts;
@@ -50,10 +51,10 @@ impl RulesTxn {
     pub(in crate::engine) fn static_player(
         &self,
         expr: &PlayerExpr,
-        controller: PlayerId,
+        view: impl Into<PlayerView>,
         player: PlayerId,
     ) -> bool {
-        static_player(self, expr, controller, player)
+        static_player(self, expr, view.into(), player)
     }
 }
 
@@ -103,11 +104,13 @@ fn resolved_effect_changes(
 fn static_player(
     txn: &RulesTxn,
     expr: &PlayerExpr,
-    controller: PlayerId,
+    view: PlayerView,
     player: PlayerId,
 ) -> bool {
+    let controller = view.you;
     match expr {
         PlayerExpr::EachPlayer => txn.is_live(player),
+        expr if let Some(chosen) = view.chosen(expr) => chosen == Some(player),
         // CR 102.2-102.3: with no teams, each other player is each opponent.
         expr if expr.is_opponents_of_you() || expr.is_each_other_than_you() => {
             player != controller && txn.is_live(player)

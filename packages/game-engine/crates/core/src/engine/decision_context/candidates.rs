@@ -573,7 +573,8 @@ pub(super) fn candidate_label(
             "Triggered ability".into()
         }
         Candidate::CreatureType { kind } => kind.clone(),
-        Candidate::BasicLandType { kind } => kind.subtype().into(),
+        Candidate::LandType { kind } => kind.name().into(),
+        Candidate::Parity { odd } => if *odd { "Odd" } else { "Even" }.into(),
         Candidate::CounterKind { counter } => counter_kind_label(counter, rules_candidate),
         Candidate::CardType { kind } => kind.clone(),
         Candidate::Instruction { index } => {

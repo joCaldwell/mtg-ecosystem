@@ -252,6 +252,10 @@ pub(super) fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool 
             | Atom::ManaCostX {}
             | Atom::Color { .. }
             | Atom::NotColor { .. } => true,
+            // Bound like a stat: only in a count of the board.
+            Atom::Parity { is, .. } => {
+                subject == Subject::Board && !matches!(is, crate::kir::Parity::Chosen { .. })
+            }
             Atom::AnyType { kinds } => !kinds.is_empty(),
             Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => {
                 crate::cast_subtype::subtype_spelling(subtype)

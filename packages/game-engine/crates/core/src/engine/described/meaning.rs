@@ -2,6 +2,7 @@
 //! once, before any thing is tested: the players and objects it names, its
 //! numbers, a chosen type, and the names, types or colours of other objects.
 use super::*;
+use crate::query::PlayerView;
 use kir::control;
 use mtg_contracts::kir::{SetExpr, SharedCharacteristic};
 use std::borrow::Cow;
@@ -29,7 +30,7 @@ enum Known<'a> {
 
 /// A description as it reads here.
 pub(in crate::engine) struct Meaning<'a> {
-    you: PlayerId,
+    players: PlayerView,
     source: Option<ObjectId>,
     is: Cow<'a, Pred>,
     known: Vec<(Atom, Known<'a>)>,
@@ -69,7 +70,7 @@ impl<'a> Meaning<'a> {
     ) -> Result<Tri, String> {
         crate::query::matches_zone_pred_with(
             &txn.object_facts(row),
-            self.you,
+            self.players,
             zone,
             &self.is,
             &|atom| self.answer(txn, &txn.object_facts(row), row.into(), atom),
@@ -83,7 +84,7 @@ impl<'a> Meaning<'a> {
         facts: &impl crate::query::ObjectFacts,
         thing: Thing,
     ) -> Result<bool, String> {
-        crate::query::matches_pred_with(facts, self.you.into(), &self.is, &|atom| {
+        crate::query::matches_pred_with(facts, self.players, &self.is, &|atom| {
             self.answer(txn, facts, thing, atom)
         })
         .map(Tri::is_yes)
@@ -142,7 +143,7 @@ impl<'a> Meaning<'a> {
                     candidate: Some(thing.id),
                     candidate_controller: Some(thing.controller),
                     source: self.source,
-                    ..history_query::HistoryContext::for_controller(self.you)
+                    ..history_query::HistoryContext::for_controller(self.players.you)
                 },
             )?;
             return Ok(Some(condition::compare(&observed, *cmp, value).into()));
@@ -186,8 +187,12 @@ impl<'a> Binder<'a> {
         if let Resolved::Absent(reason) = self.terms(txn, &is, &mut known)? {
             return Ok(Resolved::Absent(reason));
         }
+        let mut players = PlayerView::from(self.you);
+        if is.attacks_chosen() {
+            players.chosen = Kept::all(&self.source_kept(txn)).players();
+        }
         Ok(Resolved::Present(Meaning {
-            you: self.you,
+            players,
             source: self.source,
             is,
             known,

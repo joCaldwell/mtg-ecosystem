@@ -125,6 +125,10 @@ impl<'a> Binder<'a> {
             PlayerExpr::Is {
                 who: Ref::PickPlayer,
             } => self.pick.filter(|player| txn.is_live(*player)),
+            // CR 113.7a, 607.2d: the player the source chose last.
+            player if let Some(link) = player.answer_link() => {
+                Kept::all(&self.source_kept(txn)).player(link)
+            }
             _ => return None,
         })
     }

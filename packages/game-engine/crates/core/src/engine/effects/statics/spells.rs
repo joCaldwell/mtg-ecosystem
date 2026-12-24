@@ -242,7 +242,7 @@ fn static_cost_changes(
         else {
             continue;
         };
-        if txn.static_player(who, source.controller, caster)
+        if txn.static_player(who, txn.seats(source), caster)
             && txn.action_scope_matches(affects, source, &spell, x)?
             // CR 601.2a: the zone the cast began in, "your" zones the
             // static controller's.
@@ -334,7 +334,7 @@ fn static_activation_changes(
                 targets: chosen,
             } if abilities.covers(mana_ability)
                 && named.is_none_or(|named| keyword.is_some_and(|k| k.counts_as(named)))
-                && txn.static_player(who, static_source.controller, activator)
+                && txn.static_player(who, txn.seats(static_source), activator)
                 // `Anywhere` (KIR admits it only with a keyword and no
                 // filter): the ability wherever it functions.
                 && affects.zone().is_none_or(|zone| {
@@ -408,7 +408,7 @@ fn has_flash_permission(
             affects,
             caster: who,
         } = rule
-            && txn.static_player(who, source.controller, caster)
+            && txn.static_player(who, txn.seats(source), caster)
             && txn.action_scope_matches(affects, source, &spell, None)?
         {
             return Ok(true);

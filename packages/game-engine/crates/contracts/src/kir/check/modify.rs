@@ -253,7 +253,7 @@ impl VerbDesc for Modify {
             | Verb::SetCombatRules { .. }
             | Verb::InstallReplacement { .. }
             | Verb::InstallRule { .. } => {
-                walk.nested_durable(verb, true)?;
+                walk.nested_durable(verb)?;
                 match verb {
                     // CR 115.1d: the direct executor retains announced slot
                     // order in the effect capture. The nested executor

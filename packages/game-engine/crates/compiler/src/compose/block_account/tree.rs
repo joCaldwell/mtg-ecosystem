@@ -57,6 +57,20 @@ pub(super) fn names_choice(chosen: NamedChoice<'_>, category: &str) -> bool {
     }
 }
 
+/// "Choose a player", "choose target opponent": whom "the chosen player"
+/// names.
+fn chooses_player(effect: &ast::Effect) -> bool {
+    match effect {
+        ast::Effect::ChooseObject(choice) => {
+            matches!(choice.what.as_ref(), ast::AmountCounterCountOn::PlayerRef(_))
+        }
+        ast::Effect::DeclareTarget(target) => {
+            matches!(target.what.as_ref(), ast::AmountCounterCountOn::PlayerRef(_))
+        }
+        _ => false,
+    }
+}
+
 /// The typed facts a block's archived strings establish: each instruction
 /// that chooses a value (CR 607.2d) with its category, each "the chosen"
 /// carrier, and each mana cost or production that prints `{X}`.
@@ -69,14 +83,17 @@ pub(super) struct ScalarEvidence<'a> {
 impl<'a> ScalarEvidence<'a> {
     pub(super) fn new(ability: &'a ast::Ability) -> Self {
         let mut choosers = BTreeSet::new();
+        let mut made = BTreeMap::new();
         ability.visit_operands(|path, node| {
-            if let ast::AbilityNode::Effect(effect) = node
-                && effect.tag() == "choose-value"
-            {
+            let ast::AbilityNode::Effect(effect) = node else {
+                return;
+            };
+            if effect.tag() == "choose-value" {
                 choosers.insert(path.to_owned());
+            } else if chooses_player(effect) {
+                made.insert(path.to_owned(), "player");
             }
         });
-        let mut made = BTreeMap::new();
         let mut kinds = BTreeMap::new();
         let mut categories = BTreeMap::new();
         let mut x_symbols = BTreeSet::new();

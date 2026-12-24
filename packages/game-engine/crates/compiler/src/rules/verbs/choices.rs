@@ -17,64 +17,18 @@ fn match_resolution_choice(
     cx: &mut StepCx<'_>,
     s: &ast::Effect,
 ) -> Result<Option<ResolutionChoice>, Failure> {
-    let value_choice = match s {
-        ast::Effect::CreatureType(choice) => {
-            reads_only(s, &["category", "who"])?;
-            Some((
-                "choose-value",
-                &choice.who,
-                kir::ChoiceDomain::Value {
-                    kind: kir::ValueDomain::CreatureType,
-                },
-                Named::Value(kir::ValueKind::CreatureType),
-            ))
-        }
-        // CR 205.2a: a card type; CR 110.4: "permanent type" offers
-        // only the types a permanent can have.
-        ast::Effect::CardType(choice) => {
-            reads_only(s, &["category", "who", "within"])?;
-            Some((
-                "choose-value",
-                &choice.who,
-                kir::ChoiceDomain::Value {
-                    kind: kir::ValueDomain::CardType {
-                        among: if choice.within.is_some() {
-                            kir::CardTypeName::PERMANENT.to_vec()
-                        } else {
-                            kir::CardTypeName::ALL.to_vec()
-                        },
-                    },
-                },
-                Named::Value(kir::ValueKind::CardType),
-            ))
-        }
-        // CR 105.4, 608.2d: one colour, named as the effect is applied.
-        ast::Effect::Color(choice) => {
-            reads_only(s, &["category", "who"])?;
-            Some((
-                "choose-value",
-                &choice.who,
-                kir::ChoiceDomain::Value {
-                    kind: kir::ValueDomain::Colors {
-                        minimum: 1,
-                        maximum: 1,
-                        except: vec![],
-                    },
-                },
-                Named::Value(kir::ValueKind::Colors),
-            ))
-        }
-        _ => None,
-    };
-    if let Some((verb, who, domain, chosen)) = value_choice {
-        if !matches!(**who, ast::PlayerRef::You(_)) {
-            return Err(step(verb, "unlowered"));
+    let you = PlayerExpr::you(cx.context);
+    if let Some((who, domain)) = crate::rules::chosen_domain(s, &you)?
+        && let Some(kir::RefKind::Value(kind)) = domain.answer()
+    {
+        if !matches!(who, ast::PlayerRef::You(_)) {
+            return Err(step("choose-value", "unlowered"));
         }
         return Ok(Some(ResolutionChoice {
-            verb,
-            chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
+            verb: "choose-value",
+            chooser: kir::ChoiceBy::decision(you),
             domain,
-            chosen,
+            chosen: Named::Value(kind),
             places: None,
         }));
     }
@@ -132,6 +86,42 @@ fn match_resolution_choice(
     }
 }
 
+/// CR 608.2d: "all permanents of the color of your choice", which one step
+/// both asks for and reads.
+fn fresh_value(cx: &StepCx<'_>, s: &ast::Effect) -> Option<ResolutionChoice> {
+    let mut found = None;
+    s.visit_operands(|_, node| {
+        if let ast::AbilityNode::Filter(filter) = node {
+            found = found.or(filter.value_of_choice.as_deref());
+        }
+    });
+    let choice = found.filter(|choice| matches!(*choice.who, ast::PlayerRef::You(_)))?;
+    let (domain, kind) = match choice.category {
+        ast::ObjectFilterValueOfChoiceCategory::Color => {
+            (kir::ChoiceDomain::color(vec![]), kir::ValueKind::Colors)
+        }
+        ast::ObjectFilterValueOfChoiceCategory::CreatureType => (
+            kir::ChoiceDomain::value(kir::ValueDomain::any_creature_type()),
+            kir::ValueKind::CreatureType,
+        ),
+    };
+    Some(ResolutionChoice {
+        verb: s.tag(),
+        chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
+        domain,
+        chosen: Named::Value(kind),
+        places: None,
+    })
+}
+
+/// Whether the words name a value chosen before them.
+fn names_value(words: &impl serde::Serialize) -> bool {
+    let words = serde_json::to_string(words).unwrap_or_default();
+    ["chosen-type", "chosen-value", "chosen-number"]
+        .iter()
+        .any(|name| words.contains(&format!("\"{name}\"")))
+}
+
 /// The object a step acts on, when a choice of objects may bind it.
 pub(crate) fn acted_operand(step: &ast::Effect) -> Option<&ast::ObjectRef> {
     match step {
@@ -148,7 +138,8 @@ pub(crate) fn acted_operand(step: &ast::Effect) -> Option<&ast::ObjectRef> {
 
 /// Lowers a resolution choice with the steps that read what it binds: the
 /// next step, or every step of the next sentence, and after a choice of
-/// objects each further step that names them. Returns how many of the
+/// objects each further step that names them. A value that words further on
+/// read too encloses the rest of the block, which `rest` lowers. Returns how many of the
 /// sentence's steps it took (none when `s` is no such choice), having
 /// consumed the later sentences it read.
 pub(super) fn try_lower_resolution_choice<'a>(
@@ -158,20 +149,32 @@ pub(super) fn try_lower_resolution_choice<'a>(
     at: usize,
     sentences: &mut std::iter::Peekable<std::slice::Iter<'a, ast::Sentence>>,
     reads_pair: bool,
+    rest: impl FnOnce(
+        &mut SpellProgram,
+        &mut BTreeMap<String, u32>,
+        &[ast::Sentence],
+    ) -> Result<(), Failure>,
 ) -> Result<usize, Failure> {
     // CR 608.2c: "this way" counts every earlier placement of the block, so
     // a choice's own is the whole set only when nothing came before it.
     let first = cx.program.instructions.len() == cx.floor.instructions;
+    let fresh = fresh_value(cx, s);
+    let own = fresh.is_some();
+    let choice = match fresh {
+        Some(choice) => Some(choice),
+        None => match_resolution_choice(cx, s)?,
+    };
     let Some(ResolutionChoice {
         verb,
         chooser,
         domain,
         mut chosen,
         places,
-    }) = match_resolution_choice(cx, s)?
+    }) = choice
     else {
         return Ok(0);
     };
+    let value = matches!(chosen, Named::Value(_));
     // The placement a choice's own step makes gets a name its readers use,
     // which no other name of the body or the program repeats.
     let vars = cx.vars;
@@ -206,7 +209,18 @@ pub(super) fn try_lower_resolution_choice<'a>(
         })
         .collect();
     let placed = !body.is_empty();
-    let mut read = |cx: &mut StepCx<'_>, next: &ast::Effect| {
+    // Whether the next step, or every step of the next sentence, are its only
+    // readers.
+    let steps = &sentence.steps[at + 1..];
+    let nearest = match steps {
+        [next, later @ ..] => {
+            names_value(next) && !names_value(&later) && !sentences.clone().any(names_value)
+        }
+        [] => (sentences.clone().enumerate())
+            .all(|(i, next)| names_value(next) == (i == 0) && (i > 0 || next.bindings.is_none())),
+    };
+    let encloses = value && !own && !nearest;
+    let read = |cx: &mut StepCx<'_>, body: &mut Vec<kir::Node>, next: &ast::Effect| {
         if choosers_place
             && matches!(next, ast::Effect::PutCounters(put) if crate::operands::names_chosen(&put.on))
         {
@@ -223,18 +237,51 @@ pub(super) fn try_lower_resolution_choice<'a>(
     // A peeled "may" encloses the choice and its "if you do" reader,
     // which arrives here as the choice's next step.
     let mut taken = 1;
+    if own {
+        read(cx, &mut body, s)?;
+    }
+    if encloses {
+        let from = cx.program.instructions.len();
+        let later: Vec<_> = sentences.by_ref().collect();
+        let mut copy = vec![];
+        if !steps.is_empty() {
+            copy.push(ast::Sentence {
+                condition: None,
+                condition_kind: None,
+                condition_position: None,
+                steps: steps.to_vec(),
+                otherwise: None,
+                bindings: None,
+                after_conditional: None,
+            });
+        }
+        let first = copy.len();
+        copy.extend(later.iter().copied().cloned());
+        let mut copy = crate::references::Copied::new(copy);
+        for (index, step) in steps.iter().enumerate() {
+            copy.register(step, |copy| &copy[0].steps[index]);
+        }
+        for (index, next) in later.into_iter().enumerate() {
+            copy.register(next, |copy| &copy[first + index]);
+        }
+        rest(cx.program, cx.slots, &copy)?;
+        let enclosed = cx.program.instructions.drain(from..);
+        body.extend(enclosed.map(|Instruction::Kernel { node, .. }| node));
+        crate::references::enclosed(from);
+        taken = sentence.steps.len() - at;
+    }
     while let Some(next) = sentence
         .steps
         .get(at + taken)
-        .filter(|next| (taken == 1 && !placed) || names(next))
+        .filter(|next| (taken == 1 && !placed && !own) || names(next))
     {
-        read(cx, next)?;
+        read(cx, &mut body, next)?;
         taken += 1;
     }
     // A choice ending its sentence reads into every step of the
     // next one ("get +1/+0 and gain indestructible").
     if at + taken == sentence.steps.len() {
-        let mut first = taken == 1 && !placed;
+        let mut first = taken == 1 && !placed && !own && !encloses;
         while let Some(next) = sentences.peek().copied().filter(|next| {
             next.condition.is_none()
                 && next.condition_kind.is_none()
@@ -243,7 +290,7 @@ pub(super) fn try_lower_resolution_choice<'a>(
                 && (first || next.steps.iter().all(&names))
         }) {
             for step in &next.steps {
-                read(cx, step)?;
+                read(cx, &mut body, step)?;
             }
             sentences.next();
             first = false;
@@ -276,7 +323,7 @@ pub(super) fn try_lower_resolution_choice<'a>(
     };
     // An earlier step's result is proved against the program, which does
     // not hold this body's own steps yet.
-    if kir::past_reads(&node).is_none_or(|reads| !reads.is_empty()) {
+    if !encloses && kir::past_reads(&node).is_none_or(|reads| !reads.is_empty()) {
         return Err(step(verb, "unlowered"));
     }
     let source_block = cx.source_block;

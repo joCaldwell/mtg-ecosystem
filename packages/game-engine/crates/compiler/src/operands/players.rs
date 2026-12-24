@@ -20,6 +20,7 @@ pub(crate) fn selector(who: &ast::PlayerRef) -> Option<bool> {
         | P::ActivePlayer(_)
         | P::They(_)
         | P::EnchantedPlayer(_)
+        | P::ChosenPlayer(_)
         | P::DefendingPlayer(_)
         | P::AttackingPlayer(_) => Some(false),
         P::TargetPlayer(target)
@@ -257,7 +258,8 @@ pub(crate) fn lower_player_ref(
             )?)),
             _ => Err(operand("player", "target_player:qualified")),
         },
-        other => Err(operand("player", variant(&other))),
+        other => crate::operands::chosen_player(&other, false)
+            .ok_or_else(|| operand("player", variant(&other))),
     }
 }
 

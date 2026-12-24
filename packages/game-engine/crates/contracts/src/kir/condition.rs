@@ -305,7 +305,10 @@ impl Checker<'_> {
                     CondSite::Resolution { scope } => scope.whole_declaration(),
                     _ => false,
                 };
-                require(whole && defender.filter_readable(), "declared_attackers")
+                require(
+                    whole && defender.filter_readable() && !defender.reads_chosen(),
+                    "declared_attackers",
+                )
             }
             // Only an added phase is named as a beginning phase.
             Cond::CurrentPhase { phase, .. } => require(

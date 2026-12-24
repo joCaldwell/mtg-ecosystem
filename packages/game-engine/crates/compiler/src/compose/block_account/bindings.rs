@@ -15,7 +15,7 @@ impl Walker<'_> {
                 if matches!(field.as_str(), "choice" | "category" | "which"))
         }) || !tree
             .word(index, "which")
-            .is_none_or(|which| which == "chosen")
+            .is_none_or(|which| matches!(which, "chosen" | "last-chosen"))
         {
             return Ok(false);
         }

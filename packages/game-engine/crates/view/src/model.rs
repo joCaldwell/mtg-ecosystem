@@ -153,9 +153,14 @@ pub enum Candidate<S: Space> {
     CreatureType {
         kind: S::CreatureType,
     },
-    /// CR 305.6: one basic land type a value choice names.
-    BasicLandType {
-        kind: mtg_contracts::BasicLandType,
+    /// CR 205.3i: one land type a value choice names.
+    LandType {
+        #[schemars(with = "String")]
+        kind: mtg_contracts::kir::LandType,
+    },
+    /// "Choose odd or even."
+    Parity {
+        odd: bool,
     },
     /// CR 122.5: a kind present on the permanent supplying a counter.
     CounterKind {

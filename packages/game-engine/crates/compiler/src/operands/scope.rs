@@ -307,10 +307,7 @@ fn open_objects<T>(ask: impl Fn(&ChosenObjects) -> T) -> Option<T> {
 
 fn any_type(kind: kir::ValueKind) -> bool {
     use kir::ValueKind as Kind;
-    matches!(
-        kind,
-        Kind::CreatureType | Kind::BasicLandType | Kind::CardType
-    )
+    matches!(kind, Kind::CreatureType | Kind::LandType | Kind::CardType)
 }
 
 /// CR 607.2d, 608.2c-d: the answer that is of a kind `wanted` accepts: the
@@ -331,20 +328,78 @@ fn read_value(
     Some((Ref::Answer { of, by: None }, kind))
 }
 
-/// CR 205.3, 607.2d, 608.2c-d: "of the chosen type" (or, `negated`, "that
-/// isn't of the chosen type"), read as [`read_value`] does. `kind`: the words
-/// name a kind of type.
-pub(crate) fn chosen_type(kind: bool, negated: bool, lasting: bool) -> Result<Atom, Failure> {
-    let field = if negated {
-        "not_chosen_type"
-    } else {
-        "chosen_type"
+/// The terms of a filter that read a chosen value.
+pub(crate) const CHOSEN_TERMS: [&str; 5] = [
+    "chosen_type",
+    "not_chosen_type",
+    "chosen_color",
+    "value_of_choice",
+    "parity",
+];
+
+/// CR 205.3, 607.2d, 608.2c-d: what `filter` says of a chosen value ("of the
+/// chosen type", "that isn't of the chosen type", "of the color of your
+/// choice", "with mana value of the chosen quality"), read as [`read_value`]
+/// does, and "with odd power". `kind` starts the reason of a refusal.
+pub(crate) fn chosen_terms(
+    filter: &ast::ObjectFilter,
+    lasting: bool,
+    kind: &str,
+) -> Result<Vec<Atom>, Failure> {
+    use ast::ObjectFilterValueOfChoiceCategory as Category;
+    let read = |field: &str, negated, wanted: &dyn Fn(kir::ValueKind) -> bool| {
+        read_value(lasting, wanted)
+            .map(|(of, what)| Atom::Chosen { what, of, negated })
+            .ok_or_else(|| operand(kind, field))
     };
-    if kind {
-        return Err(operand("filter", format!("{field}:kind")));
+    let color = |value| value == kir::ValueKind::Colors;
+    let mut atoms = vec![];
+    let (is, isnt) = (&filter.chosen_type, &filter.not_chosen_type);
+    for (field, given, negated) in [
+        ("chosen_type", is.as_ref().map(|chosen| chosen.kind.is_some()), false),
+        ("not_chosen_type", isnt.as_ref().map(|chosen| chosen.kind.is_some()), true),
+    ] {
+        match given {
+            None => {}
+            Some(true) => return Err(operand(kind, format!("{field}:kind"))),
+            Some(false) => atoms.push(read(field, negated, &any_type)?),
+        }
     }
-    let (of, what) = read_value(lasting, any_type).ok_or_else(|| operand("filter", field))?;
-    Ok(Atom::Chosen { what, of, negated })
+    if filter.chosen_color.is_some() {
+        atoms.push(read("chosen_color", false, &color)?);
+    }
+    if let Some(choice) = &filter.value_of_choice {
+        atoms.push(match choice.category {
+            Category::Color => read("value_of_choice", false, &color)?,
+            Category::CreatureType => read("value_of_choice", false, &|value| {
+                value == kir::ValueKind::CreatureType
+            })?,
+        });
+    }
+    if let Some(parity) = &filter.parity {
+        let is = match &*parity.parity {
+            ast::ObjectFilterParityParity::Odd => kir::Parity::Odd,
+            ast::ObjectFilterParityParity::Even => kir::Parity::Even,
+            ast::ObjectFilterParityParity::Choice(_) => kir::Parity::Chosen {
+                of: (read_value(lasting, |value| value == kir::ValueKind::Parity))
+                    .ok_or_else(|| operand(kind, "parity"))?
+                    .0,
+            },
+        };
+        let stat = match parity.property {
+            ast::ObjectFilterParityProperty::Power => kir::Stat::Power,
+            ast::ObjectFilterParityProperty::ManaValue => kir::Stat::ManaValue,
+        };
+        atoms.push(Atom::Parity { stat, is });
+    }
+    Ok(atoms)
+}
+
+/// CR 107.1, 607.2d, 608.2c-d: "the chosen number", read as [`read_value`]
+/// does.
+pub(crate) fn chosen_number(lasting: bool) -> Option<Amount> {
+    let (of, _) = read_value(lasting, |kind| kind == kir::ValueKind::Number)?;
+    Some(Amount::Var { of })
 }
 
 /// CR 105.4, 607.2d, 608.2c-d: the answer "the chosen color" names, read as
@@ -353,13 +408,30 @@ pub(crate) fn chosen_color(lasting: bool) -> Option<Ref> {
     read_value(lasting, |kind| kind == kir::ValueKind::Colors).map(|(of, _)| of)
 }
 
-/// CR 607.2d: the creature type the source keeps as "the chosen type".
-pub(crate) fn kept_creature_type() -> Option<Ref> {
-    read_value(true, |kind| kind == kir::ValueKind::CreatureType).map(|(of, _)| of)
+/// CR 205.1a, 607.2d, 608.2c-d: the creature or land type "the chosen type"
+/// names, read as [`read_value`] does.
+pub(crate) fn chosen_subtype(lasting: bool) -> Option<(Ref, kir::ValueKind)> {
+    use kir::ValueKind::{CreatureType, LandType};
+    read_value(lasting, |kind| matches!(kind, CreatureType | LandType))
+}
+
+/// CR 607.2d: the player whom "the chosen player" names. Words that are read
+/// once the resolution has ended (`lasting`) can name only the player the
+/// source keeps.
+pub(crate) fn chosen_player(who: &ast::PlayerRef, lasting: bool) -> Option<PlayerExpr> {
+    if !matches!(who, ast::PlayerRef::ChosenPlayer(_)) {
+        return None;
+    }
+    let (of, _) = read_choice(|of, named| {
+        *named == Named::Player && !(lasting && matches!(of, kir::Answered::Var { .. }))
+    })?;
+    Some(PlayerExpr::Is {
+        who: Ref::Answer { of, by: None },
+    })
 }
 
 /// Whether a resolution choice around these words names a type or a color.
-pub(crate) fn resolution_names_value() -> bool {
+fn resolution_names_value() -> bool {
     OPEN_CHOICES.with_borrow(|open| {
         open.iter().any(|choice| {
             matches!(choice.of, kir::Answered::Var { .. })

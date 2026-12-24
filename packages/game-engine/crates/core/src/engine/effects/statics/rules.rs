@@ -218,7 +218,7 @@ fn untap_step_set(txn: &RulesTxn) -> Result<Option<UntapStepSet>, String> {
                     maximum,
                 },
         } = rule
-            && txn.static_player(players, source.controller, active)
+            && txn.static_player(players, txn.seats(source), active)
         {
             let mut members = vec![];
             for object in &set {
@@ -238,7 +238,7 @@ fn untap_step_set(txn: &RulesTxn) -> Result<Option<UntapStepSet>, String> {
         .filter_map(|(source, rule)| match rule {
             StaticRule::UntapStep {
                 step: UntapStepRule::Join { affects, players },
-            } if txn.static_player(players, source.controller, active) => Some((source, affects)),
+            } if txn.static_player(players, txn.seats(source), active) => Some((source, affects)),
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -393,7 +393,7 @@ fn player_restrictions(
             StaticRule::PlayerRestriction(PlayerRestriction {
                 player: who,
                 action,
-            }) if txn.static_player(who, source.controller, player) => Some(action.clone()),
+            }) if txn.static_player(who, txn.seats(source), player) => Some(action.clone()),
             _ => None,
         })
         .collect()
@@ -541,7 +541,7 @@ fn static_land_allowance(
             allowance,
         }) = txn.unpack_static_rule(source, effect, |r| {
             matches!(r, StaticRule::AdditionalLandPlays { .. })
-        })? && txn.static_player(who, source.controller, player)
+        })? && txn.static_player(who, txn.seats(source), player)
         {
             match allowance {
                 Allowance::Unlimited => return Ok(true),
@@ -566,7 +566,7 @@ fn static_skip(
     })?;
     let mut found = rules.into_iter().filter(|(source, rule)| {
         matches!(rule, StaticRule::Skip { player: who, what: skipped }
-            if *skipped == what && txn.static_player(who, source.controller, player))
+            if *skipped == what && txn.static_player(who, txn.seats(source), player))
     });
     Ok(found.next().map(|(source, _)| source.id))
 }
@@ -585,7 +585,7 @@ fn static_hand_size(txn: &RulesTxn, player: PlayerId) -> Result<Option<Quantity>
             else {
                 return None;
             };
-            txn.static_player(who, source.controller, player)
+            txn.static_player(who, txn.seats(source), player)
                 .then_some((
                     (source.keyword_timestamp.unwrap_or(0), source.keyword_rank),
                     change,

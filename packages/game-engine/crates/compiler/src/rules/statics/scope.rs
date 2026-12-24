@@ -272,7 +272,7 @@ pub(super) fn player(who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
             Ok(PlayerExpr::opponents_of(PlayerExpr::static_controller()))
         }
         ast::PlayerRef::EachPlayer(_) => Ok(PlayerExpr::EachPlayer),
-        _ => Err(gap("player")),
+        other => crate::operands::chosen_player(other, true).ok_or_else(|| gap("player")),
     }
 }
 

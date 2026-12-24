@@ -100,7 +100,7 @@ impl SpellCast<'_> {
                 continue;
             };
             if wanted(&grant.gives)
-                && txn.static_player(&grant.caster, source.controller, self.caster)
+                && txn.static_player(&grant.caster, txn.seats(source), self.caster)
                 && self.reaches(grant.from, &grant.spells)
                 && self.is_nth(txn, grant)?
             {

@@ -185,7 +185,7 @@ function toldApart(label: CandidateLabel | undefined, all: readonly CandidateLab
     .map((read) => `${read.label}: ${nameOf(seatHandle(read.player)) ?? `Seat ${read.player + 1}`}`).join(', ');
 }
 type Candidate = Decision['candidates'][number];
-const LAND_MANA = { plains: 'W', island: 'U', swamp: 'B', mountain: 'R', forest: 'G' } as const;
+const LAND_MANA: Partial<Record<string, 'W' | 'U' | 'B' | 'R' | 'G'>> = { Plains: 'W', Island: 'U', Swamp: 'B', Mountain: 'R', Forest: 'G' };
 function unreachable(value: never): never {
   throw new Error(`Unhandled wire variant ${JSON.stringify(value)}`);
 }
@@ -246,7 +246,7 @@ export function candidateOption(
   return {
     id: String(index), label: named + mana + terms + less, detail, ...(c?.candidate === 'cast_option' ? { bare: named + terms } : {}),
     ...(object ? { object } : {}), ...(oracle ? { oracle } : {}),
-    ...(c?.candidate === 'color' ? { color: c.color } : c?.candidate === 'basic_land_type' ? { color: LAND_MANA[c.kind] } : {}),
+    ...(c?.candidate === 'color' ? { color: c.color } : c?.candidate === 'land_type' && LAND_MANA[c.kind] ? { color: LAND_MANA[c.kind] } : {}),
   };
 }
 export function decisionSurface(

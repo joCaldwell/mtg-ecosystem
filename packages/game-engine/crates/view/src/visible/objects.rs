@@ -86,6 +86,18 @@ pub enum VisibleAnswer {
     CreatureType {
         kind: String,
     },
+    CardType {
+        kind: String,
+    },
+    LandType {
+        kind: String,
+    },
+    Number {
+        number: Quantity,
+    },
+    Parity {
+        odd: bool,
+    },
     Player {
         player: PlayerId,
     },

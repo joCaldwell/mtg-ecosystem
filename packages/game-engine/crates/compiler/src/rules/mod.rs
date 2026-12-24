@@ -3,6 +3,7 @@ use super::*;
 use crate::compose::vars::VarIds;
 
 pub(crate) mod activations;
+mod chosen;
 mod declarations;
 mod procedures;
 mod statics;
@@ -10,6 +11,7 @@ mod triggers;
 mod type_changes;
 mod verbs;
 pub(crate) use activations::*;
+pub(crate) use chosen::*;
 pub(crate) use declarations::*;
 pub(crate) use procedures::*;
 pub(crate) use statics::*;

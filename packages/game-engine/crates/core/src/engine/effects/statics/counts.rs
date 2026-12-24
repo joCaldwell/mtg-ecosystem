@@ -176,7 +176,7 @@ fn static_members<'a>(
     };
     let is = |of: &PlayerExpr, player: PlayerId| match named(of) {
         Some(one) => one == player,
-        None => txn.static_player(of, source.controller, player),
+        None => txn.static_player(of, txn.seats(source), player),
     };
     // "An opponent controls": each opponent is asked in turn.
     let mut controllers = vec![];
@@ -281,7 +281,7 @@ fn static_amount(
             counter: Some(counter),
         } => Some(source.counter_count(counter)),
         Amount::PlayerCounters { player, counter } => {
-            Some(txn.static_player_counters(player, source.controller, *counter))
+            Some(txn.static_player_counters(player, txn.seats(source), *counter))
         }
         // CR 700.5: statics admit only their controller's devotion
         // (`kir::statics`).

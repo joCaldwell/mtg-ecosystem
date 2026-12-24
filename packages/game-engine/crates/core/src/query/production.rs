@@ -567,6 +567,7 @@ fn atom_stable(atom: &Atom, counters_move: bool) -> bool {
         // are unaudited here.
         Atom::History { .. }
         | Atom::ManaValue { .. }
+        | Atom::Parity { .. }
         | Atom::SharesValue { .. }
         | Atom::Chosen { .. }
         | Atom::ClassLevel { .. }

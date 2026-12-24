@@ -146,7 +146,9 @@ impl TargetSite<'_> {
             PlayerExpr::Is {
                 who: Ref::EventPlayer { role },
             } => self.event.is_some_and(|event| event_supplies(event, *role)),
-            player => everyone(player),
+            // CR 113.7a, 608.2b: read from the source as it is now, or last
+            // was ([`Walk::answers`]).
+            player => everyone(player) || player.answer_link().is_some(),
         }
     }
 
@@ -216,7 +218,7 @@ impl Knows for Aimed<'_> {
         }
     }
     fn answer(&self, what: ValueKind, of: &Ref) -> bool {
-        what == ValueKind::CreatureType && self.0.links.answers(of, what)
+        self.0.links.answers(of, what)
     }
     fn history(&self, query: &HistoryQuery) -> Result<(), KirError> {
         if self.1.card || !query.event.binds_candidate() {

@@ -268,10 +268,26 @@ pub enum ChoiceDomain {
 pub enum ValueDomain {
     /// CR 122.5: existing kinds that the enclosed transfer can move.
     CounterKind,
-    /// CR 205.3m: one creature type.
-    CreatureType,
-    /// CR 305.6: one basic land type.
-    BasicLandType,
+    /// CR 205.3m: one creature type: any, or one of the types the card lists,
+    /// and none of `except` ("other than Wall").
+    CreatureType {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        among: Vec<CreatureType>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        except: Vec<CreatureType>,
+    },
+    /// CR 205.3i, 305.6: one land type among `among`: every one, the basic
+    /// ones, or those the card lists.
+    LandType { among: Vec<LandType> },
+    /// CR 107.1: one whole number between `minimum` and `maximum`. Its binding
+    /// reads as a number through [`Amount::Var`].
+    Number {
+        minimum: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        maximum: Option<u32>,
+    },
+    /// Odd or even.
+    Parity,
     /// CR 205.2a: one card type among `among`; "a permanent type" is the
     /// CR 110.4 list.
     CardType { among: Vec<CardTypeName> },
@@ -310,8 +326,10 @@ pub enum ValueDomain {
 pub enum ValueKind {
     CounterKind,
     CreatureType,
-    BasicLandType,
+    LandType,
     CardType,
+    Number,
+    Parity,
     /// CR 105.4: one or more of the five colors.
     Colors,
     /// CR 608.2d: one instruction of a [`ChoiceDomain::Instructions`].
@@ -351,8 +369,8 @@ pub enum PickedValue {
     CreatureType {
         kind: CreatureType,
     },
-    BasicLandType {
-        kind: crate::BasicLandType,
+    LandType {
+        kind: LandType,
     },
     CardType {
         kind: CardTypeName,
@@ -360,6 +378,12 @@ pub enum PickedValue {
     /// CR 105.4: distinct colors, in the order chosen.
     Colors {
         colors: Vec<Color>,
+    },
+    Number {
+        number: Quantity,
+    },
+    Parity {
+        odd: bool,
     },
     /// CR 614.12c: a printed word.
     Word {

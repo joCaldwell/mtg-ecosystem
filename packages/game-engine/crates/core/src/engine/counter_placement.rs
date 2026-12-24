@@ -3,6 +3,7 @@
 //! Freeze instruction allocations, then place all surviving amounts in one
 //! batch. Resolving effects and bound payments share placement settlement.
 use super::*;
+use crate::query::PlayerView;
 use mtg_contracts::kir::{CounterKind, PlayerCounterKind, PlayerCounters, PlayerExpr};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -236,10 +237,10 @@ impl RulesTxn {
     pub(super) fn static_player_counters(
         &self,
         players: &PlayerExpr,
-        controller: PlayerId,
+        view: PlayerView,
         counter: Option<PlayerCounterKind>,
     ) -> Quantity {
-        static_player_counters(self, players, controller, counter)
+        static_player_counters(self, players, view, counter)
     }
 
     #[inline]
@@ -833,11 +834,11 @@ fn player_counter_sum(
 fn static_player_counters(
     txn: &RulesTxn,
     players: &PlayerExpr,
-    controller: PlayerId,
+    view: PlayerView,
     counter: Option<PlayerCounterKind>,
 ) -> Quantity {
     let mut read = txn.live_players();
-    read.retain(|&player| txn.static_player(players, controller, player));
+    read.retain(|&player| txn.static_player(players, view, player));
     txn.player_counter_sum(&read, counter)
 }
 fn authorize_player_counter_removal(

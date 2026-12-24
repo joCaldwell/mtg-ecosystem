@@ -92,11 +92,58 @@ impl ValueDomain {
     pub fn kind(&self) -> Option<ValueKind> {
         match self {
             Self::CounterKind => Some(ValueKind::CounterKind),
-            Self::CreatureType => Some(ValueKind::CreatureType),
-            Self::BasicLandType => Some(ValueKind::BasicLandType),
+            Self::CreatureType { .. } => Some(ValueKind::CreatureType),
+            Self::LandType { .. } => Some(ValueKind::LandType),
+            Self::Number { .. } => Some(ValueKind::Number),
+            Self::Parity => Some(ValueKind::Parity),
             Self::CardType { .. } => Some(ValueKind::CardType),
             Self::Colors { .. } => Some(ValueKind::Colors),
             Self::Coin { .. } | Self::Die { .. } => None,
+        }
+    }
+}
+
+impl ValueDomain {
+    pub fn any_creature_type() -> Self {
+        Self::CreatureType {
+            among: vec![],
+            except: vec![],
+        }
+    }
+
+    /// CR 305.6: one basic land type.
+    pub fn basic_land_type() -> Self {
+        Self::LandType {
+            among: super::LandType::basic().collect(),
+        }
+    }
+
+    /// Whether it lists each answer once and leaves one to name.
+    pub fn offers(&self) -> bool {
+        fn distinct<T: Ord>(list: &[T]) -> bool {
+            list.iter().collect::<std::collections::BTreeSet<_>>().len() == list.len()
+        }
+        match self {
+            Self::CreatureType { among, except } => {
+                distinct(among)
+                    && distinct(except)
+                    && (among.is_empty() || except.is_empty() && among.len() > 1)
+            }
+            Self::LandType { among } => among.len() > 1 && distinct(among),
+            Self::CardType { among } => among.len() > 1 && distinct(among),
+            Self::Number { minimum, maximum } => maximum.is_none_or(|maximum| maximum > *minimum),
+            // CR 105.4: one to five distinct colors.
+            Self::Colors {
+                minimum,
+                maximum,
+                except,
+            } => {
+                (1..=*maximum).contains(minimum)
+                    && *maximum as usize + except.len() <= 5
+                    && colors_within(except, 0, 4)
+            }
+            Self::CounterKind | Self::Parity => true,
+            Self::Coin { .. } | Self::Die { .. } => false,
         }
     }
 }
@@ -197,7 +244,7 @@ impl PickedValue {
     pub fn subtype(&self) -> Option<&'static str> {
         match self {
             Self::CreatureType { kind } => Some(kind.name()),
-            Self::BasicLandType { kind } => Some(kind.subtype()),
+            Self::LandType { kind } => Some(kind.name()),
             _ => None,
         }
     }
@@ -207,7 +254,9 @@ impl PickedValue {
         RefKind::Value(match self {
             Self::CounterKind { .. } => ValueKind::CounterKind,
             Self::CreatureType { .. } => ValueKind::CreatureType,
-            Self::BasicLandType { .. } => ValueKind::BasicLandType,
+            Self::LandType { .. } => ValueKind::LandType,
+            Self::Number { .. } => ValueKind::Number,
+            Self::Parity { .. } => ValueKind::Parity,
             Self::CardType { .. } => ValueKind::CardType,
             Self::Colors { .. } => ValueKind::Colors,
             Self::Word { .. } => return RefKind::Word,
@@ -231,8 +280,15 @@ impl PickedValue {
             (Self::CounterKind { counter }, ValueDomain::CounterKind) => {
                 counter.admitted() || *counter == CounterKind::Loyalty
             }
-            (Self::CreatureType { .. }, ValueDomain::CreatureType)
-            | (Self::BasicLandType { .. }, ValueDomain::BasicLandType) => true,
+            (Self::CreatureType { kind }, ValueDomain::CreatureType { among, except }) => {
+                (among.is_empty() || among.contains(kind)) && !except.contains(kind)
+            }
+            (Self::Parity { .. }, ValueDomain::Parity) => true,
+            (Self::LandType { kind }, ValueDomain::LandType { among }) => among.contains(kind),
+            (Self::Number { number }, ValueDomain::Number { minimum, maximum }) => {
+                *number >= Quantity::from(i64::from(*minimum))
+                    && maximum.is_none_or(|maximum| *number <= Quantity::from(i64::from(maximum)))
+            }
             (Self::CardType { kind }, ValueDomain::CardType { among }) => among.contains(kind),
             (
                 Self::Colors { colors },

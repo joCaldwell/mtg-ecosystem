@@ -390,7 +390,7 @@ pub(super) fn lower_become(
     };
     let mut changes = if types.is_some() || subtypes.is_some() {
         let gap = |reason: &str| step("become", reason);
-        type_changes::lower(&type_changes::becomes(spec), &gap, &mut |_| None)?
+        type_changes::lower(&type_changes::becomes(spec), &gap, false, &mut |_| None)?
     } else {
         vec![]
     };
@@ -451,7 +451,7 @@ pub(super) fn modify(
         match modifier {
             M::Types(m) if types.is_none() => {
                 let gap = |reason: &str| step("modify-characteristics", reason);
-                types = Some(type_changes::lower(&m.change, &gap, &mut |domain| {
+                types = Some(type_changes::lower(&m.change, &gap, false, &mut |domain| {
                     chosen.is_none().then(|| {
                         let bound = vars.bind();
                         let var = bound.id();

@@ -513,7 +513,7 @@ impl Knows for Payment {
         self.source && *object == Ref::Source && names == Compared::Same
     }
     fn answer(&self, what: ValueKind, of: &Ref) -> bool {
-        self.linked && what == ValueKind::CreatureType && of.answer_link().is_some()
+        self.linked && what != ValueKind::Number && of.answer_link().is_some()
     }
     fn unanswered(&self) -> bool {
         !(self.linked || self.source)
@@ -542,9 +542,9 @@ fn valid_predicate(pred: &Pred, site: Payment) -> bool {
 fn bind_answer(pred: &mut Pred, kept: &impl Fn(u32) -> Option<PickedValue>) {
     for atom in &mut pred.0 {
         match atom {
-            Atom::Chosen { of, negated, .. } => {
+            atom if let Some((of, _)) = atom.answer_read() => {
                 let value = of.answer_link().and_then(kept);
-                *atom = (value.and_then(|value| value.atom(*negated))).unwrap_or(Atom::AnyOf {
+                *atom = (value.and_then(|value| atom.told(&value))).unwrap_or(Atom::AnyOf {
                     alternatives: vec![],
                 });
             }

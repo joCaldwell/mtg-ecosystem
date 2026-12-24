@@ -147,10 +147,32 @@ impl Links {
         self.0.get(link as usize).copied().flatten()
     }
 
+    /// Whether `player` is one the card has a player choose.
+    pub fn names(self, player: &PlayerExpr) -> bool {
+        (player.answer_link()).is_some_and(|link| self.kind(link) == Some(RefKind::Player))
+    }
+
     /// Whether `of` names an answer of kind `what`.
     pub fn answers(self, of: &Ref, what: ValueKind) -> bool {
         matches!(of, Ref::Answer { of: Answered::Kept { link }, by: None }
             if self.kind(*link) == Some(RefKind::Value(what)))
+    }
+}
+
+impl PlayerExpr {
+    /// CR 607.2d: the player the card's choosing ability `link` got last.
+    pub fn chosen(link: u32) -> Self {
+        Self::Is {
+            who: Ref::linked(link),
+        }
+    }
+
+    /// The choosing ability of the card whose answer this player is.
+    pub fn answer_link(&self) -> Option<u32> {
+        match self {
+            Self::Is { who } => who.answer_link(),
+            _ => None,
+        }
     }
 }
 
@@ -201,32 +223,83 @@ impl ChoiceDomain {
     }
 }
 
+impl Atom {
+    /// The answer this term reads, and the kind it names.
+    pub fn answer_read(&self) -> Option<(Ref, ValueKind)> {
+        match self {
+            Self::Chosen { what, of, .. } => Some((*of, *what)),
+            Self::Power { value, .. }
+            | Self::Toughness { value, .. }
+            | Self::ManaValue { value, .. } => match value {
+                Amount::Var {
+                    of: of @ Ref::Answer { .. },
+                } => Some((*of, ValueKind::Number)),
+                _ => None,
+            },
+            Self::Parity {
+                is: Parity::Chosen { of },
+                ..
+            } => Some((*of, ValueKind::Parity)),
+            _ => None,
+        }
+    }
+
+    /// Whether it reads an answer the source keeps.
+    pub fn reads_kept(&self) -> bool {
+        (self.answer_read()).is_some_and(|(of, _)| of.answer_link().is_some())
+    }
+
+    /// This term once the answer it reads is `value`; `None` for a value that
+    /// says nothing of an object.
+    pub fn told(&self, value: &PickedValue) -> Option<Self> {
+        let mut told = self.clone();
+        match (&mut told, value) {
+            (Self::Chosen { negated, .. }, _) => return value.atom(*negated),
+            (
+                Self::Power { value, .. }
+                | Self::Toughness { value, .. }
+                | Self::ManaValue { value, .. },
+                PickedValue::Number { number },
+            ) => *value = Amount::fixed(number.clone()),
+            (Self::Parity { is, .. }, PickedValue::Parity { odd }) => {
+                *is = if *odd { Parity::Odd } else { Parity::Even };
+            }
+            _ => return None,
+        }
+        Some(told)
+    }
+}
+
 impl Pred {
     /// Whether a term reads the answer of an enclosing choice.
     pub fn reads_bound_answer(&self) -> bool {
-        self.has(&|atom| matches!(atom, Atom::Chosen { of, .. } if of.answer_var().is_some()))
+        self.has(&|atom| (atom.answer_read()).is_some_and(|(of, _)| of.answer_var().is_some()))
+    }
+
+    /// Whether a term reads who is attacked as a player the source keeps.
+    pub fn attacks_chosen(&self) -> bool {
+        self.has(&Atom::attacks_chosen)
     }
 
     /// Whether a term reads an answer the source keeps.
     pub fn reads_kept_answer(&self) -> bool {
-        self.has(&|atom| matches!(atom, Atom::Chosen { of, .. } if of.answer_link().is_some()))
+        self.has(&Atom::reads_kept)
     }
 
     /// Adds each answer its terms read, with the kind each names.
     pub fn answers_read(&self, read: &mut Vec<(Ref, ValueKind)>) {
         for atom in &self.0 {
             match atom {
-                Atom::Chosen { what, of, .. } => read.push((*of, *what)),
                 Atom::AnyOf { alternatives } => {
                     alternatives.iter().for_each(|pred| pred.answers_read(read));
                 }
-                _ => {}
+                atom => read.extend(atom.answer_read()),
             }
         }
     }
 
     /// CR 607.2d, 608.2c-d: the predicate with each answer `read` knows in its
-    /// place, as the one term its value stands for ([`PickedValue::atom`]). A
+    /// place, as the one term its value stands for. A
     /// choice with no answer names no quality, so the term matches nothing.
     /// `read` gives `None` for an answer another reader supplies.
     pub fn answered<E>(
@@ -236,18 +309,17 @@ impl Pred {
         let mut terms = Vec::with_capacity(self.0.len());
         for atom in &self.0 {
             terms.push(match atom {
-                Atom::Chosen { of, negated, .. } => match read(of)? {
-                    Some(value) => (value.and_then(|value| value.atom(*negated)))
-                        .unwrap_or(Atom::AnyType { kinds: vec![] }),
-                    None => atom.clone(),
-                },
                 Atom::AnyOf { alternatives } => Atom::AnyOf {
                     alternatives: alternatives
                         .iter()
                         .map(|alternative| alternative.answered(read))
                         .collect::<Result<_, _>>()?,
                 },
-                atom => atom.clone(),
+                atom => match atom.answer_read().map(|(of, _)| read(&of)).transpose()? {
+                    Some(Some(value)) => (value.and_then(|value| atom.told(&value)))
+                        .unwrap_or(Atom::AnyType { kinds: vec![] }),
+                    _ => atom.clone(),
+                },
             });
         }
         Ok(Self(terms))

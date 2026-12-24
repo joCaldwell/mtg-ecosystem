@@ -239,7 +239,7 @@ fn spell_granted_triggers(
                     if given.is_from(origin, face))
             })
         } else {
-            txn.static_player(&grant.caster, source.controller, caster)
+            txn.static_player(&grant.caster, txn.seats(source), caster)
                 && grant
                     .from
                     .is_none_or(|zone| history_query::zone_matches(zone, Some(cast.from), caster))

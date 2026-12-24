@@ -109,6 +109,7 @@ fn pred_names(pred: &Pred, named: Ref) -> bool {
         | Atom::Color { .. }
         | Atom::NotColor { .. }
         | Atom::Chosen { .. }
+        | Atom::Parity { .. }
         | Atom::History { .. }
         | Atom::ClassLevel { .. }
         | Atom::Designated { .. }

@@ -48,6 +48,11 @@ impl Walk<'_, '_> {
             Amount::Var {
                 of: Ref::EventAmount,
             } if self.env.event.is_some() => Ok(()),
+            // CR 607.2d, 608.2c-d: the chosen number, which the reference
+            // audit proves.
+            Amount::Var {
+                of: Ref::Answer { .. },
+            } => Ok(()),
             // A control step's numeric projection is local to this sequence.
             Amount::Var {
                 of:

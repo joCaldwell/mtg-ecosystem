@@ -116,8 +116,8 @@ impl Knows for Reading<'_, '_, '_> {
         }
     }
     // [`Walk::pred`] proves the choice is linked or encloses it.
-    fn answer(&self, what: ValueKind, of: &Ref) -> bool {
-        what != ValueKind::Colors || of.answer_var().is_some()
+    fn answer(&self, _: ValueKind, _: &Ref) -> bool {
+        true
     }
     fn history(&self, query: &HistoryQuery) -> Result<(), KirError> {
         if query.event.binds_candidate() {
@@ -189,16 +189,9 @@ pub fn excludes_source(filter: &Pred) -> bool {
 /// inside alternatives.
 pub(in crate::kir) fn names_object(filter: &Pred) -> bool {
     filter.0.iter().any(|atom| match atom {
+        atom if atom.reads_kept() => true,
         Atom::Is { .. }
         | Atom::IsNot { .. }
-        | Atom::Chosen {
-            of:
-                Ref::Answer {
-                    of: Answered::Kept { .. },
-                    ..
-                },
-            ..
-        }
         | Atom::Power {
             value:
                 Amount::SignedStatOf {
@@ -275,6 +268,10 @@ impl Walk<'_, '_> {
                 Atom::Power { value, .. }
                 | Atom::Toughness { value, .. }
                 | Atom::ManaValue { value, .. } => {
+                    if let Some((of, what)) = atom.answer_read() {
+                        self.expect(&of, &[RefKind::Value(what)], "chosen number")?;
+                        continue;
+                    }
                     if counts_distinct(value) {
                         return kind("distinct count inside a filter comparison");
                     }
@@ -314,11 +311,15 @@ impl Walk<'_, '_> {
                 // CR 607.2d, 608.2c-d: a value the source keeps, or an
                 // enclosing choice named.
                 Atom::Chosen { what, of, .. } => {
-                    if of.answer_link().is_some() && *what == ValueKind::Colors {
-                        return unaudited("linked static choice in resolving set");
-                    }
                     self.expect(of, &[RefKind::Value(*what)], "chosen value")?;
                 }
+                Atom::Parity {
+                    is: Parity::Chosen { of },
+                    ..
+                } => {
+                    self.expect(of, &[RefKind::Value(ValueKind::Parity)], "chosen value")?;
+                }
+                Atom::Parity { .. } => {}
                 Atom::AnyOf { alternatives } => {
                     if alternatives.is_empty() {
                         return kind("empty predicate alternatives");

@@ -177,6 +177,11 @@ pub enum Atom {
         cmp: Cmp,
         value: Amount,
     },
+    /// CR 107.1: the value is odd, or even; zero is even.
+    Parity {
+        stat: Stat,
+        is: Parity,
+    },
     /// CR 122.1: compare the current count of one kind, or of all counters.
     Counters {
         counter: Option<CounterKind>,
@@ -320,6 +325,12 @@ impl Atom {
             })
             .collect();
         Atom::AnyOf { alternatives }
+    }
+
+    /// CR 607.2d, 508.1b: whether this asks if something attacks the player
+    /// its source chose.
+    pub(in crate::kir) fn attacks_chosen(&self) -> bool {
+        matches!(self, Self::Attacking { defender: Some(test) } if test.reads_chosen())
     }
 
     /// An attacking test no object reader answers
@@ -744,6 +755,30 @@ pub enum Stat {
     Power,
     Toughness,
     ManaValue,
+}
+
+/// "Odd", "even" or "of the chosen quality".
+#[mtg_de::via_value(crate)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "parity", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Parity {
+    #[serde(deserialize_with = "no_operands")]
+    Odd,
+    #[serde(deserialize_with = "no_operands")]
+    Even,
+    /// The one the answer `of` names.
+    Chosen { of: Ref },
+}
+
+impl Parity {
+    /// Whether `value` is so; `None` for one an answer names.
+    pub fn holds(self, value: &Quantity) -> Option<bool> {
+        match self {
+            Self::Odd => Some(value.is_odd()),
+            Self::Even => Some(!value.is_odd()),
+            Self::Chosen { .. } => None,
+        }
+    }
 }
 
 impl Pred {

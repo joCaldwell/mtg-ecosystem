@@ -139,6 +139,11 @@ pub(in crate::engine::kir::control) fn value_choice_request(
                 1,
             )
         }
+        domain if let Some(shape) = kept::number_shape(domain) => {
+            let kind = ValueKind::Number.into();
+            let reason = Reason::ChooseValue { kind };
+            return Ok(Some(txn.decision(player, reason, vec![], shape)));
+        }
         domain => {
             let candidates = kept::candidates(domain)?.ok_or("missing value choice node")?;
             let (kind, minimum, maximum) = match domain {

@@ -537,7 +537,7 @@ fn characteristic_amount(
             .total_stat(txn.linked_cards(source.id), *stat)?
             .max(Quantity::zero()),
         Amount::PlayerCounters { player, counter } => {
-            txn.static_player_counters(player, source.controller, *counter)
+            txn.static_player_counters(player, txn.seats(source), *counter)
         }
         // CR 604.3, 613.4a: a card outside the battlefield reads its owner.
         Amount::LifeOf { player } if *player == PlayerExpr::static_controller() => {

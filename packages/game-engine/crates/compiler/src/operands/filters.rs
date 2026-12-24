@@ -230,17 +230,12 @@ pub(crate) fn lower_filter_for(
     let (you, announced_bound, source_choice) = (&site.you, site.announced, site.source_choice);
     if let Some(field) = present_fields(filter)
         .into_iter()
-        .find(|field| !BOARD_FILTER_TERMS.contains(field))
+        .find(|field| !BOARD_FILTER_TERMS.contains(field) && !CHOSEN_TERMS.contains(field))
     {
         return Err(operand("filter", field));
     }
     let mut atoms = relations(filter, standing_object)?;
-    if let Some(chosen) = &filter.chosen_type {
-        atoms.push(chosen_type(chosen.kind.is_some(), false, source_choice)?);
-    }
-    if let Some(chosen) = &filter.not_chosen_type {
-        atoms.push(chosen_type(chosen.kind.is_some(), true, source_choice)?);
-    }
+    atoms.extend(chosen_terms(filter, source_choice, "filter")?);
     // CR 110.1: "permanent" names the zone, which the set already fixes.
     match &filter.cls {
         None | Some(ast::ObjectFilterCls::Permanent) => {}
@@ -307,14 +302,14 @@ pub(crate) fn lower_filter_for(
     }
     lower_color_cardinality(filter, &mut atoms)?;
     if let Some(player) = filter.controlled_by.as_deref() {
-        if !matches!(player, ast::PlayerRef::EnchantedPlayer(_)) {
-            return Err(operand("filter", "controlled_by"));
-        }
-        atoms.push(Atom::ControlledBy {
-            player: PlayerExpr::Is {
+        let player = match player {
+            ast::PlayerRef::EnchantedPlayer(_) => PlayerExpr::Is {
                 who: kir::Ref::AttachedPlayer,
             },
-        });
+            other => chosen_player(other, source_choice)
+                .ok_or_else(|| operand("filter", "controlled_by"))?,
+        };
+        atoms.push(Atom::ControlledBy { player });
     }
     if let Some(control) = &filter.control {
         atoms.push(lower_control(control, you)?);
@@ -366,7 +361,7 @@ pub(crate) fn lower_filter_for(
             .flatten();
         atoms.push(match measured {
             Some(value) => measured_property(property, value)?,
-            None => filter_property(property, announced_bound)?,
+            None => filter_property(property, announced_bound, source_choice)?,
         });
     }
     // CR 108.3, 110.2: ownership is independent of current control.
@@ -485,7 +480,7 @@ pub(crate) fn attacked_player(
         ast::PlayerRef::You(_) => you.clone(),
         ast::PlayerRef::AnOpponent(_) => PlayerExpr::opponents_of(you.clone()),
         ast::PlayerRef::APlayer(_) => PlayerExpr::EachPlayer,
-        _ => return Err(reject("player")),
+        other => chosen_player(other, true).ok_or_else(|| reject("player"))?,
     };
     let test = kir::AttackDefenderTest {
         player: Some(kir::AttackPlayerTest::Player { who }),
@@ -618,11 +613,14 @@ fn color_alternatives(all_of: &[ast::ObjectFilter]) -> Option<Atom> {
 pub(super) fn filter_property(
     property: &ast::PropertyConstraint,
     announced: bool,
+    lasting: bool,
 ) -> Result<Atom, Failure> {
-    if announced && matches!(&*property.comparison.value, ast::Amount::X(_)) {
-        measured_property(property, Amount::announced_x())
-    } else {
-        lower_fixed_property(property)
+    match &*property.comparison.value {
+        ast::Amount::X(_) if announced => measured_property(property, Amount::announced_x()),
+        ast::Amount::ChosenNumber(_) if let Some(number) = chosen_number(lasting) => {
+            measured_property(property, number)
+        }
+        _ => lower_fixed_property(property),
     }
 }
 
@@ -756,7 +754,7 @@ pub(super) fn lower_control(
 }
 
 /// The filter terms a board set represents.
-const BOARD_FILTER_TERMS: [&str; 32] = [
+const BOARD_FILTER_TERMS: [&str; 30] = [
     "attached_to",
     "blocking",
     "blocked_by",
@@ -787,8 +785,6 @@ const BOARD_FILTER_TERMS: [&str; 32] = [
     "own",
     "counter_constraints",
     "commander",
-    "chosen_type",
-    "not_chosen_type",
 ];
 
 /// The sole printed term of a filter, if it has exactly one.
