@@ -228,7 +228,9 @@ export function choiceNote(request: Decision, context: Pick<DecisionContext, 'pr
   const offer = request.reason.reason === 'optional_attack_costs' || flag('accept') || (flag('decline') && (!!over || plays || request.candidates.some((c) => c.candidate === 'object')));
   const none = !over || plays ? null : over === 1 ? "It can't be played now" : 'None of the cards can be played now', detail = offer && !shown ? detailNote({ prompt: askedPrompt(request, context), detail: context.detail ?? null }) : null;
   if (offer) return none && detail ? `${none}. ${detail}` : none ?? (detail && openPart(detail));
-  if (request.reason.reason === 'untap_step') return detailNote({ prompt: context.prompt, detail: context.detail ?? null });
+  // Core lists every permanent a limit covers: like ones read once, with their number.
+  if (request.reason.reason === 'untap_step') return detailNote({ prompt: context.prompt, detail: context.detail ?? null })
+    ?.replace(/(among |, )(.+?)((?:, \2(?=,| ·|$))+)/g, (_, before: string, name: string, more: string) => `${before}${name} ×${more.split(`, ${name}`).length}`) ?? null;
   if (request.reason.reason === 'choose_value' && request.reason.kind === 'vote') return shown ? null : context.instruction?.text || context.source?.text || null;
   return targetNote(request, context) || (shown ? null : resolvingNote(request, context));
 }
