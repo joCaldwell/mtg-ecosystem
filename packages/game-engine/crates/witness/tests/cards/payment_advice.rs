@@ -3,6 +3,7 @@
 use PayAnswer::{Finish, Spend};
 use mtg_core::mana_advice::{PaymentAdvice, advice_around, payment_advice, surely_made};
 use mtg_core::testkit::*;
+use mtg_core::{ManaUse, PickedMana};
 use mtg_witness::{exec, record, setup};
 
 const BIOMASS_MUTATION: &str = record!("2dbe8aaa-2e34-4552-8da7-cf8ecbbaa7b6");
@@ -1279,7 +1280,7 @@ fn payment_advice_pays_what_it_names() {
         exec(&mut g, grow);
         let view = read(&mut g, 0);
         let mut pick = step(g.handle_for(PlayerId(0), g.obj(n)).unwrap(), 0, Some(0));
-        pick.pays = Some(part);
+        pick.pays = Some(ManaUse::Part { part });
         let made = surely_made(&g.prepared.catalog, &view);
         let (d, picks) = (view.decision.as_ref().unwrap(), [pick]);
         let staging = mtg_core::Staging::new(d, &picks, &[], None, &made).unwrap();
@@ -1326,7 +1327,7 @@ fn payment_advice_pays_what_it_names() {
         exec(&mut g, steps);
         let view = read(&mut g, 0);
         let mut pick = step(g.handle_for(PlayerId(0), g.obj(n)).unwrap(), 0, Some(0));
-        pick.pays = Some(part);
+        pick.pays = Some(ManaUse::Part { part });
         let (d, made) = (view.decision.as_ref().unwrap(), Default::default());
         let staging =
             mtg_core::Staging::new(d, std::slice::from_ref(&pick), &[], None, &made).unwrap();
@@ -2064,29 +2065,36 @@ fn both_payment_steps_say_which_mana_may_pay() {
     }
 }
 
-/// Pays by hand with `plan`, each source, option, output and the part it was
-/// picked for: the first offer, what the preview said and the pool's keys.
+fn part(part: CostPart) -> Option<ManaUse> {
+    Some(ManaUse::Part { part })
+}
+
+/// Pays by hand with `plan`, each source, option, output and what it was
+/// picked for, and the picks of `reserve`: the first offer, what the preview
+/// said and the pool's keys.
 fn pay_by_hand(
     g: &mut Game,
-    plan: &[(u32, u32, u32, Option<CostPart>)],
+    plan: &[(u32, u32, u32, Option<ManaUse>)],
+    reserve: &[mtg_core::ReservePick],
 ) -> (Decision<Viewer>, mtg_core::PaymentProgress, Vec<String>) {
     let mut view = read(g, 0);
     let made = surely_made(&g.prepared.catalog, &view);
     let first = view.decision.clone().unwrap();
     let plan: Vec<_> = (plan.iter())
-        .map(|&(n, option, output, pays)| PlannedMana {
-            source: g.handle_for(PlayerId(0), g.obj(n)).unwrap(),
-            option,
-            output: Some(output),
+        .map(|(n, option, output, pays)| PlannedMana {
+            source: g.handle_for(PlayerId(0), g.obj(*n)).unwrap(),
+            option: *option,
+            output: Some(*output),
             hybrid: vec![],
-            pays,
+            pays: pays.clone(),
         })
         .collect();
-    let staging = mtg_core::Staging::new(&first, &plan, &[], Some(&[]), &made).unwrap();
+    let staging = mtg_core::Staging::new(&first, &plan, &[], Some(reserve), &made).unwrap();
     let paid = staging.judge(&[], &[]).unwrap().paid;
     assert!(paid.covered);
     let mut run = mtg_core::ManaRun::new(&staging);
     for step in &plan {
+        run.reached(None);
         (view, _) = activate(g, &view, step, &mut run);
     }
     let undo_on_failure = true;
@@ -2118,8 +2126,8 @@ fn a_source_a_card_asks_about_is_picked_and_pays() {
     exec(&mut g, "cast 0");
     let (blue, any) = (CostPart::Color(Color::U), CostPart::Generic);
     let plan = [(1, any), (2, blue), (3, any), (4, any), (5, any)]
-        .map(|(land, part)| (land, 0, 0, Some(part)));
-    let (first, _, kinds) = pay_by_hand(&mut g, &plan);
+        .map(|(land, pays)| (land, 0, 0, part(pays)));
+    let (first, _, kinds) = pay_by_hand(&mut g, &plan, &[]);
     assert!(matches!(
         first.shape,
         Shape::Pay {
@@ -2178,10 +2186,10 @@ fn the_picked_restricted_mana_pays() {
     let green = CostPart::Color(Color::G);
     let plan = [
         (2, 0, 4, None),
-        (3, 0, 0, Some(CostPart::Generic)),
-        (1, 1, 4, Some(green)),
+        (3, 0, 0, part(CostPart::Generic)),
+        (1, 1, 4, part(green)),
     ];
-    let (first, paid, kinds) = pay_by_hand(&mut g, &plan);
+    let (first, paid, kinds) = pay_by_hand(&mut g, &plan, &[]);
     let source = g.handle_for(PlayerId(0), g.obj(2)).unwrap();
     let ziggurat = mtg_core::ManaFrom::Step {
         source: source.clone(),
@@ -2214,8 +2222,8 @@ fn two_picks_for_one_source_pay_together() {
     let source = g.handle_for(PlayerId(0), g.obj(1)).unwrap();
     let plan = [step(source.clone(), 0, Some(0))];
     let mut picks = vec![mtg_core::ReservePick {
-        group: 0,
-        pays: mtg_core::ReserveUse::Source {
+        mana: PickedMana::Pool { group: 0 },
+        pays: ManaUse::Source {
             source: source.clone(),
         },
         amount: 1.into(),
@@ -2241,6 +2249,77 @@ fn two_picks_for_one_source_pay_together() {
     assert!(run.spend(Some(&source), &own, pool).is_some());
     run.reached(None);
     assert!(run.covers(None, cost, pool, true));
+}
+
+/// CR 605.3a: by hand, each Signet's mana pays what it was picked for. What it
+/// makes besides pays for another Signet only once that is picked too; until
+/// then the Signet waits, and core says for what and what it still owes.
+#[test]
+fn a_signets_spare_mana_pays_for_another_only_when_picked() {
+    let mut g = setup(
+        &[
+            record!("ab9f03b4-eb67-4709-904d-abf4d491f0ee"),
+            record!("2fda4fe7-8b0c-489c-a000-6d358e614e34"),
+            record!("7358e164-5704-4e78-9b21-6a9bf2a968ce"),
+        ],
+        "any; 0H Ash Zealot; 0B Island; 0B Izzet Signet*3; 0B Cabal Coffers; 0B Swamp",
+    );
+    exec(&mut g, "cast 0");
+    let view = read(&mut g, 0);
+    let made = surely_made(&g.prepared.catalog, &view);
+    let of = |n| g.handle_for(PlayerId(0), g.obj(n)).unwrap();
+    let to = |n| Some(ManaUse::Source { source: of(n) });
+    let (island, first, second, third, coffers, swamp) = (1, 2, 3, 4, 5, 6);
+    let red = || part(CostPart::Color(Color::R));
+    let plan = [
+        (second, 0, 0, red()),
+        (first, 0, 0, to(second)),
+        (island, 0, 0, to(first)),
+        (third, 0, 0, red()),
+    ];
+    let judge = |plan: &[(u32, u32, u32, Option<ManaUse>)]| {
+        let steps: Vec<_> = (plan.iter())
+            .map(|(n, option, output, pays)| PlannedMana {
+                pays: pays.clone(),
+                ..step(of(*n), *option, Some(*output))
+            })
+            .collect();
+        let decision = view.decision.as_ref().unwrap();
+        let staging = mtg_core::Staging::new(decision, &steps, &[], Some(&[]), &made);
+        staging.unwrap().judge(&[], &[]).unwrap()
+    };
+    let waits = |judged: &mtg_core::StagedPayment| {
+        let waiting = judged.paid.funding.clone().unwrap();
+        let paid: Vec<_> = waiting.paid.into_iter().map(|paid| paid.from).collect();
+        (waiting.source, waiting.cost, paid)
+    };
+    let one = || mtg_contracts::ManaCost::new(1, vec![]);
+    assert_eq!(waits(&judge(&plan[..2])), (of(first), one(), vec![]));
+    let from = vec![mtg_core::ManaFrom::Step { source: of(swamp) }];
+    let half = [(coffers, 0, 0, None), (swamp, 0, 0, to(coffers))];
+    assert_eq!(waits(&judge(&half)), (of(coffers), one(), from));
+
+    let judged = judge(&plan);
+    assert_eq!(waits(&judged), (of(third), one(), vec![]));
+    let spare = |use_: &mtg_core::ManaUses| match &use_.mana {
+        mtg_core::UsableMana::Spare { source, .. } if use_.funds => Some(source.clone()),
+        _ => None,
+    };
+    let offered: Vec<_> = judged.uses.iter().filter_map(spare).collect();
+    assert_eq!(offered, [of(first), of(second)]);
+    // Auto lays the same as a pick.
+    assert!(judged.projected.unwrap().covered);
+    let [pick] = &judged.fill_reserve[..] else {
+        panic!("one spare mana")
+    };
+    assert!(
+        matches!(&pick.mana, PickedMana::Spare { .. }) && Some(&pick.pays) == to(third).as_ref()
+    );
+    let picks = [pick.clone()];
+    // Each Signet once its cost can be paid at once.
+    let plan = [2, 1, 0, 3].map(|at| plan[at].clone());
+    pay_by_hand(&mut g, &plan, &picks);
+    exec(&mut g, "settle; chk zone 0=B; chk tap 6=n");
 }
 
 /// CR 107.4b, 601.2h, 702.44a: when nothing reads which color of a land's

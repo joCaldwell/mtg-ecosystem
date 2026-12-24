@@ -61,10 +61,9 @@ pub(super) fn rows(
         rows.push(StoppedCasts {
             cards: stopped(&held, |spell| txn.forbids_cast(viewer, action, spell))?,
             abilities,
-            text: by.as_ref().map_or_else(
-                || "An effect forbids this".into(),
-                |by| by.text.clone(),
-            ),
+            text: by
+                .as_ref()
+                .map_or_else(|| "An effect forbids this".into(), |by| by.text.clone()),
             by,
         });
     }

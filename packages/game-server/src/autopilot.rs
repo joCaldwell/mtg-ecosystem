@@ -16,10 +16,10 @@ use crate::protocol::{
 use mtg_contracts::{Color, HybridOutcome, HybridPayment};
 use mtg_core::mana_advice::{PaymentAdvice, payment_advice, surely_made};
 use mtg_core::{
-    Action, ActivatedAbilityIdentity, Answer, BorrowedPosition, Candidate, Decision, DecisionToken, GrantedAbilityId, ManaHint, ManaRun, ObjectHandle,
-    Observation, PayAnswer, PayStep, PaymentAnchor, PermittedView, PlayerId, Reason, Shape,
-    Staging, TapPick, TurnStep, Viewer, VisibleEffectKind, VisibleStackEntry, VisibleStackTarget,
-    VisibleTriggerAbility,
+    Action, ActivatedAbilityIdentity, Answer, BorrowedPosition, Candidate, Decision, DecisionToken,
+    GrantedAbilityId, ManaHint, ManaRun, ObjectHandle, Observation, PayAnswer, PayStep,
+    PaymentAnchor, PermittedView, PlayerId, Reason, Shape, Staging, TapPick, TurnStep, Viewer,
+    VisibleEffectKind, VisibleStackEntry, VisibleStackTarget, VisibleTriggerAbility,
 };
 use std::collections::VecDeque;
 

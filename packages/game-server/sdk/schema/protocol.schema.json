@@ -3463,7 +3463,7 @@
               "type": "null"
             }
           ],
-          "description": "The mana this option costs now. A cast from hand or the command zone\ncarries it only when it differs from the face's printed cost (CR 601.2f,\n903.8), or is face down. Not sent while `price_open`."
+          "description": "The mana this option costs now. A cast from hand or the command zone\ncarries it only when it differs from the face's printed cost (CR 601.2f,\n903.8), or is face down. Where the price waits on one target, each\ntarget carries the whole total it makes. Not sent while `price_open`."
         },
         "objects": {
           "description": "None for no card list or if the decider cannot identify every card.\nAn empty pile is Some([]) (CR 700.3d).",
@@ -4974,7 +4974,7 @@
           ]
         },
         "stopped": {
-          "description": "At priority: what forbids casting the cards this seat holds, a row for\neach rule. Empty also when they only cost too much or aren't in time.",
+          "description": "At priority: what forbids casting cards and activating abilities, a row\nfor each rule. Empty also when they only cost too much or aren't in time.",
           "items": {
             "$ref": "#/$defs/StoppedCasts"
           },
@@ -7233,7 +7233,7 @@
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "The candidates this player provably can't pay for, by index: at\npriority, casts, activations, and the special actions that cost mana\n(unlock a door, turn face up, foretell, suspend); the casts a\nresolving instruction offers; while announcing a spell's costs, its\noptions.",
+          "description": "The candidates this player provably can't pay for, by index: at\npriority, casts, activations, and the special actions that cost mana\n(unlock a door, turn face up, foretell, suspend); the casts a\nresolving instruction offers; while announcing a spell's costs, its\noptions; at a question for one target that sets the price, targets.",
           "properties": {
             "candidates": {
               "items": {
@@ -7582,6 +7582,46 @@
           "const": "turn",
           "description": "As the cleanup step ends.",
           "type": "string"
+        }
+      ]
+    },
+    "ManaUse": {
+      "description": "What picked mana pays.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "part": {
+              "$ref": "#/$defs/CostPart"
+            },
+            "use": {
+              "const": "part",
+              "type": "string"
+            }
+          },
+          "required": [
+            "use",
+            "part"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The own mana cost of a staged source, of its first use not yet paid.",
+          "properties": {
+            "source": {
+              "type": "string"
+            },
+            "use": {
+              "const": "source",
+              "type": "string"
+            }
+          },
+          "required": [
+            "use",
+            "source"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -8555,13 +8595,13 @@
         "funding": {
           "anyOf": [
             {
-              "$ref": "#/$defs/ManaCost"
+              "$ref": "#/$defs/WaitingSource"
             },
             {
               "type": "null"
             }
           ],
-          "description": "The mana cost of the newest planned source its earlier mana can't fund yet."
+          "description": "The newest planned source that can't be paid for yet."
         },
         "generic": {
           "description": "What pays the generic part.",
@@ -8578,7 +8618,7 @@
           "type": "array"
         },
         "left": {
-          "description": "The mana still floating once the plan has paid, except reserve mana\npicked for a source that still waits: such a source isn't in `funded`.",
+          "description": "The mana still floating once the plan has paid, except what is picked\nfor a source that still waits: such a source isn't in `funded`.",
           "items": {
             "$ref": "#/$defs/PaidMana"
           },
@@ -8863,6 +8903,101 @@
         "to_come"
       ],
       "type": "object"
+    },
+    "PickedMana": {
+      "description": "Mana that is picked by itself, not with the activation that makes it.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Mana already floating, by its index in the decision's `ManaPool`.",
+          "properties": {
+            "from": {
+              "const": "pool",
+              "type": "string"
+            },
+            "group": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "from",
+            "group"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Mana that a staged source makes beyond what its own pick takes.",
+          "properties": {
+            "color": {
+              "$ref": "#/$defs/Color"
+            },
+            "from": {
+              "const": "spare",
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "from",
+            "source",
+            "color"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "PickedManaOutbound": {
+      "description": "Mana that is picked by itself, not with the activation that makes it.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Mana already floating, by its index in the decision's `ManaPool`.",
+          "properties": {
+            "from": {
+              "const": "pool",
+              "type": "string"
+            },
+            "group": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "from",
+            "group"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Mana that a staged source makes beyond what its own pick takes.",
+          "properties": {
+            "color": {
+              "$ref": "#/$defs/Color"
+            },
+            "from": {
+              "const": "spare",
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "from",
+            "source",
+            "color"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "PilotAbility": {
       "additionalProperties": false,
@@ -9298,13 +9433,13 @@
         "pays": {
           "anyOf": [
             {
-              "$ref": "#/$defs/CostPart"
+              "$ref": "#/$defs/ManaUse"
             },
             {
               "type": "null"
             }
           ],
-          "description": "The part of the cost the seat picked its mana for: one unit for a\ncolor, as many as fit for generic. Mana left over pays anything."
+          "description": "What the seat picked its mana for: one unit for a color, as many as fit\nfor generic or a source's own cost. Mana left over pays any part, and\nby hand another source's own cost only as a [`ReservePick`]."
         },
         "source": {
           "type": "string"
@@ -9345,13 +9480,13 @@
         "pays": {
           "anyOf": [
             {
-              "$ref": "#/$defs/CostPart"
+              "$ref": "#/$defs/ManaUse"
             },
             {
               "type": "null"
             }
           ],
-          "description": "The part of the cost the seat picked its mana for: one unit for a\ncolor, as many as fit for generic. Mana left over pays anything."
+          "description": "What the seat picked its mana for: one unit for a color, as many as fit\nfor generic or a source's own cost. Mana left over pays any part, and\nby hand another source's own cost only as a [`ReservePick`]."
         },
         "source": {
           "type": "string"
@@ -10729,18 +10864,15 @@
         "amount": {
           "$ref": "#/$defs/ExactQuantity"
         },
-        "group": {
-          "description": "Index into the decision's `ManaPool`.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
+        "mana": {
+          "$ref": "#/$defs/PickedMana"
         },
         "pays": {
-          "$ref": "#/$defs/ReserveUse"
+          "$ref": "#/$defs/ManaUse"
         }
       },
       "required": [
-        "group",
+        "mana",
         "pays",
         "amount"
       ],
@@ -10753,63 +10885,19 @@
         "amount": {
           "$ref": "#/$defs/ExactQuantity"
         },
-        "group": {
-          "description": "Index into the decision's `ManaPool`.",
-          "format": "uint32",
-          "maximum": 9007199254740991,
-          "minimum": 0,
-          "type": "integer"
+        "mana": {
+          "$ref": "#/$defs/PickedManaOutbound"
         },
         "pays": {
-          "$ref": "#/$defs/ReserveUse"
+          "$ref": "#/$defs/ManaUse"
         }
       },
       "required": [
-        "group",
+        "mana",
         "pays",
         "amount"
       ],
       "type": "object"
-    },
-    "ReserveUse": {
-      "description": "What picked reserve mana pays.",
-      "oneOf": [
-        {
-          "additionalProperties": false,
-          "properties": {
-            "part": {
-              "$ref": "#/$defs/CostPart"
-            },
-            "use": {
-              "const": "part",
-              "type": "string"
-            }
-          },
-          "required": [
-            "use",
-            "part"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "description": "The own mana cost of a staged source.",
-          "properties": {
-            "source": {
-              "type": "string"
-            },
-            "use": {
-              "const": "source",
-              "type": "string"
-            }
-          },
-          "required": [
-            "use",
-            "source"
-          ],
-          "type": "object"
-        }
-      ]
     },
     "ResumeState": {
       "oneOf": [
@@ -11755,7 +11843,7 @@
           "type": "array"
         },
         "fill_reserve": {
-          "description": "When the seat pays by hand: the reserve mana that `projected` uses\nbeyond the seat's own picks.",
+          "description": "When the seat pays by hand: the reserve mana, and the spare mana for a\nsource's own cost, that `projected` uses beyond the seat's own picks.",
           "items": {
             "$ref": "#/$defs/ReservePickOutbound"
           },
@@ -11802,7 +11890,7 @@
           "type": "array"
         },
         "uses": {
-          "description": "Each activation of an unstaged source, and each kind of reserve mana.",
+          "description": "Each activation of an unstaged source, and each kind of reserve and\nspare mana.",
           "items": {
             "$ref": "#/$defs/ManaUses"
           },
@@ -11909,11 +11997,14 @@
     },
     "StoppedCasts": {
       "additionalProperties": false,
-      "description": "CR 101.2, 205.4e, 601.3, 702.61a: one rule that forbids casting.",
+      "description": "CR 101.2, 205.4e, 601.3, 602.5, 702.61a: one rule that forbids casting or\nactivating.",
       "properties": {
         "abilities": {
-          "description": "It also stops every ability that isn't a mana ability. A permanent it\nstops only in part says so itself (`activation_ban`).",
-          "type": "boolean"
+          "description": "This seat's permanents, and its cards in hand and graveyard, whose\nactivated abilities it forbids, except mana abilities.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "by": {
           "anyOf": [
@@ -11927,7 +12018,7 @@
           "description": "The spell or permanent whose rule it is, or the source of the effect;\nabsent when a rule of the game forbids it."
         },
         "cards": {
-          "description": "The cards in this seat's hand and command zone it forbids every way to\ncast. A card several rules forbid is in each row.",
+          "description": "The cards in this seat's hand and command zone, or that it could cast\nfrom a graveyard or exile, it forbids every way to cast. A card several\nrules forbid is in each row.",
           "items": {
             "type": "string"
           },
@@ -12747,7 +12838,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "Named as in [`ReservePick`].",
+          "description": "Named as in [`PickedMana`].",
           "properties": {
             "from": {
               "const": "pool",
@@ -12763,6 +12854,28 @@
           "required": [
             "from",
             "group"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Named as in [`PickedMana`].",
+          "properties": {
+            "color": {
+              "$ref": "#/$defs/Color"
+            },
+            "from": {
+              "const": "spare",
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "from",
+            "source",
+            "color"
           ],
           "type": "object"
         }
@@ -17666,6 +17779,36 @@
         "turn",
         "source",
         "options"
+      ],
+      "type": "object"
+    },
+    "WaitingSource": {
+      "additionalProperties": false,
+      "description": "A planned source whose own mana cost isn't paid yet.",
+      "properties": {
+        "cost": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ManaCost"
+            }
+          ],
+          "description": "What is still owed once `paid` pays."
+        },
+        "paid": {
+          "description": "The mana picked for it, which is in no `left`.",
+          "items": {
+            "$ref": "#/$defs/PaidMana"
+          },
+          "type": "array"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "cost",
+        "paid"
       ],
       "type": "object"
     },

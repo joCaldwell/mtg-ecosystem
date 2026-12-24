@@ -201,7 +201,11 @@ fn permitted_decision_context(
         })
         .collect();
     let prices = (rules.as_ref()).and_then(|rules| txn.target_prices(rules).ok());
-    for (label, (total, open)) in context.candidates.iter_mut().zip(prices.unwrap_or_default()) {
+    for (label, (total, open)) in context
+        .candidates
+        .iter_mut()
+        .zip(prices.unwrap_or_default())
+    {
         label.price_open = open > OpenCut::Rise;
         label.mana = (!label.price_open).then_some(total);
     }

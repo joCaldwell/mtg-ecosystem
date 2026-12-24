@@ -46,7 +46,10 @@ fn split_second_stops_casting_and_nonmana_abilities_beneath_a_trigger() {
     );
     check(&g, "can_cast 1=y; can_act 3=y");
     exec(&mut g, "play 0 t=p1 pay=4,5 prio; recover");
-    check(&g, "stack=2; can_cast 1=n; can_act 3=n; can_mana 6=y; stopped 0=1,7/3");
+    check(
+        &g,
+        "stack=2; can_cast 1=n; can_act 3=n; can_mana 6=y; stopped 0=1,7/3",
+    );
     exec(&mut g, "settle");
     check(&g, "life 1=36; can_cast 1=y; can_act 3=y");
 }

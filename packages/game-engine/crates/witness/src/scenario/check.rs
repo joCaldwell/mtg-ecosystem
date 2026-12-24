@@ -559,7 +559,11 @@ fn check_offers(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -> bool {
                 let (card, price) = want.split_once(':').expect("card:price");
                 let object = (next.handle_for(player, resolve_obj(g, card))).unwrap();
                 let at = (d.candidates.iter())
-                    .position(|c| *c == Candidate::Object { object: object.clone() })
+                    .position(|c| {
+                        *c == Candidate::Object {
+                            object: object.clone(),
+                        }
+                    })
                     .expect(want);
                 let price_of = parse_mana_cost(price.trim_end_matches('!'));
                 assert_eq!(labels[at].mana, Some(price_of), "{raw}: {want}");

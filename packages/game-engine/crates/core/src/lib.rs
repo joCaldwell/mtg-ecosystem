@@ -116,8 +116,8 @@ pub use mtg_view::{
     CostChoiceAction, GainedAbilityLocation, first_legal_pick, greedy, pick_feasible, pick_permits,
 };
 pub use mtg_view::{
-    CostPart, FundedSource, MadeMana, ManaFrom, ManaRun, ManaUses, PaidMana, PaymentAnchor,
-    PaymentProgress, PlannedMana, ReservePick, ReserveUse, StagedPayment, Staging, TapPick,
-    UsableMana,
+    CostPart, FundedSource, MadeMana, ManaFrom, ManaRun, ManaUse, ManaUses, PaidMana,
+    PaymentAnchor, PaymentProgress, PickedMana, PlannedMana, ReservePick, StagedPayment, Staging,
+    TapPick, UsableMana, WaitingSource,
 };
 pub use mtg_view::{Declare, DeclareRow, declare};

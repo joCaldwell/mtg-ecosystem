@@ -3247,7 +3247,7 @@ mod worker {
     /// pays its part, and by hand the unpicked reserve stays.
     #[test]
     fn auto_pay_leaves_the_mana_the_preview_shows() {
-        use mtg_contracts::Color::{self, B, U};
+        use mtg_contracts::Color::{self, B, R, U};
         use mtg_core::CostPart::{self, Color as Of, Generic};
         use mtg_core::{Candidate, ObjectHandle};
         use mtg_server::protocol::{
@@ -3266,6 +3266,8 @@ mod worker {
             /// Each land or artifact, and whether it is untapped afterwards.
             board: &'static [(&'static str, bool)],
             staged: Staged,
+            /// The steps picked for the own cost of another of the board, by hand.
+            funds: &'static [(usize, usize)],
             /// Whether {B} floats, and by hand the part it is picked for.
             floats: bool,
             reserve: Option<Option<CostPart>>,
@@ -3278,6 +3280,7 @@ mod worker {
             spell,
             board,
             staged,
+            funds: &[],
             reserve,
             auto,
             left,
@@ -3356,6 +3359,24 @@ mod worker {
                 true,
                 Some(&[]),
             ),
+            // The first Signet pays for the second. What either has to spare
+            // pays for the third once Auto picks it.
+            Row {
+                funds: &[(1, 2), (2, 1)],
+                ..row(
+                    ADEPT,
+                    &[
+                        (ISLAND, false),
+                        (SIGNET, false),
+                        (SIGNET, false),
+                        (SIGNET, false),
+                    ],
+                    &[(2, Some(Of(U))), (1, None), (0, None), (3, Some(Of(U)))],
+                    Some(None),
+                    true,
+                    Some(&[R]),
+                )
+            },
             row(
                 CROW,
                 &[(ISLAND, true), (MOUNTAIN, true)],
@@ -3425,19 +3446,23 @@ mod worker {
                 });
                 taken.push(found.unwrap().handle.clone());
             }
-            let staged: Vec<_> = (row.staged.iter())
+            let mut staged: Vec<_> = (row.staged.iter())
                 .map(|(at, pays)| PlannedMana {
                     source: taken[*at].clone(),
                     option: 0,
                     output: Some(0),
                     hybrid: vec![],
-                    pays: *pays,
+                    pays: pays.map(|part| mtg_core::ManaUse::Part { part }),
                 })
                 .collect();
+            for (step, to) in row.funds {
+                let source = taken[*to].clone();
+                staged[*step].pays = Some(mtg_core::ManaUse::Source { source });
+            }
             let reserve: Option<Vec<_>> = row.reserve.map(|pick| {
                 let pick = pick.map(|part| ReservePick {
-                    group: 0,
-                    pays: mtg_core::ReserveUse::Part { part },
+                    mana: mtg_core::PickedMana::Pool { group: 0 },
+                    pays: mtg_core::ManaUse::Part { part },
                     amount: 1.into(),
                 });
                 pick.into_iter().collect()
