@@ -71,7 +71,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn combat_defender(&self, attack: &Attacker) -> Option<DamageRecipient> {
+    pub(super) fn combat_defender(&self, attack: &Attacker) -> Option<DamageRecipient> {
         combat_defender(self, attack)
     }
 

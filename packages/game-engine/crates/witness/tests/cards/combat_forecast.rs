@@ -14,7 +14,8 @@ const ALARM: &str = record!("5b2364d7-a811-4595-a1b4-224c70555ffa");
 const PATH: &str = record!("d683d985-9888-4d21-8b5f-69e69ce4a03b");
 const HERMIT: &str = record!("69d2e5f3-2f4d-4a36-bcd5-181164ecd894");
 
-/// `seat`'s rows, each as `player: damage life poison commander totals loss`.
+/// `seat`'s rows, each as `player: damage life poison commander totals loss`,
+/// a planeswalker's as `player's: damage loyalty 0`.
 fn told(rows: &[CombatForecast]) -> String {
     let row = |row: &CombatForecast| {
         let result = row.result.as_ref().map_or(" ?".to_owned(), |r| {
@@ -24,7 +25,8 @@ fn told(rows: &[CombatForecast]) -> String {
             let loses = r.loses.map_or(String::new(), |why| format!(" {why:?}"));
             format!(" {} {} {}{commanders}{loses}", r.damage, r.life, r.poison)
         });
-        format!("{}:{result}", row.player.0)
+        let of = if row.permanent.is_some() { "'s" } else { "" };
+        format!("{}{of}:{result}", row.player.0)
     };
     rows.iter().map(row).collect::<Vec<_>>().join("; ")
 }
@@ -148,6 +150,30 @@ fn a_forecast_says_what_the_attack_then_does() {
     for case in cases {
         foretell(case, "");
     }
+    // CR 120.3c: an attacked planeswalker has its own row, drafted or declared.
+    let mut g = setup(
+        &[crate::planeswalker::JACE, DREADMAW],
+        "any; 0B Colossal Dreadmaw; 0B Grizzly Bears; 1B Jace Beleren; libs Forest*8",
+    );
+    exec(&mut g, "to DeclareAttackers");
+    let d = g.req();
+    let jace = Candidate::Object { object: g.obj(2) };
+    let on = [
+        Candidate::Player {
+            player: PlayerId(1),
+        },
+        jace,
+    ]
+    .map(|c| vec![d.index(&c).unwrap()]);
+    let draft = g.draft_combat_forecast(d.player, &on).unwrap();
+    g.reply(&d, Answer::Pick { picks: on.to_vec() });
+    g.req();
+    let rows = &g.combat_forecasts()[0];
+    assert_eq!(
+        (told(&draft), told(rows)),
+        (told(rows), "1: 6 34 0; 1's: 2 1 0".into())
+    );
+    exec(&mut g, "to Main2; chk life 1=34; chk ctr 2:loyalty=1");
     // Only its controller learns that the face-down first striker is lethal.
     let hidden: Case = (
         &[TRUE_CONVICTION, HERMIT],
