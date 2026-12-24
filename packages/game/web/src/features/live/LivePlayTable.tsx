@@ -211,19 +211,33 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   const asked = draft?.request ?? null;
   // Targets are chosen for the top entry, whose modes are announced (CR 601.2b-c).
   const modeLabels = view.stack.at(-1)?.chosen_mode_labels;
-  // Join the host's original-target wording to the displayed seat, just
-  // as for player candidates. The deciding seat already has a local label.
+  // Join the host's original-target wording to the displayed seat or whose
+  // card it is, just as for player candidates. The deciding seat already has a local label.
   const explanation = useMemo(() => {
     const said = modeSlotNames(draft?.explanation ?? null, asked, modeLabels);
     const piled = asked && said ? asked.reason.reason === 'separate_piles' ? asked.candidates.map((c) => c.candidate === 'object' ? c.object : '') : (said.candidates ?? []).flatMap((c) => c.objects ?? []) : [];
     const held = piled.map((h) => view.objects.find((o) => o.handle === h)), owner = held[0]?.owner;
     const theirs = owner !== undefined && owner !== view.viewer && held.every((o) => o?.owner === owner && o.zone.zone !== 'battlefield') ? chipNames.get(seatHandle(owner)) ?? null : null;
     const context = said && { ...said, ...(asked ? { prompt: pilePrompt(asked, said, theirs) } : {}), name: askedBy(said.name, said.source, view, model.stack?.cards ?? NO_CARDS) };
-    if (!context?.slots?.some(({ original }) => original?.player != null && !original.name)) return context;
+    if (!context?.slots?.some(({ original }) => original)) return context;
+    // Whose the old target is tells it from its twins; its number stays only between one player's own.
+    const whose = ({ name, object, stack }: NonNullable<NonNullable<typeof context.slots>[number]['original']>) => {
+      const held = object ? view.objects.find((o) => o.handle === object) : undefined;
+      const seat = held?.zone.zone === 'battlefield' ? held.controller : stack ? view.stack.find((row) => row.handle === stack)?.controller : undefined;
+      if (!name || seat === undefined) return null;
+      const alone = held && view.objects.filter((o) => o.zone.zone === 'battlefield' && o.controller === seat && o.oracle_id === held.oracle_id).length === 1;
+      return `${seat === view.viewer ? 'your' : `${chipNames.get(seatHandle(seat)) ?? `Seat ${seat + 1}`}'s`} ${alone ? name.replace(/ · \d+$/, '') : name}`;
+    };
     let prompt = context.prompt;
     const slots = context.slots.map((slot) => {
       const old = slot.original;
-      if (old?.player == null || old.name) return slot;
+      if (!old) return slot;
+      if (old.player == null || old.name) {
+        const said = whose(old), was = `was ${old.name}`;
+        if (!said) return slot;
+        prompt = prompt.replace(was, `was ${said}`);
+        return { ...slot, name: slot.name.replace(was, `was ${said}`) };
+      }
       const seat = chipNames.get(seatHandle(old.player));
       if (!seat) return slot;
       if (context.slots?.length === 1) prompt = `${prompt} · was ${seat}`;

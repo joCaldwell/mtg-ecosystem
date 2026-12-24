@@ -294,6 +294,26 @@ export function aimsOf(rows: readonly StackRow[], view: View, name: LogStepViews
   return aims;
 }
 
+/** Each spell or ability whose targets another changed (CR 115.7): what it targets now. */
+export function retargets(before: View, view: View, name: LogStepViews['name']): { readonly player: number; readonly parts: LogPart[] }[] {
+  return view.stack.flatMap((row) => {
+    const was = row.cast_complete && row.handle ? before.stack.find((r) => r.handle === row.handle && r.cast_complete) : undefined;
+    if (!was) return [];
+    const aims = aimsOf([row], view, name, new Map());
+    const now = [...['targets', 'stack_targets'] as const].flatMap((list) => (row[list] ?? []).flatMap((t, i): LogPart[][] => {
+      const [whose, what] = aims.get(t.announced) ?? [];
+      return was[list]?.[i]?.announced !== t.announced && what ? [[...whose!, what]] : [];
+    }));
+    const players = (r: StackRow) => [...r.player_targets ?? [], ...(r.entity_targets ?? []).flatMap((t) => (t.entity === 'player' ? [t.player] : []))], old = players(was);
+    for (const p of players(row)) if (!old.includes(p)) now.push([seatWords(view, p)]);
+    for (const [i, t] of (row.entity_targets ?? []).entries()) {
+      const prior = was.entity_targets?.[i], aim = t.entity === 'player' ? undefined : aims.get(t.object.announced);
+      if (t.entity !== 'player' && aim && (prior?.entity === 'player' || prior?.object.announced !== t.object.announced)) now.push([...aim[0], aim[1]]);
+    }
+    return now.length ? [{ player: row.controller, parts: [name(row, view) ?? 'An ability', ' now targets ', ...now.flatMap((t, i) => [...(i ? [', '] : []), ...t])] }] : [];
+  });
+}
+
 /** A stack row's targets in order with their shares of a divided amount
  * (CR 601.2d) and the chosen modes each is for, as the table words them
  * (live-stack `targetsOf`, `modesOf`). */

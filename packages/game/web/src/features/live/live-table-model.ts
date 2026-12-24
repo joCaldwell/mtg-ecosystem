@@ -265,11 +265,11 @@ export function withSlotMarks(table: PlayTableModel, { view, chipNames, tones, r
       const id = hit?.damage_source.current;
       if (id && hit?.source_ordinal) mark(id, { key: 'hit', short: String(hit.source_ordinal), label: text, tone: 'accent' });
     }
-    explanation.slots?.forEach(({ original, name }, i) => {
+    explanation.slots?.forEach(({ original, name }, i, all) => {
       if (!original) return;
       const offered = pick.options.find((option) => option.slot === i && option.index === original.candidate);
       const id = offered?.handle ?? original.object ?? original.stack;
-      if (id) mark(id, { key: `original-${i}`, short: `↩${i + 1}`, label: name, tone: 'neutral' });
+      if (id) mark(id, { key: `original-${i}`, short: all.length > 1 ? `↩${i + 1}` : offered ? 'Keep target' : 'Old target', label: name, tone: 'neutral' });
     });
     namedSlots(asked, explanation)?.forEach(({ slot, name }, i) => {
       for (const index of picks[slot] ?? []) {
