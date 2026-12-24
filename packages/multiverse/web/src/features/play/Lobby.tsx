@@ -33,7 +33,7 @@ function Seat({ index, deck, follows, gallery, disabled, onClick }: {
       {gallery && !!art.length && <span className={styles.credit}>Art by {art.map(c => c.artist).join(" / ")}</span>}
     </> : <span className={styles.details}>
       <strong><span>{empty}</span></strong>
-      <span>{index ? "From your decks or precons" : "From your library"}</span>
+      <span>From your decks or precons</span>
     </span>}
     {deck && follows && <span className={styles.match}>Matches you</span>}
     {!gallery && <Chevron />}
@@ -42,9 +42,9 @@ function Seat({ index, deck, follows, gallery, disabled, onClick }: {
 
 const DeckPicker = lazy(() => import("./DeckPicker.tsx").then(m => ({ default: m.DeckPicker })));
 
-export function Lobby({ deckId, decks, playable, blocked, records, host, gameOpen, onDeck, onImport, onLaunching, onConflict }: {
-  deckId?: number; decks: DeckSummary[]; playable: Set<number> | null | undefined; blocked: readonly BlockedDeck[] | undefined; records: readonly DeckRecord[]; host: { server?: string } | null; gameOpen: boolean;
-  onDeck(id: number): void; onImport(): void; onLaunching(on: boolean): void; onConflict(): void;
+export function Lobby({ playerKey, decks, playable, blocked, records, host, gameOpen, onDeck, onImport, onLaunching, onConflict }: {
+  playerKey?: string; decks: DeckSummary[]; playable: Set<number> | null | undefined; blocked: readonly BlockedDeck[] | undefined; records: readonly DeckRecord[]; host: { server?: string } | null; gameOpen: boolean;
+  onDeck(deck: Deck): void; onImport(): void; onLaunching(on: boolean): void; onConflict(): void;
 }) {
   const precons = useQuery(api.listPrecons, [], { resources: [] });
   const brackets = useQuery(api.deckBrackets, [], "decks");
@@ -53,9 +53,9 @@ export function Lobby({ deckId, decks, playable, blocked, records, host, gameOpe
   const [view, setView] = useLocalStorage("play.view", value => value === "list" ? "list" : "gallery", String);
   const gallery = view === "gallery";
   // A live roster refresh must not change an in-flight launch or its retry key.
-  const [frozen, setFrozen] = useState<{ player: DeckSummary; lineup: Deck[] } | null>(null);
-  const player = frozen?.player ?? decks.find(d => d.id === deckId);
+  const [frozen, setFrozen] = useState<{ player: Deck; lineup: Deck[] } | null>(null);
   const library = useMemo(() => new Map([...decks, ...(precons.data?.precons ?? [])].map(deck => [keyOf(deck), deck])), [decks, precons.data]);
+  const player = frozen?.player ?? library.get(playerKey ?? "");
   const ratings = useMemo(() => {
     const result = new Map<number, number>();
     for (const { id, revision, bracket } of brackets.data ?? []) {
@@ -74,13 +74,14 @@ export function Lobby({ deckId, decks, playable, blocked, records, host, gameOpe
   }, [player, frozen, loading, library, ratings, strength, bots, setBots]);
   const lineup = frozen?.lineup ?? [player, ...bots.map(b => b.key === "self" ? player : library.get(b.key))];
   const ready = lineup.every(deck => deck !== undefined);
+  const blockedCommander = lineup.some(deck => deck && "commanders_playable" in deck && deck.commanders_playable === false);
   const canShuffle = !!player && !loading && !frozen && bots.some(b => !b.locked);
   function shuffle(level: Strength) {
     if (!player || !canShuffle) return;
     setStrength(level);
     setBots(dealBots(player, bots, library, ratings, level, true));
   }
-  const varied = decks.some(d => d.id !== player?.id && d.category !== "archived" && d.card_count === 100 &&
+  const varied = decks.some(d => keyOf(d) !== playerKey && d.category !== "archived" && d.card_count === 100 &&
     ratings.has(d.id) && ratings.get(d.id) !== 2 && !bots.some(b => b.locked && b.key === keyOf(d)));
   const options = <Button disabled={!!frozen} aria-expanded={custom} aria-controls="match-options"
     variant={custom ? "ghost" : "default"} onClick={() => setCustom(!custom)}>
@@ -121,9 +122,9 @@ export function Lobby({ deckId, decks, playable, blocked, records, host, gameOpe
       </div>
     </div>
     <div className={styles.bottom}>
-      {!player || !ready || gameOpen || !host ? <>
+      {!player || !ready || blockedCommander || gameOpen || !host ? <>
         <span role="status">{gameOpen ? "End the current game to start another." : loading ? "Preparing opponents…" :
-          !player ? deckId ? "Deck unavailable" : "Choose your deck." : !ready ? "Choose a deck for each open seat." : ""}</span>
+          !player ? playerKey ? "Deck unavailable" : "Choose your deck." : !ready ? "Choose a deck for each open seat." : blockedCommander ? "Choose a precon with a playable commander." : ""}</span>
         {options}
       </> : <GameLaunch seats={lineup.map(choice)} title={title.trim() || undefined} options={options}
         onCreated={() => setTitle(current => current === title ? "" : current)} server={host.server} onConflict={onConflict}
@@ -133,7 +134,7 @@ export function Lobby({ deckId, decks, playable, blocked, records, host, gameOpe
       excluded={bots.filter(b => b.locked).map(b => b.key)} onImport={() => { setEditing(null); onImport(); }}
       current={editing ? bots[editing - 1]!.key : player ? keyOf(player) : ""} onClose={() => setEditing(null)}
       onPick={key => {
-        if (!editing) onDeck(library.get(key)!.id);
+        if (!editing) onDeck(library.get(key)!);
         else setBots(bots.map((v, i) => i + 1 === editing ? { key, locked: true } : v));
         setEditing(null);
       }} /></Suspense>}

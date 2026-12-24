@@ -159,10 +159,13 @@ export function optionCostText(option: ManaOption): string {
   const mana = option.cost && (costTotal(option.cost) || !hybrid) ? costText(option.cost) : '';
   return mana + hybrid;
 }
-/** "3 G, 1 U"; mana with a rule says so. */
+/** "3 G, 1 U", then what sets some of it apart: "3 G (1 from a snow source)". */
 export function poolText(pool: ManaPool): string {
-  const { mana, restricted = [] } = manaPool(pool);
-  return [...Object.entries(mana).map(([color, amount]) => `${amount} ${color}`), ...restricted.map(({ amount, color }) => `${amount} ${color} (restricted)`)].join(', ') || 'empty';
+  const { mana, kinds = [] } = manaPool(pool);
+  return Object.entries(mana).map(([color, amount]) => {
+    const apart = kinds.filter((kind) => kind.color === color).map(({ text }) => text).join('; ');
+    return `${amount} ${color}${apart && ` (${apart})`}`;
+  }).join(', ') || 'empty';
 }
 
 /** The outcome of one advice read, for the decision and staged plan it

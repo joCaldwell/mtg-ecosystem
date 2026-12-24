@@ -6,6 +6,8 @@
 import { useEffect, useLayoutEffect, useState } from "react";
 
 export type PageName = "home" | "decks" | "browse" | "playgroups" | "inbox" | "memories" | "activity" | "settings" | "moderation" | "design";
+/** Play and server management share a single deck selection and host. */
+export interface PlaySelection { deckId?: number; precon?: number; server?: string }
 export type Route =
   | { page: Exclude<PageName, "inbox"> }
   | { page: "inbox"; entry?: string }
@@ -13,11 +15,10 @@ export type Route =
   /** Every change waiting on the deck, kept or skipped and applied at once. */
   | { page: "review"; deckId: number }
   | { page: "playtest"; deckId: number }
-  /** `server` is the picked host: one of the owner's servers, or "site". */
-  | { page: "play"; deckId?: number; server?: string }
+  | ({ page: "play" } & PlaySelection)
   | { page: "live-game"; gameId: string; replay?: string | number }
-  | { page: "servers"; deckId?: number; server?: string }
-  | { page: "server-connect"; deckId?: number; server?: string }
+  | ({ page: "servers" } & PlaySelection)
+  | ({ page: "server-connect" } & PlaySelection)
   | { page: "playgroup"; id: number }
   /** An invite link (contract §18.8): public, like a shared deck. */
   | { page: "join"; code: string }
@@ -36,11 +37,13 @@ export function parseRoute(pathname: string, search = ""): Route {
   const path = pathname.replace(/\/+$/, "") || "/";
   if (path === "/") return { page: "home" };
   if (path === "/play" || path === "/servers" || path === "/servers/connect") {
-    const params = new URLSearchParams(search), selected = params.get("deck"), server = params.get("server");
+    const params = new URLSearchParams(search), selected = params.get("deck") ?? params.get("precon"), server = params.get("server");
+    if (params.has("deck") && params.has("precon")) return { page: "missing" };
     if (selected !== null && (!/^[1-9]\d*$/.test(selected) || !Number.isSafeInteger(Number(selected)))) return { page: "missing" };
     if (server !== null && !/^(?:[a-f0-9]{32}|site)$/.test(server)) return { page: "missing" };
     const page = path === "/play" ? "play" : path === "/servers" ? "servers" : "server-connect";
-    return { page, ...(selected === null ? {} : { deckId: Number(selected) }), ...(server === null ? {} : { server }) };
+    const selection = selected === null ? {} : params.has("precon") ? { precon: Number(selected) } : { deckId: Number(selected) };
+    return { page, ...selection, ...(server === null ? {} : { server }) };
   }
   const liveGame = path.match(/^\/play\/games\/([a-f0-9]{32})$/);
   if (liveGame) {
@@ -86,7 +89,11 @@ export function href(route: Route): string {
     case "server-connect":
     case "servers":
     case "play": {
-      const query = new URLSearchParams({ ...(route.deckId === undefined ? {} : { deck: String(route.deckId) }), ...(route.server ? { server: route.server } : {}) }).toString();
+      const params = new URLSearchParams();
+      if (route.precon !== undefined) params.set("precon", String(route.precon));
+      else if (route.deckId !== undefined) params.set("deck", String(route.deckId));
+      if (route.server) params.set("server", route.server);
+      const query = params.toString();
       return `/${route.page === "server-connect" ? "servers/connect" : route.page}${query ? `?${query}` : ""}`;
     }
     case "deck": return `/deck/${route.deckId}${route.importing ? "?import=1" : ""}`;

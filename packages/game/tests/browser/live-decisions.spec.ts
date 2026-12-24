@@ -227,6 +227,12 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   let paying = request; const context = read.state.observation.decision_context!;
   const put = (decision: object, about: object) => { read = structuredClone(read); read.next = String(BigInt(read.next) + BigInt(1));
     if (read.state.status === 'available') Object.assign(read.state.observation, { decision: Object.assign(request, decision), decision_context: { ...context, ...about } }); notifyEvents(); };
+  // Another trigger goes on top of the stack, and priority comes back; with `passing` the host passes it for the seat.
+  let passing = false;
+  const stacks = (handle: string) => {
+    put({ token: `after-${handle}` }, {});
+    if (read.state.status === 'available') { const { stack } = read.state.observation.view; stack.push({ ...structuredClone(stack[0]!), handle }); }
+  };
   await page.route('**/client-config.json', route => route.fulfill({ json: { client_config_version: 1, server_origin: 'http://127.0.0.1:18741' } }));
   await page.route('**/v1/**', async route => {
     const incoming = route.request(), path = new URL(incoming.url()).pathname;
@@ -262,13 +268,13 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
       const why = !stops || stops.full || request.reason.reason !== 'priority' || answered ? null
         : stops.yields?.some(y => y.until.kind === 'turn') ? { kind: 'yield', until: { kind: 'turn', turn: view.turn.number } }
         : rule ? { kind: 'rule', key: rule.key, whose: rule.whose }
-        : !top && !stops.own.includes(view.turn.step) ? { kind: 'step' } : null;
-      if (why && answer === token) {
+        : passing || !top && !stops.own.includes(view.turn.step) ? { kind: 'step' } : null;
+      if (why && answer === request.token) {
         answered = true;
         passed.push({ turn: view.turn.number, step: view.turn.step, own: true, object: top?.handle ?? null, ...(top ? { named: { oracle_id: top.triggered?.oracle_id ?? null } } : {}), why, times: 1 });
       }
       await route.fulfill({ json: { protocol_version: 2, paying: !!pay, status: { yields: stops?.yields ?? [], stack: view.stack.map((e) => ({ id: e.handle ?? e.spell ?? null, key: key(e) })), passed,
-        ...(!answered && request.reason.reason === 'priority' && { open: { token, verdict: why ? { verdict: 'pass', why, floating: !!options.floating } : { verdict: 'stop', why: { kind: 'stop' } } } }) } } }); return;
+        ...(!answered && request.reason.reason === 'priority' && { open: { token: request.token, verdict: why ? { verdict: 'pass', why, floating: !!options.floating } : { verdict: 'stop', why: { kind: 'stop' } } } }) } } }); return;
     }
     if (path.endsWith('/draft-check') && incoming.method() === 'POST') {
       if (options.unchecked) return;
@@ -326,7 +332,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     await expect(page.getByRole('region', { name: 'Live table', exact: true })).toBeVisible();
   };
   await join();
-  return { commands, payments, advised, release, passed, sentStops, join, handle: hand[0]!.handle, names: hand.map(object => object.handle) };
+  return { stacks, passes: () => { passing = true; }, commands, payments, advised, release, passed, sentStops, join, handle: hand[0]!.handle, names: hand.map(object => object.handle) };
 }
 
 freshTest('the opening hand after the setup row shows its mulligan count and no extra Choices button', async ({ page }) => {
@@ -887,6 +893,24 @@ test('Settings edits every stop in one dialog: presets, cells and stop rules', a
   await expect(dialog.getByText('Custom', { exact: true })).toBeVisible();
   await dialog.getByRole('button', { name: 'Done', exact: true }).click();
   await expect(dialog).toHaveCount(0);
+});
+
+test('the object the player may answer opens by itself, stays shut once closed, and gives way to a new one and to a pass', async ({ page }) => {
+  const proof = await host(page, 'trigger'), open = page.locator('[data-play-answer]');
+  await expect(open).toBeVisible();
+  await expect(open.locator(':focus')).toHaveCount(0);
+  await open.getByRole('button', { name: /^Close/ }).click();
+  await expect(open).toHaveCount(0);
+  proof.stacks('synthetic-second');
+  await expect(open.getByRole('button', { name: '1 more under it' })).toBeVisible();
+  await page.keyboard.press('Space');
+  await expect(open).toHaveCount(0);
+  await expect.poll(() => proof.commands.length).toBe(1);
+  // An object the host passes for the player never opens.
+  proof.passes();
+  const seen = page.evaluate(() => new Promise((done) => { new MutationObserver(() => { if (document.querySelector('[data-play-answer]')) done(true); }).observe(document.body, { childList: true, subtree: true }); setTimeout(() => done(false), 1200); }));
+  proof.stacks('synthetic-third');
+  expect(await seen).toBe(false);
 });
 
 test('pointing at a stack row previews its card, though the row is wider than the preview', async ({ page }) => {

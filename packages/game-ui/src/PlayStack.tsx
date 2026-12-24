@@ -144,11 +144,7 @@ export function PlayStack({ zone, order, action, dots, onPoint, id, shares }: {
   const cards = [...zone.cards].reverse();
   const top = cards[0];
   const rows = foldRows(cards.slice(1), cards.length >= FOLD_AT);
-  // Art that fails to load, asked again, gives the top back its card face;
-  // so does choosing text cards.
-  const play = usePlay();
-  const [broken, setBroken] = useState<ReadonlySet<string>>(() => new Set());
-  const art = !play.settings.textCards && top?.face.art && !broken.has(top.face.art) ? top.face.art : null;
+  const { art, onBroken } = useTopArt(top);
   // One line each once full rows would push the section past its share.
   const [room, setRoom] = useState(Infinity);
   useLayoutEffect(() => {
@@ -194,20 +190,34 @@ export function PlayStack({ zone, order, action, dots, onPoint, id, shares }: {
     </header>
     {count === 0 && <p className={styles.empty}>Nothing on the stack</p>}
     {order && order.cards.length > 0 && <OrderList order={order} />}
-    {top && <div className={styles.top} style={seatStyle(top.onStack?.tone)} data-banner={art ? '' : undefined}>
-      <span className={styles.edge} aria-hidden="true" />
-      <span className={styles.topCard}>
-        <PlayCardView card={top} zone={zone.id} size={art ? 'banner' : 'stack'}
-          body={art ? <Banner key={art} card={top} art={art} onError={() => setBroken((set) => new Set(set).add(art))} />
-            : top.onStack?.ability ? <PlayFaceView face={top.face} textOnly /> : undefined} />
-        {top.onStack?.outcome && <span className={styles.tag} data-outcome={top.onStack.outcome} role="status">{OUTCOME_WORDS[top.onStack.outcome]}</span>}
-      </span>
-      <TopFacts card={top} banner={!!art} />
-    </div>}
+    {top && <StackTop card={top} zone={zone.id} art={art} onBroken={onBroken} />}
     {rows.length > 0 && <div className={styles.rows} data-stack-rows="" data-compact={!fits(ROW_PX) || undefined} data-wraps={fits(WRAPPED_PX) || undefined}>
       {rows.map(({ card, ids }) => <PlayCardView key={card.id} card={card} zone={zone.id} size="row" group={ids}
         body={<RowBody card={card} count={ids.length} />} />)}
     </div>}
+  </div>;
+}
+
+/** The top object's art, or null where its card face shows instead: with text
+ * cards on, or art that fails to load, asked again. */
+export function useTopArt(top: PlayCard | undefined) {
+  const play = usePlay();
+  const [broken, setBroken] = useState<ReadonlySet<string>>(() => new Set());
+  const art = !play.settings.textCards && top?.face.art && !broken.has(top.face.art) ? top.face.art : null;
+  return { art, onBroken: (art: string) => setBroken((set) => new Set(set).add(art)) };
+}
+
+/** The top object as a banner of its art, else its card, with its facts. */
+export function StackTop({ card: top, zone, art, onBroken }: { card: PlayCard; zone: string; art: string | null; onBroken: (art: string) => void }) {
+  return <div className={styles.top} style={seatStyle(top.onStack?.tone)} data-banner={art ? '' : undefined}>
+    <span className={styles.edge} aria-hidden="true" />
+    <span className={styles.topCard}>
+      <PlayCardView card={top} zone={zone} size={art ? 'banner' : 'stack'}
+        body={art ? <Banner key={art} card={top} art={art} onError={() => onBroken(art)} />
+          : top.onStack?.ability ? <PlayFaceView face={top.face} textOnly /> : undefined} />
+      {top.onStack?.outcome && <span className={styles.tag} data-outcome={top.onStack.outcome} role="status">{OUTCOME_WORDS[top.onStack.outcome]}</span>}
+    </span>
+    <TopFacts card={top} banner={!!art} />
   </div>;
 }
 
@@ -233,7 +243,7 @@ export const stackName = (card: PlayCard) => card.onStack?.name ?? card.face.nam
 function TopFacts({ card, banner }: { card: PlayCard; banner: boolean }) {
   const info = card.onStack;
   return <div className={styles.facts}>
-    {banner && card.face.text && <span className={styles.text}><PlayManaText text={card.face.text} /></span>}
+    {banner && card.face.text && <span className={styles.text} data-stack-text=""><PlayManaText text={card.face.text} /></span>}
     {targetGroups(info).map(({ mode, targets }, group) => <Fragment key={group}>
       {mode && <span className={styles.line}><PlayManaText text={mode} /></span>}
       {targets.map((target, i) => <span key={i} className={styles.target} data-gone={target.gone || undefined} data-illegal={target.legal === false || undefined}>
@@ -266,7 +276,7 @@ function Banner({ card, art, onError }: { card: PlayCard; art: string; onError: 
   const retry = useRetry(onError);
   return <span className={styles.banner}>
     <PlayImg key={retry.attempt} className={styles.bannerArt} src={art} alt="" decoding="async" draggable={false} onError={retry.error} />
-    <span className={styles.band}>
+    <span className={styles.band} data-stack-band="">
       {card.face.typeLine && <span className={styles.bandKind}>{card.face.typeLine}</span>}
       <b className={styles.bandName}>{stackName(card)}</b>
     </span>
@@ -472,13 +482,15 @@ function arrowMarks(root: HTMLElement, stack: HTMLElement, cards: readonly PlayC
   // Where the lane passes left of the rail, when the rail shows.
   const past = rail && rail.width > 0 && Number.isFinite(lane) ? rail.left - frame.left - LANE : null;
   // A bend onto the lane stays in the gutter right of the rail.
-  const floor = past !== null && rail ? rail.right - frame.left + 2 : undefined;
+  const floor = past !== null && rail && stack.getBoundingClientRect().left >= rail.left ? rail.right - frame.left + 2 : undefined;
   const hangs = root.contains(stack) ? null : stack.getBoundingClientRect();
+  // The top object standing open over the felt: its lines leave its own edge.
+  const open = stack.closest('[data-play-answer]')?.getBoundingClientRect();
   for (const card of cards) {
     const from = find(stack, card.id);
     if (!from) continue;
     // The button's preview hangs over the chip band: its arrows leave it under the chips.
-    const edge = (hangs ?? from).left - frame.left, row = { x: edge, y: from.top + Math.min(from.height / 2, 40) - frame.top };
+    const edge = (hangs ?? open ?? from).left - frame.left, row = { x: edge, y: from.top + Math.min(from.height / 2, 40) - frame.top };
     const start = hangs && Number.isFinite(lane) ? { x: edge, y: Math.max(row.y, lane) } : row;
     const foot = hangs ? hangs.bottom - frame.top : Infinity;
     const under = (route: Route) => start.y > foot - CORNER ? fromUnder(route, start, foot) : route;

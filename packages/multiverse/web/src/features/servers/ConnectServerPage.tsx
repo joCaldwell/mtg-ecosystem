@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { signOut } from "../../api/auth.ts";
 import { api, errorWords, type GameServerRecord, type PairingDetails } from "../../api/client.ts";
-import { href } from "../../app/routes.ts";
+import { type PlaySelection, href } from "../../app/routes.ts";
 import { useSession } from "../../app/Session.tsx";
 import { useWindowScroll } from "../../app/windowScroll.ts";
 import { Button, ButtonLink, ErrorLine, Field, Icon, Loading, Text, TextField } from "../../ui/index.ts";
@@ -13,8 +13,8 @@ const codeFromHash = () => {
   try { return decodeURIComponent(location.hash.slice(1)).trim().toUpperCase(); } catch { return ""; }
 };
 
-export function ConnectServerPage({ deckId, server }: { deckId?: number; server?: string }) {
-  const play = href({ page: "play", deckId, server });
+export function ConnectServerPage({ deckId, precon, server }: PlaySelection) {
+  const play = href({ page: "play", deckId, precon, server });
   const back = <ButtonLink variant="ghost" href={play} icon={<Icon name="back" />}>Back to Play</ButtonLink>;
   useWindowScroll();
   const { session } = useSession();
@@ -43,7 +43,7 @@ export function ConnectServerPage({ deckId, server }: { deckId?: number; server?
     try {
       const { server: added } = await api.connectServer(pairing.code, name);
       // The code is spent; keep it out of history and the address bar.
-      history.replaceState(history.state, "", href({ page: "server-connect", deckId, server }));
+      history.replaceState(history.state, "", href({ page: "server-connect", deckId, precon, server }));
       setConnected(added);
     } catch (e) { setError(`Couldn't connect this server. ${errorWords(e)}`); }
     finally { setBusy(false); }

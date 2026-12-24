@@ -37,7 +37,7 @@ function DeckAfterGame({ data, name }: { data: GameRecap; name?: string }) {
   const { toast } = useToast();
   const deckId = data.item.deckId;
   async function save() {
-    if (!note?.trim()) return;
+    if (deckId === undefined || !note?.trim()) return;
     setBusy(true);
     try {
       await api.addMemory({ scope: "deck", deck_id: deckId, text: note.trim() });
@@ -49,7 +49,7 @@ function DeckAfterGame({ data, name }: { data: GameRecap; name?: string }) {
   return <section className={styles.deck}>
     <div className={styles.heading}>
       <strong>{name ?? "Original deck unavailable"}</strong>
-      {name && <>
+      {deckId !== undefined && name && <>
         {note === null && <Button onClick={() => setNote("")}>Add note</Button>}
         <ButtonLink href={href({ page: "deck", deckId })}><Icon name="decks" />Open deck</ButtonLink>
       </>}
@@ -189,7 +189,9 @@ export function Recap({ gameId, onClose, onRename, finalBoard, replay, beforeLoa
     <ErrorPanel title="Couldn't open this recap" onRetry={recap.reload}>{recap.error}</ErrorPanel> : <Loading />}</Dialog>;
   const { game, item, rounds } = data;
   const deck = decks.data?.find(d => d.id === item.deckId);
-  const title = item.title || deck?.name || item.seats[0]?.commanders.join(" + ") || "Game recap";
+  const name = item.preconName ?? deck?.name;
+  const selection = "precon" in game.deck ? { precon: game.deck.precon } : deck && { deckId: deck.id };
+  const title = item.title || name || item.seats[0]?.commanders.join(" + ") || "Game recap";
   const winner = item.outcome?.kind === "win" ? item.outcome.winner : 0;
   const youWon = item.outcome?.kind === "win" && item.outcome.winner === 0;
   const lineup = game.bots ? [game.deck, ...game.bots] : [];
@@ -230,13 +232,13 @@ export function Recap({ gameId, onClose, onRename, finalBoard, replay, beforeLoa
         <div className={styles.verdict} data-won={youWon || undefined}>{verdict(data)}{!!item.round && rounds.at(-1)?.final && <span>Round {item.round}</span>}</div>
         <div className={styles.title}><h2>{title}</h2><IconButton label="Rename game" onClick={() => setEditing(true)}><Icon name="pencil" /></IconButton></div>
         {exchange && <p>{exchange}</p>}
-        {(deck || replayLink) && <Toolbar label="Game actions" className={styles.play}>
+        {(selection || replayLink) && <Toolbar label="Game actions" className={styles.play}>
           {replayLink && <Button variant="primary" disabled={busy} onClick={() => watch()}><Icon name="play" />{replayLink.partial ? "Watch partial replay" : "Watch replay"}</Button>}
-          {deck && same && <Button variant={replayLink ? "ghost" : "primary"} disabled={busy || !!pending} onClick={() => void rematch()}><Icon name="retry" />{busy ? "Starting…" : "Rematch"}</Button>}
-          {deck && <Button variant="ghost" disabled={busy} onClick={() => {
+          {selection && same && <Button variant={replayLink ? "ghost" : "primary"} disabled={busy || !!pending} onClick={() => void rematch()}><Icon name="retry" />{busy ? "Starting…" : "Rematch"}</Button>}
+          {selection && <Button variant="ghost" disabled={busy} onClick={() => {
             onClose();
             resetLineup();
-            navigate({ page: "play", deckId: deck.id, server: game.server });
+            navigate({ page: "play", ...selection, server: game.server });
           }}>{same ? "New opponents" : "Set up new game"}</Button>}
         </Toolbar>}
         {replayNote && <small className={styles.replayNote}>{replayNote}</small>}
@@ -244,10 +246,10 @@ export function Recap({ gameId, onClose, onRename, finalBoard, replay, beforeLoa
     </DeckArt>
     <div className={styles.inside}>
       {(error || recap.error) && <ErrorLine>{error || recap.error}</ErrorLine>}
-      {!!lineup.length && !same && deck && <small>The original lineup changed. Set up a new game with your current decks.</small>}
+      {!!lineup.length && !same && selection && <small>The original lineup changed. Set up a new game with your current decks.</small>}
       {rounds.length > 1 && <RecapGraph rounds={rounds} seats={item.seats} replay={busy || !replayLink ? undefined : { ...replayLink, watch }} />}
       <Players data={data} />
-      <DeckAfterGame data={data} name={deck?.name} />
+      <DeckAfterGame data={data} name={name} />
       {finalBoard === undefined && <small><a className={styles.details} href={gameBrowserHost.gameHref(gameId)}>Game details and reporting</a></small>}
     </div>
     {editing && <RenameGame item={item} onClose={() => setEditing(false)} onSave={() => { recap.reload(); onRename?.(); }} />}

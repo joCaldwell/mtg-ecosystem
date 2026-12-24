@@ -1,3 +1,4 @@
+import { search } from "../src/search/index.ts";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -65,8 +66,9 @@ const v21Db = (path: string) => { const db = new Database(path, { timeout: 5000 
 const identity = { catalog_sha256: "a".repeat(64), profile: "synthetic", engine_build_id: "e", server_build_id: "s" };
 test("a version 21 file takes steps 22 to 30 to a new file's exact shape and keeps its rows; older versions are refused untouched", () => {
   const path = join(dir, "v21.db"), old = v21Db(path);
-  ingestCards(old, FIXTURES);
-  old.exec(`INSERT INTO decks(id,user_id,name,category) VALUES (7,1,'Kept deck','paper');
+  old.exec(`INSERT INTO cards(oracle_id,name,cmc,type_line,oracle_text,colors,color_identity,colors_mask,ci_mask,colors_count,ci_count,commander_legality,is_commander,layout,search_text,full_search_text)
+      VALUES ('id-forest','Urza''s Forest',0,'Land','','','',0,0,0,0,'legal',0,'normal','','');
+    INSERT INTO decks(id,user_id,name,category) VALUES (7,1,'Kept deck','paper');
     UPDATE sqlite_sequence SET seq=100 WHERE name='decks';
     INSERT INTO deck_cards(deck_id,oracle_id,quantity) VALUES (7,'id-forest',3);
     INSERT INTO ownership_evidence(oracle_id,status,basis,author,author_label) VALUES ('id-forest','owned','Have tag','migration','migration');`);
@@ -82,6 +84,7 @@ test("a version 21 file takes steps 22 to 30 to a new file's exact shape and kee
     assert.deepEqual({ decks: rows(upgraded, "decks"), cards: rows(upgraded, "deck_cards"), launches: rows(upgraded, "game_launches") }, before);
     assert.ok(listDecks(upgraded, OWNER).some(d => d.name === "Kept deck"));
     assert.equal(ownershipEvidence(upgraded, OWNER, "id-forest")[0]!.author_display, "System migration");
+    assert.equal(search(upgraded, OWNER, "urzas").total, 1);
     assert.ok(createDeck(upgraded, OWNER, "Next list") > 100);
     upgraded.prepare("DELETE FROM game_launches WHERE id=?").run(record.id);
     assert.deepEqual(JSON.parse((upgraded.prepare("SELECT target_json FROM game_stop_jobs WHERE id=?").get(record.id) as { target_json: string }).target_json), { id: record.id, identity });

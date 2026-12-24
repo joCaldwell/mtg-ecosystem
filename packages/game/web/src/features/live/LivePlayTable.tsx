@@ -4,6 +4,7 @@ import { seenFaceDown } from '@multiverse/game-ui/badges';
 import { bindingKey, type DecisionCompletion, type DecisionRequest, type Label } from '../../decisions/controls.ts';
 import { lateSpace } from '../../decisions/late-space.ts';
 import { castPool, libraryCards, libraryLayout } from '../../decisions/library-view.ts';
+import { unasked } from '../../mana/cost.ts';
 import { poolText, type Advise, type Pilot, type PilotNamed } from '../../decisions/payment.ts';
 import type { HeldPasses, PriorityStops } from '../../decisions/priority-stops.ts';
 import { chooseTablePick, keepsTargets, onTableHandles, modeSlotNames, openingTableDraft, pilePrompt, seatHandle, tableAnswer, tableDraftComplete, tablePick, namedSlots, type TableDraft, type TableOption } from '../../decisions/table-choice.ts';
@@ -524,6 +525,13 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   useMoveTitle(yourMove);
   useMoveTone(yourMove, moveSound);
 
+  // The table stopped for the viewer to answer the stack, by the host's word where it has one, and shows it as it is.
+  // An answer on its way and the wait for the host's word on the next decision keep the same object, so a land tapped for mana never makes it blink.
+  const top = view.stack.at(-1), topId = top?.handle ?? top?.spell ?? null, stood = useRef<string | null>(null);
+  const answering = yourMove && request.reason.reason === 'priority' && !!top && !beat.stack && !over && !replay && !casts?.row && move?.to !== 'pass'
+    && (!pilot || autopilot.verdict?.verdict === 'stop' || autopilot.askState === 'player' || !autopilot.verdict && !autopilot.askState && !!topId && stood.current === topId);
+  useLayoutEffect(() => { stood.current = answering ? topId : null; });
+
   // A right-click on empty table space opens Settings there.
   const menuAt = useRef<((x: number, y: number) => void) | null>(null);
   const settings = useMemo(() => ({ ...SETTINGS, textCards, rows, cardMarks, ...(effectMarks ? { effectMarks } : {}) }), [textCards, cardMarks, effectMarks, rows]);
@@ -553,7 +561,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
         : ended && beat.resultReady && back?.practice && back.replayBack ?
           <TableDecisionBar label="Practice result" layoutKey="result" name="Practice" prompt={<strong>{over}</strong>}
             commits={<TableAction tone="go" onClick={back.replayBack}>Back to replay</TableAction>} />
-        : band)} stackSlot={drawers.stackSlot} stackOrder={stackDecision.order} stackDots={over === null ? beat.dots : null} turn={view.turn.number} casts={replay || over === null || limit ? casts : null} onCastsDismiss={onCastsSeen}
+        : band)} stackSlot={drawers.stackSlot} stackOrder={stackDecision.order} stackDots={over === null ? beat.dots : null} answering={answering} turn={view.turn.number} casts={replay || over === null || limit ? casts : null} onCastsDismiss={onCastsSeen}
         selected={NONE} onSelectionChange={() => {}} drawer={drawers.drawer} highlight={drawers.highlight}
         panorama={panorama} focus={focus} onFocusChange={setFocus} keepFocus={pickedHere} rollNotice={rollNotice} revealNotice={revealNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={drawers.alternate}
         stage={stage.buildStage(stackDecision.stage)}
@@ -565,7 +573,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
     {autopilot.warn && <dialog ref={autopilot.dialog} className={styles.warning} aria-label="Pass with mana floating?"
       onCancel={(e) => { e.preventDefault(); autopilot.keepMana(); }}>
       <b>Pass with mana floating?</b>
-      <p>{poolText(autopilot.emptying())} will empty at the end of this step.</p>
+      <p>{poolText(autopilot.emptying().map(unasked))} will empty at the end of this step.</p>
       <TableActions label="Floating mana">
         <TableAction onClick={autopilot.keepMana}>Keep priority</TableAction>
         <TableAction tone="go" onClick={() => { autopilot.clearWarn(); autopilot.warn!.go(); }}>Pass</TableAction>

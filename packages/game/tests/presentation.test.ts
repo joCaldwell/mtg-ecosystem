@@ -96,8 +96,9 @@ test('live table preserves exact totals, private hand image rules, and own-origi
   const table = livePlayModel(changed, metadata)!;
   assert.equal(table.player.life, '9007199254740993');
   assert.equal(table.player.pool?.mana.G, '9007199254740993');
-  const restricted = table.opponents?.[0]?.pool?.restricted?.[0];
-  assert.ok(restricted?.color === 'R' && restricted.amount === '2' && /creature spells/.test(restricted.label));
+  assert.deepEqual(table.player.pool?.kinds?.map(k => k.text), ['1 stays until end of turn']);
+  const kind = table.opponents?.[0]?.pool?.kinds?.[0];
+  assert.ok(kind?.color === 'R' && kind.restricted && kind.text === '2 only to cast creature spells');
   assert.equal(table.opponents?.[0]?.counters.find(b => b.key === 'poison')?.value, '9007199254740993');
   assert.ok(table.hand.cards.length > 0 && table.hand.cards.every(c => !c.face.image));
   assert.equal(table.player.zones[0]!.cards[0]?.face.image, null);
