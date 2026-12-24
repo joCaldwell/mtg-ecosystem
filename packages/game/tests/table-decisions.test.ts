@@ -722,7 +722,7 @@ test('Pay totals the damage and the life its sources name, apart', () => {
 test('a source used several times keeps its later uses after core asks which creature the first takes', () => {
   const use = (handle: string) => productions({ handle, options: [{ outputs: [['B']], reversible: false }] } as never, handle)[0]!;
   const altar = use('altar'), swamp = use('swamp');
-  const paid = (source: string, pays: object) => ({ color: 'B', amount: '1', from: { from: 'step', source }, pays }) as never;
+  const paid = (source: string, pays: object | 'generic') => ({ color: 'B', amount: '1', from: { from: 'step', source }, pays }) as never;
   const rows = [paid('altar', { color: 'B' }), paid('altar', 'generic'), paid('altar', 'generic'), paid('swamp', 'generic')];
   // One creature sacrificed: one black mana is new, and it pays the black symbol the Altar was picked for.
   assert.deepEqual(spentUses([altar, altar, altar, swamp], rows, [], [{ key: 'B', color: 'B', amount: '1' }] as never, () => true, 'altar'),
