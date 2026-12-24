@@ -212,6 +212,17 @@ impl Checker<'_> {
                 {
                     return self.committed_cast(query, *cmp, value, negated);
                 }
+                // CR 601.2h, 603.4: the mana paid for the event's spell,
+                // against the source's power or toughness.
+                if let CondSite::Trigger { pattern } = self.site
+                    && matches!(pattern, EventPattern::Cast { .. })
+                    && let Amount::History { query } = left
+                    && query.event_mana_test()
+                    && predicates::source_bound(right, 0)
+                {
+                    trigger_source(pattern)?;
+                    return query.check_at(HistoryReader::Trigger);
+                }
                 for amount in [left, right] {
                     let absent = self.amount(amount)?;
                     require(!(absent && negated), "negated_absent")?;
@@ -454,6 +465,16 @@ impl Cond {
             } => filter.0.contains(&Atom::Tapped),
             _ => false,
         }
+    }
+
+    /// CR 614.12: what a fixed entry placement can read of the past: the
+    /// entrant's own cast, or damage dealt to opponents this turn.
+    pub fn entry_history_test(&self) -> Option<(&HistoryQuery, bool)> {
+        self.entry_cast_test().or_else(|| {
+            let (query, cmp, value) = HistoryQuery::compared(self)?;
+            (query.entry_damage() && cmp == Cmp::AtLeast && *value == Quantity::from(1))
+                .then_some((query, true))
+        })
     }
 
     /// CR 400.7d, 614.12: only a fixed entry placement reads this cast

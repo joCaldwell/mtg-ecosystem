@@ -351,12 +351,20 @@ pub(super) fn manifest_member_present(txn: &RulesTxn, object: ObjectId) -> bool 
 }
 
 /// CR 702.35a: the source move into its owner's graveyard, which the
-/// checker admits only for an exile-functioning trigger's own card.
+/// checker admits only for an exile-functioning trigger's own card; or the
+/// move of the card its ability's cost exiled (CR 702.167a).
 pub(super) fn exiled_source_move(
     txn: &RulesTxn,
     task: &Task,
     what: &SetExpr,
 ) -> Result<bool, String> {
+    if let SetExpr::One {
+        object: Ref::SourceSuccessor,
+    } = what
+    {
+        let entry = txn.entry(txn.kernel_root()?.stack_id)?;
+        return Ok(entry.kind.activated().is_some());
+    }
     Ok(matches!(
         what,
         SetExpr::One {

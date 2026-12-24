@@ -172,7 +172,7 @@ fn project_player<O: for<'a> From<&'a HandleId<b'o'>>>(
         keywords: txn
             .player_keywords(player, sources)?
             .into_iter()
-            .map(mtg_view::keyword_wire)
+            .map(|keyword| keyword.name().to_owned())
             .collect(),
     })
 }
@@ -392,6 +392,7 @@ fn row_has_no_foreign_handles(row: &VisibleObject<HandleId<b'o'>, HandleId<b'e'>
         entry_selection: _,
         entered_this_turn: _,
         mana_ability_used: _,
+        limited_abilities: _,
         attached_player: _,
         keywords: _,
         protection_qualities: _,

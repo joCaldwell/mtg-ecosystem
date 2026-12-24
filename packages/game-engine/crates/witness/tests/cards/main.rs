@@ -54,6 +54,7 @@ mod granted_triggered;
 mod impulse_draw;
 mod installed_move_replacement;
 mod installed_rules;
+mod keyword_parts;
 mod keywords;
 mod lasting_durations;
 mod library;

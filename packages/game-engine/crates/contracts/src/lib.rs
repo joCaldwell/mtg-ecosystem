@@ -19,7 +19,6 @@ mod catalog;
 mod characteristics;
 mod color_hybrid_cost;
 mod controller_library;
-mod cycling;
 mod definition;
 pub mod equipped_trigger;
 pub mod fixed_color_protection;
@@ -40,10 +39,9 @@ mod targets;
 mod typed_land_search;
 
 pub use abilities::{
-    ActivatedAbility, ActivationCostChange, ActivationKeyword, ActivationRestriction,
-    CounterCostAmount, CounterMana, MAX_MANA_BUNDLES, ManaAbility, ManaActivationRestriction,
-    ManaLandController, ManaProduction, ManaReplacementCondition, RemoveCounterCost,
-    TriggerCondition, TriggeredAbility, TurnWindow,
+    ActivatedAbility, ActivationCostChange, ActivationRestriction, CounterCostAmount, CounterMana,
+    Limit, MAX_MANA_BUNDLES, ManaAbility, ManaLandController, ManaProduction,
+    ManaReplacementCondition, RemoveCounterCost, TriggerCondition, TriggeredAbility, TurnWindow,
 };
 pub use activated_artifact_draw::activated_artifact_draw_ability;
 pub use activation_cost::{
@@ -53,8 +51,7 @@ pub use activation_cost::{
 pub use archives::*;
 pub use build_input::engine_build_input;
 pub use canonical::{canonical_into, canonical_write};
-pub use capability::{Capability, supported_temporary_keywords};
-pub(crate) use capability::{intrinsic_keyword_capability, supported_keyword_counter};
+pub use capability::Capability;
 pub use card_layout::{
     CardFace, ClauseAt, ExileDesignation, FaceDownCast, FaceDownKind, FaceLayout, HandExileAction,
     HandExileTiming, HandExiled, OpeningHandAction, RoomStates, SourceClause, SourceLabels,
@@ -81,11 +78,12 @@ pub use color_hybrid_cost::{
     mana_announcements,
 };
 pub use controller_library::matches_fixed_amount;
-pub use cycling::hand_discard_activation;
+
 pub use definition::Definition;
 pub(crate) use instruction::is_grant_step;
 pub use instruction::{Instruction, StaticAbility, StepAbility, grant_step_abilities, step_grants};
-pub use keywords::KeywordAbility;
+pub(crate) use keywords::keywords_fit;
+pub use keywords::{Keyword, KeywordAbility, KeywordFacts, KeywordHolder, KeywordList};
 pub use kir::StaticEffect;
 pub use mana_spend::{ManaOrigin, ManaSpendEffect, ManaSpendPermit, ManaUnitRule, RestrictedMana};
 pub use play_window::{CastRestriction, PlayWindow, WindowStep};

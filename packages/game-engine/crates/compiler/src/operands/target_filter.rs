@@ -629,7 +629,6 @@ fn target_characteristic_atoms(
                 other => other,
             };
             let keyword = spelled::<KeywordAbility>(name)
-                .filter(|keyword| kir::target_filter_keyword(*keyword))
                 .ok_or_else(|| operand("target_filter", format!("{field}:{ability}")))?;
             atoms.push(if has {
                 Atom::Keyword { keyword }

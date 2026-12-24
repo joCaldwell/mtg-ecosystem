@@ -231,7 +231,7 @@ impl SpellProgram {
                     subtypes: kir::SubtypesValue::list(["Elemental"]),
                 },
                 kir::Change::AddKeywords {
-                    keywords: vec![KeywordAbility::Haste],
+                    keywords: vec![KeywordAbility::Haste.into()],
                 },
                 kir::Change::SetPowerToughness {
                     power: Some(kir::Amount::fixed(0)),

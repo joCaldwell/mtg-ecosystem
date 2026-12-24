@@ -35,12 +35,9 @@ pub(in crate::rules) fn player_grant(
                 g.keyword.from.as_deref(),
                 Some([ast::ProtectionScope::Everything(_)])
             )
+            && crate::compose::keywords::parameters(&g.keyword) == ["from"]
         {
-            let mut bare = (*g.keyword).clone();
-            bare.from = None;
-            if bare_keyword(&bare, "protection") {
-                return Ok(KeywordAbility::ProtectionFromEverything);
-            }
+            return Ok(KeywordAbility::ProtectionFromEverything);
         }
     }
     match keyword(grant)? {
@@ -53,51 +50,6 @@ pub(super) fn keyword(grant: &ast::GainedAbility) -> Result<KeywordAbility, Fail
     let ast::GainedAbility::Keyword(g) = grant else {
         return Err(gap(&format!("modifier:grant:{}", variant(grant))));
     };
-    let ast::KeywordInstance {
-        keyword,
-        cost,
-        cost_modifications,
-        restriction,
-        amount,
-        bindings,
-        variable_constraints,
-        from,
-        filter,
-        materials,
-        companion,
-        paired_with,
-        enchant_player,
-        prototype,
-        additional_costs,
-        gift,
-    } = &*g.keyword;
-    if cost.is_some()
-        || cost_modifications.is_some()
-        || restriction.is_some()
-        || amount.is_some()
-        || bindings.is_some()
-        || variable_constraints.is_some()
-        || from.is_some()
-        || (filter.is_some() && keyword != "landwalk")
-        || materials.is_some()
-        || companion.is_some()
-        || paired_with.is_some()
-        || enchant_player.is_some()
-        || prototype.is_some()
-        || additional_costs.is_some()
-        || gift.is_some()
-    {
-        return Err(gap("modifier:parameterized-keyword"));
-    }
-    crate::operands::check_keyword_grant(keyword)?;
-    if keyword == "landwalk" {
-        return filter
-            .as_deref()
-            .and_then(crate::compose::keywords::basic_landwalk)
-            .ok_or_else(|| gap("modifier:landwalk:quality"));
-    }
-    KeywordAbility::deserialize(
-        serde::de::value::StrDeserializer::<serde::de::value::Error>::new(keyword),
-    )
-    .map_err(|_| gap(&format!("keyword:{keyword}")))
+    crate::compose::keywords::alone(&g.keyword)
+        .ok_or_else(|| gap(&format!("keyword:{}", g.keyword.keyword)))
 }
