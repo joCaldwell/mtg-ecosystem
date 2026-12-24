@@ -173,6 +173,16 @@ test("a search leads with the card named as typed, then names starting with the 
   assert.equal(search(db, OWNER, "sol", { limit: 2 }).total, 5);
 });
 
+test("a search finds a name however its apostrophes, hyphens and accents are typed", () => {
+  const db = testDb();
+  const names = ["Painter's Servant", "Lim-Dûl's Vault", "Will-o'-the-Wisp", "Minsc & Boo, Timeless Heroes"];
+  ingestCards(db, [...FIXTURES, ...names.map((name) => ({ ...FIXTURES[0]!, oracle_id: `id-${name}`, name }))]);
+  const typed = { "Painter's Servant": ["painters", "painter’s servant", '"painters servant"'], "Lim-Dûl's Vault": ["limduls vault", "lim-dul", "lim dûl"],
+    "Will-o'-the-Wisp": ["will o the wisp", "willo"], "Minsc & Boo, Timeless Heroes": ["minsc and boo", "minsc & boo"] };
+  for (const [name, queries] of Object.entries(typed)) for (const query of queries)
+    assert.deepEqual(search(db, OWNER, query).cards.map((c) => c.name), [name], query);
+});
+
 // CR 903.3: a legendary creature, Vehicle, or Spacecraft with a power/toughness box.
 // Fields are the 2026-12-08 Scryfall Oracle Cards values.
 test("commander eligibility admits legendary Vehicles and Spacecraft with a power/toughness box", () => {

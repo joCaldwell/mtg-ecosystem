@@ -2,7 +2,8 @@ import { requireDeck } from "../deck/service.ts";
 import type { Actor } from "../actor.ts";
 import type { Database } from "../sqlite.ts";
 import { ACCOUNT_QUERY_LIMITS, ANONYMOUS_QUERY_LIMITS, parse, nameText, SearchError } from "./parse.ts";
-import { compile, escapeLike } from "./compile.ts";
+import { typedNames } from "../card-names.ts";
+import { compile } from "./compile.ts";
 import { priceResolver, type ResolvedPrice } from "../prices.ts";
 
 export { SearchError };
@@ -76,7 +77,8 @@ const TOKEN_CARDS = `WITH facts AS (
       ${NUMERIC("power")} AS power_num, ${NUMERIC("toughness")} AS toughness_num, NULL AS loyalty_num,
       colors, colors AS color_identity, ${COLOR_MASK} AS colors_mask, ${COLOR_MASK} AS ci_mask,
       length(colors) AS colors_count, length(colors) AS ci_count, 'not_legal' AS commander_legality, 0 AS is_commander,
-      image_small, image_normal, image_art_crop, NULL AS artist, 0 AS retired, oracle_text AS search_text, oracle_text AS full_search_text FROM facts)`;
+      image_small, image_normal, image_art_crop, NULL AS artist, 0 AS retired, oracle_text AS search_text, oracle_text AS full_search_text,
+      '|' || lower(replace(replace(replace(replace(name, '''', ''), ',', ''), ' // ', ' '), '-', ' ')) || '|' AS search_name FROM facts)`;
 
 /** Card facts are global; a viewer without an account searches them too (§18.6),
  * priced USD/lowest. A deck context is the owner's. */
@@ -109,10 +111,10 @@ export function search(db: Database, actor: Actor | null, query: string, opts: S
       ORDER BY name = ? COLLATE NOCASE DESC, name LIKE ? || '%' DESC, instr(name, ' // ') > 0, name LIMIT ?`)
       .all(...params, typed, typed, limit) as unknown as SearchResult[]) : [];
     // Cards Commander does not allow follow the rest, unless named exactly.
-    const text = nameText(parsed), price = prices.sql("cards.oracle_id");
+    const text = nameText(parsed), typedText = typedNames(text)[0] ?? "", price = prices.sql("cards.oracle_id");
     const orders: Record<SearchSort, [order: string, ...named: string[]]> = {
-      match: [`name = ? COLLATE NOCASE DESC, oracle_id IN (SELECT oracle_id FROM card_names WHERE name_norm = ?) DESC,
-        commander_legality = 'legal' DESC, name LIKE ? ESCAPE '\\' DESC`, text, text.toLowerCase().normalize("NFC"), `${escapeLike(text)}%`],
+      match: [`search_name LIKE ? DESC, oracle_id IN (SELECT oracle_id FROM card_names WHERE name_norm = ?) DESC,
+        commander_legality = 'legal' DESC, search_name LIKE ? DESC`, `%|${typedText}|%`, text.toLowerCase().normalize("NFC"), `%|${typedText}%`],
       name: ["commander_legality = 'legal' DESC"],
       mana: ["commander_legality = 'legal' DESC, cmc"],
       price: [`commander_legality = 'legal' DESC, ${price} DESC NULLS LAST`],
