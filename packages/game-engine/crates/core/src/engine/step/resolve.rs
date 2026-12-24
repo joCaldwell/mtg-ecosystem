@@ -96,9 +96,7 @@ fn finish_spell(txn: &mut RulesTxn, id: StackId, resolved: bool) -> Result<(), R
             let host = host()?;
             (txn.aura_may_enter(source, host, controller)?).then_some(host)
         } else {
-            (printed.has_supported_aura_subtypes())
-                .then(host)
-                .transpose()?
+            (printed.is_aura()).then(host).transpose()?
         };
         if let Some(host) = host {
             txn.finish_spell_aura_entry(source, controller, host, id)?;

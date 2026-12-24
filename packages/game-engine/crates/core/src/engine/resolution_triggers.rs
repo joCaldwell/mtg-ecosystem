@@ -16,11 +16,11 @@
 //! CR 400.7j, 513.2, 603.7a–e, 603.12.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::kir::Taken;
-use super::tokens::{TokenOrigin, TokenTemplate};
+use super::tokens::TokenOrigin;
 use super::*;
 use history_query::{HistoryFact, HistoryId};
 use mtg_contracts::kir::{
-    self, DelayedEvent, EventObjectRole, EventPattern, NamedTurn, Node, PlayerExpr, Take, TokenPart,
+    self, DelayedEvent, EventObjectRole, EventPattern, NamedTurn, Node, PlayerExpr, Take,
 };
 
 mod invariants;
@@ -818,42 +818,23 @@ pub(super) fn created_by(actual: &EventFacts) -> Option<&TokenCreation> {
         .filter(|creation| !creation.objects.is_empty())
 }
 
-/// CR 111.1, 603.7c, 607.3: read the exact ordered result of the producing
-/// instruction. Identity rows remain available after any members cease to exist.
+/// CR 111.1, 603.7c, 607.3, 614.6: read the exact ordered result of the
+/// producing instruction, with every token a replacement changed or added.
+/// Identity rows remain available after any members cease to exist.
 pub(super) fn created_members_match(
     txn: &RulesTxn,
     origin: &TokenOrigin,
-    source: ObjectId,
-    controller: PlayerId,
-    parts: &[TokenPart],
     created: &[ObjectId],
 ) -> bool {
-    let rules = &txn.state.rules;
     // CR 707.8a: each created token's recorded face is the one it entered
     // with, at its first incarnation.
     created
         .iter()
         .all(|id| id.incarnation == 0 && faces::token_admitted(txn, *id))
-        && rules
-            .tokens
-            .iter()
+        && (txn.state.rules.tokens.iter())
             .filter(|(_, identity)| identity.origin.as_ref() == Some(origin))
-            .map(|(&card, identity)| {
-                let recipe_matches = identity
-                    .spec
-                    .creation_recipe()
-                    .is_some_and(|created| parts.iter().any(|part| part.token.made(&created)))
-                    || matches!(&identity.spec, TokenTemplate::TokenCopy { .. })
-                        && TokenPart::sole_copy(parts).is_some();
-                (identity.source == source
-                    && recipe_matches
-                    && rules
-                        .cards
-                        .get(&card)
-                        .is_some_and(|card| card.owner == controller))
-                .then_some(card)
-            })
-            .eq(created.iter().map(|id| Some(id.card)))
+            .map(|(&card, _)| card)
+            .eq(created.iter().map(|id| id.card))
 }
 
 impl RulesTxn {

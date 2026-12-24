@@ -3,10 +3,11 @@ import type { PlayBadge, PlayCard, PlayLane, PlayTableModel } from '@multiverse/
 import type { DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
 import { COMBAT_STEPS, type AbilityMute, type PassRule } from '../../decisions/priority-stops.ts';
 import { seatHandle, namedSlots, type TableDraft, type TablePick } from '../../decisions/table-choice.ts';
-import { draftedPairs, pairTablePick, subjectSlots, type PairSlot, type TablePairing } from '../../decisions/table-pairing.ts';
+import { draftedPairs, dropped, dropTablePairs, pairTablePick, subjectSlots, type PairSlot, type TablePairing } from '../../decisions/table-pairing.ts';
 import type { BeatSpeed } from '../../presentation/live-beats.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import type { View } from '../../presentation/live-printings.ts';
+import { words } from '../../presentation/live-faces.ts';
 import { isType } from '../../presentation/log-lines.ts';
 import type { TrailStep } from '../../session/read-state.ts';
 import { pickMarks } from './choosing.ts';
@@ -62,9 +63,10 @@ export interface BrowseState {
   readonly served?: string | undefined;
 }
 
-export type LocalState = { readonly picks: TableDraft; readonly armed: number | null };
+/** `pack`: the copies of a stack armed together to attack, `armed` the first of them. */
+export type LocalState = { readonly picks: TableDraft; readonly armed: number | null; readonly pack?: readonly string[] | null };
 /** The draft at one step: the picks, a card whose several choices are open, a subject armed to pair. */
-export type DraftStep = { readonly picks: TableDraft; readonly focus: string | null; readonly armed: number | null };
+export type DraftStep = LocalState & { readonly focus: string | null };
 export type DraftState = DraftStep & { readonly identity: string; readonly past: readonly DraftStep[] };
 
 /** `pair` is core's only other pick with slot subjects: a target per player. */
@@ -86,6 +88,15 @@ function directPair(pairing: TablePairing, asked: DecisionRequest, state: LocalS
   return picks && { slot, picks, picked: held.includes(end.index) };
 }
 
+/** The draft with the armed pack sent to `id`, as many as core lets go there
+ * together, wherever they went before, or taken back when they go there already. */
+function sendPack(pairing: TablePairing, asked: DecisionRequest, state: LocalState, id: string): TableDraft | null {
+  const armed = state.armed !== null ? pairing.slots[state.armed] : undefined, end = armed?.allowed.find((e) => e.handle === id);
+  if (!armed || !end || !state.pack) return null;
+  return state.picks[armed.slot]?.includes(end.index) ? dropTablePairs(asked, pairing, state.picks, state.pack, null)
+    : dropTablePairs(asked, pairing, state.picks, dropped(asked, pairing, state.picks, state.pack, id), id);
+}
+
 /** What a card or seat offers while pairing: with a creature armed, what it
  * may pair with; otherwise the creatures. */
 export function pairCandidate(pairing: TablePairing, asked: DecisionRequest, state: LocalState, id: string) {
@@ -94,8 +105,8 @@ export function pairCandidate(pairing: TablePairing, asked: DecisionRequest, sta
   if (armed) {
     const ends = armed.allowed.filter((end) => end.handle === id);
     const picked = ends.some((end) => state.picks[armed.slot]?.includes(end.index));
-    if (ends.some((end) => pairTablePick(asked, state.picks, armed.slot, end.index)))
-      return { label: `${words.partner} ${words.with} ${armed.subject.label}`, short: words.partner, picked };
+    if (state.pack ? sendPack(pairing, asked, state, id) : ends.some((end) => pairTablePick(asked, state.picks, armed.slot, end.index)))
+      return { label: `${words.partner} ${words.with} ${(state.pack?.length ?? 0) > 1 ? `${state.pack!.length} × ${armed.subject.label.split(' · ')[0]}` : armed.subject.label}`, short: words.partner, picked };
   }
   const slots = subjectSlots(pairing, id);
   if (!slots.length) {
@@ -103,16 +114,18 @@ export function pairCandidate(pairing: TablePairing, asked: DecisionRequest, sta
     return direct && { label: `${words.partner} ${words.with} ${direct.slot.subject.label}`, short: words.partner, picked: direct.picked };
   }
   return { label: armed && slots.some((slot) => slot.slot === armed.slot) ? 'Done' : words.subject,
-    picked: slots.some((slot) => slot.slot === state.armed || (state.picks[slot.slot]?.length ?? 0) > 0) };
+    picked: !!state.pack?.includes(id) || slots.some((slot) => slot.slot === state.armed || (state.picks[slot.slot]?.length ?? 0) > 0) };
 }
 
 /** A click while pairing: on an armed creature's partner, pairs or unpairs
- * them; on a creature, arms it, or pairs it at once when it has exactly one
+ * them, with as many of its pack as core lets go there together; on a creature, arms it, or pairs it at once when it has exactly one
  * choice; on the armed creature, disarms it. */
 export function pairChoose(pairing: TablePairing, asked: DecisionRequest, state: LocalState, id: string): LocalState | null {
   const armed = state.armed !== null ? pairing.slots[state.armed] : undefined;
   if (armed) {
-    const end = armed.allowed.find((e) => e.handle === id && state.picks[armed.slot]?.includes(e.index))
+    const sent = sendPack(pairing, asked, state, id);
+    if (sent) return { picks: sent, armed: null };
+    const end = state.pack ? undefined : armed.allowed.find((e) => e.handle === id && state.picks[armed.slot]?.includes(e.index))
       ?? armed.allowed.find((e) => e.handle === id && pairTablePick(asked, state.picks, armed.slot, e.index));
     if (end) {
       const picks = pairTablePick(asked, state.picks, armed.slot, end.index);
@@ -171,14 +184,35 @@ export function withPairs(model: PlayTableModel, pairing: TablePairing, asked: D
     at(id).marks.push(pairing.role === 'block' ? blockedBadge(names, true) : { key: 'paired', tone: 'bad',
       ...(pairing.role === 'pair' ? { short: 'Target', label: `Target for ${names.join(', ')}` } : { short: `Attacked ×${names.length}`, label: `Will be attacked by ${names.join(', ')}` }) });
   }
+  const blocks = pairing.role !== 'block' ? [] : pairs.flatMap(({ slot, partner }) => slot.subject.handle && partner.handle ? [{ blocker: slot.subject.handle, attacker: partner.handle }] : []);
   const card = (c: PlayCard): PlayCard => {
     const e = extra.get(c.id);
     const attachments = c.attachments?.map(card);
     return { ...c, ...(e?.attack ? { attack: e.attack } : {}), ...(e?.marks.length ? { marks: [...(c.marks ?? []), ...e.marks.map((m) => ({ ...m, choice: true }))] } : {}), ...(attachments ? { attachments } : {}) };
   };
   const rows = (lanes: PlayTableModel['battlefield']) => lanes.map((row) => row.map((lane) => ({ ...lane, cards: lane.cards.map(card) })));
-  return { ...model, battlefield: rows(model.battlefield),
+  return { ...model, battlefield: rows(model.battlefield), ...(blocks.length ? { blocks: [...model.blocks ?? [], ...blocks] } : {}),
     ...(model.opponents ? { opponents: model.opponents.map((seat) => ({ ...seat, cards: seat.cards.map(card), ...(seat.battlefield ? { battlefield: rows(seat.battlefield) } : {}) })) } : {}) };
+}
+
+/** What decides a fight, as the attackers and blockers show it. */
+const FIGHTS = ['menace', 'deathtouch', 'first strike', 'double strike', 'trample', 'indestructible'];
+
+/** The table with each attacker's and blocker's keywords that decide a fight,
+ * as core says it has them now, and those that decide who can block while the
+ * viewer chooses (`blocking`). One a mark or counter already names stays with that. */
+export function withFights(model: PlayTableModel, view: View, blocking: boolean): PlayTableModel {
+  const fighting = new Set([...view.combat.flatMap((attack) => [attack.attacker, ...attack.blockers]), ...(model.blocks ?? []).map((pair) => pair.blocker)]);
+  if (!fighting.size) return model;
+  const has = new Map(view.objects.flatMap(({ handle, keywords }) => {
+    const names = fighting.has(handle) && keywords ? [...FIGHTS, ...(blocking ? ['flying', 'reach'] : [])].flatMap((name) => keywords.filter((k) => k.name === name).map((k) => words(k.text))) : [];
+    return names.length ? [[handle, names] as const] : [];
+  }));
+  return !has.size ? model : mapCards(model, (card) => {
+    const marked = [...card.marks ?? [], ...card.counters ?? []].filter((mark) => !mark.struck).map((mark) => mark.label.toLowerCase());
+    const fights = has.get(card.id)?.filter((name) => !marked.some((label) => label.startsWith(name.toLowerCase())));
+    return fights?.length ? { ...card, fights } : card;
+  });
 }
 
 /** A declaration of attackers or blockers as sent. */

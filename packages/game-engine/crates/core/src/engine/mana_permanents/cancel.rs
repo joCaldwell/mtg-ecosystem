@@ -50,7 +50,6 @@ fn backable(txn: &RulesTxn) -> Result<bool, String> {
     };
     let entry = txn.top()?;
     Ok(cast.stack_id == entry.id
-        && cast.resume.is_none()
         && entry.payment.paid.is_none()
         && !entry.declaration.hybrid.is_empty()
         && txn.bound_target_count(entry) == 0
@@ -96,16 +95,15 @@ fn cancellable(txn: &RulesTxn) -> Result<bool, String> {
     {
         return Ok(false);
     }
-    // A cast during resolution resumes that resolution. A special action
-    // and a declaration's costs abandon to where they began; a declinable
-    // resolution payment, once started, abandons as a decline.
+    // CR 608.2g: a cast during resolution goes back to the instruction that
+    // offered it. A special action and a declaration's costs abandon to where
+    // they began; a declinable resolution payment, once started, abandons as
+    // a decline.
     Ok(match mana_root(txn)? {
         Frame::Priority => !matches!(txn.state.rules.frame, Frame::Priority),
         Frame::SpecialAction { .. } | Frame::DeclarationPayment { .. } => true,
         Frame::ResolutionPayment { payment, .. } => txn.resolution_payment_cancellable(payment)?,
-        root => root
-            .announcement()
-            .is_some_and(|cast| cast.resume.is_none()),
+        root => root.announcement().is_some(),
     })
 }
 

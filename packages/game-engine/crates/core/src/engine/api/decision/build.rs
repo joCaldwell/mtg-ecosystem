@@ -379,7 +379,7 @@ fn public_candidate_order(
             total,
             buckets,
             gates,
-            ..
+            default_amounts,
         } => {
             // Buckets follow their candidates' public order; gates name
             // bucket ordinals.
@@ -390,16 +390,19 @@ fn public_candidate_order(
                 ordinal[*old] = new as u32;
             }
             let o = |b: &u32| ordinal.get(*b as usize).copied().unwrap_or(*b);
-            Shape::distribution(
+            Shape::Distribute {
                 total,
-                order
+                default_amounts: (order.iter())
+                    .map(|b| default_amounts[*b].clone())
+                    .collect(),
+                buckets: order
                     .iter()
                     .map(|b| Bucket {
                         candidate: m(&buckets[*b].candidate),
                         ..buckets[*b].clone()
                     })
                     .collect(),
-                gates
+                gates: gates
                     .into_iter()
                     .map(|gate| Gate {
                         bucket: o(&gate.bucket),
@@ -414,7 +417,7 @@ fn public_candidate_order(
                         },
                     })
                     .collect(),
-            )
+            }
         }
         Shape::CombatDistribute {
             mut groups,

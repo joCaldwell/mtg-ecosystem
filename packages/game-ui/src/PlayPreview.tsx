@@ -3,6 +3,7 @@ import type { PlayCandidate } from './play-adapter.ts';
 import type { PlayEffect } from './play-effect-model.ts';
 import { attachmentTree } from './play-groups.ts';
 import type { PlayCard } from './play-model.ts';
+import { limitedState, limitedText } from './play-badges.ts';
 import { PlayFaceView, useTextFace } from './PlayCardFace.tsx';
 import { PlayBadgeView, PlayDoors } from './PlayCardBadges.tsx';
 import { PlayEffectLines } from './PlayEffects.tsx';
@@ -118,7 +119,7 @@ function placeBeside(lines: HTMLElement, { left, top, width, most, floor, bounds
  * that card here until the pointer leaves these lines, and `onHold` keeps the preview open meanwhile. All that is
  * under the image moves beside it when the window ends first. It is not a
  * popover, so host shortcuts keep working on the hovered card. */
-export function PlayPreview({ card, covered, dock, alternate, effects, offers, onHold, onMeasure }: {
+export function PlayPreview({ card, covered, dock, alternate, effects, offers, uses, onHold, onMeasure }: {
   card: PlayCard;
   /** Which of its covered cards the keyboard is on. */
   covered?: number | undefined;
@@ -129,6 +130,8 @@ export function PlayPreview({ card, covered, dock, alternate, effects, offers, o
   effects?: readonly PlayEffect[] | undefined;
   /** What choosing the card does now, as the host words it (PlayCandidate.offers). */
   offers?: PlayCandidate['offers'];
+  /** Its limited abilities choosing it can use now (PlayCandidate.uses). */
+  uses?: PlayCandidate['uses'];
   onHold?: ((held: boolean) => void) | undefined;
   /** The height with everything under the face, while it shows `card` itself, before paint. */
   onMeasure?: ((height: number) => void) | undefined;
@@ -142,6 +145,8 @@ export function PlayPreview({ card, covered, dock, alternate, effects, offers, o
   const shown = (under ?? current).face;
   const face = !under && alternate && current.otherFace ? current.otherFace : shown;
   const counters = current.counters ?? [], marks = (current.marks ?? []).filter((m) => m.key !== 'cost' || current !== card || !offers?.length); // its offer names the cost
+  // Several of one keyword need not repeat it: the face above says it.
+  const limited = current.limited ?? [], shared = limited.length > 1 && limited.every(({ word }) => word === limited[0]!.word);
   const stats = under ? null : current.liveStats ?? current.manualStats;
   // What it holds on others while something lasts (CR 611.2b), after what is on it.
   const on = effects?.filter((effect) => effect.cards?.includes(current.id)) ?? [];
@@ -217,6 +222,12 @@ export function PlayPreview({ card, covered, dock, alternate, effects, offers, o
           {!current.faceDown && current.doors?.some((door) => door.locked) && <ul className={styles.facts} aria-label="Doors">
             {current.doors.filter((door) => door.locked).map((door) => <li key={door.name}>
               <PlayManaText text={`${door.name}, locked${door.cost ? ` ${door.cost}` : ''}`} />
+            </li>)}
+          </ul>}
+          {limited.length > 0 && <ul className={styles.limited}>
+            {limited.map((ability) => <li key={ability.id} data-used={ability.used || undefined} data-now={(current === card && uses?.includes(ability.id)) || undefined}>
+              <span><PlayManaText text={limitedText(shared ? { ...ability, word: undefined } : ability)} /></span>
+              <b>{limitedState(ability)}</b>
             </li>)}
           </ul>}
           {facts.length > 0 && <ul className={styles.facts}>

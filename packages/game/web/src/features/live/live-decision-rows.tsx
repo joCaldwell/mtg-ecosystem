@@ -3,7 +3,7 @@ import { PlayArrowText, PlayManaSymbol, PlayManaText, PlayReplacedCost, TableCho
 import { seenFaceDown } from '@multiverse/game-ui/badges';
 import { xCost, type DecisionBinding, type DecisionCompletion, type DecisionContext, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
 import { anyManaText, costText, finishAnswer, poolText, priceText, type PayShape, type Pilot } from '../../decisions/payment.ts';
-import { admitsTablePick, askedPrompt, countTablePick, emptyTableDraft, hasLeft, keepsTargets, namedSlots, noneLabel, noneShort, numberTwins, offerNote, offeredPass, openingTableDraft, ownTablePicks, pickProgress, promptTableOptions, shortCasts, stepProgress, tableDraftComplete, tableMost, tableSlotOrder, takenSlot, tiedTo, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import { admitsTablePick, askedPrompt, countTablePick, emptyTableDraft, hasLeft, keepsTargets, namedSlots, noneLabel, noneShort, numberTwins, choiceNote, listNote, noneOf, offeredPass, openingTableDraft, ownTablePicks, pickProgress, promptTableOptions, shortCasts, stepProgress, tableDraftComplete, tableMost, tableSlotOrder, takenSlot, tiedTo, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { draftedPairs, pairTablePick, type PairEnd, type TablePairing } from '../../decisions/table-pairing.ts';
 import { ownCreatureTypes } from '../../presentation/creature-types.ts';
 import { voteProgress } from '../../presentation/live-log-panel.ts';
@@ -16,7 +16,7 @@ import { commandMessage } from '../opening/CommandStatus.tsx';
 import { answersSoFar, waitingTitle } from './choosing.ts';
 import { liveForm } from './live-form.tsx';
 import { livePicture, liveThumb } from './live-media.tsx';
-import { listNames, PAIR_WORDS, sourceName, type BrowseState, type DraftState, type DraftStep } from './live-table-model.ts';
+import { listNames, PAIR_WORDS, pairChoose, sourceName, type BrowseState, type DraftState, type DraftStep } from './live-table-model.ts';
 import { PaymentCost } from './PaymentStrip.tsx';
 import type { StackDecision } from './StackDecision.tsx';
 import type { LiveAutopilot } from './use-live-autopilot.ts';
@@ -48,6 +48,8 @@ function galleryToggle(noun: string, open: boolean, onSelect: () => void): RowAc
 export interface RowAction {
   readonly id: string;
   readonly label: string;
+  /** What else the label can say, whose room it keeps so nothing beside it moves. */
+  readonly room?: readonly string[];
   readonly disabled?: boolean;
   /** Why the action is unavailable, or what it does. */
   readonly title?: string | undefined;
@@ -103,6 +105,8 @@ export interface Row {
   readonly primary?: string | null;
   /** The commit Space presses now, when not the primary. */
   readonly space?: string | null;
+  /** Space waits: an amount still opens at none, which a reflex must not answer. */
+  readonly spaceIdle?: boolean;
   readonly busy: boolean;
   /** A form's steppers or sections in C, before any options. */
   readonly content?: ReactNode;
@@ -257,7 +261,7 @@ export function useDecisionRow({
     if (armed && !stage.galleryOpen) options.push(...armed.allowed.filter(unreachable).map((end): RowAction => ({
       id: `pair:${armed.slot}:${end.index}`, label: `${gesture.partner}: ${end.label}`, disabled: !current,
       pressed: state.picks[armed.slot]?.includes(end.index) ?? false,
-      onSelect: () => set(pairTablePick(asked, state.picks, armed.slot, end.index), armed.slot),
+      onSelect: () => { const all = state.pack && end.handle ? pairChoose(pairing, asked, state, end.handle) : null; if (all) draftStep(all); else set(pairTablePick(asked, state.picks, armed.slot, end.index), armed.slot); },
     })));
     const most = tableMost(asked);
     const commits: RowAction[] = [
@@ -334,12 +338,13 @@ export function useDecisionRow({
     const combat = asked?.reason.reason === 'combat_damage';
     const done = !!built.answer && (!combat || (form.damageCheck.result?.admissible === true && !form.damageCheck.pending));
     const empty = built.answer?.answer === 'pick' && !!explanation.empty && built.answer.picks.every(p => !p.length);
-    const commits: RowAction[] = form.control.kind === 'choice' || !explanation.submit ? [] : [{ id: 'confirm', label: explanation.submit, disabled: !current || empty || (!done && !(combat && form.damageCheck.retry)),
+    const none = asked.shape.shape === 'number' && asked.shape.min === '0' && asked.shape.max !== '0' && built.answer?.answer === 'number' && built.answer.value === '0';
+    const commits: RowAction[] = form.control.kind === 'choice' || !explanation.submit ? [] : [{ id: 'confirm', label: none ? noneOf(explanation.submit) : explanation.submit, ...(asked.shape.shape === 'number' && asked.shape.min === '0' ? { room: [noneOf(explanation.submit)] } : {}), disabled: !current || empty || (!done && !(combat && form.damageCheck.retry)),
       ...(combat && form.damageCheck.pending && built.answer ? { title: 'Checking damage…' } : {}),
       onSelect: () => { if (combat && form.damageCheck.retry) form.damageCheck.retry(); else if (done && built.answer) respond(built.answer); } }];
     if (explanation.empty) commits.unshift({ id: 'none', label: explanation.empty, disabled: !current, onSelect: () => send(emptyTableDraft(asked)) });
-    return { ...words, progress: stepProgress(explanation.progress, built.progress), content: built.options, trayed: built.trayed, options: [], commits,
-      primary: commits.at(-1)?.id ?? null, busy: !current };
+    return { ...words, progress: stepProgress(explanation.progress, built.progress), content: built.options, note: choiceNote(asked, explanation), trayed: built.trayed, options: [], commits,
+      primary: commits.at(-1)?.id ?? null, spaceIdle: none && !form.touched, busy: !current };
   }
 
   const ownRow: Row | null = (() => {
@@ -348,6 +353,8 @@ export function useDecisionRow({
     if (browse && stage.browsed) return { name: 'Browsing', progress: `${browsedCount} card${browsedCount === 1 ? '' : 's'}`, prompt: stage.pileTitle(stage.browsed),
       options: [galleryToggle(stage.browsed.label.toLowerCase(), browse.open, () => setBrowse({ ...browse, open: !browse.open }))],
       commits: [{ id: 'close', label: 'Close', onSelect: () => setBrowse(null) }], primary: 'close', busy: false, layout: 'browse' };
+    // A search with nothing to find is answered for the player, once it has said so.
+    if (autopilot.fruitless && autopilot.forcing && words) return { ...words, options: [], commits: [], busy: false };
     // While catching up, a payment's row stays, busy, so its buttons hold still.
     if (!request || !asked || !draft || !binding || autopilot.passing || autopilot.forcing || (catching && !payment.sources)) return setupRow();
     if (!explanation || !words) return null;
@@ -357,7 +364,7 @@ export function useDecisionRow({
     if (payment.orderAt) return { ...words, options: [], commits: [], busy: !current };
     if (pairing) return pairRow();
     // The open stage asks the question itself; set aside, the bar does.
-    const question = (staged: boolean) => staged ? { prompt: null } : { note: offerNote(asked, explanation) };
+    const question = (staged: boolean) => staged ? { prompt: null } : { note: choiceNote(asked, explanation) };
     if (stage.onStage && stage.stageAs && stage.shelved && stage.shelfDraft) {
       const { onStage, stageAs, shelved, shelfDraft, carried, lone, stageSource, toggleStage, allMove, arrange, unarrange, libraryDone, setShelf } = stage;
       const viewAction = { id: 'view', label: shelved.hidden ? 'Show cards' : 'View table', onSelect: toggleStage };
@@ -492,8 +499,9 @@ export function useDecisionRow({
     const anchors = pick.options.some(lineOf);
     const printedRows = !focused?.length && (anchors || asked.reason.reason === 'choose_modes'
       || (asked.reason.reason === 'additional_costs' && !pick.single));
+    const above = printedRows ? listNote(asked, explanation) : null;
     const choices = printedRows ? <>
-      {explanation.detail && <span className={styles.choiceNote}><PlayManaText text={explanation.detail} /></span>}
+      {above && <span className={styles.choiceNote}><PlayManaText text={above} /></span>}
       {pick.options.filter((option, i, all) => option.index !== pick.pass && all.findIndex((other) => other.index === option.index) === i).map((option) => {
         const slot = asked.shape.shape === 'pick' ? asked.shape.slots[option.slot] : undefined;
         const said = explanation.candidates?.[option.index];
@@ -534,7 +542,8 @@ export function useDecisionRow({
     const back = focused?.length, yours = explanation.fate === 'proliferated'
       ? ownTablePicks(asked, pick, state.picks, (handle) => view.objects.find((o) => o.handle === handle)?.controller === view.viewer) : null;
     // Looked-at cards offered to cast: the confirm says what it does, and is
-    // absent once none may be.
+    // absent once none may be. The one that may be is already chosen, so it is
+    // not on Space either: a cast core offers mid-resolution can't be cancelled.
     const plays = stage.pooled.length ? pick.options.flatMap((option) => { const c = asked.candidates[option.index]; return c?.candidate === 'action' ? [c.action.action] : []; }) : null;
     // CR 502.3: whether each of these untaps. A lone one is a yes or no, so both answers are buttons, neither on Space: one pressed to pass must not cost an untap.
     const staying = asked.reason.reason === 'stay_tapped', lone = staying && pick.single && pick.options.length === 1 ? pick.options[0]! : null;
@@ -553,9 +562,9 @@ export function useDecisionRow({
     ];
     if (barPass && !options.length && !stepNote && !refusal) return null;
     const progress = ballots ? <PlayArrowText text={ballots} /> : (back ? null : stepProgress(explanation.progress, pick.single || !most ? null : pickProgress(asked, state.picks, askedPrompt(asked, explanation))));
-    const primary = back ? null : passOption ? 'pass' : lone ? null : confirmLabel ? 'confirm' : !pick.options.length ? 'none' : null;
+    const primary = back ? null : passOption ? 'pass' : lone || plays?.length === 1 ? null : confirmLabel ? 'confirm' : !pick.options.length ? 'none' : null;
     return { ...words, progress,
-      note: offerNote(asked, explanation, !!stage.galleryShown), ...(untargetable ? { alert: 'No legal target' } : unpayable ? { alert: "Can't pay any cost" } : {}),
+      note: choiceNote(asked, explanation, !!stage.galleryShown || !!choices), ...(untargetable ? { alert: 'No legal target' } : unpayable ? { alert: "Can't pay any cost" } : {}),
       ...(choices ? { content: choices, trayed: true, trayLabel: asked.reason.reason === 'choose_modes' ? explanation.slots?.[0]?.name ?? 'Modes' : anchors ? 'Choices' : 'Costs' } : {}),
       // At priority the list only repeats what the piles mark, and it would lie over the viewer's lands.
       ...(asked.reason.reason === 'priority' && !focused?.length ? { shut: true } : {}),

@@ -90,7 +90,7 @@ format-1 sessions migrate or restart explicitly, never misread).
 
 3. **Live client on the table.** Live games render on the shared table: supplied
    candidates light up (mana-only sources don't), hover lists actions, click casts
-   or targets, and attackers/blockers pair by clicking. The decision bar above
+   or targets, and attackers/blockers pair by clicking; an attacking stack carries its number, sent to the player clicked. In combat (Josh, 2026-12-23) a line joins each blocker to its attacker until damage, past eight only the pointed creature's; attackers and blockers show the fight keywords core reports. The decision bar above
    the hand (`TableDecisionBar`) holds the rest in zones: L source name,
    progress and prompt; C options in core's order; R secondaries, Cancel
    (wire `cancel` only), primary last on Space. The bottom bar stays centred
@@ -126,7 +126,7 @@ format-1 sessions migrate or restart explicitly, never misread).
    eligibility only from core's decision (the playtester's from the recorded
    action), no opponent library, View table/Esc keeps its draft, search and
    scroll. A face-down exiled card shows its face,
-   corner-marked, only to a viewer core lets look. Top bar: Back; steps (independent stops, white dot your turn, orange others’; Combat ▾ opens its steps);
+   corner-marked, only to a viewer core lets look; on the battlefield its back carries its name, for that viewer. Top bar: Back; steps (independent stops, white dot your turn, orange others’; Combat ▾ opens its steps);
    primary button (Resolve/Pass, ▾ yields/Always pass/Full control, held yield with
    Cancel, or acting seat; it hugs its words and resizes like the decision bar); auto-pass `↷` chip; Log, Effects and Settings (including game actions). The
    steps hold the bar's midline and never move: the turn grows leftward, the

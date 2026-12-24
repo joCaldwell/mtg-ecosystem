@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { groupCards } from '../../game-ui/src/play-groups.ts';
+import { usedMarks } from '../../game-ui/src/play-badges.ts';
 import type { LimitStop, SeatResume, Decision } from '@multiverse/game-server-sdk';
 import type { PresentationArtifact } from '../generated/presentation.d.ts';
 import opening from '../fixtures/foundations-opening/opening-seat0.json' with { type: 'json' };
@@ -346,6 +347,15 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   seen.combat = [{ attacker: 'b1', defender: 0, blocked: false, blockers: [] }, { attacker: 'b2', defender: 0, planeswalker: 'jace', blocked: false, blockers: [] }];
   const attackers = livePlayModel(field, metadata, route)!.opponents!.flatMap(seat => seat.battlefield!.flat().flatMap(lane => groupCards(lane.cards)));
   assert.deepEqual(attackers.flatMap(group => group.attacks.map(a => [a.attack.short, a.count])), [['→ You', 1], ['→ Jace', 1]]);
+  // CR 602.5b: a permanent says which of its abilities are used up, and stands apart from a copy that differs in it.
+  const row = (kind: 'activated' | 'mana', used: boolean, text?: string, once = true) => ({ ability: { kind, index: 0 }, once, used, ...(text ? { text } : {}) });
+  const spent = structuredClone(field), at = spent.state.status === 'available' ? spent.state.observation.view : assert.fail(); at.combat = [];
+  const kept = [['activated', false, 'Exhaust — {U}: Draw.'], ['mana', true, 'Exhaust — {G}: Add.']] as const, bearing = (handle: string, limited_abilities: object[]) => unit(handle, { ...bear, limited_abilities });
+  at.objects = [bearing('c1', kept.map(([kind, used, text]) => row(kind, used, text))), bearing('c2', kept.map(([kind, used, text]) => row(kind, used, text))), bearing('c3', kept.map(([kind, , text]) => row(kind, false, text))),
+    bearing('c4', [row('activated', true, undefined, false)])] as typeof at.objects;
+  const piles = livePlayModel(spent, metadata, route)!.opponents!.flatMap(seat => seat.battlefield!.flat().flatMap(lane => groupCards(lane.cards)));
+  assert.deepEqual(piles.map(({ ids, card }) => [ids, usedMarks(card.limited).map((m) => [m.short, m.value, m.label])]), [[['c1', 'c2'], [['Exhaust', '1/2 used', 'Used: Exhaust — green: Add']]],
+    [['c3'], []], [['c4'], [['Ability used', undefined, 'Used this turn: Ability 1']]]]);
   // A blocked attacker says so on its card.
   seen.combat[0] = { ...seen.combat[0]!, blocked: true, blockers: ['jace'] };
   const marked = livePlayModel(field, metadata, route)!.opponents!.flatMap(seat => seat.battlefield!.flat().flatMap(lane => lane.cards));

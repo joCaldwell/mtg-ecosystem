@@ -546,7 +546,7 @@ fn alternative(
                     && d.back_face.as_ref().is_some_and(|back| {
                         (back.characteristics.kind == CardKind::Creature
                             || (back.characteristics.kind == CardKind::Enchantment
-                                && back.characteristics.subtypes == ["Aura"]))
+                                && back.characteristics.is_aura()))
                             && back.spell.is_some()
                     })
             }

@@ -6,6 +6,8 @@ use mtg_witness::{record, run_cases};
 const TERRAMORPH: &str = record!("17a34f8d-a80f-4331-8be5-06cbb9d10d7b");
 const FIERY_TEMPER: &str = record!("f07bd49d-8e71-4d56-be2a-638514011318");
 const NEONATE: &str = record!("a9a1d92d-150b-48e1-b41b-dd746b7c1626");
+const RIP: &str = record!("087f9ad7-e74f-40e2-8102-1ed2925d0418");
+const LEYLINE: &str = record!("f4e32fc1-1b8d-441e-8e76-71f19f98e925");
 const TIDE: &str = record!("4245ee98-2d4c-49d1-8d07-80760cae2bf9");
 const JACE: &str = record!("cc2b6e58-2d6f-495e-95f3-9496105c4cba");
 
@@ -18,6 +20,20 @@ fn triggered_cast_scenarios() {
             "0H Terramorph; 0B Forest*4; libs Forest*8",
             "cast 0; pay 1..=4; to_choice; chk reason=0:SearchLibrary; pick 0; settle_order; chk zone 0=E; to_choice; chk reason=0:OptionalEffect; chk step=Upkeep; chk turn=5; pick 1; to_choice; chk reason=0:SearchLibrary; pick 0; settle_order",
             "zone 0=G0",
+        ),
+        (
+            "rebound beside Rest in Peace is its controller's choice, first the exile that casts it again",
+            &[TERRAMORPH, RIP],
+            "0H Terramorph*2; 0B Forest*8; 1B Rest in Peace; libs Forest*8",
+            "cast 0; pay 2..=5; to_choice; pick 0; req; chk reason=0:Replacement; recover; pick 0; settle_order; chk zone 0=E; cast 1; pay 6..=9; to_choice; pick 0; req; chk reason=0:Replacement; pick 1; settle_order; chk zone 1=E; to_choice; chk step=Upkeep; chk turn=5; chk reason=0:OptionalEffect; pick 1; to_choice; chk reason=0:SearchLibrary; pick 0; settle_order",
+            "zone 0=E; zone 1=E; stack=0",
+        ),
+        (
+            "madness is offered beside an older effect that exiles the card",
+            &[FIERY_TEMPER, NEONATE, LEYLINE],
+            "1B Leyline of the Void; 0B Insolent Neonate; 0H Fiery Temper; 0B Mountain; libs Forest*8",
+            "act 1; pickc 2; pick 0; req; chk reason=0:Replacement; recover; pick 0; pass; chk zone 2=E; to_choice; chk reason=0:OptionalEffect; pick 1; t p1; pay 3; settle",
+            "life 1=37; zone 2=E",
         ),
         (
             "madness exiles a cost discard and casts it for its madness cost",

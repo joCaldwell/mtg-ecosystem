@@ -116,7 +116,7 @@ export function useLiveForm({
   } : {};
 
   return {
-    control, formDraft, setFormDraft, splitAt, damageCheck, splitOn, splitStep, stepSplit, splitBoard, setSplitting, overlay,
+    control, formDraft, setFormDraft, touched: formAt?.identity === identity, splitAt, damageCheck, splitOn, splitStep, stepSplit, splitBoard, setSplitting, overlay,
   };
 }
 

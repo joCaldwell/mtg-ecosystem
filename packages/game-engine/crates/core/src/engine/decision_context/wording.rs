@@ -46,7 +46,7 @@ pub(in crate::engine) use menu::option_words;
 pub(in crate::engine) use offers::answer_words;
 pub(in crate::engine::decision_context) use payment::payment_order;
 pub(in crate::engine::decision_context) use replacement::{
-    anchor_source, anchor_word, arranged_card,
+    anchor_source, anchor_word, arranged_card, moved,
 };
 
 /// CR 608.2c, 614.1a: where a pending search or inspected pick is
@@ -405,7 +405,7 @@ fn dispatch_reason(
         | ResolveDiscard
         | OrderTriggers => turn::describe(txn, d, rules, ctx, n, name),
         OptionalAttackCosts | Attackers | Blockers | AttackDestination | CombatDamage { .. } => {
-            declaration::describe_combat(txn, d, ctx, object, name)
+            declaration::describe_combat(txn, d, ctx, name)
         }
         OrderLibraryTop
         | OrderLibraryBottom
@@ -472,6 +472,7 @@ fn overflow_prompt(reason: &Reason<Viewer>) -> &'static str {
         CombatDamage { .. } => "Assign combat damage",
         UntapStep { .. } => "Choose the next untap",
         StayTapped => "Keep it tapped?",
+        AttackDestination => "Choose what it attacks",
         ChosenObjectCost { .. } => "Choose what pays the cost",
         OptionalEffect => "Use this effect?",
         _ => "Choose cards",
