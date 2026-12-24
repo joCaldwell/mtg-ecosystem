@@ -323,11 +323,12 @@ fn copy_target_request(
         return Err("missing copy target slots".into());
     }
     let by = copy.targeting();
-    if constrained(program) && n > 1 {
+    let together = program.targets.iter().any(|spec| spec.together.is_some());
+    if constrained(program) && (n > 1 || together) {
         let options = alternatives(txn, &by, program, &original)?;
         return if options.iter().any(|choices| !choices.is_empty()) {
             let mode = RetargetMode::ChooseNew;
-            tuple_offer(txn, copy.copier, &by, program, &original, options, mode)
+            tuple_offer(txn, copy.copier, &by, program, &original, options, mode).map(Some)
         } else {
             Ok(None)
         };
@@ -339,8 +340,10 @@ fn copy_target_request(
         .then(|| txn.pick(copy.copier, Reason::ResolveEntityChoice, candidates, 0, 1)))
 }
 
-/// The joint choice of new targets, or `None` when the ones it has don't
-/// satisfy a group's own condition, so that they couldn't be kept.
+/// The joint choice of new targets. A slot left empty keeps its target, legal
+/// or not (CR 707.10c): the way to keep one its chooser may not see, one that
+/// has left, or one of a group that no longer satisfies its own condition,
+/// which then reads only what is picked.
 pub(super) fn tuple_offer(
     txn: &RulesTxn,
     chooser: PlayerId,
@@ -349,22 +352,35 @@ pub(super) fn tuple_offer(
     original: &[(u32, &Pick)],
     options: Vec<Vec<Candidate<Rules>>>,
     mode: RetargetMode,
-) -> Result<Option<Decision<Rules>>, String> {
+) -> Result<Decision<Rules>, String> {
     let mut candidates = Vec::new();
     let mut slots = Vec::new();
     let mut rules = Vec::new();
+    let mut broken = std::collections::BTreeSet::new();
+    for spec in &program.targets {
+        let kept = (original.iter())
+            .filter(|(slot, pick)| *slot == spec.slot && stands(txn, &pick.target))
+            .map(|(_, pick)| pick.target.candidate())
+            .collect();
+        if spec.together.is_some() && !txn.holds_together(by, spec, kept)? {
+            broken.insert(spec.slot);
+        }
+    }
     for (index, ((slot, old), mut choices)) in
         (original.iter().zip(options.iter().cloned())).enumerate()
     {
+        let together = (program.targets.get(*slot as usize)).is_some_and(|s| s.together.is_some());
+        let left = together && !stands(txn, &old.target);
         let old = old.target.candidate();
         let keep = mode == RetargetMode::ChooseNew;
-        let optional = keep && txn.viewer_candidate(chooser, old.clone()).is_err();
-        if optional && options.iter().any(|choices| choices.contains(&old)) {
+        let unseen = keep && txn.viewer_candidate(chooser, old.clone()).is_err();
+        if unseen && options.iter().any(|choices| choices.contains(&old)) {
             return Err("a legal alternative has no permitted target handle".into());
         }
-        if keep && !optional {
+        if keep && !unseen && !left {
             choices.push(old);
         }
+        let optional = keep && (unseen || left || broken.contains(slot));
         let allowed = choices
             .into_iter()
             .map(|choice| {
@@ -402,12 +418,6 @@ pub(super) fn tuple_offer(
         let own: Vec<usize> = (0..original.len())
             .filter(|index| original[*index].0 == spec.slot)
             .collect();
-        let kept = (own.iter())
-            .map(|index| original[*index].1.target.candidate())
-            .collect();
-        if !txn.holds_together(by, spec, kept)? {
-            return Ok(None);
-        }
         let members: Vec<u32> = (own.iter())
             .flat_map(|index| slots[*index].allowed.iter().copied())
             .collect();
@@ -418,12 +428,12 @@ pub(super) fn tuple_offer(
             .collect();
         rules.extend(txn.together_rule(by, spec, own, &candidates, &members)?);
     }
-    Ok(Some(txn.decision(
+    Ok(txn.decision(
         chooser,
         Reason::ResolveEntityChoice,
         candidates,
         Shape::Pick { slots, rules },
-    )))
+    ))
 }
 
 /// CR 115.7d, 707.10c: the legal targets each of these picks could change to.
@@ -443,6 +453,13 @@ pub(super) fn alternatives(
             Ok(legal)
         })
         .collect()
+}
+
+/// Whether a target is still where it was announced.
+fn stands(txn: &RulesTxn, target: &AnnouncedTarget) -> bool {
+    target
+        .object()
+        .is_none_or(|object| txn.current(object).is_ok())
 }
 
 pub(super) fn changed_target(

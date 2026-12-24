@@ -95,6 +95,13 @@ pub(crate) fn relations(
     let mut atoms = vec![];
     match filter.attached_to.as_deref() {
         None => {}
+        // CR 303.4: a plural that names no other object is the enchanted player.
+        Some(ast::DamageHistoryPredicateSourceTo::ObjectRef(host))
+            if matches!(**host, ast::ObjectRef::Them(_))
+                && crate::references::names_source(host) =>
+        {
+            return Err(operand("filter", "attached_to:player"));
+        }
         Some(ast::DamageHistoryPredicateSourceTo::ObjectRef(host)) => {
             atoms.push(Atom::AttachedTo { host: name(host)? });
         }

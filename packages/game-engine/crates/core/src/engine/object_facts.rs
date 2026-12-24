@@ -327,6 +327,18 @@ impl RulesTxn {
             Relation::Blocked => blocks(other, object.id),
         }
     }
+
+    /// CR 608.2b, 608.2h: whether `object` stood so to another that has left
+    /// since, by what that one last was; in combat, only while it still is.
+    pub(super) fn was_related(&self, object: ObjectId, how: Relation, last: &ObjectBefore) -> bool {
+        let rules = &self.state.rules;
+        let opposed = || last.combat.opposed.contains(&object);
+        match how {
+            Relation::Attached => last.bearing.iter().any(|row| row.object == object),
+            Relation::Blocking => rules.blocking_creatures.contains(&object) && opposed(),
+            Relation::Blocked => rules.combat.iter().any(|row| row.attacker == object) && opposed(),
+        }
+    }
 }
 
 fn same_incarnation(left: ObjectId, right: ObjectId) -> bool {

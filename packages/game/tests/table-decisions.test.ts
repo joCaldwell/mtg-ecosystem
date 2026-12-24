@@ -122,6 +122,19 @@ test('a tap draft can go over the required power and unmark a contributor', () =
   assert.deepEqual(click(request, pick, over, 'b-c'), short);
 });
 
+test('a group with a total cap says how much of it is used', () => {
+  const request: Decision = {
+    token: 't', player: 0, reason: { reason: 'targets', specs: [] } as unknown as Decision['reason'],
+    candidates: labels.map(({handle}) => ({ candidate: 'object', object: handle })),
+    shape: { shape: 'pick', slots: [{ role: { role: 'target', spec: 0 }, subject: null, allowed: [0, 1, 2], min: 0, max: 3, repeat: false }],
+      rules: [{ rule: 'weight_at_least', weights: ['-3', '-2', '-6'], min: '-8' }] },
+  };
+  const pick = tablePick(request, labels, null)!;
+  const both = click(request, pick, click(request, pick, emptyTableDraft(request), 'h-a')!, 'h-b')!;
+  assert.equal(tableProgress(request, both), '2 chosen · total 5 of 8');
+  assert.equal(click(request, pick, both, 'b-c'), null);
+});
+
 test('a cost counts its picks and refuses one more object the outer payment still needs', () => {
   const request: Decision = {
     token: 'tap', player: 0, reason: { reason: 'chosen_object_cost', action: 'tap' },

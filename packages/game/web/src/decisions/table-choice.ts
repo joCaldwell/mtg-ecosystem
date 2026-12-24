@@ -633,7 +633,11 @@ export function tableProgress(request: Decision, draft: TableDraft): string {
   const [done, least, most] = joint?.rule === 'filled' ? [filledSlots(joint.slots), joint.min, joint.max]
     : slots.length > 1 && slots.every((slot) => slot.max === 1) ? [filledSlots(slots.map((_, i) => i)), slots.filter((slot) => slot.min > 0).length, slots.length]
     : [draft.reduce((n, picks) => n + picks.length, 0), slots.reduce((n, slot) => n + slot.min, 0), tableMost(request)];
-  return least >= most && most <= 99 ? `${done} of ${most}` : `${done} chosen`;
+  const chosen = least >= most && most <= 99 ? `${done} of ${most}` : `${done} chosen`;
+  // CR 601.2c: "with total mana value 8 or less" says how much of it is used.
+  const cap = request.reason.reason === 'chosen_object_cost' ? undefined : shape?.rules.find((rule): rule is WeightRule => rule.rule === 'weight_at_least' && onlyCosts(rule) && rule.weights.some((weight) => BigInt(weight) < -1n));
+  const used = cap && pickedWeight(cap.weights, draft);
+  return cap && used != null ? `${chosen} · total ${-used} of ${-BigInt(cap.min)}` : chosen;
 }
 
 /** Repeated instructions show both the round and its draft, e.g. "Round 1 of 3 · 2 chosen". */

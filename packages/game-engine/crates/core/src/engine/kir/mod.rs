@@ -602,7 +602,7 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
                 .map(|card| match card {
                     described::Found::Now(card) => txn.color_layer(card.id),
                     described::Found::Last(card) => {
-                        Ok(std::borrow::Cow::Borrowed(&card.characteristics))
+                        Ok(std::borrow::Cow::Owned(card.into_owned().characteristics))
                     }
                 })
                 .collect::<Result<Vec<_>, _>>()?;

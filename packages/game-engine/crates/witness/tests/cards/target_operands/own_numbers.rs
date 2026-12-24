@@ -9,6 +9,8 @@ const RESCUE: &str = record!("54917578-9493-499e-b200-51d5cf7978ff");
 const ROLLING_THUNDER: &str = record!("9c47888b-28a5-4c43-9ee4-a9059e3c367d");
 const MARCH: &str = record!("9d2b9f3b-9ba1-4f28-8cd9-490803190e24");
 const DECOMPOSE: &str = record!("12c2b6bb-05f8-4291-b9a5-c4ddb7a69b9e");
+const CREMATE: &str = record!("c6a2e410-b182-48d1-aeb2-bc8de27e9cd2");
+const TWINCAST: &str = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
 const TRYSTANS_COMMAND: &str = record!("ecc4e230-a546-4cb4-987c-87300060bbe2");
 const LOAMING_SHAMAN: &str = record!("cf7352bf-3971-4bb7-88b9-65ab9a219289");
 const BLOSSOMING_CALM: &str = record!("489a60f1-83f8-465b-918f-7d63d4f76d14");
@@ -97,6 +99,16 @@ fn a_group_satisfies_its_own_condition() {
     assert!(takes(&mut g, &[3]) && takes(&mut g, &[4, 5]) && !takes(&mut g, &[3, 4]));
     exec(&mut g, "t 4,5; pay 1,2; restore; settle");
     check(&g, "zone 3=G0; zone 4=E; zone 5=E");
+
+    // CR 707.10c: a target that has left is compared with nothing.
+    mtg_witness::run(
+        &[DECOMPOSE, CREMATE, TWINCAST],
+        "any; 0H Decompose; 0H Twincast; 1H Cremate; 1G Grizzly Bears*3; 0B Swamp*2; 0B Island*2; 1B Swamp; \
+         libs Island*6",
+        "cast 0; t 3,4; pay 6,7; cast 1; t s0; pay 8,9; pass; cast 2; t 3; pay 10; to_choice; recover; t 5|4; \
+         settle",
+        "zone 3=E; zone 4=E; zone 5=E",
+    );
 }
 
 /// CR 601.2c, 608.2b, 701.24d: "target player ... target cards from their

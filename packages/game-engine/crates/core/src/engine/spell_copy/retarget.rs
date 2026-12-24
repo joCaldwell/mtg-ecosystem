@@ -161,7 +161,7 @@ fn retarget_request(
     if !can_change_targets(program, &original, &options) {
         return Ok(None);
     }
-    tuple_offer(txn, chooser, &by, program, &original, options, mode)
+    tuple_offer(txn, chooser, &by, program, &original, options, mode).map(Some)
 }
 
 /// The old tuple is a valid assignment for the distinct edges. Try each

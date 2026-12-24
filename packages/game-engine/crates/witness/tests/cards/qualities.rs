@@ -19,6 +19,10 @@ const CLEMENT: &str = record!("57ce5ebd-cfac-4bb9-b010-04d0c285be27");
 const REMEMBRANCE: &str = record!("02d0b0fd-ff73-4e26-be44-d85c743d51e4");
 const MARTYRS_BOND: &str = record!("7de8ffa5-f6e5-4987-b3f8-6d6fc83f8fa8");
 const COLFENOR: &str = record!("90dd050d-f58d-4590-9fc7-af624ee4a13f");
+const TINDER_WALL: &str = record!("dd2f698c-b3b4-4dc8-9950-9be03ca7dc9e");
+const WYLETH: &str = record!("35bef4d3-4473-4265-86b0-f1393c82fd1d");
+const SUN_CLASP: &str = record!("cb8f5ee4-285a-4c37-adcb-514b3e4bdad3");
+const RUNED_STALACTITE: &str = record!("1c169307-71f5-4679-8b5a-d60c1109b9db");
 
 #[test]
 fn qualities_and_relations_are_read_where_things_are_described() {
@@ -92,6 +96,20 @@ fn qualities_and_relations_are_read_where_things_are_described() {
             "any; 0B Grizzly Bears; 0B Arc Spitter; 0B Mountain*2; 1B Grizzly Bears; 1B Llanowar Elves; libs Island*6",
             "act 1; t 0; pay 2; settle; atk 0->1; pass 4; blk 5->0; act_grant 0; chk offer_objs=5; t 5; pay 3; settle",
             "zone 5=G1; life 1=40",
+        ),
+        (
+            "CR 608.2b: the creature a sacrificed wall was blocking stays its target",
+            &[TINDER_WALL],
+            "any; 0B Grizzly Bears; 1B Tinder Wall; 1B Mountain; libs Island*6",
+            "atk 0->1; blk 1->0; pass; act 1; t 0; pay 2; settle",
+            "zone 0=G0; zone 1=G1; life 1=40",
+        ),
+        (
+            "CR 608.2h: what was attached to a creature that died is still counted",
+            &[WYLETH, SUN_CLASP, RUNED_STALACTITE],
+            "any; 0B Wyleth, Soul of Steel; 0H Sun Clasp; 0B Runed Stalactite; 0B Plains*4; 1H Murder; 1B Swamp*3; libs Island*6",
+            "play 1 t=0 pay=3,4; act 2; t 0; pay 5,6; settle; atk 0->1; req; chk stack=1; pass 1; cast 7; t 0; pay 8,9,10; settle",
+            "zone 0=G0; zone 1=G0; attach 2=-; hand 0=2",
         ),
         (
             "CR 708.2, 201.2a: a face-down creature shares no name",

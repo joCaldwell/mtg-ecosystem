@@ -19,6 +19,8 @@ enum Known<'a> {
     Stands {
         how: Relation,
         others: Vec<ObjectId>,
+        /// The one it names as it last was, once that has left.
+        last: Option<Box<ObjectBefore>>,
     },
     Shares(SharedValues<'a>),
     /// Nothing says what it names.
@@ -112,6 +114,19 @@ impl<'a> Meaning<'a> {
         self.holds(txn, &txn.before_facts(facts, None), facts.into())
     }
 
+    /// What was attached to a permanent it names that has left since.
+    fn last_attached(&self) -> impl Iterator<Item = &ObjectBefore> {
+        let lasts = self.known.iter().filter_map(|(_, known)| match known {
+            Known::Stands {
+                how: Relation::Attached,
+                last,
+                ..
+            } => last.as_deref(),
+            _ => None,
+        });
+        lasts.flat_map(|last| &last.bearing)
+    }
+
     /// What a term that reads more than the thing itself answers for it.
     pub(super) fn answer(
         &self,
@@ -143,10 +158,12 @@ impl<'a> Meaning<'a> {
                     .into()
             }
             Known::Objects { named, other } => (named.contains(&thing.id) != *other).into(),
-            Known::Stands { how, others } => {
+            Known::Stands { how, others, last } => {
                 let row = txn.current(thing.id);
-                row.is_ok_and(|row| others.iter().any(|&other| txn.is_related(row, *how, other)))
-                    .into()
+                let now = row
+                    .is_ok_and(|row| others.iter().any(|&other| txn.is_related(row, *how, other)));
+                let last = last.as_deref();
+                (now || last.is_some_and(|last| txn.was_related(thing.id, *how, last))).into()
             }
             Known::Shares(values) => values.shared_by(facts).into(),
             Known::Unknown => Tri::Unknown,
@@ -243,27 +260,53 @@ impl<'a> Binder<'a> {
                     None => continue,
                     // CR 301.5, 303.4, 509.1g, 608.2c: "attached to it" reads
                     // what the pronoun names; a missing one leaves nothing.
-                    Some((how, other)) => match (self.task, self.frame) {
-                        (Some(task), _) => match txn.evaluated_object(task, other)? {
-                            Resolved::Present(other) => Known::Stands {
-                                how,
-                                others: vec![other],
+                    Some((how, other)) => {
+                        let last = self.departed(txn, other)?;
+                        let others = match (self.task, self.frame) {
+                            (Some(task), _) => match txn.evaluated_object(task, other)? {
+                                Resolved::Present(other) => Some(vec![other]),
+                                Resolved::Absent(_) if last.is_some() => Some(vec![]),
+                                Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
                             },
-                            Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
-                        },
-                        (None, frame) => match self.objects(txn, other)? {
-                            Some(others) if others.is_empty() && frame.is_some() => {
-                                return Ok(Resolved::Absent(AbsentReason::Unattached));
-                            }
-                            Some(others) => Known::Stands { how, others },
-                            None => Known::Unknown,
-                        },
-                    },
+                            (None, frame) => match self.objects(txn, other)? {
+                                Some(others) if others.is_empty() && frame.is_some() => {
+                                    return Ok(Resolved::Absent(AbsentReason::Unattached));
+                                }
+                                others => others,
+                            },
+                        };
+                        others.map_or(Known::Unknown, |others| Known::Stands { how, others, last })
+                    }
                 },
             };
             known.push((atom.clone(), meaning));
         }
         Ok(Resolved::Present(()))
+    }
+
+    /// CR 608.2b, 608.2h: the permanent `other` names as it last was, when
+    /// it has left.
+    fn departed(&self, txn: &RulesTxn, other: &Ref) -> Result<Option<Box<ObjectBefore>>, String> {
+        let here = |id| {
+            txn.current(id)
+                .is_ok_and(|row| row.zone == Zone::Battlefield)
+        };
+        let kept = match other {
+            Ref::Source if self.source.is_some_and(here) => false,
+            // Only something on the stack keeps what its source was.
+            Ref::Source => self.frame.is_some() || self.entry.is_some(),
+            Ref::EventObject { .. } => true,
+            Ref::Target { .. } => self.frame.is_some(),
+            Ref::Past { .. } => self.task.is_some(),
+            _ => false,
+        };
+        if !kept {
+            return Ok(None);
+        }
+        let last = self.measured(txn, other)?;
+        Ok(last
+            .filter(|last| last.zone == Zone::Battlefield && !here(last.object))
+            .map(Box::new))
     }
 
     /// CR 608.2h: a number a term compares with; `None` for X before it is
@@ -498,6 +541,16 @@ impl<'a> Binder<'a> {
                 found.push(Found::Now(row));
             }
         }
+        // CR 608.2h: what was attached to a permanent that has left counts as
+        // it was then, once it has left too.
+        if let Some(ZoneExpr::Battlefield) = zone {
+            for facts in meaning.last_attached() {
+                let here = (txn.current(facts.object)).is_ok_and(Object::present_on_battlefield);
+                if !here && meaning.holds(txn, &txn.frozen_event_fact(facts), facts.into())? {
+                    found.push(Found::Last(Cow::Owned(facts.clone())));
+                }
+            }
+        }
         if let Some(ZoneExpr::Graveyard { .. }) = zone {
             let left = (owners.iter()).filter_map(|owner| {
                 txn.state.rules.players[owner.0 as usize]
@@ -506,7 +559,7 @@ impl<'a> Binder<'a> {
             });
             for facts in left.flat_map(|left| &left.graveyard) {
                 if meaning.holds(txn, &txn.frozen_event_fact(facts), facts.into())? {
-                    found.push(Found::Last(facts));
+                    found.push(Found::Last(Cow::Borrowed(facts)));
                 }
             }
         }
@@ -600,8 +653,7 @@ impl RulesTxn {
 }
 
 /// An object a measured set names, as it is now or as it last was.
-#[derive(Clone, Copy)]
 pub(in crate::engine) enum Found<'a> {
     Now(&'a Object),
-    Last(&'a ObjectBefore),
+    Last(Cow<'a, ObjectBefore>),
 }

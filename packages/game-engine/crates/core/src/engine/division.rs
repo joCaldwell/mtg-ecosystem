@@ -145,11 +145,16 @@ fn bind_division(txn: &mut RulesTxn, stack_id: StackId) -> Result<(), String> {
         .ok_or("missing divided group")?
         .slot;
     let allocations = input.allocations()?;
-    let named = (allocations.iter()).map(|(candidate, _)| (*candidate).clone());
-    if !named.eq((entry.targets.group(slot).iter()).map(|pick| pick.target.candidate())) {
-        return Err("divided candidate is not a target".into());
-    }
-    let shares = allocations.into_iter().map(|(_, share)| share).collect();
+    // The answer names them in the order they were offered in.
+    let shares = (entry.targets.group(slot).iter())
+        .map(|pick| {
+            let target = pick.target.candidate();
+            let share = allocations.iter().find(|(named, _)| **named == target);
+            share.map(|(_, share)| share.clone())
+        })
+        .collect::<Option<Vec<_>>>()
+        .filter(|shares| shares.len() == allocations.len())
+        .ok_or("divided candidate is not a target")?;
     store_division(txn, stack_id, slot, shares)
 }
 

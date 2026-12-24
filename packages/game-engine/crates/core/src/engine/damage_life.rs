@@ -170,6 +170,16 @@ fn retain_damage_control_facts(txn: &mut RulesTxn, fact: &ObjectBefore) {
     });
 }
 fn object_before(txn: &RulesTxn, object: ObjectId) -> Result<ObjectBefore, String> {
+    let mut facts = own_facts(txn, object)?;
+    if facts.zone == Zone::Battlefield && facts.phased_out.is_none() {
+        facts.bearing = (txn.state.rules.objects.values())
+            .filter(|row| row.present_on_battlefield() && row.is_attached_to(object))
+            .map(|row| own_facts(txn, row.id))
+            .collect::<Result<_, _>>()?;
+    }
+    Ok(facts)
+}
+fn own_facts(txn: &RulesTxn, object: ObjectId) -> Result<ObjectBefore, String> {
     let o = txn.current(object)?;
     if o.exiled_face_down.is_some() {
         return Err("face-down exiled card has no characteristics".into());
@@ -182,9 +192,15 @@ fn object_before(txn: &RulesTxn, object: ObjectId) -> Result<ObjectBefore, Strin
             unblocked: txn.unblocked_attacker(|attacker| attacker == object),
             blocked: attack.is_some_and(|attack| attack.blocked),
             blocking: txn.state.rules.blocking_creatures.contains(&object),
+            opposed: match attack {
+                Some(attack) => attack.blockers.clone(),
+                None => (txn.state.rules.combat.iter())
+                    .filter(|row| row.blockers.contains(&object))
+                    .map(|row| row.attacker)
+                    .collect(),
+            },
         },
-        equipped: txn.bears(o, "Equipment")?,
-        enchanted: txn.bears(o, "Aura")?,
+        bearing: vec![],
         base: (base != BaseStats::of(&characteristics)).then_some(base),
         attacked: attack.and_then(Attacker::destination),
         entry_selection: o.entry_selection.clone(),

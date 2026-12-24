@@ -598,7 +598,6 @@ fn together_rule(
     let Some(together) = &spec.together else {
         return Ok(None);
     };
-    // A kept original may be gone; it is compared with nothing.
     let object = |index: usize| match candidates[index] {
         Candidate::Object { object } if members.contains(&(index as u32)) => {
             txn.current(object).ok()
