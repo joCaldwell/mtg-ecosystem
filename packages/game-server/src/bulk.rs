@@ -180,7 +180,7 @@ pub fn projection_indexed(
     }
     let bulk = artifact.catalog().catalog();
     let mut catalog = match start {
-        MatchStart::Decks(config) => {
+        MatchStart::Decks { config, .. } => {
             admissible(artifact, &config.decks)?;
             let rows = config.decks.iter().flat_map(|deck| &deck.cards);
             let ids: BTreeSet<_> = rows.map(|row| row.oracle_id.as_str()).collect();

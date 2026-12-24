@@ -5,6 +5,7 @@
 //! receives the latest publication of each kind (a full view), exactly as a
 //! resume does, and the table log loses the plays in between.
 use crate::protocol::{StreamEntry, StreamPage};
+use crate::start::CardLooks;
 use crate::views::{Encoded, LatestPayload, Staged, WirePayload};
 use mtg_core::CommittedObservation;
 use std::{collections::VecDeque, fmt::Write as _, sync::Arc};
@@ -60,6 +61,8 @@ pub struct Recent {
     latest: [[Option<Stamped>; 3]; 4],
     /// Each seat's latest view, the base its next changes are computed from.
     views: [Option<CommittedObservation>; 4],
+    /// What every one of those views puts on the cards it shows.
+    looks: CardLooks,
 }
 impl Default for Recent {
     fn default() -> Self {
@@ -69,10 +72,20 @@ impl Default for Recent {
             budget: RING_BYTES,
             latest: Default::default(),
             views: Default::default(),
+            looks: Default::default(),
         }
     }
 }
 impl Recent {
+    pub fn with_looks(looks: CardLooks) -> Self {
+        Self {
+            looks,
+            ..Self::default()
+        }
+    }
+    pub(crate) fn looks(&self) -> &CardLooks {
+        &self.looks
+    }
     #[doc(hidden)]
     pub fn view(&self, seat: usize) -> Option<&CommittedObservation> {
         self.views[seat].as_ref()

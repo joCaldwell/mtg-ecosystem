@@ -1086,7 +1086,10 @@ mod lifecycle {
             server_build_id: mtg_server::SERVER_BUILD_ID.clone(),
             catalog_sha256: p.catalog_sha256.clone(),
             deck_sha256: "b".repeat(64),
-            start: BindingStart::Decks(p.decks.clone()),
+            start: BindingStart::Decks {
+                decks: p.decks.clone(),
+                looks: Default::default(),
+            },
             human_origin: "http://127.0.0.1:8787".into(),
         }
     }
@@ -1103,7 +1106,7 @@ mod lifecycle {
         b.catalog_sha256.push('0');
         assert!(check(&b).is_err());
         let mut b = binding();
-        let BindingStart::Decks(decks) = &mut b.start else {
+        let BindingStart::Decks { decks, .. } = &mut b.start else {
             unreachable!()
         };
         decks[3].cards[0].count = 0;
@@ -2600,7 +2603,8 @@ mod worker {
             mtg_core::board_catalog(&catalog(), &board).unwrap(),
             [3; 32],
         );
-        let start = MatchStart::Board { board, seed };
+        let looks = Default::default();
+        let start = MatchStart::Board { board, looks, seed };
         let temp = Temp::new();
         let mut worker = Worker::create(&temp.pod(), cards, start, "a1", Instant::now()).unwrap();
         let mut id = 0;
@@ -2675,7 +2679,8 @@ mod worker {
         let cards = board_cards(composed, &[FOOD_MAKER], &board("1"));
         let board = |damage| {
             let (board, seed) = (Box::new(board(damage)), [3; 32]);
-            MatchStart::Board { board, seed }
+            let looks = Default::default();
+            MatchStart::Board { board, looks, seed }
         };
         let temp = Temp::new();
         // CR 704.5g: the first check would destroy it.
@@ -2844,7 +2849,11 @@ mod worker {
         let mut worker = Worker::create(
             &temp.pod(),
             cards.clone(),
-            MatchStart::Board { board, seed },
+            MatchStart::Board {
+                board,
+                looks: Default::default(),
+                seed,
+            },
             "a1",
             Instant::now(),
         )
@@ -3296,6 +3305,7 @@ mod worker {
             let cards = board_cards(ir, &extra, &board);
             let start = MatchStart::Board {
                 board: Box::new(board),
+                looks: Default::default(),
                 seed: [3; 32],
             };
             let temp = Temp::new();
@@ -4259,7 +4269,7 @@ mod worker {
         binding.id = src_id.clone();
         let profile = mtg_core::match_profile(&binding.profile).unwrap();
         let cat = profile.catalog();
-        let cfg = MatchStart::Decks(
+        let cfg = MatchStart::from(
             mtg_core::MatchConfig::for_profile(&profile.name, [7u8; 32], PlayerId(0)).unwrap(),
         );
         for (name, body) in [
