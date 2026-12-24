@@ -6,7 +6,7 @@ import { boardCard, PlayLines, useLineMarks, type LineMark } from './PlayLines.t
 
 /** From this many lines on, only the pointed-at creature's show: more than
  * that at once can't be followed. */
-const CROWDED = 7;
+const CROWDED = 9;
 /** One colour for each attacker, told apart on any playmat and from the seats'. */
 const COLORS = ['#7fc8ff', '#ffc857', '#ff8fa8', '#8fe08a', '#c8a4ff', '#ff9d5c', '#5fe0d0', '#f2efe6'];
 
