@@ -94,9 +94,19 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
         {
             return (prompt, "Choose", "Choose none");
         }
-        Some(split) if split.pile_partition().is_some() => {
+        Some(split) if split.separates() => {
+            let permanents = matches!(
+                split.separated(),
+                Some(SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    ..
+                })
+            );
             return (
-                "Choose cards for the first pile",
+                match permanents {
+                    true => "Choose permanents for the first pile",
+                    false => "Choose cards for the first pile",
+                },
                 "Make pile",
                 "Leave pile empty",
             );
@@ -115,7 +125,7 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
             // CR 700.3: who separates the cards, or picks one of the piles.
             let action = match body.as_ref() {
                 Node::ForEach { body, .. } => Some(body),
-                _ => None,
+                _ => Some(body),
             };
             // CR 702.116a: a token copy for each chosen player, attacking them.
             if let Some(Verb::CreateTokens {
@@ -132,9 +142,9 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
                 };
                 return (prompt, "Create", "Create none");
             }
-            let prompt = if action.is_some_and(|node| node.pile_partition().is_some()) {
+            let prompt = if action.is_some_and(|node| node.separates()) {
                 "Choose an opponent to make the piles"
-            } else if action.is_some_and(|node| node.pile_pair().is_some()) {
+            } else if action.is_some_and(|node| node.pile_first().is_some()) {
                 "Choose an opponent to pick a pile"
             } else if matches!(players, PlayerExpr::OpponentsOf { .. }) {
                 "Choose an opponent"
@@ -151,6 +161,18 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
                 },
             ..
         }) => return ("Choose a source of damage", "Choose", "Choose none"),
+        // CR 701.38b: a vote for one of several objects.
+        Some(Node::Choose {
+            chooser: ChoiceBy::Each { vote: true, .. },
+            domain: ChoiceDomain::Objects { .. },
+            ..
+        }) => {
+            let prompt = match from_battlefield(node) {
+                true => "Vote for a permanent",
+                false => "Vote for a card",
+            };
+            return (prompt, "Vote", "No vote");
+        }
         // CR 608.2c: what is chosen stays; the rest are acted on.
         Some(Node::Choose {
             chooser: ChoiceBy::Decision { .. },
@@ -270,7 +292,7 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
             // CR 608.2d: the instructed player acts on their own objects,
             // even while another player's spell or ability is resolving.
             let other = matches!(node, Some(Node::Choose {
-                    chooser: ChoiceBy::Decision { player },
+                    chooser: ChoiceBy::Decision { player, .. },
                     domain: ChoiceDomain::Objects { .. },
                     ..
                 }) if player.is_target() || player.is_event_player());
@@ -324,6 +346,9 @@ pub(super) fn offer(prompt: &str, yes: &str, no: &str) -> Offer {
 
 /// CR 608.2d: what an offered step acts on, in the filter's own words.
 fn named_step(verb: &Verb) -> Option<String> {
+    if let Some(amount) = accepted_damage(verb) {
+        return Some(format!("Take {} damage?", amount.as_fixed()?));
+    }
     let noun = |what: &SetExpr| match what {
         SetExpr::Matching {
             zone: ZoneExpr::Battlefield,
@@ -357,6 +382,26 @@ fn named_step(verb: &Verb) -> Option<String> {
         _ => return None,
     };
     Some(words + "?").filter(|words| words.chars().count() <= PROMPT_LIMIT)
+}
+
+/// CR 608.2d: the damage dealt to each player who agreed to it.
+fn accepted_damage(verb: &Verb) -> Option<&mtg_contracts::kir::Amount> {
+    use mtg_contracts::kir::{DamageHit, DamageTo};
+    let Verb::Damage { hits, .. } = verb else {
+        return None;
+    };
+    let [DamageHit { to, amount }] = hits.as_slice() else {
+        return None;
+    };
+    matches!(
+        to.as_slice(),
+        [DamageTo::Players {
+            players: PlayerExpr::Is {
+                who: Ref::BoundVar { .. }
+            }
+        }]
+    )
+    .then_some(amount)
 }
 
 /// The specific words for a step's action, or `None` when it has none.
@@ -441,6 +486,9 @@ fn plain_words(step: &Node) -> Option<Selection> {
         Some(Destroy { .. }) => ("Destroy it?", "Destroy", "Leave in play"),
         Some(Move { to, .. }) => move_words(to),
         Some(Shuffle { .. }) => ("Shuffle the library?", "Shuffle", "Keep order"),
+        Some(verb @ Damage { .. }) if accepted_damage(verb).is_some() => {
+            ("Take damage?", "Take damage", "Refuse")
+        }
         Some(Damage { .. }) => ("Deal damage?", "Deal damage", "Skip damage"),
         Some(Attach { .. }) => ("Attach it?", "Attach", "Skip attachment"),
         Some(TransferCounters { amount, .. }) if amount.as_fixed() == Some(&Quantity::from(1)) => {
@@ -562,7 +610,7 @@ pub(super) fn performed_by(chooser: &PlayerExpr, step: &Node) -> bool {
     let verb = match step {
         Node::Do(verb) => verb,
         Node::Choose {
-            chooser: ChoiceBy::Decision { player },
+            chooser: ChoiceBy::Decision { player, .. },
             ..
         } => return player == chooser,
         _ => return false,

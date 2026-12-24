@@ -144,6 +144,8 @@ export interface PlayReserveMana {
   readonly note?: string | undefined;
   /** What one click pays with it, in words; null when it can pay nothing now. */
   readonly pays: string | null;
+  /** Why it can pay nothing now. */
+  readonly idle?: string | undefined;
   /** It pays the part of the cost being pointed at. */
   readonly lit?: boolean;
 }
@@ -154,8 +156,8 @@ export interface PlayReserveMana {
 export function PlayManaReserve({ mana, label, onUse }: { mana: readonly PlayReserveMana[]; label: string; onUse: (key: string) => void }) {
   if (!mana.length) return null;
   return <span className={styles.chips} role="group" aria-label={label} data-play-pool="">
-    {mana.map(({ key, color, amount, word, note, pays, lit }) => {
-      const title = [`${MANA_NAMES[color]} mana, ${amount} in reserve`, note && spokenMana(note), pays && `pays ${pays}`].filter(Boolean).join(', ');
+    {mana.map(({ key, color, amount, word, note, pays, idle, lit }) => {
+      const title = [`${MANA_NAMES[color]} mana, ${amount} in reserve`, note && spokenMana(note), pays ? `pays ${pays}` : !amountIsZero(amount) && idle].filter(Boolean).join(', ');
       return <button key={key} type="button" className={`${styles.chip} ${styles.reserve}`} data-zero={amountIsZero(amount) || undefined}
         data-lit={lit || undefined} title={title} aria-label={title} aria-disabled={!pays || undefined} onMouseDown={(e) => e.preventDefault()} onClick={() => { if (pays) onUse(key); }}>
         <PlayManaSymbol symbol={color} /><span className={styles.count}>{amount}</span>{word && <span className={styles.word}><PlayManaText text={word} /></span>}

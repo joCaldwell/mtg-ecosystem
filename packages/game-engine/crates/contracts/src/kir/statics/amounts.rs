@@ -86,13 +86,13 @@ pub(in crate::kir) enum Read<'a> {
 /// A number a static ability reads: where, when and for what.
 #[derive(Clone, Copy)]
 pub(in crate::kir) struct Counting<'a> {
-    pub site: Site<'a>,
+    pub site: Site,
     pub read: Read<'a>,
 }
 
 impl<'a> Counting<'a> {
     /// CR 611.3a, 614.12: an "as long as", or an entry's "if".
-    fn condition(site: Site<'a>) -> Self {
+    fn condition(site: Site) -> Self {
         Self {
             site,
             read: Read::Condition,
@@ -111,21 +111,21 @@ impl<'a> Counting<'a> {
     }
 
     /// CR 604.3, 613.4: read as its layer begins.
-    fn layered(read: Read<'a>, layer: Layer, chooser: Option<&'a crate::Definition>) -> Self {
+    fn layered(read: Read<'a>, layer: Layer, source: Option<&crate::Definition>) -> Self {
         Self {
             site: Site {
-                chooser,
+                links: source.map(Links::of).unwrap_or_default(),
                 ..Site::permanents(Moment::Below(layer))
             },
             read,
         }
     }
 
-    pub fn defining(source: Option<&'a crate::Definition>) -> Self {
+    pub fn defining(source: Option<&crate::Definition>) -> Self {
         Self::layered(Read::Define, Layer::PowerToughnessSet, source)
     }
 
-    pub fn modifying(source: Option<&'a crate::Definition>, member: Option<u32>) -> Self {
+    pub fn modifying(source: Option<&crate::Definition>, member: Option<u32>) -> Self {
         Self::layered(Read::Modify(member), Layer::PowerToughnessModify, source)
     }
 
@@ -286,6 +286,10 @@ impl Knows for Counting<'_> {
             Ask::Held(Held::Payments(options)) => {
                 matches!(self.read, Read::Entry(own) if counts_repeatable(own, options))
             }
+            // CR 702.155b: "the chosen number of lore counters".
+            Ask::Held(Held::Number(of)) if matches!(self.read, Read::Entry(_)) => {
+                self.site.links.answers(of, ValueKind::Number)
+            }
             Ask::Held(Held::Number(_) | Held::Votes | Held::Share | Held::Targets) => false,
         })
     }
@@ -307,6 +311,7 @@ impl Knows for Counting<'_> {
             Fact::Among { player, players } => *player == PlayerExpr::active() && bound(players),
             Fact::Designated { players } => bound(players),
             Fact::DayNight => true,
+            Fact::Word { of } => !self.site.entering && of.answer_link().is_some(),
             Fact::Decision { .. } | Fact::Attackers { .. } | Fact::Phase { .. } => false,
         })?;
         Ok(Answer::sure(

@@ -51,6 +51,10 @@ pub enum Fact<'a> {
         phase: PhaseKind,
     },
     DayNight,
+    /// CR 607.2d, 607.2m: whether a word was the answer.
+    Word {
+        of: &'a Ref,
+    },
 }
 
 impl Fact<'_> {
@@ -63,6 +67,7 @@ impl Fact<'_> {
             Self::Attackers { .. } => "declared_attackers",
             Self::Phase { .. } => "current_phase",
             Self::DayNight => "day_night",
+            Self::Word { .. } => "chosen_word",
         }
     }
 }
@@ -145,6 +150,7 @@ fn parts(site: &impl Knows, cond: &Cond, negated: bool) -> Result<(), KirError> 
         Cond::DeclaredAttackers { defender, .. } => Fact::Attackers { defender },
         Cond::CurrentPhase { phase, .. } => Fact::Phase { phase: *phase },
         Cond::DayNight { .. } => Fact::DayNight,
+        Cond::ChoseWord { of, .. } => Fact::Word { of },
     };
     leaf(site.states(fact)?)
 }

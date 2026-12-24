@@ -213,6 +213,9 @@ impl Walk<'_, '_> {
                 Ok(())
             }
             Cond::CurrentPhase { .. } | Cond::DayNight { .. } => Ok(()),
+            Cond::ChoseWord { of, .. } => {
+                self.expect(of, &[RefKind::Word], "chosen word").map(|_| ())
+            }
         }
     }
 
@@ -280,6 +283,10 @@ impl Walk<'_, '_> {
                     false => FoundOn::CARD,
                 }
             }
+            // CR 608.2c: the one object an enclosing choice took.
+            Ref::BoundVar { id } if self.single_vars.contains(id) => {
+                FoundOn::PERMANENT.or(FoundOn::CARD)
+            }
             // CR 608.2h: a cost or an earlier step may have acted on either.
             Ref::Past {
                 role: StepRole::Objects,
@@ -323,9 +330,7 @@ impl Walk<'_, '_> {
                 } => {
                     walk.direct_sequence_member
                         && walk.player_group.is_none()
-                        && walk
-                            .producer(*id)
-                            .is_some_and(|step| step.settled_group_movement)
+                        && walk.producer(*id).is_some_and(|step| step.settled_players)
                 }
                 PlayerExpr::OpponentsOf { player } => always_present(walk, player),
                 // A filter can exclude its member when a read is absent.

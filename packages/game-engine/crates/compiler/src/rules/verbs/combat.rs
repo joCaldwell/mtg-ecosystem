@@ -165,7 +165,9 @@ fn permanent(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Ref, Failure>
             attached_host(cx, what, TargetRequirement::AdmittedCreature)?.expect("an attached host")
         }
         // CR 400.7: the permanent a pronoun names, never a moved one.
-        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::permanent(cx, what)?,
+        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::ChoiceResult(_) => {
+            referent::permanent(cx, what)?
+        }
         other => return Err(operand("combat_rule_recipient", variant(other))),
     })
 }

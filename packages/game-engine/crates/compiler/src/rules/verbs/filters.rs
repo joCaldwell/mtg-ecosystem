@@ -258,6 +258,15 @@ pub(super) fn pilot_filter_relative(
         .map(|clause| crate::operands::zone_change_history(&clause, None, "filter"))
         .transpose()?;
     let measured = match greatest {
+        // The least of nothing is no number, so the set is its own population.
+        Some(least) if least.end == kir::Extremum::Least => {
+            if least.population() != least.rest {
+                return Err(operand("filter", "least:population"));
+            }
+            let population = pilot_measure_filter(cx, least.among, relative_player)?;
+            let member = cx.vars.bind();
+            vec![least.compare(member.id(), SetExpr::battlefield(population))?]
+        }
         Some(greatest) => {
             let property = greatest.property;
             let value = cx.number_of(&property.comparison.value, relative_player)?;
@@ -341,8 +350,8 @@ pub(super) fn graveyard_filter(
         // CR 404.1: each player's own graveyard, which the caller proved
         // ([`referent::each_graveyard`]), is every graveyard.
         Some(Owner::Their) if mover == Some(PlayerExpr::EachPlayer) => kir::ZoneExpr::Graveyards,
-        Some(Owner::Their | Owner::ThatPlayer) if let Some(of) = mover => {
-            kir::ZoneExpr::Graveyard { of }
+        Some(Owner::Their | Owner::ThatPlayer) if let Some(of) = &mover => {
+            kir::ZoneExpr::Graveyard { of: of.clone() }
         }
         Some(Owner::Any) => kir::ZoneExpr::Graveyards,
         owner => match moving::whose(cx, owner, None)? {
@@ -352,7 +361,17 @@ pub(super) fn graveyard_filter(
         },
     };
     let whole = filter;
-    let mut filter = filter.clone();
+    // CR 608.2h: "with the greatest power among" the cards of a graveyard.
+    let extreme = crate::operands::greatest_among(filter)?;
+    let mut filter = (extreme.as_ref()).map_or_else(|| filter.clone(), |of| of.rest.clone());
+    let extreme = extreme
+        .map(|of| {
+            let population = graveyard_filter(cx, of.among, mover.clone())?
+                .ok_or_else(|| operand("filter", "greatest:population"))?;
+            let member = cx.vars.bind();
+            of.compare(member.id(), population)
+        })
+        .transpose()?;
     let printed = filter.zone.take();
     // CR 400.7, 700.4: "put there from the battlefield this turn".
     let departed = filter
@@ -365,6 +384,7 @@ pub(super) fn graveyard_filter(
     let mut filter = lower_card_filter(&filter)?;
     filter.0.extend(terms);
     filter.0.extend(departed);
+    filter.0.extend(extreme);
     Ok(Some(SetExpr::Matching { zone, filter }))
 }
 

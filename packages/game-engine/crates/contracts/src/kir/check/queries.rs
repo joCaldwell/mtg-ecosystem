@@ -233,7 +233,7 @@ pub(super) fn scan_env() -> Env<'static> {
         // A reads scan admits nothing; definition admission decides it.
         cast_options: &[],
         given: None,
-        linked_type: true,
+        links: Links::any(),
         aura: true,
         granted: false,
         context: Context::Spell,
@@ -282,6 +282,9 @@ pub fn node_capabilities(node: &Node) -> BTreeSet<Capability> {
                 {
                     out.insert(Capability::ResolutionObjectChoiceV1);
                 }
+                (ChoiceBy::Each { vote: true, .. }, _) => {
+                    out.insert(Capability::VoteV1);
+                }
                 // CR 608.2d: a yes or no for each player is no object choice.
                 (ChoiceBy::Each { .. }, ChoiceDomain::Players { .. }) => {}
                 (ChoiceBy::Each { .. }, _)
@@ -306,9 +309,6 @@ pub fn node_capabilities(node: &Node) -> BTreeSet<Capability> {
                 }
                 (ChoiceBy::Random { .. }, ChoiceDomain::Objects { .. }) => {
                     out.insert(Capability::RandomChoiceV1);
-                }
-                (ChoiceBy::Vote { .. }, ChoiceDomain::Words { .. }) => {
-                    out.insert(Capability::VoteV1);
                 }
                 _ => {}
             }
@@ -345,7 +345,7 @@ fn visit_verbs_in<'a>(node: &'a Node, enter_triggers: bool, visit: &mut impl FnM
             visit_verbs_in(node, enter_triggers, visit)
         }
         Node::Choose {
-            domain: ChoiceDomain::Instructions { options },
+            domain: ChoiceDomain::Instructions { options, .. },
             body,
             ..
         } => {

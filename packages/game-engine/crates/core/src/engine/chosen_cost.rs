@@ -332,6 +332,18 @@ pub(super) fn asks_objects(txn: &RulesTxn, entry: &StackInstance) -> Result<bool
         .any(|(_, picked)| picked.is_none()))
 }
 
+/// The terms of `entry` whose objects are still to be chosen, drawn or taken.
+pub(super) fn terms_to_come(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+) -> Result<Vec<LockedTerm>, String> {
+    let terms = choosing(txn, entry)?.into_iter();
+    Ok(terms
+        .filter(|(_, picked)| picked.as_ref().is_none_or(Vec::is_empty))
+        .map(|(term, _)| term)
+        .collect())
+}
+
 /// The groups of the costs at the front that nobody is asked for, from
 /// `picks.len()` on.
 fn add_settled(picks: &mut Vec<Vec<ObjectId>>, terms: &[ChoosingTerm]) {
@@ -487,6 +499,19 @@ fn eligible_cost_objects(
     {
         return Ok(vec![]);
     }
+    // CR 607.2d: "a creature of the chosen type".
+    let told;
+    let cost = if cost.filters().any(Pred::reads_kept_answer) {
+        let kept = txn.kept(txn.current(source.ok_or("a choice kept by no object")?)?);
+        let mut bound = cost.clone();
+        for part in &mut bound.any_of {
+            part.filter = (part.filter).with_kept(&|link| kept.value(link).cloned());
+        }
+        told = bound;
+        &told
+    } else {
+        cost
+    };
     // CR 702.78a: it shares a color with the spell being cast.
     let colored;
     let cost = if (cost.filters()).any(|filter| filter.0.iter().any(Atom::shares_source_color)) {
@@ -580,8 +605,8 @@ fn object_x_limit(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<Quanti
         i64::try_from(count).map_err(|_| "object X limit")?,
     )))
 }
-/// Whether the announcement under way reserved `object` to tap for its
-/// cost (`Casting::tap_payment`).
+/// Whether the announcement under way reserved `object` to tap, or to exile
+/// for delve, for its cost (`Casting::tap_payment`).
 fn tap_reserved(txn: &RulesTxn, object: ObjectId) -> bool {
     txn.state
         .rules
@@ -610,9 +635,10 @@ fn cost_candidate(
                 }
             }
     };
-    // CR 601.2h: a permanent reserved to tap for convoke or improvise
-    // can't also tap for this cost.
-    if cost.act == Tap && (object.tapped || tap_reserved(txn, object.id))
+    // CR 601.2h: a permanent reserved to tap for convoke or improvise can't
+    // also tap for this cost, nor can a card reserved for delve pay it.
+    if cost.act == Tap && object.tapped
+        || (cost.act == Tap || object.zone != Zone::Battlefield) && tap_reserved(txn, object.id)
         || cost.act == Untap && !object.tapped
     {
         return false;

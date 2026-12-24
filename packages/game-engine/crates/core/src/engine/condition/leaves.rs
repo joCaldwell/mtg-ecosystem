@@ -53,6 +53,7 @@ impl Binder<'_> {
                 };
                 Some(txn.kept_decision(task, *id)? == Some(*is))
             }
+            Cond::ChoseWord { of, word } => self.chose(txn, of, word),
             Cond::DayNight { is } => Some(txn.state.rules.day_night == Some(*is)),
             Cond::CurrentPhase { phase, ordinal } => Some(txn.in_phase(*phase, *ordinal)),
             Cond::Not { .. }
@@ -73,7 +74,9 @@ impl Binder<'_> {
         let things = self.things(txn, object)?;
         if let Some(holder) = self.holder {
             let read = |thing: &Found<'_>| match thing {
-                Found::Now(row) => txn.described_at(is, Holder::of(holder), row, self.at, None),
+                Found::Now(row) => {
+                    txn.described_at(is, Holder::of(txn, holder), row, self.at, None)
+                }
                 Found::Last(_) => Err("a static ability reads what is there".into()),
             };
             return things.first().map(read).transpose();
@@ -212,6 +215,13 @@ impl Binder<'_> {
                     Some(Err(_)) => last(self.measured(txn, object)?),
                     None => vec![],
                 }
+            }
+            // CR 608.2c: what the choice around the test took, as it is now.
+            Ref::BoundVar { id } if let Some(task) = self.task => {
+                let taken = task.objects(*id).ok_or("unbound tested object")?;
+                (taken.iter().filter_map(|id| txn.current(*id).ok()))
+                    .map(Found::Now)
+                    .collect()
             }
             // CR 608.2c, 608.2h: what an earlier step acted on, as it was on
             // that side of it.

@@ -133,7 +133,7 @@ impl VerbDesc for Tokens {
             // program (core `validate_tokens_state`), wherever the step is
             // nested.
             Verb::CreateTokens { parts, .. } if TokenPart::sole_copy(parts).is_some() => Ok(()),
-            Verb::CreateTokens { .. } => walk.nested_durable(verb, false),
+            Verb::CreateTokens { .. } => walk.nested_durable(verb),
             _ => nested_default(verb),
         }
     }

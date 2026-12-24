@@ -4,7 +4,7 @@
 //! its block's ordinary lowerer.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use mtg_contracts::{ConditionalModeCount, ModalCountCondition, ModeCost};
+use mtg_contracts::{ConditionalModeCount, ModalCountCondition, ModeChooser, ModeCost, Unchosen};
 
 fn unsupported_modal(detail: &str) -> Failure {
     unsupported("effects.steps", format!("verb:modal:{detail}"))
@@ -46,6 +46,10 @@ struct Printed<'a> {
     up_to_x: bool,
     /// CR 601.2c, 115.3: "Each mode must target a different player."
     distinct_players: bool,
+    chooser: ModeChooser,
+    unchosen: Option<Unchosen>,
+    /// CR 700.2h: what each mode costs.
+    costs: Vec<ManaCost>,
 }
 
 /// The printed rule that every chosen mode targets a different player.
@@ -220,12 +224,12 @@ fn printed<'a>(
         count,
         options,
         allow_repeat,
-        random: None,
-        keyword: None,
-        unchosen: None,
+        random,
+        keyword,
+        unchosen,
         conditional_count,
         distinct_target_players,
-        chooser: None,
+        chooser,
     } = step.as_ref()
     else {
         return Err(unsupported_modal("declaration"));
@@ -233,16 +237,29 @@ fn printed<'a>(
     if conditional_count.is_some() && matches!(header, Header::Activated | Header::Reflexive) {
         return Err(unsupported_modal("conditional-count-context"));
     }
+    let chooser = match (random, chooser.as_deref()) {
+        (None, None) => ModeChooser::You,
+        (Some(_), None) => ModeChooser::Random,
+        (None, Some(ast::PlayerRef::AnOpponent(_))) => ModeChooser::Opponent,
+        _ => return Err(unsupported_modal("chooser")),
+    };
+    let mut costs = vec![];
     for option in options {
         let ast::ModalOption {
             effects: _,
             label: _,
-            additional_cost: None,
+            additional_cost,
             weight: None,
         } = option
         else {
             return Err(unsupported_modal("declaration"));
         };
+        // CR 702.172a, 702.183a: spree and tiered price every mode.
+        match (additional_cost.as_deref(), keyword) {
+            (None, None) => {}
+            (Some([ast::Cost::Mana(cost)]), Some(_)) => costs.push(costs::of_mode(cost)?),
+            _ => return Err(unsupported_modal("mode_cost")),
+        }
     }
     let len = options.len();
     if !(2..=ModalSpell::MAX_MODES).contains(&len) {
@@ -250,9 +267,16 @@ fn printed<'a>(
     }
     let mut lines = text.lines();
     let first = lines.next().unwrap_or_default();
+    // CR 702.172b: the plus signs mean what bullets do.
+    let (printed_choice, bullet) = match keyword {
+        None => (first, "• "),
+        Some(ast::EffectModalKeyword::Spree) if first == "Spree" => ("Choose one or more —", "+ "),
+        Some(ast::EffectModalKeyword::Tiered) if first == "Tiered" => ("Choose one —", "• "),
+        Some(_) => return Err(unsupported_modal("printed_keyword")),
+    };
     // CR 603.3c, 602.2b: an ability's header precedes the same phrase.
     let phrase = match header {
-        Header::Spell => Some(first),
+        Header::Spell => Some(printed_choice),
         Header::Triggered => first
             .split_once(", choose ")
             .filter(|(condition, _)| !condition.is_empty())
@@ -270,11 +294,14 @@ fn printed<'a>(
         .map(|(_, rest)| rest),
     };
     let phrase = match (header, phrase) {
-        (Header::Spell, Some(p)) => p.strip_prefix("Choose "),
+        (Header::Spell, Some(p)) => p.strip_prefix(match chooser {
+            ModeChooser::Opponent => "An opponent chooses ",
+            _ => "Choose ",
+        }),
         (_, p) => p,
     };
     // Where the declaration's own "choose" starts, after a trigger condition.
-    let choice = phrase.map(|p| first.len() - p.len() - "choose ".len());
+    let choice = phrase.and_then(|p| first.len().checked_sub(p.len() + "choose ".len()));
     // CR 601.2c: the distinct-player sentence ends the count phrase that
     // otherwise ends at the bullets' dash.
     let distinct_players = distinct_target_players.is_some();
@@ -287,6 +314,25 @@ fn printed<'a>(
         _ => None,
     };
     let phrase = distinct_phrase.as_deref().or(phrase);
+    let phrase = match (chooser, unchosen.as_deref()) {
+        (ModeChooser::Random, None) => match phrase {
+            Some("one at random —") => Some("one —"),
+            _ => return Err(unsupported_modal("printed_random")),
+        },
+        (_, None) => phrase,
+        (ModeChooser::You, Some(unchosen)) => {
+            let turn = unchosen.period == ast::EffectModalUnchosenPeriod::Turn;
+            let out = match turn {
+                true => "one that hasn't been chosen this turn",
+                false => "one that hasn't been chosen",
+            };
+            match phrase.and_then(|phrase| phrase.strip_prefix(out)) {
+                Some(" —" | ".") => Some("one —"),
+                _ => return Err(unsupported_modal("printed_unchosen")),
+            }
+        }
+        _ => return Err(unsupported_modal("chooser")),
+    };
     let repeat = matches!(header, Header::Spell)
         && phrase == Some("three. You may choose the same mode more than once.");
     if allow_repeat.is_some() != repeat {
@@ -314,7 +360,7 @@ fn printed<'a>(
         return Err(unsupported_modal("count_disagrees_with_print"));
     }
     let labels = lines
-        .map(|line| line.strip_prefix("• ").filter(|label| !label.is_empty()))
+        .map(|line| line.strip_prefix(bullet).filter(|label| !label.is_empty()))
         .collect::<Option<Vec<_>>>()
         .filter(|labels| labels.len() == len)
         .ok_or_else(|| unsupported_modal("printed_options"))?;
@@ -351,6 +397,12 @@ fn printed<'a>(
         {
             return Err(unsupported_modal("printed_option_label"));
         }
+        let body = (option.label.as_ref())
+            .and_then(|_| bullet.split_once(" — "))
+            .map_or(*bullet, |(_, body)| body);
+        if (costs.get(index)).is_some_and(|(_, printed)| !body.starts_with(printed)) {
+            return Err(unsupported_modal("mode_cost"));
+        }
         let path = format!("{root}/steps/0/options/{index}");
         let mut covered = segments
             .iter()
@@ -385,6 +437,12 @@ fn printed<'a>(
         conditional_count: alternate,
         up_to_x: phrase == Some("up to that many —"),
         distinct_players,
+        chooser,
+        unchosen: unchosen.as_deref().map(|unchosen| Unchosen {
+            link: crate::operands::next_link(),
+            this_turn: unchosen.period == ast::EffectModalUnchosenPeriod::Turn,
+        }),
+        costs: costs.into_iter().map(|(cost, _)| cost).collect(),
     })
 }
 
@@ -444,6 +502,8 @@ fn selections(
         mode_cost,
         conditional_count: declared.conditional_count.clone(),
         up_to_x: declared.up_to_x,
+        chooser: declared.chooser,
+        unchosen: declared.unchosen,
         selections: BTreeMap::new(),
     };
     for (mask, indexes) in modal.announced_choices() {
@@ -538,6 +598,13 @@ pub(super) fn lower(
     mode_cost: Option<ModeCost>,
 ) -> Result<ModalSpell, Failure> {
     let declared = printed(effects, "/effects/0", line, Header::Spell, site)?;
+    let mode_cost = match (mode_cost, declared.costs.is_empty()) {
+        (cost, true) => cost,
+        (None, false) => Some(ModeCost::PerMode {
+            costs: declared.costs.clone(),
+        }),
+        (Some(_), false) => return Err(unsupported_modal("mode_cost")),
+    };
     if declared.conditional_count.is_some() && mode_cost.is_some() {
         return Err(unsupported_modal("conditional-count-mode-cost"));
     }
@@ -654,7 +721,7 @@ pub(super) fn lower_ability<A: Clone + PartialEq>(
         mode.timing != timing
             || mode.resolution != SpellResolution::Instructions
             || mode.functioning_zone != FunctioningZone::Stack
-            || leaves_number_open(mode)
+            || (declared.max > 1 && leaves_number_open(mode))
     }) {
         return Err(unsupported_modal("mode_program_shape"));
     }
@@ -736,13 +803,17 @@ pub(super) fn certify_reflexive(
         return Err(unsupported_modal("siblings"));
     }
     let root = format!("{path}/effects/0");
+    let declared = printed(&trigger.effects, &root, line, Header::Reflexive, site)?;
+    if declared.chooser != ModeChooser::You || declared.unchosen.is_some() {
+        return Err(unsupported_modal("chooser"));
+    }
     let Printed {
         min,
         max,
         labels,
         up_to_x,
         ..
-    } = printed(&trigger.effects, &root, line, Header::Reflexive, site)?;
+    } = declared;
     let modes = ReflexiveModes {
         min,
         max,
@@ -809,6 +880,9 @@ pub(super) fn reflexive<T: PartialEq>(
         conditional_count: None,
         up_to_x: printed.up_to_x,
         distinct_players: false,
+        chooser: ModeChooser::You,
+        unchosen: None,
+        costs: vec![],
     };
     let modal = selections(&modes, &declared, SpellTiming::Instant, None, |indexes| {
         let mut selection = base.clone();

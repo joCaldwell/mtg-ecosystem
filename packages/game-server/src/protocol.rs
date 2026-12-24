@@ -2,9 +2,11 @@
 //!
 //! - `advice`: draft-check and payment-advice wire DTOs and observation helpers.
 //! - `autopilot`: seat autopilot stops, yields, verdicts, and pass-history DTOs.
+//! - `card_names`: the search of every card name a player may choose.
 //! - `schema`: Draft-07 schema assembly, JS safe-integer bounds, and command validation.
 mod advice;
 mod autopilot;
+mod card_names;
 mod schema;
 
 pub use advice::{
@@ -16,6 +18,7 @@ pub use autopilot::{
     PassYield, PilotAbility, PilotNamed, PilotPass, PilotStackEntry, PilotStatus, PilotVerdict,
     PilotWhy, RuleWhose, StackRule, StopWhy, TriggerKey, Verdict, YieldUntil,
 };
+pub use card_names::{CardNamesRequest, CardNamesResponse};
 pub use mtg_core::{PlannedMana, ReservePick};
 pub use schema::{
     CommandDecoder, bootstrap_schema, check_safe_integers, checked_resume, client_config_schema,
@@ -56,12 +59,13 @@ pub const MANIFEST_ROUTE: &str = "/v1/matches/{match_id}/manifest";
 pub const RESUME_ROUTE: &str = "/v1/matches/{match_id}/resume";
 pub const DRAFT_CHECK_ROUTE: &str = "/v1/matches/{match_id}/draft-check";
 pub const PAYMENT_ADVICE_ROUTE: &str = "/v1/matches/{match_id}/payment-advice";
+pub const CARD_NAMES_ROUTE: &str = "/v1/matches/{match_id}/card-names";
 pub const AUTOPILOT_ROUTE: &str = "/v1/matches/{match_id}/autopilot";
 pub const PRESENTATION_ROUTE: &str = "/v1/matches/{match_id}/presentation";
 /// The operator's alone, so it is not in `ROUTES`: no seat client calls it.
 pub const BOARD_ROUTE: &str = "/v1/matches/{match_id}/board";
 pub const CLIENT_CONFIG_ROUTE: &str = "/client-config.json";
-pub const ROUTES: [RouteSpec; 11] = [
+pub const ROUTES: [RouteSpec; 12] = [
     RouteSpec {
         operation: "get_client_config",
         method: "GET",
@@ -91,6 +95,12 @@ pub const ROUTES: [RouteSpec; 11] = [
         method: "POST",
         path: PAYMENT_ADVICE_ROUTE,
         response_schema: "payment_advice",
+    },
+    RouteSpec {
+        operation: "find_card_names",
+        method: "POST",
+        path: CARD_NAMES_ROUTE,
+        response_schema: "card_names",
     },
     RouteSpec {
         operation: "set_autopilot",

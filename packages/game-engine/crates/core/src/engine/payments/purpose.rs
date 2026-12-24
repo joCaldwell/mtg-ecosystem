@@ -301,7 +301,7 @@ fn static_spend(
             } => {
                 let own = about == Some(source.id);
                 let covers = on.is_empty() || on.iter().any(|purchase| purchase.is(paying, own));
-                (covers && txn.static_player(who, source.controller, player)).then_some(*spend)
+                (covers && txn.static_player(who, txn.seats(source), player)).then_some(*spend)
             }
             _ => None,
         })

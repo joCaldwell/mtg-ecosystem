@@ -624,6 +624,7 @@ fn facts(
             | ProposedEvent::DesignateObject { object, .. }
             | ProposedEvent::ChangeFace { object, .. }
             | ProposedEvent::Tap { object }
+            | ProposedEvent::RevealChoice { object, .. }
             | ProposedEvent::Move { object, .. } => {
                 objects.insert(*object);
             }

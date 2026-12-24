@@ -203,9 +203,12 @@ impl From<mtg_contracts::kir::LibraryPartitionDestination> for LibraryPartitionE
 pub enum ChooseValueKind {
     CounterKind,
     CreatureType,
-    BasicLandType,
+    LandType,
     CardType,
+    Number,
+    Parity,
     Colors,
+    CardName,
     Instruction,
     Vote,
 }
@@ -215,16 +218,20 @@ impl From<mtg_contracts::kir::ValueKind> for ChooseValueKind {
         match kind {
             mtg_contracts::kir::ValueKind::CounterKind => Self::CounterKind,
             mtg_contracts::kir::ValueKind::CreatureType => Self::CreatureType,
-            mtg_contracts::kir::ValueKind::BasicLandType => Self::BasicLandType,
+            mtg_contracts::kir::ValueKind::LandType => Self::LandType,
+            mtg_contracts::kir::ValueKind::Number => Self::Number,
+            mtg_contracts::kir::ValueKind::Parity => Self::Parity,
             mtg_contracts::kir::ValueKind::CardType => Self::CardType,
             mtg_contracts::kir::ValueKind::Colors => Self::Colors,
+            mtg_contracts::kir::ValueKind::CardName => Self::CardName,
             mtg_contracts::kir::ValueKind::Instruction => Self::Instruction,
             mtg_contracts::kir::ValueKind::Vote => Self::Vote,
         }
     }
 }
 
-/// CR 701.67a, 702.51a, 702.126a: keyword under which a tapped permanent pays a cost.
+/// CR 701.67a, 702.51a, 702.66a, 702.126a: the keyword under which a tapped
+/// permanent, or for delve a card exiled from the graveyard, pays a cost.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -233,6 +240,7 @@ pub enum TapPayKind {
     Convoke,
     Improvise,
     Waterbend,
+    Delve,
 }
 
 impl TapPayKind {
@@ -241,6 +249,7 @@ impl TapPayKind {
             Self::Convoke => "convoke",
             Self::Improvise => "improvise",
             Self::Waterbend => "waterbend",
+            Self::Delve => "delve",
         }
     }
 }

@@ -360,10 +360,11 @@ fn production(mana: &ast::ManaProduction, x: Option<&Amount>) -> Result<ManaProd
         )]),
         // CR 607.2d: the color its source chose as it entered.
         M::ChosenColor(chosen)
-            if chosen.choice.which == ast::ObjectFilterChosenColorWhich::Chosen =>
+            if chosen.choice.which == ast::ObjectFilterChosenColorWhich::Chosen
+                && let Some(of) = crate::operands::chosen_color(true) =>
         {
             ManaProduction::of([ManaOutput {
-                colors: ManaColors::SourceChosen {},
+                colors: ManaColors::Chosen { of },
                 amount: Amount::Fixed {
                     value: fixed_positive_amount(&chosen.amount)?,
                 },

@@ -53,7 +53,7 @@ pub fn optional_feasible(node: &Node) -> bool {
         }),
         // CR 700.3, 701.20a: an optional split or the reveal and
         // split together depends only on a nonempty public prefix.
-        node if node.pile_source().is_some() => true,
+        node if node.separated().is_some() => true,
         // CR 701.20a, 701.20e: a look or a reveal needs only a card to show,
         // whatever it is.
         Node::Inspect {
@@ -145,6 +145,16 @@ pub fn optional_feasible(node: &Node) -> bool {
         // CR 122.5, 608.2d: core moves a counter only when both ends are
         // live permanents and the first holds the counters.
         Node::Do(Verb::TransferCounters { .. }) => true,
+        // CR 608.2d, 701.30b: you can choose an opponent while you have one.
+        Node::Choose {
+            domain: ChoiceDomain::Players {
+                minimum, players, ..
+            },
+            body,
+            ..
+        } if minimum.as_fixed() == Some(&Quantity::from(1)) && players.is_opponents_of_you() => {
+            optional_feasible(body)
+        }
         // CR 608.2d: a value is chosen from a domain the checker keeps
         // nonempty, so the choice is always possible.
         Node::Choose {
@@ -160,9 +170,13 @@ pub fn optional_feasible(node: &Node) -> bool {
         // CR 608.2d: an instruction choice is possible when one of its
         // options is, so each option's possibility must be readable.
         Node::Choose {
-            domain: ChoiceDomain::Instructions { options },
+            domain:
+                ChoiceDomain::Instructions {
+                    options,
+                    may_be_impossible,
+                },
             ..
-        } => options.iter().all(optional_feasible),
+        } => *may_be_impossible || options.iter().all(optional_feasible),
         Node::Do(verb) => optional_feasible_evaluated(verb),
         _ => false,
     }

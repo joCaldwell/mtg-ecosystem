@@ -448,6 +448,18 @@ pub(crate) fn looker(var: u32) -> Option<mtg_contracts::kir::PlayerExpr> {
     })
 }
 
+/// The variable of the block's last inspection of `player`'s hand.
+pub(crate) fn shown_hand(player: &mtg_contracts::kir::PlayerExpr) -> Option<u32> {
+    BLOCK.with(|block| {
+        let block = block.borrow();
+        let inspected = block.as_ref()?.inspected.values();
+        inspected
+            .filter(|(_, owner, hand)| *hand && owner == player)
+            .map(|(var, ..)| *var)
+            .max()
+    })
+}
+
 /// The owner of the cards the inspection bound to `var` showed.
 pub(crate) fn inspected_owner(var: u32) -> Option<mtg_contracts::kir::PlayerExpr> {
     BLOCK.with(|block| {
@@ -484,7 +496,11 @@ fn inspected_entry(what: &ast::ObjectRef) -> Option<(u32, mtg_contracts::kir::Pl
         block
             .borrow()
             .as_ref()
-            .and_then(|table| table.inspected.get(&result.step).cloned())
+            // The cards a step picks at random are its operand's own.
+            .and_then(|table| {
+                let step = result.step.strip_suffix("/what").unwrap_or(&result.step);
+                table.inspected.get(step).cloned()
+            })
     })
 }
 

@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use mtg_contracts::kir::{self, AbsentReason, Past, PlayerExpr, Ref, Resolved, StepRole};
 
-use super::super::super::{Binding, Task};
+use super::super::super::Task;
 use super::measured_object;
 use crate::engine::{
     AttackDefender, Binder, EntryAttack, PlayerId, Resolving, RulesTxn, StackInstance, TargetUse,
@@ -61,6 +61,35 @@ fn denoted_players(
     denoted_players_in_frame(txn, txn.kernel_root()?, Some(task), player)
 }
 
+impl RulesTxn {
+    /// CR 113.7a, 607.2d, 608.2c-h: the value an enclosing choice named, or
+    /// the source did, read from it as it is now, or last was, in the
+    /// resolution `frame`, at `task` if it has come to one.
+    pub(in crate::engine) fn value_in_frame(
+        &self,
+        frame: &Resolving,
+        task: Option<&Task>,
+        of: &Ref,
+    ) -> Result<Option<kir::PickedValue>, String> {
+        let Some(link) = of.answer_link() else {
+            return Ok(task.and_then(|task| task.answer(of)).cloned());
+        };
+        let entry = self.entry(frame.stack_id)?;
+        Ok(self.source_facts(entry)?.kept().value(link).cloned())
+    }
+
+    /// CR 608.2h: `is` as an effect of the resolution `frame` saves it, with
+    /// each answer it reads in its place.
+    pub(in crate::engine) fn told_in_frame(
+        &self,
+        frame: &Resolving,
+        task: Option<&Task>,
+        is: &kir::Pred,
+    ) -> Result<kir::Pred, String> {
+        is.answered(&mut |of| self.value_in_frame(frame, task, of).map(Some))
+    }
+}
+
 fn denoted_player_is(
     txn: &RulesTxn,
     frame: &Resolving,
@@ -70,11 +99,19 @@ fn denoted_player_is(
 ) -> Result<Resolved<Vec<PlayerId>>, String> {
     let players = match who {
         Ref::Controller { .. } => vec![entry.controller],
-        Ref::BoundVar { id } => match task.and_then(|task| task.bindings.get(id)) {
-            Some(Binding::Players(players)) => players.clone(),
-            _ => return Err("missing kernel player binding".into()),
-        },
+        Ref::BoundVar { id } => task
+            .and_then(|task| task.players(*id))
+            .ok_or("missing kernel player binding")?
+            .into_owned(),
         Ref::ActivePlayer => txn.state.rules.active.into_iter().collect(),
+        // CR 113.7a, 607.2d, 608.2h: the player the source chose last, read
+        // from it as it is now, or last was.
+        who if let Some(link) = who.answer_link() => {
+            let Some(player) = txn.source_facts(entry)?.kept().player(link) else {
+                return Ok(Resolved::Absent(AbsentReason::NotChosen));
+            };
+            vec![player]
+        }
         Ref::EventPlayer { role } => {
             // CR 603.2, 508.5: the attack on an enchanted player records
             // the attacking player in the occurrence's binding.
@@ -160,10 +197,9 @@ fn denoted_player_of(
         PlayerExpr::OwnerOf {
             object: Ref::BoundVar { id },
         } => {
-            let Some(Binding::Objects(objects)) = task.and_then(|task| task.bindings.get(id))
-            else {
-                return Err("missing owner binding".into());
-            };
+            let objects = task
+                .and_then(|task| task.objects(*id))
+                .ok_or("missing owner binding")?;
             // CR 108.3: the card's owner is fixed even if the object leaves
             // during an entry choice. Move membership is checked separately.
             // CR 608.2f: an owner of several bound cards acts once.

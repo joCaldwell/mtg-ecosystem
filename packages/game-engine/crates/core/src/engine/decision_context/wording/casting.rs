@@ -7,13 +7,16 @@ use crate::engine::decision_context::{
 use crate::engine::{
     Act, Action, Candidate, CandidateLabel, CardFace, Decision, DecisionContext, DecisionSource,
     DecisionSourceKind, DeclaredOption, Frame, Instruction, ManaCost, ObjectHandle, ObjectId,
-    PlayerId, Quantity, Reason, RulesTxn, Slot, SpellProgram, StackInstance, Viewer, Zone,
-    cast::ChosenOption, casting as engine_casting, costs::OpenCut, kir, optional_costs, proposals,
-    zero_mana_cost,
+    PlayerId, Quantity, Reason, RulesTxn, Slot, SpellProgram, StackDeparture, StackInstance,
+    Viewer, Zone,
+    cast::{ChosenOption, OptionRef},
+    casting as engine_casting,
+    costs::OpenCut,
+    kir, optional_costs, proposals, zero_mana_cost,
 };
 use mtg_contracts::{
-    CastKeyword, CastOption,
-    kir::{Amount, Node, PlayAction, PlayerExpr, Ref, Verb},
+    CastDeparture, CastKeyword, CastOption, PaidOptions,
+    kir::{Amount, EventPattern, HistoryQuery, Node, PlayAction, PlayerExpr, Ref, SetExpr, Verb},
 };
 use mtg_contracts::{CostN, CostTerm};
 use std::borrow::Cow;
@@ -51,6 +54,12 @@ pub(super) fn describe(
                 }
                 .into(),
             )
+        }
+        // CR 700.2e: an opponent chooses the modes.
+        ChooseModes if matches!(d.candidates[..], [Candidate::Player { .. }, ..]) => {
+            commit = None;
+            empty = None;
+            ("Modes", "Choose the opponent who chooses the mode".into())
         }
         ChooseModes => {
             commit = Some("Choose modes");
@@ -376,13 +385,74 @@ pub(in crate::engine) fn plain_mana(option: &CastOption) -> Option<ManaCost> {
     (option.cost().base().cloned()).filter(|_| !option.cost().announces_mana())
 }
 
-/// CR 601.2b, 601.2f: `cost_name`, with what the option takes off the price.
-pub(in crate::engine) fn option_offer(option: &CastOption) -> Option<String> {
+/// CR 601.2b, 601.2f: `cost_name`, with what the option takes off the price
+/// and what else paying it does.
+pub(in crate::engine) fn option_offer(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    key: &OptionRef,
+    option: &CastOption,
+) -> Option<String> {
     let name = cost_name(option)?;
-    Some(match option.less.map(less_words) {
-        Some(less) => format!("{name} ({less})"),
-        None => name,
+    let gains: Vec<_> = (option.less.map(less_words).into_iter())
+        .chain(option_gain(txn, entry, key, option))
+        .collect();
+    Some(if gains.is_empty() {
+        name
+    } else {
+        format!("{name} ({})", gains.join(", "))
     })
+}
+
+/// CR 702.27a, 702.74a, 702.153a: where paying this option sends the spell, or
+/// what the trigger that asks only for it does with the spell or permanent.
+fn option_gain(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    key: &OptionRef,
+    option: &CastOption,
+) -> Option<String> {
+    if option.then == Some(CastDeparture::OwnerHand) {
+        // CR 702.34a: exiled whenever it would leave the stack, it never returns.
+        if entry.departure == StackDeparture::ExileOnLeaveStack {
+            return None;
+        }
+        let own = txn.card_owner(entry.source_id().ok()?.card)? == entry.controller;
+        let whose = if own { "your" } else { "its owner's" };
+        return Some(format!("return it to {whose} hand"));
+    }
+    let trigger = match key.given() {
+        Some(given) => given.trigger(txn)?,
+        None => {
+            let key = key.key()?;
+            let definition = txn.stack_definition(entry).ok()?;
+            definition.triggered.iter().find(|trigger| {
+                let asked = (trigger.condition.intervening_if())
+                    .and_then(HistoryQuery::compared)
+                    .and_then(|(query, ..)| query.paid_options());
+                matches!(asked, Some(PaidOptions::Own(keys)) if keys[..] == [key])
+            })?
+        }
+    };
+    let [Instruction::Kernel { node, .. }] = &trigger.program.instructions[..] else {
+        return None;
+    };
+    match node.unnamed() {
+        Node::Do(Verb::CopyStackObject {
+            what: Ref::EventStackObject,
+            ..
+        }) => {
+            let each = if option.repeats() { " for each" } else { "" };
+            Some(format!("copy this spell{each}"))
+        }
+        Node::Do(Verb::Sacrifice { what, .. })
+            if *what == SetExpr::source()
+                && trigger.condition.event() == Some(&EventPattern::self_enters()) =>
+        {
+            Some("sacrificed when it enters".into())
+        }
+        _ => None,
+    }
 }
 
 /// `prompt`, with what the objects it asks for take off the price.

@@ -370,8 +370,7 @@ pub(super) fn manifest_member(
         } = txn.node_at(&binder)?.0
             && var == id
             && matches!(task.bindings.get(pool), Some(Binding::Inspected { .. }))
-            && let Some(Binding::Objects(members)) = task.bindings.get(id)
-            && let [member] = members.as_slice()
+            && let Some([member]) = task.objects(*id).as_deref()
         {
             return Ok(Some(*member));
         }

@@ -193,12 +193,13 @@ fn validate_pending(txn: &RulesTxn, pending: &PendingInput) -> Result<(), String
     let mut current = txn
         .frame_decision()?
         .ok_or("no decision for pending answer")?;
-    current.cancel = txn.cancellable()?;
+    current.cancel = txn.cancellable(current.player)?;
     current.back = txn.backable()?;
     if current.player != pending.player || pending.player != pending.decision.player {
         return Err("pending decision chooser changed".into());
     }
     pending.decision.check(&pending.answer)?;
+    txn.check_name(&pending.decision.shape, &pending.answer)?;
     let original = &pending.decision;
     let unchanged = current.shape == original.shape && current.candidates == original.candidates;
     // CR 508.1d: the shape includes the exact requirements and prices.
@@ -229,11 +230,10 @@ fn validate_pending(txn: &RulesTxn, pending: &PendingInput) -> Result<(), String
     if object_choice && (!unchanged || original.id != pending.decision_id) {
         return Err("resolution object choice offer changed".into());
     }
-    // CR 608.2d, 800.4a: a type's slot can go while every pick stays offered.
-    let each_choice =
-        matches!(&txn.state.rules.frame, Frame::Kernel { task } if task.has_each_choice());
-    if each_choice && !unchanged {
-        return Err("choice for each player offer changed".into());
+    // CR 608.2d, 800.4a: an option can go while every pick stays offered.
+    let choice = matches!(&txn.state.rules.frame, Frame::Kernel { task } if task.has_choice());
+    if choice && !unchanged {
+        return Err("resolution choice offer changed".into());
     }
     if !unchanged
         && matches!(

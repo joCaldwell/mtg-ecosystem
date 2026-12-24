@@ -412,7 +412,7 @@ impl Export<'_> {
         let txn = self.txn;
         let turn = txn.state.rules.turn.number;
         let Object {
-            entry_selection,
+            choices,
             phased_out,
             attached_to,
             battlefield_entry_turn,
@@ -475,7 +475,8 @@ impl Export<'_> {
         let copy = txn.effective_copy(object);
         let face_down = object.component_face_down();
         let mut inexact = self.inexact_values(object, copy)?;
-        let mut chosen = None;
+        let mut asks = None;
+        let mut entered: Vec<u32> = vec![];
         let mut memory = inspect::ExileMemory::default();
         let mut keeps_effect = false;
         let mut parts = vec![];
@@ -516,7 +517,8 @@ impl Export<'_> {
             let copying = kind.copying().is_some();
             let card = inspect::Shown::of(root, face, copying, back_face, down);
             if first {
-                chosen = card.entered.entry_choice().map(ChoiceAsk::of);
+                asks = kept::entry_asks(card.entered);
+                entered = card.entered.entry_choices().map(|c| c.link).collect();
             }
             let paid = |fact: &RememberedFact| {
                 matches!(fact, RememberedFact::PaidCost | RememberedFact::X)
@@ -567,11 +569,12 @@ impl Export<'_> {
             let source = source.or_else(|| own_id.clone());
             self.drop_fact(at.clone(), source, DropKind::CopiedValues);
         }
-        let options = chosen.as_ref().and_then(Option::as_ref);
-        let remembered = entry_selection
-            .clone()
-            .filter(|answer| options.is_some_and(|ask| ask.admits(answer)));
-        if entry_selection.is_some() && remembered.is_none() {
+        let kept = txn.kept(object);
+        let answers: Option<Vec<_>> = (entered.iter()).map(|&link| kept.shown(link)).collect();
+        let remembered = answers
+            .filter(|answers| (asks.as_ref()).is_some_and(|asks| kept::answers_all(asks, answers)))
+            .unwrap_or_default();
+        if choices.len() > remembered.len() {
             self.drop_fact(at.clone(), own_id.clone(), DropKind::RememberedChoice);
         }
         if *entry_haste {
@@ -629,7 +632,7 @@ impl Export<'_> {
             phased_out: phased_out.is_some(),
             ring_bearer: *ring_bearer,
             remembered,
-            nothing_chosen: chosen.is_some() && entry_selection.is_none(),
+            nothing_chosen: !entered.is_empty() && choices.is_empty(),
             // One that is running is dropped by its own kind.
             no_effect_running: keeps_effect,
             exiled_with,
@@ -735,7 +738,7 @@ impl Export<'_> {
     ) -> Result<Option<Option<String>>, String> {
         let rules = &self.txn.state.rules;
         let ending = rules.effects.iter().find(|effect| {
-            matches!(effect.kind, ResolvedEffectKind::Copy { target, .. } if target == object.id)
+            matches!(&effect.kind, ResolvedEffectKind::Copy { targets, .. } if targets.contains(&object.id))
                 && effect.duration.until != Until::Indefinite
         });
         if let Some(effect) = ending {

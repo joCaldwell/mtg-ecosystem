@@ -14,6 +14,14 @@ impl Walk<'_, '_> {
         match action {
             KeywordAction::Tempt => self.tempt(actor, participant, body),
             KeywordAction::ManifestDread => self.manifest_dread(actor, participant, body),
+            // CR 701.30d: winning is all there is to do.
+            KeywordAction::WinClash => {
+                if !matches!(body, Node::Seq(steps) if steps.is_empty()) {
+                    return kind("a won clash does nothing itself");
+                }
+                self.expect(participant, &[RefKind::Player], "keyword action player")
+                    .map(drop)
+            }
             _ => self.object_action(actor, participant, action, body),
         }
     }
@@ -50,7 +58,7 @@ impl Walk<'_, '_> {
         // creatures. Only the selected incarnation can be designated.
         let Node::Choose {
             var,
-            chooser: ChoiceBy::Decision { player },
+            chooser: ChoiceBy::Decision { player, .. },
             domain:
                 ChoiceDomain::Objects {
                     set,
@@ -58,6 +66,7 @@ impl Walk<'_, '_> {
                     maximum,
                 },
             body: assign,
+            ..
         } = body
         else {
             return kind("mandatory creature choice");
@@ -193,7 +202,10 @@ impl Walk<'_, '_> {
                 [
                     Node::Choose {
                         var: chosen,
-                        chooser: ChoiceBy::Decision { player: chooser },
+                        chooser:
+                            ChoiceBy::Decision {
+                                player: chooser, ..
+                            },
                         domain:
                             ChoiceDomain::Objects {
                                 set,
@@ -201,6 +213,7 @@ impl Walk<'_, '_> {
                                 maximum,
                             },
                         body: entry,
+                        ..
                     },
                     Node::Do(Verb::Move {
                         what: rest,

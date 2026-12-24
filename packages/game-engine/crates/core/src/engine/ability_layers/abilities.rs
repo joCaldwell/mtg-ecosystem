@@ -4,10 +4,9 @@ use super::borrowed;
 use super::grants::{grant_origin, granted_triggered};
 use super::{AbilityRow, GrantKey, HeldTrigger, StaticSource};
 use crate::engine::{
-    ActivatedAbility, CardId, Color, EffectKey, EffectiveTriggerAbility, EntrySelection, FaceDown,
-    KeywordAbility, ObjectId, ResolvedChange, ResolvedEffectKind, RulesTxn, SpellGift,
-    StackInstance, StaticEffect, Zone, cast, copiable_identity, history_query, spell_gifts,
-    triggers,
+    ActivatedAbility, CardId, Color, EffectKey, EffectiveTriggerAbility, FaceDown, KeywordAbility,
+    ObjectId, ResolvedChange, ResolvedEffectKind, RulesTxn, SpellGift, StackInstance, Zone, cast,
+    copiable_identity, history_query, spell_gifts, triggers,
 };
 use crate::query::GrantedRef;
 use mtg_contracts::kir::{Change, Layer, SpellRuleGift, StaticRule};
@@ -32,33 +31,9 @@ pub(super) fn object_triggered_abilities(
     let mut abilities = vec![];
     let definition = txn.copiable_definition(object)?;
     if !definition.triggered.is_empty() && !txn.printed_abilities_lost(object)? {
-        // CR 614.12c, 607.2m: an ability an anchor word marks exists only
-        // while that word is this object's entry choice; with no live
-        // object there is no choice, so it does not exist.
-        let anchor = definition
-            .static_abilities
-            .iter()
-            .find_map(|static_ability| match &static_ability.effect {
-                StaticEffect::ChooseOnEntry {
-                    choice: choice @ mtg_contracts::kir::EntryChoiceSpec::Anchor { .. },
-                } => Some(choice),
-                _ => None,
-            });
-        let chosen =
-            anchor.and_then(
-                |_| match txn.current(object).ok()?.entry_selection.as_ref()? {
-                    EntrySelection::Anchor { word } => Some(word.as_str()),
-                    _ => None,
-                },
-            );
         let values = txn.copiable_values(copiable_identity::CopiableView::Live(object))?;
         for (index, definition) in definition.triggered.iter().enumerate() {
             let index = u32::try_from(index).map_err(|_| "trigger ability index limit")?;
-            if let Some(word) = anchor.and_then(|choice| choice.linked_word(index))
-                && chosen != Some(word)
-            {
-                continue;
-            }
             let (ability, key) = match FaceDown::ability_origin(txn, txn.current(object)?, index)? {
                 Some((origin, index)) => {
                     (EffectiveTriggerAbility::FaceDown { origin, index }, None)
@@ -250,7 +225,7 @@ fn spell_granted_triggers(
                     if given.is_from(origin, face))
             })
         } else {
-            txn.static_player(&grant.caster, source.controller, caster)
+            txn.static_player(&grant.caster, txn.seats(source), caster)
                 && grant
                     .from
                     .is_none_or(|zone| history_query::zone_matches(zone, Some(cast.from), caster))
@@ -332,9 +307,29 @@ fn collect_static_ability_rows<'a>(
                 Change::AddKeywords { keywords } => {
                     rows.push((granting, AbilityRow::Grant(keywords)))
                 }
-                // CR 702.16a: a static names its colours (`kir::statics`).
+                // CR 607.2d, 702.16a: a chosen quality is the one the source
+                // keeps.
                 Change::QualityProtection { qualities } => {
-                    rows.push((granting, AbilityRow::Qualities(qualities)))
+                    let told = if qualities
+                        .iter()
+                        .any(mtg_contracts::kir::Pred::reads_kept_answer)
+                    {
+                        let kept = txn.kept(txn.current(key.source.object()?)?);
+                        let told = |q: &mtg_contracts::kir::Pred| {
+                            q.with_kept(&|link| kept.value(link).cloned())
+                        };
+                        qualities.iter().map(told).collect::<Vec<_>>().into()
+                    } else {
+                        qualities.as_slice().into()
+                    };
+                    rows.push((granting, AbilityRow::Qualities(told)))
+                }
+                Change::PlayerProtection { player } => {
+                    let link = player.answer_link().ok_or("protection from a player")?;
+                    let source = txn.current(key.source.object()?)?;
+                    if let Some(player) = txn.kept(source).player(link) {
+                        rows.push((granting, AbilityRow::FromPlayer(player)))
+                    }
                 }
                 Change::ColorProtection { colors } => {
                     let outside;
@@ -358,8 +353,12 @@ fn collect_static_ability_rows<'a>(
                             .filter(|c| !identity.contains(c))
                             .collect::<Vec<_>>();
                         outside.as_slice()
+                    } else if let mtg_contracts::kir::ColorsValue::Listed { colors } = colors {
+                        colors
                     } else {
-                        colors.listed().ok_or("static chosen colour protection")?
+                        let kept = txn.kept(txn.current(key.source.object()?)?);
+                        crate::engine::effects::characteristics::static_colors(kept, colors)?
+                            .unwrap_or_default()
                     };
                     for color in colors {
                         let keyword =
@@ -405,7 +404,7 @@ fn collect_resolved_ability_rows<'a>(
         let order = (effect.timestamp, 1, 0, None, false);
         match change {
             ResolvedChange::QualityProtection { qualities } => {
-                rows.push((order, AbilityRow::Qualities(qualities)))
+                rows.push((order, AbilityRow::Qualities(qualities.into())))
             }
             ResolvedChange::AddKeywords { keywords } => {
                 rows.push((order, AbilityRow::Grant(keywords)))

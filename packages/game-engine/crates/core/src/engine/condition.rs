@@ -238,7 +238,7 @@ impl Walk<'_, '_, '_> {
                             } else {
                                 last_known::attacked_now(walk.txn, row)
                             };
-                            attacked.passes(defender, you)
+                            attacked.passes(defender, you.into())
                         })
                         .count();
                     Ok(Some(flag(match cmp {
@@ -261,6 +261,7 @@ impl Walk<'_, '_, '_> {
             | Cond::Designated { .. }
             | Cond::Past { .. }
             | Cond::DayNight { .. }
+            | Cond::ChoseWord { .. }
             | Cond::CurrentPhase { .. } => self
                 .value(&Bound::Flag, |walk| {
                     Ok(walk.asked.leaf(walk.txn, cond)?.map(flag))

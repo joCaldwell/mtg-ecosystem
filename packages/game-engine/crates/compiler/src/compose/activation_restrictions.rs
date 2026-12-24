@@ -113,6 +113,12 @@ fn lower_term(
         // CR 602.5b: "no more than N times each turn".
         R::ActivationLimit(limit) if terms.limit.is_none() => {
             let ast::ActivationRestrictionActivationLimit { maximum, period } = limit.as_ref();
+            // CR 602.5b: "activate only once".
+            if *period == ast::ActivationRestrictionActivationLimitPeriod::Object {
+                require(*maximum == 1)?;
+                terms.limit = Some(Limit::Once {});
+                return Ok(());
+            }
             require(*period == ast::ActivationRestrictionActivationLimitPeriod::Turn)?;
             let times = u32::try_from(*maximum).map_err(|_| reject())?;
             require(times >= 2)?;

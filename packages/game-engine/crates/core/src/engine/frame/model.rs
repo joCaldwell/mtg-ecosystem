@@ -23,10 +23,8 @@ pub struct Casting {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spending: Option<ManaUnits>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub delve: Option<Vec<ObjectId>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    /// CR 702.51a, 702.126a: the permanents reserved to tap for the cost,
-    /// each with the keyword and symbol it pays.
+    /// CR 702.51a, 702.66a, 702.126a: the permanents reserved to tap for the
+    /// cost, and the cards to exile for it, each with the keyword and symbol it pays.
     pub tap_payment: Option<Vec<(ObjectId, mtg_view::TapPay)>>,
     pub stack_id: StackId,
     pub original_object: ObjectId,

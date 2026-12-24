@@ -501,7 +501,8 @@ fn cost_reverses(ability: &ManaAbility) -> bool {
         }
         | CostTerm::Counters { put: true, .. }
         | CostTerm::Top { .. }
-        | CostTerm::Loyalty { .. } => false,
+        | CostTerm::Loyalty { .. }
+        | CostTerm::RevealChoice { .. } => false,
     })
 }
 

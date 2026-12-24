@@ -300,13 +300,27 @@ pub(super) fn spans(
                         vec![format!("/effects/{i}/steps/{j}/prevention/after/0")],
                     ));
                 } else if let Some(last) = kept.last_mut().filter(|_| {
+                    matches!(effects, [only] if matches!(only.steps.as_slice(), [ast::SecretChoice(_)]))
+                }) {
+                    // "If each opponent chose ...", "Otherwise, ...": what the
+                    // choices revealed bring about.
+                    last.1 = b;
+                } else if let Some(last) = kept.last_mut().filter(|_| {
+                    let before = effects.get(kept_len - 1);
                     sentence.starts_with("Otherwise, ")
-                        && effects
-                            .get(kept_len - 1)
-                            .is_some_and(|sentence| sentence.otherwise.is_some())
+                        && before.is_some_and(|sentence| sentence.otherwise.is_some())
+                        || (sentence.starts_with("If no one does, ")
+                            || sentence.starts_with("If a player does, "))
+                            && before.is_some_and(|sentence| {
+                                matches!(
+                                    sentence.condition.as_deref(),
+                                    Some(ast::Condition::HasDamageDealt(_))
+                                )
+                            })
                 }) {
                     // CR 608.2c: "Otherwise, ..." prints the alternative
-                    // steps of the sentence before it.
+                    // steps of the sentence before it, and "If no one does,
+                    // ..." what depends on an offer of damage.
                     last.1 = b;
                 } else if let Some(j) = kept
                     .len()
@@ -354,6 +368,16 @@ pub(super) fn spans(
                         b,
                         vec![format!("/effects/{i}/steps/{j}/outcomes/{k}/effects/0")],
                     ));
+                } else if let Some(i) = kept_len.checked_sub(1).filter(|i| {
+                    sentence.starts_with("If two or more ")
+                        && (effects.get(*i)).is_some_and(|before| {
+                            (before.steps.iter())
+                                .any(|step| crate::rules::tied_operand(step).is_some())
+                        })
+                }) {
+                    // CR 608.2d: "If two or more are tied, you choose one"
+                    // says who breaks the tie of the sentence before it.
+                    folded.push((a, b, vec![format!("/effects/{i}")]));
                 } else {
                     kept.push((a, b));
                 }

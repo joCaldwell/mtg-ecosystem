@@ -29,6 +29,7 @@ export type * from './play-adapter.ts';
 export type * from './play-effect-model.ts';
 export type * from './play-groups.ts';
 export { Gallery, GalleryBar } from './Gallery.tsx';
+export { NameCards, type NameSearch, type NamesFound } from './NameCards.tsx';
 export { GALLERY_DISPLAY, galleryDisplay, type GalleryDisplay } from './gallery-display.ts';
 export { CenterStage, type LibraryPlacement, type LibraryRow } from './CenterStage.tsx';
 export { placeAll, placementSteps } from './stage-steps.ts';

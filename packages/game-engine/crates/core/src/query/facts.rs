@@ -6,10 +6,10 @@ use std::convert::Infallible;
 use super::{Attacked, Tri};
 use crate::{ObjectId, PlayerId, Zone};
 use mtg_contracts::kir::{
-    Amount, Cmp, CounterKind, CreatureType, HistoryQuery, ObjectDesignation, Ref, Relation,
-    SetExpr, SharedCharacteristic,
+    Amount, Cmp, CounterKind, HistoryQuery, ObjectDesignation, PickedValue, Ref, Relation, SetExpr,
+    SharedCharacteristic,
 };
-use mtg_contracts::{Characteristics, Color, KeywordAbility, Quantity};
+use mtg_contracts::{Characteristics, KeywordAbility, Quantity};
 
 /// The facts one object exposes to the predicates below. `None` and
 /// [`Tri::Unknown`] mean the reader does not know the fact.
@@ -162,15 +162,9 @@ pub trait ObjectFacts {
     fn mana_value(&self) -> Option<Quantity> {
         self.copiable().map(|c| c.printed_mana_value())
     }
-    /// CR 607.2d: the source's linked color choice (`None` = unknown,
-    /// `Some(None)` = source chose no color).
-    fn source_chosen_color(&self) -> Option<Option<Color>> {
-        self.unsupplied();
-        None
-    }
-    /// CR 607.2d: the source's linked creature-type choice (`None` = unknown,
-    /// `Some(None)` = source chose no creature type).
-    fn source_chosen_creature_type(&self) -> Option<Option<CreatureType>> {
+    /// CR 607.2d, 608.2c-d: the value the answer `of` names (`None` =
+    /// unknown, `Some(None)` = nothing was chosen).
+    fn answer(&self, _of: &Ref) -> Option<Option<PickedValue>> {
         self.unsupplied();
         None
     }

@@ -432,6 +432,10 @@ fn passes(site: &Site<'_>, filter: &ast::PlayerFilter, var: u32) -> Result<Cond,
                 &held.comparison,
             )
         }
+        ["friendOrFoe"] if let Some(word) = filter.friend_or_foe => {
+            crate::operands::given_word(var, word.as_str())
+                .ok_or_else(|| (site.reject)("friendOrFoe"))
+        }
         _ => Err((site.reject)(&format!("filter:{}", fields.join("+")))),
     }
 }

@@ -737,6 +737,7 @@ fn random_hand_cards(
                 visibility: kir::InspectVisibility::Public,
                 body: Box::new(Node::Seq(vec![])),
             }),
+            keep: None,
         },
         source_block: cx.source_block,
     })

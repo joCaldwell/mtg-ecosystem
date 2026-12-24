@@ -263,7 +263,8 @@ fn viewer_candidate(
         Candidate::CreatureType { kind } => Candidate::CreatureType {
             kind: kind.name().to_owned(),
         },
-        Candidate::BasicLandType { kind } => Candidate::BasicLandType { kind },
+        Candidate::LandType { kind } => Candidate::LandType { kind },
+        Candidate::Parity { odd } => Candidate::Parity { odd },
         Candidate::CounterKind { counter } => Candidate::CounterKind {
             counter: mtg_view::counter_kind_label(&counter),
         },

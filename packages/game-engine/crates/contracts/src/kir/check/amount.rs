@@ -79,16 +79,16 @@ impl Walk<'_, '_> {
             }
             Amount::Var { of } => {
                 self.sided(of, false)?;
-                self.expect(of, &[RefKind::Number], "amount").map(drop)
+                let chosen = RefKind::Value(ValueKind::Number);
+                self.expect(of, &[RefKind::Number, chosen], "amount")
+                    .map(drop)
             }
-            // CR 701.38b: the tally of one of the vote's two words.
-            Amount::Votes { var, word } => {
-                self.expect(&Ref::BoundVar { id: *var }, &[RefKind::Votes], "votes")?;
-                if *word >= VOTE_WORDS {
-                    return kind("a vote's tally names one of its two words");
-                }
-                Ok(())
-            }
+            // CR 701.38b: the tally of one of the vote's words.
+            Amount::Votes { var, word } => match self.reference(&Ref::BoundVar { id: *var })? {
+                _ if self.scan => Ok(()),
+                RefKind::Votes { words } if (*word as usize) < words => Ok(()),
+                _ => kind("a vote's tally names one of its words"),
+            },
             // CR 608.2d: read only as a division's per-recipient counter
             // amount (`Counters::operands`).
             Amount::Share { .. } => scope("divided share outside its division's placement"),

@@ -113,7 +113,7 @@ impl OperandClass {
             Ref::EventObject { .. } | Ref::SourceSuccessor => Self::EventObject,
             Ref::EventStackObject => Self::EventStackObject,
             Ref::EventAmount => Self::EventAmount,
-            Ref::BoundVar { .. } => Self::Bound,
+            Ref::BoundVar { .. } | Ref::Answer { .. } => Self::Bound,
             Ref::AnnouncedX => Self::AnnouncedX,
             Ref::DividedShare { .. } => Self::DividedShare,
             Ref::Past { of, .. } => match of {

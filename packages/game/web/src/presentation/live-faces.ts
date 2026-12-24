@@ -1,3 +1,4 @@
+import type { Observation } from '@multiverse/game-server-sdk';
 import { counterBadge, EXILED_FACE_DOWN, facePair, fusedHalves } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayDoor, PlayFace, PlayLimited } from '@multiverse/game-ui';
 import { protectionText } from './live-effects.ts';
@@ -51,28 +52,53 @@ export function grantLines({ granted_abilities: grants = [] }: VisibleObject): s
   return [...said].map(([text, n]) => n > 1 ? `${text} (×${n})` : text);
 }
 
+/** What one answer to a choice names. */
+export function answerWords(value: NonNullable<VisibleObject['choices']>[number]['value'], name: (player: number) => string): string {
+  switch (value.chosen) {
+    case 'color': return COLOR_WORDS[value.color] ?? value.color;
+    case 'creature_type': case 'land_type': return value.kind;
+    case 'card_type': return value.kind[0]!.toUpperCase() + value.kind.slice(1);
+    case 'number': return value.number;
+    case 'parity': return value.odd ? 'Odd' : 'Even';
+    case 'word': return value.word;
+    case 'card_name': return value.name;
+    case 'player': return name(value.player);
+    case 'hidden': return 'Not revealed';
+  }
+}
+
+type DecisionContext = NonNullable<Observation['decision_context']>;
+/** What core says forbids casting `card`, or using its abilities, now (CR 101.2, 601.3, 602.5, 702.61a): each rule in
+ * its words, after the card that makes it where `named` knows one. */
+export function stoppedCast(context: Pick<DecisionContext, 'stopped'> | null | undefined, card: string,
+  named: (by: NonNullable<DecisionContext['source']>) => string | undefined): string[] {
+  return [...new Set((context?.stopped ?? []).flatMap(({ cards, abilities, by, text }) => {
+    const name = by && named(by), what = cards.includes(card) ? 'cast' : abilities?.includes(card) ? 'use abilities' : null;
+    return what ? [`Can't ${what}${name ? ` (${name})` : ''}: ${text}`] : [];
+  }))];
+}
+
 /** What core states about a permanent now and its printed card cannot show:
  * gained keywords and protections (CR 613.1f, 707.2; lost ones are struck marks), granted
  * abilities (CR 113.10a), combat restrictions, an activation ban and a choice made as it entered.
  * With its printed abilities lost, every keyword and protection it has now came from something else. */
-export function objectState(object: VisibleObject, name: (player: number) => string): string[] {
+export function objectState(object: VisibleObject, name: (player: number) => string, stopped: readonly string[] = []): string[] {
   const lost = object.printed_abilities_lost;
   const qualities = (lost ? object.protection_qualities : object.keyword_changes?.gained_qualities) ?? [];
   const gained = keywordText([...(lost ? object.keywords : object.keyword_changes?.gained) ?? [], ...(qualities.length ? [{ text: protectionText(qualities) }] : [])]);
   // Core's granting lines; a count by kind while any lacks one.
   const lines = grantLines(object), granted = new Map<string, number>();
   if (!lines) for (const grant of object.granted_abilities ?? []) granted.set(grant.kind, (granted.get(grant.kind) ?? 0) + 1);
-  const choice = object.entry_selection;
   return [
     gained ? `Gained: ${gained}` : null,
     ...(lines ?? []),
     granted.size ? `Granted: ${[...granted].map(([kind, n]) => `${n} ${kind} ${n === 1 ? 'ability' : 'abilities'}`).join(', ')}` : null,
     ...(object.restrictions ?? []).map((restriction) => restriction.label),
-    object.activation_ban === 'all' ? "Its activated abilities can't be activated"
+    // The rules that make the ban, where core lists them for the viewer.
+    ...object.activation_ban ? stopped : [],
+    stopped.length ? null : object.activation_ban === 'all' ? "Its activated abilities can't be activated"
       : object.activation_ban === 'non_mana' ? "Its non-mana activated abilities can't be activated" : null,
-    !choice ? null : choice.chosen === 'color' ? `Chosen color: ${COLOR_WORDS[choice.color] ?? choice.color}`
-      : choice.chosen === 'creature_type' ? `Chosen creature type: ${choice.kind}`
-      : choice.chosen === 'anchor' ? `Chosen: ${choice.word}` : `Chosen player: ${name(choice.player)}`,
+    ...(object.choices ?? []).map(({ label, value }) => `${label}: ${answerWords(value, name)}`),
   ].filter((fact): fact is string => fact !== null);
 }
 

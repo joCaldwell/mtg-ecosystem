@@ -401,8 +401,8 @@ pub struct ObjectBefore {
     /// CR 506.4c, 608.2h: the destination immediately before departure.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attacked: Option<DamageRecipient>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub entry_selection: Option<EntrySelection>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(in crate::engine) choices: Vec<KeptChoice>,
     /// CR 400.7d, 607.2i: choices of the spell that became this permanent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub completion_costs: Option<Box<history_query::CompletionCosts>>,
@@ -545,7 +545,7 @@ impl ObjectBefore {
             attacked: _,
             designations,
             effective_designations: _,
-            entry_selection,
+            choices,
             completion_costs,
             transforms,
             face_down,
@@ -584,7 +584,7 @@ impl ObjectBefore {
         } = self.clone();
         Object {
             designations,
-            entry_selection,
+            choices,
             completion_costs,
             exiled_face_down,
             phased_out,
@@ -1162,6 +1162,7 @@ fn access(
         }
         ProposedEvent::Untap { object }
         | ProposedEvent::Tap { object }
+        | ProposedEvent::RevealChoice { object, .. }
         | ProposedEvent::SetClassLevel { object, .. }
         | ProposedEvent::DesignateObject { object, .. }
         | ProposedEvent::ChangeFace { object, .. } => {

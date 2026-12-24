@@ -149,7 +149,7 @@ fn read_colors(
 ) -> Result<Vec<Color>, String> {
     Ok(match colors {
         ManaColors::Listed { colors } => colors.clone(),
-        ManaColors::SourceChosen {} => return Err("unbound mana production".into()),
+        ManaColors::Chosen { .. } => return Err("unbound mana production".into()),
         // CR 702.124c, 903.4: both designations contribute their original
         // color identities, independently of zone or control.
         ManaColors::Commander {} => crate::query::commander_colors(

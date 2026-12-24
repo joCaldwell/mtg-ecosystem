@@ -173,6 +173,10 @@ pub(in super::super) fn apply(
     count: impl Fn(&[ast::Sentence]) -> Result<Vec<Instruction>, Failure>,
 ) -> Result<(), Failure> {
     let _names = site.vars.names.scope();
+    let opened = instructions[base..].iter();
+    let _values: Vec<_> = opened
+        .filter_map(|Instruction::Kernel { node, .. }| crate::operands::open_value(node))
+        .collect();
     let site = &Site { targets, ..*site };
     wrap(peeled, site, instructions, base, count)?;
     crate::compose::inspection::fold(instructions, base)?;

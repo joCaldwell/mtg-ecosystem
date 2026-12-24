@@ -630,7 +630,7 @@ test('one resolution reads its replaced exiles as one line, its permanent and pl
   const a = view({ objects: [card('b1', 'bear', field, 1), card('b2', 'bear', field, 1), card('a1', 'alpha', field, 1), card('x', 'bravo', field), card('r', 'relic', field), card('s', 'bolt', stack)],
     stack: [spell('s', 0, { handle: 'k' })] });
   const b = view({ objects: [card('e1', 'bear', exile, 1), card('e2', 'bear', exile, 1), card('e3', 'alpha', exile, 1), card('x', 'bravo', field), card('r', 'relic', field),
-    card('g', 'bolt', yard()), card('n', 'relic', field, 0, { entry_selection: { chosen: 'anchor', word: 'Khans' } })] });
+    card('g', 'bolt', yard()), card('n', 'relic', field, 0, { choices: [{ label: 'Chosen', link: 0, by: 0, value: { chosen: 'word', word: 'Khans' } }] })] });
   const moved = (previous: string, successor: string) => ({ kind: 'moved' as const, from: field, to: exile, previous, successor, replaced: { proposed: yard(1), by: [{ reason: 'effect' as const, source: 'r' }] } });
   const [first, second] = steps(a, b);
   const log = observeLog(null, 'match', [first!, { ...second!, events: [moved('b1', 'e1'), moved('b2', 'e2'), moved('a1', 'e3'),

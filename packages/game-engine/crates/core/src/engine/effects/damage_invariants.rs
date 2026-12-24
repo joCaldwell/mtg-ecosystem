@@ -366,6 +366,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                 !matches!(a.effect, EffectKey::IntrinsicProtectionFromEverything { .. }
                     | EffectKey::IntrinsicProtectionFromColor { .. }
                     | EffectKey::IntrinsicProtectionFromQuality { .. }
+                    | EffectKey::IntrinsicProtectionFromPlayer { .. }
                     | EffectKey::ShieldCounter { .. }
                     | EffectKey::StaticAbility { .. })
             ).count() > existing_limit)
@@ -530,6 +531,21 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                         .contains(color)
                 {
                     return Err("invalid fixed-color prevention prefix".into());
+                }
+                (Quantity::zero(), a.before.clone())
+            }
+            EffectKey::IntrinsicProtectionFromPlayer { source, player } => {
+                let qualification = a
+                    .qualification
+                    .as_deref()
+                    .ok_or("missing protection facts")?;
+                let protector = &qualification.effect_source;
+                txn.validate_fact_identity(protector)?;
+                txn.validate_source_appearance(&d, &qualification.damage_source)?;
+                if !kept_protector(txn, &d, *source, protector)
+                    || qualification.damage_source.controller != *player
+                {
+                    return Err("invalid player protection prefix".into());
                 }
                 (Quantity::zero(), a.before.clone())
             }

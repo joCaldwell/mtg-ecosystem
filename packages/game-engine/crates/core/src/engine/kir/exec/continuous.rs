@@ -122,6 +122,10 @@ fn fixed_resolved_change(
         },
         // CR 702.16a: listed colours are fixed; a chosen one is read only
         // by `nested_continuous_kind` (CR 608.2d).
+        Change::PlayerProtection { .. } => return Ok(None),
+        Change::QualityProtection { qualities } if qualities.iter().any(Pred::reads_answer) => {
+            return Ok(None);
+        }
         Change::QualityProtection { qualities } => ResolvedChange::QualityProtection {
             qualities: qualities.clone(),
         },
@@ -356,9 +360,6 @@ fn copy_effect(
     exceptions: &[CopyException],
     entry: &StackInstance,
 ) -> Result<Option<ResolvedEffectKind>, String> {
-    let [target] = targets else {
-        return Err("copy effect names one recipient".into());
-    };
     let Some(original) = original else {
         return Ok(None);
     };
@@ -391,7 +392,7 @@ fn copy_effect(
         }
     }
     Ok(Some(ResolvedEffectKind::Copy {
-        target: *target,
+        targets: targets.to_vec(),
         values,
     }))
 }

@@ -325,10 +325,21 @@ impl Knows for Asker<'_> {
             Fact::Attackers { defender } => {
                 (self.event).is_some_and(EventPattern::is_whole_declaration)
                     && defender.filter_readable()
+                    && !defender.reads_chosen()
             }
             // Only an added phase is named as a beginning phase.
             Fact::Phase { phase } => phase != PhaseKind::Beginning,
             Fact::DayNight => true,
+            // CR 607.5a, 608.2h: what the source keeps, or last kept.
+            Fact::Word { of } => {
+                let known = match self.source {
+                    Source::There | Source::Kept => true,
+                    Source::WhileThere => self.event.is_some(),
+                    Source::Unknown => false,
+                };
+                open(known && of.answer_link().is_some(), fact.name())?;
+                return Ok(Answer::sure(!self.may_miss(&Ref::Source)));
+            }
         };
         open(known, fact.name())?;
         Ok(Answer::Always)

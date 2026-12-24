@@ -4,7 +4,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use crate::{
     Answer, Candidate, CostPart, Decision, GroupSpend, ManaFrom, ManaPool, ObjectHandle, PayAnswer,
-    Shape, Staging, Viewer, VisibleMana, VisibleManaRule,
+    PickedMana, Shape, Staging, Viewer, VisibleMana, VisibleManaRule,
     pay_reads::{Strict, stricter},
     pay_staged::NamedColor,
 };
@@ -18,9 +18,13 @@ pub(crate) enum For {
     /// `slot` is the part of the payment's `cost`; `label` the symbol the
     /// seat named. They differ when mana of any kind pays it (CR 609.4b).
     Part { slot: CostPart, label: CostPart },
-    /// The own mana cost of a staged source.
-    Own(ObjectHandle),
+    /// The own mana cost of one use of a staged source.
+    Own(SourceUse),
 }
+
+/// A staged source, and which of its uses in the plan's order: one that turns
+/// mana into other mana may be used again (CR 605.3a).
+pub(crate) type SourceUse = (ObjectHandle, usize);
 
 /// Mana of one color and kind from one place.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,6 +49,9 @@ pub(crate) struct Lot {
     pub asked: bool,
     pub amount: Quantity,
     pub pick: Option<For>,
+    /// The seat, paying by hand, picked other mana of the same activation for
+    /// something: it asks before this pays a source's own cost.
+    pub spare: bool,
 }
 
 impl Lot {
@@ -60,6 +67,19 @@ impl Lot {
     /// Unrestricted reserve that the seat picked for nothing.
     fn free_reserve(&self) -> bool {
         self.reserve && self.pick.is_none() && !self.ruled
+    }
+
+    /// How the seat picks it, if it is mana that only a pick spends on a
+    /// source's own cost.
+    pub fn picked_as(&self) -> Option<PickedMana> {
+        match (&self.source, self.group) {
+            (Some(source), _) if self.spare => Some(PickedMana::Spare {
+                source: source.clone(),
+                color: self.color,
+            }),
+            (None, Some(group)) if self.reserve => Some(PickedMana::Pool { group }),
+            _ => None,
+        }
     }
 
     pub fn origin(&self) -> ManaFrom {
@@ -89,6 +109,7 @@ impl Lot {
                 asked: false,
                 amount: mana.amount.clone(),
                 pick: None,
+                spare: false,
             })
             .collect()
     }
@@ -363,11 +384,11 @@ pub(crate) fn pay_own(cost: &mut ManaCost, color: Color, amount: &mut Quantity) 
     }
 }
 
-/// Which mana may pay a source's own cost besides the reserve picked for it.
-/// It is never mana picked for something else.
+/// Which mana may pay a source's own cost besides what is picked for it. It is
+/// never mana picked for something else.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Reach {
-    /// The unrestricted mana of the activations.
+    /// The unrestricted mana of the activations, but what is spare.
     Made,
     /// That if it is enough without mana that is kept, else the reserve too.
     MadeFirst,
@@ -380,10 +401,10 @@ pub(crate) enum Reach {
 /// How much of each lot, by index, a payment takes.
 type Used = Vec<(usize, Quantity)>;
 
-/// How much of each lot pays `source`'s own `cost`, `kept` mana last, and
+/// How much of each lot pays the own `cost` of `source`, `kept` mana last, and
 /// whether it takes any of that; none when it can't be paid yet.
 pub(crate) fn fund(
-    source: &ObjectHandle,
+    source: &SourceUse,
     cost: &ManaCost,
     lots: &[Lot],
     reach: Reach,
@@ -406,6 +427,7 @@ pub(crate) fn fund(
             .filter(|(_, lot)| {
                 lot.pick.is_none()
                     && (reserve || !lot.reserve)
+                    && (reach != Reach::Made || !lot.spare)
                     && (!lot.ruled || scoped && lot.spendable)
             })
             .collect();
@@ -460,14 +482,15 @@ pub struct ManaRun {
     by_hand: bool,
     /// What still floats of the pool the run began with.
     reserve: Vec<Lot>,
-    /// The picked mana of each planned source that hasn't made it yet.
-    planned: Vec<(ObjectHandle, Vec<Lot>)>,
-    /// Picked mana the run has made.
+    /// The picked and spare mana of each planned source that hasn't made it
+    /// yet.
+    planned: Vec<(SourceUse, Vec<Lot>)>,
+    /// Such mana that the run has made.
     made: Vec<Lot>,
     /// The activated sources that may still wait for their own cost.
-    waiting: Vec<ObjectHandle>,
-    /// How many sources the run has activated.
-    activated: usize,
+    waiting: Vec<SourceUse>,
+    /// The sources the run has activated.
+    activated: Vec<ObjectHandle>,
     /// How the preview's run paid each source's own cost.
     owns: OwnCosts,
     /// The answers to the color questions that need no asking.
@@ -481,7 +504,7 @@ pub struct ManaRun {
 pub(crate) struct OwnCosts {
     /// By source: how many steps had run when it was paid, and the mana that
     /// this left for the rest of the plan.
-    pub paid: Vec<(ObjectHandle, usize, Kept)>,
+    pub paid: Vec<(SourceUse, usize, Kept)>,
     /// A source waits for later steps rather than take kept mana.
     pub patient: bool,
 }
@@ -509,7 +532,7 @@ impl ManaRun {
             planned: vec![],
             made: vec![],
             waiting: vec![],
-            activated: 0,
+            activated: vec![],
             owns: OwnCosts::default(),
             named: vec![],
             strict: vec![],
@@ -518,14 +541,15 @@ impl ManaRun {
 
     /// The run activates `source` next.
     pub fn activated(&mut self, source: &ObjectHandle) {
-        self.waiting.push(source.clone());
-        self.activated += 1;
+        let nth = self.activated.iter().filter(|used| *used == source).count();
+        self.waiting.push((source.clone(), nth));
+        self.activated.push(source.clone());
     }
 
     /// CR 605.4a: the answer when `by` asks for the color of its mana as the
     /// source just activated is tapped; none when that is for the seat.
     pub fn name(&mut self, by: Option<&ObjectHandle>, asked: &Decision<Viewer>) -> Option<Answer> {
-        let source = self.waiting.last()?;
+        let (source, _) = self.waiting.last()?;
         // CR 106.1a: a split names a color for each mana.
         let count = match &asked.shape {
             Shape::Distribute { total, .. } => total.to_usize()?,
@@ -565,14 +589,14 @@ impl ManaRun {
         let still = match source {
             None => 0,
             Some(source) => (self.waiting.iter())
-                .rposition(|waiting| waiting == source)
+                .rposition(|(waiting, _)| waiting == source)
                 .map_or(self.waiting.len(), |at| at + 1),
         };
         for source in self.waiting.drain(still..) {
             if let Some(at) = self
                 .planned
                 .iter()
-                .position(|(object, _)| *object == source)
+                .position(|(planned, _)| *planned == source)
             {
                 self.made.extend(self.planned.remove(at).1);
             }
@@ -626,13 +650,17 @@ impl ManaRun {
                     (false, false) => Reach::Pool,
                     (false, true) => Reach::Any,
                 };
-                let paid = self.owns.paid.iter().find(|(own, ..)| own == source);
-                let waits = paid.is_none_or(|(_, steps, _)| self.activated < *steps);
+                let source = (self.waiting.iter().rev())
+                    .find(|(waiting, _)| waiting == source)
+                    .cloned()
+                    .unwrap_or_else(|| (source.clone(), 0));
+                let paid = self.owns.paid.iter().find(|(own, ..)| *own == source);
+                let waits = paid.is_none_or(|(_, steps, _)| self.activated.len() < *steps);
                 if self.owns.patient && waits && !last {
                     return None;
                 }
                 let kept = paid.map(|(.., kept)| kept.clone()).unwrap_or_default();
-                fund(source, cost, &lots, reach, &kept)?.0
+                fund(&source, cost, &lots, reach, &kept)?.0
             }
             None => {
                 let own = |lot: &Lot| matches!(lot.pick, Some(For::Own(_)));
@@ -673,14 +701,24 @@ impl ManaRun {
         let mut spent = BTreeMap::<u32, Quantity>::new();
         for (at, amount) in used {
             let lot = &lots[at];
-            let kept = (self.reserve.iter_mut())
-                .find(|kept| lot.reserve && kept.pick == lot.pick && kept.same_kind(&lot.key));
-            if let Some(kept) = kept {
-                kept.amount.subtract(&amount);
+            let mut due = amount.clone();
+            for kept in self
+                .reserve
+                .iter_mut()
+                .chain(&mut self.made)
+                .filter(|kept| {
+                    (kept.reserve, &kept.pick, kept.spare) == (lot.reserve, &lot.pick, lot.spare)
+                        && kept.same_kind(&lot.key)
+                })
+            {
+                let taken = due.clone().min(kept.amount.clone());
+                kept.amount.subtract(&taken);
+                due.subtract(&taken);
             }
             spent.entry(lot.group?).or_default().add(&amount);
         }
         self.reserve.retain(|lot| !lot.amount.is_zero());
+        self.made.retain(|lot| !lot.amount.is_zero());
         let units = (spent.into_iter())
             .map(|(group, amount)| GroupSpend { group, amount })
             .collect();

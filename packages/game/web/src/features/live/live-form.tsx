@@ -127,6 +127,9 @@ export function liveForm({ request, labels, context, control, draft, onDraft, on
   const done = (options: ReactNode, trayed: boolean, progress: string | null = null): LiveForm => ({ options, trayed, progress, answer });
   const mark = (option: Option) => option.color ? <PlayManaSymbol symbol={option.color} /> : media(option);
   switch (control.kind) {
+    // Its own stage names the card (use-live-stage.tsx).
+    case 'name':
+      return done(null, false);
     case 'quantity': {
       const min = shape.shape === 'number' ? shape.min : '0', max = shape.shape === 'number' ? shape.max ?? null : null;
       const name = reason.reason === 'announce_x' ? 'X' : null;

@@ -139,7 +139,7 @@ fn exported_schemas_are_self_contained_draft7_public_contracts() {
     );
     let defs = unified["$defs"].as_object().expect("unified $defs object");
     let roots = unified["roots"].as_object().expect("unified roots object");
-    assert_eq!(roots.len(), 14);
+    assert_eq!(roots.len(), 16);
     for (root_name, target) in roots {
         let reference = target
             .get("$ref")

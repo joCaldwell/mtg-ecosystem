@@ -131,7 +131,7 @@ fn new_zone_object(
     modifiers: &EntryModifiers,
 ) -> Object {
     Object {
-        entry_selection: None,
+        choices: vec![],
         completion_costs: None,
         id,
         controller,

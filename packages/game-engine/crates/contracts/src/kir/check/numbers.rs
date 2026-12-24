@@ -124,7 +124,10 @@ impl Counting<'_, '_, '_> {
             }
             // CR 607.2a, 607.3: the linked exiled cards.
             (SetExpr::LinkedExile { .. }, OfThings::Total(_)) => self.open(step),
-            (SetExpr::Revealed { .. }, OfThings::Total(_)) => self.open(step),
+            // CR 701.20a, 701.30d: cards every player sees.
+            (SetExpr::Revealed { var, .. }, OfThings::Total(_)) => {
+                self.open(step && self.walk.shown_vars.contains(var))
+            }
             (
                 SetExpr::Past { .. },
                 OfThings::Total(_) | OfThings::Distinct(_) | OfThings::Greatest(_),
@@ -293,10 +296,13 @@ impl Knows for Counting<'_, '_, '_> {
                     false => Answer::Always,
                 });
             }
-            Fact::Attackers { defender } => walk.whole_declaration() && defender.filter_readable(),
+            Fact::Attackers { defender } => {
+                walk.whole_declaration() && defender.filter_readable() && !defender.reads_chosen()
+            }
             // Only an added phase is named as a beginning phase.
             Fact::Phase { phase } => phase != PhaseKind::Beginning,
             Fact::DayNight => true,
+            Fact::Word { of } => of.answer_var().is_some(),
         };
         match known {
             true => Ok(Answer::Always),

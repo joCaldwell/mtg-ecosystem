@@ -95,7 +95,7 @@ pub(in crate::kir) fn validate_resolution_targets(
     if !announced_x {
         reject_unannounced_search_x(p)?;
     }
-    validate_program_targets(p, None, modal, event, false)
+    validate_program_targets(p, None, modal, event, kir::Links::default())
 }
 
 /// CR 115.6, 601.2c: a printed number, "any number of", "one or more", X or
@@ -215,7 +215,7 @@ fn validate_absent_targets(p: &SpellProgram) -> Result<(), String> {
 fn validate_things(
     t: &TargetSpec,
     event: Option<&kir::EventPattern>,
-    linked_type: bool,
+    links: kir::Links,
 ) -> Result<(), String> {
     use kir::Place;
     if t.route().is_none() {
@@ -235,7 +235,7 @@ fn validate_things(
     let site = kir::TargetSite {
         event,
         per_player: t.number.each.is_some(),
-        linked_type,
+        links,
     };
     t.things
         .iter()
@@ -248,7 +248,7 @@ pub(super) fn validate_program_targets(
     context: Option<Context>,
     modal: bool,
     event: Option<&kir::EventPattern>,
-    linked_type: bool,
+    links: kir::Links,
 ) -> Result<(), String> {
     if !modal && p.targets.iter().any(|target| target.mode.is_some()) {
         return cell("target", "mode_outside_modal_selection");
@@ -305,7 +305,7 @@ pub(super) fn validate_program_targets(
         }
     }
     for t in &p.targets {
-        validate_things(t, event, linked_type)?;
+        validate_things(t, event, links)?;
     }
     Ok(())
 }

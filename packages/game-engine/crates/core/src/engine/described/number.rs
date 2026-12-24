@@ -306,6 +306,11 @@ impl<'a> Binder<'a> {
                 }
                 total
             }
+            // CR 607.2d, 608.2c-d: a chosen number.
+            Ref::Answer { .. } => match self.answer(txn, of) {
+                Some(Some(PickedValue::Number { number })) => number,
+                _ => return Ok(Resolved::Absent(AbsentReason::NotChosen)),
+            },
             _ => return Err("a number nothing here holds".into()),
         }))
     }

@@ -302,7 +302,7 @@ fn rest(node: &Node) -> Option<String> {
 pub(super) fn counters_on_chosen(node: &Node) -> Option<String> {
     let Node::Choose {
         var,
-        chooser: ChoiceBy::Decision { player },
+        chooser: ChoiceBy::Decision { player, .. },
         domain:
             ChoiceDomain::Objects {
                 set:
@@ -314,6 +314,7 @@ pub(super) fn counters_on_chosen(node: &Node) -> Option<String> {
                 ..
             },
         body,
+        ..
     } = node
     else {
         return None;
@@ -347,7 +348,7 @@ fn counted_action(node: &Node, min: u32, max: u32) -> Option<String> {
     }
     let Node::Choose {
         var,
-        chooser: ChoiceBy::Decision { player },
+        chooser: ChoiceBy::Decision { player, .. },
         domain:
             ChoiceDomain::Objects {
                 set:
@@ -358,6 +359,7 @@ fn counted_action(node: &Node, min: u32, max: u32) -> Option<String> {
                 ..
             },
         body,
+        ..
     } = node
     else {
         return None;
@@ -430,7 +432,7 @@ pub(super) fn pick_route<'a, S: Space>(
         (
             Reason::ChooseInspected | Reason::SeparatePiles,
             Node::Choose {
-                chooser: ChoiceBy::Decision { player },
+                chooser: ChoiceBy::Decision { player, .. },
                 ..
             },
         ) => Some(player),
@@ -943,13 +945,26 @@ pub(super) fn describe(
             let prompt = match kind {
                 ChooseValueKind::CounterKind => "Choose a counter kind",
                 ChooseValueKind::CreatureType => "Choose a creature type",
-                ChooseValueKind::BasicLandType => "Choose a basic land type",
+                ChooseValueKind::LandType => "Choose a land type",
+                ChooseValueKind::Number => {
+                    commit = Some("Choose");
+                    "Choose a number"
+                }
+                ChooseValueKind::Parity => "Choose odd or even",
+                ChooseValueKind::CardName => {
+                    commit = Some("Name it");
+                    "Name a card"
+                }
                 ChooseValueKind::CardType => "Choose a card type",
                 ChooseValueKind::Colors if n > 1 => {
                     commit = Some("Set colours");
                     "Choose colours"
                 }
                 ChooseValueKind::Colors => "Choose a colour",
+                ChooseValueKind::Instruction if pile_choice && !txn.pile_goes_to_hand() => {
+                    commit = Some("Choose");
+                    "Choose a pile"
+                }
                 ChooseValueKind::Instruction if pile_choice => {
                     commit = Some("Put in hand");
                     ctx.detail = Some("The other pile goes to the graveyard.".into());

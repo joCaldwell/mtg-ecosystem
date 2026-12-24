@@ -690,20 +690,34 @@ impl Strategy<'_> {
                     .ok_or("no color offered")?;
                 d.pick_one(d.candidate(pick)?)?
             }
-            // A card type, land type, instruction option (CR 608.2d) or vote (CR
+            // A card type, land type, odd or even, instruction option (CR 608.2d) or vote (CR
             // 701.38a) the policy cannot yet weigh against the effect: the
             // first offered, so play stays deterministic.
             (
                 Reason::ChooseValue {
                     kind:
                         mtg_core::ChooseValueKind::CounterKind
-                        | mtg_core::ChooseValueKind::BasicLandType
+                        | mtg_core::ChooseValueKind::LandType
+                        | mtg_core::ChooseValueKind::Parity
                         | mtg_core::ChooseValueKind::CardType
                         | mtg_core::ChooseValueKind::Instruction
                         | mtg_core::ChooseValueKind::Vote,
                 },
                 Shape::Pick { .. },
             ) => d.pick_one(d.candidates.first().ok_or("no value offered")?)?,
+            // CR 107.1: the least number, for the same reason; also as a
+            // permanent enters.
+            (
+                Reason::ChooseValue {
+                    kind: mtg_core::ChooseValueKind::Number,
+                }
+                | Reason::Replacement { .. },
+                Shape::Number { min, .. },
+            ) => Answer::Number { value: min.clone() },
+            // CR 201.4: a card already on the table, before any other.
+            (_, Shape::Name { fallback, .. }) => Answer::Name {
+                name: fallback.clone(),
+            },
             (Reason::AttackDestination, _) => {
                 let defender = d
                     .candidates
@@ -918,7 +932,6 @@ impl Strategy<'_> {
                     game.quote_finish_spell_mana(v.viewer)?
                 } else {
                     payment(cost, &available).is_some()
-                        || (spell.is_some_and(|d| d.delve) && payment(&due, &available).is_some())
                 };
                 if !payable
                     && !tap_payers.is_empty()
@@ -1324,6 +1337,9 @@ impl Strategy<'_> {
             // CR 601.2f: the two admitted fees (entwine and escalate)
             // are both avoided by a minimum-size legal selection.
             (Reason::ChooseModes, Shape::Pick { .. }) => {
+                if matches!(d.candidates[..], [Candidate::Player { .. }, ..]) {
+                    return d.pick_one(&d.candidates[0]);
+                }
                 d.mode_answers()
                     .into_iter()
                     .min_by_key(|(modes, _)| modes.len())

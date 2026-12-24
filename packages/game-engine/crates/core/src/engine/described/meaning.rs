@@ -2,6 +2,7 @@
 //! once, before any thing is tested: the players and objects it names, its
 //! numbers, a chosen type, and the names, types or colours of other objects.
 use super::*;
+use crate::query::PlayerView;
 use kir::control;
 use mtg_contracts::kir::{Cond, Past, SetExpr, SharedCharacteristic};
 use std::borrow::Cow;
@@ -29,7 +30,7 @@ enum Known<'a> {
 
 /// A description as it reads here.
 pub(in crate::engine) struct Meaning<'a> {
-    you: PlayerId,
+    players: PlayerView,
     source: Option<ObjectId>,
     is: Cow<'a, Pred>,
     known: Vec<(Atom, Known<'a>)>,
@@ -69,7 +70,7 @@ impl<'a> Meaning<'a> {
     ) -> Result<Tri, String> {
         crate::query::matches_zone_pred_with(
             &txn.object_facts(row),
-            self.you,
+            self.players,
             zone,
             &self.is,
             &|atom| self.answer(txn, &txn.object_facts(row), row.into(), atom),
@@ -83,7 +84,7 @@ impl<'a> Meaning<'a> {
         facts: &impl crate::query::ObjectFacts,
         thing: Thing,
     ) -> Result<bool, String> {
-        crate::query::matches_pred_with(facts, self.you.into(), &self.is, &|atom| {
+        crate::query::matches_pred_with(facts, self.players, &self.is, &|atom| {
             self.answer(txn, facts, thing, atom)
         })
         .map(Tri::is_yes)
@@ -142,7 +143,7 @@ impl<'a> Meaning<'a> {
                     candidate: Some(thing.id),
                     candidate_controller: Some(thing.controller),
                     source: self.source,
-                    ..history_query::HistoryContext::for_controller(self.you)
+                    ..history_query::HistoryContext::for_controller(self.players.you)
                 },
             )?;
             return Ok(Some(condition::compare(&observed, *cmp, value).into()));
@@ -186,8 +187,12 @@ impl<'a> Binder<'a> {
         if let Resolved::Absent(reason) = self.terms(txn, &is, &mut known)? {
             return Ok(Resolved::Absent(reason));
         }
+        let mut players = PlayerView::from(self.you);
+        if is.attacks_chosen() {
+            players.chosen = Kept::all(&self.source_kept(txn).unwrap_or_default()).players();
+        }
         Ok(Resolved::Present(Meaning {
-            you: self.you,
+            players,
             source: self.source,
             is,
             known,
@@ -201,16 +206,21 @@ impl<'a> Binder<'a> {
         is: &'p Pred,
     ) -> Result<Resolved<Cow<'p, Pred>>, String> {
         let mut is = Cow::Borrowed(is);
-        if let Some(task) = self.task
-            && is.reads_chosen_value()
-        {
-            is = Cow::Owned(control::bound_values(task, &is)?);
-        }
-        if is.reads_source_type() {
-            // CR 113.7a, 607.2d: as its source chose, also once that has left.
-            let source = self.measured(txn, &Ref::Source).ok().flatten();
-            let chosen = source.and_then(|facts| facts.entry_selection?.chosen_type());
-            is = Cow::Owned(is.with_source_choice(chosen.as_ref()));
+        // CR 113.7a, 607.2d, 608.2b-d: an enclosing choice's answer, or what
+        // the source keeps, read from it as it is now or, once it has left,
+        // as it last existed.
+        if self.task.is_some() && is.reads_bound_answer() || is.reads_kept_answer() {
+            let kept = match is.reads_kept_answer() {
+                true => self.source_kept(txn).unwrap_or_default(),
+                false => Default::default(),
+            };
+            is = Cow::Owned(is.answered(&mut |of| match (of.answer_link(), self.task) {
+                (Some(link), _) => Ok(Some(Kept::all(&kept).value(link).cloned())),
+                (None, Some(task)) => {
+                    control::bound_answer(task, of).map(|value| Some(Some(value)))
+                }
+                (None, None) => Ok::<_, String>(None),
+            })?);
         }
         if is.computed_bounds().next().is_some() {
             is = match is.measured(&mut |value| match self.waits_for_x(value) {
@@ -466,6 +476,14 @@ impl<'a> Binder<'a> {
                 });
                 owner.into_iter().collect()
             }
+            // CR 113.7a, 607.2d: the player the source chose last.
+            player if let Some(link) = player.answer_link() => {
+                let kept = self.source_kept(txn).unwrap_or_default();
+                match Kept::all(&kept).player(link) {
+                    Some(player) => vec![player],
+                    None => return Ok(Resolved::Absent(AbsentReason::NotChosen)),
+                }
+            }
             _ => return Err("nobody here is the player a card names".into()),
         }))
     }
@@ -634,9 +652,20 @@ impl<'a> Binder<'a> {
                     .collect::<Result<Vec<_>, _>>()?,
                 false => txn.static_members(holder, set, self.at, self.vars)?,
             };
-            return Ok(Resolved::Present(
-                members.into_iter().map(Found::Now).collect(),
-            ));
+            let mut found: Vec<_> = members.into_iter().map(Found::Now).collect();
+            // CR 800.4i: the graveyard of a chosen player who has left.
+            if let ZoneExpr::Graveyard { of } = zone
+                && let Some(Some(player)) = txn.seats(holder).chosen(of)
+                && let Some(last) = &txn.state.rules.players[usize::from(player.0)].last_known
+                && let Resolved::Present(meaning) = self.bind(txn, filter)?
+            {
+                for card in &last.graveyard {
+                    if meaning.held_by(txn, card)? {
+                        found.push(Found::Last(Cow::Borrowed(card)));
+                    }
+                }
+            }
+            return Ok(Resolved::Present(found));
         }
         let meaning = match self.bind(txn, filter)? {
             Resolved::Present(meaning) => meaning,

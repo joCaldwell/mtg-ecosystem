@@ -39,6 +39,16 @@ impl<'a> Siblings<'a> {
     }
 }
 
+/// What a test of a card says of it, "has the chosen name" included.
+fn card_filter(filter: &ast::ObjectFilter) -> Option<ast::ObjectFilter> {
+    let card = Some(ast::ObjectFilterCls::Card);
+    let named = filter.cls.is_none() && filter.chosen_name.is_some();
+    (named || filter.cls == card).then(|| ast::ObjectFilter {
+        cls: card,
+        ..filter.clone()
+    })
+}
+
 impl Site<'_> {
     /// CR 608.2c: a resolving "if", lowered by the one condition lowerer
     /// ([`crate::compose::condition::lower`]) at this block's resolution site.
@@ -444,16 +454,16 @@ impl Site<'_> {
             C::IsFilter(is)
                 if path == top
                     && is.time.is_none()
-                    && is.filter.cls == Some(ast::ObjectFilterCls::Card)
-                    && let Some((var, _)) = crate::references::inspection(&is.what) =>
+                    && let Some((var, _)) = crate::references::inspection(&is.what)
+                    && let Some(filter) = card_filter(&is.filter) =>
             {
                 Cond::Exists {
                     set: SetExpr::Revealed {
                         var,
                         filter: if self.context == Context::Triggered {
-                            crate::operands::lower_linked_card_filter(&is.filter)?
+                            crate::operands::lower_linked_card_filter(&filter)?
                         } else {
-                            crate::operands::lower_card_filter(&is.filter)?
+                            crate::operands::lower_card_filter(&filter)?
                         },
                         except: None,
                     },
@@ -519,6 +529,24 @@ impl Site<'_> {
                     },
                     cmp,
                     right: kir::Amount::Fixed { value },
+                }
+            }
+            // CR 701.30d: "if you win" of the clash printed just before it.
+            C::ClashResult(clash)
+                if path == top
+                    && matches!(*clash.who, ast::PlayerRef::You(_))
+                    && let Some(siblings) = siblings
+                    && let Some(last) = siblings.nodes.len().checked_sub(1)
+                    && siblings.nodes[last].done_by().is_some() =>
+            {
+                let kir::Past::Kept { id } = siblings.past(last) else {
+                    return Ok(None);
+                };
+                Cond::Among {
+                    player: PlayerExpr::you(self.context),
+                    players: PlayerExpr::Is {
+                        who: Ref::kept(id, kir::StepRole::Player),
+                    },
                 }
             }
             C::PutActionHistory(put) if let Some(siblings) = siblings => {

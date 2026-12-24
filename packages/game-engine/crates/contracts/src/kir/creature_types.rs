@@ -123,6 +123,58 @@ const ENCHANTMENT_SUBTYPES: &str =
 /// CR 205.3k spell types.
 const SPELL_SUBTYPES: &str = "Adventure Arcane Lesson Omen Trap";
 
+/// A validated choice from CR 205.3i, serialized as cards print it.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+)]
+#[serde(try_from = "String", into = "&'static str")]
+#[schemars(with = "String")]
+pub struct LandType(u8);
+
+impl LandType {
+    pub fn all() -> impl Iterator<Item = Self> {
+        (0..LAND_SUBTYPES.len()).map(|index| Self(index as u8))
+    }
+
+    /// CR 305.6, in the rule's order.
+    pub fn basic() -> impl Iterator<Item = Self> {
+        Self::all().take(5)
+    }
+
+    pub fn name(self) -> &'static str {
+        match LAND_SUBTYPES[usize::from(self.0)] {
+            "Urza’s" => "Urza's",
+            name => name,
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::all().find(|kind| kind.name() == name)
+    }
+}
+
+impl TryFrom<String> for LandType {
+    type Error = &'static str;
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        Self::from_name(&name).ok_or("not a land type")
+    }
+}
+impl From<LandType> for &'static str {
+    fn from(kind: LandType) -> Self {
+        kind.name()
+    }
+}
+
 /// CR 205.3i: a land type.
 pub fn is_land_subtype(subtype: &str) -> bool {
     LAND_SUBTYPES.contains(&subtype) || subtype == "Urza's"

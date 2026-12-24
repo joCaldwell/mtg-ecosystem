@@ -114,7 +114,10 @@ impl<T> Copied<T> {
                 let Some(held) = table.held(*from) else {
                     return;
                 };
-                let unchanged = from.equals(at);
+                // CR 608.2d: "it" stands for the tied object chosen.
+                let tied = matches!(from, Node::Object(ast::ObjectRef::Extremum(_)))
+                    && matches!(at, Node::Object(ast::ObjectRef::It(_)));
+                let unchanged = tied || from.equals(at);
                 let held = Held {
                     node: at.owned(),
                     path: held.path.clone(),

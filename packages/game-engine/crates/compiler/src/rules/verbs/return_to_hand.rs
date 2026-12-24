@@ -112,6 +112,15 @@ pub(super) fn lower(
                 Some(false) => Err(step("return-to-hand", "optional")),
             };
         }
+        // CR 608.2c: a card a choice took from your graveyard.
+        if optional.is_none()
+            && let Some((what, _)) = crate::operands::chosen_cards_of(what)
+        {
+            return Ok(cx.act(Verb::Move {
+                what,
+                to: Destination::OwnerHand,
+            }));
+        }
         // CR 400.3: from the battlefield, the hand is its owner's too.
         if optional.is_none()
             && let Some(what) = referent::pronoun(cx, what)?
@@ -177,6 +186,13 @@ pub(super) fn lower(
         }));
     }
     let to = Destination::OwnerHand;
+    // CR 608.2n: the resolving spell itself.
+    if cx.context == Context::Spell && crate::references::names_source(what) {
+        return Ok(cx.act(Verb::Move {
+            what: SetExpr::source(),
+            to,
+        }));
+    }
     let what = moving::which(cx, what, &to, TargetRequirement::Object)?;
     Ok(cx.act(Verb::Move { what, to }))
 }

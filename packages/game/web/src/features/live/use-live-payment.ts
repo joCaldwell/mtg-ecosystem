@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { PLAY_MANA, type PlayCard, type PlayManaChoice, type PlayManaPool, type PlayReserveMana } from '@multiverse/game-ui';
 import type { DecisionCompletion, DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
-import { adviceAt, announce, autoPayState, costParts, finishAnswer, funders, stillOwed, hybridPick, hybridToken, loadAdvice, optionCostText, paidRows, paysPart, paymentAnchor, anchorKey, paymentSources, planEffects, productions, reservePicks, heldMana, heldPicks, samePart, spentUses, waitingSources, addsNothing, canPayWith, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type CostPart, type PaidRow, type Pilot, type PaymentProgress, type PlannedMana, type Production, type HeldMana, type ManaPool } from '../../decisions/payment.ts';
+import { adviceAt, announce, autoPayState, costParts, finishAnswer, funders, hybridPick, hybridToken, loadAdvice, optionCostText, paidRows, paysPart, paymentAnchor, anchorKey, paymentSources, planEffects, productions, reservePicks, heldMana, heldPicks, samePart, spentUses, waitingSources, addsNothing, canPayWith, usePart, useSource, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type CostPart, type PaidRow, type Pilot, type PaymentProgress, type PlannedMana, type Production, type HeldMana, type ManaPool } from '../../decisions/payment.ts';
 import type { LateSpace } from '../../decisions/late-space.ts';
-import { costSymbols, costTotal, manaNote, manaPool, manaWord, partKey, partSymbol, unasked, type PoolMana } from '../../mana/cost.ts';
+import { costSymbols, manaNote, manaPool, manaWord, partKey, partSymbol, unasked, type PoolMana } from '../../mana/cost.ts';
 import { partWords } from '../../presentation/live-mana.ts';
 import type { TableOption, TablePick } from '../../decisions/table-choice.ts';
 import type { LiveDecisionDraft } from '../../session/live-decision.ts';
@@ -20,6 +20,16 @@ const isProduction = (pick: HandPick): pick is Used => 'plan' in pick;
 const isReserve = (pick: HandPick): pick is HeldMana => 'key' in pick;
 /** A source's production, or reserve mana meant for that source. */
 const isFor = (pick: HandPick, id: string) => isProduction(pick) ? pick.plan.source === id : isReserve(pick) && pick.pays.use === 'source' && pick.pays.source === id;
+/** The picks still good: none for a source that is no longer used, nor spare mana of one. */
+function standing(picks: readonly HandPick[]): readonly HandPick[] {
+  const used = new Set(picks.filter(isProduction).map(p => p.plan.source));
+  const kept = picks.filter(p => {
+    if ('tap' in p) return true;
+    const to = useSource(isProduction(p) ? p.plan.pays : p.pays);
+    return (!to || used.has(to)) && (isProduction(p) || !p.spare || used.has(p.spare.source));
+  });
+  return kept.length === picks.length ? kept : standing(kept);
+}
 /** The note when the host hands back a cost its plan covered, without a question. */
 const PAUSED = 'Payment paused';
 /** One kind of the reserve's mana; `group` is its place in the payment's pool, if this payment may spend it. */
@@ -76,8 +86,8 @@ export interface LivePaymentInput {
   readonly onTake: (options: readonly TableOption[]) => void;
 }
 
-/** The button's word for each keyword a permanent taps under. */
-const TAP_VERB = { convoke: 'Convoke', improvise: 'Improvise', waterbend: 'Waterbend' } as const;
+/** The button's word for each keyword a card pays under: a permanent taps, and delve exiles from the graveyard. */
+const TAP_VERB = { convoke: 'Convoke', improvise: 'Improvise', waterbend: 'Waterbend', delve: 'Delve' } as const;
 
 /** Payment staging, advice reads, auto-pay execution, tap-payer reservations,
  * hybrid-half announcements and source mana choosers. */
@@ -146,8 +156,7 @@ export function useLivePayment({
   // Picks stay across a tap reservation's new decision, less any source the reservation took and the mana meant for it.
   const carryKey = payKey && produce ? `taps:${payKey}:${payResolving}` : null;
   if (edit?.from && identity && identity !== edit.from)
-    setEdit(edit.key === carryKey ? { key: identity, picks: edit.picks?.filter(p => isProduction(p) ? available.has(p.plan.source)
-      : !isReserve(p) || p.pays.use !== 'source' || available.has(p.pays.source)) ?? null, chooser: null } : null);
+    setEdit(edit.key === carryKey ? { key: identity, picks: edit.picks && standing(edit.picks.filter(p => !isProduction(p) || available.has(p.plan.source))), chooser: null } : null);
   // A question inside a payment (which creature to tap or sacrifice) ends the run: core asks for the rest anew. The picks come
   // back, a use made since as the mana it made. One that asked may still be offered for its later uses.
   const [resume, setResume] = useState<{ key: string; from: string; picks: readonly HandPick[]; rows: readonly PaidRow[]; pool: ManaPool; asker?: string } | null>(null);
@@ -161,9 +170,9 @@ export function useLivePayment({
     setResume(null);
     const uses = resume.picks.filter(isProduction), spent = spentUses(uses, resume.rows, resume.pool, shape.pool, (id) => available.has(id), resume.asker);
     let use = 0;
-    if (resume.key === carryKey) setEdit({ key: identity, chooser: null, picks: resume.picks.flatMap((p): readonly HandPick[] =>
+    if (resume.key === carryKey) setEdit({ key: identity, chooser: null, picks: standing(resume.picks.flatMap((p): readonly HandPick[] =>
       isProduction(p) ? spent[use++]?.filter(inReserve) ?? [p]
-        : isReserve(p) && p.pays.use === 'source' && !unused(p.pays.source) ? [] : [p]) });
+        : isReserve(p) && p.pays.use === 'source' && !unused(p.pays.source) ? [] : [p])) });
   }
   const edited = edit?.key === identity || (!!carryKey && edit?.key === carryKey) ? edit : null;
   // CR 701.67a, 702.51a, 702.126a: the offered payers include the reserved ones.
@@ -177,9 +186,9 @@ export function useLivePayment({
   // Without a payment anchor the server accepts one activation per decision: nothing is paid symbol by symbol.
   const handed = !!payKey && !!pilot;
   const reserve = handed && edited?.picks && !edited.pool ? reservePicks(picks.filter(isReserve), shape?.pool ?? []) : undefined;
-  // Reserve mana picked for a source goes with it.
+  // What was picked for a source goes with it.
   const stage = (next: readonly HandPick[] | null) => {
-    const kept = next?.filter(p => !isReserve(p) || p.pays.use !== 'source' || next.some(q => isProduction(q) && isFor(q, (p.pays as { source: string }).source)));
+    const kept = next && standing(next);
     // With the last pick gone the payment stands as it opened: core's suggestion, which Pay pays.
     setEdit({ key: identity, chooser: null, picks: kept?.length ? kept : null });
   };
@@ -234,16 +243,17 @@ export function useLivePayment({
   const counted: readonly string[] = adviceRead ? (JSON.parse(adviceRead.staged) as [string[][]])[0].map(([source]) => source!) : [];
   const costs = (id: string) => manual.some(p => p.plan.source === id && optionCostText(p.ability));
   const awaiting = handed && told && readNow !== 'failed' ? waitingSources(counted, costs, told) : [];
-  const step = funding ? awaiting.at(-1) ?? null : null;
+  // One just taken back waits no more, though core has yet to say what does.
+  const step = funding && awaiting.includes(funding.source) ? funding.source : null;
   /** Not paid for, or not yet known to be: it makes nothing, and is not used. */
   const unpaid = (id: string) => awaiting.includes(id) || handed && readNow === null && !laid && costs(id) && !counted.includes(id);
-  /** The picks made for a source that waits, its last use: those after it that pay no part of the payment. */
-  const putIn = (id: string) => picks.slice(picks.findLastIndex(p => isProduction(p) && p.plan.source === id) + 1).filter((p): p is Used => isProduction(p) && !p.plan.pays);
+  /** The sources picked for one that waits. */
+  const putIn = (id: string) => manual.filter(p => useSource(p.plan.pays) === id);
   const stepPicks = step ? putIn(step) : [];
   // Which mana already used could pay for it instead, and Auto from there: core's word on the waiting sources alone.
   const asking = [...awaiting], waits = manual.toReversed().filter(p => { const at = asking.lastIndexOf(p.plan.source); if (at >= 0) asking.splice(at, 1); return at >= 0; }).reverse();
   const probePlan = step ? waits.map(p => p.plan) : [];
-  const keptReserve = picks.filter(isReserve).filter(p => p.pays.use !== 'source' || awaiting.includes(p.pays.source));
+  const keptReserve = picks.filter(isReserve).filter(p => (p.pays.use !== 'source' || awaiting.includes(p.pays.source)) && (!p.spare || awaiting.includes(p.spare.source)));
   const probeReserve = reservePicks(keptReserve, shape?.pool ?? []);
   const probeKey = step && manual.some(p => !awaiting.includes(p.plan.source)) && adviceFor ? JSON.stringify([adviceFor.revision, adviceFor.token, stagedKey(probePlan, probeReserve), retries]) : '';
   const [probeRead, setProbeRead] = useState<{ readonly key: string; readonly read: AdviceRead } | null>(null);
@@ -252,8 +262,11 @@ export function useLivePayment({
   const probing = !!probeKey && probeRead?.key !== probeKey;
   const probeFailed = !!probeKey && !probing && probeRead?.read.advice === 'failed';
   const probe = probeKey && !probing && probeRead?.read.advice !== 'failed' ? probeRead?.read.advice.staged ?? null : null;
-  /** A used source whose mana could pay for the step's instead. One that paid for another source stays there. */
+  /** What a used source makes to spare that could pay for the step's. */
+  const spareOf = (id: string) => step ? staging?.uses.flatMap(({ mana, funds }) => funds && mana.from === 'spare' && mana.source === id ? [mana] : [])[0] : undefined;
+  /** A used source whose mana could pay for the step's instead: some to spare, else all of it. One that paid for another source stays there. */
   const movable = (id: string) => {
+    if (spareOf(id)) return true;
     const own = manual.find(p => p.plan.source === id)?.plan;
     return !!step && !!own && !awaiting.includes(id) && !stepPicks.some(p => p.plan.source === id) && !rows.some(r => !paysPart(r.pays) && r.from.from === 'step' && r.from.source === id)
       && !!probe?.uses.some(({ mana, funds }) => funds && mana.from === 'step' && mana.source === id && mana.option === own.option && (mana.output ?? null) === (own.output ?? null));
@@ -291,7 +304,7 @@ export function useLivePayment({
     : answered && probe?.projected?.covered ? () => setEdit({ key: identity, picks: [...picks.filter(p => 'tap' in p), ...keptReserve,
       ...waits, ...offeredAs(probe.fill), ...heldPicks(probe.fill_reserve, shape?.pool ?? [])], chooser: null, before: edited?.picks ?? null }) : null;
   const payer = produce?.tap_payers[0];
-  const alternative = production ? undefined : !payer && explanation?.submit && produce?.delve ? 'Exile cards' : payer ? explanation?.candidates?.[payer.candidate]?.verb : explanation?.submit;
+  const alternative = production ? undefined : payer ? explanation?.candidates?.[payer.candidate]?.verb : explanation?.submit;
   // A payer under more than one keyword names the one core assigned it; any
   // other payer uses the spell's verb.
   const tapVerb = (id: string) => {
@@ -309,7 +322,7 @@ export function useLivePayment({
   /** The taps core would hold with this one added, or null when it can pay nothing: it pays the symbol chosen, the one its own
    * mana was picked for, or the first owed. Failing that a tap already held moves over, each only to a symbol core lists for it. */
   const tapsWith = (id: string): NonNullable<typeof produce>['tapped'] | null => {
-    const payer = tapPayers.get(id), own = manual.find(p => p.plan.source === id)?.plan.pays;
+    const payer = tapPayers.get(id), own = usePart(manual.find(p => p.plan.source === id)?.plan.pays);
     if (!produce || !payer) return null;
     if (!handed) return [...produce.tapped, { candidate: payer.candidate }];
     if (manaPicked && !answered) return null;
@@ -405,7 +418,9 @@ export function useLivePayment({
     else setEdit({ key: identity, picks: handPicks(), chooser: null, next: { part, at } });
   };
   const commit = (p: Production) => stage(handed ? [...handPicks(), p] : [p]);
-  const named = (p: Production, part: CostPart | null): Production => part ? { ...p, plan: { ...p.plan, pays: part } } : p;
+  const named = (p: Production, part: CostPart | null): Production => part ? { ...p, plan: { ...p.plan, pays: { use: 'part', part } } } : p;
+  /** A production picked while a source waits: it pays for that one. */
+  const forStep = (p: Production): Production => step ? { ...p, plan: { ...p.plan, pays: { use: 'source', source: step } } } : p;
   // CR 107.4e: a production stages once each hybrid symbol has its half;
   // until then the card asks for the next one.
   const commitHalves = (p: Production) => {
@@ -415,11 +430,13 @@ export function useLivePayment({
   };
   // CR 605.3a: core still offers a picked source that can make more of what is owed.
   const again = (id: string) => answered && !paid?.covered && usesOf(id).some(u => u.pays.length > 0 || u.funds);
-  /** Takes a used source, with what paid for it, off what it paid: after the waiting source, core spends its mana there. */
+  /** Has a used source pay for the waiting one: with one mana it has to spare, else whole, taken off what it paid. */
   const moveTo = (id: string) => {
+    const spare = spareOf(id);
+    if (spare) { stage([...handPicks(), { key: spare.color, spare, amount: '1', pays: { use: 'source', source: step! } }]); return; }
     const back = handPicks(), group = new Set([id, ...funders(id, rows)]), goes = (p: HandPick) => isProduction(p) && group.has(p.plan.source);
-    const moved = [id, ...group].flatMap((source, i) => i === 1 ? [] : back.filter(isProduction).filter(p => p.plan.source === source)).map((was): Used => { const { pays: _, ...plan } = was.plan; return { ...was, plan, was, back: undefined }; });
-    stage([...back.filter(p => !goes(p)), ...moved.slice(0, -1), { ...moved.at(-1)!, back }]);
+    const moved = [id, ...group].flatMap((source, i) => i === 1 ? [] : back.filter(isProduction).filter(p => p.plan.source === source)).map((was): Used => ({ ...was, ...(was.plan.source === id && { plan: forStep(was).plan }), was, back: undefined }));
+    stage([...back.filter(p => !goes(p) && !(isReserve(p) && p.spare?.source === id)), ...moved.slice(0, -1), { ...moved.at(-1)!, back }]);
   };
   const release = (id: string) => {
     setClicked(null);
@@ -434,9 +451,10 @@ export function useLivePayment({
     }
     if (movable(id)) { moveTo(id); return; }
     if (manual.some(p => p.plan.source === id) && !again(id)) {
-      // What paid only for it goes back with it.
+      // What paid only for it goes back with it; what also pays something else stays for that.
       const spent = new Set(funders(id, rows, true));
-      stage(handPicks().filter(p => !isFor(p, id) && !(isProduction(p) && !p.plan.pays && spent.has(p.plan.source))));
+      stage(handPicks().filter(p => !isFor(p, id) && !(isProduction(p) && !usePart(p.plan.pays) && spent.has(p.plan.source)))
+        .map(p => isProduction(p) && useSource(p.plan.pays) === id ? { ...p, plan: { ...p.plan, pays: null } } : p));
       return;
     }
     // The cost of a source already used comes first: core sends its mana there.
@@ -449,9 +467,9 @@ export function useLivePayment({
     }
     const best = answered ? offeredAs(staging!.recommended.filter(r => r.source === id))[0] : undefined;
     // A source's own cost that asks for no color takes one mana of any: where they differ in nothing else, none is asked.
-    const all = available.get(id) ?? [], funds = funding && !funding.colored.length && !funding.parts?.length ? mine.filter(u => u.funds) : [];
+    const all = available.get(id) ?? [], funds = funding && !funding.cost.colored.length && !funding.cost.parts?.length ? mine.filter(u => u.funds) : [];
     const any = funds.length === all.length && all.every(p => p.mana.length === 1 && !p.effect && !p.ability.restricted && !optionCostText(p.ability)) ? all[0] : undefined;
-    if (best ?? any) commitHalves((best ?? any)!);
+    if (best ?? any) commitHalves(forStep((best ?? any)!));
     else openChooser(id);
   };
   useEffect(() => {
@@ -500,7 +518,7 @@ export function useLivePayment({
     for (const p of best ? [best, ...options.filter(o => o !== best)] : options) choices.push({ mana: p.mana,
       label: [optionCostText(p.ability), p.effect, p.ability.restricted && !alike && (p.ability.eligible ? limit(p) : `${limit(p)} · not for this cost`),
         !p.mana.length && (addsNothing(p.ability) ? 'Adds no mana now' : 'Choose on activation')].filter(Boolean).join(' · '),
-      choose: () => { const use = useOf(p); commitHalves(named(p, use && !(funding && use.funds) ? partFor(use.pays) : null)); } });
+      choose: () => { const use = useOf(p); commitHalves(funding && use?.funds ? forStep(p) : named(p, use ? partFor(use.pays) : null)); } });
   } else if ((follow || orderAt) && pick && asked && !edited) {
     // Bundles already show every symbol in the output.
     if (reason?.reason === 'mana_color' && pick.options.every(o => o.color)) manaAmount = reason.amount ?? undefined;
@@ -548,30 +566,11 @@ export function useLivePayment({
   // mana now. Lands staged by hand turn it into that plan's Continue when one
   // is due, else hold it disabled.
   const manualRoute = !payKey || !pilot || !advise || readNow === 'failed' || !asked?.cancel;
-  // CR 702.66a: core counts the cards that can pay generic mana, and asks which only once mana can pay the rest.
-  const delve = produce?.delve ?? null;
-  /** How many cards delve can exile for a cost, and what mana has to pay besides, if anything. */
-  const delved = (cost: PaymentProgress['remaining'] | null) => {
-    const generic = Number(cost?.generic ?? 0), rest = cost && { ...cost, generic: String(Math.max(0, generic - (delve ?? 0))) };
-    return delve && generic ? { cards: Math.min(delve, generic), rest: rest && costTotal(rest) ? rest : null, instead: payable } : null;
-  };
-  /** What delve can still pay, and what it could at first: the bar keeps the room for that. */
-  const left = running || insufficient || told?.covered ? null : delved(remaining);
-  // With no mana picked, core's word that the cards come next counts the reserve too.
-  const exile = left && hint === 'delve' && !manual.length ? { ...left, rest: null } : left, exileRoom = insufficient ? null : delved(owed);
-  const exiles = !!exile && !exile.rest && !payer;
-  const continuing = (!payer || !!plan.length) && (delve === null || !!payer || exiles || plan.some(p => !p.mana.length)) && !insufficient && !paid?.covered && !paid?.funding && !chooser &&
-    (plan.length ? (answered || !advise) && (manualRoute || exiles || offeredAdvice?.advice.kind === 'none' || !!adviceRead?.uncounted || plan.some(p => !p.mana.length))
+  // Core knows no plan, and nothing left here pays a part still owed.
+  const deadEnd = offeredAdvice?.advice.kind === 'none' && !owedParts.some(part => has(payables, part));
+  const continuing = (!payer || !!plan.length) && !insufficient && !paid?.covered && !paid?.funding && !chooser &&
+    (plan.length ? (answered || !advise) && (manualRoute || deadEnd || !!adviceRead?.uncounted || plan.some(p => !p.mana.length))
       : manualRoute && !production?.exit);
-  /** Pays the picks, then goes on to the question which cards to exile. */
-  const exiling = useRef<{ readonly key: string | null; readonly token: DecisionRequest['token'] } | null>(null);
-  const exileCards = () => { if (!ready || !asked) return; exiling.current = { key: payKey, token: asked.token }; pay(); };
-  useEffect(() => {
-    if (!exiling.current || !ready || !asked) return;
-    const { key, token } = exiling.current;
-    exiling.current = null;
-    if (key === payKey && token !== asked.token && hint === 'delve') respond(finishAnswer(true));
-  });
   const finishing = !!alternative && !!explanation?.submit && !manual.length && !chooser;
   const proceed = finishing || continuing || !!alternative;
   const paySpace = ready && produce && payable ? pay : null;
@@ -590,20 +589,19 @@ export function useLivePayment({
     if (made.length) return made;
     if (tap) return [partSymbol(tap.symbol, '1')];
     const paying = (own ? rows : planned).filter(r => r.from.from === 'step' && r.from.source === id);
-    const part = own?.plan.pays ?? paying.map(r => r.pays).find(paysPart);
+    const part = usePart(own?.plan.pays) ?? paying.map(r => r.pays).find(paysPart);
     if (!part) return null;
     const amount = paying.reduce((sum, r) => paysPart(r.pays) && samePart(r.pays, part) ? sum + BigInt(r.amount) : sum, 0n);
     return [partSymbol(part, String(amount || 1n))];
   };
   /** The source whose own cost a used card pays, by name. */
   const paysFor = (id: string): string | null => { const to = lines.find(l => l.from === id)?.to; return to ? nameOf(to) : null; };
-  /** From each source to the source whose cost it pays: as core counts it, and into the one still waiting as picked. */
-  const lines = !edited?.picks ? [] : [...new Map([...rows.flatMap(({ from, pays }) => !paysPart(pays) && from.from === 'step' && used.includes(from.source) ? [{ from: from.source, to: pays.source }] : []),
-    ...stepPicks.flatMap(p => step && used.includes(p.plan.source) && !rows.some(r => !paysPart(r.pays) && r.from.from === 'step' && r.from.source === p.plan.source) ? [{ from: p.plan.source, to: step }] : [])]
+  /** From each source to the source whose cost it pays, or is picked to, as core counts it. */
+  const lines = !edited?.picks ? [] : [...new Map(rows.flatMap(({ from, pays }) => !paysPart(pays) && from.from === 'step' && used.includes(from.source) ? [{ from: from.source, to: pays.source }] : [])
     .map(line => [`${line.from}>${line.to}`, line])).values()];
   const asks = step ? manual.findLast(p => p.plan.source === step) : undefined;
   const payStep: PayStep | null = step && funding && asks ? { source: step, name: nameOf(step), outer: awaiting.length > 1 ? nameOf(awaiting.at(-2)!) : null,
-    cost: stillOwed(funding, step, stepPicks, rows), makes: asks.mana } : null;
+    cost: funding.cost, makes: asks.mana } : null;
   const player = view.players.find(p => p.player === view.viewer);
   const pool = shape?.pool ?? [];
   /** The reserve by kind of mana. It is untouched until the player pays by hand; then it is what core says stays. */
@@ -618,16 +616,17 @@ export function useLivePayment({
       for (const [key, kind] of kinds) if (kind.group !== undefined) kinds.set(key, { ...kind, amount: '0' });
       for (const { color, amount, from } of told.left) {
         if (!color) continue;
-        const made = from.from === 'step' ? staged.find(p => p.plan.source === from.source)?.ability : undefined;
+        const made = from.from === 'step' ? madeBy(from.source) : undefined;
         const key = from.from === 'pool' ? pool[from.group]!.key : made?.kinds?.[color] ?? color;
         const kind = kinds.get(key) ?? { key, color, amount: '0', rule: made?.restricted ? madeRule(made.rule) : undefined, marks: made?.marks, group: undefined };
         kinds.set(key, { ...kind, amount: String(BigInt(kind.amount) + BigInt(amount)) });
       }
     }
     return [...kinds.values()].map(kind => {
-      const use = poolUse(kind), part = use && ready ? step ? use.funds ? 'source' : null : partFor(use.pays) : null;
+      const use = ready ? kindUse(kind) : undefined, part = use && (step ? 'source' : partFor(use.pays));
       const pays = part === 'source' ? `for ${nameOf(step!)}` : part && partWords(part);
-      return { ...kind, word: manaWord(kind), note: manaNote(kind, true), pays: pays ?? null };
+      return { ...kind, word: manaWord(kind), note: manaNote(kind, true), pays: pays ?? null, idle: !ready || pays ? undefined
+        : told?.covered ? 'nothing left to pay' : step ? `can't pay for ${nameOf(step)}` : `can't pay what is left${kind.rule ? '' : ', only a source that asks for mana'}` };
     });
   })();
   /** The viewer's pool in a payment, what this payment tells apart first: as it is while untouched, then the reserve's
@@ -638,18 +637,21 @@ export function useLivePayment({
   function toldApart({ color, rule, marks }: Pick<ManaKind, 'color' | 'rule' | 'marks'>) {
     return pool.some(mana => mana.color === color && (mana.rule ? mana.rule.key === rule?.key : !rule && mana.marks?.some(mark => marks?.includes(mark))));
   }
-  function poolUse({ group }: { readonly group?: number | undefined }) {
-    return group === undefined ? undefined : uses.find(({ mana }) => mana.from === 'pool' && mana.group === group);
+  function madeBy(source: string) { return staged.find(p => p.plan.source === source)?.ability; }
+  /** What one mana of a kind can be picked for next: floating mana first, then what a used source has to spare. */
+  function kindUse({ key, group }: Pick<ManaKind, 'key' | 'group'>) {
+    const able = uses.filter(use => step ? use.funds : partFor(use.pays));
+    return able.find(({ mana }) => mana.from === 'pool' && mana.group === group)
+      ?? able.find(({ mana }) => mana.from === 'spare' && (madeBy(mana.source)?.kinds?.[mana.color] ?? mana.color) === key);
   }
   /** One reserve mana for the next part it can pay, or for the source waiting on its own cost. */
   function takeReserve(key: string) {
     if (!ready) return;
     if (!answered) { setClicked({ key: identity, id: key }); return; }
-    const kind = reserveMana.find(r => r.key === key), use = kind && poolUse(kind);
+    const kind = reserveMana.find(r => r.key === key), use = kind && kindUse(kind);
     if (!kind || !use) return;
     const part = step ? null : partFor(use.pays);
-    if (step ? !use.funds : !part) return;
-    stage([...handPicks(), { key: kind.key, amount: '1', pays: step ? { use: 'source', source: step } : { use: 'part', part: part! } }]);
+    stage([...handPicks(), { key: kind.key, ...(use.mana.from === 'spare' && { spare: use.mana }), amount: '1', pays: step ? { use: 'source', source: step } : { use: 'part', part: part! } }]);
   }
   /** Who pays what, for pointing at either: a card or a kind of reserve mana, and the part of the cost or the source it pays. */
   const links = [...rows.map(({ from, pays }) => ({
@@ -672,8 +674,8 @@ export function useLivePayment({
   // What is picked or paid already covers the cost: nothing is paused, and Pay is ready.
   const resumed = note?.text === PAUSED && !!(told ?? staging?.paid)?.covered;
   const attention = refused ? "That mana can't pay for this" : note && !resumed && note.key === payKey && note.resolving === payResolving ? note.text || null : null;
-  // Core has no plan of its own, which doesn't say the player has none. The bar says how delve pays.
-  const unplanned = handed && delve === null && !!produce && !run && !insufficient && !attention && !picks.length && !produce.tapped.length
+  // Core has no plan of its own, which doesn't say the player has none.
+  const unplanned = handed && !!produce && !run && !insufficient && !attention && !picks.length && !produce.tapped.length
     && !!readNow && readNow !== 'failed' && readNow.advice.kind === 'none' && !paid?.covered;
   const retryAdvice = !insufficient && (readNow === 'failed' || probeFailed) ? () => { setAdviceRead(null); setRetries(n => n + 1); } : null;
 
@@ -681,7 +683,7 @@ export function useLivePayment({
     payKey, sources, production, payStack, payResolving, payment, running, shape, produce, ready, nameOf, available,
     edited, manual, chooser, stage, openChooser, resetEdit, equivalent, readNow, staging, answered, advised, suggested, fill, plan, payLabel, auto,
     paid, symbols, links, lines, step, probing, probe, movable, awaiting, leftOut, markOf, paysFor, reserveMana, takeReserve, poolLeft, dark, handed, tapPayers, tapReserved, tapSuggest, tapVerb, tappable, tapFor, tapsOnClick, alternative,
-    waterbend: produce?.waterbend ?? null, exile, exileRoom, exileCards: exiles ? exileCards : null, insufficient, undo, cancel, runPlan, chooseSource, choices, manaAmount, follow, orderAt, halvesPick,
+    waterbend: produce?.waterbend ?? null, insufficient, undo, cancel, runPlan, chooseSource, choices, manaAmount, follow, orderAt, halvesPick,
     pay, finishing, continuing, proceed, payable, paySpace, staged, used, tapKey, attention, unplanned, retryAdvice,
     stays: stays?.key === requestKey && stays.text || null,
   };

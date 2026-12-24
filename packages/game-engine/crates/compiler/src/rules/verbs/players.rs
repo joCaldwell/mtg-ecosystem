@@ -41,6 +41,14 @@ pub(super) fn pilot_player(
         | ast::PlayerRef::PreventionEventPlayer(_) => {
             referent::player(cx, who)?.ok_or_else(|| operand("player", "unresolved"))
         }
+        // CR 608.2c: "choose target opponent. ... the chosen player".
+        ast::PlayerRef::ChosenPlayer(_)
+            if crate::references::player(who).is_some_and(|named| {
+                matches!(named.entry, crate::resolution::RefEntry::Ref(_))
+            }) =>
+        {
+            referent::player(cx, who)?.ok_or_else(|| operand("player", "unresolved"))
+        }
         ast::PlayerRef::Controller(relation) => {
             let object = pilot_object(cx, &relation.of)?;
             Ok(referent::controller_of(cx, object))

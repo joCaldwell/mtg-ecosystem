@@ -14,11 +14,11 @@ use kir::{
     HistoryWindow, HistoryZone,
 };
 
+pub(crate) use casts::{asks_tribute, mana_spent, own_paid, paid_cost_read, spent_amount};
 pub(super) use casts::{
     entry_paid, kicked_cost, names_this_spell, reference, spell_mana, spend_only, trigger_cast,
     trigger_reads_cast, was_cast,
 };
-pub(crate) use casts::{mana_spent, own_paid, paid_cost_read, spent_amount};
 pub(crate) use history::{history_amount, player_history, reads_player_history};
 pub(crate) use moves::{departure, moves_this_turn};
 

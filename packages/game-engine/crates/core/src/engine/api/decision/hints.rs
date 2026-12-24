@@ -24,7 +24,7 @@ impl<'t> Purse<'t> {
     fn new(
         txn: &'t RulesTxn,
         player: PlayerId,
-        (delve, keywords): (bool, payments::TapKeywords),
+        keywords: payments::TapKeywords,
         spend: Option<mtg_contracts::kir::SpendAs>,
         // CR 118.3: the source an activation taps for {T}.
         tapping: Option<ObjectId>,
@@ -32,7 +32,11 @@ impl<'t> Purse<'t> {
     ) -> Option<Self> {
         let mut waterbend = keywords.waterbend;
         let mut taps = vec![];
-        for (id, pays) in payments::tap_candidates_for(txn, player, keywords).ok()? {
+        let tapping_only = payments::TapKeywords {
+            delve: false,
+            ..keywords
+        };
+        for (id, pays) in payments::tap_candidates_for(txn, player, tapping_only).ok()? {
             if tapping == Some(id) {
                 continue;
             }
@@ -52,7 +56,7 @@ impl<'t> Purse<'t> {
             taps.push((id, Bound::tap(&colors)));
         }
         let mana = supply.beside_taps(tapping, taps)?;
-        let grave = if delve {
+        let grave = if keywords.delve {
             txn.graveyard(player).len()
         } else {
             0
@@ -74,10 +78,7 @@ impl<'t> Purse<'t> {
         Self::new(
             txn,
             entry.controller,
-            (
-                txn.stack_definition(entry).ok()?.delve,
-                payments::open_tap_keywords(txn, entry).ok()?,
-            ),
+            payments::open_tap_keywords(txn, entry).ok()?,
             txn.announced_mana_use(entry).ok()?.spend(),
             tapping,
             &supply,
@@ -301,26 +302,29 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
     if let Shape::Pay { cost, .. } = &d.shape {
         // CR 605.3a, 608.2g: the payment belongs to the player asked,
         // even during resolution. Only what is being announced can use its
-        // tap keywords, waterbend cost or delve.
+        // tap keywords, delve or waterbend cost.
         let announced = match (&d.reason, &txn.state.rules.frame) {
             (Reason::Mana { source: None }, Frame::Mana { cast }) => {
-                if txn.delve_decision(cast).ok()?.is_some() {
-                    return Some(ManaHint::Delve);
-                }
-                true
+                let staged = cast.tap_payment.iter().flatten();
+                Some(
+                    staged
+                        .filter(|(_, pay)| pay.via == TapPayKind::Delve)
+                        .count(),
+                )
             }
-            _ => false,
+            _ => None,
         };
         let use_on = payments::payment_use(txn).ok()?;
         let spend = use_on.spend();
         let supply = chosen_cost::mana_ceiling(txn, player)?.for_use(|| Ok(use_on));
-        let insufficient = if announced {
+        let insufficient = if let Some(delved) = announced {
             let entry = txn.top().ok()?;
-            let delve = entry.kind.is_spell() && txn.stack_definition(entry).ok()?.delve;
             let keywords = payments::entry_tap_keywords(txn, entry).ok()?;
             let tapping = tapped_source(txn, entry)?;
-            let ways = (delve, keywords);
-            Purse::new(txn, player, ways, spend, tapping, &supply)?.short(cost)?
+            let mut purse = Purse::new(txn, player, keywords, spend, tapping, &supply)?;
+            // `cost` no longer holds what those pay.
+            purse.grave = purse.grave.saturating_sub(delved);
+            purse.short(cost)?
         } else {
             short(txn, player, cost, supply.all, 0)?
         };
@@ -333,6 +337,7 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
         (Reason::AdditionalCosts, Frame::AdditionalCosts { .. }) => {
             return options_short(txn, d);
         }
+        (Reason::Targets { .. }, Frame::Targets { .. }) => return targets_short(txn, d),
         (Reason::AnnounceX, Frame::AnnounceX { .. }) => return highest_x(txn, d),
         (Reason::OptionalEffect, Frame::Paying { payment }) => {
             return offer_short(txn, d, &payment.due())?.then_some(ManaHint::Insufficient);
@@ -370,7 +375,7 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
                 let spend = use_on.spend();
                 let supply = ceiling.for_use(|| Ok(use_on));
                 let tapping = activated.cost().terms.taps_source().then_some(*object);
-                let ways = (false, payments::activation_tap_keywords(activated));
+                let ways = payments::activation_tap_keywords(activated);
                 let purse = Purse::new(txn, player, ways, spend, tapping, &supply)?;
                 return purse.short(&cost)?.then_some(i as u32);
             }
@@ -402,6 +407,23 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
             };
             cast_short(txn, player, (&ceiling, &reach), ways.ok()?)?.then_some(i as u32)
         })
+        .collect();
+    (!candidates.is_empty()).then_some(ManaHint::ShortCasts {
+        candidates,
+        none_short: false,
+    })
+}
+
+/// CR 601.2c, 601.2f: the targets whose total provably can't be paid.
+fn targets_short(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint> {
+    let prices = txn.target_prices(d).ok()?;
+    if prices.is_empty() {
+        return None;
+    }
+    let purse = Purse::announced(txn, txn.top().ok()?)?;
+    let candidates: Vec<_> = (0..)
+        .zip(prices)
+        .filter_map(|(i, (total, open))| purse.short(&open.least(total)?)?.then_some(i))
         .collect();
     (!candidates.is_empty()).then_some(ManaHint::ShortCasts {
         candidates,
@@ -525,7 +547,7 @@ fn cast_short(
         let use_on = payments::ManaUse::proposed(txn, &cast, object, def).ok()?;
         let spend = use_on.spend();
         let supply = ceiling.for_use(|| Ok(use_on));
-        let mut purse = Purse::new(txn, player, (def.delve, keywords), spend, None, &supply)?;
+        let mut purse = Purse::new(txn, player, keywords, spend, None, &supply)?;
         if def.delve {
             purse.grave += reach.buried(&mtg_contracts::kir::Pred(vec![]))?;
         }
@@ -617,7 +639,7 @@ fn cost_outcomes(txn: &RulesTxn, d: &Decision<Rules>, cast: &Casting) -> Option<
         }
     }
     let announce = match open.as_slice() {
-        _ if !free || !cast.origin.is_spell() || !txn.cancellable().ok()? => None,
+        _ if !free || !cast.origin.is_spell() || !txn.cancellable(player).ok()? => None,
         [(i, _)] => Some(*i),
         _ => any_colors(txn, player, &purse, &open),
     };

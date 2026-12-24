@@ -1,8 +1,9 @@
 //! Event pattern admission (`check_event`, `check_trigger_cause`),
 //! shared atom/predicate checks, and branch orchestration.
 use crate::kir::{
-    Atom, Compared, Context, ControllerRole, FoundOn, KirError, Knows, Past, Place, PlayerExpr,
-    Pred, Ref, SharedCharacteristic, StepRole, TargetKind, ZoneExpr, described,
+    Atom, Compared, Context, ControllerRole, FoundOn, KirError, Knows, Links, Past, Place,
+    PlayerExpr, Pred, Ref, SharedCharacteristic, StepRole, TargetKind, ValueKind, ZoneExpr,
+    described,
 };
 
 use super::check_actions;
@@ -25,6 +26,8 @@ pub(super) fn event_players(player: &PlayerExpr) -> bool {
                 who: Ref::AttachedPlayer
             } | PlayerExpr::EachPlayer
         )
+        // CR 607.2d: [`check_event_players`] proves the card asks for one.
+        || player.answer_link().is_some()
 }
 
 /// CR 115.9b, 601.2c: a player, or a permanent as the spell becomes cast.
@@ -68,8 +71,8 @@ pub(super) struct ObjectReads<'a> {
     pub(super) permanent: bool,
     /// CR 903.3: the commander designation of the physical permanent.
     pub(super) commander: bool,
-    /// CR 607.2d: the source's linked choice of the kind the event reads.
-    pub(super) linked_choice: bool,
+    /// CR 607.2d: what the source's choosing abilities answer with.
+    pub(super) links: Links,
     /// CR 400.3: a graveyard destination identifies the card's owner.
     pub(super) graveyard_owner: bool,
     /// CR 111.2: a created token's owner is the player who created it.
@@ -115,12 +118,8 @@ impl Knows for ObjectReads<'_> {
             _ => false,
         }
     }
-    fn choice(&self, atom: &Atom) -> bool {
-        match atom {
-            Atom::SourceChosenCreatureType {} => self.linked_choice,
-            Atom::SourceChosenColor {} => self.linked_choice && self.cast,
-            _ => false,
-        }
+    fn answer(&self, what: ValueKind, of: &Ref) -> bool {
+        self.links.answers(of, what)
     }
     fn targets(&self, things: &[TargetKind]) -> Result<(), KirError> {
         if !self.cast {
@@ -162,7 +161,7 @@ impl Knows for ObjectReads<'_> {
 #[derive(Clone, Copy, Default)]
 pub(super) struct EventSource<'a> {
     pub(super) attachment: bool,
-    pub(super) linked_type: bool,
+    pub(super) links: Links,
     pub(super) taken: &'a [u32],
 }
 
@@ -215,15 +214,11 @@ pub(super) fn check_event_object(
 /// facts [`ObjectReads`] has and its players are event player
 /// expressions. `attachment` states whether the source is an Aura or
 /// Equipment, the only sources with a host (CR 301.5, 303.4);
-/// `linked_type` whether it has a linked creature-type choice (CR 607.2d).
-pub fn check_event(
-    pattern: &EventPattern,
-    attachment: bool,
-    linked_type: bool,
-) -> Result<(), KirError> {
+/// `links` what its choosing abilities answer with (CR 607.2d).
+pub fn check_event(pattern: &EventPattern, attachment: bool, links: Links) -> Result<(), KirError> {
     let source = EventSource {
         attachment,
-        linked_type,
+        links,
         taken: &[],
     };
     check_event_of(pattern, source)
@@ -307,7 +302,7 @@ fn check_event_of(pattern: &EventPattern, source: EventSource<'_>) -> Result<(),
 /// controller. A cause never names the static's source or host: the matcher
 /// binds those to the triggering permanent.
 pub fn check_trigger_cause(cause: &EventPattern) -> Result<(), KirError> {
-    check_event(cause, false, false)?;
+    check_event(cause, false, Links::default())?;
     let identity = |pred: &Pred| mentions(pred, Ref::Source) || mentions(pred, Ref::AttachedTo);
     for event in cause.alternatives() {
         let reads_identity = match event {
@@ -405,20 +400,31 @@ fn check_event_branches(
         | EventPattern::StepBegins { .. }
         | EventPattern::DayNightChanged { .. } => {}
     }
-    check_event_players(pattern, source.attachment)?;
+    check_event_players(pattern, source.attachment, source.links)?;
     check_combat::check_event(pattern)?;
     check_damage::check_permanent_recipient(pattern, source)?;
     check_primary_object(pattern, source)
 }
 
-fn check_event_players(pattern: &EventPattern, attachment: bool) -> Result<(), KirError> {
-    if (!attachment
-        || matches!(
-            pattern,
-            EventPattern::BecomesTarget { .. } | EventPattern::ManaSpent { .. }
-        ))
-        && pattern.names_enchanted_player()
-    {
+fn check_event_players(
+    pattern: &EventPattern,
+    attachment: bool,
+    links: Links,
+) -> Result<(), KirError> {
+    // CR 601.2c, 603.2e: what a spell targets is matched as it is announced,
+    // by readers that know no answers.
+    let answerless = matches!(
+        pattern,
+        EventPattern::BecomesTarget { .. } | EventPattern::ManaSpent { .. }
+    );
+    if pattern.players_any(&|player| {
+        player.answer_link().is_some() && (answerless || !links.names(player))
+    }) {
+        return Err(KirError::Scope(
+            "a player the card has nobody choose".into(),
+        ));
+    }
+    if (!attachment || answerless) && pattern.names_enchanted_player() {
         return Err(KirError::Scope(
             "enchanted player without an event host".into(),
         ));
@@ -437,7 +443,7 @@ fn check_primary_object(
     pattern: &EventPattern,
     EventSource {
         attachment,
-        linked_type,
+        links,
         taken,
     }: EventSource<'_>,
 ) -> Result<(), KirError> {
@@ -470,7 +476,7 @@ fn check_primary_object(
                         | EventPattern::Blocks { .. }
                 ),
                 commander,
-                linked_choice: linked_type,
+                links,
                 graveyard_owner: matches!(
                     pattern,
                     EventPattern::Dies { .. }
@@ -528,10 +534,6 @@ fn check_primary_object(
         check_actions::check_tap_and_status(pattern, object, attachment)?;
     }
     Ok(())
-}
-
-pub(super) fn links_chosen_type(pred: &Pred) -> bool {
-    pred.has(&|atom| matches!(atom, Atom::SourceChosenCreatureType {}))
 }
 
 pub(super) fn mentions(pred: &Pred, object: Ref) -> bool {

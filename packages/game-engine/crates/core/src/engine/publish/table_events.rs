@@ -134,6 +134,8 @@ pub(in crate::engine) enum Beat {
     ),
     PilesSeparated(PlayerId, kir::Shown, Vec<VisiblePile>),
     PileChosen(PlayerId, u8),
+    /// Who chose, and what they had chosen in secret.
+    ChoicesRevealed(Vec<RevealedChoice>),
     /// The declaration, and the mana and life it cost.
     Attacks(
         Vec<(ObjectId, PlayerId, Option<ObjectId>)>,
@@ -259,6 +261,21 @@ pub(in crate::engine) fn push_piles(
         events.push(Beat::PilesSeparated(player, audience, piles));
     }
     Ok(())
+}
+
+/// Tells every seat what players chose in secret.
+pub(in crate::engine) fn choices_revealed(txn: &mut RulesTxn, answers: &[kir::ChoiceAnswer]) {
+    let shown = |answer: &kir::ChoiceAnswer| {
+        Some(RevealedChoice {
+            player: answer.for_,
+            answer: kept::answer_shown(&answer.picked)?,
+        })
+    };
+    if let Some(events) = &mut txn.table_events {
+        events.push(Beat::ChoicesRevealed(
+            answers.iter().filter_map(shown).collect(),
+        ));
+    }
 }
 
 impl TableEvents {
@@ -407,8 +424,10 @@ impl TableEvents {
             // No facet records a created effect; this one changes what the
             // object is (CR 707.2).
             if let ProposedEvent::CreateEffect { effect } = &facts.proposed {
-                if let ResolvedEffectKind::Copy { target, values } = &effect.kind {
-                    push(Beat::BecameCopy(*target, values.clone()));
+                if let ResolvedEffectKind::Copy { targets, values } = &effect.kind {
+                    for target in targets {
+                        push(Beat::BecameCopy(*target, values.clone()));
+                    }
                 } else if matches!(cause, BatchCause::Instruction { .. }) {
                     push(Beat::EffectStarted);
                 }
@@ -1213,6 +1232,9 @@ impl Beat {
                 Event::PilesSeparated { player, piles }
             }
             Self::PileChosen(player, pile) => Event::PileChosen { player, pile },
+            Self::ChoicesRevealed(ref choices) => Event::ChoicesRevealed {
+                choices: choices.clone(),
+            },
             Self::Reveal(ref r) => {
                 match r.audience {
                     kir::Shown::Nobody => return None,

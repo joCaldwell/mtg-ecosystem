@@ -88,5 +88,6 @@ pub(crate) fn attach_to_result(what: Ref, var: u32, hosts: SetExpr) -> kir::Node
             what,
             to: Ref::BoundVar { id: var },
         })),
+        keep: None,
     }
 }

@@ -310,6 +310,7 @@ fn effect_origin_view<O: for<'a> From<&'a publish::StoredObjectHandle>>(
         EffectKey::IntrinsicProtectionFromEverything { source }
         | EffectKey::IntrinsicProtectionFromColor { source, .. }
         | EffectKey::IntrinsicProtectionFromQuality { source }
+        | EffectKey::IntrinsicProtectionFromPlayer { source, .. }
         | EffectKey::ShieldCounter { object: source }
         | EffectKey::StaticAbility { source, .. } => (
             *source,
@@ -579,7 +580,10 @@ fn visible_damage_effect_candidate(
             DamageEffectKind::ProtectionFromEverything
         }
         EffectKey::IntrinsicProtectionFromColor { .. } => DamageEffectKind::ProtectionFromColor,
-        EffectKey::IntrinsicProtectionFromQuality { .. } => DamageEffectKind::ProtectionFromQuality,
+        EffectKey::IntrinsicProtectionFromQuality { .. }
+        | EffectKey::IntrinsicProtectionFromPlayer { .. } => {
+            DamageEffectKind::ProtectionFromQuality
+        }
         EffectKey::ShieldCounter { .. } => DamageEffectKind::ShieldCounter,
         EffectKey::Delayed { .. } => return Err("non-damage effect in choice".into()),
         EffectKey::StaticAbility { source, ability } => match txn
@@ -627,6 +631,9 @@ fn visible_damage_effect_candidate(
             .map(|name| format!("Protection from {name}")),
         EffectKey::IntrinsicProtectionFromColor { color, .. } => {
             fixed_color_protection::color_name(color).map(|name| format!("Protection from {name}"))
+        }
+        EffectKey::IntrinsicProtectionFromPlayer { .. } => {
+            Some("Protection from the chosen player".into())
         }
         EffectKey::ShieldCounter { .. } => Some("Shield counter".into()),
         _ => txn

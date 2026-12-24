@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { decodeHandles, PlayArrow, PlayManaChips, PlayManaReserve, PlayManaSymbol, PlayManaText, spokenMana, usePlay, type PlayCard, TableAction, TableActions, type PlayManaPool } from '@multiverse/game-ui';
 import { anyManaText, hybridToken, type PayShape } from '../../decisions/payment.ts';
-import { costSymbols, costText, partKey } from '../../mana/cost.ts';
+import { costSymbols, costText, partKey, partSymbol } from '../../mana/cost.ts';
 import { partWords } from '../../presentation/live-mana.ts';
 import type { View } from '../../presentation/live-printings.ts';
 import type { LivePayment, PayStep } from './use-live-payment.ts';
@@ -11,6 +11,8 @@ interface CostProps {
   shape: PayShape;
   payment: Pick<LivePayment, 'symbols' | 'links' | 'handed' | 'reserveMana' | 'takeReserve'>;
   pool: PlayManaPool | undefined;
+  /** What the cost still takes once its mana is paid, in core's words: "Sacrifice an artifact". */
+  then?: string | null | undefined;
 }
 
 /** Pointing at a symbol lights the cards and reserve mana that pay it;
@@ -72,7 +74,7 @@ function StepCost({ step: { name, cost, makes }, root }: { step: PayStep; root: 
 /** The cost as the player pays it: only the symbols still owed, the one paid
  * next ringed, and each a button that makes it the next. The reserve follows.
  * A source that waits for its own cost asks for that here instead. */
-function PaymentCost({ shape, payment, pool, spell, base, printed, tax = 0n, changes = [] }: CostProps & {
+function PaymentCost({ shape, payment, pool, then, spell, base, printed, tax = 0n, changes = [] }: CostProps & {
   spell?: View['stack'][number] | undefined;
   base?: View['objects'][number]['characteristics'] | undefined;
   printed?: string | null | undefined;
@@ -97,18 +99,22 @@ function PaymentCost({ shape, payment, pool, spell, base, printed, tax = 0n, cha
   ] : []);
   // The whole cost, taps' share (CR 702.51a, 702.126a) included. Tax is already in its generic amount.
   const generic = BigInt(total.generic) + BigInt(tapped.filter(({ pay }) => pay?.symbol === 'generic').length);
-  const colored = costSymbols(total).filter(({ part }) => part !== 'generic').length + tapped.filter(({ pay }) => pay && pay.symbol !== 'generic').length;
+  const colors = [...costSymbols(total).filter(({ part }) => part !== 'generic').map(({ symbol }) => symbol),
+    ...tapped.flatMap(({ pay }) => pay && pay.symbol !== 'generic' ? [partSymbol(pay.symbol, '1')] : [])], colored = colors.length;
   // A chosen alternative cost (evoke) is the route itself.
   const hasChosenCosts = !!spell?.declared?.some(({ instead }) => !instead);
   const reasons = tax > 0n ? [...changes, `+${tax} tax`] : changes;
   // The last reasons in words alone run on into the arrow, as one text.
   const words = reasons.findLastIndex((text) => text.includes('{')) + 1;
-  const showPrinted = symbols.length > 0 && (!!spell?.hybrid_colors?.length || !route && !!base?.mana_cost_x || reasons.length > 0 || hasChosenCosts);
+  // Nothing changed the price: one price, no arrow.
+  const same = !reasons.length && [...symbols].sort().join() === [...generic > 0n || !colored ? [String(generic)] : [], ...colors].sort().join();
+  const showPrinted = symbols.length > 0 && !same && (!!spell?.hybrid_colors?.length || !route && !!base?.mana_cost_x || reasons.length > 0 || hasChosenCosts);
   const shown = paid ? [] : costSymbols(left);
   const owes = spokenMana(costText(left));
   // Spoken, never the braces: "3 generic, black, −2 generic from Price of Fame, 1 generic, black".
+  const after = then && `then ${then[0]!.toLowerCase()}${then.slice(1)}`;
   const description = spokenMana([showPrinted && symbols.map(s => `{${s}}`).join(''), ...reasons, costText(total), anyKind,
-    life && `${life} life`, status ?? `${owes} remaining`].filter(Boolean).join(', '));
+    life && `${life} life`, after, status ?? `${owes} remaining`].filter(Boolean).join(', '));
   return <>
     <span className={styles.cost} ref={lit.root} role="group" aria-label={description}>
       {showPrinted && symbols.map((symbol, i) => <PlayManaSymbol key={i} symbol={symbol} />)}
@@ -130,28 +136,20 @@ function PaymentCost({ shape, payment, pool, spell, base, printed, tax = 0n, cha
       </span>
       {life && <span className={styles.life}>· {life} life</span>}
       {anyKind && <span className={styles.note}><PlayManaText text={anyKind} /></span>}
+      {after && <span className={styles.note}><PlayManaText text={after} /></span>}
     </span>
     <span role="status" className={styles.hidden}>{byHand && (paid ? 'Paid' : status !== 'checking' && `${owes} left to pay`)}</span>
     {reserve}
   </>;
 }
 
-/** What to do, in order: "Tap mana for {1}{U}, then exile up to 6 cards". */
-function exileText({ cards, rest, instead }: NonNullable<LivePayment['exile']>, tapping: boolean): string {
-  const exile = `exile up to ${cards === 1 ? '1 card' : `${cards} cards`}`;
-  const text = rest ? `${tapping ? 'tap' : 'tap mana'} for ${costText(rest)}, then ${exile}` : exile;
-  return instead ? `Or ${text}` : text[0]!.toUpperCase() + text.slice(1);
-}
-
 /** The strip's two zones: the spell on the left, and on the right the same
  * buttons from the first frame on, each disabled until it applies (Undo is
  * an icon, so the name keeps its room). It hugs them as the bar does. */
-export function PaymentStrip({ name, prompt, cancelLabel, label, clearable, pay, auto, undo, cancel, busy, alert, insufficient, waterbend, exile, exileRoom, alternative, proceed, redeclare, retry, ...cost }: StackCostProps & {
+export function PaymentStrip({ name, prompt, cancelLabel, label, clearable, pay, auto, undo, cancel, busy, alert, insufficient, waterbend, alternative, proceed, redeclare, retry, ...cost }: StackCostProps & {
   insufficient: boolean;
   /** CR 701.67b: how much of a waterbend cost taps can still pay. */
   waterbend: number | null;
-  /** CR 702.66a: the cards delve could exile, chosen once the mana for the rest is made. */
-  exile: LivePayment['exile']; exileRoom: LivePayment['exileRoom'];
   name: string; prompt: string; cancelLabel: string | null | undefined; clearable: boolean;
   /** Pay and what it does besides: side effects, creatures tapped. */
   label: string;
@@ -168,7 +166,7 @@ export function PaymentStrip({ name, prompt, cancelLabel, label, clearable, pay,
 }) {
   // Without an alternative, Continue and Pay never apply together, so
   // Continue stands in Pay's place; with one, Continue is the alternative's.
-  const continues = !alternative && proceed, tapping = cost.shape.step.step === 'produce' && !!cost.shape.step.tap_payers.length;
+  const continues = !alternative && proceed;
   const { step } = cost.payment.symbols, spell = cost.entry?.spell && cost.cardAt(cost.entry.spell)?.face.name;
   return <TableActions className={styles.strip} label={step ? `Pay for ${step.name}` : spokenMana(prompt)} busy={busy} backdrop>
     <div className={styles.info} data-zone="l">
@@ -177,8 +175,6 @@ export function PaymentStrip({ name, prompt, cancelLabel, label, clearable, pay,
       <StackPaymentCost {...cost} />
     </div>
     {waterbend !== null && <span><PlayManaText text={`Tap for up to {${waterbend}}`} /></span>}
-    {exileRoom && <span className={styles.exile}><span aria-hidden="true"><PlayManaText text={exileText({ ...exileRoom, instead: false }, tapping)} /></span>
-      {exile && <span><PlayManaText text={exileText(exile, tapping)} /></span>}</span>}
     {insufficient && <span role="status">Insufficient mana</span>}
     {alert && <span role="alert">{alert}</span>}
     {retry && <TableAction tone="quiet" disabled={busy} onClick={retry} title="Payment check failed">Retry</TableAction>}

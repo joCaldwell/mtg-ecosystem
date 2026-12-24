@@ -126,9 +126,7 @@ fn chosen_entry(
     let chosen = cx.vars.bind();
     let node = kir::Node::Choose {
         var: chosen.id(),
-        chooser: kir::ChoiceBy::Decision {
-            player: PlayerExpr::you(cx.context),
-        },
+        chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
         domain: kir::ChoiceDomain::Objects {
             set: picks.clone(),
             minimum: Amount::fixed(0),
@@ -140,6 +138,7 @@ fn chosen_entry(
             },
             to: to.clone(),
         })),
+        keep: None,
     };
     if !cx.program.whole_target_set(&node) {
         return Err(operand("target_count", "per_player:optional"));

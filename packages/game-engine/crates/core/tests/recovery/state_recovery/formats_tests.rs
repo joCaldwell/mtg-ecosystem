@@ -1161,29 +1161,24 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
         };
         let mut g = Game::new(b.libraries("Island", 2).prepare());
         Driver::cast(&mut g, CardId(0));
-        if convoke {
-            // Save each side of a reservation, including its pending answer.
-            let d = g.req();
-            let candidate = d.index(&Candidate::Object { object: g.obj(1) }).unwrap();
-            let tap = |picks| Answer::Pay {
-                pay: PayAnswer::Tap { picks },
-            };
-            g.reply(
-                &d,
-                tap(vec![TapPick {
-                    candidate,
-                    pay: None,
-                }]),
-            );
-            push_r(&mut out, g.fork());
-            let mut cleared = g.fork();
-            ans(&mut cleared, tap(vec![]));
-            push_r(&mut out, cleared);
-        }
+        // Save each side of a reservation, including its pending answer.
+        let d = g.req();
+        let candidate = d.index(&Candidate::Object { object: g.obj(1) }).unwrap();
+        let tap = |picks| Answer::Pay {
+            pay: PayAnswer::Tap { picks },
+        };
+        g.reply(
+            &d,
+            tap(vec![TapPick {
+                candidate,
+                pay: None,
+            }]),
+        );
+        push_r(&mut out, g.fork());
+        let mut cleared = g.fork();
+        ans(&mut cleared, tap(vec![]));
+        push_r(&mut out, cleared);
         ans(&mut g, finish_pay(true));
-        if !convoke {
-            pick_obj(&mut g, 1);
-        }
         g.req();
         out.push(g);
     }
@@ -1508,7 +1503,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     // CR 122.5: counter-kind choice, suspended credit and signed result.
     let mut cat = qty_repl_cat();
     patch_def(&mut cat, "Darksteel Relic", |d| {
-        d.activated.push(j(r#"{"price":[{"mana":{"base":{"colored":[],"generic":"1"}},"terms":["tap"]}],"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"choose":{"body":{"do":{"amount":{"amount":"fixed","value":"1"},"counter":{"chosen":{"var":0}},"from":{"ref":"target","slot":0},"to":{"set":"one","object":{"ref":"target","slot":1}},"verb":"transfer_counters"}},"chooser":{"by":"decision","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}}},"domain":{"domain":"value","kind":{"value":"counter_kind"}},"var":0}},"op":"kernel","source_block":1}],"resolution":"instructions","targets":[{"chooser":"controller","things":[{"place":{"at":"battlefield"},"is":[{"atom":"controlled_by","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}}}]}],"selection_id":"line:1:8","slot":0,"stage":"announcement"},{"distinct_from":[0],"chooser":"controller","things":[{"place":{"at":"battlefield"}}],"selection_id":"line:1:15","slot":1,"stage":"announcement"}],"timing":"main_phase"}}"#))
+        d.activated.push(j(r#"{"price":[{"mana":{"base":{"colored":[],"generic":"1"}},"terms":["tap"]}],"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"choose":{"body":{"do":{"amount":{"amount":"fixed","value":"1"},"counter":{"chosen":{"of":{"ref":"answer","of":{"choice":"var","id":0}}}},"from":{"ref":"target","slot":0},"to":{"set":"one","object":{"ref":"target","slot":1}},"verb":"transfer_counters"}},"chooser":{"by":"decision","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}}},"domain":{"domain":"value","kind":{"value":"counter_kind"}},"var":0}},"op":"kernel","source_block":1}],"resolution":"instructions","targets":[{"chooser":"controller","things":[{"place":{"at":"battlefield"},"is":[{"atom":"controlled_by","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}}}]}],"selection_id":"line:1:8","slot":0,"stage":"announcement"},{"distinct_from":[0],"chooser":"controller","things":[{"place":{"at":"battlefield"}}],"selection_id":"line:1:15","slot":1,"stage":"announcement"}],"timing":"main_phase"}}"#))
     });
     let mut g = g4(
         cat,
@@ -1738,11 +1733,16 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     let (kcs, kco) = (snap(&kc), kc.obj(0));
     let kcases = json!([
         [{"stage": "optional_draws", "remaining": [1], "choices": [[0, "1"]]}, {}],
-        [{"stage": "value", "chooser": 0}, {}],
+        [{"stage": "choosing", "asked": [{"by": 0, "for": 0}], "remaining": [{"by": 0, "for": 0}]}, {}],
         [{"stage": "run"}, {"0": {"objects": [kco]}, "1": {"die": {"natural": 14, "value": 15}}}],
-        [{"stage": "run"}, {"0": {"value": {"value": "creature_type", "kind": "Bear"}}}],
-        [{"stage": "run"}, {"0": {"value": {"value": "card_type", "kind": "artifact"}}}],
-        [{"stage": "run"}, {"0": {"value": {"value": "colors", "colors": ["U"]}}}],
+        [{"stage": "run"}, {"0": {"answers": {"answers": [
+            {"by": 0, "for": 0, "picked": {"value": {"value": "creature_type", "kind": "Bear"}}},
+            {"for": 1, "picked": {"value": {"value": "card_type", "kind": "artifact"}}},
+            {"by": 2, "for": 2, "picked": {"value": {"value": "colors", "colors": ["U"]}}},
+            {"by": 3, "for": 3, "picked": {"things": [kco]}},
+            {"by": 3, "for": 3, "picked": {"players": [1]}},
+            {"by": 3, "for": 3, "picked": "nothing"},
+        ]}}}],
         [{"stage": "run"}, {"0": {"inspected": {"cards": [kco], "shown_to": "all"}}}],
         [{"stage": "run"}, {"0": {"inspected": {"cards": [kco], "shown_to": {"only": 0}}}}]
     ]);

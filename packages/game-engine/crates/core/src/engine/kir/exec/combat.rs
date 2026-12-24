@@ -122,7 +122,7 @@ fn combat_rule_kinds(
                 None => None,
             };
             return Ok(vec![kind(Scope::Matching {
-                filter: filter.clone(),
+                filter: txn.told_in_frame(frame, task, filter)?,
                 of,
                 except,
             })]);

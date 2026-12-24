@@ -217,7 +217,10 @@ export function useLiveAutopilot({
   const warn = warning?.key === requestKey && current ? warning : null;
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    if (warn && dialog.current && !dialog.current.open) dialog.current.showModal();
+    if (!warn || !dialog.current || dialog.current.open) return;
+    dialog.current.showModal();
+    // Pass answers Space; Escape keeps priority.
+    dialog.current.querySelector<HTMLElement>('[aria-keyshortcuts="Space"]')?.focus();
   }, [warn]);
   const keepMana = () => {
     latched.current.add(requestKey);
@@ -237,10 +240,10 @@ export function useLiveAutopilot({
       else if (!result || result.status?.open?.token === token) setAsking((was) => was?.key === key ? { key, to: 'player' } : was);
     });
   };
-  // Floating mana: the host passes only when asked, so the warning comes first.
-  const floatWarn = () => manaWarning && !view.stack.length;
   /** Mana the player would lose as this step ends (core's `emptying`). */
   const emptying = () => (view.players.find((p) => p.player === view.viewer)?.mana ?? []).filter((mana) => mana.emptying);
+  /** Whether passing asks first: the host says the emptying mana could still do something; until it has judged this decision, any such mana counts. */
+  const floatWarn = (token: string) => manaWarning && !view.stack.length && (pilotStatus?.open?.token === token ? !!pilotStatus.open.floating : emptying().length > 0);
   useEffect(() => {
     // A verdict by stops since changed waits for the host's next one.
     if (!passing || !request || askState || inFlight || move || waiting || hostSent.current !== hostKey) return;
@@ -251,13 +254,13 @@ export function useLiveAutopilot({
       answerBy(token, key, hostPassStops(stops, next, ruleList, full, rules.mutes));
       return;
     }
-    if (hostPass.floating && floatWarn()) { if (current && !warn) setWarning({ key, go: () => answerBy(token, key) }); return; }
+    if (floatWarn(token)) { if (current && !warn) setWarning({ key, go: () => answerBy(token, key) }); return; }
     answerBy(token, key);
   });
   /** Passes the open decision for the player, warning first about floating mana. */
   const passNow = (confirmed = false) => {
     if (passIndex === null) return;
-    if (!confirmed && floatWarn() && emptying().length) {
+    if (!confirmed && asked && floatWarn(asked.token)) {
       if (!warn) setWarning({ key: passKey, go: () => passNow(true) });
       return;
     }
@@ -288,7 +291,7 @@ export function useLiveAutopilot({
     if (!asked || passKey !== requestKey || command.phase !== 'ready') return;
     if (!pilot) { passNow(); return; }
     const token = asked.token, key = passKey, stopsNow = hostPassStops(stops, next, ruleList, full, rules.mutes);
-    if (floatWarn() && emptying().length) { if (!warn) setWarning({ key, go: () => answerBy(token, key, stopsNow) }); return; }
+    if (floatWarn(token)) { if (!warn) setWarning({ key, go: () => answerBy(token, key, stopsNow) }); return; }
     answerBy(token, key, stopsNow);
   };
   const topName = topSource ?? 'This object';

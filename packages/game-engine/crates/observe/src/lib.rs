@@ -209,6 +209,7 @@ pub fn encode(
             Shape::Number { .. } => 3,
             Shape::Pay { .. } => 4,
             Shape::Declare(_) => 5,
+            Shape::Name { .. } => 6,
         },
         i32::from(d.reason.code()),
         micro as i32,
@@ -480,7 +481,16 @@ pub fn encode(
                     .map_or(-1, |k| i32::from(k.index())),
                 0,
             ),
-            Candidate::BasicLandType { kind } => (17, -1, -1, *kind as i32, 4),
+            Candidate::LandType { kind } => (
+                17,
+                -1,
+                -1,
+                mtg_contracts::kir::LandType::all()
+                    .position(|t| t == *kind)
+                    .map_or(-1, |t| t as i32),
+                4,
+            ),
+            Candidate::Parity { odd } => (17, -1, -1, i32::from(*odd), 5),
             Candidate::CardType { kind } => (
                 17,
                 -1,

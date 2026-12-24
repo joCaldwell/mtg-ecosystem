@@ -468,6 +468,7 @@ fn record_ability_activated(
         .ok_or("missing activated source facts")?
         .zone;
     let payment = chosen_cost::contribution::record(txn, entry, ability)?;
+    modal::keep_activated_modes(txn)?;
     if let Some(index) = ability.printed_index()
         && let Some(limit) = txn.activation_limit(key, index)?
         && txn.current(source).is_ok()
@@ -695,7 +696,6 @@ fn announce_ability(
         picks: vec![],
         origin: AnnouncementOrigin::Activated,
         spending: None,
-        delve: None,
         tap_payment: None,
         stack_id: id,
         original_object: object,

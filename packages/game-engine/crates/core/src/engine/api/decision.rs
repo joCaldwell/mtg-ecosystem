@@ -79,7 +79,7 @@ fn pending_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
     }
     let mut decision = txn.frame_decision()?;
     if let Some(decision) = &mut decision {
-        decision.cancel = txn.cancellable()?;
+        decision.cancel = txn.cancellable(decision.player)?;
         decision.back = txn.backable()?;
     }
     Ok(decision)
@@ -132,7 +132,7 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                         .zip(&all)
                         .find_map(|(id, (own, _))| (own == key).then_some(id))
                         .unwrap_or_default(),
-                    label: decision_context::option_offer(option)
+                    label: decision_context::option_offer(txn, entry, key, option)
                         .unwrap_or_else(|| "Cast cost".into()),
                     mana: decision_context::plain_mana(option),
                     instead: option.alternative(),
@@ -261,7 +261,6 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
             },
         ),
         Frame::AnnounceCounterRemoval { cast } => txn.counter_removal_decision(cast)?,
-        Frame::SpendMana { cast } if let Some(decision) = txn.delve_decision(cast)? => decision,
         Frame::Mana { cast } if txn.free_mana(cast)? => return Ok(None),
         Frame::Mana { cast } | Frame::SpendMana { cast } => {
             // CR 601.2g–h: the outer quote belongs to the unfinished top
@@ -382,6 +381,7 @@ fn check_response(
         .decision_for(player)?
         .ok_or("stale or unauthorized decision")?;
     decision.check(&answer)?;
+    txn.check_name(&decision.shape, &answer)?;
     Ok(ValidatedResponse {
         executor: txn.executor,
         revision: decision_id,

@@ -209,7 +209,7 @@ fn combat_rules<'a>(
         for (source, rule) in txn.static_declaration_rules_with_sources(sources, wanted)? {
             live.push(printed(
                 RuleSource::Static(source.id),
-                Holder::of(source),
+                Holder::of(txn, source),
                 rule,
             )?);
         }

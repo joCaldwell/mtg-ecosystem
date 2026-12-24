@@ -24,7 +24,7 @@ pub(in crate::kir::tiers) fn program(
         false,
         false,
         in_combat,
-        false,
+        kir::Links::default(),
         false,
     )
 }
@@ -72,7 +72,7 @@ pub(super) fn validate_program(
     exiles_source: bool,
     chosen_counter_removal: bool,
     in_combat: bool,
-    linked_type: bool,
+    links: kir::Links,
     aura: bool,
 ) -> Result<(), String> {
     if p.functioning_zone != FunctioningZone::Stack
@@ -158,12 +158,12 @@ pub(super) fn validate_program(
     if let Some(division) = &p.division {
         validate_division(p, division, context, own)?;
     }
-    validate_program_targets(p, Some(context), modal, event, linked_type)?;
+    validate_program_targets(p, Some(context), modal, event, links)?;
     let env = kir::Env {
         cast_options: own,
         given: None,
         in_combat,
-        linked_type,
+        links,
         aura,
         granted: false,
         context,
@@ -181,12 +181,9 @@ pub(super) fn validate_program(
     if p.instructions
         .iter()
         .enumerate()
-        .any(|(index, instruction)| {
+        .any(|(index, Instruction::Kernel { node, .. })| {
             context == Context::Spell
-                && instruction
-                    .verb()
-                    .and_then(kir::Verb::spell_departure)
-                    .is_some()
+                && node.spell_departure().is_some()
                 && (index + 1 != p.instructions.len()
                     || p.resolution != SpellResolution::Instructions)
         })
@@ -231,6 +228,7 @@ pub(super) fn check_spell_programs(
                 Context::Spell,
             )?;
             modal_costs(d, modal)?;
+            modal_links(d, modal)?;
             for &mask in modal.selections.keys() {
                 if (modal.selected_cost(mask, false)?.terms.things()).is_some()
                     && chosen_graveyard_cost
@@ -256,7 +254,7 @@ pub(super) fn check_spell_programs(
                     false,
                     false,
                     false,
-                    false,
+                    kir::Links::default(),
                     false,
                 )?;
             }
@@ -304,6 +302,21 @@ fn modal_costs(d: &Definition, modal: &ModalSpell) -> Result<(), String> {
         return cell("modal", "conditional-count-cost");
     }
     Ok(())
+}
+
+/// CR 607.2d: the modes a permanent keeps are under a link of their own.
+pub(super) fn modal_links(d: &Definition, modal: &ModalSpell) -> Result<(), String> {
+    let Some(unchosen) = &modal.unchosen else {
+        return Ok(());
+    };
+    let modes = (d.activated.iter().filter_map(|a| a.modal.as_ref()))
+        .chain(d.triggered.iter().filter_map(|a| a.modal.as_ref()))
+        .filter_map(|modal| Some(modal.unchosen.as_ref()?.link));
+    let links = modes.chain(d.kept_choices().map(|(link, ..)| link));
+    match links.filter(|link| *link == unchosen.link).count() {
+        1 => Ok(()),
+        _ => cell("modal", "unchosen_link"),
+    }
 }
 
 /// CR 608.2b: whether an instruction of a selection with several targets
@@ -386,7 +399,24 @@ pub(in crate::kir) fn modal_shape(
     {
         return cell("modal", "announcement_shape");
     }
-    if let Some(cost) = &modal.mode_cost {
+    // Modes used up or chosen by another: one plain count.
+    let plain = !modal.repeat
+        && !modal.up_to_x
+        && modal.conditional_count.is_none()
+        && modal.mode_cost.is_none();
+    if (modal.unchosen.is_some() && !(ability && plain && (modal.min, modal.max) == (1, 1)))
+        || (modal.chooser != ModeChooser::You && !plain)
+    {
+        return cell("modal", "announcement_shape");
+    }
+    if let Some(crate::ModeCost::PerMode { costs }) = &modal.mode_cost {
+        if ability || modal.repeat || modal.min != 1 || costs.len() != count {
+            return cell("modal", "mode_cost_shape");
+        }
+        for cost in costs {
+            crate::ModeCost::validate(&kir::Cost::mana(cost.clone()))?;
+        }
+    } else if let Some(cost) = &modal.mode_cost {
         let cost = match cost {
             crate::ModeCost::All { cost } if (modal.max as usize) < count => cost,
             crate::ModeCost::EachBeyondFirst { cost } if modal.max as usize == count => cost,

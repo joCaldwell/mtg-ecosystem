@@ -134,7 +134,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                         *found = true;
                     }
                 }
-                Ref::BoundVar { id } => {
+                Ref::BoundVar { id }
+                | Ref::Answer {
+                    of: Answered::Var { id },
+                    ..
+                } => {
                     self.bound_reads.insert(*id);
                 }
                 _ => {}
@@ -244,7 +248,37 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.out.announced_x = true;
                 RefKind::Number
             }
-            Ref::BoundVar { id } => {
+            // CR 101.4: one of several answers is read by whose it is.
+            Ref::Answer { of, by }
+                if by.is_some()
+                    != matches!(of, Answered::Var { id } if self.each_values.contains(id)) =>
+            {
+                return scope("an answer read by whose it is");
+            }
+            // CR 607.2d: the source keeps the answer.
+            Ref::Answer {
+                of: Answered::Kept { link },
+                ..
+            } => {
+                self.reads_links = true;
+                match self.env.links.kind(*link) {
+                    Some(kind) => kind,
+                    None => return scope(format!("the card chooses nothing as {link}")),
+                }
+            }
+            // CR 608.2c-d: one answer has a kind of its own; what was picked
+            // is read as a whole.
+            Ref::BoundVar { id }
+            | Ref::Answer {
+                of: Answered::Var { id },
+                ..
+            } => {
+                if let Ref::Answer { by: Some(by), .. } = reference {
+                    let who = PlayerExpr::Is {
+                        who: Ref::BoundVar { id: by.var() },
+                    };
+                    self.player(&who)?;
+                }
                 self.bound_reads.insert(*id);
                 match self.bound.iter().rev().find(|(bound, _)| bound == id) {
                     Some((_, kind)) => *kind,
@@ -362,6 +396,12 @@ impl<'a, 'e> Walk<'a, 'e> {
         let found = self.reference(reference)?;
         if self.scan || wanted.contains(&found) {
             Ok(found)
+        } else if found == RefKind::Pool
+            && wanted.contains(&RefKind::Object)
+            && matches!(reference, Ref::BoundVar { id } if self.single_vars.contains(id))
+        {
+            // CR 608.2d: the one object an enclosing choice picked, if any.
+            Ok(RefKind::Object)
         } else {
             kind(format!("{operand} is a {found:?}"))
         }

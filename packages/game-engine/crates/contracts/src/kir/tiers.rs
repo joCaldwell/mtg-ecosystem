@@ -430,13 +430,13 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                    chosen_counter_removal: bool,
                    granted: bool,
                    in_combat: bool,
-                   linked_type: bool|
+                   links: Links|
      -> Result<(), KirError> {
         let env = Env {
             cast_options: &d.cast_options,
             given: granted.then(|| d.option_given_with(p)).flatten(),
             in_combat,
-            linked_type,
+            links,
             aura: d.characteristics.subtypes.iter().any(|s| s == "Aura"),
             context,
             source_zone,
@@ -470,7 +470,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
             false,
             false,
             false,
-            false,
+            Links::default(),
         )?;
     }
     for a in &d.activated {
@@ -486,7 +486,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 a.cost().terms.picked_removal().is_some(),
                 false,
                 a.only_in_combat(),
-                super::statics::entry_choice(d, false),
+                Links::of(d).revealed_by(a.cost()),
             )?;
         }
     }
@@ -503,7 +503,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 false,
                 false,
                 a.condition.only_in_combat(),
-                super::statics::entry_choice(d, false),
+                Links::of(d),
             )?;
         }
     }
@@ -520,7 +520,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 false,
                 false,
                 false,
-                super::statics::entry_choice(d, false),
+                Links::of(d),
             )?;
         }
     }
@@ -540,7 +540,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 false,
                 true,
                 a.only_in_combat(),
-                false,
+                Links::default(),
             )?;
         }
     }
@@ -560,7 +560,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 false,
                 true,
                 a.condition.only_in_combat(),
-                false,
+                Links::default(),
             )?;
         }
     }
@@ -582,7 +582,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 false,
                 false,
                 false,
-                false,
+                Links::default(),
             )?;
         }
     }

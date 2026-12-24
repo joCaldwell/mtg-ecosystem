@@ -30,11 +30,9 @@ pub use damage::{
     DamageDealer, DamageEvent, DamageKindFilter, EventRecipients, PreventionAmount,
     damage_source_pred_valid,
 };
-pub(crate) use entry::entry_choice;
-pub use entry::{
-    AnchorOption, EntryChoiceSpec, EntryCopyCounter, entry_counter_kind, entry_tap_filter,
-};
-use entry::{choice_predicate_linked, validate_entry};
+use entry::validate_entry;
+pub use entry::{EntryCopyCounter, entry_counter_kind, entry_tap_filter};
+pub(super) use entry::{answers_linked, words_linked};
 pub(super) use entry::{entry_pred, granted_entry_supported};
 pub(super) use grants::borrowed_abilities_supported;
 use grants::graveyard_grant;
@@ -92,7 +90,7 @@ pub enum Scope {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum StaticEffect {
     ChooseOnEntry {
-        choice: EntryChoiceSpec,
+        choice: EntryChoice,
     },
     /// CR 707.5, 614.1c: as this permanent enters, its controller has it
     /// enter as a copy of a permanent matching `choices` on the battlefield
@@ -181,6 +179,30 @@ pub enum StaticEffect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         toughness: Option<Amount>,
     },
+}
+
+impl StaticEffect {
+    /// CR 614.12c, 607.2m: the anchor word that marks this ability, and the
+    /// choice it is an answer to.
+    pub fn anchor(&self) -> Option<(u32, &String)> {
+        let (Self::Continuous(Lasting {
+            hold: Open { condition, .. },
+            ..
+        })
+        | Self::Rule { condition, .. }
+        | Self::EntersWithCounters { condition, .. }) = self
+        else {
+            return None;
+        };
+        let first = match condition.as_ref()? {
+            Cond::All { conditions } => conditions.first()?,
+            condition => condition,
+        };
+        match first {
+            Cond::ChoseWord { of, word } => Some((of.answer_link()?, word)),
+            _ => None,
+        }
+    }
 }
 
 #[mtg_de::via_value(crate)]
@@ -714,7 +736,7 @@ impl StaticEffect {
                     Change::PowerToughness { power, toughness } => [power, toughness]
                         .iter()
                         .all(|n| n.as_fixed().is_some_and(|n| !n.is_negative())),
-                    Change::QualityProtection { .. } => true,
+                    Change::QualityProtection { .. } | Change::PlayerProtection { .. } => true,
                     change if change.grants_keywords() => change
                         .possible_keywords()
                         .iter()
@@ -781,8 +803,11 @@ fn controlled_creatures() -> Pred {
     ])
 }
 
+/// CR 109.5, 607.2d: a player a static ability can name. An answer the source
+/// doesn't keep names nobody.
 pub(super) fn player_is_bound(player: &PlayerExpr) -> bool {
-    *player == PlayerExpr::static_controller()
+    player.answer_link().is_some()
+        || *player == PlayerExpr::static_controller()
         || *player == PlayerExpr::opponents_of(PlayerExpr::static_controller())
         || matches!(player, PlayerExpr::EachPlayer)
 }

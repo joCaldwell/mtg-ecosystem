@@ -123,6 +123,7 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::SetDayNight(_)
         | E::AddPhases(_)
         | E::AddTurns(_)
+        | E::Clash(_)
         | E::LoseUnspentMana(_)
         | E::SkipTime(_)
         | E::Variant4(_)
@@ -166,9 +167,8 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::UnlockDoor(_)
         | E::LockOrUnlockDoor(_)
         | E::EmpowerJace(_)
-        | E::Clash(_)
         | E::Vote(_)
-        | E::SecretChoiceDamage(_)
+        | ast::SecretChoice(_)
         | E::CreateRole(_)
         | E::Amass(_)
         | E::Variant76(_)
@@ -306,9 +306,10 @@ fn lower_add_mana(
             // CR 106.12a, 607.2d: "of that color" is the chosen color only
             // when the event names it.
             ast::ManaProduction::TriggerEventColor(mana)
-                if cx.event.source_chosen_mana() && fixed_count(&mana.amount) == Some(1) =>
+                if let Some(of) = cx.event.chosen_mana()
+                    && fixed_count(&mana.amount) == Some(1) =>
             {
-                bound_production = Some(bound(ManaColors::SourceChosen {}));
+                bound_production = Some(bound(ManaColors::Chosen { of }));
             }
             ast::ManaProduction::TriggerEventColor(_) => {
                 // The parent settles a bundle, not a color choice.
@@ -830,6 +831,7 @@ fn dispatch_control_and_misc(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Ins
             emblem::lower(cx, e)
         }
         E::AddPhases(phases) => add_phases::lower(cx, phases),
+        E::Clash(clash) => clash::lower(cx, s, clash),
         E::PayCost(pay) => pay::lower(cx, s, pay),
         E::AddTurns(turns) => add_turns::lower(cx, turns),
         // CR 106.4: "that player loses all unspent mana".

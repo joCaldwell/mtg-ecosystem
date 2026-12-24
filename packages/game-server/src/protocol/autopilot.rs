@@ -238,21 +238,26 @@ pub struct PilotAbility {
 pub struct PilotVerdict {
     pub token: DecisionToken,
     pub verdict: Verdict,
+    /// The seat would lose mana as this step ends that something offered now
+    /// could still use: a client asks before it passes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub floating: bool,
 }
 /// `pass`: the host answers it (`why`), or held back because the decision
-/// was open when the stops arrived or mana is `floating` in the seat's pool.
+/// was open when the stops arrived or mana is `PilotVerdict.floating`.
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "verdict", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Verdict {
-    Pass { why: PilotWhy, floating: bool },
+    Pass { why: PilotWhy },
     Stop { why: StopWhy },
 }
 /// Why the host answers: a yield, a rule, the seat's own object under the
 /// Others stack rule, no stop at the step, the stop's condition unmet,
 /// nothing but mana offered, an empty declaration, or the cost outcome core
 /// names (`ManaHint::CostOutcomes.announce`): the `only` payable one, or one
-/// of several that differ in nothing but color.
+/// of several that differ in nothing but color; or the refusal of an optional
+/// payment the seat has no mana for.
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -265,6 +270,7 @@ pub enum PilotWhy {
     Idle,
     Declare { why: DeclareWhy, attack: bool },
     Announce { only: bool },
+    Unpaid,
 }
 /// Why a priority stops: Full control, a step that always stops, the safety
 /// valve (another player's top object targets the seat or its objects;

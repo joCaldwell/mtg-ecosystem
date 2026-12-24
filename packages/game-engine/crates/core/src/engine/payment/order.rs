@@ -174,6 +174,10 @@ impl BoundCostTerm {
                         .collect::<Result<_, _>>()?,
                 });
             }
+            &CostTerm::RevealChoice { link } => ProposedEvent::RevealChoice {
+                object: self.subject()?,
+                link,
+            },
             CostTerm::Player { kind, .. } => ProposedEvent::RemovePlayerCounters {
                 player,
                 counter: *kind,

@@ -92,7 +92,7 @@ pub(super) struct StepProducer {
     acts_on: Option<SetExpr>,
     /// Even an empty mandatory discard or sacrifice round settles its
     /// player projection. A guarded leaf can skip the round altogether.
-    pub(super) settled_group_movement: bool,
+    pub(super) settled_players: bool,
     /// CR 603.12: whether "When you do" may read this step, and whether
     /// it then leaves one movement ([`signatures::performed_movement`]).
     pub(super) performed: Result<bool, signatures::PerformedRejection>,
@@ -151,14 +151,18 @@ impl StepProducer {
             known_before: false,
             left_battlefield: false,
             acts_on: None,
-            settled_group_movement: false,
+            settled_players: false,
             performed: Err(signatures::PerformedRejection::Producer),
         }
     }
 
     fn of(node: &Node, singles: Singles<'_>, shown: &dyn Fn(u32) -> bool) -> Option<Self> {
         if node.projects_players() {
-            return Some(Self::projection(StepRole::Player));
+            return Some(Self {
+                // An empty round of answers is recorded too.
+                settled_players: node.done_by().is_none(),
+                ..Self::projection(StepRole::Player)
+            });
         }
         if node.projects_number() {
             return Some(Self::projection(StepRole::Amount));
@@ -181,7 +185,7 @@ impl StepProducer {
                 )
             ),
             acts_on: verb.acted_set().cloned(),
-            settled_group_movement: node.verb().and_then(group_movement_player).is_some(),
+            settled_players: node.verb().and_then(group_movement_player).is_some(),
             performed: signatures::performed_producer(node)
                 .map(|verb| signatures::performed_movement(verb).is_some()),
         })
@@ -592,9 +596,8 @@ impl Walk<'_, '_> {
         // in one event, and that set may be an earlier step's result.
         let owners = !in_control && node.returned_to_owners().is_some();
         // CR 608.2c: a member reads earlier steps directly or
-        // through single-child control bodies (`control_body`);
-        // an object choice reads them in its domain only (its
-        // body is walked `nested`, without them).
+        // through control bodies performed once (`control_body`,
+        // a choice's body or option).
         let direct = final_followup
             || matches!(
                 node,
@@ -603,10 +606,7 @@ impl Walk<'_, '_> {
                     | Node::Optional { .. }
                     | Node::Attempt { .. }
                     | Node::Pay(_)
-                    | Node::Choose {
-                        domain: ChoiceDomain::Objects { .. },
-                        ..
-                    }
+                    | Node::Choose { .. }
                     | Node::ForEach {
                         over: Domain::Players { .. },
                         ..

@@ -88,9 +88,11 @@ impl Walk<'_, '_> {
             // CR 611.2c, 109.5: a class read at each declaration, its "you"
             // the saved controller; its filter names no source object.
             CombatScope::Matching { filter, of, except } => {
+                // CR 608.2h: an answer is read as the rules are set.
+                let rest = filter.without_answers();
                 return Ok(!filter.0.is_empty()
-                    && crate::kir::statics::declaration_pred_valid(filter)
-                    && !names_object(filter)
+                    && crate::kir::statics::declaration_pred_valid(&rest)
+                    && !names_object(&rest)
                     && of.as_ref().is_none_or(|player| !player.is_group())
                     && except
                         .as_ref()

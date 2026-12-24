@@ -70,7 +70,7 @@ pub(super) fn taps_for_mana(
             color: crate::rules::activations::mana_symbol(symbol.as_str())?,
         }),
         (None, Some(chosen)) if chosen.which == ast::ObjectFilterChosenColorWhich::Chosen => {
-            Some(kir::ProducedType::SourceChosen {})
+            Some(chosen_mana().ok_or_else(|| fail("producingChosenColor"))?)
         }
         _ => return Err(fail("producingChosenColor")),
     };
@@ -129,7 +129,7 @@ pub(super) fn adds_mana(
     Ok(EventPattern::BecomesTapped {
         object: lower_event_filter(source)?,
         activator: Some(player_match(&added.who).ok_or_else(|| fail("who"))?),
-        produced: Some(kir::ProducedType::SourceChosen {}),
+        produced: Some(chosen_mana().ok_or_else(|| fail("quantity"))?),
         any_ability: true,
         payment: None,
         untapped: false,
@@ -247,7 +247,10 @@ pub(super) fn phase_begins(
         use ast::TriggerVariant37Whose::TurnOwner as Whose;
         let active = match *phase.whose {
             ast::TriggerVariant37Whose::PlayerRef(ref who)
-                if matches!(**who, ast::PlayerRef::EnchantedPlayer(_)) =>
+                if matches!(
+                    **who,
+                    ast::PlayerRef::EnchantedPlayer(_) | ast::PlayerRef::ChosenPlayer(_)
+                ) =>
             {
                 player_match(who).ok_or_else(|| trigger_field(name, "whose"))?
             }
@@ -732,6 +735,7 @@ pub(super) fn player_action(
             (action, &t.who)
         }
         T::CommitsCrime(t) => (Action::CommitCrime, &t.who),
+        T::Clashes(t) if t.won.is_some() => (Action::WinClash, &t.who),
         _ => return None,
     })
 }
@@ -743,7 +747,11 @@ pub(super) fn acts(
     who: &ast::PlayerRef,
 ) -> Result<EventPattern, Failure> {
     let name = trigger.tag();
-    if let Some(field) = trigger.first_unread_field(&["who"]) {
+    let read: &[&str] = match action {
+        kir::KeywordAction::WinClash => &["who", "won"],
+        _ => &["who"],
+    };
+    if let Some(field) = trigger.first_unread_field(read) {
         return Err(trigger_field(name, field));
     }
     let player = player_match(who).ok_or_else(|| trigger_field(name, "who"))?;
@@ -755,4 +763,9 @@ pub(super) fn acts(
         subject: kir::ActionSubject::Player(player),
         action,
     })
+}
+
+/// CR 106.12a, 607.2d: "mana of the chosen color", the one the source keeps.
+fn chosen_mana() -> Option<kir::ProducedType> {
+    crate::operands::chosen_color(true).map(|of| kir::ProducedType::Chosen { of })
 }

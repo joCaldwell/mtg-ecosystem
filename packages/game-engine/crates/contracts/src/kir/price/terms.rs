@@ -277,7 +277,7 @@ impl<A> CostTerm<A> {
             | Self::Loyalty { n, .. }
             | Self::Counters { n, .. }
             | Self::Top { n, .. } => Some(n),
-            Self::Tap | Self::The { .. } | Self::Things(_) => None,
+            Self::Tap | Self::The { .. } | Self::Things(_) | Self::RevealChoice { .. } => None,
         }
     }
 
@@ -309,6 +309,7 @@ impl<A> CostTerm<A> {
                 exile: *exile,
                 n: n.map(read),
             },
+            Self::RevealChoice { link } => CostTerm::RevealChoice { link: *link },
         }
     }
 }
@@ -670,6 +671,14 @@ impl<A> Terms<A> {
     /// CR 601.2h: paying it moves the source to another zone.
     pub fn moves_source(&self) -> bool {
         self.source_acts().any(Act::gives_up)
+    }
+
+    /// The secret choosing abilities whose answers paying this shows.
+    pub fn revealed_choices(&self) -> impl Iterator<Item = u32> {
+        self.iter().filter_map(|term| match term {
+            CostTerm::RevealChoice { link } => Some(*link),
+            _ => None,
+        })
     }
 
     pub fn things(&self) -> Option<&Things> {

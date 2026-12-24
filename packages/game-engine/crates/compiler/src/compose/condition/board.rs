@@ -205,6 +205,17 @@ pub(super) fn is_filter(
         Some(ast::ObjectFilterCls::Card) => crate::operands::lower_card_filter(filter)?,
         _ => crate::operands::lower_object_filter(filter, site.you.clone())?,
     };
+    // CR 607.2d: "if it's controlled by the chosen player".
+    if let [Atom::ControlledBy { player }] = is.0.as_slice()
+        && player.answer_link().is_some()
+        && !matches!(**what, ast::ObjectRef::Filter(_))
+    {
+        let object = named(site, &format!("{path}/what"), what, read)?;
+        return Ok(Cond::Among {
+            player: PlayerExpr::ControllerOf { object },
+            players: player.clone(),
+        });
+    }
     about(site, path, what, read, is)
 }
 

@@ -11,11 +11,12 @@ pub(super) struct Choice {
     pub(super) category: String,
 }
 
-/// CR 614.12, 607.2d: the choices "as this enters" abilities make, which the
-/// face's other abilities name as "the chosen" value. A static group's
+/// CR 607.2d, 614.12: the choices "as this enters" abilities and triggered
+/// abilities that only choose make, which the face's other abilities name as
+/// "the chosen" value. A static group's
 /// sentences ("This land enters tapped. As it enters, choose a color") are
 /// one block, so an "as this enters" member is an entry block too.
-pub(super) fn entry_choices(abilities: &[ast::Ability]) -> Vec<Choice> {
+pub(super) fn kept_choices(abilities: &[ast::Ability]) -> Vec<Choice> {
     let entry = |effect: &ast::StaticEffect| match effect {
         ast::StaticEffect::AsEnters(_) => true,
         ast::StaticEffect::Group(group) => group
@@ -26,9 +27,11 @@ pub(super) fn entry_choices(abilities: &[ast::Ability]) -> Vec<Choice> {
     };
     let mut choices = vec![];
     for (block, ability) in abilities.iter().enumerate() {
-        if let ast::Ability::Static(static_ability) = ability
-            && entry(&static_ability.effect)
-        {
+        if match ability {
+            ast::Ability::Static(ability) => entry(&ability.effect),
+            ast::Ability::Triggered(ability) => crate::rules::kept_by_trigger(ability).is_some(),
+            _ => false,
+        } {
             let evidence = ScalarEvidence::new(ability);
             choices.extend(evidence.made.into_iter().map(|(step, category)| Choice {
                 block,
@@ -42,7 +45,7 @@ pub(super) fn entry_choices(abilities: &[ast::Ability]) -> Vec<Choice> {
 
 /// "The chosen" value a carrier names (CR 607.2d).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Chosen<'a> {
+pub(super) enum NamedChoice<'a> {
     /// The chosen type, of whichever type category the choice made.
     Type,
     /// The chosen value of one category.
@@ -50,10 +53,30 @@ pub(super) enum Chosen<'a> {
 }
 
 /// Whether "the chosen" value names a choice of `category`.
-pub(super) fn names_choice(chosen: Chosen<'_>, category: &str) -> bool {
+pub(super) fn names_choice(chosen: NamedChoice<'_>, category: &str) -> bool {
     match chosen {
-        Chosen::Type => category.ends_with("type"),
-        Chosen::Value(named) => named == Some(category),
+        NamedChoice::Type => category.ends_with("type"),
+        NamedChoice::Value(named) => named == Some(category),
+    }
+}
+
+/// "Choose a player", "choose target opponent": whom "the chosen player"
+/// names.
+fn chooses_player(effect: &ast::Effect) -> bool {
+    match effect {
+        ast::Effect::ChooseObject(choice) => {
+            matches!(
+                choice.what.as_ref(),
+                ast::AmountCounterCountOn::PlayerRef(_)
+            )
+        }
+        ast::Effect::DeclareTarget(target) => {
+            matches!(
+                target.what.as_ref(),
+                ast::AmountCounterCountOn::PlayerRef(_)
+            )
+        }
+        _ => false,
     }
 }
 
@@ -62,21 +85,24 @@ pub(super) fn names_choice(chosen: Chosen<'_>, category: &str) -> bool {
 /// carrier, and each mana cost or production that prints `{X}`.
 pub(super) struct ScalarEvidence<'a> {
     pub(super) made: BTreeMap<String, &'a str>,
-    pub(super) named: BTreeMap<String, Chosen<'a>>,
+    pub(super) named: BTreeMap<String, NamedChoice<'a>>,
     pub(super) x_symbols: BTreeSet<String>,
 }
 
 impl<'a> ScalarEvidence<'a> {
     pub(super) fn new(ability: &'a ast::Ability) -> Self {
         let mut choosers = BTreeSet::new();
+        let mut made = BTreeMap::new();
         ability.visit_operands(|path, node| {
-            if let ast::AbilityNode::Effect(effect) = node
-                && effect.tag() == "choose-value"
-            {
+            let ast::AbilityNode::Effect(effect) = node else {
+                return;
+            };
+            if effect.tag() == "choose-value" {
                 choosers.insert(path.to_owned());
+            } else if chooses_player(effect) {
+                made.insert(path.to_owned(), "player");
             }
         });
-        let mut made = BTreeMap::new();
         let mut kinds = BTreeMap::new();
         let mut categories = BTreeMap::new();
         let mut x_symbols = BTreeSet::new();
@@ -113,9 +139,9 @@ impl<'a> ScalarEvidence<'a> {
             .into_iter()
             .map(|(path, chosen_type)| {
                 let chosen = if chosen_type {
-                    Chosen::Type
+                    NamedChoice::Type
                 } else {
-                    Chosen::Value(categories.get(&path).copied())
+                    NamedChoice::Value(categories.get(&path).copied())
                 };
                 (path, chosen)
             })
@@ -237,6 +263,7 @@ pub(super) fn enters_replacement(effect: &ast::StaticEffect) -> bool {
         ast::StaticEffect::AsEnters(_)
             | ast::StaticEffect::EntersPrepared(_)
             | ast::StaticEffect::EntersTapped(_)
+            | ast::StaticEffect::EntersWithCounterChoice(_)
             | ast::StaticEffect::EntersWithCounters(_)
             | ast::StaticEffect::EntryChoice(_)
             | ast::StaticEffect::EntryCopy(_)

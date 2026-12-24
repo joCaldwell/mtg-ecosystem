@@ -237,6 +237,11 @@ fn create_effect_event(
         .checked_add(1)
         .ok_or("effect identity limit")?;
     txn.allocate_timestamp(common)?;
+    if let ResolvedEffectKind::Copy { targets, .. } = &effect.kind {
+        for target in targets {
+            txn.forget_copied_choices(target.card);
+        }
+    }
     // CR 611.2b: an "as long as" effect waits until the end of
     // this batch reads its bound (`end_durations`). One "during a
     // player's next turn" waits for that turn to begin.
@@ -403,6 +408,8 @@ fn cleanup_effects_event(txn: &mut RulesTxn) -> Result<EventFacts, String> {
                 if let Some(CopyEnd { then }) = object.copy_ends.take() {
                     let merges = object.merged.len().saturating_sub(1);
                     object.copy = CopiedValues::rebased(object.copy.take(), merges, then);
+                    // CR 607.2d: what the ended copy's abilities asked goes with it.
+                    object.choices.retain(|row| !row.copied);
                 }
             },
         );

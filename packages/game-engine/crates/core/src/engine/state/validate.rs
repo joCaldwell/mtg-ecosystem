@@ -193,16 +193,7 @@ pub(in crate::engine) fn validate_object_row(
         object.zone,
         object.completion_costs.as_deref(),
     )?;
-    if object.entry_selection.as_ref().is_some_and(|selection| {
-        object.zone != Zone::Battlefield
-            || match selection {
-                EntrySelection::Color { color } => *color == Color::C,
-                EntrySelection::Player { player } => player.0 as usize >= num_players,
-                EntrySelection::CreatureType { .. } => false,
-                // CR 614.12c: an anchor word is printed, never empty.
-                EntrySelection::Anchor { word } => word.trim().is_empty(),
-            }
-    }) {
+    if !kept::valid(object, num_players) {
         return Err("snapshot has an impossible entry choice".into());
     }
     // CR 702.103b, f: only an attached permanent is bestowed. It stays so as a
@@ -773,14 +764,14 @@ fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
                 return Err("snapshot casting mana receipt invariant".into());
             }
             let stage = txn.underlying_mana_frame(&s.rules.frame)?;
-            if cast.delve.is_some() || cast.tap_payment.is_some() {
-                let valid_stage = match stage {
-                    Frame::Mana { .. } => cast.delve.is_none(),
-                    Frame::SpendMana { .. }
-                    | Frame::ChosenObjectCost { .. }
-                    | Frame::Payment { order: Some(_), .. } => true,
-                    _ => false,
-                };
+            if cast.tap_payment.is_some() {
+                let valid_stage = matches!(
+                    stage,
+                    Frame::Mana { .. }
+                        | Frame::SpendMana { .. }
+                        | Frame::ChosenObjectCost { .. }
+                        | Frame::Payment { order: Some(_), .. }
+                );
                 if !valid_stage || cast.tap_payment.as_ref().is_some_and(Vec::is_empty) {
                     return Err("snapshot spell payment stage invariant".into());
                 }

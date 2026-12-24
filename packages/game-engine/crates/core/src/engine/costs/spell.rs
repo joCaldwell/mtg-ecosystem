@@ -4,9 +4,9 @@ use super::validate::{base_option, base_symbols, entry_symbols, repeats_mana_cos
 use super::{CostLock, OpenCut, Price, locked_activation_total};
 use crate::engine::cast::BasePrice;
 use crate::engine::{
-    CardFace, CardId, CastRole, CastZone, Definition, FaceDownCast, Frame, ManaCost, ObjectId,
-    PlayPrice, PlayerId, Quantity, RulesTxn, StackInstance, Zone, cast, casting, optional_costs,
-    stack_costs, zero_mana_cost,
+    CardFace, CardId, CastRole, CastZone, Decision, Definition, FaceDownCast, Frame, ManaCost,
+    ObjectId, PlayPrice, PlayerId, Quantity, Rules, RulesTxn, Shape, StackInstance, Zone, cast,
+    casting, optional_costs, stack_costs, targets::Picks, zero_mana_cost,
 };
 use mtg_contracts::SpendOnly;
 
@@ -36,7 +36,7 @@ impl RulesTxn {
     }
 
     /// CR 601.2b, 601.2f: the total `entry` would lock at, had it also
-    /// announced what `declare` writes and no targets yet, and what its
+    /// announced what `declare` writes, and what its
     /// targets or an open pick could still take off.
     #[inline]
     pub(in crate::engine) fn quote_declared(
@@ -45,6 +45,18 @@ impl RulesTxn {
         declare: impl FnOnce(&mut cast::Declaration),
     ) -> Result<(ManaCost, OpenCut), String> {
         quote_declared_impl(self, entry, declare)
+    }
+
+    /// CR 601.2c, 601.2f, 602.2b: what the announced spell or ability would
+    /// lock at with each candidate of `decision` as its one target, and what
+    /// an open pick could still take off. Empty unless `decision` asks for at
+    /// most one target in all and the total waits on it.
+    #[inline]
+    pub(in crate::engine) fn target_prices(
+        &self,
+        decision: &Decision<Rules>,
+    ) -> Result<Vec<(ManaCost, OpenCut)>, String> {
+        target_prices(self, decision)
     }
 
     #[inline]
@@ -65,6 +77,49 @@ fn quote_declared_impl(
         Some(aura) => quote_declared(&aura, quoted),
         None => quote_declared(txn, quoted),
     }
+}
+
+fn target_prices(
+    txn: &RulesTxn,
+    decision: &Decision<Rules>,
+) -> Result<Vec<(ManaCost, OpenCut)>, String> {
+    let (Frame::Targets { .. }, Shape::Pick { slots, .. }) =
+        (&txn.state.rules.frame, &decision.shape)
+    else {
+        return Ok(vec![]);
+    };
+    if slots.iter().map(|slot| slot.max).sum::<u32>() != 1 {
+        return Ok(vec![]);
+    }
+    let entry = txn.top()?;
+    let source = entry.source_id()?;
+    let spell = entry.kind.is_spell();
+    let waits = if spell {
+        txn.open_target_cut(source, entry.controller, entry.cast_facts()?.from)?
+    } else {
+        let ability = txn.entry_activated(entry)?;
+        (txn.activation_cost_lock(source, entry.controller, Some(ability), &[])?).1
+    };
+    if waits == OpenCut::None {
+        return Ok(vec![]);
+    }
+    (decision.candidates.iter())
+        .map(|candidate| {
+            let picks = Picks::quoted(candidate)?;
+            if spell {
+                let mut quoted = entry.clone();
+                quoted.targets = picks;
+                return quote_declared(txn, quoted);
+            }
+            let ability = txn.entry_activated(entry)?;
+            let targets: Vec<_> = picks.objects().collect();
+            let (lock, _) =
+                txn.activation_cost_lock(source, entry.controller, Some(ability), &targets)?;
+            let declared = &entry.declaration;
+            let cost = (ability.cost()).announced_mana(&declared.hybrid, declared.x.as_ref());
+            Ok((locked_activation_total(cost, lock.as_ref())?, OpenCut::None))
+        })
+        .collect()
 }
 
 /// CR 601.3b: the option of the cast face that lets it be cast from this
@@ -381,13 +436,17 @@ fn quote_declared(
     let cast = quoted.cast.as_mut().ok_or("missing quoted cast")?;
     cast.base = base;
     let from = cast.from;
-    let mut open = txn.open_target_cut(quoted.source_id()?, quoted.controller, from)?;
+    let targets = u32::try_from(quoted.targets.count()).map_err(|_| "target count")?;
+    let mut open = match targets {
+        0 => txn.open_target_cut(quoted.source_id()?, quoted.controller, from)?,
+        _ => OpenCut::None,
+    };
     for slot in optional_costs::pick_slots(txn, &quoted)? {
         if slot.picked.is_none() {
             open = open.and(&optional_costs::most_reduction(txn, &quoted, slot.option)?);
         }
     }
-    Ok((spell_lock_at(txn, &quoted, 0)?.1, open))
+    Ok((spell_lock_at(txn, &quoted, targets)?.1, open))
 }
 
 fn lock_spell_cost(txn: &mut RulesTxn) -> Result<(), String> {

@@ -57,8 +57,19 @@ impl RulesTxn {
         &self,
         target: ObjectId,
         source: &Characteristics,
+        player: PlayerId,
     ) -> Result<bool, String> {
-        protected_from(self, target, source)
+        protected_from(self, target, source, player)
+    }
+
+    /// [`Self::protected_from`] of a permanent as it is now.
+    pub(crate) fn protected_from_object(
+        &self,
+        target: ObjectId,
+        source: ObjectId,
+    ) -> Result<bool, String> {
+        let player = self.current(source)?.controller;
+        self.protected_from(target, self.color_layer(source)?.as_ref(), player)
     }
 
     #[inline]
@@ -138,10 +149,13 @@ fn effective_protection_colors(
         .into_iter()
         .filter_map(KeywordAbility::fixed_protection_color))
 }
+/// CR 702.16b-f,j,k: whether `target` has protection from a quality of
+/// `source`, or from `player`, who controls it, or owns it while nobody does.
 fn protected_from(
     txn: &RulesTxn,
     target: ObjectId,
     source: &Characteristics,
+    player: PlayerId,
 ) -> Result<bool, String> {
     // CR 702.16b–f,j: use current types and colors, or the retained LKI.
     if !txn
@@ -154,6 +168,7 @@ fn protected_from(
     Ok(held
         .keywords
         .contains(&KeywordAbility::ProtectionFromEverything)
+        || held.players.contains(&player)
         || held
             .keywords
             .into_iter()
@@ -173,7 +188,7 @@ fn target_barred(
     controller: PlayerId,
     source: &Characteristics,
 ) -> Result<bool, String> {
-    if txn.protected_from(target, source)? {
+    if txn.protected_from(target, source, controller)? {
         return Ok(true);
     }
     let Ok(o) = txn.current(target) else {
@@ -234,15 +249,13 @@ fn can_block(
 ) -> Result<bool, String> {
     let (blocker, attacker) = (blocker_rules.object, attacker_rules.object);
     let keywords = txn.current_keywords(attacker)?;
-    Ok(
-        !txn.protected_from(attacker, txn.color_layer(blocker)?.as_ref())?
-            && (!keywords.contains(&KeywordAbility::Flying)
-                || txn.has_keyword(blocker, KeywordAbility::Flying)?
-                || txn.has_keyword(blocker, KeywordAbility::Reach)?)
-            && !txn.landwalk_prevents_block(attacker, &keywords)
-            && !txn.evasion_prevents_block(blocker, attacker, &keywords)?
-            && txn.block_rules_permit(blocker_rules, attacker_rules)?,
-    )
+    Ok(!txn.protected_from_object(attacker, blocker)?
+        && (!keywords.contains(&KeywordAbility::Flying)
+            || txn.has_keyword(blocker, KeywordAbility::Flying)?
+            || txn.has_keyword(blocker, KeywordAbility::Reach)?)
+        && !txn.landwalk_prevents_block(attacker, &keywords)
+        && !txn.evasion_prevents_block(blocker, attacker, &keywords)?
+        && txn.block_rules_permit(blocker_rules, attacker_rules)?)
 }
 fn evasion_prevents_block(
     txn: &RulesTxn,

@@ -123,13 +123,15 @@ impl VerbDesc for Modify {
                 if changes.is_empty() {
                     return kind("empty continuous effect");
                 }
-                // CR 707.2, 613.2a: a copy effect makes one object a copy of
+                // CR 707.2, 613.2a: a copy effect makes permanents copies of
                 // one permanent, and no other change shares its effect.
                 if changes.iter().any(|c| matches!(c, Change::Copy { .. })) {
-                    let (SetExpr::One { object }, [_]) = (what, changes.as_slice()) else {
+                    if changes.len() != 1 {
                         return kind("copy effect shape");
-                    };
-                    walk.expect(object, &[RefKind::Object], "copy recipient")?;
+                    }
+                    if let SetExpr::One { object } = what {
+                        walk.expect(object, &[RefKind::Object], "copy recipient")?;
+                    }
                 }
                 // CR 608.2b: a missing input to one characteristic
                 // cannot suppress other changes to a different recipient.
@@ -252,7 +254,7 @@ impl VerbDesc for Modify {
             | Verb::SetCombatRules { .. }
             | Verb::InstallReplacement { .. }
             | Verb::InstallRule { .. } => {
-                walk.nested_durable(verb, true)?;
+                walk.nested_durable(verb)?;
                 match verb {
                     // CR 115.1d: the direct executor retains announced slot
                     // order in the effect capture. The nested executor
@@ -266,18 +268,6 @@ impl VerbDesc for Modify {
                         ..
                     }) if slots.len() > 1 => {
                         unaudited("multiple continuous target slots need a direct instruction")
-                    }
-                    // CR 608.2h: an amount is read as the nested step begins.
-                    // Only the direct executor saves an announced X.
-                    Verb::Continuous(Lasting { changes, .. })
-                        if changes.iter().any(|change| {
-                            (change.amounts().into_iter()).any(|amount| {
-                                let (_, magnitude) = amount.sign_split();
-                                bound_reads_announced_x(magnitude)
-                            })
-                        }) =>
-                    {
-                        unaudited("nested continuous effect reads X")
                     }
                     _ => Ok(()),
                 }

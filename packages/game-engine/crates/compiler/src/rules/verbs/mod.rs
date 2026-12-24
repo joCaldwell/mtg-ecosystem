@@ -15,6 +15,7 @@ pub(crate) use attach::attach_to_result;
 pub(crate) mod card_result;
 mod choices;
 mod choose_object;
+mod clash;
 mod coin;
 mod combat;
 mod continuous;
@@ -82,7 +83,7 @@ mod transform;
 mod vote;
 
 use amounts::{board_for_each, contains_x, pilot_each_filter, sentence_x, stable_rereads};
-pub(crate) use choices::acted_operand;
+pub(crate) use choices::{acted_operand, tied_operand};
 use choices::{instruction_choice, try_lower_resolution_choice};
 pub(crate) use choose_object::{ObjectChoice, object_choice};
 pub(crate) use counters::member_placement;

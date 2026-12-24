@@ -1,5 +1,5 @@
 use super::costs::{cost_conditions, paid_cost_reads};
-use super::programs::{modal_shape, validate_program};
+use super::programs::{modal_links, modal_shape, validate_program};
 use super::{attachment_source, cell};
 use crate::*;
 
@@ -145,12 +145,8 @@ fn event_trigger(
 ) -> Result<(), String> {
     let kind = d.characteristics.kind;
     let key = a.condition.reporting_key();
-    kir::check_event(
-        pattern,
-        d.attaches(),
-        kir::statics::entry_choice(d, pattern.reads_chosen_color()),
-    )
-    .map_err(|e| format!("cell:trigger:{key}:{e}"))?;
+    kir::check_event(pattern, d.attaches(), kir::Links::of(d))
+        .map_err(|e| format!("cell:trigger:{key}:{e}"))?;
     if pattern.names_enchanted_player() && !kir::statics::enchants_player(d) {
         return cell("trigger", "enchanted_player:aura_host");
     }
@@ -195,6 +191,9 @@ fn event_trigger(
     if let Some(condition) = a.condition.intervening_if() {
         if kir::Asker::trigger(pattern).check(condition).is_err() {
             return cell("trigger", format!("{key}:intervening_if"));
+        }
+        if !kir::words_linked(condition, d) {
+            return cell("trigger", "unchosen_word_condition");
         }
         // CR 607.2i, 702.33e, 702.74a: a condition on this card's own entry
         // or cast reads a cost declared by its own face. A trigger on another
@@ -269,7 +268,11 @@ fn event_trigger(
 fn triggered_program(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
     triggered_mana_body(a)?;
     // CR 607.2d: the chosen color is an answer this definition asks for.
-    if a.reads_source_chosen_color() && !kir::statics::entry_choice(d, true) {
+    let links = kir::Links::of(d);
+    if !a
+        .chosen_mana()
+        .all(|of| links.answers(&of, kir::ValueKind::Colors))
+    {
         return cell("trigger", "mana-production:source-chosen-color");
     }
     if let Some(modal) = &a.modal {
@@ -277,6 +280,7 @@ fn triggered_program(d: &Definition, a: &TriggeredAbility) -> Result<(), String>
             return cell("modal", "announced_count");
         }
         modal_shape(&a.program, modal, Context::Triggered)?;
+        modal_links(d, modal)?;
     }
     for p in a.programs() {
         // CR 702.138b: a step "if"/"unless" reads a cost this card declares.
@@ -301,7 +305,7 @@ fn triggered_program(d: &Definition, a: &TriggeredAbility) -> Result<(), String>
                 false,
                 false,
                 a.condition.only_in_combat(),
-                kir::statics::entry_choice(d, false),
+                kir::Links::of(d),
                 d.characteristics.subtypes.iter().any(|s| s == "Aura"),
             )?;
         }

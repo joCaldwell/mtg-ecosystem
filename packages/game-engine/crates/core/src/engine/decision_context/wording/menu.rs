@@ -81,7 +81,9 @@ fn given(change: &Change) -> Option<Vec<String>> {
             .into_iter()
             .map(keyword_name)
             .collect(),
-        Change::ColorProtection { .. } | Change::QualityProtection { .. } => {
+        Change::ColorProtection { .. }
+        | Change::QualityProtection { .. }
+        | Change::PlayerProtection { .. } => {
             vec!["protection".into()]
         }
         _ => return None,
@@ -691,11 +693,14 @@ pub(super) fn compound_words(node: &Node, targets: &[TargetSpec], limit: usize) 
             ChoiceDomain::Value { kind } => match kind {
                 ValueDomain::Coin { .. } => "Flip a coin".into(),
                 ValueDomain::Die { .. } => "Roll a die".into(),
-                ValueDomain::CreatureType => "Choose a creature type".into(),
-                ValueDomain::BasicLandType => "Choose a basic land type".into(),
+                ValueDomain::CreatureType { .. } => "Choose a creature type".into(),
+                ValueDomain::LandType { .. } => "Choose a land type".into(),
+                ValueDomain::Number { .. } => "Choose a number".into(),
+                ValueDomain::Parity => "Choose odd or even".into(),
+                ValueDomain::CardName { .. } => "Name a card".into(),
                 _ => inner(body, limit)?,
             },
-            ChoiceDomain::Instructions { options } if options.len() == 2 => {
+            ChoiceDomain::Instructions { options, .. } if options.len() == 2 => {
                 let [one, other] = [0, 1].map(|index| option_words(options, targets, index));
                 format!("{} or {}", one?, offers::uncapitalized(&other?))
             }
@@ -743,7 +748,8 @@ pub(super) fn compound_words(node: &Node, targets: &[TargetSpec], limit: usize) 
             | KeywordAction::Shuffle
             | KeywordAction::Search
             | KeywordAction::Proliferate
-            | KeywordAction::CommitCrime => inner(body, limit)?,
+            | KeywordAction::CommitCrime
+            | KeywordAction::WinClash => inner(body, limit)?,
         },
         Node::Optional { chooser, node, .. } if chooser.is_you() => inner(node, limit)?,
         Node::BindObjects { body, .. } | Node::ForEach { body, .. } => inner(body, limit)?,

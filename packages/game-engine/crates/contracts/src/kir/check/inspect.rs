@@ -125,7 +125,6 @@ impl Walk<'_, '_> {
                 _ => None,
             },
         };
-        let own = matches!(&zone, Some((player, false)) if player.is_you());
         if let Some((player, hand)) = zone.filter(|(player, _)| !player.is_group()) {
             for var in std::iter::once(var).chain(until.map(|until| until.found)) {
                 self.inspected_zones.push(InspectedZone {
@@ -142,19 +141,8 @@ impl Walk<'_, '_> {
         if looked {
             self.looked.push(var);
         }
-        let previous = self.public_prefix;
-        if own
-            && visibility == InspectVisibility::Public
-            && let InspectSource::LibraryTop {
-                count, until: None, ..
-            } = source
-        {
-            // CR 700.3: only a prefix of a fixed size is split into piles.
-            self.public_prefix = fixed_count(count).map(|count| (var, count));
-        }
-        // One look performs its body once.
+        // CR 608.2c: a look or a reveal performs its body once.
         let result = self.nested_with(body, true, false);
-        self.public_prefix = previous;
         if looked {
             self.looked.pop();
         }

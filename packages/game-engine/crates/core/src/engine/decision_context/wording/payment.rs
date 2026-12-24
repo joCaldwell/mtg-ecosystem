@@ -10,8 +10,8 @@ use crate::engine::decision_context::{
 use crate::engine::{
     Act, Action, Candidate, CostChoiceAction, CostN, Decision, DecisionContext,
     DeclarationProduction, Frame, JointRule, KeywordAbility, ManaAbilityIdentity, ManaEffect,
-    ManaHint, OrderDirection, PayStep, PlayerId, Quantity, Reason, Rules, RulesTxn, Shape, Things,
-    Viewer, battlefield_entry, face_down, payment, payments,
+    OrderDirection, PayStep, PlayerId, Quantity, Reason, Rules, RulesTxn, Shape, Things, Viewer,
+    battlefield_entry, chosen_cost, face_down, payment, payments,
 };
 use mtg_contracts::kir::Stat;
 use mtg_contracts::{
@@ -269,8 +269,6 @@ pub(super) fn describe(
                 if txn.quote_finish_spell_mana(viewer).unwrap_or(false) {
                     commit = verb;
                 }
-            } else if d.mana_hint == Some(ManaHint::Delve) {
-                commit = Some("Delve");
             }
             let prompt = match frame {
                 Frame::Paying { payment } if payment.declaration().is_some() => {
@@ -298,11 +296,13 @@ pub(super) fn describe(
                 _ => "Fund this ability",
             };
             name = payment_title(txn, viewer, frame).or(name);
+            ctx.then = still_to_pay(txn, frame);
             ("Payment", prompt.into())
         }
         SpendMana { .. } => {
             commit = Some("Pay");
             name = payment_title(txn, viewer, frame).or(name);
+            ctx.then = still_to_pay(txn, frame);
             ("Payment", "Choose mana to spend".into())
         }
         _ => unreachable!("non-payment reason routed to payment::describe"),
@@ -350,10 +350,15 @@ fn tap_payment(txn: &RulesTxn) -> &'static str {
         .ok()
         .and_then(|e| payments::entry_tap_keywords(txn, e).ok())
         .unwrap_or_default();
-    match (keywords.convoke, keywords.improvise, keywords.waterbend > 0) {
-        (true, false, false) => "Convoke",
-        (false, true, false) => "Improvise",
-        (false, false, true) => "Waterbend",
+    let ways = [
+        (keywords.convoke, "Convoke"),
+        (keywords.improvise, "Improvise"),
+        (keywords.delve, "Delve"),
+        (keywords.waterbend > 0, "Waterbend"),
+    ];
+    let mut ways = ways.iter().filter(|(has, _)| *has).map(|(_, name)| *name);
+    match (ways.next(), ways.next()) {
+        (Some(name), None) => name,
         _ => "Tap",
     }
 }
@@ -366,7 +371,6 @@ fn chosen<C: PartialEq>(
     use CostChoiceAction::*;
     use mtg_view::CostZone;
     let frame = &txn.state.rules.frame;
-    let spending = matches!(frame, Frame::SpendMana { .. });
     let cost = match frame {
         Frame::ChosenObjectCost { .. } | Frame::AdditionalCosts { .. } => {
             (txn.asked_term().ok()).and_then(|term| term.things().cloned())
@@ -410,7 +414,6 @@ fn chosen<C: PartialEq>(
     let (prompt, action) = match action {
         Tap => ("Tap a permanent", "Tap"),
         Discard => ("Discard a card", "Discard"),
-        Exile { .. } if spending => ("Exile cards for delve", "Delve"),
         Exile {
             from: CostZone::Hand,
         } => ("Exile from hand", "Exile"),
@@ -454,7 +457,7 @@ fn chosen<C: PartialEq>(
             );
         }
     };
-    (prompt.into(), action, spending.then_some("Use mana"))
+    (prompt.into(), action, None)
 }
 
 /// CR 601.2f: nonmana terms in payment text order, each usable as a separate label.
@@ -534,6 +537,7 @@ pub(in crate::engine::decision_context) fn payment_order(
         };
         let mut label = match &bound.term {
             CostTerm::Tap => format!("Tap {}", source()),
+            CostTerm::RevealChoice { .. } => "Reveal your choice".into(),
             CostTerm::The { act, .. } => format!("{} {}", object_action(*act).0, source()),
             CostTerm::Things(cost) => {
                 let objects = match cost.takes_all() {
@@ -672,6 +676,34 @@ pub(super) fn object_cost_detail(cost: &Things, count: Option<u32>, detail: Deta
     words(&filter, &format!("untapped {item}"), whose)
 }
 
+/// "Sacrifice a creature and discard a card": what the spell or ability whose
+/// mana is being paid still asks for (CR 601.2h).
+fn still_to_pay(txn: &RulesTxn, frame: &Frame) -> Option<String> {
+    let (Frame::Mana { .. } | Frame::SpendMana { .. }) = frame else {
+        return None;
+    };
+    let terms = chosen_cost::terms_to_come(txn, txn.top().ok()?).ok()?;
+    let words: Option<Vec<_>> = terms.iter().map(cost_term_words).collect();
+    words.filter(|words| !words.is_empty()).map(joined_words)
+}
+
+/// "Pay {1} and 2 life", "Sacrifice a creature and discard a card".
+fn joined_words(parts: impl IntoIterator<Item = String>) -> String {
+    let mut words = String::new();
+    for part in parts {
+        if words.is_empty() {
+            words = part;
+            continue;
+        }
+        let part = part
+            .strip_prefix("Pay ")
+            .map_or_else(|| part[..1].to_lowercase() + &part[1..], str::to_owned);
+        words += " and ";
+        words += &part;
+    }
+    words
+}
+
 /// "Pay {1} and sacrifice an artifact": a whole cost paid while something
 /// resolves.
 pub(in crate::engine) fn cost_words(cost: &mtg_contracts::kir::LockedCost) -> String {
@@ -685,20 +717,7 @@ pub(in crate::engine) fn cost_words(cost: &mtg_contracts::kir::LockedCost) -> St
         CostTerm::Life(n) => format!("Pay {n} life"),
         term => cost_term_words(term).unwrap_or_default(),
     });
-    let mut words = String::new();
-    for part in mana.into_iter().chain(terms) {
-        if words.is_empty() {
-            words = part;
-            continue;
-        }
-        // "Pay {1} and 2 life".
-        let part = part
-            .strip_prefix("Pay ")
-            .map_or_else(|| part[..1].to_lowercase() + &part[1..], str::to_owned);
-        words += " and ";
-        words += &part;
-    }
-    words
+    joined_words(mana.into_iter().chain(terms))
 }
 
 /// CR 701.17a: "Mill a card", "Mill four cards".
@@ -945,6 +964,7 @@ pub(super) fn cost_term_words<A: mtg_contracts::kir::CostNumber>(
         }
         CostTerm::Loyalty { n: CostN::X, .. } => "-X".into(),
         CostTerm::Loyalty { .. } => menu::loyalty(&term.loyalty()?),
+        CostTerm::RevealChoice { .. } => "Reveal your choice".into(),
     })
 }
 

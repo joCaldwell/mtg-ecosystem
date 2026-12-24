@@ -65,6 +65,13 @@ pub(in crate::compose) fn printed(
                         if changes.iter().any(test))
                 })
     };
+    // It lists keywords it names only as counters ("from among menace, ...").
+    let counted = |name: KeywordAbility| {
+        (faces().flat_map(|face| &face.static_abilities)).any(|ability| {
+            matches!(&ability.effect, StaticEffect::EntersWithCounters {
+                kind: kir::CounterKind::Keyword { keyword }, .. } if *keyword == name)
+        })
+    };
     let protection = |k: KeywordAbility| {
         k.is_color_protection() || k == KeywordAbility::ProtectionFromEverything
     };
@@ -77,9 +84,10 @@ pub(in crate::compose) fn printed(
         let observed = listed.contains(name.name());
         if observed != lowered.iter().any(|k| k.counts_as(*name))
             && !(observed
-                && given(&|change| {
-                    change.grants_keywords() && change.possible_keywords().contains(name)
-                }))
+                && (counted(*name)
+                    || given(&|change| {
+                        change.grants_keywords() && change.possible_keywords().contains(name)
+                    })))
         {
             return Err(mismatch());
         }

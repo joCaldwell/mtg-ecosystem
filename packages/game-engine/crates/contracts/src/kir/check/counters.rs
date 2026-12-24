@@ -37,10 +37,10 @@ impl VerbDesc for Counters {
                 }
                 walk.expect(from, &[RefKind::Object], "counter transfer origin")?;
                 walk.set(to)?;
-                if let CounterSelection::Chosen { var } = counter {
+                if let CounterSelection::Chosen { of } = counter {
                     walk.expect(
-                        &Ref::BoundVar { id: *var },
-                        &[RefKind::CounterKind],
+                        of,
+                        &[RefKind::Value(ValueKind::CounterKind)],
                         "counter transfer choice",
                     )?;
                 }
@@ -317,8 +317,8 @@ impl VerbDesc for Counters {
                 _ => false,
             } && match counter {
                 CounterSelection::Named(kind) => kind.admitted(),
-                CounterSelection::Chosen { var } => {
-                    walk.value_choice.is_some_and(|(v, _)| v == *var)
+                CounterSelection::Chosen { of } => {
+                    (walk.value_choice).is_some_and(|(var, _)| of.answer_var() == Some(var))
                 }
             } =>
             {

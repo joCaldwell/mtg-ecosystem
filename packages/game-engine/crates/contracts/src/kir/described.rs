@@ -101,7 +101,7 @@ pub(crate) trait Knows {
         false
     }
     /// CR 607.2d, 608.2c-d: a value chosen earlier.
-    fn choice(&self, _atom: &Atom) -> bool {
+    fn answer(&self, _what: ValueKind, _of: &Ref) -> bool {
         false
     }
     /// CR 400.7, 608.2i: what the thing itself did.
@@ -164,7 +164,15 @@ fn terms(site: &impl Knows, is: &Pred, part: bool) -> Result<(), KirError> {
             Atom::OwnedBy { player } | Atom::CommanderOf { player } => site.owner(player),
             Atom::Power { value, .. }
             | Atom::Toughness { value, .. }
-            | Atom::ManaValue { value, .. } => value.as_fixed().is_some() || site.number(value),
+            | Atom::ManaValue { value, .. } => {
+                value.as_fixed().is_some()
+                    || site.number(value)
+                    || (atom.answer_read()).is_some_and(|(of, what)| site.answer(what, &of))
+            }
+            Atom::Parity {
+                is: Parity::Chosen { of },
+                ..
+            } => site.answer(ValueKind::Parity, of),
             Atom::Counters { counter, value, .. } => counter_test_valid(counter.as_ref(), value),
             Atom::Is { object } => site.object(object, Compared::Same),
             Atom::IsNot { object } => site.object(object, Compared::Other),
@@ -173,9 +181,7 @@ fn terms(site: &impl Knows, is: &Pred, part: bool) -> Result<(), KirError> {
                 characteristic,
                 set,
             } => site.shares(*characteristic, set),
-            Atom::SourceChosenColor {}
-            | Atom::SourceChosenCreatureType {}
-            | Atom::ChosenValue { .. } => site.choice(atom),
+            Atom::Chosen { what, of, .. } => site.answer(*what, of),
             Atom::History { query, value, .. } if !value.is_negative() => {
                 return site.history(query);
             }

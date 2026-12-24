@@ -150,6 +150,7 @@ fn lower_amass(
                         kir::Until::Indefinite,
                     )),
                 ])),
+                keep: None,
             },
         },
     ])
@@ -193,7 +194,6 @@ pub(crate) fn append_spell_effects(
     // CR 701.20a, 701.20e: an inspection's id is held for the rest of the
     // block, whose readers fold into its body.
     let _inspections = vars.scope();
-    let mut split = None;
     let mut sentences = effects.iter().peekable();
     let mut declared = declaration::announce(
         &mut StepCx::new(program, slots, scope, context, source_block, vars),
@@ -223,7 +223,6 @@ pub(crate) fn append_spell_effects(
             effects,
             sentence,
             &mut sentences,
-            &mut split,
             block,
             source_block,
             slots,
@@ -231,9 +230,6 @@ pub(crate) fn append_spell_effects(
             context,
             vars,
         )?;
-    }
-    if split.is_some() {
-        return Err(step("separate-piles", "missing_disposition"));
     }
     // A declaration no instruction announced (a measured prefix) leaves its
     // slots unbound; the target proof then rejects the block (CR 601.2c).
@@ -246,7 +242,6 @@ fn lower_sentence_steps<'a>(
     effects: &'a [ast::Sentence],
     sentence: &ast::Sentence,
     sentences: &mut std::iter::Peekable<std::slice::Iter<'a, ast::Sentence>>,
-    split: &mut Option<piles::Split>,
     block: usize,
     source_block: u32,
     slots: &mut BTreeMap<String, u32>,
@@ -272,9 +267,18 @@ fn lower_sentence_steps<'a>(
     let mut at = 0;
     while let Some(s) = sentence.steps.get(at) {
         let mut cx = StepCx::new(program, slots, scope, context, source_block, vars);
-        if split.is_some() || matches!(s, ast::Effect::SeparatePiles(_)) {
-            piles::lower(&mut cx, split, s)?;
-            at += 1;
+        let taken = piles::lower(
+            &mut cx,
+            s,
+            sentence,
+            at,
+            sentences,
+            |branch, slots, effects| {
+                append_spell_effects(branch, effects, block, slots, scope, context, vars)
+            },
+        )?;
+        if taken > 0 {
+            at += taken;
             continue;
         }
         if let Some((range, subjects)) = &member_sequence
@@ -319,6 +323,38 @@ fn lower_sentence_steps<'a>(
             let instruction = coin::lower(&mut cx, s, last, |branch, slots, effects| {
                 append_spell_effects(branch, effects, block, slots, scope, context, vars)
             })?;
+            program.instructions.push(instruction);
+            crate::references::lowered(s, program.instructions.len() - 1);
+            at += 1;
+            continue;
+        }
+        if let ast::Effect::VillainousChoice(faced) = s {
+            reads_only(s, &["who", "options"])?;
+            if reads(at..at + 1) {
+                return Err(unsupported("bindings", "unconsumed count binding"));
+            }
+            let _names = vars.names.scope();
+            let instruction = choices::faced(&mut cx, faced, |branch, slots, effects| {
+                append_spell_effects(branch, effects, block, slots, scope, context, vars)
+            })?;
+            program.instructions.push(instruction);
+            crate::references::lowered(s, program.instructions.len() - 1);
+            at += 1;
+            continue;
+        }
+        // CR 608.2d: the later sentences of the block read each word.
+        if let ast::Effect::ChooseFriendOrFoe(choice) = s {
+            reads_only(s, &["who", "players"])?;
+            if at + 1 != sentence.steps.len() || reads(at..at + 1) {
+                return Err(step("choose-friend-or-foe", "following_steps"));
+            }
+            let rest = &effects[effects.len() - sentences.len()..];
+            sentences.by_ref().for_each(drop);
+            let _names = vars.names.scope();
+            let instruction =
+                choices::friend_or_foe(&mut cx, choice, rest, |branch, slots, effects| {
+                    append_spell_effects(branch, effects, block, slots, scope, context, vars)
+                })?;
             program.instructions.push(instruction);
             crate::references::lowered(s, program.instructions.len() - 1);
             at += 1;
@@ -479,8 +515,17 @@ fn lower_sentence_steps<'a>(
             at = sentence.steps.len();
             continue;
         }
-        let taken =
-            try_lower_resolution_choice(&mut cx, s, sentence, at, sentences, reads(at..at + 2))?;
+        let taken = try_lower_resolution_choice(
+            &mut cx,
+            s,
+            sentence,
+            at,
+            sentences,
+            reads(at..at + 2),
+            |branch, slots, effects| {
+                append_spell_effects(branch, effects, block, slots, scope, context, vars)
+            },
+        )?;
         if taken > 0 {
             at += taken;
             continue;
@@ -581,6 +626,12 @@ fn set_aside_original(cx: &mut StepCx<'_>, step: &ast::Effect) -> Option<Instruc
 /// CR 608.2c-d: scope each resolution choice to its own action. If
 /// the action lowered its own "may", choose only after accepting it.
 pub(super) fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failure> {
+    if let Some(instruction) = super::choices::tied(cx, s)? {
+        return Ok(instruction);
+    }
+    if matches!(s, ast::SecretChoice(_)) {
+        return super::choices::secret(cx, s);
+    }
     let scope = cx.vars.scope();
     let outer = cx.choice.take();
     let instruction = lower_action(cx, s);
@@ -595,6 +646,7 @@ pub(super) fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruc
         chooser: kir::ChoiceBy::decision(chooser),
         domain,
         body,
+        keep: None,
     };
     let node = match node {
         kir::Node::Optional {

@@ -4,20 +4,17 @@ use crate::*;
 /// Validates the face's own static abilities (including entry-choice uniqueness)
 /// and any emblem statics it creates (CR 114.4).
 pub(super) fn check_face_statics(d: &Definition) -> Result<(), String> {
-    if d.static_abilities
-        .iter()
+    let given = (d.static_abilities.iter())
         .filter(|a| {
             matches!(
                 a.effect,
                 kir::StaticEffect::PayLifeOrEnterTapped { .. }
                     | kir::StaticEffect::RevealOrEnterTapped { .. }
                     | kir::StaticEffect::GiveToEnter { .. }
-                    | kir::StaticEffect::ChooseOnEntry { .. }
             )
         })
-        .count()
-        > 1
-    {
+        .count();
+    if given + usize::from(d.entry_choices().next().is_some()) > 1 {
         return cell("static", "multiple_entry_choices");
     }
     for a in &d.static_abilities {

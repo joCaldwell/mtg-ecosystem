@@ -138,7 +138,7 @@ test("a board starts a game once nothing in it is refused, and its host keeps it
   try {
     const board = { seats: ["private-board"] } as unknown as BoardStart, sent: unknown[] = [];
     const opponents: Opponents = ["bot", "passive", "bot"], played: unknown[] = [];
-    const refusals = [{ at: { seat: 0 }, code: "status_not_allowed" }, { at: { card: "banner" }, code: { remembers_choice: { ask: { choose: "word", options: ["Khans", "Dragons"] } } } }] as never;
+    const refusals = [{ at: { seat: 0 }, code: "status_not_allowed" }, { at: { card: "banner" }, code: { remembers_choice: { asks: [[{ chosen: "word", word: "Khans" }]] } } }] as never;
     f.adapter.checkBoard = async () => ({ state: "checked", identity, refusals });
     f.adapter.ensure = async (game, _signal, given) => { sent.push(given); played.push(game.opponents); if (sent.length === 1) throw new Error("away"); };
     const launch = () => f.coordinator.launchBoard(OWNER, board, opponents, f.id, key);

@@ -1,27 +1,58 @@
 //! Helper methods and pattern queries on control nodes and choice types.
 use crate::kir::{
     Amount, Atom, Cmp, CounterKind, CounterPart, DamageTo, Destination, Domain, Edges,
-    LibraryPlace, Past, Pay, PlayerExpr, Pred, Ref, SetExpr, StepRole, TargetUse, TokenPart, Verb,
-    ZoneExpr, distributes_object_actions, distributes_player_actions, target_slots, target_uses,
+    LibraryPlace, Past, Pay, PlayerExpr, Pred, Ref, RefKind, SetExpr, StepRole, TargetUse,
+    TokenPart, Verb, ZoneExpr, distributes_object_actions, distributes_player_actions,
+    target_slots, target_uses,
 };
 use crate::{CardKind, Color, Quantity, SpellProgram};
 
 use super::{
-    CardTypeName, ChoiceBy, ChoiceDomain, ChosenValue, Cond, Node, StepDecision, Take, TakeFrom,
+    CardTypeName, ChoiceBy, ChoiceDomain, Cond, Node, PickedValue, StepDecision, Take, TakeFrom,
     ValueDomain, ValueKind,
 };
 
 impl ChoiceBy {
     pub fn decision(player: PlayerExpr) -> Self {
-        Self::Decision { player }
+        Self::Decision {
+            player,
+            secret: false,
+        }
     }
 
-    /// The one deciding player; a random outcome, a vote and a choice for
-    /// each player have none.
+    /// The same choice, made in secret.
+    pub fn secretly(mut self) -> Self {
+        if let Self::Decision { secret, .. } | Self::Each { secret, .. } = &mut self {
+            *secret = true;
+        }
+        self
+    }
+
+    pub fn is_secret(&self) -> bool {
+        matches!(
+            self,
+            Self::Decision { secret: true, .. } | Self::Each { secret: true, .. }
+        )
+    }
+
+    /// One question for each of `players`, answered by that player.
+    pub fn each(member: u32, players: PlayerExpr) -> Self {
+        Self::Each {
+            member,
+            players,
+            decider: None,
+            start: None,
+            vote: false,
+            secret: false,
+        }
+    }
+
+    /// The one deciding player; a random outcome and a choice for each
+    /// player have none.
     pub fn decider(&self) -> Option<&PlayerExpr> {
         match self {
-            Self::Decision { player } => Some(player),
-            Self::Random { .. } | Self::Vote { .. } | Self::Each { .. } => None,
+            Self::Decision { player, .. } => Some(player),
+            Self::Random { .. } | Self::Each { .. } => None,
         }
     }
 }
@@ -31,11 +62,59 @@ impl ValueDomain {
     pub fn kind(&self) -> Option<ValueKind> {
         match self {
             Self::CounterKind => Some(ValueKind::CounterKind),
-            Self::CreatureType => Some(ValueKind::CreatureType),
-            Self::BasicLandType => Some(ValueKind::BasicLandType),
+            Self::CreatureType { .. } => Some(ValueKind::CreatureType),
+            Self::LandType { .. } => Some(ValueKind::LandType),
+            Self::Number { .. } => Some(ValueKind::Number),
+            Self::Parity => Some(ValueKind::Parity),
             Self::CardType { .. } => Some(ValueKind::CardType),
             Self::Colors { .. } => Some(ValueKind::Colors),
+            Self::CardName { .. } => Some(ValueKind::CardName),
             Self::Coin { .. } | Self::Die { .. } => None,
+        }
+    }
+}
+
+impl ValueDomain {
+    pub fn any_creature_type() -> Self {
+        Self::CreatureType {
+            among: vec![],
+            except: vec![],
+        }
+    }
+
+    /// CR 305.6: one basic land type.
+    pub fn basic_land_type() -> Self {
+        Self::LandType {
+            among: super::LandType::basic().collect(),
+        }
+    }
+
+    /// Whether it lists each answer once and leaves one to name.
+    pub fn offers(&self) -> bool {
+        fn distinct<T: Ord>(list: &[T]) -> bool {
+            list.iter().collect::<std::collections::BTreeSet<_>>().len() == list.len()
+        }
+        match self {
+            Self::CreatureType { among, except } => {
+                distinct(among)
+                    && distinct(except)
+                    && (among.is_empty() || except.is_empty() && among.len() > 1)
+            }
+            Self::LandType { among } => among.len() > 1 && distinct(among),
+            Self::CardType { among } => among.len() > 1 && distinct(among),
+            Self::Number { minimum, maximum } => maximum.is_none_or(|maximum| maximum > *minimum),
+            // CR 105.4: one to five distinct colors.
+            Self::Colors {
+                minimum,
+                maximum,
+                except,
+            } => {
+                (1..=*maximum).contains(minimum)
+                    && *maximum as usize + except.len() <= 5
+                    && colors_within(except, 0, 4)
+            }
+            Self::CounterKind | Self::Parity | Self::CardName { .. } => true,
+            Self::Coin { .. } | Self::Die { .. } => false,
         }
     }
 }
@@ -99,12 +178,12 @@ impl CardTypeName {
     }
 }
 
-impl ChosenValue {
+impl PickedValue {
     /// CR 205.2a, 205.3: the one predicate an object "of the chosen type"
     /// satisfies, whichever carrier holds the answer. A type no admitted
-    /// object has matches nothing. Chosen colors have no such reading:
-    /// they are read only through [`crate::kir::ColorsValue::Chosen`]. `negated` is the
-    /// one predicate an object "that isn't of the chosen type" satisfies.
+    /// object has matches nothing; several colors, a kind of counter or a
+    /// word are no quality of an object. `negated` is the one predicate an
+    /// object "that isn't of the chosen type" satisfies.
     pub fn atom(&self, negated: bool) -> Option<Atom> {
         if let Some(subtype) = self.subtype().map(str::to_owned) {
             return Some(if negated {
@@ -114,6 +193,12 @@ impl ChosenValue {
             });
         }
         Some(match (self, negated) {
+            (Self::Colors { colors }, _) if colors.len() == 1 => match negated {
+                false => Atom::Color { color: colors[0] },
+                true => Atom::NotColor { color: colors[0] },
+            },
+            (Self::CardName { name }, false) => Atom::Named { name: name.clone() },
+            (Self::CardName { name }, true) => Atom::NotNamed { name: name.clone() },
             (Self::CardType { kind }, _) => match (kind.card_kind(), negated) {
                 (Some(kind), false) => Atom::Type { kind },
                 (Some(kind), true) => Atom::NotType { kind },
@@ -132,18 +217,34 @@ impl ChosenValue {
     pub fn subtype(&self) -> Option<&'static str> {
         match self {
             Self::CreatureType { kind } => Some(kind.name()),
-            Self::BasicLandType { kind } => Some(kind.subtype()),
+            Self::LandType { kind } => Some(kind.name()),
             _ => None,
         }
     }
 
-    pub fn kind(&self) -> ValueKind {
-        match self {
+    /// What a reader of the answer finds.
+    pub fn kind(&self) -> RefKind {
+        RefKind::Value(match self {
             Self::CounterKind { .. } => ValueKind::CounterKind,
             Self::CreatureType { .. } => ValueKind::CreatureType,
-            Self::BasicLandType { .. } => ValueKind::BasicLandType,
+            Self::LandType { .. } => ValueKind::LandType,
+            Self::Number { .. } => ValueKind::Number,
+            Self::Parity { .. } => ValueKind::Parity,
             Self::CardType { .. } => ValueKind::CardType,
             Self::Colors { .. } => ValueKind::Colors,
+            Self::CardName { .. } => ValueKind::CardName,
+            Self::Word { .. } => return RefKind::Word,
+        })
+    }
+
+    /// CR 105.4: the one color this names.
+    pub fn color(&self) -> Option<Color> {
+        match self {
+            Self::Colors { colors } => match colors[..] {
+                [color] => Some(color),
+                _ => None,
+            },
+            _ => None,
         }
     }
 
@@ -153,11 +254,28 @@ impl ChosenValue {
             (Self::CounterKind { counter }, ValueDomain::CounterKind) => {
                 counter.admitted() || *counter == CounterKind::Loyalty
             }
-            (Self::CreatureType { .. }, ValueDomain::CreatureType)
-            | (Self::BasicLandType { .. }, ValueDomain::BasicLandType) => true,
+            (Self::CreatureType { kind }, ValueDomain::CreatureType { among, except }) => {
+                (among.is_empty() || among.contains(kind)) && !except.contains(kind)
+            }
+            (Self::Parity { .. }, ValueDomain::Parity) => true,
+            // The game holds the names (`RulesTxn::may_name`).
+            (Self::CardName { name }, ValueDomain::CardName { .. }) => !name.is_empty(),
+            (Self::LandType { kind }, ValueDomain::LandType { among }) => among.contains(kind),
+            (Self::Number { number }, ValueDomain::Number { minimum, maximum }) => {
+                *number >= Quantity::from(i64::from(*minimum))
+                    && maximum.is_none_or(|maximum| *number <= Quantity::from(i64::from(maximum)))
+            }
             (Self::CardType { kind }, ValueDomain::CardType { among }) => among.contains(kind),
-            (Self::Colors { colors }, &ValueDomain::Colors { minimum, maximum }) => {
-                colors_within(colors, minimum, maximum)
+            (
+                Self::Colors { colors },
+                ValueDomain::Colors {
+                    minimum,
+                    maximum,
+                    except,
+                },
+            ) => {
+                colors_within(colors, *minimum, *maximum)
+                    && !colors.iter().any(|color| except.contains(color))
             }
             _ => false,
         }
@@ -328,7 +446,42 @@ impl Node {
                 domain: ChoiceDomain::Players { .. },
                 ..
             }
-        )
+        ) || self.done_by().is_some()
+    }
+
+    /// CR 608.2c, 701.30d: the address below this node of the player action
+    /// it ends with, whose player "if you win" reads.
+    pub fn done_by(&self) -> Option<Vec<u32>> {
+        let mut below = vec![];
+        let mut node = self;
+        loop {
+            node = match node.unnamed() {
+                Self::Perform {
+                    action: crate::kir::KeywordAction::WinClash,
+                    ..
+                } => return Some(below),
+                Self::Choose {
+                    domain: ChoiceDomain::Players { .. },
+                    body,
+                    ..
+                }
+                | Self::Inspect { body, .. }
+                | Self::Optional { node: body, .. }
+                | Self::If {
+                    then: body,
+                    otherwise: None,
+                    ..
+                } => {
+                    below.push(0);
+                    body
+                }
+                Self::Seq(steps) => {
+                    below.push(u32::try_from(steps.len().checked_sub(1)?).ok()?);
+                    steps.last()?
+                }
+                _ => return None,
+            };
+        }
     }
 
     /// CR 608.2c: these control steps expose only a number to later siblings.
@@ -509,20 +662,6 @@ impl Node {
             } if id == var))
     }
 
-    /// CR 608.2d, 608.2h: a choice of exactly one object for one created
-    /// replacement or prevention effect, which keeps the object it chose.
-    /// The body is performed once.
-    pub fn installs_for_chosen_object(&self) -> bool {
-        matches!(self.unnamed(), Self::Choose {
-            chooser: ChoiceBy::Decision { .. },
-            domain: ChoiceDomain::Objects { minimum, maximum, .. },
-            body,
-            ..
-        } if minimum == maximum
-            && minimum.as_fixed() == Some(&Quantity::from(1))
-            && matches!(body.unnamed(), Self::Do(Verb::InstallReplacement { .. })))
-    }
-
     /// This action on one target, said of pick `member` of the target's group.
     pub fn of_member(&self, target: u32, member: u32) -> Self {
         self.renamed(&|value| {
@@ -682,7 +821,7 @@ impl Node {
     /// This iteration around nothing.
     pub(crate) fn bare(&self) -> Self {
         let mut bare = self.unnamed().clone();
-        if let Self::ForEach { body: node, .. } = &mut bare {
+        if let Self::ForEach { body: node, .. } | Self::Choose { body: node, .. } = &mut bare {
             **node = Self::Seq(vec![]);
         }
         bare
@@ -692,7 +831,7 @@ impl Node {
     pub fn tap_choice(&self) -> Option<&PlayerExpr> {
         let Self::Choose {
             var,
-            chooser: ChoiceBy::Decision { player },
+            chooser: ChoiceBy::Decision { player, .. },
             domain:
                 ChoiceDomain::Objects {
                     set,
@@ -700,6 +839,7 @@ impl Node {
                     maximum: Amount::Count { set: counted },
                 },
             body,
+            ..
         } = self.unnamed()
         else {
             return None;
@@ -714,7 +854,7 @@ impl Node {
     pub fn decided_choice(&self) -> Option<(&PlayerExpr, &SetExpr)> {
         match self.unnamed() {
             Self::Choose {
-                chooser: ChoiceBy::Decision { player },
+                chooser: ChoiceBy::Decision { player, .. },
                 domain: ChoiceDomain::Objects { set, minimum, .. },
                 ..
             } if !player.is_group()
@@ -732,7 +872,7 @@ impl Node {
     pub fn card_pick(&self) -> Option<CardPick<'_>> {
         let Self::Choose {
             var,
-            chooser: ChoiceBy::Decision { player },
+            chooser: ChoiceBy::Decision { player, .. },
             domain:
                 ChoiceDomain::Objects {
                     set: SetExpr::Matching { zone, filter },
@@ -740,6 +880,7 @@ impl Node {
                     maximum,
                 },
             body,
+            ..
         } = self.unnamed()
         else {
             return None;
@@ -818,6 +959,7 @@ impl Node {
             chooser: ChoiceBy::Decision { .. },
             domain: ChoiceDomain::Objects { minimum, .. },
             body,
+            ..
         } = self.unnamed()
         else {
             return false;
@@ -827,6 +969,7 @@ impl Node {
             chooser: ChoiceBy::Decision { .. },
             domain: ChoiceDomain::Players { minimum: least, .. },
             body,
+            ..
         } = body.as_ref()
         else {
             return false;
@@ -854,6 +997,7 @@ impl Node {
                         minimum, maximum, ..
                     },
                 body,
+                ..
             } if minimum == maximum && minimum.as_fixed() == Some(&Quantity::from(1)) => {
                 let pair = body.attachment_operands()?;
                 let bound = Ref::BoundVar { id: *var };

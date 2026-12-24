@@ -157,6 +157,16 @@ impl Quantity {
     }
 }
 
+impl Quantity {
+    /// CR 107.1: not divisible by two; zero is even.
+    pub fn is_odd(&self) -> bool {
+        match &self.0 {
+            Small(value) => value % 2 != 0,
+            Big(value) => value.bit(0),
+        }
+    }
+}
+
 impl Default for Quantity {
     fn default() -> Self {
         Self::zero()

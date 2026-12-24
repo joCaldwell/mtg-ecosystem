@@ -7,7 +7,7 @@ use crate::query::production::{
     BoardReads, Holder, admits_noncreature, damage_moves_counters, moves_no_counter, own_change,
     set_reads_pt, static_interference, tap_stable,
 };
-use crate::query::{CharacteristicsFacts, PlayerView, Tri, matches_atom, player_in};
+use crate::query::{CharacteristicsFacts, Tri, matches_atom, player_in};
 use mana::{BoardProduction, EffectEnd, board_interference, effect_end, leaving_frees_mana};
 use mtg_contracts::kir::{
     Amount, Ask, Atom, Change, EventPattern, Lasting, Math, OfPlayer, OfThing, OfThings,
@@ -363,12 +363,12 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
     whole.holding = holding;
     let account = &txn.state.rules.players[player.0 as usize];
     let mut pool = Bound::default();
-    let mut optimistic = Bound::default();
+    let mut startable = Bound::default();
     let mut rules = vec![];
     let mut restricted_pool = vec![];
     for unit in &account.mana {
         let output = Bound::any_of(&[unit.kind.color], unit.amount.to_usize()?);
-        optimistic.add(output)?;
+        startable.add(output)?;
         match &unit.kind.rule {
             None => pool.add(output)?,
             Some(rule) => {
@@ -379,16 +379,25 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
     }
     let mut groups = vec![];
     for (id, abilities) in sources {
-        source_ceiling_groups(
-            txn,
-            player,
-            id,
-            abilities,
-            &whole,
-            &mut rules,
-            &mut optimistic,
-            &mut groups,
-        )?;
+        source_ceiling_groups(txn, player, id, abilities, &whole, &mut rules, &mut groups)?;
+    }
+    // CR 601.2h, 602.2b: mana that floats, or that sources already started
+    // add, starts the next one. Two that wait for each other never start.
+    let mut waiting = groups;
+    let mut groups = vec![];
+    loop {
+        let before = groups.len();
+        for row in std::mem::take(&mut waiting) {
+            if row.2.best(Some(startable), true)?.best(|_| true) == Bound::default() {
+                waiting.push(row);
+            } else {
+                startable.add(row.3)?;
+                groups.push(row);
+            }
+        }
+        if groups.len() == before {
+            break;
+        }
     }
     let mut funds_mana = vec![false; rules.len()];
     let mut outputs = vec![];
@@ -400,9 +409,8 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
             }
         }
         // CR 605.3a,c: exclude every alternative using this same tap or
-        // sacrifice. Other priced sources may fund it, even cyclically here:
-        // the ceiling deliberately makes no assumptions about activation order.
-        let others = Some(optimistic.without(best));
+        // sacrifice. Any other that can start may fund it, whatever the order.
+        let others = Some(startable.without(best));
         let made = [group.best(others, false)?, group.best(others, true)?];
         outputs.push((id, taps, made));
     }
@@ -427,7 +435,6 @@ fn source_ceiling_groups(
     abilities: Vec<(mana_permanents::ManaSlot, ManaAbility)>,
     whole: &BoardProduction<'_>,
     rules: &mut Vec<ManaUnitRule>,
-    optimistic: &mut Bound,
     groups: &mut Vec<(ObjectId, bool, Alternatives, Bound)>,
 ) -> Option<()> {
     // CR 602.5: a published ban outlasts this payment, unless its holder
@@ -539,7 +546,6 @@ fn source_ceiling_groups(
     {
         let best = group.best(None, false)?.best(|_| true);
         if best != Bound::default() {
-            optimistic.add(best)?;
             groups.push((id, taps, group, best));
         }
     }
@@ -608,7 +614,7 @@ pub(in crate::engine) fn life_ceiling(
                 && matches!(rule, StaticRule::PlayerRestriction(PlayerRestriction {
                     player: who,
                     action: PlayerAction::LoseLife,
-                }) if txn.static_player(who, player, player))
+                }) if txn.static_player(who, txn.seats(source), player))
         })
         .map(|(source, _)| source)
         .collect();
@@ -797,15 +803,13 @@ fn triggered_bound(
         else {
             return None;
         };
-        let view = PlayerView {
-            you: holder.controller,
-            enchanted_player: holder.attached_to.and_then(AttachmentHost::player),
-        };
-        let chosen = (holder.entry_selection.as_ref()).and_then(EntrySelection::color);
+        let view = txn.seats(holder);
         let named = match produced {
             None => true,
             Some(ProducedType::Is { color }) => output.makes(*color),
-            Some(ProducedType::SourceChosen {}) => chosen.is_none_or(|color| output.makes(color)),
+            Some(ProducedType::Chosen { of }) => (of.answer_link())
+                .and_then(|link| txn.kept(holder).value(link)?.color())
+                .is_none_or(|color| output.makes(color)),
         };
         // Every other recipient is the player who taps their own source.
         if !named
@@ -835,7 +839,7 @@ fn triggered_bound(
         let types: Vec<_> = (WUBRG.into_iter().chain([Color::C]))
             .filter(|&color| output.makes(color))
             .collect();
-        let production = production.bind_color(chosen);
+        let production = production.bind_color(|link| txn.kept(holder).value(link).cloned());
         sum.add(production_bound(
             txn,
             player,
@@ -900,7 +904,7 @@ fn output_bound(
     };
     let colors = match &output.colors {
         ManaColors::Listed { colors } => colors.clone(),
-        ManaColors::SourceChosen {} => WUBRG.to_vec(),
+        ManaColors::Chosen { .. } => WUBRG.to_vec(),
         ManaColors::Produced {} => produced.to_vec(),
         ManaColors::CouldProduce { .. } if board.lands_read_pt => {
             WUBRG.into_iter().chain([Color::C]).collect()

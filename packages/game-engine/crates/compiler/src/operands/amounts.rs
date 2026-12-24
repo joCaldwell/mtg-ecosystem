@@ -95,6 +95,10 @@ pub(crate) fn counted_zone(
         },
         Some(Owner::Your) => you.clone(),
         Some(Owner::PlayerRef(who)) if matches!(**who, ast::PlayerRef::You(_)) => you.clone(),
+        Some(Owner::PlayerRef(who)) if matches!(**who, ast::PlayerRef::ChosenPlayer(_)) => {
+            crate::operands::chosen_player(who, *you == PlayerExpr::static_controller())
+                .ok_or_else(|| operand("amount", "count:zone-owner"))?
+        }
         Some(Owner::AllOpponents | Owner::EachOpponent) => PlayerExpr::opponents_of(you.clone()),
         Some(Owner::AllPlayers | Owner::EachPlayer | Owner::Any) => PlayerExpr::EachPlayer,
         Some(_) => owner.ok_or_else(|| operand("amount", "count:zone-owner"))?,
@@ -467,6 +471,10 @@ pub(crate) fn lower_number(at: &mut dyn Place, amount: &ast::Amount) -> Result<A
             Amount::Var {
                 of: Ref::EventAmount,
             }
+        }
+        A::ChosenNumber(_) => {
+            crate::operands::chosen_number(at.you() == PlayerExpr::static_controller())
+                .ok_or_else(|| operand("amount", "chosen-number"))?
         }
         // CR 119.3, 601.2h, 608.2i, 903.8: what the committed record says.
         other => match crate::compose::history_amount(other) {

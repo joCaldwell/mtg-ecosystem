@@ -14,7 +14,7 @@ use crate::engine::{
     DecisionSourceKind, Definition, DepartedObject, EffectKey, EffectiveTriggerAbility, Frame,
     ManaCost, Object, ObjectBefore, ObjectHandle, ObjectId, PendingTrigger, PlayerId, Quantity,
     Reason, Rules, RulesTxn, StackInstance, Viewer, Zone, ability_layers, copiable_identity,
-    face_down, rooms, tokens,
+    costs::OpenCut, face_down, rooms, tokens,
 };
 use mtg_contracts::ClauseAt;
 
@@ -202,6 +202,15 @@ fn permitted_decision_context(
             txn.candidate_label(viewer, c, rc)
         })
         .collect();
+    let prices = (rules.as_ref()).and_then(|rules| txn.target_prices(rules).ok());
+    for (label, (total, open)) in context
+        .candidates
+        .iter_mut()
+        .zip(prices.unwrap_or_default())
+    {
+        label.price_open = open > OpenCut::Rise;
+        label.mana = (!label.price_open).then_some(total);
+    }
     wording::describe(txn, decision, rules.as_ref(), &mut context);
     context.among = play_pool(txn, viewer);
     if matches!(decision.reason, Reason::Priority) {

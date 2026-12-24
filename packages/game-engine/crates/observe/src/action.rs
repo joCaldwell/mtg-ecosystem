@@ -206,6 +206,10 @@ impl Composer {
                     value: decode_number(action, &upper),
                 }
             }
+            // No action of the policy says a name.
+            Shape::Name { fallback, .. } => Answer::Name {
+                name: fallback.clone(),
+            },
             Shape::CombatDistribute {
                 default_amounts, ..
             } => Answer::Distribute {

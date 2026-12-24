@@ -126,7 +126,7 @@ fn sent_as(config: &ScenarioConfig) -> BoardStart {
         face_down: None,
         phased_out: false,
         ring_bearer: false,
-        remembered: None,
+        remembered: vec![],
         nothing_chosen: false,
         no_effect_running: false,
         exiled_with: None,
@@ -667,7 +667,7 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
     add_token(&mut board, devil, None, "", &[]);
     add_token(&mut board, ("Spirit", Color::W), Some(1), "Flying", &[]);
     let color = Color::W;
-    board.battlefield.last_mut().unwrap().remembered = Some(EntrySelection::Color { color });
+    board.battlefield.last_mut().unwrap().remembered = vec![VisibleAnswer::Color { color }];
     board.step = TurnStep::Upkeep;
     let fact = UnexplainedFact::Initiative;
     player(&mut board, 0).exile[0].counters = vec![("loyalty".into(), 1.into())];
@@ -756,26 +756,27 @@ fn a_remembered_choice_is_asked_for_then_works() {
         .fold(built, |built, name| built.battlefield(2, name));
     let mut board = sent(built.libraries("Island", 3));
     board.battlefield[4].face_down = Some(BoardFaceDown::Manifest);
-    let asks = |at, ask| (card(at), RemembersChoice { ask: Some(ask) });
-    let options = vec![Color::W, Color::U, Color::B, Color::R];
-    let grove = asks("1", ChoiceAsk::Color { options });
-    let options = kir::CreatureType::all().collect();
-    let banner = asks("2", ChoiceAsk::CreatureType { options });
-    let options = vec!["Khans".into(), "Dragons".into()];
-    let siege = asks("3", ChoiceAsk::Word { options });
+    let asks = |at, ask| (card(at), RemembersChoice { asks: vec![ask] });
+    let color = |color| VisibleAnswer::Color { color };
+    let creature = |kind: &str| VisibleAnswer::CreatureType { kind: kind.into() };
+    let word = |word: &str| VisibleAnswer::Word { word: word.into() };
+    let grove = asks(
+        "1",
+        [Color::W, Color::U, Color::B, Color::R].map(color).into(),
+    );
+    let types = kir::CreatureType::all().map(|kind| creature(kind.name()));
+    let banner = asks("2", types.collect());
+    let siege = asks("3", ["Khans", "Dragons"].map(word).into());
     assert_eq!(refused(&cards, &board), [grove.clone(), banner, siege]);
 
-    let color = |color| Some(EntrySelection::Color { color });
-    let kind = kir::CreatureType::from_name("Bear").unwrap();
-    let word = "Khans".into();
-    board.battlefield[0].remembered = color(Color::G);
-    board.battlefield[1].remembered = Some(EntrySelection::CreatureType { kind });
-    board.battlefield[2].remembered = Some(EntrySelection::Anchor { word });
-    board.battlefield[3].remembered = color(Color::G);
+    board.battlefield[0].remembered = vec![color(Color::G)];
+    board.battlefield[1].remembered = vec![creature("Bear")];
+    board.battlefield[2].remembered = vec![word("Khans")];
+    board.battlefield[3].remembered = vec![color(Color::G)];
     assert_eq!(refused(&cards, &board), [grove, (card("4"), BadValue)]);
 
-    board.battlefield[0].remembered = color(Color::W);
-    board.battlefield[3].remembered = None;
+    board.battlefield[0].remembered = vec![color(Color::W)];
+    board.battlefield[3].remembered = vec![];
     let mut g = start(&cards, &board);
     let [bears, isamaru, grove] = ["Grizzly Bears", "Isamaru, Hound of Konda", "Thriving Grove"]
         .map(|name| id(&g, &cards, 2, name));
@@ -833,7 +834,7 @@ fn a_loaded_board_exports_as_it_was_sent() {
     aura.attached_to = host("2");
     grove.tapped = true;
     let color = Color::W;
-    grove.remembered = Some(EntrySelection::Color { color });
+    grove.remembered = vec![VisibleAnswer::Color { color }];
     siege.face_down = Some(BoardFaceDown::Manifest);
     hermit.phased_out = true;
     let caster = player(&mut board, 2);

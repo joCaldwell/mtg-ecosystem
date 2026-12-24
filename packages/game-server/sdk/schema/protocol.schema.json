@@ -602,6 +602,23 @@
           "additionalProperties": false,
           "properties": {
             "answer": {
+              "const": "name",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "answer",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "answer": {
               "const": "pay",
               "type": "string"
             },
@@ -730,6 +747,23 @@
           "required": [
             "answer",
             "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "answer": {
+              "const": "name",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "answer",
+            "name"
           ],
           "type": "object"
         },
@@ -945,16 +979,6 @@
         "choice"
       ],
       "type": "object"
-    },
-    "BasicLandType": {
-      "enum": [
-        "plains",
-        "island",
-        "swamp",
-        "mountain",
-        "forest"
-      ],
-      "type": "string"
     },
     "BoardAnswer": {
       "description": "A running board match as a board (`BOARD_ROUTE`), or why not now.",
@@ -1607,15 +1631,11 @@
           "type": "boolean"
         },
         "remembered": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/EntrySelection"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "CR 614.12a: what was chosen as it entered, from the answers a\n[`ChoiceAsk`] lists."
+          "description": "CR 614.12a: what was chosen as it entered: one answer to each choice,\nin print order, from those [`BoardRefusalCode::RemembersChoice`] lists.",
+          "items": {
+            "$ref": "#/$defs/ChoiceAnswer"
+          },
+          "type": "array"
         },
         "ring_bearer": {
           "type": "boolean"
@@ -1917,15 +1937,11 @@
           "type": "boolean"
         },
         "remembered": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/EntrySelection"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "CR 614.12a: what was chosen as it entered, from the answers a\n[`ChoiceAsk`] lists."
+          "description": "CR 614.12a: what was chosen as it entered: one answer to each choice,\nin print order, from those [`BoardRefusalCode::RemembersChoice`] lists.",
+          "items": {
+            "$ref": "#/$defs/ChoiceAnswer"
+          },
+          "type": "array"
         },
         "ring_bearer": {
           "type": "boolean"
@@ -2344,24 +2360,23 @@
         },
         {
           "additionalProperties": false,
-          "description": "CR 607.2d: no legal choice was given for it. `ask` is `None` when no\nanswer can load, such as a chosen player.",
+          "description": "CR 607.2d: not every choice made as it entered was given. `asks` has\neach one's legal answers, in print order; it is empty when some answer\ncan't load, such as a chosen player.",
           "properties": {
             "remembers_choice": {
               "additionalProperties": false,
               "properties": {
-                "ask": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/$defs/ChoiceAsk"
+                "asks": {
+                  "items": {
+                    "items": {
+                      "$ref": "#/$defs/ChoiceAnswer"
                     },
-                    {
-                      "type": "null"
-                    }
-                  ]
+                    "type": "array"
+                  },
+                  "type": "array"
                 }
               },
               "required": [
-                "ask"
+                "asks"
               ],
               "type": "object"
             }
@@ -3141,19 +3156,37 @@
         },
         {
           "additionalProperties": false,
-          "description": "CR 305.6: one basic land type a value choice names.",
+          "description": "CR 205.3i: one land type a value choice names.",
           "properties": {
             "candidate": {
-              "const": "basic_land_type",
+              "const": "land_type",
               "type": "string"
             },
             "kind": {
-              "$ref": "#/$defs/BasicLandType"
+              "type": "string"
             }
           },
           "required": [
             "candidate",
             "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "\"Choose odd or even.\"",
+          "properties": {
+            "candidate": {
+              "const": "parity",
+              "type": "string"
+            },
+            "odd": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "candidate",
+            "odd"
           ],
           "type": "object"
         },
@@ -3463,7 +3496,7 @@
               "type": "null"
             }
           ],
-          "description": "The mana this option costs now. A cast from hand or the command zone\ncarries it only when it differs from the face's printed cost (CR 601.2f,\n903.8), or is face down. Not sent while `price_open`."
+          "description": "The mana this option costs now. A cast from hand or the command zone\ncarries it only when it differs from the face's printed cost (CR 601.2f,\n903.8), or is face down. Where the price waits on one target, each\ntarget carries the whole total it makes. Not sent while `price_open`."
         },
         "objects": {
           "description": "None for no card list or if the decider cannot identify every card.\nAn empty pile is Some([]) (CR 700.3d).",
@@ -4014,67 +4047,355 @@
       ],
       "type": "string"
     },
-    "ChoiceAsk": {
-      "description": "What a permanent's controller chose as it entered, with every legal\nanswer. A game offers the same ones when it enters.",
+    "CardNameFilter": {
+      "additionalProperties": false,
+      "description": "CR 201.4a: the characteristics the chosen name's card must have.",
+      "properties": {
+        "card_type": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CardTypeName"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "\"a creature card name\"."
+        },
+        "not_basic_land": {
+          "description": "\"other than a basic land card name\".",
+          "type": "boolean"
+        },
+        "without": {
+          "description": "\"a noncreature, nonland card name\".",
+          "items": {
+            "$ref": "#/$defs/CardTypeName"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "CardNameMatch": {
+      "additionalProperties": false,
+      "properties": {
+        "image_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "image_url"
+      ],
+      "type": "object"
+    },
+    "CardNameMatches": {
+      "additionalProperties": false,
+      "properties": {
+        "misfit": {
+          "description": "When none fits: the first name that has the text and why it doesn't\nfit, such as \"Command Tower is a land\".",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "names": {
+          "description": "Names that begin with the text, then names that hold it.",
+          "items": {
+            "$ref": "#/$defs/CardNameMatch"
+          },
+          "type": "array"
+        },
+        "total": {
+          "description": "The names that fit, also those past the end of `names`.",
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "total",
+        "names"
+      ],
+      "type": "object"
+    },
+    "CardNamesRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "filter": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/CardNameFilter"
+            }
+          ],
+          "default": {}
+        },
+        "protocol_version": {
+          "format": "uint32",
+          "maximum": 2,
+          "minimum": 2,
+          "type": "integer"
+        },
+        "text": {
+          "description": "Any part of a name, as typed.",
+          "maxLength": 256,
+          "type": "string"
+        }
+      },
+      "required": [
+        "protocol_version",
+        "text"
+      ],
+      "type": "object"
+    },
+    "CardNamesResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "found": {
+          "$ref": "#/$defs/CardNameMatches"
+        },
+        "protocol_version": {
+          "format": "uint32",
+          "maximum": 2,
+          "minimum": 2,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "protocol_version",
+        "found"
+      ],
+      "type": "object"
+    },
+    "CardTypeName": {
+      "description": "CR 205.2a: the card types a Commander object can have, including those\nno admitted object has (battle cards are rejected at\nadmission, so naming one matches nothing).",
+      "enum": [
+        "artifact",
+        "battle",
+        "creature",
+        "enchantment",
+        "instant",
+        "kindred",
+        "land",
+        "planeswalker",
+        "sorcery"
+      ],
+      "type": "string"
+    },
+    "Choice": {
+      "additionalProperties": false,
+      "description": "CR 607.2d: an answer a permanent keeps, for its other abilities to read.",
+      "properties": {
+        "by": {
+          "description": "Who chose; no one when chance did.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "label": {
+          "description": "What it is an answer to, such as \"Chosen color\".",
+          "type": "string"
+        },
+        "link": {
+          "description": "Which of the card's choices it is.",
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "value": {
+          "$ref": "#/$defs/ChoiceAnswer"
+        }
+      },
+      "required": [
+        "label",
+        "link",
+        "value"
+      ],
+      "type": "object"
+    },
+    "ChoiceAnswer": {
+      "description": "What one answer to a choice names.",
       "oneOf": [
         {
           "additionalProperties": false,
           "properties": {
-            "choose": {
+            "chosen": {
               "const": "color",
               "type": "string"
             },
-            "options": {
-              "items": {
-                "$ref": "#/$defs/Color"
-              },
-              "type": "array"
+            "color": {
+              "$ref": "#/$defs/Color"
             }
           },
           "required": [
-            "choose",
-            "options"
+            "chosen",
+            "color"
           ],
           "type": "object"
         },
         {
           "additionalProperties": false,
           "properties": {
-            "choose": {
+            "chosen": {
               "const": "creature_type",
               "type": "string"
             },
-            "options": {
-              "items": {
-                "$ref": "#/$defs/CreatureType"
-              },
-              "type": "array"
+            "kind": {
+              "type": "string"
             }
           },
           "required": [
-            "choose",
-            "options"
+            "chosen",
+            "kind"
           ],
           "type": "object"
         },
         {
           "additionalProperties": false,
-          "description": "CR 614.12c: the printed anchor words, in print order.",
           "properties": {
-            "choose": {
-              "const": "word",
+            "chosen": {
+              "const": "card_type",
               "type": "string"
             },
-            "options": {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
+            "kind": {
+              "type": "string"
             }
           },
           "required": [
-            "choose",
-            "options"
+            "chosen",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "chosen": {
+              "const": "land_type",
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "chosen",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "chosen": {
+              "const": "number",
+              "type": "string"
+            },
+            "number": {
+              "$ref": "#/$defs/ExactQuantity"
+            }
+          },
+          "required": [
+            "chosen",
+            "number"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "chosen": {
+              "const": "parity",
+              "type": "string"
+            },
+            "odd": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "chosen",
+            "odd"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "chosen": {
+              "const": "player",
+              "type": "string"
+            },
+            "player": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "chosen",
+            "player"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "chosen": {
+              "const": "card_name",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "chosen",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 614.12c: a printed word.",
+          "properties": {
+            "chosen": {
+              "const": "word",
+              "type": "string"
+            },
+            "word": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "chosen",
+            "word"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Another player chose it in secret, and it isn't revealed yet.",
+          "properties": {
+            "chosen": {
+              "const": "hidden",
+              "type": "string"
+            }
+          },
+          "required": [
+            "chosen"
           ],
           "type": "object"
         }
@@ -4108,9 +4429,12 @@
       "enum": [
         "counter_kind",
         "creature_type",
-        "basic_land_type",
+        "land_type",
         "card_type",
+        "number",
+        "parity",
         "colors",
+        "card_name",
         "instruction",
         "vote"
       ],
@@ -4759,10 +5083,6 @@
         }
       ]
     },
-    "CreatureType": {
-      "description": "A validated choice from CR 205.3m, serialized by its printed name.",
-      "type": "string"
-    },
     "DamageEffectKind": {
       "oneOf": [
         {
@@ -4977,13 +5297,20 @@
           ]
         },
         "stopped": {
-          "description": "At priority: what forbids casting the cards this seat holds, a row for\neach rule. Empty also when they only cost too much or aren't in time.",
+          "description": "At priority: what forbids casting cards and activating abilities, a row\nfor each rule. Empty also when they only cost too much or aren't in time.",
           "items": {
             "$ref": "#/$defs/StoppedCasts"
           },
           "type": "array"
         },
         "submit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "then": {
+          "description": "CR 601.2h, 602.2b: while the mana of a spell or ability is paid, the rest\nof its cost that takes objects not chosen yet: \"Sacrifice a creature\".",
           "type": [
             "string",
             "null"
@@ -5722,83 +6049,6 @@
       ],
       "type": "string"
     },
-    "EntrySelection": {
-      "description": "A CR 614.1c choice attached to one public battlefield incarnation (display form).",
-      "oneOf": [
-        {
-          "additionalProperties": false,
-          "properties": {
-            "chosen": {
-              "const": "color",
-              "type": "string"
-            },
-            "color": {
-              "$ref": "#/$defs/Color"
-            }
-          },
-          "required": [
-            "chosen",
-            "color"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "chosen": {
-              "const": "creature_type",
-              "type": "string"
-            },
-            "kind": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "chosen",
-            "kind"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "chosen": {
-              "const": "player",
-              "type": "string"
-            },
-            "player": {
-              "format": "uint8",
-              "maximum": 255,
-              "minimum": 0,
-              "type": "integer"
-            }
-          },
-          "required": [
-            "chosen",
-            "player"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "description": "CR 614.12c: the chosen anchor word.",
-          "properties": {
-            "chosen": {
-              "const": "anchor",
-              "type": "string"
-            },
-            "word": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "chosen",
-            "word"
-          ],
-          "type": "object"
-        }
-      ]
-    },
     "ExactQuantity": {
       "pattern": "^(0|[1-9][0-9]*|-[1-9][0-9]*)$",
       "type": "string"
@@ -6527,6 +6777,7 @@
             "sunburst",
             "training",
             "transmute",
+            "tribute",
             "typecycling",
             "umbra armor",
             "undying",
@@ -6650,6 +6901,11 @@
         {
           "const": "decayed",
           "description": "CR 702.147a: block legality reads the name.",
+          "type": "string"
+        },
+        {
+          "const": "read ahead",
+          "description": "CR 702.155a: its Saga's chapters read the name the turn it enters.",
           "type": "string"
         },
         {
@@ -7238,7 +7494,7 @@
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "The candidates this player provably can't pay for, by index: at\npriority, casts, activations, and the special actions that cost mana\n(unlock a door, turn face up, foretell, suspend); the casts a\nresolving instruction offers; while announcing a spell's costs, its\noptions.",
+          "description": "The candidates this player provably can't pay for, by index: at\npriority, casts, activations, and the special actions that cost mana\n(unlock a door, turn face up, foretell, suspend); the casts a\nresolving instruction offers; while announcing a spell's costs, its\noptions; at a question for one target that sets the price, targets.",
           "properties": {
             "candidates": {
               "items": {
@@ -7320,19 +7576,6 @@
           "properties": {
             "kind": {
               "const": "insufficient",
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "kind": {
-              "const": "delve",
               "type": "string"
             }
           },
@@ -7603,6 +7846,46 @@
         }
       ]
     },
+    "ManaUse": {
+      "description": "What picked mana pays.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "part": {
+              "$ref": "#/$defs/CostPart"
+            },
+            "use": {
+              "const": "part",
+              "type": "string"
+            }
+          },
+          "required": [
+            "use",
+            "part"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The own mana cost of a staged source, of its first use not yet paid.",
+          "properties": {
+            "source": {
+              "type": "string"
+            },
+            "use": {
+              "const": "source",
+              "type": "string"
+            }
+          },
+          "required": [
+            "use",
+            "source"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "ManaUses": {
       "additionalProperties": false,
       "description": "What the seat can still pick some mana for.",
@@ -7634,6 +7917,26 @@
         "pays",
         "funds",
         "click"
+      ],
+      "type": "object"
+    },
+    "NameSuggestion": {
+      "additionalProperties": false,
+      "description": "One name of the card `candidate`.",
+      "properties": {
+        "candidate": {
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "candidate",
+        "name"
       ],
       "type": "object"
     },
@@ -8218,16 +8521,6 @@
           "additionalProperties": false,
           "description": "`equivalent`: every legal way to pay leaves the same board (design\nE): an empty pool, no tap payment, undo or delve, and sources whose\noptions are one mana each, free of costs, side effects and spend\nrestrictions, of which exactly one multiset pays.",
           "properties": {
-            "delve": {
-              "description": "CR 601.2h, 702.66a: how many cards in the payer's graveyard could\npay this spell's generic mana, from the first question on. They\nare chosen after `PayAnswer::Finish`, which asks for them once the\nmana made can pay the rest.",
-              "format": "uint32",
-              "maximum": 9007199254740991,
-              "minimum": 0,
-              "type": [
-                "integer",
-                "null"
-              ]
-            },
             "equivalent": {
               "type": "boolean"
             },
@@ -8249,7 +8542,7 @@
               "type": "array"
             },
             "tapped": {
-              "description": "Reservations in answer order with assigned symbols. No tap occurs until payment.",
+              "description": "Reservations in answer order with assigned symbols. Nothing is tapped\nor exiled until payment.",
               "items": {
                 "$ref": "#/$defs/TapPickOutbound"
               },
@@ -8586,13 +8879,13 @@
         "funding": {
           "anyOf": [
             {
-              "$ref": "#/$defs/ManaCost"
+              "$ref": "#/$defs/WaitingSource"
             },
             {
               "type": "null"
             }
           ],
-          "description": "The mana cost of the newest planned source its earlier mana can't fund yet."
+          "description": "The newest planned source that can't be paid for yet."
         },
         "generic": {
           "description": "What pays the generic part.",
@@ -8609,7 +8902,7 @@
           "type": "array"
         },
         "left": {
-          "description": "The mana still floating once the plan has paid, except reserve mana\npicked for a source that still waits: such a source isn't in `funded`.",
+          "description": "The mana still floating once the plan has paid, except what is picked\nfor a source that still waits: such a source isn't in `funded`.",
           "items": {
             "$ref": "#/$defs/PaidMana"
           },
@@ -8895,6 +9188,101 @@
       ],
       "type": "object"
     },
+    "PickedMana": {
+      "description": "Mana that is picked by itself, not with the activation that makes it.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Mana already floating, by its index in the decision's `ManaPool`.",
+          "properties": {
+            "from": {
+              "const": "pool",
+              "type": "string"
+            },
+            "group": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "from",
+            "group"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Mana that a staged source makes beyond what its own pick takes.",
+          "properties": {
+            "color": {
+              "$ref": "#/$defs/Color"
+            },
+            "from": {
+              "const": "spare",
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "from",
+            "source",
+            "color"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "PickedManaOutbound": {
+      "description": "Mana that is picked by itself, not with the activation that makes it.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Mana already floating, by its index in the decision's `ManaPool`.",
+          "properties": {
+            "from": {
+              "const": "pool",
+              "type": "string"
+            },
+            "group": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "from",
+            "group"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Mana that a staged source makes beyond what its own pick takes.",
+          "properties": {
+            "color": {
+              "$ref": "#/$defs/Color"
+            },
+            "from": {
+              "const": "spare",
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "from",
+            "source",
+            "color"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "PilotAbility": {
       "additionalProperties": false,
       "properties": {
@@ -9124,6 +9512,10 @@
     "PilotVerdict": {
       "additionalProperties": false,
       "properties": {
+        "floating": {
+          "description": "The seat would lose mana as this step ends that something offered now\ncould still use: a client asks before it passes.",
+          "type": "boolean"
+        },
         "token": {
           "type": "string"
         },
@@ -9138,7 +9530,7 @@
       "type": "object"
     },
     "PilotWhy": {
-      "description": "Why the host answers: a yield, a rule, the seat's own object under the\nOthers stack rule, no stop at the step, the stop's condition unmet,\nnothing but mana offered, an empty declaration, or the cost outcome core\nnames (`ManaHint::CostOutcomes.announce`): the `only` payable one, or one\nof several that differ in nothing but color.",
+      "description": "Why the host answers: a yield, a rule, the seat's own object under the\nOthers stack rule, no stop at the step, the stop's condition unmet,\nnothing but mana offered, an empty declaration, or the cost outcome core\nnames (`ManaHint::CostOutcomes.announce`): the `only` payable one, or one\nof several that differ in nothing but color; or the refusal of an optional\npayment the seat has no mana for.",
       "oneOf": [
         {
           "additionalProperties": false,
@@ -9267,6 +9659,19 @@
             "only"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "unpaid",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -9329,13 +9734,13 @@
         "pays": {
           "anyOf": [
             {
-              "$ref": "#/$defs/CostPart"
+              "$ref": "#/$defs/ManaUse"
             },
             {
               "type": "null"
             }
           ],
-          "description": "The part of the cost the seat picked its mana for: one unit for a\ncolor, as many as fit for generic. Mana left over pays anything."
+          "description": "What the seat picked its mana for: one unit for a color, as many as fit\nfor generic or a source's own cost. Mana left over pays any part, and\nby hand another source's own cost only as a [`ReservePick`]."
         },
         "source": {
           "type": "string"
@@ -9376,13 +9781,13 @@
         "pays": {
           "anyOf": [
             {
-              "$ref": "#/$defs/CostPart"
+              "$ref": "#/$defs/ManaUse"
             },
             {
               "type": "null"
             }
           ],
-          "description": "The part of the cost the seat picked its mana for: one unit for a\ncolor, as many as fit for generic. Mana left over pays anything."
+          "description": "What the seat picked its mana for: one unit for a color, as many as fit\nfor generic or a source's own cost. Mana left over pays any part, and\nby hand another source's own cost only as a [`ReservePick`]."
         },
         "source": {
           "type": "string"
@@ -10760,18 +11165,15 @@
         "amount": {
           "$ref": "#/$defs/ExactQuantity"
         },
-        "group": {
-          "description": "Index into the decision's `ManaPool`.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
+        "mana": {
+          "$ref": "#/$defs/PickedMana"
         },
         "pays": {
-          "$ref": "#/$defs/ReserveUse"
+          "$ref": "#/$defs/ManaUse"
         }
       },
       "required": [
-        "group",
+        "mana",
         "pays",
         "amount"
       ],
@@ -10784,63 +11186,19 @@
         "amount": {
           "$ref": "#/$defs/ExactQuantity"
         },
-        "group": {
-          "description": "Index into the decision's `ManaPool`.",
-          "format": "uint32",
-          "maximum": 9007199254740991,
-          "minimum": 0,
-          "type": "integer"
+        "mana": {
+          "$ref": "#/$defs/PickedManaOutbound"
         },
         "pays": {
-          "$ref": "#/$defs/ReserveUse"
+          "$ref": "#/$defs/ManaUse"
         }
       },
       "required": [
-        "group",
+        "mana",
         "pays",
         "amount"
       ],
       "type": "object"
-    },
-    "ReserveUse": {
-      "description": "What picked reserve mana pays.",
-      "oneOf": [
-        {
-          "additionalProperties": false,
-          "properties": {
-            "part": {
-              "$ref": "#/$defs/CostPart"
-            },
-            "use": {
-              "const": "part",
-              "type": "string"
-            }
-          },
-          "required": [
-            "use",
-            "part"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "description": "The own mana cost of a staged source.",
-          "properties": {
-            "source": {
-              "type": "string"
-            },
-            "use": {
-              "const": "source",
-              "type": "string"
-            }
-          },
-          "required": [
-            "use",
-            "source"
-          ],
-          "type": "object"
-        }
-      ]
     },
     "ResumeState": {
       "oneOf": [
@@ -10875,6 +11233,26 @@
           "type": "object"
         }
       ]
+    },
+    "RevealedChoice": {
+      "additionalProperties": false,
+      "description": "One answer given in secret and now public.",
+      "properties": {
+        "answer": {
+          "$ref": "#/$defs/ChoiceAnswer"
+        },
+        "player": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "player",
+        "answer"
+      ],
+      "type": "object"
     },
     "RevealedFaceDown": {
       "additionalProperties": false,
@@ -11298,6 +11676,37 @@
             "shape",
             "min",
             "max"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 201.4: the name of any card that fits `filter`, in this match or\nnot. The host's card name search finds them.",
+          "properties": {
+            "fallback": {
+              "description": "A name that fits, for a player who gives none.",
+              "type": "string"
+            },
+            "filter": {
+              "$ref": "#/$defs/CardNameFilter"
+            },
+            "shape": {
+              "const": "name",
+              "type": "string"
+            },
+            "suggestions": {
+              "description": "The fitting names of cards everyone can see, opponents' first.",
+              "items": {
+                "$ref": "#/$defs/NameSuggestion"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "shape",
+            "filter",
+            "suggestions",
+            "fallback"
           ],
           "type": "object"
         },
@@ -11786,7 +12195,7 @@
           "type": "array"
         },
         "fill_reserve": {
-          "description": "When the seat pays by hand: the reserve mana that `projected` uses\nbeyond the seat's own picks.",
+          "description": "When the seat pays by hand: the reserve mana, and the spare mana for a\nsource's own cost, that `projected` uses beyond the seat's own picks.",
           "items": {
             "$ref": "#/$defs/ReservePickOutbound"
           },
@@ -11833,7 +12242,7 @@
           "type": "array"
         },
         "uses": {
-          "description": "Each activation of an unstaged source, and each kind of reserve mana.",
+          "description": "Each activation of an unstaged source, and each kind of reserve and\nspare mana.",
           "items": {
             "$ref": "#/$defs/ManaUses"
           },
@@ -11940,11 +12349,14 @@
     },
     "StoppedCasts": {
       "additionalProperties": false,
-      "description": "CR 101.2, 205.4e, 601.3, 702.61a: one rule that forbids casting.",
+      "description": "CR 101.2, 205.4e, 601.3, 602.5, 702.61a: one rule that forbids casting or\nactivating.",
       "properties": {
         "abilities": {
-          "description": "It also stops every ability that isn't a mana ability. A permanent it\nstops only in part says so itself (`activation_ban`).",
-          "type": "boolean"
+          "description": "This seat's permanents, and its cards in hand and graveyard, whose\nactivated abilities it forbids. Those with only mana abilities are\nlisted where `permanents` holds and it forbids these too.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "by": {
           "anyOf": [
@@ -11958,11 +12370,15 @@
           "description": "The spell or permanent whose rule it is, or the source of the effect;\nabsent when a rule of the game forbids it."
         },
         "cards": {
-          "description": "The cards in this seat's hand and command zone it forbids every way to\ncast. A card several rules forbid is in each row.",
+          "description": "The cards in this seat's hand and command zone, or that it could cast\nfrom a graveyard or exile, it forbids every way to cast. A card several\nrules forbid is in each row.",
           "items": {
             "type": "string"
           },
           "type": "array"
+        },
+        "permanents": {
+          "description": "CR 602.5: the rule is about the permanents, not about this seat.",
+          "type": "boolean"
         },
         "text": {
           "type": "string"
@@ -12184,12 +12600,25 @@
             "keyword"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "keyword": {
+              "const": "win_clash",
+              "type": "string"
+            }
+          },
+          "required": [
+            "keyword"
+          ],
+          "type": "object"
         }
       ]
     },
     "TapPay": {
       "additionalProperties": false,
-      "description": "One way a tap pays: the keyword it pays under (CR 702.51a convoke: a\ncreature, for generic or one of its colours; CR 702.126a improvise: an\nartifact, for generic; CR 701.67a waterbend: either, for the generic of the\nwaterbend cost) and the symbol it pays. Only a convoke tap convokes the\nspell (CR 702.51c).",
+      "description": "One way a tap pays: the keyword it pays under (CR 702.51a convoke: a\ncreature, for generic or one of its colours; CR 702.126a improvise: an\nartifact, for generic; CR 701.67a waterbend: either, for the generic of the\nwaterbend cost; CR 702.66a delve: a graveyard card, exiled for generic)\nand the symbol it pays. Only a convoke tap convokes the\nspell (CR 702.51c).",
       "properties": {
         "symbol": {
           "$ref": "#/$defs/CostPart"
@@ -12205,17 +12634,18 @@
       "type": "object"
     },
     "TapPayKind": {
-      "description": "CR 701.67a, 702.51a, 702.126a: keyword under which a tapped permanent pays a cost.",
+      "description": "CR 701.67a, 702.51a, 702.66a, 702.126a: the keyword under which a tapped\npermanent, or for delve a card exiled from the graveyard, pays a cost.",
       "enum": [
         "convoke",
         "improvise",
-        "waterbend"
+        "waterbend",
+        "delve"
       ],
       "type": "string"
     },
     "TapPayer": {
       "additionalProperties": false,
-      "description": "A permanent that may tap to pay one of the listed ways (CR 701.67a,\n702.51a, 702.126a).",
+      "description": "A permanent that may tap to pay one of the listed ways (CR 701.67a,\n702.51a, 702.126a), or a card in the payer's graveyard that delve may exile\nfor generic mana (CR 702.66a).",
       "properties": {
         "candidate": {
           "description": "Index of an object candidate, independent of its mana abilities.",
@@ -12777,7 +13207,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "Named as in [`ReservePick`].",
+          "description": "Named as in [`PickedMana`].",
           "properties": {
             "from": {
               "const": "pool",
@@ -12795,18 +13225,37 @@
             "group"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Named as in [`PickedMana`].",
+          "properties": {
+            "color": {
+              "$ref": "#/$defs/Color"
+            },
+            "from": {
+              "const": "spare",
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "from",
+            "source",
+            "color"
+          ],
+          "type": "object"
         }
       ]
     },
     "Verdict": {
-      "description": "`pass`: the host answers it (`why`), or held back because the decision\nwas open when the stops arrived or mana is `floating` in the seat's pool.",
+      "description": "`pass`: the host answers it (`why`), or held back because the decision\nwas open when the stops arrived or mana is `PilotVerdict.floating`.",
       "oneOf": [
         {
           "additionalProperties": false,
           "properties": {
-            "floating": {
-              "type": "boolean"
-            },
             "verdict": {
               "const": "pass",
               "type": "string"
@@ -12817,8 +13266,7 @@
           },
           "required": [
             "verdict",
-            "why",
-            "floating"
+            "why"
           ],
           "type": "object"
         },
@@ -14794,6 +15242,13 @@
             }
           ]
         },
+        "choices": {
+          "description": "In the order chosen.",
+          "items": {
+            "$ref": "#/$defs/Choice"
+          },
+          "type": "array"
+        },
         "controller": {
           "format": "uint8",
           "maximum": 255,
@@ -14830,16 +15285,6 @@
         },
         "entered_this_turn": {
           "type": "boolean"
-        },
-        "entry_selection": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/EntrySelection"
-            },
-            {
-              "type": "null"
-            }
-          ]
         },
         "exile_permission": {
           "anyOf": [
@@ -17236,6 +17681,27 @@
         },
         {
           "additionalProperties": false,
+          "description": "What players chose in secret, shown to everyone at once.",
+          "properties": {
+            "choices": {
+              "items": {
+                "$ref": "#/$defs/RevealedChoice"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "choices_revealed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "choices"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "CR 104.2b: an effect made `player` win. Its source is named as in\n`damage_dealt`. Winning as the last player left sends none.",
           "properties": {
             "kind": {
@@ -17699,6 +18165,36 @@
       ],
       "type": "object"
     },
+    "WaitingSource": {
+      "additionalProperties": false,
+      "description": "A planned source whose own mana cost isn't paid yet.",
+      "properties": {
+        "cost": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ManaCost"
+            }
+          ],
+          "description": "What is still owed once `paid` pays."
+        },
+        "paid": {
+          "description": "The mana picked for it, which is in no `left`.",
+          "items": {
+            "$ref": "#/$defs/PaidMana"
+          },
+          "type": "array"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "cost",
+        "paid"
+      ],
+      "type": "object"
+    },
     "YieldUntil": {
       "description": "`covers` and `id` are stack items as the seat's view names them: an\nentry's handle, else its spell's handle (null for neither).",
       "oneOf": [
@@ -18089,6 +18585,12 @@
     "autopilot_request": {
       "$ref": "#/$defs/AutopilotRequest"
     },
+    "card_names": {
+      "$ref": "#/$defs/CardNamesResponse"
+    },
+    "card_names_request": {
+      "$ref": "#/$defs/CardNamesRequest"
+    },
     "client_config": {
       "$ref": "#/$defs/ClientConfig"
     },
@@ -18156,6 +18658,12 @@
       "operation": "get_payment_advice",
       "path": "/v1/matches/{match_id}/payment-advice",
       "response_schema": "payment_advice"
+    },
+    {
+      "method": "POST",
+      "operation": "find_card_names",
+      "path": "/v1/matches/{match_id}/card-names",
+      "response_schema": "card_names"
     },
     {
       "method": "POST",

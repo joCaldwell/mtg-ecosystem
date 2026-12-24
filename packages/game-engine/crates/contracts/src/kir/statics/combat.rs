@@ -593,7 +593,7 @@ pub(super) fn validate_combat_rule(
                                     )
                         },
                         |_| false,
-                        |filter| choice_predicate_linked(filter, definition),
+                        |filter| answers_linked(filter, definition),
                         |by| {
                             Counting::cost().supplies(by)
                                 && !by.as_fixed().is_some_and(Quantity::is_negative)

@@ -7,8 +7,8 @@ use super::*;
 use crate::query::Tri;
 use effects::ReadAt;
 use mtg_contracts::kir::{
-    AbsentReason, Amount, Atom, EventObjectRole, Layer, Place, PlayerExpr, Pred, Ref, Relation,
-    Resolved, StackPlace, Stat, TargetKind, ZoneExpr,
+    AbsentReason, Amount, Atom, EventObjectRole, Layer, PickedValue, Place, PlayerExpr, Pred, Ref,
+    Relation, Resolved, StackPlace, Stat, TargetKind, ZoneExpr,
 };
 use targets::Targeting;
 
@@ -457,6 +457,52 @@ impl RulesTxn {
     pub(super) fn graveyard_mana_value(&self, object: ObjectId) -> Option<Quantity> {
         (self.card_definition(object.card).ok())
             .map(|d| d.card_characteristics().printed_mana_value())
+    }
+}
+
+impl Binder<'_> {
+    /// CR 113.7a, 607.2d: the answers the source of these words keeps, or
+    /// last kept; `None` when nothing is known of it.
+    fn source_kept(&self, txn: &RulesTxn) -> Option<Vec<KeptChoice>> {
+        if let Some(holder) = self.holder {
+            return Some(txn.kept(holder).rows());
+        }
+        if let Some(read) = self.trigger {
+            return match txn.current(read.source) {
+                Ok(source) => Some(txn.kept(source).rows()),
+                Err(_) => {
+                    (read.last_known.object == read.source).then(|| read.last_known.kept().rows())
+                }
+            };
+        }
+        match (self.entry, self.source) {
+            (Some(entry), _) => txn.source_facts(entry).ok(),
+            (None, Some(source)) => {
+                (txn.current_source_facts(source).ok()).or_else(|| self.last.cloned())
+            }
+            (None, None) => None,
+        }
+        .map(|facts| facts.kept().rows())
+    }
+
+    /// The value `of` names: the source's, or an enclosing choice's. The
+    /// outer `None` is a source nothing is known of.
+    fn answer(&self, txn: &RulesTxn, of: &Ref) -> Option<Option<PickedValue>> {
+        match of.answer_link() {
+            Some(link) => {
+                let kept = self.source_kept(txn)?;
+                Some(Kept::all(&kept).value(link).cloned())
+            }
+            None => Some(self.task.and_then(|task| task.answer(of)).cloned()),
+        }
+    }
+
+    /// CR 607.2m, 608.2d: whether `word` is the answer `of` names. A player
+    /// who left before answering has no word.
+    pub(super) fn chose(&self, txn: &RulesTxn, of: &Ref, word: &str) -> Option<bool> {
+        self.answer(txn, of).map(
+            |answer| matches!(answer, Some(PickedValue::Word { word: chosen }) if chosen == word),
+        )
     }
 }
 

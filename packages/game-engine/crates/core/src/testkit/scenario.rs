@@ -216,6 +216,7 @@ pub fn witness_scenario(catalog: impl Into<PreparedCatalog>, config: ScenarioCon
         catalog,
         config,
         match_source: None,
+        names: None,
         stack_limit: None,
     }
 }

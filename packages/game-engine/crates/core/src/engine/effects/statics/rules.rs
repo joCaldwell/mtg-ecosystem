@@ -67,6 +67,26 @@ impl RulesTxn {
         activation_ban(self, object, sources)
     }
 
+    /// Whether some object rule may ban activating abilities now.
+    #[inline]
+    pub(in crate::engine) fn may_ban_objects(&self) -> bool {
+        let summary = self.static_summary();
+        summary.unresolved
+            || summary.activation_prohibitions
+            || (self.state.rules.effects.iter())
+                .any(|e| matches!(e.kind, ResolvedEffectKind::ActivationProhibition { .. }))
+    }
+
+    /// The object rules of [`Self::activation_ban_with_sources`], each with
+    /// the effect that makes it.
+    #[inline]
+    pub(in crate::engine) fn object_activation_bans(
+        &self,
+        object: ObjectId,
+    ) -> Result<Vec<(EffectKey, ActivationBan)>, String> {
+        object_activation_bans(self, object, None)
+    }
+
     /// CR 602.5, 101.2: whether `player` can't begin to activate an
     /// ability of `object` now: the object rule's ban on `object` or a ban
     /// `player`'s player rules put on it. "Can't" beats any permission to
@@ -128,9 +148,10 @@ impl RulesTxn {
     pub(in crate::engine) fn cast_prohibited(
         &self,
         player: PlayerId,
+        names: &[&str],
         spell: &Characteristics,
     ) -> Result<bool, String> {
-        cast_prohibited(self, player, spell)
+        cast_prohibited(self, player, names, spell)
     }
 
     /// The rules of [`Self::player_restrictions_with_sources`], each with the
@@ -148,9 +169,26 @@ impl RulesTxn {
         &self,
         player: PlayerId,
         action: &PlayerAction,
+        names: &[&str],
         spell: &Characteristics,
     ) -> Result<bool, String> {
-        forbids_cast(self, player, action, spell)
+        forbids_cast(self, player, action, names, spell)
+    }
+
+    /// CR 101.2, 602.5: whether `action` forbids activating abilities of
+    /// `object` that aren't mana abilities.
+    #[inline]
+    pub(in crate::engine) fn forbids_activation(
+        &self,
+        action: &PlayerAction,
+        object: ObjectId,
+    ) -> Result<bool, String> {
+        match action {
+            PlayerAction::Activate { sources, .. } => {
+                bans_activation_of(self, object, sources.as_ref(), None)
+            }
+            _ => Ok(false),
+        }
     }
 
     #[inline]
@@ -247,7 +285,7 @@ fn untap_step_set(txn: &RulesTxn) -> Result<Option<UntapStepSet>, String> {
                     maximum,
                 },
         } = rule
-            && txn.static_player(players, source.controller, active)
+            && txn.static_player(players, txn.seats(source), active)
         {
             let mut members = vec![];
             for object in &set {
@@ -267,7 +305,7 @@ fn untap_step_set(txn: &RulesTxn) -> Result<Option<UntapStepSet>, String> {
         .filter_map(|(source, rule)| match rule {
             StaticRule::UntapStep {
                 step: UntapStepRule::Join { affects, players },
-            } if txn.static_player(players, source.controller, active) => Some((source, affects)),
+            } if txn.static_player(players, txn.seats(source), active) => Some((source, affects)),
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -315,9 +353,9 @@ fn activation_ban(
 }
 
 /// CR 602.5, 109.2: the widest ban `player`'s player rules put on
-/// activating `object`'s abilities. A rule with no source description
-/// covers every zone; one with a description covers a battlefield
-/// permanent whose current characteristics it matches.
+/// activating `object`'s abilities. A rule with no source description, or
+/// one by name, covers every zone; any other description covers a
+/// battlefield permanent whose current characteristics it matches.
 fn player_activation_ban(
     txn: &RulesTxn,
     player: PlayerId,
@@ -333,20 +371,31 @@ fn player_activation_ban(
         else {
             continue;
         };
-        let applies = match &described {
-            None => true,
-            Some(filter) => {
-                txn.current(object)?.present_on_battlefield()
-                    && filter
-                        .matches_characteristics(&*txn.color_layer_with_sources(object, sources)?)
-                        .ok_or("unread activation prohibition filter")?
-            }
-        };
-        if applies {
+        if bans_activation_of(txn, object, described.as_ref(), sources)? {
             widest = widest.max(Some(abilities));
         }
     }
     Ok(widest)
+}
+
+/// CR 109.2, 602.5: whether a player's ban on abilities of `described` reaches
+/// those of `object`: a described source is a permanent, and a named one is
+/// wherever it is.
+fn bans_activation_of(
+    txn: &RulesTxn,
+    object: ObjectId,
+    described: Option<&Pred>,
+    sources: Option<&[CardId]>,
+) -> Result<bool, String> {
+    let Some(filter) = described else {
+        return Ok(true);
+    };
+    let source = txn.current(object)?;
+    let facts = txn.color_layer_with_sources(object, sources)?;
+    Ok((source.present_on_battlefield() || filter.reads_name())
+        && filter
+            .matches_card(&txn.object_names(source)?, &facts)
+            .ok_or("unread activation prohibition filter")?)
 }
 
 /// CR 602.5, 101.2: the widest ban the object rule puts on `object`.
@@ -355,55 +404,65 @@ fn object_activation_ban(
     object: ObjectId,
     sources: Option<&[CardId]>,
 ) -> Result<Option<ActivationBan>, String> {
+    let bans = object_activation_bans(txn, object, sources)?;
+    Ok(bans.into_iter().map(|(_, ban)| ban).max())
+}
+
+/// Each object rule that bans activating `object`'s abilities, with the
+/// effect that makes it.
+fn object_activation_bans(
+    txn: &RulesTxn,
+    object: ObjectId,
+    sources: Option<&[CardId]>,
+) -> Result<Vec<(EffectKey, ActivationBan)>, String> {
     let Ok(target) = txn.current(object) else {
-        return Ok(None);
+        return Ok(vec![]);
     };
     if !target.present_on_battlefield() {
-        return Ok(None);
+        return Ok(vec![]);
     }
     // CR 611.2c, 701.35a, 400.7: a resolved ban stays on the incarnation it
     // was installed on, whoever controls it. It is not a static ability, so
     // `sources` (which limits the statics read) does not filter it.
-    let resolved = txn
-        .state
-        .rules
-        .effects
-        .iter()
+    let mut bans: Vec<_> = (txn.state.rules.effects.iter())
         .filter_map(|effect| match effect.kind {
             ResolvedEffectKind::ActivationProhibition { target, abilities } if target == object => {
-                Some(abilities)
+                Some((EffectKey::Resolved { id: effect.id }, abilities))
             }
             _ => None,
         })
-        .max();
+        .collect();
     debug_assert!(sources.is_none_or(|s| s == txn.static_source_index()));
+    let wanted = |r: &StaticRule| matches!(r, StaticRule::ActivationProhibition(_));
     let summary = txn.static_summary();
-    if !summary.unresolved && !summary.activation_prohibitions {
-        return Ok(resolved);
-    }
-    let mut rules = live_battlefield_rules(txn, sources, |r| {
-        matches!(r, StaticRule::ActivationProhibition(_))
-    })?
-    .into_iter()
-    .filter_map(|(source, rule)| match rule {
-        StaticRule::ActivationProhibition(ActivationProhibition { affects, abilities }) => {
-            Some((source, affects, *abilities))
-        }
-        _ => None,
-    })
-    .peekable();
-    if rules.peek().is_none() {
-        return Ok(resolved);
+    if !summary.unresolved && !summary.activation_prohibitions
+        || !(txn.indexed_battlefield_statics(sources))
+            .any(|(_, _, effect)| matches!(effect, StaticEffect::Rule { rule, .. } if wanted(rule)))
+    {
+        return Ok(bans);
     }
     // CR 602.5: read as an activation begins, on the object's values then.
-    let facts = txn.facts_now(target, sources)?;
-    let mut ban = resolved;
-    for (source, affects, abilities) in rules {
-        if txn.action_scope_matches(affects, source, &facts, None)? {
-            ban = ban.max(Some(abilities));
+    let mut facts = None;
+    for (source, key, effect) in txn.battlefield_statics_keyed(sources)? {
+        let Some(StaticRule::ActivationProhibition(ActivationProhibition { affects, abilities })) =
+            txn.unpack_static_rule(source, effect, wanted)?
+        else {
+            continue;
+        };
+        if facts.is_none() {
+            facts = Some(txn.facts_now(target, sources)?);
+        }
+        if let Some(facts) = &facts
+            && txn.action_scope_matches(affects, source, facts, None)?
+        {
+            let effect = EffectKey::StaticAbility {
+                source: source.id,
+                ability: key.index,
+            };
+            bans.push((effect, *abilities));
         }
     }
-    Ok(ban)
+    Ok(bans)
 }
 
 fn player_restrictions(
@@ -439,13 +498,14 @@ fn player_bans(
                 player: who,
                 action,
             })) = txn.unpack_static_rule(source, effect, wanted)?
-                && txn.static_player(who, source.controller, player)
+                && txn.static_player(who, txn.seats(source), player)
             {
                 let effect = EffectKey::StaticAbility {
                     source: source.id,
                     ability: key.index,
                 };
-                bans.push((effect, action.clone()));
+                let kept = txn.kept(source);
+                bans.push((effect, action.with_kept(&|link| kept.value(link).cloned())));
             }
         }
     }
@@ -520,13 +580,14 @@ fn player_restricted(
 fn cast_prohibited(
     txn: &RulesTxn,
     player: PlayerId,
+    names: &[&str],
     spell: &Characteristics,
 ) -> Result<bool, String> {
     if lacks_legend(txn, player, spell)? {
         return Ok(true);
     }
     for action in player_restrictions(txn, player, None)? {
-        if forbids_cast(txn, player, &action, spell)? {
+        if forbids_cast(txn, player, &action, names, spell)? {
             return Ok(true);
         }
     }
@@ -538,13 +599,14 @@ fn forbids_cast(
     txn: &RulesTxn,
     player: PlayerId,
     action: &PlayerAction,
+    names: &[&str],
     spell: &Characteristics,
 ) -> Result<bool, String> {
     let PlayerAction::Cast { spells, after } = action else {
         return Ok(false);
     };
     Ok(spells
-        .matches_characteristics(spell)
+        .matches_card(names, spell)
         .ok_or("unread cast prohibition filter")?
         && (*after == 0
             || casts_this_turn(txn, player, spells.clone())? >= i64::from(*after).into()))
@@ -601,7 +663,7 @@ fn static_land_allowance(
             allowance,
         }) = txn.unpack_static_rule(source, effect, |r| {
             matches!(r, StaticRule::AdditionalLandPlays { .. })
-        })? && txn.static_player(who, source.controller, player)
+        })? && txn.static_player(who, txn.seats(source), player)
         {
             match allowance {
                 Allowance::Unlimited => return Ok(true),
@@ -626,7 +688,7 @@ fn static_skip(
     })?;
     let mut found = rules.into_iter().filter(|(source, rule)| {
         matches!(rule, StaticRule::Skip { player: who, what: skipped }
-            if *skipped == what && txn.static_player(who, source.controller, player))
+            if *skipped == what && txn.static_player(who, txn.seats(source), player))
     });
     Ok(found.next().map(|(source, _)| source.id))
 }
@@ -645,7 +707,7 @@ fn static_hand_size(txn: &RulesTxn, player: PlayerId) -> Result<Option<Quantity>
             else {
                 return None;
             };
-            txn.static_player(who, source.controller, player)
+            txn.static_player(who, txn.seats(source), player)
                 .then_some((
                     (source.keyword_timestamp.unwrap_or(0), source.keyword_rank),
                     change,

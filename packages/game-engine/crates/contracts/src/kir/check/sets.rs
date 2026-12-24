@@ -293,7 +293,12 @@ impl Walk<'_, '_> {
                     self.player(player)?;
                 }
                 Atom::Token | Atom::NotToken if permanents || to_hand => {}
-                atom => printed.push(atom.clone()),
+                atom => {
+                    if let Atom::Chosen { what, of, .. } = atom {
+                        self.expect(of, &[RefKind::Value(*what)], "chosen value")?;
+                    }
+                    printed.push(atom.clone());
+                }
             }
         }
         self.reads_cards(&Pred(printed))

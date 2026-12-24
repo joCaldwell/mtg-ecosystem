@@ -113,6 +113,9 @@ fn check_trigger_entry(
             PlayerView {
                 you: controller,
                 enchanted_player: *enchanted_player,
+                chosen: (entry.source_facts.as_ref())
+                    .map(|facts| facts.kept().players())
+                    .unwrap_or_default(),
             },
             entry.death_controller,
             (
@@ -314,6 +317,9 @@ fn validate_pending_trigger<'a>(
                 PlayerView {
                     you: trigger.controller,
                     enchanted_player: trigger.enchanted_player,
+                    chosen: (trigger.source_facts.as_ref())
+                        .map(|facts| facts.kept().players())
+                        .unwrap_or_default(),
                 },
                 trigger.death_controller,
                 (

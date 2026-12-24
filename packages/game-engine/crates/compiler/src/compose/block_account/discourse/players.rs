@@ -242,7 +242,7 @@ impl Walker<'_> {
     /// nearest located ancestor, so it is ordered only against mentions
     /// outside that ancestor; a trigger condition is printed first
     /// (CR 603.1).
-    fn before(&self, at: &str, path: &str) -> Option<bool> {
+    pub(in super::super) fn before(&self, at: &str, path: &str) -> Option<bool> {
         let trigger = |p: &str| within("/trigger", p);
         if trigger(at) != trigger(path) {
             return Some(trigger(at));

@@ -269,7 +269,7 @@ fn color_layer_with_sources<'txn>(
         let Change::Colors { op, colors: value } = change else {
             continue;
         };
-        let Some(set) = static_colors(txn.current(source.object()?)?, value)? else {
+        let Some(set) = static_colors(txn.kept(txn.current(source.object()?)?), value)? else {
             continue;
         };
         colors.push(((time, Some(txn.source_rank(source))), *op, set));
@@ -290,16 +290,18 @@ fn color_layer_with_sources<'txn>(
 
 /// The colors a static's [`Change::Colors`] names: listed, or (CR 607.2d)
 /// the source's entry color; none chosen names nothing.
-fn static_colors<'a>(
-    source: &'a Object,
+pub(in crate::engine) fn static_colors<'a>(
+    kept: Kept<'a>,
     value: &'a mtg_contracts::kir::ColorsValue,
 ) -> Result<Option<&'a [mtg_contracts::Color]>, String> {
     Ok(match value {
         mtg_contracts::kir::ColorsValue::Listed { colors } => Some(colors.as_slice()),
-        mtg_contracts::kir::ColorsValue::SourceChosen {} => match &source.entry_selection {
-            Some(EntrySelection::Color { color }) => Some(std::slice::from_ref(color)),
-            _ => None,
-        },
+        mtg_contracts::kir::ColorsValue::Chosen { of } if let Some(link) = of.answer_link() => {
+            match kept.value(link) {
+                Some(mtg_contracts::kir::PickedValue::Colors { colors }) => Some(colors.as_slice()),
+                _ => None,
+            }
+        }
         mtg_contracts::kir::ColorsValue::Chosen { .. }
         | mtg_contracts::kir::ColorsValue::OutsideCommanderIdentity {} => {
             return Err("unsupported static color change".into());
@@ -346,7 +348,7 @@ fn proposal_characteristics<'a>(
         }
         for change in changes {
             if let Change::Colors { op, colors: value } = change
-                && let Some(set) = static_colors(source, value)?
+                && let Some(set) = static_colors(txn.kept(source), value)?
             {
                 let stamp = (
                     source.keyword_timestamp.unwrap_or(0),

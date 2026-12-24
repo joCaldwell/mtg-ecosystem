@@ -581,12 +581,9 @@ fn validate_trigger_witness(
             Err("snapshot state trigger witness invariant".into())
         };
     };
-    // CR 607.2d: the source's linked chosen type or color as it was when the event
-    // triggered the ability.
-    let linked = source_facts
-        .and_then(|facts| facts.entry_selection.as_ref())
-        .and_then(|selection| selection.event_choice())
-        .map(|chosen| event.with_source_choice(Some(&chosen)));
+    // CR 607.2d: what the source kept when the event triggered the ability.
+    let linked = (source_facts.filter(|facts| !facts.choices.is_empty()))
+        .map(|facts| event.with_kept(&|link| facts.kept().value(link).cloned()));
     let pattern = linked.as_ref().unwrap_or(event);
     let referents = Referents {
         this: source,

@@ -15,6 +15,7 @@ import { fromTop } from '../../presentation/library-words.ts';
 import type { LiveLogPanel } from '../../presentation/live-log-panel.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import { seatTones, sourceOracle, type PrintedSource, type View } from '../../presentation/live-printings.ts';
+import type { FindNames } from '../../presentation/live-names.ts';
 import { aboutLine, askedBy, stackAliases } from '../../presentation/live-stack.ts';
 import { seatOwns } from '../../presentation/log-lines.ts';
 import type { CommandSnapshot, DecisionIntent } from '../../session/command.ts';
@@ -67,7 +68,7 @@ const NO_OFFERS: readonly PassOffer[] = [];
  * answer by clicking (amounts, splits, sections) are forms in the bar.
  * Nothing here decides legality. */
 export function LivePlayTable({ model, view, forecast, draft, request, enabled, onIntent, status, limit, command, stops, onStopsChange, rules = NO_RULES, onRulesChange, held, onHeldChange,
-  manaWarning, onManaWarningChange, moveSound = false, onMoveSoundChange, effectsAuto = true, onEffectsAutoChange, effectMarks = false, onEffectMarksChange, mats, onMatsChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, gallery = GALLERY_DISPLAY, onGalleryChange, log, printed = NO_PRINTED, passedSource, coin, coinSources, onCoinDone, reveal, onRevealDone, checkDraft, advise, pilot, back, replay, menu = [], over = null, ended = false, winner, beats, departed, casts, onCastsSeen, startHand, keptHand, onHandOrder }: {
+  manaWarning, onManaWarningChange, moveSound = false, onMoveSoundChange, effectsAuto = true, onEffectsAutoChange, effectMarks = false, onEffectMarksChange, mats, onMatsChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, gallery = GALLERY_DISPLAY, onGalleryChange, log, printed = NO_PRINTED, passedSource, coin, coinSources, onCoinDone, reveal, onRevealDone, checkDraft, findNames, advise, pilot, back, replay, menu = [], over = null, ended = false, winner, beats, departed, casts, onCastsSeen, startHand, keptHand, onHandOrder }: {
   readonly model: LiveTableModel;
   readonly view: View;
   /** The view's rows on what combat damage will do, by attacked player. */
@@ -134,6 +135,8 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   readonly reveal?: (Omit<PlayReveal, 'seat' | 'player'> & { readonly player: number }) | undefined;
   readonly onRevealDone?: (id: number) => void;
   readonly checkDraft: CheckDraft;
+  /** The host's search of every card's name. */
+  readonly findNames?: FindNames | undefined;
   /** Core's payment advice for the current decision; none means manual payment only. */
   readonly advise?: Advise | undefined;
   /** The host's autopilot for this seat: pass stops and auto-pay. */
@@ -436,7 +439,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   const stage = useLiveStage({
     model, view, request, asked, explanation, current, identity, requestKey, library, pick, pairing,
     passing: autopilot.passing, forcing: autopilot.forcing, sources: payment.sources, running: payment.running,
-    aliases, reachable, cards, cardAt, chipNames, focus, gallery, onGalleryChange, browse, setBrowse, send, respond,
+    aliases, reachable, cards, cardAt, chipNames, focus, gallery, onGalleryChange, browse, setBrowse, findNames, send, respond,
   });
   galleryOnRef.current = stage.galleryOn;
 
@@ -611,12 +614,13 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
         text={deciding || autopilot.warn || over !== null || outs || barView.setup ? null : bar.feedback} />}
     </div>
     {autopilot.warn && <dialog ref={autopilot.dialog} className={styles.warning} aria-label="Pass with mana floating?"
+      onKeyDown={(e) => { if (e.repeat && e.key === ' ') e.preventDefault(); }}
       onCancel={(e) => { e.preventDefault(); autopilot.keepMana(); }}>
       <b>Pass with mana floating?</b>
       <p>{poolText(autopilot.emptying().map(unasked))} will empty at the end of this step.</p>
       <TableActions label="Floating mana">
         <TableAction onClick={autopilot.keepMana}>Keep priority</TableAction>
-        <TableAction tone="go" onClick={() => { autopilot.clearWarn(); autopilot.warn!.go(); }}>Pass</TableAction>
+        <TableAction tone="go" keys={['Space']} onClick={() => { autopilot.clearWarn(); autopilot.warn!.go(); }}>Pass</TableAction>
       </TableActions>
     </dialog>}
     {drawers.keysOpen && <HotkeySheet groups={replay ? REPLAY_HOTKEYS : LIVE_HOTKEYS} onClose={() => drawers.setKeysOpen(false)} />}

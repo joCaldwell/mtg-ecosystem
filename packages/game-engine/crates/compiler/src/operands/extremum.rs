@@ -1,13 +1,14 @@
 //! "With the greatest [stat] among [population]" (CR 208.1, 202.3, 608.2h).
 use super::*;
 
-/// A set whose members have the greatest power, toughness or mana value
+/// A set whose members have the greatest or least power, toughness or mana value
 /// among a population.
 pub(crate) struct GreatestAmong<'a> {
     /// The set's other terms.
     pub(crate) rest: ast::ObjectFilter,
     pub(crate) property: &'a ast::PropertyConstraint,
     stat: kir::Stat,
+    pub(crate) end: kir::Extremum,
     pub(crate) among: &'a ast::ObjectFilter,
     /// The archive's repeat of the population on the set itself.
     pub(crate) copy: Option<&'a ast::ObjectFilter>,
@@ -32,14 +33,14 @@ impl GreatestAmong<'_> {
         Ok(())
     }
 
-    /// The comparison with the lowered population's greatest stat.
+    /// The comparison with the lowered population's greatest or least stat.
     pub(crate) fn compare(&self, var: u32, population: SetExpr) -> Result<Atom, Failure> {
-        let greatest = Amount::greatest_stat_of(var, population, self.stat);
-        measured_property(self.property, greatest)
+        let measured = Amount::extremum_stat_of(self.end, var, population, self.stat);
+        measured_property(self.property, measured)
     }
 }
 
-/// The set's one "has the greatest [stat] among [population]" term, which
+/// The set's one "has the greatest (or least) [stat] among [population]" term, which
 /// the archive prints on the set or, after noun alternatives, on a member
 /// of its conjunction. The archive may repeat the population beside it; any
 /// other neighbour rejects.
@@ -47,7 +48,7 @@ pub(crate) fn greatest_among(
     printed: &ast::ObjectFilter,
 ) -> Result<Option<GreatestAmong<'_>>, Failure> {
     let mut rest = printed.clone();
-    let (holder, (property, stat, among)) = if let Some(found) = greatest_term(printed) {
+    let (holder, (property, stat, end, among)) = if let Some(found) = greatest_term(printed) {
         rest.properties = None;
         rest.all_of = None;
         (printed, found)
@@ -79,6 +80,7 @@ pub(crate) fn greatest_among(
         rest,
         property,
         stat,
+        end,
         among,
         copy,
     }))
@@ -86,7 +88,12 @@ pub(crate) fn greatest_among(
 
 fn greatest_term(
     filter: &ast::ObjectFilter,
-) -> Option<(&ast::PropertyConstraint, kir::Stat, &ast::ObjectFilter)> {
+) -> Option<(
+    &ast::PropertyConstraint,
+    kir::Stat,
+    kir::Extremum,
+    &ast::ObjectFilter,
+)> {
     use ast::ObjectFilterImplicitComparisonAttribute as Stat;
     use ast::PropertyConstraintProperty as Property;
     let [property] = filter.properties.as_deref()? else {
@@ -101,7 +108,14 @@ fn greatest_term(
         (Property::ManaValue, Stat::ManaValue) => kir::Stat::ManaValue,
         _ => return None,
     };
-    (property.comparison.op == ast::ComparisonOp::Eq
-        && extremum.extremum == ast::AmountAttributeExtremumExtremum::Maximum)
-        .then_some((property, stat, extremum.among.as_ref()))
+    let end = match extremum.extremum {
+        ast::AmountAttributeExtremumExtremum::Maximum => kir::Extremum::Greatest,
+        ast::AmountAttributeExtremumExtremum::Minimum => kir::Extremum::Least,
+    };
+    (property.comparison.op == ast::ComparisonOp::Eq).then_some((
+        property,
+        stat,
+        end,
+        extremum.among.as_ref(),
+    ))
 }

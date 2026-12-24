@@ -23,6 +23,7 @@ use mtg_contracts::kir::{
 pub(in crate::engine) mod control;
 mod exec;
 pub use control::Task;
+pub(in crate::engine) use control::{Asked, ChoiceAnswer, Picked};
 pub(super) use control::{
     KeptSteps, NamedStep, Paid, Shown, Taken, nothing_kept, optional_answered, places_own_choice,
     result_zone, unfinished_temptations,

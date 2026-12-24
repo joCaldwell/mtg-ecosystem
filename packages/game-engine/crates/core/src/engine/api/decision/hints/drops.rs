@@ -357,6 +357,7 @@ impl<'t> Reach<'t> {
             Cond::Among { .. }
             | Cond::CurrentPhase { .. }
             | Cond::DayNight { .. }
+            | Cond::ChoseWord { .. }
             | Cond::DeclaredAttackers { .. } => true,
             // CR 400.7: a source that is still there entered when it did.
             cond if *cond == Cond::source_entered() => true,
@@ -503,7 +504,7 @@ impl<'t> Reach<'t> {
                 continue;
             };
             // `cast_if` counts earlier casts, which no mana ability changes.
-            if !(self.txn).static_player(caster, holder.controller, self.player)
+            if !(self.txn).static_player(caster, self.txn.seats(holder), self.player)
                 || !self
                     .txn
                     .condition_holds(holder, cast_if.as_ref(), ReadAt::Now)
@@ -579,7 +580,7 @@ impl<'t> Reach<'t> {
                 condition,
             } = effect
                 && abilities.covers(false)
-                && (self.txn).static_player(activator, holder.controller, self.player)
+                && (self.txn).static_player(activator, self.txn.seats(holder), self.player)
             {
                 let holds = self.txn.rule_holds(holder, condition.as_ref()).ok()?;
                 let when = (condition.as_ref(), holds);

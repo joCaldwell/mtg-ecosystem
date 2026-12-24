@@ -291,7 +291,7 @@ fn aura_may_enter(
                         controller,
                     )?
                     && if chosen {
-                        !txn.protected_from(target, txn.color_layer(object)?.as_ref())?
+                        !txn.protected_from_object(target, object)?
                     } else {
                         let aura = txn.color_layer(object)?;
                         txn.targetable_by(target, source.controller)?
@@ -321,7 +321,7 @@ fn equipment_may_enter(
         && (txn.current(host))
             .is_ok_and(|o| o.present_on_battlefield() && txn.is_live(o.controller))
         && txn.attachment_legal(object, host)?
-        && !txn.protected_from(host, txn.color_layer(object)?.as_ref())?)
+        && !txn.protected_from_object(host, object)?)
 }
 fn aura_enchants_player(definition: &Definition) -> bool {
     printed_enchant(definition).is_some_and(|spec| spec.is_player())
@@ -519,6 +519,8 @@ impl Held for Keyword {
 pub(super) struct CurrentAbilities<K = KeywordAbility> {
     pub keywords: Vec<K>,
     pub qualities: Vec<mtg_contracts::kir::Pred>,
+    /// CR 702.16k: the players it has protection from.
+    pub players: Vec<PlayerId>,
 }
 
 /// CR 613.1f, 613.7: both forms of protection share the same timestamp fold.
@@ -535,6 +537,7 @@ pub(super) fn current_abilities<K: Held>(
         return Ok(CurrentAbilities {
             keywords: vec![],
             qualities: vec![],
+            players: vec![],
         });
     }
     let present = txn
@@ -548,6 +551,7 @@ pub(super) fn current_abilities<K: Held>(
     } else {
         vec![]
     };
+    let mut players = vec![];
     let mut keywords: Vec<K> = vec![];
     let add = |keywords: &mut Vec<K>, keyword: K| {
         if keyword.joins(keywords) {
@@ -569,6 +573,7 @@ pub(super) fn current_abilities<K: Held>(
         return Ok(CurrentAbilities {
             keywords,
             qualities,
+            players,
         });
     }
     let (rows, forbidden) = txn.ability_rows(object, sources)?;
@@ -584,15 +589,21 @@ pub(super) fn current_abilities<K: Held>(
                 keywords.retain(|k| !removed.iter().any(|r| k.name().counts_as(*r)))
             }
             AbilityRow::Qualities(grants) => {
-                for quality in grants {
+                for quality in grants.iter() {
                     if !qualities.contains(quality) {
                         qualities.push(quality.clone());
                     }
                 }
             }
+            AbilityRow::FromPlayer(player) => {
+                if !players.contains(&player) {
+                    players.push(player);
+                }
+            }
             AbilityRow::RemoveAll => {
                 keywords.clear();
                 qualities.clear();
+                players.clear();
             }
             AbilityRow::GrantAbility(..) => {}
         }
@@ -601,6 +612,7 @@ pub(super) fn current_abilities<K: Held>(
     Ok(CurrentAbilities {
         keywords,
         qualities,
+        players,
     })
 }
 fn targetable_by(txn: &RulesTxn, object: ObjectId, controller: PlayerId) -> Result<bool, String> {
@@ -684,7 +696,7 @@ fn attachment_sba_for(
                     .current(target)
                     .is_ok_and(|t| t.present_on_battlefield() && txn.is_live(t.controller))
                 && txn.attachment_legal(o.id, target)?
-                && !txn.protected_from(target, txn.color_layer(o.id)?.as_ref())?
+                && !txn.protected_from_object(target, o.id)?
         }
         None => false,
     };

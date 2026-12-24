@@ -115,7 +115,7 @@ fn static_members<'a>(
     };
     let is = |of: &PlayerExpr, player: PlayerId| match named(of) {
         Some(one) => one == player,
-        None => txn.static_player(of, source.controller, player),
+        None => txn.static_player(of, txn.seats(source), player),
     };
     // "An opponent controls": each opponent is asked in turn.
     let mut controllers = vec![];
@@ -147,7 +147,9 @@ fn static_members<'a>(
         {
             continue;
         }
-        if filter.is_empty() || txn.described_at(&filter, Holder::of(source), target, at, None)? {
+        if filter.is_empty()
+            || txn.described_at(&filter, Holder::of(txn, source), target, at, None)?
+        {
             members.push(target);
         }
     }
@@ -181,7 +183,7 @@ fn entry_candidates(
         .filter(|target| target.id.card != entrant.id.card)
     {
         let at = ReadAt::Below(Layer::Color);
-        if txn.described_at(filter, Holder::of(entrant), target, at, None)? {
+        if txn.described_at(filter, Holder::of(txn, entrant), target, at, None)? {
             candidates.push(target.id);
         }
     }

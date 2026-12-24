@@ -15,7 +15,7 @@ use crate::engine::{Frame, FrameLink, InstructionOutcome, ObjectId, Resolving, R
 mod bindings;
 mod requests;
 
-pub(super) use requests::offered_pick;
+pub(super) use requests::{offered_pick, value_choice_request};
 
 impl RulesTxn {
     #[inline]

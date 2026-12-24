@@ -204,7 +204,7 @@ fn own_facts(txn: &RulesTxn, object: ObjectId) -> Result<ObjectBefore, String> {
         bearing: vec![],
         base: (base != BaseStats::of(&characteristics)).then_some(base),
         attacked: attack.and_then(Attacker::destination),
-        entry_selection: o.entry_selection.clone(),
+        choices: o.choices.clone(),
         completion_costs: o.completion_costs.clone(),
         transforms: o.transforms,
         face_down: o.face_down,

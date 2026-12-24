@@ -100,7 +100,7 @@ impl SpellCast<'_> {
                 continue;
             };
             if wanted(&grant.gives)
-                && txn.static_player(&grant.caster, source.controller, self.caster)
+                && txn.static_player(&grant.caster, txn.seats(source), self.caster)
                 && self.reaches(grant.from, &grant.spells)
                 && self.is_nth(txn, grant)?
             {
@@ -228,6 +228,11 @@ impl GivenOption {
             },
             _ => None,
         }
+    }
+
+    /// CR 702.78a, 702.153a: the trigger that comes with the option.
+    pub(super) fn trigger<'t>(&self, txn: &'t RulesTxn) -> Option<&'t TriggeredAbility> {
+        self.printed(txn)?.trigger.as_ref()
     }
 
     /// CR 107.3a, 702.56a: whether each payment repeats the spell's own mana

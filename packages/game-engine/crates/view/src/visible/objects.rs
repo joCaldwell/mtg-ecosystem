@@ -72,36 +72,59 @@ pub struct VisibleCounter {
     pub count: Quantity,
 }
 
-/// A CR 614.1c choice attached to one public battlefield incarnation (display form).
+/// What one answer to a choice names.
 #[mtg_de::via_value]
 #[derive(
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
 #[serde(tag = "chosen", rename_all = "snake_case", deny_unknown_fields)]
-#[schemars(rename = "EntrySelection")]
-pub enum VisibleEntrySelection {
+#[schemars(rename = "ChoiceAnswer")]
+pub enum VisibleAnswer {
     Color {
         color: Color,
     },
     CreatureType {
         kind: String,
     },
+    CardType {
+        kind: String,
+    },
+    LandType {
+        kind: String,
+    },
+    Number {
+        number: Quantity,
+    },
+    Parity {
+        odd: bool,
+    },
     Player {
         player: PlayerId,
     },
-    /// CR 614.12c: the chosen anchor word.
-    Anchor {
+    CardName {
+        name: String,
+    },
+    /// CR 614.12c: a printed word.
+    Word {
         word: String,
     },
+    /// Another player chose it in secret, and it isn't revealed yet.
+    Hidden {},
 }
 
-impl VisibleEntrySelection {
-    pub fn color(&self) -> Option<Color> {
-        match self {
-            Self::Color { color } => Some(*color),
-            Self::CreatureType { .. } | Self::Player { .. } | Self::Anchor { .. } => None,
-        }
-    }
+/// CR 607.2d: an answer a permanent keeps, for its other abilities to read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "Choice")]
+pub struct VisibleChoice {
+    /// What it is an answer to, such as "Chosen color".
+    pub label: String,
+    /// Which of the card's choices it is.
+    pub link: u32,
+    /// Who chose; no one when chance did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<PlayerId>,
+    pub value: VisibleAnswer,
 }
 
 /// The printed parts of a double-faced, adventurer or split card. Available
@@ -169,8 +192,9 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     pub exile_permission: Option<VisibleExilePermission>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub phased_out: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub entry_selection: Option<VisibleEntrySelection>,
+    /// In the order chosen.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<VisibleChoice>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub entered_this_turn: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -350,7 +374,7 @@ impl<H, E> VisibleObject<H, E> {
             exiled_until_it_leaves: self.exiled_until_it_leaves,
             exile_permission: self.exile_permission,
             phased_out: self.phased_out,
-            entry_selection: self.entry_selection,
+            choices: self.choices,
             entered_this_turn: self.entered_this_turn,
             mana_ability_used: self.mana_ability_used,
             limited_abilities: self.limited_abilities,
@@ -407,7 +431,7 @@ impl<H, E> VisibleObject<H, E> {
             exiled_until_it_leaves: self.exiled_until_it_leaves,
             exile_permission: self.exile_permission,
             phased_out: self.phased_out,
-            entry_selection: self.entry_selection.clone(),
+            choices: self.choices.clone(),
             entered_this_turn: self.entered_this_turn,
             mana_ability_used: self.mana_ability_used,
             limited_abilities: self.limited_abilities.clone(),

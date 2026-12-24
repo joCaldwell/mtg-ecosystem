@@ -198,6 +198,7 @@ testkit_fields! {
         pub(in crate::engine) catalog_digest: String,
         pub(in crate::engine) config: ScenarioConfig,
         pub(in crate::engine) profile_digest: String,
+        pub(in crate::engine) names: Option<super::super::naming::NameTable>,
         #[cfg(feature = "testkit")]
         pub(in crate::engine) stack_limit: Option<usize>,
     }
@@ -233,6 +234,7 @@ impl Prepared {
             config: pod.config,
             profile_digest,
             match_source: Some(PreparedMatch::Profile(pod.match_config)),
+            names: None,
             #[cfg(feature = "testkit")]
             stack_limit: None,
         })
@@ -264,6 +266,7 @@ impl Prepared {
             config: pod.config,
             profile_digest,
             match_source: Some(PreparedMatch::Profile(pod.match_config)),
+            names: None,
             #[cfg(feature = "testkit")]
             stack_limit: None,
         })
@@ -368,6 +371,7 @@ impl Prepared {
             catalog_digest,
             config,
             profile_digest,
+            names: None,
             #[cfg(feature = "testkit")]
             stack_limit: None,
         })
