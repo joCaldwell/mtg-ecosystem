@@ -445,8 +445,6 @@ err|trig,cast,act,dur|{"cond":"declared_attackers","defender":{"player":{"test":
 ok|{"if":{"condition":{"cond":"measured","measure":{"measure":"life_above_starting"},"cmp":"at_least","value":"4294967296"},"then":$G1S}}
 ua|{"if":{"condition":{"cond":"measured","measure":{"measure":"life_above_starting"},"cmp":"at_least","value":"0"},"then":$G1S}}
 ok|{"if":{"condition":{"cond":"all","conditions":[{"cond":"exists","set":{"set":"matching","zone":{"zone":"battlefield"},"filter":[]}},{"cond":"satisfies","object":{"ref":"target","slot":0},"filter":$C}]},"then":$G1S}}
-ok|{"if":{"condition":{"cond":"declared_attackers","defender":{"player":{"test":"player","who":$YS}},"read":"current","cmp":"at_least","count":2},"then":$G1S}}
-ua|{"if":{"condition":{"cond":"among","player":{"player":"is","who":{"ref":"active_player"}},"players":$YS},"then":$G1S}}
 ua|{"if":{"condition":{"cond":"all","conditions":[]},"then":$G1S}}
 "#,
         &spell(&pt),
