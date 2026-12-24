@@ -500,7 +500,8 @@ impl RulesTxn {
         legal: Vec<bool>,
     ) -> Result<Vec<bool>, String> {
         let picks = (entry.targets.group(spec.slot).iter().zip(&legal))
-            .filter_map(|(pick, legal)| legal.then(|| pick.target.candidate()))
+            .filter(|(_, legal)| **legal)
+            .map(|(pick, _)| pick.target.candidate())
             .collect::<Vec<_>>();
         Ok(if self.holds_together(by, spec, picks)? {
             legal

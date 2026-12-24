@@ -238,7 +238,7 @@ impl TargetReads<'_> {
         Self {
             controller: self.controller,
             owner: self.owner,
-            than: self.than.clone(),
+            than: self.than,
             ..Self::new(self.context, self.announced)
         }
     }

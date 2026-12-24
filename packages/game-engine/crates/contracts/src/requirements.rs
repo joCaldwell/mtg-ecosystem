@@ -688,7 +688,7 @@ fn has_tap(program: &SpellProgram) -> bool {
         matches!(
             i.verb(),
             kernel!(Tap {
-                what: target_object!(_)
+                what: target_object!()
             })
         )
     })
@@ -699,7 +699,7 @@ fn has_untap(program: &SpellProgram) -> bool {
         matches!(
             i.verb(),
             kernel!(Untap {
-                what: target_object!(_)
+                what: target_object!()
             })
         )
     })

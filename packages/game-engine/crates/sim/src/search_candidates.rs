@@ -222,11 +222,11 @@ pub fn beneficial(program: &SpellProgram) -> bool {
         .iter()
         .any(|instruction| match instruction.verb() {
             kernel!(GainLife {
-                player: target_player!(_),
+                player: target_player!(),
                 ..
             }) => true,
             verb if let Some((
-                target_object!(_),
+                target_object!(),
                 mtg_contracts::kir::Change::PowerToughness {
                     power: fixed!(power),
                     toughness: fixed!(toughness),

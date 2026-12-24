@@ -71,10 +71,7 @@ pub(crate) fn implied_comparison(
     let object = than
         .cloned()
         .ok_or_else(|| operand("filter", "implicit_comparison"))?;
-    let stat = |stat| kir::Amount::StatOf {
-        object: object.clone(),
-        stat,
-    };
+    let stat = |stat| kir::Amount::StatOf { object, stat };
     let (cmp, by) = match implied.op {
         Op::Gt => (kir::Cmp::AtLeast, 1),
         Op::Ge => (kir::Cmp::AtLeast, 0),

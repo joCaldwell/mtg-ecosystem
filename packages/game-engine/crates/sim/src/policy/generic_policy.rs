@@ -35,7 +35,7 @@ fn announced_x(instruction: &I) -> bool {
                 player: kir::PlayerExpr::Is { .. },
                 amount: announced_x!()
             }) | kernel!(Mill {
-                player: target_player!(_),
+                player: target_player!(),
                 amount: announced_x!()
             }) | kernel!(GainLife {
                 amount: mtg_contracts::announced_x!(),
@@ -151,7 +151,7 @@ fn contains_untap(p: &SpellProgram) -> bool {
         matches!(
             i.verb(),
             kernel!(Untap {
-                what: target_object!(_)
+                what: target_object!()
             })
         )
     })
@@ -318,7 +318,7 @@ impl Strategy<'_> {
             matches!(
                 i.verb(),
                 kernel!(Untap {
-                    what: target_object!(_)
+                    what: target_object!()
                 })
             )
         }) && !defensive_untap_spell(d, p)

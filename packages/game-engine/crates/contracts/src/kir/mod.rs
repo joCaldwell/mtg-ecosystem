@@ -153,6 +153,11 @@ macro_rules! you {
 /// Pattern for the player announced as target `slot`.
 #[macro_export]
 macro_rules! target_player {
+    () => {
+        $crate::kir::PlayerExpr::Is {
+            who: $crate::kir::Ref::Target { .. },
+        }
+    };
     ($slot:pat) => {
         $crate::kir::PlayerExpr::Is {
             who: $crate::kir::Ref::Target { slot: $slot, .. },
@@ -173,6 +178,11 @@ macro_rules! event_player {
 /// Pattern for the single object announced as target `slot`.
 #[macro_export]
 macro_rules! target_object {
+    () => {
+        $crate::kir::SetExpr::One {
+            object: $crate::kir::Ref::Target { .. },
+        }
+    };
     ($slot:pat) => {
         $crate::kir::SetExpr::One {
             object: $crate::kir::Ref::Target { slot: $slot, .. },

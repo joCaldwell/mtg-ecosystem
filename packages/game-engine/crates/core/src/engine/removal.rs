@@ -234,7 +234,7 @@ fn capture_target_facts(
     legal: &[Vec<bool>],
 ) -> Result<Vec<Vec<Option<TargetFacts>>>, String> {
     let targets = &txn.program_for(entry)?.targets;
-    if !(targets.iter()).any(|spec| tracks_target_slot(spec)) {
+    if !(targets.iter()).any(tracks_target_slot) {
         return Ok(vec![]);
     }
     let groups = targets.iter().zip(entry.targets.groups()).zip(legal);
@@ -298,7 +298,7 @@ fn pick_facts(txn: &RulesTxn, target: &AnnouncedTarget) -> Result<Option<TargetF
 fn validate_target_facts(txn: &RulesTxn, frame: &Resolving) -> Result<(), String> {
     let entry = txn.entry(frame.stack_id)?;
     let targets = &txn.program_for(entry)?.targets;
-    if !(targets.iter()).any(|spec| tracks_target_slot(spec)) {
+    if !(targets.iter()).any(tracks_target_slot) {
         return if frame.target_facts.is_empty() {
             Ok(())
         } else {

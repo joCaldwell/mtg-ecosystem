@@ -239,7 +239,7 @@ impl Strategy<'_> {
             matches!(
                 i.verb(),
                 kernel!(Untap {
-                    what: target_object!(_)
+                    what: target_object!()
                 })
             )
         }) {
