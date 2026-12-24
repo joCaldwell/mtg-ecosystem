@@ -83,8 +83,9 @@ pub(crate) fn static_interference(
             // bonus on a group whose membership survives taps is already
             // reflected in the offer. A static that grants a mana-tap trigger
             // interferes; a caller judges each permanent's own trigger apart.
+            // What a holder always does to itself is in its offer too.
             let reaches_source = match affects {
-                Scope::Source => own,
+                Scope::Source => own && may_change(condition),
                 Scope::Matching { filter, .. } => {
                     charge(filter.0.len())?;
                     may_change(condition) || !tap_stable(filter, board.counters_move)
@@ -92,10 +93,8 @@ pub(crate) fn static_interference(
             };
             // A size on the holder alone moves only with its condition or amount.
             let moves_power = reads_pt
-                && match affects {
-                    Scope::Source => own && (may_change(condition) || !changes.iter().all(steady)),
-                    Scope::Matching { .. } => reaches_source || !changes.iter().all(steady),
-                };
+                && (reaches_source
+                    || (own || *affects != Scope::Source) && !changes.iter().all(steady));
             for change in changes {
                 let interferes = match change {
                     Change::GrantAbility { ability } => match ability {

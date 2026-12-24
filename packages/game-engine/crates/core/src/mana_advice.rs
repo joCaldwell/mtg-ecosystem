@@ -202,6 +202,8 @@ struct Planner<'a> {
     /// Whether noncreatures come first, then creatures with mana of their
     /// own, before what each source pays is compared.
     by_class: bool,
+    /// The sources this pass leaves out.
+    shuns: fn(&Source<'_>) -> bool,
     /// The view index of each object that what is being paid for targets:
     /// tapped after its equals.
     targets: BTreeSet<usize>,
@@ -291,7 +293,7 @@ impl Source<'_> {
         matches!(&self.makes, Makes::Fixed { symbols } if symbols.len() > 1)
     }
 
-    /// It makes one unrestricted mana, and only the color of that can change.
+    /// It makes one mana, and only the color of that can change.
     fn switchable(&self) -> bool {
         (match &self.makes {
             Makes::Fixed { symbols } => symbols.len() == 1,
@@ -300,7 +302,6 @@ impl Source<'_> {
         }) && self.energy.is_zero()
             && self.cost.is_none()
             && self.tap_other.is_none()
-            && !self.scoped
             && !self.removes_counters
     }
 }
@@ -315,6 +316,9 @@ impl Source<'_> {
 impl Planner<'_> {
     /// Whether the plan may still activate `source`.
     fn open(&self, source: &Source<'_>) -> bool {
+        if (self.shuns)(source) {
+            return false;
+        }
         match source.converts {
             None => !self.used[source.object_index],
             Some(left) => {
@@ -1012,13 +1016,16 @@ impl Planner<'_> {
                 // What lands could produce is read as a source is picked.
                 let read = matches!(source.makes, Makes::Lands { .. });
                 let colors = if read { &flow.colors } else { &source.colors };
-                let from = *flow.made.keys().next()?;
+                let from = match &old.makes {
+                    Makes::Fixed { symbols } => symbols[0],
+                    _ => self.plan[at.1].color?,
+                };
                 if from == missing
                     || found.contains_key(&from)
                     || !colors.contains(&to)
                     || !source.switchable()
-                    || (old.taps, old.sacrifices, old.harm)
-                        != (source.taps, source.sacrifices, source.harm)
+                    || (old.taps, old.sacrifices, old.harm, old.scoped)
+                        != (source.taps, source.sacrifices, source.harm, source.scoped)
                     || !(picked == index || !read && self.can_use(source))
                 {
                     continue;
@@ -1042,7 +1049,13 @@ impl Planner<'_> {
             let source = &self.sources[index];
             let fixed = matches!(source.makes, Makes::Fixed { .. });
             let (flow, row) = (&mut self.flows[row], &mut self.plan[row]);
-            flow.made = BTreeMap::from([(to, 1.into())]);
+            // CR 106.6: a step's own mana keeps to its pool.
+            let pool = if source.scoped {
+                &mut self.scoped_mana
+            } else {
+                flow.made = BTreeMap::from([(to, 1.into())]);
+                &mut self.pool
+            };
             flow.movable = fixed && !source.sacrifices;
             flow.counts_departing = source.counts_departing;
             row.ability.clone_from(&source.ability);
@@ -1050,8 +1063,8 @@ impl Planner<'_> {
             row.color = (!fixed).then_some(to);
             row.bundle = source.choose_bundle.then(|| vec![to]);
             self.chosen[chosen] = index;
-            self.pool.entry(color).or_default().subtract(&1.into());
-            self.pool.entry(to).or_default().add(&1.into());
+            pool.entry(color).or_default().subtract(&1.into());
+            pool.entry(to).or_default().add(&1.into());
             color = to;
         }
     }
@@ -2418,6 +2431,7 @@ fn plan_quote(
         chosen: vec![],
         careful: false,
         by_class: false,
+        shuns: |_| false,
         targets: BTreeSet::new(),
         colorless_first: false,
         hand: BTreeMap::new(),

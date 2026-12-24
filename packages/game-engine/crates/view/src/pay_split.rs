@@ -4,7 +4,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use crate::{
     Answer, Candidate, CostPart, Decision, GroupSpend, ManaFrom, ManaPool, ObjectHandle, PayAnswer,
-    Staging, Viewer, VisibleMana, VisibleManaRule, pay_staged::NamedColor,
+    Shape, Staging, Viewer, VisibleMana, VisibleManaRule, pay_staged::NamedColor,
 };
 use mtg_contracts::mana_spend::{Fund, Kept, PAYMENT_ORDER, pay_parts, spend_keeping};
 use mtg_contracts::{Color, ManaCost, ManaPart, Quantity, SourceMarks};
@@ -427,18 +427,40 @@ impl ManaRun {
         self.activated += 1;
     }
 
-    /// CR 605.4a: the answer when `by` asks for a color as the source just
-    /// activated is tapped; none when that is for the seat.
+    /// CR 605.4a: the answer when `by` asks for the color of its mana as the
+    /// source just activated is tapped; none when that is for the seat.
     pub fn name(&mut self, by: Option<&ObjectHandle>, asked: &Decision<Viewer>) -> Option<Answer> {
         let source = self.waiting.last()?;
-        let (at, pick) = self.named.iter().enumerate().find_map(|(at, named)| {
-            let color = Candidate::Color { color: named.color };
-            let pick = asked.index(&color)?;
-            (named.source == *source && Some(&named.by) == by).then_some((at, pick))
-        })?;
-        self.named.remove(at);
-        Some(Answer::Pick {
-            picks: vec![vec![pick]],
+        // CR 106.1a: a split names a color for each mana.
+        let count = match &asked.shape {
+            Shape::Distribute { total, .. } => total.to_usize()?,
+            _ => 1,
+        };
+        let named: Vec<_> = (self.named.iter().enumerate())
+            .filter(|(_, named)| named.source == *source && Some(&named.by) == by)
+            .filter_map(|(at, named)| {
+                Some((at, asked.index(&Candidate::Color { color: named.color })?))
+            })
+            .take(count)
+            .collect();
+        if named.len() < count {
+            return None;
+        }
+        for (at, _) in named.iter().rev() {
+            self.named.remove(*at);
+        }
+        Some(match &asked.shape {
+            Shape::Distribute { buckets, .. } => Answer::Distribute {
+                amounts: (buckets.iter())
+                    .map(|bucket| {
+                        let same = named.iter().filter(|(_, pick)| *pick == bucket.candidate);
+                        Quantity::from(same.count() as i64)
+                    })
+                    .collect(),
+            },
+            _ => Answer::Pick {
+                picks: vec![named.iter().map(|(_, pick)| *pick).collect()],
+            },
         })
     }
 

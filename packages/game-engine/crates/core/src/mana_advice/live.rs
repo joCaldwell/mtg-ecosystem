@@ -39,6 +39,8 @@ const MAX_STEPS: usize = 10_000;
 const MAX_ACTIVATIONS: usize = 32;
 /// Most ways to name the mana that one tap asks for that are planned with.
 const MAX_NAMED: usize = 36;
+/// Most mana counted of one trigger that asks for the color of each.
+const MAX_ASKED: usize = 16;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PaymentAdvice {
@@ -888,6 +890,7 @@ fn plan(
         chosen: vec![],
         careful: false,
         by_class: false,
+        shuns: |_| false,
         targets: (view.stack.last().into_iter())
             .filter(|top| !top.cast_complete)
             .flat_map(own_targets)
@@ -916,8 +919,11 @@ fn plan(
     let start = planner.save();
     let first = match attempt(&mut planner, payment, &offered, work)? {
         Some(first) => life_covers(payment, &offered, &first.plan)?.then_some(first),
-        // The careful passes know which source gives more than one mana.
-        None if planner.sources.iter().any(Source::makes_several) => {
+        // The careful passes know which source gives more than one mana, and
+        // pay a part of the cost with one that has its own.
+        None if planner.sources.iter().any(Source::makes_several)
+            || !cost.parts.is_empty() && planner.sources.iter().any(|s| s.cost.is_some()) =>
+        {
             planner.chosen.clear();
             None
         }
@@ -1144,9 +1150,9 @@ impl Planner<'_> {
     }
 
     /// CR 107.4h: pays the parts of `cost` that only some mana pays, from what
-    /// floats and then from sources without a cost of their own, those whose
-    /// mana the rest needs least first. What is left to plan; none when a part
-    /// stays unpaid.
+    /// floats and then from sources, those whose mana the rest needs least
+    /// first; one with a cost of its own comes last, and only in the careful
+    /// passes. What is left to plan; none when a part stays unpaid.
     fn plan_parts(&mut self, cost: &ManaCost, work: &mut Work) -> Option<Option<ManaCost>> {
         let mut rest = cost.clone();
         if rest.parts.is_empty() {
@@ -1167,16 +1173,40 @@ impl Planner<'_> {
             };
             left.subtract(&amount);
         }
+        let mut skipped = vec![false; self.sources.len()];
         while let Some(part) = rest.parts.first() {
             work.charge(self.sources.len())?;
             let test = CostPart::Only(part.by);
+            let most = &part.amount;
+            // What a source gives this part and, of the rest, a colored symbol.
+            let gives = |source: &Source<'_>| {
+                let (mut open, mut symbols) = (most.clone(), rest.colored.clone());
+                let mut given = Quantity::zero();
+                for mut fund in source.funds() {
+                    if test.admits(fund.color, fund.from) {
+                        let taken = fund.amount.clone().min(open.clone());
+                        open.subtract(&taken);
+                        fund.amount.subtract(&taken);
+                        given.add(&taken);
+                    }
+                    while !fund.amount.is_zero()
+                        && let Some(at) = symbols.iter().position(|c| *c == fund.color)
+                    {
+                        symbols.swap_remove(at);
+                        fund.amount.subtract(&Quantity::from_u64(1));
+                        given.add(&Quantity::from_u64(1));
+                    }
+                }
+                given
+            };
             let chosen = (self.sources.iter().enumerate())
-                .filter(|(_, source)| {
+                .filter(|(index, source)| {
                     self.open(source)
                         && self.can_use(source)
+                        && !skipped[*index]
                         && source.converts.is_none()
                         && source.payer.is_none()
-                        && source.cost.is_none()
+                        && (source.cost.is_none() || self.careful)
                         && source.tap_other.is_none()
                         && source.energy <= self.energy
                         && source
@@ -1192,6 +1222,7 @@ impl Planner<'_> {
                             source.creature.is_some(),
                             source.creature == Some(CreaturePayer::Other),
                         ),
+                        source.cost.as_ref().map(|_| Reverse(gives(source))),
                         (needed, source.flex),
                         *index,
                     )
@@ -1200,8 +1231,21 @@ impl Planner<'_> {
             let Some(chosen) = chosen else {
                 return Some(None);
             };
+            work.charge(self.used.len() + self.sources[chosen].own.len())?;
+            let mut paid = None;
+            if let Some(own) = self.sources[chosen].cost.clone() {
+                work.charge(self.tapped.len() + self.departed.len())?;
+                let saved = self.save();
+                self.used[self.sources[chosen].object_index] = true;
+                let spent = self.pay_nested(&own, &Kept::default(), work)?;
+                let Some(spent) = spent.filter(|_| self.can_use(&self.sources[chosen])) else {
+                    self.restore(saved);
+                    skipped[chosen] = true;
+                    continue;
+                };
+                paid = Some((own, spent));
+            }
             let source = &self.sources[chosen];
-            work.charge(self.used.len() + source.own.len())?;
             let mut funds = source.funds();
             pay_parts(&mut rest, &mut funds);
             let mut left = BTreeMap::<Color, Quantity>::new();
@@ -1223,7 +1267,7 @@ impl Planner<'_> {
             add_mana(pool, &left);
             self.chosen.push(chosen);
             self.flows.push(Flow {
-                paid: None,
+                paid,
                 made: if source.scoped { BTreeMap::new() } else { left },
                 colors: source.colors.clone(),
                 movable: false,
@@ -1450,7 +1494,25 @@ fn spare(
             }
         }
     }
-    (best.into_iter().chain(by_class)).min_by_key(rank)
+    let mut best = (best.into_iter().chain(by_class)).min_by_key(rank);
+    // The planner takes one source at a time, so it can come to one that costs
+    // more than mana though others pay together.
+    let costly = |found: &Found| found.score[..3].iter().any(|count| *count > 0);
+    if best.as_ref().is_some_and(costly) {
+        let mut work = Work {
+            remaining: Some(MAX_STEPS),
+        };
+        let shunned: [fn(&Source<'_>) -> bool; 2] =
+            [|s| s.costly(), |s| s.sacrifices || s.removes_counters];
+        for shuns in shunned {
+            planner.shuns = shuns;
+            let Some(found) = without(&mut planner, &BTreeSet::new(), &mut work) else {
+                break;
+            };
+            best = (best.into_iter().chain(found)).min_by_key(rank);
+        }
+    }
+    best
 }
 
 /// The life and damage that one offered option of `source` costs. `None`
@@ -2279,7 +2341,7 @@ impl<'a> ManaTaps<'a> {
             waits |= step_effects(trigger.ability.immediate_steps()).0 > ManaSteps::Harmless;
             let production = production.bind_color(chosen_color(trigger.holder));
             let output = production.outputs().next();
-            let mut colors: Vec<Color> = match output.map(|output| &output.colors) {
+            let colors: Vec<Color> = match output.map(|output| &output.colors) {
                 Some(ManaColors::Listed { colors }) => colors.clone(),
                 Some(ManaColors::Produced {}) => types.iter().copied().collect(),
                 _ => vec![],
@@ -2293,9 +2355,12 @@ impl<'a> ManaTaps<'a> {
                 _ => None,
             };
             asks |= !each && colors.len() != 1;
-            if count != Some(1) || each {
-                colors.clear();
-            }
+            // CR 106.1a: how many mana are each named a color of their own.
+            let named = match (count, output.map(|output| output.split)) {
+                (Some(count), Some(ManaSplit::Combination)) => count.min(MAX_ASKED),
+                (Some(1), Some(ManaSplit::One | ManaSplit::Different)) => 1,
+                _ => 0,
+            };
             // Every other recipient is the player who tapped `object`.
             if certain
                 && matched.is_yes()
@@ -2305,11 +2370,11 @@ impl<'a> ManaTaps<'a> {
             {
                 match extra {
                     Some(extra) => made.extend(extra),
-                    None if !colors.is_empty() => asked.push(AskedMana {
+                    None if colors.is_empty() => {}
+                    None => asked.extend((0..named).map(|_| AskedMana {
                         by: trigger.holder.handle.clone(),
-                        colors,
-                    }),
-                    None => {}
+                        colors: colors.clone(),
+                    })),
                 }
             }
         }
