@@ -14613,7 +14613,7 @@
               "type": "null"
             }
           ],
-          "description": "CR 111.3, 605.4a, 613.1f, 731.2a: present for a face-up battlefield\npermanent whose text no one card this row names gives: a token\nwithout a copied card identity, a merged permanent, or a copy of one.\nProved text also has no trigger on tapping for mana, no mana ability\nthat reads power or toughness, takes no abilities or land types away,\nand never reads the colors spent on a spell. Keywords and grants are\nseparate."
+          "description": "CR 111.3, 605.4a, 613.1f, 731.2a: present for a face-up battlefield\npermanent whose text no one card this row names gives: a token\nwithout a copied card identity, a merged permanent, or a copy of one.\nAbsent, too, where it would be unproved but the token's whole text is\na recipe of the card its `creator_oracle_id` names.\nProved text also has no trigger on tapping for mana, no mana ability\nthat reads power or toughness, takes no abilities or land types away,\nand never reads the colors spent on a spell. Keywords and grants are\nseparate."
         },
         "marked_damage": {
           "$ref": "#/$defs/ExactQuantity"
@@ -16834,7 +16834,7 @@
       "additionalProperties": false,
       "properties": {
         "creator_oracle_id": {
-          "description": "The printed card whose Related Card Objects list this recipe token\n(Scryfall `all_parts`, https://scryfall.com/docs/api/cards#related-card-objects),\nso a client can show that token printing. Omitted for a copy of a card\n(see `copied_oracle_id`), a face-down token, or no known creator.\nDisplay only (CR 203.1).",
+          "description": "The printed card whose Related Card Objects list this recipe token\n(Scryfall `all_parts`, https://scryfall.com/docs/api/cards#related-card-objects),\nso a client can show that token printing. Omitted for a copy of a card\n(see `copied_oracle_id`), a face-down token, or no known creator.\nDisplay only (CR 203.1), but for the text `mana_text` leaves to it.",
           "type": [
             "string",
             "null"

@@ -67,6 +67,45 @@ pub struct FaceDownListing {
     pub toughness: Option<Quantity>,
 }
 
+/// Where in its owner's library a card goes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum LibraryPlace {
+    Top,
+    Bottom,
+    /// CR 401.7: `depth` cards from the top, at least 2, or on the bottom of
+    /// a library with fewer cards above it.
+    Nth {
+        depth: u32,
+    },
+    /// CR 701.24c-d: anywhere, as these players then shuffle their libraries,
+    /// even when no card arrives.
+    Shuffled {
+        whose: PlayerExpr,
+    },
+}
+
+/// Who orders cards that go to one place of a library together.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum LibraryOrder {
+    /// CR 401.4: their owner.
+    #[default]
+    Owner,
+    /// The player an effect tells to put them there "in any order". Their
+    /// owner never learns that order.
+    By {
+        player: PlayerExpr,
+    },
+    Random,
+}
+
+impl LibraryOrder {
+    fn is_owner(&self) -> bool {
+        *self == Self::Owner
+    }
+}
+
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "to", rename_all = "snake_case", deny_unknown_fields)]
@@ -96,27 +135,20 @@ pub enum Destination {
     /// CR 400.3: an object goes to its owner's hand, library or graveyard.
     #[serde(deserialize_with = "no_operands")]
     OwnerHand,
-    #[serde(deserialize_with = "no_operands")]
-    OwnerLibraryTop,
-    #[serde(deserialize_with = "no_operands")]
-    OwnerLibraryBottom,
-    /// CR 401.7: `depth` cards from the top of its owner's library, at least
-    /// 2, or on the bottom of a library with fewer cards above it.
-    OwnerLibraryNth { depth: u32 },
-    /// CR 401.4: several objects go to the bottom of their owners' libraries
-    /// in a random order.
-    #[serde(deserialize_with = "no_operands")]
-    OwnerLibraryBottomRandom,
-    /// CR 701.24c: put one object into its owner's library and shuffle it,
-    /// even when the object changes destination or is no longer present.
-    #[serde(deserialize_with = "no_operands")]
-    OwnerLibraryShuffled,
+    Library {
+        at: LibraryPlace,
+        #[serde(default, skip_serializing_if = "LibraryOrder::is_owner")]
+        order: LibraryOrder,
+    },
     /// Search only: choose one found card to enter tapped under the
     /// searcher's control, then put the remainder into the owner's hand.
     #[serde(deserialize_with = "no_operands")]
     OneTappedRestOwnerHand,
     #[serde(deserialize_with = "no_operands")]
     OwnerGraveyard,
+    /// CR 408.3, 903.9: the command zone, for commanders.
+    #[serde(deserialize_with = "no_operands")]
+    Command,
     Battlefield {
         controller: PlayerExpr,
         #[serde(default, skip_serializing_if = "is_false")]
@@ -130,13 +162,11 @@ pub enum Destination {
         attacking: Option<AttackEntry>,
         #[serde(default, skip_serializing_if = "EntryFace::is_front")]
         face: EntryFace,
-    },
-    /// CR 400.7, 611.2c, 614.1a: effects on the entrant's incarnation.
-    BattlefieldWithEffects {
-        controller: PlayerExpr,
-        /// CR 122.6, 614.1c: as on `Battlefield`.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        counters: Vec<EntryCounter>,
+        /// CR 301.5e, 303.4i: the one permanent each entrant enters attached
+        /// to. An Aura that can't enchant it stays where it is; any other
+        /// card that can't be attached enters unattached.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attached: Option<SetExpr>,
         /// CR 611.2e: fixed changes applied with entry to this incarnation.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         changes: Vec<Change>,
@@ -168,6 +198,19 @@ pub enum AttackEntry {
 }
 
 impl Destination {
+    /// CR 110.2a: onto the battlefield under `controller`, as printed.
+    pub const fn battlefield(controller: PlayerExpr) -> Self {
+        Self::Battlefield {
+            controller,
+            tapped: false,
+            counters: vec![],
+            attacking: None,
+            face: EntryFace::Front,
+            attached: None,
+            changes: vec![],
+        }
+    }
+
     /// CR 406.3: plain exile, face up and with no counters.
     pub const fn exile() -> Self {
         Self::Exile {
@@ -176,12 +219,82 @@ impl Destination {
         }
     }
 
+    /// A library place whose owner orders the cards (CR 401.4).
+    pub const fn library(at: LibraryPlace) -> Self {
+        Self::Library {
+            at,
+            order: LibraryOrder::Owner,
+        }
+    }
+
+    /// CR 401.4: on the bottom "in a random order".
+    pub const fn bottom_at_random() -> Self {
+        Self::Library {
+            at: LibraryPlace::Bottom,
+            order: LibraryOrder::Random,
+        }
+    }
+
+    pub const fn shuffled_into(whose: PlayerExpr) -> Self {
+        Self::library(LibraryPlace::Shuffled { whose })
+    }
+
+    /// The player other than their owner who orders cards that go there.
+    pub fn orderer(&self) -> Option<&PlayerExpr> {
+        match self {
+            Self::Library {
+                order: LibraryOrder::By { player },
+                ..
+            } => Some(player),
+            _ => None,
+        }
+    }
+
+    /// The same library place, with `player` ordering the cards.
+    #[must_use]
+    pub fn ordered_by(mut self, player: PlayerExpr) -> Self {
+        if let Self::Library { order, .. } = &mut self {
+            *order = LibraryOrder::By { player };
+        }
+        self
+    }
+
+    pub fn is_top(&self) -> bool {
+        matches!(
+            self,
+            Self::Library {
+                at: LibraryPlace::Top,
+                ..
+            }
+        )
+    }
+
+    /// CR 401.4: whether two cards that go there together need an order.
+    pub fn orders(&self) -> bool {
+        matches!(
+            self,
+            Self::Library {
+                at: LibraryPlace::Top | LibraryPlace::Bottom | LibraryPlace::Nth { .. },
+                order: LibraryOrder::Owner | LibraryOrder::By { .. },
+            }
+        )
+    }
+
+    /// The players who shuffle once the cards are in their libraries.
+    pub fn shuffles(&self) -> Option<&PlayerExpr> {
+        match self {
+            Self::Library {
+                at: LibraryPlace::Shuffled { whose },
+                ..
+            } => Some(whose),
+            _ => None,
+        }
+    }
+
     /// Counters the moved object enters its new zone with (CR 122.6).
     pub fn entry_counters(&self) -> &[EntryCounter] {
         match self {
-            Self::Battlefield { counters, .. }
-            | Self::BattlefieldWithEffects { counters, .. }
-            | Self::Exile { counters, .. } => counters,
+            Self::Battlefield { counters, .. } | Self::Exile { counters, .. } => counters,
             _ => &[],
         }
     }
@@ -203,16 +316,6 @@ pub struct SearchSpec {
     pub group: Option<SearchGroup>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub reveal: bool,
-    /// The searcher's zone the cards come from. Only a library choice is a
-    /// search; a hand or graveyard choice is the instruction's own choice
-    /// at resolution (CR 608.2c-d), which never fails to find.
-    #[serde(default, skip_serializing_if = "SelectionZone::is_library")]
-    pub from: SelectionZone,
-    /// Hand and graveyard only: "may" or "up to", so the chooser may choose
-    /// fewer than `maximum`, including none (CR 608.2d). Otherwise they
-    /// choose as many matching cards as they can up to `maximum`.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub optional: bool,
 }
 
 /// Additional criteria for the cards found in one hidden library search
@@ -228,23 +331,4 @@ pub enum SearchGroup {
     /// Any two found cards share a land type (CR 205.3i), as in "up to two
     /// basic land cards that share a land type". One card forms no pair.
     SharedLandType,
-}
-
-/// The zone of its chooser that a [`SearchSpec`] selects from (CR 400.1).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum SelectionZone {
-    /// A hidden zone even from its owner (CR 401.2, 701.23).
-    #[default]
-    Library,
-    /// Hidden from every other player (CR 402.3).
-    Hand,
-    /// Public (CR 404.2).
-    Graveyard,
-}
-
-impl SelectionZone {
-    pub fn is_library(&self) -> bool {
-        *self == Self::Library
-    }
 }

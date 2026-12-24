@@ -2,7 +2,7 @@ import type { PaidAction } from '@multiverse/game-server-sdk';
 import { commanderTaxMark } from '@multiverse/game-ui/badges';
 import type { PlayCard, PlayFace, PlayStackInfo, PlayStackTarget, PlayZone } from '@multiverse/game-ui';
 import { COLOR_WORDS, faceOf } from './live-faces.ts';
-import { costText } from './live-mana.ts';
+import { costText } from '../mana/cost.ts';
 import { anonymousTrigger, artOf, departedSource, emblemName, namedApart, seatHandle, sourceOracle, type CardImages, type Printings, type View, type VisibleObject } from './live-printings.ts';
 import { MAX_NAMES } from './log-lines.ts';
 

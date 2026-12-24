@@ -239,9 +239,8 @@ fn try_off_battlefield_activation(
             false,
         ));
     }
-    // CR 113.6m, 110.4, 400.4a: a graveyard ability paying one fixed mana or energy
-    // cost, or a hand ability moving its own card, moves that card; only a
-    // permanent card enters the battlefield (CR 702.84a's unearth among
+    // CR 113.6m, 110.4, 400.4a: a graveyard ability with no other use for
+    // its card, or a hand ability moving it, moves that card; only a permanent card enters the battlefield (CR 702.84a's unearth among
     // them), with its back face up when the ability says "transformed".
     let moves_own_card = a.moves_own_zone_card();
     if moves_own_card

@@ -2,7 +2,7 @@ import { useMemo, useState, type Dispatch, type ReactNode, type RefObject, type 
 import { PlayArrowText, PlayManaSymbol, PlayManaText, PlayReplacedCost, TableChoiceRow, type PlayCard, type PlayTableModel } from '@multiverse/game-ui';
 import { seenFaceDown } from '@multiverse/game-ui/badges';
 import { xCost, type DecisionBinding, type DecisionCompletion, type DecisionContext, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
-import { costText } from '../../presentation/live-mana.ts';
+import { costText } from '../../mana/cost.ts';
 import { anyManaText, finishAnswer, poolText, priceText, type PayShape, type Pilot } from '../../decisions/payment.ts';
 import { admitsTablePick, askedPrompt, countTablePick, emptyTableDraft, hasLeft, keepsTargets, namedSlots, noneLabel, noneShort, numberTwins, choiceNote, listNote, noneOf, offeredPass, openingTableDraft, ownTablePicks, pickProgress, promptTableOptions, shortCasts, stepProgress, tableDraftComplete, tableMost, tableSlotOrder, takenSlot, tiedTo, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { chargedNote, draftedPairs, pairTablePick, type PairEnd, type TablePairing } from '../../decisions/table-pairing.ts';

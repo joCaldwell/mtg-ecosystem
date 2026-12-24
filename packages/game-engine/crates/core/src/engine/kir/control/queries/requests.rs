@@ -5,7 +5,8 @@ use std::collections::BTreeSet;
 use mtg_contracts::{
     BasicLandType, ChosenCostAction, ChosenObjectCost, Color, ObjectCost,
     kir::{
-        ChoiceDomain, CreatureType, Node, Pred, ResolutionCost, SetExpr, ValueDomain, ValueKind,
+        CardPick, ChoiceDomain, CreatureType, Node, Pred, ResolutionCost, SetExpr, ValueDomain,
+        ValueKind,
     },
 };
 
@@ -330,28 +331,45 @@ fn object_pick_request(
     minimum: usize,
     maximum: usize,
 ) -> Result<Option<Decision<Rules>>, String> {
-    let (objects, minimum, maximum) =
-        offered_pick(txn, task, txn.node_at(task)?.0, remaining, minimum, maximum)?;
+    let node = txn.node_at(task)?.0;
+    let (objects, minimum, maximum) = offered_pick(txn, task, node, remaining, minimum, maximum)?;
     let candidates: Vec<_> = objects
         .into_iter()
         .map(|object| Candidate::Object { object })
         .collect();
     let bound = |n| u32::try_from(n).map_err(|_| "too many public candidates");
-    Ok(if candidates.is_empty() {
-        None
-    } else {
-        Some(txn.pick(
+    let cards = node.card_pick();
+    if cards.as_ref().is_some_and(CardPick::ordered) && maximum > 1 {
+        return Ok(Some(txn.order(
             player,
-            if minimum == 1 && maximum == 1 {
-                Reason::ResolveObjectChoice
+            if cards.is_some_and(|cards| cards.beneath()) {
+                Reason::OrderLibraryBottom
             } else {
-                Reason::ResolveEntityChoice
+                Reason::OrderLibraryTop
             },
             candidates,
-            bound(minimum)?,
             bound(maximum)?,
-        ))
-    })
+        )));
+    }
+    Ok(
+        if candidates.is_empty() && !cards.as_ref().is_some_and(CardPick::hidden) {
+            None
+        } else {
+            Some(txn.pick(
+                player,
+                if cards.is_some() {
+                    Reason::ResolveCardChoice
+                } else if minimum == 1 && maximum == 1 {
+                    Reason::ResolveObjectChoice
+                } else {
+                    Reason::ResolveEntityChoice
+                },
+                candidates,
+                bound(minimum)?,
+                bound(maximum)?,
+            ))
+        },
+    )
 }
 
 fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>, String> {

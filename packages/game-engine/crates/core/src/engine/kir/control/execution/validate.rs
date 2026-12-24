@@ -370,8 +370,7 @@ fn validate_ask_stage(
             },
         ) if !matches!(from, SetExpr::Revealed { var, .. } if inspected_pick(task, node, *var))
             && minimum <= maximum
-            && !remaining.is_empty()
-            && *maximum > 0
+            && (*maximum > 0 || node.card_pick().is_some_and(|pick| pick.hidden()))
             && remaining.iter().collect::<BTreeSet<_>>().len() == remaining.len() =>
         {
             validate_pick_stage(

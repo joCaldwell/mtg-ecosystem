@@ -55,6 +55,7 @@ pub(crate) fn validate_body(
     };
     let lasting = body.any_node(&mut |node| match node {
         Node::Delayed { .. } | Node::Reflexive { .. } => true,
+        Node::Do(verb) if verb.entry_changes().is_some() => true,
         Node::Do(verb) => matches!(
             verb,
             Verb::Continuous(_)
@@ -67,10 +68,6 @@ pub(crate) fn validate_body(
                 | Verb::CreateEmblem { .. }
                 | Verb::ExchangeLife { .. }
                 | Verb::ExchangeControl { .. }
-                | Verb::Move {
-                    to: Destination::BattlefieldWithEffects { .. },
-                    ..
-                }
         ),
         _ => false,
     });

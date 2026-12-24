@@ -32,6 +32,9 @@ pub enum OwnKnowledgeAction {
     LibraryOrdered {
         top: Vec<RememberedCard>,
     },
+    /// Another player put cards of this library on its top in an order its
+    /// owner doesn't know (CR 701.20e).
+    LibraryTopReordered,
     LibrarySelected {
         bottom: Vec<RememberedCard>,
     },
@@ -237,6 +240,7 @@ pub fn known_suffix(
         match action {
             OwnKnowledgeAction::HiddenAway
             | OwnKnowledgeAction::LibraryOrdered { .. }
+            | OwnKnowledgeAction::LibraryTopReordered
             | OwnKnowledgeAction::LibrarySelected { .. }
             | OwnKnowledgeAction::Scry { .. }
             | OwnKnowledgeAction::Surveil { .. }

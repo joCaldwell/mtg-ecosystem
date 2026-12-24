@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { decodeHandles, PlayArrow, PlayManaChips, PlayManaReserve, PlayManaSymbol, PlayManaText, spokenMana, usePlay, type PlayCard, TableAction, TableActions, type PlayManaPool } from '@multiverse/game-ui';
 import { anyManaText, hybridToken, type PayShape } from '../../decisions/payment.ts';
-import { costSymbols, costText, partKey, partWords } from '../../presentation/live-mana.ts';
+import { costSymbols, costText, partKey } from '../../mana/cost.ts';
+import { partWords } from '../../presentation/live-mana.ts';
 import type { View } from '../../presentation/live-printings.ts';
 import type { LivePayment } from './use-live-payment.ts';
 import styles from './PaymentStrip.module.css';

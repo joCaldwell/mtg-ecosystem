@@ -411,9 +411,7 @@ pub fn move_result_zone(to: &Destination) -> Option<ZoneExpr> {
         Destination::Exile { .. }
         | Destination::ExileUntilSourceLeaves
         | Destination::ExileLinkedToSource { .. } => Some(ZoneExpr::Exile),
-        Destination::Battlefield { .. } | Destination::BattlefieldWithEffects { .. } => {
-            Some(ZoneExpr::Battlefield)
-        }
+        Destination::Battlefield { .. } => Some(ZoneExpr::Battlefield),
         _ => None,
     }
 }

@@ -205,6 +205,8 @@ pub(super) fn ninjutsu(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                         side: None,
                     },
                 }),
+                attached: None,
+                changes: vec![],
             },
         },
         i.block,
@@ -311,8 +313,6 @@ fn search_to_hand(quality: Vec<kir::Atom>, block: u32) -> [Instruction; 2] {
                     maximum: Amount::fixed(1),
                     to: kir::Destination::OwnerHand,
                     reveal: true,
-                    from: kir::SelectionZone::Library,
-                    optional: false,
                 },
             },
             block,
@@ -513,6 +513,8 @@ pub(super) fn craft(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
             tapped: false,
             counters: vec![],
             attacking: None,
+            attached: None,
+            changes: vec![],
         },
     });
     let program = SpellProgram::instructions(SpellTiming::MainPhase)

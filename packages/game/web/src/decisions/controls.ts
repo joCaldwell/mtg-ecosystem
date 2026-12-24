@@ -1,6 +1,6 @@
 import type { DecisionContext, Decision, Answer } from '@multiverse/game-server-sdk';
 import { parseQuantity } from './quantity.ts';
-import { costTotal } from '../presentation/live-mana.ts';
+import { costTotal } from '../mana/cost.ts';
 import { priceText } from './payment.ts';
 export type { DecisionContext } from '@multiverse/game-server-sdk';
 
