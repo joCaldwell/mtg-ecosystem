@@ -196,7 +196,10 @@ function ChangeRow({ change, agent, verdict, reason, busy, onVerdict, onReason }
         {change.cuts.map((cut) => <Cardlet key={cut.id} item={cut} out />)}
         {change.cuts.length > 0 && change.adds.length > 0 && <Arrow />}
         {change.adds.map((add) => <Cardlet key={add.id} item={add} />)}
-        {change.adds.length === 0 && <span className={styles.where}>{change.cuts.every((c) => c.to_maybe) ? "to Maybe" : "out"}</span>}
+        {change.items.filter(i => i.action === "printing").map(i => <div key={i.id}>
+          <b>{i.card_name}</b> · {i.printings?.map(p => `${p.quantity} × ${p.set} #${p.number} ${p.finish}`).join(", ") || "Use default printing"}
+        </div>)}
+        {change.cuts.length > 0 && change.adds.length === 0 && <span className={styles.where}>{change.cuts.every((c) => c.to_maybe) ? "to Maybe" : "out"}</span>}
       </div>
       <div className={styles.decide} role="group" aria-label={label}>
         <button type="button" className={styles.keep} aria-pressed={verdict === "keep"} disabled={busy} onClick={() => onVerdict("keep")}>Keep</button>
@@ -257,6 +260,7 @@ function ReceiptView({ receipt, busy, onUndo }: { receipt: Receipt; busy: boolea
 }
 
 function Phrase({ p }: { p: ChangePhrase }): ReactNode {
+  if (p.printing) return <>Printing for {p.printing}</>;
   if (p.add && p.cut) return <><span className={styles.add}>+ {p.add}</span> for <span className={styles.cut}>{p.cut}</span>{p.maybe && " (to Maybe)"}</>;
   if (p.add) return <span className={styles.add}>+ {p.add}</span>;
   return <><span className={styles.cut}>− {p.cut}</span>{p.maybe && " to Maybe"}</>;
@@ -264,6 +268,7 @@ function Phrase({ p }: { p: ChangePhrase }): ReactNode {
 
 /** A phrase in plain words, for labels and the skipped list. */
 function phraseWords(p: ChangePhrase): string {
+  if (p.printing) return `Printing for ${p.printing}`;
   if (p.add && p.cut) return `${p.add} for ${p.cut}`;
   if (p.add) return `adding ${p.add}`;
   return `${p.maybe ? "moving" : "cutting"} ${p.cut}${p.maybe ? " to Maybe" : ""}`;

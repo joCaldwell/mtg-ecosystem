@@ -208,9 +208,9 @@ struct Planner<'a> {
     /// Whether what makes only {C} pays generic mana before what makes a
     /// color: nothing else the seat holds asks for {C}.
     colorless_first: bool,
-    /// The most symbols of each color that one other card in the seat's own
-    /// hand asks for.
-    hand: BTreeMap<Color, usize>,
+    /// The most symbols of each color that one other card asks for, in the
+    /// seat's own hand or usable from its graveyard.
+    later: BTreeMap<Color, usize>,
 }
 pub fn repeated_amount(
     operand: &Amount,
@@ -778,10 +778,10 @@ impl Planner<'_> {
                     && self.has_output(source, deficit)
             };
             let short = self.short_of(cost, nested);
-            // How far the open sources of a color that the hand asks for fall
+            // How far the open sources of a color that others ask for fall
             // short of it.
             let mut asked = BTreeMap::new();
-            for (color, need) in &self.hand {
+            for (color, need) in &self.later {
                 work.charge(self.sources.len())?;
                 let able: BTreeSet<_> = (self.sources.iter())
                     .filter(|source| self.open(source) && source.colors.contains(color))
@@ -2420,7 +2420,7 @@ fn plan_quote(
         by_class: false,
         targets: BTreeSet::new(),
         colorless_first: false,
-        hand: BTreeMap::new(),
+        later: BTreeMap::new(),
     };
     planner
         .plan_cost(cost, &mut Work::default())?

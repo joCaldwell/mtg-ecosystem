@@ -1,0 +1,6 @@
+.mark { color: var(--muted); font-size: var(--text-2xs); font-weight: normal; flex: none; white-space: nowrap; }
+.mark span { color: var(--brand); }
+.link { color: inherit; }
+.link:hover { text-decoration: underline; }
+.choices { display: grid; gap: var(--s-4); justify-items: start; font-size: var(--text-sm); }
+.choices span { display: block; color: var(--muted); }
