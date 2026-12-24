@@ -15,7 +15,7 @@ use kir::{
 };
 
 pub(super) use casts::{
-    entry_paid, kicked_cost, reference, spell_cast, trigger_cast, trigger_reads_cast,
+    entry_paid, kicked_cost, reference, spell_cast, spend_only, trigger_cast, trigger_reads_cast,
 };
 pub(crate) use casts::{mana_spent, own_paid, paid_cost_read, spent_amount};
 pub(crate) use history::{history_amount, player_history, reads_player_history};

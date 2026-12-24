@@ -1,7 +1,7 @@
 //! View-owned display types and IR-to-display formatters.
 //! Keeps wire schemas independent of Card IR enums and ASTs.
 use super::*;
-use mtg_contracts::{ManaUntil, SourceMark};
+use mtg_contracts::{ManaUntil, SourceMark, mana_spend::Fund};
 
 pub(crate) fn is_zero_u8(value: &u8) -> bool {
     *value == 0
@@ -506,8 +506,7 @@ impl VisibleCharacteristics {
         if let Some(value) = &self.front_face_mana_value {
             return value.clone();
         }
-        let mut value = self.mana_cost.generic.clone();
-        value.add(&Quantity::from(self.mana_cost.colored.len() as i64));
+        let mut value = self.mana_cost.total();
         for symbol in &self.hybrid_mana {
             value.add(&symbol.mana_value());
         }
@@ -610,6 +609,14 @@ impl VisibleMana {
     /// The key of mana that nothing sets apart.
     pub fn plain_key(color: Color) -> String {
         format!("{color:?}")
+    }
+
+    pub fn fund(&self) -> Fund {
+        Fund {
+            color: self.color,
+            from: self.marks.iter().copied().collect(),
+            amount: self.amount.clone(),
+        }
     }
 
     /// Mana that nothing sets apart.
@@ -1084,18 +1091,11 @@ pub fn card_type_name_label(kind: mtg_contracts::kir::CardTypeName) -> String {
 
 /// Display text for a `ManaCost` (`"{1}{G}"`, matches `decisions/payment.ts` `costText`).
 pub fn mana_cost_text(cost: &ManaCost) -> String {
-    let mut out = String::new();
-    if cost.generic != Quantity::zero() || cost.colored.is_empty() {
-        out.push('{');
-        out.push_str(&cost.generic.to_string());
-        out.push('}');
+    if cost.is_zero() {
+        "{0}".into()
+    } else {
+        cost.symbols()
     }
-    for color in &cost.colored {
-        out.push('{');
-        out.push_str(color_code(*color));
-        out.push('}');
-    }
-    out
 }
 
 pub fn color_code(color: Color) -> &'static str {

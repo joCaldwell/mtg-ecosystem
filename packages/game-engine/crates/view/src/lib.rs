@@ -29,7 +29,7 @@ pub use pay_options::equivalent_payments;
 pub use pay_split::ManaRun;
 pub use pay_staged::{
     Around, AskedMana, Debt, FundedSource, MadeMana, ManaFrom, ManaUses, PaidMana, PaymentProgress,
-    PlannedMana, ReservePick, ReserveUse, StagedPayment, Staging, SureMana, UsableMana, only_spend,
-    wanted_colors,
+    PlannedMana, ReservePick, ReserveUse, StagedPayment, Staging, SureMana, UsableMana, made_by,
+    only_spend, wanted_colors,
 };
 pub use payment_choices::distinct_payment_choices;

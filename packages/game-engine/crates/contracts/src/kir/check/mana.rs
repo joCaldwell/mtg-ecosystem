@@ -7,8 +7,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::{
-    CardKind, Definition, HybridPayment, Instruction, ManaAbility, ManaColors, ManaCost,
-    ManaOutput, ManaProduction, ManaSplit,
+    CardKind, Definition, HybridPayment, Instruction, ManaAbility, ManaColors, ManaOutput,
+    ManaProduction, ManaSplit,
 };
 
 pub(super) struct Mana;
@@ -380,9 +380,8 @@ pub(crate) fn mana_production_supported(production: &ManaProduction) -> bool {
 /// forever).
 pub fn immediate_mana_payment_supported(ability: &ManaAbility) -> bool {
     let costs = &ability.costs;
-    let free = ability.hybrid_mana.is_empty()
-        && (costs.mana_only())
-            .is_some_and(|cost| cost.generic == Quantity::zero() && cost.colored.is_empty());
+    let free =
+        ability.hybrid_mana.is_empty() && (costs.mana_only()).is_some_and(|cost| cost.is_zero());
     costs.validate_terms(FunctioningZone::Battlefield, true)
         && !(costs.energy().is_some() && !ability.hybrid_mana.is_empty())
         // CR 601.2b, 601.2g-h: "{1}, Remove X counters": X is announced, then
@@ -442,14 +441,9 @@ pub(crate) fn check_printed_mana(d: &Definition, a: &ManaAbility) -> Result<(), 
     // announced before the nested payment; a Phyrexian life alternative is
     // not admitted on a mana ability.
     if !a.hybrid_mana.iter().all(|symbol| {
-        matches!(symbol.colors, [HybridPayment::Mana(x), HybridPayment::Mana(y)]
+        matches!(symbol.colors[..], [HybridPayment::Mana(x), HybridPayment::Mana(y)]
             if x != y && x != Color::C && y != Color::C)
-    }) || a.costs.mana().is_some_and(|m| {
-        *m == ManaCost {
-            generic: Quantity::zero(),
-            colored: vec![],
-        }
-    }) && !a.hybrid_mana.is_empty()
+    }) || a.costs.mana().is_some_and(|m| m.is_zero()) && !a.hybrid_mana.is_empty()
     {
         return mana_cell("hybrid");
     }

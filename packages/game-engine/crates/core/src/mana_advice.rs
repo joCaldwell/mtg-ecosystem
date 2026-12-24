@@ -6,12 +6,12 @@ use crate::query::{
     production::{TextLoss, text_loss},
 };
 use mtg_contracts::kir::{Amount, Atom, Lasting, Layer, Open, Pred, Ref, Scope, SetExpr, ZoneExpr};
-use mtg_contracts::mana_spend::{Kept, spend, spend_keeping};
+use mtg_contracts::mana_spend::{Fund, Kept, spend, spend_keeping};
 use mtg_contracts::predefined_tokens::PrintedAbilities;
 use mtg_contracts::{
     ActivatedAbility, CardKind, Catalog, ChosenCostAction, Color, CostTerm, Definition, FaceLayout,
     FunctioningZone, ManaAbility, ManaColors, ManaCost, ManaOutput, ManaProduction, ManaSplit,
-    ObjectCost, Quantity, StaticEffect, basic_land_color,
+    ObjectCost, Quantity, SourceMarks, StaticEffect, basic_land_color,
 };
 use mtg_view::{
     CreaturePayer, GrantedAbilityId, ManaAbilityIdentity, ManaText, ObjectHandle, PermittedView,
@@ -83,6 +83,10 @@ pub struct PlannedMana {
 }
 struct Source<'a> {
     energy: Quantity,
+    /// What the payment asks of a mana's source that this one is, and the mana
+    /// it makes itself: a trigger's or replacement's isn't its own.
+    from: SourceMarks,
+    own: Vec<Color>,
     object_index: usize,
     ability: Option<ManaAbilityIdentity>,
     offer: Option<(u32, u32)>,
@@ -173,6 +177,9 @@ struct Planner<'a> {
     counters_removed: bool,
     pool: BTreeMap<Color, Quantity>,
     scoped_mana: BTreeMap<Color, Quantity>,
+    /// The mana that floats before the plan, and whether it is scoped; only
+    /// where a part of the cost has a test for it.
+    floating: Vec<(bool, Fund)>,
     /// Pooled mana set aside for the coloured symbols of a cost whose
     /// sources are being paid for; empty while only the outer cost is open.
     held: BTreeMap<Color, Quantity>,
@@ -248,13 +255,6 @@ fn add_mana(pool: &mut BTreeMap<Color, Quantity>, made: &BTreeMap<Color, Quantit
     }
 }
 
-/// How much mana pays `cost`.
-fn mana_value(cost: &ManaCost) -> Quantity {
-    let mut value = cost.generic.clone();
-    value.add(&Quantity::from(cost.colored.len() as i64));
-    value
-}
-
 /// The mana one activation makes per unit of its amount.
 fn output_symbols<'s>(source: &'s Source<'_>, color: &'s Option<Color>) -> &'s [Color] {
     match &source.makes {
@@ -267,6 +267,21 @@ impl Source<'_> {
     /// It is sacrificed, loses counters, or costs life or damage.
     fn costly(&self) -> bool {
         self.sacrifices || self.removes_counters || self.harm
+    }
+
+    /// Its fixed mana, one by one, by what made it.
+    fn funds(&self) -> Vec<Fund> {
+        let Makes::Fixed { symbols } = &self.makes else {
+            return vec![];
+        };
+        let mana = mtg_view::made_by(symbols, &self.own, self.from);
+        (mana.into_iter())
+            .map(|(color, from)| Fund {
+                color,
+                from,
+                amount: self.amount.clone(),
+            })
+            .collect()
     }
 
     fn makes_several(&self) -> bool {
@@ -460,7 +475,7 @@ impl Planner<'_> {
 
     /// How much more mana `cost` needs, whatever its colors.
     fn short_of(&self, cost: &ManaCost, nested: bool) -> Quantity {
-        let mut short = mana_value(cost);
+        let mut short = cost.total();
         for amount in self.open_mana(nested).values() {
             short.subtract(amount);
         }
@@ -776,7 +791,7 @@ impl Planner<'_> {
                         pays.add(&output);
                         pays.multiply(&Quantity::from(symbols.len() as i64));
                         if let Some(own) = &source.cost {
-                            pays.subtract(&mana_value(own));
+                            pays.subtract(&own.total());
                         }
                         pays = pays.min(short.clone());
                     }
@@ -2267,6 +2282,8 @@ fn plan_quote(
                     sources.push(Source {
                         object_index,
                         energy: ability.costs.energy().cloned().unwrap_or_default(),
+                        from: SourceMarks::NONE,
+                        own: vec![],
                         ability: Some(identity.clone()),
                         offer: None,
                         scoped: false,
@@ -2307,6 +2324,8 @@ fn plan_quote(
                 sources.push(Source {
                     object_index,
                     energy: Quantity::zero(),
+                    from: SourceMarks::NONE,
+                    own: vec![],
                     ability: Some(ManaAbilityIdentity::Intrinsic { color }),
                     offer: None,
                     scoped: false,
@@ -2343,6 +2362,7 @@ fn plan_quote(
     }
     let mut planner = Planner {
         energy,
+        floating: vec![],
         catalog,
         view,
         reserved,

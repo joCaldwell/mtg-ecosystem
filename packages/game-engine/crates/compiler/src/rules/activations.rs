@@ -139,10 +139,7 @@ pub(crate) fn lower_remove_counter_cost(
 }
 
 fn zero_cost() -> ManaCost {
-    ManaCost {
-        generic: Quantity::zero(),
-        colored: vec![],
-    }
+    ManaCost::default()
 }
 
 /// CR 106.4, 608.2h: a repeated bundle of one mana type counts the set once.

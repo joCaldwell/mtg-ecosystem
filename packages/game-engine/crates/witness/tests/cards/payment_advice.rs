@@ -322,6 +322,12 @@ fn payment_advice_pays_what_it_names() {
         record!(witness_only "38538aff-b6f9-4c30-992e-7fd78da3c44a"),
     ];
     let grow = "cast 0; t 2; pay 2,3; settle; to_main 1; to_main 0; cast 1";
+    let tested = [
+        record!("5607bc18-f3b7-40b0-b97d-2e06affa99ac"),
+        record!("8de3eabe-9a8f-4865-beef-a4888c081d39"),
+        record!("5b2460a5-6ae5-4cad-ba94-1a9e98e6e4c0"),
+        record!("43dac6fa-4cdf-49ec-9e11-2e5e8f9f928b"),
+    ];
     for (cards, board, steps, after) in [
         (
             &[
@@ -855,6 +861,19 @@ fn payment_advice_pays_what_it_names() {
             "cast 0",
             "",
         ),
+        (
+            // CR 107.4h: the snow lands are held for {S}{S}.
+            &tested[..],
+            "any; 0B Chillerpillar; 0B Training Grounds; 0B Snow-Covered Island*2; 0B Island*2",
+            "act 0",
+            "",
+        ),
+        (
+            &tested[..],
+            "any; 0H Myr Superion; 0B Swamp*2; 0B Llanowar Elves*2",
+            "cast 0",
+            "",
+        ),
     ] {
         let mut g = setup(cards, board);
         exec(&mut g, steps);
@@ -1308,6 +1327,8 @@ fn mana_hints_for_filter_lands_ward_and_x() {
     let highest = |x: i64| Some(ManaHint::HighestX { x: x.into() });
     let ballista = &[record!("4b515bb0-f275-4400-8032-3173b799ab40")][..];
     let mutation = &[record!("2dbe8aaa-2e34-4552-8da7-cf8ecbbaa7b6")][..];
+    let rats = &[record!("104095ed-55e3-408e-bf70-4fe06bb16d2f")][..];
+    let golem = &[record!("29b925e9-1e98-471c-9b23-e0372ac86485")][..];
     let daze = &[record!("70486bee-6ee7-41ea-b834-8caf4699302b")][..];
     let island = "any; 0H Daze; 0H Grizzly Bears; 0B Forest*2; 0B Island";
     let second = format!("{island}; 0B Island");
@@ -1331,6 +1352,19 @@ fn mana_hints_for_filter_lands_ward_and_x() {
             "0H Biomass Mutation; 0B Forest*5",
             "cast 0",
             highest(3),
+        ),
+        (
+            rats,
+            "0B Crypt Rats; 0B Swamp*2; 0B Forest*2",
+            "act 0",
+            highest(2),
+        ),
+        // CR 107.4h: no source of theirs is snow.
+        (
+            golem,
+            "any; 0H Icehide Golem; 0B Island*2",
+            "cast 0",
+            short(),
         ),
         (ward, guard, "cast 0; t 2; pay 1; choice; opt y", short()),
         // CR 118.12: the offer says so already, whoever's turn it is.
@@ -1769,10 +1803,7 @@ fn two_picks_for_one_source_pay_together() {
     let Shape::Pay { cost, pool, .. } = &decision.shape else {
         panic!("mana to make")
     };
-    let own = mtg_contracts::ManaCost {
-        generic: 2.into(),
-        colored: vec![],
-    };
+    let own = mtg_contracts::ManaCost::new(2, vec![]);
     let mut run = mtg_core::ManaRun::new(&staging);
     run.activated(&source);
     run.reached(Some(&source));

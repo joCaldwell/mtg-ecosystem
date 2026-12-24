@@ -325,10 +325,7 @@ pub(crate) fn declaration_cost(
     let (mana, hybrid_mana, multiplier) = match (x, each) {
         (Some(_), Some(_)) => return Err(named.gap("declaration-cost:scope")),
         (Some(x), None) => {
-            let one = ManaCost {
-                generic: 1.into(),
-                colored: vec![],
-            };
+            let one = ManaCost::new(1, vec![]);
             (one, vec![], Some(x))
         }
         (None, each) => {

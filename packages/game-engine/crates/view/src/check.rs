@@ -2,6 +2,7 @@
 use super::shape::*;
 use crate::Space;
 use mtg_contracts::Quantity;
+use mtg_contracts::mana_spend::{Fund, past_parts};
 use mtg_contracts::{Color, ManaCost};
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -121,8 +122,7 @@ impl<S: Space> Shape<S> {
                 Answer::Pay { pay },
             ) => {
                 let units = pay.spending().ok_or("expected spend allocation")?;
-                let total = spent_colors(&pool.0, units)?;
-                validate_selected_mana_cost(cost, &total)
+                validate_selected_mana_cost(cost, spent_mana(&pool.0, units)?)
             }
             _ => Err("answer outside decision shape".into()),
         }
@@ -369,14 +369,14 @@ impl<S: Space> Shape<S> {
 }
 
 /// The colors of `units`, which `pool` must hold.
-pub fn spent_colors(
+fn spent_mana(
     pool: &[crate::VisibleMana],
     units: &[crate::GroupSpend],
-) -> Result<BTreeMap<Color, Quantity>, String> {
+) -> Result<Vec<Fund>, String> {
     if units.windows(2).any(|pair| pair[0].group >= pair[1].group) {
         return Err("mana allocation must use distinct ordered groups".into());
     }
-    let mut totals = BTreeMap::<Color, Quantity>::new();
+    let mut spent = vec![];
     for unit in units {
         let mana = pool
             .get(unit.group as usize)
@@ -384,9 +384,12 @@ pub fn spent_colors(
         if !unit.amount.is_positive() || unit.amount > mana.amount {
             return Err("invalid mana amount".into());
         }
-        totals.entry(mana.color).or_default().add(&unit.amount);
+        spent.push(Fund {
+            amount: unit.amount.clone(),
+            ..mana.fund()
+        });
     }
-    Ok(totals)
+    Ok(spent)
 }
 
 fn within(len: usize, min: u32, max: u32) -> bool {
@@ -473,8 +476,9 @@ fn check_allocation(
 }
 pub fn validate_selected_mana_cost(
     cost: &ManaCost,
-    spending: &BTreeMap<Color, Quantity>,
+    spending: impl IntoIterator<Item = Fund>,
 ) -> Result<(), String> {
+    let (cost, spending) = past_parts(cost.clone(), spending);
     let mut total = Quantity::zero();
     for amount in spending.values() {
         total.add(amount);
@@ -485,7 +489,8 @@ pub fn validate_selected_mana_cost(
         required.entry(*color).or_default().add(&Quantity::from(1));
         exact_total.add(&Quantity::from(1));
     }
-    if total != exact_total
+    if !cost.parts.is_empty()
+        || total != exact_total
         || required
             .iter()
             .any(|(color, count)| spending.get(color).cloned().unwrap_or_default() < *count)

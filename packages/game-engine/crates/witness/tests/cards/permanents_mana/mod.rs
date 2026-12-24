@@ -5,6 +5,7 @@ mod mana_base_tests;
 mod mana_steps;
 mod spend_rules;
 mod spent_mana;
+mod tested_costs;
 
 mod untap_tests;
 

@@ -386,19 +386,16 @@ fn keyword_text(
 
 /// Whether two costs ask for the same mana, in whatever order each lists it.
 fn same_mana(a: &ManaCost, b: &ManaCost) -> bool {
-    let colored = |cost: &ManaCost| {
-        let mut colored = cost.colored.clone();
-        colored.sort();
-        colored
+    let sorted = |cost: &ManaCost| {
+        let mut cost = cost.clone();
+        cost.colored.sort();
+        cost.parts.sort_by_key(|part| (part.by, part.reducible));
+        cost
     };
-    a.generic == b.generic && colored(a) == colored(b)
+    sorted(a) == sorted(b)
 }
 
 /// Printed symbol text for a mana cost, generic first; empty for no mana.
 pub(super) fn mana_symbols(mana: &ManaCost) -> String {
-    let generic = (mana.generic != Quantity::zero()).then(|| format!("{{{}}}", mana.generic));
-    generic
-        .into_iter()
-        .chain(mana.colored.iter().map(|color| format!("{{{color:?}}}")))
-        .collect()
+    mana.symbols()
 }

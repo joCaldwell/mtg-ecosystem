@@ -38,6 +38,7 @@ pub(super) fn lower(
                     of: Ref::BoundVar { id: x.id() },
                 },
                 colored: vec![],
+                parts: vec![],
                 hybrid_mana: vec![],
                 contains_x: false,
             }),

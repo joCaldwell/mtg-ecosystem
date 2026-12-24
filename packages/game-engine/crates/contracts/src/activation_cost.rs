@@ -136,8 +136,7 @@ impl CostTerm {
         match &mut term {
             _ if times == 1 => {}
             Self::Mana { cost } => {
-                cost.generic.multiply(&Quantity::from(i64::from(times)));
-                cost.colored = cost.colored.repeat(times as usize);
+                *cost = cost.times(&Quantity::from(i64::from(times))).ok()?;
             }
             Self::PayLife { amount } => amount.multiply(&Quantity::from(i64::from(times))),
             Self::Object {
@@ -411,7 +410,7 @@ impl<A: LifeAmount> ActivationCost<A> {
         let mut seen = [false; 9];
         for term in &self.0 {
             let (slot, valid) = match term {
-                CostTerm::Mana { cost } => (0, !cost.generic.is_negative()),
+                CostTerm::Mana { cost } => (0, cost.is_valid()),
                 CostTerm::TapSource => (1, battlefield),
                 CostTerm::Object {
                     cost: ObjectCost::Source { action },
@@ -564,10 +563,7 @@ impl<A: LifeAmount> ActivationCost<A> {
     }
 
     pub fn fixed_mana(&self) -> ManaCost {
-        self.mana().cloned().unwrap_or_else(|| ManaCost {
-            generic: Quantity::zero(),
-            colored: vec![],
-        })
+        self.mana().cloned().unwrap_or_default()
     }
 
     pub fn taps_source(&self) -> bool {

@@ -39,10 +39,7 @@ fn reduce_generic_cast_cost(multiplier: kir::Amount) -> StaticAbility {
                 affects: Scope::Source,
                 caster: PlayerExpr::static_controller(),
                 change: SpellCostChange::Reduce {
-                    mana: ManaCost {
-                        generic: 1.into(),
-                        colored: vec![],
-                    },
+                    mana: ManaCost::new(1, vec![]),
                     floor: false,
                     colored_only: false,
                 },

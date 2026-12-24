@@ -109,6 +109,10 @@ fn search_chosen_funding(
         return Ok(FundingVerdict::Shortfall);
     };
     let mana = &use_on.due(mana);
+    // The proof counts mana by color alone.
+    if !mana.parts.is_empty() {
+        return Ok(FundingVerdict::Unproven);
+    }
     let initial = ManaShortfall::new(mana, &txn.mana_payment_pool(player, &use_on)?.available());
     if initial.paid() {
         return Ok(FundingVerdict::Funded);
@@ -183,7 +187,8 @@ fn search_chosen_funding(
     let could_start = priced
         .iter()
         .any(|(price, ability): &(ManaCost, ManaAbility)| {
-            mtg_contracts::mana_spend::payment(price, &upper_pool).is_some()
+            (!price.parts.is_empty()
+                || mtg_contracts::mana_spend::payment(price, &upper_pool).is_some())
                 && ability.hybrid_mana.iter().all(|symbol| {
                     symbol
                         .colors

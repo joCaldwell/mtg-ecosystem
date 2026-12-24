@@ -18,6 +18,11 @@ impl RulesTxn {
         credit_mana_production(self, player, source, cause, units, activation)
     }
 
+    /// CR 106.3: what mana that `source` makes now remembers of it.
+    pub(super) fn source_marks(&self, source: ObjectId) -> Result<SourceMarks, String> {
+        Ok(SourceMarks::of(&*self.structural_characteristics(source)?))
+    }
+
     #[inline]
     pub(super) fn produce_mana_units(
         &mut self,
@@ -124,7 +129,7 @@ pub(in crate::engine) fn units_made(
     units: Vec<(Color, Quantity)>,
 ) -> Result<ManaUnits, String> {
     let from = if txn.current(source).is_ok() {
-        SourceMarks::of(&*txn.structural_characteristics(source)?)
+        txn.source_marks(source)?
     } else {
         (last_known::departed(txn, source).or(last)).map_or(SourceMarks::NONE, |facts| {
             SourceMarks::of(&facts.characteristics)

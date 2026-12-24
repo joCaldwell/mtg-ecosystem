@@ -3,7 +3,7 @@
 //! and one list of units says what a pool holds, what was made, spent, given
 //! back and remembered.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use crate::{CardKind, Characteristics, Color, ManaUnitRule, Quantity};
+use crate::{CardKind, Characteristics, Color, ManaPart, ManaUnitRule, Quantity, mana_spend::Fund};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -129,6 +129,17 @@ pub struct ManaTest {
     pub from: Option<SourceMark>,
 }
 
+impl ManaPart {
+    /// CR 107.4h: one {S}.
+    pub fn snow() -> Self {
+        Self {
+            amount: 1.into(),
+            by: ManaTest::from(SourceMark::Snow),
+            reducible: false,
+        }
+    }
+}
+
 impl ManaTest {
     pub const ANY: Self = Self {
         colors: ManaTypes(0),
@@ -162,8 +173,12 @@ impl ManaTest {
     }
 
     pub fn admits(&self, kind: &ManaKind) -> bool {
-        (self.colors.is_empty() || self.colors.contains(kind.color))
-            && self.from.is_none_or(|mark| kind.from.contains(mark))
+        self.admits_from(kind.color, kind.from)
+    }
+
+    pub fn admits_from(&self, color: Color, from: SourceMarks) -> bool {
+        (self.colors.is_empty() || self.colors.contains(color))
+            && self.from.is_none_or(|mark| from.contains(mark))
     }
 }
 
@@ -400,6 +415,14 @@ impl ManaUnits {
             sum.add(&unit.amount);
         }
         sum
+    }
+
+    pub fn funds(&self) -> impl Iterator<Item = Fund> {
+        self.0.iter().map(|unit| Fund {
+            color: unit.kind.color,
+            from: unit.kind.from,
+            amount: unit.amount.clone(),
+        })
     }
 
     pub fn by_color(&self) -> BTreeMap<Color, Quantity> {

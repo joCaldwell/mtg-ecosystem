@@ -84,10 +84,8 @@ fn quote_mana_counter_removal(
     // joins the enclosing generic. It never adds to the quote beyond the
     // enclosing generic, since its own mana can't pay its own cost and
     // leftover floating mana is the only demand it raises.
-    let own = activation.payment_cost()?.unwrap_or(ManaCost {
-        generic: Quantity::zero(),
-        colored: vec![],
-    });
+    let own = activation.payment_cost()?.unwrap_or_default();
+    let (own_rest, enclosing_rest) = (own.uncolored(), cost.uncolored());
     for required in own.colored {
         let units = available.entry(required).or_default();
         if *units > Quantity::zero() {
@@ -120,12 +118,12 @@ fn quote_mana_counter_removal(
             sum
         })
     };
-    let mut generic = cost.generic.clone();
-    generic.add(&own.generic);
+    let mut generic = enclosing_rest.clone();
+    generic.add(&own_rest);
     for units in available.values() {
         generic.subtract(units);
     }
-    needed.add(&generic.max(Quantity::zero()).min(cost.generic));
+    needed.add(&generic.max(Quantity::zero()).min(enclosing_rest));
     Ok(Some(needed))
 }
 

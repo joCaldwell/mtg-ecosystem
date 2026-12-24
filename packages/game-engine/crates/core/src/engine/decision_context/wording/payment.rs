@@ -738,12 +738,12 @@ pub(super) fn hybrid_symbols(symbols: &[mtg_contracts::ColorHybridSymbol]) -> St
     symbols
         .iter()
         .map(|symbol| {
-            let [left, right] = symbol.colors.map(|payment| match payment {
+            let halves = symbol.colors.iter().map(|payment| match payment {
                 HybridPayment::Mana(color) => format!("{color:?}"),
                 HybridPayment::PayTwoGeneric => "2".into(),
                 HybridPayment::PayTwoLife => "P".into(),
             });
-            format!("{{{left}/{right}}}")
+            format!("{{{}}}", halves.collect::<Vec<_>>().join("/"))
         })
         .collect()
 }

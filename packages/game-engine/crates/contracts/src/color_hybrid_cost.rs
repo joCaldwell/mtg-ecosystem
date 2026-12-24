@@ -36,9 +36,9 @@ impl HybridPayment {
 }
 
 impl ColorHybridSymbol {
-    /// CR 107.4f: one colored mana or two life.
+    /// CR 107.4f: colored mana or two life.
     pub fn is_phyrexian(&self) -> bool {
-        matches!(self.colors, [HybridPayment::Mana(color), HybridPayment::PayTwoLife] if color != Color::C)
+        self.colors.contains(&HybridPayment::PayTwoLife)
     }
 
     /// CR 202.3f-g: a hybrid symbol counts its largest component and a
@@ -52,10 +52,11 @@ impl ColorHybridSymbol {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ColorHybridSymbol {
-    pub colors: [HybridPayment; 2],
+    /// Its two ways to pay, or the three of `{G/U/P}`.
+    pub colors: Vec<HybridPayment>,
 }
 
 /// CR 601.2b: one announcement of a cost's hybrid and Phyrexian symbols:
@@ -70,10 +71,7 @@ pub struct HybridOutcome {
 impl HybridOutcome {
     /// The total that announcing `payments`, one per symbol, adds.
     pub fn of(payments: Vec<HybridPayment>) -> Self {
-        let mut cost = ManaCost {
-            generic: Quantity::zero(),
-            colored: vec![],
-        };
+        let mut cost = ManaCost::default();
         for payment in &payments {
             payment.add_to(&mut cost);
         }
@@ -114,17 +112,20 @@ pub fn hybrid_outcomes(symbols: &[ColorHybridSymbol]) -> Result<Vec<HybridOutcom
     for (index, symbol) in symbols.iter().enumerate() {
         match groups.iter_mut().find(|(s, _)| s == symbol) {
             Some((_, members)) => members.push(index),
-            None => groups.push((*symbol, vec![index])),
+            None => groups.push((symbol.clone(), vec![index])),
         }
     }
-    let mut counts = vec![0usize; groups.len()];
+    // By group, the way each of its symbols is paid, never an earlier way
+    // than that of the symbol before it.
+    let mut ways: Vec<_> = (groups.iter())
+        .map(|(_, members)| vec![0; members.len()])
+        .collect();
     let mut outcomes: Vec<HybridOutcome> = vec![];
     loop {
         let mut payments = vec![HybridPayment::PayTwoLife; symbols.len()];
-        for ((symbol, members), first) in groups.iter().zip(&counts) {
-            for (at, index) in members.iter().enumerate() {
-                // `first` counts the symbols taking the second half.
-                payments[*index] = symbol.colors[usize::from(at >= members.len() - first)];
+        for ((symbol, members), ways) in groups.iter().zip(&ways) {
+            for (index, way) in members.iter().zip(ways) {
+                payments[*index] = symbol.colors[*way];
             }
         }
         let outcome = HybridOutcome::of(payments);
@@ -137,15 +138,18 @@ pub fn hybrid_outcomes(symbols: &[ColorHybridSymbol]) -> Result<Vec<HybridOutcom
         if outcomes.len() > ColorHybridSymbol::MAX_OUTCOMES {
             return Err("too many hybrid announcements".into());
         }
-        // The next count vector, last group fastest.
-        let Some(group) = (0..groups.len())
-            .rev()
-            .find(|g| counts[*g] < groups[*g].1.len())
-        else {
+        // The next announcement, last group fastest.
+        let next = (0..groups.len()).rev().find_map(|group| {
+            let last = groups[group].0.colors.len() - 1;
+            let at = ways[group].iter().rposition(|way| *way < last)?;
+            Some((group, at))
+        });
+        let Some((group, at)) = next else {
             return Ok(outcomes);
         };
-        counts[group] += 1;
-        counts[group + 1..].fill(0);
+        let way = ways[group][at] + 1;
+        ways[group][at..].fill(way);
+        ways[group + 1..].iter_mut().for_each(|ways| ways.fill(0));
     }
 }
 
@@ -162,10 +166,7 @@ pub fn mana_announcements(
             .into_iter()
             .flat_map(|(cost, chosen)| {
                 symbol.colors.iter().filter_map(move |payment| {
-                    let mut cost = cost.clone().unwrap_or(ManaCost {
-                        generic: Quantity::zero(),
-                        colored: vec![],
-                    });
+                    let mut cost = cost.clone().unwrap_or_default();
                     cost.colored.push(payment.color()?);
                     let mut chosen = chosen.clone();
                     chosen.push(*payment);
@@ -195,10 +196,7 @@ pub(super) fn ordinary_cost(text: &str) -> Option<(ManaCost, Vec<ColorHybridSymb
     }
     let mut rest = text;
     let mut first = true;
-    let mut base = ManaCost {
-        generic: Quantity::zero(),
-        colored: vec![],
-    };
+    let mut base = ManaCost::default();
     let mut hybrid = vec![];
     while !rest.is_empty() {
         let (symbol, tail) = rest.strip_prefix('{')?.split_once('}')?;
@@ -207,7 +205,7 @@ pub(super) fn ordinary_cost(text: &str) -> Option<(ManaCost, Vec<ColorHybridSymb
             if a == "2" {
                 let b = color(b).filter(|b| *b != Color::C)?;
                 hybrid.push(ColorHybridSymbol {
-                    colors: [HybridPayment::Mana(b), HybridPayment::PayTwoGeneric],
+                    colors: vec![HybridPayment::Mana(b), HybridPayment::PayTwoGeneric],
                 });
                 rest = tail;
                 first = false;
@@ -217,20 +215,26 @@ pub(super) fn ordinary_cost(text: &str) -> Option<(ManaCost, Vec<ColorHybridSymb
             if a == Color::C {
                 return None;
             }
-            let second = if b == "P" {
-                HybridPayment::PayTwoLife
-            } else {
-                let b = color(b)?;
-                if a == b || b == Color::C {
-                    return None;
-                }
-                HybridPayment::Mana(b)
+            let mut colors = vec![HybridPayment::Mana(a)];
+            // CR 107.4f: `{G/U/P}` is paid with either color or 2 life.
+            let (b, life) = match b.split_once('/') {
+                Some((b, "P")) => (Some(b), true),
+                Some(_) => return None,
+                None if b == "P" => (None, true),
+                None => (Some(b), false),
             };
-            hybrid.push(ColorHybridSymbol {
-                colors: [HybridPayment::Mana(a), second],
-            });
+            if let Some(b) = b {
+                let b = color(b).filter(|b| ![a, Color::C].contains(b))?;
+                colors.push(HybridPayment::Mana(b));
+            }
+            if life {
+                colors.push(HybridPayment::PayTwoLife);
+            }
+            hybrid.push(ColorHybridSymbol { colors });
         } else if let Some(c) = color(symbol) {
             base.colored.push(c);
+        } else if symbol == "S" {
+            base.add_part(ManaPart::snow());
         } else if first && !symbol.is_empty() && symbol.bytes().all(|b| b.is_ascii_digit()) {
             base.generic = symbol.parse().ok()?;
             if base.generic.to_string() != symbol {

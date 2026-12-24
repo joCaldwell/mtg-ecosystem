@@ -329,7 +329,7 @@ pub(super) fn step_payment_node(
             // CR 605.3a, 608.2h: the instruction determines this
             // price before the payer can activate mana abilities.
             let locked = txn.bind_resolution_mana(&task, cost, None)?;
-            if cost.colored.is_empty()
+            if (cost.colored.is_empty() && cost.parts.is_empty())
                 || txn.can_pay_for(
                     player,
                     &locked,
@@ -400,10 +400,7 @@ fn bind_resolution_mana(
         _ if x.is_some() => return Err("payment X without its binder".into()),
         _ => task,
     };
-    Ok(ManaCost {
-        generic: txn.control_amount(task, &requirement.generic)?,
-        colored: requirement.colored.clone(),
-    })
+    Ok(requirement.of(txn.control_amount(task, &requirement.generic)?))
 }
 
 fn payment_x_maximum(txn: &RulesTxn, resume: FrameLink) -> Result<Option<Quantity>, String> {

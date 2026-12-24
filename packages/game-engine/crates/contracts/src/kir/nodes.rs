@@ -157,6 +157,9 @@ impl Domain {
 pub struct ManaRequirement {
     pub generic: Amount,
     pub colored: Vec<Color>,
+    /// CR 107.4h: its {S}.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<crate::ManaPart>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hybrid_mana: Vec<ColorHybridSymbol>,
     /// CR 106.6, 107.3: the printed cost has an {X}, whoever chose it and

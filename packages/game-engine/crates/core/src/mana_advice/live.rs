@@ -2,9 +2,9 @@
 //! CR 601.2f–h, 605.3, 106.12.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::{
-    AbilityRows, Makes, ObjectRows, PlannedMana, Planner, PossibleAbilityLoss, Saved, Source, Work,
-    add_mana, chosen_color, definition_faces, departure_stable, granted_ability, granted_mana,
-    kept_for, no_mana_text, object_rows, possible_ability_loss, split_pool,
+    AbilityRows, Flow, Makes, ObjectRows, PlannedMana, Planner, PossibleAbilityLoss, Saved, Source,
+    Work, add_mana, chosen_color, definition_faces, departure_stable, granted_ability,
+    granted_mana, kept_for, no_mana_text, object_rows, possible_ability_loss, split_pool,
 };
 use crate::engine::step_effects;
 use crate::query::production::{
@@ -17,11 +17,11 @@ use mtg_contracts::kir::{
     Atom, EventChange, EventPattern, Lasting, Open, PlayerCounterKind, Pred, ProducedType, Ref,
     ReplacedEvent, Replacement, StaticEffect, StaticRule, Verb, ZoneExpr,
 };
-use mtg_contracts::mana_spend::{Kept, spend};
+use mtg_contracts::mana_spend::{Kept, pay_parts, spend};
 use mtg_contracts::{
     CardKind, Catalog, ChosenCostAction, ChosenObjectCost, Color, CostCardZone, CostTerm,
     CounterPlacementSubject, FunctioningZone, ManaAbility, ManaColors, ManaCost, ManaSplit,
-    ObjectCost, Quantity, QuantityModification, TriggerCondition, TriggeredAbility,
+    ObjectCost, Quantity, QuantityModification, SourceMarks, TriggerCondition, TriggeredAbility,
 };
 use mtg_view::{
     Action, Answer, AskedMana, Candidate, CostPart, CreaturePayer, Debt, Decision, MadeMana,
@@ -766,11 +766,13 @@ fn plan(
                 CostPart::Generic if allow_generic => Color::C,
                 _ if joint.is_some() && allow_generic => Color::C,
                 _ if joint.is_some() => continue,
-                CostPart::Generic | CostPart::Color(Color::C) => continue,
+                CostPart::Generic | CostPart::Color(Color::C) | CostPart::Only(_) => continue,
                 CostPart::Color(c) => *c,
             };
             proved.push(Source {
                 energy: Quantity::zero(),
+                from: SourceMarks::NONE,
+                own: vec![],
                 object_index,
                 ability: None,
                 offer: None,
@@ -870,6 +872,13 @@ fn plan(
         counters_removed,
         pool: floating,
         scoped_mana,
+        floating: if cost.parts.is_empty() {
+            vec![]
+        } else {
+            (pool.0.iter())
+                .map(|mana| (mana.rule.is_some(), mana.fund()))
+                .collect()
+        },
         held: BTreeMap::new(),
         holds: false,
         held_back: false,
@@ -1104,15 +1113,122 @@ impl Planner<'_> {
     fn plan_after(&mut self, cost: &ManaCost, work: &mut Work) -> Option<bool> {
         let mut plan = std::mem::take(&mut self.plan);
         let mut flows = std::mem::take(&mut self.flows);
+        let rest = self.plan_parts(cost, work)?;
+        plan.append(&mut self.plan);
+        flows.append(&mut self.flows);
         let pool = self.pool.clone();
-        let paid =
-            self.plan_cost(cost, work)? && self.count_before_departures(&pool, cost, work)?;
+        let paid = match &rest {
+            Some(cost) => {
+                self.plan_cost(cost, work)? && self.count_before_departures(&pool, cost, work)?
+            }
+            None => false,
+        };
         let keeps_counts = !flows.iter().any(|flow| flow.sacrifices)
             || !(flows.iter().chain(&self.flows)).any(|flow| flow.counts_departing);
         plan.append(&mut self.plan);
         flows.append(&mut self.flows);
         (self.plan, self.flows) = (plan, flows);
         Some(paid && keeps_counts)
+    }
+
+    /// CR 107.4h: pays the parts of `cost` that only some mana pays, from what
+    /// floats and then from sources without a cost of their own, those whose
+    /// mana the rest needs least first. What is left to plan; none when a part
+    /// stays unpaid.
+    fn plan_parts(&mut self, cost: &ManaCost, work: &mut Work) -> Option<Option<ManaCost>> {
+        let mut rest = cost.clone();
+        if rest.parts.is_empty() {
+            return Some(Some(rest));
+        }
+        let mut funds: Vec<_> = self.floating.iter().map(|(_, fund)| fund.clone()).collect();
+        for (_, at, amount) in pay_parts(&mut rest, &mut funds) {
+            let (scoped, fund) = &self.floating[at];
+            let pool = if *scoped {
+                &mut self.scoped_mana
+            } else {
+                &mut self.pool
+            };
+            let left = pool.get_mut(&fund.color).filter(|left| **left >= amount);
+            let Some(left) = left else {
+                // A picked source's own cost took it.
+                return Some(None);
+            };
+            left.subtract(&amount);
+        }
+        while let Some(part) = rest.parts.first() {
+            work.charge(self.sources.len())?;
+            let test = CostPart::Only(part.by);
+            let chosen = (self.sources.iter().enumerate())
+                .filter(|(_, source)| {
+                    self.open(source)
+                        && self.can_use(source)
+                        && source.converts.is_none()
+                        && source.payer.is_none()
+                        && source.cost.is_none()
+                        && source.tap_other.is_none()
+                        && source.energy <= self.energy
+                        && source
+                            .funds()
+                            .iter()
+                            .any(|fund| test.admits(fund.color, fund.from))
+                })
+                .min_by_key(|(index, source)| {
+                    let needed = source.colors.iter().any(|c| rest.colored.contains(c));
+                    (
+                        (source.removes_counters, source.sacrifices, source.harm),
+                        (
+                            source.creature.is_some(),
+                            source.creature == Some(CreaturePayer::Other),
+                        ),
+                        (needed, source.flex),
+                        *index,
+                    )
+                })
+                .map(|(index, _)| index);
+            let Some(chosen) = chosen else {
+                return Some(None);
+            };
+            let source = &self.sources[chosen];
+            work.charge(self.used.len() + source.own.len())?;
+            let mut funds = source.funds();
+            pay_parts(&mut rest, &mut funds);
+            let mut left = BTreeMap::<Color, Quantity>::new();
+            for fund in funds.into_iter().filter(|fund| !fund.amount.is_zero()) {
+                left.entry(fund.color).or_default().add(&fund.amount);
+            }
+            self.energy.subtract(&source.energy);
+            self.used[source.object_index] = true;
+            self.tapped[source.object_index] |= source.taps;
+            if source.sacrifices {
+                self.departed.insert(source.object_index);
+            }
+            self.counters_removed |= source.removes_counters;
+            let pool = if source.scoped {
+                &mut self.scoped_mana
+            } else {
+                &mut self.pool
+            };
+            add_mana(pool, &left);
+            self.chosen.push(chosen);
+            self.flows.push(Flow {
+                paid: None,
+                made: if source.scoped { BTreeMap::new() } else { left },
+                colors: source.colors.clone(),
+                movable: false,
+                sacrifices: source.sacrifices,
+                counts_departing: source.counts_departing,
+            });
+            self.plan.push(PlannedMana {
+                source: source.handle.clone(),
+                ability: source.ability.clone(),
+                offer: source.offer,
+                tap_other: None,
+                color: None,
+                bundle: None,
+                hybrid: source.hybrid.clone(),
+            });
+        }
+        Some(Some(rest))
     }
 
     /// Pays the own costs of picked sources, the newest first, each with what
@@ -1686,6 +1802,8 @@ fn source<'a>(
             rows.extend(rows_of.map(|(symbols, cost, hybrid)| {
                 Source {
                     energy: energy.clone(),
+                    from: offered.marks.iter().copied().collect(),
+                    own: offered.outputs[output as usize].clone(),
                     object_index,
                     ability: None,
                     offer: Some((option, output)),
@@ -1711,9 +1829,7 @@ fn source<'a>(
                         .into_iter()
                         .collect(),
                     flex,
-                    cost: (cost.clone()).filter(|cost| {
-                        cost.generic != Quantity::zero() || !cost.colored.is_empty()
-                    }),
+                    cost: (cost.clone()).filter(|cost| !cost.is_zero()),
                     hybrid: hybrid.clone(),
                     harm: harm || waits,
                     last: asks || energy.is_positive(),

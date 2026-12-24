@@ -14,6 +14,7 @@ use mtg_contracts::{
 pub(in crate::engine) struct ManaUse {
     paying: Paying,
     spend: Option<SpendAs>,
+    asks: SourceMarks,
 }
 
 /// The symbols of a cost that rules about mana look for.
@@ -21,6 +22,8 @@ pub(in crate::engine) struct ManaUse {
 pub(in crate::engine) struct CostMarks {
     pub x: bool,
     pub colorless: bool,
+    /// What it asks of a mana's source.
+    pub from: SourceMarks,
 }
 
 impl CostMarks {
@@ -28,6 +31,7 @@ impl CostMarks {
         Self {
             x: false,
             colorless: cost.colored.contains(&Color::C),
+            from: cost.asks(),
         }
     }
 
@@ -51,7 +55,11 @@ impl ManaUse {
             colorless_cost: marks.colorless,
         };
         let spend = static_spend(txn, player, about, &paying)?;
-        Ok(Self { paying, spend })
+        Ok(Self {
+            paying,
+            spend,
+            asks: marks.from,
+        })
     }
 
     /// CR 116.2, 508.1h, 509.1d, 608.2d: neither a spell nor an ability.
@@ -191,6 +199,11 @@ impl ManaUse {
 
     pub fn spend(&self) -> Option<SpendAs> {
         self.spend
+    }
+
+    /// The marks of a mana's source that its cost asks for.
+    pub fn asks(&self) -> SourceMarks {
+        self.asks
     }
 
     /// CR 609.4b, 118.14: `cost` as the mana of this payment may pay it.

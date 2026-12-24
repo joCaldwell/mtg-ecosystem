@@ -73,8 +73,8 @@ pub use catalog::{
 pub(crate) use catalog::{UniqueJson, UniqueJsonVisitor};
 pub use characteristics::{
     BeginningStep, CardKind, Characteristics, Chooser, Color, CreatureRestriction, Duration,
-    EvaluationStage, FunctioningZone, ManaCost, PickFate, QuantityModification, TapStatus,
-    basic_land_color, unsupported_rules_subtype, x_part,
+    EvaluationStage, FunctioningZone, ManaCost, ManaPart, PickFate, QuantityModification,
+    SpendOnly, TapStatus, basic_land_color, unsupported_rules_subtype, x_part,
 };
 pub(crate) use characteristics::{is_false, is_zero_u8};
 pub use color_hybrid_cost::{

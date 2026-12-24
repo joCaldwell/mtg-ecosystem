@@ -36,10 +36,7 @@ pub enum ManaSourceScope {
 // Mana activations add no stack entries (605.3b). No recursion returns artifacts.
 
 pub fn zero_mana_cost() -> ManaCost {
-    ManaCost {
-        generic: Quantity::zero(),
-        colored: vec![],
-    }
+    ManaCost::default()
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

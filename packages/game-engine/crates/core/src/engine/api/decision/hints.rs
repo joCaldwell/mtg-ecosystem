@@ -8,16 +8,18 @@ use mtg_contracts::mana_spend::payable;
 /// What a player could pay one total with. It is an upper bound: each source
 /// counts once toward every set of colours that holds one it offers. Overlap
 /// (a creature that both convokes and makes mana) can only hide a hint.
-struct Purse {
+struct Purse<'t> {
+    txn: &'t RulesTxn,
+    player: PlayerId,
     mana: Bound,
     /// CR 702.66a: cards delve could exile.
     grave: usize,
     spend: Option<mtg_contracts::kir::SpendAs>,
 }
 
-impl Purse {
+impl<'t> Purse<'t> {
     fn new(
-        txn: &RulesTxn,
+        txn: &'t RulesTxn,
         player: PlayerId,
         (delve, keywords): (bool, payments::TapKeywords),
         spend: Option<mtg_contracts::kir::SpendAs>,
@@ -40,7 +42,7 @@ impl Purse {
             let colors: Vec<_> = (pays.iter())
                 .filter_map(|pay| match pay.symbol {
                     CostPart::Color(color) => Some(color),
-                    CostPart::Generic => None,
+                    CostPart::Generic | CostPart::Only(_) => None,
                 })
                 .collect();
             mana.add(Bound::tap(&colors))?;
@@ -50,11 +52,17 @@ impl Purse {
         } else {
             0
         };
-        Some(Self { mana, grave, spend })
+        Some(Self {
+            txn,
+            player,
+            mana,
+            grave,
+            spend,
+        })
     }
 
     /// The bound for the spell or ability being announced.
-    fn announced(txn: &RulesTxn, entry: &StackInstance) -> Option<Self> {
+    fn announced(txn: &'t RulesTxn, entry: &StackInstance) -> Option<Self> {
         let ceiling = chosen_cost::mana_ceiling(txn, entry.controller)?;
         let supply = ceiling.for_use(|| txn.announced_mana_use(entry));
         let tapping = tapped_source(txn, entry)?;
@@ -76,8 +84,41 @@ impl Purse {
 
     /// Whether `total` provably can't be paid.
     fn short(&self, total: &ManaCost) -> Option<bool> {
-        bound_short(&payable(total, self.spend), self.mana, self.grave)
+        let due = payable(total, self.spend);
+        short(self.txn, self.player, &due, self.mana, self.grave)
     }
+}
+
+/// [`bound_short`], or no source of `player` is what a part of `cost` asks for
+/// (CR 107.4h).
+fn short(
+    txn: &RulesTxn,
+    player: PlayerId,
+    cost: &ManaCost,
+    mana: Bound,
+    grave: usize,
+) -> Option<bool> {
+    let asks = cost.asks();
+    if asks.is_empty() {
+        return bound_short(cost, mana, grave);
+    }
+    let rules = &txn.state.rules;
+    let pool = &rules.players[usize::from(player.0)].mana;
+    let mut found = pool
+        .iter()
+        .fold(SourceMarks::NONE, |found, unit| found.union(unit.kind.from));
+    for object in rules.objects.values() {
+        let usable = match object.zone {
+            Zone::Battlefield => object.controller == player,
+            Zone::Hand { owner } | Zone::Graveyard { owner } => owner == player,
+            _ => false,
+        };
+        if usable {
+            let source = txn.characteristics(object.id).ok()?;
+            found = found.union(SourceMarks::of(&source));
+        }
+    }
+    Some(asks.among(found) != asks || bound_short(cost, mana, grave)?)
 }
 
 /// CR 118.3: the source, for an activation that taps it.
@@ -226,7 +267,7 @@ fn offer_short(txn: &RulesTxn, d: &Decision<Rules>, cost: &ManaCost) -> Option<b
             Candidate::CostOutcome { cost, .. } => total.colored.extend(&cost.colored),
             _ => {}
         }
-        if !bound_short(&total, mana, 0)? {
+        if !short(txn, d.player, &total, mana, 0)? {
             return Some(false);
         }
     }
@@ -259,7 +300,7 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
             let ways = (delve, keywords);
             Purse::new(txn, player, ways, spend, tapping, mana)?.short(cost)?
         } else {
-            bound_short(cost, mana, 0)?
+            short(txn, player, cost, mana, 0)?
         };
         return insufficient.then_some(ManaHint::Insufficient);
     }
@@ -328,7 +369,7 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
                 let use_on = face_down::special_action_use(txn, player, kind, object).ok()?;
                 let due = use_on.due(&cost);
                 let supply = ceiling.for_use(|| Ok(use_on));
-                return bound_short(&due, supply.all, 0)?.then_some(i as u32);
+                return short(txn, player, &due, supply.all, 0)?.then_some(i as u32);
             }
             let action = proposals::CastAction::of(action, |object| Ok(*object)).ok()??;
             cast_short(txn, player, &ceiling, action)?.then_some(i as u32)

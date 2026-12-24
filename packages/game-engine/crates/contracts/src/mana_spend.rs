@@ -571,8 +571,94 @@ pub fn payable(cost: &ManaCost, spend: Option<SpendAs>) -> ManaCost {
             .retain(|color| *color == Color::C && spend == SpendAs::AnyColor);
         due.generic
             .add(&((cost.colored.len() - due.colored.len()) as i64).into());
+        // What its source was is no type or color.
+        for mut part in std::mem::take(&mut due.parts) {
+            if spend == SpendAs::AnyType || !part.by.colors.contains(Color::C) {
+                part.by.colors = ManaTypes::default();
+            }
+            if part.by.is_any() {
+                due.generic.add(&part.amount);
+            } else {
+                due.add_part(part);
+            }
+        }
     }
     due
+}
+
+/// Some mana of one color that a payment may spend, and what its source was.
+#[derive(Clone, Debug)]
+pub struct Fund {
+    pub color: Color,
+    pub from: SourceMarks,
+    pub amount: Quantity,
+}
+
+impl Fund {
+    pub fn pays(&self, by: &ManaTest) -> bool {
+        by.admits_from(self.color, self.from)
+    }
+}
+
+/// `cost` once `funds` paid what they can of its parts, and by color the mana
+/// that leaves. A part still in it can't be paid.
+pub fn past_parts(
+    mut cost: ManaCost,
+    funds: impl IntoIterator<Item = Fund>,
+) -> (ManaCost, BTreeMap<Color, Quantity>) {
+    let mut funds: Vec<_> = funds.into_iter().collect();
+    if !cost.parts.is_empty() {
+        pay_parts(&mut cost, &mut funds);
+    }
+    let mut left = BTreeMap::<Color, Quantity>::new();
+    for fund in funds {
+        left.entry(fund.color).or_default().add(&fund.amount);
+    }
+    (cost, left)
+}
+
+/// CR 107.4h, 601.2h: takes from `funds` what they pay of the parts of `cost`,
+/// and those off it; which part each fund, by its index, paid how much of. A
+/// part with a color is paid first, and mana that a colored symbol needs last.
+pub fn pay_parts(cost: &mut ManaCost, funds: &mut [Fund]) -> Vec<(ManaTest, usize, Quantity)> {
+    let mut paid = vec![];
+    let mut parts = std::mem::take(&mut cost.parts);
+    parts.sort_by_key(|part| (part.by.colors.is_empty(), part.by.from.is_none()));
+    for part in &mut parts {
+        let mut order: Vec<_> = (0..funds.len())
+            .filter(|at| funds[*at].pays(&part.by))
+            .collect();
+        order.sort_by_key(|at| {
+            let color = funds[*at].color;
+            PAYMENT_ORDER.iter().position(|own| *own == color)
+        });
+        for last in [false, true] {
+            for &at in &order {
+                let color = funds[at].color;
+                let mut most = funds[at].amount.clone();
+                if !last {
+                    // More than the symbols of its color need.
+                    let mut over = Quantity::zero();
+                    for fund in funds.iter().filter(|fund| fund.color == color) {
+                        over.add(&fund.amount);
+                    }
+                    let need = cost.colored.iter().filter(|c| **c == color).count();
+                    over.subtract(&Quantity::from(need as i64));
+                    most = most.min(over).max(Quantity::zero());
+                }
+                let taken = most.min(part.amount.clone());
+                if taken.is_zero() {
+                    continue;
+                }
+                part.amount.subtract(&taken);
+                funds[at].amount.subtract(&taken);
+                paid.push((part.by, at, taken));
+            }
+        }
+    }
+    parts.retain(|part| !part.amount.is_zero());
+    cost.parts = parts;
+    paid
 }
 
 /// CR 601.2g-h, 605.3a: the colored mana that the rest of a payment plan
@@ -585,6 +671,11 @@ impl Kept {
     pub fn owe(&mut self, cost: &ManaCost) {
         for color in &cost.colored {
             self.0.entry(*color).or_default().add(&1.into());
+        }
+        for part in &cost.parts {
+            if let [color] = Vec::from(part.by.colors)[..] {
+                self.0.entry(color).or_default().add(&part.amount);
+            }
         }
     }
 
@@ -646,6 +737,10 @@ fn payment_keeping(
     available: &BTreeMap<Color, Quantity>,
     kept: &Kept,
 ) -> Option<[Quantity; 6]> {
+    // What pays a part is told by more than its color: see [`pay_parts`].
+    if !cost.parts.is_empty() {
+        return None;
+    }
     let mut used: [Quantity; 6] = Default::default();
     let one = Quantity::from(1);
     for c in &cost.colored {

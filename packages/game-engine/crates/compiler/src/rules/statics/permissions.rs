@@ -394,12 +394,8 @@ fn permission_cost(
         return Err(gap("play-permission:cost-announcement"));
     }
     let mut cost = kir::PermissionCost {
-        alternative: alternative.then(|| {
-            kir::PermissionMana::Cost(mtg_contracts::ManaCost {
-                generic: Quantity::zero(),
-                colored: vec![],
-            })
-        }),
+        alternative: alternative
+            .then(|| kir::PermissionMana::Cost(mtg_contracts::ManaCost::default())),
         terms: vec![],
         exile_on_leave: false,
     };

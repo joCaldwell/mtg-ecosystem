@@ -125,6 +125,8 @@ pub fn spent_mana_read(value: &impl Serialize) -> (bool, SourceMarks) {
         r#""mana_spent""#,
         r#""aggregate":"colors""#,
         r#""aggregate":"same_color""#,
+        r#""by":{"#,
+        r#""spend_only""#,
     ];
     if !asks.iter().any(|form| text.contains(form)) {
         return (false, SourceMarks::NONE);
@@ -145,6 +147,16 @@ pub fn spent_mana_read(value: &impl Serialize) -> (bool, SourceMarks) {
             let test: ManaTest = serde_json::from_value(test.clone()).expect("a mana test");
             colors.set(colors.get() || !test.colors.is_empty());
             marks.set(marks.get().union(test.from.into_iter().collect()));
+        }
+        // What pays a cost: {S}, or what "Spend only" says.
+        let pays = [
+            object.get("by"),
+            object.get("spend_only").and_then(|only| only.get("mana")),
+        ];
+        for test in pays.into_iter().flatten() {
+            if let Ok(test) = serde_json::from_value::<ManaTest>(test.clone()) {
+                marks.set(marks.get().union(test.from.into_iter().collect()));
+            }
         }
         false
     });

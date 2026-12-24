@@ -189,12 +189,9 @@ fn resolution_payment_request(
             let mut candidates = match requirement.hybrid_choices() {
                 None => vec![Candidate::Flag { flag: Flag::Accept }],
                 Some(choices) => choices
-                    .into_iter()
+                    .iter()
                     .map(|payment| {
-                        let mut cost = ManaCost {
-                            generic: Quantity::zero(),
-                            colored: vec![],
-                        };
+                        let mut cost = ManaCost::default();
                         payment.add_to(&mut cost);
                         Candidate::CostOutcome {
                             cost,
@@ -367,6 +364,7 @@ fn validate_resolution_payment(
         false
     } else if let Some(choices) = requirement.hybrid_choices() {
         payment.cost.generic == Quantity::zero()
+            && payment.cost.parts.is_empty()
             && matches!(payment.cost.colored.as_slice(), [color]
                     if choices.contains(&HybridPayment::Mana(*color)))
     } else {
@@ -374,6 +372,7 @@ fn validate_resolution_payment(
         // change the board the amount was read from. Verify the static
         // symbols and carry on with the locked generic amount.
         payment.cost.colored == requirement.colored
+            && payment.cost.parts == requirement.parts
             && requirement
                 .generic
                 .as_fixed()

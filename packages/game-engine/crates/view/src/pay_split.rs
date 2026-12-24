@@ -6,8 +6,8 @@ use crate::{
     Answer, Candidate, CostPart, Decision, GroupSpend, ManaFrom, ManaPool, ObjectHandle, PayAnswer,
     Staging, Viewer, VisibleMana, VisibleManaRule, pay_staged::NamedColor,
 };
-use mtg_contracts::mana_spend::{Kept, PAYMENT_ORDER, spend_keeping};
-use mtg_contracts::{Color, ManaCost, Quantity};
+use mtg_contracts::mana_spend::{Fund, Kept, PAYMENT_ORDER, pay_parts, spend_keeping};
+use mtg_contracts::{Color, ManaCost, ManaPart, Quantity, SourceMarks};
 use std::collections::BTreeMap;
 
 /// What the seat picked some mana for.
@@ -36,6 +36,8 @@ pub(crate) struct Lot {
     /// This payment may spend it (CR 106.6).
     pub spendable: bool,
     pub color: Color,
+    /// What this payment asks of a mana's source that its source is.
+    pub from: SourceMarks,
     /// The seat is asked for its color as it is made (CR 605.4a), and any it
     /// may name pays as well as `color`.
     pub asked: bool,
@@ -58,7 +60,7 @@ impl Lot {
         self.reserve && self.pick.is_none() && !self.ruled
     }
 
-    pub fn from(&self) -> ManaFrom {
+    pub fn origin(&self) -> ManaFrom {
         match &self.source {
             Some(source) => ManaFrom::Step {
                 source: source.clone(),
@@ -81,6 +83,7 @@ impl Lot {
                 ruled: mana.rule.is_some(),
                 spendable: true,
                 color: mana.color,
+                from: mana.marks.iter().copied().collect(),
                 asked: false,
                 amount: mana.amount.clone(),
                 pick: None,
@@ -135,12 +138,12 @@ pub(crate) struct Split {
 
 impl Split {
     pub fn covered(&self) -> bool {
-        self.fits && self.left.colored.is_empty() && self.left.generic.is_zero()
+        self.fits && self.left.is_zero()
     }
 }
 
-/// Splits `cost`: picks first, then its colored symbols in order, then its
-/// generic mana. Unpicked mana goes in one order: what the activations made
+/// Splits `cost`: picks first, then its parts with a test, its colored symbols
+/// in order, and its generic mana. Unpicked mana goes in one order: what the activations made
 /// before the reserve, mana with a rule before the rest, then [`PAYMENT_ORDER`].
 /// Without `reserve`, only picked reserve pays.
 pub(crate) fn split(cost: &ManaCost, lots: &[Lot], reserve: bool) -> Split {
@@ -175,11 +178,25 @@ pub(crate) fn split(cost: &ManaCost, lots: &[Lot], reserve: bool) -> Split {
             color,
         )
     });
-    let mut pay = |slot, need: &mut Quantity| {
+    if !left.parts.is_empty() {
+        let funds = free.iter().map(|(_, lot, spare)| Fund {
+            color: lot.color,
+            from: lot.from,
+            amount: spare.clone(),
+        });
+        for (by, at, amount) in pay_parts(&mut left, &mut funds.collect::<Vec<_>>()) {
+            free[at].2.subtract(&amount);
+            shares.push(Share {
+                lot: free[at].0,
+                slot: CostPart::Only(by),
+                label: None,
+                amount,
+            });
+        }
+    }
+    let mut pay = |slot: CostPart, need: &mut Quantity| {
         for (at, lot, spare) in &mut free {
-            if let CostPart::Color(color) = slot
-                && color != lot.color
-            {
+            if !slot.admits(lot.color, lot.from) {
                 continue;
             }
             let amount = spare.clone().min(need.clone());
@@ -220,6 +237,16 @@ pub(crate) fn take_part(cost: &mut ManaCost, part: CostPart, amount: &Quantity) 
                 taken.add(&1.into());
             }
         }
+        CostPart::Only(by) => {
+            for part in cost.parts.iter_mut().filter(|part| part.by == by) {
+                let mut most = amount.clone();
+                most.subtract(&taken);
+                let most = most.min(part.amount.clone());
+                part.amount.subtract(&most);
+                taken.add(&most);
+            }
+            cost.parts.retain(|part| !part.amount.is_zero());
+        }
     }
     taken
 }
@@ -229,6 +256,11 @@ pub(crate) fn give_part(cost: &mut ManaCost, part: CostPart) {
     match part {
         CostPart::Generic => cost.generic.add(&1.into()),
         CostPart::Color(color) => cost.colored.push(color),
+        CostPart::Only(by) => cost.add_part(ManaPart {
+            amount: 1.into(),
+            by,
+            reducible: false,
+        }),
     }
 }
 
@@ -541,16 +573,17 @@ impl ManaRun {
 
 /// The unpicked mana that this payment may spend, as a pool.
 pub(crate) fn free_pool(lots: &[Lot]) -> ManaPool {
-    let mut pool = BTreeMap::<(bool, &str, Color), Quantity>::new();
+    let mut pool = BTreeMap::<(bool, &str, Color, SourceMarks), Quantity>::new();
     for lot in (lots.iter()).filter(|lot| lot.pick.is_none() && lot.spendable) {
-        pool.entry((lot.ruled, &lot.key, lot.color))
+        pool.entry((lot.ruled, &lot.key, lot.color, lot.from))
             .or_default()
             .add(&lot.amount);
     }
     (pool.into_iter())
         .filter(|(_, amount)| !amount.is_zero())
-        .map(|((ruled, key, color), amount)| VisibleMana {
+        .map(|((ruled, key, color, from), amount)| VisibleMana {
             key: key.to_owned(),
+            marks: from.iter().collect(),
             rule: ruled.then(|| VisibleManaRule {
                 key: key.to_owned(),
                 label: String::new(),

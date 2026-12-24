@@ -99,6 +99,7 @@ pub(super) fn states(root: &Definition, mut both: Definition) -> RoomStates {
         face_down: None,
         rebound: None,
         delve: false,
+        spend_only: None,
         convoke: false,
         improvise: false,
         opening_hand_action: None,
@@ -107,10 +108,7 @@ pub(super) fn states(root: &Definition, mut both: Definition) -> RoomStates {
         name: String::new(),
         characteristics: Characteristics {
             hybrid_mana: vec![],
-            mana_cost: ManaCost {
-                generic: Quantity::zero(),
-                colored: vec![],
-            },
+            mana_cost: ManaCost::default(),
             mana_cost_x: 0,
             colors: vec![],
             front_face_mana_value: None,

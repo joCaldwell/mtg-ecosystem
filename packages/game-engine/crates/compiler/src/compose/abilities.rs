@@ -99,6 +99,7 @@ pub(super) fn activation_header(
         keyword: None,
         name: None,
         x_mana,
+        spend_only: None,
         hybrid_mana,
         tap_generic: waterbend.is_some(),
         modal: None,

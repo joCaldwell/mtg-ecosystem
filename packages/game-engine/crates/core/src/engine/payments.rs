@@ -430,7 +430,7 @@ fn payment_groups(
     use_on: &ManaUse,
 ) -> Result<(SourceMarks, ManaUnits), String> {
     let mana = payable_mana(txn, player, use_on);
-    let asked = asked_marks(txn, player, &mana)?;
+    let asked = asked_marks(txn, player, &mana)?.union(use_on.asks());
     let groups = (mana.iter())
         .map(|unit| (payment_group(&unit.kind, asked), unit.amount.clone()))
         .collect();
@@ -476,12 +476,9 @@ fn can_pay_for(
     cost: &ManaCost,
     use_on: ManaUse,
 ) -> Result<bool, String> {
-    Ok(txn.is_live(player)
-        && mtg_contracts::mana_spend::payment(
-            &use_on.due(cost),
-            &payable_mana(txn, player, &use_on).by_color(),
-        )
-        .is_some())
+    let mana = payable_mana(txn, player, &use_on);
+    let (due, left) = mana_spend::past_parts(use_on.due(cost), mana.funds());
+    Ok(txn.is_live(player) && mana_spend::payment(&due, &left).is_some())
 }
 fn can_pay_announced(
     txn: &RulesTxn,
@@ -513,7 +510,7 @@ fn validate_spending(
     payable_mana(txn, player, use_on)
         .without(spending)
         .ok_or("mana to spend is not in the pool")?;
-    mtg_view::validate_selected_mana_cost(&use_on.due(cost), &spending.by_color())
+    mtg_view::validate_selected_mana_cost(&use_on.due(cost), spending.funds())
 }
 fn delve_candidates(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<ObjectId>, String> {
     if !entry.kind.is_spell()
@@ -657,9 +654,10 @@ fn delve_decision(txn: &RulesTxn, cast: &Casting) -> Result<Option<Decision<Rule
     // CR 609.4b, 702.66a: delve pays only generic mana the spell owes, while
     // the mana still missing depends on how freely the pool may be spent.
     let use_on = txn.announced_mana_use(entry)?;
-    let mut colored = use_on.due(&entry.payment.total);
+    let mana = payable_mana(txn, entry.controller, &use_on);
+    let (mut colored, pool) =
+        mana_spend::past_parts(use_on.due(&entry.payment.total), mana.funds());
     let mut deficit = std::mem::take(&mut colored.generic);
-    let pool = payable_mana(txn, entry.controller, &use_on).by_color();
     let surplus = match RulesTxn::deduct_payment_cost(pool, &colored) {
         Ok(pool) => pool.into_values().fold(Quantity::zero(), |mut sum, n| {
             sum.add(&n);
@@ -745,7 +743,12 @@ fn selected_payment_pool(
         }
         held.subtract(amount);
     }
-    mtg_view::validate_selected_mana_cost(cost, spending)?;
+    let spent = spending.iter().map(|(color, amount)| mana_spend::Fund {
+        color: *color,
+        from: SourceMarks::NONE,
+        amount: amount.clone(),
+    });
+    mtg_view::validate_selected_mana_cost(cost, spent)?;
     Ok(left)
 }
 fn spend_mana_step(txn: &mut RulesTxn, mut cast: Casting) -> Result<(), String> {

@@ -459,6 +459,7 @@ impl CombatRule {
 
 fn price_valid(mana: &crate::ManaCost, hybrid_mana: &[crate::ColorHybridSymbol]) -> bool {
     !mana.generic.is_negative()
+        && mana.parts.is_empty()
         && (mana.generic > Quantity::zero() || !mana.colored.is_empty() || !hybrid_mana.is_empty())
         && !mana.colored.contains(&crate::Color::C)
         && hybrid_mana.len() <= crate::ManaCost::MAX_REPEATED_COLORED

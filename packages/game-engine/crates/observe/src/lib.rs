@@ -220,7 +220,7 @@ pub fn encode(
         for &c in &cost.colored {
             g[12 + color(c)] += 1;
         }
-        g[18] = int(&cost.generic);
+        g[18] = int(&cost.uncolored());
         for (c, q) in pool.available() {
             g[19 + color(c)] = int(&q);
         }
@@ -526,7 +526,7 @@ pub fn encode(
             },
             Candidate::CastOption { mana, .. } => {
                 let (generic, colored) = (mana.as_ref()).map_or((0, 0), |mana| {
-                    (int(&mana.generic), mana.colored.len() as i32)
+                    (int(&mana.uncolored()), mana.colored.len() as i32)
                 });
                 (6, -1, -1, generic, colored)
             }
@@ -539,7 +539,7 @@ pub fn encode(
                     .iter()
                     .map(|c| 8_i32.pow(color(*c) as u32))
                     .sum(),
-                int(&cost.generic) + 16 * int(life),
+                int(&cost.uncolored()) + 16 * int(life),
             ),
             Candidate::Flag { flag } => (8, -1, -1, *flag as i32, 0),
             Candidate::Modes { chosen_modes, .. } => (14, -1, -1, packed_modes(chosen_modes), 0),

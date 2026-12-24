@@ -4,12 +4,12 @@ use mtg_contracts::kir::{
     self, Cmp, HistoryAggregate, HistoryCast, HistoryPlayer, HistoryQuery, HistoryWindow,
     HistoryZone,
 };
-use mtg_contracts::{CardKind, CastKeyword, Color, ManaTest, PaidOptions, SourceMark};
+use mtg_contracts::{CardKind, CastKeyword, Color, ManaTest, PaidOptions, SourceMark, SpendOnly};
 
 use super::{Check, actor, fixed_comparison};
-use crate::ast;
 use crate::compose::{Pred, cast_options, condition, present_fields};
 use crate::resolution::{RefEntry, ResolvedRef, object_role_label};
+use crate::{Failure, ast, unsupported};
 
 // Restrict large object filters to the fields the ledger can distinguish.
 #[derive(Default, PartialEq, Eq)]
@@ -512,6 +512,7 @@ fn source_mark(source: &ast::ObjectFilter) -> Result<SourceMark, &'static str> {
     let name = match fields.as_slice() {
         ["subtypes"] => one(&source.subtypes),
         ["types"] => one(&source.types),
+        ["supertypes", "types"] if one(&source.supertypes) == "basic" => "basic".into(),
         _ => String::new(),
     };
     let class = matches!(
@@ -526,8 +527,36 @@ fn source_mark(source: &ast::ObjectFilter) -> Result<SourceMark, &'static str> {
         "artifact" => Ok(SourceMark::Artifact),
         "creature" => Ok(SourceMark::Creature),
         "land" => Ok(SourceMark::Land),
+        "basic" => Ok(SourceMark::Basic),
         _ => Err("mana:source-mark:unknown"),
     }
+}
+
+/// CR 601.2h, 602.2b: "Spend only [mana] on X" or "to cast this spell".
+pub(in super::super) fn spend_only(
+    restriction: &ast::PaymentRestriction,
+) -> Result<SpendOnly, Failure> {
+    use ast::PaymentRestrictionMana as Mana;
+    let reject = |detail| unsupported("payment-restriction", detail);
+    if restriction.maximum_per_color.is_some() {
+        return Err(reject("maximum-per-color"));
+    }
+    let mana = match &*restriction.mana {
+        Mana::Colors(only) => ManaTest {
+            colors: only
+                .colors
+                .iter()
+                .map(|c| crate::operands::color(c))
+                .collect(),
+            ..ManaTest::ANY
+        },
+        Mana::Colored(_) => ManaTest::colored(),
+        Mana::ProducedBy(only) => ManaTest::from(source_mark(&only.sources).map_err(reject)?),
+    };
+    Ok(SpendOnly {
+        on_x: restriction.part == ast::PaymentRestrictionPart::X,
+        mana,
+    })
 }
 
 /// How much mana, or how many colors of it, one cast was paid with.

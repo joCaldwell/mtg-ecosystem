@@ -198,6 +198,9 @@ fn deduct_payment_cost(
     if pool.values().any(Quantity::is_negative) {
         return Err(PaymentError::Invariant("negative mana pool"));
     }
+    if !cost.parts.is_empty() {
+        return Err(PaymentError::InsufficientMana);
+    }
     for color in &cost.colored {
         let n = pool.entry(*color).or_default();
         if *n < Quantity::from(1) {

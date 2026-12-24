@@ -135,16 +135,24 @@ fn mana_option(
     identity: ManaAbilityIdentity<ObjectId, crate::EffectKey>,
     use_on: Option<&ManaUse>,
 ) -> Result<ManaOption, String> {
+    let from = match use_on.map(ManaUse::asks) {
+        Some(asks) if !asks.is_empty() => txn.source_marks(source)?.among(asks),
+        _ => SourceMarks::NONE,
+    };
     let slot = match identity {
         ManaAbilityIdentity::Intrinsic { color } => {
             let outputs = vec![vec![color]];
             let tap = tap_effects(txn, player, source, &outputs)?;
             let hurt = damage_effect(txn, player, tap.hits)?;
             return Ok(ManaOption {
+                kinds: match from.is_empty() {
+                    true => Default::default(),
+                    false => mana_keys(txn, source, None, from, &outputs)?,
+                },
+                marks: from.iter().collect(),
                 outputs,
                 restricted: false,
                 eligible: false,
-                kinds: Default::default(),
                 cost: None,
                 hybrid: vec![],
                 effects: hurt.into_iter().collect(),
@@ -224,9 +232,11 @@ fn mana_option(
     let eligible = spend_eligible(txn, source, &ability, use_on)?;
     Ok(ManaOption {
         kinds: match &ability.spend_restriction {
-            Some(rule) if eligible => mana_keys(txn, source, rule, &outputs)?,
+            Some(rule) if eligible => mana_keys(txn, source, Some(rule), from, &outputs)?,
+            None if !from.is_empty() => mana_keys(txn, source, None, from, &outputs)?,
             _ => Default::default(),
         },
+        marks: from.iter().collect(),
         outputs,
         restricted: ability.spend_restriction.is_some(),
         eligible,
@@ -266,21 +276,24 @@ fn mana_outputs(
     Ok((made.outputs(MAX_OUTPUTS, MAX_OUTPUT_MANA)).unwrap_or_default())
 }
 
-/// By color, the key the pool will show for the mana `rule` binds as `source`
-/// makes it (CR 106.6, 603.7e).
+/// By color, the key the pool will show for the mana `source` makes, marked
+/// `from` and bound by `rule` (CR 106.6, 603.7e).
 fn mana_keys(
     txn: &RulesTxn,
     source: ObjectId,
-    rule: &ManaUnitRule,
+    rule: Option<&ManaUnitRule>,
+    from: SourceMarks,
     outputs: &[Vec<Color>],
 ) -> Result<BTreeMap<Color, String>, String> {
     let colors: BTreeSet<Color> = outputs.iter().flatten().copied().collect();
     if colors.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let rule = bound_spend_rule(txn, source, rule)?.bind_origin(mana_origin(source));
+    let bound = rule.map(|rule| bound_spend_rule(txn, source, rule));
+    let bound = (bound.transpose()?).map(|rule| Arc::new(rule.bind_origin(mana_origin(source))));
     let mut kind = ManaKind {
-        rule: Some(Arc::new(rule)),
+        rule: bound,
+        from,
         ..ManaKind::plain(Color::C)
     };
     Ok((colors.into_iter())

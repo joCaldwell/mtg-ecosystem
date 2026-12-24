@@ -48,10 +48,7 @@ pub struct DeclarationQuote {
 impl DeclarationQuote {
     fn free() -> Self {
         Self {
-            mana: ManaCost {
-                generic: Quantity::zero(),
-                colored: vec![],
-            },
+            mana: ManaCost::default(),
             hybrid_mana: vec![],
         }
     }
@@ -60,16 +57,13 @@ impl DeclarationQuote {
         if self.hybrid_mana.len() + symbols.len() > ManaCost::MAX_REPEATED_COLORED {
             return Err("declaration symbol resource limit".into());
         }
-        self.mana.generic.add(&mana.generic);
-        self.mana.colored.extend(mana.colored);
-        self.hybrid_mana.extend(symbols);
+        self.mana.add(&mana);
+        self.hybrid_mana.extend_from_slice(symbols);
         Ok(())
     }
 
     pub fn is_free(&self) -> bool {
-        self.mana.generic == Quantity::zero()
-            && self.mana.colored.is_empty()
-            && self.hybrid_mana.is_empty()
+        self.mana.is_zero() && self.hybrid_mana.is_empty()
     }
 }
 

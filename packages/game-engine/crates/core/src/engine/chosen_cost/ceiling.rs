@@ -210,14 +210,25 @@ pub(in crate::engine) fn bound_short(
     available: Bound,
     grave: usize,
 ) -> Option<bool> {
-    let generic = cost.generic.to_usize()?.saturating_sub(grave);
+    let grave = grave.min(cost.generic.to_usize()?);
     let needed = Bound::fixed(&cost.colored, 1)?;
-    let colors = set_of(&cost.colored);
+    let mut colors = set_of(&cost.colored);
+    // CR 107.4h: what a part's source must be is the caller's question.
+    let mut parts = vec![];
+    for part in cost.parts.iter().filter(|part| !part.by.colors.is_empty()) {
+        let set = set_of(&Vec::from(part.by.colors));
+        parts.push((set, part.amount.to_usize()?));
+        colors |= set;
+    }
+    let asked = |within: usize| -> usize {
+        let parts = parts.iter().filter(|(set, _)| set & !within == 0);
+        needed.0[within] + parts.map(|(_, amount)| amount).sum::<usize>()
+    };
     Some(
-        generic.saturating_add(cost.colored.len()) > available.0[FULL]
+        cost.total().to_usize()? - grave > available.0[FULL]
             || (1..=FULL)
                 .filter(|set| set & !colors == 0)
-                .any(|set| needed.0[set] > available.0[set]),
+                .any(|set| asked(set) > available.0[set]),
     )
 }
 
@@ -471,8 +482,7 @@ fn source_ceiling_groups(
                 payment.add_to(&mut price);
             }
             let price = costs::locked_activation_total(price, lock.as_ref()).ok()?;
-            let amount = price.generic.to_usize()?.checked_add(price.colored.len())?;
-            let spent = amount.checked_mul(uses)?;
+            let spent = price.total().to_usize()?.checked_mul(uses)?;
             for &(output, rule) in &offers {
                 (group.priced).push((price.clone(), output.net_of(spent), rule));
             }

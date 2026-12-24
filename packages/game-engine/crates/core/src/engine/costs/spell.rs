@@ -7,7 +7,7 @@ use crate::engine::{
     ObjectId, PlayCost, PlayerId, Quantity, RulesTxn, StackInstance, TargetEntity, Zone, cast,
     casting, optional_costs, stack_costs, zero_mana_cost,
 };
-use mtg_contracts::kir::PermissionMana;
+use mtg_contracts::{SpendOnly, kir::PermissionMana};
 
 impl RulesTxn {
     /// CR 601.2c, 601.2f, 115.3: the total the top spell would lock at if
@@ -268,7 +268,9 @@ fn spell_price(
         cast.permission.as_ref(),
     )?;
     let x = mtg_contracts::x_part(base.x, declared.x.as_ref());
-    price.base.generic.add(&x);
+    price.only = definition.spend_only;
+    let add_x = |cost: &mut ManaCost, x| SpendOnly::add_x(definition.spend_only.as_ref(), cost, x);
+    add_x(&mut price.base, x);
     price.less.add(
         &cast
             .picked
@@ -300,7 +302,7 @@ fn spell_price(
         if let Some(mana) = &option.mana {
             let mut owed = mana.clone();
             let x = mtg_contracts::x_part(option.x, declared.x.as_ref());
-            owed.generic.add(&x);
+            add_x(&mut owed, x);
             price.terms.push(owed);
         }
     }
@@ -315,8 +317,7 @@ fn spell_price(
         if let Some(mana) = option.mana.as_ref().filter(|_| option.announced_extra()) {
             let mut owed = zero_mana_cost();
             for _ in 0..row.times {
-                owed.generic.add(&mana.generic);
-                owed.colored.extend_from_slice(&mana.colored);
+                owed.add(mana);
             }
             if repeats_mana_cost(txn, &row.option) {
                 let mut part = mtg_contracts::x_part(
@@ -324,7 +325,7 @@ fn spell_price(
                     declared.x.as_ref(),
                 );
                 part.multiply(&Quantity::from(i64::from(row.times)));
-                owed.generic.add(&part);
+                add_x(&mut owed, part);
             }
             price.options.push((row.option.clone(), owed));
         }
@@ -452,7 +453,7 @@ pub(in crate::engine) fn stack_base_cost(
     if let BasePrice::Option { .. } = &cast.base {
         let symbols = entry_symbols(txn, entry)?;
         let x = mtg_contracts::x_part(symbols.x, entry.declaration.x.as_ref());
-        base.generic.add(&x);
+        SpendOnly::add_x(definition.spend_only.as_ref(), &mut base, x);
         for choice in entry.declaration.hybrid.iter().take(symbols.hybrid.len()) {
             choice.add_to(&mut base);
         }

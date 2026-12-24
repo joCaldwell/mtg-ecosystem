@@ -746,6 +746,7 @@ fn token_definition(
         face_down: None,
         rebound: None,
         delve: false,
+        spend_only: None,
         convoke: false,
         improvise: false,
         opening_hand_action: None,
@@ -777,10 +778,7 @@ fn token_definition(
 }
 
 fn mana_cost(generic: u32) -> ManaCost {
-    ManaCost {
-        generic: i64::from(generic).into(),
-        colored: vec![],
-    }
+    ManaCost::new(i64::from(generic), vec![])
 }
 
 fn generic<A>(amount: u32) -> CostTerm<ManaCost, A> {
@@ -868,6 +866,7 @@ fn activated_ability(
         keyword: None,
         name: None,
         x_mana: 0,
+        spend_only: None,
         tap_generic: false,
         hybrid_mana: vec![],
         modal: None,

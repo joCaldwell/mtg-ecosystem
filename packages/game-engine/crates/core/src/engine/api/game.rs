@@ -499,6 +499,11 @@ impl Game {
             // CR 106.6: mana with a rule pays only what the rest leaves.
             let left = self.payment_pool(player, &cost).ok();
             let mut need = cost;
+            let mut funds: Vec<_> = pool.funds().collect();
+            let mut tested = vec![Quantity::zero(); funds.len()];
+            for (_, fund, amount) in mtg_contracts::mana_spend::pay_parts(&mut need, &mut funds) {
+                tested[fund].add(&amount);
+            }
             let units = (0u32..)
                 .zip(&pool.0)
                 .filter_map(|(group, mana)| {
@@ -509,7 +514,12 @@ impl Game {
                             spent.subtract(&left.get(&mana.color).cloned().unwrap_or_default());
                             spent
                         }
-                        None => spend_toward(&mut need, mana.color, &mana.amount),
+                        None => {
+                            let mut spent = tested[group as usize].clone();
+                            let rest = &funds[group as usize].amount;
+                            spent.add(&spend_toward(&mut need, mana.color, rest));
+                            spent
+                        }
                     };
                     (amount > Quantity::zero()).then_some(mtg_view::GroupSpend { group, amount })
                 })

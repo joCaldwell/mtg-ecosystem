@@ -260,9 +260,7 @@ fn try_off_battlefield_activation(
             || (enters(false) && !permanent(d))
             || (enters(true) && !d.back_face.as_deref().is_some_and(permanent))
             || a.cost.mana_only().is_some_and(|cost| {
-                cost.generic.is_negative()
-                    || cost.colored.contains(&Color::C)
-                    || (cost.generic == Quantity::zero() && cost.colored.is_empty())
+                cost.generic.is_negative() || cost.colored.contains(&Color::C) || cost.is_zero()
             })
         {
             return Some(cell("activated", "unearth"));

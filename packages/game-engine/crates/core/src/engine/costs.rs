@@ -71,6 +71,7 @@ pub(super) struct Price {
     pub options: Vec<(cast::OptionRef, ManaCost)>,
     /// What the objects picked for its options take off its generic mana.
     pub less: Quantity,
+    pub only: Option<mtg_contracts::SpendOnly>,
 }
 
 impl Price {
@@ -81,6 +82,7 @@ impl Price {
             terms: vec![],
             options: vec![],
             less: Quantity::zero(),
+            only: None,
         }
     }
 
@@ -89,8 +91,7 @@ impl Price {
     pub(super) fn total(self, lock: Option<&CostLock>) -> Result<ManaCost, String> {
         let mut total = self.base;
         for cost in (self.terms.into_iter()).chain(self.options.into_iter().map(|(_, mana)| mana)) {
-            total.generic.add(&cost.generic);
-            total.colored.extend(cost.colored);
+            total.add(&cost);
         }
         if let Some(lock) = lock {
             if lock.increases.is_negative() {
@@ -99,9 +100,8 @@ impl Price {
             total.generic.add(&lock.increases);
             apply_static_cost_changes(&mut total, &lock.static_changes)?;
         }
-        total.generic.subtract(&self.less);
-        total.generic = std::mem::take(&mut total.generic).max(Quantity::zero());
-        Ok(total)
+        total.reduce(&self.less);
+        Ok(mtg_contracts::SpendOnly::total(self.only.as_ref(), total))
     }
 }
 
@@ -119,8 +119,7 @@ fn apply_static_cost_changes(cost: &mut ManaCost, changes: &[LockedChange]) -> R
             if mana.generic.is_negative() {
                 return Err("negative static cost increase".into());
             }
-            cost.generic.add(&mana.generic);
-            cost.colored.extend_from_slice(&mana.colored);
+            cost.add(mana);
         }
     }
     for LockedChange { change, .. } in changes {
@@ -133,13 +132,11 @@ fn apply_static_cost_changes(cost: &mut ManaCost, changes: &[LockedChange]) -> R
             }
             // The mana in the cost: its generic amount plus one for each
             // other symbol (CR 118.7).
-            let keep = if cost.colored.is_empty() && cost.generic > Quantity::zero() {
-                Quantity::from(1)
-            } else {
-                Quantity::zero()
-            };
-            cost.generic.subtract(&mana.generic);
-            cost.generic = std::mem::take(&mut cost.generic).max(keep);
+            let mut most = cost.reducible();
+            if most.is_positive() && most == cost.total() {
+                most.subtract(&1.into());
+            }
+            cost.reduce(&mana.generic.clone().min(most));
         }
     }
     for colored_first in [true, false] {
@@ -158,17 +155,16 @@ fn apply_static_cost_changes(cost: &mut ManaCost, changes: &[LockedChange]) -> R
             if mana.generic.is_negative() || *colored_only && mana.generic != Quantity::zero() {
                 return Err("invalid static cost reduction".into());
             }
-            cost.generic.subtract(&mana.generic);
+            cost.reduce(&mana.generic);
             for color in &mana.colored {
                 if let Some(index) = cost.colored.iter().position(|c| c == color) {
                     cost.colored.remove(index);
                 } else if !colored_only {
-                    cost.generic.subtract(&1.into());
+                    cost.reduce(&1.into());
                 }
             }
         }
     }
-    cost.generic = std::mem::take(&mut cost.generic).max(Quantity::zero());
     Ok(())
 }
 
@@ -197,7 +193,7 @@ impl OpenCut {
     pub fn least(self, mut total: ManaCost) -> Option<ManaCost> {
         match self {
             Self::None => {}
-            Self::Generic => total.generic = Quantity::zero(),
+            Self::Generic => total.reduce(&total.reducible()),
             Self::Any => return None,
         }
         Some(total)

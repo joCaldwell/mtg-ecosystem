@@ -20,7 +20,7 @@ pub fn equivalent_payments(
     sources: &[ManaSource],
     alternatives: bool,
 ) -> bool {
-    if alternatives || !pool.0.is_empty() {
+    if alternatives || !pool.0.is_empty() || !cost.parts.is_empty() {
         return false;
     }
     let mut classes = BTreeMap::<BTreeSet<Color>, usize>::new();

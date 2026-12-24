@@ -36,10 +36,7 @@ fn oid(card: u32, incarnation: u32) -> ObjectId {
     }
 }
 fn mcost(generic: i64, colored: &[Color]) -> ManaCost {
-    ManaCost {
-        generic: q(generic),
-        colored: colored.to_vec(),
-    }
+    ManaCost::new(q(generic), colored.to_vec())
 }
 /// Spends these amounts of the plain mana in the decision's pool; a color it
 /// doesn't hold names no entry.

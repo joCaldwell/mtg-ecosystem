@@ -1,7 +1,7 @@
 use crate::{
     ActivationCost, Color, ColorHybridSymbol, FunctioningZone, HybridPayment, Instruction,
-    ManaCost, ManaProduction, ManaUnitRule, ModalSpell, Quantity, SpellProgram, is_false,
-    is_zero_u8, kir, modal_programs, x_part,
+    ManaCost, ManaProduction, ManaUnitRule, ModalSpell, Quantity, SpellProgram, SpendOnly,
+    is_false, is_zero_u8, kir, modal_programs, x_part,
 };
 use kir::PlayerExpr;
 use schemars::JsonSchema;
@@ -166,6 +166,9 @@ pub struct ActivatedAbility {
     /// symbol adds it to the generic mana.
     #[serde(default, skip_serializing_if = "is_zero_u8")]
     pub x_mana: u8,
+    /// What mana may pay its {X}.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spend_only: Option<SpendOnly>,
     /// CR 107.4e-f, 602.2b: two-color hybrid and single-color Phyrexian
     /// symbols of the mana cost, in printed order, each announced as one of
     /// its alternatives before targets.
@@ -269,7 +272,7 @@ impl ActivatedAbility {
         for payment in hybrid {
             payment.add_to(&mut total);
         }
-        total.generic.add(&x_part(self.x_mana, x));
+        SpendOnly::add_x(self.spend_only.as_ref(), &mut total, x_part(self.x_mana, x));
         total
     }
 

@@ -1,10 +1,12 @@
 //! The public legality contract. Every index refers to this decision's ordered
 //! candidate table, except for slot and bucket references within joint rules.
 use crate::{GroupSpend, TapPayKind, VisibleMana};
+use mtg_contracts::mana_spend::{self, Fund};
 use mtg_contracts::{
     Color, ManaCost, Quantity,
     kir::{Declaration, SpendAs},
 };
+use mtg_contracts::{ManaTest, SourceMark, SourceMarks};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -378,7 +380,32 @@ impl ManaPool {
 
     /// Deterministic legal allocation for policies that do not choose kinds.
     pub fn spend(&self, cost: &ManaCost) -> Option<PayAnswer> {
-        self.spend_colors(&mtg_contracts::mana_spend::spend(cost, &self.available())?)
+        if cost.parts.is_empty() {
+            return self.spend_colors(&mana_spend::spend(cost, &self.available())?);
+        }
+        let (mut cost, mut funds) = (cost.clone(), self.funds().collect::<Vec<_>>());
+        let mut spent = BTreeMap::<u32, Quantity>::new();
+        for (_, at, amount) in mana_spend::pay_parts(&mut cost, &mut funds) {
+            spent.entry(at as u32).or_default().add(&amount);
+        }
+        let mut rest = self.clone();
+        for (mana, fund) in rest.0.iter_mut().zip(funds) {
+            mana.amount = fund.amount;
+        }
+        if !cost.parts.is_empty() {
+            return None;
+        }
+        for unit in rest.spend(&cost)?.spending()? {
+            spent.entry(unit.group).or_default().add(&unit.amount);
+        }
+        let units = (spent.into_iter()).map(|(group, amount)| GroupSpend { group, amount });
+        Some(PayAnswer::Spend {
+            units: units.collect(),
+        })
+    }
+
+    pub fn funds(&self) -> impl Iterator<Item = Fund> {
+        self.0.iter().map(VisibleMana::fund)
     }
 }
 
@@ -472,12 +499,25 @@ pub struct TapPay {
     pub symbol: CostPart,
 }
 
-/// A part of a mana cost: a symbol of one color, or the generic mana.
+/// A part of a mana cost: a symbol of one color, the generic mana, or mana that
+/// only some mana pays ([`mtg_contracts::ManaPart`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CostPart {
     Color(Color),
     Generic,
+    Only(ManaTest),
+}
+
+impl CostPart {
+    /// Whether `color` mana from a source with these marks pays it.
+    pub fn admits(self, color: Color, from: SourceMarks) -> bool {
+        match self {
+            Self::Color(own) => own == color,
+            Self::Generic => true,
+            Self::Only(by) => by.admits_from(color, from),
+        }
+    }
 }
 
 /// One offered source: its candidate (`Action::ActivateMana`) and the mana
@@ -510,6 +550,9 @@ pub struct ManaOption {
     /// where that isn't just its color.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub kinds: BTreeMap<Color, String>,
+    /// CR 106.3: what this payment asks of a mana's source that its source is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub marks: Vec<SourceMark>,
     /// The mana the ability's own cost needs, paid in a nested payment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost: Option<ManaCost>,

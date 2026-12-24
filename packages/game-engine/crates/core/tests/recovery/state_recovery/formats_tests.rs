@@ -627,10 +627,7 @@ fn saga_chapter() -> Game {
 }
 
 fn registered_move_capture() -> Game {
-    let mc = ManaCost {
-        generic: 0.into(),
-        colored: vec![Color::G],
-    };
+    let mc = ManaCost::new(0, vec![Color::G]);
     let cat = edit_def(B, "Grizzly Bears", |b| {
         b.activated.push(ActivatedAbility::unearth(
             0,

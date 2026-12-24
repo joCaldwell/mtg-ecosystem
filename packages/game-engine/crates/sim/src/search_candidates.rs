@@ -123,6 +123,9 @@ pub fn spend(
     cost: &ManaCost,
     available: &BTreeMap<Color, Quantity>,
 ) -> Option<BTreeMap<Color, Quantity>> {
+    if !cost.parts.is_empty() {
+        return None;
+    }
     let mut free = available.clone();
     let mut spending = BTreeMap::<Color, Quantity>::new();
     for color in &cost.colored {

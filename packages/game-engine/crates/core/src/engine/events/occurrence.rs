@@ -509,7 +509,7 @@ fn apply_occurrence_leaf(
             if !_txn.is_live(*player) || cost.generic.is_negative() {
                 return Err("invalid payment cost or player".into());
             }
-            mtg_view::validate_selected_mana_cost(cost, &spending.by_color())?;
+            mtg_view::validate_selected_mana_cost(cost, spending.funds())?;
             let left = (_txn.state.rules.players[player.0 as usize].mana)
                 .without(spending)
                 .ok_or("selected mana exceeds available pool")?;

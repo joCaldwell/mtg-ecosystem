@@ -18,10 +18,7 @@ fn picks_payments_and_viewer_schema_enforce_constraints() {
         any_mana: None,
         life: None,
         damage_due: None,
-        cost: ManaCost {
-            generic: 1.into(),
-            colored: vec![Color::G],
-        },
+        cost: ManaCost::new(1, vec![Color::G]),
         pool: ManaPool::plain(&[(Color::R, 3.into()), (Color::G, 2.into())].into()),
         step: PayStep::Produce {
             sources: vec![ManaSource {

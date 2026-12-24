@@ -207,8 +207,9 @@ pub(super) fn lower_cast_trigger(
                     payment: kir::ResolutionCost::mana(kir::ManaRequirement {
                         generic: kir::Amount::fixed(0),
                         colored: vec![],
+                        parts: vec![],
                         hybrid_mana: vec![mtg_contracts::ColorHybridSymbol {
-                            colors: [
+                            colors: vec![
                                 mtg_contracts::HybridPayment::Mana(Color::W),
                                 mtg_contracts::HybridPayment::Mana(Color::B),
                             ],

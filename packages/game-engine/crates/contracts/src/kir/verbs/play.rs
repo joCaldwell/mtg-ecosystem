@@ -101,10 +101,10 @@ impl PermissionCost {
     /// play an exiled card states.
     pub fn free() -> Self {
         Self {
-            alternative: Some(PermissionMana::Cost(crate::ManaCost {
-                generic: crate::Quantity::zero(),
-                colored: vec![],
-            })),
+            alternative: Some(PermissionMana::Cost(crate::ManaCost::new(
+                crate::Quantity::zero(),
+                vec![],
+            ))),
             terms: vec![],
             exile_on_leave: false,
         }

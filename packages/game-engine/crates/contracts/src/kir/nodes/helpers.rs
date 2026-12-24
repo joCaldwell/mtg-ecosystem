@@ -17,21 +17,27 @@ impl ManaRequirement {
         if !self.hybrid_mana.is_empty() {
             return None;
         }
-        Some(ManaCost {
-            generic: self.generic.as_fixed()?.clone(),
+        Some(self.of(self.generic.as_fixed()?.clone()))
+    }
+
+    /// The cost, with `generic` as its generic mana.
+    pub fn of(&self, generic: Quantity) -> ManaCost {
+        ManaCost {
+            generic,
             colored: self.colored.clone(),
-        })
+            parts: self.parts.clone(),
+        }
     }
 
     /// CR 107.4e: the admitted hybrid has two distinct colors.
-    pub fn hybrid_choices(&self) -> Option<[HybridPayment; 2]> {
+    pub fn hybrid_choices(&self) -> Option<&[HybridPayment]> {
         let [symbol] = self.hybrid_mana.as_slice() else {
             return None;
         };
-        let [HybridPayment::Mana(a), HybridPayment::Mana(b)] = symbol.colors else {
+        let [HybridPayment::Mana(a), HybridPayment::Mana(b)] = symbol.colors[..] else {
             return None;
         };
-        (a != b && a != Color::C && b != Color::C).then_some(symbol.colors)
+        (a != b && a != Color::C && b != Color::C).then_some(&symbol.colors[..])
     }
 }
 
@@ -42,6 +48,7 @@ impl From<ManaCost> for ManaRequirement {
                 value: cost.generic,
             },
             colored: cost.colored,
+            parts: cost.parts,
             hybrid_mana: vec![],
             contains_x: false,
         }
@@ -359,6 +366,7 @@ impl Node {
                 ..
             } => {
                 cost.colored.is_empty()
+                    && cost.parts.is_empty()
                     && cost.hybrid_mana.is_empty()
                     && cost.generic
                         == Amount::Var {

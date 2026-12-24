@@ -96,10 +96,7 @@ fn own_and_multiplied_cost_changes() {
     }
     let mut stone = mtg_witness::lower(LORESEEKERS_STONE);
     stone.activated[0].cost_changes[0].change = SpellCostChange::Increase {
-        mana: ManaCost {
-            generic: 0.into(),
-            colored: vec![Color::B],
-        },
+        mana: ManaCost::new(0, vec![Color::B]),
     };
     let mut g = mtg_witness::board_defs([stone])
         .battlefield(0, "Loreseeker's Stone")

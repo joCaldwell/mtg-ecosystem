@@ -211,6 +211,7 @@ pub(super) fn lower_loyalty_block(
         keyword: None,
         name: None,
         x_mana: 0,
+        spend_only: None,
         tap_generic: false,
         hybrid_mana: vec![],
         modal: None,
@@ -255,11 +256,17 @@ pub(super) fn lower_activated_block(
     check_block_fields(&[
         ("variableConstraints", variable_constraints.is_some()),
         ("variableDefinitions", variable_definitions.is_some()),
-        ("paymentRestriction", payment_restriction.is_some()),
         ("keyword", keyword.is_some()),
         ("permission", permission.is_some()),
     ])?;
     ability_word(word, &face.result.lines[idx].text)?;
+    let spend_only = (payment_restriction.as_deref())
+        .map(turn_facts::spend_only)
+        .transpose()?;
+    let stacked = !adds_mana && !modal::declared(effects);
+    if spend_only.is_some_and(|only| !only.on_x || !stacked) {
+        return Err(unsupported("compose.block", "payment restriction"));
+    }
     let cost_changes = cost_modifications
         .iter()
         .flatten()
@@ -390,6 +397,7 @@ pub(super) fn lower_activated_block(
             ability.restriction = restriction;
             ability.name = shown_name(word, ability.functioning_zone);
             ability.cost_changes = cost_changes;
+            ability.spend_only = spend_only;
             labels.activated.push(label);
             definition.activated.push(ability);
             return Ok(false);

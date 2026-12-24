@@ -3,8 +3,8 @@ use crate::{
     CastRole, CastZone, Characteristics, ChosenCostAction, ChosenObjectCost, CostTerm,
     FaceDownCast, FaceLayout, FunctioningZone, HandExileAction, Instruction, KeywordAbility,
     ManaAbility, ModalSpell, OpeningHandAction, PaidOptions, RoomStates, SourceLabels,
-    SourceProvenance, SpellCostTerm, SpellProgram, StaticAbility, StepAbility, TriggeredAbility,
-    grant_step_abilities, is_grant_step, kir, step_grants,
+    SourceProvenance, SpellCostTerm, SpellProgram, SpendOnly, StaticAbility, StepAbility,
+    TriggeredAbility, grant_step_abilities, is_grant_step, kir, step_grants,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -59,6 +59,9 @@ pub struct Definition {
     pub rebound: Option<kir::Node>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub delve: bool,
+    /// What mana may pay this spell, or its {X}.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spend_only: Option<SpendOnly>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub convoke: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -278,8 +281,7 @@ impl Definition {
         };
         let right = &right.characteristics;
         let mut both = self.characteristics.clone();
-        both.mana_cost.generic.add(&right.mana_cost.generic);
-        both.mana_cost.colored.extend(&right.mana_cost.colored);
+        both.mana_cost.add(&right.mana_cost);
         both.hybrid_mana.extend_from_slice(&right.hybrid_mana);
         both.mana_cost_x += right.mana_cost_x;
         both.colors.extend(&right.colors);
