@@ -25,7 +25,7 @@ pub(super) struct ObjectCore {
     pub(super) granted: Vec<(ability_layers::GrantKey, GrantedRow)>,
     pub(super) statics: Vec<mtg_view::VisibleStatic>,
     pub(super) restrictions: Vec<mtg_view::VisibleCreatureRestriction>,
-    pub(super) activation_ban: Option<mtg_view::VisibleActivationBan>,
+    pub(super) activation_bans: Vec<mtg_view::VisibleActivationBan>,
     pub(super) token: Option<VisibleToken>,
     pub(super) mana_text: Option<mtg_view::ManaText>,
     pub(super) copied_oracle_id: Option<String>,
@@ -551,9 +551,7 @@ fn object_core(
         },
         // CR 602.5, 109.2: battlefield permanents only; the reader returns
         // none elsewhere.
-        activation_ban: txn
-            .activation_ban_with_sources(object.id, static_sources)?
-            .map(Into::into),
+        activation_bans: txn.visible_activation_bans(object.id, static_sources)?,
         token,
         mana_text,
         copied_oracle_id,

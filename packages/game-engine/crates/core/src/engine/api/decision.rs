@@ -80,7 +80,7 @@ fn pending_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
     let mut decision = txn.frame_decision()?;
     if let Some(decision) = &mut decision {
         decision.cancel = txn.cancellable(decision.player)?;
-        decision.back = txn.backable()?;
+        decision.back = txn.back_to()?;
     }
     Ok(decision)
 }

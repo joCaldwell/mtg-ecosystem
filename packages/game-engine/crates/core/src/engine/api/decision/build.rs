@@ -156,7 +156,7 @@ fn decision(
         candidates,
         shape,
         cancel: false,
-        back: false,
+        back: None,
         mana_hint: None,
     }
 }

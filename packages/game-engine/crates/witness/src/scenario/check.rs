@@ -590,6 +590,27 @@ fn check_offers(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -> bool {
                 assert_eq!(is_short, price.ends_with('!'), "{raw}: {want}");
             }
         }
+        // Each rule that switches off its abilities, as another seat sees it.
+        "bans" => {
+            let id = resolve_obj(g, arg);
+            let viewer = PlayerId((g.current(id).unwrap().controller.0 + 1) % 4);
+            let handle = g.handle_for(viewer, id).unwrap();
+            let seen = g.observe_seat(viewer.0).view.objects;
+            let row = seen.iter().find(|row| row.handle == handle).unwrap();
+            let bans = (row.activation_bans.iter())
+                .map(|ban| format!("{}/{:?}", ban.name.as_deref().unwrap_or("?"), ban.abilities));
+            let got = bans.collect::<Vec<_>>().join("|");
+            assert_eq!(got, if rhs == "-" { "" } else { rhs }, "{raw}");
+        }
+        "back" => {
+            let want = match rhs {
+                "-" => None,
+                "targets" => Some(BackTo::Targets),
+                "announcement" => Some(BackTo::Announcement),
+                _ => panic!("{raw}"),
+            };
+            assert_eq!(g.next_test_decision().back, want, "{raw}");
+        }
         "stopped" => {
             let seat = parse_u8(arg);
             let rows = g.observe_seat(seat).decision_context.unwrap().stopped;

@@ -255,13 +255,13 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     pub copy_exceptions: Option<VisibleCopyExceptions>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub restrictions: Vec<VisibleCreatureRestriction>,
-    /// CR 602.5, 605.1a: the activated abilities of this battlefield
-    /// permanent that a rule forbids activating now, for every player who
-    /// could activate them. Absent means the server proved that no such rule
-    /// applies, not that it was not computed. An object that is not
-    /// published (or is off the battlefield) carries no proof either way.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub activation_ban: Option<VisibleActivationBan>,
+    /// CR 602.5, 605.1a: each rule that forbids activating an ability this
+    /// battlefield permanent has now, for every player who could activate it.
+    /// Empty means the server proved that no rule does, not that it was not
+    /// computed. An object that is not published (or is off the battlefield)
+    /// carries no proof either way.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub activation_bans: Vec<VisibleActivationBan>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token: Option<VisibleToken>,
     /// CR 111.3, 605.4a, 613.1f, 731.2a: present for a face-up battlefield
@@ -396,7 +396,7 @@ impl<H, E> VisibleObject<H, E> {
             gained_abilities: self.gained_abilities,
             copy_exceptions: self.copy_exceptions,
             restrictions: self.restrictions,
-            activation_ban: self.activation_ban,
+            activation_bans: self.activation_bans,
             token: self.token,
             mana_text: self.mana_text,
             plus_one_counters: self.plus_one_counters,
@@ -453,7 +453,7 @@ impl<H, E> VisibleObject<H, E> {
             gained_abilities: self.gained_abilities.clone(),
             copy_exceptions: self.copy_exceptions.clone(),
             restrictions: self.restrictions.clone(),
-            activation_ban: self.activation_ban,
+            activation_bans: self.activation_bans.clone(),
             token: self.token.clone(),
             mana_text: self.mana_text,
             plus_one_counters: self.plus_one_counters.clone(),

@@ -442,7 +442,7 @@ fn validate_permanent_mana_costs(
         return Err("a static ability prohibits activating this mana ability".into());
     }
     // CR 602.2: only the controller activates; the published
-    // `activation_ban` relies on it.
+    // `activation_bans` rely on it.
     if !o.present_on_battlefield()
         || o.controller != player
         || !txn.is_live(player)

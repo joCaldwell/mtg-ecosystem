@@ -923,7 +923,7 @@ fn sync_visible_object_in_place(
         gained_abilities,
         copy_exceptions,
         restrictions,
-        activation_ban,
+        activation_bans,
         token,
         mana_text,
         plus_one_counters,
@@ -1024,8 +1024,8 @@ fn sync_visible_object_in_place(
     if old.restrictions != *restrictions {
         target.restrictions.clone_from(restrictions);
     }
-    if old.activation_ban != *activation_ban {
-        target.activation_ban.clone_from(activation_ban);
+    if old.activation_bans != *activation_bans {
+        target.activation_bans.clone_from(activation_bans);
     }
     if old.token != *token {
         target.token.clone_from(token);

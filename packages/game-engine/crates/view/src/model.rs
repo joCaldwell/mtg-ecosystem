@@ -60,13 +60,23 @@ pub struct Decision<S: Space> {
     /// stack, or a mana ability activated, and can still be reversed (CR 734.1).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cancel: bool,
-    /// `Answer::Back` is legal: the spell or ability's hybrid announcement
-    /// may be made again; nothing has been chosen or paid since (CR 601.2b).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub back: bool,
+    /// `Answer::Back` is legal, and reopens this question; nothing has been
+    /// paid since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub back: Option<BackTo>,
     /// Presentation only. Never removes an announcement or changes a legal answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mana_hint: Option<ManaHint>,
+}
+
+/// The question `Answer::Back` reopens; the choices before it stay.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BackTo {
+    /// CR 601.2b: how the hybrid symbols are paid.
+    Announcement,
+    /// CR 601.2c: the targets, from the payment of a price they set.
+    Targets,
 }
 
 #[mtg_de::via_value]
@@ -110,7 +120,7 @@ impl<S: Space> Decision<S> {
         match answer {
             Answer::Cancel if self.cancel => Ok(()),
             Answer::Cancel => Err("cancel not offered".into()),
-            Answer::Back if self.back => Ok(()),
+            Answer::Back if self.back.is_some() => Ok(()),
             Answer::Back => Err("back not offered".into()),
             _ => self.shape.check(answer),
         }

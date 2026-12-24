@@ -897,7 +897,7 @@ fn candidate_key(candidate: &Candidate<Viewer>, view: &PermittedView) -> Option<
 }
 
 /// CR 601.2b: outside Full control, announce the cost outcome core names; it
-/// pays no life and the next decision offers Back.
+/// pays no life and the next decision offers Back to it.
 fn announce(stops: &PassStops, decision: &Decision<Viewer>) -> Option<Answer> {
     let Some(ManaHint::CostOutcomes {
         announce: Some(i), ..
@@ -932,7 +932,7 @@ fn decline(stops: &PassStops, decision: &Decision<Viewer>) -> Option<Answer> {
     let answer = Answer::Pick {
         picks: vec![vec![refusal]],
     };
-    let alone = !stops.full && !decision.cancel && !decision.back;
+    let alone = !stops.full && !decision.cancel && decision.back.is_none();
     (alone && decision.check(&answer).is_ok()).then_some(answer)
 }
 

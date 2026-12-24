@@ -118,6 +118,14 @@ pub(super) fn compute_dirty_cards(
             entry.source.filter(|_| !same).map(|spell| spell.card)
         }));
     }
+    // CR 708.2: a ban on a permanent names its source only while that is face up.
+    for effect in rules.effects.iter() {
+        if let ResolvedEffectKind::ActivationProhibition { target, .. } = &effect.kind
+            && raw.contains(&effect.origin.source.card)
+        {
+            dirty.insert(target.card);
+        }
+    }
     // CR 613.2a / 611.2c: a resolved effect that begins or ends marks its
     // targeted objects in `effect_dirty` so any static source whose derived
     // layers changed invalidates the layer/row cache; copy, spell-rule, and
