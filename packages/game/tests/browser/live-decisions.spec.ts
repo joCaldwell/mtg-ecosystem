@@ -12,7 +12,7 @@ const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
 /** Mana as core lists it: one entry per color. */
 const mana = (amounts: Record<string, string>) => Object.entries(amounts).map(([key, amount]) => ({ key, color: key as 'G', amount }));
-async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'target' | 'replace' | 'players' | 'triggers' | 'sacrifice' | 'stay', options: { forecast?: object[]; signets?: boolean; drafted?: Record<string, object[]>; unmet?: boolean; was?: boolean; looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; spends?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; anyColor?: boolean; doubled?: boolean; watching?: boolean; umbras?: boolean; hit?: boolean; piles?: boolean; leaves?: boolean; declared?: boolean; asks?: boolean; tappers?: 'G' | 'GW'; short?: boolean | 'unplanned'; creatures?: boolean; full?: boolean; modes?: string[]; many?: number; nothing?: boolean; optional?: boolean; pairs?: boolean; reserve?: Record<string, string>; stop?: SeatResume['stop']; yard?: boolean } = {}) {
+async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'target' | 'replace' | 'players' | 'triggers' | 'sacrifice' | 'stay', options: { forecast?: object[]; signets?: boolean; drafted?: Record<string, object[]>; unmet?: boolean; was?: boolean; looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; spends?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; anyColor?: boolean; doubled?: boolean; watching?: boolean; umbras?: boolean; hit?: boolean; piles?: boolean; leaves?: boolean; declared?: boolean; asks?: boolean; tappers?: 'G' | 'GW'; short?: boolean | 'unplanned'; creatures?: boolean; full?: boolean; modes?: string[]; many?: number; nothing?: boolean; optional?: boolean; pairs?: boolean; reserve?: Record<string, string>; stop?: SeatResume['stop']; yard?: boolean; walker?: boolean } = {}) {
   let read = { ...structuredClone(opening.resume), ...options.stop && { lifecycle: { status: 'resource_paused' }, stop: options.stop } } as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
@@ -102,6 +102,12 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   // The first attacker stands on the battlefield, where its attack requirement's mark shows.
   if (mode === 'attack' || mode === 'split') hand[0]!.zone = { zone: 'battlefield' } as never;
   if (mode === 'attack' && options.creatures) hand[1]!.zone = { zone: 'battlefield' } as never;
+  // A planeswalker of Seat 2's that the first creature may attack.
+  if (options.walker && request.shape.shape === 'declare') {
+    read.state.observation.view.objects.push({ ...structuredClone(hand[2]!), handle: 'walker', owner: 1, controller: 1, zone: { zone: 'battlefield' } as never });
+    request.candidates.push({ candidate: 'object', object: 'walker' });
+    request.shape.rows[0]!.allowed.push(4);
+  }
   if (mode === 'divide') for (const object of hand.slice(0, 2)) object.zone = { zone: 'battlefield' } as never;
   if (mode === 'sacrifice' || mode === 'stay') for (const object of hand.slice(1)) object.zone = { zone: 'battlefield' } as never;
   if (mode === 'keep' || mode === 'replace') for (const object of hand.slice(1, 3)) Object.assign(object, { zone: { zone: 'battlefield' }, controller: 1 });
@@ -1061,15 +1067,16 @@ test('attackers pair by clicking a creature, then the player it attacks', async 
 });
 
 test('in Panorama a creature dropped on a player\'s mat attacks them; a mat it cannot attack stays dark', async ({ page }) => {
-  const proof = await host(page, 'attack', { creatures: true });
+  const proof = await host(page, 'attack', { creatures: true, walker: true });
   await page.keyboard.press('v');
   const mat = (seat: string) => page.locator(`div:has(> [data-opponent-mat] > [aria-label="${seat}: battlefield"])`);
-  const lift = async (id: string, onto: Locator) => {
+  // `across` of the target's width; a mat is taken by its felt, clear of its cards.
+  const lift = async (id: string, onto: Locator, across = .1) => {
     await settled(page);
     const [from, to] = [(await page.locator(`[data-play-card][data-play-id="${id}"]`).boundingBox())!, (await onto.boundingBox())!];
     await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
     await page.mouse.down();
-    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 10 });
+    await page.mouse.move(to.x + to.width * across, to.y + to.height / 2, { steps: 10 });
   };
   // The second creature may attack only Seat 3.
   await lift(proof.names[1]!, mat('Seat 2'));
@@ -1079,8 +1086,13 @@ test('in Panorama a creature dropped on a player\'s mat attacks them; a mat it c
   await lift(proof.names[0]!, mat('Seat 2'));
   await expect(mat('Seat 2')).toHaveAttribute('data-target', 'true');
   await page.mouse.up();
+  // A planeswalker takes the drop for itself, and keeps it when dropped there again.
+  for (let drop = 0; drop < 2; drop++) {
+    await lift(proof.names[0]!, page.locator('[data-play-card][data-play-id="walker"]'), .5);
+    await page.mouse.up();
+  }
   await page.getByRole('button', { name: 'Attack', exact: true }).click();
-  await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[2], []] }]);
+  await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[4], []] }]);
 });
 
 test('No attacks needs no draft verdict and takes a click: Space declares nothing while the draft is empty', async ({ page }) => {

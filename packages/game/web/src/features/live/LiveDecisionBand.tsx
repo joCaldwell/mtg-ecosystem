@@ -58,7 +58,7 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
   // pass leaves the step while the row stands for something else, such as a
   // card's choices (Josh, 2026-12-24). Space with Ctrl held counts too, so
   // holding Ctrl steps through stops.
-  const holds = !!row && !view.stack.length && !stepNote;
+  const holds = !view.stack.length && !!row && row.options.length + row.commits.length > 0;
   const spacePass = !holds && bar.primary.kind === 'pass' && !bar.primary.disabled ? bar.primary.onPass : null;
   // Browsing, Space presses the bar's Close and nothing else: never a payment or a pass.
   const space = limit ? null : payment.choices.length || autopilot.warn ? null : stage.browsed ? rowPrimary ? press(rowPrimary, true) : null

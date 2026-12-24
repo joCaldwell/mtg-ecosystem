@@ -92,7 +92,7 @@ format-1 sessions migrate or restart explicitly, never misread).
    or targets, and attackers/blockers pair by clicking; an attacking stack carries its number, sent to the player clicked. In combat (Josh, 2026-12-23) a line joins each blocker to its attacker until damage, past eight only the pointed creature's; attackers and blockers show the fight keywords core reports. The decision bar above
    the hand (`TableDecisionBar`) holds the rest in zones: L source name,
    progress and prompt; C options in core's order; R secondaries, Cancel
-   (wire `cancel` only), primary last on Space. At priority it lists no card; while it is up, Space never passes with the stack empty (Josh, 2026-12-24). The bottom bar stays centred
+   (wire `cancel` only), primary last on Space. At priority it lists no card; while it offers choices, Space never passes with the stack empty (Josh, 2026-12-24). The bottom bar stays centred
    and hugs its content, with no reserved space: when content changes it
    resizes and its controls glide, enter and leave over ~200 ms eased
    (instant under reduced motion), never jumping, clipping or overlapping.

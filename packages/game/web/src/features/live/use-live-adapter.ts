@@ -69,6 +69,8 @@ export function useLiveAdapter({
   const dropPairs = (ids: readonly string[], handle: string | null) => declaring && asked ? dropTablePairs(asked, declaring, state.picks, ids, handle) : null;
   const going = (ids: readonly string[], handle: string | null) => handle && declaring && asked ? dropped(asked, declaring, state.picks, ids, handle) : ids;
   const setPairs = (picks: TableDraft | null) => { if (picks) draftStep({ picks, armed: null }); };
+  const attackersOn = (target: string) => attacking?.slots.filter((slot) => (state.picks[slot.slot] ?? []).some((i) => slot.allowed.find((end) => end.index === i)?.handle === target))
+    .map((slot) => slot.subject.handle!) ?? [];
   // A hand card dropped on your board plays it when core offers exactly one
   // way to; otherwise its menu opens there with every offer. Dropped on the
   // stack it is cast, where core offers that.
@@ -132,8 +134,7 @@ export function useLiveAdapter({
     },
     ...(attacking ? { seatMenu: (seat: string): PlayMenuItem[] => {
       const all = attacking.slots.filter((slot) => slot.subject.handle).map((slot) => slot.subject.handle!);
-      const on = attacking.slots.filter((slot) => (state.picks[slot.slot] ?? []).some((i) => slot.allowed.find((end) => end.index === i)?.handle === seat))
-        .map((slot) => slot.subject.handle!);
+      const on = attackersOn(seat);
       const picks = dropPairs(all, seat);
       return [
         { id: 'attack-all', label: 'Attack with every creature that can', disabled: !picks, onSelect: () => setPairs(picks) },
@@ -149,7 +150,9 @@ export function useLiveAdapter({
       if (place.zone === 'hand') return ids.length > 0 && ids.every((id) => handIds.includes(id));
       if (handDrop(ids, place)) return true;
       const handle = dropOn(place);
-      return handle !== undefined && dropPairs(going(ids, handle), handle) !== null;
+      // A permanent already attacked keeps a drop that changes nothing, or the
+      // mat under it would send the attacker at its player.
+      return handle !== undefined && (dropPairs(going(ids, handle), handle) !== null || !!place.card && attackersOn(place.card).some((id) => ids.includes(id)));
     },
     move: (ids, place): PlayMenuTarget | void => {
       if (handDrop(ids, place)) {
