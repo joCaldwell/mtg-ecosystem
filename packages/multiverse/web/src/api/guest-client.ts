@@ -258,7 +258,7 @@ export function guestMethods(account: AccountApi): Pick<AccountApi, Methods> {
       const deck = await current(id);
       return { decisions: displayLog(deck, oid), memories: [], ownership: [] };
     },
-    updateBrief: (id, patch) => edit(id, { kind: "brief", patch }),
+    updateBrief: (id, field, value, original) => edit(id, { kind: "brief", patch: { [field]: value }, expected: { [field]: original } }),
     createTag: (id, name) => edit(id, { kind: "tag", name }),
     renameTag: (id, key, name) => edit(id, { kind: "tag", key, name }),
     deleteTag: (id, key) => edit(id, { kind: "deleteTag", key }),

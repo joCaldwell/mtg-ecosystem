@@ -45,7 +45,7 @@ const action = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("add"), oid, patch }),
   z.strictObject({ kind: z.literal("patch"), oid, patch }),
   z.strictObject({ kind: z.literal("remove"), oid }),
-  z.strictObject({ kind: z.literal("brief"), patch: brief.partial() }),
+  z.strictObject({ kind: z.literal("brief"), patch: brief.partial(), expected: brief.partial() }),
   z.strictObject({ kind: z.literal("tag"), key: key.optional(), name }),
   z.strictObject({ kind: z.literal("slot"), key: key.optional(), patch: slot.partial() }),
   z.strictObject({ kind: z.literal("deleteTag"), key }),
@@ -129,7 +129,7 @@ export function guestDeck(db: Database, body: unknown) {
       }
       case "rename": renameDeck(db, actor, id, a.name); break;
       case "category": setDeckCategory(db, actor, id, a.category); break;
-      case "brief": updateBrief(db, actor, id, a.patch); break;
+      case "brief": updateBrief(db, actor, id, a.patch, a.expected); break;
       case "add": addCard(db, actor, id, a.oid, { ...a.patch, ...assignments(a.patch) }); break;
       case "patch": patchCard(db, actor, id, a.oid, { ...a.patch, ...assignments(a.patch) }); break;
       case "remove": removeCard(db, actor, id, a.oid); break;

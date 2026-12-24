@@ -6,8 +6,9 @@ import { useAttempt } from "../dialogs/useAttempt.ts";
 import styles from "./BriefField.module.css";
 
 export function BriefEditor({ title, value, purpose, onSave, onClose }: {
-  title: string; value: string; purpose: string; onSave: (value: string) => Promise<Envelope>; onClose: () => void;
+  title: string; value: string; purpose: string; onSave: (value: string, original: string) => Promise<Envelope>; onClose: () => void;
 }) {
+  const original = useRef(value);
   const [draft, setDraft] = useState(value);
   const { busy, error, mutate } = useAttempt();
   const describedBy = useId();
@@ -20,7 +21,7 @@ export function BriefEditor({ title, value, purpose, onSave, onClose }: {
   }, []);
   async function commit() {
     if (busy || draft === value) return;
-    if (await mutate(() => onSave(draft))) onClose();
+    if (await mutate(() => onSave(draft, original.current))) onClose();
     else if (document.activeElement === document.body) area.current?.focus({ preventScroll: true });
   }
   function keyDown(event: KeyboardEvent) {
