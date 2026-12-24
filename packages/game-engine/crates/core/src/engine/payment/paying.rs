@@ -692,13 +692,15 @@ pub(in crate::engine) fn step(txn: &mut RulesTxn, mut payment: Paying) -> Result
     if payment.stage == PayStage::Draw && txn.is_live(payment.payer) {
         // CR 701.9b: one word a step. The cards are saved before they are
         // discarded, so a replacement choice repeats the same payment.
+        if payment.asked().is_none() {
+            return advance(txn, payment);
+        }
         let count = Quantity::from(payment.asked().ok_or("nothing to draw")?.least_count() as i64);
         let pool = payment.choices(txn)?;
         if let Some(drawn) =
             txn.advance_seat_sample(payment.payer, pool, &count, &mut payment.draw)?
         {
             payment.picked.push(drawn);
-            return advance(txn, payment);
         }
         install(txn, payment);
         return Ok(());
@@ -980,6 +982,10 @@ pub(crate) fn validate(txn: &RulesTxn, payment: &Paying) -> Result<(), String> {
         true => PayStage::Draw,
         false => PayStage::Things,
     });
+    // Drawn, and not discarded yet.
+    let drawn = payment.stage == PayStage::Draw
+        && next.is_none()
+        && (payment.cost.terms.things()).is_some_and(|cost| cost.random);
     let x_fits = match (&cost.x, &payment.x) {
         (None, x) => x.is_none(),
         // CR 107.3f: the chosen X, which no board change moves and whose
@@ -1020,7 +1026,7 @@ pub(crate) fn validate(txn: &RulesTxn, payment: &Paying) -> Result<(), String> {
         || matches!(payment.stage, PayStage::Mana | PayStage::Spend) != (!early && !picking)
         || picking && payment.spending.is_some() != payment.cost.mana.is_some()
         || !picking && (payment.spending.is_some() || !payment.picked.is_empty())
-        || picking && payment.stage != next.unwrap_or(PayStage::Order)
+        || picking && payment.stage != next.unwrap_or(PayStage::Order) && !drawn
         || payment.draw.is_some() && payment.stage != PayStage::Draw
         || payment.stage == PayStage::AnnounceX && !payment.wants_x(txn)?
         || payment.receipts.iter().any(|r| r.player != payment.payer)

@@ -69,11 +69,15 @@ fn resolving_prices() {
             "zone 0=H0; energy 0=1",
         ),
         (
-            "a card discarded at random is the price",
-            &[record!("fd2a94d3-901d-4b46-aa9b-a30ed6dea6bd")],
-            "any; 0H Balduvian Horde; 0H Forest*3; 0B Mountain*4; libs Forest*9",
-            "cast 0; pay 4..=7; to_choice; chk offer_count=2; opt y; recover; settle_stack",
-            "zone 0=B; hand 0=2; gy 0=1",
+            "a card discarded at random is the price, and its discard may ask what replaces it",
+            &[
+                record!("fd2a94d3-901d-4b46-aa9b-a30ed6dea6bd"),
+                record!("f07bd49d-8e71-4d56-be2a-638514011318"),
+                record!("f4e32fc1-1b8d-441e-8e76-71f19f98e925"),
+            ],
+            "any; 0H Balduvian Horde; 0H Fiery Temper*3; 0B Mountain*4; 1B Leyline of the Void; libs Forest*9",
+            "cast 0; pay 4..=7; to_choice; chk offer_count=2; opt y; req; chk reason=0:Replacement; restore; recover; pick 0; to_choice; pick 0; settle_stack",
+            "zone 0=B; hand 0=2; exile 0=1",
         ),
         (
             "the spell's own X is the price",

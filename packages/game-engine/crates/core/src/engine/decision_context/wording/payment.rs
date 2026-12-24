@@ -145,6 +145,18 @@ fn describe_sacrifice(
     }
 }
 
+/// The counters whose number is all that the X being announced counts.
+fn removes_x(txn: &RulesTxn, frame: &Frame) -> Option<CounterKind> {
+    let Frame::AnnounceX { cast } = frame else {
+        return None;
+    };
+    let entry = txn.entry(cast.stack_id).ok()?;
+    entry.kind.activated()?;
+    let cost = txn.entry_activated(entry).ok()?.cost();
+    let (kind, n) = cost.terms.removed_counters()?;
+    (cost.xs() == 0 && *n == CostN::X).then(|| kind.clone())
+}
+
 pub(super) fn describe(
     txn: &RulesTxn,
     d: &Decision<Viewer>,
@@ -179,6 +191,11 @@ pub(super) fn describe(
         AnnounceX if matches!(node, Some(Node::Pay(pay)) if pay.times.is_some()) => {
             commit = Some("Set number");
             ("Cost", "How many times to pay?".into())
+        }
+        // CR 107.3a: an X that only counts the counters its cost removes.
+        AnnounceX if let Some(kind) = removes_x(txn, frame) => {
+            commit = Some("Set amount");
+            ("Cost", format!("Remove {} counters", counter_name(&kind)))
         }
         AnnounceX => {
             commit = Some("Set X");
