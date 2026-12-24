@@ -13,7 +13,7 @@ use mtg_contracts::{
 use super::super::{AskKind, Frame, FrameLink, REPEAT_LIMIT, Stage, StepProgress, Task, in_turn};
 use super::choose::{capped, current_pick, inspected_pick, vote_order};
 use super::payment::{defined_x, scalar_payment};
-use crate::engine::{ActionBinding, ObjectId, PlayerId, Quantity, Resolving, RulesTxn, Zone};
+use crate::engine::{ActionBinding, ObjectId, PlayerId, Quantity, RulesTxn, Zone};
 
 impl RulesTxn {
     #[inline]
