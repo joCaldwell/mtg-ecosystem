@@ -942,6 +942,19 @@ pub(in crate::engine) fn format_condition(
             }
             None
         }
+        Cond::Compare {
+            left:
+                Amount::CountersOn {
+                    object,
+                    counter: Some(kind),
+                },
+            cmp: Cmp::AtLeast,
+            right: Amount::Fixed { value },
+        } if *value == Quantity::from(1) => {
+            let obj = ref_name(object, source, recipient)?;
+            let counter = format!("{} counter", counter_kind_label(kind));
+            Some(format!("{obj} has {} on it", article(&counter)))
+        }
         Cond::Satisfies { object, filter } => {
             let obj = ref_name(object, source, recipient)?;
             if filter.0.is_empty() {
@@ -960,14 +973,8 @@ pub(in crate::engine) fn format_condition(
                         let who = controller_of(player, controller)?;
                         return Some(format!("{} {obj}", controls(viewer, who)));
                     }
-                    Atom::Counters {
-                        counter: Some(kind),
-                        cmp: Cmp::AtLeast,
-                        value,
-                    } if filter.0.len() == 1 && *value == Quantity::from(1) => {
-                        let counter = format!("{} counter", counter_kind_label(kind));
-                        return Some(format!("{obj} has {} on it", article(&counter)));
-                    }
+                    Atom::Equipped => states.push("equipped"),
+                    Atom::Enchanted => states.push("enchanted"),
                     _ => return None,
                 }
             }

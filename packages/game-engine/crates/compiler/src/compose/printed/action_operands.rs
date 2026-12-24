@@ -84,6 +84,8 @@ impl<'a> From<&'a ast::Amount> for Quantity<'a> {
                 [Fixed(factor), DistinctCount(count)] => {
                     Self::PerDistinct(factor.value, count.characteristic.as_str())
                 }
+                // "Two times X", "three times X".
+                [Fixed(_), X(_)] => Self::Expression,
                 [Fixed(factor), _] => Self::PerEach(factor.value),
                 _ => Self::Expression,
             },

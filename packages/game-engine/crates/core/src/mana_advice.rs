@@ -1345,11 +1345,18 @@ fn view_condition(
             .map(|held| held.into_iter().all(|h| h)),
         Cond::Exists { set } => count(set).map(|n| n > 0),
         Cond::Compare {
-            left: Amount::Count { set },
+            left,
             cmp,
             right: Amount::Fixed { value },
-        } => {
-            let actual = Quantity::from(count(set)?);
+        } if *condition != Cond::lands_played() => {
+            let actual = match left {
+                Amount::Count { set } => Quantity::from(count(set)?),
+                Amount::CountersOn {
+                    object: Ref::Source,
+                    counter: Some(counter),
+                } => source?.counter_count(counter),
+                _ => return None,
+            };
             Some(match cmp {
                 Cmp::AtLeast => actual >= *value,
                 Cmp::AtMost => actual <= *value,

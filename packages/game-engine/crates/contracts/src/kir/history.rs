@@ -889,15 +889,15 @@ impl HistoryQuery {
         {
             return Err(error("only attacks are kept until a player's next turn"));
         }
-        if let CountersPlaced { .. } = self.event {
-            if !matches!(
+        if matches!(self.event, CountersPlaced { .. })
+            && !matches!(
                 (&self.aggregate, self.window),
                 (Exists {}, Turn) | (Count {}, EventPrefix)
-            ) {
-                return Err(error(
-                    "counter placement is read only as existence this turn",
-                ));
-            }
+            )
+        {
+            return Err(error(
+                "counter placement is read only as existence this turn",
+            ));
         }
         if self.event == (PlayLand {})
             && !matches!((&self.aggregate, self.window), (Count {}, Turn))
@@ -907,10 +907,10 @@ impl HistoryQuery {
         if matches!(self.event, BecomeTarget { .. }) && (!who.source || self.window != Turn) {
             return Err(error("targets are counted for a source this turn"));
         }
-        if let Sacrifice { .. } = self.event {
-            if self.aggregate != (Exists {}) || self.window != Turn {
-                return Err(error("sacrifice is read only as existence this turn"));
-            }
+        if matches!(self.event, Sacrifice { .. })
+            && (self.aggregate != (Exists {}) || self.window != Turn)
+        {
+            return Err(error("sacrifice is read only as existence this turn"));
         }
         match (&self.aggregate, &self.event) {
             (Count {} | Exists {}, _)
