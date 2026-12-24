@@ -74,7 +74,7 @@ function describe(entry: LogEntry): ReactNode {
   // Historical generated summaries also feed agent-facing records. Remove
   // their version markers here and keep optional authored notes as supplied.
   const summary = entry.summary
-    .replace(/^(Imported a list) at revision \d+(?=: \+\d+\/−\d+(?:, \d+ quantity change\(s\))?(?:, \d+ role change\(s\))?$)/, "$1")
+    .replace(/^(Imported a list) at revision \d+(?=: \+\d+\/−\d+(?:, \d+ quantity change\(s\))?(?:, \d+ role change\(s\))?(?:, \d+ to the maybe list)?$)/, "$1")
     .replace(/^(Forked from "[^\n]*") at its revision \d+(?=(?:, with \d+ deck memor(?:y|ies))?$)/, "$1");
   // The lead word already says "Imported".
   if (kind === "import") return summary.replace(/^Imported /, "") || "a list";
