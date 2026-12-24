@@ -648,8 +648,8 @@ pub(super) fn step_player_choice(
 /// CR 800.4g: the choice `task` asks of a player who has left the game. When the
 /// controller chose that player from their opponents, and something is still
 /// there to choose from, the controller chooses again among those left and that
-/// one is asked. Any other choice is about what was the player's own and left
-/// with them (CR 800.4a), so it is skipped.
+/// one is asked. Any other choice is skipped: nearly always it is about what was
+/// the player's own and left with them (CR 800.4a).
 fn departed_choice(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
     let Some(depth) = task.path().len().checked_sub(2) else {
         return skip_pick(txn, task);
