@@ -143,13 +143,10 @@ fn simulator_develop_announces_x_and_hybrid_phyrexian_activations() {
 
     let mut spider = mtg_witness::lower(SILKLASH_SPIDER);
     spider.activated[0].cost = ActivationCost(vec![CostTerm::Mana {
-        cost: ManaCost {
-            generic: 0.into(),
-            colored: vec![],
-        },
+        cost: ManaCost::new(0, vec![]),
     }]);
     spider.activated[0].hybrid_mana = vec![ColorHybridSymbol {
-        colors: [HybridPayment::Mana(Color::G), HybridPayment::PayTwoLife],
+        colors: vec![HybridPayment::Mana(Color::G), HybridPayment::PayTwoLife],
     }];
     spider.capabilities = spider.requirements();
     spider.validate().unwrap();

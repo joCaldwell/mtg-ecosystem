@@ -202,7 +202,7 @@ impl Walk<'_, '_> {
             let Some(price) = price else {
                 return unaudited("resolution payment X");
             };
-            if !payer.is_you()
+            if !(payer.is_you() || node.pays_any())
                 || reflexive.is_some()
                 || matches!(node, Node::IfPays { required: true, .. })
             {

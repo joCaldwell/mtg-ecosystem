@@ -120,13 +120,6 @@ fn tap_payment_plan<'a>(
     )
 }
 
-/// How many mana symbols a cost holds, generic included.
-fn symbols(cost: &ManaCost) -> Quantity {
-    let mut count = cost.generic.clone();
-    count.add(&(cost.colored.len() as i64).into());
-    count
-}
-
 fn delve_mana_due(
     mut cost: ManaCost,
     view: &mtg_core::PermittedView,
@@ -786,11 +779,9 @@ impl Strategy<'_> {
                     .flatten();
                 let planned = match resolution {
                     Some(base) => Quantity::from(
-                        self.mana_upper(v).saturating_sub(
-                            base.generic
-                                .to_usize()
-                                .map_or(usize::MAX, |generic| generic + base.colored.len()),
-                        ) as i64,
+                        self.mana_upper(v)
+                            .saturating_sub(base.total().to_usize().unwrap_or(usize::MAX))
+                            as i64,
                     ),
                     None => self
                         .memory
@@ -914,8 +905,8 @@ impl Strategy<'_> {
                 // `cost`, which is as large.
                 let due = if any_mana.is_some() {
                     let mut left = cost.clone();
-                    left.generic.subtract(&symbols(owed));
-                    left.generic.add(&symbols(&due));
+                    left.generic.subtract(&owed.total());
+                    left.generic.add(&due.total());
                     left
                 } else {
                     due
@@ -940,11 +931,13 @@ impl Strategy<'_> {
                     // Modes, X, tax and additional costs can change the final
                     // price. Nested activations consume the outer plan in order.
                     if !payable {
+                        let mut ruled = pool.0.clone();
+                        ruled.retain(|mana| mana.rule.is_some());
                         self.memory.mana_plan = mana_policy::plan_quotes(
                             self.catalog,
                             v,
                             self.memory.payment.exclude.as_ref(),
-                            &pool.restricted,
+                            &ruled,
                             &[
                                 mana_policy::FundingQuote {
                                     reserved_energy: self.memory.payment.reserved_energy.as_ref(),
@@ -1181,10 +1174,8 @@ impl Strategy<'_> {
                     let (planned, plan) =
                         mana_policy::hybrid_plan(self.catalog, v, printed.clone(), hybrid)
                             .or_else(|| {
-                                let colored = ManaCost {
-                                    generic: Quantity::zero(),
-                                    colored: printed.colored.clone(),
-                                };
+                                let colored =
+                                    ManaCost::new(Quantity::zero(), printed.colored.clone());
                                 bounded()
                                     .then(|| {
                                         mana_policy::hybrid_plan(self.catalog, v, colored, hybrid)

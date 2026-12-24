@@ -23,7 +23,7 @@ impl Definition {
         if self.attaches() {
             set.insert(Capability::AttachmentsV1);
         }
-        if self.characteristics.has_supported_aura_subtypes()
+        if self.characteristics.is_aura()
             && self.spell.as_ref().is_some_and(|spell| {
                 spell
                     .targets
@@ -171,6 +171,9 @@ impl Definition {
             .any(|a| a.costs.chosen().is_some())
         {
             set.insert(Capability::ChosenObjectCostV1);
+        }
+        for program in self.mana_abilities.iter().filter_map(|a| a.then.as_deref()) {
+            add_program_requirements(set, program);
         }
         for ability in &self.activated {
             set.insert(Capability::ActivatedAbilityV1);

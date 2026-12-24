@@ -202,6 +202,9 @@ pub(super) fn pilot_amount_relative(
         ast::Amount::Variant(event) if let ast::AmountVariant::CoinFlip(wins) = event.as_ref() => {
             coin::wins(cx, wins)
         }
+        ast::Amount::Variant(event) if let ast::AmountVariant::ManaPaid(paid) = event.as_ref() => {
+            pay_any::paid(cx, paid)
+        }
         ast::Amount::Variant(event)
             if let ast::AmountVariant::CounterRemoval(removed) = event.as_ref() =>
         {
@@ -348,7 +351,7 @@ pub(super) fn pilot_amount_relative(
             let var = cx.vars.bind();
             Ok(Amount::Greatest {
                 var: var.id(),
-                over: kir::Domain::Players { players },
+                over: kir::Domain::players(players),
                 of: Box::new(Amount::LifeOf {
                     player: PlayerExpr::Is {
                         who: Ref::BoundVar { id: var.id() },

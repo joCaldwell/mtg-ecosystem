@@ -95,6 +95,7 @@ pub(super) fn may_move(node: &Node) -> bool {
             V::RetargetStackObject { .. }
             | V::AddPhases { .. }
             | V::AddTurns { .. }
+            | V::LoseMana { .. }
             | V::Skip { .. }
             | V::ClearStatus { .. }
             | V::SetDesignation { .. }
@@ -201,7 +202,7 @@ pub(crate) fn with_decider(
     let var = member.id();
     Node::ForEach {
         var,
-        over: kir::Domain::Players { players: player },
+        over: kir::Domain::players(player),
         body: Box::new(body(PlayerExpr::Is {
             who: Ref::BoundVar { id: var },
         })),

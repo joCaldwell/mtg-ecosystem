@@ -154,11 +154,7 @@ $.data.task.builder.view.players[].graveyard[]: string
 $.data.task.builder.view.players[].hand_count: number
 $.data.task.builder.view.players[].library_count: number
 $.data.task.builder.view.players[].life: string
-$.data.task.builder.view.players[].mana {U}
-$.data.task.builder.view.players[].mana {W}
-$.data.task.builder.view.players[].mana {}
-$.data.task.builder.view.players[].mana.U: string
-$.data.task.builder.view.players[].mana.W: string
+$.data.task.builder.view.players[].mana: []
 $.data.task.builder.view.players[].player: number
 $.data.task.builder.view.players[].status: string
 $.data.task.builder.view.priority: null
@@ -260,7 +256,7 @@ $.data.task.observation.view.players[].graveyard: []
 $.data.task.observation.view.players[].hand_count: number
 $.data.task.observation.view.players[].library_count: number
 $.data.task.observation.view.players[].life: string
-$.data.task.observation.view.players[].mana {}
+$.data.task.observation.view.players[].mana: []
 $.data.task.observation.view.players[].player: number
 $.data.task.observation.view.players[].status: string
 $.data.task.observation.view.priority: number

@@ -418,9 +418,7 @@ fn opponent_controls(
     Ok(fixed_compare(
         kir::Amount::Greatest {
             var: member.id(),
-            over: kir::Domain::Players {
-                players: PlayerExpr::opponents_of(site.you.clone()),
-            },
+            over: kir::Domain::players(PlayerExpr::opponents_of(site.you.clone())),
             of: Box::new(kir::Amount::Count {
                 set: kir::SetExpr::battlefield(board_pred(site, filter, Some(them))?),
             }),

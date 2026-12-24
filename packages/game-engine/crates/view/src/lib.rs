@@ -9,10 +9,7 @@ pub use model::*;
 mod shape;
 pub use shape::*;
 mod check;
-pub use check::{
-    Broken, Closing, Requirement, Unmet, subtract_restricted_mana, subtract_selected_mana,
-    validate_selected_mana_cost,
-};
+pub use check::{Broken, Closing, Requirement, Unmet, validate_selected_mana_cost};
 mod visible;
 pub use visible::*;
 mod effects;
@@ -32,7 +29,7 @@ pub use pay_options::equivalent_payments;
 pub use pay_split::ManaRun;
 pub use pay_staged::{
     Around, AskedMana, Debt, FundedSource, MadeMana, ManaFrom, ManaUses, PaidMana, PaymentProgress,
-    PlannedMana, ReservePick, ReserveUse, StagedPayment, Staging, SureMana, UsableMana, only_spend,
-    wanted_colors,
+    PlannedMana, ReservePick, ReserveUse, StagedPayment, Staging, SureMana, UsableMana, made_by,
+    only_spend, wanted_colors,
 };
 pub use payment_choices::distinct_payment_choices;

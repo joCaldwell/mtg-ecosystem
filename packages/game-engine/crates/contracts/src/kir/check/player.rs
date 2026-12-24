@@ -55,6 +55,7 @@ impl VerbDesc for Player {
             } => walk.single_player(player),
             Verb::GameResult { player, .. }
             | Verb::AddTurns { player, .. }
+            | Verb::LoseMana { player }
             | Verb::Skip { player, .. } => walk.player(player),
             // CR 114.4: each ability functions in the command zone.
             Verb::CreateEmblem {
@@ -115,6 +116,7 @@ impl VerbDesc for Player {
                                         | Verb::SetDesignation { .. }
                                         | Verb::AddPhases { .. }
                                         | Verb::AddTurns { .. }
+                                        | Verb::LoseMana { .. }
                                         | Verb::Skip { .. }
                                 )
                             })
@@ -208,6 +210,7 @@ impl VerbDesc for Player {
                         walk.audit_evaluated_player(player)
                     }
                     Verb::AddTurns { .. } => kind("no turn added"),
+                    Verb::LoseMana { player } => walk.audit_evaluated_player(player),
                     Verb::Skip {
                         player,
                         what,
@@ -228,6 +231,7 @@ impl VerbDesc for Player {
         match verb {
             Verb::AddPhases { .. }
             | Verb::AddTurns { .. }
+            | Verb::LoseMana { .. }
             | Verb::Skip { .. }
             | Verb::SetDayNight { .. } => Ok(()),
             _ => nested_default(verb),
@@ -286,6 +290,7 @@ impl VerbDesc for Player {
             Verb::GameResult { .. }
             | Verb::AddPhases { .. }
             | Verb::AddTurns { .. }
+            | Verb::LoseMana { .. }
             | Verb::Skip { .. }
             | Verb::EndTurn {} => {}
             Verb::SetDayNight { .. } => {

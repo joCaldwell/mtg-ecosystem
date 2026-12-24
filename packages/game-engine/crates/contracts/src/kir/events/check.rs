@@ -438,6 +438,7 @@ fn check_primary_object(
             payment: None,
             untapped: false,
             produced: _,
+            any_ability: _,
         } => {
             compared = Pred(
                 object

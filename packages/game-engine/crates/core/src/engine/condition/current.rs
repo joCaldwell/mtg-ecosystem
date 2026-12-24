@@ -1,4 +1,5 @@
 //! Current-state board, graveyard, count, amount, and measure readers for conditions.
+use super::leaves::{source_bound, trigger_source_facts};
 use super::{CondCtx, Mode, TriggerStage, Walk, flag};
 use crate::engine::{Object, ObjectId, Quantity, Zone, triggers};
 use crate::query::{self, ObjectFacts, Tri};
@@ -47,7 +48,7 @@ impl Walk<'_, '_, '_> {
     /// `filter`. A `ControlledBy` atom naming a player other than "you" is
     /// resolved to that player; the source compares by identity, including
     /// after it has left (CR 603.4).
-    fn board(&self, filter: &Pred) -> Result<Vec<ObjectId>, String> {
+    pub(super) fn board(&self, filter: &Pred) -> Result<Vec<ObjectId>, String> {
         let txn = self.txn;
         let you = self.ctx.you(txn)?;
         // CR 608.2h: each computed comparison is measured once.
@@ -122,7 +123,7 @@ impl Walk<'_, '_, '_> {
     }
 
     /// CR 111.8, 404.1: the cards a player owns in their graveyard.
-    fn graveyard(&self, of: &PlayerExpr, filter: &Pred) -> Result<Vec<&Object>, String> {
+    pub(super) fn graveyard(&self, of: &PlayerExpr, filter: &Pred) -> Result<Vec<&Object>, String> {
         let txn = self.txn;
         let owner = self.one_player(of)?;
         let you = self.ctx.you(txn)?;
@@ -225,7 +226,7 @@ impl Walk<'_, '_, '_> {
             // player of the domain bound in turn; zero when there is none.
             Amount::Greatest {
                 var,
-                over: mtg_contracts::kir::Domain::Players { players },
+                over: mtg_contracts::kir::Domain::Players { players, .. },
                 of,
             } => {
                 let mut greatest = Quantity::zero();
@@ -247,6 +248,17 @@ impl Walk<'_, '_, '_> {
             }
             Amount::History { query } => self.current_history(query)?,
             Amount::Fixed { value } => value.clone(),
+            // CR 208.1, 603.4, 608.2h: the trigger's own source.
+            Amount::SignedStatOf {
+                object: Ref::Source,
+                ..
+            } if let CondCtx::Trigger(read) = self.ctx => {
+                let source = trigger_source_facts(txn, read);
+                return Ok(source_bound(
+                    source.as_ref().map(|facts| &facts.characteristics),
+                    amount,
+                ));
+            }
             Amount::Count { set } => quantity(self.current_count(set)?)?,
             // CR 119.1: a player's life total.
             Amount::LifeOf { player } => self.life_of(player)?,
@@ -435,6 +447,14 @@ impl Walk<'_, '_, '_> {
                 let mut above = txn.state.rules.players[player.0 as usize].life.clone();
                 above.subtract(&txn.prepared.config.initial_life(player));
                 above.max(Quantity::zero())
+            }
+            // CR 305.3: only the active player can play a land.
+            Measure::LandsPlayed {} => {
+                let rules = &txn.state.rules;
+                match rules.active == Some(player) {
+                    true => count(rules.turn.lands_played as usize)?,
+                    false => Quantity::zero(),
+                }
             }
             // CR 400.7: this incarnation's own battlefield entry.
             Measure::SourceEnteredThisTurn {} => {

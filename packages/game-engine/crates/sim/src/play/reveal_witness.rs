@@ -94,10 +94,11 @@ fn record(t: &mut Table, last: u64) -> String {
             }
         }
         for p in v["players"].as_array().unwrap() {
-            if p["mana"].as_object().is_some_and(|m| !m.is_empty()) {
+            for mana in p["mana"].as_array().unwrap() {
+                let (color, amount) = (&mana["color"], &mana["amount"]);
                 push(format!(
-                    "{}:{st}:M:{}:{}",
-                    turn.number, p["player"], p["mana"]
+                    "{}:{st}:M:{}:{color}{amount}",
+                    turn.number, p["player"]
                 ));
             }
         }
@@ -126,7 +127,7 @@ fn reveals_fire_once_forge_tokens_arrive_and_conceding_retires_trigger() {
     assert_recoverable((&t.game).into());
     assert_eq!(
         record(&mut t, 8),
-        r#"1:M:T:1:Chancellor of the Tangle|1:M:M:1:{"G":"1"}|3:U:T:3:Sphinx of Foresight|3:U:S:3|3:M:T:3:Chancellor of the Tangle|3:M:M:3:{"G":"1"}"#
+        r#"1:M:T:1:Chancellor of the Tangle|1:M:M:1:"G""1"|3:U:T:3:Sphinx of Foresight|3:U:S:3|3:M:T:3:Chancellor of the Tangle|3:M:M:3:"G""1""#
     );
     assert!(
         hand(&t.game, PlayerId(0))
@@ -151,7 +152,7 @@ fn reveals_fire_once_forge_tokens_arrive_and_conceding_retires_trigger() {
     open(&mut f, false);
     assert_eq!(
         record(&mut f, 4),
-        r#"1:U:T:2:Chancellor of the Forge|1:U:T:3:Chancellor of the Forge|1:M:T:1:Chancellor of the Tangle|1:M:M:1:{"G":"1"}"#
+        r#"1:U:T:2:Chancellor of the Forge|1:U:T:3:Chancellor of the Forge|1:M:T:1:Chancellor of the Tangle|1:M:M:1:"G""1""#
     );
     for s in [2, 3] {
         let bf = battlefield(&f.game, PlayerId(s));

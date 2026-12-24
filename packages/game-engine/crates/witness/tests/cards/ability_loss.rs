@@ -145,6 +145,16 @@ fn ability_loss_layers_dependencies_and_land_types() {
             "pt 0=1/1; kw 0=-; pt 1=1/1; kw 1=-; pt 3=1/1; kw 3=-; has_kw 2=flying; pt 2=2/2",
         ),
         (
+            "an effect that starts in layer 4 keeps applying once Humility took its ability",
+            &[
+                HUMILITY,
+                record!("90569b99-8b63-4d2e-b7de-b578b8adbdcb"), // Circle of the Moon Druid
+            ],
+            "0B Humility; 0B Circle of the Moon Druid; libs Forest*6",
+            "chk subtypes 1=Bear; chk pt 1=4/2; to_turn 1",
+            "subtypes 1=Human,Elf,Druid; pt 1=1/1; kw 1=-",
+        ),
+        (
             "Living Lands depends on Yavimaya regardless of entry order",
             &[LIVING_LANDS, YAVIMAYA],
             "any; 0B Mountain; 1B Island; 0B Living Lands; 0B Yavimaya, Cradle of Growth; libs Forest*6",

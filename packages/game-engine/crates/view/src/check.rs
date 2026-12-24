@@ -2,6 +2,7 @@
 use super::shape::*;
 use crate::Space;
 use mtg_contracts::Quantity;
+use mtg_contracts::mana_spend::{Fund, past_parts};
 use mtg_contracts::{Color, ManaCost};
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -120,15 +121,8 @@ impl<S: Space> Shape<S> {
                 },
                 Answer::Pay { pay },
             ) => {
-                let (unrestricted, restricted) =
-                    pay.spending().ok_or("expected spend allocation")?;
-                subtract_selected_mana(pool.unrestricted.clone(), unrestricted)?;
-                let restricted_totals = subtract_restricted_spend(&pool.restricted, restricted)?;
-                let mut total = unrestricted.clone();
-                for (color, amount) in restricted_totals {
-                    total.entry(color).or_default().add(&amount);
-                }
-                validate_selected_mana_cost(cost, &total)
+                let units = pay.spending().ok_or("expected spend allocation")?;
+                validate_selected_mana_cost(cost, spent_mana(&pool.0, units)?)
             }
             _ => Err("answer outside decision shape".into()),
         }
@@ -384,50 +378,28 @@ impl<S: Space> Shape<S> {
     }
 }
 
-pub fn subtract_restricted_spend(
-    pool: &[crate::VisibleRestrictedMana],
-    selected: &[crate::RestrictedSpend],
-) -> Result<BTreeMap<Color, Quantity>, String> {
-    if selected
-        .windows(2)
-        .any(|pair| pair[0].bucket >= pair[1].bucket)
-    {
-        return Err("restricted allocation must use distinct ordered buckets".into());
+/// The colors of `units`, which `pool` must hold.
+fn spent_mana(
+    pool: &[crate::VisibleMana],
+    units: &[crate::GroupSpend],
+) -> Result<Vec<Fund>, String> {
+    if units.windows(2).any(|pair| pair[0].group >= pair[1].group) {
+        return Err("mana allocation must use distinct ordered groups".into());
     }
-    let mut totals = BTreeMap::<Color, Quantity>::new();
-    for unit in selected {
-        let bucket = pool
-            .get(unit.bucket as usize)
-            .ok_or("restricted mana bucket unavailable")?;
-        if unit.amount <= Quantity::zero() || unit.amount > bucket.amount {
-            return Err("invalid restricted mana amount".into());
+    let mut spent = vec![];
+    for unit in units {
+        let mana = pool
+            .get(unit.group as usize)
+            .ok_or("mana group unavailable")?;
+        if !unit.amount.is_positive() || unit.amount > mana.amount {
+            return Err("invalid mana amount".into());
         }
-        totals.entry(bucket.color).or_default().add(&unit.amount);
+        spent.push(Fund {
+            amount: unit.amount.clone(),
+            ..mana.fund()
+        });
     }
-    Ok(totals)
-}
-
-pub fn subtract_restricted_mana(
-    mut pool: Vec<mtg_contracts::RestrictedMana>,
-    selected: &[mtg_contracts::RestrictedMana],
-) -> Result<Vec<mtg_contracts::RestrictedMana>, String> {
-    if selected
-        .windows(2)
-        .any(|pair| pair[0].key() >= pair[1].key())
-    {
-        return Err("restricted allocation must use distinct ordered buckets".into());
-    }
-    for unit in selected {
-        let index = pool
-            .binary_search_by(|bucket| bucket.key().cmp(&unit.key()))
-            .map_err(|_| "restricted mana bucket unavailable")?;
-        if unit.amount <= Quantity::zero() || unit.amount > pool[index].amount {
-            return Err("invalid restricted mana amount".into());
-        }
-        pool[index].amount.subtract(&unit.amount);
-    }
-    pool.retain(|unit| unit.amount > Quantity::zero());
-    Ok(pool)
+    Ok(spent)
 }
 
 fn within(len: usize, min: u32, max: u32) -> bool {
@@ -512,27 +484,11 @@ fn check_allocation(
     }
     Ok(())
 }
-pub fn subtract_selected_mana(
-    mut remaining: BTreeMap<Color, Quantity>,
-    spending: &BTreeMap<Color, Quantity>,
-) -> Result<BTreeMap<Color, Quantity>, String> {
-    for (color, amount) in spending {
-        if *amount <= Quantity::zero() {
-            return Err("mana spending entries must be positive".into());
-        }
-        let available = remaining.get_mut(color).ok_or("unavailable mana color")?;
-        if *available < *amount {
-            return Err("selected mana exceeds available pool".into());
-        }
-        available.subtract(amount);
-    }
-    Ok(remaining)
-}
-
 pub fn validate_selected_mana_cost(
     cost: &ManaCost,
-    spending: &BTreeMap<Color, Quantity>,
+    spending: impl IntoIterator<Item = Fund>,
 ) -> Result<(), String> {
+    let (cost, spending) = past_parts(cost.clone(), spending);
     let mut total = Quantity::zero();
     for amount in spending.values() {
         total.add(amount);
@@ -543,7 +499,8 @@ pub fn validate_selected_mana_cost(
         required.entry(*color).or_default().add(&Quantity::from(1));
         exact_total.add(&Quantity::from(1));
     }
-    if total != exact_total
+    if !cost.parts.is_empty()
+        || total != exact_total
         || required
             .iter()
             .any(|(color, count)| spending.get(color).cloned().unwrap_or_default() < *count)

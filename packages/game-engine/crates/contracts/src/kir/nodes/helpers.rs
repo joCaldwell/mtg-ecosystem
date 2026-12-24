@@ -17,21 +17,27 @@ impl ManaRequirement {
         if !self.hybrid_mana.is_empty() {
             return None;
         }
-        Some(ManaCost {
-            generic: self.generic.as_fixed()?.clone(),
+        Some(self.of(self.generic.as_fixed()?.clone()))
+    }
+
+    /// The cost, with `generic` as its generic mana.
+    pub fn of(&self, generic: Quantity) -> ManaCost {
+        ManaCost {
+            generic,
             colored: self.colored.clone(),
-        })
+            parts: self.parts.clone(),
+        }
     }
 
     /// CR 107.4e: the admitted hybrid has two distinct colors.
-    pub fn hybrid_choices(&self) -> Option<[HybridPayment; 2]> {
+    pub fn hybrid_choices(&self) -> Option<&[HybridPayment]> {
         let [symbol] = self.hybrid_mana.as_slice() else {
             return None;
         };
-        let [HybridPayment::Mana(a), HybridPayment::Mana(b)] = symbol.colors else {
+        let [HybridPayment::Mana(a), HybridPayment::Mana(b)] = symbol.colors[..] else {
             return None;
         };
-        (a != b && a != Color::C && b != Color::C).then_some(symbol.colors)
+        (a != b && a != Color::C && b != Color::C).then_some(&symbol.colors[..])
     }
 }
 
@@ -42,6 +48,7 @@ impl From<ManaCost> for ManaRequirement {
                 value: cost.generic,
             },
             colored: cost.colored,
+            parts: cost.parts,
             hybrid_mana: vec![],
             contains_x: false,
         }
@@ -339,7 +346,46 @@ impl Node {
 
     /// CR 608.2c: these control steps expose only a number to later siblings.
     pub fn projects_number(&self) -> bool {
-        self.called_choice() || self.repeated_flipper().is_some()
+        self.called_choice() || self.repeated_flipper().is_some() || self.pays_any()
+    }
+
+    /// CR 107.3f, 608.2c: "may pay any amount of mana": a payment of nothing
+    /// but the X its payer chooses, which only its number says anything
+    /// about, or each player's in turn, whose number is their total.
+    pub fn pays_any(&self) -> bool {
+        match self.unnamed() {
+            Self::IfPays {
+                payment: ResolutionCost::Mana { cost },
+                required: false,
+                x:
+                    Some(PaidX {
+                        var,
+                        value: PaidXValue::Chosen { maximum: None },
+                    }),
+                node,
+                ..
+            } => {
+                cost.colored.is_empty()
+                    && cost.parts.is_empty()
+                    && cost.hybrid_mana.is_empty()
+                    && cost.generic
+                        == Amount::Var {
+                            of: Ref::BoundVar { id: *var },
+                        }
+                    && matches!(&**node, Self::Seq(steps) if steps.is_empty())
+            }
+            Self::ForEach {
+                var,
+                over: Domain::Players { .. },
+                body,
+            } => {
+                body.pays_any()
+                    && matches!(&**body, Self::IfPays { payer: PlayerExpr::Is {
+                        who: Ref::BoundVar { id },
+                    }, .. } if id == var)
+            }
+            _ => false,
+        }
     }
 
     /// CR 111.1, 603.7c: the unique creation by the controller in this
@@ -481,7 +527,7 @@ impl Node {
     pub fn distributes_selection(&self) -> bool {
         matches!(self.unnamed(), Self::Choose { var, domain: ChoiceDomain::Players { .. }, body, .. }
             if body.distributes_tokens() && matches!(body.unnamed(), Self::ForEach {
-                over: Domain::Players { players: PlayerExpr::Is { who: Ref::BoundVar { id } } }, ..
+                over: Domain::Players { players: PlayerExpr::Is { who: Ref::BoundVar { id } }, .. }, ..
             } if id == var))
     }
 

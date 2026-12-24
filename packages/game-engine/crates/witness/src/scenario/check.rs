@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use crate::names;
+use mtg_contracts::Quantity;
 use mtg_contracts::kir::PlayerCounterKind;
-use mtg_contracts::{Color, Quantity};
 use mtg_core::testkit::*;
 use serde_json::json;
 
@@ -219,11 +219,8 @@ fn check_characteristics(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -
                     want.insert(parse_color(c), Quantity::from(parse_i64(n)));
                 }
             }
-            let pool: BTreeMap<Color, Quantity> = g.state.rules.players[usize::from(parse_u8(arg))]
-                .mana
-                .iter()
-                .filter_map(|(c, n)| (*n > Quantity::zero()).then_some((*c, n.clone())))
-                .collect();
+            let pool = &g.state.rules.players[usize::from(parse_u8(arg))].mana;
+            let pool = pool.only(|kind| kind.rule.is_none()).by_color();
             assert_eq!(pool, want, "{raw}");
         }
         "subtypes" => {

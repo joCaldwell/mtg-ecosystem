@@ -99,6 +99,7 @@ pub(super) fn activation_header(
         keyword: None,
         name: None,
         x_mana,
+        spend_only: None,
         hybrid_mana,
         tap_generic: waterbend.is_some(),
         modal: None,
@@ -299,6 +300,13 @@ fn trigger_event(
     if pattern.casts_source() && crate::references::effects_read_cast_source() {
         return Err(trigger_field("cast", "source_read"));
     }
+    // CR 601.2h: this trigger's cast is another spell's, not its source's.
+    if matches!(pattern, EventPattern::Cast { .. })
+        && !pattern.casts_source()
+        && crate::references::measures_own_cast()
+    {
+        return Err(trigger_field("cast", "source_mana"));
+    }
     if match_if.is_some() && condition.is_some() {
         return Err(unsupported(
             "compose.block",
@@ -310,8 +318,15 @@ fn trigger_event(
     let intervening = condition
         .map(|(clause, refs)| {
             let leaf = |path: &str, clause: &ast::Condition| {
-                Ok(turn_facts::entry_mana(Some(trigger), refs, path, clause)
-                    .or_else(|| turn_facts::trigger_cast(&pattern, refs, path, clause))
+                let cast = |at: &str, _: &ast::ObjectRef| {
+                    turn_facts::trigger_reads_cast(Some(trigger), refs, at).then_some(None)
+                };
+                if let Some(read) = turn_facts::mana_spent(clause, path, &cast) {
+                    return read
+                        .map(Some)
+                        .map_err(|why| unsupported("abilities.condition", why));
+                }
+                Ok(turn_facts::trigger_cast(&pattern, refs, path, clause)
                     .map(|check| check.query.compare(check.cmp, check.value)))
             };
             events::intervening(clause, &pattern, Some(&leaf))

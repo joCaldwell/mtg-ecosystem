@@ -13,7 +13,7 @@ const client = fetch => new GameClient({ baseURL: 'https://engine.example', matc
 const answers=[
   {answer:'pick',picks:[[7],[]]}, {answer:'order',order:[2,0]}, {answer:'number',value:'9007199254740993'},
   {answer:'distribute',amounts:['9007199254740993','1']}, {answer:'pay',pay:{step:'activate',source:1}},
-  {answer:'pay',pay:{step:'finish',undo_on_failure:true}}, {answer:'pay',pay:{step:'spend',unrestricted:{W:'1'}}},
+  {answer:'pay',pay:{step:'finish',undo_on_failure:true}}, {answer:'pay',pay:{step:'spend',units:[{group:0,amount:'1'}]}},
 ];
 
 test('Rust schemas validate representative responses and reject whole nested source shapes', () => {
@@ -26,7 +26,7 @@ test('Rust schemas validate representative responses and reject whole nested sou
   for (const response of [
     { answer:'pick', picks:[[4294967296]] }, { answer:'pick', picks:[[{}]] },
     { answer:'order', order:[-1] }, { answer:'distribute', amounts:[3] },
-    { answer:'pay', pay:{step:'spend',unrestricted:{Z:'1'}} },
+    { answer:'pay', pay:{step:'spend',units:[{group:-1,amount:'1'}]} },
     { answer:'pay', pay:{step:'activate',source:{card:0,incarnation:0}} },
     { answer:'number', value:'01' }, { answer:'raw_receipt',receipt:{} },
   ]) assert.throws(() => command(envelope(response)), ProtocolError);
@@ -78,7 +78,7 @@ function observation() {
   return { observation_version: 15, decision: null, view: {
     active: 0, priority: 0, viewer: 0, turn_owner: 0, live_turn_order: [0, 1, 2, 3],
     turn: { number: 1, round: 1, lands_played: 0, step: 'precombat_main', schedule: { begun: [{ phase: 'beginning', added: false }, { phase: 'precombat_main', added: false }], to_come: [] } },
-    players: [{ player: 0, life: '90071992547409931234567890', hand_count: 7, library_count: 92, mana: {}, status: 'live', graveyard: [] }],
+    players: [{ player: 0, life: '90071992547409931234567890', hand_count: 7, library_count: 92, mana: [], status: 'live', graveyard: [] }],
     combat: [], commanders: [], objects: [], stack: [],
   } };
 }

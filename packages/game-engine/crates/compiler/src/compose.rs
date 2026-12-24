@@ -37,6 +37,7 @@ mod fuse;
 mod inspection;
 pub(crate) mod keywords;
 pub(crate) mod linked_exile;
+mod mana_steps;
 pub(crate) mod meanings;
 mod modal;
 pub(crate) mod names;
@@ -52,7 +53,8 @@ mod sagas;
 pub(crate) mod takes;
 pub(crate) mod turn_facts;
 pub(crate) use turn_facts::{
-    departure, history_amount, moves_this_turn, player_history, reads_player_history,
+    departure, history_amount, mana_spent, moves_this_turn, player_history, reads_player_history,
+    spent_amount,
 };
 pub(crate) mod vars;
 
@@ -81,14 +83,11 @@ pub(super) struct Card<'a> {
 }
 impl Card<'_> {
     /// CR 301.5, 303.4: an Equipment is attached as equipment and an Aura as
-    /// an enchantment, including an Aura with kindred creature types.
+    /// an enchantment.
     pub fn attaches_as(&self, kind: ast::ObjectRefVariant29Ref) -> bool {
         match kind {
             ast::ObjectRefVariant29Ref::Enchanted => {
-                self.bestows
-                    || self
-                        .kind
-                        .supports_aura(self.additional_types, self.subtypes)
+                self.bestows || self.subtypes.iter().any(|s| s == "Aura")
             }
             ast::ObjectRefVariant29Ref::Equipped => self.subtypes == ["Equipment"],
         }

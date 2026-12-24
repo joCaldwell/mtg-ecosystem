@@ -1,4 +1,4 @@
-use crate::{BasicLandType, ColorHybridSymbol, Quantity, kir};
+use crate::{BasicLandType, ColorHybridSymbol, ManaTest, ManaTypes, Quantity, SourceMarks, kir};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -36,17 +36,170 @@ impl Color {
     }
 }
 
+/// Mana of a cost that only some mana pays, and that no color says: {S}
+/// (CR 107.4h), or what "Spend only [mana]" covers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ManaPart {
+    pub amount: Quantity,
+    pub by: ManaTest,
+    /// CR 118.7: it is generic mana, which a cost reduction takes off.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub reducible: bool,
+}
+
+impl ManaPart {
+    fn symbols(&self) -> String {
+        let one = match Vec::from(self.by.colors)[..] {
+            _ if self.reducible => None,
+            [] if self.by == ManaPart::snow().by => Some("{S}".to_owned()),
+            [color] => Some(format!("{{{color:?}}}")),
+            _ => None,
+        };
+        match (one, self.amount.to_usize()) {
+            (Some(one), Some(amount)) => one.repeat(amount),
+            _ => format!("{{{}}}", self.amount),
+        }
+    }
+}
+
+/// The mana of a cost. What reads it whole asks [`Self::total`] or
+/// [`Self::is_zero`], which count its parts too.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ManaCost {
     pub generic: Quantity,
     pub colored: Vec<Color>,
+    /// Each `by` and `reducible` once, each amount positive.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<ManaPart>,
 }
 
 impl ManaCost {
     /// The most colored symbols a multiplied cost change may repeat to; a
     /// larger product is an engine resource limit, not a cost.
     pub const MAX_REPEATED_COLORED: usize = 4096;
+
+    pub fn new(generic: impl Into<Quantity>, colored: Vec<Color>) -> Self {
+        Self {
+            generic: generic.into(),
+            colored,
+            parts: vec![],
+        }
+    }
+
+    /// How much mana it takes, whatever pays it.
+    pub fn total(&self) -> Quantity {
+        let mut total = self.generic.clone();
+        total.add(&Quantity::from(self.colored.len() as i64));
+        for part in &self.parts {
+            total.add(&part.amount);
+        }
+        total
+    }
+
+    /// The mana that its colored symbols don't tell.
+    pub fn uncolored(&self) -> Quantity {
+        let mut rest = self.total();
+        rest.subtract(&Quantity::from(self.colored.len() as i64));
+        rest
+    }
+
+    /// Its symbols as printed, generic mana first; empty for no mana.
+    pub fn symbols(&self) -> String {
+        let mut symbols = String::new();
+        if !self.generic.is_zero() {
+            symbols.push_str(&format!("{{{}}}", self.generic));
+        }
+        for part in &self.parts {
+            symbols.push_str(&part.symbols());
+        }
+        for color in &self.colored {
+            symbols.push_str(&format!("{{{color:?}}}"));
+        }
+        symbols
+    }
+
+    /// It takes no mana.
+    pub fn is_zero(&self) -> bool {
+        self.generic.is_zero() && self.colored.is_empty() && self.parts.is_empty()
+    }
+
+    /// Its amounts are ones a printed cost can have.
+    pub fn is_valid(&self) -> bool {
+        !self.generic.is_negative() && self.parts.iter().all(|part| part.amount.is_positive())
+    }
+
+    /// The marks of a mana's source that it asks for.
+    pub fn asks(&self) -> SourceMarks {
+        self.parts.iter().filter_map(|part| part.by.from).collect()
+    }
+
+    pub fn add_part(&mut self, part: ManaPart) {
+        if part.amount.is_zero() {
+            return;
+        }
+        let same = |own: &&mut ManaPart| (own.by, own.reducible) == (part.by, part.reducible);
+        match self.parts.iter_mut().find(same) {
+            Some(own) => own.amount.add(&part.amount),
+            None => self.parts.push(part),
+        }
+    }
+
+    pub fn add(&mut self, other: &Self) {
+        self.generic.add(&other.generic);
+        self.colored.extend_from_slice(&other.colored);
+        for part in &other.parts {
+            self.add_part(part.clone());
+        }
+    }
+
+    /// CR 118.7a: takes `amount` off its generic mana, first off what "Spend
+    /// only" covers, as that leaves the most mana able to pay the rest.
+    pub fn reduce(&mut self, amount: &Quantity) {
+        let mut over = amount.clone();
+        for part in self.parts.iter_mut().filter(|part| part.reducible) {
+            let taken = part.amount.clone().min(over.clone());
+            part.amount.subtract(&taken);
+            over.subtract(&taken);
+        }
+        self.parts.retain(|part| !part.amount.is_zero());
+        self.generic.subtract(&over);
+        self.generic = std::mem::take(&mut self.generic).max(Quantity::zero());
+    }
+
+    /// CR 118.7a: the most that [`Self::reduce`] can take off.
+    pub fn reducible(&self) -> Quantity {
+        let mut most = self.generic.clone();
+        for part in self.parts.iter().filter(|part| part.reducible) {
+            most.add(&part.amount);
+        }
+        most
+    }
+
+    /// "Spend only [mana] to cast this spell": only that mana pays it.
+    pub fn only(self, mana: ManaTest) -> Self {
+        let mut cost = Self::default();
+        cost.add_part(ManaPart {
+            amount: self.generic,
+            by: mana,
+            reducible: true,
+        });
+        for color in self.colored {
+            cost.add_part(ManaPart {
+                amount: 1.into(),
+                by: ManaTest {
+                    colors: ManaTypes::from_iter([color]),
+                    ..mana
+                },
+                reducible: false,
+            });
+        }
+        for part in self.parts {
+            cost.add_part(part);
+        }
+        cost
+    }
 
     /// CR 601.2f, 602.2b: a cost change "for each" of a count repeats every
     /// symbol it names that many times, colored symbols included.
@@ -56,11 +209,14 @@ impl ManaCost {
         }
         let mut generic = self.generic.clone();
         generic.multiply(count);
+        let mut cost = Self::new(generic, vec![]);
+        for part in &self.parts {
+            let mut part = part.clone();
+            part.amount.multiply(count);
+            cost.add_part(part);
+        }
         if self.colored.is_empty() {
-            return Ok(Self {
-                generic,
-                colored: vec![],
-            });
+            return Ok(cost);
         }
         let repeats = count
             .to_usize()
@@ -69,10 +225,8 @@ impl ManaCost {
                     .is_some_and(|total| total <= Self::MAX_REPEATED_COLORED)
             })
             .ok_or("multiplied cost resource limit")?;
-        Ok(Self {
-            generic,
-            colored: self.colored.repeat(repeats),
-        })
+        cost.colored = self.colored.repeat(repeats);
+        Ok(cost)
     }
 
     /// Whether this is `unit` repeated some nonnegative number of times
@@ -80,6 +234,9 @@ impl ManaCost {
     pub fn is_multiple_of(&self, unit: &Self) -> bool {
         if self.generic.is_negative() {
             return false;
+        }
+        if !self.parts.is_empty() || !unit.parts.is_empty() {
+            return self == unit;
         }
         if unit.colored.is_empty() {
             return self.colored.is_empty()
@@ -94,6 +251,38 @@ impl ManaCost {
         }
         let n = (self.colored.len() / unit.colored.len()) as i64;
         unit.times(&Quantity::from(n)).is_ok_and(|m| m == *self)
+    }
+}
+
+/// "Spend only [mana] on X" or "to cast this spell".
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SpendOnly {
+    /// Only the mana paid for {X}.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub on_x: bool,
+    pub mana: ManaTest,
+}
+
+impl SpendOnly {
+    /// CR 107.3a: adds an announced X to `cost`.
+    pub fn add_x(only: Option<&Self>, cost: &mut ManaCost, x: Quantity) {
+        match only.filter(|only| only.on_x) {
+            Some(only) => cost.add_part(ManaPart {
+                amount: x,
+                by: only.mana,
+                reducible: true,
+            }),
+            None => cost.generic.add(&x),
+        }
+    }
+
+    /// CR 601.2f: the locked total, as only some mana pays it.
+    pub fn total(only: Option<&Self>, cost: ManaCost) -> ManaCost {
+        match only.filter(|only| !only.on_x) {
+            Some(only) => cost.only(only.mana),
+            None => cost,
+        }
     }
 }
 
@@ -119,20 +308,6 @@ impl CardKind {
             self,
             Self::Artifact | Self::Enchantment | Self::Instant | Self::Sorcery
         )
-    }
-
-    /// CR 303.4, 205.3h,m: the Aura and optional Curse subtypes,
-    /// independent of a kindred enchantment's creature types.
-    pub fn supports_aura(self, additional: &[Self], subtypes: &[String]) -> bool {
-        let kindred = additional.contains(&Self::Kindred);
-        let mut types = subtypes
-            .iter()
-            .map(String::as_str)
-            .filter(|s| !kindred || !kir::is_creature_subtype(s));
-        self == Self::Enchantment
-            && types.next() == Some("Aura")
-            && matches!(types.next(), None | Some("Curse"))
-            && types.next().is_none()
     }
 
     /// CR 205.2a: all admitted card types in declaration order. Battle
@@ -230,19 +405,16 @@ impl Characteristics {
         if let Some(value) = &self.front_face_mana_value {
             return value.clone();
         }
-        let mut value = self.mana_cost.generic.clone();
-        value.add(&Quantity::from(self.mana_cost.colored.len() as i64));
+        let mut value = self.mana_cost.total();
         for symbol in &self.hybrid_mana {
             value.add(&symbol.mana_value());
         }
         value
     }
 
-    /// CR 303.4, 205.3c,h,m: creature types on a kindred Aura are
-    /// independent of its enchantment subtypes.
-    pub fn has_supported_aura_subtypes(&self) -> bool {
-        self.kind
-            .supports_aura(&self.additional_types, &self.subtypes)
+    /// CR 303.4: an Aura, whatever other types and subtypes it has.
+    pub fn is_aura(&self) -> bool {
+        self.has_subtype("Aura")
     }
 
     pub(crate) fn is_attachment(&self) -> bool {

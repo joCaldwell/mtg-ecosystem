@@ -395,7 +395,7 @@ pub(super) fn optional_step(
 
 /// CR 401.2, 406.3: "the top N cards of [a player's] library", printed as a
 /// library prefix or as top-positioned library cards.
-fn library_prefix(
+pub(super) fn library_prefix(
     what: &ast::ObjectRef,
 ) -> Result<
     Option<(

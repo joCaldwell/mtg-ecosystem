@@ -32,27 +32,19 @@ fn input(g: &mut Game, response: Answer) {
         && let Advance::AwaitingDecision(r) = settle(g)
         && let QueryResult::Complete(QueryValue::Decision(Some(Decision {
             id: token,
-            shape:
-                Shape::Pay {
-                    cost,
-                    pool:
-                        ManaPool {
-                            unrestricted: mut pool,
-                            ..
-                        },
-                    ..
-                },
+            shape: Shape::Pay { cost, pool, .. },
             reason: Reason::SpendMana { .. },
             ..
         }))) = g.player_decision_for(r.player, Budget::unlimited())
     {
         let mut spend = BTreeMap::<_, Quantity>::new();
+        let mut left = pool.available();
         for c in cost.colored {
-            pool.get_mut(&c).unwrap().subtract(&q(1));
+            left.get_mut(&c).unwrap().subtract(&q(1));
             spend.entry(c).or_default().add(&q(1));
         }
         let mut rem = cost.generic;
-        for (c, n) in pool {
+        for (c, n) in left {
             let a = std::cmp::min(n, rem.clone());
             if a > Quantity::zero() {
                 spend.entry(c).or_default().add(&a);
@@ -61,9 +53,7 @@ fn input(g: &mut Game, response: Answer) {
         }
         assert_eq!(rem, Quantity::zero());
         let ans = Answer::Pay {
-            pay: PayAnswer::Spend {
-                unrestricted: spend,
-            },
+            pay: pool.spend_colors(&spend).unwrap(),
         };
         let QueryResult::Complete(QueryValue::Validated(rcpt)) =
             g.check_player_response(r.player, token, ans, Budget::unlimited())

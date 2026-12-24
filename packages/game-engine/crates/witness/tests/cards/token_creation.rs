@@ -1,7 +1,7 @@
 //! Counted/specified token creation, replacements, tapped/attacking, ninjutsu, and quoted token statics.
 //! CR 111.1-4, 508.4, 603.6a, 608.2h, 614.1a/6, 616.1, 702.49a.
 use mtg_core::testkit::*;
-use mtg_witness::{check, exec, record, run, setup};
+use mtg_witness::{check, exec, record, run, run_cases, setup};
 
 mod copies;
 mod predefined;
@@ -32,6 +32,33 @@ fn simultaneous_token_recipes() {
         "play 3 t=0 pay=4,5,6 prio; pass 8; chk triggers=1; restore; settle",
         "tok 0:Phyrexian Wurm Token=4; kw T0=deathtouch; kw T1=deathtouch; kw T2=lifelink; kw T3=lifelink; pt T0=3/3; pt T2=3/3; ctr 2:+1=1",
     );
+}
+
+/// CR 603.7c, 614.6: a later sacrifice or exile takes the tokens that were made, changed or added.
+#[test]
+fn a_later_instruction_takes_the_tokens_replacements_made() {
+    run_cases(&[
+        (
+            "changed to another token",
+            &[
+                record!("ae74efc6-4649-4783-a3a5-7a34d4667f64"), // Daring Piracy
+                record!("5917216f-5b42-41fa-8976-401bdbeb782e"), // Divine Visitation
+            ],
+            "0B Daring Piracy; 0B Divine Visitation; libs Forest*6",
+            "to BeginCombat; settle; chk tok 0:Angel Token=1; recover; to End; settle_stack",
+            "tok 0=0",
+        ),
+        (
+            "another kind added, gaining haste first",
+            &[
+                record!("f6e72f4e-d6e0-4537-93c1-7045385c8401"), // Salt Road Skirmish
+                record!("f15b3b76-d38a-48db-bb44-3296183c8641"), // Chatterfang, Squirrel General
+            ],
+            "0H Salt Road Skirmish; 0B Swamp*4; 0B Chatterfang, Squirrel General; 1B Grizzly Bears; libs Forest*6",
+            "play 0 t=6 pay=1..=4; settle; chk tok 0:Squirrel Token=2; chk tok 0=4; chk has_kw T3=haste; recover; to End; settle_stack",
+            "tok 0=0; zone 5=B",
+        ),
+    ]);
 }
 
 /// The card whose printings show seat 0's first token called `name`.
