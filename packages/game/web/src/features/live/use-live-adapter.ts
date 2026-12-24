@@ -206,6 +206,8 @@ export function useLiveAdapter({
         const committed = payment.staged.find(p => p.plan.source === id);
         if (committed && step && payment.movable(id)) return { label: `Move ${payment.nameOf(id)} to ${step.name}${says}`, grouped: true, pays, locked: !!committed.effect };
         if (committed) return { label: `Undo ${payment.nameOf(id)}${says}`, grouped: true, quiet: true, pays, locked: !!committed.effect };
+        // Nothing is owed any more, so another source does nothing.
+        if (payment.symbols.paid) return null;
         const suggested = payment.fill.find(p => p.plan.source === id);
         // While a source asks for its own cost, all that can pay it is lit alike.
         const suggest = step ? [] : [...suggested ? pays ?? [] : [], ...payment.tapSuggest.get(id) ?? []];

@@ -137,7 +137,7 @@ export function useLivePayment({
   const produce = shape?.step.step === 'produce' ? shape.step : null;
   // An answer in flight holds the table until core's next decision arrives.
   const ready = current && !running && !inFlight;
-  const nameOf = (id: string) => cardAt(id)?.face.name ?? 'source';
+  const nameOf = (id: string) => cardAt(id)?.face.name.replace(/ Token$/, '') ?? 'source';
   const available = useMemo(() => new Map(sources?.map(s => [s.handle, productions(s, nameOf(s.handle))] as const)), [sources]);
   const offeredAs = (steps: readonly PlannedMana[]) => steps.flatMap(step => available.get(step.source)?.filter(p =>
     p.plan.option === step.option && (p.plan.output ?? null) === (step.output ?? null))
@@ -448,7 +448,10 @@ export function useLivePayment({
       if (next || told?.covered) return;
     }
     const best = answered ? offeredAs(staging!.recommended.filter(r => r.source === id))[0] : undefined;
-    if (best) commitHalves(best);
+    // A source's own cost that asks for no color takes one mana of any: where they differ in nothing else, none is asked.
+    const all = available.get(id) ?? [], funds = funding && !funding.colored.length && !funding.parts?.length ? mine.filter(u => u.funds) : [];
+    const any = funds.length === all.length && all.every(p => p.mana.length === 1 && !p.effect && !p.ability.restricted && !optionCostText(p.ability)) ? all[0] : undefined;
+    if (best ?? any) commitHalves((best ?? any)!);
     else openChooser(id);
   };
   useEffect(() => {

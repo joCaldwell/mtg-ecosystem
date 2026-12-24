@@ -172,6 +172,16 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   useEffect(() => { onHandOrder?.(handOrder); }, [handOrder, onHandOrder]);
   const ordered = useMemo(() => withHandOrder(model, handOrder), [model, handOrder]);
   const handIds = ordered.hand.cards.map((card) => card.id);
+  // A cancelled cast brings its card back as a new object: it takes the place it was cast from.
+  const casting = view.stack.some((entry) => entry.controller === view.viewer && !entry.cast_complete);
+  const handWas = useRef(ordered.hand.cards);
+  useLayoutEffect(() => {
+    if (casting) return;
+    const now = ordered.hand.cards, was = handWas.current, back = now.filter((card) => !was.some(({ id }) => id === card.id));
+    const left = was.filter((card) => !handIds.includes(card.id));
+    handWas.current = now;
+    if (back.length === 1 && left.length === 1 && back[0]!.face.name === left[0]!.face.name) setHandOrder(was.map(({ id }) => id === left[0]!.id ? back[0]!.id : id));
+  }, [casting, ordered]);
   const cards = useMemo(() => tableCards(model), [model]);
   // The seat still in that follows the viewer in the engine's turn order,
   // for the felt while a turn the viewer left is still theirs.

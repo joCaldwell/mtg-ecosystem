@@ -13,11 +13,15 @@ const GAP = 10, SETTLE_MS = 420;
 const CLEAR = '[data-play-field] [data-candidate], [data-play-hand] [data-play-slot], [data-play-prompt] [data-play-keep], [data-play-pool], [data-play-seats], [data-play-rail], [data-cast-list]';
 /** Cards that can be clicked but are not marked, such as lands for mana: covered only when no other place is left. */
 const QUIET = '[data-play-field] [data-quiet]';
+/** Every other card in play, on the other players' mats too: covered only when no place is free of them. */
+const CARDS = '[data-play-field] [data-play-card]';
+/** Its shapes in order: as it is, with a low banner, and that one wider and so shorter. Its words are always whole. */
+const SHAPES = ['', 'low', 'wide'];
 
 /** The stack's top object while the viewer may answer it: the stack section's
  * top, standing open by itself at the field's top right with a line to what it
- * targets. It takes no focus and no key. With no free room for it whole its
- * words are cut short, and with none for that it stays away. */
+ * targets. It takes no focus and no key. It takes a
+ * lower shape where that finds more room, and with none for any it stays away. */
 export function PlayAnswer({ table, layout, zone, card, lines, onClose, onOpen }: {
   table: RefObject<HTMLElement | null>;
   layout: RefObject<HTMLElement | null>;
@@ -35,9 +39,14 @@ export function PlayAnswer({ table, layout, zone, card, lines, onClose, onOpen }
   const { art, onBroken } = useTopArt(card);
   const targets = card.onStack?.targets ?? [];
   const place = useRef(() => {});
+  // The object it was placed for, and since when: once the cards rest it moves only off what the viewer needs.
+  const placed = useRef({ id: '', at: 0 });
   place.current = () => {
     const element = root.current, frame = layout.current;
-    if (element && frame) stand(element, frame, targets.flatMap((target) => target.card && !target.gone ? [target.card] : []));
+    if (!element || !frame) return;
+    const now = performance.now(), fresh = placed.current.id !== card.id;
+    if (fresh) placed.current = { id: card.id, at: now };
+    stand(element, frame, targets.flatMap((target) => target.card && !target.gone ? [target.card] : []), fresh ? 'fresh' : now - placed.current.at > SETTLE_MS + 100 ? 'rests' : 'settles');
   };
   // After every render, as the board may have changed under it, and once the cards have glided to rest.
   useLayoutEffect(() => {
@@ -63,24 +72,26 @@ export function PlayAnswer({ table, layout, zone, card, lines, onClose, onOpen }
   </>;
 }
 
-/** Puts it at the free place nearest the field's top right, whole or else cut short. Away from
- * that corner it stays where it is while that is free. */
-function stand(element: HTMLElement, frame: HTMLElement, targets: readonly string[]) {
+/** Puts it at the free place nearest the field's top right. Open, it stays where it is: while the cards settle as long as
+ * it covers none, and then as long as it covers nothing the viewer may choose or needs. */
+function stand(element: HTMLElement, frame: HTMLElement, targets: readonly string[], state: 'fresh' | 'settles' | 'rests') {
   const outer = frame.getBoundingClientRect(), base = element.offsetParent?.getBoundingClientRect() ?? outer;
   const rail = frame.querySelector('[data-play-rail]')?.getBoundingClientRect(), seats = frame.querySelector('[data-play-seats]')?.getBoundingClientRect();
   const right = (rail?.width ? rail.left : outer.right) - GAP, top = (seats?.height ? seats.bottom : outer.top) + GAP;
   const area: Lane = { x: outer.left + FIT.pad, y: top, w: right - outer.left - FIT.pad, h: outer.bottom - top };
   const boxes = (select: string) => [...frame.querySelectorAll(select)].map((el) => el.getBoundingClientRect());
   const grown = (all: readonly DOMRect[]) => all.filter((box) => box.width > 0).map((box): Lane => ({ x: box.left - GAP, y: box.top - GAP, w: box.width + 2 * GAP, h: box.height + 2 * GAP }));
-  const must = grown([...boxes(CLEAR), ...targets.flatMap((id) => boardCard(frame, id)?.box ?? [])]), all = [...must, ...grown(boxes(QUIET))];
-  for (const [blocks, tight] of [[all, false], [all, true], [must, false], [must, true]] as const) {
-    element.toggleAttribute('data-tight', tight);
-    element.removeAttribute('data-away');
-    const w = element.offsetWidth, h = element.offsetHeight, x = parseFloat(element.style.left) + base.left, y = parseFloat(element.style.top) + base.top;
-    const lane = freeLane(area, blocks, { w, h }, (at) => 1 / (1 + right - at.x - at.w + at.y - top));
+  const must = grown([...boxes(CLEAR), ...targets.flatMap((id) => boardCard(frame, id)?.box ?? [])]), quiet = [...must, ...grown(boxes(QUIET))], every = [...quiet, ...grown(boxes(CARDS))];
+  if (state !== 'fresh' && !element.hasAttribute('data-away')) {
+    const x = parseFloat(element.style.left) + base.left, y = parseFloat(element.style.top) + base.top, w = element.offsetWidth, h = element.offsetHeight;
+    const inside = x >= area.x && y >= area.y && x + w <= right + 1 && y + h <= area.y + area.h;
+    if (inside && !(state === 'rests' ? must : every).some((b) => b.x < x + w && b.x + b.w > x && b.y < y + h && b.y + b.h > y)) return;
+  }
+  element.removeAttribute('data-away');
+  for (const blocks of [every, quiet, must]) for (const shape of SHAPES) {
+    element.dataset.shape = shape;
+    const w = element.offsetWidth, h = element.offsetHeight, lane = freeLane(area, blocks, { w, h }, (at) => 1 / (1 + right - at.x - at.w + at.y - top));
     if (!lane) continue;
-    const home = lane.y === top && lane.x + lane.w === right, inside = x >= area.x && y >= area.y && x + w <= right && y + h <= area.y + area.h;
-    if (!home && inside && !blocks.some((b) => b.x < x + w && b.x + b.w > x && b.y < y + h && b.y + b.h > y)) return;
     element.style.left = `${lane.x + lane.w - w - base.left}px`;
     element.style.top = `${lane.y - base.top}px`;
     return;

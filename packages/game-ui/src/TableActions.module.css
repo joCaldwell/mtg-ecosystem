@@ -111,8 +111,9 @@
   font: 500 .6875rem/1.2 var(--game-sans); font-variant-numeric: tabular-nums;
   opacity: .7;
 }
-/* Another button takes the key: only its room stays, so no button moves as it passes between them. */
-.keysIdle kbd { visibility: hidden; }
+/* Another button takes the key: only its room stays, so no button moves as it passes between them.
+   A stage's focused card that Space would choose takes it too. */
+.keysIdle kbd, :global(body:has([data-stage-card] [data-face]:not([data-leaves-space]):focus)) .keys kbd { visibility: hidden; }
 .note { display: inline-flex; align-items: center; gap: .3em; color: var(--game-muted); font: 500 .8125rem/1.3 var(--game-sans); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .note b { color: var(--game-text); font-weight: 650; }
 .note[data-alert] b { color: var(--game-action-alert); }
