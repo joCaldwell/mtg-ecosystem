@@ -424,7 +424,7 @@ export function useDecisionRow({
       const name = explanation.candidates?.[option.index]?.text;
       const gone = left ? departed?.(option.handle!, option.oracle, name) : undefined;
       return { id: String(option.index), label: option.label, title: option.detail || option.label, disabled: !current || short.includes(option.index) || !takes([option]), media: left ? livePicture(gone?.face.image) : media(option),
-        ...(quiet.includes(option.index) ? { short: true, title: `${option.detail || option.label}: not enough mana` } : {}),
+        ...(quiet.includes(option.index) || short.includes(option.index) ? { short: true, title: `${option.detail || option.label}: not enough mana` } : {}),
         ...(owner !== undefined ? { owner } : {}), ...(gone ? { card: gone } : {}), was: replaced(option),
         ...(option.object && view.objects.some((o) => o.handle === option.object && o.zone.zone === 'battlefield') ? { lights: option.object } : {}),
         ...(pick.single ? {} : { pressed: picked(option) }), ...(pick.ordered && at >= 0 ? { badge: at + 1 } : {}), onSelect: () => take([option], true) };
@@ -458,6 +458,8 @@ export function useDecisionRow({
     const typed = visible.some((option) => kindOf(option) !== null);
     const ownTypes = typed ? ownCreatureTypes(view) : null, rank = (option: TableOption) => ownTypes?.get(kindOf(option) ?? '') ?? 0;
     if (ownTypes) visible.sort((a, b) => rank(b) - rank(a) || a.label.localeCompare(b.label));
+    // A way of paying core proves unpayable is never offered first.
+    if (short.length) visible.sort((a, b) => Number(short.includes(a.index)) - Number(short.includes(b.index)));
     const findable = !focused?.length && visible.length >= FIND_FROM;
     const needle = findable && found.key === requestKey ? found.text.trim().toLocaleLowerCase() : '';
     const matching = needle ? visible.filter((option) => option.label.toLocaleLowerCase().includes(needle)) : visible;
