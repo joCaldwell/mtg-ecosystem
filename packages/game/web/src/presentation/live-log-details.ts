@@ -302,16 +302,12 @@ export function retargets(before: View, view: View, name: LogStepViews['name']):
     const was = row.cast_complete && row.handle ? before.stack.find((r) => r.handle === row.handle && r.cast_complete) : undefined;
     if (!was) return [];
     const aims = aimsOf([row], view, name, new Map());
-    const now = [...['targets', 'stack_targets'] as const].flatMap((list) => (row[list] ?? []).flatMap((t, i): LogPart[][] => {
-      const [whose, what] = aims.get(t.announced) ?? [];
-      return was[list]?.[i]?.announced !== t.announced && what ? [[...whose!, what]] : [];
-    }));
-    const players = (r: StackRow) => [...r.player_targets ?? [], ...(r.entity_targets ?? []).flatMap((t) => (t.entity === 'player' ? [t.player] : []))], old = players(was);
-    for (const p of players(row)) if (!old.includes(p)) now.push([seatWords(view, p)]);
-    for (const [i, t] of (row.entity_targets ?? []).entries()) {
-      const prior = was.entity_targets?.[i], aim = t.entity === 'player' ? undefined : aims.get(t.object.announced);
-      if (t.entity !== 'player' && aim && (prior?.entity === 'player' || prior?.object.announced !== t.object.announced)) now.push([...aim[0], aim[1]]);
-    }
+    const announced = (t: StackRow['targets'][number] | undefined) => (t?.entity === 'object' ? t.object.announced : t?.entity === 'stack' ? t.announced : null);
+    const now = row.targets.flatMap((t, i): LogPart[][] => {
+      if (t.entity === 'player') return was.targets.some((o) => o.entity === 'player' && o.player === t.player) ? [] : [[seatWords(view, t.player)]];
+      const at = announced(t)!, [whose, what] = aims.get(at) ?? [];
+      return announced(was.targets[i]) !== at && what ? [[...whose!, what]] : [];
+    });
     return now.length ? [{ player: row.controller, parts: [name(row, view) ?? 'An ability', ' now targets ', ...now.flatMap((t, i) => [...(i ? [', '] : []), ...t])] }] : [];
   });
 }

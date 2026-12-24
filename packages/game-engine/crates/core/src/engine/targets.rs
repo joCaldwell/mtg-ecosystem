@@ -433,13 +433,13 @@ impl RulesTxn {
                 modal,
                 top.controller,
                 &source,
-                Some(top.source_id()?),
+                top.source,
                 top.declaration.options.as_deref().unwrap_or_default(),
                 // CR 603.3d: a modal trigger's mode targets read its event too.
                 Some(top),
             );
         }
-        let by = Targeting::proposed(top.controller, &source, Some(top.source_id()?), Some(top));
+        let by = Targeting::proposed(top.controller, &source, top.source, Some(top));
         self.has_required_targets(self.program_for(top)?, &by)
     }
 

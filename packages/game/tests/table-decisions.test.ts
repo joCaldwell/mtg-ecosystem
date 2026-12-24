@@ -559,7 +559,9 @@ test('stop presets, yields and rules the client keeps, and what the host gets', 
 });
 
 test('a yield passes the triggers aimed at the viewer that were there when it was chosen, and stops at new ones', () => {
-  const entry = (handle: string, player_targets: number[], current: string[] = []) => ({ handle, spell: null, targets: current.map((c) => ({ announced: c, current: c })), player_targets }) as never;
+  const entry = (handle: string, players: number[], objects: string[] = []) => ({ handle, spell: null, targets: [
+    ...players.map((player) => ({ entity: 'player', player })), ...objects.map((c) => ({ entity: 'object', object: { announced: c, current: c, legal: true } })),
+  ] }) as never;
   const held = { kind: 'stack', covers: ['s1', 's2'], seen: stackAims([entry('s1', [0], ['mine']), entry('s2', [2])]) } as const;
   const stops = (top: string, player: boolean, objects: string[] = []) => !sawAim(held, top, { player, objects }, 0);
   assert.deepEqual([stops('s1', true), stops('s1', true, ['mine'])], [false, false]);

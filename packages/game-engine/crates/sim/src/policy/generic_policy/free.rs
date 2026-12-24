@@ -115,7 +115,14 @@ impl<'a> Reader<'a> {
                 (.., Some(trigger)) => trigger.source.as_ref()?.current.as_ref(),
                 _ => None,
             },
-            Ref::Target { slot } => entry.targets.get(*slot as usize)?.current.as_ref(),
+            // The view lists the picks of all groups in order, so it tells whose a
+            // pick is only where each earlier group has exactly one.
+            Ref::Target { slot, member } => {
+                let earlier = self.program.targets.get(..*slot as usize)?;
+                (earlier.iter().all(|group| group.number.is_one()))
+                    .then(|| entry.targets.get((slot + member.unwrap_or(0)) as usize))??
+                    .current_object()
+            }
             Ref::EventObject { role } => {
                 let (key, ..) = mtg_core::event_object_role_display(*role);
                 let mut named = entry.event_reads.iter().filter_map(|read| match read {
