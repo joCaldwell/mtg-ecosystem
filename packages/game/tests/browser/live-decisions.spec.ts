@@ -655,7 +655,7 @@ test('delve says to tap mana first, and one press pays the picks and goes on to 
   await page.getByRole('button', { name: /^Choosable: Activate mana ability, 4 × / }).click();
   // A Plains pays generic mana, which leaves {B} to tap for.
   await expect(page.getByRole('img', { name: /^Tap mana for .*then exile up to 1 card$/ })).toBeVisible();
-  await expect(exile).toBeHidden();
+  await expect(exile).toBeDisabled();
   await page.locator(`[data-play-id="${proof.names[6]}"]`).click();
   await page.keyboard.press('b');
   await exile.click();

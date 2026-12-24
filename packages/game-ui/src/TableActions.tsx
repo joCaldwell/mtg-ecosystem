@@ -425,6 +425,22 @@ export function useSpaceAction(scope: RefObject<Element | null>, run: (() => voi
   useClickKeepsNoFocus(scope);
 }
 
+/** Whether the focus is on a stage's card or its button, where Space chooses instead of pressing the bar's button. */
+export function useStageTakesSpace(scope: RefObject<Element | null>): boolean {
+  const [taken, setTaken] = useState(false);
+  const read = () => setTaken(!!scope.current?.ownerDocument.activeElement?.closest('[data-stage-card] button:not([data-leaves-space])'));
+  // A pick changes what Space does on the card without moving the focus.
+  useLayoutEffect(read);
+  useEffect(() => {
+    const owner = scope.current?.ownerDocument;
+    const moved = () => queueMicrotask(read);
+    owner?.addEventListener('focusin', moved);
+    owner?.addEventListener('focusout', moved);
+    return () => { owner?.removeEventListener('focusin', moved); owner?.removeEventListener('focusout', moved); };
+  }, [scope]);
+  return taken;
+}
+
 /** A mouse click leaves no focus on the table's buttons and cards, so the
  * next Space goes on instead of pressing what was just clicked. Keyboard
  * presses (detail 0) keep focus. */

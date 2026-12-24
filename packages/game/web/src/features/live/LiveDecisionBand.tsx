@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, type CSSProperties, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
-import { PlayManaText, PlayReplacedCost, spokenMana, TableAction, TableActionFind, TableActionHeading, TableActionNote, TableActions, TableDecisionBar, TableMenu, TableSetAsideMark, useSpaceAction, useTableMenu } from '@multiverse/game-ui';
+import { PlayManaText, PlayReplacedCost, spokenMana, TableAction, TableActionFind, TableActionHeading, TableActionNote, TableActions, TableDecisionBar, TableMenu, TableSetAsideMark, useSpaceAction, useStageTakesSpace, useTableMenu } from '@multiverse/game-ui';
 import type { LateSpace } from '../../decisions/late-space.ts';
 import { finishAnswer } from '../../decisions/payment.ts';
 import { yieldLabel } from '../../decisions/priority-stops.ts';
@@ -69,6 +69,7 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
   // A Space that comes late for what the table did by itself does nothing more, whatever the bar offers by then.
   // Whether the press held is a Space: a click on Pass is never late.
   const heldKey = useRef(false);
+  const stageTakes = useStageTakesSpace(scope);
   const tooLate = () => late.takes(payment.payKey, performance.now());
   useSpaceAction(scope, !limit && (onSpace || late.awaitsPay(payment.payKey, performance.now())) ? () => { if (tooLate()) return; heldKey.current = held; onSpace?.(); } : null, { ctrl: true });
   const accept = row?.yes && !row.busy && !held && !limit && !stage.browsed && !payment.choices.length && state.focus === null
@@ -117,7 +118,7 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
   const rowButton = (action: RowAction, main: boolean) => {
     const disabled = action.id === 'cancel' ? action.disabled : row!.busy || action.disabled;
     const busy = main && answering;
-    return <TableAction key={action.id} tone={main ? 'go' : 'quiet'} keys={action.id === spaceId ? ['Space'] : action.id === row!.yes ? ['A'] : undefined} keysIdle={row!.spaceIdle || current && !row!.busy && action.disabled} badge={action.badge} disabled={disabled} busy={busy} card={action.card} lights={action.lights}
+    return <TableAction key={action.id} tone={main ? 'go' : 'quiet'} keys={action.id === spaceId ? ['Space'] : action.id === row!.yes ? ['A'] : undefined} keysIdle={row!.spaceIdle || action.id === spaceId && stageTakes || current && !row!.busy && action.disabled} badge={action.badge} disabled={disabled} busy={busy} card={action.card} lights={action.lights}
       className={[action.owner !== undefined && styles.owned, action.short && styles.short].filter(Boolean).join(' ') || undefined}
       style={action.owner !== undefined ? { '--game-seat': `var(--game-seat-${action.owner})` } as CSSProperties : undefined}
       title={action.title && spokenMana(action.title)} aria-pressed={action.pressed} aria-current={action.current || undefined} onClick={press(action, main)}>{action.media}<span data-card-reference={action.card && !disabled ? '' : undefined}>{action.room ? <Held text={action.label} room={action.room} /> : <PlayManaText text={action.label} />}</span>{action.was && <PlayReplacedCost cost={action.was} />}</TableAction>;

@@ -291,7 +291,7 @@ export function useLivePayment({
     : answered && probe?.projected?.covered ? () => setEdit({ key: identity, picks: [...picks.filter(p => 'tap' in p), ...keptReserve,
       ...waits, ...offeredAs(probe.fill), ...heldPicks(probe.fill_reserve, shape?.pool ?? [])], chooser: null, before: edited?.picks ?? null }) : null;
   const payer = produce?.tap_payers[0];
-  const alternative = production ? undefined : payer ? explanation?.candidates?.[payer.candidate]?.verb : explanation?.submit;
+  const alternative = production ? undefined : !payer && explanation?.submit && produce?.delve ? 'Exile cards' : payer ? explanation?.candidates?.[payer.candidate]?.verb : explanation?.submit;
   // A payer under more than one keyword names the one core assigned it; any
   // other payer uses the spell's verb.
   const tapVerb = (id: string) => {
@@ -556,7 +556,9 @@ export function useLivePayment({
     return delve && generic ? { cards: Math.min(delve, generic), rest: rest && costTotal(rest) ? rest : null, instead: payable } : null;
   };
   /** What delve can still pay, and what it could at first: the bar keeps the room for that. */
-  const exile = running || insufficient || told?.covered ? null : delved(remaining), exileRoom = insufficient ? null : delved(owed);
+  const left = running || insufficient || told?.covered ? null : delved(remaining);
+  // With no mana picked, core's word that the cards come next counts the reserve too.
+  const exile = left && hint === 'delve' && !manual.length ? { ...left, rest: null } : left, exileRoom = insufficient ? null : delved(owed);
   const exiles = !!exile && !exile.rest && !payer;
   const continuing = (!payer || !!plan.length) && (delve === null || !!payer || exiles || plan.some(p => !p.mana.length)) && !insufficient && !paid?.covered && !paid?.funding && !chooser &&
     (plan.length ? (answered || !advise) && (manualRoute || exiles || offeredAdvice?.advice.kind === 'none' || !!adviceRead?.uncounted || plan.some(p => !p.mana.length))

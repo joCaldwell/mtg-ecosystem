@@ -178,9 +178,19 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   useLayoutEffect(() => {
     if (casting) return;
     const now = ordered.hand.cards, was = handWas.current, back = now.filter((card) => !was.some(({ id }) => id === card.id));
-    const left = was.filter((card) => !handIds.includes(card.id));
     handWas.current = now;
-    if (back.length === 1 && left.length === 1 && back[0]!.face.name === left[0]!.face.name) setHandOrder(was.map(({ id }) => id === left[0]!.id ? back[0]!.id : id));
+    let order = handIds;
+    // `at` follows the old order: each returned card goes behind the one before it there, wherever that lies now.
+    let at: string | null = null;
+    for (const card of was) {
+      if (handIds.includes(card.id)) { at = card.id; continue; }
+      const again = back.findIndex(({ face }) => face.name === card.face.name);
+      if (again < 0) continue;
+      const [{ id }] = back.splice(again, 1) as [PlayCard], rest = order.filter((other) => other !== id);
+      order = rest.toSpliced(at === null ? 0 : rest.indexOf(at) + 1, 0, id);
+      at = id;
+    }
+    if (order !== handIds) setHandOrder(order);
   }, [casting, ordered]);
   const cards = useMemo(() => tableCards(model), [model]);
   // The seat still in that follows the viewer in the engine's turn order,
@@ -371,7 +381,8 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   }
   function respond(response: DecisionCompletion['response']): boolean {
     if (!current || !draft || !binding) return false;
-    if (response.answer === 'cancel') setDeclared(null);
+    // Where core offers no Redeclare, Cancel is the way back to the picks.
+    if (response.answer === 'cancel') setDeclared((sent) => sent && explanation?.production && !explanation.production.exit ? { ...sent, again: true } : null);
     const intent = originalDecisionIntent(draft, { binding: { ...binding }, response });
     if (intent) sendIntent(intent);
     return !!intent;
