@@ -48,7 +48,8 @@ export function gameHistory(ports: ApplicationPorts, read: (actor: Actor, id: st
       }
       return "deck_id" in deck ? { ...facts, deckId: deck.deck_id } : facts;
     });
-    return { id: game.id, title, round, deckId: game.deck.deck_id, ended: game.completed_at ?? game.updated_at,
+    const player = "deck_id" in game.deck ? { deckId: game.deck.deck_id } : { preconName: game.deck.name };
+    return { id: game.id, title, round, ...player, ended: game.completed_at ?? game.updated_at,
       outcome: game.state === "completed" ? game.outcome : null, seats };
   }
   /** Only original games may be archived or reopened. */
