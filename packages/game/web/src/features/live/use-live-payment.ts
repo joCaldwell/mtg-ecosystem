@@ -3,7 +3,7 @@ import { PLAY_MANA, type PlayCard, type PlayManaChoice, type PlayManaColor, type
 import type { DecisionCompletion, DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
 import { adviceAt, announce, autoPayState, costParts, finishAnswer, hybridPick, hybridToken, loadAdvice, optionCostText, paidRows, paysPart, paymentAnchor, anchorKey, paymentSources, planEffects, productions, reservePicks, heldMana, heldPicks, samePart, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type CostPart, type PaidRow, type Pilot, type PlannedMana, type Production, type HeldMana } from '../../decisions/payment.ts';
 import type { LateSpace } from '../../decisions/late-space.ts';
-import { costSymbols, costText, manaNote, manaPool, manaWord, partKey, partSymbol } from '../../mana/cost.ts';
+import { costSymbols, costText, manaNote, manaPool, manaWord, partKey, partSymbol, unasked } from '../../mana/cost.ts';
 import { partWords } from '../../presentation/live-mana.ts';
 import type { TableOption, TablePick } from '../../decisions/table-choice.ts';
 import type { LiveDecisionDraft } from '../../session/live-decision.ts';
@@ -492,7 +492,7 @@ export function useLivePayment({
   const reserveMana: (PlayReserveMana & ManaKind)[] = !handed || !player ? [] : (() => {
     const listed = pool.map(({ key, color, amount, rule, marks }, group): ManaKind => ({ key, color, amount, rule, marks, group }));
     // What this payment can't spend is not in core's list for it.
-    for (const { key, color, amount, rule, marks } of player.mana)
+    for (const { key, color, amount, rule, marks } of player.mana.map(unasked))
       if (!shape || rule && !pool.some(mana => mana.color === color && mana.rule?.key === rule.key)) listed.push({ key, color, amount, rule, marks, group: undefined });
     const kinds = new Map(PLAY_MANA.flatMap(color => listed.filter(mana => mana.color === color).map(mana => [mana.key, mana] as const)));
     if (told) {

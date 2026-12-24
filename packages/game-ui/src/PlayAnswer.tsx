@@ -61,7 +61,8 @@ export function PlayAnswer({ table, layout, zone, card, lines, onClose, onOpen }
   </>;
 }
 
-/** Puts it at the free place nearest the field's top right, whole or else cut short; it stays where it is while that is free. */
+/** Puts it at the free place nearest the field's top right, whole or else cut short. Away from
+ * that corner it stays where it is while that is free. */
 function stand(element: HTMLElement, frame: HTMLElement, targets: readonly string[]) {
   const outer = frame.getBoundingClientRect(), base = element.offsetParent?.getBoundingClientRect() ?? outer;
   const rail = frame.querySelector('[data-play-rail]')?.getBoundingClientRect(), seats = frame.querySelector('[data-play-seats]')?.getBoundingClientRect();
@@ -73,10 +74,10 @@ function stand(element: HTMLElement, frame: HTMLElement, targets: readonly strin
     element.toggleAttribute('data-tight', tight);
     element.removeAttribute('data-away');
     const w = element.offsetWidth, h = element.offsetHeight, x = parseFloat(element.style.left) + base.left, y = parseFloat(element.style.top) + base.top;
-    const inArea = x >= area.x && y >= area.y && x + w <= right && y + h <= area.y + area.h;
-    if (inArea && !blocks.some((b) => b.x < x + w && b.x + b.w > x && b.y < y + h && b.y + b.h > y)) return;
     const lane = freeLane(area, blocks, { w, h }, (at) => 1 / (1 + right - at.x - at.w + at.y - top));
     if (!lane) continue;
+    const home = lane.y === top && lane.x + lane.w === right, inside = x >= area.x && y >= area.y && x + w <= right && y + h <= area.y + area.h;
+    if (!home && inside && !blocks.some((b) => b.x < x + w && b.x + b.w > x && b.y < y + h && b.y + b.h > y)) return;
     element.style.left = `${lane.x + lane.w - w - base.left}px`;
     element.style.top = `${lane.y - base.top}px`;
     return;

@@ -42,6 +42,9 @@ const SOURCES: Record<NonNullable<PoolMana['marks']>[number], { readonly from: s
   cave: { from: 'a Cave', word: 'Cave', within: 'land' }, desert: { from: 'a Desert', word: 'Desert', within: 'land' },
 };
 const sourcesOf = ({ marks = [] }: PoolMana) => marks.filter((mark) => !marks.some((other) => SOURCES[other].within === mark)).map((mark) => SOURCES[mark]);
+/** Mana outside a payment, where core marks every source: only the uncommon ones set it apart. In a payment core
+ * marks just what its cost asks for. */
+export const unasked = <M extends PoolMana>(mana: M): M => mana.marks ? { ...mana, marks: mana.marks.filter((mark) => mark === 'snow' || mark === 'treasure' || mark === 'cave' || mark === 'desert') } : mana;
 /** What sets mana apart as a word beside it: "Snow", "for spells". Undefined with nothing. */
 export const manaWord = (mana: PoolMana): string | undefined =>
   [...sourcesOf(mana).map(({ word }) => word), ...mana.rule ? [mana.rule.short_label] : []].join(' · ') || undefined;

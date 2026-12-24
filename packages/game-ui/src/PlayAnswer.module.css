@@ -14,9 +14,10 @@
 .answer[data-tight] [data-size='banner'] { --game-h: 4rem; }
 .answer[data-tight] [data-stack-text] { -webkit-line-clamp: 3; line-clamp: 3; }
 /* Clear of the corner button: beside the card, and on a banner too low for both. */
-.answer > :not([data-banner]) > :last-child, .answer[data-tight] [data-stack-band] { padding-inline-end: 2.25rem; }
+.answer > :not([data-banner], button) > :last-child, .answer[data-tight] [data-stack-band] { padding-inline-end: 2.25rem; }
 .close {
   position: absolute;
+  z-index: 7;
   inset-block-start: 1.125rem;
   inset-inline-end: 1.125rem;
   display: grid;
