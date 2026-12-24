@@ -1,14 +1,13 @@
 import { counterBadge, EXILED_FACE_DOWN, facePair, fusedHalves } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayDoor, PlayFace } from '@multiverse/game-ui';
 import { protectionText } from './live-effects.ts';
-import { departedToken, isRoom, LOCKED_ROOM, printedFaces, tokenFaces, tokenPrinting, type CardImages, type Printed, type Printings, type VisibleObject } from './live-printings.ts';
+import { departedToken, isRoom, LOCKED_ROOM, printedFaces, tokenFaces, tokenPrinting, type CardImages, type Printed, type Printings, type VisibleKeyword, type VisibleObject } from './live-printings.ts';
 
 export const words = (value: string) => value[0]!.toUpperCase() + value.slice(1).replaceAll('_', ' ');
 
 /** A keyword core says a permanent lost, as a struck mark on the card. */
-export function lostKeywordMark(keyword: string): PlayBadge {
-  const name = words(keyword);
-  return { key: `lost:${keyword}`, short: name, label: `Lost ${name.toLowerCase()}`, struck: true };
+export function lostKeywordMark({ text }: VisibleKeyword): PlayBadge {
+  return { key: `lost:${text}`, short: words(text), label: `Lost ${text}`, struck: true };
 }
 
 /** One struck mark for a permanent with none of its printed abilities (CR 613.1f). */
@@ -35,7 +34,7 @@ export function landTypeMark(object: VisibleObject, line: string | null | undefi
 }
 
 /** Keyword abilities as rules text: "Flying, first strike". */
-export const keywordText = (keywords: readonly string[]) => keywords.length ? words(keywords.map((k) => k.replaceAll('_', ' ')).join(', ')) : null;
+export const keywordText = (keywords: readonly { readonly text: string }[]) => keywords.length ? words(keywords.map((k) => k.text).join(', ')) : null;
 
 /** Card types in the order type lines print them: "Artifact Creature". */
 const TYPE_ORDER = ['kindred', 'enchantment', 'artifact', 'land', 'creature', 'planeswalker', 'instant', 'sorcery'];
@@ -59,7 +58,7 @@ export function grantLines({ granted_abilities: grants = [] }: VisibleObject): s
 export function objectState(object: VisibleObject, name: (player: number) => string): string[] {
   const lost = object.printed_abilities_lost;
   const qualities = (lost ? object.protection_qualities : object.keyword_changes?.gained_qualities) ?? [];
-  const gained = keywordText([...(lost ? object.keywords : object.keyword_changes?.gained) ?? [], ...(qualities.length ? [protectionText(qualities)] : [])]);
+  const gained = keywordText([...(lost ? object.keywords : object.keyword_changes?.gained) ?? [], ...(qualities.length ? [{ text: protectionText(qualities) }] : [])]);
   // Core's granting lines; a count by kind while any lacks one.
   const lines = grantLines(object), granted = new Map<string, number>();
   if (!lines) for (const grant of object.granted_abilities ?? []) granted.set(grant.kind, (granted.get(grant.kind) ?? 0) + 1);

@@ -1,7 +1,8 @@
 //! Resolution selection prompts and optional/yes-no/payment offer wording.
 
 use super::{
-    PROMPT_LIMIT, casting, choices, decline, nouns, payment, replacement, source_name, targets,
+    PROMPT_LIMIT, casting, choices, counter_name, decline, nouns, payment, replacement,
+    source_name, targets,
 };
 use crate::engine::decision_context::{identified_candidate_object, object_candidate_text};
 use crate::engine::{
@@ -10,7 +11,7 @@ use crate::engine::{
     replacement::ReplacementChoice,
 };
 use mtg_contracts::{
-    CostTerm,
+    CostTerm, Keyword,
     kir::{
         Atom, ChoiceBy, ChoiceDomain, Destination, EntryFace, FaceDownEntry, KeywordAction, Node,
         PlayCost, PlayerExpr, Ref, SelectionZone, SetExpr, Verb, ZoneExpr,
@@ -988,6 +989,31 @@ pub(super) fn optional(
                 }) => {
                     let (verb, skip) = payment::object_action(cost.action);
                     offer(&format!("{}?", payment::object_cost_name(cost)), verb, skip)
+                }
+                // CR 702.98a, 702.136a.
+                Some(ReplacementChoice::EntryQuestion {
+                    question:
+                        kir::EntryQuestion::Counters {
+                            counter,
+                            count,
+                            otherwise,
+                            ..
+                        },
+                }) => {
+                    let counters = match count.to_u32() {
+                        Some(1) => format!("a {} counter", counter_name(counter)),
+                        _ => format!("{count} {} counters", counter_name(counter)),
+                    };
+                    let words: Vec<_> = otherwise.iter().filter_map(Keyword::words).collect();
+                    let no = match words.is_empty() {
+                        true => "No counter".into(),
+                        false => crate::engine::display::capital(&words.join(", ")),
+                    };
+                    offer(
+                        &format!("Enter with {counters}?"),
+                        counters.trim_start_matches("a "),
+                        &no,
+                    )
                 }
                 _ => offer("Reveal a qualifying card?", "Reveal", "Keep private"),
             },

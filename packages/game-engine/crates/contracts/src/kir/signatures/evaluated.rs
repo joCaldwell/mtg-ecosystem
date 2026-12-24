@@ -2,8 +2,8 @@
 use crate::kir::{
     Amount, AttackEntry, Change, ClearedStatus, CombatScope, CounterPart, DamageHit, Destination,
     EntryCounter, EventObjectRole, Fixed, Lasting, LibraryPartitionDestination, PermissionCost,
-    PlayAction, PlayCost, PlayerExpr, Pred, Ref, SearchSpec, SetExpr, SpendAs, TokenPart, Until,
-    Verb,
+    PlayAction, PlayCost, PlayHolder, PlayerExpr, Pred, Ref, SearchSpec, SetExpr, SpendAs,
+    TokenPart, Until, Verb,
 };
 
 use super::slots::{
@@ -101,6 +101,7 @@ pub enum Evaluated<'a> {
     GrantPlay {
         what: &'a SetExpr,
         action: PlayAction,
+        holder: PlayHolder,
         cost: Option<&'a PermissionCost>,
         spend: Option<SpendAs>,
         until: &'a Until,
@@ -434,6 +435,7 @@ impl Verb {
             Self::GrantPlay {
                 what,
                 action,
+                holder,
                 cost,
                 spend,
                 until,
@@ -442,6 +444,7 @@ impl Verb {
                 Evaluated::GrantPlay {
                     what,
                     action: *action,
+                    holder: *holder,
                     cost: cost.as_ref(),
                     spend: *spend,
                     until,

@@ -1,7 +1,7 @@
 //! Committed counter-change accounting, damage-placement verification, and placement-route classification.
 use std::collections::{BTreeMap, BTreeSet};
 
-use mtg_contracts::Quantity;
+use mtg_contracts::{Keyword, KeywordAbility, Quantity};
 
 use crate::engine::{
     BatchCause, CounterCost, DamageRecipient, DamageSettlement, FaceChange, FaceUpRoute, Object,
@@ -53,7 +53,7 @@ fn committed_damage_placements(
             .ok_or("damage placement has no hit")?;
         let recipient = first.recipient;
         let source = first.source.object;
-        if !sources.insert((recipient, source)) {
+        if !sources.insert((recipient, source, placement.toxic)) {
             return Err("duplicate damage placement group".into());
         }
         let mut original = Quantity::zero();
@@ -64,8 +64,16 @@ fn committed_damage_placements(
                 .damage_sources
                 .get(id.0 as usize)
                 .ok_or("missing source for damage placement")?;
-            if !placed_hits.insert(*id)
-                || hit.amount <= Quantity::zero()
+            let toxic = Keyword::total(&appearance.keywords, KeywordAbility::Toxic);
+            if placement.toxic {
+                // CR 120.3g: beside the damage's other results, once.
+                original = toxic;
+            } else if !placed_hits.insert(*id) {
+                return Err("damage hit placed twice".into());
+            } else {
+                original.add(&hit.amount);
+            }
+            if hit.amount <= Quantity::zero()
                 || hit.recipient != recipient
                 || hit.source.object != source
                 || appearance.object != source
@@ -73,7 +81,9 @@ fn committed_damage_placements(
             {
                 return Err("invalid damage placement hit".into());
             }
-            original.add(&hit.amount);
+        }
+        if placement.toxic && !matches!(recipient, DamageRecipient::Player { .. }) {
+            return Err("toxic placement on a permanent".into());
         }
         let application = applications
             .next()

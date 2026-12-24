@@ -2,13 +2,21 @@
 //! permanents and applies in layer 6 from the timestamp of its creation.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use crate::compose::keywords;
 
-pub(crate) fn keyword(grant: &ast::GainedAbility) -> Result<KeywordAbility, Failure> {
-    let keyword = bare_keyword(grant, None)?;
-    serde::Deserialize::deserialize(
-        serde::de::value::StrDeserializer::<serde::de::value::Error>::new(keyword),
-    )
-    .map_err(|_| operand("granted_keyword", keyword))
+/// CR 113.10, 611.2c: what a resolving effect gives with one keyword. A
+/// keyword of a creature does nothing on anything else.
+pub(crate) fn keyword(grant: &ast::GainedAbility, block: u32) -> Result<keywords::Recipe, Failure> {
+    keywords::expand(&keywords::Instance {
+        keyword: instance(grant)?,
+        holder: keywords::Holder {
+            creature: true,
+            permanent: true,
+        },
+        block,
+        line: None,
+        mana_value: None,
+    })
 }
 
 /// CR 113.10a, 611.2c: a resolving verb's quoted mana, activated or triggered
@@ -19,69 +27,24 @@ pub(super) fn quoted_grant(ability: &ast::Ability, verb: &str) -> Result<kir::Ch
         QuotedAbility::Activated(a) => kir::GrantedAbility::Activated(a),
         QuotedAbility::Triggered(a) => kir::GrantedAbility::Triggered(a),
         QuotedAbility::Mana(a) => kir::GrantedAbility::Mana(a),
-        QuotedAbility::Static(statics) => crate::rules::statics::held_keywords(&statics)
+        QuotedAbility::Static(statics) => crate::rules::statics::held_keywords(statics)
             .ok_or_else(|| step(verb, "quoted:static"))?,
     };
     Ok(kir::Change::GrantAbility { ability })
 }
 
-fn bare_keyword<'a>(
-    grant: &'a ast::GainedAbility,
-    read_from: Option<&[ast::ProtectionScope]>,
-) -> Result<&'a str, Failure> {
-    let grant = match grant {
-        ast::GainedAbility::Keyword(keyword) => keyword,
-        ast::GainedAbility::KeywordChoice(_)
-        | ast::GainedAbility::AbilitiesOf(_)
-        | ast::GainedAbility::ThisAbility(_)
-        | ast::GainedAbility::Quoted(_) => {
-            return Err(operand("granted_ability", variant(grant)));
-        }
+/// The keyword a grant names, when nothing outside it changes it.
+fn instance(grant: &ast::GainedAbility) -> Result<&ast::KeywordInstance, Failure> {
+    let ast::GainedAbility::Keyword(grant) = grant else {
+        return Err(operand("granted_ability", variant(grant)));
     };
     if grant.protection_attachment_exception.is_some() {
         return Err(operand("granted_protection", "attachment-exception"));
     }
-    let ast::GainedAbilityKeyword {
-        keyword,
-        protection_attachment_exception: None,
-        cost_definition: None,
-    } = &**grant
-    else {
+    if grant.cost_definition.is_some() {
         return Err(step("gain-abilities", "qualified_keyword"));
-    };
-    unqualified_keyword(keyword, read_from)
-}
-
-fn unqualified_keyword<'a>(
-    keyword: &'a ast::KeywordInstance,
-    read_from: Option<&[ast::ProtectionScope]>,
-) -> Result<&'a str, Failure> {
-    let ast::KeywordInstance {
-        keyword,
-        cost: None,
-        cost_modifications: None,
-        restriction: None,
-        amount: None,
-        bindings: None,
-        variable_constraints: None,
-        from,
-        filter: None,
-        materials: None,
-        companion: None,
-        paired_with: None,
-        enchant_player: None,
-        prototype: None,
-        additional_costs: None,
-        gift: None,
-    } = keyword
-    else {
-        return Err(step("gain-abilities", "parameterized_keyword"));
-    };
-    if from.as_deref() != read_from {
-        return Err(step("gain-abilities", "parameterized_keyword"));
     }
-    crate::operands::check_keyword_grant(keyword)?;
-    Ok(keyword)
+    Ok(&grant.keyword)
 }
 
 pub(super) fn lower(
@@ -99,7 +62,7 @@ pub(super) fn lower(
             reduced_by: None,
             additional: None,
         }) = grant.cost_definition.as_deref()
-        && unqualified_keyword(&grant.keyword, None)? == "flashback"
+        && keywords::alone(&grant.keyword) == Some(KeywordAbility::Flashback)
         && matches!(duration, Some(ast::Duration::EndOfTurn(_)))
         && let ast::EffectGainAbilitiesWhat::ObjectRef(object) = what
     {
@@ -127,6 +90,7 @@ pub(super) fn lower(
         return Ok(cx.act(Verb::GrantPlay {
             what,
             action: kir::PlayAction::Cast,
+            holder: kir::PlayHolder::You,
             cost: Some(kir::PermissionCost::granted_flashback()),
             spend: None,
             until: kir::Until::EndOfTurn,
@@ -136,7 +100,7 @@ pub(super) fn lower(
     // exiled gains the keyword and both exile triggers.
     if duration.is_none()
         && let (ast::EffectGainAbilitiesWhat::ObjectRef(object), [grant]) = (what, abilities)
-        && bare_keyword(grant, None).is_ok_and(|keyword| keyword == "suspend")
+        && instance(grant).is_ok_and(|k| keywords::alone(k) == Some(KeywordAbility::Suspend))
         && let Some(
             what @ SetExpr::Past {
                 reached: Some(kir::ZoneExpr::Exile),
@@ -146,7 +110,7 @@ pub(super) fn lower(
     {
         return Ok(cx.act(continuous::effect(
             what,
-            kir::Change::suspend_grant(cx.source_block),
+            keyword(grant, cx.source_block)?.changes()?,
             kir::Until::Indefinite,
         )));
     }
@@ -159,8 +123,7 @@ pub(super) fn lower(
     };
     let early = continuous::early_until(cx, duration, &unread)?;
     let vars = cx.vars;
-    let (mut keywords, mut quoted, mut protection, mut fresh) =
-        (Vec::new(), Vec::new(), None, None);
+    let (mut names, mut quoted, mut protection, mut fresh) = (Vec::new(), Vec::new(), None, None);
     for ability in abilities {
         if let ast::GainedAbility::Quoted(grant) = ability {
             quoted.push(quoted_grant(&grant.ability, "gain-abilities")?);
@@ -170,15 +133,19 @@ pub(super) fn lower(
             && !from.is_empty()
             && protection.is_none()
         {
-            bare_keyword(ability, Some(from))?;
+            if keywords::parameters(instance(ability)?) != ["from"] {
+                return Err(step("gain-abilities", "parameterized_keyword"));
+            }
             protection = Some(protection_changes(vars, from, &mut fresh)?);
         } else {
-            keywords.push(keyword(ability)?);
+            let (given, abilities) = keyword(ability, cx.source_block)?.given()?;
+            names.extend(given);
+            quoted.extend(
+                (abilities.into_iter()).map(|ability| kir::Change::GrantAbility { ability }),
+            );
         }
     }
-    if (keywords.is_empty() && quoted.is_empty() && protection.is_none())
-        || (!keywords.is_empty() && !mtg_contracts::supported_temporary_keywords(&keywords))
-    {
+    if names.is_empty() && quoted.is_empty() && protection.is_none() {
         return Err(step("gain-abilities", "unsupported_keyword_list"));
     }
     let what = match what {
@@ -194,11 +161,11 @@ pub(super) fn lower(
             .and_then(|set| set.ok_or_else(|| operand("grant_recipient", "step_result"))),
     };
     let (what, until) = continuous::late_until(cx, duration, early, what, &unread)?;
-    let keywords = (!keywords.is_empty()).then_some(kir::Change::AddKeywords { keywords });
+    let names = (!names.is_empty()).then_some(kir::Change::AddKeywords { keywords: names });
 
     let instruction = cx.act(continuous::effect(
         what,
-        keywords
+        names
             .into_iter()
             .chain(protection.into_iter().flatten())
             .chain(quoted)

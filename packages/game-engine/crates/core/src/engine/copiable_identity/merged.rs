@@ -164,7 +164,7 @@ impl MergedDefinition {
             .append(&mut added.protection_qualities);
         base.capabilities.append(&mut added.capabilities);
         for keyword in added.keywords {
-            if !base.keywords.contains(&keyword) {
+            if keyword.joins(&base.keywords) {
                 base.keywords.push(keyword);
             }
         }

@@ -388,7 +388,7 @@ fn destruction_is_prevented(
     {
         return Err("mismatched destruction prior object".into());
     }
-    Ok(fact.keywords.contains(&KeywordAbility::Indestructible))
+    Ok(fact.keywords.has(KeywordAbility::Indestructible))
 }
 
 fn destroy_permanent(
@@ -473,7 +473,7 @@ fn state_based_graveyard(
         return Err("invalid creature SBA".into());
     }
     if reason != CreatureLossReason::ZeroToughness
-        && facts.keywords.contains(&KeywordAbility::Indestructible)
+        && facts.keywords.has(KeywordAbility::Indestructible)
     {
         return Err("indestructible creature ignores destruction SBA".into());
     }

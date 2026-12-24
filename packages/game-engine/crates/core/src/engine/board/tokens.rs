@@ -220,7 +220,14 @@ fn simple_keyword(name: &str) -> Option<KeywordAbility> {
     }
     KeywordAbility::deserialize(StrDeserializer::<NameError>::new(&name))
         .ok()
-        .filter(|keyword| *keyword != KeywordAbility::Suspend)
+        .filter(|keyword| name_alone(*keyword))
+}
+
+/// Whether the name says it all: no number, no quality, no ability with it.
+/// "Landwalk" and "Toxic" in a token's list only name the family.
+fn name_alone(keyword: KeywordAbility) -> bool {
+    let facts = keyword.facts();
+    facts.whole && !facts.adds_up && !facts.quality
 }
 
 struct Facts<'a> {
@@ -254,8 +261,16 @@ impl Facts<'_> {
         let kinds = [recipe.kind]
             .into_iter()
             .chain(recipe.additional_types.clone());
+        // A keyword that brings other abilities, or a number, is text the
+        // simple names don't cover.
+        let simple: BTreeSet<_> = (recipe.abilities.keywords.iter())
+            .map(|k| k.name)
+            .filter(|name| name_alone(*name))
+            .collect();
         let only_keywords = !recipe.all_creature_types
-            && recipe.abilities == PrintedAbilities::of_keywords(recipe.abilities.keywords.clone());
+            && recipe.abilities.keywords.len() == simple.len()
+            && recipe.abilities
+                == PrintedAbilities::of_keywords(recipe.abilities.keywords.iter().map(|k| k.name));
         let named = match &recipe.name {
             Some(name) => *name == token.name,
             None => self.generic_name(),
@@ -266,13 +281,7 @@ impl Facts<'_> {
             && kinds.collect::<BTreeSet<_>>() == token.types.iter().copied().collect()
             && same(&recipe.subtypes, &token.subtypes)
             && same(&recipe.colors, &token.colors)
-            && recipe
-                .abilities
-                .keywords
-                .iter()
-                .copied()
-                .collect::<BTreeSet<_>>()
-                == self.keywords
+            && simple == self.keywords
             && only_keywords != self.more;
         agrees.then_some(())?;
         Some(TokenRecipe {
@@ -312,7 +321,7 @@ impl Facts<'_> {
             colors: token.colors.clone(),
             power: size(&token.power),
             toughness: size(&token.toughness),
-            abilities: PrintedAbilities::of_keywords(self.keywords.iter().copied().collect()),
+            abilities: PrintedAbilities::of_keywords(self.keywords.iter().copied()),
             labels: None,
             back: None,
         })

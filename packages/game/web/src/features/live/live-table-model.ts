@@ -325,7 +325,7 @@ export function withReasons(model: PlayTableModel, view: View | null, answered: 
   const reasons = new Map<string, Set<string>>();
   const add = (id: string, why: string) => { reasons.set(id, (reasons.get(id) ?? new Set()).add(why)); };
   for (const o of view?.objects ?? []) {
-    if (o.zone.zone === 'battlefield' && isType(o, 'creature') && !o.attack_ready && !o.keywords?.includes('haste')) add(o.handle, 'Summoning sick');
+    if (o.zone.zone === 'battlefield' && isType(o, 'creature') && !o.attack_ready && !o.keywords?.some((k) => k.name === 'haste')) add(o.handle, 'Summoning sick');
   }
   if (view) {
     for (const card of model.stack?.cards ?? []) for (const target of card.onStack?.targets ?? []) if (target.card) add(target.card, `Targeted by ${card.face.name}`);

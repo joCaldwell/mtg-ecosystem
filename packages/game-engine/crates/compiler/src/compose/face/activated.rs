@@ -256,23 +256,42 @@ pub(super) fn lower_activated_block(
         ("variableConstraints", variable_constraints.is_some()),
         ("variableDefinitions", variable_definitions.is_some()),
         ("paymentRestriction", payment_restriction.is_some()),
-        ("keyword", keyword.is_some()),
         ("permission", permission.is_some()),
     ])?;
     ability_word(word, &face.result.lines[idx].text)?;
-    let cost_changes = cost_modifications
+    let mut cost_changes = cost_modifications
         .iter()
         .flatten()
         .map(activation_cost_change)
         .collect::<Result<Vec<_>, _>>()?;
-    let (timing, restriction) = activation_restrictions::lower(restriction.as_deref(), &|path| {
-        face.resolution
-            .control_player(idx, &face.typed_blocks[idx], path, Context::Activated)
-    })?;
-    let mana_restriction = restriction
-        .as_ref()
-        .filter(|r| r.once_each_turn && r.window.is_none())
-        .map(|_| ManaActivationRestriction::OnceEachTurn);
+    // CR 702.193b: "If it entered this turn, this ability costs [this
+    // permanent's mana cost] less to activate."
+    if *keyword == Some(ast::AbilityActivatedKeyword::PowerUp) {
+        cost_changes.push(ActivationCostChange {
+            change: kir::SpellCostChange::Reduce {
+                mana: ManaCost {
+                    generic: Quantity::zero(),
+                    colored: vec![],
+                },
+                floor: false,
+                colored_only: false,
+            },
+            own_mana_cost: true,
+            multiplier: None,
+            condition: Some(kir::Cond::Measured {
+                measure: kir::Measure::SourceEnteredThisTurn {},
+                cmp: kir::Cmp::AtLeast,
+                value: 1.into(),
+            }),
+            targets: None,
+        });
+    }
+    let (timing, restriction) =
+        activation_restrictions::lower(*keyword, restriction.as_deref(), &|path| {
+            face.resolution
+                .control_player(idx, &face.typed_blocks[idx], path, Context::Activated)
+        })?;
+    let keyword = keyword.and_then(|k| KeywordAbility::named(k.as_str()));
     // CR 602.2b, 700.2: the stack routes choose modes as
     // the ability is activated.
     if modal::declared(effects) {
@@ -308,6 +327,7 @@ pub(super) fn lower_activated_block(
             ));
         }
         ability.restriction = restriction;
+        ability.keyword = keyword;
         ability.name = shown_name(word, ability.functioning_zone);
         ability.modal = Some(modal);
         labels.activated.push(label);
@@ -349,7 +369,7 @@ pub(super) fn lower_activated_block(
             lower_mana_ability(
                 costs,
                 &peeled.sentences,
-                mana_restriction,
+                restriction.as_ref().and_then(|r| r.limit),
                 idx,
                 Some(definition.triggered.len() as u32),
             )?
@@ -369,7 +389,7 @@ pub(super) fn lower_activated_block(
             || timing != SpellTiming::Instant
             || restriction
                 .as_ref()
-                .is_some_and(|r| r.window.is_some() || r.times_each_turn.is_some())
+                .is_some_and(|r| r.window.is_some() || r.limit.is_some_and(|l| l.uses() > 1))
         {
             return Err(unsupported(
                 "restriction",
@@ -400,6 +420,7 @@ pub(super) fn lower_activated_block(
             ));
         }
         ability.restriction = restriction;
+        ability.keyword = keyword;
         ability.name = shown_name(word, ability.functioning_zone);
         ability.cost_changes = cost_changes;
         let site = control::Site {

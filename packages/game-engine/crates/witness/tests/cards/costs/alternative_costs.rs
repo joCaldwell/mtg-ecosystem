@@ -42,9 +42,9 @@ fn alternative_cost_and_graveyard_scenarios() {
             &[HERON, HEMOPHAGE],
             "any; 0H Dreamtail Heron; 0H Insatiable Hemophage; 0H Unsummon; 0B! Isamaru, Hound of Konda; 0B Island*5; 0B Swamp*3; libs Island*5",
             "cast 0; add_cost mutate; t 3; pay 4..=7; choice; leaves; restore; inst 0; settle_order; \
-             chk pt 3=3/4; chk kw 3=Flying; chk hand 0=3; \
+             chk pt 3=3/4; chk kw 3=Flying,Mutate; chk hand 0=3; \
              cast 1; add_cost mutate; t 3; pay 9..=11; choice; inst 1; settle_order; \
-             chk pt 3=3/4; chk kw 3=Deathtouch,Flying; chk hand 0=3; chk life 0=42; chk life 1=38; chk life 2=38; chk life 3=38; \
+             chk pt 3=3/4; chk kw 3=Deathtouch,Flying,Mutate; chk hand 0=3; chk life 0=42; chk life 1=38; chk life 2=38; chk life 3=38; \
              cast 2; t 3; pay 8; choice; restore; flag cmd; settle",
             "zone 3=C0; zone 0=H0; zone 1=H0; hand 0=4",
         ),
@@ -53,7 +53,7 @@ fn alternative_cost_and_graveyard_scenarios() {
             &[HERON],
             "any; 0H Dreamtail Heron; 0B Grizzly Bears; 0B Island*4; 1H Unsummon; 1B Island; libs Island*4",
             "cast 0; add_cost mutate; t 1; pay 2..=5; pass; cast 6; t 1; pay 7; settle_order",
-            "zone 1=H0; zone 0=B; pt 0=3/4; kw 0=Flying; hand 0=1",
+            "zone 1=H0; zone 0=B; pt 0=3/4; kw 0=Flying,Mutate; hand 0=1",
         ),
         (
             // CR 702.140e, 731.2e: covered by a face-up card, a cloaked creature keeps its ward.
@@ -61,7 +61,7 @@ fn alternative_cost_and_graveyard_scenarios() {
             &[NOTE, HERON],
             "any; 0B Ransom Note; 0L Grizzly Bears; 0H Dreamtail Heron; 0B Island*6; 1H Unsummon; 1B Island; libs Island*4",
             "act 0; mode 0; pay 3,4; settle; chk face_down 1=y; cast 2; add_cost mutate; t 1; pay 5..=8; choice; inst 0; settle_order; pass; cast 9; t 1; pay 10; req; chk stack=2; choice; restore; opt n; settle",
-            "zone 9=G1; zone 1=B; face_down 1=n; pt 1=3/4; kw 1=Flying",
+            "zone 9=G1; zone 1=B; face_down 1=n; pt 1=3/4; kw 1=Flying,Mutate,Ward",
         ),
         (
             // CR 702.140e: each of two components with the same values has its own trigger.

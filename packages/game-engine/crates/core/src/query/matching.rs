@@ -179,7 +179,8 @@ pub(crate) fn try_matches_atom<F: TryObjectFacts>(
         | Atom::Legendary
         | Atom::NotLegendary
         | Atom::Basic
-        | Atom::NotBasic => known(object.try_structural()?, |c| {
+        | Atom::NotBasic
+        | Atom::Snow => known(object.try_structural()?, |c| {
             atom.matches_characteristics(c).unwrap()
         }),
         // CR 202.1, 613.2a: the mana cost is a copiable value.

@@ -248,21 +248,21 @@ fn card_index(prepared: &Prepared, cards: &Arc<BTreeMap<CardId, Card>>) -> CardI
             {
                 state_triggers = true;
             }
-            if def.keywords.contains(&KeywordAbility::Ascend)
+            if def.keywords.has(KeywordAbility::Ascend)
                 || def
                     .back_face
                     .as_ref()
-                    .is_some_and(|b| b.keywords.contains(&KeywordAbility::Ascend))
+                    .is_some_and(|b| b.keywords.has(KeywordAbility::Ascend))
                 || def
                     .fused
                     .as_ref()
-                    .is_some_and(|f| f.keywords.contains(&KeywordAbility::Ascend))
+                    .is_some_and(|f| f.keywords.has(KeywordAbility::Ascend))
             {
                 has_ascend = true;
             }
             // Each is printed with the other on the card's other face.
-            has_day_night |= def.keywords.contains(&KeywordAbility::Daybound)
-                || def.keywords.contains(&KeywordAbility::Nightbound);
+            has_day_night |= def.keywords.has(KeywordAbility::Daybound)
+                || def.keywords.has(KeywordAbility::Nightbound);
             if state_triggers && has_ascend && has_day_night {
                 break;
             }

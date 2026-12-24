@@ -26,8 +26,6 @@ export interface EffectNames {
   zone(handle: string): string | null;
   /** Whether a visible object's identity is hidden from the viewer (face down, CR 708; or no published card). */
   hidden?(handle: string): boolean;
-  /** A battlefield permanent's current keywords, or null elsewhere or unseen. */
-  keywords?(handle: string): readonly string[] | null;
   qualities?(handle: string): readonly string[] | null;
   /** A printed card's name by `oracle_id`, or null when it is unknown. */
   oracle(oracleId: string): string | null;

@@ -33,7 +33,7 @@ pub use check::{check_additional_trigger_cause, check_event};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TapPayment {
-    pub keyword: crate::ActivationKeyword,
+    pub keyword: KeywordAbility,
     pub source: Pred,
 }
 

@@ -204,7 +204,19 @@ impl Walk<'_, '_> {
                     counters,
                     ..
                 },
-            ) if controller.is_you() && counters.is_empty() => Ok(Tiers::EXECUTES),
+            ) if counters.is_empty()
+                && if self.env.context == Context::Activated {
+                    // CR 702.167a: "under its owner's control".
+                    *controller
+                        == PlayerExpr::OwnerOf {
+                            object: Ref::Source,
+                        }
+                } else {
+                    controller.is_you()
+                } =>
+            {
+                Ok(Tiers::EXECUTES)
+            }
             // CR 608.2n, 701.24c: the resolving spell exiles itself or
             // shuffles itself into its owner's library as it leaves the stack.
             (

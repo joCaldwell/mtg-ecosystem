@@ -324,6 +324,7 @@ fn valid_predicate_at(pred: &Pred, linked: bool, commander: bool) -> bool {
             | Atom::NotLegendary
             | Atom::Basic
             | Atom::NotBasic
+            | Atom::Snow
             | Atom::ManaCostX {} => true,
             Atom::SourceChosenCreatureType {} => linked,
             Atom::CommanderOf { player } => commander && player.is_you(),

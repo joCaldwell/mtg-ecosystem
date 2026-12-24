@@ -4920,9 +4920,13 @@ $.state.visibility[].last_view.objects[].granted_abilities[].id.static_ability: 
 $.state.visibility[].last_view.objects[].granted_abilities[].kind: string
 $.state.visibility[].last_view.objects[].handle: string
 $.state.visibility[].last_view.objects[].keyword_changes {gained,lost}
-$.state.visibility[].last_view.objects[].keyword_changes.gained[]: string
+$.state.visibility[].last_view.objects[].keyword_changes.gained[] {name,text}
+$.state.visibility[].last_view.objects[].keyword_changes.gained[].name: string
+$.state.visibility[].last_view.objects[].keyword_changes.gained[].text: string
 $.state.visibility[].last_view.objects[].keyword_changes.lost: []
-$.state.visibility[].last_view.objects[].keywords[]: string
+$.state.visibility[].last_view.objects[].keywords[] {name,text}
+$.state.visibility[].last_view.objects[].keywords[].name: string
+$.state.visibility[].last_view.objects[].keywords[].text: string
 $.state.visibility[].last_view.objects[].loyalty_counters: string
 $.state.visibility[].last_view.objects[].loyalty_used_this_turn: bool
 $.state.visibility[].last_view.objects[].marked_damage: string

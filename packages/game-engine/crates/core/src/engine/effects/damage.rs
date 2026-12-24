@@ -193,7 +193,7 @@ fn intrinsic_protection_keys(
     {
         return Ok(vec![]);
     }
-    let held = attachments::current_abilities(txn, object, None)?;
+    let held = attachments::current_abilities::<KeywordAbility>(txn, object, None)?;
     let mut keys: Vec<_> = held
         .keywords
         .into_iter()
@@ -265,10 +265,13 @@ fn damage_application(
             }
             // CR 702.16e,g: multiple matching qualities prevent the same damage.
             let damage_source = txn.damage_source_appearance(d)?;
-            let Some(quality) = attachments::current_abilities(txn, *source, None)?
-                .qualities
-                .into_iter()
-                .find(|q| q.matches_characteristics(&damage_source.characteristics) == Some(true))
+            let Some(quality) =
+                attachments::current_abilities::<KeywordAbility>(txn, *source, None)?
+                    .qualities
+                    .into_iter()
+                    .find(|q| {
+                        q.matches_characteristics(&damage_source.characteristics) == Some(true)
+                    })
             else {
                 return Ok(None);
             };

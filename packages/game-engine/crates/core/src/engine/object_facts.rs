@@ -223,11 +223,11 @@ impl ObjectFacts for DerivedObject<'_> {
     }
     fn has_keyword(&self, keyword: KeywordAbility) -> Tri {
         if let Some(face) = self.proposed_face {
-            return face.keywords.contains(&keyword).into();
+            return face.keywords.has_any(keyword).into();
         }
         self.game
-            .has_keyword(self.object.id, keyword)
-            .map_or(Tri::Unknown, Tri::from)
+            .current_keywords(self.object.id)
+            .map_or(Tri::Unknown, |held| held.has_any(keyword).into())
     }
     fn controller_is_live(&self) -> Tri {
         self.game.is_live(self.object.controller).into()
@@ -318,7 +318,7 @@ impl ObjectFacts for BeforeFacts<'_> {
         Some(Cow::Borrowed(&self.fact.characteristics))
     }
     fn has_keyword(&self, keyword: KeywordAbility) -> Tri {
-        self.fact.keywords.contains(&keyword).into()
+        self.fact.keywords.has_any(keyword).into()
     }
     fn controller_is_live(&self) -> Tri {
         self.game.is_live(self.fact.controller).into()
