@@ -49,6 +49,14 @@ pub(super) fn lock(
         });
     }
     for term in cost.terms.iter() {
+        // A total says how much, and the payer how many (CR 701.59a).
+        if term
+            .things()
+            .is_some_and(|things| things.together.is_some())
+        {
+            locked.terms.push(term.map(|_| Quantity::zero()));
+            continue;
+        }
         let n = match (term.number(), term.things().map(|things| &things.n)) {
             (Some(n), _) | (_, Some(n)) => {
                 let mut value = match n {
@@ -110,6 +118,10 @@ pub(super) fn can_pay(
                     .filter(|object| object.zone == (Zone::Hand { owner: payer }));
                 held.count() >= cost.least_count()
             }
+            CostTerm::Things(cost) if let Some(total) = cost.total() => {
+                let eligible = txn.eligible_cost_objects(payer, source, cost, false)?;
+                !chosen_cost::total_choices(txn, &eligible, total, None)?.is_empty()
+            }
             // CR 118.10: no thing pays for two of them.
             CostTerm::Things(cost) => {
                 let mut groups = vec![];
@@ -123,6 +135,7 @@ pub(super) fn can_pay(
                 }
                 chosen_cost::coverable(&groups)
             }
+            CostTerm::Mill(CostN::Is(n)) => super::can_mill(txn, payer, n),
             _ => return Err("unsupported term in a resolution price".into()),
         };
         if !payable {

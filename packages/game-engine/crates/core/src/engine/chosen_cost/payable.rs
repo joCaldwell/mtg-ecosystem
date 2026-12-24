@@ -275,6 +275,10 @@ impl SpellPayer {
             }
         };
         let own = pool(cost)?;
+        if let Some(total) = cost.total() {
+            let reached = !total_choices(txn, &own, total, None)?.is_empty();
+            return Ok(Some(u32::from(reached)));
+        }
         let most = own.len() / least;
         let mut groups = vec![];
         for rival in beside.iter().filter(|c| judged(c) && rivals(cost, c)) {

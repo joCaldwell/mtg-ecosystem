@@ -210,7 +210,7 @@ fn mana_option(
             ..
         } => !removes_fixed(term),
         CostTerm::Player { kind, .. } => *kind != PlayerCounterKind::Energy,
-        CostTerm::Counters { .. } | CostTerm::Loyalty { .. } => true,
+        CostTerm::Counters { .. } | CostTerm::Loyalty { .. } | CostTerm::Mill(_) => true,
         CostTerm::The { act, .. } => *act != Act::Sacrifice,
         CostTerm::Tap | CostTerm::Life(_) | CostTerm::Things(_) => false,
     }) {

@@ -500,6 +500,7 @@ fn cost_reverses(ability: &ManaAbility) -> bool {
             ..
         }
         | CostTerm::Counters { put: true, .. }
+        | CostTerm::Mill(_)
         | CostTerm::Loyalty { .. } => false,
     })
 }

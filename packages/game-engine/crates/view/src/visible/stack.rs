@@ -286,6 +286,9 @@ pub enum PaidAction {
     ReturnToHand,
     Sacrifice,
     Tap,
+    Untap,
+    Exert,
+    Behold,
 }
 
 impl PaidAction {
@@ -299,6 +302,9 @@ impl PaidAction {
             A::Return => Self::ReturnToHand,
             A::Sacrifice => Self::Sacrifice,
             A::Tap => Self::Tap,
+            A::Untap => Self::Untap,
+            A::Exert => Self::Exert,
+            A::Behold => Self::Behold,
         }
     }
 }

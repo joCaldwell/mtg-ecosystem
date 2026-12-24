@@ -212,7 +212,8 @@ impl<A> CostTerm<A> {
             Self::Life(n)
             | Self::Player { n, .. }
             | Self::Loyalty { n, .. }
-            | Self::Counters { n, .. } => Some(n),
+            | Self::Counters { n, .. }
+            | Self::Mill(n) => Some(n),
             Self::Tap | Self::The { .. } | Self::Things(_) => None,
         }
     }
@@ -241,6 +242,7 @@ impl<A> CostTerm<A> {
                 what: what.clone(),
             },
             Self::Things(things) => CostTerm::Things(things.clone()),
+            Self::Mill(n) => CostTerm::Mill(n.map(read)),
         }
     }
 }
@@ -306,9 +308,7 @@ impl Things {
                 filter,
                 zone: match act {
                     Act::Discard | Act::Reveal => CostCardZone::Hand,
-                    Act::Exile | Act::Return | Act::Sacrifice | Act::Tap => {
-                        CostCardZone::Battlefield
-                    }
+                    _ => CostCardZone::Battlefield,
                 },
                 another: false,
             }],
@@ -319,14 +319,43 @@ impl Things {
     /// CR 702.122a: "Tap any number of other untapped creatures you control
     /// with total power N or greater".
     pub fn crewed_by(power: u32) -> Self {
+        Self::teamwork(power).another(true)
+    }
+
+    /// CR 702.194a: "tap any number of creatures you control with total power
+    /// N or more".
+    pub fn teamwork(power: u32) -> Self {
+        Self::new(Act::Tap, Pred::creatures(), 1).reaching(Stat::Power, power)
+    }
+
+    /// CR 701.59a: "exile any number of cards from your graveyard with total
+    /// mana value N or greater".
+    pub fn evidence(mana_value: u32) -> Self {
+        Self::new(Act::Exile, Pred::default(), 1)
+            .from(CostCardZone::Graveyard)
+            .reaching(Stat::ManaValue, mana_value)
+    }
+
+    fn reaching(self, stat: Stat, least: u32) -> Self {
         Self {
             n: CostN::Any,
             together: Some(Together::TotalAtLeast {
-                stat: Stat::Power,
-                amount: Amount::fixed(i64::from(power)),
+                stat,
+                amount: Amount::fixed(i64::from(least)),
             }),
-            ..Self::new(Act::Tap, Pred::creatures(), 1).another(true)
+            ..self
         }
+    }
+
+    /// CR 701.4a: `count` of a quality, as a hand card and as a permanent.
+    pub fn beheld(card: Pred, permanent: Pred, count: u32) -> Self {
+        let mut things = Self::new(Act::Behold, permanent, count);
+        things.any_of.push(Part {
+            filter: card,
+            zone: CostCardZone::Hand,
+            another: false,
+        });
+        things
     }
 
     pub fn from(mut self, zone: CostCardZone) -> Self {
@@ -364,13 +393,12 @@ impl Things {
         matches!(self.n, CostN::All)
     }
 
-    /// CR 702.122a: "any number with total power N or greater".
-    pub fn total_power(&self) -> Option<u32> {
+    /// CR 701.59a, 702.122a: "any number with total [stat] N or greater".
+    pub fn total(&self) -> Option<(Stat, u32)> {
         match &self.together {
-            Some(Together::TotalAtLeast {
-                stat: Stat::Power,
-                amount,
-            }) => amount.as_fixed().and_then(Quantity::to_u32),
+            Some(Together::TotalAtLeast { stat, amount }) => {
+                Some((*stat, amount.as_fixed().and_then(Quantity::to_u32)?))
+            }
             _ => None,
         }
     }
@@ -428,7 +456,7 @@ impl Things {
                 Act::Return => true,
                 Act::Sacrifice | Act::Exile => self.act == Act::Sacrifice,
                 Act::Discard => self.act == Act::Discard,
-                Act::Reveal | Act::Tap => false,
+                Act::Behold | Act::Exert | Act::Reveal | Act::Tap | Act::Untap => false,
             }
     }
 
@@ -456,13 +484,28 @@ impl Things {
 
     /// What it takes from where, whatever its number.
     fn objects_valid(&self) -> bool {
-        let [part] = self.any_of.as_slice() else {
-            return false;
+        let part = match self.any_of.as_slice() {
+            [part] => part,
+            [permanent, card] if self.act == Act::Behold && self.together.is_none() => {
+                let fits = |part: &Part, zone| {
+                    let permanent = zone == CostCardZone::Battlefield;
+                    part.zone == zone
+                        && !part.another
+                        && cost_characteristic_predicate(&part.filter, permanent)
+                };
+                return !self.random
+                    && fits(permanent, CostCardZone::Battlefield)
+                    && fits(card, CostCardZone::Hand);
+            }
+            _ => return false,
         };
         let zones = match self.act {
             Act::Discard | Act::Reveal => part.zone == CostCardZone::Hand,
-            Act::Return | Act::Sacrifice | Act::Tap => part.zone == CostCardZone::Battlefield,
+            Act::Return | Act::Sacrifice | Act::Tap | Act::Untap => {
+                part.zone == CostCardZone::Battlefield
+            }
             Act::Exile => part.zone != CostCardZone::Battlefield,
+            Act::Behold | Act::Exert => false,
         };
         if !zones
             || part.another && part.zone == CostCardZone::Hand
@@ -475,11 +518,14 @@ impl Things {
                 cost_characteristic_predicate(&part.filter, part.zone == CostCardZone::Battlefield)
             }
             Some(_) => {
-                self.total_power().is_some_and(|power| power > 0)
-                    && matches!(self.n, CostN::Any)
-                    && self.act == Act::Tap
-                    && part.another
-                    && part.filter == Pred::creatures()
+                matches!(self.n, CostN::Any)
+                    && match (self.act, self.total()) {
+                        (Act::Tap, Some((Stat::Power, 1..))) => part.filter == Pred::creatures(),
+                        (Act::Exile, Some((Stat::ManaValue, 1..))) => {
+                            part.zone == CostCardZone::Graveyard && part.filter.is_empty()
+                        }
+                        _ => false,
+                    }
             }
         }
     }
@@ -515,6 +561,11 @@ impl<A> Terms<A> {
         self.iter().any(|term| matches!(term, CostTerm::Tap))
     }
 
+    /// CR 605.1a: a card leaves a library.
+    pub fn mills(&self) -> bool {
+        self.iter().any(|term| matches!(term, CostTerm::Mill(_)))
+    }
+
     /// The source is what this act takes.
     pub fn source_act(&self, act: Act) -> bool {
         self.source_acts().any(|own| own == act)
@@ -532,7 +583,7 @@ impl<A> Terms<A> {
 
     /// CR 601.2h: paying it moves the source to another zone.
     pub fn moves_source(&self) -> bool {
-        (self.source_acts()).any(|act| !matches!(act, Act::Tap | Act::Reveal))
+        self.source_acts().any(Act::gives_up)
     }
 
     pub fn things(&self) -> Option<&Things> {

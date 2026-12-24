@@ -297,19 +297,13 @@ impl Walker<'_> {
         // CR 118.8, 118.12b: each of several costs names its own payer.
         let chosen_from = matches!(cost, Some(ast::Cost::Choice(_)));
         if tree.word(index, "cost").is_some() && !chosen_from {
-            if matches!(
-                cost,
-                Some(ast::Cost::CollectEvidence(_) | ast::Cost::Forage(_))
-            ) {
-                return Err(no("payment:intrinsic"));
-            }
             let payer = match &self.payer {
                 Some(payer) => payer.clone(),
                 None => Payer::Ref(controller(you)),
             };
             self.pay(format!("{path}/payer"), &payer);
             let zone = match cost {
-                Some(ast::Cost::Mill(_)) => true,
+                Some(ast::Cost::Mill(_) | ast::Cost::CollectEvidence(_)) => true,
                 Some(ast::Cost::Discard(discard)) => {
                     matches!(*discard.what, ast::CostDiscardWhat::Hand)
                 }

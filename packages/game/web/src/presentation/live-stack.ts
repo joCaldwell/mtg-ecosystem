@@ -159,6 +159,7 @@ function paidLine(verb: string, names: readonly (string | null)[], unnamed: stri
 const paidVerb: Record<Exclude<PaidAction, { exile: unknown }>, [string, string]> = {
   convoke: ['Convoked by', ''], improvise: ['Improvised with', ''], waterbend: ['Waterbent with', ''], discard: ['Discarded', ''], reveal: ['Revealed', ''],
   return_to_hand: ['Returned', ' to hand'], sacrifice: ['Sacrificed', ''], tap: ['Tapped', ''],
+  untap: ['Untapped', ''], exert: ['Exerted', ''], behold: ['Beheld', ''],
 };
 /** What only pays mana: no cost of its own. */
 const PAYS_MANA = ['convoke', 'improvise', 'waterbend'] as const;
@@ -171,7 +172,7 @@ function paidLines(paid: View['stack'][number]['paid_costs'], source: string | n
   for (const row of paid.objects ?? []) {
     const from = typeof row.action === 'string' ? null : row.action.exile.from;
     const [verb, after] = from == null ? paidVerb[row.action as keyof typeof paidVerb] : ['Exiled', from === 'battlefield' ? '' : ` from ${from}`];
-    const group = groups.get(verb + after) ?? { verb, after, hidden: from === 'hand' || row.action === 'discard' || row.action === 'reveal', names: [] };
+    const group = groups.get(verb + after) ?? { verb, after, hidden: from === 'hand' || row.action === 'discard' || row.action === 'reveal' || row.action === 'behold', names: [] };
     group.names.push(row.source ? source ?? 'this' : row.name ?? null);
     groups.set(verb + after, group);
   }
@@ -197,6 +198,9 @@ function boundLine(action: CostChoiceAction | null | undefined, names: string): 
       case 'return_to_hand': return `Returned ${names} to hand`;
       case 'sacrifice': return `Sacrificed ${names}`;
       case 'tap': return `Tapped ${names}`;
+      case 'untap': return `Untapped ${names}`;
+      case 'exert': return `Exerted ${names}`;
+      case 'behold': return `Beheld ${names}`;
       default: return action satisfies never;
     }
   }

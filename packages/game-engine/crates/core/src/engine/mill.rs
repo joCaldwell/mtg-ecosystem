@@ -2,6 +2,22 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 impl RulesTxn {
+    /// CR 701.17a, 614.1: `player` mills `count`, as many as replacement
+    /// effects make of it.
+    pub(super) fn mill_event(
+        &self,
+        player: PlayerId,
+        count: &Quantity,
+    ) -> Result<ProposedEvent, RuleError> {
+        let member = replacement::QuantityMember::Mill { player };
+        let settled = self.replace_quantity(member, count, true)?;
+        Ok(ProposedEvent::Mill {
+            player,
+            count: count.clone(),
+            cards: self.library_prefix(player, &settled.amount)?,
+        })
+    }
+
     #[inline]
     pub(super) fn move_library_cards_to_graveyard(
         &mut self,

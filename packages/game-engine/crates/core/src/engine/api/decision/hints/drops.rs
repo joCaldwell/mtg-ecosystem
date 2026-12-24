@@ -205,7 +205,7 @@ impl<'t> Reach<'t> {
     }
 
     fn takes(&mut self, action: Act, taken: &[ObjectId]) -> Result<(), String> {
-        use Act::{Discard, Exile, Return, Reveal, Sacrifice, Tap};
+        use Act::{Discard, Exile, Return, Sacrifice};
         self.returns |= action == Return;
         match action {
             Discard => self.buried.extend(taken),
@@ -225,7 +225,7 @@ impl<'t> Reach<'t> {
                 let permanent = |id: &&ObjectId| self.txn.is_battlefield_object(**id);
                 self.leaving.extend(taken.iter().filter(permanent));
             }
-            Reveal | Tap => {}
+            Act::Behold | Act::Exert | Act::Reveal | Act::Tap | Act::Untap => {}
         }
         Ok(())
     }
@@ -392,6 +392,7 @@ impl<'t> Reach<'t> {
         let arrives = |term: &CostTerm| match term {
             CostTerm::Life(_) => self.gains,
             CostTerm::Things(cost) => match cost.act {
+                Act::Behold => self.returns || self.ripples || self.bestowed,
                 _ if cost.takes_hand_cards() => self.returns,
                 Act::Exile => self.ripples || !self.buried.is_empty(),
                 _ => self.ripples || self.bestowed && !self.leaving.is_empty(),

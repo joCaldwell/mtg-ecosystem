@@ -520,6 +520,7 @@ fn admitted_condition(condition: &ast::Condition) -> bool {
     matches!(
         condition,
         C::Attacked(_)
+            | C::Beheld(_)
             | C::CardsInHand(_)
             | C::CastCount(_)
             | C::CombatActionHistory(_)
@@ -585,6 +586,13 @@ fn admitted_cost(cost: &ast::Cost) -> bool {
             | C::TapObjects(_)
             | C::TapSelf(_)
             | C::Waterbend(_)
+            | C::Behold(_)
+            | C::CollectEvidence(_)
+            | C::Exert(_)
+            | C::Forage(_)
+            | C::Mill(_)
+            | C::UntapObjects(_)
+            | C::UntapSelf(_)
     )
 }
 

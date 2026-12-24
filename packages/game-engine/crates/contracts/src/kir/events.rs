@@ -169,6 +169,8 @@ pub enum KeywordAction {
     ManifestDread,
     /// CR 701.43a: done as a cost (701.43c-d), never by an instruction.
     Exert,
+    /// CR 701.4a: a permanent chosen as a cost. A revealed card is a reveal.
+    Behold,
     /// CR 701.22a, d.
     Scry,
     /// CR 701.24a, e: a player's own library, of any size.
@@ -189,7 +191,10 @@ impl KeywordAction {
 
     /// Done to one permanent, which its event names.
     pub fn has_participant(self) -> bool {
-        matches!(self, Self::Explore | Self::Connive | Self::Exert)
+        matches!(
+            self,
+            Self::Explore | Self::Connive | Self::Exert | Self::Behold
+        )
     }
 
     /// Its record needs no evidence of the instruction that did it.

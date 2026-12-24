@@ -299,17 +299,7 @@ fn modal_costs(d: &Definition, modal: &ModalSpell) -> Result<(), String> {
     let valid = matches!(extras.as_slice(), [(key, option)]
     if keys.as_slice() == [*key]
         && option.optional()
-        && if option.keyword == Some(CastKeyword::Kicker) {
-            // This engine offers the kicker before the modes, so paying
-            // it must keep every choice that made the spell castable.
-            range.min <= modal.min && range.max >= modal.max
-        } else {
-            (modal.min, modal.max) == (1, 1)
-                && (range.min, range.max) == (2, 2)
-                && modal.labels.len() == 2
-                && matches!(option.cost().terms.as_slice(), [term]
-                    if term.places_on_one())
-        });
+        && range.max >= modal.max);
     if !valid || !spell_costs(d) {
         return cell("modal", "conditional-count-cost");
     }

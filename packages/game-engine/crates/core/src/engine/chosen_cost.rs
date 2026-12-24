@@ -11,9 +11,9 @@
 //! - `record`: recording paid chosen objects, attack facts, disclosure reads, and untapped tracking.
 //! - `validate`: snapshot validation of chosen-cost frames, paid objects, and copied payments.
 use super::*;
-use Act::{Discard, Exile, Return, Reveal, Sacrifice, Tap};
+use Act::{Return, Sacrifice, Tap, Untap};
 use mtg_contracts::kir::CostNumber;
-use mtg_contracts::kir::{Amount, Atom, CounterKind, Part, Pred};
+use mtg_contracts::kir::{Amount, Atom, CounterKind, Part, Pred, Stat};
 use payment::PaymentBinding;
 
 mod ceiling;
@@ -30,7 +30,7 @@ pub(super) use ceiling::{
     power_may_rise, uses_staying,
 };
 pub(super) use choose::{
-    coverable, open_choices, pay_chosen_costs, pick_reason, reverse_unpayable_choice,
+    coverable, open_choices, pay_chosen_costs, pick_reason, reverse_unpayable_choice, total_pick,
 };
 pub(super) use mana::{ChosenFunding, FundingVerdict};
 pub(super) use payable::SpellPayer;
@@ -100,6 +100,8 @@ enum CostOutcome {
     },
     /// CR 701.20a-b: shown to every player; the card stays in its zone.
     Revealed,
+    /// Untapped, exerted or beheld; the permanent stays.
+    Stayed,
 }
 
 impl RulesTxn {
@@ -165,7 +167,17 @@ impl RulesTxn {
         player: PlayerId,
         source: ObjectId,
     ) -> Result<bool, String> {
-        source_tap_payable(self, player, source)
+        source_symbol_payable(self, player, source, false)
+    }
+
+    #[inline]
+    pub(super) fn source_symbol_payable(
+        &self,
+        player: PlayerId,
+        source: ObjectId,
+        untap: bool,
+    ) -> Result<bool, String> {
+        source_symbol_payable(self, player, source, untap)
     }
 
     #[inline]
@@ -454,14 +466,20 @@ fn picked_term(cost: &Things, picked: &cast::EarlyPick) -> Result<Option<Choosin
 fn chosen_tap_reservation(txn: &RulesTxn, entry: &StackInstance) -> bool {
     txn.stack_cost_terms(entry).is_some_and(Terms::taps_source)
 }
-fn source_tap_payable(txn: &RulesTxn, player: PlayerId, source: ObjectId) -> Result<bool, String> {
-    // CR 302.6 applies to the source's {T} symbol only.
+/// CR 107.5-6: whether `source` can pay its own {T}, or {Q} to `untap`.
+fn source_symbol_payable(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    untap: bool,
+) -> Result<bool, String> {
+    // CR 302.6 applies to the source's own symbol only.
     let Ok(o) = txn.current(source) else {
         return Ok(false);
     };
     Ok(o.present_on_battlefield()
         && o.controller == player
-        && !o.tapped
+        && o.tapped == untap
         && (o.attack_ready
             || !txn.is_battlefield_creature(source)?
             || txn.has_keyword(source, KeywordAbility::Haste)?))
@@ -587,7 +605,9 @@ fn cost_candidate(
     };
     // CR 601.2h: a permanent reserved to tap for convoke or improvise
     // can't also tap for this cost.
-    if cost.act == Tap && (object.tapped || tap_reserved(txn, object.id)) {
+    if cost.act == Tap && (object.tapped || tap_reserved(txn, object.id))
+        || cost.act == Untap && !object.tapped
+    {
         return false;
     }
     let mut parts = cost.any_of.iter().filter(in_zone).peekable();
@@ -600,7 +620,7 @@ fn cost_candidate(
     }
     let facts = txn.object_facts(object);
     parts.any(|part| {
-        if cost.act == Tap {
+        if matches!(cost.act, Tap | Untap) {
             crate::query::matches_battlefield_pred(&facts, player, &part.filter)
         } else {
             crate::query::matches_pred(&facts, player, &part.filter)
@@ -611,21 +631,37 @@ fn cost_candidate(
 /// The keyword of the activation being paid for, which decides what a
 /// creature contributes to its total-power cost.
 fn activation_label(txn: &RulesTxn) -> Result<Option<KeywordAbility>, String> {
-    Ok(txn.entry_activated(txn.top()?)?.keyword)
+    match txn.top()? {
+        entry if entry.kind.activated().is_some() => Ok(txn.entry_activated(entry)?.keyword),
+        _ => Ok(None),
+    }
 }
-/// CR 601.2h, 702.122a: a member is possible if it can reach the
+/// What `object` adds to a total its payer has to reach.
+fn weight(
+    txn: &RulesTxn,
+    object: ObjectId,
+    stat: Stat,
+    label: Option<KeywordAbility>,
+) -> Result<Quantity, String> {
+    match stat {
+        Stat::Power => contribution::power(txn, object, label),
+        stat => Ok(txn.stat_of(&txn.object_before(object)?, stat)),
+    }
+}
+
+/// CR 601.2h, 701.59b, 702.122a: a member is possible if it can reach the
 /// threshold with all other positive contributions.
-fn total_power_choices(
+pub(super) fn total_choices(
     txn: &RulesTxn,
     eligible: &[ObjectId],
-    minimum: u32,
+    (stat, minimum): (Stat, u32),
     label: Option<KeywordAbility>,
 ) -> Result<Vec<(ObjectId, Quantity)>, String> {
     let required = Quantity::from(i64::from(minimum));
     let mut possible = Quantity::zero();
     let mut choices = vec![];
     for &object in eligible {
-        let power = contribution::power(txn, object, label)?;
+        let power = weight(txn, object, stat, label)?;
         if !power.is_negative() {
             possible.add(&power);
         }
@@ -651,8 +687,8 @@ fn can_choose_cost<A: CostNumber>(
     mana: Option<&ManaCost>,
 ) -> Result<bool, String> {
     let eligible = txn.eligible_cost_objects(player, source, cost, terms.taps_source())?;
-    if let Some(minimum) = cost.total_power() {
-        return Ok(!total_power_choices(txn, &eligible, minimum, label)?.is_empty());
+    if let Some(total) = cost.total() {
+        return Ok(!total_choices(txn, &eligible, total, label)?.is_empty());
     }
     // CR 107.3a, 601.2b: offered before X is announced, an X term counts
     // at its least legal value 0.
@@ -679,8 +715,7 @@ fn can_choose_cost<A: CostNumber>(
 /// CR 601.2h: whether paying `a` with an object leaves it unable to pay `b`.
 /// A permanent tapped or a card revealed first can still be given up.
 pub(super) fn rivals(a: &Things, b: &Things) -> bool {
-    let gives_up = |action| !matches!(action, Tap | Reveal);
-    a.act == Tap && b.act == Tap || gives_up(a.act) && gives_up(b.act)
+    a.act == b.act && matches!(a.act, Tap | Untap) || a.act.gives_up() && b.act.gives_up()
 }
 
 /// CR 601.2h: whether `selected` pays `terms`, one group for each, with no
@@ -761,18 +796,27 @@ fn chosen_cost_payable(
     if !valid_selection(selected, &eligible) {
         return Ok(false);
     }
-    if let Some(minimum) = cost.total_power() {
-        let label = activation_label(txn)?;
-        let mut total = Quantity::zero();
-        for &object in selected {
-            total.add(&contribution::power(txn, object, label)?);
-        }
-        return Ok(total >= Quantity::from(i64::from(minimum)));
+    if let Some(least) = cost.total() {
+        return reaches(txn, selected, least, activation_label(txn)?);
     }
     if cost.takes_all() {
         return Ok(selected.len() == eligible.len());
     }
     Ok(u32::try_from(selected.len()) == Ok(cost.locked_count()?))
+}
+
+/// CR 701.59a, 702.122a: whether `selected` together come to the least total.
+pub(super) fn reaches(
+    txn: &RulesTxn,
+    selected: &[ObjectId],
+    (stat, least): (Stat, u32),
+    label: Option<KeywordAbility>,
+) -> Result<bool, String> {
+    let mut total = Quantity::zero();
+    for &object in selected {
+        total.add(&weight(txn, object, stat, label)?);
+    }
+    Ok(total >= Quantity::from(i64::from(least)))
 }
 
 pub(super) fn valid_selection(selected: &[ObjectId], eligible: &[ObjectId]) -> bool {

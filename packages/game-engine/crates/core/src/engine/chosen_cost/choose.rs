@@ -1,7 +1,7 @@
 //! Interactive chosen-object and counter-cost selection frames, offers, and stepping.
 use super::{
     ChoosingTerm, activation_label, add_settled, choosing, counter_term_choices,
-    counter_term_recipient, picks_payable, rivals, take_all, total_power_choices,
+    counter_term_recipient, picks_payable, rivals, take_all, total_choices,
 };
 use crate::engine::payment::PaymentBinding;
 use crate::engine::{
@@ -9,8 +9,8 @@ use crate::engine::{
     PlayerId, Quantity, Reason, Rules, RulesTxn, Shape, Slot, SlotRole, Things, optional_costs,
 };
 use Act::Sacrifice;
-use mtg_contracts::kir::CounterKind;
-use mtg_contracts::{CostN, CostTerm};
+use mtg_contracts::kir::{CounterKind, Stat};
+use mtg_contracts::{CostN, CostTerm, KeywordAbility};
 use std::collections::BTreeSet;
 
 impl RulesTxn {
@@ -223,6 +223,45 @@ pub(in crate::engine) fn open_choices(
     Ok(choices)
 }
 
+/// CR 601.2h, 702.122a: any number of `eligible` that reach the least total;
+/// none when they can't.
+pub(in crate::engine) fn total_pick(
+    txn: &RulesTxn,
+    (player, reason): (PlayerId, Reason<Rules>),
+    eligible: &[ObjectId],
+    total: (Stat, u32),
+    label: Option<KeywordAbility>,
+) -> Result<Option<Decision<Rules>>, String> {
+    let choices = total_choices(txn, eligible, total, label)?;
+    if choices.is_empty() {
+        return Ok(None);
+    }
+    let max = u32::try_from(choices.len()).map_err(|_| "too many choices")?;
+    let (candidates, weights) = choices
+        .into_iter()
+        .map(|(object, weight)| (Candidate::Object { object }, weight))
+        .unzip();
+    Ok(Some(txn.decision(
+        player,
+        reason,
+        candidates,
+        Shape::Pick {
+            slots: vec![Slot {
+                role: SlotRole::Choice,
+                subject: None,
+                allowed: (0..max).collect(),
+                min: 1,
+                max,
+                repeat: false,
+            }],
+            rules: vec![JointRule::WeightAtLeast {
+                weights,
+                min: Quantity::from(i64::from(total.1)),
+            }],
+        },
+    )))
+}
+
 fn chosen_cost_request(
     txn: &RulesTxn,
     counter_source: Option<ObjectId>,
@@ -247,35 +286,9 @@ fn chosen_cost_request(
         &cast.picks,
     )?;
     let reason = pick_reason(cost);
-    if let Some(minimum) = cost.total_power() {
-        let choices = total_power_choices(txn, &eligible, minimum, activation_label(txn)?)?;
-        if choices.is_empty() {
-            return Ok(None);
-        }
-        let max = u32::try_from(choices.len()).map_err(|_| "too many choices")?;
-        let (candidates, weights) = choices
-            .into_iter()
-            .map(|(object, weight)| (Candidate::Object { object }, weight))
-            .unzip();
-        return Ok(Some(txn.decision(
-            player,
-            reason,
-            candidates,
-            Shape::Pick {
-                slots: vec![Slot {
-                    role: SlotRole::Choice,
-                    subject: None,
-                    allowed: (0..max).collect(),
-                    min: 1,
-                    max,
-                    repeat: false,
-                }],
-                rules: vec![JointRule::WeightAtLeast {
-                    weights,
-                    min: Quantity::from(i64::from(minimum)),
-                }],
-            },
-        )));
+    if let Some(total) = cost.total() {
+        let label = activation_label(txn)?;
+        return total_pick(txn, (player, reason), &eligible, total, label);
     }
     let count = cost.locked_count()? as usize;
     Ok((eligible.len() >= count).then(|| txn.pick_objects(player, reason, eligible, count)))

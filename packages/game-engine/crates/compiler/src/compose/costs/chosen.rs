@@ -1,7 +1,7 @@
 //! Fixed chosen-object terms (CR 302.6, 400.3, 602.2b, 701.9, 701.13, 701.20, 701.21, 701.26).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use kir::Act::{Discard, Exile, Return, Reveal, Sacrifice, Tap};
+use kir::Act::{Discard, Exile, Return, Reveal, Sacrifice, Tap, Untap};
 use kir::{CostCardZone, Things};
 
 pub(crate) fn lower(cost: &ast::Cost) -> Result<Things, Failure> {
@@ -12,6 +12,14 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<Things, Failure> {
     };
     if let Some(cost) = takes_all(cost)? {
         return Ok(cost);
+    }
+    match cost {
+        ast::Cost::CollectEvidence(evidence) => {
+            let least = fixed_count(&evidence.amount).filter(|n| *n > 0);
+            return least.map(Things::evidence).ok_or_else(gap);
+        }
+        ast::Cost::Behold(behold) => return beheld(behold).ok_or_else(gap),
+        _ => {}
     }
     let mut from = CostCardZone::Graveyard;
     let (act, what) = match cost {
@@ -26,6 +34,7 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<Things, Failure> {
             }
             (Tap, &*tap.what)
         }
+        ast::Cost::UntapObjects(untap) => (Untap, &*untap.what),
         ast::Cost::Sacrifice(sacrifice) => (Sacrifice, &*sacrifice.what),
         // The exiled card's zone is in its filter.
         ast::Cost::Exile(exile) if exile.from.is_none() => (Exile, &*exile.what),
@@ -56,10 +65,18 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<Things, Failure> {
         ));
     }
     // The action binds the candidate's zone, controller and tap state.
-    let battlefield = matches!(act, Return | Sacrifice | Tap);
+    let battlefield = matches!(act, Return | Sacrifice | Tap | Untap);
     let filter = match act {
         Tap if filter.control == Some(ast::ObjectFilterControl::You)
             && strings(&filter.status) == ["untapped"] =>
+        {
+            filter.control = None;
+            filter.status = None;
+            crate::operands::lower_cost_permanent_filter(&filter)?
+        }
+        Untap
+            if filter.control == Some(ast::ObjectFilterControl::You)
+                && strings(&filter.status) == ["tapped"] =>
         {
             filter.control = None;
             filter.status = None;
@@ -97,6 +114,21 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<Things, Failure> {
         things = things.from(from);
     }
     Ok(Things { random, ..things })
+}
+
+/// CR 701.4a: "Behold N [quality]".
+fn beheld(behold: &ast::CostBehold) -> Option<Things> {
+    if behold.exile.is_some() {
+        return None;
+    }
+    let count = fixed_count(&behold.count).filter(|n| *n > 0)?;
+    let mut card = (*behold.quality).clone();
+    card.cls = Some(ast::ObjectFilterCls::Card);
+    Some(Things::beheld(
+        crate::operands::lower_card_filter(&card).ok()?,
+        crate::operands::lower_cost_permanent_filter(&behold.quality).ok()?,
+        count,
+    ))
 }
 
 /// CR 118.3, 601.2h, 701.9a, 701.21a: "Discard your hand" and "sacrifice all

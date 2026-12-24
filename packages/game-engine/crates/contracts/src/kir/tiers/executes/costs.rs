@@ -20,10 +20,9 @@ fn some_mana(mana: &ManaCost) -> bool {
     fixed_mana(mana) && !mana.is_zero()
 }
 
-/// A cohort whose objects are paid beside the cast's other costs: no source
-/// exclusion or power threshold.
+/// A cohort whose objects are paid beside the cast's other costs.
 fn cohort(cost: &Things) -> bool {
-    !cost.excludes_source() && cost.together.is_none() && cost.valid_counting_x()
+    !cost.excludes_source() && cost.valid_counting_x()
 }
 
 /// CR 122.1, 601.2h: counters put on a chosen permanent of the caster's.
@@ -46,7 +45,8 @@ fn optional_cost_terms(option: &CastOption) -> bool {
         [term] => term.things().is_some_and(|cost| {
             !cost.random
                 && !cost.announces_x()
-                && !(option.repeats() && (cost.picked_count() || option.less.is_some()))
+                && !(option.repeats()
+                    && (matches!(cost.n, CostN::Any | CostN::UpTo(_)) || option.less.is_some()))
                 && cohort(cost)
         }),
         _ => false,
@@ -76,12 +76,28 @@ pub(in crate::kir) fn given_cost_admitted(option: &CastOption) -> bool {
 /// CR 601.2b, 702.33a: an additional cost the caster may announce wherever
 /// the card is cast. Only buyback changes where the spell goes.
 fn optional_extra(d: &Definition, option: &CastOption) -> bool {
-    use CastKeyword::{Buyback, Casualty, Conspire, Gift, Kicker, Offspring, Replicate, Squad};
+    use CastKeyword::{
+        Bargain, Behold, Buyback, Casualty, CollectEvidence, Conspire, Gift, Kicker, Offspring,
+        Replicate, Squad, Teamwork,
+    };
     let then = (option.keyword == Some(Buyback)).then_some(CastDeparture::OwnerHand);
-    matches!(
-        option.keyword,
-        None | Some(Buyback | Casualty | Conspire | Gift | Kicker | Offspring | Replicate | Squad)
-    ) && option.opens.is_empty()
+    option.keyword.is_none_or(|keyword| {
+        [
+            Bargain,
+            Behold,
+            Buyback,
+            Casualty,
+            CollectEvidence,
+            Conspire,
+            Gift,
+            Kicker,
+            Offspring,
+            Replicate,
+            Squad,
+            Teamwork,
+        ]
+        .contains(&keyword)
+    }) && option.opens.is_empty()
         && option.then == then
         && option.opponent == (option.keyword == Some(Gift))
         && match option.cost().terms.as_slice() {

@@ -34,7 +34,7 @@ pub(super) fn with_objects_to_come(
     let brings = |action| {
         (cost.any_of.iter()).any(|part| match part.zone {
             CostCardZone::Graveyard | CostCardZone::BattlefieldOrGraveyard => {
-                matches!(action, Sacrifice | Discard)
+                matches!(action, Sacrifice | Act::Discard)
             }
             CostCardZone::Hand => action == Return,
             CostCardZone::Battlefield => false,

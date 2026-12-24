@@ -1205,7 +1205,7 @@ fn usable_printed(ability: &ManaAbility, object: &VisibleObject, life: &Quantity
             }
             // Life paid without a tap could be paid again and again.
             CostTerm::Life(_) => ability.taps_source(),
-            CostTerm::Counters { .. } | CostTerm::Loyalty { .. } => false,
+            CostTerm::Counters { .. } | CostTerm::Loyalty { .. } | CostTerm::Mill(_) => false,
         })
 }
 

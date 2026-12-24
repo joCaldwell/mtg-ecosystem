@@ -331,6 +331,7 @@ fn offered_optional_costs<'a>(
     let only = txn.required_option(entry)?.filter(|required| {
         (declarations.iter()).any(|(key, cost)| key.is(*required) && cost.alternative())
     });
+    let counted = txn.modal_declaration(entry)?.and_then(mode_count_option);
     for (key, cost) in &declarations {
         if blocked.is_some_and(|blocked| key.is(blocked))
             || cost.alternative() && only.is_some_and(|only| !key.is(only))
@@ -338,10 +339,11 @@ fn offered_optional_costs<'a>(
         {
             continue;
         }
-        let placed = (cost.cost().terms.iter()).any(CostTerm::places_on_one);
+        // CR 700.2: nor one that asks for more modes than can be chosen.
+        let modes = counted.is_some_and(|counted| key.is(counted));
         if payer.pays(txn, cost, hand)?
             && target_payments(txn, entry, key, cost)? != Some(0)
-            && (!placed || txn.modal_allows_optional_cost(entry, key)?)
+            && (!modes || txn.modal_allows_optional_cost(entry, key)?)
         {
             offered.push((key.clone(), cost.clone()));
         }

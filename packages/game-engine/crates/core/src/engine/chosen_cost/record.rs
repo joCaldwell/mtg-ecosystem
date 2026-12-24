@@ -1,9 +1,9 @@
 //! Recording paid chosen-object costs, attack facts, disclosure reads, and untapped tracking.
 use super::{CostOutcome, PaidAttack, PaidObject};
 use crate::engine::{
-    Act, AttackDefender, EventFacts, ObjectBefore, ObjectId, OccurrenceResult, PlayerId,
-    ProposedEvent, Quantity, RulesTxn, SpellProgram, StackInstance, StackKind, Things, Zone,
-    ZoneAction, actuals, payment_receipt, publish,
+    Act, AttackDefender, CompletedAction, EventFacts, ObjectBefore, ObjectId, OccurrenceResult,
+    PlayerId, ProposedEvent, Quantity, RulesTxn, SpellProgram, StackInstance, StackKind, Things,
+    Zone, ZoneAction, actuals, payment_receipt, publish,
 };
 use mtg_contracts::CostTerm;
 
@@ -206,12 +206,22 @@ fn record_chosen_payment(
                         contribution,
                     },
                 ),
+                // CR 122.1d, 118.11: untapping may have removed a stun counter.
+                _ if let ProposedEvent::Untap { object } = event.proposed => {
+                    (object, CostOutcome::Stayed)
+                }
+                EventFacts {
+                    completion: Some(ref done),
+                    ..
+                } if let CompletedAction::Paid { object, .. } = &**done => {
+                    (object.object, CostOutcome::Stayed)
+                }
                 _ => return Err("unexpected chosen-object payment outcome"),
             };
             let after = match &outcome {
                 CostOutcome::Moved(movement) => Some(movement.successor),
                 CostOutcome::Revealed => None,
-                CostOutcome::Tapped { .. } => Some(id),
+                CostOutcome::Tapped { .. } | CostOutcome::Stayed => Some(id),
             };
             let name = payment_receipt::public_name(pre, txn, id, after)
                 .map_err(|_| "unreadable chosen-object payment")?;
@@ -240,6 +250,13 @@ fn record_chosen_payment(
                         .iter()
                         .find(|o| o.object == id)
                         .cloned()
+                })
+                .or_else(|| match &event.proposed {
+                    ProposedEvent::CompleteAction { completion } => match &**completion {
+                        CompletedAction::Paid { object, .. } => Some(object.clone()),
+                        _ => None,
+                    },
+                    _ => None,
                 })
                 .ok_or("missing chosen-object payment facts")?;
             let attack = attacks
@@ -303,13 +320,14 @@ fn paid_object<'e>(txn: &RulesTxn, entry: &'e StackInstance) -> Option<&'e PaidO
 
 /// CR 707.10. Copy the entire original total-power cohort, never a source tap.
 fn copied_payment(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<PaidObject>, String> {
+    let activated = entry.kind.activated().is_some();
     let cost = match entry.kind {
         StackKind::Spell => txn.stack_definition(entry)?.printed_cost_object().cloned(),
         StackKind::Activated { .. } => txn.paid_object_cost(entry)?,
         _ => None,
     };
     match cost {
-        Some(c) if c.together.is_some() && entry.kind.activated().is_some() => {
+        Some(c) if c.act == Act::Tap && c.together.is_some() && activated => {
             Ok(chosen_payment(txn, entry)?.to_vec())
         }
         Some(c) if c.single() => Ok(paid_object(txn, entry).cloned().into_iter().collect()),
@@ -401,7 +419,7 @@ impl PaidObject {
         let (object, stat_final) = match &self.outcome {
             CostOutcome::Moved(movement) => (movement.successor, true),
             CostOutcome::Revealed => (self.before.object, true),
-            CostOutcome::Tapped { .. } => (self.before.object, false),
+            CostOutcome::Tapped { .. } | CostOutcome::Stayed => (self.before.object, false),
         };
         let reads = if stat_final {
             Some(cost_reads(program, context, false).map_err(|e| e.to_string())?)

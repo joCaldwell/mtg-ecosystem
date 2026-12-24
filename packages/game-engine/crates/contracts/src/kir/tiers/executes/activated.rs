@@ -77,7 +77,11 @@ fn check_activation_costs(d: &Definition, a: &ActivatedAbility) -> Result<(), St
     {
         return cell("cost", "loyalty");
     }
+    // CR 605.1a: a cost that moves a card from a library makes it no mana
+    // ability.
+    let mills = a.price.0.iter().any(|cost| cost.terms.mills());
     if a.cost().terms.loyalty().is_none()
+        && !mills
         && (a.programs()).any(|p| kir::immediate_mana_program(p) != Some(false))
     {
         return cell("activated", "mana_production_requires_immediate_resolution");
@@ -141,7 +145,7 @@ fn check_crew_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), Str
         .cost()
         .terms
         .things()
-        .is_some_and(|cost| cost.together.is_some());
+        .is_some_and(|cost| matches!(cost.total(), Some((kir::Stat::Power, _))));
     // CR 208.3, 301.7b, 702.122a: only a Vehicle, this one or an announced
     // one, becomes an artifact creature with its printed power and toughness.
     let animates = |changes: &[kir::Change]| {

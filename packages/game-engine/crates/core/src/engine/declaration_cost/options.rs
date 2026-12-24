@@ -18,8 +18,9 @@ impl RulesTxn {
     pub(in crate::engine) fn apply_paid_action(
         &mut self,
         completion: &CompletedAction,
+        authority: events::BatchAuthority<'_>,
     ) -> Result<EventFacts, String> {
-        apply_paid_action(self, completion)
+        apply_paid_action(self, completion, authority)
     }
 }
 
@@ -131,37 +132,48 @@ impl Declaration {
 fn apply_paid_action(
     txn: &mut RulesTxn,
     completion: &CompletedAction,
+    authority: events::BatchAuthority<'_>,
 ) -> Result<EventFacts, String> {
     let CompletedAction::Paid {
-        object: exerted,
-        action: KeywordAction::Exert,
-        ability: Some(ability),
+        object: paid,
+        action: action @ (KeywordAction::Exert | KeywordAction::Behold),
+        ability,
     } = completion
     else {
         return Err("unknown action paid as a cost".into());
     };
-    let object = exerted.object;
-    let (player, declaration) = settling(txn)?;
-    let mut offers = declaration.exerted.iter();
-    if !offers.any(|offer| offer.object == object && offer.ability == *ability) {
-        return Err("exert outside its declaration".into());
+    let (object, player) = (paid.object, paid.controller);
+    match ability {
+        Some(ability) => {
+            let (payer, declaration) = settling(txn)?;
+            let mut offers = declaration.exerted.iter();
+            if payer != player
+                || !offers.any(|offer| offer.object == object && offer.ability == *ability)
+            {
+                return Err("exert outside its declaration".into());
+            }
+        }
+        None if matches!(authority, events::BatchAuthority::BoundPayment(_)) => {}
+        None => return Err("a paid action outside a payment".into()),
     }
-    if exerted.controller != player || txn.object_before(object)? != *exerted {
-        return Err("unbound exerted creature".into());
+    if paid.zone != Zone::Battlefield || txn.object_before(object)? != *paid {
+        return Err("unbound paid action".into());
     }
-    let players = &mut txn
-        .rules_mut()
-        .objects
-        .get_mut(&object.card)
-        .ok_or("missing exerted creature")?
-        .designations
-        .exerted;
-    if let Err(at) = players.binary_search(&player) {
-        players.insert(at, player);
+    if *action == KeywordAction::Exert {
+        let players = &mut txn
+            .rules_mut()
+            .objects
+            .get_mut(&object.card)
+            .ok_or("missing exerted creature")?
+            .designations
+            .exerted;
+        if let Err(at) = players.binary_search(&player) {
+            players.insert(at, player);
+        }
     }
     Ok(EventFacts {
         player: Some(player),
-        keyword_action: Some(KeywordAction::Exert),
+        keyword_action: Some(*action),
         completion: Some(Box::new(completion.clone())),
         ..Default::default()
     })

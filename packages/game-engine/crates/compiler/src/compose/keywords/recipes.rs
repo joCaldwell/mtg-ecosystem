@@ -318,6 +318,7 @@ fn row(name: K) -> Option<Row> {
             ..any(&[&["amount", "cost"], &[]], suspended)
         },
         K::Aftermath
+        | K::Bargain
         | K::Changeling
         | K::Conspire
         | K::Convoke
@@ -328,7 +329,7 @@ fn row(name: K) -> Option<Row> {
         | K::JumpStart
         | K::Rebound
         | K::Retrace => casting(NONE),
-        K::Casualty => casting(NUMBER),
+        K::Casualty | K::Teamwork => casting(NUMBER),
         K::Gift => casting(&[&["gift"]]),
         K::Enchant => casting(&[&["filter"], &["enchantPlayer"]]),
         K::Awaken | K::Impending => casting(NUMBER_COST),

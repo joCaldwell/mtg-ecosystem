@@ -22,6 +22,7 @@ mod changed_programs;
 mod chosen_objects;
 mod chosen_reductions;
 mod conditional_modes;
+mod cost_words;
 mod counter_placement;
 mod exiled_to_cast;
 mod given_costs;

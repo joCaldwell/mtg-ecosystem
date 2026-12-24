@@ -10,14 +10,17 @@ type Place = (u8, Option<CastKeyword>, bool);
 
 thread_local! {
     static FACE: RefCell<Vec<Place>> = const { RefCell::new(vec![]) };
+    /// What the face's optional behold cost asks for.
+    static BEHELD: RefCell<Option<ast::ObjectFilter>> = const { RefCell::new(None) };
 }
 
 /// Restores the enclosing face's options when a face is done.
-pub(super) struct Face(Vec<Place>);
+pub(super) struct Face(Vec<Place>, Option<ast::ObjectFilter>);
 
 impl Drop for Face {
     fn drop(&mut self) {
         FACE.set(std::mem::take(&mut self.0));
+        BEHELD.set(self.1.take());
     }
 }
 
@@ -33,7 +36,10 @@ pub(super) fn install(blocks: &[ast::Ability]) -> Face {
                 .collect(),
             ast::Ability::AdditionalCost(cost) => match cost.costs.as_slice() {
                 [ast::Cost::Choice(_)] => vec![(2, None, false)],
-                _ => vec![(u8::from(cost.optional.is_none()), None, false)],
+                costs => vec![match cost.optional {
+                    Some(_) => (0, named(costs), false),
+                    None => (1, None, false),
+                }],
             },
             ast::Ability::Static(printed) => printed_alternative::declared(&printed.effect)
                 .map(|flash| (if flash { 0 } else { 3 }, None, flash))
@@ -43,7 +49,26 @@ pub(super) fn install(blocks: &[ast::Ability]) -> Face {
         })
         .collect();
     places.sort_by_key(|place| place.0);
-    Face(FACE.replace(places))
+    let beheld = blocks.iter().find_map(|block| match block {
+        ast::Ability::AdditionalCost(cost) if cost.optional.is_some() => {
+            match cost.costs.as_slice() {
+                [ast::Cost::Behold(behold)] => Some((*behold.quality).clone()),
+                _ => None,
+            }
+        }
+        _ => None,
+    });
+    Face(FACE.replace(places), BEHELD.replace(beheld))
+}
+
+/// CR 701.4a, 701.59a: the keyword action that is an optional cost, which the
+/// card asks about by name.
+pub(super) fn named(costs: &[ast::Cost]) -> Option<CastKeyword> {
+    match costs {
+        [ast::Cost::CollectEvidence(_)] => Some(CastKeyword::CollectEvidence),
+        [ast::Cost::Behold(_)] => Some(CastKeyword::Behold),
+        _ => None,
+    }
 }
 
 fn keyword_place(name: &str) -> Option<Place> {
@@ -54,6 +79,8 @@ fn keyword_place(name: &str) -> Option<Place> {
         "squad" => (0, K::Squad),
         "replicate" => (0, K::Replicate),
         "casualty" => (0, K::Casualty),
+        "bargain" => (0, K::Bargain),
+        "teamwork" => (0, K::Teamwork),
         "conspire" => (0, K::Conspire),
         "gift" => (0, K::Gift),
         "offspring" => (0, K::Offspring),
@@ -117,6 +144,11 @@ fn keys(read: impl Fn(&Place) -> bool) -> Vec<CastOptionKey> {
 /// leaves an empty list, which the condition's check refuses.
 pub(crate) fn own(keyword: CastKeyword) -> Vec<CastOptionKey> {
     keys(|(_, printed, _)| *printed == Some(keyword))
+}
+
+/// CR 701.4a-b: whether this face's own "you may behold" names `quality`.
+pub(crate) fn beholds(quality: &ast::ObjectFilter) -> bool {
+    BEHELD.with_borrow(|beheld| beheld.as_ref() == Some(quality))
 }
 
 /// CR 607.2i: this face's optional additional cost printed as a sentence.

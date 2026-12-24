@@ -1837,6 +1837,7 @@ fn cost_limit<'t, A: 't>(
             CostTerm::Tap
             | CostTerm::Life(_)
             | CostTerm::Counters { on: On::The(_), .. }
+            | CostTerm::Mill(_)
             | CostTerm::Loyalty { .. } => Limit::Plain,
             // The one counter that pays it might be the one a source removes.
             CostTerm::Counters { put: false, .. } if counters => Limit::Refuse,
@@ -1846,7 +1847,8 @@ fn cost_limit<'t, A: 't>(
             } => chosen(filter),
             CostTerm::The { act, .. } => match act {
                 Act::Discard | Act::Reveal => Limit::Free,
-                Act::Tap | Act::Sacrifice | Act::Return | Act::Exile => Limit::Plain,
+                // A source that is tapped for mana can then pay its {Q}.
+                _ => Limit::Plain,
             },
             // CR 601.2h: "all" takes what is left, so no source is needed.
             CostTerm::Things(cost) if cost.takes_all() => Limit::Free,

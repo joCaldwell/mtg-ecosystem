@@ -293,6 +293,9 @@ pub(crate) fn printed_price(
         let costs = any.options.iter().map(|costs| printed_cost(costs, None));
         return Ok(kir::Price(costs.collect::<Result<_, _>>()?));
     }
+    if let [ast::Cost::Forage(_)] = costs {
+        return Ok(kir::Price(crate::compose::costs::forage().into()));
+    }
     Ok(kir::Price(vec![printed_cost(costs, x)?]))
 }
 
@@ -331,10 +334,11 @@ fn printed_cost(costs: &[ast::Cost], x: Option<kir::CostX>) -> Result<kir::Cost,
                 kir::CostTerm::Life(kir::CostN::of(fixed_positive_amount(&life.amount)?))
             }
             ast::Cost::Energy(pay) => crate::compose::costs::energy(pay)?,
+            ast::Cost::Mill(mill) => crate::compose::costs::mill_term(mill)?,
             _ => {
                 let things = crate::compose::costs::chosen::lower(cost)
                     .map_err(|_| unsupported("compose.control", "payment_shape"))?;
-                if things.count().is_none() {
+                if things.count().is_none() && things.total().is_none() {
                     return reject("payment_shape");
                 }
                 kir::CostTerm::Things(things)

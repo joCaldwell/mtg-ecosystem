@@ -540,9 +540,9 @@ fn takes_any(
 ) -> Option<bool> {
     for term in &costs.0 {
         let taken = match term {
-            CostTerm::The { .. } => vec![source],
+            CostTerm::The { act, .. } if act.gives_up() => vec![source],
             CostTerm::Things(cost)
-                if matches!(cost.act, Tap | Reveal)
+                if !cost.act.gives_up()
                     || cost.only_from(CostCardZone::Hand)
                     || cost.only_from(CostCardZone::Graveyard) =>
             {

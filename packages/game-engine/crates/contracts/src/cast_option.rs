@@ -48,6 +48,10 @@ pub enum CastKeyword {
     Impending,
     Awaken,
     Cleave,
+    Bargain,
+    Teamwork,
+    CollectEvidence,
+    Behold,
 }
 
 impl CastKeyword {
@@ -87,6 +91,10 @@ impl CastKeyword {
             Self::Impending => ("impending", "Impending"),
             Self::Awaken => ("awaken", "Awaken"),
             Self::Cleave => ("cleave", "Cleave"),
+            Self::Bargain => ("bargain", "Bargain"),
+            Self::Teamwork => ("teamwork", "Teamwork"),
+            Self::CollectEvidence => ("collect_evidence", "Collect evidence"),
+            Self::Behold => ("behold", "Behold"),
         }
     }
 

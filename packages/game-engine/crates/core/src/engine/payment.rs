@@ -9,7 +9,7 @@
 //! - `stack`: assembling, stepping, ordering, and completing stack activation and spell payments.
 use super::*;
 use activation_life::{ActivationLife, LifeNumber, LifeQuote};
-use mtg_contracts::kir::CounterKind;
+use mtg_contracts::kir::{CounterKind, KeywordAction};
 use seat_sample::SeatSampleProgress;
 use std::borrow::Cow;
 
@@ -237,15 +237,19 @@ fn check_cost_term<A: LifeQuote>(
                     txn.graveyard_activation_source_payable(player, source)
                         || txn.is_battlefield_object(source)
                 }
-                Act::Sacrifice | Act::Return => txn
+                Act::Sacrifice | Act::Return | Act::Exert => txn
                     .current(source)
                     .is_ok_and(|o| o.present_on_battlefield() && o.controller == player),
-                Act::Tap => false,
+                Act::Untap => txn.source_symbol_payable(player, source, true)?,
+                Act::Behold | Act::Tap => false,
             };
             if !allowed {
                 return Err(ILLEGAL_ORDER.into());
             }
             Ok(())
+        }
+        CostTerm::Mill(n) if !(n.fixed()).is_some_and(|n| can_mill(txn, player, n)) => {
+            Err(ILLEGAL_ORDER.into())
         }
         _ => Ok(()),
     }
@@ -321,13 +325,38 @@ pub(in crate::engine) fn object_cost_event(
         },
         Act::Sacrifice => ProposedEvent::Sacrifice { object, player },
         Act::Tap => ProposedEvent::Tap { object },
+        Act::Untap => ProposedEvent::Untap { object },
+        Act::Exert => paid_action(txn, object, KeywordAction::Exert)?,
+        Act::Behold if txn.is_battlefield_object(object) => {
+            paid_action(txn, object, KeywordAction::Behold)?
+        }
         // CR 701.20a: shown to every player.
-        Act::Reveal => ProposedEvent::RevealFound {
+        Act::Reveal | Act::Behold => ProposedEvent::RevealFound {
             player,
             objects: vec![object],
             source,
         },
     })
+}
+
+fn paid_action(
+    txn: &RulesTxn,
+    object: ObjectId,
+    action: KeywordAction,
+) -> Result<ProposedEvent, String> {
+    Ok(ProposedEvent::CompleteAction {
+        completion: Box::new(CompletedAction::Paid {
+            object: txn.object_before(object)?,
+            action,
+            ability: None,
+        }),
+    })
+}
+
+/// CR 701.17b: a player can't pay by milling more cards than they have.
+pub(super) fn can_mill(txn: &RulesTxn, player: PlayerId, n: &Quantity) -> bool {
+    let library = txn.state.rules.libraries.get(&player);
+    Quantity::from(library.map_or(0, |cards| cards.len() as i64)) >= *n
 }
 
 pub(super) fn life_cost_event(player: PlayerId, amount: Quantity) -> ProposedEvent {

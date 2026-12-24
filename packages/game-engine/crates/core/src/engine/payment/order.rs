@@ -1,5 +1,5 @@
 //! Binding nonmana cost terms into a payment batch and pruning equivalent payment orders.
-use super::{ILLEGAL_ORDER, PaymentBinding, life_cost_event, object_cost_event};
+use super::{ILLEGAL_ORDER, PaymentBinding, can_mill, life_cost_event, object_cost_event};
 use crate::engine::history_query::{HistoryId, HistoryLedger};
 use crate::engine::replacement::OrderAnswer;
 use crate::engine::{
@@ -44,6 +44,10 @@ impl BoundCostTerm {
         let Some(cost) = self.term.things().filter(|c| c.together.is_some()) else {
             return Ok(());
         };
+        // Only a keyword ability's taps can count for more than they are.
+        if cost.act != Act::Tap || !matches!(cause, BatchCause::AbilityActivation { .. }) {
+            return Ok(());
+        }
         let BatchCause::AbilityActivation {
             stack_id,
             player,
@@ -136,9 +140,22 @@ impl BoundCostTerm {
         }
     }
 
-    /// CR 601.2h: a cost with a random element is paid after all others.
-    fn random(&self) -> bool {
-        (self.term.things()).is_some_and(|cost| cost.random)
+    /// CR 601.2h: a cost with a random element, or one that moves cards out
+    /// of the library, is paid after all others.
+    fn paid_last(&self) -> bool {
+        matches!(self.term, CostTerm::Mill(_))
+            || (self.term.things()).is_some_and(|cost| cost.random)
+    }
+
+    /// CR 701.4a, 701.43a: beholding and exerting change nothing another cost
+    /// could need, and only a permanent that is still there can do either, so
+    /// no other order is better.
+    fn paid_first(&self) -> bool {
+        let act = match &self.term {
+            CostTerm::The { act, .. } => Some(*act),
+            term => term.things().map(|things| things.act),
+        };
+        matches!(act, Some(Act::Behold | Act::Exert))
     }
 
     fn group(&self, txn: &RulesTxn) -> Result<EventGroup, String> {
@@ -163,6 +180,9 @@ impl BoundCostTerm {
                 amount: self.number()?.clone(),
             },
             CostTerm::Life(_) => life_cost_event(player, self.number()?.clone()),
+            CostTerm::Mill(_) => txn
+                .mill_event(player, self.number()?)
+                .map_err(|error| error.to_string())?,
             CostTerm::Loyalty { .. } => ProposedEvent::PayCounterCost {
                 object: self.subject()?,
                 cost: CounterCost::Loyalty {
@@ -223,6 +243,10 @@ impl BoundCostTerm {
         } else if self.term.counters_on_one().is_some() {
             if !matches!(self.selected.as_slice(), [id] if chosen_cost::counter_term_recipient(txn, self.player, *id, &self.term, self.counter.as_ref()))
             {
+                return Err(ILLEGAL_ORDER.into());
+            }
+        } else if let CostTerm::Mill(n) = &self.term {
+            if !n.fixed().is_some_and(|n| can_mill(txn, self.player, n)) {
                 return Err(ILLEGAL_ORDER.into());
             }
         } else if !matches!(&self.term, CostTerm::Life(CostN::Is(life)) if txn.can_pay_life(self.player, life)?)
@@ -361,6 +385,11 @@ impl BoundPayment {
             {
                 continue;
             }
+            if let CostTerm::Mill(_) = &term.term {
+                // CR 616.1: its payer may have to order what replaces it.
+                let settled = txn.mill_event(term.player, term.number()?);
+                txn.defer_replacement(settled)?;
+            }
             children.push(term.group(txn)?);
             proof.push(Some(term.clone()));
         }
@@ -385,8 +414,9 @@ impl BoundPayment {
         (txn.commit_ordered_payment_batch(self.cause.clone(), children, &proof)).map(Some)
     }
 
-    /// The orders that differ, each with the random costs last. Those are
-    /// left out of the comparison: what they take is not known yet.
+    /// The orders that differ, each with the costs that are paid first and
+    /// last. Those are left out of the comparison: what the last ones take is
+    /// not known yet.
     pub(in crate::engine) fn orders(&self, txn: &RulesTxn) -> Vec<Vec<u8>> {
         fn permutations(prefix: &mut Vec<u8>, remaining: u8, out: &mut Vec<Vec<u8>>) {
             if remaining == 0 {
@@ -401,18 +431,19 @@ impl BoundPayment {
                 }
             }
         }
-        let (random, ordered): (Vec<_>, Vec<_>) =
-            (0..self.terms.len() as u8).partition(|index| self.terms[*index as usize].random());
+        let term = |index: &u8| &self.terms[usize::from(*index)];
+        let (first, ordered): (Vec<_>, Vec<_>) =
+            (0..self.terms.len() as u8).partition(|index| term(index).paid_first());
+        let (last, ordered): (Vec<_>, Vec<_>) = ordered
+            .into_iter()
+            .partition(|index| term(index).paid_last());
         debug_assert!(self.terms.len() < u8::BITS as usize);
         let mut permutations_in_order = vec![];
         let free = ordered.iter().fold(0, |free, index| free | 1 << index);
         permutations(&mut vec![], free, &mut permutations_in_order);
-        let with_random = |mut order: Vec<u8>| {
-            order.extend(&random);
-            order
-        };
+        let whole = |order: Vec<u8>| [first.clone(), order, last.clone()].concat();
         if permutations_in_order.len() == 1 {
-            return permutations_in_order.into_iter().map(with_random).collect();
+            return permutations_in_order.into_iter().map(whole).collect();
         }
 
         let mut representatives = vec![];
@@ -476,7 +507,7 @@ impl BoundPayment {
                     }
                 }
             }
-            representatives.push(with_random(order));
+            representatives.push(whole(order));
         }
         representatives
     }

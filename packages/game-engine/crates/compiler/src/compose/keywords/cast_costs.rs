@@ -626,7 +626,9 @@ pub(in crate::compose) fn optional_cost(
     keyword: &ast::KeywordInstance,
     line: &SourceLine,
 ) -> Result<(CastKeyword, CastOption), Failure> {
-    use CastKeyword::{Buyback, Casualty, Conspire, Kicker, Offspring, Replicate, Squad};
+    use CastKeyword::{
+        Bargain, Buyback, Casualty, Conspire, Kicker, Offspring, Replicate, Squad, Teamwork,
+    };
     let (named, repeat) = match keyword.keyword.as_str() {
         "buyback" => (Buyback, false),
         "kicker" => (Kicker, false),
@@ -635,11 +637,16 @@ pub(in crate::compose) fn optional_cost(
         "replicate" => (Replicate, true),
         "offspring" => (Offspring, false),
         "casualty" => (Casualty, false),
+        "bargain" => (Bargain, false),
+        "teamwork" => (Teamwork, false),
         "conspire" => (Conspire, false),
         other => return Err(unsupported("keyword", format!("keyword:{other}"))),
     };
     let cost = match named {
         Casualty => Cost::of(None, vec![casualty(keyword, &line.text)?]),
+        Teamwork => Cost::of(None, vec![teamwork(keyword, &line.text)?]),
+        Bargain if line.text == "Bargain" => Cost::of(None, vec![bargain()]),
+        Bargain => return Err(unsupported("keyword", "keyword:bargain:printed")),
         Conspire if line.text == "Conspire" => Cost::of(None, vec![conspire()]),
         Conspire => return Err(unsupported("keyword", "keyword:conspire:printed")),
         _ => costs::keyword(keyword, line)?,
@@ -714,6 +721,28 @@ fn conspire() -> CostTerm {
 
 fn things(act: kir::Act, filter: Pred, count: u32) -> CostTerm {
     CostTerm::Things(kir::Things::new(act, filter, count))
+}
+
+/// CR 702.166a: "sacrifice an artifact, enchantment, or token".
+fn bargain() -> CostTerm {
+    let one = |atom| Pred(vec![atom]);
+    let kind = |kind| one(kir::Atom::Type { kind });
+    let filter = Pred(vec![kir::Atom::AnyOf {
+        alternatives: vec![
+            kind(CardKind::Artifact),
+            kind(CardKind::Enchantment),
+            one(kir::Atom::Token),
+        ],
+    }]);
+    things(kir::Act::Sacrifice, filter, 1)
+}
+
+/// CR 702.194a: "Teamwork N" taps creatures with total power N or more.
+pub(super) fn teamwork(keyword: &ast::KeywordInstance, text: &str) -> Result<CostTerm, Failure> {
+    let power = amount(keyword)
+        .filter(|n| *n > 0 && parameters(keyword) == ["amount"] && text == format!("Teamwork {n}"))
+        .ok_or_else(|| unsupported("keyword", "keyword:teamwork:printed"))?;
+    Ok(CostTerm::Things(kir::Things::teamwork(power)))
 }
 
 /// CR 702.153a: "Casualty N" sacrifices a creature with power N or greater.

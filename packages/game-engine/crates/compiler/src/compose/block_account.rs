@@ -132,6 +132,7 @@ use crate::resolution::{
 };
 use crate::rules::{each_other_player, listed_player_group};
 
+mod action_payments;
 mod admission;
 mod antecedents;
 mod bindings;
@@ -223,6 +224,7 @@ fn face_account(
         return Ok(Err(no("face:abilities")));
     };
     copy_retarget::join_copy_retargets(&mut typed);
+    action_payments::read_actions_as_costs(&mut typed);
     if typed.len() != face.lines.len() {
         return Ok(Err(no("face:line-count")));
     }
@@ -390,6 +392,7 @@ pub(super) fn clauses(text: &str, separator: char) -> Vec<(usize, usize)> {
 /// | a mana symbol (`{2}`, `{G}`, `{C}`, `{S}`, `{X}`, hybrid `{W/B}`, `{2/U}`, Phyrexian `{U/P}`) | one entry of a `symbols` array, spelled as printed |
 /// | one plain mana symbol opening a spent-to-cast condition | that condition's color and minimum of one |
 /// | `{T}` | a `tap-self` cost |
+/// | `{Q}` | an `untap-self` cost |
 /// | `{E}` | one unit of a fixed energy award or payment |
 /// | "two" … "ten" before a symbol | that many of it ("Add six {G}") |
 ///
@@ -399,8 +402,7 @@ pub(super) fn clauses(text: &str, separator: char) -> Vec<(usize, usize)> {
 ///
 /// A clause's printed symbols, quoted abilities included, must equal the
 /// symbols its fields read, excluding fields another clause owns. A symbol
-/// with no reading (`{Q}`, whose cost is outside the vocabulary, a `{P}`
-/// mode cost, `{TK}`, an X count of `{E}`) or a
+/// with no reading (a `{P}` mode cost, `{TK}`, an X count of `{E}`) or a
 /// read symbol the clause does not print declines the block.
 fn printed_symbols(
     fields: &SpanFields<'_>,
@@ -532,6 +534,7 @@ fn printed_symbols(
                         *read.entry(format!("{{{symbol}}}")).or_default() += 1;
                     }
                     PrintedSymbol::Tap => *read.entry("{T}".to_owned()).or_default() += 1,
+                    PrintedSymbol::Untap => *read.entry("{Q}".to_owned()).or_default() += 1,
                     PrintedSymbol::Energy(ast::Amount::Fixed(n)) => {
                         let count =
                             u64::try_from(n.value).map_err(|_| no("symbols:energy-count"))?;

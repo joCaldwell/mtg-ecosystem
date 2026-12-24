@@ -13,6 +13,7 @@ use crate::engine::{
     ManaHint, OrderDirection, PayStep, PlayerId, Quantity, Reason, Rules, RulesTxn, Shape, Things,
     Viewer, face_down, payment, payments,
 };
+use mtg_contracts::kir::Stat;
 use mtg_contracts::{
     CostCardZone, LockedTerm,
     kir::{CounterKind, Node, Pred, SetExpr, Verb},
@@ -366,6 +367,9 @@ fn chosen<C: PartialEq>(
         Reveal => ("Reveal a card", "Reveal"),
         ReturnToHand => ("Return a permanent to hand", "Return"),
         Sacrifice => ("Sacrifice a permanent", "Sacrifice"),
+        Untap => ("Untap a permanent", "Untap"),
+        Exert => ("Exert a permanent", "Exert"),
+        Behold => ("Behold", "Behold"),
         PlaceCounters { counter, amount } => {
             return (
                 format!("Place {amount} {} counters", format_counter(counter)),
@@ -410,6 +414,7 @@ pub(super) fn term_words(terms: &[LockedTerm]) -> Option<Vec<String>> {
                 ..
             } => format!("Place {n} {} counters", counter_name(kind)),
             CostTerm::Things(chosen) => object_cost_name(chosen),
+            CostTerm::Mill(n) => mill_words(n),
             // Never show a partial cost for an unsupported activation term.
             _ => return None,
         });
@@ -477,6 +482,7 @@ pub(in crate::engine::decision_context) fn payment_order(
             }
             CostTerm::Player { n, .. } => format!("Pay {n} energy"),
             CostTerm::Life(n) => format!("Pay {n} life"),
+            CostTerm::Mill(n) => mill_words(n),
             CostTerm::Counters { put, on, kind, n } => {
                 let object = match on {
                     On::The(_) => source(),
@@ -633,10 +639,22 @@ pub(in crate::engine) fn cost_words(cost: &mtg_contracts::kir::LockedCost) -> St
     words
 }
 
+/// CR 701.17a: "Mill a card", "Mill four cards".
+fn mill_words<A: mtg_contracts::kir::CostNumber>(n: &CostN<A>) -> String {
+    match n.fixed() {
+        Some(n) if *n != Quantity::from(1) => format!("Mill {n} cards"),
+        _ => "Mill a card".into(),
+    }
+}
+
 pub(super) fn object_cost_name(cost: &Things) -> String {
-    if let Some(power) = cost.total_power() {
-        let other = if cost.excludes_source() { "other " } else { "" };
-        return format!("Tap {other}creatures with total power {power} or greater");
+    match cost.total() {
+        Some((Stat::Power, power)) => {
+            let other = if cost.excludes_source() { "other " } else { "" };
+            return format!("Tap {other}creatures with total power {power} or greater");
+        }
+        Some((_, n)) => return format!("Collect evidence {n}"),
+        None => {}
     }
     object_cost_words(cost, cost.count())
 }
@@ -649,13 +667,21 @@ pub(super) fn object_action(action: Act) -> (&'static str, &'static str) {
         Act::Reveal => ("Reveal", "Keep private"),
         Act::Return => ("Return", "Leave in play"),
         Act::Tap => ("Tap", "Skip tapping"),
+        Act::Untap => ("Untap", "Skip untapping"),
+        Act::Exert => ("Exert", "Skip exerting"),
+        Act::Behold => ("Behold", "Skip"),
     }
 }
 
 fn object_terms(cost: &Things, single: bool) -> (&'static str, &'static str, String) {
     let (verb, skip) = object_action(cost.act);
+    // CR 701.4a: "a Dragon" is one word for the permanent and for the card.
+    let one = match cost.act {
+        Act::Behold => cost.filters().next(),
+        _ => cost.filter(),
+    };
     let item = choices::noun(
-        cost.filter().unwrap_or(const { &Pred(vec![]) }),
+        one.unwrap_or(const { &Pred(vec![]) }),
         if cost.takes_permanents() {
             "permanent"
         } else {
@@ -804,11 +830,15 @@ pub(super) fn cost_term_words<A: mtg_contracts::kir::CostNumber>(
     Some(match term {
         CostTerm::Life(_) => return None,
         CostTerm::Tap => "{T}".into(),
+        CostTerm::The {
+            act: Act::Untap, ..
+        } => "{Q}".into(),
+        CostTerm::Mill(n) => mill_words(n),
         CostTerm::The { act, .. } => format!("{} this", object_action(*act).0),
         CostTerm::Things(cost) => {
             let mut name = object_cost_name(cost);
             name.push_str(match cost.any_of.first().map(|part| part.zone) {
-                _ if cost.act != Act::Exile => "",
+                _ if cost.act != Act::Exile || cost.together.is_some() => "",
                 Some(CostCardZone::Graveyard) => " from your graveyard",
                 Some(CostCardZone::BattlefieldOrGraveyard) => " you control or from your graveyard",
                 Some(CostCardZone::Hand) => " from your hand",

@@ -120,7 +120,7 @@ fn apply_occurrence_leaf(
         ProposedEvent::CompleteAction { completion }
             if matches!(**completion, CompletedAction::Paid { .. }) =>
         {
-            _txn.apply_paid_action(completion)?
+            _txn.apply_paid_action(completion, authority)?
         }
         ProposedEvent::CompleteAction { completion } => {
             let Frame::Kernel { task } = &_txn.state.rules.frame else {

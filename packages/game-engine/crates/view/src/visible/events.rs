@@ -92,9 +92,12 @@ impl TableKeywordAction {
             Kir::Tempt => Self::Tempt,
             Kir::ManifestDread => Self::ManifestDread,
             Kir::Exert => Self::Exert,
-            Kir::Scry | Kir::Shuffle | Kir::Search | Kir::Proliferate | Kir::CommitCrime => {
-                return None;
-            }
+            Kir::Scry
+            | Kir::Shuffle
+            | Kir::Search
+            | Kir::Proliferate
+            | Kir::CommitCrime
+            | Kir::Behold => return None,
         })
     }
 }

@@ -399,7 +399,9 @@ pub(super) fn lower_activated_block(
         }
         Ok(ability)
     };
-    let mana = if adds_mana {
+    // CR 605.1a: nor is one whose cost moves a card from a library.
+    let mills = costs.iter().any(|cost| matches!(cost, ast::Cost::Mill(_)));
+    let mana = if adds_mana && !mills {
         mana_steps::split(effects, &lower_all)?
     } else {
         mana_steps::Block::Stack(lower_all(effects)?)

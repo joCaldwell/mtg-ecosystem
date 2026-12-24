@@ -1,13 +1,13 @@
 //! Snapshot validation for chosen-cost frames, paid objects, and copied payments.
 use super::{CostOutcome, PaidObject, contribution, picks_payable};
 use crate::engine::{
-    Act, CardKind, Casting, CostCardZone, Definition, KeywordAbility, ObjectId, PlayerId, RulesTxn,
-    StackInstance, Things, Zone, replacement, triggers,
+    Act, CardKind, Casting, CostCardZone, Definition, KeywordAbility, ObjectId, PlayerId, Quantity,
+    RulesTxn, StackInstance, Things, Zone, replacement, triggers,
 };
-use Act::{Discard, Exile, Return, Reveal, Sacrifice, Tap};
+use Act::{Behold, Discard, Exert, Exile, Return, Reveal, Sacrifice, Tap, Untap};
 use mtg_contracts::CostTerm;
 use mtg_contracts::KeywordList;
-use mtg_contracts::kir::{Atom, Pred};
+use mtg_contracts::kir::{Atom, Pred, Stat};
 
 impl RulesTxn {
     #[inline]
@@ -117,8 +117,14 @@ fn validate_paid_chosen_cost(txn: &RulesTxn, entry: &StackInstance) -> Result<()
     }
     let payer = (!spell_copy).then_some(entry.copy_of.unwrap_or(entry.controller));
     for (cost, chosen) in groups {
-        let payable = if let Some(minimum) = cost.total_power() {
-            contribution::validate_receipt(txn, entry, minimum, chosen)?
+        let payable = if let Some((stat, least)) = cost.total() {
+            if stat == Stat::Power && entry.kind.activated().is_some() {
+                contribution::validate_receipt(txn, entry, least, chosen)?
+            } else {
+                let mut total = Quantity::zero();
+                (chosen.iter()).for_each(|paid| total.add(&txn.stat_of(&paid.before, stat)));
+                total >= Quantity::from(i64::from(least))
+            }
         } else {
             (cost.takes_all() || u32::try_from(chosen.len()) == Ok(cost.locked_count()?))
                 && chosen
@@ -150,7 +156,7 @@ fn valid_copied_payment(
     let Some(cost) = cost else {
         return Ok(true);
     };
-    if paid.iter().any(|object| paid_by(cost, object) != caster) {
+    if paid.iter().any(|object| paid_by(object) != caster) {
         return Ok(false);
     }
     validate_paid_objects(txn, None, cost, paid, Some(caster), false)?;
@@ -159,11 +165,10 @@ fn valid_copied_payment(
 
 /// CR 701.21a, 701.9a: a permanent's controller pays with it; a card's
 /// owner pays with a card from their hand or graveyard.
-fn paid_by(cost: &Things, object: &PaidObject) -> PlayerId {
-    match cost.act {
-        Sacrifice | Tap | Return => object.before.controller,
-        _ if object.before.zone == Zone::Battlefield => object.before.controller,
-        Discard | Exile | Reveal => object.before.owner,
+fn paid_by(object: &PaidObject) -> PlayerId {
+    match object.before.zone {
+        Zone::Battlefield => object.before.controller,
+        _ => object.before.owner,
     }
 }
 
@@ -188,11 +193,11 @@ fn validate_paid_objects(
                 contribution: Some(_),
                 ..
             }
-        ) != cost.together.is_some()
+        ) && !(cost.act == Tap && cost.together.is_some())
         {
             return Err("unexpected contribution evidence".into());
         }
-        let payer = payer.unwrap_or_else(|| paid_by(cost, object));
+        let payer = payer.unwrap_or_else(|| paid_by(object));
         let facts = triggers::Frozen {
             game: txn,
             facts: &object.before,
@@ -283,7 +288,12 @@ fn validate_paid_object(
                 }))
         }
         // CR 701.20a-b: an owned hand card, still that object or since moved.
-        (CostOutcome::Revealed, Reveal) => {
+        (CostOutcome::Stayed, Untap | Exert | Behold) => {
+            paid.before.zone == Zone::Battlefield
+                && paid.before.controller == player
+                && (action != Untap || paid.before.tapped)
+        }
+        (CostOutcome::Revealed, Reveal | Behold) => {
             paid.before.owner == player
                 && paid.before.zone == (Zone::Hand { owner: player })
                 && match live {

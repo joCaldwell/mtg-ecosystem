@@ -430,9 +430,16 @@ pub(crate) fn paid_cost_read(
                 Linked::Sneak => CastKeyword::Sneak,
                 Linked::Mayhem => CastKeyword::Mayhem,
                 Linked::Gift => CastKeyword::Gift,
+                Linked::Bargain => CastKeyword::Bargain,
+                Linked::Teamwork => CastKeyword::Teamwork,
+                Linked::CollectEvidence => CastKeyword::CollectEvidence,
                 _ => return None,
             };
             Some((k.what.as_deref(), own_paid(keyword)))
+        }
+        // CR 701.4b: what was beheld had the quality as the cost was paid.
+        ast::Condition::Beheld(beheld) => {
+            cast_options::beholds(&beheld.quality).then(|| (None, own_paid(CastKeyword::Behold)))
         }
         // "If the {1}{B} cost was paid": the one alternative cost printed.
         ast::Condition::AlternativeCostPaid(_) => {

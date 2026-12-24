@@ -48,7 +48,8 @@ impl Walk<'_, '_> {
         let permanents = things.only_from(CostCardZone::Battlefield);
         if !things.valid()
             || things.random
-            || things.together.is_some()
+            || !matches!(things.total(), None | Some((Stat::ManaValue, _)))
+            || matches!(things.act, Act::Behold | Act::Untap)
             // "Another" excludes the source of a permanent action only.
             || things.excludes_source() && !permanents
             || things.only_from(CostCardZone::BattlefieldOrGraveyard)
@@ -235,6 +236,7 @@ impl Walk<'_, '_> {
                     false => unaudited("unsupported resolution payment"),
                 }
             }
+            CostTerm::Mill(n) if !must && n.fixed().is_some_and(Quantity::is_positive) => Ok(()),
             CostTerm::The {
                 act,
                 what: Ref::Source,
@@ -296,7 +298,7 @@ impl Walk<'_, '_> {
                 })
             }
             // CR 603.12: only a sacrifice's object has a reader.
-            Some(CostTerm::Things(_) | CostTerm::The { .. }) => {
+            Some(CostTerm::The { .. }) => {
                 return unaudited("reflexive trigger object payment");
             }
             _ => None,

@@ -201,6 +201,9 @@ pub enum CostTerm<A = Amount> {
         what: Ref,
     },
     Things(Things),
+    /// CR 701.17a-b: this many cards from the top of the payer's library, paid
+    /// after the costs that move nothing out of one (CR 601.2h).
+    Mill(CostN<A>),
 }
 
 /// The permanent whose counters pay.
@@ -213,18 +216,32 @@ pub enum On {
 }
 
 /// CR 701: what a cost does with the things it names. A tapped one must be
-/// untapped; a returned one goes to its owner's hand (CR 400.3); a revealed
+/// untapped, and an untapped one tapped (CR 107.6); a returned one goes to its owner's hand (CR 400.3); a revealed
 /// one stays revealed until the spell or ability leaves the stack
 /// (CR 701.20a).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Act {
+    /// CR 701.4a: a hand card is revealed, and a permanent only chosen.
+    Behold,
     Discard,
+    Exert,
     Exile,
     Return,
     Reveal,
     Sacrifice,
     Tap,
+    Untap,
+}
+
+impl Act {
+    /// It takes the thing out of the zone it is in.
+    pub fn gives_up(self) -> bool {
+        matches!(
+            self,
+            Self::Discard | Self::Exile | Self::Return | Self::Sacrifice
+        )
+    }
 }
 
 /// Where the payer has what a cost takes.

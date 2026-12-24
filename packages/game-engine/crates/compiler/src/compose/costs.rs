@@ -9,6 +9,13 @@ use super::*;
 
 pub(crate) mod chosen;
 
+/// CR 701.17a: "Mill N cards" from the payer's own library.
+pub(super) fn mill_term(mill: &ast::CostMill) -> Result<CostTerm, Failure> {
+    Ok(CostTerm::Mill(CostN::of(fixed_positive_amount(
+        &mill.amount,
+    )?)))
+}
+
 /// CR 107.14. Energy always charges the payer, never the source.
 pub(super) fn energy(pay: &ast::CostEnergy) -> Result<CostTerm, Failure> {
     Ok(CostTerm::Player {
@@ -301,6 +308,14 @@ fn printed_term(
 ) -> Result<bool, Failure> {
     Ok(match cost {
         ast::Cost::TapSelf(_) => term == "{T}",
+        ast::Cost::UntapSelf(_) => term == "{Q}",
+        ast::Cost::UntapObjects(_) => term.starts_with("Untap "),
+        ast::Cost::Mill(_) => term.starts_with("Mill "),
+        ast::Cost::Exert(_) => term.starts_with("Exert "),
+        ast::Cost::Behold(_) => term.starts_with("Behold "),
+        ast::Cost::CollectEvidence(evidence) => {
+            fixed_count(&evidence.amount).is_some_and(|n| term == format!("Collect evidence {n}"))
+        }
         ast::Cost::Mana(mana) => {
             term == unmultiplied(mana)?
                 .iter()
@@ -536,6 +551,11 @@ pub(crate) fn activation(costs: &[ast::Cost]) -> Result<Cost, Failure> {
     for cost in costs {
         let term = match cost {
             ast::Cost::TapSelf(_) => CostTerm::Tap,
+            ast::Cost::UntapSelf(_) => source(kir::Act::Untap),
+            ast::Cost::Exert(exert) if crate::references::names_source(&exert.what) => {
+                source(kir::Act::Exert)
+            }
+            ast::Cost::Mill(mill) => mill_term(mill)?,
             ast::Cost::Mana(printed) => {
                 // A parser symbol is a complete symbol. Reject embedded
                 // braces instead of reinterpreting them as other terms.
@@ -558,6 +578,9 @@ pub(crate) fn activation(costs: &[ast::Cost]) -> Result<Cost, Failure> {
             ast::Cost::Sacrifice(_)
             | ast::Cost::Discard(_)
             | ast::Cost::TapObjects(_)
+            | ast::Cost::UntapObjects(_)
+            | ast::Cost::CollectEvidence(_)
+            | ast::Cost::Behold(_)
             | ast::Cost::Exile(_)
             | ast::Cost::Return(_) => CostTerm::Things(chosen::lower(cost)?),
             ast::Cost::Energy(pay) => energy(pay)?,
@@ -759,6 +782,8 @@ fn additional_term(cost: &ast::Cost, line: &str) -> Result<CostTerm, Failure> {
             | ast::Cost::TapObjects(_)
             | ast::Cost::Exile(_)
             | ast::Cost::Return(_)
+            | ast::Cost::Behold(_)
+            | ast::Cost::CollectEvidence(_)
     ) {
         return Err(unread_additional(&variant(cost)));
     }
@@ -804,7 +829,8 @@ pub(super) fn spell_additional(
         repeat: false,
     };
     let extra = |costs: &[ast::Cost], between: bool| {
-        let mut option = CastOption::new(None, role);
+        let keyword = optional.and_then(|_| cast_options::named(costs));
+        let mut option = CastOption::new(keyword, role);
         let (mut price, mut terms) = (None, kir::Terms::default());
         for cost in costs {
             match cost {
@@ -833,11 +859,14 @@ pub(super) fn spell_additional(
         (costs.as_slice(), optional, cost_modifications)
     {
         let mut option = CastOption::new(None, role);
-        option.price = kir::Price(
-            (choice.options.iter())
-                .map(|costs| Ok(extra(costs, true)?.cost().clone()))
-                .collect::<Result<_, Failure>>()?,
-        );
+        let mut each = vec![];
+        for costs in &choice.options {
+            match costs.as_slice() {
+                [ast::Cost::Forage(_)] => each.extend(forage()),
+                costs => each.push(extra(costs, true)?.cost().clone()),
+            }
+        }
+        option.price = kir::Price(each);
         return Ok(vec![option]);
     }
     let mut option = extra(costs, false)?;
@@ -849,6 +878,19 @@ pub(super) fn spell_additional(
         option.less = Some(less.ok_or_else(|| unread_additional("cost-modifications"))?);
     }
     Ok(vec![option])
+}
+
+/// CR 701.61a: "Exile three cards from your graveyard or sacrifice a Food."
+pub(super) fn forage() -> [Cost; 2] {
+    let food = Pred(vec![kir::Atom::Subtype {
+        subtype: "Food".into(),
+    }]);
+    let exiled = kir::Things::new(kir::Act::Exile, Pred::default(), 3);
+    [
+        exiled.from(kir::CostCardZone::Graveyard),
+        kir::Things::new(kir::Act::Sacrifice, food, 1),
+    ]
+    .map(|things| Cost::of(None, vec![CostTerm::Things(things)]))
 }
 
 /// CR 601.2f: "This spell costs {N} less to cast for each [object] [paid]

@@ -603,6 +603,12 @@ pub(in crate::engine) fn request(
             }
             txn.pick(payment.payer, Reason::OptionalEffect, offered, 1, 1)
         }
+        PayStage::Things if let Some(total) = payment.asked().and_then(Things::total) => {
+            let cost = payment.asked().ok_or("no things to pick")?;
+            let asked = (payment.payer, chosen_cost::pick_reason(cost));
+            let eligible = payment.choices(txn)?;
+            return chosen_cost::total_pick(txn, asked, &eligible, total, None);
+        }
         PayStage::Things => {
             let cost = payment.asked().ok_or("no things to pick")?;
             let count = cost.least_count();
@@ -725,12 +731,15 @@ pub(in crate::engine) fn step(txn: &mut RulesTxn, mut payment: Paying) -> Result
             _ => return Err("invalid payment choice".into()),
         },
         (Answer::Pick { .. }, PayStage::Things) => {
-            let picked = input.objects()?;
-            let count = (payment.asked())
-                .ok_or("no things to pick")?
-                .locked_count()?;
+            let mut picked = input.objects()?;
+            picked.sort_unstable();
+            let cost = payment.asked().ok_or("no things to pick")?;
             let choices = payment.choices(txn)?;
-            if picked.len() != count as usize || !picked.iter().all(|id| choices.contains(id)) {
+            let enough = match cost.total() {
+                Some(total) => chosen_cost::reaches(txn, &picked, total, None)?,
+                None => picked.len() == cost.locked_count()? as usize,
+            };
+            if !enough || !picked.iter().all(|id| choices.contains(id)) {
                 return Err("ineligible object payment".into());
             }
             payment.picked.push(picked);

@@ -671,7 +671,7 @@ impl Site<'_> {
             // CR 607.2i, 702.33d: "if this spell was kicked", "if this
             // spell's prowl cost was paid" and "if the {1}{B} cost was paid"
             // read the spell's own declared options.
-            C::Kicked(_) | C::KeywordChoice(_) | C::AlternativeCostPaid(_)
+            C::Kicked(_) | C::KeywordChoice(_) | C::Beheld(_) | C::AlternativeCostPaid(_)
                 if self.context == Context::Spell
                     && let Some((what, paid)) = turn_facts::paid_cost_read(condition)
                     && what.is_none_or(|what| {

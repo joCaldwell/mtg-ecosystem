@@ -18,7 +18,7 @@ pub(super) fn valid_terms<A: CostNumber>(
     let battlefield = zone == FunctioningZone::Battlefield;
     let alone = terms.len() == 1 && !mana;
     let positive = |n: &CostN<A>| n.fixed().is_some_and(Quantity::is_positive);
-    let mut seen = [false; 8];
+    let mut seen = [false; 9];
     for (at, term) in terms.iter().enumerate() {
         let (slot, valid) = match term {
             CostTerm::Tap => (0, battlefield),
@@ -42,10 +42,12 @@ pub(super) fn valid_terms<A: CostNumber>(
                                 }
                         }
                         Act::Exile => zone == FunctioningZone::Graveyard,
-                        Act::Sacrifice | Act::Return => battlefield,
-                        Act::Tap => false,
+                        Act::Sacrifice | Act::Return | Act::Exert | Act::Untap => battlefield,
+                        Act::Behold | Act::Tap => false,
                     },
             ),
+            // CR 605.1a: no mana ability moves a card out of a library.
+            CostTerm::Mill(n) => (8, !immediate && positive(n)),
             // CR 602.2b, 601.2h: a hand or graveyard source pays with
             // permanents (CR 702.49a), and a graveyard one with any objects.
             CostTerm::Things(cost) => (
@@ -56,13 +58,14 @@ pub(super) fn valid_terms<A: CostNumber>(
                 } else {
                     cost.valid_counting_x() && !cost.picked_count()
                         || cost.valid_taking_all() && battlefield
-                }) && match zone {
-                    FunctioningZone::Battlefield | FunctioningZone::Graveyard => true,
-                    FunctioningZone::Hand => {
-                        cost.act != Act::Exile && cost.only_from(CostCardZone::Battlefield)
-                    }
-                    _ => false,
-                },
+                }) && (cost.act != Act::Tap || cost.together.is_none() || cost.excludes_source())
+                    && match zone {
+                        FunctioningZone::Battlefield | FunctioningZone::Graveyard => true,
+                        FunctioningZone::Hand => {
+                            cost.act != Act::Exile && cost.only_from(CostCardZone::Battlefield)
+                        }
+                        _ => false,
+                    },
             ),
             CostTerm::Player { kind, n } => (
                 3,

@@ -139,7 +139,7 @@ fn lower_casting_keyword(
             *pays = true;
         }
         "kicker" | "multikicker" | "squad" | "offspring" | "replicate" | "casualty"
-        | "conspire" | "buyback" => {
+        | "conspire" | "buyback" | "bargain" | "teamwork" => {
             let (keyword, option) = keywords::optional_cost(one, line)?;
             let source = match keyword {
                 CastKeyword::Squad | CastKeyword::Offspring => !spell_kind,
