@@ -159,14 +159,14 @@ fn provoke(block: u32) -> TriggeredAbility {
 /// CR 702.181a: "Whenever this creature attacks, create N 1/1 red Warrior
 /// creature tokens. Those tokens enter tapped and attacking. Sacrifice them
 /// at the beginning of the next end step."
-fn mobilize(n: u32, block: u32) -> TriggeredAbility {
+fn mobilize(n: Amount, block: u32) -> TriggeredAbility {
     use kir::{Node, SetExpr};
     let you = PlayerExpr::you(Context::Triggered);
     let one = || Quantity::from(1);
     let tokens = Node::Do(Verb::CreateTokens {
         controller: you.clone(),
         parts: vec![kir::TokenPart {
-            count: Amount::fixed(i64::from(n)),
+            count: n,
             token: kir::TokenSpec::Recipe(TokenRecipe::creature(
                 vec![Color::R],
                 vec!["Warrior".into()],
@@ -430,7 +430,7 @@ pub(super) fn combat_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
             }
         }
         "mentor" => return made(mentor(block)),
-        "mobilize" => return made(mobilize(n, block)),
+        "mobilize" => return made(mobilize(i.number()?, block)),
         "provoke" => return made(provoke(block)),
         "flanking" => return made(TriggeredAbility::flanking(block)),
         "decayed" => return made(TriggeredAbility::decayed(block)),

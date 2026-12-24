@@ -286,8 +286,8 @@ fn row(name: K) -> Option<Row> {
         | K::Mentor
         | K::Myriad
         | K::Training => creature(NONE, combat_trigger),
-        K::Firebending => creature(NUMBER_OR_X, combat_trigger),
-        K::Frenzy | K::Mobilize | K::Poisonous => creature(NUMBER, combat_trigger),
+        K::Firebending | K::Mobilize => creature(NUMBER_OR_X, combat_trigger),
+        K::Frenzy | K::Poisonous => creature(NUMBER, combat_trigger),
         K::Ingest | K::Provoke => creature(NONE, combat_trigger),
         K::Exalted => permanent(NONE, combat_trigger),
         K::Prowess => creature(NONE, cast_trigger),
