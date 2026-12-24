@@ -160,8 +160,7 @@ try {
   const list = page.getByRole("region", { name: "Deck list" });
   const tabs = page.getByRole("navigation", { name: "Deck panel views" });
   await tabs.getByRole("button", { name: "History" }).click();
-  await page.getByRole("combobox", { name: "Group the list" }).click();
-  await page.getByRole("option", { name: "Card type" }).click();
+  await page.getByRole("group", { name: "Group the list" }).getByRole("button", { name: "Type" }).click();
   const review = page.getByRole("button", { name: "Review 5 changes" }).filter({ visible: true }).first();
   await review.waitFor();
   if (out) await shoot(page, join(out, "deck-review-header-1280.png"), { full: false });
