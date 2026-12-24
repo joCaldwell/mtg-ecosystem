@@ -1,0 +1,105 @@
+//! CR 608.2c-d, 700.3: what the bot answers when a resolving spell or ability asks it something.
+use mtg_core::testkit::*;
+use mtg_sim::policy::{Policy, PolicyMemory};
+use mtg_witness::{exec, record, setup};
+
+/// Sets the board up, performs `steps`, and settles the stack: every seat
+/// passes at priority, and the bot answers everything else for all of them.
+fn bots_settle(cards: &[&str], board: &str, steps: &str, checks: &str) {
+    let mut g = setup(cards, board);
+    exec(&mut g, steps);
+    let prepared = g.prepared.clone();
+    let mut bots = [(); 4].map(|()| PolicyMemory::default());
+    while !g.state.rules.stack.is_empty() {
+        let d = g.req();
+        let answer = match d.reason {
+            Reason::Priority => d
+                .pick_one(&Candidate::Action {
+                    action: Action::Pass,
+                })
+                .unwrap(),
+            _ => bots[d.player.0 as usize]
+                .choose(
+                    &prepared.catalog,
+                    Policy::Develop,
+                    &g.observe_seat(d.player.0),
+                )
+                .unwrap(),
+        };
+        g.reply(&d, answer);
+    }
+    exec(&mut g, checks);
+}
+
+#[test]
+fn bots_take_what_is_free_and_split_piles_evenly() {
+    let study = &[record!("53236dd7-845a-444c-96d5-f41ed7325d8f")][..];
+    let cast = "0H Grizzly Bears; 0B Forest*2; 1B Rhystic Study";
+    for (cards, board, steps, checks) in [
+        // Their own draw, but not from an empty library (CR 104.3c).
+        (
+            study,
+            format!("any; {cast}; libs Island*3"),
+            "cast 0; pay 1,2",
+            "chk hand 1=1; chk hand 0=0",
+        ),
+        (
+            study,
+            format!("any; empty; {cast}"),
+            "cast 0; pay 1,2",
+            "chk hand 1=0",
+        ),
+        // CR 107.1c: as many of the three as the library has.
+        (
+            &[record!("8ccb3bca-73da-450d-a9d0-61d3e2bd05a5")],
+            "any; empty; 0H Indentured Djinn; 0B Island*3; 0L Island*3; 1L Island*4; 2L Island*2"
+                .into(),
+            "cast 0; pay 1,2,3",
+            "chk hand 0=0; chk hand 1=3; chk hand 2=2; chk hand 3=0",
+        ),
+        // Each player's own lands (CR 101.4).
+        (
+            &[
+                record!("fa9677d2-1535-4c57-baa8-c0408e15da47"),
+                record!("938b4e2c-88d9-4637-bc00-e228920c9a78"),
+            ],
+            "any; empty; 0B Veteran Explorer; 0H Murder; 0B Swamp*3; 0L Forest*2; 1L Island*2"
+                .into(),
+            "cast 1; t 0; pay 2..=4",
+            "chk zone 5=B; chk zone 6=B; chk zone 7=B; chk zone 8=B",
+        ),
+        // The draw is free, the discard it leads to isn't.
+        (
+            &[record!("49136bdc-bc50-49a2-999a-1ef9c16ea130")],
+            "any; 0B Smuggler's Copter; 0B Grizzly Bears; 0H Forest; libs Island*3".into(),
+            "act 0; pickc 1; settle; atk 0->1",
+            "chk hand 0=1; chk gy 0=0",
+        ),
+        // CR 733.2a: one ability gets fifty yeses a turn, of these sixty.
+        (
+            &[
+                record!("045a9d3d-c20d-427f-a77b-0bffc6f55526"),
+                record!("30aa362b-7ab1-486e-9802-1171e0dc2416"),
+            ],
+            "life 0=60; 0H Storm Herd; 0B Plains*10; 0B Soul's Attendant".into(),
+            "cast 0; pay 1..=10",
+            "chk life 0=110",
+        ),
+        // CR 608.2d: "up to one" spares the bot's own creature, not a better one of theirs.
+        (
+            &[record!("14104a52-c4e8-4755-8196-7fa5c5a35f36")],
+            "any; 0H Duneblast; 0B Plains*5; 0B Swamp; 0B Forest; 0B Storm Crow; 1B Grizzly Bears"
+                .into(),
+            "cast 0; pay 1..=7",
+            "chk zone 8=B; chk zone 9=G1",
+        ),
+        (
+            &[record!("437b2dab-15e0-4b9a-a204-58622d37a3b3")],
+            "any; empty; 0H Fact or Fiction; 0B Island*4; 0L Grizzly Bears; 0L Island*4".into(),
+            "cast 0; pay 1..=4",
+            "chk hand 0=3; chk gy 0=3",
+        ),
+    ] {
+        bots_settle(cards, &board, steps, checks);
+    }
+}

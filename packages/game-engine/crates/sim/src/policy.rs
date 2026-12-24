@@ -205,6 +205,9 @@ pub struct PolicyMemory {
     /// CR 508.1h, 509.1d: retry a failed declaration without offering to
     /// pay again. Extra combats and the other declaration remain independent.
     taxed_declaration: Option<(u64, usize, TurnStep, PlayerId)>,
+    /// This turn's yeses to a resolving "may", each with its seat, card and
+    /// instruction.
+    said_yes: Vec<(u64, PlayerId, String, Option<u32>)>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum PaymentAction {
@@ -415,9 +418,18 @@ fn preferred_picks(
     rules: &[JointRule],
     preferred: impl IntoIterator<Item = u32>,
 ) -> Result<Answer, String> {
+    picks_up_to(slots, rules, preferred, slots[0].min)
+}
+/// [`preferred_picks`], with `most` of them in the first slot.
+fn picks_up_to(
+    slots: &[Slot],
+    rules: &[JointRule],
+    preferred: impl IntoIterator<Item = u32>,
+    most: u32,
+) -> Result<Answer, String> {
     let mut picks = vec![vec![]; slots.len()];
     for id in preferred {
-        if picks[0].len() < slots[0].min as usize && pick_permits(rules, &slots[0], &picks, 0, id) {
+        if picks[0].len() < most as usize && pick_permits(rules, &slots[0], &picks, 0, id) {
             picks[0].push(id);
             if !pick_feasible(slots, rules, &mut picks, 0) {
                 picks[0].pop();
@@ -476,6 +488,10 @@ impl Strategy<'_> {
     ) -> Result<Answer, String> {
         let v = &o.view;
         let d = o.decision.as_ref().ok_or("missing match decision")?;
+        // The instruction whose choice this is.
+        let block = (o.decision_context.as_ref())
+            .and_then(|context| context.instruction.as_ref())
+            .map(|instruction| instruction.source_block);
         // An acting seat knows its original deck roster.
         let own_deck = || {
             game.into_iter()
@@ -628,32 +644,19 @@ impl Strategy<'_> {
             {
                 flag(d, Flag::Decline)?
             }
-            // CR 107.1c: an "up to N" draw takes all or none.
+            // CR 107.1c, 104.3c: an "up to N" draw takes what the library has.
             (Reason::OptionalResolution { .. }, Shape::Number { min, max }) => Answer::Number {
                 value: match max {
-                    Some(max)
-                        if self.optional_effect(
-                            v,
-                            o.decision_context
-                                .as_ref()
-                                .and_then(|c| c.instruction.as_ref())
-                                .map(|i| i.source_block),
-                        ) =>
-                    {
-                        max.clone()
+                    Some(max) if self.optional_effect(v, block) => {
+                        let library = Quantity::from(self.library_count(v) as i64);
+                        max.clone().min(library).max(min.clone())
                     }
                     _ => min.clone(),
                 },
             },
             (Reason::OptionalEffect | Reason::OptionalResolution { .. }, _) => flag(
                 d,
-                if self.optional_effect(
-                    v,
-                    o.decision_context
-                        .as_ref()
-                        .and_then(|c| c.instruction.as_ref())
-                        .map(|i| i.source_block),
-                ) {
+                if self.optional_effect(v, block) {
                     Flag::Accept
                 } else {
                     Flag::Decline
@@ -1267,7 +1270,6 @@ impl Strategy<'_> {
                 Reason::SearchLibrary
                 | Reason::SearchSplitBattlefield
                 | Reason::ChooseInspected
-                | Reason::SeparatePiles
                 | Reason::ResolveCardChoice
                 | Reason::ChooseForEach { .. },
                 Shape::Pick { slots, .. },
@@ -1277,6 +1279,17 @@ impl Strategy<'_> {
                     .map(|s| s.allowed.iter().take(s.max as usize).copied().collect())
                     .collect(),
             },
+            (Reason::SeparatePiles, Shape::Pick { slots, .. }) => Answer::Pick {
+                picks: slots
+                    .iter()
+                    .map(|s| self.even_pile(v, d, &s.allowed))
+                    .collect(),
+            },
+            // CR 608.2d: "up to" names its own as far as that helps them.
+            (Reason::ResolveEntityChoice, Shape::Pick { slots, rules }) => {
+                let named = self.worth_naming(v, block, d);
+                picks_up_to(slots, rules, named, slots[0].max)?
+            }
             // CR 601.2b: announce only the optional cost the cast planned
             // from an engine quote, and one of a required choice in any case.
             (Reason::AdditionalCosts, Shape::Pick { slots, .. }) => {
@@ -1324,8 +1337,7 @@ impl Strategy<'_> {
                 Reason::Discard
                 | Reason::ChosenObjectCost { .. }
                 | Reason::ResolveDiscard
-                | Reason::LibraryPartition { .. }
-                | Reason::ResolveEntityChoice,
+                | Reason::LibraryPartition { .. },
                 Shape::Pick { slots, rules },
             ) => preferred_picks(slots, rules, [])?,
             _ => return Err("unrecognized policy decision".into()),
