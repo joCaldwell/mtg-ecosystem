@@ -120,8 +120,10 @@ export function useStackDecision({ identity, current, ordering, choosing, replac
     const on = option.hit ? option.hit.source : option.handle, gone = option.hit && printed.get(effectOracle(option.hit.effect) ?? '');
     return (on ? cardAt(on) : undefined) ?? (gone && { face: { name: gone.name, image: decisionImage(undefined, gone) } });
   };
-  const effects = open && replacing && offers.every(sourceCard)
-    ? offers.map((option) => { const card = sourceCard(option)!;
+  // The card asked about stands for its own effect (rebound), which names no source.
+  const shownBy = (option: TableOption) => sourceCard(option) ?? (choosing?.subject?.handle && offers.some(sourceCard) ? cardAt(choosing.subject.handle) : undefined);
+  const effects = open && replacing && offers.every(shownBy)
+    ? offers.map((option) => { const card = shownBy(option)!;
       // A hit says what it comes to first ("Colossal Dreadmaw · 6 → 0 to you"); the card above names the effect.
       const lead = option.hit && [card.face.name, option.hit.line].find((name) => name && option.label.startsWith(`${name} · `));
       const lines = option.hit ? [[lead ? option.label.slice(lead.length + 3) : option.label, option.detail].filter(Boolean).join('. ')] : [(!outcomes && option.detail) || option.label];
