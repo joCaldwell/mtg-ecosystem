@@ -205,7 +205,7 @@ impl Published {
             // Shown only in the turn, which the reuse path refreshes.
             turn_order: _,
             mana_ability_uses,
-            activation_uses: _,
+            activation_uses,
             trigger_uses: _,
             action_uses: _,
             tokens,
@@ -286,6 +286,7 @@ impl Published {
             && *linked_exile == was.linked_exile
             && *match_state == was.match_state
             && *mana_ability_uses == was.mana_ability_uses
+            && *activation_uses == was.activation_uses
             && *assign_as_unblocked == was.assign_as_unblocked
             && *damage_choices == was.damage_choices
             && *defender_damage_choices == was.defender_damage_choices

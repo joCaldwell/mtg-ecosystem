@@ -3,16 +3,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use mtg_contracts::{
-    Definition, Duration,
+    Definition, Duration, KeywordAbility, KeywordList, StaticAbility,
     kir::{Amount, CounterKind, PermissionRider, Scope, StaticEffect},
 };
 
 use super::{CopyAdditions, EntryCopy, EntryModifiers, ProspectiveEntry, ProspectiveEntryState};
 use crate::engine::{
     Characteristics, CopiedValues, CopyEnd, FaceDown, Object, ObjectId, PlayerId, Quantity,
-    RuleError, RulesTxn, StackInstance, TargetEntity, Zone, condition, copiable_identity,
-    history_query, kir, replacement, spell_gifts, tokens,
+    ResolvedChange, ResolvedEffectKind, RuleError, RulesTxn, StackInstance, TargetEntity, Zone,
+    condition, copiable_identity, history_query, kir, replacement, spell_gifts, tokens,
 };
+use crate::query::GrantedRef;
 
 impl RulesTxn {
     /// CR 614.12: evaluate just this entrant on the common prior battlefield.
@@ -320,7 +321,7 @@ fn apply_entry_replacements(
     }
     // CR 122.6, 614.1c: the effect's counters join the entrant's own in
     // one placement per kind, whether or not the entrant has entry statics.
-    for (kind, count) in modifiers.counters {
+    for (kind, count) in modifiers.counters.iter().chain(&modifiers.given) {
         counters.entry(kind.clone()).or_default().add(count);
     }
     // CR 400.7d, 707.10: only the cast spell that became this permanent
@@ -415,6 +416,36 @@ pub(in crate::engine) fn place_entry_counters(
     Ok(applied)
 }
 
+/// CR 614.12: the abilities other effects give `entrant` that change how it
+/// enters, as it would exist on the battlefield.
+fn given_entry_statics(
+    txn: &RulesTxn,
+    previous: ObjectId,
+    entrant: &Object,
+    token: Option<&tokens::TokenIdentity>,
+) -> Result<Vec<StaticAbility>, String> {
+    let summary = txn.static_summary();
+    let of_spell = || {
+        txn.state.rules.effects.iter().any(|effect| {
+            matches!(&effect.kind, ResolvedEffectKind::Continuous { targets, changes, .. }
+                if targets.contains(&previous)
+                    && changes.iter().any(|c| matches!(c, ResolvedChange::GrantAbility { .. })))
+        })
+    };
+    if !summary.unresolved && !summary.grants_entry && !of_spell() {
+        return Ok(vec![]);
+    }
+    let preview = entry_preview(txn, entrant, token)?;
+    let given = preview.granted_abilities(entrant.id, None)?;
+    Ok(given
+        .into_iter()
+        .filter_map(|(_, ability)| match ability {
+            GrantedRef::Static(a) if a.held_keywords().is_none() => Some(a.clone()),
+            _ => None,
+        })
+        .collect())
+}
+
 /// The entrant's own entry statics: its entry choice and the counters it
 /// enters with (CR 614.1c, 614.12, 715.3a).
 fn own_entry_statics(
@@ -426,7 +457,9 @@ fn own_entry_statics(
     token: Option<&tokens::TokenIdentity>,
     counters: &mut BTreeMap<CounterKind, Quantity>,
 ) -> Result<(), RuleError> {
-    if !definition.characteristics.is_saga()
+    let given = given_entry_statics(txn, previous, entrant, token)?;
+    if given.is_empty()
+        && !definition.characteristics.is_saga()
         && !definition.static_abilities.iter().any(|ability| {
             matches!(
                 ability.effect,
@@ -444,10 +477,12 @@ fn own_entry_statics(
         return Ok(());
     }
     let prospective = txn.prospective_entry(entrant, token)?;
-    if prospective.printed_abilities_lost {
+    let lost = prospective.printed_abilities_lost;
+    if lost && given.is_empty() {
         return Ok(());
     }
     if !modifiers.tapped
+        && !lost
         && let Some(choice) = RulesTxn::printed_entry_choice(definition)
     {
         // CR 614.12a: an independently forced tapped entry doesn't cancel
@@ -462,7 +497,7 @@ fn own_entry_statics(
     }
     // CR 614.12: the choice belongs to this incoming incarnation. Any
     // unanswered request suspends the entire entry transaction.
-    if let Some(choice) = definition.entry_choice() {
+    if !lost && let Some(choice) = definition.entry_choice() {
         let shown = txn
             .current(previous)
             .ok()
@@ -477,14 +512,21 @@ fn own_entry_statics(
     }
     // CR 122.6, 614.1c, 715.3a: these counters are part of the entry,
     // one contained placement per kind.
-    for ability in &definition.static_abilities {
+    let printed = match lost {
+        true => &[][..],
+        false => &definition.static_abilities,
+    };
+    for (instance, ability) in printed.iter().chain(&given).enumerate() {
+        let mut instead = None;
         let (kind, count) = match &ability.effect {
             StaticEffect::EntersWithCounters {
                 affects: Scope::Source,
                 kind,
                 amount,
                 condition,
+                otherwise,
             } => {
+                instead = otherwise.as_ref();
                 // CR 400.7d, 614.12: only this entrant's spell can supply a
                 // cast. Spell copies carry choices without a cast.
                 let cast = resolving_cast(txn, previous, modifiers)?.map(|spell| spell.id);
@@ -500,7 +542,7 @@ fn own_entry_statics(
                 };
                 if let Some(condition) = condition {
                     let (query, cmp, value, positive) = condition
-                        .entry_cast_test()
+                        .entry_history_test()
                         .ok_or("invalid entry counter condition")?;
                     if condition::compare(&history(query)?, cmp, value) != positive {
                         continue;
@@ -536,11 +578,30 @@ fn own_entry_statics(
             }
             _ => continue,
         };
+        // CR 614.12a, 702.136b: each such ability asks before it enters.
+        if let Some(otherwise) = instead {
+            let question = kir::EntryQuestion::Counters {
+                entrant: previous,
+                counter: kind.clone(),
+                count: count.clone(),
+                otherwise: otherwise.clone(),
+                instance: u32::try_from(instance).map_err(|_| "entry static limit")?,
+            };
+            let kir::EntryAnswer::Counters { taken } =
+                txn.token_entry_answer(previous, entrant.controller, question)?
+            else {
+                return Err("expected an answer about entry counters".into());
+            };
+            if !taken {
+                entrant.entry_haste |= otherwise.has(KeywordAbility::Haste);
+                continue;
+            }
+        }
         if count > Quantity::zero() {
             counters.entry(kind.clone()).or_default().add(&count);
         }
     }
-    if prospective.characteristics.is_saga() {
+    if !lost && prospective.characteristics.is_saga() {
         counters
             .entry(CounterKind::Lore)
             .or_default()

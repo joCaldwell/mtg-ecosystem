@@ -33,8 +33,8 @@
 //! Pinned Comprehensive Rules 2026-11-06:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::{
-    Capability, CardKind, CastOption, CastOptionKey, Color, KeywordAbility, PaidOptions, Quantity,
-    TargetDomain, TargetSpec, TokenRecipe,
+    Capability, CardKind, CastOption, CastOptionKey, Color, Keyword, KeywordAbility, KeywordList,
+    PaidOptions, Quantity, TargetDomain, TargetSpec, TokenRecipe,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

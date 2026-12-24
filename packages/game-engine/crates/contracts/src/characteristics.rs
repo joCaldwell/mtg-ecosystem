@@ -22,6 +22,20 @@ pub enum Color {
     C,
 }
 
+impl Color {
+    /// CR 105.1: its name in rules text.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::W => "white",
+            Self::U => "blue",
+            Self::B => "black",
+            Self::R => "red",
+            Self::G => "green",
+            Self::C => "colorless",
+        }
+    }
+}
+
 /// Mana of a cost that only some mana pays, and that no color says: {S}
 /// (CR 107.4h), or what "Spend only [mana]" covers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

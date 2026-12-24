@@ -464,9 +464,19 @@ impl Cond {
         }
     }
 
+    /// CR 614.12: what a fixed entry placement can read of the past: the
+    /// entrant's own cast, or damage dealt to opponents this turn. The
+    /// placement happens if the comparison comes out as the last value says.
+    pub fn entry_history_test(&self) -> Option<(&HistoryQuery, Cmp, &Quantity, bool)> {
+        self.entry_cast_test().or_else(|| {
+            let (query, cmp, value) = HistoryQuery::compared(self)?;
+            (query.entry_damage() && cmp == Cmp::AtLeast && *value == Quantity::from(1))
+                .then_some((query, cmp, value, true))
+        })
+    }
+
     /// CR 400.7d, 614.12: only an entry placement reads this cast test. The
-    /// ordinary entry site has no completing spell binding. The placement
-    /// happens if the comparison comes out as the last value says.
+    /// ordinary entry site has no completing spell binding.
     pub fn entry_cast_test(&self) -> Option<(&HistoryQuery, Cmp, &Quantity, bool)> {
         let (test, positive) = match self {
             Cond::Not { condition } => (condition.as_ref(), false),

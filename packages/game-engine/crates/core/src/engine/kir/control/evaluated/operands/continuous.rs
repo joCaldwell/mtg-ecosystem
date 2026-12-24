@@ -1,5 +1,6 @@
 //! Nested continuous effects, play permissions, and nested resolution effects.
 
+use mtg_contracts::Keyword;
 use mtg_contracts::kir::{
     Amount, Change, ChangeOp, ChosenValue, ColorsValue, Evaluated, Fixed, Lasting, PlayerExpr, Ref,
     Resolved, SetExpr, SubtypeFamily, SubtypesValue, Verb, ZoneExpr,
@@ -128,6 +129,7 @@ fn grant_play(
     let Evaluated::GrantPlay {
         what,
         action,
+        holder,
         cost,
         spend,
         until,
@@ -172,6 +174,7 @@ fn grant_play(
             cost: cost.cloned(),
             spend,
             action,
+            holder,
         },
         until,
         block,
@@ -314,7 +317,7 @@ fn resolve_nested_change(
                     .iter()
                     .map(|c| {
                         mtg_contracts::fixed_color_protection::keyword_for_color(*c)
-                            .copied()
+                            .map(|keyword| Keyword::from(*keyword))
                             .ok_or("protection colour")
                     })
                     .collect::<Result<_, _>>()?,

@@ -174,29 +174,29 @@ pub(in crate::compose) fn plot(
 }
 
 /// CR 702.62a: "Suspend N—[cost]" exiles this card from its owner's hand
-/// face up with N time counters ([`HandExileTiming::CouldBeginToCast`]),
-/// and is the two exile triggers counting them down to a free play.
+/// face up with N time counters ([`HandExileTiming::CouldBeginToCast`]).
 pub(in crate::compose) fn suspend(
     keyword: &ast::KeywordInstance,
-    block: u32,
     text: &str,
-) -> Result<(HandExileAction, [TriggeredAbility; 2]), Failure> {
+) -> Result<HandExileAction, Failure> {
     let amount = amount(keyword).ok_or_else(|| unsupported("keyword", "keyword:suspend:amount"))?;
-    let cost = spelled_keyword_mana(keyword, &format!("Suspend {amount}—"), text)?;
-    Ok((
-        HandExileAction {
-            cost,
-            timing: HandExileTiming::CouldBeginToCast,
-            exiled: HandExiled::WithCounters {
-                counter: kir::CounterKind::Time,
-                amount,
-            },
+    Ok(HandExileAction {
+        cost: spelled_keyword_mana(keyword, &format!("Suspend {amount}—"), text)?,
+        timing: HandExileTiming::CouldBeginToCast,
+        exiled: HandExiled::WithCounters {
+            counter: kir::CounterKind::Time,
+            amount,
         },
-        [
-            TriggeredAbility::suspend_upkeep(block),
-            TriggeredAbility::suspend_last_counter(block),
-        ],
-    ))
+    })
+}
+
+/// CR 702.62a: suspend's two exile triggers count its time counters down to
+/// a free play.
+pub(super) fn suspended(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
+    Ok(vec![
+        Piece::Triggered(TriggeredAbility::suspend_upkeep(i.block)),
+        Piece::Triggered(TriggeredAbility::suspend_last_counter(i.block)),
+    ])
 }
 
 /// A keyword's single mana cost as printed, when it has exactly one.
@@ -269,6 +269,11 @@ pub(in crate::compose) fn permanent_cost(
     })
 }
 
+/// The printed numbers from two.
+pub(super) const NUMBERS: [&str; 9] = [
+    "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+];
+
 /// CR 702.138a: "Escape—[mana], Exile [N] other cards from your
 /// graveyard.", printed exactly; other escape costs reject.
 pub(in crate::compose) fn escape(
@@ -291,9 +296,6 @@ pub(in crate::compose) fn escape(
     else {
         return Err(reject());
     };
-    let words = [
-        "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
-    ];
     let (filter, count) = costs::chosen_objects(what)
         .filter(|(_, n)| (2..=10).contains(n))
         .ok_or_else(reject)?;
@@ -307,7 +309,7 @@ pub(in crate::compose) fn escape(
             != format!(
                 "Escape\u{2014}{}, Exile {} other cards from your graveyard.",
                 printed_mana(symbols),
-                words[count as usize - 2]
+                NUMBERS[count as usize - 2]
             )
     {
         return Err(reject());

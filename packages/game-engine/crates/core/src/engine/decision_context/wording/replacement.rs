@@ -195,7 +195,7 @@ pub(super) fn entering(txn: &RulesTxn, viewer: PlayerId, frame: &Frame) -> Optio
     let (ReplacementChoice::EntryCopy { .. }
     | ReplacementChoice::Entry { .. }
     | ReplacementChoice::EntryQuestion {
-        question: kir::EntryQuestion::Give { .. },
+        question: kir::EntryQuestion::Give { .. } | kir::EntryQuestion::Counters { .. },
     }) = &request.choice
     else {
         return None;

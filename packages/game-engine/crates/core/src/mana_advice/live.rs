@@ -1608,7 +1608,7 @@ fn cost_limit<'t, A: 't>(
                     | ChosenCostAction::Sacrifice
                     | ChosenCostAction::ReturnToHand
                     | ChosenCostAction::Exile {
-                        from: CostCardZone::Battlefield,
+                        from: CostCardZone::Battlefield | CostCardZone::BattlefieldOrGraveyard,
                     } => filter.map_or(Limit::Plain, chosen),
                 }
             }

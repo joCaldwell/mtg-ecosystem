@@ -1,6 +1,7 @@
 //! CR 601.2g–h, 605.3 and 611.3a. Shared predicates over printed effects
 //! for payment plans and the funding proof. No access to hidden game state.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+use mtg_contracts::KeywordList;
 use mtg_contracts::kir::{
     ActivationProhibition, Amount, Atom, Change, ChangeOp, Cmp, Cond, EventChange, EventPattern,
     GrantedAbility, HistoryEvent, Lasting, Measure, Open, PlayerAction, PlayerExpr,
@@ -107,8 +108,11 @@ pub(crate) fn static_interference(
                         }
                         GrantedAbility::Activated(_) => false,
                         // CR 611.3a: a tap can end the holder's own condition.
-                        GrantedAbility::Keywords(held) => {
-                            board.haste_matters && held.keywords.contains(&KeywordAbility::Haste)
+                        GrantedAbility::Static(given) => {
+                            board.haste_matters
+                                && given
+                                    .held_keywords()
+                                    .is_some_and(|(held, _)| held.has(KeywordAbility::Haste))
                         }
                     },
                     // CR 607.2a: no payment changes the linked cards, so only
@@ -133,14 +137,24 @@ pub(crate) fn static_interference(
                     | Change::SetPowerToughness { .. } => moves_power,
                     // CR 702.16: protection never changes what a tap can do.
                     Change::ColorProtection { .. } | Change::QualityProtection { .. } => false,
-                    Change::AddKeywords { keywords }
-                    | Change::RemoveKeywords { keywords }
-                    | Change::ForbidKeywords { keywords } => {
-                        charge(keywords.len())?;
+                    Change::AddKeywords { .. }
+                    | Change::RemoveKeywords { .. }
+                    | Change::ForbidKeywords { .. } => {
+                        let (count, haste) = match change {
+                            Change::AddKeywords { keywords } => {
+                                (keywords.len(), keywords.has(KeywordAbility::Haste))
+                            }
+                            Change::RemoveKeywords { keywords }
+                            | Change::ForbidKeywords { keywords } => {
+                                (keywords.len(), keywords.contains(&KeywordAbility::Haste))
+                            }
+                            _ => (0, false),
+                        };
+                        charge(count)?;
                         // CR 611.3a: a sacrificed holder takes its haste along.
                         (reaches_source || holder == Holder::Source { leaves: true })
                             && board.haste_matters
-                            && keywords.contains(&KeywordAbility::Haste)
+                            && haste
                     }
                 };
                 if interferes {
@@ -476,7 +490,7 @@ pub(crate) fn taps_keep(filter: &Pred) -> Option<bool> {
 /// but to size, protection or other keywords.
 pub(crate) fn gives_mana_from_graveyard(definition: &Definition) -> bool {
     let raises = |change: &Change| match change {
-        Change::AddKeywords { keywords } => keywords.contains(&KeywordAbility::Haste),
+        Change::AddKeywords { keywords } => keywords.has(KeywordAbility::Haste),
         Change::PowerToughness { .. }
         | Change::SwitchPowerToughness
         | Change::SetPowerToughness { .. }
@@ -512,6 +526,7 @@ fn atom_stable(atom: &Atom, counters_move: bool) -> bool {
         | Atom::NotToken
         | Atom::Basic
         | Atom::NotBasic
+        | Atom::Snow
         | Atom::Legendary
         | Atom::NotLegendary
         | Atom::FaceUp

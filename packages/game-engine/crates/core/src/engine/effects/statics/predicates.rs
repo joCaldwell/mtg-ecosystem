@@ -1,4 +1,5 @@
 //! Static-effect and declaration filter matching (`Holder`, `StaticObject`, `static_predicate`, and scope helpers).
+use mtg_contracts::KeywordList;
 use mtg_contracts::kir::{Amount, Atom, Cmp, Pred, Ref, Scope};
 use mtg_contracts::{Characteristics, Color, KeywordAbility, Quantity};
 
@@ -290,9 +291,8 @@ impl crate::query::ObjectFacts for StaticObject<'_> {
             .map(|_| std::borrow::Cow::Borrowed(self.characteristics))
     }
     fn has_keyword(&self, keyword: KeywordAbility) -> crate::query::Tri {
-        self.keywords.map_or(crate::query::Tri::Unknown, |kw| {
-            kw.contains(&keyword).into()
-        })
+        self.keywords
+            .map_or(crate::query::Tri::Unknown, |kw| kw.has_any(keyword).into())
     }
     fn controller_is_live(&self) -> crate::query::Tri {
         self.txn.is_live(self.controller).into()

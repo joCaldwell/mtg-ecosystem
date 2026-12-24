@@ -5,7 +5,7 @@ use super::*;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CostContribution {
-    pub abilities: Vec<crate::ActivationKeyword>,
+    pub abilities: Vec<KeywordAbility>,
     pub value: ContributionValue,
 }
 
@@ -19,7 +19,7 @@ pub enum ContributionValue {
 
 impl CostContribution {
     pub fn valid(&self) -> bool {
-        use crate::ActivationKeyword::{Crew, Saddle};
+        use KeywordAbility::{Crew, Saddle};
         matches!(self.abilities.as_slice(), [Crew] | [Crew, Saddle])
             && match &self.value {
                 ContributionValue::PowerPlus { amount } => *amount > Quantity::zero(),

@@ -8,7 +8,8 @@
 //! - `entry`: battlefield entry hosts, entry question offers/answers/validation, and group commits.
 //! - `search_group`: grouped library-search offer and answer rules.
 use super::super::*;
-use mtg_contracts::kir::{SearchGroup, SearchSpec, SelectionZone};
+use mtg_contracts::Keyword;
+use mtg_contracts::kir::{CounterKind, SearchGroup, SearchSpec, SelectionZone};
 
 mod entry;
 mod search_group;
@@ -70,6 +71,16 @@ pub enum EntryQuestion {
         cost: mtg_contracts::ChosenObjectCost,
         optional: bool,
     },
+    /// CR 614.12a: whether an entrant takes these counters, or has the
+    /// keywords instead. `instance` tells apart two abilities that ask the
+    /// same.
+    Counters {
+        entrant: ObjectId,
+        counter: CounterKind,
+        count: Quantity,
+        otherwise: Vec<Keyword>,
+        instance: u32,
+    },
     /// CR 508.4: what an entrant put onto the battlefield attacking attacks.
     Attack {
         entrant: ObjectId,
@@ -86,6 +97,7 @@ pub enum EntryAnswer {
     Pay { pays: bool },
     Reveal { card: Option<ObjectId> },
     Give { objects: Vec<ObjectId> },
+    Counters { taken: bool },
     Attack { defender: AttackDefender },
 }
 

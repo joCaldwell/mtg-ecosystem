@@ -343,10 +343,7 @@ pub(in super::super) fn sentence_payment(
 
 /// CR 118.12a: a sentence or keyword offers one term. Only a mana
 /// requirement can incorporate a bound X (CR 107.3).
-pub(in super::super) fn payment(
-    term: CostTerm,
-    x: Option<kir::Amount>,
-) -> Result<ResolutionCost, Failure> {
+fn payment(term: CostTerm, x: Option<kir::Amount>) -> Result<ResolutionCost, Failure> {
     Ok(match (term, x) {
         (CostTerm::Mana { cost }, None) => ResolutionCost::mana(cost),
         (CostTerm::Mana { cost }, Some(x)) => ResolutionCost::mana(kir::ManaRequirement {

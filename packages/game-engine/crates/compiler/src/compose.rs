@@ -68,7 +68,7 @@ use quoted::{
     QuotedSite, ResolvingQuotes, granted_keyword, quoted_abilities, quoted_ability, quoted_path,
     replaced_draw,
 };
-pub(crate) use quoted::{resolving_quoted, token_labels};
+pub(crate) use quoted::{TokenText, resolving_quoted, token_labels};
 
 /// Facts about the printed card that block tables may consult. A table never
 /// sees sibling blocks, so a row cannot depend on the rest of the card.
@@ -310,7 +310,7 @@ fn control_env<'a>(
         // Definition admission decides it, as for X.
         divided: true,
         single_cost_object: false,
-        exiles_graveyard_source: false,
+        exiles_source: false,
         chosen_counter_removal: false,
         granted: false,
     }
@@ -474,17 +474,7 @@ fn compose_text(
         .pop()
         .ok_or_else(|| invalid("faces", "no lowered face"))?;
     if let Some(mut back) = back {
-        let keywords: Vec<_> = front
-            .keywords
-            .iter()
-            .chain(&back.keywords)
-            .copied()
-            .collect();
-        keywords::printed(
-            &card.source,
-            &keywords,
-            !front.protection_qualities.is_empty() || !back.protection_qualities.is_empty(),
-        )?;
+        keywords::printed(&card.source, &front, Some(&back))?;
         match card.layout {
             // CR 202.3b, 712.6d: the back face's mana value uses the front
             // face's mana cost.
@@ -531,7 +521,7 @@ fn compose_text(
         }
         front.capabilities = front.requirements();
     } else {
-        keywords::printed_with_grants(&card.source, &front)?;
+        keywords::printed(&card.source, &front, None)?;
     }
     Ok(front)
 }

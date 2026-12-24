@@ -498,7 +498,7 @@ fn ending_interferes(
         | ResolvedChange::SetPowerToughness { .. }
         | ResolvedChange::SwitchPowerToughness => board.reads_pt,
         ResolvedChange::AddKeywords { keywords } => {
-            proof && board.haste_matters && keywords.contains(&KeywordAbility::Haste)
+            proof && board.haste_matters && keywords.has(KeywordAbility::Haste)
         }
         ResolvedChange::RemoveKeywords { keywords }
         | ResolvedChange::ForbidKeywords { keywords } => {

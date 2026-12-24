@@ -325,10 +325,9 @@ pub fn encode(
             n[column] = n[column].saturating_add(int(&counter.count));
         }
         for k in &o.keywords {
-            if let Ok(kw) = serde_json::from_value::<mtg_contracts::KeywordAbility>(
-                serde_json::Value::String(k.clone()),
-            ) {
-                let bit = kw as usize;
+            // Two words hold the names up to this one; the restrictions follow.
+            if k.name <= mtg_contracts::KeywordAbility::Suspend {
+                let bit = k.name as usize;
                 n[11 + bit / 32] |= 1 << (bit % 32);
             }
         }

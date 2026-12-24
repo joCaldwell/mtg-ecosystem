@@ -237,8 +237,8 @@ impl Walk<'_, '_> {
         }
     }
 
-    /// CR 122.1, 608.2c, 608.2h: a resolving "if" reads its own triggered
-    /// or activated source's counters of one admitted kind. The executor reads the live
+    /// CR 122.1, 608.2c, 608.2h: a resolving "if" reads its own ability's
+    /// source's counters of one admitted kind. The executor reads the live
     /// source, or the facts kept when it left or phased out from the
     /// battlefield (`retain_source_lki`), so the read is never absent.
     /// Only a top-level ability functioning from the battlefield

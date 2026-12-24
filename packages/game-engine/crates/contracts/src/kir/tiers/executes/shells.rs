@@ -183,7 +183,7 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
                 && back.triggered.is_empty()
                 && back.mana_abilities.is_empty()
                 && back.static_abilities.is_empty()
-                && back.keywords.is_empty()
+                && named_only(&back.keywords)
                 && back.protection_qualities.is_empty()
         }
         // CR 709.3–4: both parts must be complete spell programs; permanent
@@ -216,7 +216,7 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
                         && half.triggered.is_empty()
                         && half.static_abilities.is_empty()
                         && half.mana_abilities.is_empty()
-                        && half.keywords.is_empty()
+                        && named_only(&half.keywords)
                         && half.protection_qualities.is_empty()
                 })
         }
@@ -343,7 +343,10 @@ fn validate_fused(d: &Definition, back: &Definition, fused: &Definition) -> Resu
         || !fused.triggered.is_empty()
         || !fused.static_abilities.is_empty()
         || !fused.mana_abilities.is_empty()
-        || !fused.keywords.is_empty()
+        || fused
+            .keywords
+            .iter()
+            .any(|k| k.name != KeywordAbility::Fuse)
         || !fused.protection_qualities.is_empty()
         || fused.only_from_graveyard
         || fused.cast_restriction.is_some()
@@ -594,6 +597,7 @@ fn creature_toughness_ok(d: &Definition, n: &Quantity) -> bool {
             affects: kir::Scope::Source,
             amount,
             condition: None,
+            otherwise: None,
         } = &ability.effect
         {
             let Some(count) = amount.as_fixed() else {
@@ -607,8 +611,7 @@ fn creature_toughness_ok(d: &Definition, n: &Quantity) -> bool {
 
 pub(super) fn check_card_kind_shell(d: &Definition) -> Result<(), String> {
     let c = &d.characteristics;
-    let cast_timing = if c.kind == CardKind::Instant || d.keywords.contains(&KeywordAbility::Flash)
-    {
+    let cast_timing = if c.kind == CardKind::Instant || d.keywords.has(KeywordAbility::Flash) {
         SpellTiming::Instant
     } else {
         SpellTiming::MainPhase
@@ -688,4 +691,9 @@ pub(super) fn check_card_kind_shell(d: &Definition) -> Result<(), String> {
         return cell("shell", name(&c.kind));
     }
     Ok(())
+}
+
+/// Keywords that bring what a spell needs, none that works on a permanent.
+fn named_only(keywords: &[Keyword]) -> bool {
+    keywords.iter().all(|k| !k.name.facts().whole)
 }

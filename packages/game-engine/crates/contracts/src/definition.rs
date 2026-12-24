@@ -1,10 +1,10 @@
 use crate::{
     AcceptedArchive, ActivatedAbility, Capability, CardFace, CastForm, CastOption, CastOptionKey,
     CastRole, CastZone, Characteristics, ChosenCostAction, ChosenObjectCost, CostTerm,
-    FaceDownCast, FaceLayout, FunctioningZone, HandExileAction, Instruction, KeywordAbility,
-    ManaAbility, ModalSpell, OpeningHandAction, PaidOptions, RoomStates, SourceLabels,
-    SourceProvenance, SpellCostTerm, SpellProgram, SpendOnly, StaticAbility, StepAbility,
-    TriggeredAbility, grant_step_abilities, is_grant_step, kir, step_grants,
+    FaceDownCast, FaceLayout, FunctioningZone, HandExileAction, Instruction, Keyword, ManaAbility,
+    ModalSpell, OpeningHandAction, PaidOptions, RoomStates, SourceLabels, SourceProvenance,
+    SpellCostTerm, SpellProgram, SpendOnly, StaticAbility, StepAbility, TriggeredAbility,
+    grant_step_abilities, is_grant_step, kir, step_grants,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -89,7 +89,7 @@ pub struct Definition {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub static_abilities: Vec<StaticAbility>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub keywords: Vec<KeywordAbility>,
+    pub keywords: Vec<Keyword>,
     /// CR 702.16a,g: one predicate per non-color protection ability.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub protection_qualities: Vec<kir::Pred>,
@@ -420,7 +420,7 @@ impl Definition {
                 kir::GrantedAbility::Activated(a) => a.programs().collect(),
                 kir::GrantedAbility::Triggered(a) => a.programs().collect(),
                 kir::GrantedAbility::Mana(a) => a.then.as_deref().into_iter().collect(),
-                kir::GrantedAbility::Keywords(_) => vec![],
+                kir::GrantedAbility::Static(_) => vec![],
             }))
             .chain(self.spell_granted().flat_map(TriggeredAbility::programs))
             .chain(self.permission_gains())
@@ -451,7 +451,7 @@ impl Definition {
                         | StepAbility::SpellTrigger(a)
                         | StepAbility::EmblemTrigger(a) => programs.extend(a.programs()),
                         StepAbility::Granted(
-                            kir::GrantedAbility::Mana(_) | kir::GrantedAbility::Keywords(_),
+                            kir::GrantedAbility::Mana(_) | kir::GrantedAbility::Static(_),
                         ) => {}
                     }
                 }

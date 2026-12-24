@@ -19,37 +19,6 @@ pub(super) fn cast_spells(
         .map(|cast| (filter, cast))
 }
 
-/// CR 702.1: the keyword instances a static grants to permanents or to
-/// spells as they are cast ([`spell_ability_grant`],
-/// [`cast_spell_abilities`]), at any conditional depth, so a face's
-/// printed triggered keywords account for them.
-pub(crate) fn static_grant_keywords(effect: &ast::StaticEffect) -> Vec<&ast::KeywordInstance> {
-    match effect {
-        ast::StaticEffect::Modify(x) => x
-            .modifiers
-            .iter()
-            .flat_map(|modifier| match modifier {
-                ast::StaticModifier::Abilities(m) => m.abilities.as_slice(),
-                _ => &[],
-            })
-            .filter_map(|grant| match grant {
-                ast::GainedAbility::Keyword(g) => Some(&*g.keyword),
-                _ => None,
-            })
-            .collect(),
-        ast::StaticEffect::CastSpellAbilities(x) => x
-            .abilities
-            .iter()
-            .filter_map(|grant| match grant {
-                ast::GainedAbility::Keyword(g) => Some(&*g.keyword),
-                _ => None,
-            })
-            .collect(),
-        ast::StaticEffect::Conditional(x) => static_grant_keywords(&x.effect),
-        _ => vec![],
-    }
-}
-
 /// CR 113.10, 601.2i, 611.3a: "[spells] [caster] cast [from zone] have
 /// [cast keyword]": one rule per granted keyword, each the keyword's own
 /// cast trigger on every matching spell (CR 702.40a, 702.85a). Storm is

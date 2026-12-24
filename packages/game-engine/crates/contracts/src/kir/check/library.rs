@@ -436,6 +436,7 @@ impl Walk<'_, '_> {
             | Atom::NotLegendary
             | Atom::Basic
             | Atom::NotBasic
+            | Atom::Snow
             | Atom::ManaCostX {}
             | Atom::Color { .. }
             | Atom::NotColor { .. } => {}

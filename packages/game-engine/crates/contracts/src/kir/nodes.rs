@@ -504,6 +504,11 @@ pub enum Node {
     UnlessPays {
         payer: PlayerExpr,
         payment: ResolutionCost,
+        /// CR 702.24a: the payer pays `payment` this many times, all of them
+        /// or none, choosing for each. It is counted as the payment is
+        /// offered (CR 608.2h).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        times: Option<Amount>,
         node: Box<Node>,
     },
     /// CR 118.12, 608.2c: perform `node` if `payer` starts to pay the cost.

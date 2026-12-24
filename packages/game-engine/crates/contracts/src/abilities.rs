@@ -1,7 +1,7 @@
 use crate::{
     ActivationCost, Color, ColorHybridSymbol, FunctioningZone, HybridPayment, Instruction,
-    ManaCost, ManaProduction, ManaUnitRule, ModalSpell, Quantity, SpellProgram, SpendOnly,
-    is_false, is_zero_u8, kir, modal_programs, x_part,
+    KeywordAbility, ManaCost, ManaProduction, ManaUnitRule, ModalSpell, Quantity, SpellProgram,
+    SpendOnly, is_false, is_zero_u8, kir, modal_programs, x_part,
 };
 use kir::PlayerExpr;
 use schemars::JsonSchema;
@@ -119,20 +119,25 @@ impl ManaAbility {
     pub fn instructions(&self) -> &[Instruction] {
         (self.then.as_ref()).map_or(&[], |program| &program.instructions)
     }
-
-    /// CR 602.5b: how many times each turn one object may activate it.
-    pub fn each_turn_limit(&self) -> Option<u32> {
-        self.limit.map(|Limit::EachTurn { times }| times)
-    }
 }
 
-/// CR 602.5b: "Activate only once each turn", "no more than three times
-/// each turn".
+/// CR 602.5b: how often one object may activate the ability: "Activate only
+/// once each turn", "Activate each exhaust ability only once" (CR 702.177a).
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "per", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Limit {
+    Once {},
     EachTurn { times: u32 },
+}
+
+impl Limit {
+    pub fn uses(self) -> u32 {
+        match self {
+            Self::Once {} => 1,
+            Self::EachTurn { times } => times,
+        }
+    }
 }
 
 /// CR 602.5b-d (2026-11-06): restrictions on an individual printed stack
@@ -143,12 +148,8 @@ pub enum Limit {
 pub struct ActivationRestriction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<crate::PlayWindow>,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub once_each_turn: bool,
-    /// CR 602.5b: "Activate no more than [N] times each turn", N of at
-    /// least two; once is `once_each_turn`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub times_each_turn: Option<u32>,
+    pub limit: Option<Limit>,
     /// CR 602.1b, 602.5: "Activate only if"; one
     /// [`kir::Cond`] read as the activation begins, admitted by
     /// [`kir::check_cond`] at the activation site.
@@ -190,29 +191,15 @@ pub struct ActivatedAbility {
     /// in printed order, locked into the total as the activation begins.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cost_changes: Vec<ActivationCostChange>,
-    /// The keyword ability this is, for effects that name it ("equip
-    /// abilities", "cycling abilities"); none for any other ability.
+    /// The keyword this ability comes with, for effects that name it
+    /// ("equip abilities", "cycling abilities"); none for any other ability.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub keyword: Option<ActivationKeyword>,
+    pub keyword: Option<KeywordAbility>,
     /// CR 207.2c: the printed keyword or ability word ("Cycling", "Channel")
     /// a player sees for an ability that functions from hand or graveyard;
     /// none otherwise. No rules code reads `name`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-}
-
-/// CR 702.6a, 702.29a, 702.29f: a keyword family an effect can name among
-/// activated abilities. Typecycling abilities are cycling abilities.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum ActivationKeyword {
-    Crew,
-    /// Named alongside Crew by a contribution, never an admitted activation.
-    Saddle,
-    Equip,
-    Cycling,
 }
 
 /// CR 601.2f, 602.2b (2026-11-06): one printed change to an ability's own
@@ -226,6 +213,10 @@ pub enum ActivationKeyword {
 #[serde(deny_unknown_fields)]
 pub struct ActivationCostChange {
     pub change: kir::SpellCostChange,
+    /// CR 702.193b: the mana is the source's own mana cost as the total is
+    /// determined, and `change` names none.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub own_mana_cost: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub multiplier: Option<kir::Amount>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -236,32 +227,36 @@ pub struct ActivationCostChange {
     pub targets: Option<kir::Scope>,
 }
 
-impl ActivationRestriction {
-    /// CR 602.5b: how many times each turn one object may activate the
-    /// ability, when limited.
-    pub fn each_turn_limit(&self) -> Option<u32> {
-        if self.once_each_turn {
-            Some(1)
-        } else {
-            self.times_each_turn
-        }
-    }
-}
-
 impl ActivatedAbility {
+    /// CR 602.5b: how often one object may activate it.
+    pub fn limit(&self) -> Option<Limit> {
+        self.restriction.as_ref()?.limit
+    }
+
+    /// Whether an effect that names `family` abilities means this one.
+    pub fn counts_as(&self, family: KeywordAbility) -> bool {
+        self.keyword.is_some_and(|k| k.counts_as(family))
+    }
+
     /// CR 107.3a, 602.2b: the activation announces an X, for `{X}` mana or
     /// a chosen-object count.
     pub fn announces_x(&self) -> bool {
         self.x_mana > 0 || self.cost.announces_x()
     }
 
-    /// CR 506.1, 602.1b: the ability can be activated only during a combat
-    /// phase.
+    /// CR 506.1, 506.4, 602.1b: the ability can be activated only during a
+    /// combat phase, or only while its source is attacking or blocking.
     pub fn only_in_combat(&self) -> bool {
-        self.restriction
-            .as_ref()
-            .and_then(|r| r.window.as_ref())
-            .is_some_and(crate::PlayWindow::only_in_combat)
+        let fights = |condition: &kir::Cond| {
+            matches!(condition, kir::Cond::Satisfies { object: kir::Ref::Source, filter }
+            if filter.0.iter().any(|atom| {
+                matches!(atom, kir::Atom::Attacking { .. } | kir::Atom::Blocking)
+            }))
+        };
+        self.restriction.as_ref().is_some_and(|r| {
+            (r.window.as_ref()).is_some_and(crate::PlayWindow::only_in_combat)
+                || r.condition.as_ref().is_some_and(fights)
+        })
     }
 
     /// CR 107.3a, 107.4e-f, 601.2f, 602.2b: the total mana cost of an

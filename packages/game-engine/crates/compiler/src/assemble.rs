@@ -235,7 +235,7 @@ fn cost_colors(cost: &PrintedSpellCost) -> Vec<Color> {
 /// an instant. The completed definition is admitted only by the composition
 /// contract (`mtg_contracts::composition`).
 pub(crate) fn finish(mut definition: Definition, labels: SourceLabels) -> Definition {
-    if definition.keywords.contains(&KeywordAbility::Flash) {
+    if definition.keywords.has(KeywordAbility::Flash) {
         let options = definition.cast_options.iter_mut();
         let others = options.filter_map(CastOption::program_mut);
         for program in definition.spell.iter_mut().chain(others) {

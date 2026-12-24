@@ -53,7 +53,7 @@ pub enum ManaPurchase {
         source: Pred,
         battlefield: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        keyword: Option<ActivationKeyword>,
+        keyword: Option<KeywordAbility>,
     },
     /// CR 116.2b: turning such a permanent face up.
     TurnFaceUp { permanent: Pred },
@@ -190,7 +190,7 @@ pub enum PayingFor {
     Activation {
         source: Option<Box<PaidObject>>,
         battlefield: bool,
-        keyword: Option<ActivationKeyword>,
+        keyword: Option<KeywordAbility>,
     },
     TurnFaceUp(Box<PaidObject>),
     Foretell,
@@ -515,6 +515,7 @@ fn valid_predicate(pred: &Pred, site: PredicateUse) -> bool {
             | Atom::Basic
             | Atom::NotBasic
             | Atom::FaceDown
+            | Atom::Snow
             | Atom::ManaCostX {} => true,
             Atom::ManaValue {
                 value: Amount::Fixed { value },

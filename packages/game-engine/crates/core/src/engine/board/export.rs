@@ -275,8 +275,7 @@ impl Export<'_> {
             .filter(|object| object.loyalty_used_turn == Some(*number))
             .map(|object| object.id)
             .collect();
-        let mana = mana_ability_uses.iter().filter(|u| u.turn == *number);
-        used.extend(mana.map(|used| used.source));
+        used.extend(mana_ability_uses.iter().map(|used| used.source));
         used.extend(activation_uses.iter().map(|used| used.source));
         used.extend(trigger_uses.iter().map(|used| used.source));
         used.extend(action_uses.iter().map(|used| used.source));
@@ -1116,11 +1115,12 @@ fn token_facts(
     let face = values.current()?;
     let is = values.characteristics()?;
     let keywords: Vec<_> = (values.keywords()?.iter())
-        .map(|keyword| mtg_view::keyword_wire(*keyword).replace('_', " "))
+        .filter_map(mtg_view::VisibleKeyword::shown)
+        .map(|keyword| keyword.text)
         .collect();
     let line = keywords.join(", ");
     let only_keywords = !is.all_creature_types
-        && PrintedAbilities::of_keywords(face.keywords.clone()).matches(face);
+        && PrintedAbilities::of_keywords(face.keywords.iter().map(|k| k.name)).matches(face);
     let text = match &face.source_labels {
         _ if only_keywords => Some(line),
         Some(labels) => Some(format!("{line}\n{}", labels.text).trim().to_owned()),

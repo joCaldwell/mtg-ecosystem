@@ -1,4 +1,3 @@
-use crate::KeywordAbility;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -323,82 +322,4 @@ pub enum Capability {
     // proved a token, or of an ability's source as it last existed (CR
     // 608.2h; `kir::copy_capabilities`).
     PermanentCopyTokensV1,
-}
-
-/// The reviewed layer-6 counter vocabulary (CR 122.1b, 613.1f).
-pub(crate) fn supported_keyword_counter(keyword: KeywordAbility) -> bool {
-    matches!(
-        keyword,
-        KeywordAbility::Flying
-            | KeywordAbility::DoubleStrike
-            | KeywordAbility::Vigilance
-            | KeywordAbility::Reach
-            | KeywordAbility::Deathtouch
-            | KeywordAbility::Indestructible
-            | KeywordAbility::Lifelink
-            | KeywordAbility::Hexproof
-            | KeywordAbility::Haste
-            | KeywordAbility::Menace
-            | KeywordAbility::Trample
-            | KeywordAbility::FirstStrike
-    )
-}
-
-pub fn supported_temporary_keywords(keywords: &[KeywordAbility]) -> bool {
-    !keywords.is_empty()
-        && keywords.iter().enumerate().all(|(index, keyword)| {
-            (supported_keyword_counter(*keyword)
-                || keyword.fixed_protection_color().is_some()
-                || matches!(
-                    keyword,
-                    KeywordAbility::Shroud
-                        | KeywordAbility::Fear
-                        | KeywordAbility::Intimidate
-                        | KeywordAbility::Wither
-                        | KeywordAbility::Infect
-                ))
-                && !keywords[..index].contains(keyword)
-        })
-}
-
-// Intrinsic keyword capability closure is shared by Rust and exported schema.
-pub(crate) fn intrinsic_keyword_capability(keyword: KeywordAbility) -> Option<Capability> {
-    Some(match keyword {
-        KeywordAbility::ProtectionFromEverything => Capability::ProtectionFromEverythingV1,
-        KeywordAbility::ProtectionFromWhite
-        | KeywordAbility::ProtectionFromBlue
-        | KeywordAbility::ProtectionFromBlack
-        | KeywordAbility::ProtectionFromRed
-        | KeywordAbility::ProtectionFromGreen => Capability::FixedColorProtectionV1,
-        KeywordAbility::Ascend => Capability::PlayerDesignationV1,
-        KeywordAbility::Daybound | KeywordAbility::Nightbound => Capability::DayNightV1,
-        KeywordAbility::Flash => Capability::FlashV1,
-        KeywordAbility::Defender => Capability::DefenderV1,
-        KeywordAbility::Flying => Capability::FlyingV1,
-        KeywordAbility::Reach => Capability::ReachV1,
-        KeywordAbility::Vigilance => Capability::VigilanceV1,
-        KeywordAbility::Haste => Capability::HasteV1,
-        KeywordAbility::Lifelink => Capability::LifelinkV1,
-        KeywordAbility::Deathtouch => Capability::DeathtouchV1,
-        KeywordAbility::Wither | KeywordAbility::Infect => Capability::MinusOneCountersV1,
-        KeywordAbility::Indestructible => Capability::IndestructibleV1,
-        KeywordAbility::Trample => Capability::TrampleV1,
-        KeywordAbility::FirstStrike => Capability::FirstStrikeV1,
-        KeywordAbility::DoubleStrike => Capability::DoubleStrikeV1,
-        KeywordAbility::Menace => Capability::MenaceV1,
-        KeywordAbility::Plainswalk
-        | KeywordAbility::Islandwalk
-        | KeywordAbility::Swampwalk
-        | KeywordAbility::Mountainwalk
-        | KeywordAbility::Forestwalk => Capability::BasicLandwalkV1,
-        KeywordAbility::Intimidate
-        | KeywordAbility::Shadow
-        | KeywordAbility::Horsemanship
-        | KeywordAbility::Fear
-        | KeywordAbility::Skulk => Capability::EvasionKeywordsV1,
-        KeywordAbility::Flanking => Capability::FlankingV1,
-        KeywordAbility::Decayed => Capability::DecayedV1,
-        KeywordAbility::Suspend => Capability::SuspendV1,
-        KeywordAbility::Hexproof | KeywordAbility::Shroud => Capability::AttachmentsV1,
-    })
 }

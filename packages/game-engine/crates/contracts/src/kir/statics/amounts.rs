@@ -33,6 +33,7 @@ pub(super) fn layered_predicate(
         | Atom::NotLegendary
         | Atom::Basic
         | Atom::NotBasic
+        | Atom::Snow
         | Atom::ManaCostX {}
         | Atom::Designated {
             designation:
@@ -169,6 +170,7 @@ fn cda_pred(filter: &Pred, battlefield: bool) -> bool {
         | Atom::NotLegendary
         | Atom::Basic
         | Atom::NotBasic
+        | Atom::Snow
         | Atom::ManaCostX {}
         // CR 201.2, 613.1a: names are layer-1 values; no CDA changes one.
         | Atom::Named { .. }

@@ -111,25 +111,106 @@ fn mentor(block: u32) -> TriggeredAbility {
     )
 }
 
-pub(super) fn lower_combat_trigger(
-    holder: Holder,
-    keyword: &ast::KeywordInstance,
-    n: u32,
-    block: u32,
-) -> Option<TriggeredAbility> {
+/// CR 702.39a: "Whenever this creature attacks, you may have target creature
+/// defending player controls block this creature this combat if able. If you
+/// do, untap that creature."
+fn provoke(block: u32) -> TriggeredAbility {
+    use kir::{Atom, CombatAct, CombatOther, CombatRule, CombatScope, Node, Pred, Ref, SetExpr};
+    let mut program = SpellProgram::instructions(SpellTiming::Instant);
+    program.targets.push(
+        TargetSpec::new(0, "provoked-creature", TargetDomain::BattlefieldPermanent).with_filter(
+            PermanentFilter {
+                predicate: Some(Pred(vec![Atom::ControlledBy {
+                    player: PlayerExpr::event(kir::EventPlayerRole::DefendingPlayer),
+                }])),
+                ..PermanentFilter::any()
+            }
+            .with_types([CardKind::Creature]),
+        ),
+    );
+    let block_this = Verb::SetCombatRules {
+        affects: CombatScope::Target {
+            target: SetExpr::target(0),
+        },
+        rules: vec![CombatRule::must(
+            CombatAct::Block,
+            CombatOther::Creature {
+                object: Ref::Source,
+            },
+        )],
+        until: kir::Until::EndOfCombat,
+    };
+    program.instructions.push(kernel(
+        Node::Optional {
+            chooser: PlayerExpr::you(Context::Triggered),
+            up_to: false,
+            node: Box::new(Node::Seq(vec![
+                Node::Do(block_this),
+                Node::Do(Verb::Untap {
+                    what: SetExpr::target(0),
+                }),
+            ])),
+        },
+        block,
+    ));
+    trigger_on(this_attacks(), program)
+}
+
+/// CR 702.181a: "Whenever this creature attacks, create N 1/1 red Warrior
+/// creature tokens. Those tokens enter tapped and attacking. Sacrifice them
+/// at the beginning of the next end step."
+fn mobilize(n: u32, block: u32) -> TriggeredAbility {
+    use kir::{Node, SetExpr};
+    let you = PlayerExpr::you(Context::Triggered);
+    let one = || Quantity::from(1);
+    let tokens = Node::Do(Verb::CreateTokens {
+        controller: you.clone(),
+        parts: vec![kir::TokenPart {
+            count: Amount::fixed(i64::from(n)),
+            token: kir::TokenSpec::Recipe(TokenRecipe::creature(
+                vec![Color::R],
+                vec!["Warrior".into()],
+                one(),
+                one(),
+            )),
+        }],
+        tapped: true,
+        attacking: Some(kir::AttackEntry::Chosen { player: None }),
+        counters: vec![],
+    });
+    let sacrifice = Verb::Sacrifice {
+        player: you,
+        what: SetExpr::kept(0),
+        count: None,
+        up_to: false,
+    };
+    let program = SpellProgram::instructions(SpellTiming::Instant).with_instructions([
+        kernel(tokens.keep(0), block),
+        delayed_created(block, BeginningStep::End, 0, sacrifice),
+    ]);
+    trigger_on(this_attacks(), program)
+}
+
+fn this_attacks() -> EventPattern {
+    EventPattern::Attacks {
+        attacker: kir::Pred::source(),
+        defender: None,
+    }
+}
+
+pub(super) fn combat_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     use kir::{Atom, Node, Pred, Ref, SetExpr, Verb};
-    let Holder {
-        creature,
-        permanent,
-    } = holder;
+    let block = i.block;
+    let n = amount(i.keyword).unwrap_or(1);
+    let made = |trigger| Ok(vec![Piece::Triggered(trigger)]);
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     let this = SetExpr::One {
         object: Ref::Source,
     };
-    let pattern = match keyword.keyword.as_str() {
+    let pattern = match i.keyword.keyword.as_str() {
         // CR 702.45a: "Whenever this creature blocks or becomes blocked, it
         // gets +N/+N until end of turn"; "it" is this creature.
-        "bushido" if creature => {
+        "bushido" => {
             program.instructions.push(kernel(pump(this, n, n), block));
             EventPattern::AnyOf {
                 first: Box::new(EventPattern::Blocks {
@@ -143,7 +224,7 @@ pub(super) fn lower_combat_trigger(
         // CR 702.83a: "Whenever a creature you control attacks alone, that
         // creature gets +1/+1 until end of turn." CR 506.5: it attacks alone
         // when it is the only creature declared as an attacker.
-        "exalted" if permanent => {
+        "exalted" => {
             program.instructions.push(kernel(
                 pump(
                     SetExpr::One {
@@ -172,7 +253,7 @@ pub(super) fn lower_combat_trigger(
         // creature." CR 702.149a: "Whenever this creature and at least one
         // other creature with power greater than this creature's power
         // attack, put a +1/+1 counter on this creature."
-        "dethrone" | "training" if creature => {
+        "dethrone" | "training" => {
             program.instructions.push(kernel(
                 Node::Do(Verb::put_counters(
                     this,
@@ -182,7 +263,7 @@ pub(super) fn lower_combat_trigger(
                 block,
             ));
             let attacker = Pred::source();
-            if keyword.keyword == "dethrone" {
+            if i.keyword.keyword == "dethrone" {
                 EventPattern::Attacks {
                     attacker,
                     defender: Some(kir::AttackDefenderTest {
@@ -197,7 +278,7 @@ pub(super) fn lower_combat_trigger(
         // CR 702.23a-b: "Whenever this creature becomes blocked, it gets
         // +N/+N until end of turn for each creature blocking it beyond the
         // first", counted once as the ability resolves.
-        "rampage" if creature => {
+        "rampage" => {
             let beyond = kir::Amount::BlockersOf {
                 object: Ref::Source,
                 beyond: 1,
@@ -212,7 +293,7 @@ pub(super) fn lower_combat_trigger(
         // CR 702.91a: "Whenever this creature attacks, each other attacking
         // creature gets +1/+0 until end of turn"; the set is read as the
         // ability resolves (CR 608.2h, 611.2c).
-        "battle cry" if creature => {
+        "battle cry" => {
             program.instructions.push(kernel(
                 Node::Do(Verb::continuous(
                     SetExpr::battlefield(Pred(vec![
@@ -237,11 +318,11 @@ pub(super) fn lower_combat_trigger(
                 defender: None,
             }
         }
-        "myriad" if creature => return Some(myriad(block)),
+        "myriad" => return made(myriad(block)),
         // CR 702.121a: "Whenever this creature attacks, it gets +1/+1 until
         // end of turn for each opponent you attacked with a creature this
         // combat", counted as the ability resolves.
-        "melee" if creature => {
+        "melee" => {
             program.instructions.push(kernel(
                 counted_pump(
                     this,
@@ -268,7 +349,7 @@ pub(super) fn lower_combat_trigger(
         }
         // CR 702.130a: "Whenever this creature becomes blocked, defending
         // player loses N life."
-        "afflict" if creature => {
+        "afflict" => {
             program.instructions.push(kernel(
                 Node::Do(Verb::LoseLife {
                     player: PlayerExpr::event(kir::EventPlayerRole::DefendingPlayer),
@@ -284,7 +365,7 @@ pub(super) fn lower_combat_trigger(
         // sacrifices N permanents"; they choose, and sacrifice every
         // permanent they control if they control fewer (CR 609.3). The
         // defending player is the one it attacks (CR 508.5).
-        "annihilator" if creature => {
+        "annihilator" => {
             program.instructions.push(kernel(
                 Node::Do(Verb::Sacrifice {
                     player: PlayerExpr::event(kir::EventPlayerRole::DefendingPlayer),
@@ -299,11 +380,47 @@ pub(super) fn lower_combat_trigger(
                 defender: None,
             }
         }
-        "mentor" if creature => return Some(mentor(block)),
-        // CR 702.25a, 702.147a: compose_face adds the marker alongside the trigger.
-        "flanking" if creature => return Some(TriggeredAbility::flanking(block)),
-        "decayed" if creature => return Some(TriggeredAbility::decayed(block)),
-        _ => return None,
+        // CR 702.68a: "Whenever this creature attacks and isn't blocked, it
+        // gets +N/+0 until end of turn."
+        "frenzy" => {
+            program.instructions.push(kernel(pump(this, n, 0), block));
+            EventPattern::AttacksUnblocked {
+                attacker: Pred::source(),
+            }
+        }
+        // CR 702.70a: "Whenever this creature deals combat damage to a
+        // player, that player gets N poison counters." CR 702.115a: "...,
+        // that player exiles the top card of their library."
+        "poisonous" | "ingest" => {
+            let player = PlayerExpr::event(kir::EventPlayerRole::DamagedPlayer);
+            let verb = if i.keyword.keyword == "ingest" {
+                Verb::ExileLibraryTop {
+                    player,
+                    amount: kir::Amount::fixed(1),
+                    until: None,
+                    linked: false,
+                }
+            } else {
+                Verb::GiveCounters {
+                    player,
+                    counter: kir::PlayerCounterKind::Poison,
+                    amount: kir::Amount::fixed(i64::from(n)),
+                }
+            };
+            program.instructions.push(kernel(Node::Do(verb), block));
+            EventPattern::DealsDamage {
+                source: Pred::source(),
+                combat: true,
+                recipient: Some(PlayerExpr::EachPlayer),
+                permanent_recipient: None,
+            }
+        }
+        "mentor" => return made(mentor(block)),
+        "mobilize" => return made(mobilize(n, block)),
+        "provoke" => return made(provoke(block)),
+        "flanking" => return made(TriggeredAbility::flanking(block)),
+        "decayed" => return made(TriggeredAbility::decayed(block)),
+        _ => return Err(i.refuse("source")),
     };
-    Some(trigger_on(pattern, program))
+    made(trigger_on(pattern, program))
 }

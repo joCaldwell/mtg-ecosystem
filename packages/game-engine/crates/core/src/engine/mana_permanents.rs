@@ -229,7 +229,7 @@ fn printed_mana_index(ability: &ManaAbilityIdentity<ObjectId, crate::EffectKey>)
     }
 }
 /// CR 602.5b: restriction belongs to the ability on this incarnation, across
-/// control changes, during each player's turn. Index zero reserves the eventual
+/// control changes. Index zero reserves the eventual
 /// selector without expanding the singleton public action.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -245,8 +245,7 @@ pub struct ManaAbilityUse {
     pub key: copiable_identity::ValuesKey,
     pub kind: ManaAbilityKind,
     pub index: u32,
-    pub turn: u64,
-    /// Which of the turn's uses this row records, from 0.
+    /// Which of the counted uses this row records, from 0.
     #[serde(default, skip_serializing_if = "state::is_zero_count")]
     pub nth: u32,
 }

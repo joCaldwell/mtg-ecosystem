@@ -9,9 +9,9 @@ use crate::engine::decision_context::{
     identified_candidate_object, object_candidate_text, sources,
 };
 use crate::engine::{
-    Action, ActivationKeyword, Candidate, ChosenCostAction, ChosenObjectCost, CostChoiceAction,
-    CostQuantity, CounterPlacementSubject, Decision, DecisionContext, DeclarationProduction, Frame,
-    JointRule, ManaAbilityIdentity, ManaEffect, ManaHint, ObjectCost, OrderDirection, PayStep,
+    Action, Candidate, ChosenCostAction, ChosenObjectCost, CostChoiceAction, CostQuantity,
+    CounterPlacementSubject, Decision, DecisionContext, DeclarationProduction, Frame, JointRule,
+    KeywordAbility, ManaAbilityIdentity, ManaEffect, ManaHint, ObjectCost, OrderDirection, PayStep,
     PlayerId, Quantity, Reason, Rules, RulesTxn, Shape, Viewer, activation_payment, face_down,
     payments,
 };
@@ -322,7 +322,7 @@ fn chosen<C: PartialEq>(
     if let Some(cost) = cost.filter(|c| CostChoiceAction::<C>::from(c.action) == *action) {
         if cost.minimum_power.is_some() {
             let program = txn.top().ok().and_then(|e| txn.entry_activated(e).ok());
-            if program.is_some_and(|p| p.keyword == Some(ActivationKeyword::Crew)) {
+            if program.is_some_and(|p| p.keyword == Some(KeywordAbility::Crew)) {
                 return ("Tap creatures to crew".into(), "Crew", None);
             }
             return (object_cost_name(&cost), "Tap", None);
@@ -342,6 +342,9 @@ fn chosen<C: PartialEq>(
             Exile {
                 from: CostZone::Graveyard,
             } => " from graveyard",
+            Exile {
+                from: CostZone::BattlefieldOrGraveyard,
+            } => " you control or from your graveyard",
             _ => "",
         });
         return (prompt, verb, None);
@@ -357,7 +360,7 @@ fn chosen<C: PartialEq>(
             from: CostZone::Graveyard,
         } => ("Exile from graveyard", "Exile"),
         Exile {
-            from: CostZone::Battlefield,
+            from: CostZone::Battlefield | CostZone::BattlefieldOrGraveyard,
         } => ("Exile a permanent", "Exile"),
         Reveal => ("Reveal a card", "Reveal"),
         ReturnToHand => ("Return a permanent to hand", "Return"),
@@ -798,6 +801,9 @@ pub(super) fn cost_term_words<A>(term: &CostTerm<mtg_contracts::ManaCost, A>) ->
             let mut name = object_cost_name(cost);
             match cost.action {
                 ChosenCostAction::EXILE_FROM_GRAVEYARD => name.push_str(" from your graveyard"),
+                ChosenCostAction::EXILE_FROM_EITHER => {
+                    name.push_str(" you control or from your graveyard");
+                }
                 ChosenCostAction::Exile {
                     from: CostCardZone::Hand,
                 } => name.push_str(" from your hand"),

@@ -179,27 +179,76 @@ pub(crate) fn cast_keyword_trigger(keyword: &str, block: u32) -> Option<Triggere
     Some(trigger_on(own_cast(), program))
 }
 
-pub(super) fn lower_cast_trigger(
-    holder: Holder,
-    keyword: &ast::KeywordInstance,
-    block: u32,
-) -> Option<TriggeredAbility> {
+/// The trigger of a spell's own casting ([`cast_keyword_trigger`]).
+pub(super) fn own_cast_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
+    cast_keyword_trigger(&i.keyword.keyword, i.block)
+        .map(|trigger| vec![Piece::Triggered(trigger)])
+        .ok_or_else(|| i.refuse("source"))
+}
+
+/// CR 702.191a: "Whenever you cast a spell, if this permanent is a creature
+/// and the amount of mana you spent to cast that spell is greater than this
+/// permanent's power or toughness, put a +1/+1 counter on it."
+fn increment(block: u32) -> TriggeredAbility {
+    use kir::{Amount, Atom, Cmp, Cond, Pred, Ref, SetExpr, Stat, Verb};
+    // CR 107.1b: a power below zero is compared as it is.
+    let at_most = |stat| Cond::Compare {
+        left: kir::HistoryQuery::mana_spent(mtg_contracts::ManaTest::ANY).amount(),
+        cmp: Cmp::AtMost,
+        right: Amount::SignedStatOf {
+            object: Ref::Source,
+            stat,
+        },
+    };
+    let program =
+        SpellProgram::instructions(SpellTiming::Instant).with_instructions([Instruction::act(
+            Verb::put_counters(
+                SetExpr::source(),
+                kir::CounterKind::PlusOnePlusOne,
+                Amount::fixed(1),
+            ),
+            block,
+        )]);
+    let intervening = Cond::All {
+        conditions: vec![
+            Cond::Satisfies {
+                object: Ref::Source,
+                filter: Pred(vec![Atom::Type {
+                    kind: CardKind::Creature,
+                }]),
+            },
+            Cond::Not {
+                condition: Box::new(Cond::All {
+                    conditions: vec![at_most(Stat::Power), at_most(Stat::Toughness)],
+                }),
+            },
+        ],
+    };
+    trigger_on_if(
+        EventPattern::Cast {
+            caster: PlayerExpr::you(Context::Triggered),
+            spell: Pred::default(),
+            targets_source: false,
+            target: Pred::default(),
+            from: None,
+            not_from: None,
+        },
+        Some(intervening),
+        program,
+    )
+}
+
+pub(super) fn cast_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     use kir::{Atom, Node, Pred, Ref, SetExpr, Verb};
-    let Holder {
-        creature,
-        permanent,
-    } = holder;
-    if let Some(trigger) = cast_keyword_trigger(&keyword.keyword, block) {
-        return Some(trigger);
-    }
+    let block = i.block;
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     let this = SetExpr::One {
         object: Ref::Source,
     };
-    let pattern = match keyword.keyword.as_str() {
+    let pattern = match i.keyword.keyword.as_str() {
         // CR 702.101a–b: one white or black mana per trigger, followed by
         // simultaneous loss and gain from the amount actually lost.
-        "extort" if permanent => {
+        "extort" => {
             let you = PlayerExpr::you(Context::Triggered);
             program.instructions.push(kernel(
                 Node::IfPays {
@@ -243,9 +292,11 @@ pub(super) fn lower_cast_trigger(
                 not_from: None,
             }
         }
+        // CR 702.191a.
+        "increment" => return Ok(vec![Piece::Triggered(increment(block))]),
         // CR 702.108a: "Whenever you cast a noncreature spell, this
         // creature gets +1/+1 until end of turn."
-        "prowess" if creature => {
+        "prowess" => {
             program.instructions.push(kernel(pump(this, 1, 1), block));
             EventPattern::Cast {
                 caster: PlayerExpr::you(Context::Triggered),
@@ -258,56 +309,7 @@ pub(super) fn lower_cast_trigger(
                 not_from: None,
             }
         }
-        // CR 702.191a: "Whenever you cast a spell, if this permanent is a
-        // creature and the amount of mana spent to cast that spell is greater
-        // than this creature's power or this creature's toughness, put a
-        // +1/+1 counter on this creature."
-        "increment" if creature => {
-            program.instructions.push(kernel(
-                Node::Do(Verb::put_counters(
-                    this,
-                    kir::CounterKind::PlusOnePlusOne,
-                    kir::Amount::fixed(1),
-                )),
-                block,
-            ));
-            let within = |stat| kir::Cond::Compare {
-                left: kir::HistoryQuery::mana_spent(mtg_contracts::ManaTest::ANY).amount(),
-                cmp: kir::Cmp::AtMost,
-                right: Amount::SignedStatOf {
-                    object: Ref::Source,
-                    stat,
-                },
-            };
-            let intervening = kir::Cond::All {
-                conditions: vec![
-                    kir::Cond::Satisfies {
-                        object: Ref::Source,
-                        filter: Pred(vec![Atom::Type {
-                            kind: CardKind::Creature,
-                        }]),
-                    },
-                    kir::Cond::Not {
-                        condition: Box::new(kir::Cond::All {
-                            conditions: vec![
-                                within(kir::Stat::Power),
-                                within(kir::Stat::Toughness),
-                            ],
-                        }),
-                    },
-                ],
-            };
-            let cast = EventPattern::Cast {
-                caster: PlayerExpr::you(Context::Triggered),
-                spell: Pred::default(),
-                targets_source: false,
-                target: Pred::default(),
-                from: None,
-                not_from: None,
-            };
-            return Some(trigger_on_if(cast, Some(intervening), program));
-        }
-        _ => return None,
+        _ => return Err(i.refuse("source")),
     };
-    Some(trigger_on(pattern, program))
+    Ok(vec![Piece::Triggered(trigger_on(pattern, program))])
 }

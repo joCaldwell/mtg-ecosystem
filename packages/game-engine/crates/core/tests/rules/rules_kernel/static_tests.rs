@@ -52,7 +52,9 @@ fn set_pt(pow: i64, tgh: i64) -> Change {
     Change::SetPowerToughness { power, toughness }
 }
 fn kw(k: KeywordAbility) -> Change {
-    Change::AddKeywords { keywords: vec![k] }
+    Change::AddKeywords {
+        keywords: vec![k.into()],
+    }
 }
 fn add_ty(k: CardKind) -> Change {
     Change::AddTypes { kinds: vec![k] }

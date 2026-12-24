@@ -221,8 +221,11 @@ fn record_static_effect(s: &mut state::StaticSummary, effect: &StaticEffect) {
                     Change::RemoveAllAbilities => s.ability_removers = true,
                     Change::GrantAbility { ability } => {
                         s.grant_ability = true;
-                        s.board_dependent_core_statics |=
-                            matches!(ability, GrantedAbility::Keywords(_));
+                        if let GrantedAbility::Static(given) = ability {
+                            let held = given.held_keywords().is_some();
+                            s.board_dependent_core_statics |= held;
+                            s.grants_entry |= !held;
+                        }
                     }
                     // CR 607.2a: read from the cards linked to the source.
                     Change::AbilitiesOf { .. } => {

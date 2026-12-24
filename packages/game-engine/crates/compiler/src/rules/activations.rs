@@ -890,7 +890,7 @@ pub(super) fn spend_purchases(
                 let keyword = match activate.ability_keyword {
                     None => None,
                     Some(ast::ManaSpendingUseActivateAbilityKeyword::Equip) => {
-                        Some(ActivationKeyword::Equip)
+                        Some(KeywordAbility::Equip)
                     }
                     Some(ast::ManaSpendingUseActivateAbilityKeyword::PowerUp) => {
                         return Err(unsupported("mana", "unsupported spend purchase"));

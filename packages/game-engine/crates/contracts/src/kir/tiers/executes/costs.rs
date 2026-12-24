@@ -1,13 +1,6 @@
 use super::cell;
 use crate::*;
 
-/// CR 601.2h: one fixed cohort, with no source exclusion or power threshold.
-pub(super) fn fixed_sacrifice<A>(terms: &[CostTerm<ManaCost, A>]) -> bool {
-    matches!(terms, [term] if term.chosen_object().is_some_and(|cost|
-        cost.action == ChosenCostAction::Sacrifice && !cost.another
-        && cost.minimum_power.is_none() && cost.valid()))
-}
-
 /// CR 118.5, 601.2f: fixed colored and generic mana.
 pub(super) fn fixed_mana(mana: &ManaCost) -> bool {
     mana.is_valid() && !mana.colored.contains(&Color::C)
@@ -48,6 +41,11 @@ fn counter_placement(term: &SpellCostTerm) -> bool {
 fn optional_cost_terms(option: &CastOption) -> bool {
     let objects = match option.terms.as_slice() {
         [] => option.mana.is_some() && option.less.is_none(),
+        [
+            CostTerm::PayLife {
+                amount: CostQuantity::Fixed(life),
+            },
+        ] => *life > Quantity::zero() && !option.repeats() && option.less.is_none(),
         [term] => term.chosen_object().is_some_and(|cost| {
             !cost.random
                 && !cost.announces_x()

@@ -185,7 +185,7 @@ impl RulesTxn {
         source: ObjectId,
         terms: &ActivationCost<A>,
         cost: &ChosenObjectCost,
-        label: Option<ActivationKeyword>,
+        label: Option<KeywordAbility>,
         mana: Option<&ManaCost>,
     ) -> Result<bool, String> {
         can_choose_cost(self, player, source, terms, cost, label, mana)
@@ -588,6 +588,12 @@ fn cost_candidate(
             from: CostCardZone::Graveyard,
         } => object.zone == (Zone::Graveyard { owner: player }),
         Exile {
+            from: CostCardZone::BattlefieldOrGraveyard,
+        } => {
+            object.zone == (Zone::Graveyard { owner: player })
+                || object.present_on_battlefield() && object.controller == player
+        }
+        Exile {
             from: CostCardZone::Hand,
         } => object.zone == (Zone::Hand { owner: player }),
         // CR 601.2h: a permanent reserved to tap for convoke or improvise
@@ -602,7 +608,7 @@ fn cost_candidate(
     // state-based actions make it cease to exist outside the battlefield.
     matches_zone
         && (!receipt
-            || cost.action.takes_permanents()
+            || object.zone == Zone::Battlefield
             || !txn.state.rules.tokens.contains_key(&object.id.card))
         && {
             let facts = txn.object_facts(object);
@@ -616,7 +622,7 @@ fn cost_candidate(
 }
 /// The keyword of the activation being paid for, which decides what a
 /// creature contributes to its total-power cost.
-fn activation_label(txn: &RulesTxn) -> Result<Option<ActivationKeyword>, String> {
+fn activation_label(txn: &RulesTxn) -> Result<Option<KeywordAbility>, String> {
     Ok(txn.entry_activated(txn.top()?)?.keyword)
 }
 /// CR 601.2h, 702.122a: a member is possible if it can reach the
@@ -625,7 +631,7 @@ fn total_power_choices(
     txn: &RulesTxn,
     eligible: &[ObjectId],
     minimum: u32,
-    label: Option<ActivationKeyword>,
+    label: Option<KeywordAbility>,
 ) -> Result<Vec<(ObjectId, Quantity)>, String> {
     let required = Quantity::from(i64::from(minimum));
     let mut possible = Quantity::zero();
@@ -653,7 +659,7 @@ fn can_choose_cost<A: LifeAmount>(
     source: ObjectId,
     terms: &ActivationCost<A>,
     cost: &ChosenObjectCost,
-    label: Option<ActivationKeyword>,
+    label: Option<KeywordAbility>,
     mana: Option<&ManaCost>,
 ) -> Result<bool, String> {
     let eligible = txn.eligible_cost_objects(player, source, cost, terms.taps_source(), true)?;

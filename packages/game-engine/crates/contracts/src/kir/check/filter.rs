@@ -192,6 +192,7 @@ impl Walk<'_, '_> {
                 | Atom::NotLegendary
                 | Atom::Basic
                 | Atom::NotBasic
+                | Atom::Snow
                 | Atom::ManaCostX {}
                 | Atom::Named { .. }
                 | Atom::NotNamed { .. }
@@ -433,6 +434,7 @@ impl Walk<'_, '_> {
                 | Atom::NotLegendary
                 | Atom::Basic
                 | Atom::NotBasic
+                | Atom::Snow
                 | Atom::ManaCostX {}
                 // CR 201.2: names are copiable values, read in any zone.
                 | Atom::Named { .. }

@@ -1180,7 +1180,7 @@ pub fn available_tap(object: &VisibleObject) -> bool {
             .as_ref()
             .is_some_and(|c| c.has_type(CardKind::Creature))
             || object.attack_ready
-            || object.keywords.iter().any(|k| k == "haste"))
+            || object.has_keyword_ability(mtg_contracts::KeywordAbility::Haste))
 }
 
 fn usable_printed(ability: &ManaAbility, object: &VisibleObject, life: &Quantity) -> bool {

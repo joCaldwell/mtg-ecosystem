@@ -2,6 +2,7 @@
 //! flanking, "whenever you attack") and forged event-object-handles snapshot rejection.
 //! CR 506.2, 508.1f, 508.3d, 702.15e, 702.20b, 702.25a, 702.83a-b, 702.105a, 702.121a, 702.130a.
 use super::*;
+use mtg_contracts::KeywordList;
 use mtg_witness::{check, exec, record, run_cases, setup};
 
 const IGNOBLE_HIERARCH: &str = record!("c8de43a3-ebd3-4000-b343-a6ffed11d34d");
@@ -94,7 +95,7 @@ fn combat_keyword_triggers_exalted_dethrone_afflict_melee_flanking_and_actuals()
     assert!(
         mtg_witness::lower(BENALISH_CAVALRY)
             .keywords
-            .contains(&KeywordAbility::Flanking)
+            .has(KeywordAbility::Flanking)
     );
     run_cases(&[
         (

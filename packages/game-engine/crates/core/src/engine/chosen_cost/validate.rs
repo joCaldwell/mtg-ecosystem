@@ -5,6 +5,7 @@ use crate::engine::{
     KeywordAbility, ObjectId, PlayerId, RulesTxn, StackInstance, Zone, replacement, triggers,
 };
 use ChosenCostAction::{Discard, Exile, ReturnToHand, Reveal, Sacrifice, Tap};
+use mtg_contracts::KeywordList;
 use mtg_contracts::kir::{Atom, Pred};
 
 impl RulesTxn {
@@ -108,7 +109,7 @@ fn validate_paid_chosen_cost(txn: &RulesTxn, entry: &StackInstance) -> Result<()
         if source.before.object != entry.source_id()?
             || source.before.characteristics.has_type(CardKind::Creature)
                 && !source.before.attack_ready
-                && !source.before.keywords.contains(&KeywordAbility::Haste)
+                && !source.before.keywords.has(KeywordAbility::Haste)
         {
             return Err("snapshot chosen-object source tap invariant".into());
         }
@@ -161,6 +162,7 @@ fn valid_copied_payment(
 fn paid_by(cost: &ChosenObjectCost, object: &PaidObject) -> PlayerId {
     match cost.action {
         Sacrifice | Tap | ReturnToHand => object.before.controller,
+        _ if object.before.zone == Zone::Battlefield => object.before.controller,
         Discard | Exile { .. } | Reveal => object.before.owner,
     }
 }
@@ -304,6 +306,12 @@ fn validate_paid_object(
                 Exile {
                     from: CostCardZone::Graveyard,
                 } => (Zone::Graveyard { owner: player }, Zone::Exile),
+                Exile {
+                    from: CostCardZone::BattlefieldOrGraveyard,
+                } if paid.before.zone == Zone::Battlefield => (Zone::Battlefield, Zone::Exile),
+                Exile {
+                    from: CostCardZone::BattlefieldOrGraveyard,
+                } => (Zone::Graveyard { owner: player }, Zone::Exile),
                 // CR 400.3: a permanent you control goes to its owner's hand.
                 _ => (
                     Zone::Battlefield,
@@ -312,7 +320,7 @@ fn validate_paid_object(
                     },
                 ),
             };
-            (if matches!(action, ReturnToHand | Sacrifice) {
+            (if from == Zone::Battlefield {
                 paid.before.controller == player
             } else {
                 paid.before.owner == player
@@ -334,7 +342,7 @@ fn validate_paid_object(
                     None => {
                         !txn.is_live(player)
                             || !movement.components.is_empty()
-                            || matches!(action, Sacrifice | ReturnToHand) && txn.is_rowless(id)
+                            || from == Zone::Battlefield && txn.is_rowless(id)
                     }
                 }
         }

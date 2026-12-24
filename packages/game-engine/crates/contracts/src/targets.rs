@@ -198,6 +198,7 @@ impl TargetSpec {
                 | kir::Atom::NotLegendary
                 | kir::Atom::Basic
                 | kir::Atom::NotBasic
+                | kir::Atom::Snow
                 | kir::Atom::Color { .. }
                 | kir::Atom::Subtype { .. }
                 | kir::Atom::NotSubtype { .. } => true,

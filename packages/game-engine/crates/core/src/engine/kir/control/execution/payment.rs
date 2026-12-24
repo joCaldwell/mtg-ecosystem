@@ -44,7 +44,10 @@ pub(super) fn scalar_payment(
                 }
                 _ => task,
             };
-            let amount = txn.control_amount(task, amount)?;
+            let mut amount = txn.control_amount(task, amount)?;
+            if let Some(times) = payment_times(txn, task, node)? {
+                amount.multiply(&times);
+            }
             let event = (txn.is_live(player) && txn.can_pay_life(player, &amount)?)
                 .then(|| activation_payment::life_cost_event(player, amount.clone()));
             Ok((amount, event))
@@ -84,7 +87,26 @@ pub(super) fn defined_x(
     })
 }
 
+/// CR 608.2h, 702.24a: how many times the payment of `node` is made, all or
+/// none, read as it is offered; `None` for a payment made once.
+fn payment_times(txn: &RulesTxn, task: &Task, node: &Node) -> Result<Option<Quantity>, String> {
+    match node {
+        Node::UnlessPays {
+            times: Some(times), ..
+        } => txn.control_amount(task, times).map(Some),
+        _ => Ok(None),
+    }
+}
+
 impl RulesTxn {
+    /// [`payment_times`] of the payment waiting at `task`.
+    pub(in crate::engine) fn resolution_times(
+        &self,
+        task: &Task,
+    ) -> Result<Option<Quantity>, String> {
+        payment_times(self, task, self.node_at(task)?.0)
+    }
+
     /// CR 107.3f: the most X the payer of the payment waiting at `resume`
     /// may choose, read now; `None` when the text prints no maximum.
     #[inline]
@@ -329,6 +351,15 @@ pub(super) fn step_payment_node(
         ResolutionCost::Mana { cost } => {
             // CR 605.3a, 608.2h: the instruction determines this
             // price before the payer can activate mana abilities.
+            let times = payment_times(txn, &task, node)?;
+            // CR 118.3: no one has the mana for more symbols than a price holds.
+            let symbols = cost.colored.len() + cost.hybrid_mana.len();
+            let most = ManaCost::MAX_REPEATED_COLORED.checked_div(symbols);
+            if let (Some(times), Some(most)) = (&times, most)
+                && times.to_usize().is_none_or(|n| n > most)
+            {
+                return txn.decide(task, node, false, false);
+            }
             let locked = txn.bind_resolution_mana(&task, cost, None)?;
             if (cost.colored.is_empty() && cost.parts.is_empty())
                 || txn.can_pay_for(
@@ -347,7 +378,7 @@ pub(super) fn step_payment_node(
                     .values()
                     .any(|object| txn.validate_mana_activation(player, object.id).is_ok())
             {
-                txn.begin_kernel_payment(task, player, locked, node.pays_any())?;
+                txn.begin_kernel_payment(task, player, locked, node.pays_any(), times)?;
             } else {
                 txn.decide(task, node, false, false)?;
             }
@@ -401,7 +432,11 @@ fn bind_resolution_mana(
         _ if x.is_some() => return Err("payment X without its binder".into()),
         _ => task,
     };
-    Ok(requirement.of(txn.control_amount(task, &requirement.generic)?))
+    let once = requirement.of(txn.control_amount(task, &requirement.generic)?);
+    Ok(match txn.resolution_times(task)? {
+        Some(times) => once.times(&times)?,
+        None => once,
+    })
 }
 
 fn payment_x_maximum(txn: &RulesTxn, resume: FrameLink) -> Result<Option<Quantity>, String> {

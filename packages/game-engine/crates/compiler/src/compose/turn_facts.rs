@@ -46,6 +46,12 @@ impl Check {
     }
 }
 
+/// CR 702.142a, 508.1a: the source was declared as an attacker this turn.
+pub(super) fn source_attacked() -> kir::Cond {
+    history::source_declared(HistoryWindow::Turn, HistoryCombatRole::Attacker)
+        .compare(Cmp::AtLeast, 1.into())
+}
+
 fn fixed_comparison(comparison: &ast::Comparison) -> Option<(Cmp, i64)> {
     use ast::ComparisonOp::*;
     let ast::Amount::Fixed(fixed) = comparison.value.as_ref() else {

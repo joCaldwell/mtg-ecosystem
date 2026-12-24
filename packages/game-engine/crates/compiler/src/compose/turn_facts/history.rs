@@ -340,7 +340,12 @@ pub(super) fn combat_declaration(
         During::ThisCombat => HistoryWindow::Combat,
         During::LastTurnOf(_) => return None,
     };
-    Some(HistoryQuery {
+    Some(source_declared(window, role))
+}
+
+/// CR 508.1a, 509.1a: the source itself was declared as that.
+pub(super) fn source_declared(window: HistoryWindow, role: HistoryCombatRole) -> HistoryQuery {
+    HistoryQuery {
         window,
         player: HistoryPlayer::Any,
         event: HistoryEvent::CombatDeclaration {
@@ -353,7 +358,7 @@ pub(super) fn combat_declaration(
             candidate: false,
         },
         aggregate: HistoryAggregate::Exists {},
-    })
+    }
 }
 
 pub(super) fn damage(clause: &ast::ConditionDamageHistory) -> Option<Check> {

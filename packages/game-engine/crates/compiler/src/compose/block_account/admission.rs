@@ -164,6 +164,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
         E::Variant76(e) => matches!(
             e.effect,
             ast::EffectVariant76Effect::Support
+                | ast::EffectVariant76Effect::Adapt
                 | ast::EffectVariant76Effect::Monstrosity
                 | ast::EffectVariant76Effect::Bolster
         ),
@@ -185,6 +186,10 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
         _ => matches!(
             effect,
             E::Explore(_)
+                | E::Airbend(_)
+                | E::Blight(_)
+                | E::Endure(_)
+                | E::Recruit(_)
                 | E::Connive(_)
                 | E::DoubleCounters(_)
                 | E::MoveCounters(_)
@@ -638,7 +643,7 @@ fn admitted_duration(duration: &ast::Duration) -> bool {
 /// CR 702: a keyword printing the account reads is its name, costs,
 /// restriction, amount, bindings and protection or enchant filters; its
 /// other printings (an alternative cost's additional costs, a prototype,
-/// a gift, a companion condition, a pairing, craft materials, variable
+/// a gift, a companion condition, a pairing, variable
 /// constraints, an enchanted player) decline. Cost modifications decline
 /// in the walk, with their keyword's position.
 fn keyword_printing(keyword: &ast::KeywordInstance) -> Proof<()> {
@@ -670,7 +675,10 @@ fn keyword_printing(keyword: &ast::KeywordInstance) -> Proof<()> {
             }),
         ),
         ("gift", gift.is_some() && keyword.keyword != "gift"),
-        ("materials", materials.is_some()),
+        (
+            "materials",
+            materials.is_some() && keyword.keyword != "craft",
+        ),
         // CR 702.124j: a pairing names a card, not an object.
         (
             "paired-with",

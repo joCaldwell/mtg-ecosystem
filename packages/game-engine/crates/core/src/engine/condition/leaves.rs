@@ -290,6 +290,14 @@ impl Walk<'_, '_, '_> {
             let player = self.one_player(player)?;
             return Ok(Some(self.txn.player_counter_total(player, *counter)));
         }
+        // CR 603.4, 608.2h: a signed stat is only ever the trigger source's.
+        if let (CondCtx::Trigger(read), Amount::SignedStatOf { .. }) = (self.ctx, amount) {
+            let source = trigger_source_facts(self.txn, read);
+            return Ok(source_bound(
+                source.as_ref().map(|s| &s.characteristics),
+                amount,
+            ));
+        }
         match self.ctx {
             CondCtx::Static { source, types } => self.txn.static_amount(source, amount, *types),
             CondCtx::Resolution { task } => self.txn.signed_control_amount(task, amount).map(Some),

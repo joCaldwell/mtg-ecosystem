@@ -15,12 +15,11 @@ pub(super) fn admitted(halves: [&Definition; 2]) -> Result<(), Failure> {
         let triggers = half.triggered.iter().any(|ability| {
             ability.condition.once_each_turn() || ability.condition.action_once_each_turn()
         });
-        let activations = half.activated.iter().any(|ability| {
-            ability
-                .restriction
-                .as_ref()
-                .is_some_and(|r| r.once_each_turn || r.times_each_turn.is_some())
-        }) || (half.mana_abilities.iter()).any(|ability| ability.limit.is_some());
+        let activations = half
+            .activated
+            .iter()
+            .any(|ability| ability.limit().is_some())
+            || (half.mana_abilities.iter()).any(|ability| ability.limit.is_some());
         let permissions = half.static_abilities.iter().any(|ability| {
             matches!(&ability.effect, StaticEffect::Rule { rule, .. } if rule.per_turn_uses())
         });
@@ -55,7 +54,7 @@ pub(super) fn start(
         .splice(0..0, left.static_abilities.iter().cloned());
     definition
         .keywords
-        .splice(0..0, left.keywords.iter().copied());
+        .splice(0..0, left.keywords.iter().cloned());
     definition
         .protection_qualities
         .splice(0..0, left.protection_qualities.iter().cloned());

@@ -237,7 +237,7 @@ fn object_before(txn: &RulesTxn, object: ObjectId) -> Result<ObjectBefore, Strin
         entry_haste: o.entry_haste,
         keyword_timestamp: o.keyword_timestamp,
         keyword_rank: o.keyword_rank,
-        keywords: txn.current_keywords(object)?,
+        keywords: txn.current_keyword_values(object)?,
         deathtouch_damage: o.deathtouch_damage,
         plus_one_counters: o.plus_one_counters.clone(),
         counters: o.counters.clone(),

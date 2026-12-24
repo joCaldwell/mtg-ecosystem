@@ -316,16 +316,20 @@ fn valid_effect_creation(
             kernel!(GrantPlay {
                 what,
                 action,
+                holder,
                 cost,
                 spend,
                 until
             }),
             ResolvedEffectKind::PlayPermission {
-                action: granted, ..
+                action: granted,
+                holder: held,
+                ..
             },
         ) => {
             txn.is_live(effect.origin.controller)
                 && action == granted
+                && holder == held
                 && *until == effect.duration.until
                 && txn.valid_play_scope(
                     what,

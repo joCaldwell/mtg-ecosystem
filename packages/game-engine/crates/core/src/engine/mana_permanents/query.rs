@@ -75,14 +75,35 @@ impl RulesTxn {
         next_mana_use(self, source, slot)
     }
 
-    /// Whether the source's first printed mana ability has no use left this
-    /// turn.
+    /// The row of the first use of `source`'s printed ability at `slot`.
+    #[inline]
+    pub(in crate::engine) fn mana_use_key(
+        &self,
+        source: ObjectId,
+        slot: ManaSlot,
+    ) -> Result<ManaAbilityUse, String> {
+        first_mana_use(self, source, slot)
+    }
+
+    /// Whether the printed ability at `slot` has a limit that is used up.
+    pub(in crate::engine) fn mana_slot_used(&self, source: ObjectId, slot: ManaSlot) -> bool {
+        (self.mana_ability_at(source, slot))
+            .is_ok_and(|ability| self.mana_uses_left(source, slot, &ability) == Some(0))
+    }
+
+    /// The limit of the ability `used` counts (CR 602.5b).
+    pub(in crate::engine) fn mana_limit(&self, used: &ManaAbilityUse) -> Option<Limit> {
+        let face = self.face_definition(used.key).ok()?;
+        face.mana_abilities.get(used.index as usize)?.limit
+    }
+
+    /// Whether the source's first printed mana ability is used up.
     #[inline]
     pub(crate) fn mana_ability_used(&self, source: ObjectId) -> bool {
         mana_ability_used(self, source)
     }
 
-    /// CR 602.5b: how often the ability can still be activated this turn;
+    /// CR 602.5b: how often the ability can still be activated;
     /// `None` when it has no limit.
     pub(in crate::engine) fn mana_uses_left(
         &self,
@@ -90,7 +111,7 @@ impl RulesTxn {
         slot: ManaSlot,
         ability: &ManaAbility,
     ) -> Option<u32> {
-        let times = ability.each_turn_limit()?;
+        let times = ability.limit?.uses();
         Some((self.mana_uses(source, slot)).map_or(0, |used| times.saturating_sub(used)))
     }
 
@@ -360,12 +381,11 @@ fn first_mana_use(
         key,
         kind: ManaAbilityKind::Mana,
         index,
-        turn: txn.state.rules.turn.number,
         nth: 0,
     })
 }
 
-/// This turn's rows of the same ability as `first`, in order.
+/// The rows of the same ability as `first`, in order.
 fn use_rows(txn: &RulesTxn, first: ManaAbilityUse) -> impl Iterator<Item = &ManaAbilityUse> {
     let last = ManaAbilityUse {
         nth: u32::MAX,
@@ -386,18 +406,15 @@ fn next_mana_use(
     Ok(ManaAbilityUse { nth, ..first })
 }
 
-/// CR 602.5b: how often `source`'s ability at `slot` was activated this
-/// turn; none for a quoted one, which no limit counts.
+/// CR 602.5b: how often `source`'s ability at `slot` was activated while
+/// its limit counts; none for a quoted one, which no limit counts.
 fn mana_uses(txn: &RulesTxn, source: ObjectId, slot: ManaSlot) -> Option<u32> {
     let first = first_mana_use(txn, source, slot).ok()?;
     u32::try_from(use_rows(txn, first).count()).ok()
 }
 
 fn mana_ability_used(txn: &RulesTxn, source: ObjectId) -> bool {
-    let first = ManaSlot::Printed(0);
-    let limit = txn.mana_ability_at(source, first).ok();
-    (limit.and_then(|ability| ability.each_turn_limit()))
-        .is_some_and(|times| (txn.mana_uses(source, first)).is_some_and(|used| used >= times))
+    txn.mana_slot_used(source, ManaSlot::Printed(0))
 }
 
 fn mana_receipt_tap_matches(
@@ -741,14 +758,8 @@ fn validate_mana_receipt_conditions(
 
 fn validate_mana_uses(txn: &RulesTxn) -> Result<(), String> {
     for k in &txn.state.rules.mana_ability_uses {
-        if k.turn != txn.state.rules.turn.number
-            || txn.current(k.source)?.zone != Zone::Battlefield
-            || txn
-                .face_definition(k.key)?
-                .mana_abilities
-                .get(k.index as usize)
-                .and_then(ManaAbility::each_turn_limit)
-                .is_none_or(|times| k.nth >= times)
+        if txn.current(k.source)?.zone != Zone::Battlefield
+            || (txn.mana_limit(k)).is_none_or(|limit| k.nth >= limit.uses())
         {
             return Err("mana ability use invariant".into());
         }

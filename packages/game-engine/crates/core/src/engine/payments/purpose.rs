@@ -3,7 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::{
-    ActivationKeyword, CastKeyword,
+    CastKeyword, KeywordAbility,
     kir::{HistoryZone, SpendAs, StaticRule},
     mana_spend::{PaidObject, PaidSpell, Paying, PayingFor, payable},
 };
@@ -93,7 +93,7 @@ impl ManaUse {
         player: PlayerId,
         source: ObjectId,
         last: Option<&ObjectBefore>,
-        keyword: Option<ActivationKeyword>,
+        keyword: Option<KeywordAbility>,
         marks: CostMarks,
     ) -> Result<Self, String> {
         let (object, battlefield) = match txn.current(source) {
