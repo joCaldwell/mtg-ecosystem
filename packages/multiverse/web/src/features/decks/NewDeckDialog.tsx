@@ -9,12 +9,12 @@ import styles from "./NewDeckDialog.module.css";
 /** Creates a deck and opens it. The commander comes first and names the deck;
  *  the name stays editable, and a deck can start without one. */
 export function NewDeckDialog({ folder, onClose }: { folder?: string; onClose: () => void }) {
-  const destination = useDestination(folder);
   const formId = useId();
   const [commander, setCommander] = useState<CardData | null>(null);
   const [withoutCommander, setWithoutCommander] = useState(false);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
+  const destination = useDestination(folder, busy);
   const [error, setError] = useState<string | null>(null);
   // The owner's deck names, so a taken one is caught before Create.
   const [taken, setTaken] = useState<ReadonlySet<string>>(new Set());

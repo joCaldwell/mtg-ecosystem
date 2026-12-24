@@ -1,6 +1,6 @@
 import { importGuest } from "../../api/guest-client.ts";
 import { guestMode } from "../../api/guest-mode.ts";
-import { useDestination } from "../../app/Folders.tsx";
+import { UNFILED_NOTICE, useDestination } from "../../app/Folders.tsx";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { api, ApiError, errorWords, type DeckCategory, type Envelope, type ImportChoices, type ImportDiff } from "../../api/client.ts";
 import { navigate } from "../../app/routes.ts";
@@ -84,11 +84,11 @@ export function ImportDialog({ folder, deckId = null, onClose, onApplied, onCrea
       }, id => { created.current = id; setName(deckName); });
       const id = result.state.deck.id;
       // The import is in: a folder that can't take the deck is no reason to send it again.
-      const filed = deckId !== null || await destination.file(id);
+      const filed = deckId !== null || await destination.tryFile(id);
       onApplied?.(result); onClose();
       if (deckId === null) { if (onCreated) onCreated(id); else navigate({ page: "deck", deckId: id }); }
       const { applied, log_id } = result.import;
-      toast(`Imported: ${applied.added} added, ${applied.cut} cut${applied.shortlisted ? `, ${applied.shortlisted} to the maybe list` : ""}.${filed ? "" : " The deck couldn't be filed, so it's under Unfiled."}`, {
+      toast(`Imported: ${applied.added} added, ${applied.cut} cut${applied.shortlisted ? `, ${applied.shortlisted} to the maybe list` : ""}.${filed ? "" : ` ${UNFILED_NOTICE}`}`, {
         duration: 12000,
         ...(log_id === null ? {} : { action: {
           label: "Undo",
