@@ -55,6 +55,8 @@ export interface PlayBadge {
   readonly short: string;
   /** A card the mark names after `short` ("Blocks" Yuma): shown whole, or left to the title on a card too narrow for it. */
   readonly named?: string;
+  /** Its words may take more than one line, so a long name shows whole. */
+  readonly wraps?: boolean;
   /** Full spoken name, such as "+1/+1 counters". */
   readonly label: string;
   readonly value?: PlayAmount;

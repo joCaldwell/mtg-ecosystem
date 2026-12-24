@@ -205,6 +205,21 @@ const FIGHTS = ['menace', 'first strike', 'double strike', 'deathtouch', 'trampl
 /** The table with each attacker's and blocker's keywords that decide a fight,
  * as core says it has them now, and those that decide who can block while the
  * viewer chooses (`blocking`). One a mark or counter already names stays with that. */
+/** The table with each creature whose fight has its other end on a board not in
+ * `shown`, where no line can go, naming it on its mark. */
+export function withAway(model: PlayTableModel, view: View, cards: ReadonlyMap<string, PlayCard>, shown: ReadonlySet<string>): PlayTableModel {
+  const own = shown.has(seatHandle(view.viewer)), badges = new Map<string, PlayBadge>(), blocking = new Map<string, string[]>();
+  const away = (id: string) => { const seat = cards.get(id)?.seat; return seat !== undefined && !shown.has(seat); };
+  const names = (ids: readonly string[]) => ids.map((id) => cards.get(id)?.face.name ?? 'a card');
+  for (const { attacker, blockers, defender } of view.combat) {
+    if (blockers.some(away)) badges.set(attacker, blockedBadge(names(blockers), false, true));
+    // The viewer's attackers stand on their own board (withAttackers).
+    if (away(attacker) && !(own && defender === view.viewer)) for (const id of blockers) blocking.set(id, [...blocking.get(id) ?? [], attacker]);
+  }
+  for (const [id, attackers] of blocking) badges.set(id, blockingBadge(names(attackers), true));
+  return badges.size ? mapCards(model, (card) => { const badge = badges.get(card.id); return badge ? { ...card, marks: card.marks?.map((mark) => mark.key === badge.key ? badge : mark) ?? [] } : card; }) : model;
+}
+
 export function withFights(model: PlayTableModel, view: View, blocking: boolean): PlayTableModel {
   const fighting = new Set([...view.combat.flatMap((attack) => [attack.attacker, ...attack.blockers]), ...(model.blocks ?? []).map((pair) => pair.blocker)]);
   if (!fighting.size) return model;
